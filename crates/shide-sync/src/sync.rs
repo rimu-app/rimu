@@ -44,6 +44,9 @@ pub struct SyncReport {
     pub actions_rejected: usize,
     /// Sent messages copied into the Sent mailbox.
     pub sent_copies: usize,
+    /// Copies recorded without downloading, because the server proved they
+    /// are a message already stored (Gmail labels).
+    pub linked: usize,
 }
 
 /// Sync every mailbox of an account once.
@@ -76,9 +79,10 @@ pub async fn sync_account<S: ImapStream>(
         }
     }
     report.sent_copies = file_sent_mail(core, account, session).await?;
+    let gmail = is_gmail(session).await?;
     for (mailbox, name) in selectable {
         let started = std::time::Instant::now();
-        sync_mailbox(core, mailbox, name, session, &mut report).await?;
+        sync_mailbox(core, mailbox, name, gmail, session, &mut report).await?;
         tracing::debug!(mailbox = name, elapsed = ?started.elapsed(), "mailbox synced");
         report.mailboxes += 1;
     }
@@ -119,13 +123,14 @@ async fn file_sent_mail<S: ImapStream>(core: &Core, account: AccountId, session:
 
 /// Sync one mailbox: download new copies, drop vanished ones, refresh flags.
 ///
-/// Inputs: the core, the mailbox's store id and server name, the session and
-/// the report to add to. Returns an error on any server or store failure;
+/// Inputs: the core, the mailbox's store id and server name, whether the
+/// server is Gmail (see [`is_gmail`]), the session and the report to add to. Returns an error on any server or store failure;
 /// work done before the failure is kept.
 pub(crate) async fn sync_mailbox<S: ImapStream>(
     core: &Core,
     mailbox: MailboxId,
     name: &str,
+    gmail: bool,
     session: &mut Session<S>,
     report: &mut SyncReport,
 ) -> Result<()> {
@@ -175,10 +180,31 @@ pub(crate) async fn sync_mailbox<S: ImapStream>(
     let mut missing: Vec<u32> =
         server.iter().copied().filter(|uid| !local.contains_key(uid) && !pending.contains(uid)).collect();
     missing.sort_unstable_by(|a, b| b.cmp(a));
+    let account = stored.account;
     for batch in missing.chunks(FETCH_BATCH) {
-        let set = batch.iter().map(u32::to_string).collect::<Vec<_>>().join(",");
-        let fetching =
-            async { session.uid_fetch(&set, "(UID FLAGS BODY.PEEK[])").await?.try_collect::<Vec<Fetch>>().await };
+        // On Gmail the same message sits in several label folders. Ask for
+        // Gmail's id first and only download what is not stored yet.
+        let mut to_download: Vec<u32> = batch.to_vec();
+        if gmail {
+            let set = uid_set(batch);
+            let probing =
+                async { session.uid_fetch(&set, "(UID FLAGS X-GM-MSGID)").await?.try_collect::<Vec<Fetch>>().await };
+            for fetch in &within("checking Gmail ids", timeout::TRANSFER, probing).await? {
+                let (Some(uid), Some(gmail_id)) = (fetch.uid, fetch.gmail_msg_id().copied()) else { continue };
+                if let Some(doc_id) = blocking(|| core.store().find_by_gmail_id(account, gmail_id))? {
+                    let location = Location { mailbox, uid, flags: flags_of(fetch), modseq: fetch.modseq };
+                    blocking(|| core.store().link_copy(&location, doc_id))?;
+                    to_download.retain(|u| *u != uid);
+                    report.linked += 1;
+                }
+            }
+            if to_download.is_empty() {
+                continue;
+            }
+        }
+        let set = uid_set(&to_download);
+        let items = if gmail { "(UID FLAGS X-GM-MSGID BODY.PEEK[])" } else { "(UID FLAGS BODY.PEEK[])" };
+        let fetching = async { session.uid_fetch(&set, items).await?.try_collect::<Vec<Fetch>>().await };
         let fetches = within("downloading messages", timeout::TRANSFER, fetching).await?;
         for fetch in &fetches {
             let (Some(uid), Some(raw)) = (fetch.uid, fetch.body()) else {
@@ -189,6 +215,9 @@ pub(crate) async fn sync_mailbox<S: ImapStream>(
                 Ok(ingested) => {
                     report.downloaded += 1;
                     report.new_messages += usize::from(ingested.is_new);
+                    if let Some(gmail_id) = fetch.gmail_msg_id().copied() {
+                        blocking(|| core.store().set_gmail_id(ingested.doc_id, gmail_id))?;
+                    }
                 }
                 Err(shide_core::CoreError::NotAMessage) => {
                     tracing::warn!(mailbox = name, uid, "skipping unparseable message");
@@ -206,6 +235,22 @@ pub(crate) async fn sync_mailbox<S: ImapStream>(
 
     blocking(|| core.store().set_sync_cursor(mailbox, cursor))?;
     Ok(())
+}
+
+/// Whether the server is Gmail, which offers `X-GM-MSGID`.
+///
+/// Input: the session. Returns true when the `X-GM-EXT-1` capability is
+/// advertised.
+pub(crate) async fn is_gmail<S: ImapStream>(session: &mut Session<S>) -> Result<bool> {
+    let capabilities = within("asking for capabilities", timeout::COMMAND, session.capabilities()).await?;
+    Ok(capabilities.has_str("X-GM-EXT-1"))
+}
+
+/// Format UIDs as an IMAP sequence set.
+///
+/// Input: the UIDs. Returns them comma separated.
+fn uid_set(uids: &[u32]) -> String {
+    uids.iter().map(u32::to_string).collect::<Vec<_>>().join(",")
 }
 
 /// Whether a mailbox is certain to be unchanged since the last sync.

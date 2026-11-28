@@ -100,6 +100,63 @@ impl Store {
         })
     }
 
+    /// Remember Gmail's id for a message.
+    ///
+    /// Inputs: the message and its `X-GM-MSGID`. Returns an error if the
+    /// update fails; an unknown message is ignored.
+    pub fn set_gmail_id(&self, doc_id: DocId, gmail_id: u64) -> Result<()> {
+        self.write(|tx| {
+            tx.execute("UPDATE message SET gm_msgid = ?2 WHERE id = ?1", params![doc_id as i64, gmail_id as i64])?;
+            Ok(())
+        })
+    }
+
+    /// Find a stored message by Gmail's id.
+    ///
+    /// Inputs: the account and the `X-GM-MSGID`. Returns the message id, or
+    /// `None` if no stored message of that account has it.
+    pub fn find_by_gmail_id(&self, account: AccountId, gmail_id: u64) -> Result<Option<DocId>> {
+        self.read(|conn| {
+            Ok(conn
+                .query_row(
+                    "SELECT id FROM message WHERE account_id = ?1 AND gm_msgid = ?2",
+                    params![account.0, gmail_id as i64],
+                    |row| row.get::<_, i64>(0),
+                )
+                .optional()?
+                .map(|id| id as DocId))
+        })
+    }
+
+    /// Record another copy of a message that is already stored, without its bytes.
+    ///
+    /// Inputs: where the copy sits on the server and the stored message it is
+    /// a copy of. Used when the server can prove two copies are the same
+    /// message (Gmail labels). Returns [`StoreError::NotFound`] if the
+    /// message does not exist.
+    pub fn link_copy(&self, location: &Location, doc_id: DocId) -> Result<()> {
+        self.write(|tx| {
+            let changed = tx.execute(
+                "INSERT INTO mailbox_message (mailbox_id, uid, message_id, flags, modseq, date)
+                 SELECT ?1, ?2, id, ?4, ?5, date FROM message WHERE id = ?3
+                 ON CONFLICT (mailbox_id, uid) DO UPDATE SET
+                     message_id = excluded.message_id, flags = excluded.flags,
+                     modseq = excluded.modseq, date = excluded.date",
+                params![
+                    location.mailbox.0,
+                    location.uid,
+                    doc_id as i64,
+                    location.flags.0,
+                    location.modseq.map(|v| v as i64)
+                ],
+            )?;
+            if changed == 0 {
+                return Err(StoreError::NotFound("message"));
+            }
+            Ok(())
+        })
+    }
+
     /// Update the flags of one copy.
     ///
     /// Inputs: the mailbox, the copy's UID, the new flags and the MODSEQ

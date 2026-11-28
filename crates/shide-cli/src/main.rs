@@ -408,13 +408,14 @@ async fn sync_one(core: &Core, data_dir: &Path, account: &Account) -> anyhow::Re
     // A failed LOGOUT loses nothing: the sync is already stored.
     let _ = session.logout().await;
     println!(
-        "{}: {} actions sent ({} refused), {} mailboxes, {} downloaded ({} new), {} flag changes, {} removed, {} deleted, {} unparseable, in {:.1?}",
+        "{}: {} actions sent ({} refused), {} mailboxes, {} downloaded ({} new), {} linked, {} flag changes, {} removed, {} deleted, {} unparseable, in {:.1?}",
         account.email,
         report.actions_applied,
         report.actions_rejected,
         report.mailboxes,
         report.downloaded,
         report.new_messages,
+        report.linked,
         report.flag_changes,
         report.removed_copies,
         report.deleted_messages,

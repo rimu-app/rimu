@@ -123,8 +123,10 @@ write transaction returns a change set that becomes a UI change event.
   within seconds. Full bodies are fetched with `BODY.PEEK[]`.
 - Resync uses QRESYNC when the server has it, CONDSTORE (`CHANGEDSINCE`) plus a
   UID list diff when it does not, and a flag scan as the last resort.
-- Gmail over IMAP: sync `[Gmail]/All Mail` once and read `X-GM-LABELS`, instead
-  of downloading every label folder again.
+- Gmail over IMAP: every label folder is still walked, but before a body is
+  downloaded the message's `X-GM-MSGID` is checked against the store, and a
+  known message is only linked as another copy. Reading `X-GM-LABELS` from
+  All Mail alone would save the folder walks too; not done yet.
 - Threads come from `X-GM-THRID` when present, otherwise from
   `References` / `In-Reply-To` (own code).
 - Sending goes through the outbox with a short undo delay, then SMTP (always

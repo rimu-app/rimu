@@ -280,3 +280,19 @@ fn role_and_flag_lists_span_accounts_and_list_each_message_once() {
     );
     assert_eq!(store.flagged_counts(Flags::FLAGGED).unwrap(), (1, 0));
 }
+
+#[test]
+fn gmail_ids_let_a_second_label_link_without_the_bytes() {
+    let (_dir, store, inbox, archive) = fixture();
+    let account = store.accounts().unwrap()[0].id;
+    let first = store.ingest(&at(inbox, 1), b"raw", &parsed("a@x", &[], "Hi", 100)).unwrap();
+    assert_eq!(store.find_by_gmail_id(account, 777).unwrap(), None);
+    store.set_gmail_id(first.doc_id, 777).unwrap();
+    assert_eq!(store.find_by_gmail_id(account, 777).unwrap(), Some(first.doc_id));
+
+    let copy = Location { mailbox: archive, uid: 9, flags: Flags::SEEN, modseq: Some(4) };
+    store.link_copy(&copy, first.doc_id).unwrap();
+    let listed = store.list_mailbox(archive, 0, 10).unwrap();
+    assert_eq!((listed[0].doc_id, listed[0].date, listed[0].flags), (first.doc_id, Some(100), Flags::SEEN));
+    assert!(matches!(store.link_copy(&copy, 999), Err(StoreError::NotFound(_))));
+}

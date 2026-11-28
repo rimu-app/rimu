@@ -13,12 +13,14 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpStream};
 
 /// One message in a fake mailbox.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct FakeMessage {
     /// Flags as IMAP text, e.g. `\Seen \Flagged`.
     pub flags: String,
     /// Raw message bytes.
     pub raw: Vec<u8>,
+    /// Gmail's message id; when any message has one the server acts as Gmail.
+    pub gmail_id: Option<u64>,
 }
 
 /// One fake mailbox.
@@ -98,13 +100,16 @@ async fn serve(socket: TcpStream, mailboxes: Mailboxes, password: &'static str) 
             match state.get_mut(&name) {
                 Some(mailbox) => {
                     let uid = mailbox.messages.keys().next_back().map_or(1, |last| last + 1);
-                    mailbox.messages.insert(uid, FakeMessage { flags, raw });
+                    mailbox.messages.insert(uid, FakeMessage { flags, raw, gmail_id: None });
                     "OK APPEND done".to_string()
                 }
                 None => "NO [TRYCREATE] no such mailbox".to_string(),
             }
         } else if upper == "CAPABILITY" {
-            out.extend(b"* CAPABILITY IMAP4rev1 IDLE MOVE UIDPLUS\r\n");
+            let gmail =
+                mailboxes.lock().unwrap().values().any(|m| m.messages.values().any(|msg| msg.gmail_id.is_some()));
+            let extra = if gmail { " X-GM-EXT-1" } else { "" };
+            out.extend(format!("* CAPABILITY IMAP4rev1 IDLE MOVE UIDPLUS{extra}\r\n").as_bytes());
             "OK CAPABILITY done".to_string()
         } else if upper.starts_with("UID STORE ") {
             // UID STORE <uid> +FLAGS.SILENT (\Seen \Flagged)
@@ -178,6 +183,9 @@ async fn serve(socket: TcpStream, mailboxes: Mailboxes, password: &'static str) 
                     continue;
                 }
                 out.extend(format!("* {} FETCH (UID {uid} FLAGS ({})", seq + 1, message.flags).as_bytes());
+                if let (true, Some(gmail_id)) = (items.contains("X-GM-MSGID"), message.gmail_id) {
+                    out.extend(format!(" X-GM-MSGID {gmail_id}").as_bytes());
+                }
                 if items.contains("BODY.PEEK[]") {
                     out.extend(format!(" BODY[] {{{}}}\r\n", message.raw.len()).as_bytes());
                     out.extend(&message.raw);

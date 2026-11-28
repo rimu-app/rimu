@@ -25,7 +25,7 @@ fn raw(id: &str, subject: &str, body: &str) -> Vec<u8> {
 
 /// Build a fake message with flags.
 fn message(flags: &str, raw: Vec<u8>) -> FakeMessage {
-    FakeMessage { flags: flags.to_string(), raw }
+    FakeMessage { flags: flags.to_string(), raw, gmail_id: None }
 }
 
 /// A server with an inbox (two messages), an archive (one), a trash and a container.
@@ -363,4 +363,43 @@ async fn sent_mail_is_copied_to_the_sent_mailbox_and_comes_back_as_one_message()
     }
     assert_eq!(found(&core, "quarterly in:sent"), vec!["Quarterly numbers"]);
     assert_eq!(sync(&core, account, addr).await.sent_copies, 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn gmail_label_copies_are_linked_instead_of_downloaded_again() {
+    // The same message under two labels, as Gmail presents it over IMAP.
+    let mut boxes = BTreeMap::new();
+    for (name, attributes, uid) in [("INBOX", "", 4), ("[Gmail]/All Mail", "\\All", 90)] {
+        let mut mailbox = FakeMailbox { attributes: attributes.into(), uidvalidity: 1, ..Default::default() };
+        let msg = FakeMessage {
+            flags: String::new(),
+            raw: raw("g1@x", "Labelled", "Same message."),
+            gmail_id: Some(1234567890123),
+        };
+        mailbox.messages.insert(uid, msg);
+        boxes.insert(name.to_string(), mailbox);
+    }
+    let state: Mailboxes = Arc::new(Mutex::new(boxes));
+    let addr = fake_imap::start(state.clone(), PASSWORD).await;
+    let (_dir, core, account) = core();
+
+    let report = sync(&core, account, addr).await;
+    assert_eq!((report.downloaded, report.linked, report.new_messages), (1, 1, 1), "{report:?}");
+    assert_eq!(found(&core, "labelled in:inbox"), vec!["Labelled"]);
+    assert_eq!(found(&core, "labelled in:all").len(), 1);
+    let boxes = core.store().mailboxes(account).unwrap();
+    for mailbox in &boxes {
+        assert_eq!(core.store().list_mailbox(mailbox.id, 0, 10).unwrap().len(), 1, "{}", mailbox.name);
+    }
+
+    // A new label on the server is picked up without another download.
+    {
+        let mut server = state.lock().unwrap();
+        let copy = server["INBOX"].messages[&4].clone();
+        let mut label = FakeMailbox { uidvalidity: 1, ..Default::default() };
+        label.messages.insert(1, copy);
+        server.insert("Receipts".into(), label);
+    }
+    let report = sync(&core, account, addr).await;
+    assert_eq!((report.downloaded, report.linked), (0, 1), "{report:?}");
 }

@@ -10,7 +10,7 @@ use tokio::sync::Notify;
 use crate::connect::ImapStream;
 use crate::error::Result;
 use crate::roles::classify;
-use crate::sync::{sync_mailbox, SyncReport};
+use crate::sync::{is_gmail, sync_mailbox, SyncReport};
 use crate::timeout::{self, within};
 
 /// How long one IDLE lasts before it is renewed. RFC 2177 asks for under 29
@@ -36,9 +36,10 @@ pub async fn watch_mailbox<S: ImapStream>(
 ) -> Result<Session<S>> {
     let role = classify(mailbox_name, &[]).role;
     let mailbox = tokio::task::block_in_place(|| core.store().upsert_mailbox(account, mailbox_name, role))?;
+    let gmail = is_gmail(&mut session).await?;
     loop {
         let mut report = SyncReport { mailboxes: 1, ..Default::default() };
-        sync_mailbox(core, mailbox, mailbox_name, &mut session, &mut report).await?;
+        sync_mailbox(core, mailbox, mailbox_name, gmail, &mut session, &mut report).await?;
         on_sync(&report);
 
         let mut idle = session.idle();
