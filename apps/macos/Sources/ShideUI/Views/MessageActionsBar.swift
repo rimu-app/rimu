@@ -1,10 +1,11 @@
 import ShideCore
 import SwiftUI
 
-/// Archive, trash, star and unread buttons for the open message.
+/// The thread actions at the right of the thread header: archive, trash,
+/// star and mark unread, as 28 pt icon buttons 2 apart.
 ///
-/// In search results the buttons are disabled and their tooltip says why.
-/// A seam for reply, reply all and forward once compose exists.
+/// The actions go through the row's own mailbox; when the core knows none,
+/// the buttons are disabled and their tooltip says why.
 struct MessageActionsBar: View {
     /// The main window model.
     let model: AppModel
@@ -14,17 +15,16 @@ struct MessageActionsBar: View {
     /// The icon buttons.
     var body: some View {
         HStack(spacing: 2) {
-            button(.archive, title: "Archive", systemImage: "archivebox")
-            button(.trash, title: "Move to Trash", systemImage: "trash")
+            button(.archive, title: "Archive", icon: .archive)
+            button(.trash, title: "Move to Trash", icon: .trash)
             button(
                 .toggleStar,
                 title: row.isStarred ? "Unstar" : "Star",
-                systemImage: row.isStarred ? "star.fill" : "star"
+                icon: .star,
+                color: row.isStarred ? Palette.warning : Palette.textSecondary
             )
-            button(.markUnread, title: "Mark Unread", systemImage: "envelope.badge")
+            button(.markUnread, title: "Mark Unread", icon: .mail)
         }
-        .buttonStyle(.borderless)
-        .foregroundStyle(Palette.textSecondary)
     }
 
     /// One icon button for a command.
@@ -32,21 +32,18 @@ struct MessageActionsBar: View {
     /// - Parameters:
     ///   - command: The command it performs.
     ///   - title: The accessible title.
-    ///   - systemImage: The SF Symbol.
+    ///   - icon: The icon.
+    ///   - color: The icon's line colour.
     /// - Returns: The button with its tooltip.
-    private func button(_ command: MailCommand, title: String, systemImage: String) -> some View {
-        let available: Bool = model.canPerform(command)
-        let tooltip: String = model.list.isSearch
-            ? AppModel.searchActionsUnavailable
+    private func button(_ command: MailCommand, title: String, icon: Icon, color: Color = Palette.textSecondary)
+        -> some View
+    {
+        let tooltip: String = row.mailboxId == nil
+            ? AppModel.noMailboxForActions
             : "\(title) (\(command.shortcutLabel))"
-        return Button {
+        return IconButton(icon: icon, title: title, tooltip: tooltip, color: color) {
             Task { await model.perform(command) }
-        } label: {
-            Label(title, systemImage: systemImage)
-                .labelStyle(.iconOnly)
-                .frame(width: 26, height: 24)
         }
-        .disabled(!available)
-        .help(tooltip)
+        .disabled(!model.canPerform(command))
     }
 }

@@ -12,17 +12,21 @@ import SwiftUI
 final class KeyCommandMonitor {
     /// The installed AppKit monitor, if any.
     private var monitor: Any?
+    /// The window whose key presses are handled; other windows (compose) are left alone.
+    weak var window: NSWindow?
 
     /// Start listening.
     ///
     /// - Parameter perform: Called with each command a key press maps to.
     func start(perform: @escaping @MainActor (MailCommand) -> Void) {
         stop()
-        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             // AppKit calls local monitors on the main thread; NSEvent is just not marked Sendable.
             nonisolated(unsafe) let event: NSEvent = event
             let handled: Bool = MainActor.assumeIsolated {
-                guard let command: MailCommand = KeyCommandMonitor.command(for: event) else {
+                guard let window = self?.window, event.window === window,
+                    let command: MailCommand = KeyCommandMonitor.command(for: event)
+                else {
                     return false
                 }
                 perform(command)
@@ -49,15 +53,27 @@ final class KeyCommandMonitor {
     /// - Returns: The command, or `nil` to let the event through.
     static func command(for event: NSEvent) -> MailCommand? {
         let modifiers: NSEvent.ModifierFlags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        return command(
+            characters: event.characters ?? "",
+            modifiers: modifiers,
+            isTyping: event.window?.firstResponder is NSTextView
+        )
+    }
+
+    /// The command for a key press, as a pure decision (tested without events).
+    ///
+    /// - Parameters:
+    ///   - characters: The characters the key produced.
+    ///   - modifiers: The device-independent modifier flags.
+    ///   - isTyping: Whether a text view (field editor or editor) has focus.
+    /// - Returns: The command, or `nil` to let the key through.
+    static func command(characters: String, modifiers: NSEvent.ModifierFlags, isTyping: Bool) -> MailCommand? {
         let commandLike: Bool = !modifiers.isDisjoint(with: [.command, .control, .option])
-        guard
-            let command: MailCommand = KeyboardMap.command(
-                characters: event.characters ?? "", hasCommandLikeModifier: commandLike)
+        guard let command: MailCommand = KeyboardMap.command(characters: characters, hasCommandLikeModifier: commandLike)
         else {
             return nil
         }
-        let typing: Bool = event.window?.firstResponder is NSTextView
-        if typing && command != .clearSearch {
+        if isTyping && command != .clearSearch {
             return nil
         }
         return command
@@ -77,6 +93,7 @@ struct KeyCommands: ViewModifier {
     /// - Returns: The view, with shortcuts active while it is visible.
     func body(content: Content) -> some View {
         content
+            .background(WindowReader { window in monitor.window = window })
             .onAppear { monitor.start(perform: perform) }
             .onDisappear { monitor.stop() }
     }

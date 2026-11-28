@@ -62,4 +62,26 @@ public enum MessageFormatting {
         }
         return Date(timeIntervalSince1970: TimeInterval(unixSeconds)).formatted(date: .abbreviated, time: .shortened)
     }
+
+    /// The list group a message falls in: "Today", "Yesterday", else month and
+    /// year ("November 2026"); "No date" without a date.
+    ///
+    /// - Parameters:
+    ///   - unixSeconds: The `Date` header as Unix seconds, if any.
+    ///   - now: The current time.
+    ///   - calendar: The calendar to compare days in.
+    /// - Returns: The group label.
+    public static func groupLabel(_ unixSeconds: Int64?, now: Date = Date(), calendar: Calendar = .current) -> String {
+        guard let unixSeconds else {
+            return "No date"
+        }
+        let date: Date = Date(timeIntervalSince1970: TimeInterval(unixSeconds))
+        if calendar.isDate(date, inSameDayAs: now) {
+            return "Today"
+        }
+        if let yesterday = calendar.date(byAdding: .day, value: -1, to: now), calendar.isDate(date, inSameDayAs: yesterday) {
+            return "Yesterday"
+        }
+        return date.formatted(.dateTime.month(.wide).year())
+    }
 }

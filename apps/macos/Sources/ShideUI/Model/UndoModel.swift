@@ -3,22 +3,43 @@ import Observation
 
 /// An action the user can still take back.
 public struct UndoOffer: Equatable, Sendable {
-    /// What kind of action it was; decides how the UI restores its state.
+    /// What was done; decides how it is undone and how the UI restores its state.
     public enum Kind: Equatable, Sendable {
-        /// The message left the mailbox (archive or trash).
-        case move
-        /// A flag changed (star, read state).
-        case flag
+        /// The message left the mailbox (archive or trash); undone with `undo(actionId:)`.
+        case move(actionID: Int64, messageID: UInt64)
+        /// A flag changed (star, read state); undone with `undo(actionId:)`.
+        case flag(actionID: Int64, messageID: UInt64)
+        /// A message was queued for sending; undone with `cancelSend(outboxId:)`.
+        case send(outboxID: Int64, draftID: UUID)
     }
 
-    /// The core's action id for `MailService.undo(actionId:)`.
-    public let actionID: Int64
-    /// The message the action changed.
-    public let messageID: UInt64
-    /// What kind of action it was.
+    /// Distinguishes offers that look alike, so an old timer never hides a new offer.
+    public let id: UUID
+    /// What was done.
     public let kind: Kind
-    /// Short past-tense label, e.g. "Archived".
+    /// Short label, e.g. "Archived" or "Sending…".
     public let label: String
+
+    /// Create an offer.
+    ///
+    /// - Parameters:
+    ///   - kind: What was done.
+    ///   - label: The undo bar text.
+    public init(kind: Kind, label: String) {
+        self.id = UUID()
+        self.kind = kind
+        self.label = label
+    }
+
+    /// The message a move or flag changed; `nil` for a send.
+    public var messageID: UInt64? {
+        switch kind {
+        case .move(_, let messageID), .flag(_, let messageID):
+            return messageID
+        case .send:
+            return nil
+        }
+    }
 }
 
 /// Holds the current undo offer and lets it expire.

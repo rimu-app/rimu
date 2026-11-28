@@ -22,11 +22,10 @@ final class KeyboardAndSetupTests: XCTestCase {
     }
 
     /// Every command has a shortcut label and a defined mailbox requirement.
-    @MainActor
     func testEveryCommandIsDescribed() {
         for command in MailCommand.allCases {
             XCTAssertFalse(command.shortcutLabel.isEmpty)
-            _ = command.needsMailboxContext
+            _ = AppModel.actsThroughMailbox(command)
         }
     }
 
@@ -70,10 +69,10 @@ final class KeyboardAndSetupTests: XCTestCase {
     /// A newer offer replaces an older one; take() hands it over once.
     func testUndoModelReplacesAndTakes() {
         let undo: UndoModel = UndoModel(window: .seconds(60))
-        undo.present(UndoOffer(actionID: 1, messageID: 1, kind: .move, label: "Archived"))
-        undo.present(UndoOffer(actionID: 2, messageID: 2, kind: .flag, label: "Starred"))
-        XCTAssertEqual(undo.offer?.actionID, 2)
-        XCTAssertEqual(undo.take()?.actionID, 2)
+        undo.present(UndoOffer(kind: .move(actionID: 1, messageID: 1), label: "Archived"))
+        undo.present(UndoOffer(kind: .flag(actionID: 2, messageID: 2), label: "Starred"))
+        XCTAssertEqual(undo.offer?.kind, .flag(actionID: 2, messageID: 2))
+        XCTAssertEqual(undo.take()?.messageID, 2)
         XCTAssertNil(undo.take())
     }
 }

@@ -28,7 +28,7 @@ struct UndoBar: View {
                     Button {
                         model.dismissNotice()
                     } label: {
-                        Image(systemName: "xmark")
+                        IconView(.x, size: 12, color: Palette.textTertiary)
                     }
                     .buttonStyle(.plain)
                     .foregroundStyle(Palette.textTertiary)

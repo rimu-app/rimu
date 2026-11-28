@@ -1,0 +1,318 @@
+import AppKit
+import Foundation
+import ShideCore
+import XCTest
+
+@testable import ShideUI
+
+/// Compose, reply, send with undo, preview, address validation and signatures,
+/// over the fake service (which never sends anything).
+@MainActor
+final class ComposeTests: XCTestCase {
+    /// The inbox used by the fixtures.
+    private let inbox: Int64 = 10
+
+    /// A fake with one account (with a signature) and an inbox holding messages 1...3.
+    ///
+    /// - Parameter signature: The account's signature.
+    /// - Returns: The fake.
+    private func makeService(signature: String = "Gleb") -> FakeMailService {
+        let service: FakeMailService = FakeMailService()
+        service.addAccount(id: 1, email: "me@example.com", signature: signature)
+        service.addMailbox(id: inbox, accountID: 1, name: "INBOX", kind: .inbox)
+        service.addMessages([1, 2, 3], to: inbox)
+        return service
+    }
+
+    /// A model over the fake, with a long undo window and no debounces.
+    ///
+    /// - Parameter service: The fake.
+    /// - Returns: The model with its initial state loaded.
+    private func makeModel(_ service: FakeMailService) async -> AppModel {
+        let model: AppModel = AppModel(
+            service: service,
+            passwords: PasswordStore(dataDirectory: FileManager.default.temporaryDirectory) { _, _ in nil },
+            searchDebounce: .zero,
+            undo: UndoModel(window: .seconds(60)),
+            sendSyncDelay: .seconds(3600),
+            previewDebounce: .zero
+        )
+        await model.loadInitialState()
+        return model
+    }
+
+    /// The single open compose model.
+    ///
+    /// - Parameter model: The app model.
+    /// - Returns: The compose model, failing the test when there is not exactly one.
+    private func onlyDraft(_ model: AppModel) throws -> ComposeModel {
+        XCTAssertEqual(model.compose.models.count, 1)
+        return try XCTUnwrap(model.compose.models.values.first)
+    }
+
+    // MARK: Addresses and signatures
+
+    /// Bare and named addresses parse; malformed entries are reported.
+    func testAddressParsing() {
+        let parsed: AddressList.Parsed = AddressList.parse("anna@example.com, Bob B <bob@ex.org>; carl@x.io\n")
+        XCTAssertEqual(parsed.addresses, ["anna@example.com", "bob@ex.org", "carl@x.io"])
+        XCTAssertEqual(parsed.invalid, [])
+
+        let bad: AddressList.Parsed = AddressList.parse("anna, bob@, @x.org, a b@c.de, x@y, Dan <dan@d.com")
+        XCTAssertEqual(bad.addresses, [])
+        XCTAssertEqual(bad.invalid, ["anna", "bob@", "@x.org", "a b@c.de", "x@y", "Dan <dan@d.com"])
+
+        XCTAssertEqual(AddressList.parse("  ,  ,").addresses, [])
+        XCTAssertEqual(AddressList.parse("anna", includeTrailing: false).invalid, [], "the entry being typed is not judged")
+        XCTAssertEqual(AddressList.parse("anna, ", includeTrailing: false).invalid, ["anna"])
+    }
+
+    /// New messages start with the signature after a blank line and `-- `.
+    func testSignatureInsertion() async throws {
+        XCTAssertEqual(ComposeDraft.signatureBlock("Gleb\n"), "\n\n-- \nGleb")
+        XCTAssertEqual(ComposeDraft.signatureBlock("  "), "")
+
+        let model: AppModel = await makeModel(makeService(signature: "Gleb"))
+        await model.perform(.compose)
+        let draft: ComposeModel = try onlyDraft(model)
+        XCTAssertEqual(draft.draft.markdown, "\n\n-- \nGleb")
+        XCTAssertEqual(draft.initialFocus, .to)
+        XCTAssertTrue(draft.isUntouched)
+        XCTAssertEqual(model.compose.takePendingOpen(), [draft.id], "the view is asked to open its window")
+    }
+
+    /// Without a signature a new message is empty.
+    func testNoSignature() async throws {
+        let model: AppModel = await makeModel(makeService(signature: ""))
+        await model.perform(.compose)
+        XCTAssertEqual(try onlyDraft(model).draft.markdown, "")
+    }
+
+    /// Switching account swaps an untouched signature.
+    func testAccountSwitchSwapsSignature() {
+        let service: FakeMailService = makeService(signature: "One")
+        service.addAccount(id: 2, email: "two@example.com", signature: "Two")
+        let accounts: [AccountInfo] = try! service.accounts()
+        let compose: ComposeModel = ComposeModel(
+            draft: ComposeDraft.new(from: accounts[0]),
+            accounts: accounts,
+            initialFocus: .to,
+            service: service
+        )
+        compose.setMarkdown("Hello" + ComposeDraft.signatureBlock("One"))
+        compose.setAccount(2)
+        XCTAssertEqual(compose.draft.markdown, "Hello\n\n-- \nTwo")
+        XCTAssertEqual(compose.draft.accountID, 2)
+    }
+
+    // MARK: Reply
+
+    /// `r` and `a` open prefilled reply drafts with the cursor above the quote.
+    func testReplyAndReplyAllOpenPrefilled() async throws {
+        let service: FakeMailService = makeService()
+        let model: AppModel = await makeModel(service)
+        await model.open(2)
+
+        await model.perform(.reply)
+        let reply: ComposeModel = try onlyDraft(model)
+        XCTAssertEqual(reply.draft.to, "sender2@example.com")
+        XCTAssertEqual(reply.draft.cc, "")
+        XCTAssertEqual(reply.draft.subject, "Re: Subject 2")
+        XCTAssertEqual(reply.draft.inReplyTo, 2)
+        XCTAssertTrue(reply.draft.markdown.hasPrefix("\n\n> quoted 2"))
+        XCTAssertEqual(reply.initialFocus, .body)
+        model.compose.remove(reply.id)
+
+        await model.perform(.replyAll)
+        let all: ComposeModel = try onlyDraft(model)
+        XCTAssertEqual(all.draft.cc, "carl@example.com")
+        XCTAssertEqual(service.mainThreadCalls, 0)
+    }
+
+    /// Forward is not built: it explains itself and opens nothing.
+    func testForwardIsNotBuilt() async {
+        let model: AppModel = await makeModel(makeService())
+        await model.open(1)
+        XCTAssertFalse(model.canPerform(.forward))
+        await model.perform(.forward)
+        XCTAssertEqual(model.notice, AppModel.forwardNotBuilt)
+        XCTAssertTrue(model.compose.models.isEmpty)
+    }
+
+    // MARK: Send and undo
+
+    /// Send queues the message, closes the window (phase `.sent`), offers
+    /// undo; undo calls `cancelSend` and reopens the intact draft.
+    func testSendOffersUndoAndUndoRestoresTheDraft() async throws {
+        let service: FakeMailService = makeService()
+        let model: AppModel = await makeModel(service)
+        await model.perform(.compose)
+        let draft: ComposeModel = try onlyDraft(model)
+        _ = model.compose.takePendingOpen()
+        draft.setAddresses(.to, "anna@example.com, Bob <bob@example.com>")
+        draft.setSubject("Hello")
+        draft.setMarkdown("Hi there" + draft.draft.markdown)
+
+        let outboxID: Int64? = await draft.send()
+
+        XCTAssertEqual(outboxID, 100)
+        XCTAssertEqual(draft.phase, .sent(outboxID: 100))
+        XCTAssertTrue(draft.canCloseWithoutAsking)
+        XCTAssertEqual(service.sentDrafts.first?.to, ["anna@example.com", "bob@example.com"])
+        XCTAssertEqual(service.sentDrafts.first?.subject, "Hello")
+        XCTAssertEqual(model.undo.offer?.kind, .send(outboxID: 100, draftID: draft.id))
+        XCTAssertEqual(model.undo.offer?.label, "Sending…")
+
+        await model.perform(.undo)
+
+        XCTAssertEqual(service.cancelledSends, [100])
+        XCTAssertEqual(draft.phase, .editing)
+        XCTAssertEqual(draft.draft.subject, "Hello")
+        XCTAssertEqual(draft.draft.markdown, "Hi there\n\n-- \nGleb")
+        XCTAssertEqual(model.compose.takePendingOpen(), [draft.id], "the window opens again")
+        XCTAssertNil(model.undo.offer)
+        XCTAssertEqual(service.mainThreadCalls, 0)
+    }
+
+    /// The outbox line counts queued messages after a send.
+    func testOutboxLineAfterSend() async throws {
+        let service: FakeMailService = makeService()
+        let model: AppModel = await makeModel(service)
+        await model.perform(.compose)
+        let draft: ComposeModel = try onlyDraft(model)
+        draft.setAddresses(.to, "anna@example.com")
+        await draft.send()
+        await model.outbox.refresh(accounts: model.sidebar.accounts)
+        XCTAssertEqual(model.outbox.summary, "1 sending")
+    }
+
+    /// A failed send keeps the window open with the error.
+    func testSendFailureKeepsTheWindowOpen() async throws {
+        let service: FakeMailService = makeService()
+        service.failSend(with: ShideError.Invalid(message: "no SMTP server"))
+        let model: AppModel = await makeModel(service)
+        await model.perform(.compose)
+        let draft: ComposeModel = try onlyDraft(model)
+        draft.setAddresses(.to, "anna@example.com")
+
+        let outboxID: Int64? = await draft.send()
+
+        XCTAssertNil(outboxID)
+        XCTAssertEqual(draft.phase, .editing)
+        XCTAssertEqual(draft.sendError, "Could not send: no SMTP server")
+        XCTAssertNil(model.undo.offer)
+        XCTAssertFalse(draft.canCloseWithoutAsking, "the changed draft still asks before closing")
+    }
+
+    /// Malformed addresses or no recipients block sending with a visible error.
+    func testValidationBlocksSending() async throws {
+        let service: FakeMailService = makeService()
+        let model: AppModel = await makeModel(service)
+        await model.perform(.compose)
+        let draft: ComposeModel = try onlyDraft(model)
+
+        await draft.send()
+        XCTAssertEqual(draft.sendError, "Add at least one recipient.")
+
+        draft.setAddresses(.cc, "anna@example.com, nope")
+        XCTAssertEqual(draft.invalidEntries(in: .cc), ["nope"], "after a send attempt the last entry is judged too")
+        await draft.send()
+        XCTAssertEqual(draft.sendError, "Cc: not an address: nope")
+        XCTAssertTrue(service.sentDrafts.isEmpty)
+    }
+
+    /// Closing asks only when the draft changed; discarding then allows it.
+    func testCloseAsksOnlyForChangedDrafts() async throws {
+        let model: AppModel = await makeModel(makeService())
+        await model.perform(.compose)
+        let draft: ComposeModel = try onlyDraft(model)
+        XCTAssertTrue(draft.requestClose())
+
+        draft.setSubject("x")
+        XCTAssertFalse(draft.requestClose())
+        XCTAssertTrue(draft.isConfirmingDiscard)
+        draft.approveDiscard()
+        XCTAssertTrue(draft.requestClose())
+
+        model.compose.windowClosed(draft.id)
+        XCTAssertNil(model.compose.model(for: draft.id), "a discarded draft is forgotten")
+    }
+
+    // MARK: Preview
+
+    /// The preview renders once after a burst of edits, off the main thread.
+    func testPreviewIsDebouncedAndOffMain() async throws {
+        let service: FakeMailService = makeService()
+        let account: AccountInfo = try XCTUnwrap(try service.accounts().first)
+        let mainThreadCallsBefore: Int = service.mainThreadCalls  // the test's own setup call above
+        let compose: ComposeModel = ComposeModel(
+            draft: ComposeDraft(accountID: account.id),
+            accounts: [account],
+            initialFocus: .to,
+            service: service,
+            previewDebounce: .milliseconds(150)
+        )
+        compose.setMarkdown("a")
+        XCTAssertTrue(service.previewedMarkdown.isEmpty, "no preview while it is hidden")
+
+        compose.togglePreview()
+        await compose.previewTask?.value
+        XCTAssertEqual(service.previewedMarkdown, ["a"])
+
+        compose.setMarkdown("ab")
+        compose.setMarkdown("abc")
+        compose.setMarkdown("abcd")
+        await compose.previewTask?.value
+
+        XCTAssertEqual(service.previewedMarkdown, ["a", "abcd"], "one render after the burst")
+        XCTAssertEqual(compose.previewDocument, "<p>abcd</p>")
+        XCTAssertEqual(service.mainThreadCalls, mainThreadCallsBefore, "previews render off the main thread")
+    }
+
+    // MARK: Keys
+
+    /// `c`, `r` and `a` map to commands and are ignored while typing; Esc is not.
+    func testComposeKeysAndTyping() {
+        XCTAssertEqual(KeyCommandMonitor.command(characters: "c", modifiers: [], isTyping: false), .compose)
+        XCTAssertEqual(KeyCommandMonitor.command(characters: "r", modifiers: [], isTyping: false), .reply)
+        XCTAssertEqual(KeyCommandMonitor.command(characters: "a", modifiers: [], isTyping: false), .replyAll)
+        XCTAssertEqual(KeyCommandMonitor.command(characters: "f", modifiers: [], isTyping: false), .forward)
+        for key in ["c", "r", "a", "j", "e"] {
+            XCTAssertNil(KeyCommandMonitor.command(characters: key, modifiers: [], isTyping: true), key)
+        }
+        XCTAssertEqual(KeyCommandMonitor.command(characters: "\u{1B}", modifiers: [], isTyping: true), .clearSearch)
+        XCTAssertNil(KeyCommandMonitor.command(characters: "r", modifiers: [.command], isTyping: false))
+    }
+
+    // MARK: Details
+
+    /// Opening a message loads its header details with the body.
+    func testDetailsLoadWithTheBody() async {
+        let service: FakeMailService = makeService()
+        service.setDetails(
+            MessageDetailsInfo(
+                from: [Person(name: "Anna", email: "anna@example.com")],
+                to: [Person(name: "Me", email: "me@example.com"), Person(name: nil, email: "bob@example.com")],
+                cc: [Person(name: "Carl", email: "carl@example.com")],
+                subject: "Subject 2",
+                attachments: [AttachmentInfo(filename: "invoice.pdf", mime: "application/pdf", size: 188_416)],
+                mailboxId: inbox
+            ),
+            for: 2
+        )
+        let model: AppModel = await makeModel(service)
+
+        await model.open(2)
+
+        XCTAssertEqual(model.reader.details?.to.map(\.email), ["me@example.com", "bob@example.com"])
+        XCTAssertEqual(model.reader.details?.cc.first?.name, "Carl")
+        XCTAssertEqual(model.reader.details?.attachments.first?.filename, "invoice.pdf")
+        XCTAssertEqual(
+            AttachmentFormatting.meta(mime: "application/pdf", filename: "invoice.pdf", size: 188_416),
+            "PDF · \(AttachmentFormatting.size(188_416))"
+        )
+
+        await model.open(3)
+        XCTAssertEqual(model.reader.details?.subject, "Subject 3", "details follow the open message")
+    }
+}

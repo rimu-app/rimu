@@ -1,19 +1,45 @@
+import AppKit
 import SwiftUI
 
 /// Shide's type scale in SF Pro (the system font), after the Figma text styles.
+///
+/// Figma line heights (18 for 13 pt, 14 for 11 pt, 16 for 12 pt, 22 for 14
+/// and 17 pt) are applied by the views as fixed text frame heights.
 public enum Typography {
-    /// 17 semibold: the reading pane subject.
+    /// Title: Semibold 17/22, tracking -0.2. The reading pane subject.
     public static let title: Font = .system(size: 17, weight: .semibold)
-    /// 13 semibold: unread senders.
+    /// Headline: Semibold 13/18. Unread senders, the toolbar title.
     public static let headline: Font = .system(size: 13, weight: .semibold)
-    /// 13 medium: subjects in the list.
+    /// Body Medium: Medium 13/18. Unread subjects, the selected sidebar item, buttons.
     public static let bodyMedium: Font = .system(size: 13, weight: .medium)
-    /// 13 regular: default UI text.
+    /// Body: Regular 13/18. Default UI text.
     public static let body: Font = .system(size: 13)
-    /// 12 regular: previews and snippets.
+    /// Callout: Regular 12/16. Previews and snippets.
     public static let callout: Font = .system(size: 12)
-    /// 11 regular: dates, counts, the status line.
+    /// Caption: Regular 11/14, tracking 0.06. Dates, counts, the status line.
     public static let caption: Font = .system(size: 11)
-    /// 11 semibold: sidebar section titles.
+    /// Caption Medium: Medium 11/14, tracking 0.06. Keycaps, avatar initials.
+    public static let captionMedium: Font = .system(size: 11, weight: .medium)
+    /// Section: Semibold 11/14, tracking 0.3. Sidebar and list group headers (not uppercased).
     public static let section: Font = .system(size: 11, weight: .semibold)
+    /// Reading: Regular 14/22. Message bodies (the web view sets its own).
+    public static let reading: Font = .system(size: 14)
+
+    /// Tracking of Caption and Caption Medium.
+    public static let captionTracking: CGFloat = 0.06
+    /// Tracking of Section.
+    public static let sectionTracking: CGFloat = 0.3
+    /// Tracking of Title.
+    public static let titleTracking: CGFloat = -0.2
+}
+
+extension Typography {
+    /// The Markdown editor font: JetBrains Mono 13 when installed, else the
+    /// system monospaced font.
+    ///
+    /// - Returns: The font.
+    @MainActor
+    public static func markdownEditorFont() -> NSFont {
+        NSFont(name: "JetBrainsMono-Regular", size: 13) ?? .monospacedSystemFont(ofSize: 13, weight: .regular)
+    }
 }

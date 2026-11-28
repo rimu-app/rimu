@@ -32,11 +32,13 @@ public final class CIDSchemeHandler: NSObject, WKURLSchemeHandler {
     ///   - webView: The requesting web view.
     ///   - urlSchemeTask: The request to answer.
     public func webView(_ webView: WKWebView, start urlSchemeTask: any WKURLSchemeTask) {
-        guard let url = urlSchemeTask.request.url,
-            let contentID = CIDURL.contentID(from: url),
-            let messageID
-        else {
+        guard let url = urlSchemeTask.request.url, let contentID = CIDURL.contentID(from: url) else {
             urlSchemeTask.didFailWithError(URLError(.badURL))
+            return
+        }
+        guard let messageID else {
+            // A compose preview has no message, so it has no inline images.
+            urlSchemeTask.didFailWithError(URLError(.fileDoesNotExist))
             return
         }
         let key: ObjectIdentifier = ObjectIdentifier(urlSchemeTask)

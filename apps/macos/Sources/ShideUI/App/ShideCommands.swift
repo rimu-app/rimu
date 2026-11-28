@@ -1,10 +1,10 @@
 import SwiftUI
 
-/// Menu commands: Undo (Cmd+Z) and Sync Now (Cmd+R).
+/// Menu commands: New Message (Cmd+N), Undo (Cmd+Z) and Sync Now (Cmd+R).
 ///
 /// Single-key shortcuts (j, k, e, …) are handled by the main window, not the
 /// menu, so they never steal keys from text fields. A seam for the command
-/// palette and compose (Cmd+N) commands.
+/// palette.
 public struct ShideCommands: Commands {
     /// Opens the core; its model receives the commands.
     let launcher: AppLauncher
@@ -18,6 +18,13 @@ public struct ShideCommands: Commands {
 
     /// The Undo item (replacing Edit › Undo/Redo) and a Mailbox menu.
     public var body: some Commands {
+        CommandGroup(replacing: .newItem) {
+            Button("New Message") {
+                run(.compose)
+            }
+            .keyboardShortcut("n", modifiers: .command)
+            .disabled(!(launcher.model?.canPerform(.compose) ?? false))
+        }
         CommandGroup(replacing: .undoRedo) {
             Button(undoTitle) {
                 run(.undo)

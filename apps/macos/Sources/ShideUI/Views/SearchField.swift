@@ -1,45 +1,47 @@
 import SwiftUI
 
-/// The search field at the top of the window. `/` focuses it; Esc clears it.
+/// The Figma "Search" field: 32 high, radius 8, bg/inset, icon/search, a `/` keycap.
+/// `/` focuses it; Esc clears it.
 struct SearchField: View {
     /// The main window model.
     let model: AppModel
     /// The window's focus.
     var focus: FocusState<PaneFocus?>.Binding
 
-    /// Magnifier, text field, and a `/` hint or a clear button.
+    /// Search icon, text field, and a `/` keycap or a clear button.
     var body: some View {
-        HStack(spacing: 6) {
-            Image(systemName: "magnifyingglass")
-                .foregroundStyle(Palette.textTertiary)
-            TextField("Search mail", text: text)
+        HStack(spacing: 8) {
+            IconView(.search, color: Palette.textTertiary)
+            TextField("", text: text, prompt: Text("Search mail").foregroundStyle(Palette.textTertiary))
                 .textFieldStyle(.plain)
                 .font(Typography.body)
+                .foregroundStyle(Palette.textPrimary)
                 .focused(focus, equals: .search)
                 .onExitCommand {
                     Task { await model.clearSearch() }
                 }
+                .accessibilityLabel("Search mail")
             if model.searchText.isEmpty {
-                Text("/")
-                    .font(Typography.caption)
-                    .foregroundStyle(Palette.textTertiary)
-                    .frame(width: 16, height: 16)
-                    .overlay(RoundedRectangle(cornerRadius: 3).stroke(Palette.borderStrong, lineWidth: 0.5))
+                Keycap(text: "/")
                     .help("Press / to search")
             } else {
                 Button {
                     Task { await model.clearSearch() }
                 } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .foregroundStyle(Palette.textTertiary)
+                    IconView(.x, size: 16, color: Palette.textTertiary)
                 }
                 .buttonStyle(.plain)
                 .help("Clear search (Esc)")
+                .accessibilityLabel("Clear search")
             }
         }
-        .padding(.horizontal, 8)
-        .frame(minWidth: 240, idealWidth: 420, maxWidth: 520, minHeight: 26)
-        .background(Palette.inset, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+        .padding(.top, 6)
+        .padding(.bottom, 6)
+        .padding(.leading, 10)
+        .padding(.trailing, 8)
+        .frame(height: 32)
+        .frame(minWidth: 240, idealWidth: 560, maxWidth: 560)
+        .background(Palette.inset, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
     }
 
     /// The field text; edits go through the model's debounced search.

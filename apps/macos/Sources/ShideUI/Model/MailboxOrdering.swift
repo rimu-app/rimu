@@ -64,28 +64,26 @@ public enum MailboxOrdering {
         mailbox.kind == .inbox ? "Inbox" : leafName(of: mailbox.name)
     }
 
-    /// The SF Symbol for a mailbox.
+    /// The icon for a mailbox.
     ///
     /// - Parameter mailbox: The mailbox.
-    /// - Returns: A system image name.
-    public static func symbolName(of mailbox: MailboxInfo) -> String {
+    /// - Returns: An icon from the Figma set.
+    public static func icon(of mailbox: MailboxInfo) -> Icon {
         switch mailbox.kind {
         case .inbox:
-            return "tray"
+            return .inbox
         case .folder:
-            return isStarredLike(mailbox) ? "star" : "folder"
+            return isStarredLike(mailbox) ? .star : .folder
         case .sent:
-            return "paperplane"
+            return .send
         case .drafts:
-            return "doc"
-        case .archive:
-            return "archivebox"
-        case .all:
-            return "tray.full"
+            return .draft
+        case .archive, .all:
+            return .archive
         case .junk:
-            return "xmark.bin"
+            return .spam
         case .trash:
-            return "trash"
+            return .trash
         }
     }
 

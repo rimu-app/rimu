@@ -1,19 +1,21 @@
 import SwiftUI
 
-/// A thin green-blue-violet gradient line, the aurora flourish above the sync status.
+/// The aurora flourish above the sync status: 2 pt, radius 1, 70% opacity,
+/// green to blue to violet.
 public struct AuroraLine: View {
     /// Create the line.
     public init() {}
 
-    /// The one-and-a-half-point gradient bar.
+    /// The gradient bar.
     public var body: some View {
         LinearGradient(
             colors: [Palette.auroraGreen, Palette.auroraBlue, Palette.auroraViolet],
             startPoint: .leading,
             endPoint: .trailing
         )
-        .frame(height: 1.5)
-        .clipShape(Capsule())
+        .frame(height: 2)
+        .clipShape(RoundedRectangle(cornerRadius: 1))
+        .opacity(0.7)
         .accessibilityHidden(true)
     }
 }

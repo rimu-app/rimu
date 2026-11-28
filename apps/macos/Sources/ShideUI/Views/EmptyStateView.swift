@@ -2,8 +2,8 @@ import SwiftUI
 
 /// A quiet centred message for empty and error states.
 struct EmptyStateView: View {
-    /// The SF Symbol shown above the title.
-    let systemImage: String
+    /// The icon shown above the title.
+    let icon: Icon
     /// One short line.
     let title: String
     /// Optional detail; Markdown (for example `code`) is rendered.
@@ -12,21 +12,19 @@ struct EmptyStateView: View {
     /// Create the view.
     ///
     /// - Parameters:
-    ///   - systemImage: The SF Symbol.
+    ///   - icon: The icon.
     ///   - title: The headline.
     ///   - message: The detail, if any.
-    init(systemImage: String, title: String, message: String? = nil) {
-        self.systemImage = systemImage
+    init(icon: Icon, title: String, message: String? = nil) {
+        self.icon = icon
         self.title = title
         self.message = message
     }
 
-    /// Symbol, title and detail, centred in the available space.
+    /// Icon, title and detail, centred in the available space.
     var body: some View {
         VStack(spacing: 8) {
-            Image(systemName: systemImage)
-                .font(.system(size: 22, weight: .light))
-                .foregroundStyle(Palette.textTertiary)
+            IconView(icon, size: 24, color: Palette.textTertiary)
             Text(title)
                 .font(Typography.bodyMedium)
                 .foregroundStyle(Palette.textSecondary)

@@ -24,6 +24,10 @@ public enum KeyboardMap {
         case "s": return .toggleStar
         case "U": return .markUnread
         case "I": return .markRead
+        case "c": return .compose
+        case "r": return .reply
+        case "a": return .replyAll
+        case "f": return .forward
         case "/": return .focusSearch
         case escape: return .clearSearch
         default:

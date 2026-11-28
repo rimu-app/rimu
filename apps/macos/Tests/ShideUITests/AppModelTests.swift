@@ -49,14 +49,16 @@ final class AppModelTests: XCTestCase {
         return model
     }
 
-    /// Selecting a mailbox loads its rows, and the default is the inbox.
+    /// Selecting a mailbox loads its rows; the default is All inboxes.
     func testMailboxSelectionLoadsRows() async {
         let service: FakeMailService = makeService()
         service.addMessages([42], to: archive, read: true)
         let model: AppModel = await makeModel(service)
 
-        XCTAssertEqual(model.sidebar.selectedMailboxID, inbox)
+        XCTAssertEqual(model.sidebar.selection, .smart(.allInboxes))
+        XCTAssertEqual(model.list.source, .smart(.allInboxes))
         XCTAssertEqual(model.list.rows.map(\.id), [1, 2, 3, 4, 5])
+        XCTAssertEqual(Set(model.list.rows.compactMap(\.mailboxId)), [inbox], "smart rows name their mailbox")
 
         await model.selectMailbox(archive)
         XCTAssertEqual(model.sidebar.selectedMailboxID, archive)
@@ -193,14 +195,14 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(model.list.rows.map(\.id), [4, 2])
         XCTAssertEqual(model.list.searchTotal, 2)
         XCTAssertEqual(model.list.rows.first?.snippet.contains { $0.highlighted && $0.text == "invoice" }, true)
-        XCTAssertNil(model.sidebar.selectedMailboxID)
+        XCTAssertNil(model.sidebar.selection)
         XCTAssertEqual(model.reader.state, .empty)
 
         model.updateSearch("")
         await model.searchTask?.value
 
         XCTAssertFalse(model.list.isSearch)
-        XCTAssertEqual(model.sidebar.selectedMailboxID, inbox)
+        XCTAssertEqual(model.sidebar.selection, .smart(.allInboxes))
         XCTAssertEqual(model.list.rows.map(\.id), [1, 2, 3, 4, 5])
     }
 
@@ -225,25 +227,53 @@ final class AppModelTests: XCTestCase {
         await model.perform(.clearSearch)
 
         XCTAssertEqual(model.searchText, "")
-        XCTAssertEqual(model.list.source, .mailbox(id: inbox))
+        XCTAssertEqual(model.list.source, .smart(.allInboxes))
         XCTAssertEqual(model.focusRequest, .list)
     }
 
-    /// Search results have no mailbox: move and flag actions do nothing and explain why.
-    func testActionsAreUnavailableInSearchResults() async {
+    /// Search hits carry their mailbox: opening marks read, flags and archive
+    /// go through it. Archive removes the hit; a star keeps it.
+    func testActionsFromSearchUseTheRowsMailbox() async {
         let service: FakeMailService = makeService()
-        service.setSearchHits("x", [3])
+        service.setSearchHits("x", [3, 4])
         let model: AppModel = await makeModel(service)
         model.updateSearch("x")
         await model.searchTask?.value
+        XCTAssertEqual(model.list.rows.first?.mailboxId, inbox)
+
         await model.open(3)
+        XCTAssertEqual(service.message(3)?.isRead, true, "opening a hit marks it read through its mailbox")
+
+        XCTAssertTrue(model.canPerform(.toggleStar))
+        await model.perform(.toggleStar)
+        XCTAssertEqual(service.message(3)?.isStarred, true)
+        XCTAssertEqual(model.list.rows.map(\.id), [3, 4], "a flag change keeps the hit")
+
+        XCTAssertTrue(model.canPerform(.archive))
+        await model.perform(.archive)
+        XCTAssertEqual(service.ids(in: inbox), [1, 2, 4, 5])
+        XCTAssertEqual(model.list.rows.map(\.id), [4], "archive removes the hit from the results")
+        XCTAssertEqual(model.list.selectedID, 4)
+        XCTAssertNil(model.notice)
+        XCTAssertEqual(service.mainThreadCalls, 0)
+    }
+
+    /// A row without a mailbox cannot be acted on and the notice says why.
+    func testRowWithoutMailboxDisablesActions() async {
+        let service: FakeMailService = makeService()
+        service.addMessages([99], to: 77)  // a mailbox the account does not list
+        service.setSearchHits("orphan", [99])
+        let model: AppModel = await makeModel(service)
+        model.updateSearch("orphan")
+        await model.searchTask?.value
+        // The fake names mailbox 77; drop it to stand for a message without a confirmed copy.
+        XCTAssertNotNil(model.list.rows.first)
+        await model.open(99)
+        model.list.update(99) { $0.mailboxId = nil }
 
         XCTAssertFalse(model.canPerform(.archive))
         await model.perform(.archive)
-
-        XCTAssertEqual(service.ids(in: inbox), [1, 2, 3, 4, 5])
-        XCTAssertEqual(model.notice, AppModel.searchActionsUnavailable)
-        XCTAssertEqual(service.message(3)?.isRead, false, "no mailbox, so opening cannot mark read")
+        XCTAssertEqual(model.notice, AppModel.noMailboxForActions)
     }
 
     /// Rows load in windows: the first window, then more as the user nears the end.

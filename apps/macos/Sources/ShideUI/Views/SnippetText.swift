@@ -6,7 +6,7 @@ struct SnippetText: View {
     /// The excerpt pieces from the core.
     let parts: [SnippetPart]
 
-    /// The excerpt as one text run, highlighted pieces in semibold on a faint accent wash.
+    /// The excerpt as one text run, highlighted pieces in semibold on highlight/match.
     var body: some View {
         Text(Self.attributed(parts))
             .font(Typography.callout)
@@ -25,7 +25,7 @@ struct SnippetText: View {
                 // Explicit attribute keys: the key-path shorthand is not Sendable-clean.
                 piece[AttributeScopes.SwiftUIAttributes.FontAttribute.self] = .system(size: 12, weight: .semibold)
                 piece[AttributeScopes.SwiftUIAttributes.ForegroundColorAttribute.self] = Palette.textPrimary
-                piece[AttributeScopes.SwiftUIAttributes.BackgroundColorAttribute.self] = Palette.accent.opacity(0.16)
+                piece[AttributeScopes.SwiftUIAttributes.BackgroundColorAttribute.self] = Palette.highlightMatch
             }
             result.append(piece)
         }

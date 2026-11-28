@@ -37,6 +37,36 @@ public enum Palette {
     public static let auroraBlue: Color = dynamic(light: 0x3B9BD1, dark: 0x5BB6E6)
     /// Aurora violet, end of the aurora line.
     public static let auroraViolet: Color = dynamic(light: 0x8B7BD8, dark: 0xA99BEA)
+    /// bg/elevated: popovers and floating bars.
+    public static let elevated: Color = dynamic(light: 0xFFFFFF, dark: 0x1E2834)
+    /// bg/hover: rows under the pointer.
+    public static let hover: Color = dynamic(light: 0xEAF0F5, dark: 0x1A232E)
+    /// bg/selected-accent: accent-tinted selection.
+    public static let selectedAccent: Color = dynamic(light: 0xD3E6F1, dark: 0x1B3848)
+    /// text/accent: accent-coloured text.
+    public static let textAccent: Color = dynamic(light: 0x1B6A8F, dark: 0x7FCBEA)
+    /// accent/soft: faint accent fills.
+    public static let accentSoft: Color = dynamic(light: 0xD5E8F2, dark: 0x1B3848)
+    /// highlight/match: matched words in search snippets.
+    public static let highlightMatch: Color = dynamic(light: 0xC5ECDD, dark: 0x1E4A42)
+    /// status/danger: errors.
+    public static let danger: Color = dynamic(light: 0xB8485A, dark: 0xE48390)
+    /// icon/facet: the tinted facet of icons.
+    public static let iconFacet: Color = dynamic(light: 0xBBDAE9, dark: 0x24485D)
+    /// account/personal, account/work, account/oss: the account dots, cycled in account order.
+    public static let accountColors: [Color] = [
+        dynamic(light: 0x4A7BD0, dark: 0x86A8E8),
+        dynamic(light: 0x35967F, dark: 0x6CC7AC),
+        dynamic(light: 0x8A68C0, dark: 0xB9A0E4),
+    ]
+
+    /// The dot colour of the account at a position, cycling through `accountColors`.
+    ///
+    /// - Parameter index: The account's position in the sidebar.
+    /// - Returns: The colour.
+    public static func accountColor(at index: Int) -> Color {
+        accountColors[((index % accountColors.count) + accountColors.count) % accountColors.count]
+    }
 
     /// A colour that follows the system appearance.
     ///

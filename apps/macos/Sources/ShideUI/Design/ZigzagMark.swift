@@ -1,25 +1,34 @@
 import SwiftUI
 
 /// The unread mark: a small zigzag like a folded paper strip (a shide).
+///
+/// Figma "Unread mark": an 8x14 frame holding a 4x12 vector at (2, 1) with
+/// the path `M 3.5 0 L 0 4 L 4 7.5 L 0.5 12`, stroked 1.8 in accent/default
+/// with round joins and caps.
 public struct ZigzagShape: Shape {
     /// Create the shape.
     public init() {}
 
-    /// Draw a three-segment zigzag from top right to bottom left.
+    /// Draw the zigzag scaled from its 4x12 design box into `rect`.
     ///
     /// - Parameter rect: The bounds.
     /// - Returns: The open path, meant to be stroked.
     public func path(in rect: CGRect) -> Path {
+        let sx: CGFloat = rect.width / 4
+        let sy: CGFloat = rect.height / 12
+        func point(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+            CGPoint(x: rect.minX + x * sx, y: rect.minY + y * sy)
+        }
         var path: Path = Path()
-        path.move(to: CGPoint(x: rect.minX + rect.width * 0.75, y: rect.minY))
-        path.addLine(to: CGPoint(x: rect.minX + rect.width * 0.2, y: rect.minY + rect.height * 0.42))
-        path.addLine(to: CGPoint(x: rect.minX + rect.width * 0.8, y: rect.minY + rect.height * 0.58))
-        path.addLine(to: CGPoint(x: rect.minX + rect.width * 0.25, y: rect.maxY))
+        path.move(to: point(3.5, 0))
+        path.addLine(to: point(0, 4))
+        path.addLine(to: point(4, 7.5))
+        path.addLine(to: point(0.5, 12))
         return path
     }
 }
 
-/// The unread zigzag in the accent colour, sized for list rows.
+/// The unread zigzag in its 8x14 slot, as in list rows.
 public struct ZigzagMark: View {
     /// Create the mark.
     public init() {}
@@ -27,8 +36,9 @@ public struct ZigzagMark: View {
     /// The stroked zigzag.
     public var body: some View {
         ZigzagShape()
-            .stroke(Palette.accent, style: StrokeStyle(lineWidth: 1.5, lineCap: .square, lineJoin: .miter))
-            .frame(width: 6, height: 11)
+            .stroke(Palette.accent, style: StrokeStyle(lineWidth: 1.8, lineCap: .round, lineJoin: .round))
+            .frame(width: 4, height: 12)
+            .frame(width: 8, height: 14)
             .accessibilityLabel("Unread")
     }
 }

@@ -24,6 +24,14 @@ public enum MailCommand: CaseIterable, Equatable, Sendable {
     case undo
     /// Sync all accounts now (`Cmd+R`).
     case sync
+    /// Write a new message (`c`).
+    case compose
+    /// Reply to the open message (`r`).
+    case reply
+    /// Reply to everyone on the open message (`a`).
+    case replyAll
+    /// Forward the open message (`f`); not built yet.
+    case forward
 
     /// The shortcut as shown to the user.
     public var shortcutLabel: String {
@@ -39,17 +47,10 @@ public enum MailCommand: CaseIterable, Equatable, Sendable {
         case .clearSearch: return "Esc"
         case .undo: return "⌘Z"
         case .sync: return "⌘R"
-        }
-    }
-
-    /// Whether the command acts on the open message through its mailbox, and so
-    /// is unavailable for search results (which have no mailbox context yet).
-    public var needsMailboxContext: Bool {
-        switch self {
-        case .archive, .trash, .toggleStar, .markUnread, .markRead:
-            return true
-        case .next, .previous, .focusSearch, .clearSearch, .undo, .sync:
-            return false
+        case .compose: return "C"
+        case .reply: return "R"
+        case .replyAll: return "A"
+        case .forward: return "F"
         }
     }
 }

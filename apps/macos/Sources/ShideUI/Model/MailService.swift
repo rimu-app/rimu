@@ -112,4 +112,64 @@ public protocol MailService: AnyObject, Sendable {
     /// - Returns: What the round did.
     /// - Throws: `ShideError.Login`, `ShideError.Network` and others.
     func sync(accountId: Int64, password: String) throws -> SyncSummary
+
+    /// Header details of a message: people, attachments, the mailbox to act on.
+    ///
+    /// - Parameter messageId: The message.
+    /// - Returns: The details.
+    /// - Throws: `ShideError.NotFound` when the message is gone.
+    func messageDetails(messageId: UInt64) throws -> MessageDetailsInfo
+
+    /// Prepare a reply draft: recipients, `Re:` subject and the quoted original.
+    ///
+    /// - Parameters:
+    ///   - messageId: The message replied to.
+    ///   - replyAll: Whether to include the other recipients.
+    /// - Returns: The draft, its body starting with two blank lines above the quote.
+    /// - Throws: `ShideError.NotFound` when the message is gone.
+    func replyDraft(messageId: UInt64, replyAll: Bool) throws -> DraftInfo
+
+    /// Render Markdown as a complete, CSP-wrapped HTML document for the live preview.
+    ///
+    /// - Parameter markdown: The draft body.
+    /// - Returns: The document.
+    func previewMarkdown(markdown: String) -> String
+
+    /// Queue a message for sending; the next sync after the undo window sends it.
+    ///
+    /// - Parameter draft: The message.
+    /// - Returns: The outbox id for `cancelSend(outboxId:)`.
+    /// - Throws: `ShideError.Invalid` for a draft the core refuses, others on failure.
+    func send(draft: DraftInfo) throws -> Int64
+
+    /// Take a message back out of the outbox.
+    ///
+    /// - Parameter outboxId: The id `send(draft:)` returned.
+    /// - Returns: `true` when cancelled, `false` when it was already sent.
+    /// - Throws: `ShideError` on failure.
+    func cancelSend(outboxId: Int64) throws -> Bool
+
+    /// The outbox of an account, oldest first.
+    ///
+    /// - Parameter accountId: The account.
+    /// - Returns: The entries.
+    /// - Throws: `ShideError` when the store fails.
+    func outbox(accountId: Int64) throws -> [OutboxEntry]
+
+    /// The unified smart mailboxes (All inboxes, Starred, Drafts, Sent, Archive,
+    /// Spam, Trash) with counts across accounts, in sidebar order.
+    ///
+    /// - Returns: The smart mailboxes.
+    /// - Throws: `ShideError` when the store fails.
+    func smartMailboxes() throws -> [SmartMailboxInfo]
+
+    /// One window of a smart mailbox, newest first; each row names its mailbox.
+    ///
+    /// - Parameters:
+    ///   - kind: The smart mailbox.
+    ///   - offset: Rows to skip.
+    ///   - limit: Rows to return at most.
+    /// - Returns: The rows of the window.
+    /// - Throws: `ShideError` when the store fails.
+    func smartMessages(kind: SmartMailbox, offset: UInt32, limit: UInt32) throws -> [MessageRow]
 }

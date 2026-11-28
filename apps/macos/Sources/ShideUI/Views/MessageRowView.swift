@@ -1,39 +1,56 @@
 import ShideCore
 import SwiftUI
 
-/// One message in the list: sender, subject, preview or snippet, date and marks.
+/// One message in the list, after the Figma "Message row": 76 high, radius 8,
+/// padding 10/12, three lines 2 apart. Selected rows get bg/selected and a
+/// 2 pt accent bar on the left edge.
 struct MessageRowView: View {
     /// The message.
     let row: MessageRow
     /// Whether this row is open in the reading pane.
     let isSelected: Bool
+    /// The account's position for its dot, or `nil` to hide the dot (one account).
+    let accountIndex: Int?
 
-    /// Three lines with a left accent bar when selected.
+    /// Whether the pointer is over the row.
+    @State private var hovering: Bool = false
+
+    /// Top line, subject and preview (or search snippet).
     var body: some View {
-        HStack(spacing: 0) {
-            Rectangle()
-                .fill(isSelected ? Palette.accent : Color.clear)
-                .frame(width: 3)
-            VStack(alignment: .leading, spacing: 2) {
-                topLine
-                Text(MessageFormatting.subject(of: row))
-                    .font(row.isRead ? Typography.body : Typography.bodyMedium)
-                    .foregroundStyle(Palette.textPrimary)
-                    .lineLimit(1)
-                excerpt
-            }
-            .padding(.vertical, 8)
-            .padding(.leading, 9)
-            .padding(.trailing, 12)
+        VStack(alignment: .leading, spacing: 2) {
+            topLine
+            Text(MessageFormatting.subject(of: row))
+                .font(row.isRead ? Typography.body : Typography.bodyMedium)
+                .foregroundStyle(Palette.textPrimary)
+                .lineLimit(1)
+                .frame(height: 18)
+            excerpt
         }
-        .background(isSelected ? Palette.selected : Color.clear)
-        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+        .padding(.vertical, 10)
+        .padding(.horizontal, 12)
+        .frame(maxWidth: .infinity, minHeight: 76, alignment: .topLeading)
+        .background(background, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .overlay(alignment: .leading) {
+            if isSelected {
+                Rectangle().fill(Palette.accent).frame(width: 2)
+            }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
         .contentShape(Rectangle())
+        .onHover { hovering = $0 }
         .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .accessibilityAddTraits(isSelected ? [.isSelected, .isButton] : [.isButton])
     }
 
-    /// Unread zigzag, sender, attachment and star marks, and the date.
+    /// bg/selected when selected, bg/hover under the pointer.
+    private var background: Color {
+        if isSelected {
+            return Palette.selected
+        }
+        return hovering ? Palette.hover : Color.clear
+    }
+
+    /// Unread zigzag, sender, star, attachment, account dot and time.
     private var topLine: some View {
         HStack(spacing: 6) {
             if !row.isRead {
@@ -43,24 +60,27 @@ struct MessageRowView: View {
                 .font(row.isRead ? Typography.body : Typography.headline)
                 .foregroundStyle(Palette.textPrimary)
                 .lineLimit(1)
-            Spacer(minLength: 8)
+                .frame(height: 18)
+            Spacer(minLength: 6)
+            if row.isStarred {
+                IconView(.star, size: 12, color: Palette.warning, facetColor: Palette.warning.opacity(0.35))
+                    .accessibilityLabel("Starred")
+            }
             if row.hasAttachments {
-                Image(systemName: "paperclip")
-                    .font(Typography.caption)
-                    .foregroundStyle(Palette.textTertiary)
+                IconView(.paperclip, size: 12, color: Palette.textTertiary)
                     .accessibilityLabel("Has attachments")
             }
-            if row.isStarred {
-                Image(systemName: "star.fill")
-                    .font(Typography.caption)
-                    .foregroundStyle(Palette.warning)
-                    .accessibilityLabel("Starred")
+            if let accountIndex {
+                AccountDot(index: accountIndex)
             }
             Text(MessageFormatting.listDate(row.date))
                 .font(Typography.caption)
+                .tracking(Typography.captionTracking)
                 .monospacedDigit()
                 .foregroundStyle(Palette.textTertiary)
+                .frame(height: 14)
         }
+        .frame(height: 18)
     }
 
     /// The highlighted search snippet when there is one, else the body preview.
@@ -71,9 +91,11 @@ struct MessageRowView: View {
                 .font(Typography.callout)
                 .foregroundStyle(Palette.textSecondary)
                 .lineLimit(1)
+                .frame(height: 16)
         } else {
             SnippetText(parts: row.snippet)
-                .lineLimit(2)
+                .lineLimit(1)
+                .frame(height: 16)
         }
     }
 }

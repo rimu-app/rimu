@@ -45,7 +45,7 @@ final class MailboxOrderingTests: XCTestCase {
         let ranks: Set<Int> = Set(kinds.map { MailboxOrdering.rank(of: mailbox(1, "x", $0)) })
         XCTAssertEqual(ranks.count, kinds.count)
         for kind in kinds {
-            XCTAssertFalse(MailboxOrdering.symbolName(of: mailbox(1, "x", kind)).isEmpty)
+            XCTAssertFalse(MailboxOrdering.icon(of: mailbox(1, "x", kind)).geometry.lines.paths.isEmpty)
         }
     }
 

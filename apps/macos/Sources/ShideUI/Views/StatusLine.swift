@@ -1,40 +1,82 @@
 import SwiftUI
 
-/// The quiet sync status at the bottom of the sidebar, under an aurora line.
+/// The bottom of the sidebar: the aurora line, then the Figma "Sync status"
+/// row (26 high, padding 6/8, a 6 pt dot, gap 6, Caption text), then a quiet
+/// outbox line when mail is waiting or failed.
 struct StatusLine: View {
-    /// The status to show.
+    /// The sync status.
     let status: SyncStatus
+    /// The outbox summary ("1 sending · 1 failed"), if any.
+    let outboxSummary: String?
+    /// The failures with their errors, for the hover text.
+    let outboxDetail: String?
+    /// Whether any outbox entry failed (drawn in the danger colour).
+    let outboxHasFailures: Bool
 
-    /// The aurora line, a small state dot and the status text.
+    /// Aurora line, sync row and outbox row.
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 1) {
             AuroraLine()
-            HStack(spacing: 6) {
-                Circle()
-                    .fill(dotColor)
-                    .frame(width: 6, height: 6)
-                Text(status.text)
-                    .font(Typography.caption)
-                    .foregroundStyle(status.isFailure ? Palette.warning : Palette.textTertiary)
-                    .lineLimit(2)
-                    .truncationMode(.tail)
-                    .help(status.text)
+            row(dot: dotColor, text: status.text, color: Palette.textTertiary)
+                .help(status.text)
+            if let outboxSummary {
+                HStack(spacing: 6) {
+                    IconView(.outbox, size: 12, color: outboxHasFailures ? Palette.danger : Palette.textTertiary)
+                        .frame(width: 6)
+                    Text(outboxSummary)
+                        .font(Typography.caption)
+                        .tracking(Typography.captionTracking)
+                        .foregroundStyle(outboxHasFailures ? Palette.danger : Palette.textTertiary)
+                        .lineLimit(1)
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 6)
+                .frame(height: 26)
+                .help(outboxDetail ?? outboxSummary)
             }
         }
-        .padding(.horizontal, 12)
-        .padding(.bottom, 10)
         .accessibilityElement(children: .combine)
     }
 
-    /// Green when idle, accent while syncing, warning after a failure.
+    /// One status row.
+    ///
+    /// - Parameters:
+    ///   - dot: The dot colour.
+    ///   - text: The text.
+    ///   - color: The text colour.
+    /// - Returns: The row.
+    private func row(dot: Color, text: String, color: Color) -> some View {
+        HStack(spacing: 6) {
+            Circle()
+                .fill(dot)
+                .frame(width: 6, height: 6)
+            Text(text)
+                .font(Typography.caption)
+                .tracking(Typography.captionTracking)
+                .foregroundStyle(color)
+                .lineLimit(1)
+                .truncationMode(.tail)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+        .frame(height: 26)
+    }
+
+    /// status/success when idle, accent while syncing, warning or danger after a failure.
     private var dotColor: Color {
         switch status {
         case .idle:
             return Palette.success
         case .syncing:
             return Palette.accent
-        case .failed:
-            return Palette.warning
+        case .failed(let failure):
+            switch failure {
+            case .offline:
+                return Palette.warning
+            case .signIn, .missingPassword, .other:
+                return Palette.danger
+            }
         }
     }
 }

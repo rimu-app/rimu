@@ -1,14 +1,29 @@
+import AppKit
 import SwiftUI
 
-/// The three-pane main window: sidebar, message list and reading pane, with
-/// the search field on top and the Gmail keyboard shortcuts.
+/// The main window, laid out as in the Figma "Main window" frame: the
+/// sidebar (232 wide, collapsible), then the toolbar over the message list
+/// (380 wide) and the reading pane. Columns resize by dragging their right
+/// edges. The window's title bar is hidden; the traffic lights sit in the
+/// sidebar's 52 pt title bar row.
 public struct MainWindow: View {
+    /// Sidebar width limits; 232 is the design width.
+    static let sidebarWidths: ClosedRange<CGFloat> = 200...320
+    /// Message list width limits; 380 is the design width.
+    static let listWidths: ClosedRange<CGFloat> = 280...560
+
     /// The window model.
     let model: AppModel
     /// Which pane has the keyboard.
     @FocusState private var focus: PaneFocus?
-    /// Which columns are visible; the sidebar can be collapsed.
-    @State private var columns: NavigationSplitViewVisibility = .all
+    /// Whether the sidebar is shown.
+    @State private var sidebarVisible: Bool = true
+    /// The sidebar width.
+    @State private var sidebarWidth: CGFloat = 232
+    /// The message list width.
+    @State private var listWidth: CGFloat = 380
+    /// Opens compose windows.
+    @Environment(\.openWindow) private var openWindow: OpenWindowAction
 
     /// Create the window content.
     ///
@@ -17,22 +32,34 @@ public struct MainWindow: View {
         self.model = model
     }
 
-    /// The split view with toolbar, undo bar and key handling.
+    /// Sidebar, toolbar, list and reading pane, with the undo bar and key handling.
     public var body: some View {
-        NavigationSplitView(columnVisibility: $columns) {
-            SidebarView(model: model)
-                .navigationSplitViewColumnWidth(min: 180, ideal: 220, max: 320)
-        } content: {
-            MessageListView(model: model, focus: $focus)
-                .navigationSplitViewColumnWidth(min: 280, ideal: 360, max: 560)
-        } detail: {
-            ReadingPaneView(model: model)
-        }
-        .toolbar {
-            ToolbarItem(placement: .principal) {
-                SearchField(model: model, focus: $focus)
+        HStack(spacing: 0) {
+            if sidebarVisible {
+                SidebarView(model: model, onCollapse: toggleSidebar)
+                    .frame(width: sidebarWidth)
+                    .overlay(alignment: .trailing) {
+                        ResizeHandle(width: $sidebarWidth, range: Self.sidebarWidths)
+                            .offset(x: 3)
+                    }
+                    .transition(.move(edge: .leading))
+            }
+            VStack(spacing: 0) {
+                MainToolbar(model: model, focus: $focus, sidebarHidden: !sidebarVisible, onShowSidebar: toggleSidebar)
+                HStack(spacing: 0) {
+                    MessageListView(model: model, focus: $focus)
+                        .frame(width: listWidth)
+                        .overlay(alignment: .trailing) {
+                            ResizeHandle(width: $listWidth, range: Self.listWidths)
+                                .offset(x: 3)
+                        }
+                    ReadingPaneView(model: model)
+                }
             }
         }
+        .ignoresSafeArea(.container, edges: .top)
+        .background(Palette.window)
+        .background(WindowReader { window in window?.isMovableByWindowBackground = true })
         .overlay(alignment: .bottom) {
             UndoBar(model: model)
         }
@@ -40,6 +67,24 @@ public struct MainWindow: View {
         .defaultFocus($focus, .list)
         .onChange(of: model.focusRequest) { _, request in
             applyFocusRequest(request)
+        }
+        .onChange(of: model.compose.pendingOpen) { _, _ in
+            openPendingComposeWindows()
+        }
+        .onAppear(perform: openPendingComposeWindows)
+    }
+
+    /// Show or hide the sidebar.
+    private func toggleSidebar() {
+        withAnimation(.easeOut(duration: 0.18)) {
+            sidebarVisible.toggle()
+        }
+    }
+
+    /// Open the compose windows the model asked for.
+    private func openPendingComposeWindows() {
+        for id in model.compose.takePendingOpen() {
+            openWindow(value: id)
         }
     }
 

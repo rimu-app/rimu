@@ -1,0 +1,320 @@
+import Foundation
+import Observation
+import ShideCore
+
+/// Where a compose window stands.
+public enum ComposePhase: Equatable, Sendable {
+    /// Being written.
+    case editing
+    /// `send` is running.
+    case sending
+    /// Queued in the outbox; the window closes and an undo is offered.
+    case sent(outboxID: Int64)
+}
+
+/// The address fields of compose.
+public enum AddressField: CaseIterable, Sendable {
+    /// `To`.
+    case to
+    /// `Cc`.
+    case cc
+    /// `Bcc`.
+    case bcc
+}
+
+/// Which field gets the cursor when a compose window opens.
+public enum ComposeFocus: Equatable, Sendable {
+    /// The `To` field (new messages).
+    case to
+    /// The body, at its very start (replies: above the quote).
+    case body
+}
+
+/// One compose window's state: the draft, validation, live preview and sending.
+@MainActor
+@Observable
+public final class ComposeModel: Identifiable {
+    /// The default delay between typing and re-rendering the preview.
+    public static let defaultPreviewDebounce: Duration = .milliseconds(150)
+
+    /// Identifies the window (`WindowGroup(for: UUID.self)`).
+    public let id: UUID
+    /// Accounts that can send, for the From picker.
+    public let accounts: [AccountInfo]
+    /// Where the cursor starts.
+    public let initialFocus: ComposeFocus
+    /// The draft as the window opened, to tell whether anything was typed.
+    public let initialDraft: ComposeDraft
+
+    /// The draft being written.
+    public private(set) var draft: ComposeDraft
+    /// Whether the side-by-side preview is shown.
+    public private(set) var showsPreview: Bool = false
+    /// The last rendered preview document.
+    public private(set) var previewDocument: String?
+    /// Where the window stands.
+    public private(set) var phase: ComposePhase = .editing
+    /// Why the last send failed, shown in the window.
+    public private(set) var sendError: String?
+    /// Whether the user tried to send; from then on every entry is validated.
+    public private(set) var sendAttempted: Bool = false
+    /// Whether the user confirmed discarding the draft.
+    public private(set) var discardApproved: Bool = false
+    /// Whether the discard confirmation is showing.
+    public var isConfirmingDiscard: Bool = false
+
+    /// The mail core.
+    @ObservationIgnored private let service: MailService
+    /// Delay before the preview re-renders.
+    @ObservationIgnored private let previewDebounce: Duration
+    /// The pending preview render; exposed so tests can await it.
+    @ObservationIgnored public private(set) var previewTask: Task<Void, Never>?
+    /// Called on the main actor after the core queued the message.
+    @ObservationIgnored var onSent: (@MainActor (ComposeModel, Int64) -> Void)?
+
+    /// Create a compose model.
+    ///
+    /// - Parameters:
+    ///   - draft: The starting draft.
+    ///   - accounts: Accounts for the From picker.
+    ///   - initialFocus: Where the cursor starts.
+    ///   - service: The mail core.
+    ///   - previewDebounce: Delay before the preview re-renders.
+    public init(
+        draft: ComposeDraft,
+        accounts: [AccountInfo],
+        initialFocus: ComposeFocus,
+        service: MailService,
+        previewDebounce: Duration = ComposeModel.defaultPreviewDebounce
+    ) {
+        self.id = UUID()
+        self.draft = draft
+        self.initialDraft = draft
+        self.accounts = accounts
+        self.initialFocus = initialFocus
+        self.service = service
+        self.previewDebounce = previewDebounce
+    }
+
+    // MARK: Editing
+
+    /// Whether nothing was changed since the window opened.
+    public var isUntouched: Bool {
+        draft == initialDraft
+    }
+
+    /// Whether the window may close without asking: untouched, confirmed, or sent.
+    public var canCloseWithoutAsking: Bool {
+        switch phase {
+        case .editing:
+            return isUntouched || discardApproved
+        case .sending, .sent:
+            return true
+        }
+    }
+
+    /// The sending account.
+    public var account: AccountInfo? {
+        accounts.first { $0.id == draft.accountID }
+    }
+
+    /// The window title: the subject, or "New Message".
+    public var title: String {
+        draft.subject.isEmpty ? "New Message" : draft.subject
+    }
+
+    /// Change an address field.
+    ///
+    /// - Parameters:
+    ///   - field: Which field.
+    ///   - text: Its new text.
+    public func setAddresses(_ field: AddressField, _ text: String) {
+        switch field {
+        case .to:
+            draft.to = text
+        case .cc:
+            draft.cc = text
+        case .bcc:
+            draft.bcc = text
+        }
+        sendError = nil
+    }
+
+    /// The text of an address field.
+    ///
+    /// - Parameter field: Which field.
+    /// - Returns: The text as typed.
+    public func addresses(_ field: AddressField) -> String {
+        switch field {
+        case .to:
+            return draft.to
+        case .cc:
+            return draft.cc
+        case .bcc:
+            return draft.bcc
+        }
+    }
+
+    /// Entries of a field that are not addresses. While typing, the entry
+    /// being typed is not judged until a separator follows it or the user sends.
+    ///
+    /// - Parameter field: Which field.
+    /// - Returns: The invalid entries.
+    public func invalidEntries(in field: AddressField) -> [String] {
+        AddressList.parse(addresses(field), includeTrailing: sendAttempted).invalid
+    }
+
+    /// Change the subject.
+    ///
+    /// - Parameter subject: The new subject.
+    public func setSubject(_ subject: String) {
+        draft.subject = subject
+    }
+
+    /// Change the body and schedule a preview render.
+    ///
+    /// - Parameter markdown: The new body.
+    public func setMarkdown(_ markdown: String) {
+        guard markdown != draft.markdown else {
+            return
+        }
+        draft.markdown = markdown
+        schedulePreview()
+    }
+
+    /// Switch the sending account; an untouched signature is swapped for the new account's.
+    ///
+    /// - Parameter accountID: The new account.
+    public func setAccount(_ accountID: Int64) {
+        guard accountID != draft.accountID, let new = accounts.first(where: { $0.id == accountID }) else {
+            return
+        }
+        let oldBlock: String = ComposeDraft.signatureBlock(account?.signature ?? "")
+        let newBlock: String = ComposeDraft.signatureBlock(new.signature)
+        if draft.inReplyTo == nil, !oldBlock.isEmpty, draft.markdown.hasSuffix(oldBlock) {
+            setMarkdown(String(draft.markdown.dropLast(oldBlock.count)) + newBlock)
+        } else if draft.inReplyTo == nil, oldBlock.isEmpty, !newBlock.isEmpty {
+            setMarkdown(draft.markdown + newBlock)
+        }
+        draft.accountID = accountID
+    }
+
+    // MARK: Preview
+
+    /// Show or hide the live preview; showing renders it at once.
+    public func togglePreview() {
+        showsPreview.toggle()
+        if showsPreview {
+            schedulePreview(immediately: true)
+        } else {
+            previewTask?.cancel()
+        }
+    }
+
+    /// Render the preview after the debounce (only while it is shown).
+    ///
+    /// - Parameter immediately: Skip the debounce.
+    private func schedulePreview(immediately: Bool = false) {
+        guard showsPreview else {
+            return
+        }
+        previewTask?.cancel()
+        let delay: Duration = immediately ? .zero : previewDebounce
+        let service: MailService = self.service
+        previewTask = Task { @MainActor [weak self] in
+            do {
+                try await Task.sleep(for: delay)
+            } catch {
+                return
+            }
+            guard let markdown = self?.draft.markdown else {
+                return
+            }
+            let document: String? = try? await Background.run { service.previewMarkdown(markdown: markdown) }
+            guard !Task.isCancelled, let self, let document else {
+                return
+            }
+            self.previewDocument = document
+        }
+    }
+
+    // MARK: Sending and closing
+
+    /// Validate and queue the message off the main thread.
+    ///
+    /// On success the phase becomes `.sent` (the window closes) and `onSent`
+    /// runs; on failure the error is kept and the window stays open.
+    ///
+    /// - Returns: The outbox id, or `nil` when validation or sending failed.
+    @discardableResult
+    public func send() async -> Int64? {
+        guard phase == .editing else {
+            return nil
+        }
+        sendAttempted = true
+        if let problem = validationProblem() {
+            sendError = problem
+            return nil
+        }
+        sendError = nil
+        phase = .sending
+        let info: DraftInfo = draft.info()
+        let service: MailService = self.service
+        do {
+            let outboxID: Int64 = try await Background.run { try service.send(draft: info) }
+            phase = .sent(outboxID: outboxID)
+            onSent?(self, outboxID)
+            return outboxID
+        } catch {
+            phase = .editing
+            sendError = "Could not send: \(ErrorText.describe(error))"
+            return nil
+        }
+    }
+
+    /// Return to editing after the send was undone; the draft is kept.
+    public func reopenAfterUndo() {
+        phase = .editing
+        discardApproved = false
+        isConfirmingDiscard = false
+    }
+
+    /// Ask to close: returns `true` when the window may close now, otherwise
+    /// shows the discard confirmation.
+    ///
+    /// - Returns: Whether to close without asking.
+    public func requestClose() -> Bool {
+        if canCloseWithoutAsking {
+            return true
+        }
+        isConfirmingDiscard = true
+        return false
+    }
+
+    /// The user confirmed discarding the draft.
+    public func approveDiscard() {
+        discardApproved = true
+        isConfirmingDiscard = false
+    }
+
+    /// Why the draft cannot be sent, if it cannot.
+    ///
+    /// - Returns: A short message, or `nil` when it can be sent.
+    func validationProblem() -> String? {
+        let fields: [(String, AddressField)] = [("To", .to), ("Cc", .cc), ("Bcc", .bcc)]
+        for (name, field) in fields {
+            let invalid: [String] = AddressList.parse(addresses(field)).invalid
+            if !invalid.isEmpty {
+                return "\(name): not an address: \(invalid.joined(separator: ", "))"
+            }
+        }
+        let recipients: Int = AddressField.allCases.reduce(0) { $0 + AddressList.parse(addresses($1)).addresses.count }
+        if recipients == 0 {
+            return "Add at least one recipient."
+        }
+        if account == nil {
+            return "Choose an account to send from."
+        }
+        return nil
+    }
+}

@@ -9,8 +9,9 @@ import WebKit
 struct MessageWebView: NSViewRepresentable {
     /// The sanitized HTML document from the core.
     let document: String
-    /// The message the document belongs to (for inline images).
-    let messageID: UInt64
+    /// The message the document belongs to (for inline images); `nil` for a
+    /// compose preview, whose `shide-cid:` requests are answered "not found".
+    let messageID: UInt64?
     /// Loads inline images off the main thread.
     let loader: CIDSchemeHandler.Loader
 
@@ -63,7 +64,7 @@ struct MessageWebView: NSViewRepresentable {
         /// Applies the navigation policy.
         let navigationGuard: NavigationGuard
         /// The message id and document last loaded.
-        private var loaded: (messageID: UInt64, document: String)?
+        private var loaded: (messageID: UInt64?, document: String)?
 
         /// Create a coordinator.
         ///
@@ -81,7 +82,7 @@ struct MessageWebView: NSViewRepresentable {
         ///   - document: The HTML document.
         ///   - messageID: Its message.
         ///   - webView: The web view to load into.
-        func load(document: String, messageID: UInt64, into webView: WKWebView) {
+        func load(document: String, messageID: UInt64?, into webView: WKWebView) {
             if let loaded, loaded.messageID == messageID, loaded.document == document {
                 return
             }

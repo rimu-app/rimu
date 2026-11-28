@@ -32,6 +32,9 @@ public final class ReaderModel {
     public private(set) var state: ReaderState = .empty
     /// Messages the user allowed to load remote content, this session only.
     public private(set) var remoteAllowed: Set<UInt64> = []
+    /// Header details (people, attachments) of the shown message, once loaded;
+    /// `nil` while loading or when they could not be read.
+    public private(set) var details: MessageDetailsInfo?
 
     /// The mail core.
     @ObservationIgnored private let service: MailService
@@ -56,7 +59,8 @@ public final class ReaderModel {
     /// - Parameter row: The message.
     public func show(_ row: MessageRow) async {
         state = .loading(row)
-        await render(row)
+        details = nil
+        await render(row, withDetails: true)
     }
 
     /// Allow remote content for the shown message and render it again.
@@ -65,7 +69,7 @@ public final class ReaderModel {
             return
         }
         remoteAllowed.insert(row.id)
-        await render(row)
+        await render(row, withDetails: false)
     }
 
     /// Update the header data (flags) of the shown message without re-rendering.
@@ -87,21 +91,30 @@ public final class ReaderModel {
     /// Show nothing.
     public func clear() {
         state = .empty
+        details = nil
     }
 
-    /// Render a message off the main thread and publish the result if it is still wanted.
+    /// Render a message (and load its details) off the main thread and publish
+    /// the result if it is still wanted. A details failure does not fail the body.
     ///
-    /// - Parameter row: The message.
-    private func render(_ row: MessageRow) async {
+    /// - Parameters:
+    ///   - row: The message.
+    ///   - withDetails: Whether to load the header details too.
+    private func render(_ row: MessageRow, withDetails: Bool) async {
         let service: MailService = self.service
         let allowRemote: Bool = remoteAllowed.contains(row.id)
         let id: UInt64 = row.id
         do {
-            let body: RenderedBody = try await Background.run {
-                try service.renderMessage(messageId: id, allowRemote: allowRemote)
+            let (body, loadedDetails): (RenderedBody, MessageDetailsInfo?) = try await Background.run {
+                let body: RenderedBody = try service.renderMessage(messageId: id, allowRemote: allowRemote)
+                let details: MessageDetailsInfo? = withDetails ? try? service.messageDetails(messageId: id) : nil
+                return (body, details)
             }
             guard state.row?.id == id else {
                 return
+            }
+            if withDetails {
+                details = loadedDetails
             }
             state = .loaded(state.row ?? row, body)
         } catch {

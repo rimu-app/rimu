@@ -23,7 +23,7 @@ public struct RootView: View {
             case .ready(let model):
                 MainWindow(model: model)
             case .failed(let reason):
-                EmptyStateView(systemImage: "exclamationmark.triangle", title: "Shide could not start", message: reason)
+                EmptyStateView(icon: .alert, title: "Shide could not start", message: reason)
             }
         }
         .frame(minWidth: 900, minHeight: 560)

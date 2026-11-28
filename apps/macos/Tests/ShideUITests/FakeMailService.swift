@@ -27,6 +27,21 @@ final class FakeMailService: MailService, @unchecked Sendable {
     private var searchHits: [String: [UInt64]] = [:]
     /// Errors to throw from `sync`, by account id.
     private var syncErrors: [Int64: Error] = [:]
+    /// Header details by message id (defaults are made up when absent).
+    private var detailsByID: [UInt64: MessageDetailsInfo] = [:]
+    /// The error `send` throws, if set.
+    private var sendError: Error?
+    /// The outbox, all accounts.
+    private var outboxEntries: [(account: Int64, entry: OutboxEntry)] = []
+    /// The next outbox id.
+    private var nextOutboxID: Int64 = 100
+
+    /// Drafts received by `send`, in order.
+    private(set) var sentDrafts: [DraftInfo] = []
+    /// Outbox ids passed to `cancelSend`.
+    private(set) var cancelledSends: [Int64] = []
+    /// Markdown received by `previewMarkdown`, in order.
+    private(set) var previewedMarkdown: [String] = []
 
     /// Bridge calls made on the main thread (should stay zero).
     private(set) var mainThreadCalls: Int = 0
@@ -43,9 +58,12 @@ final class FakeMailService: MailService, @unchecked Sendable {
     ///   - id: Account id.
     ///   - email: Address.
     ///   - canSync: Whether it has a server.
-    func addAccount(id: Int64, email: String, canSync: Bool = true) {
+    ///   - displayName: The display name.
+    ///   - signature: The signature in Markdown.
+    func addAccount(id: Int64, email: String, canSync: Bool = true, displayName: String = "", signature: String = "") {
         locked {
-            accountList.append(AccountInfo(id: id, email: email, displayName: "", signature: "", canSync: canSync))
+            accountList.append(
+                AccountInfo(id: id, email: email, displayName: displayName, signature: signature, canSync: canSync))
         }
     }
 
@@ -86,6 +104,22 @@ final class FakeMailService: MailService, @unchecked Sendable {
     ///   - ids: The hits, best first.
     func setSearchHits(_ query: String, _ ids: [UInt64]) {
         locked { searchHits[query] = ids }
+    }
+
+    /// Set the header details of a message.
+    ///
+    /// - Parameters:
+    ///   - details: The details.
+    ///   - id: The message.
+    func setDetails(_ details: MessageDetailsInfo, for id: UInt64) {
+        locked { detailsByID[id] = details }
+    }
+
+    /// Make `send` throw.
+    ///
+    /// - Parameter error: The error, or `nil` to succeed again.
+    func failSend(with error: Error?) {
+        locked { sendError = error }
     }
 
     /// Make `sync` throw for an account.
@@ -131,7 +165,8 @@ final class FakeMailService: MailService, @unchecked Sendable {
             hasAttachments: false,
             isRead: read,
             isStarred: false,
-            snippet: []
+            snippet: [],
+            mailboxId: nil
         )
     }
 
@@ -165,7 +200,7 @@ final class FakeMailService: MailService, @unchecked Sendable {
     func messages(mailboxId: Int64, offset: UInt32, limit: UInt32) throws -> [MessageRow] {
         record("messages") {
             let ids: [UInt64] = contents[mailboxId] ?? []
-            return Self.window(ids, offset: offset, limit: limit).compactMap { messagesByID[$0] }
+            return Self.window(ids, offset: offset, limit: limit).compactMap { row(id: $0, in: mailboxId) }
         }
     }
 
@@ -176,7 +211,7 @@ final class FakeMailService: MailService, @unchecked Sendable {
         record("search") {
             let ids: [UInt64] = searchHits[query] ?? []
             let rows: [MessageRow] = Self.window(ids, offset: offset, limit: limit).compactMap { id in
-                messagesByID[id].map { row in
+                row(id: id, in: mailboxContaining(id)).map { row in
                     var hit: MessageRow = row
                     hit.snippet = [SnippetPart(text: "about ", highlighted: false), SnippetPart(text: query, highlighted: true)]
                     return hit
@@ -259,7 +294,161 @@ final class FakeMailService: MailService, @unchecked Sendable {
         }
     }
 
+    /// See `MailService.messageDetails(messageId:)`.
+    ///
+    /// - Returns: The set details, or details made from the row.
+    func messageDetails(messageId: UInt64) throws -> MessageDetailsInfo {
+        try recordThrowing("messageDetails") {
+            if let details = detailsByID[messageId] {
+                return details
+            }
+            guard let row = messagesByID[messageId] else {
+                throw ShideError.NotFound(message: "no message \(messageId)")
+            }
+            return MessageDetailsInfo(
+                from: [Person(name: row.fromName, email: row.fromEmail ?? "")],
+                to: [Person(name: "Me", email: "me@example.com")],
+                cc: [],
+                subject: row.subject,
+                attachments: [],
+                mailboxId: mailboxContaining(messageId)
+            )
+        }
+    }
+
+    /// See `MailService.replyDraft(messageId:replyAll:)`.
+    ///
+    /// - Returns: A reply to the sender (and the cc'd people for reply all).
+    func replyDraft(messageId: UInt64, replyAll: Bool) throws -> DraftInfo {
+        try recordThrowing("replyDraft") {
+            guard let row = messagesByID[messageId] else {
+                throw ShideError.NotFound(message: "no message \(messageId)")
+            }
+            let cc: [String] = replyAll ? (detailsByID[messageId]?.cc.map(\.email) ?? ["carl@example.com"]) : []
+            return DraftInfo(
+                accountId: accountList.first?.id ?? 1,
+                to: [row.fromEmail ?? ""],
+                cc: cc,
+                bcc: [],
+                subject: "Re: \(row.subject)",
+                markdown: "\n\n> quoted \(messageId)",
+                inReplyTo: messageId
+            )
+        }
+    }
+
+    /// See `MailService.previewMarkdown(markdown:)`.
+    ///
+    /// - Returns: A tiny document wrapping the Markdown.
+    func previewMarkdown(markdown: String) -> String {
+        record("previewMarkdown") {
+            previewedMarkdown.append(markdown)
+            return "<p>\(markdown)</p>"
+        }
+    }
+
+    /// See `MailService.send(draft:)`; fake, never sends. 
+    ///
+    /// - Returns: A new outbox id.
+    func send(draft: DraftInfo) throws -> Int64 {
+        try recordThrowing("send") {
+            if let sendError {
+                throw sendError
+            }
+            sentDrafts.append(draft)
+            let id: Int64 = nextOutboxID
+            nextOutboxID += 1
+            let entry: OutboxEntry = OutboxEntry(id: id, subject: draft.subject, recipients: draft.to, status: .queued, error: nil)
+            outboxEntries.append((draft.accountId, entry))
+            return id
+        }
+    }
+
+    /// See `MailService.cancelSend(outboxId:)`.
+    ///
+    /// - Returns: Whether the entry was still queued.
+    func cancelSend(outboxId: Int64) throws -> Bool {
+        record("cancelSend") {
+            cancelledSends.append(outboxId)
+            let before: Int = outboxEntries.count
+            outboxEntries.removeAll { $0.entry.id == outboxId }
+            return outboxEntries.count < before
+        }
+    }
+
+    /// See `MailService.outbox(accountId:)`.
+    ///
+    /// - Returns: The account's entries.
+    func outbox(accountId: Int64) throws -> [OutboxEntry] {
+        record("outbox") { outboxEntries.filter { $0.account == accountId }.map(\.entry) }
+    }
+
+    /// See `MailService.smartMailboxes()`.
+    ///
+    /// - Returns: All seven smart mailboxes with counts from the fake's mailboxes.
+    func smartMailboxes() throws -> [SmartMailboxInfo] {
+        record("smartMailboxes") {
+            let kinds: [SmartMailbox] = [.allInboxes, .starred, .drafts, .sent, .archive, .spam, .trash]
+            return kinds.map { kind in
+                let ids: [UInt64] = smartIDs(kind)
+                let unread: Int = ids.filter { messagesByID[$0]?.isRead == false }.count
+                return SmartMailboxInfo(kind: kind, total: UInt32(ids.count), unread: UInt32(unread))
+            }
+        }
+    }
+
+    /// See `MailService.smartMessages(kind:offset:limit:)`.
+    ///
+    /// - Returns: One window of the smart mailbox, each row naming its mailbox.
+    func smartMessages(kind: SmartMailbox, offset: UInt32, limit: UInt32) throws -> [MessageRow] {
+        record("smartMessages") {
+            Self.window(smartIDs(kind), offset: offset, limit: limit).compactMap { row(id: $0, in: mailboxContaining($0)) }
+        }
+    }
+
     // MARK: Helpers
+
+    /// The message ids a smart mailbox gathers. Caller holds the lock.
+    ///
+    /// - Parameter kind: The smart mailbox.
+    /// - Returns: The ids, in mailbox order.
+    private func smartIDs(_ kind: SmartMailbox) -> [UInt64] {
+        let all: [MailboxInfo] = mailboxList.values.flatMap { $0 }.sorted { $0.id < $1.id }
+        func ids(_ kinds: Set<MailboxKind>) -> [UInt64] {
+            all.filter { kinds.contains($0.kind) }.flatMap { contents[$0.id] ?? [] }
+        }
+        switch kind {
+        case .allInboxes: return ids([.inbox])
+        case .starred: return all.flatMap { contents[$0.id] ?? [] }.filter { messagesByID[$0]?.isStarred == true }
+        case .drafts: return ids([.drafts])
+        case .sent: return ids([.sent])
+        case .archive: return ids([.archive, .all])
+        case .spam: return ids([.junk])
+        case .trash: return ids([.trash])
+        }
+    }
+
+    /// The first mailbox holding a message. Caller holds the lock.
+    ///
+    /// - Parameter id: The message.
+    /// - Returns: The mailbox id, or `nil`.
+    private func mailboxContaining(_ id: UInt64) -> Int64? {
+        contents.keys.sorted().first { contents[$0]?.contains(id) == true }
+    }
+
+    /// A message row naming its mailbox. Caller holds the lock.
+    ///
+    /// - Parameters:
+    ///   - id: The message.
+    ///   - mailbox: The mailbox to name.
+    /// - Returns: The row, or `nil` when unknown.
+    private func row(id: UInt64, in mailbox: Int64?) -> MessageRow? {
+        guard var row = messagesByID[id] else {
+            return nil
+        }
+        row.mailboxId = mailbox
+        return row
+    }
 
     /// Run `body` under the lock.
     ///

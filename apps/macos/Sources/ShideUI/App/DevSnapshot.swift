@@ -31,6 +31,7 @@ public enum DevSnapshot {
             try? await Task.sleep(for: .seconds(settleSeconds))
             saveWindow(to: directory.appendingPathComponent("2-after-keys.png"))
             await saveWebView(to: directory.appendingPathComponent("3-message-body.png"))
+            saveOtherWindows(to: directory)
             NSApp.terminate(nil)
         }
     }
@@ -44,6 +45,22 @@ public enum DevSnapshot {
         else { return }
         view.cacheDisplay(in: view.bounds, to: bitmap)
         try? bitmap.representation(using: .png, properties: [:])?.write(to: url)
+    }
+
+    /// Save every other visible window (for example a compose window opened
+    /// with `c` in the keys) as `4-window-<n>.png`.
+    ///
+    /// - Parameter directory: Where to write the PNGs.
+    private static func saveOtherWindows(to directory: URL) {
+        let windows: [NSWindow] = NSApp.windows.filter(\.isVisible).dropFirst().map { $0 }
+        for (index, window) in windows.enumerated() {
+            guard let view: NSView = window.contentView?.superview,
+                let bitmap: NSBitmapImageRep = view.bitmapImageRepForCachingDisplay(in: view.bounds)
+            else { continue }
+            view.cacheDisplay(in: view.bounds, to: bitmap)
+            try? bitmap.representation(using: .png, properties: [:])?.write(
+                to: directory.appendingPathComponent("4-window-\(index + 1).png"))
+        }
     }
 
     /// Save a picture of the message web view, which draws out of process

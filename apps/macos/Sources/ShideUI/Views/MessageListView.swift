@@ -1,7 +1,9 @@
 import ShideCore
 import SwiftUI
 
-/// The message list: mailbox rows or search results, loaded in windows as the user scrolls.
+/// The message list, after the Figma "Message list": bg/window, padding 4 top
+/// and 8 at the sides, a right hairline, rows grouped under day headers
+/// ("Today", "Yesterday", then month). Loads in windows as the user scrolls.
 struct MessageListView: View {
     /// The main window model.
     let model: AppModel
@@ -17,8 +19,9 @@ struct MessageListView: View {
             content
         }
         .background(Palette.window)
-        .navigationTitle(title)
-        .navigationSubtitle(subtitle)
+        .overlay(alignment: .trailing) {
+            Rectangle().fill(Palette.borderSubtle).frame(width: 1)
+        }
     }
 
     /// The rows or an empty state.
@@ -26,11 +29,7 @@ struct MessageListView: View {
     private var content: some View {
         let list: MessageListModel = model.list
         if model.sidebar.hasLoaded && model.sidebar.sections.isEmpty && model.sidebar.loadError == nil {
-            EmptyStateView(
-                systemImage: "person.crop.circle.badge.plus",
-                title: "No accounts yet",
-                message: "Add an account with the `shide` CLI for now."
-            )
+            EmptyStateView(icon: .user, title: "No accounts yet", message: "Add an account with the `shide` CLI for now.")
         } else if list.rows.isEmpty && !list.isLoading && list.loadError == nil {
             emptyState
         } else {
@@ -38,13 +37,20 @@ struct MessageListView: View {
         }
     }
 
-    /// The scrolling rows; the selection is kept in view.
+    /// The scrolling rows under their group headers; the selection is kept in view.
     private var rows: some View {
-        ScrollViewReader { proxy in
+        let showDots: Bool = model.sidebar.sections.count > 1
+        return ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(spacing: 2) {
-                    ForEach(model.list.rows, id: \.id) { row in
-                        MessageRowView(row: row, isSelected: row.id == model.list.selectedID)
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    ForEach(MessageGroup.group(model.list.rows)) { group in
+                        groupHeader(group.title)
+                        ForEach(group.rows, id: \.id) { row in
+                            MessageRowView(
+                                row: row,
+                                isSelected: row.id == model.list.selectedID,
+                                accountIndex: showDots ? accountIndex(of: row) : nil
+                            )
                             .id(row.id)
                             .onTapGesture {
                                 focus.wrappedValue = .list
@@ -53,15 +59,19 @@ struct MessageListView: View {
                             .onAppear {
                                 Task { await model.rowAppeared(row.id) }
                             }
+                        }
                     }
                     if model.list.isLoading {
                         ProgressView()
                             .controlSize(.small)
+                            .frame(maxWidth: .infinity)
                             .padding(12)
                     }
                 }
-                .padding(8)
+                .padding(.top, 4)
+                .padding(.horizontal, 8)
             }
+            .scrollIndicators(.automatic)
             .focusable()
             .focusEffectDisabled()
             .focused(focus, equals: .list)
@@ -74,20 +84,43 @@ struct MessageListView: View {
         }
     }
 
+    /// The Figma group header: Section style, padding 12 top, 6 bottom, 12 left.
+    ///
+    /// - Parameter title: "Today", "Yesterday" or a month.
+    /// - Returns: The header.
+    private func groupHeader(_ title: String) -> some View {
+        Text(title)
+            .font(Typography.section)
+            .tracking(Typography.sectionTracking)
+            .foregroundStyle(Palette.textTertiary)
+            .frame(height: 14)
+            .padding(.top, 12)
+            .padding(.bottom, 6)
+            .padding(.leading, 12)
+            .accessibilityAddTraits(.isHeader)
+    }
+
+    /// The sidebar position of the account owning a row's mailbox.
+    ///
+    /// - Parameter row: The message.
+    /// - Returns: The index, or `nil` when unknown.
+    private func accountIndex(of row: MessageRow) -> Int? {
+        guard let mailboxID = row.mailboxId else {
+            return nil
+        }
+        return model.sidebar.sections.firstIndex { $0.mailboxes.contains { $0.id == mailboxID } }
+    }
+
     /// The empty mailbox or no-results state.
     @ViewBuilder
     private var emptyState: some View {
         switch model.list.source {
         case .none:
-            EmptyStateView(systemImage: "tray", title: "No mailbox selected")
-        case .mailbox:
-            EmptyStateView(systemImage: "tray", title: "Nothing here", message: "This mailbox is empty.")
+            EmptyStateView(icon: .inbox, title: "No mailbox selected")
+        case .mailbox, .smart:
+            EmptyStateView(icon: .inbox, title: "Nothing here", message: "This mailbox is empty.")
         case .search(let query):
-            EmptyStateView(
-                systemImage: "magnifyingglass",
-                title: "No results",
-                message: "Nothing matches “\(query)”. Press Esc to go back."
-            )
+            EmptyStateView(icon: .search, title: "No results", message: "Nothing matches “\(query)”. Press Esc to go back.")
         }
     }
 
@@ -96,43 +129,51 @@ struct MessageListView: View {
     /// - Parameter message: The error text.
     /// - Returns: The banner.
     private func errorBanner(_ message: String) -> some View {
-        Label(message, systemImage: "exclamationmark.triangle")
-            .font(Typography.callout)
-            .foregroundStyle(Palette.warning)
-            .lineLimit(2)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 6)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Palette.inset)
-    }
-
-    /// The window title: the mailbox name or "Search".
-    private var title: String {
-        switch model.list.source {
-        case .none:
-            return "Shide"
-        case .mailbox(let id):
-            return model.sidebar.mailbox(id: id).map(MailboxOrdering.displayName(of:)) ?? "Mailbox"
-        case .search:
-            return "Search"
+        HStack(spacing: 6) {
+            IconView(.alert, color: Palette.danger)
+            Text(message)
+                .lineLimit(2)
         }
+        .font(Typography.callout)
+        .foregroundStyle(Palette.danger)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Palette.inset)
     }
+}
 
-    /// The window subtitle: message or result counts.
-    private var subtitle: String {
-        switch model.list.source {
-        case .none:
-            return ""
-        case .mailbox(let id):
-            guard let mailbox = model.sidebar.mailbox(id: id) else {
-                return ""
+/// Consecutive rows sharing a day group label.
+struct MessageGroup: Identifiable {
+    /// The label ("Today", "Yesterday", "November 2026").
+    let title: String
+    /// The rows, in list order.
+    let rows: [MessageRow]
+    /// Stable id: the first row's id (labels can repeat in search results).
+    let id: UInt64
+
+    /// Split rows into runs with the same group label.
+    ///
+    /// - Parameters:
+    ///   - rows: The list rows.
+    ///   - now: The current time.
+    /// - Returns: The groups in order.
+    static func group(_ rows: [MessageRow], now: Date = Date()) -> [MessageGroup] {
+        var groups: [MessageGroup] = []
+        var currentTitle: String?
+        var current: [MessageRow] = []
+        for row in rows {
+            let title: String = MessageFormatting.groupLabel(row.date, now: now)
+            if title != currentTitle, let currentTitle, let first = current.first {
+                groups.append(MessageGroup(title: currentTitle, rows: current, id: first.id))
+                current = []
             }
-            return mailbox.unread > 0 ? "\(mailbox.unread) unread of \(mailbox.total)" : "\(mailbox.total) messages"
-        case .search:
-            guard let total = model.list.searchTotal else {
-                return ""
-            }
-            return total == 1 ? "1 result" : "\(total) results"
+            currentTitle = title
+            current.append(row)
         }
+        if let currentTitle, let first = current.first {
+            groups.append(MessageGroup(title: currentTitle, rows: current, id: first.id))
+        }
+        return groups
     }
 }
