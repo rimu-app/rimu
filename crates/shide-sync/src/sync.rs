@@ -1,0 +1,165 @@
+//! One full sync pass of an account over IMAP.
+//!
+//! This is the baseline algorithm that works on every server: compare UID
+//! lists, download what is missing newest-first, drop what is gone and
+//! refresh flags. CONDSTORE / QRESYNC shortcuts build on top of it later.
+
+use std::collections::{HashMap, HashSet};
+
+use async_imap::types::{Fetch, Flag};
+use async_imap::Session;
+use futures_util::TryStreamExt;
+use shide_core::Core;
+use shide_store::{AccountId, Flags, Location, MailboxId, SyncCursor};
+
+use crate::connect::ImapStream;
+use crate::error::{Result, SyncError};
+use crate::roles::classify;
+
+/// Messages downloaded per FETCH command.
+const FETCH_BATCH: usize = 50;
+
+/// What one sync pass did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct SyncReport {
+    /// Mailboxes visited.
+    pub mailboxes: usize,
+    /// Copies downloaded.
+    pub downloaded: usize,
+    /// Downloads that were new messages (not just another copy).
+    pub new_messages: usize,
+    /// Copies whose flags changed.
+    pub flag_changes: usize,
+    /// Copies that disappeared from a mailbox.
+    pub removed_copies: usize,
+    /// Messages deleted because no copy was left anywhere.
+    pub deleted_messages: usize,
+    /// Messages the server returned that could not be parsed.
+    pub unparseable: usize,
+}
+
+/// Sync every mailbox of an account once.
+///
+/// Inputs: the core to write into, the account the session belongs to and an
+/// authenticated session. Mailboxes are opened read-only, so nothing changes
+/// on the server. Messages that lost their last copy are deleted at the end
+/// of the pass, which lets a move between mailboxes keep the stored message.
+/// Returns a report of what changed.
+pub async fn sync_account<S: ImapStream>(
+    core: &Core,
+    account: AccountId,
+    session: &mut Session<S>,
+) -> Result<SyncReport> {
+    let mut report = SyncReport::default();
+    let names: Vec<_> = session.list(Some(""), Some("*")).await?.try_collect().await?;
+    for name in &names {
+        let listing = classify(name.name(), name.attributes());
+        if !listing.selectable {
+            continue;
+        }
+        let mailbox = blocking(|| core.store().upsert_mailbox(account, name.name(), listing.role))?;
+        sync_mailbox(core, mailbox, name.name(), session, &mut report).await?;
+        report.mailboxes += 1;
+    }
+    report.deleted_messages = blocking(|| core.purge_deleted())?.len();
+    Ok(report)
+}
+
+/// Sync one mailbox: download new copies, drop vanished ones, refresh flags.
+///
+/// Inputs: the core, the mailbox's store id and server name, the session and
+/// the report to add to. Returns an error on any server or store failure;
+/// work done before the failure is kept.
+async fn sync_mailbox<S: ImapStream>(
+    core: &Core,
+    mailbox: MailboxId,
+    name: &str,
+    session: &mut Session<S>,
+    report: &mut SyncReport,
+) -> Result<()> {
+    let status = session.examine(name).await?;
+    let stored = blocking(|| core.store().mailbox(mailbox))?;
+    if stored.uidvalidity.is_some() && stored.uidvalidity != status.uid_validity {
+        // The server renumbered the mailbox: every stored UID is meaningless.
+        tracing::info!(mailbox = name, "UIDVALIDITY changed, resyncing mailbox");
+        blocking(|| core.store().reset_mailbox(mailbox))?;
+    }
+
+    let server: HashSet<u32> = if status.exists == 0 { HashSet::new() } else { session.uid_search("ALL").await? };
+    let local: HashMap<u32, Flags> = blocking(|| core.store().mailbox_copies(mailbox))?.into_iter().collect();
+
+    for uid in local.keys().filter(|uid| !server.contains(uid)) {
+        blocking(|| core.store().remove_copy(mailbox, *uid))?;
+        report.removed_copies += 1;
+    }
+
+    let known: Vec<u32> = local.keys().copied().filter(|uid| server.contains(uid)).collect();
+    if !known.is_empty() {
+        let fetches: Vec<Fetch> = session.uid_fetch("1:*", "(UID FLAGS)").await?.try_collect().await?;
+        for fetch in &fetches {
+            let Some(uid) = fetch.uid else { continue };
+            let flags = flags_of(fetch);
+            if local.get(&uid).is_some_and(|old| *old != flags) {
+                blocking(|| core.store().set_flags(mailbox, uid, flags, fetch.modseq))?;
+                report.flag_changes += 1;
+            }
+        }
+    }
+
+    let mut missing: Vec<u32> = server.iter().copied().filter(|uid| !local.contains_key(uid)).collect();
+    missing.sort_unstable_by(|a, b| b.cmp(a));
+    for batch in missing.chunks(FETCH_BATCH) {
+        let set = batch.iter().map(u32::to_string).collect::<Vec<_>>().join(",");
+        let fetches: Vec<Fetch> = session.uid_fetch(&set, "(UID FLAGS BODY.PEEK[])").await?.try_collect().await?;
+        for fetch in &fetches {
+            let (Some(uid), Some(raw)) = (fetch.uid, fetch.body()) else {
+                return Err(SyncError::Protocol(format!("FETCH response without UID or body in {name}")));
+            };
+            let location = Location { mailbox, uid, flags: flags_of(fetch), modseq: fetch.modseq };
+            match blocking(|| core.ingest(&location, raw)) {
+                Ok(ingested) => {
+                    report.downloaded += 1;
+                    report.new_messages += usize::from(ingested.is_new);
+                }
+                Err(shide_core::CoreError::NotAMessage) => {
+                    tracing::warn!(mailbox = name, uid, "skipping unparseable message");
+                    report.unparseable += 1;
+                }
+                Err(e @ (shide_core::CoreError::Store(_) | shide_core::CoreError::Search(_))) => return Err(e.into()),
+            }
+        }
+    }
+
+    let cursor =
+        SyncCursor { uidvalidity: status.uid_validity, uidnext: status.uid_next, highestmodseq: status.highest_modseq };
+    blocking(|| core.store().set_sync_cursor(mailbox, cursor))?;
+    Ok(())
+}
+
+/// Convert the flags of a FETCH response to the store's bit set.
+///
+/// Input: the FETCH response. Returns the system flags Shide tracks; keywords
+/// and `\Recent` are ignored.
+fn flags_of(fetch: &Fetch) -> Flags {
+    let mut flags = Flags::default();
+    for flag in fetch.flags() {
+        flags = match flag {
+            Flag::Seen => flags.with(Flags::SEEN),
+            Flag::Answered => flags.with(Flags::ANSWERED),
+            Flag::Flagged => flags.with(Flags::FLAGGED),
+            Flag::Deleted => flags.with(Flags::DELETED),
+            Flag::Draft => flags.with(Flags::DRAFT),
+            Flag::Recent | Flag::MayCreate | Flag::Custom(_) => flags,
+        };
+    }
+    flags
+}
+
+/// Run a blocking store or core call from async code.
+///
+/// Input: the closure to run. SQLite and file writes block, so the runtime is
+/// told to move other tasks off this thread meanwhile. Returns the closure's
+/// result. Requires the multi-thread Tokio runtime.
+fn blocking<T>(f: impl FnOnce() -> T) -> T {
+    tokio::task::block_in_place(f)
+}

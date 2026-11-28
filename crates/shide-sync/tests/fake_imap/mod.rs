@@ -1,0 +1,131 @@
+//! A tiny scripted IMAP server for tests.
+//!
+//! It understands exactly the commands the sync engine sends: LOGIN, LIST,
+//! EXAMINE, UID SEARCH ALL, UID FETCH and LOGOUT. Mailbox contents live in a
+//! shared [`Mailboxes`] map that tests change between sync passes.
+
+use std::collections::BTreeMap;
+use std::net::SocketAddr;
+use std::sync::{Arc, Mutex};
+
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::net::{TcpListener, TcpStream};
+
+/// One message in a fake mailbox.
+#[derive(Debug, Clone)]
+pub struct FakeMessage {
+    /// Flags as IMAP text, e.g. `\Seen \Flagged`.
+    pub flags: String,
+    /// Raw message bytes.
+    pub raw: Vec<u8>,
+}
+
+/// One fake mailbox.
+#[derive(Debug, Clone, Default)]
+pub struct FakeMailbox {
+    /// LIST attributes as IMAP text, e.g. `\HasNoChildren \Trash`.
+    pub attributes: String,
+    /// UIDVALIDITY value.
+    pub uidvalidity: u32,
+    /// Messages by UID.
+    pub messages: BTreeMap<u32, FakeMessage>,
+}
+
+/// Shared server state: mailboxes by name.
+pub type Mailboxes = Arc<Mutex<BTreeMap<String, FakeMailbox>>>;
+
+/// Start the server on a free local port.
+///
+/// Inputs: the shared mailboxes and the password that LOGIN accepts. Returns
+/// the address to connect to; the server runs until the test ends.
+pub async fn start(mailboxes: Mailboxes, password: &'static str) -> SocketAddr {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        while let Ok((socket, _)) = listener.accept().await {
+            tokio::spawn(serve(socket, mailboxes.clone(), password));
+        }
+    });
+    addr
+}
+
+/// Serve one connection until LOGOUT or disconnect.
+async fn serve(socket: TcpStream, mailboxes: Mailboxes, password: &'static str) {
+    let (read, mut write) = socket.into_split();
+    let mut lines = BufReader::new(read).lines();
+    write.write_all(b"* OK fake IMAP ready\r\n").await.unwrap();
+    let mut selected: Option<String> = None;
+    while let Ok(Some(line)) = lines.next_line().await {
+        let (tag, rest) = line.split_once(' ').unwrap_or((&line, ""));
+        let upper = rest.to_ascii_uppercase();
+        let mut out: Vec<u8> = Vec::new();
+        let status = if upper.starts_with("LOGIN ") {
+            if rest.ends_with(&format!("\"{password}\"")) {
+                "OK logged in".to_string()
+            } else {
+                "NO [AUTHENTICATIONFAILED] invalid credentials".to_string()
+            }
+        } else if upper.starts_with("LIST ") {
+            for (name, mailbox) in mailboxes.lock().unwrap().iter() {
+                out.extend(format!("* LIST ({}) \"/\" \"{name}\"\r\n", mailbox.attributes).as_bytes());
+            }
+            "OK LIST done".to_string()
+        } else if upper.starts_with("EXAMINE ") {
+            let name = rest[8..].trim().trim_matches('"').to_string();
+            match mailboxes.lock().unwrap().get(&name) {
+                Some(mailbox) => {
+                    let next = mailbox.messages.keys().next_back().map_or(1, |uid| uid + 1);
+                    out.extend(format!("* {} EXISTS\r\n", mailbox.messages.len()).as_bytes());
+                    out.extend(format!("* OK [UIDVALIDITY {}] ok\r\n", mailbox.uidvalidity).as_bytes());
+                    out.extend(format!("* OK [UIDNEXT {next}] ok\r\n").as_bytes());
+                    selected = Some(name);
+                    "OK [READ-ONLY] EXAMINE done".to_string()
+                }
+                None => "NO no such mailbox".to_string(),
+            }
+        } else if upper == "UID SEARCH ALL" {
+            let state = mailboxes.lock().unwrap();
+            let uids: Vec<String> = state[selected.as_ref().unwrap()].messages.keys().map(u32::to_string).collect();
+            out.extend(format!("* SEARCH {}\r\n", uids.join(" ")).trim_end().as_bytes());
+            out.extend(b"\r\n");
+            "OK SEARCH done".to_string()
+        } else if upper.starts_with("UID FETCH ") {
+            let (set, items) = rest[10..].split_once(' ').unwrap();
+            let state = mailboxes.lock().unwrap();
+            let mailbox = &state[selected.as_ref().unwrap()];
+            for (seq, (uid, message)) in mailbox.messages.iter().enumerate() {
+                if !in_set(set, *uid) {
+                    continue;
+                }
+                out.extend(format!("* {} FETCH (UID {uid} FLAGS ({})", seq + 1, message.flags).as_bytes());
+                if items.contains("BODY.PEEK[]") {
+                    out.extend(format!(" BODY[] {{{}}}\r\n", message.raw.len()).as_bytes());
+                    out.extend(&message.raw);
+                }
+                out.extend(b")\r\n");
+            }
+            "OK FETCH done".to_string()
+        } else if upper == "LOGOUT" {
+            out.extend(b"* BYE bye\r\n");
+            "OK LOGOUT done".to_string()
+        } else {
+            format!("BAD unsupported by the fake server: {rest}")
+        };
+        out.extend(format!("{tag} {status}\r\n").as_bytes());
+        if write.write_all(&out).await.is_err() || upper == "LOGOUT" {
+            break;
+        }
+    }
+}
+
+/// Whether `uid` is in an IMAP sequence set such as `1:*` or `3,7,9:12`.
+fn in_set(set: &str, uid: u32) -> bool {
+    set.split(',').any(|part| match part.split_once(':') {
+        Some((low, high)) => {
+            let low: u32 = low.parse().unwrap();
+            let high: u32 = if high == "*" { u32::MAX } else { high.parse().unwrap() };
+            (low..=high).contains(&uid)
+        }
+        None => part.parse::<u32>().unwrap() == uid,
+    })
+}

@@ -4,7 +4,9 @@
 CREATE TABLE account (
     id           INTEGER PRIMARY KEY,
     email        TEXT NOT NULL UNIQUE,
-    display_name TEXT NOT NULL DEFAULT ''
+    display_name TEXT NOT NULL DEFAULT '',
+    imap_host    TEXT,
+    imap_port    INTEGER
 );
 
 CREATE TABLE mailbox (

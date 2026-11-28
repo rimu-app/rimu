@@ -58,7 +58,7 @@ The UI never opens a socket, the database, or a message file. It calls
 | Markdown | `pulldown-cmark` 0.13 (tables, strikethrough, task lists, footnotes) | Small pull parser; we own the HTML writer so output can carry email-safe inline styles. The plain-text part is the Markdown source itself. | `comrak`: full GFM but several times the size |
 | HTML sanitizing | `ammonia` 4 (html5ever) | Allow-list sanitizer on a real HTML5 parser, so it sees what a browser sees. See "Rendering" for the full defence. | `lol_html`: fast rewriter but not a sanitizer; regex stripping |
 | HTML to text | Own | 170 lines, only feeds the index and snippets. | `html2text` |
-| Secrets | `keyring` 4 (Keychain on macOS, Secret Service on Linux) | One API for both platforms. | Passing secrets through the UI layer |
+| Secrets | `keyring` 4, `v1` API (Keychain on macOS, Secret Service on Linux) | One API for both platforms. Only the CLI links it today; the core takes the password as an argument, so the app can use the platform keychain directly. | Storing secrets in the database |
 | OAuth2 | Own PKCE + loopback redirect, HTTP via `ureq` 3 | Two requests (code exchange, refresh) for two providers. | `oauth2` crate + `reqwest` (large tree for two POSTs) |
 | Hashing | `blake3` | Content addresses and document ids. | sha2 |
 | Errors, logs | `thiserror` in libraries, `anyhow` only in the CLI; `tracing` | Typed errors cross the FFI as Swift enums. | |

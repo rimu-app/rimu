@@ -113,6 +113,9 @@ pub struct Account {
     pub email: String,
     /// Name shown in the UI.
     pub display_name: String,
+    /// IMAP server host and port, once configured. The password is never
+    /// stored here; it lives in the system keychain.
+    pub imap: Option<(String, u16)>,
 }
 
 /// A mailbox row with its sync cursor.

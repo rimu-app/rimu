@@ -1,0 +1,204 @@
+//! `shide`: a headless front end to the Shide core, for development.
+//!
+//! ```text
+//! shide account add me@example.com --host imap.example.com
+//! shide sync
+//! shide search 'from:anna invoce is:unread'
+//! ```
+
+mod paths;
+mod secrets;
+
+use std::path::PathBuf;
+use std::time::Instant;
+
+use anyhow::{bail, Context};
+use clap::{Parser, Subcommand};
+use shide_core::Core;
+use shide_store::Account;
+use shide_sync::{connect_tls, login, sync_account, ImapServer};
+
+/// Messages indexed per batch after a sync.
+const INDEX_BATCH: usize = 500;
+
+/// Command-line arguments.
+#[derive(Debug, Parser)]
+#[command(name = "shide", version, about = "Headless Shide mail client (development tool)")]
+struct Cli {
+    /// Data directory (default: the platform's application data folder).
+    #[arg(long, env = "SHIDE_DATA", global = true)]
+    data: Option<PathBuf>,
+    /// What to do.
+    #[command(subcommand)]
+    command: Command,
+}
+
+/// Top-level commands.
+#[derive(Debug, Subcommand)]
+enum Command {
+    /// Manage accounts.
+    #[command(subcommand)]
+    Account(AccountCommand),
+    /// Download mail for every account, then index it.
+    Sync,
+    /// Search local mail.
+    Search {
+        /// The query, e.g. 'from:anna invoce in:inbox'.
+        query: String,
+        /// Maximum number of results.
+        #[arg(long, default_value_t = 20)]
+        limit: usize,
+    },
+}
+
+/// Account commands.
+#[derive(Debug, Subcommand)]
+enum AccountCommand {
+    /// Add an account, or change its server. Prompts for the password and
+    /// saves it in the system keychain.
+    Add {
+        /// E-mail address; also the IMAP user name.
+        email: String,
+        /// IMAP server host (implicit TLS).
+        #[arg(long)]
+        host: String,
+        /// IMAP server port.
+        #[arg(long, default_value_t = 993)]
+        port: u16,
+        /// Name to show for the account.
+        #[arg(long, default_value = "")]
+        name: String,
+    },
+    /// List accounts.
+    List,
+}
+
+/// Parse arguments, run the command and report errors.
+fn main() -> anyhow::Result<()> {
+    tracing_subscriber::fmt()
+        .with_env_filter(tracing_subscriber::EnvFilter::try_from_env("SHIDE_LOG").unwrap_or_else(|_| "warn".into()))
+        .with_writer(std::io::stderr)
+        .init();
+    let cli = Cli::parse();
+    let dir = paths::data_dir(cli.data)?;
+    let core = Core::open(&dir).with_context(|| format!("could not open the data directory {}", dir.display()))?;
+    match cli.command {
+        Command::Account(AccountCommand::Add { email, host, port, name }) => {
+            add_account(&core, &email, &host, port, &name)
+        }
+        Command::Account(AccountCommand::List) => list_accounts(&core),
+        Command::Sync => tokio::runtime::Builder::new_multi_thread().enable_all().build()?.block_on(sync(&core)),
+        Command::Search { query, limit } => search(&core, &query, limit),
+    }
+}
+
+/// Add or update an account and store its password in the keychain.
+///
+/// Inputs: the core, the e-mail address, the IMAP host and port and the
+/// display name. The password is read from the terminal without echo.
+/// Returns an error if the prompt, the keychain or the store fails.
+fn add_account(core: &Core, email: &str, host: &str, port: u16, name: &str) -> anyhow::Result<()> {
+    let password = rpassword::prompt_password(format!("Password (or app password) for {email}: "))?;
+    if password.trim().is_empty() {
+        bail!("no password entered");
+    }
+    // App passwords are often shown in groups; the spaces are not part of them.
+    let password: String = if host.ends_with("gmail.com") { password.split_whitespace().collect() } else { password };
+    secrets::store_password(email, &password)?;
+    let account = core.store().add_account(email, name)?;
+    core.store().set_imap_server(account, host, port)?;
+    println!("Saved {email} ({host}:{port}). The password is in the system keychain.");
+    Ok(())
+}
+
+/// Print the configured accounts.
+///
+/// Input: the core. Returns an error if the store fails.
+fn list_accounts(core: &Core) -> anyhow::Result<()> {
+    for account in core.store().accounts()? {
+        match &account.imap {
+            Some((host, port)) => println!("{}  {host}:{port}", account.email),
+            None => println!("{}  (no server configured)", account.email),
+        }
+    }
+    Ok(())
+}
+
+/// Sync every configured account, then index what was downloaded.
+///
+/// Input: the core. One account failing does not stop the others. Returns an
+/// error if any account failed.
+async fn sync(core: &Core) -> anyhow::Result<()> {
+    let mut failures = 0;
+    for account in core.store().accounts()? {
+        if let Err(e) = sync_one(core, &account).await {
+            eprintln!("{}: sync failed: {e:#}", account.email);
+            failures += 1;
+        }
+    }
+    let started = Instant::now();
+    let mut indexed = 0;
+    loop {
+        let n = tokio::task::block_in_place(|| core.index_pending(INDEX_BATCH))?;
+        if n == 0 {
+            break;
+        }
+        indexed += n;
+    }
+    if indexed > 0 {
+        println!("Indexed {indexed} messages in {:.1?}.", started.elapsed());
+    }
+    if failures > 0 {
+        bail!("{failures} account(s) failed to sync");
+    }
+    Ok(())
+}
+
+/// Sync one account.
+///
+/// Inputs: the core and the account. Returns an error when the account has no
+/// server or password, or when the connection or the sync fails.
+async fn sync_one(core: &Core, account: &Account) -> anyhow::Result<()> {
+    let Some((host, port)) = account.imap.clone() else { bail!("no IMAP server configured") };
+    let password = secrets::load_password(&account.email)?;
+    let started = Instant::now();
+    let stream = connect_tls(&ImapServer { host, port }).await?;
+    let mut session = login(stream, &account.email, &password).await?;
+    let report = sync_account(core, account.id, &mut session).await?;
+    // A failed LOGOUT loses nothing: the sync is already stored.
+    let _ = session.logout().await;
+    println!(
+        "{}: {} mailboxes, {} downloaded ({} new), {} flag changes, {} removed, {} deleted, {} unparseable, in {:.1?}",
+        account.email,
+        report.mailboxes,
+        report.downloaded,
+        report.new_messages,
+        report.flag_changes,
+        report.removed_copies,
+        report.deleted_messages,
+        report.unparseable,
+        started.elapsed()
+    );
+    Ok(())
+}
+
+/// Run a search and print the hits.
+///
+/// Inputs: the core, the query and the maximum number of rows. Returns an
+/// error if the search fails.
+fn search(core: &Core, query: &str, limit: usize) -> anyhow::Result<()> {
+    let started = Instant::now();
+    let page = core.search(query, limit, 0)?;
+    let took = started.elapsed();
+    for row in &page.rows {
+        let from = row.summary.from_name.as_deref().or(row.summary.from_email.as_deref()).unwrap_or("");
+        let snippet: String =
+            row.snippet.iter().map(|f| if f.hl { format!("[{}]", f.text) } else { f.text.clone() }).collect();
+        println!("{:<24.24}  {}", from, row.summary.subject);
+        if !snippet.trim().is_empty() {
+            println!("{:<24}  {}", "", snippet.trim());
+        }
+    }
+    println!("{} of {} results in {took:.1?}", page.rows.len(), page.total);
+    Ok(())
+}

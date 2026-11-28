@@ -39,6 +39,9 @@ fn accounts_and_mailboxes_upsert() {
     assert_eq!(accounts.len(), 1);
     assert_eq!((accounts[0].id, accounts[0].display_name.as_str()), (again, "Renamed"));
     assert_eq!(store.account(again).unwrap().email, "me@example.com");
+    assert_eq!(store.account(again).unwrap().imap, None);
+    store.set_imap_server(again, "imap.example.com", 993).unwrap();
+    assert_eq!(store.account(again).unwrap().imap, Some(("imap.example.com".to_string(), 993)));
 
     assert_eq!(store.upsert_mailbox(again, "INBOX", Some(MailboxRole::Inbox)).unwrap(), inbox);
     let boxes = store.mailboxes(again).unwrap();

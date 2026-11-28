@@ -1,0 +1,59 @@
+//! Opening and authenticating IMAP connections.
+
+use std::fmt::Debug;
+use std::sync::Arc;
+
+use async_imap::{Client, Session};
+use rustls::pki_types::ServerName;
+use rustls::ClientConfig;
+use rustls_platform_verifier::BuilderVerifierExt;
+use tokio::io::{AsyncRead, AsyncWrite};
+use tokio::net::TcpStream;
+use tokio_rustls::client::TlsStream;
+use tokio_rustls::TlsConnector;
+
+use crate::error::{Result, SyncError};
+
+/// Address of an IMAP server that speaks implicit TLS.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ImapServer {
+    /// Host name, also used to verify the certificate.
+    pub host: String,
+    /// TCP port, normally 993.
+    pub port: u16,
+}
+
+/// Any byte stream an IMAP session can run over.
+pub trait ImapStream: AsyncRead + AsyncWrite + Unpin + Debug + Send {}
+impl<T: AsyncRead + AsyncWrite + Unpin + Debug + Send> ImapStream for T {}
+
+/// Open a TLS connection to an IMAP server.
+///
+/// Input: the server address. The certificate is checked against the
+/// operating system's trust store; plain-text and STARTTLS connections are
+/// not offered. Returns the encrypted stream, positioned before the server
+/// greeting.
+pub async fn connect_tls(server: &ImapServer) -> Result<TlsStream<TcpStream>> {
+    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let config = ClientConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .map_err(|e| SyncError::Tls(e.to_string()))?
+        .with_platform_verifier()
+        .map_err(|e| SyncError::Tls(e.to_string()))?
+        .with_no_client_auth();
+    let name = ServerName::try_from(server.host.clone()).map_err(|e| SyncError::Tls(e.to_string()))?;
+    let tcp = TcpStream::connect((server.host.as_str(), server.port)).await?;
+    tcp.set_nodelay(true)?;
+    Ok(TlsConnector::from(Arc::new(config)).connect(name, tcp).await?)
+}
+
+/// Read the greeting and log in with a user name and password.
+///
+/// Inputs: a fresh stream, the user name and the password (for Gmail and
+/// similar, an app password). Returns the authenticated session, or
+/// [`SyncError::Login`] with the server's reason.
+pub async fn login<S: ImapStream>(stream: S, username: &str, password: &str) -> Result<Session<S>> {
+    let mut client = Client::new(stream);
+    client.read_response().await?.ok_or_else(|| SyncError::Protocol("connection closed before the greeting".into()))?;
+    client.login(username, password).await.map_err(|(e, _client)| SyncError::Login(e.to_string()))
+}

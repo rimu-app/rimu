@@ -1,0 +1,22 @@
+[package]
+name = "shide-cli"
+description = "Headless Shide: add accounts, sync and search from a terminal"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "shide"
+path = "src/main.rs"
+
+[dependencies]
+shide-core.workspace = true
+shide-store.workspace = true
+shide-sync.workspace = true
+anyhow.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+clap = { version = "4", features = ["derive", "env"] }
+keyring = "4"
+rpassword = "7"

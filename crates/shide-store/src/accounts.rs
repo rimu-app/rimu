@@ -30,12 +30,9 @@ impl Store {
     /// List all accounts in creation order.
     pub fn accounts(&self) -> Result<Vec<Account>> {
         self.read(|conn| {
-            let mut stmt = conn.prepare("SELECT id, email, display_name FROM account ORDER BY id")?;
-            let rows = stmt
-                .query_map([], |row| {
-                    Ok(Account { id: AccountId(row.get(0)?), email: row.get(1)?, display_name: row.get(2)? })
-                })?
-                .collect::<rusqlite::Result<Vec<_>>>()?;
+            let mut stmt =
+                conn.prepare("SELECT id, email, display_name, imap_host, imap_port FROM account ORDER BY id")?;
+            let rows = stmt.query_map([], account_from_row)?.collect::<rusqlite::Result<Vec<_>>>()?;
             Ok(rows)
         })
     }
@@ -45,11 +42,30 @@ impl Store {
     /// Input: its id. Returns the account or [`StoreError::NotFound`].
     pub fn account(&self, id: AccountId) -> Result<Account> {
         self.read(|conn| {
-            conn.query_row("SELECT id, email, display_name FROM account WHERE id = ?1", [id.0], |row| {
-                Ok(Account { id: AccountId(row.get(0)?), email: row.get(1)?, display_name: row.get(2)? })
-            })
+            conn.query_row(
+                "SELECT id, email, display_name, imap_host, imap_port FROM account WHERE id = ?1",
+                [id.0],
+                account_from_row,
+            )
             .optional()?
             .ok_or(StoreError::NotFound("account"))
+        })
+    }
+
+    /// Set the IMAP server of an account.
+    ///
+    /// Inputs: the account, the host name and the port. Returns
+    /// [`StoreError::NotFound`] if the account does not exist.
+    pub fn set_imap_server(&self, account: AccountId, host: &str, port: u16) -> Result<()> {
+        self.write(|tx| {
+            let changed = tx.execute(
+                "UPDATE account SET imap_host = ?2, imap_port = ?3 WHERE id = ?1",
+                params![account.0, host, port],
+            )?;
+            if changed == 0 {
+                return Err(StoreError::NotFound("account"));
+            }
+            Ok(())
         })
     }
 
@@ -159,6 +175,15 @@ impl Store {
             Ok(removed)
         })
     }
+}
+
+/// Build an [`Account`] from a row of id, email, display name, IMAP host and port.
+///
+/// Input: the row. Returns the account.
+fn account_from_row(row: &Row<'_>) -> rusqlite::Result<Account> {
+    let host: Option<String> = row.get(3)?;
+    let port: Option<u16> = row.get(4)?;
+    Ok(Account { id: AccountId(row.get(0)?), email: row.get(1)?, display_name: row.get(2)?, imap: host.zip(port) })
 }
 
 /// Build a [`Mailbox`] from a row selected with [`MAILBOX_COLUMNS`].

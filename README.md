@@ -21,9 +21,10 @@ Early. The Rust core is being built bottom-up; there is no app yet.
 | `shide-embed` | Embedding model and vector store | working |
 | `shide-search` | Tantivy index, query language, hybrid ranking | working |
 | `shide-render` | HTML sanitizer, content policy, Markdown to HTML | working |
-| `shide-sync` | IMAP sync, SMTP send, OAuth | not started |
+| `shide-sync` | IMAP sync (full read-only pass); SMTP, OAuth, IDLE to come | started |
 | `shide-core` | Facade: ingest, index, search with folder and flag filters | started (keyword search end to end) |
-| `shide-ffi`, `shide-cli` | Swift bindings, headless CLI | not started |
+| `shide-cli` | Headless `shide` binary: accounts, sync, search | working |
+| `shide-ffi` | Swift bindings | not started |
 | `apps/macos` | SwiftUI app | not started |
 
 ## Getting started
@@ -41,6 +42,35 @@ cargo clippy --workspace --all-targets -- -D warnings
 The first build downloads ONNX Runtime for `shide-embed`. The embedding model
 itself (multilingual-e5-small, about 120 MB) is downloaded on first use, not
 by the tests.
+
+## Trying it on real mail
+
+The headless CLI syncs an IMAP account into the local store and searches it.
+Sync opens mailboxes read-only, so nothing changes on the server.
+
+```bash
+cargo build --release -p shide-cli
+```
+
+```bash
+./target/release/shide account add you@gmail.com --host imap.gmail.com
+```
+
+The command asks for the password (for Gmail, an app password) without
+echoing it and saves it in the system keychain; Shide never writes it to its
+own files. Then:
+
+```bash
+./target/release/shide sync
+```
+
+```bash
+./target/release/shide search 'invoce is:unread'
+```
+
+Data lives in `~/Library/Application Support/Shide` (macOS) or
+`~/.local/share/shide`; override with `--data` or `SHIDE_DATA`. Set
+`SHIDE_LOG=debug` for logs.
 
 ## Layout
 
