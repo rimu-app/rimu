@@ -1,14 +1,17 @@
 import Foundation
 
-/// Finds the password for an account; the only place the app reads secrets.
+/// Finds and stores the password of an account; the only place the app
+/// touches secrets.
 ///
-/// First the Keychain generic password with service `app.shide.mail` and
-/// the e-mail address as account; then the development file
-/// `<dataDir>/dev-secrets/<email>` with trailing newlines trimmed.
-/// Passwords are never logged or shown.
+/// Reading: first the Keychain generic password with service `app.shide.mail`
+/// and the e-mail address as account; then the development file
+/// `<dataDir>/dev-secrets/<email>` with trailing newlines trimmed. Writing:
+/// only the Keychain. Passwords are never logged or shown.
 public struct PasswordStore: Sendable {
     /// Looks up a generic password: (service, account) to password, or `nil`.
     public typealias KeychainLookup = @Sendable (_ service: String, _ account: String) -> String?
+    /// Stores a generic password: (service, account, password), adding or updating the item.
+    public typealias KeychainWriter = @Sendable (_ service: String, _ account: String, _ password: String) throws -> Void
 
     /// The Keychain service name shared with the `shide` CLI.
     public static let keychainService: String = "app.shide.mail"
@@ -19,15 +22,34 @@ public struct PasswordStore: Sendable {
     private let dataDirectory: URL
     /// The Keychain lookup; injected so tests never touch the real Keychain.
     private let keychain: KeychainLookup
+    /// The Keychain writer; injected for the same reason.
+    private let writer: KeychainWriter
 
     /// Create a store.
     ///
     /// - Parameters:
     ///   - dataDirectory: The Shide data directory.
+    ///   - writer: The Keychain writer; defaults to the system Keychain.
     ///   - keychain: The Keychain lookup; defaults to the system Keychain.
-    public init(dataDirectory: URL, keychain: @escaping KeychainLookup = SystemKeychain.genericPassword) {
+    public init(
+        dataDirectory: URL,
+        writer: @escaping KeychainWriter = SystemKeychain.setGenericPassword,
+        keychain: @escaping KeychainLookup = SystemKeychain.genericPassword
+    ) {
         self.dataDirectory = dataDirectory
+        self.writer = writer
         self.keychain = keychain
+    }
+
+    /// Store an account's password in the Keychain (adding or updating the
+    /// item). Blocks; call off the main thread.
+    ///
+    /// - Parameters:
+    ///   - password: The password.
+    ///   - email: The account's e-mail address.
+    /// - Throws: The Keychain's error; the password is never part of it.
+    public func store(_ password: String, for email: String) throws {
+        try writer(Self.keychainService, email, password)
     }
 
     /// The password for an account. May block on the Keychain; call off the main thread.

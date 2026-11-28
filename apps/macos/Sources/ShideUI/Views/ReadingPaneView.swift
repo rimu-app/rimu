@@ -22,6 +22,8 @@ struct ReadingPaneView: View {
     @ViewBuilder
     private var content: some View {
         switch model.reader.state {
+        case .empty where model.firstSync?.isDone == true:
+            NewestMailReadyView()
         case .empty:
             EmptyStateView(
                 icon: .mail,

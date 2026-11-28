@@ -35,7 +35,9 @@ struct SidebarView: View {
                 status: model.sync.status,
                 outboxSummary: model.outbox.summary,
                 outboxDetail: model.outbox.failureDetail,
-                outboxHasFailures: !model.outbox.failedEntries.isEmpty
+                outboxHasFailures: !model.outbox.failedEntries.isEmpty,
+                pushStatus: model.push.statusText,
+                onFixSignIn: model.push.loginFailedAccount.map { id in { model.beginPasswordFix(for: id) } }
             )
         }
         .padding(.horizontal, 8)

@@ -38,11 +38,51 @@ same one the `shide` CLI uses. Set `SHIDE_DATA` to use another directory. Only
 one process can open a data directory at a time, so quit `shide watch` first.
 If `<data dir>/models` exists, semantic search is turned on.
 
-Add accounts with the CLI for now (see the root `README.md`). The app syncs
-every account that has a server on launch, on `Cmd+R` and every five minutes.
-It reads the password from the Keychain (service `app.shide.mail`, account =
-the e-mail address) or, for development, from `<data dir>/dev-secrets/<email>`.
-It never logs or shows the password.
+Add accounts in the app (File › Add Account…, or the window that opens
+when there is none) or with the CLI. The app syncs every account that has a
+server on launch, on `Cmd+R` and every five minutes, and after an account's
+first successful sync keeps its inbox live over IMAP IDLE (the five-minute
+sync stays as the safety net). It reads the password from the Keychain
+(service `app.shide.mail`, account = the e-mail address) or, for
+development, from `<data dir>/dev-secrets/<email>`. It never logs or shows
+the password.
+
+### Adding an account
+
+The "Add Account" window follows the Figma "Onboarding" frames: a welcome
+screen (Sign in with Gmail, Sign in with Outlook, Other IMAP account…), then
+one form with the account (name, address, password) beside the servers,
+which are guessed from the address (`guessServers`) until you edit them.
+Gmail and Outlook fill in their servers and ask for an app password;
+sign-in with Google or Microsoft (OAuth) is not built. Connect runs
+`checkLogin` (a refused password and an unreachable server get different
+messages), stores the password in the Keychain (adding or updating the
+item; if that fails the account is not added), calls `addAccount`, then
+syncs while the list shows "Downloading …, newest first" and search already
+works; afterwards the reading pane says "Your newest mail is ready" and live
+updates start. The password is cleared from the form as soon as an attempt
+ends and is never put in a message or log. When the server later refuses a
+saved password, the status line says "Sign-in failed · Fix…", which reopens
+the form at the password for that account and restarts live updates.
+
+### Command palette
+
+`⌘K` (or the keycap in the toolbar) opens the palette from the Figma
+"Command palette": every command with its keycap, then "Go to" entries for
+the smart mailboxes, accounts and folders, then Add Account. Typing filters
+by fuzzy match (letters in order; prefixes, word starts and runs rank
+higher). Up/Down move, Return runs, Esc or a click outside closes.
+Commands that cannot run now are dimmed with the reason. `MailCommand` is
+the single source for titles, icons, shortcuts, menus and palette entries.
+
+### Live updates and quitting
+
+The core's events reach the app through a `CoreObserver` relay on the main
+actor. New or changed mail refreshes the list window, the sidebar counts and
+the open conversation in place (selection, scroll position and expanded
+messages stay). A dropped connection shows "Offline, retrying in N s" in the
+status line. On quit the app saves every open draft that changed (waiting at
+most 3 s), stops live updates and detaches the observer.
 
 For layout checks without a person at the Mac, `SHIDE_SNAPSHOT_DIR=/tmp/shots
 SHIDE_SNAPSHOT_KEYS=jc swift run Shide` photographs the window, types the keys
@@ -58,8 +98,9 @@ appearance. To photograph the empty states without touching your mail, point
 | `Sources/shide_ffiFFI`, `Sources/ShideCore` | Generated UniFFI bindings (git-ignored; `./build-core.sh`) |
 | `Sources/Shide/ShideApp.swift` | The `@main` app: the main window (hidden title bar), one compose window per draft (`WindowGroup(for: UUID.self)`), menu commands |
 | `Sources/ShideUI/App` | Launch (open the core), root view, main window layout, key monitor, window reader, traffic-light placement, menu commands, app delegate, `DevSnapshot` |
-| `Sources/ShideUI/Model` | `MailService` (the bridge behind a protocol) and `ShideMailService`; `@MainActor @Observable` models: `AppModel` (+ `AppModel+Compose`, `AppModel+Attachments`), `SidebarModel`, `MessageListModel`, `ReaderModel`, `UndoModel`, `SyncCoordinator`, `OutboxModel`, `ComposeCenter`, `ComposeModel` (+ `ComposeModel+Drafts`, `ComposeModel+Attachments`), `RecipientSuggester`; `ComposeDraft`, `InlineImages`, `AddressList`, `RecipientTokens`, `AttachmentSession`, `RiskyFileTypes`, `PasswordStore`, `SystemKeychain`, `DataDirectory`, `SyncStatus`, `MailCommand`, `KeyboardMap`, `MailboxOrdering` |
+| `Sources/ShideUI/Model` | `MailService` (the bridge behind a protocol) and `ShideMailService`; `@MainActor @Observable` models: `AppModel` (+ `AppModel+Compose`, `AppModel+Attachments`), `SidebarModel`, `MessageListModel`, `ReaderModel`, `UndoModel`, `SyncCoordinator`, `OutboxModel`, `ComposeCenter`, `ComposeModel` (+ `ComposeModel+Drafts`, `ComposeModel+Attachments`), `RecipientSuggester`, `OnboardingModel`, `PaletteModel`, `PushCoordinator` (+ `AppModel+Live`, `AppModel+Palette`); `CoreEventRelay`, `Deadline`, `ComposeDraft`, `InlineImages`, `AddressList`, `RecipientTokens`, `AttachmentSession`, `RiskyFileTypes`, `PasswordStore`, `SystemKeychain`, `DataDirectory`, `SyncStatus`, `MailCommand`, `KeyboardMap`, `MailboxOrdering` |
 | `Sources/ShideUI/Views` | Sidebar (items, section headers, status line), toolbar and search field, message list and rows, reading pane (thread header, From row, recipients, attachments, reply buttons), undo bar, keycaps, icon buttons, empty states |
+| `Sources/ShideUI/Onboarding` | The Add Account window: welcome screen, account and server form, checks box |
 | `Sources/ShideUI/Compose` | The compose window: title bar, fields with recipient chips and suggestions, Markdown editor (`NSTextView`, image paste, reference tokens), preview pane, attachment row, bottom bar, Zen view, compose key monitor, window handle |
 | `Sources/ShideUI/Web` | The message web view's security: `shide-cid` scheme handler, navigation policy and guard, locked-down configuration |
 | `Sources/ShideUI/Design` | Palette (every Figma colour variable, light and dark), typography, the icon set (`Icons/`), the zigzag unread mark, the aurora line, account dots, formatting |
@@ -193,6 +234,7 @@ Esc or `Cmd+W` closes a compose window, keeping the draft.
 | `Cmd+.` / `Cmd+P` | Zen mode / preview (in compose) |
 | `Cmd+Z` | Undo the last action (for five seconds) |
 | `Cmd+R` | Sync now |
+| `Cmd+K` | Command palette |
 
 Opening a conversation marks the messages it expands as read. Single-key shortcuts only act in the main
 window and are off while a text field or the compose editor has focus. Actions
@@ -202,9 +244,10 @@ changes keep it. A row whose mailbox the core does not know cannot be changed.
 
 ## Not built yet
 
-Forward; the inline-image thumbnail in the Markdown source and the
+Forward; sign-in with Google or Microsoft (OAuth); new-mail notifications;
+first-sync progress counts (the bridge reports none, so the banner is
+indeterminate); the inline-image thumbnail in the Markdown source and the
 collapsed-quote chip; Zen's hover header and full-screen presentation; drafts
-on the server; the command palette (⌘K); onboarding (adding accounts);
-settings; saved searches; notifications; a full outbox view. Seams:
-`MailCommand` lists commands for a palette, `ShideCommands` takes menu items,
-`SidebarView` takes a Saved searches section.
+on the server; settings and appearance switching; saved searches; a full
+outbox view. Seams: `MailCommand` takes new commands (menus and the palette
+follow), `SidebarView` takes a Saved searches section.

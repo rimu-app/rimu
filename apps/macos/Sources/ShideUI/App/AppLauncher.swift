@@ -48,6 +48,9 @@ public final class AppLauncher {
             }
             let model: AppModel = AppModel(service: service, passwords: PasswordStore(dataDirectory: directory.url))
             state = .ready(model)
+            ShideAppDelegate.prepareForQuit = { [weak model] in
+                _ = await model?.prepareForQuit(timeout: ShideAppDelegate.quitTimeout)
+            }
             await model.start()
         } catch {
             state = .failed("Could not open \(directory.url.path): \(ErrorText.describe(error))")

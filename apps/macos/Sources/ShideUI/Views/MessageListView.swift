@@ -29,8 +29,17 @@ struct MessageListView: View {
     private var content: some View {
         let list: MessageListModel = model.list
         if model.sidebar.hasLoaded && model.sidebar.sections.isEmpty && model.sidebar.loadError == nil {
-            EmptyStateView(icon: .user, title: "No accounts yet", message: "Add an account with the `shide` CLI for now.")
-        } else if list.rows.isEmpty && !list.isLoading && list.loadError == nil && localDrafts.isEmpty {
+            VStack(spacing: 12) {
+                EmptyStateView(icon: .user, title: "No accounts yet", message: "Add your first account to start.")
+                    .frame(maxHeight: 140)
+                ShideButton(title: "Add Account…", kind: .primary) {
+                    Task { await model.perform(.addAccount) }
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if list.rows.isEmpty && !list.isLoading && list.loadError == nil && localDrafts.isEmpty
+            && model.firstSync?.isDone != false
+        {
             emptyState
         } else {
             rows
@@ -43,6 +52,10 @@ struct MessageListView: View {
         return ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
+                    if let firstSync = model.firstSync, !firstSync.isDone {
+                        FirstSyncBanner(accountName: firstSync.accountName)
+                            .padding(.top, 4)
+                    }
                     if !localDrafts.isEmpty {
                         groupHeader("Local drafts")
                         ForEach(localDrafts, id: \.id) { draft in

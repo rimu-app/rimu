@@ -257,4 +257,38 @@ public final class ShideMailService: MailService {
     public func deleteDraft(draftId: Int64) throws -> Bool {
         try core.deleteDraft(draftId: draftId)
     }
+
+    /// Forwards to the bridge's `guessServers(email:)`.
+    ///
+    /// - Returns: The guessed servers.
+    public func guessServers(email: String) -> ServerInfo {
+        ShideCore.guessServers(email: email)
+    }
+
+    /// Forwards to `Shide.checkLogin(servers:email:password:)`.
+    public func checkLogin(servers: ServerInfo, email: String, password: String) throws {
+        try core.checkLogin(servers: servers, email: email, password: password)
+    }
+
+    /// Forwards to `Shide.addAccount(email:displayName:servers:)`.
+    ///
+    /// - Returns: The account id.
+    public func addAccount(email: String, displayName: String, servers: ServerInfo) throws -> Int64 {
+        try core.addAccount(email: email, displayName: displayName, servers: servers)
+    }
+
+    /// Forwards to `Shide.setObserver(observer:)`.
+    public func setObserver(observer: CoreObserver?) {
+        core.setObserver(observer: observer)
+    }
+
+    /// Forwards to `Shide.startPush(accountId:password:)`.
+    public func startPush(accountId: Int64, password: String) throws {
+        try core.startPush(accountId: accountId, password: password)
+    }
+
+    /// Forwards to `Shide.stopPush(accountId:)`.
+    public func stopPush(accountId: Int64) {
+        core.stopPush(accountId: accountId)
+    }
 }

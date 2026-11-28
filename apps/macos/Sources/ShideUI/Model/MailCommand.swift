@@ -1,6 +1,9 @@
-/// A user command, independent of how it was triggered (key, menu, button).
+/// A user command, independent of how it was triggered (key, menu, button,
+/// command palette).
 ///
-/// A seam for the future command palette: it lists these with their shortcuts.
+/// The single source for every way a command is offered: its title, icon,
+/// shortcut, menu and palette section live here (see `MailCommand+Presentation`),
+/// so menus, key handling and the palette cannot drift apart.
 public enum MailCommand: CaseIterable, Equatable, Sendable {
     /// Open the next message (`j`).
     case next
@@ -36,6 +39,10 @@ public enum MailCommand: CaseIterable, Equatable, Sendable {
     case nextInThread
     /// Open the previous message of the conversation (`p`).
     case previousInThread
+    /// Open the command palette (`Cmd+K`).
+    case openCommandPalette
+    /// Add an account (onboarding).
+    case addAccount
 
     /// The shortcut as shown to the user.
     public var shortcutLabel: String {
@@ -57,6 +64,8 @@ public enum MailCommand: CaseIterable, Equatable, Sendable {
         case .forward: return "F"
         case .nextInThread: return "N"
         case .previousInThread: return "P"
+        case .openCommandPalette: return "⌘K"
+        case .addAccount: return ""
         }
     }
 }

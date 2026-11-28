@@ -284,4 +284,47 @@ public protocol MailService: AnyObject, Sendable {
     /// - Returns: Whether it existed.
     /// - Throws: `ShideError` on failure.
     func deleteDraft(draftId: Int64) throws -> Bool
+
+    /// Guess the servers for an address (known providers, else `imap.`/`smtp.` + domain).
+    ///
+    /// - Parameter email: The address.
+    /// - Returns: The guessed servers.
+    func guessServers(email: String) -> ServerInfo
+
+    /// Check that servers accept an address and password; stores nothing.
+    ///
+    /// - Parameters:
+    ///   - servers: The servers.
+    ///   - email: The address (also the user name).
+    ///   - password: The password.
+    /// - Throws: `ShideError.Login` for refused credentials, `.Network` when unreachable.
+    func checkLogin(servers: ServerInfo, email: String, password: String) throws
+
+    /// Add an account, or update an existing one's name and servers.
+    ///
+    /// - Parameters:
+    ///   - email: The address.
+    ///   - displayName: The name.
+    ///   - servers: The servers.
+    /// - Returns: The account id.
+    /// - Throws: `ShideError` on failure.
+    func addAccount(email: String, displayName: String, servers: ServerInfo) throws -> Int64
+
+    /// Set or clear who is told about background changes (called on a background thread).
+    ///
+    /// - Parameter observer: The observer, or `nil`.
+    func setObserver(observer: CoreObserver?)
+
+    /// Keep an account's inbox live over IMAP IDLE; returns at once.
+    ///
+    /// - Parameters:
+    ///   - accountId: The account.
+    ///   - password: Its password.
+    /// - Throws: `ShideError.NotFound` for an unknown account.
+    func startPush(accountId: Int64, password: String) throws
+
+    /// Stop an account's live connection, if running.
+    ///
+    /// - Parameter accountId: The account.
+    func stopPush(accountId: Int64)
 }

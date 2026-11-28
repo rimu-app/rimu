@@ -24,7 +24,9 @@ final class KeyboardAndSetupTests: XCTestCase {
     /// Every command has a shortcut label and a defined mailbox requirement.
     func testEveryCommandIsDescribed() {
         for command in MailCommand.allCases {
-            XCTAssertFalse(command.shortcutLabel.isEmpty)
+            XCTAssertFalse(command.title.isEmpty)
+            // Every command has a key except Add Account, which only has its menu item and palette entry.
+            XCTAssertEqual(command.shortcutLabel.isEmpty, command == .addAccount, "\(command)")
             _ = AppModel.actsThroughMailbox(command)
         }
     }

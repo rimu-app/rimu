@@ -19,6 +19,11 @@ struct ShideApp: App {
         .commands {
             ShideCommands(launcher: launcher)
         }
+        Window("Add Account", id: OnboardingWindow.sceneID) {
+            OnboardingWindow(launcher: launcher)
+        }
+        .windowStyle(.hiddenTitleBar)
+        .windowResizability(.contentSize)
         WindowGroup("New Message", for: UUID.self) { $id in
             ComposeRoot(launcher: launcher, id: id)
         }

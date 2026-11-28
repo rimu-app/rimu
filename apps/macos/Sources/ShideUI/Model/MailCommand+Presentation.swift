@@ -1,0 +1,101 @@
+import SwiftUI
+
+/// Where a command is listed: its menu and its command palette section.
+public enum CommandGroupKind: String, CaseIterable, Sendable {
+    /// Acting on mail (Message menu, palette "Actions").
+    case message
+    /// Moving around (Mailbox menu, palette "Actions").
+    case navigation
+    /// Writing (File menu, palette "Actions").
+    case writing
+    /// The app itself (palette "Settings").
+    case app
+}
+
+extension MailCommand {
+    /// The title in menus and the palette.
+    public var title: String {
+        switch self {
+        case .next: return "Next Conversation"
+        case .previous: return "Previous Conversation"
+        case .archive: return "Archive"
+        case .trash: return "Move to Trash"
+        case .toggleStar: return "Star or Unstar"
+        case .markUnread: return "Mark as Unread"
+        case .markRead: return "Mark as Read"
+        case .focusSearch: return "Search"
+        case .clearSearch: return "Clear Search"
+        case .undo: return "Undo"
+        case .sync: return "Sync Now"
+        case .compose: return "New Message"
+        case .reply: return "Reply"
+        case .replyAll: return "Reply All"
+        case .forward: return "Forward"
+        case .nextInThread: return "Next Message in Conversation"
+        case .previousInThread: return "Previous Message in Conversation"
+        case .openCommandPalette: return "Command Palette"
+        case .addAccount: return "Add Account…"
+        }
+    }
+
+    /// The icon in the palette.
+    public var icon: Icon {
+        switch self {
+        case .next: return .chevronDown
+        case .previous: return .arrowLeft
+        case .archive: return .archive
+        case .trash: return .trash
+        case .toggleStar: return .star
+        case .markUnread, .markRead: return .mail
+        case .focusSearch, .clearSearch: return .search
+        case .undo: return .undo
+        case .sync: return .refresh
+        case .compose: return .compose
+        case .reply: return .reply
+        case .replyAll: return .replyAll
+        case .forward: return .forward
+        case .nextInThread: return .chevronDown
+        case .previousInThread: return .chevronRight
+        case .openCommandPalette: return .command
+        case .addAccount: return .user
+        }
+    }
+
+    /// Where the command is listed.
+    public var group: CommandGroupKind {
+        switch self {
+        case .archive, .trash, .toggleStar, .markUnread, .markRead, .reply, .replyAll, .forward, .undo:
+            return .message
+        case .next, .previous, .nextInThread, .previousInThread, .focusSearch, .clearSearch, .sync:
+            return .navigation
+        case .compose:
+            return .writing
+        case .openCommandPalette, .addAccount:
+            return .app
+        }
+    }
+
+    /// The menu key equivalent, only for shortcuts with Command: single-key
+    /// shortcuts are handled by the main window so they never take keys from
+    /// text fields, and are shown as keycaps instead.
+    public var menuShortcut: KeyboardShortcut? {
+        switch self {
+        case .undo: return KeyboardShortcut("z", modifiers: .command)
+        case .sync: return KeyboardShortcut("r", modifiers: .command)
+        case .compose: return KeyboardShortcut("n", modifiers: .command)
+        case .openCommandPalette: return KeyboardShortcut("k", modifiers: .command)
+        case .next, .previous, .archive, .trash, .toggleStar, .markUnread, .markRead, .focusSearch, .clearSearch,
+            .reply, .replyAll, .forward, .nextInThread, .previousInThread, .addAccount:
+            return nil
+        }
+    }
+
+    /// The menu title, with a single-key shortcut appended ("Archive  (E)")
+    /// since menus cannot show it as a key equivalent.
+    public var menuTitle: String {
+        guard menuShortcut == nil, !shortcutLabel.isEmpty else {
+            return title
+        }
+        return "\(title)  (\(shortcutLabel))"
+    }
+}

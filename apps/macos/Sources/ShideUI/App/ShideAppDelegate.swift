@@ -1,8 +1,42 @@
 import AppKit
 
 /// Makes the app a regular foreground app when started with `swift run`
-/// (no bundle) and quits when its window closes.
+/// (no bundle), quits when its window closes, and lets open drafts save
+/// before quitting.
 public final class ShideAppDelegate: NSObject, NSApplicationDelegate {
+    /// The longest a quit waits for drafts to save.
+    public static let quitTimeout: Duration = .seconds(3)
+    /// Saves drafts and stops live updates before quitting; set once the core is open.
+    @MainActor public static var prepareForQuit: (@MainActor () async -> Void)?
+    /// Whether a quit is already waiting for `prepareForQuit`.
+    @MainActor private var isQuitting: Bool = false
+    /// Whether `prepareForQuit` has finished, so the next quit goes through.
+    @MainActor private var isReadyToQuit: Bool = false
+
+    /// Delay quitting until open drafts are saved (bounded by `quitTimeout`
+    /// inside `prepareForQuit`), so no draft is lost.
+    ///
+    /// - Parameter sender: The application.
+    /// - Returns: `.terminateLater` while saving, else `.terminateNow`.
+    public func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard let prepare = Self.prepareForQuit, !isReadyToQuit else {
+            return .terminateNow
+        }
+        // Cancel this quit, finish the saves on the normal run loop, then quit
+        // again. `.terminateLater` is not usable here: while AppKit waits for
+        // the reply it runs the run loop in a mode in which main-actor tasks
+        // are not serviced, so the saves would never run and quit would hang.
+        if !isQuitting {
+            isQuitting = true
+            Task { @MainActor in
+                await prepare()
+                self.isReadyToQuit = true
+                NSApp.terminate(nil)
+            }
+        }
+        return .terminateCancel
+    }
+
     /// Become a regular app and come to the front.
     ///
     /// - Parameter notification: Unused.

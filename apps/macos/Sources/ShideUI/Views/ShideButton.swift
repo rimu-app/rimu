@@ -24,6 +24,8 @@ struct ShideButton: View {
     var shortcut: String?
     /// The kind.
     let kind: Kind
+    /// Whether the button fills the width it is given (the onboarding provider buttons).
+    var stretches: Bool = false
     /// What the button does.
     let action: () -> Void
 
@@ -47,6 +49,7 @@ struct ShideButton: View {
                 }
             }
             .foregroundStyle(foreground)
+            .frame(maxWidth: stretches ? .infinity : nil)
             .padding(.vertical, 5)
             .padding(.horizontal, 12)
             .background(fill, in: RoundedRectangle(cornerRadius: 6, style: .continuous))

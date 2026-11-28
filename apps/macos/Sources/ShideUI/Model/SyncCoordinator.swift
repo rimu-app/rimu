@@ -13,6 +13,8 @@ public final class SyncCoordinator {
     public private(set) var status: SyncStatus = .idle(lastSynced: nil)
     /// Whether a round is running.
     public private(set) var isSyncing: Bool = false
+    /// Accounts whose last round succeeded (live updates start for these).
+    public private(set) var succeededAccounts: Set<Int64> = []
 
     /// The mail core.
     @ObservationIgnored private let service: MailService
@@ -52,6 +54,11 @@ public final class SyncCoordinator {
         var failure: SyncFailure?
         for account in syncable {
             let outcome: SyncFailure? = await syncOne(account)
+            if outcome == nil {
+                succeededAccounts.insert(account.id)
+            } else {
+                succeededAccounts.remove(account.id)
+            }
             if failure == nil {
                 failure = outcome
             }

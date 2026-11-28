@@ -1,10 +1,10 @@
 import SwiftUI
 
-/// Menu commands: New Message (Cmd+N), Undo (Cmd+Z) and Sync Now (Cmd+R).
-///
-/// Single-key shortcuts (j, k, e, …) are handled by the main window, not the
-/// menu, so they never steal keys from text fields. A seam for the command
-/// palette.
+/// The menus, built from `MailCommand` so they match the palette and keys:
+/// File (New Message, Add Account…), Edit › Undo, a Message menu and a
+/// Mailbox menu. Only shortcuts with Command are menu key equivalents;
+/// single-key shortcuts are handled by the main window (so they never take
+/// keys from text fields) and appear in the item titles instead.
 public struct ShideCommands: Commands {
     /// Opens the core; its model receives the commands.
     let launcher: AppLauncher
@@ -16,14 +16,11 @@ public struct ShideCommands: Commands {
         self.launcher = launcher
     }
 
-    /// The Undo item (replacing Edit › Undo/Redo) and a Mailbox menu.
+    /// The menus.
     public var body: some Commands {
         CommandGroup(replacing: .newItem) {
-            Button("New Message") {
-                run(.compose)
-            }
-            .keyboardShortcut("n", modifiers: .command)
-            .disabled(!(launcher.model?.canPerform(.compose) ?? false))
+            item(.compose)
+            item(.addAccount)
         }
         CommandGroup(replacing: .undoRedo) {
             Button(undoTitle) {
@@ -32,12 +29,35 @@ public struct ShideCommands: Commands {
             .keyboardShortcut("z", modifiers: .command)
             .disabled(!(launcher.model?.canPerform(.undo) ?? false))
         }
-        CommandMenu("Mailbox") {
-            Button("Sync Now") {
-                run(.sync)
+        CommandMenu("Message") {
+            ForEach(MailCommand.allCases.filter { $0.group == .message && $0 != .undo }, id: \.self) { command in
+                item(command)
             }
-            .keyboardShortcut("r", modifiers: .command)
-            .disabled(!(launcher.model?.canPerform(.sync) ?? false))
+        }
+        CommandMenu("Mailbox") {
+            ForEach(MailCommand.allCases.filter { $0.group == .navigation }, id: \.self) { command in
+                item(command)
+            }
+            Divider()
+            item(.openCommandPalette)
+        }
+    }
+
+    /// One menu item for a command: its menu title, its Command shortcut if
+    /// any, disabled with the same rule as everywhere else.
+    ///
+    /// - Parameter command: The command.
+    /// - Returns: The item.
+    @ViewBuilder
+    private func item(_ command: MailCommand) -> some View {
+        let button = Button(command.menuTitle) {
+            run(command)
+        }
+        .disabled(!(launcher.model?.canPerform(command) ?? false))
+        if let shortcut = command.menuShortcut {
+            button.keyboardShortcut(shortcut)
+        } else {
+            button
         }
     }
 

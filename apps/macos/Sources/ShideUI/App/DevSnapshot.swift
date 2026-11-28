@@ -35,7 +35,10 @@ public enum DevSnapshot {
             saveWindow(to: directory.appendingPathComponent("2-after-keys.png"))
             await saveWebView(to: directory.appendingPathComponent("3-message-body.png"))
             saveOtherWindows(to: directory)
-            NSApp.terminate(nil)
+            // Quit from the run loop, not from inside this task: the delegate saves
+            // drafts asynchronously before quitting, and those main-actor jobs cannot
+            // run while a main-actor task is blocked inside `terminate`.
+            RunLoop.main.perform { NSApp.terminate(nil) }
         }
     }
 

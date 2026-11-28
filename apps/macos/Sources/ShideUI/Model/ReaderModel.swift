@@ -77,6 +77,8 @@ public final class ReaderModel {
     public private(set) var focusedID: UInt64?
     /// Messages the user allowed to load remote content, this session only.
     public private(set) var remoteAllowed: Set<UInt64> = []
+    /// Whether the shown row stands for a conversation.
+    @ObservationIgnored private var showsConversation: Bool = false
 
     /// The mail core.
     @ObservationIgnored private let service: MailService
@@ -121,6 +123,7 @@ public final class ReaderModel {
     public func show(_ row: MessageRow, conversation: Bool) async -> [MessageRow] {
         state = .loading(row)
         focusedID = nil
+        showsConversation = conversation
         var messages: [MessageRow] = [row]
         if conversation && row.threadCount > 1 {
             let service: MailService = self.service
@@ -199,6 +202,45 @@ public final class ReaderModel {
     public func loadRemoteContent(for id: UInt64) async {
         remoteAllowed.insert(id)
         await render(id, withDetails: false)
+    }
+
+    /// Reload the shown conversation after a background change, keeping what
+    /// is expanded, rendered and focused: known messages take fresh flags,
+    /// new ones are added collapsed, removed ones disappear.
+    ///
+    /// - Parameter row: The fresh list row (it may now stand for more messages).
+    public func reloadThread(row: MessageRow) async {
+        guard case .thread(let current, let old) = state, current.threadId == row.threadId else {
+            return
+        }
+        var fresh: [MessageRow] = [row]
+        if showsConversation {
+            let service: MailService = self.service
+            let threadID: Int64 = row.threadId
+            guard let loaded = try? await Background.run({ try service.threadMessages(threadId: threadID) }),
+                !loaded.isEmpty
+            else {
+                return
+            }
+            fresh = loaded
+        } else if let same = old.first?.message, same.id == row.id {
+            fresh = [row]
+        }
+        guard case .thread(let now, let latest) = state, now.threadId == row.threadId else {
+            return
+        }
+        let known: [UInt64: ThreadMessage] = Dictionary(uniqueKeysWithValues: latest.map { ($0.id, $0) })
+        let merged: [ThreadMessage] = fresh.map { message in
+            guard var existing = known[message.id] else {
+                return ThreadMessage(message: message, isExpanded: false, body: .notLoaded)
+            }
+            existing.message = message
+            return existing
+        }
+        if let focusedID, !merged.contains(where: { $0.id == focusedID }) {
+            self.focusedID = merged.last { $0.isExpanded }?.id
+        }
+        state = .thread(row, merged)
     }
 
     /// Record that messages were marked read (or unread).

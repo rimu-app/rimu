@@ -14,6 +14,8 @@ final class KeyCommandMonitor {
     private var monitor: Any?
     /// The window whose key presses are handled; other windows (compose) are left alone.
     weak var window: NSWindow?
+    /// While this returns `true` (the command palette is open) keys are left alone.
+    var isSuspended: (@MainActor () -> Bool)?
 
     /// Start listening.
     ///
@@ -24,7 +26,7 @@ final class KeyCommandMonitor {
             // AppKit calls local monitors on the main thread; NSEvent is just not marked Sendable.
             nonisolated(unsafe) let event: NSEvent = event
             let handled: Bool = MainActor.assumeIsolated {
-                guard let window = self?.window, event.window === window,
+                guard self?.isSuspended?() != true, let window = self?.window, event.window === window,
                     let command: MailCommand = KeyCommandMonitor.command(for: event)
                 else {
                     return false
@@ -84,6 +86,8 @@ final class KeyCommandMonitor {
 struct KeyCommands: ViewModifier {
     /// Called with each command a key press maps to.
     let perform: @MainActor (MailCommand) -> Void
+    /// While this returns `true`, shortcuts are off (the palette handles keys).
+    var isSuspended: (@MainActor () -> Bool)?
     /// The monitor owned by this modifier.
     @State private var monitor: KeyCommandMonitor = KeyCommandMonitor()
 
@@ -94,7 +98,10 @@ struct KeyCommands: ViewModifier {
     func body(content: Content) -> some View {
         content
             .background(WindowReader { window in monitor.window = window })
-            .onAppear { monitor.start(perform: perform) }
+            .onAppear {
+                monitor.isSuspended = isSuspended
+                monitor.start(perform: perform)
+            }
             .onDisappear { monitor.stop() }
     }
 }

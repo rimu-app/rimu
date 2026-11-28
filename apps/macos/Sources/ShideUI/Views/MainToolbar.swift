@@ -32,6 +32,14 @@ struct MainToolbar: View {
             Spacer(minLength: 8)
             HStack(spacing: 4) {
                 Spacer(minLength: 0)
+                Button {
+                    Task { await model.perform(.openCommandPalette) }
+                } label: {
+                    Keycap(text: "⌘K")
+                }
+                .buttonStyle(.plain)
+                .help("Command palette (⌘K)")
+                .accessibilityLabel("Command palette")
                 IconButton(icon: .compose, title: "New Message", tooltip: "New message (C)") {
                     Task { await model.perform(.compose) }
                 }

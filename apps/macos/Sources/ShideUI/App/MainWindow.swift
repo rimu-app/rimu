@@ -70,7 +70,15 @@ public struct MainWindow: View {
         .overlay(alignment: .bottom) {
             UndoBar(model: model)
         }
-        .modifier(KeyCommands { command in Task { await model.perform(command) } })
+        .overlay {
+            if model.palette.isOpen {
+                CommandPaletteView(model: model)
+            }
+        }
+        .modifier(KeyCommands(
+            perform: { command in Task { await model.perform(command) } },
+            isSuspended: { [model] in model.palette.isOpen }
+        ))
         .defaultFocus($focus, .list)
         .onChange(of: model.focusRequest) { _, request in
             applyFocusRequest(request)
@@ -79,6 +87,18 @@ public struct MainWindow: View {
             openPendingComposeWindows()
         }
         .onAppear(perform: openPendingComposeWindows)
+        .onChange(of: model.wantsOnboardingWindow) { _, wants in
+            if wants {
+                openWindow(id: OnboardingWindow.sceneID)
+                model.onboardingWindowOpened()
+            }
+        }
+        .onChange(of: model.sidebar.hasLoaded) { _, loaded in
+            // With no account yet, onboarding replaces the empty state.
+            if loaded && model.sidebar.sections.isEmpty && model.sidebar.loadError == nil {
+                model.beginOnboarding()
+            }
+        }
     }
 
     /// The attachment Quick Look shows; closing the panel clears it.

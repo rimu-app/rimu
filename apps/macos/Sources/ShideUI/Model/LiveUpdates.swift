@@ -1,0 +1,153 @@
+import Foundation
+import Observation
+import ShideCore
+
+/// Receives the core's background events and hands them to the main actor.
+///
+/// The core calls `onEvent` on its own thread; the handler runs on the main
+/// actor, in order of arrival.
+public final class CoreEventRelay: CoreObserver, @unchecked Sendable {
+    /// Receives each event on the main actor.
+    private let handler: @MainActor @Sendable (CoreEvent) -> Void
+
+    /// Create a relay.
+    ///
+    /// - Parameter handler: Receives each event on the main actor.
+    public init(handler: @escaping @MainActor @Sendable (CoreEvent) -> Void) {
+        self.handler = handler
+    }
+
+    /// Called by the core on a background thread.
+    ///
+    /// - Parameter event: What changed.
+    public func onEvent(event: CoreEvent) {
+        let handler: @MainActor @Sendable (CoreEvent) -> Void = self.handler
+        Task { @MainActor in
+            handler(event)
+        }
+    }
+}
+
+/// The live (IMAP IDLE) state of one account.
+public enum PushState: Equatable, Sendable {
+    /// Connected, or not reported otherwise.
+    case live
+    /// The connection dropped; retrying after the given seconds.
+    case disconnected(retryIn: UInt64)
+    /// The server refused the password; live updates stopped until it is fixed.
+    case loginFailed
+}
+
+/// Starts and stops live inbox updates per account and keeps their state.
+///
+/// Push starts for an account after its first successful sync (password from
+/// the PasswordStore), once; it is restarted after a password fix and stopped
+/// on quit. The five-minute full sync stays as the safety net.
+@MainActor
+@Observable
+public final class PushCoordinator {
+    /// The state of each account that reported something.
+    public private(set) var states: [Int64: PushState] = [:]
+    /// Accounts with a running live connection.
+    public private(set) var running: Set<Int64> = []
+
+    /// The mail core.
+    @ObservationIgnored private let service: MailService
+    /// Where passwords come from.
+    @ObservationIgnored private let passwords: PasswordStore
+
+    /// Create a coordinator.
+    ///
+    /// - Parameters:
+    ///   - service: The mail core.
+    ///   - passwords: Where passwords come from.
+    public init(service: MailService, passwords: PasswordStore) {
+        self.service = service
+        self.passwords = passwords
+    }
+
+    /// Start live updates for an account unless they already run.
+    ///
+    /// - Parameter account: The account (its last sync succeeded).
+    public func startIfNeeded(_ account: AccountInfo) async {
+        guard account.canSync, !running.contains(account.id) else {
+            return
+        }
+        await start(account)
+    }
+
+    /// Start (or restart) live updates for an account, reading its password off the main thread.
+    ///
+    /// - Parameter account: The account.
+    public func start(_ account: AccountInfo) async {
+        let service: MailService = self.service
+        let passwords: PasswordStore = self.passwords
+        let id: Int64 = account.id
+        let email: String = account.email
+        let started: Bool = (try? await Background.run { () throws -> Bool in
+            guard let password = passwords.password(for: email) else {
+                return false
+            }
+            try service.startPush(accountId: id, password: password)
+            return true
+        }) ?? false
+        if started {
+            running.insert(id)
+            states[id] = .live
+        }
+    }
+
+    /// Stop every live connection (on quit), off the main thread.
+    public func stopAll() async {
+        let service: MailService = self.service
+        let ids: [Int64] = Array(running)
+        running.removeAll()
+        _ = try? await Background.run {
+            for id in ids {
+                service.stopPush(accountId: id)
+            }
+        }
+    }
+
+    /// Record an event from the core.
+    ///
+    /// - Parameter event: The event.
+    public func record(_ event: CoreEvent) {
+        switch event {
+        case .mailChanged(let accountId, _):
+            if states[accountId] != nil {
+                states[accountId] = .live
+            }
+        case .pushDisconnected(let accountId, _, let retryIn):
+            states[accountId] = .disconnected(retryIn: retryIn)
+        case .pushLoginFailed(let accountId, _):
+            states[accountId] = .loginFailed
+            running.remove(accountId)
+        }
+    }
+
+    /// The account whose sign-in failed, if any (the status line offers a fix).
+    public var loginFailedAccount: Int64? {
+        states.filter { $0.value == .loginFailed }.keys.min()
+    }
+
+    /// The quiet status text for live updates, if something is wrong:
+    /// "Sign-in failed" first, then "Offline, retrying in N s".
+    public var statusText: String? {
+        if loginFailedAccount != nil {
+            return "Sign-in failed"
+        }
+        let retries: [UInt64] = states.values.compactMap { state in
+            switch state {
+            case .disconnected(let retryIn):
+                return retryIn
+            case .live, .loginFailed:
+                return nil
+            }
+        }
+        guard let soonest = retries.min() else {
+            return nil
+        }
+        return "Offline, retrying in \(soonest) s"
+    }
+}

@@ -53,6 +53,13 @@ public enum Palette {
     public static let danger: Color = dynamic(light: 0xB8485A, dark: 0xE48390)
     /// text/on-accent: text on accent fills (white in both modes).
     public static let textOnAccent: Color = dynamic(light: 0xFFFFFF, dark: 0xFFFFFF)
+    /// bg/overlay: the scrim behind the command palette (translucent).
+    public static let overlay: Color = Color(
+        nsColor: NSColor(name: nil) { appearance in
+            let isDark: Bool = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+            return isDark ? rgb(0x000000).withAlphaComponent(0.55) : rgb(0x0F1B26).withAlphaComponent(0.28)
+        }
+    )
     /// icon/facet: the tinted facet of icons.
     public static let iconFacet: Color = dynamic(light: 0xBBDAE9, dark: 0x24485D)
     /// account/personal, account/work, account/oss: the account dots, cycled in account order.

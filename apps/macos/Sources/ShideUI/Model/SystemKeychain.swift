@@ -1,7 +1,7 @@
 import Foundation
 import Security
 
-/// Reads generic passwords from the macOS Keychain.
+/// Reads and writes generic passwords in the macOS Keychain.
 public enum SystemKeychain {
     /// Look up a generic password item. May block or prompt; call off the main thread.
     ///
@@ -24,5 +24,49 @@ public enum SystemKeychain {
             return nil
         }
         return String(data: data, encoding: .utf8)
+    }
+
+    /// A Keychain failure, carrying only the status code (never the password).
+    public struct WriteError: LocalizedError, Equatable {
+        /// The `OSStatus`.
+        public let status: OSStatus
+
+        /// A short description from the Security framework.
+        public var errorDescription: String? {
+            let message: String = (SecCopyErrorMessageString(status, nil) as String?) ?? "status \(status)"
+            return "The Keychain refused to save the password (\(message))."
+        }
+    }
+
+    /// Add a generic password item, or update it if it exists. May block or
+    /// prompt; call off the main thread.
+    ///
+    /// - Parameters:
+    ///   - service: The item's service attribute.
+    ///   - account: The item's account attribute.
+    ///   - password: The password.
+    /// - Throws: `WriteError` with the Security status.
+    @Sendable
+    public static func setGenericPassword(service: String, account: String, password: String) throws {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account,
+        ]
+        let data: Data = Data(password.utf8)
+        let update: OSStatus = SecItemUpdate(query as CFDictionary, [kSecValueData as String: data] as CFDictionary)
+        if update == errSecSuccess {
+            return
+        }
+        guard update == errSecItemNotFound else {
+            throw WriteError(status: update)
+        }
+        var item: [String: Any] = query
+        item[kSecValueData as String] = data
+        item[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
+        let add: OSStatus = SecItemAdd(item as CFDictionary, nil)
+        guard add == errSecSuccess else {
+            throw WriteError(status: add)
+        }
     }
 }

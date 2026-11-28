@@ -1,8 +1,9 @@
 import SwiftUI
 
 /// The bottom of the sidebar: the aurora line, then the Figma "Sync status"
-/// row (26 high, padding 6/8, a 6 pt dot, gap 6, Caption text), then a quiet
-/// outbox line when mail is waiting or failed.
+/// row (26 high, padding 6/8, a 6 pt dot, gap 6, Caption text), a quiet live
+/// update line when the connection dropped or sign-in failed (with a Fix
+/// action), and an outbox line when mail is waiting or failed.
 struct StatusLine: View {
     /// The sync status.
     let status: SyncStatus
@@ -12,6 +13,10 @@ struct StatusLine: View {
     let outboxDetail: String?
     /// Whether any outbox entry failed (drawn in the danger colour).
     let outboxHasFailures: Bool
+    /// "Offline, retrying in N s" or "Sign-in failed", if live updates have trouble.
+    var pushStatus: String?
+    /// Reopens the password step for the account whose sign-in failed, if any.
+    var onFixSignIn: (() -> Void)?
 
     /// Aurora line, sync row and outbox row.
     var body: some View {
@@ -19,6 +24,29 @@ struct StatusLine: View {
             AuroraLine()
             row(dot: dotColor, text: status.text, color: Palette.textTertiary)
                 .help(status.text)
+            if let pushStatus {
+                HStack(spacing: 6) {
+                    Circle()
+                        .fill(onFixSignIn == nil ? Palette.warning : Palette.danger)
+                        .frame(width: 6, height: 6)
+                    Text(pushStatus)
+                        .font(Typography.caption)
+                        .tracking(Typography.captionTracking)
+                        .foregroundStyle(Palette.textTertiary)
+                        .lineLimit(1)
+                    if let onFixSignIn {
+                        Button("Fix…", action: onFixSignIn)
+                            .buttonStyle(.link)
+                            .font(Typography.caption)
+                            .foregroundStyle(Palette.textAccent)
+                            .help("Enter the password again")
+                    }
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 6)
+                .frame(height: 26)
+            }
             if let outboxSummary {
                 HStack(spacing: 6) {
                     IconView(.outbox, size: 12, color: outboxHasFailures ? Palette.danger : Palette.textTertiary)

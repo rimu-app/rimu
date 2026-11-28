@@ -55,6 +55,16 @@ final class FakeMailService: MailService, @unchecked Sendable {
     private var nextDraftID: Int64 = 500
     /// A clock for draft timestamps, advanced on every save.
     private var draftClock: Int64 = 1_700_000_000
+    /// How long `saveDraft` blocks (to test the quit bound).
+    var saveDelay: TimeInterval = 0
+    /// The error `checkLogin` throws, if set.
+    private var loginError: Error?
+    /// The installed observer.
+    private(set) var observer: CoreObserver?
+    /// Accounts with a running push.
+    private(set) var pushing: Set<Int64> = []
+    /// Passwords received by `checkLogin` and `startPush`, to prove they were passed through.
+    private(set) var receivedPasswords: [String] = []
     /// Outbox ids passed to `cancelSend`.
     private(set) var cancelledSends: [Int64] = []
     /// Markdown received by `previewMarkdown`, in order.
@@ -548,7 +558,11 @@ final class FakeMailService: MailService, @unchecked Sendable {
     ///
     /// - Returns: The draft id (a new one the first time).
     func saveDraft(draftId: Int64?, draft: DraftInfo) throws -> Int64 {
-        record("saveDraft") {
+        let delay: TimeInterval = locked { saveDelay }
+        if delay > 0 {
+            Thread.sleep(forTimeInterval: delay)
+        }
+        return record("saveDraft") {
             let id: Int64 = draftId ?? { nextDraftID += 1; return nextDraftID }()
             draftClock += 60
             savedDrafts[id] = (draft, draftClock)
@@ -619,6 +633,76 @@ final class FakeMailService: MailService, @unchecked Sendable {
                 messagesByID[id]?.threadId = threadId
             }
         }
+    }
+
+    /// Record an outside step (the test's Keychain writer) in `calls`.
+    ///
+    /// - Parameter name: The step.
+    func note(_ name: String) {
+        locked { calls.append(name) }
+    }
+
+    /// Make `checkLogin` throw.
+    ///
+    /// - Parameter error: The error, or `nil` to accept.
+    func failLogin(with error: Error?) {
+        locked { loginError = error }
+    }
+
+    /// See `MailService.guessServers(email:)`.
+    ///
+    /// - Returns: `imap.`/`smtp.` + the domain, Gmail's for gmail.com.
+    func guessServers(email: String) -> ServerInfo {
+        record("guessServers") {
+            let domain: String = email.split(separator: "@").last.map(String.init) ?? ""
+            if domain == "gmail.com" {
+                return ServerInfo(imapHost: "imap.gmail.com", imapPort: 993, smtpHost: "smtp.gmail.com", smtpPort: 465)
+            }
+            return ServerInfo(imapHost: "imap.\(domain)", imapPort: 993, smtpHost: "smtp.\(domain)", smtpPort: 465)
+        }
+    }
+
+    /// See `MailService.checkLogin(servers:email:password:)`; fake, no network.
+    func checkLogin(servers: ServerInfo, email: String, password: String) throws {
+        try recordThrowing("checkLogin") {
+            receivedPasswords.append(password)
+            if let loginError {
+                throw loginError
+            }
+        }
+    }
+
+    /// See `MailService.addAccount(email:displayName:servers:)`.
+    ///
+    /// - Returns: The new or existing account id.
+    func addAccount(email: String, displayName: String, servers: ServerInfo) throws -> Int64 {
+        record("addAccount") {
+            if let existing = accountList.firstIndex(where: { $0.email == email }) {
+                accountList[existing].displayName = displayName
+                return accountList[existing].id
+            }
+            let id: Int64 = (accountList.map(\.id).max() ?? 0) + 1
+            accountList.append(AccountInfo(id: id, email: email, displayName: displayName, signature: "", canSync: true))
+            return id
+        }
+    }
+
+    /// See `MailService.setObserver(observer:)`.
+    func setObserver(observer: CoreObserver?) {
+        record("setObserver") { self.observer = observer }
+    }
+
+    /// See `MailService.startPush(accountId:password:)`; fake, no network.
+    func startPush(accountId: Int64, password: String) throws {
+        record("startPush") {
+            receivedPasswords.append(password)
+            pushing.insert(accountId)
+        }
+    }
+
+    /// See `MailService.stopPush(accountId:)`.
+    func stopPush(accountId: Int64) {
+        record("stopPush") { _ = pushing.remove(accountId) }
     }
 
     // MARK: Helpers

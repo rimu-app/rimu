@@ -45,6 +45,16 @@ public final class AppModel {
     public let compose: ComposeCenter
     /// The outbox summary.
     public let outbox: OutboxModel
+    /// Live inbox updates per account.
+    public let push: PushCoordinator
+    /// The command palette.
+    public let palette: PaletteModel
+    /// The account being added or fixed, while the onboarding window is open.
+    public internal(set) var onboarding: OnboardingModel?
+    /// Set when the view should open the onboarding window; cleared by `onboardingWindowOpened()`.
+    public internal(set) var wantsOnboardingWindow: Bool = false
+    /// The first sync of a newly added account, for the banner and the "ready" state.
+    public internal(set) var firstSync: FirstSyncState?
 
     /// The search field's text.
     public private(set) var searchText: String = ""
@@ -59,6 +69,10 @@ public final class AppModel {
 
     /// The mail core.
     @ObservationIgnored let service: MailService
+    /// Password lookup and storage.
+    @ObservationIgnored let passwords: PasswordStore
+    /// Relays the core's background events; kept alive while installed.
+    @ObservationIgnored var eventRelay: CoreEventRelay?
     /// Debounce before a typed query runs.
     @ObservationIgnored private let searchDebounce: Duration
     /// The pending debounced search; exposed so tests can await it.
@@ -122,6 +136,9 @@ public final class AppModel {
         self.reader = ReaderModel(service: service)
         self.undo = undo
         self.sync = SyncCoordinator(service: service, passwords: passwords)
+        self.push = PushCoordinator(service: service, passwords: passwords)
+        self.palette = PaletteModel()
+        self.passwords = passwords
     }
 
     // MARK: Lifecycle
@@ -138,6 +155,7 @@ public final class AppModel {
 
     /// Load the initial state, sync once, and sync again every five minutes.
     public func start() async {
+        await installObserver()
         await loadInitialState()
         sync.startSchedule(every: Self.syncInterval) { [weak self] in
             await self?.syncNow()
@@ -152,6 +170,7 @@ public final class AppModel {
         }
         await refreshAfterChange()
         await outbox.refresh(accounts: sidebar.accounts)
+        await startPushForSyncedAccounts()
     }
 
     // MARK: Navigation
@@ -306,6 +325,10 @@ public final class AppModel {
             await reply(all: true)
         case .forward:
             notice = Self.forwardNotBuilt
+        case .openCommandPalette:
+            openPalette()
+        case .addAccount:
+            beginOnboarding()
         }
     }
 
@@ -318,7 +341,7 @@ public final class AppModel {
         case .archive, .trash, .toggleStar, .markUnread, .markRead:
             return true
         case .next, .previous, .focusSearch, .clearSearch, .undo, .sync, .compose, .reply, .replyAll, .forward,
-            .nextInThread, .previousInThread:
+            .nextInThread, .previousInThread, .openCommandPalette, .addAccount:
             return false
         }
     }
@@ -328,27 +351,45 @@ public final class AppModel {
     /// - Parameter command: The command.
     /// - Returns: `true` when it would do something.
     public func canPerform(_ command: MailCommand) -> Bool {
+        unavailableReason(command) == nil
+    }
+
+    /// Why a command cannot run now, shown in the palette and tooltips.
+    ///
+    /// - Parameter command: The command.
+    /// - Returns: The reason, or `nil` when it can run.
+    public func unavailableReason(_ command: MailCommand) -> String? {
         switch command {
         case .archive, .trash, .toggleStar, .markUnread, .markRead:
-            return list.selectedRow?.mailboxId != nil
+            guard let row = list.selectedRow else {
+                return "Open a message first"
+            }
+            return row.mailboxId == nil ? Self.noMailboxForActions : nil
         case .next, .previous:
-            return !list.rows.isEmpty
+            return list.rows.isEmpty ? "The list is empty" : nil
         case .focusSearch:
-            return true
+            return nil
         case .clearSearch:
-            return !searchText.isEmpty || list.isSearch
+            return !searchText.isEmpty || list.isSearch ? nil : "No search to clear"
         case .undo:
-            return undo.offer != nil
+            return undo.offer == nil ? "Nothing to undo" : nil
         case .sync:
-            return !sync.isSyncing && sidebar.accounts.contains(where: \.canSync)
+            if sync.isSyncing {
+                return "Already syncing"
+            }
+            return sidebar.accounts.contains(where: \.canSync) ? nil : "No account to sync"
         case .compose:
-            return !sidebar.accounts.isEmpty
+            return sidebar.accounts.isEmpty ? "Add an account first" : nil
         case .reply, .replyAll:
-            return list.selectedRow != nil
+            return list.selectedRow == nil ? "Open a message first" : nil
         case .forward:
-            return false
+            return Self.forwardNotBuilt
         case .nextInThread, .previousInThread:
-            return reader.state.messages.count > 1
+            return reader.state.messages.count > 1 ? nil : "Open a conversation with several messages"
+        case .openCommandPalette:
+            return palette.isOpen ? "The palette is open" : nil
+        case .addAccount:
+            return onboarding != nil ? "Already adding an account" : nil
         }
     }
 
@@ -381,6 +422,9 @@ public final class AppModel {
             return
         }
         notice = nil
+        if firstSync?.isDone == true {
+            firstSync = nil
+        }
         let expanded: [MessageRow] = await reader.show(row, conversation: list.showsConversations)
         if markRead {
             await markExpandedRead(expanded)
