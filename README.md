@@ -40,7 +40,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 ```
 
 The first build downloads ONNX Runtime for `shide-embed`. The embedding model
-itself (multilingual-e5-small, about 120 MB) is downloaded on first use, not
+itself (multilingual-e5-small, about 470 MB) is downloaded on first use, not
 by the tests.
 
 ## Trying it on real mail
@@ -101,7 +101,7 @@ Where the keychain cannot prompt (a remote shell), add `--password-file` to
 
 Semantic search is off by default in the CLI. `--semantic` (or
 `SHIDE_SEMANTIC=1`) switches it on; the first use downloads the embedding
-model, about 120 MB, into the data directory. `shide --semantic embed` then
+model, about 470 MB, into the data directory. `shide --semantic embed` then
 embeds the mail already indexed, newest first, and searches run with
 `--semantic` mix in matches by meaning.
 

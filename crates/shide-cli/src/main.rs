@@ -38,7 +38,7 @@ struct Cli {
     #[arg(long, env = "SHIDE_DATA", global = true)]
     data: Option<PathBuf>,
     /// Switch on semantic search. The first use downloads the embedding
-    /// model (multilingual-e5-small, about 120 MB) into the data directory.
+    /// model (multilingual-e5-small, about 470 MB) into the data directory.
     #[arg(long, env = "SHIDE_SEMANTIC", global = true)]
     semantic: bool,
     /// What to do.
