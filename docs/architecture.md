@@ -88,6 +88,9 @@ SQLite holds metadata only; bodies stay in the raw files.
   message sits in the same content-addressed files. States: queued, sent
   (awaiting its copy in Sent), failed (refused by the server, kept for the
   user to edit or discard).
+- `draft` and `draft_attachment`: drafts being written, saved locally as the
+  user types, with attachment bytes in the same content-addressed files.
+  Uploading them to the server's Drafts mailbox is not built yet.
 - `address`: people seen in mail, with how often the user wrote to them and
   heard from them and when last. Recipient suggestions rank by those counts
   (sent weighs four times received), halved every 180 days of silence.
@@ -158,14 +161,21 @@ the "remote content blocked" note. WebKitGTK honours the same CSP on Linux.
 
 ## Bridge
 
-- Commands are `async` Rust functions exported with UniFFI (`archive`,
-  `search`, `send`); they return quickly because they only touch the store and
-  the action queue.
-- Lists are read by query plus window (offset, count), so the UI can virtualise
-  a million-row list.
-- Changes come back through one callback interface, `CoreObserver`, carrying
-  coarse change sets (mailboxes, threads, sync status). The UI re-queries the
-  visible window.
+- One UniFFI object, `Shide`, wraps the core (`crates/shide-ffi`). Every
+  method blocks, so the app calls them off the main thread; network work runs
+  on a Tokio runtime owned by the object during `sync`.
+- Lists are read by window (offset, count), so the UI can virtualise a
+  million-row list. Mailbox lists are conversation lists: one row per thread
+  with its newest message and a count. Search results are per message.
+- Every row names the mailbox to act on, so actions work from unified
+  mailboxes and from search. Whole-conversation actions return several action
+  ids that are undone together.
+- Message bodies cross the bridge as complete, sanitized HTML documents;
+  inline images and attachments are fetched by id on demand.
+- Errors are grouped by what the UI should do: not found, sign-in failed,
+  network, invalid request, storage.
+- Not built yet: change events from the core. The app re-queries the visible
+  window after each action and sync.
 
 ## Testing
 
