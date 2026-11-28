@@ -31,7 +31,7 @@ public struct OnboardingWindow: View {
                         switch phase {
                         case .added:
                             dismiss()
-                        case .editing, .checking, .adding, .failed:
+                        case .editing, .waitingForBrowser, .checking, .adding, .failed:
                             return
                         }
                     }
@@ -65,6 +65,8 @@ public struct OnboardingWindow: View {
                 WelcomeView(model: onboarding)
             case .form:
                 AccountFormView(model: onboarding)
+            case .google:
+                GoogleSignInView(model: onboarding)
             }
         }
     }
@@ -91,7 +93,9 @@ struct WelcomeView: View {
             }
             VStack(spacing: 8) {
                 ShideButton(title: "Sign in with Gmail", kind: .secondary, stretches: true) { model.choose(.gmail) }
-                    .help("Uses an app password; sign-in with Google is not built yet")
+                    .help(model.googleAvailable == false
+                        ? "Sign in with Google is not available in this build; uses an app password"
+                        : "Sign in on Google's page in your browser")
                 ShideButton(title: "Sign in with Outlook", kind: .secondary, stretches: true) { model.choose(.outlook) }
                     .help("Uses an app password; sign-in with Microsoft is not built yet")
                 ShideButton(title: "Other IMAP account…", kind: .ghost, stretches: true) { model.choose(.other) }
@@ -100,7 +104,7 @@ struct WelcomeView: View {
             .padding(.top, 8)
             HStack(spacing: 6) {
                 IconView(.shield, size: 12, color: Palette.textTertiary)
-                Text("Passwords stay in Keychain. No telemetry, no Shide servers.")
+                Text("Passwords and tokens stay in Keychain. No telemetry, no Shide servers.")
                     .font(Typography.caption)
                     .tracking(Typography.captionTracking)
                     .foregroundStyle(Palette.textTertiary)
@@ -283,12 +287,19 @@ struct OnboardingChecks: View {
         VStack(alignment: .leading, spacing: 6) {
             switch model.phase {
             case .editing:
-                line(.refresh, model.connectBlocker ?? "Ready to check the IMAP and SMTP login.", Palette.textTertiary)
+                switch model.step {
+                case .google:
+                    line(.refresh, model.googleBlocker ?? "Ready to continue on Google's page.", Palette.textTertiary)
+                case .welcome, .form:
+                    line(.refresh, model.connectBlocker ?? "Ready to check the IMAP and SMTP login.", Palette.textTertiary)
+                }
+            case .waitingForBrowser:
+                line(.refresh, "Finish signing in in your browser…", Palette.textSecondary)
             case .checking:
                 line(.refresh, "Checking the IMAP and SMTP login…", Palette.textTertiary)
             case .adding:
                 line(.check, "Signed in to IMAP and SMTP", Palette.textSecondary)
-                line(.refresh, "Saving the password in Keychain and adding the account…", Palette.textTertiary)
+                line(.refresh, "Saving the sign-in in Keychain and adding the account…", Palette.textTertiary)
             case .added:
                 line(.check, "Account added. The first sync starts now.", Palette.textSecondary)
             case .failed(let error):
@@ -316,5 +327,67 @@ struct OnboardingChecks: View {
                 .foregroundStyle(color)
                 .fixedSize(horizontal: false, vertical: true)
         }
+    }
+}
+
+/// The Google step (after "Sign in with Gmail" when this build can sign in
+/// with Google): the address and name in the form's field style, then
+/// "Continue with Google", which opens Google's page in the browser. While
+/// waiting it says "Finish signing in in your browser…" with Cancel.
+struct GoogleSignInView: View {
+    /// The onboarding model.
+    @Bindable var model: OnboardingModel
+
+    /// Padding 8/48/28/48, 18 apart, like the form.
+    var body: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(model.title)
+                    .font(Typography.title)
+                    .tracking(Typography.titleTracking)
+                    .foregroundStyle(Palette.textPrimary)
+                Text(model.subtitle)
+                    .font(Typography.body)
+                    .foregroundStyle(Palette.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            VStack(alignment: .leading, spacing: 12) {
+                OnboardingField(label: "Name") {
+                    TextField("", text: $model.name, prompt: Text("Your name"))
+                }
+                OnboardingField(label: "Gmail address") {
+                    TextField("", text: Binding(get: { model.email }, set: { model.setEmail($0) }), prompt: Text("you@gmail.com"))
+                        .disabled(model.fixingAccountID != nil)
+                }
+            }
+            .frame(width: 376)
+            .disabled(model.isBusy)
+            OnboardingChecks(model: model)
+            Spacer(minLength: 0)
+            HStack(spacing: 8) {
+                if model.fixingAccountID == nil {
+                    ShideButton(title: "Back", kind: .ghost) { model.back() }
+                }
+                Spacer()
+                if model.phase == .waitingForBrowser {
+                    ProgressView().controlSize(.small)
+                    ShideButton(title: "Cancel", kind: .secondary) { model.cancelGoogleSignIn() }
+                } else {
+                    if model.isBusy {
+                        ProgressView().controlSize(.small)
+                    }
+                    ShideButton(title: "Continue with Google", shortcut: "Enter", kind: .primary) {
+                        Task { await model.continueWithGoogle() }
+                    }
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(model.googleBlocker != nil || model.isBusy)
+                    .help(model.googleBlocker ?? "Opens Google's sign-in page in your browser")
+                }
+            }
+        }
+        .padding(.top, 8)
+        .padding(.horizontal, 48)
+        .padding(.bottom, 28)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 }

@@ -1,7 +1,7 @@
 import Foundation
 import Security
 
-/// Reads and writes generic passwords in the macOS Keychain.
+/// Reads and writes generic secrets in the macOS Keychain.
 public enum SystemKeychain {
     /// Look up a generic password item. May block or prompt; call off the main thread.
     ///
@@ -34,7 +34,7 @@ public enum SystemKeychain {
         /// A short description from the Security framework.
         public var errorDescription: String? {
             let message: String = (SecCopyErrorMessageString(status, nil) as String?) ?? "status \(status)"
-            return "The Keychain refused to save the password (\(message))."
+            return "The Keychain refused to save the sign-in (\(message))."
         }
     }
 

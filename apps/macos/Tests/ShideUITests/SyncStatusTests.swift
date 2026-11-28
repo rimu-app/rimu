@@ -34,7 +34,7 @@ final class SyncStatusTests: XCTestCase {
         XCTAssertEqual(SyncStatus.idle(lastSynced: nil).text, "Not synced yet")
         XCTAssertTrue(SyncStatus.idle(lastSynced: Date()).text.hasPrefix("Up to date"))
         XCTAssertEqual(SyncStatus.syncing.text, "Syncing…")
-        XCTAssertEqual(SyncFailure.missingPassword(email: "a@b").text, "No password for a@b")
+        XCTAssertEqual(SyncFailure.missingSecret(email: "a@b").text, "No saved sign-in for a@b")
         XCTAssertTrue(SyncStatus.failed(.offline).isFailure)
         XCTAssertFalse(SyncStatus.syncing.isFailure)
     }
@@ -46,7 +46,7 @@ final class SyncStatusTests: XCTestCase {
         service.failSync(with: ShideError.Network(message: "timeout"), for: 1)
         let coordinator: SyncCoordinator = SyncCoordinator(
             service: service,
-            passwords: PasswordStore(dataDirectory: FileManager.default.temporaryDirectory, keychain: { _, _ in "pw" })
+            secrets: SecretStore(dataDirectory: FileManager.default.temporaryDirectory, keychain: { _, _ in "pw" })
         )
 
         let ran: Bool = await coordinator.syncAll(accounts: try! service.accounts())
@@ -63,12 +63,12 @@ final class SyncStatusTests: XCTestCase {
         let empty: URL = FileManager.default.temporaryDirectory.appendingPathComponent("shide-\(UUID().uuidString)")
         let coordinator: SyncCoordinator = SyncCoordinator(
             service: service,
-            passwords: PasswordStore(dataDirectory: empty, keychain: { _, _ in nil })
+            secrets: SecretStore(dataDirectory: empty, keychain: { _, _ in nil })
         )
 
         await coordinator.syncAll(accounts: try! service.accounts())
 
-        XCTAssertEqual(coordinator.status, .failed(.missingPassword(email: "me@example.com")))
+        XCTAssertEqual(coordinator.status, .failed(.missingSecret(email: "me@example.com")))
         XCTAssertFalse(service.calls.contains("sync"))
     }
 
@@ -79,7 +79,7 @@ final class SyncStatusTests: XCTestCase {
         service.addAccount(id: 2, email: "local@example.com", canSync: false)
         let coordinator: SyncCoordinator = SyncCoordinator(
             service: service,
-            passwords: PasswordStore(dataDirectory: FileManager.default.temporaryDirectory, keychain: { _, _ in "pw" })
+            secrets: SecretStore(dataDirectory: FileManager.default.temporaryDirectory, keychain: { _, _ in "pw" })
         )
 
         await coordinator.syncAll(accounts: try! service.accounts())

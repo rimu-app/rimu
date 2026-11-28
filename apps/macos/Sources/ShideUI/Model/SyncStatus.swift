@@ -7,8 +7,8 @@ public enum SyncFailure: Equatable, Sendable {
     case signIn
     /// The network or server is unreachable; the next round retries.
     case offline
-    /// No password in the Keychain or the development secrets file.
-    case missingPassword(email: String)
+    /// No password or sign-in token in the Keychain or the development secrets file.
+    case missingSecret(email: String)
     /// Anything else, with the core's detail.
     case other(message: String)
 
@@ -43,8 +43,8 @@ public enum SyncFailure: Equatable, Sendable {
             return "Sign-in failed"
         case .offline:
             return "Offline, will retry"
-        case .missingPassword(let email):
-            return "No password for \(email)"
+        case .missingSecret(let email):
+            return "No saved sign-in for \(email)"
         case .other(let message):
             return "Sync failed: \(message)"
         }

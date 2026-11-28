@@ -223,7 +223,7 @@ final class RecipientAndAttachmentTests: XCTestCase {
         let opened: LockedBox<[URL]> = LockedBox([])
         let model: AppModel = AppModel(
             service: service,
-            passwords: PasswordStore(dataDirectory: FileManager.default.temporaryDirectory, keychain: { _, _ in nil }),
+            secrets: SecretStore(dataDirectory: FileManager.default.temporaryDirectory, keychain: { _, _ in nil }),
             attachmentSession: session,
             openFile: { url in opened.update { $0.append(url) } }
         )

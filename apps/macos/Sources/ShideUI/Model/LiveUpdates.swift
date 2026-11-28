@@ -41,7 +41,7 @@ public enum PushState: Equatable, Sendable {
 /// Starts and stops live inbox updates per account and keeps their state.
 ///
 /// Push starts for an account after its first successful sync (password from
-/// the PasswordStore), once; it is restarted after a password fix and stopped
+/// the SecretStore), once; it is restarted after a password fix and stopped
 /// on quit. The five-minute full sync stays as the safety net.
 @MainActor
 @Observable
@@ -53,17 +53,17 @@ public final class PushCoordinator {
 
     /// The mail core.
     @ObservationIgnored private let service: MailService
-    /// Where passwords come from.
-    @ObservationIgnored private let passwords: PasswordStore
+    /// Where secrets come from.
+    @ObservationIgnored private let secrets: SecretStore
 
     /// Create a coordinator.
     ///
     /// - Parameters:
     ///   - service: The mail core.
-    ///   - passwords: Where passwords come from.
-    public init(service: MailService, passwords: PasswordStore) {
+    ///   - secrets: Where secrets come from.
+    public init(service: MailService, secrets: SecretStore) {
         self.service = service
-        self.passwords = passwords
+        self.secrets = secrets
     }
 
     /// Start live updates for an account unless they already run.
@@ -81,14 +81,14 @@ public final class PushCoordinator {
     /// - Parameter account: The account.
     public func start(_ account: AccountInfo) async {
         let service: MailService = self.service
-        let passwords: PasswordStore = self.passwords
+        let secrets: SecretStore = self.secrets
         let id: Int64 = account.id
         let email: String = account.email
         let started: Bool = (try? await Background.run { () throws -> Bool in
-            guard let password = passwords.password(for: email) else {
+            guard let secret = secrets.secret(for: email) else {
                 return false
             }
-            try service.startPush(accountId: id, password: password)
+            try service.startPush(accountId: id, secret: secret)
             return true
         }) ?? false
         if started {
@@ -123,6 +123,8 @@ public final class PushCoordinator {
         case .pushLoginFailed(let accountId, _):
             states[accountId] = .loginFailed
             running.remove(accountId)
+        case .syncProgress:
+            return
         }
     }
 

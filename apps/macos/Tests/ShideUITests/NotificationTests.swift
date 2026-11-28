@@ -101,11 +101,13 @@ final class NotificationTests: XCTestCase {
         )
         let model: AppModel = AppModel(
             service: core,
-            passwords: PasswordStore(dataDirectory: FileManager.default.temporaryDirectory, keychain: { _, _ in nil }),
+            secrets: SecretStore(dataDirectory: FileManager.default.temporaryDirectory, keychain: { _, _ in "pw" }),
             searchDebounce: .zero,
             environment: environment
         )
         await model.loadInitialState()
+        // As after the first sync: everything stored so far counts as seen.
+        await model.notifier.markAllSeen(accountID: 1)
         return Rig(service: core, dock: dock, poster: poster, preferences: preferences, model: model)
     }
 
@@ -254,6 +256,55 @@ final class NotificationTests: XCTestCase {
         XCTAssertEqual(rig.poster.requests, 1)
         XCTAssertEqual(rig.model.notifier.authorization, .denied)
         XCTAssertEqual(rig.dock.labels.last, "4")
+    }
+
+    /// A large import that stores older mail later (higher ids, older dates)
+    /// never notifies: after the sync the mark is the latest stored id.
+    func testImportOfOlderMailDoesNotNotify() async {
+        let rig: Rig = await makeRig()
+        rig.service.scriptSync(
+            [
+                FakeMailService.SyncStep(mailbox: "INBOX", done: 300, total: 600, newMessages: [60]),
+                FakeMailService.SyncStep(mailbox: "INBOX", done: 600, total: 600, newMessages: [61, 62]),
+            ],
+            for: 1
+        )
+        rig.model.notificationSettings.setNotifies(true, for: 1)
+        await rig.model.installObserver()
+        await rig.model.syncNow()
+        await rig.model.handle(.mailChanged(accountId: 1, newMessages: 1))
+        XCTAssertTrue(rig.poster.posted.isEmpty)
+        XCTAssertEqual(rig.model.notificationSettings.lastNotified(1), 62)
+    }
+
+    /// Mail stored after the mark notifies even when its date is old.
+    func testLaterStoredMailWithAnOldDateNotifies() async {
+        let rig: Rig = await makeRig()
+        rig.service.receive([90], in: 10)
+        XCTAssertLessThan(rig.service.message(90)?.date ?? 0, rig.service.message(2)?.date ?? 0, "dated before older mail")
+        await rig.model.handle(.mailChanged(accountId: 1, newMessages: 1))
+        XCTAssertEqual(rig.poster.posted.map(\.identifier), ["message-90"])
+        XCTAssertEqual(rig.model.notificationSettings.lastNotified(1), 90)
+    }
+
+    /// The mark only moves forward.
+    func testMarkOnlyMovesForward() async {
+        let rig: Rig = await makeRig()
+        rig.model.notificationSettings.setLastNotified(500, for: 1)
+        await rig.model.notifier.markAllSeen(accountID: 1)
+        XCTAssertEqual(rig.model.notificationSettings.lastNotified(1), 500)
+        await rig.model.handle(.mailChanged(accountId: 1, newMessages: 1))
+        XCTAssertEqual(rig.model.notificationSettings.lastNotified(1), 500)
+    }
+
+    /// An account without a mark gets one at its first event and is not flooded.
+    func testFirstEventWithoutMarkSetsIt() async {
+        let rig: Rig = await makeRig()
+        rig.preferences.set(nil, forKey: "notifications.lastNotified.1")
+        rig.service.receive([20], in: 10)
+        await rig.model.handle(.mailChanged(accountId: 1, newMessages: 1))
+        XCTAssertTrue(rig.poster.posted.isEmpty)
+        XCTAssertEqual(rig.model.notificationSettings.lastNotified(1), 20)
     }
 
     // MARK: Clicks and actions

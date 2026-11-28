@@ -78,7 +78,7 @@ public final class AppModel {
     /// The mail core.
     @ObservationIgnored let service: MailService
     /// Password lookup and storage.
-    @ObservationIgnored let passwords: PasswordStore
+    @ObservationIgnored let secrets: SecretStore
     /// Relays the core's background events; kept alive while installed.
     @ObservationIgnored var eventRelay: CoreEventRelay?
     /// Debounce before a typed query runs.
@@ -95,6 +95,12 @@ public final class AppModel {
     @ObservationIgnored let suggestionDebounce: Duration
     /// Delay between the last compose edit and the autosave.
     @ObservationIgnored let autosaveDelay: Duration
+    /// Least time between list refreshes driven by sync progress.
+    @ObservationIgnored let progressRefreshInterval: Duration
+    /// When sync progress last refreshed the list.
+    @ObservationIgnored var lastProgressRefresh: ContinuousClock.Instant?
+    /// The trailing refresh scheduled by sync progress; exposed so tests can await it.
+    @ObservationIgnored public internal(set) var pendingProgressRefresh: Task<Void, Never>?
     /// Where attachments are written for Quick Look and Open.
     @ObservationIgnored let attachmentSession: AttachmentSession
     /// Opens a file with its default app (injected for tests).
@@ -106,7 +112,7 @@ public final class AppModel {
     ///
     /// - Parameters:
     ///   - service: The mail core.
-    ///   - passwords: Password lookup for sync.
+    ///   - secrets: Password lookup for sync.
     ///   - pageSize: Rows per list window.
     ///   - searchDebounce: Delay between typing and searching.
     ///   - undo: The undo model (tests inject a fast clock).
@@ -116,10 +122,11 @@ public final class AppModel {
     ///   - autosaveDelay: Delay between the last compose edit and the autosave.
     ///   - attachmentSession: Where attachments are written for Quick Look and Open.
     ///   - openFile: Opens a file with its default app.
+    ///   - progressRefreshInterval: Least time between refreshes driven by sync progress.
     ///   - environment: Preferences, dock and notifications (inert unless the app passes `.live()`).
     public init(
         service: MailService,
-        passwords: PasswordStore,
+        secrets: SecretStore,
         pageSize: UInt32 = MessageListModel.defaultPageSize,
         searchDebounce: Duration = AppModel.defaultSearchDebounce,
         undo: UndoModel = UndoModel(),
@@ -129,8 +136,10 @@ public final class AppModel {
         autosaveDelay: Duration = ComposeModel.defaultAutosaveDelay,
         attachmentSession: AttachmentSession = .shared,
         openFile: @escaping @MainActor (URL) -> Void = { NSWorkspace.shared.open($0) },
+        progressRefreshInterval: Duration = .seconds(1),
         environment: AppEnvironment = .inert()
     ) {
+        self.progressRefreshInterval = progressRefreshInterval
         self.environment = environment
         self.notificationSettings = NotificationSettings(store: environment.preferences)
         self.badge = BadgeController(dock: environment.dock)
@@ -148,10 +157,10 @@ public final class AppModel {
         self.list = MessageListModel(service: service, pageSize: pageSize)
         self.reader = ReaderModel(service: service)
         self.undo = undo
-        self.sync = SyncCoordinator(service: service, passwords: passwords)
-        self.push = PushCoordinator(service: service, passwords: passwords)
+        self.sync = SyncCoordinator(service: service, secrets: secrets)
+        self.push = PushCoordinator(service: service, secrets: secrets)
         self.palette = PaletteModel()
-        self.passwords = passwords
+        self.secrets = secrets
         self.notifier = NewMailNotifier(
             service: service, settings: notificationSettings, poster: environment.notifications)
         sidebar.onLoaded = { [weak self] smart in self?.refreshBadge(smart: smart) }
@@ -190,7 +199,10 @@ public final class AppModel {
         guard await sync.syncAll(accounts: sidebar.accounts) else {
             return
         }
+        pendingProgressRefresh?.cancel()
+        pendingProgressRefresh = nil
         await refreshAfterChange()
+        await settleNotificationMarks()
         await outbox.refresh(accounts: sidebar.accounts)
         await startPushForSyncedAccounts()
     }

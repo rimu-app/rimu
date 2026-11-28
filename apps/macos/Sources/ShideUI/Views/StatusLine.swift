@@ -7,6 +7,8 @@ import SwiftUI
 struct StatusLine: View {
     /// The sync status.
     let status: SyncStatus
+    /// The text to show instead of the status's own ("Syncing · 18,204 / 212,880").
+    var statusText: String?
     /// The outbox summary ("1 sending · 1 failed"), if any.
     let outboxSummary: String?
     /// The failures with their errors, for the hover text.
@@ -22,8 +24,19 @@ struct StatusLine: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 1) {
             AuroraLine()
-            row(dot: dotColor, text: status.text, color: Palette.textTertiary)
-                .help(status.text)
+            row(dot: dotColor, text: statusText ?? status.text, color: Palette.textTertiary)
+                .help(statusText ?? status.text)
+                .overlay(alignment: .trailing) {
+                    // A refused sync sign-in (no live-update line) offers the fix here.
+                    if pushStatus == nil, let onFixSignIn {
+                        Button("Fix…", action: onFixSignIn)
+                            .buttonStyle(.link)
+                            .font(Typography.caption)
+                            .foregroundStyle(Palette.textAccent)
+                            .padding(.trailing, 8)
+                            .help("Sign in again")
+                    }
+                }
             if let pushStatus {
                 HStack(spacing: 6) {
                     Circle()
@@ -39,7 +52,7 @@ struct StatusLine: View {
                             .buttonStyle(.link)
                             .font(Typography.caption)
                             .foregroundStyle(Palette.textAccent)
-                            .help("Enter the password again")
+                            .help("Sign in again")
                     }
                     Spacer(minLength: 0)
                 }
@@ -102,7 +115,7 @@ struct StatusLine: View {
             switch failure {
             case .offline:
                 return Palette.warning
-            case .signIn, .missingPassword, .other:
+            case .signIn, .missingSecret, .other:
                 return Palette.danger
             }
         }

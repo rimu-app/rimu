@@ -48,7 +48,7 @@ public final class AppLauncher {
             }
             let model: AppModel = AppModel(
                 service: service,
-                passwords: PasswordStore(dataDirectory: directory.url),
+                secrets: SecretStore(dataDirectory: directory.url),
                 environment: .live()
             )
             state = .ready(model)

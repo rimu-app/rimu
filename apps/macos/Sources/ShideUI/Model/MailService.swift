@@ -108,10 +108,10 @@ public protocol MailService: AnyObject, Sendable {
     ///
     /// - Parameters:
     ///   - accountId: The account.
-    ///   - password: The account password; never stored by the core.
+    ///   - secret: What the Keychain holds for it (password, or Google refresh token); never stored by the core.
     /// - Returns: What the round did.
-    /// - Throws: `ShideError.Login`, `ShideError.Network` and others.
-    func sync(accountId: Int64, password: String) throws -> SyncSummary
+    /// - Throws: `ShideError.Login` (also for a revoked Google token), `ShideError.Network` and others.
+    func sync(accountId: Int64, secret: String) throws -> SyncSummary
 
     /// Header details of a message: people, attachments, the mailbox to act on.
     ///
@@ -291,24 +291,26 @@ public protocol MailService: AnyObject, Sendable {
     /// - Returns: The guessed servers.
     func guessServers(email: String) -> ServerInfo
 
-    /// Check that servers accept an address and password; stores nothing.
+    /// Check that servers accept an address and secret; stores nothing.
     ///
     /// - Parameters:
     ///   - servers: The servers.
     ///   - email: The address (also the user name).
-    ///   - password: The password.
+    ///   - secret: The password, or for Google the refresh token.
+    ///   - auth: How the account signs in.
     /// - Throws: `ShideError.Login` for refused credentials, `.Network` when unreachable.
-    func checkLogin(servers: ServerInfo, email: String, password: String) throws
+    func checkLogin(servers: ServerInfo, email: String, secret: String, auth: AuthMethod) throws
 
-    /// Add an account, or update an existing one's name and servers.
+    /// Add an account, or update an existing one's name, servers and sign-in method.
     ///
     /// - Parameters:
     ///   - email: The address.
     ///   - displayName: The name.
     ///   - servers: The servers.
+    ///   - auth: How it signs in (decides what the Keychain holds).
     /// - Returns: The account id.
     /// - Throws: `ShideError` on failure.
-    func addAccount(email: String, displayName: String, servers: ServerInfo) throws -> Int64
+    func addAccount(email: String, displayName: String, servers: ServerInfo, auth: AuthMethod) throws -> Int64
 
     /// Set or clear who is told about background changes (called on a background thread).
     ///
@@ -319,12 +321,43 @@ public protocol MailService: AnyObject, Sendable {
     ///
     /// - Parameters:
     ///   - accountId: The account.
-    ///   - password: Its password.
+    ///   - secret: What the Keychain holds for it.
     /// - Throws: `ShideError.NotFound` for an unknown account.
-    func startPush(accountId: Int64, password: String) throws
+    func startPush(accountId: Int64, secret: String) throws
+
+    /// Whether "Sign in with Google" can be offered (a Google OAuth client is configured).
+    ///
+    /// - Returns: `true` when available.
+    func googleSignInAvailable() -> Bool
+
+    /// Sign in with Google in the user's browser; blocks (up to five minutes).
+    ///
+    /// - Parameters:
+    ///   - loginHint: The address to pre-fill on Google's page.
+    ///   - opener: Opens the sign-in URL in the default browser (called on a background thread).
+    /// - Returns: The refresh token, to be stored in the Keychain.
+    /// - Throws: `.Invalid` when not configured, `.Login` when cancelled or refused, `.Network` on connection problems.
+    func signInWithGoogle(loginHint: String, opener: UrlOpener) throws -> String
 
     /// Stop an account's live connection, if running.
     ///
     /// - Parameter accountId: The account.
     func stopPush(accountId: Int64)
+
+    /// The highest message id stored so far (0 when empty); ids follow storage
+    /// order, so it marks "seen up to here" for notifications.
+    ///
+    /// - Returns: The id.
+    /// - Throws: `ShideError` when the store fails.
+    func latestMessageId() throws -> UInt64
+
+    /// An account's inbox messages stored after a mark, most recently stored first.
+    ///
+    /// - Parameters:
+    ///   - accountId: The account.
+    ///   - afterMessageId: The mark.
+    ///   - limit: The most rows.
+    /// - Returns: The rows, each naming its mailbox.
+    /// - Throws: `ShideError` when the store fails.
+    func inboxMessagesAfter(accountId: Int64, afterMessageId: UInt64, limit: UInt32) throws -> [MessageRow]
 }

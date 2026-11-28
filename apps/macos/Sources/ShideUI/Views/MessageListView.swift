@@ -38,7 +38,7 @@ struct MessageListView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if list.rows.isEmpty && !list.isLoading && list.loadError == nil && localDrafts.isEmpty
-            && model.firstSync?.isDone != false
+            && model.sync.progress.banner == nil
         {
             emptyState
         } else {
@@ -52,8 +52,8 @@ struct MessageListView: View {
         return ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
-                    if let firstSync = model.firstSync, !firstSync.isDone {
-                        FirstSyncBanner(accountName: firstSync.accountName)
+                    if let banner = model.sync.progress.banner {
+                        FirstSyncBanner(progress: banner, waiting: model.sync.progress.waitingNames)
                             .padding(.top, 4)
                     }
                     if !localDrafts.isEmpty {
@@ -88,6 +88,9 @@ struct MessageListView: View {
                             .controlSize(.small)
                             .frame(maxWidth: .infinity)
                             .padding(12)
+                    }
+                    if model.list.isSearch && model.sync.progress.isIncomplete {
+                        incompleteNote
                     }
                 }
                 .padding(.top, 4)
@@ -147,8 +150,30 @@ struct MessageListView: View {
         case .mailbox, .smart:
             EmptyStateView(icon: .inbox, title: "Nothing here", message: "This mailbox is empty.")
         case .search(let query):
-            EmptyStateView(icon: .search, title: "No results", message: "Nothing matches “\(query)”. Press Esc to go back.")
+            EmptyStateView(
+                icon: .search,
+                title: "No results",
+                message: model.sync.progress.isIncomplete
+                    ? "Nothing matches “\(query)” yet. \(Self.incompleteText)"
+                    : "Nothing matches “\(query)”. Press Esc to go back."
+            )
         }
+    }
+
+    /// Shown under search results while any account is still downloading.
+    static let incompleteText: String = "Still downloading: results may be incomplete."
+
+    /// The quiet note under search results during a download.
+    private var incompleteNote: some View {
+        HStack(spacing: 6) {
+            IconView(.refresh, size: 12, color: Palette.textTertiary)
+            Text(Self.incompleteText)
+                .font(Typography.caption)
+                .tracking(Typography.captionTracking)
+                .foregroundStyle(Palette.textTertiary)
+        }
+        .padding(.vertical, 10)
+        .padding(.horizontal, 12)
     }
 
     /// A one-line error above the rows.

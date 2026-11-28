@@ -118,7 +118,10 @@ struct NotificationsPane: View {
                         caption: "New-mail alerts for \(account.email)",
                         isOn: Binding(
                             get: { settings.notifies(account.id) },
-                            set: { settings.setNotifies($0, for: account.id) }
+                            set: { value in
+                                let id: Int64 = account.id
+                                Task { await model.setNotifications(value, for: id) }
+                            }
                         )
                     )
                 }

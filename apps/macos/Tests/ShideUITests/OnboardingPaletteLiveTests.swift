@@ -12,7 +12,7 @@ final class OnboardingPaletteLiveTests: XCTestCase {
     final class FakeKeychain: @unchecked Sendable {
         /// Guards the state.
         private let lock: NSLock = NSLock()
-        /// Stored passwords by account.
+        /// Stored secrets by account.
         private var stored: [String: String] = [:]
         /// The error to throw on write, if any.
         var failure: Error?
@@ -62,12 +62,12 @@ final class OnboardingPaletteLiveTests: XCTestCase {
         let service: FakeMailService = FakeMailService()
         let keychain: FakeKeychain = FakeKeychain()
         keychain.log = service
-        let passwords: PasswordStore = PasswordStore(
+        let secrets: SecretStore = SecretStore(
             dataDirectory: FileManager.default.temporaryDirectory.appendingPathComponent("shide-none-\(UUID().uuidString)"),
             writer: { try keychain.write(service: $0, account: $1, password: $2) },
             keychain: { keychain.read(service: $0, account: $1) }
         )
-        let model: AppModel = AppModel(service: service, passwords: passwords, searchDebounce: .zero)
+        let model: AppModel = AppModel(service: service, secrets: secrets, searchDebounce: .zero)
         await model.loadInitialState()
         return (service, keychain, model)
     }
@@ -117,7 +117,7 @@ final class OnboardingPaletteLiveTests: XCTestCase {
         XCTAssertEqual(onboarding.password, "", "the password is not kept after success")
         let steps: [String] = service.calls.filter { ["checkLogin", "keychain", "addAccount", "sync", "startPush"].contains($0) }
         XCTAssertEqual(steps, ["checkLogin", "keychain", "addAccount", "sync", "startPush"])
-        XCTAssertEqual(keychain.read(service: PasswordStore.keychainService, account: "gleb@example.org"), "s3cret-pass")
+        XCTAssertEqual(keychain.read(service: SecretStore.keychainService, account: "gleb@example.org"), "s3cret-pass")
         XCTAssertEqual(model.firstSync?.isDone, true)
         XCTAssertEqual(model.sidebar.accounts.map(\.email), ["gleb@example.org"])
         XCTAssertEqual(service.pushing, [try XCTUnwrap(id)])
@@ -145,7 +145,7 @@ final class OnboardingPaletteLiveTests: XCTestCase {
         await onboarding.connect()
         XCTAssertEqual(onboarding.phase, .failed(.network("connection refused")))
 
-        XCTAssertNil(keychain.read(service: PasswordStore.keychainService, account: "gleb@example.org"))
+        XCTAssertNil(keychain.read(service: SecretStore.keychainService, account: "gleb@example.org"))
         XCTAssertFalse(service.calls.contains("addAccount"))
         XCTAssertFalse(service.calls.contains("keychain"))
     }
@@ -181,7 +181,7 @@ final class OnboardingPaletteLiveTests: XCTestCase {
         service.addAccount(id: 1, email: "me@example.com")
         service.addMailbox(id: 10, accountID: 1, name: "INBOX", kind: .inbox)
         service.addMessages([2, 3, 4], to: 10)
-        try? keychain.write(service: PasswordStore.keychainService, account: "me@example.com", password: "pw")
+        try? keychain.write(service: SecretStore.keychainService, account: "me@example.com", password: "pw")
         await model.loadInitialState()
         await model.syncNow()
         return (service, keychain, model)
@@ -226,7 +226,7 @@ final class OnboardingPaletteLiveTests: XCTestCase {
         XCTAssertEqual(model.push.statusText, "Sign-in failed")
         XCTAssertEqual(model.push.loginFailedAccount, 1)
 
-        model.beginPasswordFix(for: 1)
+        model.beginSignInFix(for: 1)
         let onboarding: OnboardingModel = try XCTUnwrap(model.onboarding)
         XCTAssertEqual(onboarding.step, .form)
         XCTAssertEqual(onboarding.email, "me@example.com")
@@ -235,7 +235,7 @@ final class OnboardingPaletteLiveTests: XCTestCase {
         await onboarding.connect()
 
         XCTAssertEqual(service.calls.filter { $0 == "startPush" }.count, 2, "push restarted after the fix")
-        XCTAssertEqual(keychain.read(service: PasswordStore.keychainService, account: "me@example.com"), "new-pass")
+        XCTAssertEqual(keychain.read(service: SecretStore.keychainService, account: "me@example.com"), "new-pass")
         XCTAssertNil(model.push.statusText)
         XCTAssertEqual(model.sidebar.accounts.count, 1, "the fix updates the account, it does not add one")
     }

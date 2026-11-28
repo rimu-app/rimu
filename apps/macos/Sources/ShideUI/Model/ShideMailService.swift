@@ -104,11 +104,11 @@ public final class ShideMailService: MailService {
         try core.undo(actionId: actionId)
     }
 
-    /// Forwards to `Shide.sync(accountId:password:)`.
+    /// Forwards to `Shide.sync(accountId:secret:)`.
     ///
     /// - Returns: The round's summary.
-    public func sync(accountId: Int64, password: String) throws -> SyncSummary {
-        try core.sync(accountId: accountId, password: password)
+    public func sync(accountId: Int64, secret: String) throws -> SyncSummary {
+        try core.sync(accountId: accountId, secret: secret)
     }
 
     /// Forwards to `Shide.messageDetails(messageId:)`.
@@ -265,16 +265,16 @@ public final class ShideMailService: MailService {
         ShideCore.guessServers(email: email)
     }
 
-    /// Forwards to `Shide.checkLogin(servers:email:password:)`.
-    public func checkLogin(servers: ServerInfo, email: String, password: String) throws {
-        try core.checkLogin(servers: servers, email: email, password: password)
+    /// Forwards to `Shide.checkLogin(servers:email:secret:auth:)`.
+    public func checkLogin(servers: ServerInfo, email: String, secret: String, auth: AuthMethod) throws {
+        try core.checkLogin(servers: servers, email: email, secret: secret, auth: auth)
     }
 
-    /// Forwards to `Shide.addAccount(email:displayName:servers:)`.
+    /// Forwards to `Shide.addAccount(email:displayName:servers:auth:)`.
     ///
     /// - Returns: The account id.
-    public func addAccount(email: String, displayName: String, servers: ServerInfo) throws -> Int64 {
-        try core.addAccount(email: email, displayName: displayName, servers: servers)
+    public func addAccount(email: String, displayName: String, servers: ServerInfo, auth: AuthMethod) throws -> Int64 {
+        try core.addAccount(email: email, displayName: displayName, servers: servers, auth: auth)
     }
 
     /// Forwards to `Shide.setObserver(observer:)`.
@@ -282,13 +282,41 @@ public final class ShideMailService: MailService {
         core.setObserver(observer: observer)
     }
 
-    /// Forwards to `Shide.startPush(accountId:password:)`.
-    public func startPush(accountId: Int64, password: String) throws {
-        try core.startPush(accountId: accountId, password: password)
+    /// Forwards to `Shide.startPush(accountId:secret:)`.
+    public func startPush(accountId: Int64, secret: String) throws {
+        try core.startPush(accountId: accountId, secret: secret)
+    }
+
+    /// Forwards to `Shide.googleSignInAvailable()`.
+    ///
+    /// - Returns: Whether a Google OAuth client is configured.
+    public func googleSignInAvailable() -> Bool {
+        core.googleSignInAvailable()
+    }
+
+    /// Forwards to `Shide.signInWithGoogle(loginHint:opener:)`.
+    ///
+    /// - Returns: The refresh token.
+    public func signInWithGoogle(loginHint: String, opener: UrlOpener) throws -> String {
+        try core.signInWithGoogle(loginHint: loginHint, opener: opener)
     }
 
     /// Forwards to `Shide.stopPush(accountId:)`.
     public func stopPush(accountId: Int64) {
         core.stopPush(accountId: accountId)
+    }
+
+    /// Forwards to `Shide.latestMessageId()`.
+    ///
+    /// - Returns: The highest stored message id.
+    public func latestMessageId() throws -> UInt64 {
+        try core.latestMessageId()
+    }
+
+    /// Forwards to `Shide.inboxMessagesAfter(accountId:afterMessageId:limit:)`.
+    ///
+    /// - Returns: The inbox rows stored after the mark.
+    public func inboxMessagesAfter(accountId: Int64, afterMessageId: UInt64, limit: UInt32) throws -> [MessageRow] {
+        try core.inboxMessagesAfter(accountId: accountId, afterMessageId: afterMessageId, limit: limit)
     }
 }

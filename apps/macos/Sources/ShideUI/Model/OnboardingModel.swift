@@ -2,19 +2,25 @@ import Foundation
 import Observation
 import ShideCore
 
-/// Adding an account (or fixing its password), after the Figma "Onboarding" frames.
+/// Adding an account (or fixing its sign-in), after the Figma "Onboarding" frames.
 ///
-/// Steps: the welcome screen (Gmail, Outlook, other IMAP), then one form
-/// with the account (name, address, password) beside the servers (guessed
-/// from the address until the user edits them). "Connect" runs, in order and
-/// off the main thread: `checkLogin`, the Keychain write, `addAccount`. Only
-/// then does the app sync and start live updates (`onAdded`).
+/// Steps: the welcome screen (Gmail, Outlook, other IMAP), then either the
+/// Google step (address and name, then "Continue with Google" in the
+/// browser) or the form with the account (name, address, password) beside
+/// the servers (guessed from the address until the user edits them).
+/// Both paths run, in order and off the main thread: `checkLogin`, the
+/// Keychain write, `addAccount` (with the sign-in method). Only then does the
+/// app sync and start live updates (`onAdded`). Google sign-in comes first
+/// on its path and yields a refresh token, which is treated exactly like a
+/// password.
 ///
-/// The password lives in `password` only while the form is being filled in;
-/// it is cleared as soon as a connect attempt ends, successful or not, and is
-/// never put in an error message, logged or written anywhere but the Keychain.
-/// Sign-in with Google or Microsoft (OAuth) is not built: those buttons fill
-/// in the provider's servers and ask for an app password.
+/// The password lives in `password` only while the form is being filled in,
+/// and a refresh token only in local variables of one attempt; both are
+/// cleared as soon as an attempt ends, successful or not, and are never put
+/// in an error message, logged or written anywhere but the Keychain. When
+/// this build has no Google client, the Gmail button falls back to the
+/// app-password form and says so. Microsoft sign-in is not built: Outlook
+/// uses an app password.
 @MainActor
 @Observable
 public final class OnboardingModel {
@@ -22,8 +28,10 @@ public final class OnboardingModel {
     public enum Step: Equatable, Sendable {
         /// Provider choice.
         case welcome
-        /// The account and server form.
+        /// The account and server form (passwords).
         case form
+        /// Address and name, then sign in with Google in the browser.
+        case google
     }
 
     /// The provider chosen on the welcome screen.
@@ -40,6 +48,8 @@ public final class OnboardingModel {
     public enum Phase: Equatable, Sendable {
         /// Being filled in.
         case editing
+        /// Waiting for the user to finish signing in in the browser.
+        case waitingForBrowser
         /// `checkLogin` is running.
         case checking
         /// Saving the password and adding the account.
@@ -71,45 +81,70 @@ public final class OnboardingModel {
     /// Whether the user changed the servers (guesses no longer overwrite them).
     public private(set) var serversEdited: Bool = false
     /// Where the connect attempt stands.
-    public private(set) var phase: Phase = .editing
-    /// The account whose password is being fixed, if this is a fix rather than an addition.
+    public internal(set) var phase: Phase = .editing
+    /// The account whose sign-in is being fixed, if this is a fix rather than an addition.
     public let fixingAccountID: Int64?
+    /// Whether this build can sign in with Google; `nil` until known.
+    public private(set) var googleAvailable: Bool?
 
     /// The mail core.
     @ObservationIgnored private let service: MailService
     /// Where the password is stored.
-    @ObservationIgnored private let passwords: PasswordStore
+    @ObservationIgnored private let secrets: SecretStore
     /// Called after the account was added (or its password fixed), with its id.
     @ObservationIgnored var onAdded: (@MainActor (Int64) async -> Void)?
     /// The pending server guess; exposed so tests can await it.
     @ObservationIgnored public private(set) var guessTask: Task<Void, Never>?
+    /// The pending availability check; exposed so tests can await it.
+    @ObservationIgnored public private(set) var availabilityTask: Task<Void, Never>?
+    /// Opens the Google sign-in page in the browser.
+    @ObservationIgnored let opener: UrlOpener
+    /// Identifies the running Google sign-in; a late result of a cancelled one is ignored.
+    @ObservationIgnored var signInAttempt: UUID?
+    /// The mail core, for the Google extension.
+    @ObservationIgnored var mailService: MailService { service }
+    /// The secret store, for the Google extension.
+    @ObservationIgnored var secretStore: SecretStore { secrets }
 
     /// Start adding an account.
     ///
     /// - Parameters:
     ///   - service: The mail core.
-    ///   - passwords: Where the password is stored.
-    public init(service: MailService, passwords: PasswordStore) {
+    ///   - secrets: Where the secret is stored.
+    ///   - opener: Opens the Google sign-in page in the browser.
+    public init(service: MailService, secrets: SecretStore, opener: UrlOpener) {
         self.service = service
-        self.passwords = passwords
+        self.secrets = secrets
+        self.opener = opener
         self.fixingAccountID = nil
         self.step = .welcome
+        checkGoogleAvailability()
     }
 
-    /// Start fixing an account's password: the form, with its address fixed.
+    /// Start fixing an account's sign-in, with its address fixed: the Google
+    /// step for a Google account, the password form otherwise.
     ///
     /// - Parameters:
     ///   - account: The account.
     ///   - service: The mail core.
-    ///   - passwords: Where the password is stored.
-    public init(fixing account: AccountInfo, service: MailService, passwords: PasswordStore) {
+    ///   - secrets: Where the secret is stored.
+    ///   - opener: Opens the Google sign-in page in the browser.
+    public init(fixing account: AccountInfo, service: MailService, secrets: SecretStore, opener: UrlOpener) {
         self.service = service
-        self.passwords = passwords
+        self.secrets = secrets
+        self.opener = opener
         self.fixingAccountID = account.id
-        self.step = .form
         self.name = account.displayName
         self.email = account.email
+        switch account.auth {
+        case .google:
+            self.step = .google
+            self.provider = .gmail
+        case .password:
+            self.step = .form
+        }
         updateGuess()
+        checkGoogleAvailability()
     }
 
     // MARK: Steps
@@ -119,8 +154,22 @@ public final class OnboardingModel {
     /// - Parameter provider: The provider.
     public func choose(_ provider: Provider) {
         self.provider = provider
-        step = .form
+        switch provider {
+        case .gmail:
+            step = googleAvailable == true ? .google : .form
+        case .outlook, .other:
+            step = .form
+        }
         updateGuess()
+    }
+
+    /// Ask the core off the main thread whether Google sign-in is configured.
+    private func checkGoogleAvailability() {
+        let service: MailService = self.service
+        availabilityTask = Task { @MainActor [weak self] in
+            let available: Bool = (try? await Background.run { service.googleSignInAvailable() }) ?? false
+            self?.googleAvailable = available
+        }
     }
 
     /// Back to the welcome screen (not when fixing a password).
@@ -128,6 +177,7 @@ public final class OnboardingModel {
         guard fixingAccountID == nil else {
             return
         }
+        cancelGoogleSignIn()
         step = .welcome
         password = ""
         phase = .editing
@@ -152,7 +202,14 @@ public final class OnboardingModel {
         let domain: String = email.split(separator: "@").last.map(String.init) ?? ""
         switch provider {
         case .gmail:
-            return "Gmail needs an app password (Google Account › Security › App passwords). Sign-in with Google is not built yet."
+            switch step {
+            case .google:
+                return fixingAccountID == nil
+                    ? "You sign in on Google's page in your browser; Shide never sees your Google password."
+                    : "Google needs you to sign in again. You sign in on Google's page in your browser."
+            case .welcome, .form:
+                return "Sign in with Google is not available in this build. Gmail needs an app password (Google Account › Security › App passwords)."
+            }
         case .outlook:
             return "Use an app password if your account allows it. Sign-in with Microsoft is not built yet."
         case .other:
@@ -172,7 +229,7 @@ public final class OnboardingModel {
         }
         switch provider {
         case .gmail:
-            return "Gmail account"
+            return step == .google ? "Sign in with Google" : "Gmail account"
         case .outlook:
             return "Outlook account"
         case .other:
@@ -200,7 +257,7 @@ public final class OnboardingModel {
     /// Whether a connect attempt is running.
     public var isBusy: Bool {
         switch phase {
-        case .checking, .adding:
+        case .waitingForBrowser, .checking, .adding:
             return true
         case .editing, .added, .failed:
             return false
@@ -221,20 +278,33 @@ public final class OnboardingModel {
         }
         let secret: String = password
         password = ""
+        return await finish(secret: secret, auth: .password, servers: servers)
+    }
+
+    /// Check the login, store the secret in the Keychain, add the account with
+    /// its sign-in method, then hand over to `onAdded`. The secret exists only
+    /// in this call; it never reaches an error message.
+    ///
+    /// - Parameters:
+    ///   - secret: The password or refresh token.
+    ///   - auth: The sign-in method.
+    ///   - servers: The servers.
+    /// - Returns: The account id on success.
+    func finish(secret: String, auth: AuthMethod, servers: ServerInfo) async -> Int64? {
         let address: String = email.trimmingCharacters(in: .whitespaces)
         let displayName: String = name.trimmingCharacters(in: .whitespaces)
         let service: MailService = self.service
-        let passwords: PasswordStore = self.passwords
+        let secrets: SecretStore = self.secrets
         phase = .checking
         do {
-            try await Background.run { try service.checkLogin(servers: servers, email: address, password: secret) }
+            try await Background.run { try service.checkLogin(servers: servers, email: address, secret: secret, auth: auth) }
         } catch {
-            phase = .failed(OnboardingError.classify(error))
+            phase = .failed(OnboardingError.classify(error, auth: auth))
             return nil
         }
         phase = .adding
         do {
-            try await Background.run { try passwords.store(secret, for: address) }
+            try await Background.run { try secrets.store(secret, for: address) }
         } catch {
             phase = .failed(.keychain(error.localizedDescription))
             return nil
@@ -242,10 +312,10 @@ public final class OnboardingModel {
         let accountID: Int64
         do {
             accountID = try await Background.run {
-                try service.addAccount(email: address, displayName: displayName, servers: servers)
+                try service.addAccount(email: address, displayName: displayName, servers: servers, auth: auth)
             }
         } catch {
-            phase = .failed(OnboardingError.classify(error))
+            phase = .failed(OnboardingError.classify(error, auth: auth))
             return nil
         }
         phase = .added(accountID: accountID)
@@ -312,6 +382,10 @@ public final class OnboardingModel {
 public enum OnboardingError: Equatable, Sendable {
     /// The server refused the address or password.
     case login(String)
+    /// Google sign-in was cancelled or refused, or Google no longer accepts the sign-in.
+    case googleRefused(String)
+    /// This build has no Google client configured.
+    case googleUnavailable
     /// A server could not be reached.
     case network(String)
     /// The Keychain refused to store the password; the account was not added.
@@ -321,19 +395,25 @@ public enum OnboardingError: Equatable, Sendable {
 
     /// Group an error from the core.
     ///
-    /// - Parameter error: The error.
+    /// - Parameters:
+    ///   - error: The error.
+    ///   - auth: The sign-in method of the attempt (Google errors read differently).
     /// - Returns: The group.
-    static func classify(_ error: Error) -> OnboardingError {
+    static func classify(_ error: Error, auth: AuthMethod = .password) -> OnboardingError {
         guard let shideError = error as? ShideError else {
             // Deliberate fallback: errors that are not the core's own.
             return .other(error.localizedDescription)
         }
-        switch shideError {
-        case .Login(let message):
+        switch (shideError, auth) {
+        case (.Login(let message), .password):
             return .login(message)
-        case .Network(let message):
+        case (.Login(let message), .google):
+            return .googleRefused(message)
+        case (.Invalid, .google):
+            return .googleUnavailable
+        case (.Network(let message), _):
             return .network(message)
-        case .NotFound(let message), .Invalid(let message), .Storage(let message):
+        case (.NotFound(let message), _), (.Invalid(let message), .password), (.Storage(let message), _):
             return .other(message)
         }
     }
@@ -343,6 +423,10 @@ public enum OnboardingError: Equatable, Sendable {
         switch self {
         case .login:
             return "The server refused the address or password. Check them (Gmail needs an app password)."
+        case .googleRefused:
+            return "Google sign-in did not complete: it was cancelled, or Google refused it. Try again."
+        case .googleUnavailable:
+            return "Sign in with Google is not available in this build. Use an app password instead."
         case .network(let detail):
             return "Could not reach the server: \(detail). Check the server names, ports and your connection."
         case .keychain(let detail):

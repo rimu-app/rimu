@@ -4,13 +4,18 @@ import ShideCore
 
 /// Decides and posts new-mail notifications.
 ///
-/// For a `mailChanged` event with new messages it reads the account's inbox,
-/// newest first, and notifies messages that are newer than the last one
-/// already considered for that account (kept in `NotificationSettings`, so a
-/// restart never repeats a notification; the first event for an account
-/// takes the newest `newMessages` rows as new). It skips messages already
-/// read, mail sent from the account's own address, and the conversation open
-/// while the app is frontmost. At most three notifications per event; beyond
+/// Each account has a mark: the highest message id already considered, kept
+/// in `NotificationSettings` (so a restart never repeats a notification).
+/// Message ids follow storage order, so everything stored after the mark has
+/// a higher id whatever its date. For a `mailChanged` event with new messages
+/// the notifier asks the core for the account's inbox messages stored after
+/// the mark (`inboxMessagesAfter`), notifies them, and moves the mark to the
+/// highest id returned (or to `latestMessageId()` when none). The mark only
+/// moves forward. An account without a mark gets one (the latest id) and no
+/// notifications for that event; marks are also set after a first or large
+/// sync, so an import never notifies. It skips messages already read, mail
+/// sent from the account's own address, and the conversation open while the
+/// app is frontmost. At most three notifications per event; beyond
 /// that a summary "N new messages in <account>" follows. Accounts turned off
 /// get none. Permission is asked the first time something would be posted;
 /// a refusal is remembered and nothing is posted (the badge still works).
@@ -19,8 +24,8 @@ import ShideCore
 public final class NewMailNotifier {
     /// The most message notifications per event.
     public static let perEventCap: Int = 3
-    /// Extra rows read beyond the reported count (flag changes and races).
-    static let lookAhead: UInt32 = 20
+    /// The most messages read per event (only the count beyond the cap matters).
+    static let readLimit: UInt32 = 500
 
     /// Whether notifications may be shown.
     public enum Authorization: Equatable, Sendable {
@@ -58,7 +63,7 @@ public final class NewMailNotifier {
     ///
     /// - Parameters:
     ///   - account: The account.
-    ///   - inboxID: Its inbox.
+    ///   - inboxID: Its inbox (where actions apply when a row names none).
     ///   - newMessages: How many new messages the core reported.
     ///   - suppressedThread: The conversation open while the app is frontmost, if any.
     /// - Returns: The notifications posted.
@@ -72,18 +77,23 @@ public final class NewMailNotifier {
         guard newMessages > 0 else {
             return []
         }
+        guard let mark = settings.lastNotified(account.id) else {
+            await markAllSeen(accountID: account.id)
+            return []
+        }
         let service: MailService = self.service
-        let limit: UInt32 = newMessages + Self.lookAhead
-        guard let rows = try? await Background.run({ try service.messages(mailboxId: inboxID, offset: 0, limit: limit) })
+        let accountID: Int64 = account.id
+        let limit: UInt32 = Self.readLimit
+        guard
+            let (rows, latest) = try? await Background.run({ () throws -> ([MessageRow], UInt64) in
+                let rows: [MessageRow] = try service.inboxMessagesAfter(accountId: accountID, afterMessageId: mark, limit: limit)
+                return (rows, rows.isEmpty ? try service.latestMessageId() : 0)
+            })
         else {
             return []
         }
-        let last: UInt64? = settings.lastNotified(account.id)
-        if let newest = rows.map(\.id).max() {
-            settings.setLastNotified(max(newest, last ?? 0), for: account.id)
-        }
-        let fresh: [MessageRow] = Self.newRows(rows, after: last, reported: Int(newMessages))
-            .filter { Self.shouldNotify($0, account: account, suppressedThread: suppressedThread) }
+        advanceMark(to: rows.map(\.id).max() ?? latest, for: account.id)
+        let fresh: [MessageRow] = rows.filter { Self.shouldNotify($0, account: account, suppressedThread: suppressedThread) }
         guard settings.notifies(account.id), !fresh.isEmpty, await isAuthorized() else {
             return []
         }
@@ -95,19 +105,29 @@ public final class NewMailNotifier {
         return notifications
     }
 
-    /// The rows that are new: newer than the last considered message, or, the
-    /// first time for an account, the newest `reported` rows.
+    /// Consider everything stored so far as seen: move the account's mark to
+    /// `latestMessageId()` (after a first or large sync, so the import never
+    /// notifies, and when an account without a mark turns notifications on).
+    ///
+    /// - Parameter accountID: The account.
+    public func markAllSeen(accountID: Int64) async {
+        let service: MailService = self.service
+        guard let latest = try? await Background.run({ try service.latestMessageId() }) else {
+            return
+        }
+        advanceMark(to: latest, for: accountID)
+    }
+
+    /// Move an account's mark forward (never back).
     ///
     /// - Parameters:
-    ///   - rows: Inbox rows, newest first.
-    ///   - last: The last considered message id, if any.
-    ///   - reported: The count the core reported.
-    /// - Returns: The new rows, newest first.
-    static func newRows(_ rows: [MessageRow], after last: UInt64?, reported: Int) -> [MessageRow] {
-        guard let last else {
-            return Array(rows.prefix(reported))
+    ///   - id: The candidate mark.
+    ///   - accountID: The account.
+    private func advanceMark(to id: UInt64, for accountID: Int64) {
+        if let current = settings.lastNotified(accountID), current >= id {
+            return
         }
-        return rows.filter { $0.id > last }
+        settings.setLastNotified(id, for: accountID)
     }
 
     /// Whether a new row deserves a notification.
@@ -149,7 +169,8 @@ public final class NewMailNotifier {
                 subtitle: showsPreview ? MessageFormatting.subject(of: row) : "",
                 body: showsPreview ? row.preview : "",
                 threadIdentifier: "thread-\(row.threadId)",
-                target: NotificationTarget(messageID: row.id, threadID: row.threadId, mailboxID: inboxID, accountID: account.id)
+                target: NotificationTarget(
+                    messageID: row.id, threadID: row.threadId, mailboxID: row.mailboxId ?? inboxID, accountID: account.id)
             )
         }
         if rows.count > perEventCap {

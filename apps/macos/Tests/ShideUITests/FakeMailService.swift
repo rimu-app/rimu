@@ -25,8 +25,12 @@ final class FakeMailService: MailService, @unchecked Sendable {
     private var nextActionID: Int64 = 1
     /// Search hits by exact query.
     private var searchHits: [String: [UInt64]] = [:]
-    /// Errors to throw from `sync`, by account id.
+    /// Errors to throw from `sync`, by account id (once).
     private var syncErrors: [Int64: Error] = [:]
+    /// Scripted progress for the next sync, by account id.
+    private var syncScripts: [Int64: [SyncStep]] = [:]
+    /// Seconds between scripted progress steps.
+    private var syncStepDelay: TimeInterval = 0.01
     /// Header details by message id (defaults are made up when absent).
     private var detailsByID: [UInt64: MessageDetailsInfo] = [:]
     /// The error `send` throws, if set.
@@ -61,6 +65,18 @@ final class FakeMailService: MailService, @unchecked Sendable {
     private var loginError: Error?
     /// The installed observer.
     private(set) var observer: CoreObserver?
+    /// Whether Google sign-in is configured.
+    private var googleAvailable: Bool = false
+    /// Scripted Google sign-in results, in order.
+    private var signInResults: [Result<String, Error>] = []
+    /// Seconds a Google sign-in blocks.
+    private var signInDelay: TimeInterval = 0
+    /// Login hints received by `signInWithGoogle`.
+    private(set) var signInHints: [String] = []
+    /// Sign-in methods received by `checkLogin`.
+    private(set) var checkedAuth: [AuthMethod] = []
+    /// The URL the fake sign-in opens.
+    static let signInURL: String = "https://accounts.google.com/o/oauth2/v2/auth?client_id=fake&login_hint=x"
     /// Accounts with a running push.
     private(set) var pushing: Set<Int64> = []
     /// Passwords received by `checkLogin` and `startPush`, to prove they were passed through.
@@ -87,10 +103,14 @@ final class FakeMailService: MailService, @unchecked Sendable {
     ///   - canSync: Whether it has a server.
     ///   - displayName: The display name.
     ///   - signature: The signature in Markdown.
-    func addAccount(id: Int64, email: String, canSync: Bool = true, displayName: String = "", signature: String = "") {
+    ///   - auth: How it signs in.
+    func addAccount(
+        id: Int64, email: String, canSync: Bool = true, displayName: String = "", signature: String = "",
+        auth: AuthMethod = .password
+    ) {
         locked {
             accountList.append(
-                AccountInfo(id: id, email: email, displayName: displayName, signature: signature, canSync: canSync))
+                AccountInfo(id: id, email: email, displayName: displayName, signature: signature, canSync: canSync, auth: auth))
         }
     }
 
@@ -327,14 +347,62 @@ final class FakeMailService: MailService, @unchecked Sendable {
 
     /// See `MailService.sync(accountId:password:)`; fake, never networked.
     ///
+    /// Plays the account's scripted progress first (outside the lock, so other
+    /// calls such as search run meanwhile): each step stores its messages at
+    /// the top of the inbox, tells the observer and waits `syncStepDelay`.
+    /// Then it throws the scripted error, if any.
+    ///
     /// - Returns: An empty summary.
-    func sync(accountId: Int64, password: String) throws -> SyncSummary {
-        try recordThrowing("sync") {
+    func sync(accountId: Int64, secret password: String) throws -> SyncSummary {
+        let (steps, delay, inbox): ([SyncStep], TimeInterval, Int64?) = locked {
+            calls.append("sync")
+            if Thread.isMainThread {
+                mainThreadCalls += 1
+            }
             syncPasswords[accountId] = password
-            if let error = syncErrors[accountId] {
+            let steps: [SyncStep] = syncScripts.removeValue(forKey: accountId) ?? []
+            let inbox: Int64? = mailboxList[accountId]?.first { $0.kind == .inbox }?.id
+            return (steps, syncStepDelay, inbox)
+        }
+        for step in steps {
+            if let inbox, !step.newMessages.isEmpty {
+                receive(step.newMessages, in: inbox)
+            }
+            let observer: CoreObserver? = locked { self.observer }
+            observer?.onEvent(
+                event: .syncProgress(accountId: accountId, mailbox: step.mailbox, done: step.done, total: step.total))
+            Thread.sleep(forTimeInterval: delay)
+        }
+        return try locked {
+            if let error = syncErrors.removeValue(forKey: accountId) {
                 throw error
             }
             return SyncSummary(sent: 0, sendFailures: 0, newMessages: 0, actionsApplied: 0, actionsRejected: 0, indexed: 0)
+        }
+    }
+
+    /// One scripted progress step of a fake sync.
+    struct SyncStep: Sendable {
+        /// The mailbox reported.
+        let mailbox: String
+        /// Messages stored so far.
+        let done: UInt64
+        /// Messages on the server.
+        let total: UInt64
+        /// Messages that arrive in the inbox with this step, newest first.
+        var newMessages: [UInt64] = []
+    }
+
+    /// Script the next sync of an account.
+    ///
+    /// - Parameters:
+    ///   - steps: Progress steps, in order.
+    ///   - accountID: The account.
+    ///   - delay: Seconds to wait after each step.
+    func scriptSync(_ steps: [SyncStep], for accountID: Int64, delay: TimeInterval = 0.01) {
+        locked {
+            syncScripts[accountID] = steps
+            syncStepDelay = delay
         }
     }
 
@@ -683,27 +751,30 @@ final class FakeMailService: MailService, @unchecked Sendable {
         }
     }
 
-    /// See `MailService.checkLogin(servers:email:password:)`; fake, no network.
-    func checkLogin(servers: ServerInfo, email: String, password: String) throws {
+    /// See `MailService.checkLogin(servers:email:secret:auth:)`; fake, no network.
+    func checkLogin(servers: ServerInfo, email: String, secret: String, auth: AuthMethod) throws {
         try recordThrowing("checkLogin") {
-            receivedPasswords.append(password)
+            receivedPasswords.append(secret)
+            checkedAuth.append(auth)
             if let loginError {
                 throw loginError
             }
         }
     }
 
-    /// See `MailService.addAccount(email:displayName:servers:)`.
+    /// See `MailService.addAccount(email:displayName:servers:auth:)`.
     ///
     /// - Returns: The new or existing account id.
-    func addAccount(email: String, displayName: String, servers: ServerInfo) throws -> Int64 {
+    func addAccount(email: String, displayName: String, servers: ServerInfo, auth: AuthMethod) throws -> Int64 {
         record("addAccount") {
             if let existing = accountList.firstIndex(where: { $0.email == email }) {
                 accountList[existing].displayName = displayName
+                accountList[existing].auth = auth
                 return accountList[existing].id
             }
             let id: Int64 = (accountList.map(\.id).max() ?? 0) + 1
-            accountList.append(AccountInfo(id: id, email: email, displayName: displayName, signature: "", canSync: true))
+            accountList.append(
+                AccountInfo(id: id, email: email, displayName: displayName, signature: "", canSync: true, auth: auth))
             return id
         }
     }
@@ -713,11 +784,75 @@ final class FakeMailService: MailService, @unchecked Sendable {
         record("setObserver") { self.observer = observer }
     }
 
-    /// See `MailService.startPush(accountId:password:)`; fake, no network.
-    func startPush(accountId: Int64, password: String) throws {
+    /// See `MailService.startPush(accountId:secret:)`; fake, no network.
+    func startPush(accountId: Int64, secret: String) throws {
         record("startPush") {
-            receivedPasswords.append(password)
+            receivedPasswords.append(secret)
             pushing.insert(accountId)
+        }
+    }
+
+    /// See `MailService.googleSignInAvailable()`.
+    ///
+    /// - Returns: `googleAvailable`.
+    func googleSignInAvailable() -> Bool {
+        record("googleSignInAvailable") { googleAvailable }
+    }
+
+    /// See `MailService.signInWithGoogle(loginHint:opener:)`; fake, no browser.
+    ///
+    /// Opens `signInURL` through the opener, waits `signInDelay` (outside the
+    /// lock) and returns or throws the next scripted result.
+    ///
+    /// - Returns: The scripted refresh token.
+    func signInWithGoogle(loginHint: String, opener: UrlOpener) throws -> String {
+        let delay: TimeInterval = locked {
+            calls.append("signInWithGoogle")
+            if Thread.isMainThread {
+                mainThreadCalls += 1
+            }
+            signInHints.append(loginHint)
+            return signInDelay
+        }
+        opener.openUrl(url: Self.signInURL)
+        Thread.sleep(forTimeInterval: delay)
+        return try locked {
+            guard !signInResults.isEmpty else {
+                throw ShideError.Login(message: "no scripted result")
+            }
+            return try signInResults.removeFirst().get()
+        }
+    }
+
+    /// Script Google sign-in.
+    ///
+    /// - Parameters:
+    ///   - results: Results in order (a token or an error).
+    ///   - delay: Seconds each sign-in blocks.
+    ///   - available: Whether sign-in is configured.
+    func scriptGoogle(_ results: [Result<String, Error>], delay: TimeInterval = 0, available: Bool = true) {
+        locked {
+            signInResults = results
+            signInDelay = delay
+            googleAvailable = available
+        }
+    }
+
+    /// See `MailService.latestMessageId()`.
+    ///
+    /// - Returns: The highest id stored (ids are given in storage order by the tests).
+    func latestMessageId() throws -> UInt64 {
+        record("latestMessageId") { messagesByID.keys.max() ?? 0 }
+    }
+
+    /// See `MailService.inboxMessagesAfter(accountId:afterMessageId:limit:)`.
+    ///
+    /// - Returns: The account's inbox rows with a higher id, highest first.
+    func inboxMessagesAfter(accountId: Int64, afterMessageId: UInt64, limit: UInt32) throws -> [MessageRow] {
+        record("inboxMessagesAfter") {
+            let inboxes: [Int64] = (mailboxList[accountId] ?? []).filter { $0.kind == .inbox }.map(\.id)
+            let ids: [UInt64] = inboxes.flatMap { contents[$0] ?? [] }.filter { $0 > afterMessageId }.sorted(by: >)
+            return ids.prefix(Int(limit)).compactMap { id in row(id: id, in: mailboxContaining(id)) }
         }
     }
 

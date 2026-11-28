@@ -1,4 +1,5 @@
 import AppKit
+import ShideCore
 
 /// What the main window model needs from the system for notifications and
 /// the dock, injected so tests and `swift run` never touch the real ones.
@@ -14,6 +15,8 @@ public struct AppEnvironment {
     public let isAppActive: @MainActor () -> Bool
     /// Bring the app to the front (a notification was clicked).
     public let activateApp: @MainActor () -> Void
+    /// Opens the Google sign-in page in the browser.
+    public let urlOpener: UrlOpener
 
     /// Create an environment.
     ///
@@ -23,13 +26,16 @@ public struct AppEnvironment {
     ///   - notifications: Notification poster.
     ///   - isAppActive: Whether the app is frontmost.
     ///   - activateApp: Brings the app forward.
+    ///   - urlOpener: Opens the Google sign-in page.
     public init(
         preferences: PreferenceStore,
         dock: DockBadge,
         notifications: NotificationPoster,
         isAppActive: @escaping @MainActor () -> Bool,
-        activateApp: @escaping @MainActor () -> Void
+        activateApp: @escaping @MainActor () -> Void,
+        urlOpener: UrlOpener = NoURLOpener()
     ) {
+        self.urlOpener = urlOpener
         self.preferences = preferences
         self.dock = dock
         self.notifications = notifications
@@ -56,7 +62,8 @@ public struct AppEnvironment {
             dock: AppDockBadge(),
             notifications: NotificationPosterFactory.make(),
             isAppActive: { NSApp.isActive },
-            activateApp: { NSApp.activate() }
+            activateApp: { NSApp.activate() },
+            urlOpener: BrowserURLOpener()
         )
     }
 }

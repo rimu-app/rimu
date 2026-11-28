@@ -42,10 +42,10 @@ Add accounts in the app (File › Add Account…, or the window that opens
 when there is none) or with the CLI. The app syncs every account that has a
 server on launch, on `Cmd+R` and every five minutes, and after an account's
 first successful sync keeps its inbox live over IMAP IDLE (the five-minute
-sync stays as the safety net). It reads the password from the Keychain
-(service `app.shide.mail`, account = the e-mail address) or, for
-development, from `<data dir>/dev-secrets/<email>`. It never logs or shows
-the password.
+sync stays as the safety net). It reads the account's secret (a password, or for Google accounts a
+refresh token) from the Keychain (service `app.shide.mail`, account = the
+e-mail address) or, for development, from `<data dir>/dev-secrets/<email>`.
+It never logs or shows the secret.
 
 ### Adding an account
 
@@ -53,17 +53,35 @@ The "Add Account" window follows the Figma "Onboarding" frames: a welcome
 screen (Sign in with Gmail, Sign in with Outlook, Other IMAP account…), then
 one form with the account (name, address, password) beside the servers,
 which are guessed from the address (`guessServers`) until you edit them.
-Gmail and Outlook fill in their servers and ask for an app password;
-sign-in with Google or Microsoft (OAuth) is not built. Connect runs
+"Sign in with Gmail" asks for the address and name, then "Continue with
+Google" opens Google's page in the browser ("Finish signing in in your
+browser…", with Cancel); the user types the Google password only there. The
+core returns a refresh token, which the app treats exactly like a password:
+it is checked (`checkLogin` with `.google`), stored in the same Keychain
+item, the account is added with `auth: .google`, and sync and push pass it as
+the secret. It is never logged, shown or kept in the model after the attempt.
+Cancelling abandons the wait; the blocked call times out in the background
+and its result is ignored. When this build has no Google client
+(`googleSignInAvailable()` is false), the Gmail button falls back to the
+app-password form and says so. Outlook uses an app password (Microsoft
+sign-in is not built). A typed Gmail address in "Other IMAP account…" still
+works with an app password.
+
+Google sign-in needs a Google OAuth client (desktop app type). For
+development, put it in the data directory as `google-oauth-client.json`; the
+core reads it from there. Packaging can compile one in. No client secret is
+in this repository. Connect runs
 `checkLogin` (a refused password and an unreachable server get different
-messages), stores the password in the Keychain (adding or updating the
+messages), stores the password (or Google refresh token) in the Keychain (adding or updating the
 item; if that fails the account is not added), calls `addAccount`, then
 syncs while the list shows "Downloading …, newest first" and search already
 works; afterwards the reading pane says "Your newest mail is ready" and live
 updates start. The password is cleared from the form as soon as an attempt
 ends and is never put in a message or log. When the server later refuses a
-saved password, the status line says "Sign-in failed · Fix…", which reopens
-the form at the password for that account and restarts live updates.
+saved sign-in (sync or live updates), the status line says "Sign-in failed ·
+Fix…", which reopens the Google step (Google accounts) or the password form
+for that account; success replaces the Keychain item and restarts sync and
+live updates.
 
 ### Command palette
 
@@ -75,6 +93,26 @@ higher). Up/Down move, Return runs, Esc or a click outside closes.
 Commands that cannot run now are dimmed with the reason. `MailCommand` is
 the single source for titles, icons, shortcuts, menus and palette entries.
 
+### Download progress
+
+The core reports progress during a sync (`syncProgress`: account-wide counts
+and the mailbox, every 50 messages; the inbox first, each mailbox newest
+first, each batch already searchable). For an account's first sync, or a
+catch-up with more than 200 messages left at its first report, a banner over
+the list shows "Downloading Work, newest first" with "18,204 / 212,880", a
+progress bar (sliding until the first report), the mailbox being downloaded
+and that search already covers what has arrived; the other accounts waiting
+are named ("Personal start next"). Routine syncs only change the status line,
+which reads "Syncing · 18,204 / 212,880" while counts are known. The list,
+counts and dock badge fill in as batches arrive (at most one refresh per
+second, and always one when the sync ends), keeping the selection and scroll
+position. Search works throughout and says "Still downloading: results may be
+incomplete" until every account is complete. If the network drops part way,
+the banner says "Paused · will continue" with the counts kept; the next sync
+(every five minutes, `⌘R`, or at once when the live connection comes back)
+continues where it stopped. Imported mail never notifies: after a first or
+large sync the account's notification mark moves to the latest stored message.
+
 ### Notifications and the dock
 
 The dock shows the unread count of All inboxes (hidden at zero, "999+" above
@@ -85,9 +123,14 @@ new unread message (sender as title, subject as subtitle, the preview as
 body, grouped by conversation), at most three per event plus a summary
 ("5 new messages in Work"). It never notifies mail sent from the account's
 own address, mail already read, the conversation open while the app is in
-front, or a message already notified: the newest message considered is kept
-per account in `UserDefaults` (message ids grow as mail arrives), so a
-restart does not repeat anything. Clicking a notification brings the app
+front, or a message already notified. Each account has a mark in
+`UserDefaults`: the highest message id considered. Ids follow storage order,
+so the app asks the core for that account's inbox messages stored after the
+mark (`inboxMessagesAfter`), notifies them and moves the mark forward (to
+`latestMessageId()` when none came); it never moves back. After a first or
+large sync, and when notifications are turned on for an account without a
+mark, the mark becomes `latestMessageId()`, so an import never notifies and a
+restart repeats nothing. Clicking a notification brings the app
 forward, shows All inboxes and opens the conversation; "Archive" and "Mark as
 Read" act on the conversation in its inbox without opening a window.
 Permission is asked the first time there is something to show; a refusal is
@@ -126,7 +169,7 @@ appearance. To photograph the empty states without touching your mail, point
 | `Sources/shide_ffiFFI`, `Sources/ShideCore` | Generated UniFFI bindings (git-ignored; `./build-core.sh`) |
 | `Sources/Shide/ShideApp.swift` | The `@main` app: the main window (hidden title bar), one compose window per draft (`WindowGroup(for: UUID.self)`), menu commands |
 | `Sources/ShideUI/App` | Launch (open the core), root view, main window layout, key monitor, window reader, traffic-light placement, menu commands, app delegate, `DevSnapshot` |
-| `Sources/ShideUI/Model` | `MailService` (the bridge behind a protocol) and `ShideMailService`; `@MainActor @Observable` models: `AppModel` (+ `AppModel+Compose`, `AppModel+Attachments`), `SidebarModel`, `MessageListModel`, `ReaderModel`, `UndoModel`, `SyncCoordinator`, `OutboxModel`, `ComposeCenter`, `ComposeModel` (+ `ComposeModel+Drafts`, `ComposeModel+Attachments`), `RecipientSuggester`, `OnboardingModel`, `PaletteModel`, `PushCoordinator`, `NewMailNotifier`, `NotificationSettings`, `BadgeController` (+ `AppModel+Live`, `AppModel+Palette`, `AppModel+Notifications`); `AppEnvironment`, `MailNotifications`, `CoreEventRelay`, `Deadline`, `ComposeDraft`, `InlineImages`, `AddressList`, `RecipientTokens`, `AttachmentSession`, `RiskyFileTypes`, `PasswordStore`, `SystemKeychain`, `DataDirectory`, `SyncStatus`, `MailCommand`, `KeyboardMap`, `MailboxOrdering` |
+| `Sources/ShideUI/Model` | `MailService` (the bridge behind a protocol) and `ShideMailService`; `@MainActor @Observable` models: `AppModel` (+ `AppModel+Compose`, `AppModel+Attachments`), `SidebarModel`, `MessageListModel`, `ReaderModel`, `UndoModel`, `SyncCoordinator`, `OutboxModel`, `ComposeCenter`, `ComposeModel` (+ `ComposeModel+Drafts`, `ComposeModel+Attachments`), `RecipientSuggester`, `OnboardingModel` (+ `OnboardingModel+Google`), `PaletteModel`, `PushCoordinator`, `SyncProgress`, `NewMailNotifier`, `NotificationSettings`, `BadgeController` (+ `AppModel+Live`, `AppModel+Palette`, `AppModel+Notifications`); `AppEnvironment`, `MailNotifications`, `CoreEventRelay`, `Deadline`, `ComposeDraft`, `InlineImages`, `AddressList`, `RecipientTokens`, `AttachmentSession`, `RiskyFileTypes`, `SecretStore`, `SystemKeychain`, `DataDirectory`, `SyncStatus`, `MailCommand`, `KeyboardMap`, `MailboxOrdering` |
 | `Sources/ShideUI/Views` | Sidebar (items, section headers, status line), toolbar and search field, message list and rows, reading pane (thread header, From row, recipients, attachments, reply buttons), undo bar, keycaps, icon buttons, empty states |
 | `Sources/ShideUI/Settings` | The Settings window: pane sidebar and the Notifications pane |
 | `Sources/ShideUI/Onboarding` | The Add Account window: welcome screen, account and server form, checks box |
@@ -273,7 +316,7 @@ changes keep it. A row whose mailbox the core does not know cannot be changed.
 
 ## Not built yet
 
-Forward; sign-in with Google or Microsoft (OAuth); the Accounts, Shortcuts,
+Forward; sign-in with Microsoft (OAuth); the Accounts, Shortcuts,
 Appearance and Content policy settings panes;
 first-sync progress counts (the bridge reports none, so the banner is
 indeterminate); the inline-image thumbnail in the Markdown source and the

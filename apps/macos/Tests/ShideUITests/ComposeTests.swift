@@ -31,7 +31,7 @@ final class ComposeTests: XCTestCase {
     private func makeModel(_ service: FakeMailService) async -> AppModel {
         let model: AppModel = AppModel(
             service: service,
-            passwords: PasswordStore(dataDirectory: FileManager.default.temporaryDirectory, keychain: { _, _ in nil }),
+            secrets: SecretStore(dataDirectory: FileManager.default.temporaryDirectory, keychain: { _, _ in nil }),
             searchDebounce: .zero,
             undo: UndoModel(window: .seconds(60)),
             sendSyncDelay: .seconds(3600),

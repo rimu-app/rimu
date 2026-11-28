@@ -34,14 +34,92 @@ extension AppModel {
     ///
     /// - Parameter event: The event.
     public func handle(_ event: CoreEvent) async {
+        let reconnected: Bool = Self.isReconnect(event, states: push.states)
         push.record(event)
         switch event {
         case .mailChanged(let accountID, let newMessages):
             await refreshLive()
             await notifyNewMail(accountID: accountID, newMessages: newMessages)
+            if reconnected && sync.progress.hasPaused {
+                // The connection is back: continue the paused sync at once.
+                Task { await self.syncNow() }
+            }
+        case .syncProgress(let accountID, let mailbox, let done, let total):
+            // Progress never notifies: a first sync of a big mailbox must stay silent.
+            sync.progress.record(accountID: accountID, mailbox: mailbox, done: done, total: total)
+            await throttledRefresh()
         case .pushDisconnected, .pushLoginFailed:
             return
         }
+    }
+
+    /// Whether an event shows a dropped live connection working again.
+    ///
+    /// - Parameters:
+    ///   - event: The event.
+    ///   - states: The push states before recording it.
+    /// - Returns: `true` for mail news from an account that was disconnected.
+    static func isReconnect(_ event: CoreEvent, states: [Int64: PushState]) -> Bool {
+        switch event {
+        case .mailChanged(let accountID, _):
+            if case .disconnected = states[accountID] {
+                return true
+            }
+            return false
+        case .syncProgress, .pushDisconnected, .pushLoginFailed:
+            return false
+        }
+    }
+
+    /// Refresh in place at most once per `progressRefreshInterval`: the first
+    /// event refreshes at once, later ones within the interval schedule one
+    /// trailing refresh. The sync's end always refreshes (`syncNow`).
+    func throttledRefresh() async {
+        let now: ContinuousClock.Instant = ContinuousClock.now
+        if let last = lastProgressRefresh, now - last < progressRefreshInterval {
+            guard pendingProgressRefresh == nil else {
+                return
+            }
+            let wait: Duration = progressRefreshInterval - (now - last)
+            pendingProgressRefresh = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: wait)
+                guard let self else {
+                    return
+                }
+                self.pendingProgressRefresh = nil
+                self.lastProgressRefresh = ContinuousClock.now
+                await self.refreshLive()
+            }
+            return
+        }
+        lastProgressRefresh = now
+        await refreshLive()
+    }
+
+    /// After a first or large sync completes, move the account's notification
+    /// mark to the latest stored message, so only mail stored later notifies
+    /// (also for accounts that never had a mark).
+    func settleNotificationMarks() async {
+        for section in sidebar.sections where sync.succeededAccounts.contains(section.id) {
+            let needsMark: Bool = sync.completedLargeSyncs.contains(section.id)
+                || notificationSettings.lastNotified(section.id) == nil
+            if needsMark {
+                await notifier.markAllSeen(accountID: section.id)
+            }
+        }
+    }
+
+    /// Turn an account's notifications on or off; turning them on for an
+    /// account without a mark sets it to the latest stored message first.
+    ///
+    /// - Parameters:
+    ///   - on: The wanted state.
+    ///   - accountID: The account.
+    public func setNotifications(_ on: Bool, for accountID: Int64) async {
+        if on && notificationSettings.lastNotified(accountID) == nil {
+            await notifier.markAllSeen(accountID: accountID)
+        }
+        notificationSettings.setNotifies(on, for: accountID)
     }
 
     /// Refresh everything visible without losing the selection: sidebar
@@ -68,21 +146,22 @@ extension AppModel {
     /// Open onboarding to add an account (or bring it forward if open).
     public func beginOnboarding() {
         if onboarding == nil {
-            let model: OnboardingModel = OnboardingModel(service: service, passwords: passwords)
+            let model: OnboardingModel = OnboardingModel(service: service, secrets: secrets, opener: environment.urlOpener)
             model.onAdded = { [weak self] id in await self?.accountAdded(id, fixed: false) }
             onboarding = model
         }
         wantsOnboardingWindow = true
     }
 
-    /// Open onboarding at the password step for an account whose sign-in failed.
+    /// Open onboarding to sign an account in again after its sign-in failed:
+    /// the Google step for a Google account, the password form otherwise.
     ///
     /// - Parameter accountID: The account.
-    public func beginPasswordFix(for accountID: Int64) {
+    public func beginSignInFix(for accountID: Int64) {
         guard let account = sidebar.accounts.first(where: { $0.id == accountID }) else {
             return
         }
-        let model: OnboardingModel = OnboardingModel(fixing: account, service: service, passwords: passwords)
+        let model: OnboardingModel = OnboardingModel(fixing: account, service: service, secrets: secrets, opener: environment.urlOpener)
         model.onAdded = { [weak self] id in await self?.accountAdded(id, fixed: true) }
         onboarding = model
         wantsOnboardingWindow = true
@@ -93,8 +172,10 @@ extension AppModel {
         wantsOnboardingWindow = false
     }
 
-    /// The onboarding window closed; forget its model (and any password in it).
+    /// The onboarding window closed; forget its model (and any password in
+    /// it), abandoning a Google sign-in still waiting for the browser.
     public func onboardingClosed() {
+        onboarding?.cancelGoogleSignIn()
         onboarding?.password = ""
         onboarding = nil
     }
@@ -118,8 +199,9 @@ extension AppModel {
                 await select(selection)
             }
         }
-        _ = await sync.syncAll(accounts: [account])
+        _ = await sync.syncAll(accounts: [account], firstSync: fixed ? [] : [accountID])
         await refreshAfterChange()
+        await settleNotificationMarks()
         if !fixed {
             firstSync?.isDone = true
         }

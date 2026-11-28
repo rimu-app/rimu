@@ -33,11 +33,14 @@ struct SidebarView: View {
             Spacer(minLength: 0)
             StatusLine(
                 status: model.sync.status,
+                statusText: model.sync.progress.statusText(for: model.sync.status),
                 outboxSummary: model.outbox.summary,
                 outboxDetail: model.outbox.failureDetail,
                 outboxHasFailures: !model.outbox.failedEntries.isEmpty,
                 pushStatus: model.push.statusText,
-                onFixSignIn: model.push.loginFailedAccount.map { id in { model.beginPasswordFix(for: id) } }
+                onFixSignIn: (model.push.loginFailedAccount ?? model.sync.signInFailedAccounts.min()).map { id in
+                    { model.beginSignInFix(for: id) }
+                }
             )
         }
         .padding(.horizontal, 8)
