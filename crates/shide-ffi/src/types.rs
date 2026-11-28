@@ -1,0 +1,257 @@
+//! Plain records that cross the bridge to Swift.
+
+use shide_core::SearchRow;
+use shide_store::{Account, Flags, Mailbox, MailboxRole, MessageSummary, OutboxItem, OutboxState};
+
+/// An account, as shown in the sidebar and settings.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct AccountInfo {
+    /// Account id.
+    pub id: i64,
+    /// E-mail address.
+    pub email: String,
+    /// Display name; may be empty.
+    pub display_name: String,
+    /// Signature in Markdown; may be empty.
+    pub signature: String,
+    /// True when an IMAP server is configured.
+    pub can_sync: bool,
+}
+
+impl From<Account> for AccountInfo {
+    /// Convert a store account.
+    fn from(a: Account) -> Self {
+        Self {
+            id: a.id.0,
+            email: a.email,
+            display_name: a.display_name,
+            signature: a.signature,
+            can_sync: a.imap.is_some(),
+        }
+    }
+}
+
+/// The special purpose of a mailbox.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum MailboxKind {
+    /// The inbox.
+    Inbox,
+    /// Sent mail.
+    Sent,
+    /// Drafts.
+    Drafts,
+    /// Deleted mail.
+    Trash,
+    /// Spam.
+    Junk,
+    /// The archive folder.
+    Archive,
+    /// Gmail's "All Mail".
+    All,
+    /// An ordinary folder or label.
+    Folder,
+}
+
+impl MailboxKind {
+    /// Convert a store role; `None` is an ordinary folder.
+    pub(crate) fn from_role(role: Option<MailboxRole>) -> Self {
+        match role {
+            Some(MailboxRole::Inbox) => MailboxKind::Inbox,
+            Some(MailboxRole::Sent) => MailboxKind::Sent,
+            Some(MailboxRole::Drafts) => MailboxKind::Drafts,
+            Some(MailboxRole::Trash) => MailboxKind::Trash,
+            Some(MailboxRole::Junk) => MailboxKind::Junk,
+            Some(MailboxRole::Archive) => MailboxKind::Archive,
+            Some(MailboxRole::All) => MailboxKind::All,
+            None => MailboxKind::Folder,
+        }
+    }
+}
+
+/// A mailbox with its counts.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct MailboxInfo {
+    /// Mailbox id.
+    pub id: i64,
+    /// Owning account.
+    pub account_id: i64,
+    /// Full server-side name.
+    pub name: String,
+    /// Special purpose.
+    pub kind: MailboxKind,
+    /// Number of messages.
+    pub total: u32,
+    /// Number of unread messages.
+    pub unread: u32,
+}
+
+impl MailboxInfo {
+    /// Combine a store mailbox with its counts.
+    pub(crate) fn new(m: Mailbox, total: u32, unread: u32) -> Self {
+        Self { id: m.id.0, account_id: m.account.0, name: m.name, kind: MailboxKind::from_role(m.role), total, unread }
+    }
+}
+
+/// One row of a message list or of search results.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct MessageRow {
+    /// Message id.
+    pub id: u64,
+    /// Conversation id.
+    pub thread_id: i64,
+    /// `Date` header as Unix seconds.
+    pub date: Option<i64>,
+    /// Subject.
+    pub subject: String,
+    /// Sender display name.
+    pub from_name: Option<String>,
+    /// Sender address.
+    pub from_email: Option<String>,
+    /// Start of the body.
+    pub preview: String,
+    /// Whether the message has attachments.
+    pub has_attachments: bool,
+    /// Whether the message has been read.
+    pub is_read: bool,
+    /// Whether the message is starred.
+    pub is_starred: bool,
+    /// Search only: the highlighted excerpt; empty in mailbox lists.
+    pub snippet: Vec<SnippetPart>,
+}
+
+/// A piece of a search excerpt.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct SnippetPart {
+    /// The text.
+    pub text: String,
+    /// True when this piece matched the query and should be highlighted.
+    pub highlighted: bool,
+}
+
+impl From<MessageSummary> for MessageRow {
+    /// Convert a store summary (no snippet).
+    fn from(m: MessageSummary) -> Self {
+        Self {
+            id: m.doc_id,
+            thread_id: m.thread.0,
+            date: m.date,
+            subject: m.subject,
+            from_name: m.from_name,
+            from_email: m.from_email,
+            preview: m.preview,
+            has_attachments: m.has_attachments,
+            is_read: m.flags.contains(Flags::SEEN),
+            is_starred: m.flags.contains(Flags::FLAGGED),
+            snippet: Vec::new(),
+        }
+    }
+}
+
+impl From<SearchRow> for MessageRow {
+    /// Convert a search hit, keeping its excerpt.
+    fn from(row: SearchRow) -> Self {
+        let snippet = row.snippet.into_iter().map(|f| SnippetPart { text: f.text, highlighted: f.hl }).collect();
+        Self { snippet, ..MessageRow::from(row.summary) }
+    }
+}
+
+/// One page of search results.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct SearchResults {
+    /// Number of matching messages (an estimate with semantic search on).
+    pub total: u64,
+    /// The requested window, best first.
+    pub rows: Vec<MessageRow>,
+}
+
+/// A message body ready for the web view.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct RenderedBody {
+    /// A complete, sanitized HTML document with a Content-Security-Policy.
+    pub document: String,
+    /// True when remote content was blocked and can be offered for loading.
+    pub has_remote_content: bool,
+}
+
+/// An inline image served to the web view through the `shide-cid:` scheme.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct InlineImage {
+    /// MIME type.
+    pub mime: String,
+    /// The bytes.
+    pub data: Vec<u8>,
+}
+
+/// A message to send.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct DraftInfo {
+    /// Sending account.
+    pub account_id: i64,
+    /// `To` addresses.
+    pub to: Vec<String>,
+    /// `Cc` addresses.
+    pub cc: Vec<String>,
+    /// `Bcc` addresses.
+    pub bcc: Vec<String>,
+    /// Subject.
+    pub subject: String,
+    /// Body in Markdown.
+    pub markdown: String,
+    /// Id of the message replied to, if any.
+    pub in_reply_to: Option<u64>,
+}
+
+/// Where an outgoing message is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum OutboxStatus {
+    /// Waiting to be sent (possibly still undoable).
+    Queued,
+    /// Sent; being filed in the Sent mailbox.
+    Sent,
+    /// Refused by the server.
+    Failed,
+}
+
+/// One outbox entry.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct OutboxEntry {
+    /// Outbox id.
+    pub id: i64,
+    /// Subject.
+    pub subject: String,
+    /// Recipient addresses.
+    pub recipients: Vec<String>,
+    /// Where the message is.
+    pub status: OutboxStatus,
+    /// Why the last attempt failed, if it did.
+    pub error: Option<String>,
+}
+
+impl From<OutboxItem> for OutboxEntry {
+    /// Convert a store outbox entry.
+    fn from(item: OutboxItem) -> Self {
+        let status = match item.state {
+            OutboxState::Queued => OutboxStatus::Queued,
+            OutboxState::Sent => OutboxStatus::Sent,
+            OutboxState::Failed => OutboxStatus::Failed,
+        };
+        Self { id: item.id.0, subject: item.subject, recipients: item.rcpt_to, status, error: item.last_error }
+    }
+}
+
+/// What one sync round did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+pub struct SyncSummary {
+    /// Messages sent from the outbox.
+    pub sent: u32,
+    /// Outgoing messages the server refused.
+    pub send_failures: u32,
+    /// New messages downloaded.
+    pub new_messages: u32,
+    /// Queued actions applied on the server.
+    pub actions_applied: u32,
+    /// Queued actions the server refused (rolled back).
+    pub actions_rejected: u32,
+    /// Messages added to the search index.
+    pub indexed: u32,
+}

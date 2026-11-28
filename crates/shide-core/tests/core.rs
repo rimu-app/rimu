@@ -241,3 +241,24 @@ fn semantic_search_finds_what_keywords_miss_and_respects_folders() {
     assert_eq!(core.purge_deleted().unwrap().len(), 1);
     assert!(!subjects(&core, query).contains(&"Trip".to_string()));
 }
+
+#[test]
+fn messages_render_as_safe_documents() {
+    let (_dir, core, inbox, ..) = fixture();
+    let html_mail = b"Message-ID: <h@x>\r\nSubject: News\r\nContent-Type: text/html; charset=utf-8\r\n\r\n\
+<p onclick=\"evil()\">Hello<script>alert(1)</script> <img src=\"https://tracker.example/p.gif\"> <img src=\"cid:logo\"></p>\r\n";
+    let news = core.ingest(&at(inbox, 50, Flags::default()), html_mail).unwrap();
+
+    let blocked = core.render_message(news.doc_id, false).unwrap();
+    assert!(blocked.has_remote_content);
+    assert!(!blocked.document.contains("<script") && !blocked.document.contains("onclick"), "{}", blocked.document);
+    assert!(blocked.document.contains("shide-cid:logo"));
+    assert!(blocked.document.contains("img-src data: shide-cid:\""), "blocking policy: {}", blocked.document);
+    let allowed = core.render_message(news.doc_id, true).unwrap();
+    assert!(allowed.document.contains("https:"), "{}", allowed.document);
+
+    let plain = core.store().list_mailbox(inbox, 0, 10).unwrap().into_iter().find(|m| m.subject == "Lunch").unwrap();
+    let text = core.render_message(plain.doc_id, false).unwrap();
+    assert!(text.document.contains("Pizza?") && !text.has_remote_content);
+    assert_eq!(core.inline_image(plain.doc_id, "logo").unwrap(), None);
+}

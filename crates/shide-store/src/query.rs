@@ -120,6 +120,19 @@ impl Store {
         })
     }
 
+    /// Message counts of a mailbox, for the sidebar.
+    ///
+    /// Input: the mailbox. Returns `(total, unread)`.
+    pub fn mailbox_counts(&self, mailbox: MailboxId) -> Result<(u32, u32)> {
+        self.read(|conn| {
+            Ok(conn.query_row(
+                "SELECT count(*), coalesce(sum(flags & ?2 = 0), 0) FROM mailbox_message WHERE mailbox_id = ?1",
+                params![mailbox.0, Flags::SEEN.0],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )?)
+        })
+    }
+
     /// The set of messages that have a copy in `mailbox`.
     ///
     /// Used as a search allow-list for `in:` filters.

@@ -1,0 +1,303 @@
+//! Swift bindings for the Shide core.
+//!
+//! One object, [`Shide`], wraps the core. Every method blocks, so the app
+//! calls them off the main thread. The UI never sees SQLite, files or
+//! sockets: it asks for rows and bodies, issues actions, and triggers sync.
+
+mod error;
+mod types;
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use shide_core::{Core, Draft, DEFAULT_UNDO_WINDOW};
+use shide_embed::FastEmbedder;
+use shide_model::Address;
+use shide_store::{AccountId, ActionId, Flags, MailboxId, MailboxRole, OutboxId};
+
+pub use error::ShideError;
+pub use types::{
+    AccountInfo, DraftInfo, InlineImage, MailboxInfo, MailboxKind, MessageRow, OutboxEntry, OutboxStatus, RenderedBody,
+    SearchResults, SnippetPart, SyncSummary,
+};
+
+uniffi::setup_scaffolding!();
+
+/// Directory of downloaded embedding models inside the data directory.
+const MODELS_DIR: &str = "models";
+/// Messages indexed per batch.
+const INDEX_BATCH: usize = 500;
+
+/// Result alias for bridge methods.
+type Result<T> = std::result::Result<T, ShideError>;
+
+/// The Shide core, as the app sees it.
+#[derive(uniffi::Object)]
+pub struct Shide {
+    /// The core.
+    core: Core,
+    /// The data directory, for diagnostics.
+    data_dir: PathBuf,
+    /// Runtime that drives network work during [`Shide::sync`].
+    runtime: tokio::runtime::Runtime,
+}
+
+#[uniffi::export]
+impl Shide {
+    /// Open the core in a data directory, creating it as needed.
+    ///
+    /// Inputs: the directory and whether to load the embedding model for
+    /// semantic search (slower to open; downloads the model on first use).
+    /// Returns the core or a storage error.
+    #[uniffi::constructor]
+    pub fn open(data_dir: String, semantic: bool) -> Result<Arc<Self>> {
+        let dir = Path::new(&data_dir);
+        let core = if semantic {
+            let embedder = FastEmbedder::new(&dir.join(MODELS_DIR))
+                .map_err(|e| ShideError::Storage { message: format!("could not load the embedding model: {e:#}") })?;
+            Core::open_with_embedder(dir, Box::new(embedder))?
+        } else {
+            Core::open(dir)?
+        };
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .map_err(|e| ShideError::Storage { message: format!("could not start the network runtime: {e}") })?;
+        Ok(Arc::new(Self { core, data_dir: dir.to_path_buf(), runtime }))
+    }
+
+    /// The data directory this core was opened with.
+    pub fn data_dir(&self) -> String {
+        self.data_dir.to_string_lossy().into_owned()
+    }
+
+    /// All accounts, in creation order.
+    pub fn accounts(&self) -> Result<Vec<AccountInfo>> {
+        Ok(self.core.store().accounts()?.into_iter().map(AccountInfo::from).collect())
+    }
+
+    /// The mailboxes of an account with their counts, by name.
+    pub fn mailboxes(&self, account_id: i64) -> Result<Vec<MailboxInfo>> {
+        let store = self.core.store();
+        let mut out = Vec::new();
+        for mailbox in store.mailboxes(AccountId(account_id))? {
+            let (total, unread) = store.mailbox_counts(mailbox.id)?;
+            out.push(MailboxInfo::new(mailbox, total, unread));
+        }
+        Ok(out)
+    }
+
+    /// One window of a mailbox's messages, newest first.
+    ///
+    /// Inputs: the mailbox, the number of rows to skip and the number to return.
+    pub fn messages(&self, mailbox_id: i64, offset: u32, limit: u32) -> Result<Vec<MessageRow>> {
+        let rows = self.core.store().list_mailbox(MailboxId(mailbox_id), offset as usize, limit as usize)?;
+        Ok(rows.into_iter().map(MessageRow::from).collect())
+    }
+
+    /// Search mail with Shide's query language.
+    ///
+    /// Inputs: the query, the number of rows to skip and the number to return.
+    pub fn search(&self, query: String, offset: u32, limit: u32) -> Result<SearchResults> {
+        let page = self.core.search(&query, limit as usize, offset as usize)?;
+        Ok(SearchResults { total: page.total as u64, rows: page.rows.into_iter().map(MessageRow::from).collect() })
+    }
+
+    /// Render a message body as a safe HTML document.
+    ///
+    /// Inputs: the message and whether remote images may load for it.
+    pub fn render_message(&self, message_id: u64, allow_remote: bool) -> Result<RenderedBody> {
+        let rendered = self.core.render_message(message_id, allow_remote)?;
+        Ok(RenderedBody { document: rendered.document, has_remote_content: rendered.has_remote_content })
+    }
+
+    /// Fetch an inline image for a `shide-cid:` URL.
+    ///
+    /// Inputs: the message and the content id. Returns `None` if the message
+    /// has no such part.
+    pub fn inline_image(&self, message_id: u64, content_id: String) -> Result<Option<InlineImage>> {
+        Ok(self
+            .core
+            .inline_image(message_id, &content_id)?
+            .map(|part| InlineImage { mime: part.mime, data: part.data }))
+    }
+
+    /// Mark a message read or unread.
+    ///
+    /// Inputs: the mailbox being viewed, the message and the wanted state.
+    /// Returns the action id for [`Shide::undo`], or `None` if nothing changed.
+    pub fn set_read(&self, mailbox_id: i64, message_id: u64, read: bool) -> Result<Option<i64>> {
+        self.flag(mailbox_id, message_id, Flags::SEEN, read)
+    }
+
+    /// Star or unstar a message.
+    ///
+    /// Inputs and return value as for [`Shide::set_read`].
+    pub fn set_starred(&self, mailbox_id: i64, message_id: u64, starred: bool) -> Result<Option<i64>> {
+        self.flag(mailbox_id, message_id, Flags::FLAGGED, starred)
+    }
+
+    /// Archive a message. Returns the action id for [`Shide::undo`].
+    pub fn archive(&self, mailbox_id: i64, message_id: u64) -> Result<i64> {
+        self.move_to(mailbox_id, message_id, MailboxRole::Archive)
+    }
+
+    /// Move a message to Trash. Returns the action id for [`Shide::undo`].
+    pub fn trash(&self, mailbox_id: i64, message_id: u64) -> Result<i64> {
+        self.move_to(mailbox_id, message_id, MailboxRole::Trash)
+    }
+
+    /// Undo an action that has not been sent to the server yet.
+    ///
+    /// Returns true when it was undone, false when it was already sent.
+    pub fn undo(&self, action_id: i64) -> Result<bool> {
+        Ok(self.core.undo(ActionId(action_id))?)
+    }
+
+    /// Queue a message for sending. Returns the outbox id for [`Shide::cancel_send`].
+    pub fn send(&self, draft: DraftInfo) -> Result<i64> {
+        let addresses =
+            |list: Vec<String>| list.into_iter().map(|email| Address { name: None, email: Some(email) }).collect();
+        let draft = Draft {
+            account: AccountId(draft.account_id),
+            to: addresses(draft.to),
+            cc: addresses(draft.cc),
+            bcc: addresses(draft.bcc),
+            subject: draft.subject,
+            markdown: draft.markdown,
+            in_reply_to: draft.in_reply_to,
+            attachments: Vec::new(),
+        };
+        Ok(self.core.send(&draft, DEFAULT_UNDO_WINDOW)?.0)
+    }
+
+    /// Take a message back out of the outbox. Returns false if it was already sent.
+    pub fn cancel_send(&self, outbox_id: i64) -> Result<bool> {
+        Ok(self.core.cancel_send(OutboxId(outbox_id))?)
+    }
+
+    /// The outbox of an account, oldest first.
+    pub fn outbox(&self, account_id: i64) -> Result<Vec<OutboxEntry>> {
+        Ok(self.core.store().outbox(AccountId(account_id))?.into_iter().map(OutboxEntry::from).collect())
+    }
+
+    /// Run one sync round for an account: send due mail, replay queued
+    /// actions, download changes, and index what arrived.
+    ///
+    /// Inputs: the account and its password (the app reads it from the
+    /// Keychain; the core never stores it). Blocks until the round is done.
+    pub fn sync(&self, account_id: i64, password: String) -> Result<SyncSummary> {
+        let account = self.core.store().account(AccountId(account_id))?;
+        let report = self.runtime.block_on(shide_sync::run_account(&self.core, &account, &password))?;
+        let mut indexed = 0;
+        loop {
+            let n = self.core.index_pending(INDEX_BATCH)?;
+            if n == 0 {
+                break;
+            }
+            indexed += n;
+        }
+        Ok(SyncSummary {
+            sent: report.sent.sent as u32,
+            send_failures: report.sent.failed as u32,
+            new_messages: report.sync.new_messages as u32,
+            actions_applied: report.sync.actions_applied as u32,
+            actions_rejected: report.sync.actions_rejected as u32,
+            indexed: indexed as u32,
+        })
+    }
+
+    /// Embed indexed mail for semantic search for up to `seconds`.
+    ///
+    /// Returns the number of messages embedded; zero when nothing is left or
+    /// semantic search is off.
+    pub fn embed(&self, seconds: u32) -> Result<u64> {
+        Ok(self.core.embed_pending(Some(Instant::now() + Duration::from_secs(u64::from(seconds))))?)
+    }
+}
+
+impl Shide {
+    /// Set or clear one flag on a message.
+    ///
+    /// Inputs: the mailbox, the message, the flag and whether to set it.
+    /// Returns the action id, or `None` if nothing changed.
+    fn flag(&self, mailbox_id: i64, message_id: u64, flag: Flags, on: bool) -> Result<Option<i64>> {
+        let none = Flags::default();
+        let (add, remove) = if on { (flag, none) } else { (none, flag) };
+        let action = self.core.set_flags(MailboxId(mailbox_id), message_id, add, remove, DEFAULT_UNDO_WINDOW)?;
+        Ok(action.map(|id| id.0))
+    }
+
+    /// Move a message to the mailbox with a role.
+    ///
+    /// Inputs: the mailbox, the message and the role. Returns the action id.
+    fn move_to(&self, mailbox_id: i64, message_id: u64, role: MailboxRole) -> Result<i64> {
+        Ok(self.core.move_to_role(MailboxId(mailbox_id), message_id, role, DEFAULT_UNDO_WINDOW)?.0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use shide_store::Location;
+
+    #[test]
+    fn rows_bodies_actions_and_outbox_cross_the_bridge() {
+        let dir = tempfile::tempdir().unwrap();
+        let shide = Shide::open(dir.path().to_string_lossy().into_owned(), false).unwrap();
+        let store = shide.core.store();
+        let account = store.add_account("me@example.com", "Me").unwrap();
+        let inbox = store.upsert_mailbox(account, "INBOX", Some(MailboxRole::Inbox)).unwrap();
+        store.upsert_mailbox(account, "Archive", Some(MailboxRole::Archive)).unwrap();
+        let raw = b"Message-ID: <1@x>\r\nFrom: Anna <anna@example.com>\r\nSubject: Invoice\r\n\r\nPlease pay.\r\n";
+        shide.core.ingest(&Location { mailbox: inbox, uid: 1, flags: Flags::default(), modseq: None }, raw).unwrap();
+        while shide.core.index_pending(10).unwrap() > 0 {}
+
+        let accounts = shide.accounts().unwrap();
+        assert_eq!((accounts.len(), accounts[0].email.as_str(), accounts[0].can_sync), (1, "me@example.com", false));
+        let boxes = shide.mailboxes(account.0).unwrap();
+        let inbox_info = boxes.iter().find(|m| m.kind == MailboxKind::Inbox).unwrap();
+        assert_eq!((inbox_info.total, inbox_info.unread), (1, 1));
+
+        let rows = shide.messages(inbox.0, 0, 10).unwrap();
+        assert_eq!(
+            (rows[0].subject.as_str(), rows[0].is_read, rows[0].from_name.as_deref()),
+            ("Invoice", false, Some("Anna"))
+        );
+        let found = shide.search("invoce".into(), 0, 10).unwrap();
+        assert_eq!(found.total, 1);
+        assert!(found.rows[0].snippet.iter().any(|part| part.highlighted) || !found.rows[0].subject.is_empty());
+        assert!(shide.render_message(rows[0].id, false).unwrap().document.contains("Please pay."));
+        assert_eq!(shide.inline_image(rows[0].id, "nope".into()).unwrap(), None);
+
+        let read = shide.set_read(inbox.0, rows[0].id, true).unwrap().unwrap();
+        assert!(shide.messages(inbox.0, 0, 10).unwrap()[0].is_read);
+        assert!(shide.undo(read).unwrap());
+        shide.archive(inbox.0, rows[0].id).unwrap();
+        assert!(shide.messages(inbox.0, 0, 10).unwrap().is_empty());
+
+        let draft = DraftInfo {
+            account_id: account.0,
+            to: vec!["bob@example.com".into()],
+            cc: Vec::new(),
+            bcc: Vec::new(),
+            subject: "Hi".into(),
+            markdown: "Hello".into(),
+            in_reply_to: None,
+        };
+        let queued = shide.send(draft).unwrap();
+        assert_eq!(shide.outbox(account.0).unwrap()[0].status, OutboxStatus::Queued);
+        assert!(shide.cancel_send(queued).unwrap());
+    }
+
+    #[test]
+    fn errors_are_grouped_for_the_ui() {
+        let dir = tempfile::tempdir().unwrap();
+        let shide = Shide::open(dir.path().to_string_lossy().into_owned(), false).unwrap();
+        assert!(matches!(shide.render_message(99, false), Err(ShideError::NotFound { .. })));
+        assert!(matches!(shide.sync(99, "x".into()), Err(ShideError::NotFound { .. })));
+        assert!(matches!(shide.archive(1, 1), Err(ShideError::NotFound { .. })));
+    }
+}

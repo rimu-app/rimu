@@ -9,6 +9,7 @@ mod actions;
 mod compose;
 mod error;
 mod filters;
+mod read;
 
 use std::path::Path;
 use std::sync::atomic::AtomicBool;
@@ -24,6 +25,8 @@ use shide_store::{Ingested, Location, MessageSummary, Store};
 pub use actions::DEFAULT_UNDO_WINDOW;
 pub use compose::Draft;
 pub use error::{CoreError, Result};
+pub use read::RenderedMessage;
+pub use shide_mime::InlinePart;
 pub use shide_mime::OutgoingAttachment;
 
 /// Directory of the store inside the data directory.

@@ -126,6 +126,7 @@ fn flags_update_and_feed_doc_sets() {
     assert_eq!(store.set_flags(inbox, 77, Flags::SEEN, None).unwrap(), None);
 
     assert_eq!(store.flagged_docs(Flags::FLAGGED).unwrap().iter().collect::<Vec<_>>(), vec![a.doc_id]);
+    assert_eq!(store.mailbox_counts(inbox).unwrap(), (2, 1));
     let mut unread = store.all_docs().unwrap();
     unread.subtract(&store.flagged_docs(Flags::SEEN).unwrap());
     assert_eq!(unread.iter().collect::<Vec<_>>(), vec![b.doc_id]);

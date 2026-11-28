@@ -1,0 +1,26 @@
+[package]
+name = "shide-ffi"
+description = "Swift (UniFFI) bindings for the Shide core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+crate-type = ["lib", "staticlib", "cdylib"]
+
+[[bin]]
+name = "uniffi-bindgen"
+path = "src/bin/uniffi-bindgen.rs"
+
+[dependencies]
+shide-core.workspace = true
+shide-store.workspace = true
+shide-sync.workspace = true
+shide-model.workspace = true
+shide-embed.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+uniffi = { version = "0.33", features = ["cli"] }
+
+[dev-dependencies]
+tempfile.workspace = true
