@@ -308,6 +308,7 @@ async fn watch(core: &Core, data_dir: &Path, email: Option<&str>) -> anyhow::Res
     };
     let Some((host, port)) = account.imap.clone() else { bail!("no IMAP server configured") };
     let password = secrets::load_password(data_dir, &account.email)?;
+    send_outbox(core, &account, &password).await?;
     let stream = connect_tls(&ImapServer { host, port }).await?;
     let mut session = login(stream, &account.email, &password).await?;
     let report = sync_account(core, account.id, &mut session).await?;
