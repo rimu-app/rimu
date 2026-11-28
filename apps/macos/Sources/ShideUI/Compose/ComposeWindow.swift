@@ -1,12 +1,18 @@
 import ShideCore
 import SwiftUI
 
-/// One compose window: fields, the Markdown editor with an optional live
-/// preview, and the Send bar. `Cmd+Return` sends; Esc or `Cmd+W` closes,
-/// asking first when the draft has changes.
+/// One compose window, after the Figma "Compose" frame: a 52 pt title bar
+/// (traffic lights, centred subject, preview/Zen buttons), the fields, the
+/// Markdown source beside the live preview, and the bottom bar. In Zen mode
+/// only a centred column with the subject and the text remains, with a faint
+/// footer of shortcuts.
 ///
-/// Seams: Zen mode (a full-screen variant of this view), attachments (a row
-/// above the bottom bar), saved drafts (the close guard's discard path).
+/// Keys (handled whatever has focus): `⌘Return` sends, `⌘.` toggles Zen,
+/// `⌘P` toggles the preview, Esc hides suggestions or closes (asking first
+/// when the draft changed), arrows/Return/Tab drive the suggestion list.
+///
+/// Seams: attachments and inline images (the bottom bar's disabled buttons
+/// and the attachment row), saved drafts (the close guard's discard path).
 struct ComposeWindow: View {
     /// The draft.
     @Bindable var model: ComposeModel
@@ -16,55 +22,44 @@ struct ComposeWindow: View {
     @FocusState private var focus: ComposeFieldFocus?
     /// Asks before closing a changed draft.
     @State private var closeGuard: ComposeCloseGuard = ComposeCloseGuard()
-    /// Esc closes the window.
+    /// Compose keys.
     @State private var keyMonitor: ComposeKeyMonitor = ComposeKeyMonitor()
+    /// Places the traffic lights on the 52 pt title row.
+    @State private var trafficLights: TrafficLights = TrafficLights.composeWindow()
 
     /// The window content.
     var body: some View {
         VStack(spacing: 0) {
-            ComposeFields(model: model, focus: $focus)
-            if let error = model.sendError {
-                Label {
-                    Text(error)
-                } icon: {
-                    IconView(.alert, color: Palette.danger)
-                }
-                .font(Typography.callout)
-                .foregroundStyle(Palette.danger)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 16)
-                .padding(.vertical, 6)
-                .background(Palette.inset)
+            ComposeTitleBar(model: model)
+            if model.isZen {
+                ZenComposeView(model: model)
+            } else {
+                ComposeFields(model: model, focus: $focus)
+                    .zIndex(1)
+                editorSplit
+                Rectangle().fill(Palette.borderSubtle).frame(height: 1)
+                ComposeBottomBar(model: model)
             }
-            HStack(spacing: 0) {
-                MarkdownEditor(
-                    text: model.draft.markdown,
-                    focusAtStart: model.initialFocus == .body
-                ) { model.setMarkdown($0) }
-                if model.showsPreview {
-                    Rectangle().fill(Palette.borderSubtle).frame(width: 1)
-                    MessageWebView(document: model.previewDocument ?? "", messageID: nil) { _, _ in nil }
-                        .frame(minWidth: 240)
-                }
-            }
-            Rectangle().fill(Palette.borderSubtle).frame(height: 1)
-            bottomBar
         }
         .background(Palette.surface)
-        .frame(minWidth: 520, minHeight: 360)
+        .ignoresSafeArea(.container, edges: .top)
+        .frame(minWidth: 640, minHeight: 420)
         .navigationTitle(model.title)
         .background(WindowReader { window in
             closeGuard.attach(to: window, model: model)
             keyMonitor.window = window
+            trafficLights.attach(to: window)
+            window?.isMovableByWindowBackground = true
         })
         .onAppear {
-            keyMonitor.start()
+            keyMonitor.start { key in handle(key) }
             if model.initialFocus == .to {
                 focus = .to
             }
         }
         .onDisappear {
             keyMonitor.stop()
+            trafficLights.detach()
             center.windowClosed(model.id)
         }
         .onChange(of: model.phase) { _, phase in
@@ -86,41 +81,224 @@ struct ComposeWindow: View {
         }
     }
 
-    /// The preview toggle, the shortcut hint and Send.
-    private var bottomBar: some View {
-        HStack(spacing: 10) {
-            Toggle(isOn: Binding(get: { model.showsPreview }, set: { _ in model.togglePreview() })) {
-                Label {
-                    Text("Preview")
-                } icon: {
-                    IconView(.markdown)
+    /// The Markdown source pane and, when shown, the preview pane.
+    private var editorSplit: some View {
+        HStack(spacing: 0) {
+            ComposePane(title: "MARKDOWN", background: Palette.surface) {
+                MarkdownEditor(text: model.draft.markdown, focusAtStart: model.initialFocus == .body) {
+                    model.setMarkdown($0)
                 }
             }
-            .toggleStyle(.button)
-            .buttonStyle(.borderless)
-            .keyboardShortcut("p", modifiers: [.command, .shift])
-            .help("Show the formatted message beside the Markdown (⇧⌘P)")
-            Spacer()
+            if model.showsPreview {
+                Rectangle().fill(Palette.borderSubtle).frame(width: 1)
+                ComposePane(title: "PREVIEW", background: Palette.window) {
+                    MessageWebView(document: model.previewDocument ?? "", messageID: nil) { _, _ in nil }
+                }
+            }
+        }
+        .frame(maxHeight: .infinity)
+    }
+
+    /// Carry out a compose key.
+    ///
+    /// - Parameter key: The key.
+    /// - Returns: Whether it was used.
+    private func handle(_ key: ComposeKey) -> Bool {
+        switch model.handle(key) {
+        case .handled:
+            return true
+        case .ignored:
+            return false
+        case .close:
+            closeGuard.closeAfterConfirmation()
+            return true
+        }
+    }
+}
+
+/// A compose pane: padding 20 top and 24 at the sides, a Section-style
+/// uppercase header, 12 pt gap, then the content.
+struct ComposePane<Content: View>: View {
+    /// The header ("MARKDOWN", "PREVIEW").
+    let title: String
+    /// The pane background.
+    let background: Color
+    /// The content.
+    @ViewBuilder let content: () -> Content
+
+    /// Header over content.
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(title)
+                .font(Typography.section)
+                .tracking(Typography.sectionTracking)
+                .foregroundStyle(Palette.textTertiary)
+                .frame(height: 14)
+            content()
+        }
+        .padding(.top, 20)
+        .padding(.horizontal, 24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(background)
+    }
+}
+
+/// The compose title bar: 52 high, bg/window, a bottom hairline, the
+/// subject centred (Headline) and the preview, Zen and more buttons at right.
+struct ComposeTitleBar: View {
+    /// The draft.
+    let model: ComposeModel
+
+    /// Lights space, title, buttons.
+    var body: some View {
+        ZStack {
+            Text(model.title)
+                .font(Typography.headline)
+                .foregroundStyle(Palette.textPrimary)
+                .lineLimit(1)
+                .padding(.horizontal, 120)
+            HStack(spacing: 2) {
+                Spacer()
+                IconButton(icon: .split, title: "Preview", tooltip: "Show or hide the preview (⌘P)") {
+                    _ = model.handle(.togglePreview)
+                }
+                .background(
+                    model.showsPreview ? Palette.selected : Color.clear,
+                    in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+                )
+                IconButton(icon: .zen, title: "Zen", tooltip: model.isZen ? "Leave Zen (⌘.)" : "Zen mode (⌘.)") {
+                    model.toggleZen()
+                }
+                .background(
+                    model.isZen ? Palette.selected : Color.clear,
+                    in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+                )
+            }
+            .padding(.trailing, 12)
+        }
+        .frame(height: 52)
+        .background(Palette.window)
+        .overlay(alignment: .bottom) {
+            Rectangle().fill(Palette.borderSubtle).frame(height: 1)
+        }
+    }
+}
+
+/// The compose bottom bar: padding 10/16/12/16, 4 pt gap; attach, image and
+/// Markdown icon buttons, a hint (or the send error), then Zen and Send.
+struct ComposeBottomBar: View {
+    /// The draft.
+    let model: ComposeModel
+
+    /// Buttons, hint, actions.
+    var body: some View {
+        HStack(spacing: 4) {
+            IconButton(icon: .paperclip, title: "Attach", tooltip: "Attachments in compose are not built yet") {}
+                .disabled(true)
+            IconButton(icon: .image, title: "Inline image", tooltip: "Inline images are not built yet") {}
+                .disabled(true)
+            IconView(.markdown)
+                .padding(6)
+                .help("Write in Markdown; ⌘P shows the preview")
+            if let error = model.sendError {
+                Text(error)
+                    .font(Typography.caption)
+                    .tracking(Typography.captionTracking)
+                    .foregroundStyle(Palette.danger)
+                    .lineLimit(2)
+                    .padding(.leading, 6)
+            } else {
+                Text("Markdown · drafts are not saved yet")
+                    .font(Typography.caption)
+                    .tracking(Typography.captionTracking)
+                    .foregroundStyle(Palette.textTertiary)
+                    .padding(.leading, 6)
+            }
+            Spacer(minLength: 8)
             if model.phase == .sending {
                 ProgressView().controlSize(.small)
             }
-            Keycap(text: "⌘↩")
-            Button {
-                Task { await model.send() }
-            } label: {
-                Label {
-                    Text("Send")
-                } icon: {
-                    IconView(.send, color: .white)
-                }
+            ShideButton(title: "Zen", shortcut: "⌘ .", kind: .ghost) {
+                model.toggleZen()
             }
-            .buttonStyle(.borderedProminent)
-            .keyboardShortcut(.return, modifiers: .command)
+            ShideButton(title: "Send", shortcut: "⌘ Enter", kind: .primary) {
+                _ = model.handle(.send)
+            }
             .disabled(model.phase != .editing)
+            .padding(.leading, 4)
         }
-        .font(Typography.body)
+        .padding(.top, 10)
         .padding(.horizontal, 16)
-        .padding(.vertical, 10)
+        .padding(.bottom, 12)
+        .frame(height: 50)
+    }
+}
+
+/// Zen compose: a 640 pt column with the subject (15, tertiary) above the text
+/// (SF Pro 18 on a 30 pt line), and a faint footer of shortcuts at 55% opacity.
+struct ZenComposeView: View {
+    /// The draft.
+    let model: ComposeModel
+
+    /// Column and footer.
+    var body: some View {
+        VStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: 28) {
+                Text(model.draft.subject.isEmpty ? "No subject" : model.draft.subject)
+                    .font(.system(size: 15))
+                    .foregroundStyle(Palette.textTertiary)
+                    .frame(height: 20)
+                MarkdownEditor(
+                    text: model.draft.markdown,
+                    focusAtStart: true,
+                    font: Typography.zenEditorFont(),
+                    lineHeight: 30
+                ) { model.setMarkdown($0) }
+            }
+            .frame(maxWidth: 640)
+            .padding(.top, 98)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            footer
+                .padding(.bottom, 32)
+        }
+        .background(Palette.surface)
+    }
+
+    /// "To …", the word count, and the send, leave Zen and preview keys.
+    private var footer: some View {
+        HStack(spacing: 16) {
+            Text(recipients)
+            Text(model.wordCount == 1 ? "1 word" : "\(model.wordCount) words")
+            hint("⌘ Enter", "send")
+            hint("⌘ .", "leave Zen")
+            hint("⌘ P", "preview")
+        }
+        .font(Typography.caption)
+        .tracking(Typography.captionTracking)
+        .foregroundStyle(Palette.textTertiary)
+        .opacity(0.55)
+    }
+
+    /// "To Anna Petrova" from the first chip, or "No recipients".
+    private var recipients: String {
+        guard let first = model.chips(in: .to).first else {
+            return "No recipients"
+        }
+        let more: Int = model.chips(in: .to).count - 1
+        return more > 0 ? "To \(first.label) +\(more)" : "To \(first.label)"
+    }
+
+    /// A keycap and its action.
+    ///
+    /// - Parameters:
+    ///   - key: The keys.
+    ///   - action: What they do.
+    /// - Returns: The hint.
+    private func hint(_ key: String, _ action: String) -> some View {
+        HStack(spacing: 5) {
+            Keycap(text: key)
+            Text(action)
+        }
     }
 }
 

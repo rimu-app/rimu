@@ -18,6 +18,18 @@ public final class NavigationGuard: NSObject, WKNavigationDelegate {
         self.openExternally = openExternally
     }
 
+    /// Called when a document (with its images) finished loading.
+    public var onFinish: (@MainActor (WKWebView) -> Void)?
+
+    /// Report a finished load (called by WebKit).
+    ///
+    /// - Parameters:
+    ///   - webView: The web view.
+    ///   - navigation: The navigation.
+    public func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        onFinish?(webView)
+    }
+
     /// Announce that the next main-frame load of `about:blank` is the app's own document.
     public func expectInitialLoad() {
         awaitingInitialLoad = true

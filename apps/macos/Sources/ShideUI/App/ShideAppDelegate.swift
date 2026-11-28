@@ -12,6 +12,13 @@ public final class ShideAppDelegate: NSObject, NSApplicationDelegate {
         Task { @MainActor in DevSnapshot.runIfRequested() }
     }
 
+    /// Remove the attachments written for Quick Look and Open this session.
+    ///
+    /// - Parameter notification: Unused.
+    public func applicationWillTerminate(_ notification: Notification) {
+        AttachmentSession.shared.removeAll()
+    }
+
     /// Quit with the last window, since the app has one window.
     ///
     /// - Parameter sender: The application.

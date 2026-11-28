@@ -166,4 +166,18 @@ public final class ShideMailService: MailService {
     public func smartMessages(kind: SmartMailbox, offset: UInt32, limit: UInt32) throws -> [MessageRow] {
         try core.smartMessages(kind: kind, offset: offset, limit: limit)
     }
+
+    /// Forwards to `Shide.attachment(messageId:index:)`.
+    ///
+    /// - Returns: The attachment file or `nil`.
+    public func attachment(messageId: UInt64, index: UInt32) throws -> AttachmentFile? {
+        try core.attachment(messageId: messageId, index: index)
+    }
+
+    /// Forwards to `Shide.suggestRecipients(typed:limit:)`.
+    ///
+    /// - Returns: The suggested people.
+    public func suggestRecipients(typed: String, limit: UInt32) throws -> [Person] {
+        try core.suggestRecipients(typed: typed, limit: limit)
+    }
 }

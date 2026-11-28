@@ -172,4 +172,23 @@ public protocol MailService: AnyObject, Sendable {
     /// - Returns: The rows of the window.
     /// - Throws: `ShideError` when the store fails.
     func smartMessages(kind: SmartMailbox, offset: UInt32, limit: UInt32) throws -> [MessageRow]
+
+    /// Fetch one attachment of a message, to preview, open or save it.
+    ///
+    /// - Parameters:
+    ///   - messageId: The message.
+    ///   - index: The attachment's position in `MessageDetailsInfo.attachments`.
+    /// - Returns: The file, or `nil` when there is none at that position.
+    /// - Throws: `ShideError` when the message cannot be read.
+    func attachment(messageId: UInt64, index: UInt32) throws -> AttachmentFile?
+
+    /// Suggest recipients for text typed in an address field, people written
+    /// to often and recently first.
+    ///
+    /// - Parameters:
+    ///   - typed: The text typed so far.
+    ///   - limit: The maximum number of suggestions.
+    /// - Returns: The suggestions.
+    /// - Throws: `ShideError` when the store fails.
+    func suggestRecipients(typed: String, limit: UInt32) throws -> [Person]
 }

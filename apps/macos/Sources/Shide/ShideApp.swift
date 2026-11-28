@@ -22,6 +22,7 @@ struct ShideApp: App {
         WindowGroup("New Message", for: UUID.self) { $id in
             ComposeRoot(launcher: launcher, id: id)
         }
-        .defaultSize(width: 760, height: 560)
+        .windowStyle(.hiddenTitleBar)
+        .defaultSize(width: 1040, height: 760)
     }
 }

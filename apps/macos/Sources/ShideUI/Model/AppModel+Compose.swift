@@ -50,7 +50,8 @@ extension AppModel {
             accounts: sidebar.accounts,
             initialFocus: focus,
             service: service,
-            previewDebounce: previewDebounce
+            previewDebounce: previewDebounce,
+            suggestionDebounce: suggestionDebounce
         )
         model.onSent = { [weak self] model, outboxID in
             self?.handleSent(model, outboxID: outboxID)

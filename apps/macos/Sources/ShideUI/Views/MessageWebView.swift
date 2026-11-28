@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 import WebKit
 
@@ -6,6 +7,12 @@ import WebKit
 /// JavaScript is off, storage is non-persistent, every navigation other than
 /// the app's own `loadHTMLString` is cancelled (clicked web and mail links open
 /// in the system), and `shide-cid:` images come from the core.
+///
+/// With `onContentHeight` set, the view reports the document's height so the
+/// caller can size it to its content (the reading pane's card hugs the
+/// message). The height comes from `ContentHeight` (WebKit's PDF export), not
+/// from JavaScript. Fitted views pass scroll-wheel events up to the enclosing
+/// scroll view.
 struct MessageWebView: NSViewRepresentable {
     /// The sanitized HTML document from the core.
     let document: String
@@ -14,6 +21,8 @@ struct MessageWebView: NSViewRepresentable {
     let messageID: UInt64?
     /// Loads inline images off the main thread.
     let loader: CIDSchemeHandler.Loader
+    /// Receives the content height; `nil` for a view that scrolls by itself.
+    var onContentHeight: (@MainActor (CGFloat) -> Void)?
 
     /// Create the coordinator holding the scheme handler and navigation guard.
     ///
@@ -27,13 +36,14 @@ struct MessageWebView: NSViewRepresentable {
     ///
     /// - Parameter context: Carries the coordinator.
     /// - Returns: The web view.
-    func makeNSView(context: Context) -> WKWebView {
+    func makeNSView(context: Context) -> FittingWebView {
         let configuration: WKWebViewConfiguration =
             MessageWebViewConfiguration.make(schemeHandler: context.coordinator.schemeHandler)
-        let webView: WKWebView = WKWebView(frame: .zero, configuration: configuration)
+        let webView: FittingWebView = FittingWebView(frame: .zero, configuration: configuration)
         webView.navigationDelegate = context.coordinator.navigationGuard
         webView.allowsBackForwardNavigationGestures = false
         webView.allowsLinkPreview = false
+        context.coordinator.attach(webView)
         return webView
     }
 
@@ -42,7 +52,9 @@ struct MessageWebView: NSViewRepresentable {
     /// - Parameters:
     ///   - webView: The web view.
     ///   - context: Carries the coordinator.
-    func updateNSView(_ webView: WKWebView, context: Context) {
+    func updateNSView(_ webView: FittingWebView, context: Context) {
+        context.coordinator.onContentHeight = onContentHeight
+        webView.passesScrollToParent = onContentHeight != nil
         context.coordinator.load(document: document, messageID: messageID, into: webView)
     }
 
@@ -51,20 +63,66 @@ struct MessageWebView: NSViewRepresentable {
     /// - Parameters:
     ///   - webView: The web view.
     ///   - coordinator: The coordinator.
-    static func dismantleNSView(_ webView: WKWebView, coordinator: Coordinator) {
+    static func dismantleNSView(_ webView: FittingWebView, coordinator: Coordinator) {
         webView.stopLoading()
         webView.navigationDelegate = nil
+        webView.onSizeChange = nil
     }
 
-    /// Keeps the handler, the guard and what was last loaded.
+    /// A web view that reports width changes and can hand scrolling to its parent.
+    final class FittingWebView: WKWebView {
+        /// Called after every size change, with whether the width changed.
+        var onSizeChange: (@MainActor (_ widthChanged: Bool) -> Void)?
+        /// Whether scroll-wheel events go to the enclosing scroll view.
+        var passesScrollToParent: Bool = false
+
+        /// Report size changes.
+        ///
+        /// - Parameter newSize: The new size.
+        override func setFrameSize(_ newSize: NSSize) {
+            let widthChanged: Bool = abs(newSize.width - frame.width) > 0.5
+            super.setFrameSize(newSize)
+            onSizeChange?(widthChanged)
+        }
+
+        /// Scroll the enclosing scroll view when fitted, else scroll the page.
+        ///
+        /// - Parameter event: The scroll event.
+        override func scrollWheel(with event: NSEvent) {
+            if passesScrollToParent, let next = nextResponder {
+                next.scrollWheel(with: event)
+            } else {
+                super.scrollWheel(with: event)
+            }
+        }
+    }
+
+    /// Keeps the handler, the guard, what was last loaded and the measuring state.
+    ///
+    /// Measuring: WebKit's export never reports less than the view's height,
+    /// so before each measurement the view is collapsed to 1 pt (by reporting
+    /// 1), and the measurement runs once the collapse is laid out.
     @MainActor
     final class Coordinator {
+        /// The view height while measuring.
+        static let collapsedHeight: CGFloat = 1
+
         /// Serves `shide-cid:` images.
         let schemeHandler: CIDSchemeHandler
         /// Applies the navigation policy.
         let navigationGuard: NavigationGuard
+        /// Receives content heights.
+        var onContentHeight: (@MainActor (CGFloat) -> Void)?
         /// The message id and document last loaded.
         private var loaded: (messageID: UInt64?, document: String)?
+        /// Whether the current document finished loading.
+        private var finished: Bool = false
+        /// Whether a measurement is due.
+        private var needsMeasure: Bool = false
+        /// The debounced re-measure after width changes.
+        private var widthTask: Task<Void, Never>?
+        /// The web view.
+        private weak var webView: FittingWebView?
 
         /// Create a coordinator.
         ///
@@ -74,6 +132,24 @@ struct MessageWebView: NSViewRepresentable {
         init(schemeHandler: CIDSchemeHandler, navigationGuard: NavigationGuard) {
             self.schemeHandler = schemeHandler
             self.navigationGuard = navigationGuard
+        }
+
+        /// Wire the web view's callbacks to this coordinator.
+        ///
+        /// - Parameter webView: The web view.
+        func attach(_ webView: FittingWebView) {
+            self.webView = webView
+            navigationGuard.onFinish = { [weak self] _ in
+                self?.finished = true
+                self?.measureIfReady()
+            }
+            webView.onSizeChange = { [weak self] widthChanged in
+                if widthChanged {
+                    self?.widthChanged()
+                } else {
+                    self?.measureIfReady()
+                }
+            }
         }
 
         /// Load a document unless it is already shown.
@@ -87,9 +163,66 @@ struct MessageWebView: NSViewRepresentable {
                 return
             }
             loaded = (messageID, document)
+            finished = false
             schemeHandler.messageID = messageID
             navigationGuard.expectInitialLoad()
+            requestMeasurement()
             webView.loadHTMLString(document, baseURL: nil)
+        }
+
+        /// After the width settles, collapse and measure again.
+        private func widthChanged() {
+            guard onContentHeight != nil else {
+                return
+            }
+            if needsMeasure {
+                measureIfReady()
+                return
+            }
+            widthTask?.cancel()
+            widthTask = Task { @MainActor [weak self] in
+                do {
+                    try await Task.sleep(for: .milliseconds(200))
+                } catch {
+                    return
+                }
+                self?.requestMeasurement()
+            }
+        }
+
+        /// Ask the caller to collapse the view, then measure once that is laid out.
+        private func requestMeasurement() {
+            guard let onContentHeight else {
+                return
+            }
+            needsMeasure = true
+            // Reported asynchronously: this can run during a SwiftUI view update.
+            Task { @MainActor [weak self] in
+                onContentHeight(Coordinator.collapsedHeight)
+                self?.measureIfReady()
+            }
+        }
+
+        /// Measure when the document finished loading and the view is collapsed.
+        private func measureIfReady() {
+            guard needsMeasure, finished, let webView, let onContentHeight,
+                webView.frame.height <= Coordinator.collapsedHeight + 0.5
+            else {
+                return
+            }
+            needsMeasure = false
+            let document: String? = loaded?.document
+            Task { @MainActor [weak self, weak webView] in
+                guard let webView else {
+                    return
+                }
+                let height: CGFloat? = await ContentHeight.measure(webView)
+                guard let self, self.loaded?.document == document, !self.needsMeasure else {
+                    return
+                }
+                // A failed export falls back to a comfortable height.
+                onContentHeight(height ?? 480)
+            }
         }
     }
 }

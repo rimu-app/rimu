@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import Observation
 import ShideCore
@@ -49,6 +50,8 @@ public final class AppModel {
     public private(set) var searchText: String = ""
     /// A short transient message (an action failed, undo came too late).
     public internal(set) var notice: String?
+    /// The attachment file Quick Look shows; `nil` when the panel is closed.
+    public var quickLookURL: URL?
     /// A pending focus move for the view; cleared by `focusRequestHandled()`.
     public private(set) var focusRequest: FocusRequest?
 
@@ -64,6 +67,12 @@ public final class AppModel {
     @ObservationIgnored let sendSyncDelay: Duration
     /// Debounce of compose previews (tests set it to zero).
     @ObservationIgnored let previewDebounce: Duration
+    /// Debounce of recipient suggestions.
+    @ObservationIgnored let suggestionDebounce: Duration
+    /// Where attachments are written for Quick Look and Open.
+    @ObservationIgnored let attachmentSession: AttachmentSession
+    /// Opens a file with its default app (injected for tests).
+    @ObservationIgnored let openFile: @MainActor (URL) -> Void
     /// The pending post-send sync; exposed so tests can await it.
     @ObservationIgnored public internal(set) var sendFollowUpTask: Task<Void, Never>?
 
@@ -77,6 +86,9 @@ public final class AppModel {
     ///   - undo: The undo model (tests inject a fast clock).
     ///   - sendSyncDelay: Wait after a send before syncing it out.
     ///   - previewDebounce: Debounce of compose previews.
+    ///   - suggestionDebounce: Debounce of recipient suggestions.
+    ///   - attachmentSession: Where attachments are written for Quick Look and Open.
+    ///   - openFile: Opens a file with its default app.
     public init(
         service: MailService,
         passwords: PasswordStore,
@@ -84,8 +96,14 @@ public final class AppModel {
         searchDebounce: Duration = AppModel.defaultSearchDebounce,
         undo: UndoModel = UndoModel(),
         sendSyncDelay: Duration = AppModel.defaultSendSyncDelay,
-        previewDebounce: Duration = ComposeModel.defaultPreviewDebounce
+        previewDebounce: Duration = ComposeModel.defaultPreviewDebounce,
+        suggestionDebounce: Duration = RecipientSuggester.defaultDebounce,
+        attachmentSession: AttachmentSession = .shared,
+        openFile: @escaping @MainActor (URL) -> Void = { NSWorkspace.shared.open($0) }
     ) {
+        self.suggestionDebounce = suggestionDebounce
+        self.attachmentSession = attachmentSession
+        self.openFile = openFile
         self.service = service
         self.searchDebounce = searchDebounce
         self.sendSyncDelay = sendSyncDelay

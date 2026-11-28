@@ -47,7 +47,9 @@ It never logs or shows the password.
 For layout checks without a person at the Mac, `SHIDE_SNAPSHOT_DIR=/tmp/shots
 SHIDE_SNAPSHOT_KEYS=jc swift run Shide` photographs the window, types the keys
 (`j` opens the first message, `c` opens compose), photographs every window
-again and quits.
+again and quits. `SHIDE_SNAPSHOT_APPEARANCE=dark` (or `light`) forces the
+appearance. To photograph the empty states without touching your mail, point
+`SHIDE_DATA` at an empty temporary directory.
 
 ## Layout
 
@@ -55,10 +57,10 @@ again and quits.
 | --- | --- |
 | `Sources/shide_ffiFFI`, `Sources/ShideCore` | Generated UniFFI bindings (git-ignored; `./build-core.sh`) |
 | `Sources/Shide/ShideApp.swift` | The `@main` app: the main window (hidden title bar), one compose window per draft (`WindowGroup(for: UUID.self)`), menu commands |
-| `Sources/ShideUI/App` | Launch (open the core), root view, main window layout, key monitor, window reader, menu commands, app delegate, `DevSnapshot` |
-| `Sources/ShideUI/Model` | `MailService` (the bridge behind a protocol) and `ShideMailService`; `@MainActor @Observable` models: `AppModel` (+ `AppModel+Compose`), `SidebarModel`, `MessageListModel`, `ReaderModel`, `UndoModel`, `SyncCoordinator`, `OutboxModel`, `ComposeCenter`, `ComposeModel`; `ComposeDraft`, `AddressList`, `PasswordStore`, `SystemKeychain`, `DataDirectory`, `SyncStatus`, `MailCommand`, `KeyboardMap`, `MailboxOrdering` |
+| `Sources/ShideUI/App` | Launch (open the core), root view, main window layout, key monitor, window reader, traffic-light placement, menu commands, app delegate, `DevSnapshot` |
+| `Sources/ShideUI/Model` | `MailService` (the bridge behind a protocol) and `ShideMailService`; `@MainActor @Observable` models: `AppModel` (+ `AppModel+Compose`, `AppModel+Attachments`), `SidebarModel`, `MessageListModel`, `ReaderModel`, `UndoModel`, `SyncCoordinator`, `OutboxModel`, `ComposeCenter`, `ComposeModel`, `RecipientSuggester`; `ComposeDraft`, `AddressList`, `RecipientTokens`, `AttachmentSession`, `RiskyFileTypes`, `PasswordStore`, `SystemKeychain`, `DataDirectory`, `SyncStatus`, `MailCommand`, `KeyboardMap`, `MailboxOrdering` |
 | `Sources/ShideUI/Views` | Sidebar (items, section headers, status line), toolbar and search field, message list and rows, reading pane (thread header, From row, recipients, attachments, reply buttons), undo bar, keycaps, icon buttons, empty states |
-| `Sources/ShideUI/Compose` | The compose window: fields, Markdown editor (`NSTextView`), close guard, Esc monitor |
+| `Sources/ShideUI/Compose` | The compose window: title bar, fields with recipient chips and suggestions, Markdown editor (`NSTextView`), preview pane, bottom bar, Zen view, close guard, compose key monitor |
 | `Sources/ShideUI/Web` | The message web view's security: `shide-cid` scheme handler, navigation policy and guard, locked-down configuration |
 | `Sources/ShideUI/Design` | Palette (every Figma colour variable, light and dark), typography, the icon set (`Icons/`), the zigzag unread mark, the aurora line, account dots, formatting |
 | `scripts/` | `icons.json` (the icon geometry read from Figma) and `gen_icons.py`, which writes `Design/Icons/Icon.swift` |
@@ -92,7 +94,33 @@ read every `icon/*` component on the Components page with the Figma plugin API
 "v1"/"unused" sets) into `scripts/icons.json`, then run
 `python3 scripts/gen_icons.py scripts/icons.json > Sources/ShideUI/Design/Icons/Icon.swift`.
 
+### Reading
+
+The message card hugs the body: after a document loads, the web view is
+measured through WebKit's PDF export of the page (no JavaScript), first
+collapsed to 1 pt because the export never reports less than the view's
+height. The pane then scrolls as one document; the fitted web view hands
+scroll-wheel events to it. Width changes re-measure after 200 ms.
+
+Attachments: clicking a chip shows it in Quick Look; the context menu offers
+Open and Save As…. Files are written to a private per-session directory under
+the temporary folder (sanitised names, one random subfolder each, owner-only,
+no execute bit, quarantined) that is removed on quit. Types that can run code
+(apps, scripts, `.command`, `.terminal`, installers, disk images, shortcuts and
+workflows, Windows executables, web pages) are only offered Save As; see
+`RiskyFileTypes`.
+
 ### Compose and sending
+
+The compose window follows the Figma "Compose" frame: a 52 pt title bar with
+the subject and the preview and Zen buttons, From/To/Subject rows (Cc and
+Bcc appear from the To row's toggles), recipient chips, the Markdown source
+(JetBrains Mono 12.5 on a 20 pt line) beside the preview, and a bottom bar
+with Zen and Send. Typing in an address field suggests people (80 ms after
+typing, from `suggestRecipients`); arrows move, Return or Tab accept (a plain
+address followed by ", "), Esc hides the list. `⌘.` toggles Zen mode (only
+the subject and text in a 640 pt column, SF Pro 18 on a 30 pt line, and a
+faint footer); `⌘P` toggles the preview.
 
 `c` opens a new message from the account of the mailbox you are in (or the
 first account), starting with the account's signature after a blank line and a
@@ -101,7 +129,7 @@ subject, the quoted original) with the cursor above the quote; replies get no
 signature. Address fields take comma-separated addresses (`anna@x.org` or
 `Anna <anna@x.org>`); malformed entries are flagged under the field. The
 editor is plain Markdown in JetBrains Mono when installed (else the system
-monospaced font); the preview (⇧⌘P) renders beside it, 150 ms after typing.
+monospaced font); the preview (`⌘P`) renders beside it, 150 ms after typing.
 
 `Cmd+Return` queues the message and closes the window; the undo bar shows
 "Sending…" for five seconds and `Cmd+Z` takes it back and reopens the draft.
@@ -125,6 +153,7 @@ not saved yet).
 | `r` / `a` | Reply / reply all |
 | `f` | Forward (not built yet) |
 | `Cmd+Return` | Send (in compose) |
+| `Cmd+.` / `Cmd+P` | Zen mode / preview (in compose) |
 | `Cmd+Z` | Undo the last action (for five seconds) |
 | `Cmd+R` | Sync now |
 
@@ -136,12 +165,13 @@ changes keep it. A row whose mailbox the core does not know cannot be changed.
 
 ## Not built yet
 
-Forward; Zen compose; attachments and inline image paste in compose; address
-autocomplete; saving drafts; opening or saving received attachments (shown,
-not clickable); the command palette (⌘K); onboarding (adding accounts);
+Forward; attachments and inline image paste in compose (the buttons are
+there, disabled: the bridge's `DraftInfo` has no attachments); the inline-image
+token and the collapsed-quote chip in the Markdown source; Zen's hover header
+and full-screen presentation; saving drafts; the command palette (⌘K); onboarding (adding accounts);
 settings; thread grouping and the conversation view; saved searches;
 notifications; a full outbox view. Seams: `MailCommand` lists commands for a
-palette, `ShideCommands` takes menu items, `ComposeWindow` is where Zen mode
-and an attachments row go, `ComposeFields` is where autocomplete goes, the
+palette, `ShideCommands` takes menu items, `ComposeBottomBar` and `ComposeWindow`
+are where compose attachments go, the
 close guard's discard path is where saving drafts goes, `SidebarView` takes a
 Saved searches section, and `ReadingPaneView` is where a thread view goes.

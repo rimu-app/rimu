@@ -36,6 +36,13 @@ final class FakeMailService: MailService, @unchecked Sendable {
     /// The next outbox id.
     private var nextOutboxID: Int64 = 100
 
+    /// Attachment files by message id, in detail order.
+    private var attachmentFiles: [UInt64: [AttachmentFile]] = [:]
+    /// The address book for `suggestRecipients`.
+    private var addressBook: [Person] = []
+
+    /// Queries received by `suggestRecipients`, in order.
+    private(set) var suggestionQueries: [String] = []
     /// Drafts received by `send`, in order.
     private(set) var sentDrafts: [DraftInfo] = []
     /// Outbox ids passed to `cancelSend`.
@@ -113,6 +120,22 @@ final class FakeMailService: MailService, @unchecked Sendable {
     ///   - id: The message.
     func setDetails(_ details: MessageDetailsInfo, for id: UInt64) {
         locked { detailsByID[id] = details }
+    }
+
+    /// Set a message's attachment files (their positions match the details).
+    ///
+    /// - Parameters:
+    ///   - files: The files.
+    ///   - id: The message.
+    func setAttachments(_ files: [AttachmentFile], for id: UInt64) {
+        locked { attachmentFiles[id] = files }
+    }
+
+    /// Set the people `suggestRecipients` searches, best first.
+    ///
+    /// - Parameter people: The address book.
+    func setAddressBook(_ people: [Person]) {
+        locked { addressBook = people }
     }
 
     /// Make `send` throw.
@@ -403,6 +426,30 @@ final class FakeMailService: MailService, @unchecked Sendable {
     func smartMessages(kind: SmartMailbox, offset: UInt32, limit: UInt32) throws -> [MessageRow] {
         record("smartMessages") {
             Self.window(smartIDs(kind), offset: offset, limit: limit).compactMap { row(id: $0, in: mailboxContaining($0)) }
+        }
+    }
+
+    /// See `MailService.attachment(messageId:index:)`.
+    ///
+    /// - Returns: The file at that position, or `nil`.
+    func attachment(messageId: UInt64, index: UInt32) throws -> AttachmentFile? {
+        record("attachment") {
+            let files: [AttachmentFile] = attachmentFiles[messageId] ?? []
+            return files.indices.contains(Int(index)) ? files[Int(index)] : nil
+        }
+    }
+
+    /// See `MailService.suggestRecipients(typed:limit:)`.
+    ///
+    /// - Returns: Address-book people whose name or address contains the text.
+    func suggestRecipients(typed: String, limit: UInt32) throws -> [Person] {
+        record("suggestRecipients") {
+            suggestionQueries.append(typed)
+            let needle: String = typed.lowercased()
+            let hits: [Person] = addressBook.filter {
+                $0.email.lowercased().contains(needle) || ($0.name?.lowercased().contains(needle) ?? false)
+            }
+            return Array(hits.prefix(Int(limit)))
         }
     }
 

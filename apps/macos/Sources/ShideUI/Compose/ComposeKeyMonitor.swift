@@ -1,7 +1,66 @@
 import AppKit
 
-/// Esc closes a compose window, even while typing (the close guard asks first
-/// when there are changes). Only key presses of its own window are taken.
+/// Keys a compose window handles itself, whatever has focus.
+public enum ComposeKey: Equatable, Sendable {
+    /// Esc: hide suggestions, else close the window (asking first when changed).
+    case escape
+    /// Up arrow: previous suggestion.
+    case up
+    /// Down arrow: next suggestion.
+    case down
+    /// Return: accept the highlighted suggestion.
+    case accept
+    /// Tab: accept the highlighted suggestion.
+    case tab
+    /// `⌘Return`: send.
+    case send
+    /// `⌘.`: enter or leave Zen mode.
+    case toggleZen
+    /// `⌘P`: show or hide the preview.
+    case togglePreview
+
+    /// The compose key for a key press.
+    ///
+    /// - Parameters:
+    ///   - keyCode: The hardware key code.
+    ///   - characters: The characters ignoring modifiers.
+    ///   - modifiers: The device-independent modifiers.
+    /// - Returns: The key, or `nil` for keys compose leaves alone.
+    public static func from(keyCode: UInt16, characters: String?, modifiers: NSEvent.ModifierFlags) -> ComposeKey? {
+        let others: NSEvent.ModifierFlags = modifiers.intersection([.control, .option, .shift])
+        let command: Bool = modifiers.contains(.command)
+        switch (keyCode, command) {
+        case (36, true), (76, true):
+            return others.isEmpty ? .send : nil
+        case (36, false), (76, false):
+            return others.isEmpty ? .accept : nil
+        case (48, false):
+            return others.isEmpty ? .tab : nil
+        case (53, false):
+            return others.isEmpty ? .escape : nil
+        case (126, false):
+            return .up
+        case (125, false):
+            return .down
+        default:
+            // Deliberate fallback: the keyboard is an open set; only the keys above are compose keys.
+            guard command, others.isEmpty else {
+                return nil
+            }
+            switch characters?.lowercased() {
+            case ".":
+                return .toggleZen
+            case "p":
+                return .togglePreview
+            default:
+                return nil
+            }
+        }
+    }
+}
+
+/// Delivers compose keys of one window to a handler, even while typing; keys
+/// the handler declines go on to the focused field as usual.
 @MainActor
 final class ComposeKeyMonitor {
     /// The compose window.
@@ -10,17 +69,24 @@ final class ComposeKeyMonitor {
     private var monitor: Any?
 
     /// Start listening.
-    func start() {
+    ///
+    /// - Parameter handler: Returns `true` when it handled the key.
+    func start(handler: @escaping @MainActor (ComposeKey) -> Bool) {
         stop()
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             // AppKit calls local monitors on the main thread; NSEvent is just not marked Sendable.
             nonisolated(unsafe) let event: NSEvent = event
             let handled: Bool = MainActor.assumeIsolated {
-                guard let window = self?.window, event.window === window, Self.isPlainEscape(event) else {
+                guard let window = self?.window, event.window === window,
+                    let key = ComposeKey.from(
+                        keyCode: event.keyCode,
+                        characters: event.charactersIgnoringModifiers,
+                        modifiers: event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+                    )
+                else {
                     return false
                 }
-                window.performClose(nil)
-                return true
+                return handler(key)
             }
             return handled ? nil : event
         }
@@ -32,14 +98,5 @@ final class ComposeKeyMonitor {
             NSEvent.removeMonitor(monitor)
         }
         monitor = nil
-    }
-
-    /// Whether an event is Esc without modifiers.
-    ///
-    /// - Parameter event: The key-down event.
-    /// - Returns: `true` for a plain Esc.
-    static func isPlainEscape(_ event: NSEvent) -> Bool {
-        let modifiers: NSEvent.ModifierFlags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-        return event.characters == KeyboardMap.escape && modifiers.isDisjoint(with: [.command, .control, .option, .shift])
     }
 }

@@ -34,12 +34,20 @@ public enum Typography {
 }
 
 extension Typography {
-    /// The Markdown editor font: JetBrains Mono 13 when installed, else the
-    /// system monospaced font.
+    /// The Markdown source font: JetBrains Mono 12.5 (Figma) when installed,
+    /// else the system monospaced font at the same size.
     ///
     /// - Returns: The font.
     @MainActor
     public static func markdownEditorFont() -> NSFont {
-        NSFont(name: "JetBrainsMono-Regular", size: 13) ?? .monospacedSystemFont(ofSize: 13, weight: .regular)
+        NSFont(name: "JetBrainsMono-Regular", size: 12.5) ?? .monospacedSystemFont(ofSize: 12.5, weight: .regular)
+    }
+
+    /// The Zen body font: SF Pro 18 (Figma "Zen compose", on a 30 pt line).
+    ///
+    /// - Returns: The font.
+    @MainActor
+    public static func zenEditorFont() -> NSFont {
+        .systemFont(ofSize: 18)
     }
 }

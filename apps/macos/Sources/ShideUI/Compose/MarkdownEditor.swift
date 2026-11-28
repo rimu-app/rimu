@@ -1,8 +1,9 @@
 import AppKit
 import SwiftUI
 
-/// The Markdown body editor: a plain-text `NSTextView` in a monospaced font,
-/// with smart quotes and dashes off so Markdown stays as typed.
+/// The Markdown body editor: a plain-text `NSTextView` (JetBrains Mono 12.5
+/// on a 20 pt line, as in Figma), with smart quotes and dashes off so
+/// Markdown stays as typed.
 ///
 /// An `NSTextView` (not `TextEditor`) so the cursor can start at the very top
 /// of a reply, above the quote. It is a text view, so the main window's
@@ -12,6 +13,10 @@ struct MarkdownEditor: NSViewRepresentable {
     let text: String
     /// Whether to take the keyboard with the cursor at the start when shown.
     let focusAtStart: Bool
+    /// The font (JetBrains Mono 12.5 in the source pane, SF Pro 18 in Zen).
+    var font: NSFont = Typography.markdownEditorFont()
+    /// The fixed line height (20 in the source pane, 30 in Zen).
+    var lineHeight: CGFloat = 20
     /// Called with the new text after each edit.
     let onChange: @MainActor (String) -> Void
 
@@ -33,8 +38,7 @@ struct MarkdownEditor: NSViewRepresentable {
         guard let textView = scrollView.documentView as? NSTextView else {
             return scrollView
         }
-        textView.font = Typography.markdownEditorFont()
-        textView.textColor = NSColor(Palette.textPrimary)
+        Self.style(textView, font: font, lineHeight: lineHeight)
         textView.drawsBackground = false
         textView.isRichText = false
         textView.allowsUndo = true
@@ -42,7 +46,8 @@ struct MarkdownEditor: NSViewRepresentable {
         textView.isAutomaticDashSubstitutionEnabled = false
         textView.isAutomaticTextReplacementEnabled = false
         textView.isContinuousSpellCheckingEnabled = true
-        textView.textContainerInset = NSSize(width: 12, height: 12)
+        textView.textContainerInset = .zero
+        textView.textContainer?.lineFragmentPadding = 0
         textView.string = text
         textView.delegate = context.coordinator
         textView.setAccessibilityLabel("Message body")
@@ -67,10 +72,40 @@ struct MarkdownEditor: NSViewRepresentable {
     ///   - context: Carries the coordinator.
     func updateNSView(_ scrollView: NSScrollView, context: Context) {
         context.coordinator.onChange = onChange
-        guard let textView = scrollView.documentView as? NSTextView, textView.string != text else {
+        guard let textView = scrollView.documentView as? NSTextView else {
             return
         }
-        textView.string = text
+        if textView.string != text {
+            textView.string = text
+            Self.style(textView, font: font, lineHeight: lineHeight)
+        } else if textView.font != font {
+            Self.style(textView, font: font, lineHeight: lineHeight)
+        }
+    }
+
+    /// Apply the font, colour and fixed line height to the whole text and to typing.
+    ///
+    /// - Parameters:
+    ///   - textView: The text view.
+    ///   - font: The font.
+    ///   - lineHeight: The line height.
+    static func style(_ textView: NSTextView, font: NSFont, lineHeight: CGFloat) {
+        let paragraph: NSMutableParagraphStyle = NSMutableParagraphStyle()
+        paragraph.minimumLineHeight = lineHeight
+        paragraph.maximumLineHeight = lineHeight
+        let attributes: [NSAttributedString.Key: Any] = [
+            .font: font,
+            .foregroundColor: NSColor(Palette.textPrimary),
+            .paragraphStyle: paragraph,
+        ]
+        textView.font = font
+        textView.textColor = NSColor(Palette.textPrimary)
+        textView.insertionPointColor = NSColor(Palette.accent)
+        textView.defaultParagraphStyle = paragraph
+        textView.typingAttributes = attributes
+        if let storage = textView.textStorage {
+            storage.setAttributes(attributes, range: NSRange(location: 0, length: storage.length))
+        }
     }
 
     /// Relays text changes to SwiftUI.

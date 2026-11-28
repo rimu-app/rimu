@@ -8,6 +8,8 @@ import WebKit
 /// `j` to open the first message), saves a second picture and one of the
 /// message web view, then quits. The app draws itself, so no screen-recording
 /// permission is involved. Used to check layout without a person at the Mac.
+/// `SHIDE_SNAPSHOT_APPEARANCE=dark` (or `light`) forces the appearance first,
+/// so both modes can be photographed.
 @MainActor
 public enum DevSnapshot {
     /// Seconds to wait for launch, sync and rendering before each picture.
@@ -20,6 +22,7 @@ public enum DevSnapshot {
         guard let path: String = environment["SHIDE_SNAPSHOT_DIR"], !path.isEmpty else { return }
         let directory: URL = URL(fileURLWithPath: path, isDirectory: true)
         let keys: String = environment["SHIDE_SNAPSHOT_KEYS"] ?? ""
+        NSApp.appearance = appearance(named: environment["SHIDE_SNAPSHOT_APPEARANCE"])
         Task { @MainActor in
             try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             try? await Task.sleep(for: .seconds(settleSeconds))
@@ -33,6 +36,22 @@ public enum DevSnapshot {
             await saveWebView(to: directory.appendingPathComponent("3-message-body.png"))
             saveOtherWindows(to: directory)
             NSApp.terminate(nil)
+        }
+    }
+
+    /// The forced appearance for a name.
+    ///
+    /// - Parameter name: "dark", "light", or anything else for the system's.
+    /// - Returns: The appearance, or `nil` to follow the system.
+    static func appearance(named name: String?) -> NSAppearance? {
+        switch name?.lowercased() {
+        case "dark":
+            return NSAppearance(named: .darkAqua)
+        case "light":
+            return NSAppearance(named: .aqua)
+        default:
+            // Deliberate fallback: unset or unknown values follow the system.
+            return nil
         }
     }
 

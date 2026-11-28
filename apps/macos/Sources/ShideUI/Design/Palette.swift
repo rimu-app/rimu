@@ -51,6 +51,8 @@ public enum Palette {
     public static let highlightMatch: Color = dynamic(light: 0xC5ECDD, dark: 0x1E4A42)
     /// status/danger: errors.
     public static let danger: Color = dynamic(light: 0xB8485A, dark: 0xE48390)
+    /// text/on-accent: text on accent fills (white in both modes).
+    public static let textOnAccent: Color = dynamic(light: 0xFFFFFF, dark: 0xFFFFFF)
     /// icon/facet: the tinted facet of icons.
     public static let iconFacet: Color = dynamic(light: 0xBBDAE9, dark: 0x24485D)
     /// account/personal, account/work, account/oss: the account dots, cycled in account order.

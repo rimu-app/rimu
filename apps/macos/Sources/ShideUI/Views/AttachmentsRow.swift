@@ -1,37 +1,126 @@
+import AppKit
 import ShideCore
 import SwiftUI
 
+/// What the attachment chips can do, bound to one message.
+@MainActor
+struct AttachmentActions {
+    /// The main window model.
+    let model: AppModel
+    /// The message the attachments belong to.
+    let messageID: UInt64
+
+    /// Show an attachment in Quick Look.
+    ///
+    /// - Parameter index: The attachment's position.
+    func preview(_ index: Int) {
+        Task { await model.perform(.preview, messageID: messageID, index: index) }
+    }
+
+    /// Open an attachment with its default app.
+    ///
+    /// - Parameter index: The attachment's position.
+    func open(_ index: Int) {
+        Task { await model.perform(.open, messageID: messageID, index: index) }
+    }
+
+    /// Ask where to save an attachment, then save it there.
+    ///
+    /// - Parameters:
+    ///   - index: The attachment's position.
+    ///   - name: The suggested file name (sanitised).
+    func saveAs(_ index: Int, name: String) {
+        let panel: NSSavePanel = NSSavePanel()
+        panel.nameFieldStringValue = AttachmentSession.sanitizedName(name)
+        panel.canCreateDirectories = true
+        let model: AppModel = self.model
+        let messageID: UInt64 = self.messageID
+        panel.begin { response in
+            guard response == .OK, let url = panel.url else {
+                return
+            }
+            Task { @MainActor in
+                await model.saveAttachment(messageID: messageID, index: index, to: url)
+            }
+        }
+    }
+}
+
 /// The Figma "Attachments" row: chips 8 apart, each radius 8 on bg/surface
-/// with a border/subtle outline, padding 8/12/8/10, a 28 pt type slot with a
-/// 16 pt icon, the name (Body Medium) and "PDF · 184 KB" (Caption).
+/// with a border/subtle outline, padding 8/12/8/10, a 28 pt type slot (bg/inset,
+/// radius 6) with a 16 pt icon, the name (Body Medium) and "PDF · 184 KB" (Caption).
 ///
-/// Display only: opening and saving attachments is not in the bridge yet.
+/// Clicking a chip shows it in Quick Look; the context menu offers Open and
+/// Save As…. Types that can run code offer only Save As, and say why.
 struct AttachmentsRow: View {
     /// The attachments.
     let attachments: [AttachmentInfo]
+    /// What the chips do; `nil` shows them without actions.
+    let actions: AttachmentActions?
 
     /// A horizontally scrolling row of chips.
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
-                ForEach(Array(attachments.enumerated()), id: \.offset) { _, attachment in
-                    chip(attachment)
+                ForEach(Array(attachments.enumerated()), id: \.offset) { index, attachment in
+                    chip(attachment, index: index)
                 }
             }
         }
     }
 
-    /// One attachment chip.
+    /// One attachment chip with its click and menu actions.
     ///
-    /// - Parameter attachment: The attachment.
+    /// - Parameters:
+    ///   - attachment: The attachment.
+    ///   - index: Its position.
     /// - Returns: The chip.
-    private func chip(_ attachment: AttachmentInfo) -> some View {
+    @ViewBuilder
+    private func chip(_ attachment: AttachmentInfo, index: Int) -> some View {
         let name: String = attachment.filename.isEmpty ? "Untitled" : attachment.filename
-        return HStack(spacing: 10) {
-            IconView(AttachmentFormatting.icon(forMIME: attachment.mime))
-                .frame(width: 28, height: 28)
+        let saveOnly: Bool = RiskyFileTypes.isRisky(filename: attachment.filename, mime: attachment.mime)
+        let label: AttachmentChip = AttachmentChip(attachment: attachment, saveOnly: saveOnly)
+        if let actions {
+            Button {
+                if saveOnly {
+                    actions.saveAs(index, name: name)
+                } else {
+                    actions.preview(index)
+                }
+            } label: {
+                label
+            }
+            .buttonStyle(.plain)
+            .contextMenu {
+                if !saveOnly {
+                    Button("Quick Look") { actions.preview(index) }
+                    Button("Open") { actions.open(index) }
+                }
+                Button("Save As…") { actions.saveAs(index, name: name) }
+            }
+            .help(saveOnly ? "\(name): \(RiskyFileTypes.explanation)" : "\(name): click for Quick Look; right-click to open or save")
+            .accessibilityLabel(saveOnly ? "\(name), save only" : name)
+        } else {
+            label
+        }
+    }
+}
+
+/// The look of one attachment chip.
+struct AttachmentChip: View {
+    /// The attachment.
+    let attachment: AttachmentInfo
+    /// Whether it can only be saved (marked with the alert icon).
+    let saveOnly: Bool
+
+    /// Type slot, name and meta line.
+    var body: some View {
+        HStack(spacing: 10) {
+            IconView(saveOnly ? .alert : AttachmentFormatting.icon(forMIME: attachment.mime), color: saveOnly ? Palette.warning : Palette.textSecondary)
+                .padding(6)
+                .background(Palette.inset, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
             VStack(alignment: .leading, spacing: 0) {
-                Text(name)
+                Text(attachment.filename.isEmpty ? "Untitled" : attachment.filename)
                     .font(Typography.bodyMedium)
                     .foregroundStyle(Palette.textPrimary)
                     .lineLimit(1)
@@ -49,7 +138,6 @@ struct AttachmentsRow: View {
         .padding(.trailing, 12)
         .background(Palette.surface, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Palette.borderSubtle, lineWidth: 1))
-        .help("\(name) · \(attachment.mime) · opening attachments is not built yet")
-        .accessibilityElement(children: .combine)
+        .contentShape(Rectangle())
     }
 }

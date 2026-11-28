@@ -22,6 +22,26 @@ public enum AddressField: CaseIterable, Sendable {
     case bcc
 }
 
+/// What a compose window does after a key.
+public enum ComposeKeyOutcome: Equatable, Sendable {
+    /// The key was used.
+    case handled
+    /// The key goes on to the focused field.
+    case ignored
+    /// Close the window (the close guard asks first when needed).
+    case close
+}
+
+/// One finished recipient, shown as a chip.
+public struct RecipientChip: Equatable, Sendable {
+    /// The entry as typed.
+    public let entry: String
+    /// What the chip shows: the picked name, else the address.
+    public let label: String
+    /// Whether the entry is a valid address.
+    public let isValid: Bool
+}
+
 /// Which field gets the cursor when a compose window opens.
 public enum ComposeFocus: Equatable, Sendable {
     /// The `To` field (new messages).
@@ -62,6 +82,16 @@ public final class ComposeModel: Identifiable {
     public private(set) var discardApproved: Bool = false
     /// Whether the discard confirmation is showing.
     public var isConfirmingDiscard: Bool = false
+    /// Whether Zen mode is on: only the draft text, chrome hidden.
+    public private(set) var isZen: Bool = false
+    /// Whether the Cc row is shown.
+    public private(set) var showsCc: Bool
+    /// Whether the Bcc row is shown.
+    public private(set) var showsBcc: Bool
+    /// Display names of addresses picked from suggestions, by lowercased address.
+    public private(set) var knownNames: [String: String] = [:]
+    /// Recipient autocomplete.
+    public let suggester: RecipientSuggester
 
     /// The mail core.
     @ObservationIgnored private let service: MailService
@@ -80,13 +110,18 @@ public final class ComposeModel: Identifiable {
     ///   - initialFocus: Where the cursor starts.
     ///   - service: The mail core.
     ///   - previewDebounce: Delay before the preview re-renders.
+    ///   - suggestionDebounce: Delay before recipient suggestions are fetched.
     public init(
         draft: ComposeDraft,
         accounts: [AccountInfo],
         initialFocus: ComposeFocus,
         service: MailService,
-        previewDebounce: Duration = ComposeModel.defaultPreviewDebounce
+        previewDebounce: Duration = ComposeModel.defaultPreviewDebounce,
+        suggestionDebounce: Duration = RecipientSuggester.defaultDebounce
     ) {
+        self.suggester = RecipientSuggester(service: service, debounce: suggestionDebounce)
+        self.showsCc = !draft.cc.isEmpty
+        self.showsBcc = !draft.bcc.isEmpty
         self.id = UUID()
         self.draft = draft
         self.initialDraft = draft
@@ -129,6 +164,133 @@ public final class ComposeModel: Identifiable {
     ///   - field: Which field.
     ///   - text: Its new text.
     public func setAddresses(_ field: AddressField, _ text: String) {
+        store(text, in: field)
+        sendError = nil
+        suggester.update(field: field, token: RecipientTokens.trailing(text), exclude: allAddresses())
+    }
+
+    /// Accept the highlighted suggestion into its field, followed by ", ".
+    ///
+    /// - Returns: `true` when a suggestion was accepted.
+    @discardableResult
+    public func acceptSuggestion() -> Bool {
+        guard let person = suggester.selected, let field = suggester.field else {
+            return false
+        }
+        if let name = person.name, !name.isEmpty {
+            knownNames[person.email.lowercased()] = name
+        }
+        store(RecipientTokens.accepting(person.email, in: addresses(field)), in: field)
+        suggester.dismiss()
+        return true
+    }
+
+    /// The finished entries of a field, for its chips.
+    ///
+    /// - Parameter field: Which field.
+    /// - Returns: Each entry with the label to show (a known name, else the entry).
+    public func chips(in field: AddressField) -> [RecipientChip] {
+        RecipientTokens.committed(addresses(field)).map { entry in
+            let address: String? = AddressList.address(in: entry)
+            let name: String? = address.flatMap { knownNames[$0.lowercased()] }
+            return RecipientChip(entry: entry, label: name ?? address ?? entry, isValid: address != nil)
+        }
+    }
+
+    /// The token being typed in a field.
+    ///
+    /// - Parameter field: Which field.
+    /// - Returns: The text after the chips.
+    public func typing(in field: AddressField) -> String {
+        RecipientTokens.trailing(addresses(field))
+    }
+
+    /// Replace the token being typed in a field (the field's text input).
+    ///
+    /// - Parameters:
+    ///   - token: The new token; a separator in it finishes the entry.
+    ///   - field: Which field.
+    public func setTyping(_ token: String, in field: AddressField) {
+        setAddresses(field, RecipientTokens.replacingTrailing(in: addresses(field), with: token))
+    }
+
+    /// Remove a chip.
+    ///
+    /// - Parameters:
+    ///   - index: The chip's position.
+    ///   - field: Which field.
+    public func removeChip(at index: Int, in field: AddressField) {
+        store(RecipientTokens.removing(at: index, in: addresses(field)), in: field)
+    }
+
+    /// Show the Cc or Bcc row.
+    ///
+    /// - Parameter field: `.cc` or `.bcc`; `.to` is always shown.
+    public func reveal(_ field: AddressField) {
+        switch field {
+        case .to:
+            return
+        case .cc:
+            showsCc = true
+        case .bcc:
+            showsBcc = true
+        }
+    }
+
+    /// Turn Zen mode on or off (`⌘.`).
+    public func toggleZen() {
+        isZen.toggle()
+        suggester.dismiss()
+    }
+
+    /// Handle a compose key.
+    ///
+    /// - Parameter key: The key.
+    /// - Returns: What the window should do.
+    public func handle(_ key: ComposeKey) -> ComposeKeyOutcome {
+        switch key {
+        case .escape:
+            if suggester.isShowing {
+                suggester.dismiss()
+                return .handled
+            }
+            return .close
+        case .up:
+            guard suggester.isShowing else { return .ignored }
+            suggester.move(by: -1)
+            return .handled
+        case .down:
+            guard suggester.isShowing else { return .ignored }
+            suggester.move(by: 1)
+            return .handled
+        case .accept, .tab:
+            return acceptSuggestion() ? .handled : .ignored
+        case .send:
+            Task { await self.send() }
+            return .handled
+        case .toggleZen:
+            toggleZen()
+            return .handled
+        case .togglePreview:
+            if isZen {
+                toggleZen()
+            }
+            togglePreview()
+            return .handled
+        }
+    }
+
+    /// Words in the body, for the Zen footer.
+    public var wordCount: Int {
+        draft.markdown.split(whereSeparator: { $0.isWhitespace }).count
+    }
+
+    /// Store a field's text without touching suggestions.
+    ///
+    /// - Parameters:
+    ///   - text: The text.
+    ///   - field: Which field.
+    private func store(_ text: String, in field: AddressField) {
         switch field {
         case .to:
             draft.to = text
@@ -137,7 +299,13 @@ public final class ComposeModel: Identifiable {
         case .bcc:
             draft.bcc = text
         }
-        sendError = nil
+    }
+
+    /// Every address already in the draft, lowercased.
+    ///
+    /// - Returns: The set.
+    private func allAddresses() -> Set<String> {
+        Set(AddressField.allCases.flatMap { AddressList.parse(addresses($0)).addresses.map { $0.lowercased() } })
     }
 
     /// The text of an address field.

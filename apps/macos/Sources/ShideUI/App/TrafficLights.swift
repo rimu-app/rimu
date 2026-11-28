@@ -1,0 +1,138 @@
+import AppKit
+
+/// Places the native window buttons (close, minimise, zoom) where the Figma
+/// frames draw them: centred on a 52 pt title row, 12 pt lights 8 pt apart.
+///
+/// The buttons stay native (hover glyphs, full screen); only their frames
+/// move. AppKit lays the title bar out again on resize, key changes and
+/// full-screen transitions, so the placement is re-applied after each.
+@MainActor
+final class TrafficLights {
+    /// Centre-to-centre distance: a 12 pt light plus an 8 pt gap.
+    static let spacing: CGFloat = 20
+
+    /// The x of the first light's centre from the window's left edge.
+    let firstCentreX: CGFloat
+    /// The y of the lights' centre from the window's top edge.
+    let centreY: CGFloat
+    /// The window.
+    private weak var window: NSWindow?
+    /// Notification observers to remove on detach.
+    private var observers: [NSObjectProtocol] = []
+
+    /// Create a placement.
+    ///
+    /// - Parameters:
+    ///   - firstCentreX: The first light's centre from the left edge.
+    ///   - centreY: The lights' centre from the top edge.
+    init(firstCentreX: CGFloat, centreY: CGFloat) {
+        self.firstCentreX = firstCentreX
+        self.centreY = centreY
+    }
+
+    /// The main window: lights at x = 20 (8 inset + 12), centred at y = 26.
+    static func mainWindow() -> TrafficLights {
+        TrafficLights(firstCentreX: 26, centreY: 26)
+    }
+
+    /// The compose window: first light at x = 18, centred at y = 26.
+    static func composeWindow() -> TrafficLights {
+        TrafficLights(firstCentreX: 24, centreY: 26)
+    }
+
+    /// Start placing a window's buttons (once per window).
+    ///
+    /// - Parameter window: The window, or `nil` when the view left it.
+    func attach(to window: NSWindow?) {
+        guard let window, window !== self.window else {
+            return
+        }
+        detach()
+        self.window = window
+        let names: [Notification.Name] = [
+            NSWindow.didResizeNotification, NSWindow.didEndLiveResizeNotification,
+            NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification,
+            NSWindow.didExitFullScreenNotification, NSWindow.didChangeScreenNotification,
+        ]
+        for name in names {
+            observers.append(
+                NotificationCenter.default.addObserver(forName: name, object: window, queue: .main) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.applySoon() }
+                }
+            )
+        }
+        apply()
+        applySoon()
+    }
+
+    /// Stop observing.
+    func detach() {
+        observers.forEach(NotificationCenter.default.removeObserver)
+        observers.removeAll()
+    }
+
+    /// Apply now and again after AppKit's own layout pass.
+    private func applySoon() {
+        apply()
+        DispatchQueue.main.async { [weak self] in
+            MainActor.assumeIsolated { self?.apply() }
+        }
+    }
+
+    /// Grow the title bar container to the 52 pt row and move the buttons.
+    /// Does nothing in full screen, where AppKit shows its own title bar.
+    func apply() {
+        guard let window, !window.styleMask.contains(.fullScreen) else {
+            return
+        }
+        let kinds: [NSWindow.ButtonType] = [.closeButton, .miniaturizeButton, .zoomButton]
+        let buttons: [NSButton] = kinds.compactMap { window.standardWindowButton($0) }
+        guard let titlebar = buttons.first?.superview, let container = titlebar.superview else {
+            return
+        }
+        let rowHeight: CGFloat = centreY * 2
+        let containerFrame: NSRect = NSRect(
+            x: 0,
+            y: window.frame.height - rowHeight,
+            width: window.frame.width,
+            height: rowHeight
+        )
+        if container.frame != containerFrame {
+            container.frame = containerFrame
+        }
+        let origins: [CGPoint] = Self.buttonOrigins(
+            buttonSizes: buttons.map(\.frame.size),
+            titlebarHeight: titlebar.bounds.height,
+            isFlipped: titlebar.isFlipped,
+            firstCentreX: firstCentreX,
+            centreY: centreY
+        )
+        for (button, origin) in zip(buttons, origins) where button.frame.origin != origin {
+            button.setFrameOrigin(origin)
+        }
+    }
+
+    /// The frame origins that centre each button on its light position.
+    ///
+    /// - Parameters:
+    ///   - buttonSizes: The buttons' sizes, in order close, minimise, zoom.
+    ///   - titlebarHeight: The height of the buttons' superview.
+    ///   - isFlipped: Whether that superview's y axis points down.
+    ///   - firstCentreX: The first centre's x.
+    ///   - centreY: The centres' y from the top.
+    /// - Returns: One origin per button.
+    static func buttonOrigins(
+        buttonSizes: [CGSize],
+        titlebarHeight: CGFloat,
+        isFlipped: Bool,
+        firstCentreX: CGFloat,
+        centreY: CGFloat
+    ) -> [CGPoint] {
+        buttonSizes.enumerated().map { index, size in
+            let centreX: CGFloat = firstCentreX + CGFloat(index) * spacing
+            let yFromTop: CGFloat = centreY - size.height / 2
+            let y: CGFloat = isFlipped ? yFromTop : titlebarHeight - yFromTop - size.height
+            return CGPoint(x: (centreX - size.width / 2).rounded(), y: y.rounded())
+        }
+    }
+}

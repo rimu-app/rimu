@@ -1,4 +1,5 @@
 import AppKit
+import QuickLook
 import SwiftUI
 
 /// The main window, laid out as in the Figma "Main window" frame: the
@@ -22,6 +23,8 @@ public struct MainWindow: View {
     @State private var sidebarWidth: CGFloat = 232
     /// The message list width.
     @State private var listWidth: CGFloat = 380
+    /// Places the traffic lights on the sidebar's 52 pt title row.
+    @State private var trafficLights: TrafficLights = TrafficLights.mainWindow()
     /// Opens compose windows.
     @Environment(\.openWindow) private var openWindow: OpenWindowAction
 
@@ -58,8 +61,12 @@ public struct MainWindow: View {
             }
         }
         .ignoresSafeArea(.container, edges: .top)
+        .quickLookPreview(quickLookBinding)
         .background(Palette.window)
-        .background(WindowReader { window in window?.isMovableByWindowBackground = true })
+        .background(WindowReader { window in
+            window?.isMovableByWindowBackground = true
+            trafficLights.attach(to: window)
+        })
         .overlay(alignment: .bottom) {
             UndoBar(model: model)
         }
@@ -72,6 +79,11 @@ public struct MainWindow: View {
             openPendingComposeWindows()
         }
         .onAppear(perform: openPendingComposeWindows)
+    }
+
+    /// The attachment Quick Look shows; closing the panel clears it.
+    private var quickLookBinding: Binding<URL?> {
+        Binding(get: { model.quickLookURL }, set: { model.quickLookURL = $0 })
     }
 
     /// Show or hide the sidebar.
