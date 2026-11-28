@@ -8,11 +8,12 @@ import SwiftUI
 /// footer of shortcuts.
 ///
 /// Keys (handled whatever has focus): `⌘Return` sends, `⌘.` toggles Zen,
-/// `⌘P` toggles the preview, Esc hides suggestions or closes (asking first
-/// when the draft changed), arrows/Return/Tab drive the suggestion list.
+/// `⌘P` toggles the preview, Esc hides suggestions or closes the window,
+/// arrows/Return/Tab drive the suggestion list.
 ///
-/// Seams: attachments and inline images (the bottom bar's disabled buttons
-/// and the attachment row), saved drafts (the close guard's discard path).
+/// Drafts save themselves a second after the last edit and when the window
+/// closes, so closing never asks; "Discard draft" deletes it after a
+/// confirmation. Files dropped on the window are attached.
 struct ComposeWindow: View {
     /// The draft.
     @Bindable var model: ComposeModel
@@ -20,8 +21,8 @@ struct ComposeWindow: View {
     let center: ComposeCenter
     /// The field focus.
     @FocusState private var focus: ComposeFieldFocus?
-    /// Asks before closing a changed draft.
-    @State private var closeGuard: ComposeCloseGuard = ComposeCloseGuard()
+    /// The window, to close it.
+    @State private var windowHandle: WindowHandle = WindowHandle()
     /// Compose keys.
     @State private var keyMonitor: ComposeKeyMonitor = ComposeKeyMonitor()
     /// Places the traffic lights on the 52 pt title row.
@@ -37,6 +38,9 @@ struct ComposeWindow: View {
                 ComposeFields(model: model, focus: $focus)
                     .zIndex(1)
                 editorSplit
+                if !model.draft.attachments.isEmpty {
+                    ComposeAttachmentsRow(model: model)
+                }
                 Rectangle().fill(Palette.borderSubtle).frame(height: 1)
                 ComposeBottomBar(model: model)
             }
@@ -46,7 +50,7 @@ struct ComposeWindow: View {
         .frame(minWidth: 640, minHeight: 420)
         .navigationTitle(model.title)
         .background(WindowReader { window in
-            closeGuard.attach(to: window, model: model)
+            windowHandle.window = window
             keyMonitor.window = window
             trafficLights.attach(to: window)
             window?.isMovableByWindowBackground = true
@@ -60,24 +64,37 @@ struct ComposeWindow: View {
         .onDisappear {
             keyMonitor.stop()
             trafficLights.detach()
-            center.windowClosed(model.id)
+            let model: ComposeModel = self.model
+            let center: ComposeCenter = self.center
+            Task { @MainActor in
+                await model.windowDidClose()
+                center.windowClosed(model.id)
+            }
         }
         .onChange(of: model.phase) { _, phase in
             switch phase {
             case .sent:
-                closeGuard.closeAfterConfirmation()
+                windowHandle.close()
             case .editing, .sending:
                 return
             }
         }
-        .confirmationDialog("Discard this message?", isPresented: $model.isConfirmingDiscard) {
-            Button("Discard", role: .destructive) {
-                model.approveDiscard()
-                closeGuard.closeAfterConfirmation()
+        .onDrop(of: [.fileURL], isTargeted: nil) { providers in
+            ComposeDrop.load(providers) { urls in
+                Task { await model.attach(urls: urls) }
+            }
+            return true
+        }
+        .confirmationDialog("Discard this draft?", isPresented: $model.isConfirmingDiscard) {
+            Button("Discard Draft", role: .destructive) {
+                Task {
+                    await model.discard()
+                    windowHandle.close()
+                }
             }
             Button("Keep Editing", role: .cancel) {}
         } message: {
-            Text("Drafts are not saved yet.")
+            Text("The saved draft and its attachments are deleted.")
         }
     }
 
@@ -85,18 +102,32 @@ struct ComposeWindow: View {
     private var editorSplit: some View {
         HStack(spacing: 0) {
             ComposePane(title: "MARKDOWN", background: Palette.surface) {
-                MarkdownEditor(text: model.draft.markdown, focusAtStart: model.initialFocus == .body) {
+                MarkdownEditor(
+                    text: model.draft.markdown,
+                    focusAtStart: model.initialFocus == .body,
+                    insertion: model.pendingInsertion,
+                    onInsertionHandled: { model.insertionHandled() },
+                    onPasteImage: { model.addInlineImage($0) }
+                ) {
                     model.setMarkdown($0)
                 }
             }
             if model.showsPreview {
                 Rectangle().fill(Palette.borderSubtle).frame(width: 1)
                 ComposePane(title: "PREVIEW", background: Palette.window) {
-                    MessageWebView(document: model.previewDocument ?? "", messageID: nil) { _, _ in nil }
+                    MessageWebView(document: model.previewDocument ?? "", messageID: nil, loader: previewImageLoader)
                 }
             }
         }
         .frame(maxHeight: .infinity)
+    }
+
+    /// Serves the preview's `shide-cid:` images from this draft's inline images only.
+    private var previewImageLoader: CIDSchemeHandler.Loader {
+        let model: ComposeModel = self.model
+        return { _, cid in
+            await MainActor.run { model.inlineImage(cid: cid) }
+        }
     }
 
     /// Carry out a compose key.
@@ -110,7 +141,7 @@ struct ComposeWindow: View {
         case .ignored:
             return false
         case .close:
-            closeGuard.closeAfterConfirmation()
+            windowHandle.close()
             return true
         }
     }
@@ -193,30 +224,31 @@ struct ComposeBottomBar: View {
     /// Buttons, hint, actions.
     var body: some View {
         HStack(spacing: 4) {
-            IconButton(icon: .paperclip, title: "Attach", tooltip: "Attachments in compose are not built yet") {}
-                .disabled(true)
-            IconButton(icon: .image, title: "Inline image", tooltip: "Inline images are not built yet") {}
-                .disabled(true)
+            IconButton(icon: .paperclip, title: "Attach Files", tooltip: "Attach files (or drop them on the window)") {
+                ComposePanels.chooseFiles(imagesOnly: false) { urls in
+                    Task { await model.attach(urls: urls) }
+                }
+            }
+            IconButton(icon: .image, title: "Insert Image", tooltip: "Insert an image into the text (or paste one)") {
+                ComposePanels.chooseFiles(imagesOnly: true) { urls in
+                    Task { await model.insertInlineImages(urls: urls) }
+                }
+            }
             IconView(.markdown)
                 .padding(6)
                 .help("Write in Markdown; ⌘P shows the preview")
-            if let error = model.sendError {
-                Text(error)
-                    .font(Typography.caption)
-                    .tracking(Typography.captionTracking)
-                    .foregroundStyle(Palette.danger)
-                    .lineLimit(2)
-                    .padding(.leading, 6)
-            } else {
-                Text("Markdown · drafts are not saved yet")
-                    .font(Typography.caption)
-                    .tracking(Typography.captionTracking)
-                    .foregroundStyle(Palette.textTertiary)
-                    .padding(.leading, 6)
-            }
+            Text(hint.text)
+                .font(Typography.caption)
+                .tracking(Typography.captionTracking)
+                .foregroundStyle(hint.color)
+                .lineLimit(2)
+                .padding(.leading, 6)
             Spacer(minLength: 8)
             if model.phase == .sending {
                 ProgressView().controlSize(.small)
+            }
+            IconButton(icon: .trash, title: "Discard Draft", tooltip: "Discard this draft") {
+                model.isConfirmingDiscard = true
             }
             ShideButton(title: "Zen", shortcut: "⌘ .", kind: .ghost) {
                 model.toggleZen()
@@ -231,6 +263,22 @@ struct ComposeBottomBar: View {
         .padding(.horizontal, 16)
         .padding(.bottom, 12)
         .frame(height: 50)
+    }
+
+    /// The hint: the send error, a save error, an attachment note, or
+    /// "Markdown · paste or drop images into the text · Saved 09:51".
+    private var hint: (text: String, color: Color) {
+        if let error = model.sendError {
+            return (error, Palette.danger)
+        }
+        if let error = model.saveError {
+            return (error, Palette.danger)
+        }
+        if let note = model.attachmentNotice {
+            return (note, Palette.warning)
+        }
+        let base: String = "Markdown · paste or drop images into the text"
+        return (model.savedText.map { "\(base) · \($0)" } ?? base, Palette.textTertiary)
     }
 }
 

@@ -45,6 +45,16 @@ final class FakeMailService: MailService, @unchecked Sendable {
     private(set) var suggestionQueries: [String] = []
     /// Drafts received by `send`, in order.
     private(set) var sentDrafts: [DraftInfo] = []
+    /// The saved draft ids passed to `send`, in order.
+    private(set) var sentSavedDraftIDs: [Int64?] = []
+    /// Action id lists passed to `undoAll`, in order.
+    private(set) var undoAllCalls: [[Int64]] = []
+    /// Saved drafts by id.
+    private var savedDrafts: [Int64: (draft: DraftInfo, updatedAt: Int64)] = [:]
+    /// The next draft id.
+    private var nextDraftID: Int64 = 500
+    /// A clock for draft timestamps, advanced on every save.
+    private var draftClock: Int64 = 1_700_000_000
     /// Outbox ids passed to `cancelSend`.
     private(set) var cancelledSends: [Int64] = []
     /// Markdown received by `previewMarkdown`, in order.
@@ -189,7 +199,8 @@ final class FakeMailService: MailService, @unchecked Sendable {
             isRead: read,
             isStarred: false,
             snippet: [],
-            mailboxId: nil
+            mailboxId: nil,
+            threadCount: 1
         )
     }
 
@@ -355,7 +366,8 @@ final class FakeMailService: MailService, @unchecked Sendable {
                 bcc: [],
                 subject: "Re: \(row.subject)",
                 markdown: "\n\n> quoted \(messageId)",
-                inReplyTo: messageId
+                inReplyTo: messageId,
+                attachments: []
             )
         }
     }
@@ -370,15 +382,19 @@ final class FakeMailService: MailService, @unchecked Sendable {
         }
     }
 
-    /// See `MailService.send(draft:)`; fake, never sends. 
+    /// See `MailService.send(draft:savedDraftId:)`; fake, never sends. Deletes the saved draft.
     ///
     /// - Returns: A new outbox id.
-    func send(draft: DraftInfo) throws -> Int64 {
+    func send(draft: DraftInfo, savedDraftId: Int64?) throws -> Int64 {
         try recordThrowing("send") {
             if let sendError {
                 throw sendError
             }
             sentDrafts.append(draft)
+            sentSavedDraftIDs.append(savedDraftId)
+            if let savedDraftId {
+                savedDrafts[savedDraftId] = nil
+            }
             let id: Int64 = nextOutboxID
             nextOutboxID += 1
             let entry: OutboxEntry = OutboxEntry(id: id, subject: draft.subject, recipients: draft.to, status: .queued, error: nil)
@@ -453,7 +469,207 @@ final class FakeMailService: MailService, @unchecked Sendable {
         }
     }
 
+    /// See `MailService.mailboxConversations(mailboxId:offset:limit:)`.
+    ///
+    /// - Returns: One row per thread (its newest message in the mailbox).
+    func mailboxConversations(mailboxId: Int64, offset: UInt32, limit: UInt32) throws -> [MessageRow] {
+        record("mailboxConversations") {
+            let rows: [MessageRow] = conversationRows(contents[mailboxId] ?? [], mailbox: { _ in mailboxId })
+            return Self.window(rows, offset: offset, limit: limit)
+        }
+    }
+
+    /// See `MailService.smartConversations(kind:offset:limit:)`.
+    ///
+    /// - Returns: One row per thread of the smart mailbox.
+    func smartConversations(kind: SmartMailbox, offset: UInt32, limit: UInt32) throws -> [MessageRow] {
+        record("smartConversations") {
+            let rows: [MessageRow] = conversationRows(smartIDs(kind), mailbox: { self.mailboxContaining($0) })
+            return Self.window(rows, offset: offset, limit: limit)
+        }
+    }
+
+    /// See `MailService.threadMessages(threadId:)`.
+    ///
+    /// - Returns: The thread's messages, oldest first, each naming its mailbox.
+    func threadMessages(threadId: Int64) throws -> [MessageRow] {
+        record("threadMessages") {
+            messagesByID.values
+                .filter { $0.threadId == threadId && mailboxContaining($0.id) != nil }
+                .sorted { ($0.date ?? 0, $0.id) < ($1.date ?? 0, $1.id) }
+                .compactMap { row(id: $0.id, in: mailboxContaining($0.id)) }
+        }
+    }
+
+    /// See `MailService.archiveThread(mailboxId:threadId:)`.
+    ///
+    /// - Returns: One action id per message moved.
+    func archiveThread(mailboxId: Int64, threadId: Int64) throws -> [Int64] {
+        try recordThrowing("archiveThread") { try moveThread(mailboxId: mailboxId, threadId: threadId) }
+    }
+
+    /// See `MailService.trashThread(mailboxId:threadId:)`.
+    ///
+    /// - Returns: One action id per message moved.
+    func trashThread(mailboxId: Int64, threadId: Int64) throws -> [Int64] {
+        try recordThrowing("trashThread") { try moveThread(mailboxId: mailboxId, threadId: threadId) }
+    }
+
+    /// See `MailService.setThreadRead(mailboxId:threadId:read:)`.
+    ///
+    /// - Returns: The ids of actions that changed something.
+    func setThreadRead(mailboxId: Int64, threadId: Int64, read: Bool) throws -> [Int64] {
+        record("setThreadRead") {
+            threadIDs(in: mailboxId, threadId: threadId).compactMap { id in
+                changeFlag(id) { $0.isRead = read } read: { $0.isRead }
+            }
+        }
+    }
+
+    /// See `MailService.undoAll(actionIds:)`.
+    ///
+    /// - Returns: Whether every action was undone.
+    func undoAll(actionIds: [Int64]) throws -> Bool {
+        record("undoAll") {
+            undoAllCalls.append(actionIds)
+            var all: Bool = true
+            for id in actionIds.reversed() {
+                if let revert = undoActions.removeValue(forKey: id) {
+                    revert()
+                } else {
+                    all = false
+                }
+            }
+            return all
+        }
+    }
+
+    /// See `MailService.saveDraft(draftId:draft:)`.
+    ///
+    /// - Returns: The draft id (a new one the first time).
+    func saveDraft(draftId: Int64?, draft: DraftInfo) throws -> Int64 {
+        record("saveDraft") {
+            let id: Int64 = draftId ?? { nextDraftID += 1; return nextDraftID }()
+            draftClock += 60
+            savedDrafts[id] = (draft, draftClock)
+            return id
+        }
+    }
+
+    /// See `MailService.drafts()`.
+    ///
+    /// - Returns: Saved drafts, most recently edited first.
+    func drafts() throws -> [DraftEntry] {
+        record("drafts") {
+            savedDrafts
+                .sorted { $0.value.updatedAt > $1.value.updatedAt }
+                .map { id, saved in
+                    DraftEntry(
+                        id: id,
+                        accountId: saved.draft.accountId,
+                        to: saved.draft.to,
+                        subject: saved.draft.subject,
+                        preview: String(saved.draft.markdown.prefix(40)),
+                        updatedAt: saved.updatedAt
+                    )
+                }
+        }
+    }
+
+    /// See `MailService.loadDraft(draftId:)`.
+    ///
+    /// - Returns: The saved draft.
+    func loadDraft(draftId: Int64) throws -> DraftInfo {
+        try recordThrowing("loadDraft") {
+            guard let saved = savedDrafts[draftId] else {
+                throw ShideError.NotFound(message: "no draft \(draftId)")
+            }
+            return saved.draft
+        }
+    }
+
+    /// See `MailService.deleteDraft(draftId:)`.
+    ///
+    /// - Returns: Whether it existed.
+    func deleteDraft(draftId: Int64) throws -> Bool {
+        record("deleteDraft") { savedDrafts.removeValue(forKey: draftId) != nil }
+    }
+
+    /// A saved draft, for assertions.
+    ///
+    /// - Parameter id: The draft id.
+    /// - Returns: The draft, or `nil`.
+    func savedDraft(_ id: Int64) -> DraftInfo? {
+        locked { savedDrafts[id]?.draft }
+    }
+
+    /// The number of saved drafts.
+    var savedDraftCount: Int {
+        locked { savedDrafts.count }
+    }
+
+    /// Put messages in one conversation.
+    ///
+    /// - Parameters:
+    ///   - ids: The messages.
+    ///   - threadId: The thread.
+    func setThread(_ ids: [UInt64], threadId: Int64) {
+        locked {
+            for id in ids {
+                messagesByID[id]?.threadId = threadId
+            }
+        }
+    }
+
     // MARK: Helpers
+
+    /// One row per thread, in list order: the first (newest) message of each
+    /// thread, with the thread's count, any-unread and any-starred. Caller holds the lock.
+    ///
+    /// - Parameters:
+    ///   - ids: Message ids in list order.
+    ///   - mailbox: The mailbox each row names.
+    /// - Returns: The rows.
+    private func conversationRows(_ ids: [UInt64], mailbox: (UInt64) -> Int64?) -> [MessageRow] {
+        var order: [Int64] = []
+        var groups: [Int64: [MessageRow]] = [:]
+        for id in ids {
+            guard let message = messagesByID[id] else { continue }
+            if groups[message.threadId] == nil {
+                order.append(message.threadId)
+            }
+            groups[message.threadId, default: []].append(message)
+        }
+        return order.compactMap { thread in
+            guard let members = groups[thread], var head = members.first else { return nil }
+            head.mailboxId = mailbox(head.id)
+            head.threadCount = UInt32(members.count)
+            head.isRead = members.allSatisfy(\.isRead)
+            head.isStarred = members.contains(where: \.isStarred)
+            return head
+        }
+    }
+
+    /// The messages of a thread in a mailbox. Caller holds the lock.
+    ///
+    /// - Parameters:
+    ///   - mailboxId: The mailbox.
+    ///   - threadId: The thread.
+    /// - Returns: The message ids.
+    private func threadIDs(in mailboxId: Int64, threadId: Int64) -> [UInt64] {
+        (contents[mailboxId] ?? []).filter { messagesByID[$0]?.threadId == threadId }
+    }
+
+    /// Move a thread's messages out of a mailbox. Caller holds the lock.
+    ///
+    /// - Parameters:
+    ///   - mailboxId: The mailbox.
+    ///   - threadId: The thread.
+    /// - Returns: One action id per message.
+    /// - Throws: When a message is missing.
+    private func moveThread(mailboxId: Int64, threadId: Int64) throws -> [Int64] {
+        try threadIDs(in: mailboxId, threadId: threadId).map { try moveOut(mailboxId: mailboxId, messageId: $0) }
+    }
 
     /// The message ids a smart mailbox gathers. Caller holds the lock.
     ///
@@ -588,7 +804,7 @@ final class FakeMailService: MailService, @unchecked Sendable {
     ///   - offset: Ids to skip.
     ///   - limit: Ids to return at most.
     /// - Returns: The window.
-    private static func window(_ ids: [UInt64], offset: UInt32, limit: UInt32) -> [UInt64] {
+    private static func window<T>(_ ids: [T], offset: UInt32, limit: UInt32) -> [T] {
         let start: Int = min(Int(offset), ids.count)
         let end: Int = min(start + Int(limit), ids.count)
         return Array(ids[start..<end])

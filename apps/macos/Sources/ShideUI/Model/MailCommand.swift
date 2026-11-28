@@ -32,6 +32,10 @@ public enum MailCommand: CaseIterable, Equatable, Sendable {
     case replyAll
     /// Forward the open message (`f`); not built yet.
     case forward
+    /// Open the next message of the conversation (`n`).
+    case nextInThread
+    /// Open the previous message of the conversation (`p`).
+    case previousInThread
 
     /// The shortcut as shown to the user.
     public var shortcutLabel: String {
@@ -51,6 +55,8 @@ public enum MailCommand: CaseIterable, Equatable, Sendable {
         case .reply: return "R"
         case .replyAll: return "A"
         case .forward: return "F"
+        case .nextInThread: return "N"
+        case .previousInThread: return "P"
         }
     }
 }

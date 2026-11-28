@@ -157,7 +157,6 @@ final class ComposeTests: XCTestCase {
 
         XCTAssertEqual(outboxID, 100)
         XCTAssertEqual(draft.phase, .sent(outboxID: 100))
-        XCTAssertTrue(draft.canCloseWithoutAsking)
         XCTAssertEqual(service.sentDrafts.first?.to, ["anna@example.com", "bob@example.com"])
         XCTAssertEqual(service.sentDrafts.first?.subject, "Hello")
         XCTAssertEqual(model.undo.offer?.kind, .send(outboxID: 100, draftID: draft.id))
@@ -201,7 +200,7 @@ final class ComposeTests: XCTestCase {
         XCTAssertEqual(draft.phase, .editing)
         XCTAssertEqual(draft.sendError, "Could not send: no SMTP server")
         XCTAssertNil(model.undo.offer)
-        XCTAssertFalse(draft.canCloseWithoutAsking, "the changed draft still asks before closing")
+        XCTAssertTrue(draft.shouldSave, "the changed draft is kept as a draft when the window closes")
     }
 
     /// Malformed addresses or no recipients block sending with a visible error.
@@ -221,21 +220,23 @@ final class ComposeTests: XCTestCase {
         XCTAssertTrue(service.sentDrafts.isEmpty)
     }
 
-    /// Closing asks only when the draft changed; discarding then allows it.
-    func testCloseAsksOnlyForChangedDrafts() async throws {
-        let model: AppModel = await makeModel(makeService())
+    /// Discarding deletes the saved draft and the closed window is forgotten.
+    func testDiscardDeletesTheDraft() async throws {
+        let service: FakeMailService = makeService()
+        let model: AppModel = await makeModel(service)
         await model.perform(.compose)
         let draft: ComposeModel = try onlyDraft(model)
-        XCTAssertTrue(draft.requestClose())
-
         draft.setSubject("x")
-        XCTAssertFalse(draft.requestClose())
-        XCTAssertTrue(draft.isConfirmingDiscard)
-        draft.approveDiscard()
-        XCTAssertTrue(draft.requestClose())
+        await draft.saveNow()
+        XCTAssertEqual(service.savedDraftCount, 1)
+
+        await draft.discard()
+        XCTAssertEqual(service.savedDraftCount, 0)
+        await draft.windowDidClose()
+        XCTAssertEqual(service.savedDraftCount, 0, "a discarded draft is not saved on close")
 
         model.compose.windowClosed(draft.id)
-        XCTAssertNil(model.compose.model(for: draft.id), "a discarded draft is forgotten")
+        XCTAssertNil(model.compose.model(for: draft.id), "a closed draft is forgotten")
     }
 
     // MARK: Preview

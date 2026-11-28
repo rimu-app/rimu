@@ -26,11 +26,19 @@ extension AppModel {
     ///
     /// - Parameter all: Whether to reply to everyone.
     public func reply(all: Bool) async {
-        guard let row = list.selectedRow else {
+        guard let id = reader.replyTargetID ?? list.selectedRow?.id else {
             return
         }
+        await reply(to: id, all: all)
+    }
+
+    /// Open a compose window replying to one message of the conversation.
+    ///
+    /// - Parameters:
+    ///   - id: The message (its own reply button, or the newest expanded one).
+    ///   - all: Whether to reply to everyone.
+    public func reply(to id: UInt64, all: Bool) async {
         let service: MailService = self.service
-        let id: UInt64 = row.id
         do {
             let info: DraftInfo = try await Background.run { try service.replyDraft(messageId: id, replyAll: all) }
             openCompose(ComposeDraft(info: info), focus: .body)
@@ -39,20 +47,53 @@ extension AppModel {
         }
     }
 
+    /// Reload the saved drafts list off the main thread; keeps the old list on failure.
+    public func refreshDrafts() async {
+        let service: MailService = self.service
+        if let loaded = try? await Background.run({ try service.drafts() }) {
+            drafts = loaded
+        }
+    }
+
+    /// Reopen a saved draft: bring its window forward if it is open, else load
+    /// it and open a compose window that keeps saving to the same draft.
+    ///
+    /// - Parameter id: The draft id.
+    public func openSavedDraft(_ id: Int64) async {
+        if let open = compose.models.values.first(where: { $0.savedDraftID == id }) {
+            compose.requestWindow(open.id)
+            return
+        }
+        let service: MailService = self.service
+        do {
+            let info: DraftInfo = try await Background.run { try service.loadDraft(draftId: id) }
+            openCompose(ComposeDraft(info: info), focus: .body, savedDraftID: id)
+        } catch {
+            notice = "Could not open the draft: \(ErrorText.describe(error))"
+            await refreshDrafts()
+        }
+    }
+
     /// Register a draft and ask the view to open its window.
     ///
     /// - Parameters:
     ///   - draft: The starting draft.
     ///   - focus: Where the cursor starts.
-    func openCompose(_ draft: ComposeDraft, focus: ComposeFocus) {
+    ///   - savedDraftID: The saved draft it continues, if any.
+    func openCompose(_ draft: ComposeDraft, focus: ComposeFocus, savedDraftID: Int64? = nil) {
         let model: ComposeModel = ComposeModel(
             draft: draft,
             accounts: sidebar.accounts,
             initialFocus: focus,
             service: service,
             previewDebounce: previewDebounce,
-            suggestionDebounce: suggestionDebounce
+            suggestionDebounce: suggestionDebounce,
+            autosaveDelay: autosaveDelay,
+            savedDraftID: savedDraftID
         )
+        model.onDraftsChanged = { [weak self] in
+            Task { await self?.refreshDrafts() }
+        }
         model.onSent = { [weak self] model, outboxID in
             self?.handleSent(model, outboxID: outboxID)
         }
@@ -106,6 +147,8 @@ extension AppModel {
                 return
             }
             model.reopenAfterUndo()
+            // The core deleted the saved draft when the message was queued; save it again.
+            await model.saveNow(force: true)
             compose.requestWindow(draftID)
         } catch {
             notice = "Undo failed: \(ErrorText.describe(error))"

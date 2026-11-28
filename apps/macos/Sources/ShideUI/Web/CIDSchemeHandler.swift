@@ -4,12 +4,14 @@ import WebKit
 
 /// Serves `shide-cid:` inline images to the message web view.
 ///
-/// Each request is answered with the core's `inlineImage(messageId:contentId:)`
-/// for the message currently shown. Only `image/*` parts are served.
+/// Each request goes to the loader with the message currently shown (the
+/// reader asks the core's `inlineImage(messageId:contentId:)`) or, for a
+/// compose preview, with no message (the draft serves its own inline images).
+/// Only `image/*` parts are served.
 @MainActor
 public final class CIDSchemeHandler: NSObject, WKURLSchemeHandler {
-    /// Loads an inline image: (message id, content id) to image or `nil`; runs off the main thread.
-    public typealias Loader = @Sendable (UInt64, String) async throws -> InlineImage?
+    /// Loads an inline image: (message id or `nil` for a draft, content id) to image or `nil`.
+    public typealias Loader = @Sendable (UInt64?, String) async throws -> InlineImage?
 
     /// The message whose images are served; set before each document load.
     public var messageID: UInt64?
@@ -36,11 +38,7 @@ public final class CIDSchemeHandler: NSObject, WKURLSchemeHandler {
             urlSchemeTask.didFailWithError(URLError(.badURL))
             return
         }
-        guard let messageID else {
-            // A compose preview has no message, so it has no inline images.
-            urlSchemeTask.didFailWithError(URLError(.fileDoesNotExist))
-            return
-        }
+        let messageID: UInt64? = self.messageID
         let key: ObjectIdentifier = ObjectIdentifier(urlSchemeTask)
         activeTasks.insert(key)
         let loader: Loader = self.loader

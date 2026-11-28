@@ -3,12 +3,20 @@ import Observation
 
 /// An action the user can still take back.
 public struct UndoOffer: Equatable, Sendable {
+    /// The core actions behind an offer.
+    public enum Actions: Equatable, Sendable {
+        /// One action on one message; undone with `undo(actionId:)`.
+        case single(Int64)
+        /// The actions of a whole conversation; undone together with `undoAll(actionIds:)`.
+        case group([Int64])
+    }
+
     /// What was done; decides how it is undone and how the UI restores its state.
     public enum Kind: Equatable, Sendable {
-        /// The message left the mailbox (archive or trash); undone with `undo(actionId:)`.
-        case move(actionID: Int64, messageID: UInt64)
-        /// A flag changed (star, read state); undone with `undo(actionId:)`.
-        case flag(actionID: Int64, messageID: UInt64)
+        /// Messages left the mailbox (archive or trash).
+        case move(Actions, messageID: UInt64)
+        /// A flag changed (star, read state).
+        case flag(Actions, messageID: UInt64)
         /// A message was queued for sending; undone with `cancelSend(outboxId:)`.
         case send(outboxID: Int64, draftID: UUID)
     }

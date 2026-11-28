@@ -50,8 +50,9 @@ struct MessageFromRow: View {
                 .font(Typography.caption)
                 .tracking(Typography.captionTracking)
                 .foregroundStyle(Palette.textTertiary)
-            IconButton(icon: .reply, title: "Reply", tooltip: "Reply (R)") {
-                Task { await model.perform(.reply) }
+            IconButton(icon: .reply, title: "Reply", tooltip: "Reply to this message") {
+                let id: UInt64 = row.id
+                Task { await model.reply(to: id, all: false) }
             }
         }
     }

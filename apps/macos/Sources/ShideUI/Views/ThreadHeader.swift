@@ -2,12 +2,14 @@ import ShideCore
 import SwiftUI
 
 /// The Figma "Thread header": the subject (Title, tracking -0.2), a meta line
-/// (account dot, account and mailbox) and the thread actions at right.
+/// (account dot, account, mailbox and "N messages") and the thread actions at right.
 struct ThreadHeader: View {
     /// The main window model.
     let model: AppModel
-    /// The open message.
+    /// The open list row.
     let row: MessageRow
+    /// Messages in the conversation shown.
+    var messageCount: Int = 1
 
     /// Title block and actions, 16 apart, with 16 below.
     var body: some View {
@@ -44,11 +46,12 @@ struct ThreadHeader: View {
             return nil
         }
         let name: String = MailboxOrdering.displayName(of: mailbox)
+        let count: String = messageCount > 1 ? " · \(messageCount) messages" : ""
         guard let account = model.sidebar.account(owning: mailboxID) else {
-            return name
+            return name + count
         }
         let accountName: String = account.displayName.isEmpty ? account.email : account.displayName
-        return "\(accountName) · \(name)"
+        return "\(accountName) · \(name)\(count)"
     }
 
     /// The account's sidebar position for the dot.

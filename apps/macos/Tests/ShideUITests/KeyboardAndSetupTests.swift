@@ -69,9 +69,9 @@ final class KeyboardAndSetupTests: XCTestCase {
     /// A newer offer replaces an older one; take() hands it over once.
     func testUndoModelReplacesAndTakes() {
         let undo: UndoModel = UndoModel(window: .seconds(60))
-        undo.present(UndoOffer(kind: .move(actionID: 1, messageID: 1), label: "Archived"))
-        undo.present(UndoOffer(kind: .flag(actionID: 2, messageID: 2), label: "Starred"))
-        XCTAssertEqual(undo.offer?.kind, .flag(actionID: 2, messageID: 2))
+        undo.present(UndoOffer(kind: .move(.single(1), messageID: 1), label: "Archived"))
+        undo.present(UndoOffer(kind: .flag(.single(2), messageID: 2), label: "Starred"))
+        XCTAssertEqual(undo.offer?.kind, .flag(.single(2), messageID: 2))
         XCTAssertEqual(undo.take()?.messageID, 2)
         XCTAssertNil(undo.take())
     }

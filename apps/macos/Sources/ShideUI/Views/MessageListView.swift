@@ -30,7 +30,7 @@ struct MessageListView: View {
         let list: MessageListModel = model.list
         if model.sidebar.hasLoaded && model.sidebar.sections.isEmpty && model.sidebar.loadError == nil {
             EmptyStateView(icon: .user, title: "No accounts yet", message: "Add an account with the `shide` CLI for now.")
-        } else if list.rows.isEmpty && !list.isLoading && list.loadError == nil {
+        } else if list.rows.isEmpty && !list.isLoading && list.loadError == nil && localDrafts.isEmpty {
             emptyState
         } else {
             rows
@@ -43,6 +43,15 @@ struct MessageListView: View {
         return ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
+                    if !localDrafts.isEmpty {
+                        groupHeader("Local drafts")
+                        ForEach(localDrafts, id: \.id) { draft in
+                            DraftRowView(draft: draft) {
+                                let id: Int64 = draft.id
+                                Task { await model.openSavedDraft(id) }
+                            }
+                        }
+                    }
                     ForEach(MessageGroup.group(model.list.rows)) { group in
                         groupHeader(group.title)
                         ForEach(group.rows, id: \.id) { row in
@@ -82,6 +91,11 @@ struct MessageListView: View {
                 proxy.scrollTo(id)
             }
         }
+    }
+
+    /// Saved local drafts, shown first when the Drafts smart mailbox is selected.
+    private var localDrafts: [DraftEntry] {
+        model.sidebar.selection == .smart(.drafts) ? model.drafts : []
     }
 
     /// The Figma group header: Section style, padding 12 top, 6 bottom, 12 left.

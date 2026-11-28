@@ -2,39 +2,81 @@ import Foundation
 import Observation
 import ShideCore
 
+/// The rendering state of one message body.
+public enum BodyState: Equatable, Sendable {
+    /// Not rendered (collapsed and never opened).
+    case notLoaded
+    /// Being rendered.
+    case loading
+    /// Rendered.
+    case loaded(RenderedBody)
+    /// Rendering failed, with a short reason.
+    case failed(String)
+}
+
+/// One message of the open conversation.
+public struct ThreadMessage: Equatable, Identifiable, Sendable {
+    /// The message.
+    public var message: MessageRow
+    /// Whether it is expanded (body shown) or a one-line row.
+    public var isExpanded: Bool
+    /// Its body.
+    public var body: BodyState
+    /// Its header details, once loaded.
+    public var details: MessageDetailsInfo?
+
+    /// The message id.
+    public var id: UInt64 { message.id }
+}
+
 /// What the reading pane shows.
 public enum ReaderState: Equatable, Sendable {
     /// No message selected.
     case empty
-    /// The body is being rendered.
+    /// The conversation is being loaded; the list row is shown meanwhile.
     case loading(MessageRow)
-    /// The body is ready.
-    case loaded(MessageRow, RenderedBody)
-    /// Rendering failed, with a short reason.
+    /// The conversation (or a single message), oldest first, for a list row.
+    case thread(MessageRow, [ThreadMessage])
+    /// Loading failed, with a short reason.
     case failed(MessageRow, String)
 
-    /// The message shown, if any.
+    /// The list row shown, if any.
     public var row: MessageRow? {
         switch self {
         case .empty:
             return nil
-        case .loading(let row), .loaded(let row, _), .failed(let row, _):
+        case .loading(let row), .thread(let row, _), .failed(let row, _):
             return row
+        }
+    }
+
+    /// The messages, oldest first; empty unless a thread is shown.
+    public var messages: [ThreadMessage] {
+        switch self {
+        case .thread(_, let messages):
+            return messages
+        case .empty, .loading, .failed:
+            return []
         }
     }
 }
 
-/// Renders the open message and remembers which messages may load remote content.
+/// The open conversation: which messages are expanded, their rendered bodies
+/// and details, and which may load remote content.
+///
+/// Opening shows earlier messages collapsed and expands one: the first unread
+/// message if any is unread, else the newest. Expanding renders lazily. Each
+/// call that expands messages returns them, so the caller can mark exactly
+/// those read.
 @MainActor
 @Observable
 public final class ReaderModel {
     /// What the pane shows.
     public private(set) var state: ReaderState = .empty
+    /// The message `n`/`p` move from and replies go to.
+    public private(set) var focusedID: UInt64?
     /// Messages the user allowed to load remote content, this session only.
     public private(set) var remoteAllowed: Set<UInt64> = []
-    /// Header details (people, attachments) of the shown message, once loaded;
-    /// `nil` while loading or when they could not be read.
-    public private(set) var details: MessageDetailsInfo?
 
     /// The mail core.
     @ObservationIgnored private let service: MailService
@@ -50,39 +92,147 @@ public final class ReaderModel {
     public var inlineImageLoader: CIDSchemeHandler.Loader {
         let service: MailService = self.service
         return { messageID, contentID in
-            try await Background.run { try service.inlineImage(messageId: messageID, contentId: contentID) }
+            // A message view always has a message; without one there is nothing to serve.
+            guard let messageID else {
+                return nil
+            }
+            return try await Background.run { try service.inlineImage(messageId: messageID, contentId: contentID) }
         }
     }
 
-    /// Render a message and show it; a later call wins over an earlier one.
+    /// Header details of the focused message, once loaded.
+    public var details: MessageDetailsInfo? {
+        state.messages.first { $0.id == focusedID }?.details
+    }
+
+    /// The message replies go to: the newest expanded message.
+    public var replyTargetID: UInt64? {
+        state.messages.last { $0.isExpanded }?.id ?? state.row?.id
+    }
+
+    /// Open a list row: load its conversation (when `conversation` and it has
+    /// more than one message) and expand the first unread or the newest message.
     ///
-    /// - Parameter row: The message.
-    public func show(_ row: MessageRow) async {
+    /// - Parameters:
+    ///   - row: The list row.
+    ///   - conversation: Whether the row stands for a conversation.
+    /// - Returns: The messages expanded (to be marked read).
+    @discardableResult
+    public func show(_ row: MessageRow, conversation: Bool) async -> [MessageRow] {
         state = .loading(row)
-        details = nil
-        await render(row, withDetails: true)
-    }
-
-    /// Allow remote content for the shown message and render it again.
-    public func loadRemoteContent() async {
-        guard let row = state.row else {
-            return
+        focusedID = nil
+        var messages: [MessageRow] = [row]
+        if conversation && row.threadCount > 1 {
+            let service: MailService = self.service
+            let threadID: Int64 = row.threadId
+            if let loaded = try? await Background.run({ try service.threadMessages(threadId: threadID) }), !loaded.isEmpty {
+                messages = loaded
+            }
+            guard state.row?.id == row.id else {
+                return []
+            }
         }
-        remoteAllowed.insert(row.id)
-        await render(row, withDetails: false)
+        let target: MessageRow = messages.first { !$0.isRead } ?? messages[messages.count - 1]
+        state = .thread(row, messages.map { ThreadMessage(message: $0, isExpanded: false, body: .notLoaded) })
+        return await expand(target.id)
     }
 
-    /// Update the header data (flags) of the shown message without re-rendering.
+    /// Expand a message (rendering it if needed) and focus it.
     ///
-    /// - Parameter row: The fresh row; ignored when another message is shown.
+    /// - Parameter id: The message.
+    /// - Returns: The message if it was newly expanded, else nothing.
+    @discardableResult
+    public func expand(_ id: UInt64) async -> [MessageRow] {
+        guard let index = state.messages.firstIndex(where: { $0.id == id }) else {
+            return []
+        }
+        focusedID = id
+        let wasExpanded: Bool = state.messages[index].isExpanded
+        update(id) { $0.isExpanded = true }
+        if case .notLoaded = state.messages[index].body {
+            await render(id, withDetails: true)
+        }
+        return wasExpanded ? [] : state.messages.filter { $0.id == id }.map(\.message)
+    }
+
+    /// Expand a collapsed message, or collapse an expanded one (a click on its header).
+    ///
+    /// - Parameter id: The message.
+    /// - Returns: The message if it was newly expanded.
+    @discardableResult
+    public func toggle(_ id: UInt64) async -> [MessageRow] {
+        guard let message = state.messages.first(where: { $0.id == id }) else {
+            return []
+        }
+        if message.isExpanded {
+            update(id) { $0.isExpanded = false }
+            if focusedID == id {
+                focusedID = state.messages.last { $0.isExpanded }?.id
+            }
+            return []
+        }
+        return await expand(id)
+    }
+
+    /// Move the focus to the next or previous message of the thread (`n`/`p`),
+    /// expanding it; stops at the ends.
+    ///
+    /// - Parameter delta: Steps; positive moves to newer messages.
+    /// - Returns: The message if it was newly expanded.
+    @discardableResult
+    public func focus(by delta: Int) async -> [MessageRow] {
+        let messages: [ThreadMessage] = state.messages
+        guard !messages.isEmpty else {
+            return []
+        }
+        let current: Int = messages.firstIndex { $0.id == focusedID } ?? (messages.count - 1)
+        let target: Int = min(max(current + delta, 0), messages.count - 1)
+        guard target != current || focusedID == nil else {
+            return []
+        }
+        return await expand(messages[target].id)
+    }
+
+    /// Allow remote content for one message and render it again.
+    ///
+    /// - Parameter id: The message.
+    public func loadRemoteContent(for id: UInt64) async {
+        remoteAllowed.insert(id)
+        await render(id, withDetails: false)
+    }
+
+    /// Record that messages were marked read (or unread).
+    ///
+    /// - Parameters:
+    ///   - ids: The messages.
+    ///   - read: The new state.
+    public func setRead(_ ids: [UInt64], read: Bool) {
+        for id in ids {
+            update(id) { $0.message.isRead = read }
+        }
+    }
+
+    /// Whether every message of the shown conversation is read.
+    public var allRead: Bool {
+        state.messages.allSatisfy(\.message.isRead)
+    }
+
+    /// Update the list row (flags) shown without re-rendering; the matching
+    /// message takes the row's star.
+    ///
+    /// - Parameter row: The fresh list row; ignored when another row is shown.
     public func refresh(_ row: MessageRow) {
         switch state {
         case .empty:
             return
         case .loading(let current):
             if current.id == row.id { state = .loading(row) }
-        case .loaded(let current, let body):
-            if current.id == row.id { state = .loaded(row, body) }
+        case .thread(let current, var messages):
+            guard current.id == row.id else { return }
+            if let index = messages.firstIndex(where: { $0.id == row.id }) {
+                messages[index].message.isStarred = row.isStarred
+            }
+            state = .thread(row, messages)
         case .failed(let current, let reason):
             if current.id == row.id { state = .failed(row, reason) }
         }
@@ -91,37 +241,54 @@ public final class ReaderModel {
     /// Show nothing.
     public func clear() {
         state = .empty
-        details = nil
+        focusedID = nil
+    }
+
+    /// Change one message of the shown thread.
+    ///
+    /// - Parameters:
+    ///   - id: The message.
+    ///   - change: The change.
+    private func update(_ id: UInt64, _ change: (inout ThreadMessage) -> Void) {
+        guard case .thread(let row, var messages) = state, let index = messages.firstIndex(where: { $0.id == id }) else {
+            return
+        }
+        change(&messages[index])
+        state = .thread(row, messages)
     }
 
     /// Render a message (and load its details) off the main thread and publish
-    /// the result if it is still wanted. A details failure does not fail the body.
+    /// the result if the same conversation is still shown. A details failure
+    /// does not fail the body.
     ///
     /// - Parameters:
-    ///   - row: The message.
+    ///   - id: The message.
     ///   - withDetails: Whether to load the header details too.
-    private func render(_ row: MessageRow, withDetails: Bool) async {
+    private func render(_ id: UInt64, withDetails: Bool) async {
         let service: MailService = self.service
-        let allowRemote: Bool = remoteAllowed.contains(row.id)
-        let id: UInt64 = row.id
+        let allowRemote: Bool = remoteAllowed.contains(id)
+        let shownRow: UInt64? = state.row?.id
+        update(id) { $0.body = .loading }
         do {
-            let (body, loadedDetails): (RenderedBody, MessageDetailsInfo?) = try await Background.run {
+            let (body, details): (RenderedBody, MessageDetailsInfo?) = try await Background.run {
                 let body: RenderedBody = try service.renderMessage(messageId: id, allowRemote: allowRemote)
                 let details: MessageDetailsInfo? = withDetails ? try? service.messageDetails(messageId: id) : nil
                 return (body, details)
             }
-            guard state.row?.id == id else {
+            guard state.row?.id == shownRow else {
                 return
             }
-            if withDetails {
-                details = loadedDetails
+            update(id) { message in
+                message.body = .loaded(body)
+                if withDetails {
+                    message.details = details
+                }
             }
-            state = .loaded(state.row ?? row, body)
         } catch {
-            guard state.row?.id == id else {
+            guard state.row?.id == shownRow else {
                 return
             }
-            state = .failed(state.row ?? row, ErrorText.describe(error))
+            update(id) { $0.body = .failed(ErrorText.describe(error)) }
         }
     }
 }

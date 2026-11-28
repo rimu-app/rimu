@@ -50,6 +50,8 @@ public final class AppModel {
     public private(set) var searchText: String = ""
     /// A short transient message (an action failed, undo came too late).
     public internal(set) var notice: String?
+    /// Locally saved drafts, most recently edited first (listed under Drafts).
+    public internal(set) var drafts: [DraftEntry] = []
     /// The attachment file Quick Look shows; `nil` when the panel is closed.
     public var quickLookURL: URL?
     /// A pending focus move for the view; cleared by `focusRequestHandled()`.
@@ -69,6 +71,8 @@ public final class AppModel {
     @ObservationIgnored let previewDebounce: Duration
     /// Debounce of recipient suggestions.
     @ObservationIgnored let suggestionDebounce: Duration
+    /// Delay between the last compose edit and the autosave.
+    @ObservationIgnored let autosaveDelay: Duration
     /// Where attachments are written for Quick Look and Open.
     @ObservationIgnored let attachmentSession: AttachmentSession
     /// Opens a file with its default app (injected for tests).
@@ -87,6 +91,7 @@ public final class AppModel {
     ///   - sendSyncDelay: Wait after a send before syncing it out.
     ///   - previewDebounce: Debounce of compose previews.
     ///   - suggestionDebounce: Debounce of recipient suggestions.
+    ///   - autosaveDelay: Delay between the last compose edit and the autosave.
     ///   - attachmentSession: Where attachments are written for Quick Look and Open.
     ///   - openFile: Opens a file with its default app.
     public init(
@@ -98,10 +103,12 @@ public final class AppModel {
         sendSyncDelay: Duration = AppModel.defaultSendSyncDelay,
         previewDebounce: Duration = ComposeModel.defaultPreviewDebounce,
         suggestionDebounce: Duration = RecipientSuggester.defaultDebounce,
+        autosaveDelay: Duration = ComposeModel.defaultAutosaveDelay,
         attachmentSession: AttachmentSession = .shared,
         openFile: @escaping @MainActor (URL) -> Void = { NSWorkspace.shared.open($0) }
     ) {
         self.suggestionDebounce = suggestionDebounce
+        self.autosaveDelay = autosaveDelay
         self.attachmentSession = attachmentSession
         self.openFile = openFile
         self.service = service
@@ -126,6 +133,7 @@ public final class AppModel {
             await select(selection)
         }
         await outbox.refresh(accounts: sidebar.accounts)
+        await refreshDrafts()
     }
 
     /// Load the initial state, sync once, and sync again every five minutes.
@@ -256,13 +264,17 @@ public final class AppModel {
         case .previous:
             await step(by: -1)
         case .archive:
-            await move(label: "Archived") { service, mailbox, message in
-                try service.archive(mailboxId: mailbox, messageId: message)
-            }
+            await move(
+                label: "Archived",
+                message: { service, mailbox, message in try service.archive(mailboxId: mailbox, messageId: message) },
+                thread: { service, mailbox, thread in try service.archiveThread(mailboxId: mailbox, threadId: thread) }
+            )
         case .trash:
-            await move(label: "Moved to Trash") { service, mailbox, message in
-                try service.trash(mailboxId: mailbox, messageId: message)
-            }
+            await move(
+                label: "Moved to Trash",
+                message: { service, mailbox, message in try service.trash(mailboxId: mailbox, messageId: message) },
+                thread: { service, mailbox, thread in try service.trashThread(mailboxId: mailbox, threadId: thread) }
+            )
         case .toggleStar:
             guard let row = list.selectedRow else { return }
             let starred: Bool = !row.isStarred
@@ -271,13 +283,13 @@ public final class AppModel {
                 try service.setStarred(mailboxId: mailbox, messageId: message, starred: starred)
             }
         case .markUnread:
-            await setFlag(label: "Marked unread", change: { $0.isRead = false }) { service, mailbox, message in
-                try service.setRead(mailboxId: mailbox, messageId: message, read: false)
-            }
+            await setRead(false)
         case .markRead:
-            await setFlag(label: "Marked read", change: { $0.isRead = true }) { service, mailbox, message in
-                try service.setRead(mailboxId: mailbox, messageId: message, read: true)
-            }
+            await setRead(true)
+        case .nextInThread:
+            await markExpandedRead(await reader.focus(by: 1))
+        case .previousInThread:
+            await markExpandedRead(await reader.focus(by: -1))
         case .focusSearch:
             focusRequest = .search
         case .clearSearch:
@@ -305,7 +317,8 @@ public final class AppModel {
         switch command {
         case .archive, .trash, .toggleStar, .markUnread, .markRead:
             return true
-        case .next, .previous, .focusSearch, .clearSearch, .undo, .sync, .compose, .reply, .replyAll, .forward:
+        case .next, .previous, .focusSearch, .clearSearch, .undo, .sync, .compose, .reply, .replyAll, .forward,
+            .nextInThread, .previousInThread:
             return false
         }
     }
@@ -334,6 +347,8 @@ public final class AppModel {
             return list.selectedRow != nil
         case .forward:
             return false
+        case .nextInThread, .previousInThread:
+            return reader.state.messages.count > 1
         }
     }
 
@@ -349,11 +364,16 @@ public final class AppModel {
 
     // MARK: Private
 
-    /// Select and render a message, optionally marking it read.
+    /// Select a list row and open it in the reader: its conversation (in
+    /// mailbox lists) with one message expanded, or the single message (search).
+    ///
+    /// Mark-read rule: only messages the reader expands are marked read (the
+    /// first unread one when opening, later any message expanded by a click or
+    /// `n`/`p`); the row reads as read once every message of the thread is.
     ///
     /// - Parameters:
-    ///   - id: The message, or `nil` to close the reader.
-    ///   - markRead: Whether to mark an unread message read (only in a mailbox).
+    ///   - id: The row, or `nil` to close the reader.
+    ///   - markRead: Whether to mark the expanded messages read.
     func show(_ id: UInt64?, markRead: Bool) async {
         list.select(id)
         guard let id, let row = list.selectedRow else {
@@ -361,32 +381,62 @@ public final class AppModel {
             return
         }
         notice = nil
-        // The core changes flags through a mailbox; rows without one stay as they are.
-        let shouldMarkRead: Bool = markRead && !row.isRead && row.mailboxId != nil
-        if shouldMarkRead {
-            list.update(id) { $0.isRead = true }
-        }
-        await reader.show(list.selectedRow ?? row)
-        if shouldMarkRead, let mailbox = row.mailboxId {
-            await markReadQuietly(mailbox: mailbox, message: id)
+        let expanded: [MessageRow] = await reader.show(row, conversation: list.showsConversations)
+        if markRead {
+            await markExpandedRead(expanded)
         }
         await list.loadMoreIfNeeded(near: id)
     }
 
-    /// Mark a message read in the core without an undo offer; reverts the row on failure.
+    /// Expand a message of the open conversation (a click on a collapsed row) and mark it read.
     ///
-    /// - Parameters:
-    ///   - mailbox: The mailbox it is viewed in.
-    ///   - message: The message.
-    private func markReadQuietly(mailbox: Int64, message: UInt64) async {
+    /// - Parameter id: The message.
+    public func expandMessage(_ id: UInt64) async {
+        await markExpandedRead(await reader.expand(id))
+    }
+
+    /// Expand or collapse a message of the open conversation (a click on its header).
+    ///
+    /// - Parameter id: The message.
+    public func toggleMessage(_ id: UInt64) async {
+        await markExpandedRead(await reader.toggle(id))
+    }
+
+    /// Mark newly expanded unread messages read, without undo offers, and
+    /// update the list row.
+    ///
+    /// - Parameter messages: The messages the reader expanded.
+    func markExpandedRead(_ messages: [MessageRow]) async {
+        let unread: [MessageRow] = messages.filter { !$0.isRead && $0.mailboxId != nil }
+        guard !unread.isEmpty else {
+            return
+        }
         let service: MailService = self.service
+        let targets: [(Int64, UInt64)] = unread.compactMap { row in row.mailboxId.map { ($0, row.id) } }
+        let ids: [UInt64] = unread.map(\.id)
+        reader.setRead(ids, read: true)
+        updateRowReadState()
         do {
-            _ = try await Background.run { try service.setRead(mailboxId: mailbox, messageId: message, read: true) }
+            try await Background.run {
+                for (mailbox, message) in targets {
+                    _ = try service.setRead(mailboxId: mailbox, messageId: message, read: true)
+                }
+            }
             await sidebar.load()
         } catch {
-            list.update(message) { $0.isRead = false }
+            reader.setRead(ids, read: false)
+            updateRowReadState()
             notice = "Could not mark as read: \(ErrorText.describe(error))"
         }
+    }
+
+    /// The selected row reads as read when every message the reader holds is read.
+    private func updateRowReadState() {
+        guard let id = list.selectedID, reader.state.row?.id == id else {
+            return
+        }
+        let allRead: Bool = reader.allRead
+        list.update(id) { $0.isRead = allRead }
     }
 
     /// Move the selection by `delta` rows and open the new row.
@@ -399,26 +449,35 @@ public final class AppModel {
         await open(target)
     }
 
-    /// Run a move action (archive, trash) on the open message, through the
-    /// row's own mailbox. The row leaves the list in mailboxes and in search
-    /// results alike, and the next row opens.
+    /// Run a move action (archive, trash) on the selected row, through the
+    /// row's own mailbox: the whole conversation in mailbox lists (one undo
+    /// for all its messages), the single message in search results. The row
+    /// leaves the list and the next row opens.
     ///
     /// - Parameters:
     ///   - label: The undo bar label.
-    ///   - action: The bridge call; receives the service, mailbox and message ids.
+    ///   - message: The per-message bridge call (service, mailbox, message) to an action id.
+    ///   - thread: The per-thread bridge call (service, mailbox, thread) to action ids.
     private func move(
         label: String,
-        action: @escaping @Sendable (MailService, Int64, UInt64) throws -> Int64
+        message: @escaping @Sendable (MailService, Int64, UInt64) throws -> Int64,
+        thread: @escaping @Sendable (MailService, Int64, Int64) throws -> [Int64]
     ) async {
         guard let row = list.selectedRow, let mailbox = row.mailboxId else {
             return
         }
         let service: MailService = self.service
         let id: UInt64 = row.id
+        let threadID: Int64 = row.threadId
+        let wholeThread: Bool = list.showsConversations
         do {
-            let actionID: Int64 = try await Background.run { try action(service, mailbox, id) }
+            let actions: UndoOffer.Actions = try await Background.run {
+                wholeThread
+                    ? .group(try thread(service, mailbox, threadID))
+                    : .single(try message(service, mailbox, id))
+            }
             let next: UInt64? = list.remove(id)
-            undo.present(UndoOffer(kind: .move(actionID: actionID, messageID: id), label: label))
+            undo.present(UndoOffer(kind: .move(actions, messageID: id), label: label))
             await show(next, markRead: true)
             await sidebar.load()
         } catch {
@@ -426,7 +485,7 @@ public final class AppModel {
         }
     }
 
-    /// Run a flag action on the open message and update its row.
+    /// Star or unstar the selected row's newest message.
     ///
     /// - Parameters:
     ///   - label: The undo bar label.
@@ -449,7 +508,41 @@ public final class AppModel {
                 reader.refresh(updated)
             }
             if let actionID {
-                undo.present(UndoOffer(kind: .flag(actionID: actionID, messageID: id), label: label))
+                undo.present(UndoOffer(kind: .flag(.single(actionID), messageID: id), label: label))
+            }
+            await sidebar.load()
+        } catch {
+            notice = "\(label) failed: \(ErrorText.describe(error))"
+        }
+    }
+
+    /// Mark the selected row read or unread: the whole conversation in mailbox
+    /// lists (`setThreadRead`, one undo), the single message in search results.
+    ///
+    /// - Parameter read: The wanted state.
+    private func setRead(_ read: Bool) async {
+        guard let row = list.selectedRow, let mailbox = row.mailboxId else {
+            return
+        }
+        let service: MailService = self.service
+        let id: UInt64 = row.id
+        let threadID: Int64 = row.threadId
+        let wholeThread: Bool = list.showsConversations
+        let label: String = read ? "Marked read" : "Marked unread"
+        do {
+            let actions: UndoOffer.Actions? = try await Background.run {
+                if wholeThread {
+                    let ids: [Int64] = try service.setThreadRead(mailboxId: mailbox, threadId: threadID, read: read)
+                    return ids.isEmpty ? nil : .group(ids)
+                }
+                return try service.setRead(mailboxId: mailbox, messageId: id, read: read).map { .single($0) }
+            }
+            list.update(id) { $0.isRead = read }
+            if reader.state.row?.id == id {
+                reader.setRead(reader.state.messages.map(\.id), read: read)
+            }
+            if let actions {
+                undo.present(UndoOffer(kind: .flag(actions, messageID: id), label: label))
             }
             await sidebar.load()
         } catch {
@@ -464,25 +557,33 @@ public final class AppModel {
             return
         }
         switch offer.kind {
-        case .move(let actionID, let messageID):
-            await undoAction(actionID, messageID: messageID, reselect: true)
-        case .flag(let actionID, let messageID):
-            await undoAction(actionID, messageID: messageID, reselect: false)
+        case .move(let actions, let messageID):
+            await undoAction(actions, messageID: messageID, reselect: true)
+        case .flag(let actions, let messageID):
+            await undoAction(actions, messageID: messageID, reselect: false)
         case .send(let outboxID, let draftID):
             await undoSend(outboxID: outboxID, draftID: draftID)
         }
     }
 
-    /// Undo a queued move or flag change.
+    /// Undo queued moves or flag changes: one with `undo`, a conversation's
+    /// with a single `undoAll`.
     ///
     /// - Parameters:
-    ///   - actionID: The core's action id.
-    ///   - messageID: The message it changed.
-    ///   - reselect: Whether to open the message again (it came back to the list).
-    private func undoAction(_ actionID: Int64, messageID: UInt64, reselect: Bool) async {
+    ///   - actions: The core's actions.
+    ///   - messageID: The row it changed.
+    ///   - reselect: Whether to open the row again (it came back to the list).
+    private func undoAction(_ actions: UndoOffer.Actions, messageID: UInt64, reselect: Bool) async {
         let service: MailService = self.service
         do {
-            let undone: Bool = try await Background.run { try service.undo(actionId: actionID) }
+            let undone: Bool = try await Background.run {
+                switch actions {
+                case .single(let id):
+                    return try service.undo(actionId: id)
+                case .group(let ids):
+                    return try service.undoAll(actionIds: ids)
+                }
+            }
             guard undone else {
                 notice = "Too late to undo: the change already reached the server."
                 return

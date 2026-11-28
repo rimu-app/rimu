@@ -28,6 +28,8 @@ public enum KeyboardMap {
         case "r": return .reply
         case "a": return .replyAll
         case "f": return .forward
+        case "n": return .nextInThread
+        case "p": return .previousInThread
         case "/": return .focusSearch
         case escape: return .clearSearch
         default:

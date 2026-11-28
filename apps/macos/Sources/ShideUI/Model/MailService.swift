@@ -137,10 +137,12 @@ public protocol MailService: AnyObject, Sendable {
 
     /// Queue a message for sending; the next sync after the undo window sends it.
     ///
-    /// - Parameter draft: The message.
+    /// - Parameters:
+    ///   - draft: The message.
+    ///   - savedDraftId: Its saved draft, deleted once queued; `nil` if never saved.
     /// - Returns: The outbox id for `cancelSend(outboxId:)`.
     /// - Throws: `ShideError.Invalid` for a draft the core refuses, others on failure.
-    func send(draft: DraftInfo) throws -> Int64
+    func send(draft: DraftInfo, savedDraftId: Int64?) throws -> Int64
 
     /// Take a message back out of the outbox.
     ///
@@ -191,4 +193,95 @@ public protocol MailService: AnyObject, Sendable {
     /// - Returns: The suggestions.
     /// - Throws: `ShideError` when the store fails.
     func suggestRecipients(typed: String, limit: UInt32) throws -> [Person]
+
+    /// One window of a mailbox's conversations, newest first: one row per thread.
+    ///
+    /// - Parameters:
+    ///   - mailboxId: The mailbox.
+    ///   - offset: Rows to skip.
+    ///   - limit: Rows to return at most.
+    /// - Returns: The rows; `threadCount` is the thread's messages in the mailbox.
+    /// - Throws: `ShideError` when the store fails.
+    func mailboxConversations(mailboxId: Int64, offset: UInt32, limit: UInt32) throws -> [MessageRow]
+
+    /// One window of a smart mailbox's conversations, newest first.
+    ///
+    /// - Parameters:
+    ///   - kind: The smart mailbox.
+    ///   - offset: Rows to skip.
+    ///   - limit: Rows to return at most.
+    /// - Returns: The rows.
+    /// - Throws: `ShideError` when the store fails.
+    func smartConversations(kind: SmartMailbox, offset: UInt32, limit: UInt32) throws -> [MessageRow]
+
+    /// The messages of a conversation, oldest first, each naming its mailbox.
+    ///
+    /// - Parameter threadId: The thread id from a row.
+    /// - Returns: The messages.
+    /// - Throws: `ShideError` when the store fails.
+    func threadMessages(threadId: Int64) throws -> [MessageRow]
+
+    /// Archive a conversation as seen in a mailbox.
+    ///
+    /// - Parameters:
+    ///   - mailboxId: The mailbox.
+    ///   - threadId: The thread.
+    /// - Returns: One action id per message moved, for `undoAll(actionIds:)`.
+    /// - Throws: `ShideError` on failure.
+    func archiveThread(mailboxId: Int64, threadId: Int64) throws -> [Int64]
+
+    /// Move a conversation as seen in a mailbox to Trash.
+    ///
+    /// - Parameters:
+    ///   - mailboxId: The mailbox.
+    ///   - threadId: The thread.
+    /// - Returns: One action id per message moved.
+    /// - Throws: `ShideError` on failure.
+    func trashThread(mailboxId: Int64, threadId: Int64) throws -> [Int64]
+
+    /// Mark a conversation as seen in a mailbox read or unread.
+    ///
+    /// - Parameters:
+    ///   - mailboxId: The mailbox.
+    ///   - threadId: The thread.
+    ///   - read: The wanted state.
+    /// - Returns: The ids of the actions that changed something.
+    /// - Throws: `ShideError` on failure.
+    func setThreadRead(mailboxId: Int64, threadId: Int64, read: Bool) throws -> [Int64]
+
+    /// Undo several actions, newest first.
+    ///
+    /// - Parameter actionIds: The actions.
+    /// - Returns: `true` only if every one could still be undone.
+    /// - Throws: `ShideError` on failure.
+    func undoAll(actionIds: [Int64]) throws -> Bool
+
+    /// Save a draft locally.
+    ///
+    /// - Parameters:
+    ///   - draftId: The id from an earlier save of the same draft, or `nil`.
+    ///   - draft: The draft.
+    /// - Returns: The draft id.
+    /// - Throws: `ShideError` on failure.
+    func saveDraft(draftId: Int64?, draft: DraftInfo) throws -> Int64
+
+    /// Saved drafts, most recently edited first.
+    ///
+    /// - Returns: The entries.
+    /// - Throws: `ShideError` on failure.
+    func drafts() throws -> [DraftEntry]
+
+    /// Load a saved draft.
+    ///
+    /// - Parameter draftId: The draft.
+    /// - Returns: The draft with its files.
+    /// - Throws: `ShideError.NotFound` when it is gone.
+    func loadDraft(draftId: Int64) throws -> DraftInfo
+
+    /// Delete a saved draft.
+    ///
+    /// - Parameter draftId: The draft.
+    /// - Returns: Whether it existed.
+    /// - Throws: `ShideError` on failure.
+    func deleteDraft(draftId: Int64) throws -> Bool
 }

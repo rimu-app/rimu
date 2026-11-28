@@ -1,0 +1,143 @@
+import AppKit
+import SwiftUI
+import UniformTypeIdentifiers
+
+/// The Figma compose "Attachments" row: a top hairline, padding 10/20, chips
+/// 8 apart (the reading-pane chip look) with a remove button. Inline images
+/// say "shown in the text"; once their reference is gone they say "attached".
+struct ComposeAttachmentsRow: View {
+    /// The draft.
+    let model: ComposeModel
+
+    /// The chips.
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(model.draft.attachments) { attachment in
+                    chip(attachment)
+                }
+            }
+            .padding(.vertical, 10)
+            .padding(.horizontal, 20)
+        }
+        .overlay(alignment: .top) {
+            Rectangle().fill(Palette.borderSubtle).frame(height: 1)
+        }
+    }
+
+    /// One chip with its remove button.
+    ///
+    /// - Parameter attachment: The attachment.
+    /// - Returns: The chip.
+    private func chip(_ attachment: ComposeAttachment) -> some View {
+        let inline: Bool = attachment.isShownInline(in: model.draft.markdown)
+        let meta: String = AttachmentFormatting.meta(
+            mime: attachment.mime, filename: attachment.filename, size: UInt64(attachment.data.count))
+        return HStack(spacing: 10) {
+            IconView(attachment.mime.lowercased().hasPrefix("image/") ? .image : .draft)
+                .padding(6)
+                .background(Palette.inset, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+            VStack(alignment: .leading, spacing: 0) {
+                Text(attachment.filename)
+                    .font(Typography.bodyMedium)
+                    .foregroundStyle(Palette.textPrimary)
+                    .lineLimit(1)
+                    .frame(height: 18)
+                Text(inline ? "\(meta) · shown in the text" : meta)
+                    .font(Typography.caption)
+                    .tracking(Typography.captionTracking)
+                    .foregroundStyle(Palette.textTertiary)
+                    .frame(height: 14)
+            }
+            IconButton(icon: .x, title: "Remove \(attachment.filename)") {
+                model.removeAttachment(attachment.id)
+            }
+        }
+        .padding(.vertical, 8)
+        .padding(.leading, 10)
+        .padding(.trailing, 6)
+        .background(Palette.surface, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Palette.borderSubtle, lineWidth: 1))
+    }
+}
+
+/// Open panels for compose.
+@MainActor
+enum ComposePanels {
+    /// Let the user choose files.
+    ///
+    /// - Parameters:
+    ///   - imagesOnly: Whether only images can be chosen.
+    ///   - completion: Receives the chosen files (not called on cancel).
+    static func chooseFiles(imagesOnly: Bool, completion: @escaping @MainActor ([URL]) -> Void) {
+        let panel: NSOpenPanel = NSOpenPanel()
+        panel.allowsMultipleSelection = true
+        panel.canChooseDirectories = false
+        panel.canChooseFiles = true
+        if imagesOnly {
+            panel.allowedContentTypes = [.image]
+        }
+        panel.begin { response in
+            guard response == .OK else {
+                return
+            }
+            let urls: [URL] = panel.urls
+            MainActor.assumeIsolated { completion(urls) }
+        }
+    }
+}
+
+/// Reading file URLs from a drop.
+@MainActor
+enum ComposeDrop {
+    /// Load the file URLs of dropped items, then hand them over together.
+    ///
+    /// - Parameters:
+    ///   - providers: The dropped items.
+    ///   - completion: Receives the file URLs (only regular files).
+    static func load(_ providers: [NSItemProvider], completion: @escaping @MainActor ([URL]) -> Void) {
+        let collected: LockedURLs = LockedURLs()
+        let group: DispatchGroup = DispatchGroup()
+        for provider in providers where provider.canLoadObject(ofClass: URL.self) {
+            group.enter()
+            _ = provider.loadObject(ofClass: URL.self) { url, _ in
+                if let url, url.isFileURL, !url.hasDirectoryPath {
+                    collected.append(url)
+                }
+                group.leave()
+            }
+        }
+        group.notify(queue: .main) {
+            let urls: [URL] = collected.all
+            MainActor.assumeIsolated {
+                if !urls.isEmpty {
+                    completion(urls)
+                }
+            }
+        }
+    }
+
+    /// URLs collected from several callbacks.
+    final class LockedURLs: @unchecked Sendable {
+        /// Guards `urls`.
+        private let lock: NSLock = NSLock()
+        /// The URLs.
+        private var urls: [URL] = []
+
+        /// Add one.
+        ///
+        /// - Parameter url: The URL.
+        func append(_ url: URL) {
+            lock.lock()
+            urls.append(url)
+            lock.unlock()
+        }
+
+        /// All collected, in arrival order.
+        var all: [URL] {
+            lock.lock()
+            defer { lock.unlock() }
+            return urls
+        }
+    }
+}

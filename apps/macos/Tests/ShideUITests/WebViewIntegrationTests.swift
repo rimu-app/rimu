@@ -57,7 +57,7 @@ final class WebViewIntegrationTests: XCTestCase {
             Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==")
         )
         let handler: CIDSchemeHandler = CIDSchemeHandler { messageID, contentID in
-            requested.update { $0.append("\(messageID)|\(contentID)") }
+            requested.update { $0.append("\(messageID.map(String.init) ?? "nil")|\(contentID)") }
             return InlineImage(mime: "image/png", data: png)
         }
         handler.messageID = 7

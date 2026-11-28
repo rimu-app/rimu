@@ -132,11 +132,11 @@ public final class ShideMailService: MailService {
         core.previewMarkdown(markdown: markdown)
     }
 
-    /// Forwards to `Shide.send(draft:)`.
+    /// Forwards to `Shide.send(draft:savedDraftId:)`.
     ///
     /// - Returns: The outbox id.
-    public func send(draft: DraftInfo) throws -> Int64 {
-        try core.send(draft: draft)
+    public func send(draft: DraftInfo, savedDraftId: Int64?) throws -> Int64 {
+        try core.send(draft: draft, savedDraftId: savedDraftId)
     }
 
     /// Forwards to `Shide.cancelSend(outboxId:)`.
@@ -179,5 +179,82 @@ public final class ShideMailService: MailService {
     /// - Returns: The suggested people.
     public func suggestRecipients(typed: String, limit: UInt32) throws -> [Person] {
         try core.suggestRecipients(typed: typed, limit: limit)
+    }
+
+    /// Forwards to `Shide.mailboxConversations`.
+    ///
+    /// - Returns: The conversation rows.
+    public func mailboxConversations(mailboxId: Int64, offset: UInt32, limit: UInt32) throws -> [MessageRow] {
+        try core.mailboxConversations(mailboxId: mailboxId, offset: offset, limit: limit)
+    }
+
+    /// Forwards to `Shide.smartConversations`.
+    ///
+    /// - Returns: The conversation rows.
+    public func smartConversations(kind: SmartMailbox, offset: UInt32, limit: UInt32) throws -> [MessageRow] {
+        try core.smartConversations(kind: kind, offset: offset, limit: limit)
+    }
+
+    /// Forwards to `Shide.threadMessages`.
+    ///
+    /// - Returns: The thread's messages, oldest first.
+    public func threadMessages(threadId: Int64) throws -> [MessageRow] {
+        try core.threadMessages(threadId: threadId)
+    }
+
+    /// Forwards to `Shide.archiveThread`.
+    ///
+    /// - Returns: The action ids.
+    public func archiveThread(mailboxId: Int64, threadId: Int64) throws -> [Int64] {
+        try core.archiveThread(mailboxId: mailboxId, threadId: threadId)
+    }
+
+    /// Forwards to `Shide.trashThread`.
+    ///
+    /// - Returns: The action ids.
+    public func trashThread(mailboxId: Int64, threadId: Int64) throws -> [Int64] {
+        try core.trashThread(mailboxId: mailboxId, threadId: threadId)
+    }
+
+    /// Forwards to `Shide.setThreadRead`.
+    ///
+    /// - Returns: The action ids.
+    public func setThreadRead(mailboxId: Int64, threadId: Int64, read: Bool) throws -> [Int64] {
+        try core.setThreadRead(mailboxId: mailboxId, threadId: threadId, read: read)
+    }
+
+    /// Forwards to `Shide.undoAll`.
+    ///
+    /// - Returns: Whether every action was undone.
+    public func undoAll(actionIds: [Int64]) throws -> Bool {
+        try core.undoAll(actionIds: actionIds)
+    }
+
+    /// Forwards to `Shide.saveDraft`.
+    ///
+    /// - Returns: The draft id.
+    public func saveDraft(draftId: Int64?, draft: DraftInfo) throws -> Int64 {
+        try core.saveDraft(draftId: draftId, draft: draft)
+    }
+
+    /// Forwards to `Shide.drafts`.
+    ///
+    /// - Returns: The saved drafts.
+    public func drafts() throws -> [DraftEntry] {
+        try core.drafts()
+    }
+
+    /// Forwards to `Shide.loadDraft`.
+    ///
+    /// - Returns: The draft.
+    public func loadDraft(draftId: Int64) throws -> DraftInfo {
+        try core.loadDraft(draftId: draftId)
+    }
+
+    /// Forwards to `Shide.deleteDraft`.
+    ///
+    /// - Returns: Whether it existed.
+    public func deleteDraft(draftId: Int64) throws -> Bool {
+        try core.deleteDraft(draftId: draftId)
     }
 }

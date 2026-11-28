@@ -56,6 +56,8 @@ public enum ComposeFocus: Equatable, Sendable {
 public final class ComposeModel: Identifiable {
     /// The default delay between typing and re-rendering the preview.
     public static let defaultPreviewDebounce: Duration = .milliseconds(150)
+    /// The default delay between the last edit and the autosave.
+    public static let defaultAutosaveDelay: Duration = .seconds(1)
 
     /// Identifies the window (`WindowGroup(for: UUID.self)`).
     public let id: UUID
@@ -66,8 +68,14 @@ public final class ComposeModel: Identifiable {
     /// The draft as the window opened, to tell whether anything was typed.
     public let initialDraft: ComposeDraft
 
-    /// The draft being written.
-    public private(set) var draft: ComposeDraft
+    /// The draft being written; every change schedules an autosave.
+    public internal(set) var draft: ComposeDraft {
+        didSet {
+            if draft != oldValue {
+                draftDidChange()
+            }
+        }
+    }
     /// Whether the side-by-side preview is shown.
     public private(set) var showsPreview: Bool = false
     /// The last rendered preview document.
@@ -78,10 +86,20 @@ public final class ComposeModel: Identifiable {
     public private(set) var sendError: String?
     /// Whether the user tried to send; from then on every entry is validated.
     public private(set) var sendAttempted: Bool = false
-    /// Whether the user confirmed discarding the draft.
-    public private(set) var discardApproved: Bool = false
-    /// Whether the discard confirmation is showing.
+    /// Whether the draft was discarded (deleted); closing then saves nothing.
+    public internal(set) var isDiscarded: Bool = false
+    /// Whether the "Discard draft?" confirmation is showing.
     public var isConfirmingDiscard: Bool = false
+    /// The saved draft's id, once saved (or when reopened from Drafts).
+    public internal(set) var savedDraftID: Int64?
+    /// When the draft was last saved, for "Saved HH:mm".
+    public internal(set) var lastSavedAt: Date?
+    /// Why the last save failed, if it did.
+    public internal(set) var saveError: String?
+    /// A note about attachments (size warnings, refused files).
+    public internal(set) var attachmentNotice: String?
+    /// Markdown the editor should insert at the cursor; cleared once inserted.
+    public internal(set) var pendingInsertion: String?
     /// Whether Zen mode is on: only the draft text, chrome hidden.
     public private(set) var isZen: Bool = false
     /// Whether the Cc row is shown.
@@ -101,6 +119,16 @@ public final class ComposeModel: Identifiable {
     @ObservationIgnored public private(set) var previewTask: Task<Void, Never>?
     /// Called on the main actor after the core queued the message.
     @ObservationIgnored var onSent: (@MainActor (ComposeModel, Int64) -> Void)?
+    /// Called after the saved draft was created, updated or deleted.
+    @ObservationIgnored var onDraftsChanged: (@MainActor () -> Void)?
+    /// Delay between the last edit and the autosave.
+    @ObservationIgnored let autosaveDelay: Duration
+    /// The pending autosave; exposed so tests can await it.
+    @ObservationIgnored public internal(set) var autosaveTask: Task<Void, Never>?
+    /// The running or last save, so saves never overlap.
+    @ObservationIgnored var saveChain: Task<Void, Never>?
+    /// The mail core, for the extensions.
+    @ObservationIgnored var mailService: MailService { service }
 
     /// Create a compose model.
     ///
@@ -111,14 +139,20 @@ public final class ComposeModel: Identifiable {
     ///   - service: The mail core.
     ///   - previewDebounce: Delay before the preview re-renders.
     ///   - suggestionDebounce: Delay before recipient suggestions are fetched.
+    ///   - autosaveDelay: Delay between the last edit and the autosave.
+    ///   - savedDraftID: The saved draft this continues, if reopened from Drafts.
     public init(
         draft: ComposeDraft,
         accounts: [AccountInfo],
         initialFocus: ComposeFocus,
         service: MailService,
         previewDebounce: Duration = ComposeModel.defaultPreviewDebounce,
-        suggestionDebounce: Duration = RecipientSuggester.defaultDebounce
+        suggestionDebounce: Duration = RecipientSuggester.defaultDebounce,
+        autosaveDelay: Duration = ComposeModel.defaultAutosaveDelay,
+        savedDraftID: Int64? = nil
     ) {
+        self.autosaveDelay = autosaveDelay
+        self.savedDraftID = savedDraftID
         self.suggester = RecipientSuggester(service: service, debounce: suggestionDebounce)
         self.showsCc = !draft.cc.isEmpty
         self.showsBcc = !draft.bcc.isEmpty
@@ -138,15 +172,6 @@ public final class ComposeModel: Identifiable {
         draft == initialDraft
     }
 
-    /// Whether the window may close without asking: untouched, confirmed, or sent.
-    public var canCloseWithoutAsking: Bool {
-        switch phase {
-        case .editing:
-            return isUntouched || discardApproved
-        case .sending, .sent:
-            return true
-        }
-    }
 
     /// The sending account.
     public var account: AccountInfo? {
@@ -347,7 +372,6 @@ public final class ComposeModel: Identifiable {
             return
         }
         draft.markdown = markdown
-        schedulePreview()
     }
 
     /// Switch the sending account; an untouched signature is swapped for the new account's.
@@ -382,7 +406,7 @@ public final class ComposeModel: Identifiable {
     /// Render the preview after the debounce (only while it is shown).
     ///
     /// - Parameter immediately: Skip the debounce.
-    private func schedulePreview(immediately: Bool = false) {
+    func schedulePreview(immediately: Bool = false) {
         guard showsPreview else {
             return
         }
@@ -402,7 +426,7 @@ public final class ComposeModel: Identifiable {
             guard !Task.isCancelled, let self, let document else {
                 return
             }
-            self.previewDocument = document
+            self.previewDocument = InlineImages.previewDocument(document)
         }
     }
 
@@ -426,11 +450,18 @@ public final class ComposeModel: Identifiable {
         }
         sendError = nil
         phase = .sending
+        autosaveTask?.cancel()
+        await saveChain?.value
         let info: DraftInfo = draft.info()
         let service: MailService = self.service
+        let savedID: Int64? = savedDraftID
         do {
-            let outboxID: Int64 = try await Background.run { try service.send(draft: info) }
+            let outboxID: Int64 = try await Background.run { try service.send(draft: info, savedDraftId: savedID) }
+            // The core deleted the saved draft once the message was queued.
+            savedDraftID = nil
+            lastSavedAt = nil
             phase = .sent(outboxID: outboxID)
+            onDraftsChanged?()
             onSent?(self, outboxID)
             return outboxID
         } catch {
@@ -443,26 +474,14 @@ public final class ComposeModel: Identifiable {
     /// Return to editing after the send was undone; the draft is kept.
     public func reopenAfterUndo() {
         phase = .editing
-        discardApproved = false
+        isDiscarded = false
         isConfirmingDiscard = false
     }
 
-    /// Ask to close: returns `true` when the window may close now, otherwise
-    /// shows the discard confirmation.
-    ///
-    /// - Returns: Whether to close without asking.
-    public func requestClose() -> Bool {
-        if canCloseWithoutAsking {
-            return true
-        }
-        isConfirmingDiscard = true
-        return false
-    }
-
-    /// The user confirmed discarding the draft.
-    public func approveDiscard() {
-        discardApproved = true
-        isConfirmingDiscard = false
+    /// React to a change of the draft: re-render the preview and schedule an autosave.
+    private func draftDidChange() {
+        schedulePreview()
+        scheduleAutosave()
     }
 
     /// Why the draft cannot be sent, if it cannot.

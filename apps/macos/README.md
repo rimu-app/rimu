@@ -58,9 +58,9 @@ appearance. To photograph the empty states without touching your mail, point
 | `Sources/shide_ffiFFI`, `Sources/ShideCore` | Generated UniFFI bindings (git-ignored; `./build-core.sh`) |
 | `Sources/Shide/ShideApp.swift` | The `@main` app: the main window (hidden title bar), one compose window per draft (`WindowGroup(for: UUID.self)`), menu commands |
 | `Sources/ShideUI/App` | Launch (open the core), root view, main window layout, key monitor, window reader, traffic-light placement, menu commands, app delegate, `DevSnapshot` |
-| `Sources/ShideUI/Model` | `MailService` (the bridge behind a protocol) and `ShideMailService`; `@MainActor @Observable` models: `AppModel` (+ `AppModel+Compose`, `AppModel+Attachments`), `SidebarModel`, `MessageListModel`, `ReaderModel`, `UndoModel`, `SyncCoordinator`, `OutboxModel`, `ComposeCenter`, `ComposeModel`, `RecipientSuggester`; `ComposeDraft`, `AddressList`, `RecipientTokens`, `AttachmentSession`, `RiskyFileTypes`, `PasswordStore`, `SystemKeychain`, `DataDirectory`, `SyncStatus`, `MailCommand`, `KeyboardMap`, `MailboxOrdering` |
+| `Sources/ShideUI/Model` | `MailService` (the bridge behind a protocol) and `ShideMailService`; `@MainActor @Observable` models: `AppModel` (+ `AppModel+Compose`, `AppModel+Attachments`), `SidebarModel`, `MessageListModel`, `ReaderModel`, `UndoModel`, `SyncCoordinator`, `OutboxModel`, `ComposeCenter`, `ComposeModel` (+ `ComposeModel+Drafts`, `ComposeModel+Attachments`), `RecipientSuggester`; `ComposeDraft`, `InlineImages`, `AddressList`, `RecipientTokens`, `AttachmentSession`, `RiskyFileTypes`, `PasswordStore`, `SystemKeychain`, `DataDirectory`, `SyncStatus`, `MailCommand`, `KeyboardMap`, `MailboxOrdering` |
 | `Sources/ShideUI/Views` | Sidebar (items, section headers, status line), toolbar and search field, message list and rows, reading pane (thread header, From row, recipients, attachments, reply buttons), undo bar, keycaps, icon buttons, empty states |
-| `Sources/ShideUI/Compose` | The compose window: title bar, fields with recipient chips and suggestions, Markdown editor (`NSTextView`), preview pane, bottom bar, Zen view, close guard, compose key monitor |
+| `Sources/ShideUI/Compose` | The compose window: title bar, fields with recipient chips and suggestions, Markdown editor (`NSTextView`, image paste, reference tokens), preview pane, attachment row, bottom bar, Zen view, compose key monitor, window handle |
 | `Sources/ShideUI/Web` | The message web view's security: `shide-cid` scheme handler, navigation policy and guard, locked-down configuration |
 | `Sources/ShideUI/Design` | Palette (every Figma colour variable, light and dark), typography, the icon set (`Icons/`), the zigzag unread mark, the aurora line, account dots, formatting |
 | `scripts/` | `icons.json` (the icon geometry read from Figma) and `gen_icons.py`, which writes `Design/Icons/Icon.swift` |
@@ -96,7 +96,27 @@ read every `icon/*` component on the Components page with the Figma plugin API
 
 ### Reading
 
-The message card hugs the body: after a document loads, the web view is
+Mailbox and smart-mailbox lists show conversations: one row per thread (its
+newest message), with the number of messages before the attachment marker
+when there are several. Search results stay per message. Opening a
+conversation lists it oldest first in one card: earlier messages as one-line
+rows, and one expanded message, the first unread one if any are unread, else
+the newest. Clicking a row expands it (its body renders then); clicking an
+expanded message's header collapses it. `n` and `p` move between the
+messages, expanding them. Only messages that get expanded are marked read;
+the list row reads as read once all of them are. Each expanded message has
+its own reply button; `r` and `a` reply to the newest expanded one.
+
+`e`, `#`, `Shift+I` and `Shift+U` act on the whole conversation in the
+mailbox you are in (`archiveThread`, `trashThread`, `setThreadRead`), with
+one undo for all its messages (`undoAll`); `s` stars the newest message.
+
+The web view draws no background of its own: the core's stylesheet makes the
+page transparent and sets `color-scheme: light dark`, so mail without its own
+colours sits on the card in both appearances with readable text, and mail
+that paints its own background keeps it.
+
+Each expanded body hugs its content: after a document loads, the web view is
 measured through WebKit's PDF export of the page (no JavaScript), first
 collapsed to 1 pt because the export never reports less than the view's
 height. The pane then scrolls as one document; the fitted web view hands
@@ -131,18 +151,35 @@ signature. Address fields take comma-separated addresses (`anna@x.org` or
 editor is plain Markdown in JetBrains Mono when installed (else the system
 monospaced font); the preview (`⌘P`) renders beside it, 150 ms after typing.
 
-`Cmd+Return` queues the message and closes the window; the undo bar shows
-"Sending…" for five seconds and `Cmd+Z` takes it back and reopens the draft.
+Drafts are saved on this Mac (not on the server yet) one second after the
+last edit and when the window closes; an untouched new message is never
+saved. The bottom bar shows "Saved 09:51". Closing never asks; the trash
+button discards the draft after a confirmation. Saved drafts are listed first
+under Drafts in the sidebar, marked "Local"; clicking one reopens it.
+
+Attachments: the paperclip (or dropping files on the window) attaches files;
+the image button, or pasting an image into the text, adds an inline image and
+inserts `![name](cid:<id>)` at the cursor. The reference is drawn as a token
+(tinted background) but stays plain Markdown. The preview shows inline
+images (its `shide-cid:` handler serves only this draft's images; the app
+rewrites the preview's `cid:` sources, which the core leaves as they are).
+Removing an inline image removes its references; deleting the reference
+leaves the file as a plain attachment. Above 20 MB in total the bar warns;
+files that would take the total above 25 MB are refused.
+
+`Cmd+Return` queues the message and closes the window (a saved draft is
+deleted by the core once queued); the undo bar shows "Sending…" for five
+seconds and `Cmd+Z` takes it back, saves the draft again and reopens it.
 About six seconds after sending, the app syncs, which is when the core sends.
 The sidebar's status area shows "1 sending" or "1 failed" (the error on hover).
-Esc or `Cmd+W` closes a compose window; with changes it asks first (drafts are
-not saved yet).
+Esc or `Cmd+W` closes a compose window, keeping the draft.
 
 ## Shortcuts
 
 | Key | Action |
 | --- | --- |
-| `j` / `k` | Next / previous message |
+| `j` / `k` | Next / previous conversation |
+| `n` / `p` | Next / previous message in the conversation |
 | `e` | Archive |
 | `#` | Move to Trash |
 | `s` | Star or unstar |
@@ -157,7 +194,7 @@ not saved yet).
 | `Cmd+Z` | Undo the last action (for five seconds) |
 | `Cmd+R` | Sync now |
 
-Opening a message marks it read. Single-key shortcuts only act in the main
+Opening a conversation marks the messages it expands as read. Single-key shortcuts only act in the main
 window and are off while a text field or the compose editor has focus. Actions
 go through the mailbox each row names (also in All inboxes and search
 results); archive and trash remove the row from the list, star and read
@@ -165,13 +202,9 @@ changes keep it. A row whose mailbox the core does not know cannot be changed.
 
 ## Not built yet
 
-Forward; attachments and inline image paste in compose (the buttons are
-there, disabled: the bridge's `DraftInfo` has no attachments); the inline-image
-token and the collapsed-quote chip in the Markdown source; Zen's hover header
-and full-screen presentation; saving drafts; the command palette (⌘K); onboarding (adding accounts);
-settings; thread grouping and the conversation view; saved searches;
-notifications; a full outbox view. Seams: `MailCommand` lists commands for a
-palette, `ShideCommands` takes menu items, `ComposeBottomBar` and `ComposeWindow`
-are where compose attachments go, the
-close guard's discard path is where saving drafts goes, `SidebarView` takes a
-Saved searches section, and `ReadingPaneView` is where a thread view goes.
+Forward; the inline-image thumbnail in the Markdown source and the
+collapsed-quote chip; Zen's hover header and full-screen presentation; drafts
+on the server; the command palette (⌘K); onboarding (adding accounts);
+settings; saved searches; notifications; a full outbox view. Seams:
+`MailCommand` lists commands for a palette, `ShideCommands` takes menu items,
+`SidebarView` takes a Saved searches section.

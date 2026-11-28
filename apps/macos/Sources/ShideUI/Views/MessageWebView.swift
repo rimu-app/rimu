@@ -43,6 +43,7 @@ struct MessageWebView: NSViewRepresentable {
         webView.navigationDelegate = context.coordinator.navigationGuard
         webView.allowsBackForwardNavigationGestures = false
         webView.allowsLinkPreview = false
+        Self.makeTransparent(webView)
         context.coordinator.attach(webView)
         return webView
     }
@@ -56,6 +57,24 @@ struct MessageWebView: NSViewRepresentable {
         context.coordinator.onContentHeight = onContentHeight
         webView.passesScrollToParent = onContentHeight != nil
         context.coordinator.load(document: document, messageID: messageID, into: webView)
+    }
+
+    /// Stop the web view painting its own background, so mail without its own
+    /// colours sits on the card's colour in both appearances (the core's
+    /// stylesheet makes `html` and `body` transparent and sets
+    /// `color-scheme: light dark`, so un-styled text follows the appearance;
+    /// mail that sets its own background keeps it).
+    ///
+    /// Uses WebKit's `drawsBackground` key, guarded so a WebKit without it
+    /// simply keeps its default background.
+    ///
+    /// - Parameter webView: The web view.
+    static func makeTransparent(_ webView: WKWebView) {
+        // WebKit implements the `drawsBackground` key through `_setDrawsBackground:`.
+        if webView.responds(to: NSSelectorFromString("_setDrawsBackground:")) {
+            webView.setValue(false, forKey: "drawsBackground")
+        }
+        webView.underPageBackgroundColor = .clear
     }
 
     /// Stop loading and detach the delegate when the view goes away.

@@ -15,6 +15,9 @@ public enum ListSource: Equatable, Sendable {
 }
 
 /// The rows of the message list, loaded in windows, and the selected row.
+///
+/// Mailboxes and smart mailboxes list conversations (one row per thread,
+/// its newest message, `threadCount` messages); search lists messages.
 @MainActor
 @Observable
 public final class MessageListModel {
@@ -63,6 +66,17 @@ public final class MessageListModel {
             return id
         case .smart, .search, .none:
             return nil
+        }
+    }
+
+    /// Whether rows stand for conversations (mailboxes and smart mailboxes);
+    /// search results are single messages.
+    public var showsConversations: Bool {
+        switch source {
+        case .mailbox, .smart:
+            return true
+        case .search, .none:
+            return false
         }
     }
 
@@ -250,11 +264,11 @@ public final class MessageListModel {
             return Page(rows: [], total: nil)
         case .mailbox(let id):
             return try await Background.run {
-                Page(rows: try service.messages(mailboxId: id, offset: offset, limit: limit), total: nil)
+                Page(rows: try service.mailboxConversations(mailboxId: id, offset: offset, limit: limit), total: nil)
             }
         case .smart(let kind):
             return try await Background.run {
-                Page(rows: try service.smartMessages(kind: kind, offset: offset, limit: limit), total: nil)
+                Page(rows: try service.smartConversations(kind: kind, offset: offset, limit: limit), total: nil)
             }
         case .search(let query):
             return try await Background.run {

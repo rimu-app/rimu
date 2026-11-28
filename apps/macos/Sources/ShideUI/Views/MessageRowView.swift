@@ -50,7 +50,7 @@ struct MessageRowView: View {
         return hovering ? Palette.hover : Color.clear
     }
 
-    /// Unread zigzag, sender, star, attachment, account dot and time.
+    /// Unread zigzag, sender, thread count, star, attachment, account dot and time.
     private var topLine: some View {
         HStack(spacing: 6) {
             if !row.isRead {
@@ -62,6 +62,14 @@ struct MessageRowView: View {
                 .lineLimit(1)
                 .frame(height: 18)
             Spacer(minLength: 6)
+            if row.threadCount > 1 {
+                Text("\(row.threadCount)")
+                    .font(Typography.caption)
+                    .tracking(Typography.captionTracking)
+                    .monospacedDigit()
+                    .foregroundStyle(Palette.textTertiary)
+                    .accessibilityLabel("\(row.threadCount) messages")
+            }
             if row.isStarred {
                 IconView(.star, size: 12, color: Palette.warning, facetColor: Palette.warning.opacity(0.35))
                     .accessibilityLabel("Starred")

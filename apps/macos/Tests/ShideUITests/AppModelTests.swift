@@ -94,7 +94,7 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(model.list.selectedRow?.isRead, true)
         XCTAssertEqual(service.message(2)?.isRead, true)
         XCTAssertEqual(model.sidebar.mailbox(id: inbox)?.unread, 4)
-        guard case .loaded(let row, let body) = model.reader.state else {
+        guard case .thread(let row, let messages) = model.reader.state, case .loaded(let body) = messages.first?.body else {
             return XCTFail("expected a loaded reader, got \(model.reader.state)")
         }
         XCTAssertEqual(row.id, 2)
