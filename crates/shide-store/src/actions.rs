@@ -5,7 +5,9 @@
 //! recorded in the `action` table. The sync engine later replays the queue to
 //! the server and calls [`Store::complete_action`] or
 //! [`Store::reject_action`]. Until an action is sent it can be undone with
-//! [`Store::undo_action`], which restores the rows exactly.
+//! [`Store::undo_action`], which restores the rows exactly; after it was sent
+//! it can still be undone for a day with [`Store::reverse_action`], which
+//! queues the opposite action.
 //!
 //! A moved message appears in the destination mailbox immediately as a
 //! placeholder copy with a negative UID (`-action id`), because the server
@@ -59,6 +61,9 @@ pub struct Action {
     /// How many times sending was attempted.
     pub attempts: u32,
 }
+
+/// How long a completed action stays reversible, in seconds.
+const DONE_RETENTION_SECS: i64 = 86_400;
 
 /// Columns selected for an [`Action`], in the order [`action_from_row`] reads them.
 const ACTION_COLUMNS: &str =
@@ -169,7 +174,7 @@ impl Store {
     pub fn due_actions(&self, account: AccountId, now: i64) -> Result<Vec<Action>> {
         self.read(|conn| {
             let sql =
-                format!("SELECT {ACTION_COLUMNS} FROM action WHERE account_id = ?1 AND not_before <= ?2 ORDER BY id");
+                format!("SELECT {ACTION_COLUMNS} FROM action WHERE account_id = ?1 AND state = 'pending' AND not_before <= ?2 ORDER BY id");
             let mut stmt = conn.prepare_cached(&sql)?;
             let rows =
                 stmt.query_map(params![account.0, now], action_from_row)?.collect::<rusqlite::Result<Vec<_>>>()?;
@@ -183,7 +188,7 @@ impl Store {
     /// not know about the local change yet, so its view would undo it.
     pub fn pending_uids(&self, mailbox: MailboxId) -> Result<HashSet<u32>> {
         self.read(|conn| {
-            let mut stmt = conn.prepare_cached("SELECT uid FROM action WHERE mailbox_id = ?1")?;
+            let mut stmt = conn.prepare_cached("SELECT uid FROM action WHERE mailbox_id = ?1 AND state = 'pending'")?;
             let rows = stmt.query_map([mailbox.0], |row| row.get(0))?.collect::<rusqlite::Result<HashSet<u32>>>()?;
             Ok(rows)
         })
@@ -213,9 +218,56 @@ impl Store {
                     }
                 }
             }
-            tx.execute("DELETE FROM action WHERE id = ?1", [id.0])?;
+            // Keep the row as "done" so the action can still be reversed, and
+            // drop completed actions older than a day.
+            tx.execute(
+                "UPDATE action SET state = 'done', new_uid = ?2, done_at = unixepoch() WHERE id = ?1",
+                params![id.0, new_uid],
+            )?;
+            tx.execute(
+                "DELETE FROM action WHERE state = 'done' AND done_at < unixepoch() - ?1",
+                [DONE_RETENTION_SECS],
+            )?;
             Ok(())
         })
+    }
+
+    /// Undo an action the server has already applied, by queueing its opposite.
+    ///
+    /// Inputs: the action id and the current time in Unix seconds. A flag
+    /// change is reversed with the opposite flag change; a move is reversed
+    /// with a move back from the destination. The opposite action is applied
+    /// locally at once and sent on the next sync. Returns the id of the new
+    /// action, or `None` when the action is not a completed one, changed
+    /// nothing that can be reversed, or its moved copy is not known yet (the
+    /// destination has not been synced since).
+    pub fn reverse_action(&self, id: ActionId, now: i64) -> Result<Option<ActionId>> {
+        let done: Option<Action> = self.read(|conn| {
+            let sql = format!("SELECT {ACTION_COLUMNS} FROM action WHERE id = ?1 AND state = 'done'");
+            match conn.query_row(&sql, [id.0], action_from_row).optional()? {
+                Some(action) => Ok(Some(action?)),
+                None => Ok(None),
+            }
+        })?;
+        let Some(action) = done else { return Ok(None) };
+        let reversed = match action.kind {
+            ActionKind::SetFlags { add, remove } => {
+                match self.enqueue_set_flags(action.mailbox, action.doc_id, remove, add, now, 0) {
+                    Ok(opposite) => opposite,
+                    Err(StoreError::NotFound(_) | StoreError::MovePending) => None,
+                    Err(e) => return Err(e),
+                }
+            }
+            ActionKind::Move { dest } => match self.enqueue_move(dest, action.doc_id, action.mailbox, now, 0) {
+                Ok(opposite) => Some(opposite),
+                Err(StoreError::NotFound(_) | StoreError::MovePending) => None,
+                Err(e) => return Err(e),
+            },
+        };
+        if reversed.is_some() {
+            self.write(|tx| Ok(tx.execute("DELETE FROM action WHERE id = ?1 AND state = 'done'", [id.0])?))?;
+        }
+        Ok(reversed)
     }
 
     /// Record that the server refused an action for good.
@@ -284,7 +336,7 @@ fn insert_copy(tx: &Transaction<'_>, mailbox: MailboxId, uid: i64, doc_id: DocId
 /// Inputs: the transaction and the action id. Returns `None` when the action
 /// is not queued.
 fn load_action(tx: &Transaction<'_>, id: ActionId) -> Result<Option<(Action, u32)>> {
-    let sql = format!("SELECT {ACTION_COLUMNS}, prev_flags FROM action WHERE id = ?1");
+    let sql = format!("SELECT {ACTION_COLUMNS}, prev_flags FROM action WHERE id = ?1 AND state = 'pending'");
     let row = tx.query_row(&sql, [id.0], |row| Ok((action_from_row(row)?, row.get::<_, u32>(10)?))).optional()?;
     match row {
         Some((action, prev_flags)) => Ok(Some((action?, prev_flags))),

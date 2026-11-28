@@ -111,3 +111,41 @@ fn bad_targets_are_refused() {
     let foreign = store.upsert_mailbox(other, "INBOX", None).unwrap();
     assert!(matches!(store.enqueue_move(inbox, 1, foreign, 0, 0), Err(StoreError::NotFound(_))));
 }
+
+#[test]
+fn a_sent_flag_change_is_undone_by_queueing_the_opposite() {
+    let (_dir, store, inbox, _) = fixture();
+    let account = store.accounts().unwrap()[0].id;
+    let id =
+        store.enqueue_set_flags(inbox, 1, Flags::SEEN.with(Flags::FLAGGED), Flags::default(), 0, 0).unwrap().unwrap();
+    assert_eq!(store.reverse_action(id, 0).unwrap(), None, "still pending: use undo_action instead");
+    store.complete_action(id, None).unwrap();
+    assert!(!store.undo_action(id).unwrap());
+
+    let opposite = store.reverse_action(id, 50).unwrap().unwrap();
+    assert_eq!(flags_in(&store, inbox), vec![Flags::default()], "restored locally at once");
+    let due = store.due_actions(account, 50).unwrap();
+    assert_eq!((due.len(), due[0].id), (1, opposite));
+    assert_eq!(due[0].kind, ActionKind::SetFlags { add: Flags::default(), remove: Flags::SEEN.with(Flags::FLAGGED) });
+    assert_eq!(store.reverse_action(id, 50).unwrap(), None, "only once");
+}
+
+#[test]
+fn a_sent_move_is_undone_by_moving_back_once_the_new_copy_is_known() {
+    let (_dir, store, inbox, archive) = fixture();
+    let account = store.accounts().unwrap()[0].id;
+    let id = store.enqueue_move(inbox, 1, archive, 0, 0).unwrap();
+    store.complete_action(id, Some(42)).unwrap();
+
+    let back = store.reverse_action(id, 0).unwrap().unwrap();
+    assert_eq!(store.list_mailbox(inbox, 0, 10).unwrap().len(), 1, "back in the inbox at once");
+    let due = store.due_actions(account, 0).unwrap();
+    assert_eq!((due[0].id, due[0].mailbox, due[0].uid), (back, archive, 42));
+    assert_eq!(due[0].kind, ActionKind::Move { dest: inbox });
+
+    // Without a known copy in the destination there is nothing to move back yet.
+    store.undo_action(back).unwrap();
+    let again = store.enqueue_move(archive, 1, inbox, 0, 0).unwrap();
+    store.complete_action(again, None).unwrap();
+    assert_eq!(store.reverse_action(again, 0).unwrap(), None);
+}

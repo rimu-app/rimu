@@ -112,13 +112,19 @@ impl Core {
         Ok(actions)
     }
 
-    /// Undo an action that has not been sent to the server yet.
+    /// Undo an action.
     ///
-    /// Input: the action id. Returns true when the action was undone, false
-    /// when it was already sent (or undone) and can no longer be taken back
-    /// this way.
+    /// Input: the action id. An action still waiting in the queue is simply
+    /// taken back. One the server has already applied is undone by queueing
+    /// its opposite (unstar, mark unread again, move back), which shows
+    /// locally at once. Returns true when it was undone either way, false
+    /// when that is no longer possible (undone before, older than a day, or
+    /// a move whose new location has not been synced yet).
     pub fn undo(&self, action: ActionId) -> Result<bool> {
-        Ok(self.store().undo_action(action)?)
+        if self.store().undo_action(action)? {
+            return Ok(true);
+        }
+        Ok(self.store().reverse_action(action, unix_now())?.is_some())
     }
 }
 

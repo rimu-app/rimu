@@ -422,3 +422,27 @@ async fn push_reconnects_after_a_dropped_connection_and_stops_on_request() {
     stop.notify_one();
     tokio::time::timeout(std::time::Duration::from_secs(10), task).await.expect("push did not stop").unwrap();
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_action_already_sent_is_undone_on_the_server_by_its_opposite() {
+    let state = server_state();
+    let addr = fake_imap::start(state.clone(), PASSWORD).await;
+    let (_dir, core, account) = core();
+    sync(&core, account, addr).await;
+    let (inbox, archive, _) = boxes(&core, account);
+    let lunch = doc(&core, inbox, "Lunch");
+
+    let archived = core.move_to(inbox, lunch, archive, std::time::Duration::ZERO).unwrap();
+    assert_eq!(sync(&core, account, addr).await.actions_applied, 1);
+    assert!(!state.lock().unwrap()["INBOX"].messages.contains_key(&2), "archived on the server");
+
+    assert!(core.undo(archived).unwrap(), "undone after it was sent");
+    assert_eq!(found(&core, "lunch in:inbox"), vec!["Lunch"], "back locally at once");
+    let report = sync(&core, account, addr).await;
+    assert_eq!((report.actions_applied, report.downloaded), (1, 0), "{report:?}");
+    let server = state.lock().unwrap();
+    assert_eq!(server["INBOX"].messages.len(), 2, "back on the server");
+    assert_eq!(server["Archive"].messages.len(), 1);
+    drop(server);
+    assert!(!core.undo(archived).unwrap(), "only once");
+}
