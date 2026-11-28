@@ -2,7 +2,7 @@
 //!
 //! It understands exactly the commands the sync engine sends: LOGIN, LIST,
 //! EXAMINE, SELECT, CAPABILITY, UID SEARCH ALL, UID FETCH, UID STORE,
-//! UID MOVE, APPEND, IDLE and LOGOUT. Mailbox contents live in a
+//! UID MOVE, UID SEARCH HEADER, UID EXPUNGE, APPEND, IDLE and LOGOUT. Mailbox contents live in a
 //! shared [`Mailboxes`] map that tests change between sync passes.
 
 use std::collections::BTreeMap;
@@ -114,23 +114,30 @@ async fn serve(socket: TcpStream, mailboxes: Mailboxes, password: &'static str) 
         } else if upper.starts_with("UID STORE ") {
             // UID STORE <uid> +FLAGS.SILENT (\Seen \Flagged)
             let mut parts = rest[10..].splitn(3, ' ');
-            let uid: u32 = parts.next().unwrap().parse().unwrap();
+            let set = parts.next().unwrap().to_string();
             let mode = parts.next().unwrap();
             let names = parts.next().unwrap().trim_matches(|c| c == '(' || c == ')');
             let mut state = mailboxes.lock().unwrap();
-            match state.get_mut(selected.as_ref().unwrap()).unwrap().messages.get_mut(&uid) {
-                Some(message) => {
-                    let mut flags: Vec<String> = message.flags.split_whitespace().map(String::from).collect();
-                    for name in names.split_whitespace() {
-                        flags.retain(|f| f != name);
-                        if mode.starts_with('+') {
-                            flags.push(name.to_string());
-                        }
-                    }
-                    message.flags = flags.join(" ");
-                    "OK STORE done".to_string()
+            let mailbox = state.get_mut(selected.as_ref().unwrap()).unwrap();
+            let mut touched = 0;
+            for (uid, message) in mailbox.messages.iter_mut() {
+                if !in_set(&set, *uid) {
+                    continue;
                 }
-                None => "NO no such message".to_string(),
+                let mut flags: Vec<String> = message.flags.split_whitespace().map(String::from).collect();
+                for name in names.split_whitespace() {
+                    flags.retain(|f| f != name);
+                    if mode.starts_with('+') {
+                        flags.push(name.to_string());
+                    }
+                }
+                message.flags = flags.join(" ");
+                touched += 1;
+            }
+            if touched > 0 {
+                "OK STORE done".to_string()
+            } else {
+                "NO no such message".to_string()
             }
         } else if upper.starts_with("UID MOVE ") {
             let (uid, dest) = rest[9..].split_once(' ').unwrap();
@@ -168,6 +175,26 @@ async fn serve(socket: TcpStream, mailboxes: Mailboxes, password: &'static str) 
                 }
                 None => "NO no such mailbox".to_string(),
             }
+        } else if upper.starts_with("UID SEARCH HEADER MESSAGE-ID ") {
+            let wanted = rest[29..].trim().trim_matches('"').to_ascii_lowercase();
+            let state = mailboxes.lock().unwrap();
+            let uids: Vec<String> = state[selected.as_ref().unwrap()]
+                .messages
+                .iter()
+                .filter(|(_, m)| {
+                    String::from_utf8_lossy(&m.raw).to_ascii_lowercase().contains(&format!("message-id: {wanted}"))
+                })
+                .map(|(uid, _)| uid.to_string())
+                .collect();
+            out.extend(format!("* SEARCH {}\r\n", uids.join(" ")).trim_end().as_bytes());
+            out.extend(b"\r\n");
+            "OK SEARCH done".to_string()
+        } else if upper.starts_with("UID EXPUNGE ") {
+            let set = rest[12..].trim().to_string();
+            let mut state = mailboxes.lock().unwrap();
+            let mailbox = state.get_mut(selected.as_ref().unwrap()).unwrap();
+            mailbox.messages.retain(|uid, m| !(in_set(&set, *uid) && m.flags.contains("\\Deleted")));
+            "OK EXPUNGE done".to_string()
         } else if upper == "UID SEARCH ALL" {
             let state = mailboxes.lock().unwrap();
             let uids: Vec<String> = state[selected.as_ref().unwrap()].messages.keys().map(u32::to_string).collect();

@@ -446,3 +446,61 @@ async fn an_action_already_sent_is_undone_on_the_server_by_its_opposite() {
     drop(server);
     assert!(!core.undo(archived).unwrap(), "only once");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn drafts_are_mirrored_to_the_server_as_one_current_copy() {
+    let state = server_state();
+    state
+        .lock()
+        .unwrap()
+        .insert("Drafts".into(), FakeMailbox { attributes: "\\Drafts".into(), uidvalidity: 1, ..Default::default() });
+    let addr = fake_imap::start(state.clone(), PASSWORD).await;
+    let (_dir, core, account) = core();
+    sync(&core, account, addr).await;
+
+    let draft = |subject: &str, body: &str| shide_store::DraftContent {
+        account,
+        to: vec!["anna@example.com".into()],
+        cc: Vec::new(),
+        bcc: Vec::new(),
+        subject: subject.into(),
+        markdown: body.into(),
+        in_reply_to: None,
+        attachments: Vec::new(),
+    };
+    let id = core.store().save_draft(None, &draft("Plan", "first version"), 100).unwrap();
+    assert_eq!(sync(&core, account, addr).await.drafts_uploaded, 1);
+    {
+        let server = state.lock().unwrap();
+        let copies: Vec<_> = server["Drafts"].messages.values().collect();
+        assert_eq!(copies.len(), 1);
+        assert!(copies[0].flags.contains("\\Draft"));
+        let text = String::from_utf8_lossy(&copies[0].raw);
+        assert!(
+            text.contains("Subject: Plan") && text.contains("first version") && text.contains("anna@example.com"),
+            "{text}"
+        );
+    }
+    assert_eq!(sync(&core, account, addr).await.drafts_uploaded, 0, "unchanged drafts are not uploaded again");
+
+    // A second version replaces the first on the server.
+    core.store().save_draft(Some(id), &draft("Plan", "second version"), 200).unwrap();
+    assert_eq!(sync(&core, account, addr).await.drafts_uploaded, 1);
+    {
+        let server = state.lock().unwrap();
+        let copies: Vec<_> = server["Drafts"].messages.values().collect();
+        assert_eq!(copies.len(), 1, "one current copy");
+        assert!(String::from_utf8_lossy(&copies[0].raw).contains("second version"));
+    }
+    // The server copy of a draft being edited here is not listed as mail; the local draft is.
+    let drafts_box = core.store().mailboxes(account).unwrap().into_iter().find(|m| m.name == "Drafts").unwrap().id;
+    assert!(core.store().list_conversations(shide_store::Scope::Mailbox(drafts_box), 0, 10).unwrap().is_empty());
+    assert_eq!(core.store().drafts().unwrap().len(), 1);
+
+    // Discarding (or sending) the draft removes it from the server.
+    core.store().delete_draft(id).unwrap();
+    let report = sync(&core, account, addr).await;
+    assert_eq!((report.drafts_removed, report.drafts_uploaded), (1, 0), "{report:?}");
+    assert!(state.lock().unwrap()["Drafts"].messages.is_empty());
+    assert!(core.store().draft_tombstones(account).unwrap().is_empty());
+}

@@ -7,6 +7,7 @@
 
 mod actions;
 mod connect;
+mod drafts;
 mod error;
 mod push;
 mod roles;
@@ -19,6 +20,7 @@ mod watch;
 
 pub use actions::{flush_actions, FlushReport};
 pub use connect::{connect_tls, login, ImapServer, ImapStream};
+pub use drafts::{sync_drafts, DraftsReport};
 pub use error::{Result, SyncError};
 pub use push::{push_inbox, PushEvent};
 pub use run::{run_account, RunReport};

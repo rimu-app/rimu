@@ -7,7 +7,7 @@ use shide_mime::{
 };
 use shide_model::{Address, DocId};
 use shide_render::markdown_to_email;
-use shide_store::{AccountId, NewOutgoing, OutboxId};
+use shide_store::{AccountId, DraftId, NewOutgoing, OutboxId};
 
 use crate::actions::unix_now;
 use crate::error::{CoreError, Result};
@@ -45,35 +45,9 @@ impl Core {
     /// [`Core::cancel_send`], or [`CoreError::NoRecipients`].
     pub fn send(&self, draft: &Draft, undo_window: Duration) -> Result<OutboxId> {
         let account = self.store().account(draft.account)?;
-        let (in_reply_to, references) = match draft.in_reply_to {
-            Some(doc_id) => {
-                let original = self.store().raw_message(doc_id)?;
-                let parsed = parse_message(&original, &no_extract).ok_or(CoreError::NotAMessage)?;
-                let mut references = parsed.references;
-                references.push(parsed.message_id.clone());
-                (Some(parsed.message_id), references)
-            }
-            None => (None, Vec::new()),
-        };
-        let body = markdown_to_email(&draft.markdown);
         let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
-        let message = OutgoingMessage {
-            message_id: new_message_id(&account.email, now.as_nanos()),
-            date: now.as_secs() as i64,
-            from: Address {
-                name: Some(account.display_name.clone()).filter(|name| !name.is_empty()),
-                email: Some(account.email.clone()),
-            },
-            to: draft.to.clone(),
-            cc: draft.cc.clone(),
-            bcc: draft.bcc.clone(),
-            subject: draft.subject.clone(),
-            text: body.text,
-            html: Some(body.html),
-            in_reply_to,
-            references,
-            attachments: draft.attachments.clone(),
-        };
+        let message_id = new_message_id(&account.email, now.as_nanos());
+        let message = self.outgoing_message(draft, message_id)?;
         let recipients = envelope_recipients(&message);
         if recipients.is_empty() {
             return Err(CoreError::NoRecipients);
@@ -87,6 +61,78 @@ impl Core {
             subject: &draft.subject,
         };
         Ok(self.store().enqueue_outgoing(&outgoing, unix_now(), undo_window.as_secs() as i64)?)
+    }
+
+    /// Build the message for a draft.
+    ///
+    /// Inputs: the draft and the Message-ID to give it. The Markdown becomes
+    /// the HTML part and, as written, the plain-text part; a reply gets its
+    /// threading headers from the original. Returns the message, dated now.
+    fn outgoing_message(&self, draft: &Draft, message_id: String) -> Result<OutgoingMessage> {
+        let account = self.store().account(draft.account)?;
+        let (in_reply_to, references) = match draft.in_reply_to {
+            Some(doc_id) => {
+                let original = self.store().raw_message(doc_id)?;
+                let parsed = parse_message(&original, &no_extract).ok_or(CoreError::NotAMessage)?;
+                let mut references = parsed.references;
+                references.push(parsed.message_id.clone());
+                (Some(parsed.message_id), references)
+            }
+            None => (None, Vec::new()),
+        };
+        let body = markdown_to_email(&draft.markdown);
+        Ok(OutgoingMessage {
+            message_id,
+            date: unix_now(),
+            from: Address {
+                name: Some(account.display_name.clone()).filter(|name| !name.is_empty()),
+                email: Some(account.email.clone()),
+            },
+            to: draft.to.clone(),
+            cc: draft.cc.clone(),
+            bcc: draft.bcc.clone(),
+            subject: draft.subject.clone(),
+            text: body.text,
+            html: Some(body.html),
+            in_reply_to,
+            references,
+            attachments: draft.attachments.clone(),
+        })
+    }
+
+    /// Render a saved draft as the message to keep in the server's Drafts mailbox.
+    ///
+    /// Inputs: the saved draft and the stable Message-ID its versions share.
+    /// Returns the raw message. If the message it replied to is gone, the
+    /// draft is rendered without threading headers.
+    pub fn saved_draft_message(&self, id: DraftId, message_id: &str) -> Result<Vec<u8>> {
+        let content = self.store().draft(id)?;
+        let addresses =
+            |list: &[String]| list.iter().map(|email| Address { name: None, email: Some(email.clone()) }).collect();
+        let reply_exists = match content.in_reply_to {
+            Some(doc_id) => self.store().message_account(doc_id).is_ok(),
+            None => false,
+        };
+        let draft = Draft {
+            account: content.account,
+            to: addresses(&content.to),
+            cc: addresses(&content.cc),
+            bcc: addresses(&content.bcc),
+            subject: content.subject,
+            markdown: content.markdown,
+            in_reply_to: content.in_reply_to.filter(|_| reply_exists),
+            attachments: content
+                .attachments
+                .into_iter()
+                .map(|a| OutgoingAttachment {
+                    filename: a.filename,
+                    mime: a.mime,
+                    data: a.data,
+                    inline_cid: a.inline_cid,
+                })
+                .collect(),
+        };
+        Ok(build_message(&self.outgoing_message(&draft, message_id.to_string())?))
     }
 
     /// Take a message back out of the outbox (undo send).

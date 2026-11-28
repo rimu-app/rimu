@@ -24,7 +24,7 @@ pub use addresses::AddressSuggestion;
 pub use blobs::ContentHash;
 pub use conversations::{Conversation, Scope};
 pub use db::Store;
-pub use drafts::{DraftAttachment, DraftContent, DraftId, DraftSummary};
+pub use drafts::{DraftAttachment, DraftContent, DraftId, DraftSummary, DraftUpload};
 pub use error::{Result, StoreError};
 pub use outbox::{NewOutgoing, OutboxId, OutboxItem, OutboxState};
 pub use types::{

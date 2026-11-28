@@ -14,6 +14,7 @@ use shide_store::{AccountId, Flags, Location, MailboxId, MailboxRole, SyncCursor
 
 use crate::actions::flush_actions;
 use crate::connect::ImapStream;
+use crate::drafts::sync_drafts;
 use crate::error::{Result, SyncError};
 use crate::roles::classify;
 use crate::timeout::{self, within};
@@ -44,6 +45,10 @@ pub struct SyncReport {
     pub actions_rejected: usize,
     /// Sent messages copied into the Sent mailbox.
     pub sent_copies: usize,
+    /// Draft versions uploaded to the Drafts mailbox.
+    pub drafts_uploaded: usize,
+    /// Sent or discarded drafts removed from the Drafts mailbox.
+    pub drafts_removed: usize,
     /// Copies recorded without downloading, because the server proved they
     /// are a message already stored (Gmail labels).
     pub linked: usize,
@@ -79,6 +84,9 @@ pub async fn sync_account<S: ImapStream>(
         }
     }
     report.sent_copies = file_sent_mail(core, account, session).await?;
+    let drafts = sync_drafts(core, account, session).await?;
+    report.drafts_uploaded = drafts.uploaded;
+    report.drafts_removed = drafts.removed;
     let gmail = is_gmail(session).await?;
     for (mailbox, name) in selectable {
         let started = std::time::Instant::now();

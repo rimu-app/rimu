@@ -94,7 +94,7 @@ impl Store {
                     let replaced = attachment_hashes(tx, id)?;
                     let changed = tx.execute(
                         "UPDATE draft SET account_id = ?1, to_list = ?2, cc_list = ?3, bcc_list = ?4, subject = ?5,
-                                          markdown = ?6, in_reply_to = ?7, updated_at = ?8 WHERE id = ?9",
+                                          markdown = ?6, in_reply_to = ?7, updated_at = ?8, dirty = 1 WHERE id = ?9",
                         params![
                             content.account.0,
                             content.to.join("\n"),
@@ -119,7 +119,15 @@ impl Store {
                          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
                         fields,
                     )?;
-                    (DraftId(tx.last_insert_rowid()), Vec::new())
+                    let draft = DraftId(tx.last_insert_rowid());
+                    // A stable Message-ID, so later versions replace this one on the server.
+                    let email: String =
+                        tx.query_row("SELECT email FROM account WHERE id = ?1", [content.account.0], |row| row.get(0))?;
+                    let domain = email.rsplit_once('@').map_or("localhost", |(_, domain)| domain);
+                    let seed = format!("{}:{}:{}:{}", content.account.0, draft.0, now, std::process::id());
+                    let message_id = format!("shide-draft-{}@{domain}", &blake3::hash(seed.as_bytes()).to_hex()[..24]);
+                    tx.execute("UPDATE draft SET message_id = ?2 WHERE id = ?1", params![draft.0, message_id])?;
+                    (draft, Vec::new())
                 }
             };
             let mut insert = tx.prepare_cached(
@@ -213,6 +221,12 @@ impl Store {
     pub fn delete_draft(&self, id: DraftId) -> Result<bool> {
         let (existed, hashes) = self.write(|tx| {
             let hashes = attachment_hashes(tx, id)?;
+            // The server may hold a copy: remember to remove it.
+            tx.execute(
+                "INSERT OR IGNORE INTO draft_tombstone (account_id, message_id)
+                 SELECT account_id, message_id FROM draft WHERE id = ?1 AND message_id IS NOT NULL",
+                [id.0],
+            )?;
             let existed = tx.execute("DELETE FROM draft WHERE id = ?1", [id.0])? > 0;
             Ok((existed, hashes))
         })?;
@@ -220,6 +234,68 @@ impl Store {
             self.remove_blob_if_unused(&hash)?;
         }
         Ok(existed)
+    }
+}
+
+/// A draft waiting to be uploaded to the server.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DraftUpload {
+    /// The draft.
+    pub id: DraftId,
+    /// The Message-ID its versions are uploaded under.
+    pub message_id: String,
+    /// When the content was saved; pass it back to [`Store::mark_draft_uploaded`].
+    pub updated_at: i64,
+}
+
+impl Store {
+    /// Drafts of an account whose saved content has not been uploaded yet.
+    pub fn drafts_to_upload(&self, account: AccountId) -> Result<Vec<DraftUpload>> {
+        self.read(|conn| {
+            let mut stmt = conn.prepare_cached(
+                "SELECT id, message_id, updated_at FROM draft
+                 WHERE account_id = ?1 AND dirty = 1 AND message_id IS NOT NULL ORDER BY id",
+            )?;
+            let rows = stmt
+                .query_map([account.0], |row| {
+                    Ok(DraftUpload { id: DraftId(row.get(0)?), message_id: row.get(1)?, updated_at: row.get(2)? })
+                })?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            Ok(rows)
+        })
+    }
+
+    /// Record that a draft's content was uploaded.
+    ///
+    /// Inputs: the draft and the save time the upload was made from. If the
+    /// draft was saved again meanwhile it stays marked for upload. Returns
+    /// true when the draft is now up to date on the server.
+    pub fn mark_draft_uploaded(&self, id: DraftId, updated_at: i64) -> Result<bool> {
+        self.write(|tx| {
+            Ok(tx.execute("UPDATE draft SET dirty = 0 WHERE id = ?1 AND updated_at = ?2", params![id.0, updated_at])?
+                > 0)
+        })
+    }
+
+    /// Message-IDs of drafts that were sent or discarded and must still be
+    /// removed from the server.
+    pub fn draft_tombstones(&self, account: AccountId) -> Result<Vec<String>> {
+        self.read(|conn| {
+            let mut stmt = conn.prepare_cached("SELECT message_id FROM draft_tombstone WHERE account_id = ?1")?;
+            let rows = stmt.query_map([account.0], |row| row.get(0))?.collect::<rusqlite::Result<Vec<String>>>()?;
+            Ok(rows)
+        })
+    }
+
+    /// Forget a tombstone once the server copy is gone.
+    pub fn clear_draft_tombstone(&self, account: AccountId, message_id: &str) -> Result<()> {
+        self.write(|tx| {
+            tx.execute(
+                "DELETE FROM draft_tombstone WHERE account_id = ?1 AND message_id = ?2",
+                params![account.0, message_id],
+            )?;
+            Ok(())
+        })
     }
 }
 

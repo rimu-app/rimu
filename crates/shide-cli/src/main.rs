@@ -18,7 +18,7 @@ use clap::{Parser, Subcommand};
 use shide_core::{Core, Draft, OutgoingAttachment};
 use shide_embed::FastEmbedder;
 use shide_model::Address;
-use shide_store::{Account, Flags, MailboxId, MailboxRole};
+use shide_store::{Account, DraftContent, DraftId, Flags, MailboxId, MailboxRole};
 use shide_sync::{
     connect_smtp, connect_tls, login, send_due, sync_account, watch_mailbox, ImapServer, SmtpServer, SyncReport,
 };
@@ -117,6 +117,21 @@ enum Command {
     },
     /// Show mail waiting in the outbox.
     Outbox,
+    /// Save a draft; `shide sync` mirrors it to the server's Drafts mailbox.
+    Draft {
+        /// Recipient address (repeatable).
+        #[arg(long)]
+        to: Vec<String>,
+        /// Subject.
+        #[arg(long, default_value = "")]
+        subject: String,
+        /// Body in Markdown.
+        #[arg(long, default_value = "")]
+        body: String,
+        /// Discard the saved draft with this id instead of saving one.
+        #[arg(long)]
+        discard: Option<i64>,
+    },
     /// Embed indexed mail for semantic search, newest first (needs --semantic).
     Embed,
     /// Search local mail.
@@ -228,6 +243,7 @@ fn main() -> anyhow::Result<()> {
             Ok(())
         }
         Command::Outbox => show_outbox(&core),
+        Command::Draft { to, subject, body, discard } => draft(&core, to, subject, body, discard),
         Command::Embed => embed(&core),
         Command::Mark { what, id, mailbox } => mark(&core, what, id, &mailbox),
         Command::Move { id, to, mailbox } => move_message(&core, id, &to, &mailbox),
@@ -408,10 +424,12 @@ async fn sync_one(core: &Core, data_dir: &Path, account: &Account) -> anyhow::Re
     // A failed LOGOUT loses nothing: the sync is already stored.
     let _ = session.logout().await;
     println!(
-        "{}: {} actions sent ({} refused), {} mailboxes, {} downloaded ({} new), {} linked, {} flag changes, {} removed, {} deleted, {} unparseable, in {:.1?}",
+        "{}: {} actions sent ({} refused), {} drafts uploaded, {} drafts removed, {} mailboxes, {} downloaded ({} new), {} linked, {} flag changes, {} removed, {} deleted, {} unparseable, in {:.1?}",
         account.email,
         report.actions_applied,
         report.actions_rejected,
+        report.drafts_uploaded,
+        report.drafts_removed,
         report.mailboxes,
         report.downloaded,
         report.new_messages,
@@ -506,6 +524,34 @@ fn queue_mail(core: &Core, account: Option<&str>, mail: NewMail) -> anyhow::Resu
     };
     core.send(&draft, Duration::ZERO)?;
     println!("Queued for {}; `shide sync` sends it.", mail.to.join(", "));
+    Ok(())
+}
+
+/// Save a draft for the first account, or discard a saved one.
+///
+/// Inputs: the core, the recipients, subject and Markdown body of a new
+/// draft, or the id of a draft to discard. Returns an error if there is no
+/// account or the store fails.
+fn draft(core: &Core, to: Vec<String>, subject: String, body: String, discard: Option<i64>) -> anyhow::Result<()> {
+    if let Some(id) = discard {
+        let existed = core.store().delete_draft(DraftId(id))?;
+        println!("{}", if existed { "Discarded; `shide sync` removes it from the server." } else { "No such draft." });
+        return Ok(());
+    }
+    let account = pick_account(core, None)?;
+    let content = DraftContent {
+        account: account.id,
+        to,
+        cc: Vec::new(),
+        bcc: Vec::new(),
+        subject,
+        markdown: body,
+        in_reply_to: None,
+        attachments: Vec::new(),
+    };
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_secs() as i64;
+    let id = core.store().save_draft(None, &content, now)?;
+    println!("Saved draft {}; `shide sync` uploads it to the server's Drafts mailbox.", id.0);
     Ok(())
 }
 

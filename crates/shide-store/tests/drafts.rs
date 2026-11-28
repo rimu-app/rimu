@@ -60,3 +60,29 @@ fn drafts_save_load_update_and_delete_with_their_attachments() {
     assert!(matches!(store.draft(other), Err(StoreError::NotFound(_))));
     assert!(matches!(store.save_draft(Some(other), &edited, 300), Err(StoreError::NotFound(_))));
 }
+
+#[test]
+fn drafts_track_what_the_server_still_needs() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path()).unwrap();
+    let account = store.add_account("me@example.com", "Me").unwrap();
+
+    let id = store.save_draft(None, &content(account, "First"), 100).unwrap();
+    let pending = store.drafts_to_upload(account).unwrap();
+    assert_eq!((pending.len(), pending[0].id, pending[0].updated_at), (1, id, 100));
+    assert!(pending[0].message_id.starts_with("shide-draft-") && pending[0].message_id.ends_with("@example.com"));
+
+    // An edit made while the upload was running keeps the draft marked.
+    store.save_draft(Some(id), &content(account, "Second"), 200).unwrap();
+    assert!(!store.mark_draft_uploaded(id, 100).unwrap());
+    assert_eq!(store.drafts_to_upload(account).unwrap()[0].updated_at, 200);
+    assert_eq!(store.drafts_to_upload(account).unwrap()[0].message_id, pending[0].message_id, "the id is stable");
+    assert!(store.mark_draft_uploaded(id, 200).unwrap());
+    assert!(store.drafts_to_upload(account).unwrap().is_empty());
+
+    // Discarding (or sending) leaves a tombstone until the server copy is removed.
+    store.delete_draft(id).unwrap();
+    assert_eq!(store.draft_tombstones(account).unwrap(), vec![pending[0].message_id.clone()]);
+    store.clear_draft_tombstone(account, &pending[0].message_id).unwrap();
+    assert!(store.draft_tombstones(account).unwrap().is_empty());
+}

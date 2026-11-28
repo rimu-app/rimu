@@ -87,7 +87,10 @@ impl Store {
                      FROM mailbox_message mm
                      JOIN mailbox b ON b.id = mm.mailbox_id
                      JOIN message m ON m.id = mm.message_id
-                     WHERE {condition}),
+                     WHERE ({condition})
+                       -- The server copies of drafts edited here are shown as local drafts instead.
+                       AND m.message_id NOT IN (SELECT message_id FROM draft WHERE message_id IS NOT NULL)
+                       AND m.message_id NOT IN (SELECT message_id FROM draft_tombstone)),
                  agg AS (
                      SELECT thread_id, count(DISTINCT message_id) AS n, min(flags & {seen}) AS all_seen,
                             max(flags & {flagged}) AS any_flagged, max(date) AS newest
