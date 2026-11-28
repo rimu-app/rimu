@@ -9,7 +9,7 @@
 mod paths;
 mod secrets;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use anyhow::{bail, Context};
@@ -68,6 +68,11 @@ enum AccountCommand {
         /// Name to show for the account.
         #[arg(long, default_value = "")]
         name: String,
+        /// Development only: keep the password in a private file under the
+        /// data directory instead of the system keychain. Use it where the
+        /// keychain cannot prompt, such as a remote shell.
+        #[arg(long)]
+        password_file: bool,
     },
     /// List accounts.
     List,
@@ -81,33 +86,57 @@ fn main() -> anyhow::Result<()> {
         .init();
     let cli = Cli::parse();
     let dir = paths::data_dir(cli.data)?;
-    let core = Core::open(&dir).with_context(|| format!("could not open the data directory {}", dir.display()))?;
+    let dir = dir.as_path();
+    let core = Core::open(dir).with_context(|| format!("could not open the data directory {}", dir.display()))?;
     match cli.command {
-        Command::Account(AccountCommand::Add { email, host, port, name }) => {
-            add_account(&core, &email, &host, port, &name)
+        Command::Account(AccountCommand::Add { email, host, port, name, password_file }) => {
+            add_account(&core, dir, &NewAccount { email, host, port, name, password_file })
         }
         Command::Account(AccountCommand::List) => list_accounts(&core),
-        Command::Sync => tokio::runtime::Builder::new_multi_thread().enable_all().build()?.block_on(sync(&core)),
+        Command::Sync => tokio::runtime::Builder::new_multi_thread().enable_all().build()?.block_on(sync(&core, dir)),
         Command::Search { query, limit } => search(&core, &query, limit),
     }
 }
 
-/// Add or update an account and store its password in the keychain.
+/// What `shide account add` was asked to do.
+#[derive(Debug)]
+struct NewAccount {
+    /// E-mail address; also the IMAP user name.
+    email: String,
+    /// IMAP server host.
+    host: String,
+    /// IMAP server port.
+    port: u16,
+    /// Display name.
+    name: String,
+    /// Keep the password in a private file instead of the keychain.
+    password_file: bool,
+}
+
+/// Add or update an account and store its password.
 ///
-/// Inputs: the core, the e-mail address, the IMAP host and port and the
-/// display name. The password is read from the terminal without echo.
-/// Returns an error if the prompt, the keychain or the store fails.
-fn add_account(core: &Core, email: &str, host: &str, port: u16, name: &str) -> anyhow::Result<()> {
+/// Inputs: the core, the data directory and the account details. The password
+/// is read from the terminal without echo and saved in the keychain, or in a
+/// private file when asked. Returns an error if the prompt, the secret store
+/// or the store fails.
+fn add_account(core: &Core, data_dir: &Path, new: &NewAccount) -> anyhow::Result<()> {
+    let email = new.email.as_str();
     let password = rpassword::prompt_password(format!("Password (or app password) for {email}: "))?;
     if password.trim().is_empty() {
         bail!("no password entered");
     }
     // App passwords are often shown in groups; the spaces are not part of them.
-    let password: String = if host.ends_with("gmail.com") { password.split_whitespace().collect() } else { password };
-    secrets::store_password(email, &password)?;
-    let account = core.store().add_account(email, name)?;
-    core.store().set_imap_server(account, host, port)?;
-    println!("Saved {email} ({host}:{port}). The password is in the system keychain.");
+    let password: String =
+        if new.host.ends_with("gmail.com") { password.split_whitespace().collect() } else { password };
+    let place = if new.password_file {
+        format!("the private file {}", secrets::store_password_file(data_dir, email, &password)?.display())
+    } else {
+        secrets::store_password(email, &password)?;
+        "the system keychain".to_string()
+    };
+    let account = core.store().add_account(email, &new.name)?;
+    core.store().set_imap_server(account, &new.host, new.port)?;
+    println!("Saved {email} ({}:{}). The password is in {place}.", new.host, new.port);
     Ok(())
 }
 
@@ -126,12 +155,12 @@ fn list_accounts(core: &Core) -> anyhow::Result<()> {
 
 /// Sync every configured account, then index what was downloaded.
 ///
-/// Input: the core. One account failing does not stop the others. Returns an
-/// error if any account failed.
-async fn sync(core: &Core) -> anyhow::Result<()> {
+/// Inputs: the core and the data directory. One account failing does not stop
+/// the others. Returns an error if any account failed.
+async fn sync(core: &Core, data_dir: &Path) -> anyhow::Result<()> {
     let mut failures = 0;
     for account in core.store().accounts()? {
-        if let Err(e) = sync_one(core, &account).await {
+        if let Err(e) = sync_one(core, data_dir, &account).await {
             eprintln!("{}: sync failed: {e:#}", account.email);
             failures += 1;
         }
@@ -156,11 +185,12 @@ async fn sync(core: &Core) -> anyhow::Result<()> {
 
 /// Sync one account.
 ///
-/// Inputs: the core and the account. Returns an error when the account has no
-/// server or password, or when the connection or the sync fails.
-async fn sync_one(core: &Core, account: &Account) -> anyhow::Result<()> {
+/// Inputs: the core, the data directory and the account. Returns an error
+/// when the account has no server or password, or when the connection or the
+/// sync fails.
+async fn sync_one(core: &Core, data_dir: &Path, account: &Account) -> anyhow::Result<()> {
     let Some((host, port)) = account.imap.clone() else { bail!("no IMAP server configured") };
-    let password = secrets::load_password(&account.email)?;
+    let password = secrets::load_password(data_dir, &account.email)?;
     let started = Instant::now();
     let stream = connect_tls(&ImapServer { host, port }).await?;
     let mut session = login(stream, &account.email, &password).await?;

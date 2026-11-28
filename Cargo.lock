@@ -3980,6 +3980,7 @@ dependencies = [
  "shide-core",
  "shide-store",
  "shide-sync",
+ "tempfile",
  "tokio",
  "tracing",
  "tracing-subscriber",

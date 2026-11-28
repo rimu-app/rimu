@@ -68,6 +68,10 @@ own files. Then:
 ./target/release/shide search 'invoce is:unread'
 ```
 
+Where the keychain cannot prompt (a remote shell), add `--password-file` to
+`account add`: the password then goes into a file only you can read, under
+`dev-secrets/` in the data directory. This is for development only.
+
 Data lives in `~/Library/Application Support/Shide` (macOS) or
 `~/.local/share/shide`; override with `--data` or `SHIDE_DATA`. Set
 `SHIDE_LOG=debug` for logs.
