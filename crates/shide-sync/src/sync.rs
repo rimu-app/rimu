@@ -67,7 +67,9 @@ pub async fn sync_account<S: ImapStream>(
             continue;
         }
         let mailbox = blocking(|| core.store().upsert_mailbox(account, name.name(), listing.role))?;
+        let started = std::time::Instant::now();
         sync_mailbox(core, mailbox, name.name(), session, &mut report).await?;
+        tracing::debug!(mailbox = name.name(), elapsed = ?started.elapsed(), "mailbox synced");
         report.mailboxes += 1;
     }
     report.deleted_messages = blocking(|| core.purge_deleted())?.len();

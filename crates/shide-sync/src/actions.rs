@@ -50,9 +50,12 @@ pub async fn flush_actions<S: ImapStream>(
     let mut selected: Option<MailboxId> = None;
 
     for action in actions {
+        let started = std::time::Instant::now();
         let outcome = send(core, &action, session, &mut selected, can_move, has_uidplus).await;
+        tracing::debug!(action = action.id.0, kind = ?action.kind, elapsed = ?started.elapsed(), "action sent");
         match outcome {
             Ok(Sent::Applied(new_uid)) => {
+                tracing::debug!(action = action.id.0, ?new_uid, "action applied");
                 blocking(|| core.store().complete_action(action.id, new_uid))?;
                 report.applied += 1;
             }
