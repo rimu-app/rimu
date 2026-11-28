@@ -85,8 +85,15 @@ async fn sync_mailbox<S: ImapStream>(
         blocking(|| core.store().reset_mailbox(mailbox))?;
     }
 
-    let server: HashSet<u32> = if status.exists == 0 { HashSet::new() } else { session.uid_search("ALL").await? };
     let local: HashMap<u32, Flags> = blocking(|| core.store().mailbox_copies(mailbox))?.into_iter().collect();
+    let cursor =
+        SyncCursor { uidvalidity: status.uid_validity, uidnext: status.uid_next, highestmodseq: status.highest_modseq };
+    let stored_cursor =
+        SyncCursor { uidvalidity: stored.uidvalidity, uidnext: stored.uidnext, highestmodseq: stored.highestmodseq };
+    if is_unchanged(&stored_cursor, &cursor, status.exists, local.len()) {
+        return Ok(());
+    }
+    let server: HashSet<u32> = if status.exists == 0 { HashSet::new() } else { session.uid_search("ALL").await? };
 
     for uid in local.keys().filter(|uid| !server.contains(uid)) {
         blocking(|| core.store().remove_copy(mailbox, *uid))?;
@@ -130,10 +137,23 @@ async fn sync_mailbox<S: ImapStream>(
         }
     }
 
-    let cursor =
-        SyncCursor { uidvalidity: status.uid_validity, uidnext: status.uid_next, highestmodseq: status.highest_modseq };
     blocking(|| core.store().set_sync_cursor(mailbox, cursor))?;
     Ok(())
+}
+
+/// Whether a mailbox is certain to be unchanged since the last sync.
+///
+/// Inputs: the cursor saved by the last sync, the cursor the server reports
+/// now, the server's message count and the number of copies stored locally.
+/// Only servers that report HIGHESTMODSEQ (CONDSTORE) can prove this: the
+/// value moves on every new message, flag change and expunge. Returns true
+/// when the whole mailbox can be skipped.
+fn is_unchanged(stored: &SyncCursor, server: &SyncCursor, server_count: u32, local_count: usize) -> bool {
+    server.highestmodseq.is_some()
+        && server.uidvalidity.is_some()
+        && server.uidnext.is_some()
+        && stored == server
+        && server_count as usize == local_count
 }
 
 /// Convert the flags of a FETCH response to the store's bit set.

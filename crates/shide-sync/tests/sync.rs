@@ -167,6 +167,23 @@ async fn a_uidvalidity_change_resyncs_the_mailbox_without_duplicates() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn an_unchanged_highestmodseq_skips_the_mailbox() {
+    let state = server_state();
+    state.lock().unwrap().get_mut("INBOX").unwrap().highestmodseq = Some(10);
+    let addr = fake_imap::start(state.clone(), PASSWORD).await;
+    let (_dir, core, account) = core();
+    sync(&core, account, addr).await;
+
+    // A real server bumps HIGHESTMODSEQ with every change. Changing a flag
+    // without the bump shows that the mailbox is not even looked at.
+    state.lock().unwrap().get_mut("INBOX").unwrap().messages.get_mut(&1).unwrap().flags = "\\Seen".into();
+    assert_eq!(sync(&core, account, addr).await.flag_changes, 0);
+
+    state.lock().unwrap().get_mut("INBOX").unwrap().highestmodseq = Some(11);
+    assert_eq!(sync(&core, account, addr).await.flag_changes, 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_wrong_password_is_a_login_error() {
     let addr = fake_imap::start(server_state(), PASSWORD).await;
     let stream = TcpStream::connect(addr).await.unwrap();

@@ -27,6 +27,8 @@ pub struct FakeMailbox {
     pub attributes: String,
     /// UIDVALIDITY value.
     pub uidvalidity: u32,
+    /// HIGHESTMODSEQ value, for servers with CONDSTORE; tests bump it by hand.
+    pub highestmodseq: Option<u64>,
     /// Messages by UID.
     pub messages: BTreeMap<u32, FakeMessage>,
 }
@@ -78,6 +80,9 @@ async fn serve(socket: TcpStream, mailboxes: Mailboxes, password: &'static str) 
                     out.extend(format!("* {} EXISTS\r\n", mailbox.messages.len()).as_bytes());
                     out.extend(format!("* OK [UIDVALIDITY {}] ok\r\n", mailbox.uidvalidity).as_bytes());
                     out.extend(format!("* OK [UIDNEXT {next}] ok\r\n").as_bytes());
+                    if let Some(modseq) = mailbox.highestmodseq {
+                        out.extend(format!("* OK [HIGHESTMODSEQ {modseq}] ok\r\n").as_bytes());
+                    }
                     selected = Some(name);
                     "OK [READ-ONLY] EXAMINE done".to_string()
                 }

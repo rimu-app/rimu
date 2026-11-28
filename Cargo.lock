@@ -4031,6 +4031,7 @@ dependencies = [
  "blake3",
  "mail-parser",
  "memchr",
+ "shide-extract",
  "shide-model",
 ]
 

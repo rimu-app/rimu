@@ -12,6 +12,8 @@ mod rtf;
 mod text;
 mod zipio;
 
+pub use html::html_to_text;
+
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
 /// Limits applied to extraction.

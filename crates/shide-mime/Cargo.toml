@@ -7,6 +7,7 @@ license.workspace = true
 
 [dependencies]
 shide-model.workspace = true
+shide-extract.workspace = true
 blake3.workspace = true
 mail-parser = "1"
 memchr = "2"

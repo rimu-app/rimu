@@ -38,8 +38,15 @@ pub fn parse_message(raw: &[u8], extract: Extractor<'_>) -> Option<ParsedMessage
     };
 
     let mut body_text = String::new();
-    // `text_bodies` converts HTML-only bodies to text.
-    for text in msg.text_bodies() {
+    for part in msg.text_body() {
+        // HTML-only bodies go through Shide's own converter: mail-parser's
+        // keeps conditional comments (`<!--[if mso]>`), which newsletters are full of.
+        let text = match part.kind() {
+            PartKind::Text => part.text().map(|t| t.into_owned()),
+            PartKind::Html => part.text().map(|html| shide_extract::html_to_text(&html)),
+            PartKind::Binary | PartKind::InlineBinary | PartKind::Message(_) | PartKind::Multipart => None,
+        };
+        let Some(text) = text else { continue };
         if !body_text.is_empty() {
             body_text.push('\n');
         }
@@ -246,6 +253,18 @@ iVBORw0KGgo=\r\n\
         assert_eq!(pdf.text.as_deref(), Some("application/pdf|invoice-42.pdf"));
         assert_eq!(pdf.content_id.as_deref(), Some("pdf@example.com"));
         assert!(!pdf.inline);
+    }
+
+    #[test]
+    fn html_only_body_drops_comments_styles_and_tags() {
+        let raw = "Subject: News\r\nContent-Type: text/html; charset=utf-8\r\n\r\n\
+<html><head><style>p { color: red }</style></head><body>\
+<!--[if mso]><v:roundrect xmlns:v=\"urn:schemas-microsoft-com:vml\">Outlook only</v:roundrect><![endif]-->\
+<p>Hello &amp; welcome</p><!-- tracking --><p>Second line</p></body></html>\r\n";
+        let msg = parse_message(raw.as_bytes(), &no_extract).unwrap();
+        assert!(msg.has_html);
+        assert_eq!(msg.preview, "Hello & welcome Second line");
+        assert!(!msg.body_text.contains("roundrect") && !msg.body_text.contains("color"), "{}", msg.body_text);
     }
 
     #[test]
