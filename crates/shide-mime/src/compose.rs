@@ -207,7 +207,8 @@ mod tests {
         let message = sample();
         let raw = String::from_utf8(build_message(&message)).unwrap();
         assert!(!raw.to_lowercase().contains("secret@example.com"));
-        assert!(!raw.to_lowercase().contains("bcc"));
+        // Check header lines only: random MIME boundaries are hex and may contain "bcc" by chance.
+        assert!(!raw.lines().any(|line| line.to_lowercase().starts_with("bcc:")));
         assert_eq!(
             envelope_recipients(&message),
             vec!["anna@example.com", "bob@example.com", "carol@example.com", "secret@example.com"],
