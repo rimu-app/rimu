@@ -7,8 +7,9 @@
 mod error;
 mod types;
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use shide_core::{Core, Draft, OutgoingAttachment, DEFAULT_UNDO_WINDOW};
@@ -18,12 +19,14 @@ use shide_store::{
     AccountId, ActionId, DraftAttachment, DraftContent, DraftId, Flags, MailboxId, MailboxRole, OutboxId, Scope,
     ThreadId,
 };
+use shide_sync::{ImapServer, PushEvent, ServerSettings, SmtpServer};
+use tokio::sync::Notify;
 
 pub use error::ShideError;
 pub use types::{
-    AccountInfo, AttachmentFile, AttachmentInfo, DraftEntry, DraftFile, DraftInfo, InlineImage, MailboxInfo,
+    AccountInfo, AttachmentFile, AttachmentInfo, CoreEvent, DraftEntry, DraftFile, DraftInfo, InlineImage, MailboxInfo,
     MailboxKind, MessageDetailsInfo, MessageRow, OutboxEntry, OutboxStatus, Person, RenderedBody, SearchResults,
-    SmartMailbox, SmartMailboxInfo, SnippetPart, SyncSummary,
+    ServerInfo, SmartMailbox, SmartMailboxInfo, SnippetPart, SyncSummary,
 };
 
 uniffi::setup_scaffolding!();
@@ -65,14 +68,46 @@ fn unix_now() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)
 }
 
+/// Receives background changes from the core. Called on a background thread.
+#[uniffi::export(callback_interface)]
+pub trait CoreObserver: Send + Sync {
+    /// Something changed; see [`CoreEvent`].
+    fn on_event(&self, event: CoreEvent);
+}
+
+/// Guess the servers for an e-mail address, for the user to confirm.
+///
+/// Known providers (Gmail, Fastmail, iCloud, Outlook, Yahoo, Yandex, Mail.ru)
+/// get their published hosts; other domains get `imap.<domain>` and
+/// `smtp.<domain>`.
+#[uniffi::export]
+pub fn guess_servers(email: String) -> ServerInfo {
+    let guess = shide_sync::guess_servers(&email);
+    ServerInfo {
+        imap_host: guess.imap.host,
+        imap_port: guess.imap.port,
+        smtp_host: guess.smtp.host,
+        smtp_port: guess.smtp.port,
+    }
+}
+
+/// Lock a mutex, recovering the data if another thread panicked while holding it.
+fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
 /// Result alias for bridge methods.
 type Result<T> = std::result::Result<T, ShideError>;
 
 /// The Shide core, as the app sees it.
 #[derive(uniffi::Object)]
 pub struct Shide {
-    /// The core.
-    core: Core,
+    /// The core, shared with the live-update tasks.
+    core: Arc<Core>,
+    /// Who to tell about background changes.
+    observer: Arc<Mutex<Option<Arc<dyn CoreObserver>>>>,
+    /// Stop signals of the running live-update tasks, by account id.
+    pushes: Mutex<HashMap<i64, Arc<Notify>>>,
     /// The data directory, for diagnostics.
     data_dir: PathBuf,
     /// Runtime that drives network work during [`Shide::sync`].
@@ -101,12 +136,92 @@ impl Shide {
             .enable_all()
             .build()
             .map_err(|e| ShideError::Storage { message: format!("could not start the network runtime: {e}") })?;
-        Ok(Arc::new(Self { core, data_dir: dir.to_path_buf(), runtime }))
+        Ok(Arc::new(Self {
+            core: Arc::new(core),
+            observer: Arc::new(Mutex::new(None)),
+            pushes: Mutex::new(HashMap::new()),
+            data_dir: dir.to_path_buf(),
+            runtime,
+        }))
     }
 
     /// The data directory this core was opened with.
     pub fn data_dir(&self) -> String {
         self.data_dir.to_string_lossy().into_owned()
+    }
+
+    /// Add an account, or update the name and servers of an existing one.
+    ///
+    /// Inputs: the e-mail address (also the user name), the display name and
+    /// the servers. The password is not stored here: the app keeps it in the
+    /// Keychain. Returns the account id.
+    pub fn add_account(&self, email: String, display_name: String, servers: ServerInfo) -> Result<i64> {
+        let store = self.core.store();
+        let id = store.add_account(email.trim(), display_name.trim())?;
+        store.set_imap_server(id, servers.imap_host.trim(), servers.imap_port)?;
+        store.set_smtp_server(id, servers.smtp_host.trim(), servers.smtp_port)?;
+        Ok(id.0)
+    }
+
+    /// Check that servers accept an address and password, without storing anything.
+    ///
+    /// Logs in to IMAP and SMTP and out again. Returns a `Login` error for
+    /// refused credentials and a `Network` error when a server cannot be reached.
+    pub fn check_login(&self, servers: ServerInfo, email: String, password: String) -> Result<()> {
+        let settings = ServerSettings {
+            imap: ImapServer { host: servers.imap_host.trim().to_string(), port: servers.imap_port },
+            smtp: SmtpServer { host: servers.smtp_host.trim().to_string(), port: servers.smtp_port },
+        };
+        Ok(self.runtime.block_on(shide_sync::check_login(&settings, email.trim(), &password))?)
+    }
+
+    /// Set or clear who is told about background changes.
+    pub fn set_observer(&self, observer: Option<Box<dyn CoreObserver>>) {
+        *lock(&self.observer) = observer.map(Arc::from);
+    }
+
+    /// Keep an account's inbox live: new mail arrives within seconds (IMAP
+    /// IDLE) and is announced to the observer as [`CoreEvent::MailChanged`].
+    ///
+    /// Inputs: the account and its password. Returns at once; the connection
+    /// runs in the background and reconnects by itself. Starting it again for
+    /// the same account replaces the running one.
+    pub fn start_push(&self, account_id: i64, password: String) -> Result<()> {
+        let account = self.core.store().account(AccountId(account_id))?;
+        let stop = Arc::new(Notify::new());
+        if let Some(previous) = lock(&self.pushes).insert(account_id, stop.clone()) {
+            previous.notify_one();
+        }
+        let (core, observer) = (self.core.clone(), self.observer.clone());
+        let on_event = move |event: PushEvent| {
+            let event = match event {
+                PushEvent::Synced(report) => {
+                    if report.downloaded + report.linked + report.flag_changes + report.removed_copies == 0 {
+                        return;
+                    }
+                    // Make the new mail searchable before announcing it.
+                    while matches!(tokio::task::block_in_place(|| core.index_pending(INDEX_BATCH)), Ok(n) if n > 0) {}
+                    CoreEvent::MailChanged { account_id, new_messages: report.new_messages as u32 }
+                }
+                PushEvent::Disconnected { error, retry_in } => {
+                    CoreEvent::PushDisconnected { account_id, error, retry_in }
+                }
+                PushEvent::LoginFailed(error) => CoreEvent::PushLoginFailed { account_id, error },
+            };
+            let target = lock(&observer).clone();
+            if let Some(target) = target {
+                target.on_event(event);
+            }
+        };
+        self.runtime.spawn(shide_sync::push_inbox(self.core.clone(), account, password, on_event, stop));
+        Ok(())
+    }
+
+    /// Stop the live connection of an account, if one is running.
+    pub fn stop_push(&self, account_id: i64) {
+        if let Some(stop) = lock(&self.pushes).remove(&account_id) {
+            stop.notify_one();
+        }
     }
 
     /// All accounts, in creation order.
@@ -611,6 +726,43 @@ mod tests {
         assert!(shide.drafts().unwrap().is_empty(), "sending consumes the saved draft");
         assert_eq!(shide.outbox(account.0).unwrap()[0].status, OutboxStatus::Queued);
         assert!(shide.cancel_send(queued).unwrap());
+    }
+
+    #[test]
+    fn accounts_are_added_with_guessed_servers_and_push_reports_failures() {
+        struct Collect(std::sync::mpsc::Sender<CoreEvent>);
+        impl CoreObserver for Collect {
+            fn on_event(&self, event: CoreEvent) {
+                let _ = self.0.send(event);
+            }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let shide = Shide::open(dir.path().to_string_lossy().into_owned(), false).unwrap();
+        let guess = guess_servers("me@gmail.com".into());
+        assert_eq!((guess.imap_host.as_str(), guess.smtp_port), ("imap.gmail.com", 465));
+
+        // A closed local port stands in for an unreachable server.
+        let unreachable =
+            ServerInfo { imap_host: "127.0.0.1".into(), imap_port: 1, smtp_host: "127.0.0.1".into(), smtp_port: 1 };
+        let id = shide.add_account(" me@example.com ".into(), "Me".into(), unreachable.clone()).unwrap();
+        assert_eq!(shide.accounts().unwrap()[0].email, "me@example.com");
+        assert!(shide.accounts().unwrap()[0].can_sync);
+        assert!(matches!(
+            shide.check_login(unreachable, "me@example.com".into(), "pw".into()),
+            Err(ShideError::Network { .. })
+        ));
+
+        let (events, seen) = std::sync::mpsc::channel();
+        shide.set_observer(Some(Box::new(Collect(events))));
+        shide.start_push(id, "pw".into()).unwrap();
+        let event = seen.recv_timeout(Duration::from_secs(10)).unwrap();
+        assert!(
+            matches!(event, CoreEvent::PushDisconnected { account_id, retry_in: 5, .. } if account_id == id),
+            "{event:?}"
+        );
+        shide.stop_push(id);
+        shide.stop_push(id);
+        assert!(matches!(shide.start_push(999, "pw".into()), Err(ShideError::NotFound { .. })));
     }
 
     #[test]

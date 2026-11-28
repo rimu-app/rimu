@@ -403,3 +403,22 @@ async fn gmail_label_copies_are_linked_instead_of_downloaded_again() {
     let report = sync(&core, account, addr).await;
     assert_eq!((report.downloaded, report.linked), (0, 1), "{report:?}");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn push_reconnects_after_a_dropped_connection_and_stops_on_request() {
+    use shide_sync::{push_inbox, PushEvent};
+    // The push loop needs TLS to a real host, so point it at a closed local
+    // port: every attempt fails fast, which exercises the retry path.
+    let (_dir, core, account) = core();
+    core.store().set_imap_server(account, "127.0.0.1", 1).unwrap();
+    let account = core.store().account(account).unwrap();
+    let core = Arc::new(core);
+    let stop = Arc::new(tokio::sync::Notify::new());
+    let (events, mut seen) = tokio::sync::mpsc::unbounded_channel();
+    let task = tokio::spawn(push_inbox(core, account, PASSWORD.into(), move |e| events.send(e).unwrap(), stop.clone()));
+
+    let first = tokio::time::timeout(std::time::Duration::from_secs(10), seen.recv()).await.unwrap().unwrap();
+    assert!(matches!(first, PushEvent::Disconnected { retry_in: 5, .. }), "{first:?}");
+    stop.notify_one();
+    tokio::time::timeout(std::time::Duration::from_secs(10), task).await.expect("push did not stop").unwrap();
+}

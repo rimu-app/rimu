@@ -1,0 +1,88 @@
+//! Keeping an inbox live: IDLE with reconnects.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use shide_core::Core;
+use shide_store::Account;
+use tokio::sync::Notify;
+
+use crate::connect::{connect_tls, login, ImapServer};
+use crate::error::{Result, SyncError};
+use crate::sync::SyncReport;
+use crate::watch::watch_mailbox;
+
+/// First wait before reconnecting after a failure.
+const FIRST_RETRY: Duration = Duration::from_secs(5);
+/// Longest wait between reconnect attempts.
+const MAX_RETRY: Duration = Duration::from_secs(300);
+
+/// What the push loop tells its owner.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PushEvent {
+    /// The inbox was synced; the report says what changed.
+    Synced(SyncReport),
+    /// The connection failed; the loop will retry after the given wait.
+    Disconnected {
+        /// Why it failed.
+        error: String,
+        /// Seconds until the next attempt.
+        retry_in: u64,
+    },
+    /// The server refused the credentials; the loop has stopped.
+    LoginFailed(String),
+}
+
+/// Watch an account's inbox until told to stop, reconnecting as needed.
+///
+/// Inputs: the core, the account (with its IMAP server), its password, a
+/// callback for events and a stop signal (`stop.notify_one()`). Connection
+/// failures are retried with a growing wait (5 seconds doubling up to 5
+/// minutes, reset after a successful sync); refused credentials end the loop,
+/// since retrying cannot help. Returns when stopped or when login fails.
+pub async fn push_inbox(
+    core: Arc<Core>,
+    account: Account,
+    password: String,
+    on_event: impl Fn(PushEvent) + Send + Sync,
+    stop: Arc<Notify>,
+) {
+    let mut wait = FIRST_RETRY;
+    loop {
+        let connected = std::sync::atomic::AtomicBool::new(false);
+        let attempt = async {
+            let (host, port) =
+                account.imap.clone().ok_or_else(|| SyncError::Protocol("no IMAP server configured".into()))?;
+            let stream = connect_tls(&ImapServer { host, port }).await?;
+            let session = login(stream, &account.email, &password).await?;
+            let on_sync = |report: &SyncReport| {
+                connected.store(true, std::sync::atomic::Ordering::Relaxed);
+                on_event(PushEvent::Synced(*report));
+            };
+            let session = watch_mailbox(&core, account.id, "INBOX", session, on_sync, &stop).await?;
+            let mut session = session;
+            // A failed LOGOUT loses nothing.
+            let _ = session.logout().await;
+            Result::Ok(())
+        };
+        match attempt.await {
+            // `watch_mailbox` only returns normally when it was stopped.
+            Ok(()) => return,
+            Err(SyncError::Login(reason)) => {
+                on_event(PushEvent::LoginFailed(reason));
+                return;
+            }
+            Err(e) => {
+                if connected.load(std::sync::atomic::Ordering::Relaxed) {
+                    wait = FIRST_RETRY;
+                }
+                on_event(PushEvent::Disconnected { error: e.to_string(), retry_in: wait.as_secs() });
+                tokio::select! {
+                    _ = tokio::time::sleep(wait) => {}
+                    _ = stop.notified() => return,
+                }
+                wait = (wait * 2).min(MAX_RETRY);
+            }
+        }
+    }
+}

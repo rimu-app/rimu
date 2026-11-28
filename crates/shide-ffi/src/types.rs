@@ -386,6 +386,47 @@ impl From<OutboxItem> for OutboxEntry {
     }
 }
 
+/// The servers of an account.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct ServerInfo {
+    /// IMAP host (implicit TLS).
+    pub imap_host: String,
+    /// IMAP port, normally 993.
+    pub imap_port: u16,
+    /// SMTP submission host.
+    pub smtp_host: String,
+    /// SMTP port: 465 for implicit TLS, otherwise STARTTLS is required.
+    pub smtp_port: u16,
+}
+
+/// Something that changed in the core while the app was not asking.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+pub enum CoreEvent {
+    /// Mail arrived or changed in an account's inbox; lists and counts should be read again.
+    MailChanged {
+        /// The account.
+        account_id: i64,
+        /// How many of the changes are new messages (for a notification).
+        new_messages: u32,
+    },
+    /// The live connection dropped and will be retried.
+    PushDisconnected {
+        /// The account.
+        account_id: i64,
+        /// Why it dropped.
+        error: String,
+        /// Seconds until the next attempt.
+        retry_in: u64,
+    },
+    /// The server refused the password; live updates for the account have stopped.
+    PushLoginFailed {
+        /// The account.
+        account_id: i64,
+        /// The server's reason.
+        error: String,
+    },
+}
+
 /// What one sync round did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
 pub struct SyncSummary {
