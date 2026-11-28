@@ -88,7 +88,9 @@ SQLite holds metadata only; bodies stay in the raw files.
   message sits in the same content-addressed files. States: queued, sent
   (awaiting its copy in Sent), failed (refused by the server, kept for the
   user to edit or discard).
-- Planned: `address` (autocomplete ranking).
+- `address`: people seen in mail, with how often the user wrote to them and
+  heard from them and when last. Recipient suggestions rank by those counts
+  (sent weighs four times received), halved every 180 days of silence.
 - `message.indexed` and `message.embedded` mark what the search indexes have
   already taken in, so indexing resumes after a crash.
 - A message whose last copy was expunged is deleted only at the end of a sync

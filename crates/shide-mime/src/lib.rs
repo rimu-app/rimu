@@ -12,6 +12,6 @@ mod parse;
 mod text;
 
 pub use compose::{build_message, envelope_recipients, new_message_id, OutgoingAttachment, OutgoingMessage};
-pub use display::{display_body, inline_part, DisplayBody, InlinePart};
+pub use display::{attachment_data, display_body, inline_part, AttachmentData, DisplayBody, InlinePart};
 pub use ids::{normalize_message_id, synthetic_message_id};
 pub use parse::{no_extract, parse_message, Extractor, MAX_ATTACHMENT_TEXT_CHARS, MAX_BODY_CHARS, PREVIEW_CHARS};

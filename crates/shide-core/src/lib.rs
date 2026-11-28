@@ -21,14 +21,14 @@ use shide_embed::{Embedder, VectorStore};
 use shide_extract::{extract_text, Limits};
 use shide_model::DocId;
 use shide_search::{embed_missing, parse_query, Fragment, SearchIndex};
-use shide_store::{Ingested, Location, MessageSummary, Store};
+use shide_store::{AddressSuggestion, Ingested, Location, MessageSummary, Store};
 
 pub use actions::DEFAULT_UNDO_WINDOW;
 pub use compose::Draft;
 pub use error::{CoreError, Result};
 pub use read::{MessageDetails, RenderedMessage};
-pub use shide_mime::InlinePart;
 pub use shide_mime::OutgoingAttachment;
+pub use shide_mime::{AttachmentData, InlinePart};
 
 /// Directory of the store inside the data directory.
 const STORE_DIR: &str = "store";
@@ -88,7 +88,34 @@ impl Core {
         if index.is_fresh() {
             store.reset_indexed()?;
         }
-        Ok(Self { store, index, semantic: None })
+        let core = Self { store, index, semantic: None };
+        core.build_address_book_if_missing()?;
+        Ok(core)
+    }
+
+    /// Build the address book from stored mail when it is empty.
+    ///
+    /// Mail stored before the address book existed is parsed once; afterwards
+    /// ingest keeps it up to date. Returns an error if the store fails.
+    fn build_address_book_if_missing(&self) -> Result<()> {
+        if self.store.has_addresses()? {
+            return Ok(());
+        }
+        for id in self.store.all_message_ids()? {
+            let raw = self.store.raw_message(id)?;
+            if let Some(parsed) = shide_mime::parse_message(&raw, &shide_mime::no_extract) {
+                self.store.record_message_addresses(self.store.message_account(id)?, &parsed)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Suggest recipients for what the user has typed in an address field.
+    ///
+    /// Inputs: the typed text and the maximum number of suggestions. People
+    /// written to often and recently come first. Returns the suggestions.
+    pub fn suggest_recipients(&self, typed: &str, limit: usize) -> Result<Vec<AddressSuggestion>> {
+        Ok(self.store.suggest_addresses(typed, limit, actions::unix_now())?)
     }
 
     /// Open the core with semantic search switched on.

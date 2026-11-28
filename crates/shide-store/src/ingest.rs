@@ -4,6 +4,7 @@
 use rusqlite::{params, OptionalExtension};
 use shide_model::{DocId, ParsedMessage};
 
+use crate::addresses::record_addresses;
 use crate::blobs::ContentHash;
 use crate::db::Store;
 use crate::error::{Result, StoreError};
@@ -60,6 +61,7 @@ impl Store {
                         ],
                     )?;
                     let message = tx.last_insert_rowid();
+                    record_addresses(tx, AccountId(account), parsed)?;
                     let mut insert = tx.prepare_cached(
                         "INSERT INTO attachment (message_id, ord, filename, mime, size, content_id, inline)
                          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",

@@ -1,6 +1,8 @@
 //! Reading mail: turn a stored message into something safe to display.
 
-use shide_mime::{display_body, inline_part, no_extract, parse_message, DisplayBody, InlinePart};
+use shide_mime::{
+    attachment_data, display_body, inline_part, no_extract, parse_message, AttachmentData, DisplayBody, InlinePart,
+};
 use shide_model::{Address, DocId, ParsedAttachment};
 use shide_render::markdown_preview;
 use shide_render::{render_html, render_plain_text, ContentPolicy, RemoteContent};
@@ -116,6 +118,16 @@ impl Core {
                 Ok(RenderedMessage { document: render_plain_text(&text), has_remote_content: false })
             }
         }
+    }
+
+    /// Fetch one attachment of a message, to open or save it.
+    ///
+    /// Inputs: the message and the attachment's position in
+    /// [`MessageDetails::attachments`]. Returns the file, or `None` when the
+    /// message has no attachment at that position.
+    pub fn attachment(&self, doc_id: DocId, index: usize) -> Result<Option<AttachmentData>> {
+        let raw = self.store().raw_message(doc_id)?;
+        Ok(attachment_data(&raw, index))
     }
 
     /// Fetch an inline image of a message, for the `shide-cid:` scheme.
