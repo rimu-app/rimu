@@ -212,14 +212,16 @@ impl Store {
         })
     }
 
-    /// Delete a raw file unless a message or an outbox entry still uses it.
+    /// Delete a stored file unless a message, an outbox entry or a draft
+    /// attachment still uses it.
     ///
     /// Input: the content hash. Returns an error if the check or the delete fails.
     pub(crate) fn remove_blob_if_unused(&self, hash: &ContentHash) -> Result<()> {
         let used: bool = self.read(|conn| {
             Ok(conn.query_row(
                 "SELECT EXISTS (SELECT 1 FROM message WHERE content_hash = ?1)
-                     OR EXISTS (SELECT 1 FROM outbox WHERE content_hash = ?1)",
+                     OR EXISTS (SELECT 1 FROM outbox WHERE content_hash = ?1)
+                     OR EXISTS (SELECT 1 FROM draft_attachment WHERE content_hash = ?1)",
                 [&hash.0[..]],
                 |row| row.get(0),
             )?)

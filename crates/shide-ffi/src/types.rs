@@ -152,6 +152,9 @@ pub struct MessageRow {
     /// place the message most plausibly lives (inbox first). `None` when the
     /// message has no confirmed copy, in which case actions are unavailable.
     pub mailbox_id: Option<i64>,
+    /// Conversation lists only: how many messages of the thread the row
+    /// stands for. 1 everywhere else.
+    pub thread_count: u32,
 }
 
 /// A piece of a search excerpt.
@@ -179,6 +182,7 @@ impl From<MessageSummary> for MessageRow {
             is_starred: m.flags.contains(Flags::FLAGGED),
             snippet: Vec::new(),
             mailbox_id: None,
+            thread_count: 1,
         }
     }
 }
@@ -309,6 +313,39 @@ pub struct DraftInfo {
     pub markdown: String,
     /// Id of the message replied to, if any.
     pub in_reply_to: Option<u64>,
+    /// Files to send along. An inline image has `inline_cid` set and is
+    /// referred to from the Markdown as an image with the URL `cid:<id>`.
+    pub attachments: Vec<DraftFile>,
+}
+
+/// A file attached to a draft.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct DraftFile {
+    /// File name shown to the recipient.
+    pub filename: String,
+    /// MIME type.
+    pub mime: String,
+    /// The file's bytes.
+    pub data: Vec<u8>,
+    /// Content id for an image shown inside the text; `None` for a regular attachment.
+    pub inline_cid: Option<String>,
+}
+
+/// A saved draft in the drafts list.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct DraftEntry {
+    /// Draft id.
+    pub id: i64,
+    /// Sending account.
+    pub account_id: i64,
+    /// `To` addresses.
+    pub to: Vec<String>,
+    /// Subject.
+    pub subject: String,
+    /// Start of the body.
+    pub preview: String,
+    /// When it was last saved, Unix seconds.
+    pub updated_at: i64,
 }
 
 /// Where an outgoing message is.

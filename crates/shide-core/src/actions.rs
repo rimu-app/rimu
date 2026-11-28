@@ -3,7 +3,7 @@
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use shide_model::DocId;
-use shide_store::{ActionId, Flags, MailboxId, MailboxRole};
+use shide_store::{ActionId, Flags, MailboxId, MailboxRole, ThreadId};
 
 use crate::error::{CoreError, Result};
 use crate::Core;
@@ -70,6 +70,46 @@ impl Core {
             | MailboxRole::All => with_role(role),
         };
         self.move_to(mailbox, doc_id, dest.ok_or(CoreError::NoSuchRole(role.as_str()))?, undo_window)
+    }
+
+    /// Move every message of a conversation that sits in a mailbox to the
+    /// mailbox with a special role: archive or delete the whole conversation.
+    ///
+    /// Inputs: the mailbox being viewed, the thread, the role and the undo
+    /// window. Returns one action id per message moved (empty if the thread
+    /// has no message there), all undoable with [`Core::undo`].
+    pub fn move_thread_to_role(
+        &self,
+        mailbox: MailboxId,
+        thread: ThreadId,
+        role: MailboxRole,
+        undo_window: Duration,
+    ) -> Result<Vec<ActionId>> {
+        let mut actions = Vec::new();
+        for doc_id in self.store().thread_members_in(mailbox, thread)? {
+            actions.push(self.move_to_role(mailbox, doc_id, role, undo_window)?);
+        }
+        Ok(actions)
+    }
+
+    /// Add and remove flags on every message of a conversation in a mailbox.
+    ///
+    /// Inputs: the mailbox being viewed, the thread, the flags to add and to
+    /// remove and the undo window. Returns the ids of the actions that
+    /// changed something.
+    pub fn set_thread_flags(
+        &self,
+        mailbox: MailboxId,
+        thread: ThreadId,
+        add: Flags,
+        remove: Flags,
+        undo_window: Duration,
+    ) -> Result<Vec<ActionId>> {
+        let mut actions = Vec::new();
+        for doc_id in self.store().thread_members_in(mailbox, thread)? {
+            actions.extend(self.set_flags(mailbox, doc_id, add, remove, undo_window)?);
+        }
+        Ok(actions)
     }
 
     /// Undo an action that has not been sent to the server yet.

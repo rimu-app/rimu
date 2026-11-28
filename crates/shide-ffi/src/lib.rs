@@ -11,16 +11,19 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use shide_core::{Core, Draft, DEFAULT_UNDO_WINDOW};
+use shide_core::{Core, Draft, OutgoingAttachment, DEFAULT_UNDO_WINDOW};
 use shide_embed::FastEmbedder;
 use shide_model::Address;
-use shide_store::{AccountId, ActionId, Flags, MailboxId, MailboxRole, OutboxId};
+use shide_store::{
+    AccountId, ActionId, DraftAttachment, DraftContent, DraftId, Flags, MailboxId, MailboxRole, OutboxId, Scope,
+    ThreadId,
+};
 
 pub use error::ShideError;
 pub use types::{
-    AccountInfo, AttachmentFile, AttachmentInfo, DraftInfo, InlineImage, MailboxInfo, MailboxKind, MessageDetailsInfo,
-    MessageRow, OutboxEntry, OutboxStatus, Person, RenderedBody, SearchResults, SmartMailbox, SmartMailboxInfo,
-    SnippetPart, SyncSummary,
+    AccountInfo, AttachmentFile, AttachmentInfo, DraftEntry, DraftFile, DraftInfo, InlineImage, MailboxInfo,
+    MailboxKind, MessageDetailsInfo, MessageRow, OutboxEntry, OutboxStatus, Person, RenderedBody, SearchResults,
+    SmartMailbox, SmartMailboxInfo, SnippetPart, SyncSummary,
 };
 
 uniffi::setup_scaffolding!();
@@ -55,6 +58,11 @@ fn smart_roles(kind: SmartMailbox) -> Option<&'static [MailboxRole]> {
         SmartMailbox::Spam => Some(&[MailboxRole::Junk]),
         SmartMailbox::Trash => Some(&[MailboxRole::Trash]),
     }
+}
+
+/// The current time as Unix seconds (zero if the clock is before 1970).
+fn unix_now() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)
 }
 
 /// Result alias for bridge methods.
@@ -147,6 +155,36 @@ impl Shide {
             .collect())
     }
 
+    /// One window of a mailbox's conversations, newest first: one row per
+    /// thread, showing its newest message and how many messages it stands for.
+    ///
+    /// Inputs: the mailbox, the number of rows to skip and the number to return.
+    pub fn mailbox_conversations(&self, mailbox_id: i64, offset: u32, limit: u32) -> Result<Vec<MessageRow>> {
+        self.conversations(Scope::Mailbox(MailboxId(mailbox_id)), offset, limit)
+    }
+
+    /// One window of a smart mailbox's conversations, newest first.
+    ///
+    /// Inputs: the smart mailbox, the number of rows to skip and the number to return.
+    pub fn smart_conversations(&self, kind: SmartMailbox, offset: u32, limit: u32) -> Result<Vec<MessageRow>> {
+        match smart_roles(kind) {
+            Some(roles) => self.conversations(Scope::Roles(roles), offset, limit),
+            None => self.conversations(Scope::Flagged(Flags::FLAGGED), offset, limit),
+        }
+    }
+
+    /// The messages of a conversation, oldest first.
+    ///
+    /// Input: the thread id from a row. Each message names the mailbox to act on.
+    pub fn thread_messages(&self, thread_id: i64) -> Result<Vec<MessageRow>> {
+        let mut rows = Vec::new();
+        for message in self.core.store().thread_messages(ThreadId(thread_id))? {
+            let mailbox_id = self.core.default_mailbox(message.doc_id)?.map(|m| m.0);
+            rows.push(MessageRow { mailbox_id, ..MessageRow::from(message) });
+        }
+        Ok(rows)
+    }
+
     /// One window of a mailbox's messages, newest first.
     ///
     /// Inputs: the mailbox, the number of rows to skip and the number to return.
@@ -218,6 +256,7 @@ impl Shide {
             subject: draft.subject,
             markdown: draft.markdown,
             in_reply_to: draft.in_reply_to,
+            attachments: Vec::new(),
         })
     }
 
@@ -262,6 +301,42 @@ impl Shide {
         self.move_to(mailbox_id, message_id, MailboxRole::Trash)
     }
 
+    /// Archive a whole conversation as seen in a mailbox.
+    ///
+    /// Returns one action id per message moved; undo them with [`Shide::undo_all`].
+    pub fn archive_thread(&self, mailbox_id: i64, thread_id: i64) -> Result<Vec<i64>> {
+        self.move_thread(mailbox_id, thread_id, MailboxRole::Archive)
+    }
+
+    /// Move a whole conversation as seen in a mailbox to Trash.
+    ///
+    /// Returns one action id per message moved; undo them with [`Shide::undo_all`].
+    pub fn trash_thread(&self, mailbox_id: i64, thread_id: i64) -> Result<Vec<i64>> {
+        self.move_thread(mailbox_id, thread_id, MailboxRole::Trash)
+    }
+
+    /// Mark a whole conversation as seen in a mailbox read or unread.
+    ///
+    /// Returns the ids of the actions that changed something.
+    pub fn set_thread_read(&self, mailbox_id: i64, thread_id: i64, read: bool) -> Result<Vec<i64>> {
+        let none = Flags::default();
+        let (add, remove) = if read { (Flags::SEEN, none) } else { (none, Flags::SEEN) };
+        let actions =
+            self.core.set_thread_flags(MailboxId(mailbox_id), ThreadId(thread_id), add, remove, DEFAULT_UNDO_WINDOW)?;
+        Ok(actions.into_iter().map(|a| a.0).collect())
+    }
+
+    /// Undo several actions, newest first.
+    ///
+    /// Returns true only if every one of them could still be undone.
+    pub fn undo_all(&self, action_ids: Vec<i64>) -> Result<bool> {
+        let mut all = true;
+        for id in action_ids.into_iter().rev() {
+            all &= self.core.undo(ActionId(id))?;
+        }
+        Ok(all)
+    }
+
     /// Undo an action that has not been sent to the server yet.
     ///
     /// Returns true when it was undone, false when it was already sent.
@@ -269,8 +344,74 @@ impl Shide {
         Ok(self.core.undo(ActionId(action_id))?)
     }
 
+    /// Save a draft so it survives closing the window or the app.
+    ///
+    /// Inputs: the id returned by an earlier save of the same draft (or
+    /// `None` the first time) and the draft. Returns the draft id.
+    pub fn save_draft(&self, draft_id: Option<i64>, draft: DraftInfo) -> Result<i64> {
+        let content = DraftContent {
+            account: AccountId(draft.account_id),
+            to: draft.to,
+            cc: draft.cc,
+            bcc: draft.bcc,
+            subject: draft.subject,
+            markdown: draft.markdown,
+            in_reply_to: draft.in_reply_to,
+            attachments: draft
+                .attachments
+                .into_iter()
+                .map(|f| DraftAttachment { filename: f.filename, mime: f.mime, inline_cid: f.inline_cid, data: f.data })
+                .collect(),
+        };
+        Ok(self.core.store().save_draft(draft_id.map(DraftId), &content, unix_now())?.0)
+    }
+
+    /// Saved drafts, most recently edited first.
+    pub fn drafts(&self) -> Result<Vec<DraftEntry>> {
+        let drafts = self.core.store().drafts()?;
+        Ok(drafts
+            .into_iter()
+            .map(|d| DraftEntry {
+                id: d.id.0,
+                account_id: d.account.0,
+                to: d.to,
+                subject: d.subject,
+                preview: d.preview,
+                updated_at: d.updated_at,
+            })
+            .collect())
+    }
+
+    /// Load a saved draft to continue editing it.
+    pub fn load_draft(&self, draft_id: i64) -> Result<DraftInfo> {
+        let d = self.core.store().draft(DraftId(draft_id))?;
+        Ok(DraftInfo {
+            account_id: d.account.0,
+            to: d.to,
+            cc: d.cc,
+            bcc: d.bcc,
+            subject: d.subject,
+            markdown: d.markdown,
+            in_reply_to: d.in_reply_to,
+            attachments: d
+                .attachments
+                .into_iter()
+                .map(|a| DraftFile { filename: a.filename, mime: a.mime, data: a.data, inline_cid: a.inline_cid })
+                .collect(),
+        })
+    }
+
+    /// Delete a saved draft. Returns true if it existed.
+    pub fn delete_draft(&self, draft_id: i64) -> Result<bool> {
+        Ok(self.core.store().delete_draft(DraftId(draft_id))?)
+    }
+
     /// Queue a message for sending. Returns the outbox id for [`Shide::cancel_send`].
-    pub fn send(&self, draft: DraftInfo) -> Result<i64> {
+    ///
+    /// Inputs: the draft and, if it was saved, its draft id; the saved draft
+    /// is deleted once the message is queued. If the send is undone with
+    /// [`Shide::cancel_send`], save the draft again.
+    pub fn send(&self, draft: DraftInfo, saved_draft_id: Option<i64>) -> Result<i64> {
         let addresses =
             |list: Vec<String>| list.into_iter().map(|email| Address { name: None, email: Some(email) }).collect();
         let draft = Draft {
@@ -281,9 +422,22 @@ impl Shide {
             subject: draft.subject,
             markdown: draft.markdown,
             in_reply_to: draft.in_reply_to,
-            attachments: Vec::new(),
+            attachments: draft
+                .attachments
+                .into_iter()
+                .map(|f| OutgoingAttachment {
+                    filename: f.filename,
+                    mime: f.mime,
+                    data: f.data,
+                    inline_cid: f.inline_cid,
+                })
+                .collect(),
         };
-        Ok(self.core.send(&draft, DEFAULT_UNDO_WINDOW)?.0)
+        let outbox_id = self.core.send(&draft, DEFAULT_UNDO_WINDOW)?.0;
+        if let Some(id) = saved_draft_id {
+            self.core.store().delete_draft(DraftId(id))?;
+        }
+        Ok(outbox_id)
     }
 
     /// Take a message back out of the outbox. Returns false if it was already sent.
@@ -332,6 +486,26 @@ impl Shide {
 }
 
 impl Shide {
+    /// List conversations in a scope as rows.
+    ///
+    /// Inputs: the scope, the offset and the limit. Returns one row per thread.
+    fn conversations(&self, scope: Scope<'_>, offset: u32, limit: u32) -> Result<Vec<MessageRow>> {
+        let rows = self.core.store().list_conversations(scope, offset as usize, limit as usize)?;
+        Ok(rows
+            .into_iter()
+            .map(|c| MessageRow { mailbox_id: Some(c.mailbox.0), thread_count: c.count, ..MessageRow::from(c.newest) })
+            .collect())
+    }
+
+    /// Move a conversation's messages in a mailbox to the mailbox with a role.
+    ///
+    /// Inputs: the mailbox, the thread and the role. Returns the action ids.
+    fn move_thread(&self, mailbox_id: i64, thread_id: i64, role: MailboxRole) -> Result<Vec<i64>> {
+        let actions =
+            self.core.move_thread_to_role(MailboxId(mailbox_id), ThreadId(thread_id), role, DEFAULT_UNDO_WINDOW)?;
+        Ok(actions.into_iter().map(|a| a.0).collect())
+    }
+
     /// Set or clear one flag on a message.
     ///
     /// Inputs: the mailbox, the message, the flag and whether to set it.
@@ -378,6 +552,13 @@ mod tests {
         assert_eq!((smart.len(), smart[0].kind, smart[0].total, smart[0].unread), (7, SmartMailbox::AllInboxes, 1, 1));
         assert_eq!(shide.smart_messages(SmartMailbox::AllInboxes, 0, 10).unwrap()[0].mailbox_id, Some(inbox.0));
         assert!(shide.smart_messages(SmartMailbox::Starred, 0, 10).unwrap().is_empty());
+        let conversations = shide.mailbox_conversations(inbox.0, 0, 10).unwrap();
+        assert_eq!(
+            (conversations.len(), conversations[0].thread_count, conversations[0].mailbox_id),
+            (1, 1, Some(inbox.0))
+        );
+        assert_eq!(shide.smart_conversations(SmartMailbox::AllInboxes, 0, 10).unwrap().len(), 1);
+        assert_eq!(shide.thread_messages(conversations[0].thread_id).unwrap()[0].subject, "Invoice");
         let rows = shide.messages(inbox.0, 0, 10).unwrap();
         assert_eq!(
             (rows[0].subject.as_str(), rows[0].is_read, rows[0].from_name.as_deref()),
@@ -415,8 +596,19 @@ mod tests {
             subject: "Hi".into(),
             markdown: "Hello".into(),
             in_reply_to: None,
+            attachments: vec![DraftFile {
+                filename: "a.txt".into(),
+                mime: "text/plain".into(),
+                data: b"hi".to_vec(),
+                inline_cid: None,
+            }],
         };
-        let queued = shide.send(draft).unwrap();
+        let saved = shide.save_draft(None, draft.clone()).unwrap();
+        assert_eq!(shide.save_draft(Some(saved), draft.clone()).unwrap(), saved);
+        assert_eq!(shide.drafts().unwrap()[0].subject, "Hi");
+        assert_eq!(shide.load_draft(saved).unwrap(), draft);
+        let queued = shide.send(draft, Some(saved)).unwrap();
+        assert!(shide.drafts().unwrap().is_empty(), "sending consumes the saved draft");
         assert_eq!(shide.outbox(account.0).unwrap()[0].status, OutboxStatus::Queued);
         assert!(shide.cancel_send(queued).unwrap());
     }

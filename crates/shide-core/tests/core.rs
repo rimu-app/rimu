@@ -303,3 +303,29 @@ Cc: carol@example.com, anna@example.com\r\nSubject: Plan\r\n\r\nLine one\r\n\r\n
     assert_eq!(core.default_mailbox(trashed).unwrap(), Some(trash));
     assert_eq!(core.default_mailbox(9999).unwrap(), None);
 }
+
+#[test]
+fn thread_actions_cover_every_message_of_the_conversation_in_that_mailbox() {
+    let (_dir, core, inbox, archive, _) = fixture();
+    let first = core.ingest(&at(inbox, 80, Flags::default()), &raw("t1@x", "a@x.io", "Topic", "one")).unwrap();
+    let reply = b"Message-ID: <t2@x>\r\nIn-Reply-To: <t1@x>\r\nReferences: <t1@x>\r\nFrom: b@x.io\r\nSubject: Re: Topic\r\n\r\ntwo\r\n";
+    let second = core.ingest(&at(inbox, 81, Flags::default()), reply).unwrap();
+    assert_eq!(first.thread, second.thread);
+
+    let read = core.set_thread_flags(inbox, first.thread, Flags::SEEN, Flags::default(), Duration::ZERO).unwrap();
+    assert_eq!(read.len(), 2);
+    assert!(core
+        .set_thread_flags(inbox, first.thread, Flags::SEEN, Flags::default(), Duration::ZERO)
+        .unwrap()
+        .is_empty());
+
+    let moved = core.move_thread_to_role(inbox, first.thread, MailboxRole::Archive, Duration::ZERO).unwrap();
+    assert_eq!(moved.len(), 2);
+    assert!(core.store().thread_members_in(inbox, first.thread).unwrap().is_empty());
+    assert_eq!(subject_set(&core, "topic in:archive").len(), 2);
+    for action in moved {
+        assert!(core.undo(action).unwrap());
+    }
+    assert_eq!(core.store().thread_members_in(inbox, first.thread).unwrap().len(), 2);
+    assert!(core.store().list_mailbox(archive, 0, 10).unwrap().iter().all(|m| !m.subject.contains("Topic")));
+}

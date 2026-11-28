@@ -10,7 +10,7 @@ use crate::types::{AccountId, Flags, MailboxId, MailboxRole, MessageSummary, Thr
 
 /// Message columns selected for a [`MessageSummary`]; the flags column is
 /// appended by each query.
-const SUMMARY_COLUMNS: &str =
+pub(crate) const SUMMARY_COLUMNS: &str =
     "m.id, m.thread_id, m.date, m.subject, m.from_name, m.from_email, m.preview, m.has_attachments";
 
 impl Store {
@@ -342,7 +342,7 @@ impl Store {
 /// Build a [`MessageSummary`] from [`SUMMARY_COLUMNS`] plus a flags column.
 ///
 /// Input: the row. Returns the summary.
-fn summary_from_row(row: &Row<'_>) -> rusqlite::Result<MessageSummary> {
+pub(crate) fn summary_from_row(row: &Row<'_>) -> rusqlite::Result<MessageSummary> {
     Ok(MessageSummary {
         doc_id: row.get::<_, i64>(0)? as DocId,
         thread: ThreadId(row.get(1)?),

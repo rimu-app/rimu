@@ -1,7 +1,7 @@
 //! Integration tests for [`shide_store::Store`].
 
 use shide_model::{Address, ParsedAttachment, ParsedMessage};
-use shide_store::{Flags, Location, MailboxId, MailboxRole, Store, StoreError, SyncCursor};
+use shide_store::{Flags, Location, MailboxId, MailboxRole, Scope, Store, StoreError, SyncCursor};
 
 /// Build a parsed message with the given ids, subject and date.
 fn parsed(message_id: &str, references: &[&str], subject: &str, date: i64) -> ParsedMessage {
@@ -295,4 +295,32 @@ fn gmail_ids_let_a_second_label_link_without_the_bytes() {
     let listed = store.list_mailbox(archive, 0, 10).unwrap();
     assert_eq!((listed[0].doc_id, listed[0].date, listed[0].flags), (first.doc_id, Some(100), Flags::SEEN));
     assert!(matches!(store.link_copy(&copy, 999), Err(StoreError::NotFound(_))));
+}
+
+#[test]
+fn conversations_collapse_threads_to_their_newest_message() {
+    let (_dir, store, inbox, archive) = fixture();
+    let seen = Location { mailbox: inbox, uid: 1, flags: Flags::SEEN, modseq: None };
+    store.ingest(&seen, b"1", &parsed("root@x", &[], "Plan", 10)).unwrap();
+    let starred = Location { mailbox: inbox, uid: 2, flags: Flags::SEEN.with(Flags::FLAGGED), modseq: None };
+    store.ingest(&starred, b"2", &parsed("r1@x", &["root@x"], "Re: Plan", 20)).unwrap();
+    store.ingest(&at(inbox, 3), b"3", &parsed("r2@x", &["root@x", "r1@x"], "Re: Plan (latest)", 30)).unwrap();
+    store.ingest(&at(inbox, 4), b"4", &parsed("solo@x", &[], "Solo", 25)).unwrap();
+    // An older message of the same thread that lives only in the archive.
+    store.ingest(&at(archive, 1), b"0", &parsed("r0@x", &["root@x"], "Re: Plan (archived)", 5)).unwrap();
+
+    let rows = store.list_conversations(Scope::Mailbox(inbox), 0, 10).unwrap();
+    assert_eq!(
+        rows.iter().map(|c| (c.newest.subject.as_str(), c.count)).collect::<Vec<_>>(),
+        vec![("Re: Plan (latest)", 3), ("Solo", 1)]
+    );
+    assert_eq!(rows[0].newest.flags, Flags::FLAGGED, "unread because one message is; starred because one is");
+    assert_eq!(rows[0].mailbox, inbox);
+    assert_eq!(store.list_conversations(Scope::Mailbox(inbox), 1, 10).unwrap().len(), 1);
+
+    let roles = [MailboxRole::Inbox, MailboxRole::Archive];
+    let both = store.list_conversations(Scope::Roles(&roles), 0, 10).unwrap();
+    assert_eq!(both[0].count, 4);
+    let flagged = store.list_conversations(Scope::Flagged(Flags::FLAGGED), 0, 10).unwrap();
+    assert_eq!(flagged.iter().map(|c| (c.newest.subject.as_str(), c.count)).collect::<Vec<_>>(), vec![("Re: Plan", 1)]);
 }

@@ -17,6 +17,7 @@ use crate::sanitize::RemoteContent;
 /// sets no colours of its own, and keeps wide images inside the pane.
 pub const BASE_STYLE: &str = "\
 :root{color-scheme:light dark}\
+html,body{background:transparent}\
 body{font:15px/1.5 -apple-system,system-ui,sans-serif;margin:16px 20px;overflow-wrap:anywhere}\
 img{max-width:100%;height:auto}\
 pre,code{font:13px/1.45 ui-monospace,SFMono-Regular,Menlo,monospace}\
