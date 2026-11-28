@@ -89,4 +89,7 @@ fn smtp_settings_are_stored() {
     assert_eq!(store.account(account).unwrap().smtp, None);
     store.set_smtp_server(account, "smtp.example.com", 465).unwrap();
     assert_eq!(store.account(account).unwrap().smtp, Some(("smtp.example.com".to_string(), 465)));
+    assert_eq!(store.account(account).unwrap().signature, "");
+    store.set_signature(account, "Best,\nMe").unwrap();
+    assert_eq!(store.account(account).unwrap().signature, "Best,\nMe");
 }

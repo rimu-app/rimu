@@ -2,7 +2,9 @@
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use shide_mime::{build_message, envelope_recipients, new_message_id, no_extract, parse_message, OutgoingMessage};
+use shide_mime::{
+    build_message, envelope_recipients, new_message_id, no_extract, parse_message, OutgoingAttachment, OutgoingMessage,
+};
 use shide_model::{Address, DocId};
 use shide_render::markdown_to_email;
 use shide_store::{AccountId, NewOutgoing, OutboxId};
@@ -28,6 +30,9 @@ pub struct Draft {
     pub markdown: String,
     /// The message this one replies to, if any; sets the threading headers.
     pub in_reply_to: Option<DocId>,
+    /// Files to send along. An inline image has an `inline_cid` and is
+    /// referred to in the Markdown as `![alt](cid:<id>)`.
+    pub attachments: Vec<OutgoingAttachment>,
 }
 
 impl Core {
@@ -67,6 +72,7 @@ impl Core {
             html: Some(body.html),
             in_reply_to,
             references,
+            attachments: draft.attachments.clone(),
         };
         let recipients = envelope_recipients(&message);
         if recipients.is_empty() {

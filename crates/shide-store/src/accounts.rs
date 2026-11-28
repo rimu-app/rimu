@@ -31,7 +31,7 @@ impl Store {
     pub fn accounts(&self) -> Result<Vec<Account>> {
         self.read(|conn| {
             let mut stmt = conn.prepare(
-                "SELECT id, email, display_name, imap_host, imap_port, smtp_host, smtp_port FROM account ORDER BY id",
+                "SELECT id, email, display_name, imap_host, imap_port, smtp_host, smtp_port, signature FROM account ORDER BY id",
             )?;
             let rows = stmt.query_map([], account_from_row)?.collect::<rusqlite::Result<Vec<_>>>()?;
             Ok(rows)
@@ -44,7 +44,7 @@ impl Store {
     pub fn account(&self, id: AccountId) -> Result<Account> {
         self.read(|conn| {
             conn.query_row(
-                "SELECT id, email, display_name, imap_host, imap_port, smtp_host, smtp_port FROM account WHERE id = ?1",
+                "SELECT id, email, display_name, imap_host, imap_port, smtp_host, smtp_port, signature FROM account WHERE id = ?1",
                 [id.0],
                 account_from_row,
             )
@@ -80,6 +80,21 @@ impl Store {
                 "UPDATE account SET smtp_host = ?2, smtp_port = ?3 WHERE id = ?1",
                 params![account.0, host, port],
             )?;
+            if changed == 0 {
+                return Err(StoreError::NotFound("account"));
+            }
+            Ok(())
+        })
+    }
+
+    /// Set the signature of an account.
+    ///
+    /// Inputs: the account and the signature in Markdown (empty for none).
+    /// Returns [`StoreError::NotFound`] if the account does not exist.
+    pub fn set_signature(&self, account: AccountId, signature: &str) -> Result<()> {
+        self.write(|tx| {
+            let changed =
+                tx.execute("UPDATE account SET signature = ?2 WHERE id = ?1", params![account.0, signature])?;
             if changed == 0 {
                 return Err(StoreError::NotFound("account"));
             }
@@ -196,7 +211,7 @@ impl Store {
 }
 
 /// Build an [`Account`] from a row of id, email, display name, IMAP host and
-/// port, SMTP host and port.
+/// port, SMTP host and port, signature.
 ///
 /// Input: the row. Returns the account.
 fn account_from_row(row: &Row<'_>) -> rusqlite::Result<Account> {
@@ -210,6 +225,7 @@ fn account_from_row(row: &Row<'_>) -> rusqlite::Result<Account> {
         display_name: row.get(2)?,
         imap: host.zip(port),
         smtp: smtp_host.zip(smtp_port),
+        signature: row.get(7)?,
     })
 }
 

@@ -20,6 +20,7 @@ use shide_store::{Ingested, Location, MessageSummary, Store};
 pub use actions::DEFAULT_UNDO_WINDOW;
 pub use compose::Draft;
 pub use error::{CoreError, Result};
+pub use shide_mime::OutgoingAttachment;
 
 /// Directory of the store inside the data directory.
 const STORE_DIR: &str = "store";

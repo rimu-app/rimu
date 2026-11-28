@@ -87,7 +87,10 @@ sync, as HTML with the Markdown source as the plain-text part:
 ./target/release/shide send --to someone@example.com --subject "Hello" --body "Hi **there**."
 ```
 
-`shide outbox` lists what is waiting or was refused.
+Add files with `--attach report.pdf`, and images shown inside the text with
+`--inline chart.png` plus `![Chart](cid:chart.png)` in the body. A signature
+set with `shide account signature you@gmail.com "Best, You"` is appended
+unless `--no-signature` is given. `shide outbox` lists what is waiting or was refused.
 
 `shide watch` syncs, then stays connected and fetches new inbox mail as it
 arrives (IMAP IDLE) until Ctrl-C.

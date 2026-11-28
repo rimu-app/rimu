@@ -118,6 +118,8 @@ pub struct Account {
     pub imap: Option<(String, u16)>,
     /// SMTP server host and port, once configured.
     pub smtp: Option<(String, u16)>,
+    /// Signature in Markdown, offered when composing; empty for none.
+    pub signature: String,
 }
 
 /// A mailbox row with its sync cursor.

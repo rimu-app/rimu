@@ -6,6 +6,7 @@
 //! shide search 'from:anna invoce is:unread'
 //! ```
 
+mod files;
 mod paths;
 mod secrets;
 
@@ -14,7 +15,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{bail, Context};
 use clap::{Parser, Subcommand};
-use shide_core::{Core, Draft};
+use shide_core::{Core, Draft, OutgoingAttachment};
 use shide_model::Address;
 use shide_store::{Account, Flags, MailboxId, MailboxRole};
 use shide_sync::{
@@ -91,6 +92,16 @@ enum Command {
         /// Id of the message this replies to, as printed by `shide search`.
         #[arg(long)]
         reply_to: Option<u64>,
+        /// File to attach (repeatable).
+        #[arg(long)]
+        attach: Vec<PathBuf>,
+        /// Image to show inside the text (repeatable); refer to it in the
+        /// body as `![alt](cid:<file name>)`.
+        #[arg(long)]
+        inline: Vec<PathBuf>,
+        /// Do not append the account's signature.
+        #[arg(long)]
+        no_signature: bool,
         /// E-mail address of the sending account (default: the first account).
         #[arg(long)]
         account: Option<String>,
@@ -152,6 +163,13 @@ enum AccountCommand {
     },
     /// List accounts.
     List,
+    /// Set an account's signature (Markdown; empty text removes it).
+    Signature {
+        /// E-mail address of the account.
+        email: String,
+        /// The signature text.
+        text: String,
+    },
 }
 
 /// Parse arguments, run the command and report errors.
@@ -175,8 +193,22 @@ fn main() -> anyhow::Result<()> {
             .enable_all()
             .build()?
             .block_on(watch(&core, dir, account.as_deref())),
-        Command::Send { to, cc, subject, body, reply_to, account } => {
-            queue_mail(&core, account.as_deref(), &to, &cc, &subject, body, reply_to)
+        Command::Send { to, cc, subject, body, reply_to, attach, inline, no_signature, account } => {
+            let mut attachments = Vec::new();
+            for path in &attach {
+                attachments.push(files::read_attachment(path, false)?);
+            }
+            for path in &inline {
+                attachments.push(files::read_attachment(path, true)?);
+            }
+            let mail = NewMail { to, cc, subject, body, reply_to, attachments, signature: !no_signature };
+            queue_mail(&core, account.as_deref(), mail)
+        }
+        Command::Account(AccountCommand::Signature { email, text }) => {
+            let account = pick_account(&core, Some(&email))?;
+            core.store().set_signature(account.id, &text)?;
+            println!("Signature saved for {email}.");
+            Ok(())
         }
         Command::Outbox => show_outbox(&core),
         Command::Mark { what, id, mailbox } => mark(&core, what, id, &mailbox),
@@ -386,39 +418,54 @@ fn pick_account(core: &Core, email: Option<&str>) -> anyhow::Result<Account> {
     }
 }
 
+/// What `shide send` was asked to send.
+#[derive(Debug)]
+struct NewMail {
+    /// To addresses.
+    to: Vec<String>,
+    /// Cc addresses.
+    cc: Vec<String>,
+    /// Subject.
+    subject: String,
+    /// Markdown body; read from standard input when `None`.
+    body: Option<String>,
+    /// Id of the message replied to.
+    reply_to: Option<u64>,
+    /// Files to send along.
+    attachments: Vec<OutgoingAttachment>,
+    /// Whether to append the account's signature.
+    signature: bool,
+}
+
 /// Put a message in the outbox.
 ///
 /// Inputs: the core, the sending account's address (first account when
-/// `None`), the To and Cc addresses, the subject, the Markdown body (read
-/// from standard input when `None`) and the id of the message replied to.
-/// Returns an error if the account is unknown or the draft has no recipients.
-fn queue_mail(
-    core: &Core,
-    account: Option<&str>,
-    to: &[String],
-    cc: &[String],
-    subject: &str,
-    body: Option<String>,
-    reply_to: Option<u64>,
-) -> anyhow::Result<()> {
+/// `None`) and the message. The account's signature, if it has one, is
+/// appended after the conventional `-- ` line. Returns an error if the
+/// account is unknown or the draft has no recipients.
+fn queue_mail(core: &Core, account: Option<&str>, mail: NewMail) -> anyhow::Result<()> {
     let account = pick_account(core, account)?;
-    let markdown = match body {
+    let mut markdown = match mail.body {
         Some(body) => body,
         None => std::io::read_to_string(std::io::stdin()).context("could not read the body from standard input")?,
     };
+    if mail.signature && !account.signature.is_empty() {
+        markdown = format!("{}\n\n-- \n{}", markdown.trim_end(), account.signature);
+    }
     let addresses =
         |list: &[String]| list.iter().map(|email| Address { name: None, email: Some(email.clone()) }).collect();
     let draft = Draft {
         account: account.id,
-        to: addresses(to),
-        cc: addresses(cc),
+        to: addresses(&mail.to),
+        cc: addresses(&mail.cc),
         bcc: Vec::new(),
-        subject: subject.to_string(),
+        subject: mail.subject,
         markdown,
-        in_reply_to: reply_to,
+        in_reply_to: mail.reply_to,
+        attachments: mail.attachments,
     };
     core.send(&draft, Duration::ZERO)?;
-    println!("Queued for {}; `shide sync` sends it.", to.join(", "));
+    println!("Queued for {}; `shide sync` sends it.", mail.to.join(", "));
     Ok(())
 }
 

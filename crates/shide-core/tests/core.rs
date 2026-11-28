@@ -162,6 +162,7 @@ fn a_reply_is_queued_as_markdown_plus_html_with_threading_headers() {
         subject: "Re: Lunch".into(),
         markdown: "Yes, **pizza**.".into(),
         in_reply_to: Some(original.doc_id),
+        attachments: Vec::new(),
     };
     let id = core.send(&draft, DEFAULT_UNDO_WINDOW).unwrap();
 
@@ -178,4 +179,33 @@ fn a_reply_is_queued_as_markdown_plus_html_with_threading_headers() {
 
     let nobody = shide_core::Draft { to: Vec::new(), bcc: Vec::new(), ..draft };
     assert!(matches!(core.send(&nobody, DEFAULT_UNDO_WINDOW), Err(CoreError::NoRecipients)));
+}
+
+#[test]
+fn an_inline_image_is_referenced_from_the_html_and_carried_in_the_message() {
+    use shide_core::OutgoingAttachment;
+    use shide_model::Address;
+    let (_dir, core, ..) = fixture();
+    let account = core.store().accounts().unwrap()[0].id;
+    let draft = shide_core::Draft {
+        account,
+        to: vec![Address { name: None, email: Some("bob@example.com".into()) }],
+        cc: Vec::new(),
+        bcc: Vec::new(),
+        subject: "Chart".into(),
+        markdown: "Look:\n\n![Sales](cid:chart1)".into(),
+        in_reply_to: None,
+        attachments: vec![OutgoingAttachment {
+            filename: "chart.png".into(),
+            mime: "image/png".into(),
+            data: vec![0x89, b'P', b'N', b'G'],
+            inline_cid: Some("chart1".into()),
+        }],
+    };
+    let id = core.send(&draft, Duration::ZERO).unwrap();
+    let raw = String::from_utf8_lossy(&core.store().outgoing_raw(id).unwrap()).into_owned();
+    assert!(raw.contains("multipart/related"), "{raw}");
+    assert!(raw.contains("src=\"cid:chart1\""), "the HTML part points at the image: {raw}");
+    assert!(raw.contains("![Sales](cid:chart1)"), "the text part keeps the Markdown: {raw}");
+    assert!(raw.contains("Content-ID: <chart1>"), "{raw}");
 }

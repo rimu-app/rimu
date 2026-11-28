@@ -3,6 +3,7 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use mail_builder::headers::address::Address as BuilderAddress;
+use mail_builder::mime::MimePart;
 use mail_builder::MessageBuilder;
 use shide_model::Address;
 
@@ -31,20 +32,37 @@ pub struct OutgoingMessage {
     pub in_reply_to: Option<String>,
     /// `References` chain, oldest first, without angle brackets.
     pub references: Vec<String>,
+    /// Files sent along, in order.
+    pub attachments: Vec<OutgoingAttachment>,
+}
+
+/// One file sent with a message.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct OutgoingAttachment {
+    /// File name shown to the recipient.
+    pub filename: String,
+    /// MIME type, e.g. `image/png`.
+    pub mime: String,
+    /// The file's bytes.
+    pub data: Vec<u8>,
+    /// For an image shown inside the text: the id the body refers to as
+    /// `cid:<id>`. `None` makes a regular attachment.
+    pub inline_cid: Option<String>,
 }
 
 /// Serialize an outgoing message to RFC 5322 bytes.
 ///
 /// Input: the message. Headers are encoded as needed (RFC 2047), the body is
-/// `text/plain` or, with an HTML part, `multipart/alternative`. `Bcc` is left
-/// out of the headers. Returns the raw message with CRLF line endings.
+/// `text/plain` or, with an HTML part, `multipart/alternative`; inline images
+/// and attachments wrap that in `multipart/related` and `multipart/mixed`.
+/// `Bcc` is left out of the headers. Returns the raw message with CRLF line endings.
 pub fn build_message(message: &OutgoingMessage) -> Vec<u8> {
     let mut builder = MessageBuilder::new()
         .message_id(message.message_id.as_str())
         .date(message.date)
         .from(to_builder(&message.from))
         .subject(message.subject.as_str())
-        .text_body(message.text.as_str());
+        .body(body_of(message));
     if !message.to.is_empty() {
         builder = builder.to(to_list(&message.to));
     }
@@ -57,10 +75,39 @@ pub fn build_message(message: &OutgoingMessage) -> Vec<u8> {
     if !message.references.is_empty() {
         builder = builder.references(message.references.as_slice());
     }
-    if let Some(html) = &message.html {
-        builder = builder.html_body(html.as_str());
-    }
     builder.write_to_vec().expect("writing to a Vec cannot fail")
+}
+
+/// Build the MIME tree of a message body.
+///
+/// Input: the message. The text (with its HTML alternative, if any) comes
+/// first; inline images are grouped with it in `multipart/related` so mail
+/// clients resolve `cid:` references; regular attachments follow in
+/// `multipart/mixed`. Returns the root part.
+fn body_of(message: &OutgoingMessage) -> MimePart<'_> {
+    let text = MimePart::new("text/plain", message.text.as_str());
+    let mut body = match &message.html {
+        Some(html) => MimePart::new("multipart/alternative", vec![text, MimePart::new("text/html", html.as_str())]),
+        None => text,
+    };
+    let mut inline = Vec::new();
+    let mut regular = Vec::new();
+    for attachment in &message.attachments {
+        let part = MimePart::new(attachment.mime.as_str(), attachment.data.as_slice());
+        match &attachment.inline_cid {
+            Some(cid) => inline.push(part.inline().cid(cid.as_str())),
+            None => regular.push(part.attachment(attachment.filename.as_str())),
+        }
+    }
+    if !inline.is_empty() {
+        inline.insert(0, body);
+        body = MimePart::new("multipart/related", inline);
+    }
+    if !regular.is_empty() {
+        regular.insert(0, body);
+        body = MimePart::new("multipart/mixed", regular);
+    }
+    body
 }
 
 /// The addresses the message must be delivered to.
@@ -135,6 +182,7 @@ mod tests {
             html: Some("<p>Привет,</p><p><strong>thanks</strong></p>".into()),
             in_reply_to: Some("parent@example.com".into()),
             references: vec!["root@example.com".into(), "parent@example.com".into()],
+            attachments: Vec::new(),
         }
     }
 
@@ -182,5 +230,44 @@ mod tests {
         assert_ne!(a, b);
         assert!(a.ends_with("@example.com"));
         assert!(new_message_id("no-at-sign", 1).ends_with("@localhost"));
+    }
+
+    #[test]
+    fn attachments_and_inline_images_survive_the_round_trip() {
+        let message = OutgoingMessage {
+            html: Some("<p>Chart: <img src=\"cid:chart1\"></p>".into()),
+            attachments: vec![
+                OutgoingAttachment {
+                    filename: "chart.png".into(),
+                    mime: "image/png".into(),
+                    data: vec![0x89, b'P', b'N', b'G', 0, 1, 2, 3],
+                    inline_cid: Some("chart1".into()),
+                },
+                OutgoingAttachment {
+                    filename: "отчёт.pdf".into(),
+                    mime: "application/pdf".into(),
+                    data: b"%PDF-1.4 binary \x00\xff".to_vec(),
+                    inline_cid: None,
+                },
+            ],
+            ..sample()
+        };
+        let raw = build_message(&message);
+        let text = String::from_utf8_lossy(&raw);
+        assert!(text.contains("multipart/mixed") && text.contains("multipart/related"), "{text}");
+
+        let seen = std::sync::Mutex::new(Vec::new());
+        let extract = |data: &[u8], mime: &str, name: Option<&str>| {
+            seen.lock().unwrap().push((mime.to_string(), name.map(String::from), data.to_vec()));
+            None
+        };
+        let parsed = parse_message(&raw, &extract).unwrap();
+        let pdf = parsed.attachments.iter().find(|a| a.mime == "application/pdf").unwrap();
+        assert_eq!(pdf.filename.as_deref(), Some("отчёт.pdf"));
+        assert!(!pdf.inline);
+        let seen = seen.lock().unwrap();
+        let pdf_bytes = &seen.iter().find(|(mime, _, _)| mime == "application/pdf").unwrap().2;
+        assert_eq!(pdf_bytes, b"%PDF-1.4 binary \x00\xff", "binary data is intact");
+        assert!(text.contains("Content-ID: <chart1>"), "{text}");
     }
 }
