@@ -212,3 +212,17 @@ final class SyncProgressTests: XCTestCase {
         XCTAssertEqual(poster.posted.map(\.identifier), ["message-40"])
     }
 }
+
+/// The banner's wording, kept to two numbers.
+final class FirstSyncBannerTextTests: XCTestCase {
+    /// Downloaded and remaining counts with grouped digits; never negative.
+    @MainActor
+    func testCountsShowDownloadedAndRemaining() {
+        let locale: Locale = Locale(identifier: "en_US")
+        XCTAssertEqual(SyncProgress.format(18_204, locale: locale), "18,204")
+        let text: String = FirstSyncBanner.counts(done: 50, total: 120)
+        XCTAssertTrue(text.contains("50 downloaded"), text)
+        XCTAssertTrue(text.contains("70 remaining"), text)
+        XCTAssertTrue(FirstSyncBanner.counts(done: 130, total: 120).contains("0 remaining"))
+    }
+}

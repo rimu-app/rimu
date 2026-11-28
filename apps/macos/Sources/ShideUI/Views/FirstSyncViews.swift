@@ -23,21 +23,16 @@ struct FirstSyncBanner: View {
                     .font(Typography.bodyMedium)
                     .foregroundStyle(Palette.textPrimary)
                     .lineLimit(1)
-                Spacer(minLength: 6)
-                if let done = progress.done, let total = progress.total {
-                    Text("\(SyncProgress.format(done)) / \(SyncProgress.format(total))")
-                        .font(Typography.caption)
-                        .tracking(Typography.captionTracking)
-                        .monospacedDigit()
-                        .foregroundStyle(Palette.textTertiary)
-                }
             }
             bar
-            Text(caption)
-                .font(Typography.caption)
-                .tracking(Typography.captionTracking)
-                .foregroundStyle(Palette.textSecondary)
-                .fixedSize(horizontal: false, vertical: true)
+            if let caption {
+                Text(caption)
+                    .font(Typography.caption)
+                    .tracking(Typography.captionTracking)
+                    .monospacedDigit()
+                    .foregroundStyle(Palette.textSecondary)
+                    .lineLimit(1)
+            }
         }
         .padding(.top, 10)
         .padding(.horizontal, 12)
@@ -47,32 +42,35 @@ struct FirstSyncBanner: View {
         .accessibilityElement(children: .combine)
     }
 
-    /// "Downloading Work, newest first", or "Paused · will continue".
+    /// "Downloading messages", or "Download paused".
     private var title: String {
         switch progress.phase {
         case .running:
-            return "Downloading \(progress.accountName), newest first"
+            return "Downloading messages"
         case .paused:
-            return "Paused · will continue"
+            return "Download paused"
         }
     }
 
-    /// The mailbox being downloaded, the search note and the accounts next.
-    private var caption: String {
-        var parts: [String] = []
-        switch progress.phase {
-        case .running:
-            if let mailbox = progress.mailbox {
-                parts.append("Now: \(MailboxOrdering.leafName(of: mailbox) == "INBOX" ? "Inbox" : MailboxOrdering.leafName(of: mailbox)).")
-            }
-        case .paused:
-            parts.append("\(progress.accountName) lost the connection; the next sync continues where it stopped.")
+    /// How many messages are downloaded and how many remain, once known.
+    /// Kept to those two numbers on purpose: the owner found the earlier
+    /// caption (account, mailbox, search note, next accounts) too detailed.
+    private var caption: String? {
+        guard let done = progress.done, let total = progress.total else {
+            return nil
         }
-        parts.append("Search already covers everything downloaded so far.")
-        if !waiting.isEmpty {
-            parts.append("\(ListFormatter.localizedString(byJoining: waiting)) start next.")
-        }
-        return parts.joined(separator: " ")
+        return FirstSyncBanner.counts(done: done, total: total)
+    }
+
+    /// The counts line of the banner.
+    ///
+    /// - Parameters:
+    ///   - done: Messages downloaded so far.
+    ///   - total: Messages on the server.
+    /// - Returns: For example "18,204 downloaded · 194,676 remaining".
+    static func counts(done: UInt64, total: UInt64) -> String {
+        let remaining: UInt64 = total > done ? total - done : 0
+        return "\(SyncProgress.format(done)) downloaded · \(SyncProgress.format(remaining)) remaining"
     }
 
     /// The 4 pt bar: determinate with counts, else a sliding segment.
