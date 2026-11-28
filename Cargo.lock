@@ -1641,6 +1641,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "gethostname"
+version = "1.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1bd49230192a3797a9a4d6abe9b3eed6f7fa4c8a8a4947977c6f80025f92cbd8"
+dependencies = [
+ "rustix",
+ "windows-link",
+]
+
+[[package]]
 name = "getrandom"
 version = "0.2.17"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2466,6 +2476,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "fc04a4c58212d57930a24bf47d3fa87485264a3a054e9c10e042eb373573ad3c"
 
 [[package]]
+name = "mail-builder"
+version = "2.0.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "aca3ad941e4c466402151719d6b4cea4bdfcb212b11e5970afa75e7d28c6502a"
+dependencies = [
+ "encodify",
+ "web-time",
+]
+
+[[package]]
 name = "mail-parser"
 version = "1.0.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2475,6 +2495,22 @@ dependencies = [
  "hashify",
  "memchr",
  "simdutf8",
+]
+
+[[package]]
+name = "mail-send"
+version = "0.7.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1a428956cced7e5493be6631590e009825635f6ffc3f19edbbf9e07418f8f2e2"
+dependencies = [
+ "encodify",
+ "gethostname",
+ "rustls",
+ "rustls-pki-types",
+ "rustls-platform-verifier",
+ "smtp-proto",
+ "tokio",
+ "tokio-rustls",
 ]
 
 [[package]]
@@ -3978,6 +4014,7 @@ dependencies = [
  "keyring",
  "rpassword",
  "shide-core",
+ "shide-model",
  "shide-store",
  "shide-sync",
  "tempfile",
@@ -3994,6 +4031,7 @@ dependencies = [
  "shide-extract",
  "shide-mime",
  "shide-model",
+ "shide-render",
  "shide-search",
  "shide-store",
  "tempfile",
@@ -4029,6 +4067,7 @@ name = "shide-mime"
 version = "0.1.0"
 dependencies = [
  "blake3",
+ "mail-builder",
  "mail-parser",
  "memchr",
  "shide-extract",
@@ -4082,9 +4121,11 @@ version = "0.1.0"
 dependencies = [
  "async-imap",
  "futures-util",
+ "mail-send",
  "rustls",
  "rustls-platform-verifier",
  "shide-core",
+ "shide-model",
  "shide-store",
  "tempfile",
  "thiserror 2.0.21",
@@ -4163,6 +4204,15 @@ name = "smallvec"
 version = "1.16.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3244542535d5de959d90ec55d1b5ff0fd2bb7b1310223907d5f11932847f7b59"
+
+[[package]]
+name = "smtp-proto"
+version = "0.2.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "142a5a642c6bd7ffd7e1b525ad6a6e9921ccef992dba4663974f8519209a00c1"
+dependencies = [
+ "memchr",
+]
 
 [[package]]
 name = "socket2"

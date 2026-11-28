@@ -329,3 +329,38 @@ async fn a_server_that_never_greets_times_out() {
     assert!(matches!(err, SyncError::Timeout { .. }), "{err:?}");
     silent.abort();
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn sent_mail_is_copied_to_the_sent_mailbox_and_comes_back_as_one_message() {
+    let state = server_state();
+    state
+        .lock()
+        .unwrap()
+        .insert("Sent".into(), FakeMailbox { attributes: "\\Sent".into(), uidvalidity: 1, ..Default::default() });
+    let addr = fake_imap::start(state.clone(), PASSWORD).await;
+    let (_dir, core, account) = core();
+
+    // A message the SMTP server has accepted and that still needs its copy.
+    let raw = raw("sent-1@x", "Quarterly numbers", "Attached.");
+    let rcpt = vec!["anna@example.com".to_string()];
+    let outgoing = shide_store::NewOutgoing {
+        account,
+        raw: &raw,
+        mail_from: "me@example.com",
+        rcpt_to: &rcpt,
+        subject: "Quarterly numbers",
+    };
+    let id = core.store().enqueue_outgoing(&outgoing, 0, 0).unwrap();
+    core.store().mark_outgoing_sent(id, true).unwrap();
+
+    let report = sync(&core, account, addr).await;
+    assert_eq!(report.sent_copies, 1, "{report:?}");
+    assert!(core.store().outbox(account).unwrap().is_empty());
+    {
+        let server = state.lock().unwrap();
+        let copy = &server["Sent"].messages[&1];
+        assert_eq!((copy.flags.as_str(), &copy.raw), ("\\Seen", &raw));
+    }
+    assert_eq!(found(&core, "quarterly in:sent"), vec!["Quarterly numbers"]);
+    assert_eq!(sync(&core, account, addr).await.sent_copies, 0);
+}

@@ -116,6 +116,8 @@ pub struct Account {
     /// IMAP server host and port, once configured. The password is never
     /// stored here; it lives in the system keychain.
     pub imap: Option<(String, u16)>,
+    /// SMTP server host and port, once configured.
+    pub smtp: Option<(String, u16)>,
 }
 
 /// A mailbox row with its sync cursor.

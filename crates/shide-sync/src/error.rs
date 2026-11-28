@@ -26,6 +26,9 @@ pub enum SyncError {
         /// The limit that passed.
         seconds: u64,
     },
+    /// The SMTP connection failed or the server misbehaved.
+    #[error("SMTP error: {0}")]
+    Smtp(String),
     /// The server's behaviour broke an assumption of the sync engine.
     #[error("unexpected server behaviour: {0}")]
     Protocol(String),

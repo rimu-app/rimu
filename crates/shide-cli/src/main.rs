@@ -14,9 +14,12 @@ use std::time::{Duration, Instant};
 
 use anyhow::{bail, Context};
 use clap::{Parser, Subcommand};
-use shide_core::Core;
+use shide_core::{Core, Draft};
+use shide_model::Address;
 use shide_store::{Account, Flags, MailboxId, MailboxRole};
-use shide_sync::{connect_tls, login, sync_account, watch_mailbox, ImapServer, SyncReport};
+use shide_sync::{
+    connect_smtp, connect_tls, login, send_due, sync_account, watch_mailbox, ImapServer, SmtpServer, SyncReport,
+};
 
 /// Messages indexed per batch after a sync.
 const INDEX_BATCH: usize = 500;
@@ -70,6 +73,30 @@ enum Command {
         #[arg(long = "in", default_value = "inbox")]
         mailbox: String,
     },
+    /// Queue a message for sending; `shide sync` delivers it. The body is
+    /// Markdown, read from --body or from standard input.
+    Send {
+        /// Recipient address (repeatable).
+        #[arg(long, required = true)]
+        to: Vec<String>,
+        /// Cc address (repeatable).
+        #[arg(long)]
+        cc: Vec<String>,
+        /// Subject.
+        #[arg(long)]
+        subject: String,
+        /// Body in Markdown; read from standard input when omitted.
+        #[arg(long)]
+        body: Option<String>,
+        /// Id of the message this replies to, as printed by `shide search`.
+        #[arg(long)]
+        reply_to: Option<u64>,
+        /// E-mail address of the sending account (default: the first account).
+        #[arg(long)]
+        account: Option<String>,
+    },
+    /// Show mail waiting in the outbox.
+    Outbox,
     /// Search local mail.
     Search {
         /// The query, e.g. 'from:anna invoce in:inbox'.
@@ -110,6 +137,13 @@ enum AccountCommand {
         /// Name to show for the account.
         #[arg(long, default_value = "")]
         name: String,
+        /// SMTP server host for sending (default: the IMAP host with `imap.`
+        /// replaced by `smtp.`).
+        #[arg(long)]
+        smtp_host: Option<String>,
+        /// SMTP server port: 465 for implicit TLS, 587 for STARTTLS.
+        #[arg(long, default_value_t = 465)]
+        smtp_port: u16,
         /// Development only: keep the password in a private file under the
         /// data directory instead of the system keychain. Use it where the
         /// keychain cannot prompt, such as a remote shell.
@@ -131,8 +165,9 @@ fn main() -> anyhow::Result<()> {
     let dir = dir.as_path();
     let core = Core::open(dir).with_context(|| format!("could not open the data directory {}", dir.display()))?;
     match cli.command {
-        Command::Account(AccountCommand::Add { email, host, port, name, password_file }) => {
-            add_account(&core, dir, &NewAccount { email, host, port, name, password_file })
+        Command::Account(AccountCommand::Add { email, host, port, name, smtp_host, smtp_port, password_file }) => {
+            let smtp_host = smtp_host.unwrap_or_else(|| default_smtp_host(&host));
+            add_account(&core, dir, &NewAccount { email, host, port, name, smtp_host, smtp_port, password_file })
         }
         Command::Account(AccountCommand::List) => list_accounts(&core),
         Command::Sync => tokio::runtime::Builder::new_multi_thread().enable_all().build()?.block_on(sync(&core, dir)),
@@ -140,6 +175,10 @@ fn main() -> anyhow::Result<()> {
             .enable_all()
             .build()?
             .block_on(watch(&core, dir, account.as_deref())),
+        Command::Send { to, cc, subject, body, reply_to, account } => {
+            queue_mail(&core, account.as_deref(), &to, &cc, &subject, body, reply_to)
+        }
+        Command::Outbox => show_outbox(&core),
         Command::Mark { what, id, mailbox } => mark(&core, what, id, &mailbox),
         Command::Move { id, to, mailbox } => move_message(&core, id, &to, &mailbox),
         Command::Search { query, limit } => search(&core, &query, limit),
@@ -157,8 +196,23 @@ struct NewAccount {
     port: u16,
     /// Display name.
     name: String,
+    /// SMTP server host.
+    smtp_host: String,
+    /// SMTP server port.
+    smtp_port: u16,
     /// Keep the password in a private file instead of the keychain.
     password_file: bool,
+}
+
+/// Guess the SMTP host from the IMAP host.
+///
+/// Input: the IMAP host. Returns it with a leading `imap.` replaced by
+/// `smtp.`, which is right for Gmail, Fastmail and most providers.
+fn default_smtp_host(imap_host: &str) -> String {
+    match imap_host.strip_prefix("imap.") {
+        Some(rest) => format!("smtp.{rest}"),
+        None => imap_host.to_string(),
+    }
 }
 
 /// Add or update an account and store its password.
@@ -184,6 +238,7 @@ fn add_account(core: &Core, data_dir: &Path, new: &NewAccount) -> anyhow::Result
     };
     let account = core.store().add_account(email, &new.name)?;
     core.store().set_imap_server(account, &new.host, new.port)?;
+    core.store().set_smtp_server(account, &new.smtp_host, new.smtp_port)?;
     println!("Saved {email} ({}:{}). The password is in {place}.", new.host, new.port);
     Ok(())
 }
@@ -294,6 +349,8 @@ async fn sync_one(core: &Core, data_dir: &Path, account: &Account) -> anyhow::Re
     let Some((host, port)) = account.imap.clone() else { bail!("no IMAP server configured") };
     let password = secrets::load_password(data_dir, &account.email)?;
     let started = Instant::now();
+    // Outgoing mail first: it is what the user is waiting for.
+    send_outbox(core, account, &password).await?;
     let stream = connect_tls(&ImapServer { host, port }).await?;
     let mut session = login(stream, &account.email, &password).await?;
     let report = sync_account(core, account.id, &mut session).await?;
@@ -313,6 +370,96 @@ async fn sync_one(core: &Core, data_dir: &Path, account: &Account) -> anyhow::Re
         report.unparseable,
         started.elapsed()
     );
+    Ok(())
+}
+
+/// Pick an account by address, or the first one.
+///
+/// Inputs: the core and the e-mail address, if given. Returns the account or
+/// an error when there is none.
+fn pick_account(core: &Core, email: Option<&str>) -> anyhow::Result<Account> {
+    let accounts = core.store().accounts()?;
+    match email {
+        Some(email) => accounts.into_iter().find(|a| a.email == email).with_context(|| format!("no account {email}")),
+        None => accounts.into_iter().next().context("no accounts; run `shide account add` first"),
+    }
+}
+
+/// Put a message in the outbox.
+///
+/// Inputs: the core, the sending account's address (first account when
+/// `None`), the To and Cc addresses, the subject, the Markdown body (read
+/// from standard input when `None`) and the id of the message replied to.
+/// Returns an error if the account is unknown or the draft has no recipients.
+fn queue_mail(
+    core: &Core,
+    account: Option<&str>,
+    to: &[String],
+    cc: &[String],
+    subject: &str,
+    body: Option<String>,
+    reply_to: Option<u64>,
+) -> anyhow::Result<()> {
+    let account = pick_account(core, account)?;
+    let markdown = match body {
+        Some(body) => body,
+        None => std::io::read_to_string(std::io::stdin()).context("could not read the body from standard input")?,
+    };
+    let addresses =
+        |list: &[String]| list.iter().map(|email| Address { name: None, email: Some(email.clone()) }).collect();
+    let draft = Draft {
+        account: account.id,
+        to: addresses(to),
+        cc: addresses(cc),
+        bcc: Vec::new(),
+        subject: subject.to_string(),
+        markdown,
+        in_reply_to: reply_to,
+    };
+    core.send(&draft, Duration::ZERO)?;
+    println!("Queued for {}; `shide sync` sends it.", to.join(", "));
+    Ok(())
+}
+
+/// Print the outbox of every account.
+///
+/// Input: the core. Returns an error if the store fails.
+fn show_outbox(core: &Core) -> anyhow::Result<()> {
+    for account in core.store().accounts()? {
+        for item in core.store().outbox(account.id)? {
+            let note = item.last_error.map(|e| format!(" ({e})")).unwrap_or_default();
+            println!(
+                "{:>4}  {:<7} {}  to {}{note}",
+                item.id.0,
+                item.state.as_str(),
+                item.subject,
+                item.rcpt_to.join(", ")
+            );
+        }
+    }
+    Ok(())
+}
+
+/// Send the due messages of an account's outbox, if any.
+///
+/// Inputs: the core, the account and its password. Returns an error when
+/// mail is waiting but no server is known, or when the connection fails.
+async fn send_outbox(core: &Core, account: &Account, password: &str) -> anyhow::Result<()> {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_secs() as i64;
+    if core.store().due_outgoing(account.id, now)?.is_empty() {
+        return Ok(());
+    }
+    // Accounts added before SMTP settings existed fall back to the usual guess.
+    let guessed = account.imap.as_ref().map(|(imap_host, _)| (default_smtp_host(imap_host), 465));
+    let Some((host, port)) = account.smtp.clone().or(guessed) else {
+        bail!("mail is waiting but no SMTP server is configured")
+    };
+    let server = SmtpServer { host, port };
+    let mut client = connect_smtp(&server, &account.email, password).await?;
+    let report = send_due(core, account.id, &mut client, !server.saves_sent_mail(), now).await?;
+    // A failed QUIT loses nothing: the messages are already accepted.
+    let _ = client.quit().await;
+    println!("{}: {} sent, {} refused, {} deferred", account.email, report.sent, report.failed, report.deferred);
     Ok(())
 }
 

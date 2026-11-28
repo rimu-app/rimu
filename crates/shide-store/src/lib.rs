@@ -10,6 +10,7 @@ mod blobs;
 mod db;
 mod error;
 mod ingest;
+mod outbox;
 mod query;
 mod schema;
 mod threading;
@@ -19,6 +20,7 @@ pub use actions::{Action, ActionId, ActionKind};
 pub use blobs::ContentHash;
 pub use db::Store;
 pub use error::{Result, StoreError};
+pub use outbox::{NewOutgoing, OutboxId, OutboxItem, OutboxState};
 pub use types::{
     Account, AccountId, Flags, Ingested, Location, Mailbox, MailboxId, MailboxRole, MessageSummary, SyncCursor,
     ThreadId,

@@ -21,7 +21,7 @@ Early. The Rust core is being built bottom-up; there is no app yet.
 | `shide-embed` | Embedding model and vector store | working |
 | `shide-search` | Tantivy index, query language, hybrid ranking | working |
 | `shide-render` | HTML sanitizer, content policy, Markdown to HTML | working |
-| `shide-sync` | IMAP sync, IDLE push for the inbox, replay of queued actions (flags, moves); SMTP and OAuth to come | started |
+| `shide-sync` | IMAP sync, IDLE push for the inbox, replay of queued actions (flags, moves), SMTP sending from the outbox; OAuth to come | started |
 | `shide-core` | Facade: ingest, index, search with folder and flag filters | started (keyword search end to end) |
 | `shide-cli` | Headless `shide` binary: accounts, sync, search | working |
 | `shide-ffi` | Swift bindings | not started |
@@ -46,8 +46,8 @@ by the tests.
 ## Trying it on real mail
 
 The headless CLI syncs an IMAP account into the local store and searches it.
-Downloading opens mailboxes read-only; only the `mark` and `move` commands
-change anything on the server.
+Downloading opens mailboxes read-only; only the `mark`, `move` and `send`
+commands change anything on the server.
 
 ```bash
 cargo build --release -p shide-cli
@@ -79,6 +79,15 @@ the change shows locally at once and goes to the server on the next sync:
 ```bash
 ./target/release/shide move 7 archive
 ```
+
+Write mail in Markdown; it is queued in the outbox and delivered by the next
+sync, as HTML with the Markdown source as the plain-text part:
+
+```bash
+./target/release/shide send --to someone@example.com --subject "Hello" --body "Hi **there**."
+```
+
+`shide outbox` lists what is waiting or was refused.
 
 `shide watch` syncs, then stays connected and fetches new inbox mail as it
 arrives (IMAP IDLE) until Ctrl-C.

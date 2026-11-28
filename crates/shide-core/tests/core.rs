@@ -147,3 +147,35 @@ fn a_missing_role_is_reported() {
     let err = core.move_to_role(inbox, 1, MailboxRole::Junk, Duration::ZERO);
     assert!(matches!(err, Err(CoreError::NoSuchRole("junk"))), "{err:?}");
 }
+
+#[test]
+fn a_reply_is_queued_as_markdown_plus_html_with_threading_headers() {
+    use shide_model::Address;
+    let (_dir, core, inbox, ..) = fixture();
+    let account = core.store().accounts().unwrap()[0].id;
+    let original = core.store().list_mailbox(inbox, 0, 10).unwrap().into_iter().find(|m| m.subject == "Lunch").unwrap();
+    let draft = shide_core::Draft {
+        account,
+        to: vec![Address { name: Some("Bob".into()), email: Some("bob@example.com".into()) }],
+        cc: Vec::new(),
+        bcc: vec![Address { name: None, email: Some("boss@example.com".into()) }],
+        subject: "Re: Lunch".into(),
+        markdown: "Yes, **pizza**.".into(),
+        in_reply_to: Some(original.doc_id),
+    };
+    let id = core.send(&draft, DEFAULT_UNDO_WINDOW).unwrap();
+
+    let item = &core.store().outbox(account).unwrap()[0];
+    assert_eq!((item.id, item.mail_from.as_str()), (id, "me@example.com"));
+    assert_eq!(item.rcpt_to, vec!["bob@example.com", "boss@example.com"]);
+    let raw = String::from_utf8(core.store().outgoing_raw(id).unwrap()).unwrap();
+    assert!(raw.contains("In-Reply-To: <4@x>") && raw.contains("References: <4@x>"), "{raw}");
+    assert!(raw.contains("Yes, **pizza**.") && raw.contains("<strong>pizza</strong>"), "{raw}");
+    assert!(!raw.contains("boss@example.com"));
+
+    assert!(core.cancel_send(id).unwrap());
+    assert!(core.store().outbox(account).unwrap().is_empty());
+
+    let nobody = shide_core::Draft { to: Vec::new(), bcc: Vec::new(), ..draft };
+    assert!(matches!(core.send(&nobody, DEFAULT_UNDO_WINDOW), Err(CoreError::NoRecipients)));
+}

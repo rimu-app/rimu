@@ -10,7 +10,7 @@ use async_imap::types::{Fetch, Flag};
 use async_imap::Session;
 use futures_util::TryStreamExt;
 use shide_core::Core;
-use shide_store::{AccountId, Flags, Location, MailboxId, SyncCursor};
+use shide_store::{AccountId, Flags, Location, MailboxId, MailboxRole, SyncCursor};
 
 use crate::actions::flush_actions;
 use crate::connect::ImapStream;
@@ -42,6 +42,8 @@ pub struct SyncReport {
     pub actions_applied: usize,
     /// Queued user actions the server refused (rolled back locally).
     pub actions_rejected: usize,
+    /// Sent messages copied into the Sent mailbox.
+    pub sent_copies: usize,
 }
 
 /// Sync every mailbox of an account once.
@@ -63,19 +65,56 @@ pub async fn sync_account<S: ImapStream>(
     report.actions_rejected = flushed.rejected;
     let listing = async { session.list(Some(""), Some("*")).await?.try_collect::<Vec<_>>().await };
     let names = within("listing mailboxes", timeout::COMMAND, listing).await?;
+    // Record every mailbox before touching any, so a first sync already
+    // knows where Sent is.
+    let mut selectable = Vec::new();
     for name in &names {
         let listing = classify(name.name(), name.attributes());
-        if !listing.selectable {
-            continue;
+        if listing.selectable {
+            let mailbox = blocking(|| core.store().upsert_mailbox(account, name.name(), listing.role))?;
+            selectable.push((mailbox, name.name()));
         }
-        let mailbox = blocking(|| core.store().upsert_mailbox(account, name.name(), listing.role))?;
+    }
+    report.sent_copies = file_sent_mail(core, account, session).await?;
+    for (mailbox, name) in selectable {
         let started = std::time::Instant::now();
-        sync_mailbox(core, mailbox, name.name(), session, &mut report).await?;
-        tracing::debug!(mailbox = name.name(), elapsed = ?started.elapsed(), "mailbox synced");
+        sync_mailbox(core, mailbox, name, session, &mut report).await?;
+        tracing::debug!(mailbox = name, elapsed = ?started.elapsed(), "mailbox synced");
         report.mailboxes += 1;
     }
     report.deleted_messages = blocking(|| core.purge_deleted())?.len();
     Ok(report)
+}
+
+/// Upload sent messages that still need a copy in the Sent mailbox.
+///
+/// Inputs: the core, the account and the session. Servers such as Gmail file
+/// sent mail themselves and never have entries here. Without a Sent mailbox
+/// the entries are dropped, since the message itself has been delivered.
+/// Returns the number of copies uploaded.
+async fn file_sent_mail<S: ImapStream>(core: &Core, account: AccountId, session: &mut Session<S>) -> Result<usize> {
+    let waiting = blocking(|| core.store().outgoing_awaiting_copy(account))?;
+    if waiting.is_empty() {
+        return Ok(0);
+    }
+    let sent = blocking(|| core.store().mailboxes(account))?.into_iter().find(|m| m.role == Some(MailboxRole::Sent));
+    let mut copied = 0;
+    for item in waiting {
+        if let Some(sent) = &sent {
+            let raw = blocking(|| core.store().outgoing_raw(item.id))?;
+            within(
+                "copying a sent message",
+                timeout::TRANSFER,
+                session.append(&sent.name, Some("(\\Seen)"), None, &raw),
+            )
+            .await?;
+            copied += 1;
+        } else {
+            tracing::warn!(outbox = item.id.0, "no Sent mailbox; the sent message is not kept on the server");
+        }
+        blocking(|| core.store().finish_outgoing(item.id))?;
+    }
+    Ok(copied)
 }
 
 /// Sync one mailbox: download new copies, drop vanished ones, refresh flags.
@@ -158,7 +197,8 @@ pub(crate) async fn sync_mailbox<S: ImapStream>(
                 Err(
                     e @ (shide_core::CoreError::Store(_)
                     | shide_core::CoreError::Search(_)
-                    | shide_core::CoreError::NoSuchRole(_)),
+                    | shide_core::CoreError::NoSuchRole(_)
+                    | shide_core::CoreError::NoRecipients),
                 ) => return Err(e.into()),
             }
         }

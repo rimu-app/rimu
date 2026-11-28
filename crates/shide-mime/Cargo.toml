@@ -10,4 +10,5 @@ shide-model.workspace = true
 shide-extract.workspace = true
 blake3.workspace = true
 mail-parser = "1"
+mail-builder = { version = "2", default-features = false }
 memchr = "2"

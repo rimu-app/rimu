@@ -167,17 +167,8 @@ impl Store {
         let mut ids = Vec::with_capacity(orphans.len());
         for (id, hash, _account) in &orphans {
             let hash = ContentHash::from_slice(hash)?;
-            // Another account may hold the same bytes; keep the file then.
-            let still_used: bool = self.read(|conn| {
-                Ok(conn.query_row(
-                    "SELECT EXISTS (SELECT 1 FROM message WHERE content_hash = ?1)",
-                    [&hash.0[..]],
-                    |row| row.get(0),
-                )?)
-            })?;
-            if !still_used {
-                self.blobs.remove(&hash)?;
-            }
+            // Another account or the outbox may hold the same bytes; keep the file then.
+            self.remove_blob_if_unused(&hash)?;
             ids.push(*id as DocId);
         }
         Ok(ids)

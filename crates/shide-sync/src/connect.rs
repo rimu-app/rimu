@@ -28,13 +28,12 @@ pub struct ImapServer {
 pub trait ImapStream: AsyncRead + AsyncWrite + Unpin + Debug + Send {}
 impl<T: AsyncRead + AsyncWrite + Unpin + Debug + Send> ImapStream for T {}
 
-/// Open a TLS connection to an IMAP server.
+/// Build the TLS client configuration shared by IMAP and SMTP.
 ///
-/// Input: the server address. The certificate is checked against the
-/// operating system's trust store; plain-text and STARTTLS connections are
-/// not offered. Returns the encrypted stream, positioned before the server
-/// greeting.
-pub async fn connect_tls(server: &ImapServer) -> Result<TlsStream<TcpStream>> {
+/// Certificates are checked against the operating system's trust store.
+/// Returns the connector, or [`SyncError::Tls`] if the configuration cannot
+/// be built.
+pub(crate) fn tls_connector() -> Result<TlsConnector> {
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     let config = ClientConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()
@@ -42,6 +41,17 @@ pub async fn connect_tls(server: &ImapServer) -> Result<TlsStream<TcpStream>> {
         .with_platform_verifier()
         .map_err(|e| SyncError::Tls(e.to_string()))?
         .with_no_client_auth();
+    Ok(TlsConnector::from(Arc::new(config)))
+}
+
+/// Open a TLS connection to an IMAP server.
+///
+/// Input: the server address. The certificate is checked against the
+/// operating system's trust store; plain-text and STARTTLS connections are
+/// not offered. Returns the encrypted stream, positioned before the server
+/// greeting.
+pub async fn connect_tls(server: &ImapServer) -> Result<TlsStream<TcpStream>> {
+    let connector = tls_connector()?;
     let name = ServerName::try_from(server.host.clone()).map_err(|e| SyncError::Tls(e.to_string()))?;
     let tcp = within(
         "connecting to the IMAP server",
@@ -50,7 +60,7 @@ pub async fn connect_tls(server: &ImapServer) -> Result<TlsStream<TcpStream>> {
     )
     .await?;
     tcp.set_nodelay(true)?;
-    within("setting up TLS", timeout::CONNECT, TlsConnector::from(Arc::new(config)).connect(name, tcp)).await
+    within("setting up TLS", timeout::CONNECT, connector.connect(name, tcp)).await
 }
 
 /// Read the greeting and log in with a user name and password.

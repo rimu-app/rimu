@@ -84,6 +84,10 @@ SQLite holds metadata only; bodies stay in the raw files.
   rolled back the same way. A moved message shows in its destination at once
   through a placeholder copy with a negative UID, replaced by the real UID
   from `COPYUID`. Sync leaves copies with a queued action alone.
+- `outbox`: mail waiting to be sent, with its undo-send delay. The raw
+  message sits in the same content-addressed files. States: queued, sent
+  (awaiting its copy in Sent), failed (refused by the server, kept for the
+  user to edit or discard).
 - Planned: `address` (autocomplete ranking).
 - `message.indexed` and `message.embedded` mark what the search indexes have
   already taken in, so indexing resumes after a crash.
@@ -121,8 +125,12 @@ write transaction returns a change set that becomes a UI change event.
   of downloading every label folder again.
 - Threads come from `X-GM-THRID` when present, otherwise from
   `References` / `In-Reply-To` (own code).
-- Sending goes through the outbox with a short undo delay, then SMTP, then an
-  append to Sent unless the server does that itself (Gmail).
+- Sending goes through the outbox with a short undo delay, then SMTP (always
+  encrypted: implicit TLS on 465, mandatory STARTTLS otherwise), then an
+  append to Sent unless the server does that itself (Gmail). A 5xx reply
+  parks the message as failed; a 4xx reply or a broken connection retries.
+- Every network step has a time limit (30 s to connect and log in, 60 s per
+  command, 5 min per transfer). A timeout drops the connection.
 
 ## Rendering
 

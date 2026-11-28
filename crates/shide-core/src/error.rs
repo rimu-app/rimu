@@ -14,6 +14,9 @@ pub enum CoreError {
     /// The account has no mailbox for the requested purpose.
     #[error("the account has no {0} mailbox")]
     NoSuchRole(&'static str),
+    /// A draft has nobody to go to.
+    #[error("the message has no recipients")]
+    NoRecipients,
     /// Downloaded bytes could not be parsed as a message.
     #[error("not a mail message")]
     NotAMessage,

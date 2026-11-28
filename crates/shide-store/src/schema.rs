@@ -5,8 +5,11 @@ use rusqlite::Connection;
 use crate::error::{Result, StoreError};
 
 /// Migration scripts in order; script `i` upgrades version `i` to `i + 1`.
-const MIGRATIONS: &[&str] =
-    &[include_str!("../migrations/0001_init.sql"), include_str!("../migrations/0002_actions.sql")];
+const MIGRATIONS: &[&str] = &[
+    include_str!("../migrations/0001_init.sql"),
+    include_str!("../migrations/0002_actions.sql"),
+    include_str!("../migrations/0003_outbox.sql"),
+];
 
 /// Bring the database up to the newest schema version.
 ///

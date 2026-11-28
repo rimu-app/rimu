@@ -6,6 +6,7 @@
 //! UI and the sync engine talk to this crate, never to the parts directly.
 
 mod actions;
+mod compose;
 mod error;
 mod filters;
 
@@ -17,6 +18,7 @@ use shide_search::{parse_query, Fragment, SearchIndex};
 use shide_store::{Ingested, Location, MessageSummary, Store};
 
 pub use actions::DEFAULT_UNDO_WINDOW;
+pub use compose::Draft;
 pub use error::{CoreError, Result};
 
 /// Directory of the store inside the data directory.

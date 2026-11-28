@@ -2,7 +2,7 @@
 //!
 //! It understands exactly the commands the sync engine sends: LOGIN, LIST,
 //! EXAMINE, SELECT, CAPABILITY, UID SEARCH ALL, UID FETCH, UID STORE,
-//! UID MOVE, IDLE and LOGOUT. Mailbox contents live in a
+//! UID MOVE, APPEND, IDLE and LOGOUT. Mailbox contents live in a
 //! shared [`Mailboxes`] map that tests change between sync passes.
 
 use std::collections::BTreeMap;
@@ -76,6 +76,33 @@ async fn serve(socket: TcpStream, mailboxes: Mailboxes, password: &'static str) 
                 out.extend(format!("* LIST ({}) \"/\" \"{name}\"\r\n", mailbox.attributes).as_bytes());
             }
             "OK LIST done".to_string()
+        } else if upper.starts_with("APPEND ") {
+            // APPEND "name" (\Seen) {len}
+            let name = rest[7..].split('"').nth(1).unwrap().to_string();
+            let flags = rest.split_once('(').and_then(|(_, r)| r.split_once(')')).map_or("", |(f, _)| f).to_string();
+            let len: usize =
+                rest.rsplit_once('{').unwrap().1.trim_end_matches('}').trim_end_matches('+').parse().unwrap();
+            write.write_all(b"+ go ahead\r\n").await.unwrap();
+            let mut raw = Vec::new();
+            while raw.len() < len {
+                let line = lines.next_line().await.unwrap().unwrap();
+                raw.extend(line.as_bytes());
+                raw.extend(b"\r\n");
+            }
+            if raw.len() == len {
+                // The literal ended on a line break; the command's own CRLF follows.
+                lines.next_line().await.unwrap();
+            }
+            raw.truncate(len);
+            let mut state = mailboxes.lock().unwrap();
+            match state.get_mut(&name) {
+                Some(mailbox) => {
+                    let uid = mailbox.messages.keys().next_back().map_or(1, |last| last + 1);
+                    mailbox.messages.insert(uid, FakeMessage { flags, raw });
+                    "OK APPEND done".to_string()
+                }
+                None => "NO [TRYCREATE] no such mailbox".to_string(),
+            }
         } else if upper == "CAPABILITY" {
             out.extend(b"* CAPABILITY IMAP4rev1 IDLE MOVE UIDPLUS\r\n");
             "OK CAPABILITY done".to_string()

@@ -12,6 +12,7 @@ path = "src/main.rs"
 [dependencies]
 shide-core.workspace = true
 shide-store.workspace = true
+shide-model.workspace = true
 shide-sync.workspace = true
 anyhow.workspace = true
 tokio = { workspace = true, features = ["signal"] }
