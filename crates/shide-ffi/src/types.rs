@@ -218,6 +218,17 @@ pub struct AttachmentInfo {
     pub size: u64,
 }
 
+/// An attachment with its bytes, to open or save.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct AttachmentFile {
+    /// File name; never empty.
+    pub filename: String,
+    /// MIME type.
+    pub mime: String,
+    /// The file's bytes.
+    pub data: Vec<u8>,
+}
+
 /// Header details of an open message.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct MessageDetailsInfo {

@@ -18,9 +18,9 @@ use shide_store::{AccountId, ActionId, Flags, MailboxId, MailboxRole, OutboxId};
 
 pub use error::ShideError;
 pub use types::{
-    AccountInfo, AttachmentInfo, DraftInfo, InlineImage, MailboxInfo, MailboxKind, MessageDetailsInfo, MessageRow,
-    OutboxEntry, OutboxStatus, Person, RenderedBody, SearchResults, SmartMailbox, SmartMailboxInfo, SnippetPart,
-    SyncSummary,
+    AccountInfo, AttachmentFile, AttachmentInfo, DraftInfo, InlineImage, MailboxInfo, MailboxKind, MessageDetailsInfo,
+    MessageRow, OutboxEntry, OutboxStatus, Person, RenderedBody, SearchResults, SmartMailbox, SmartMailboxInfo,
+    SnippetPart, SyncSummary,
 };
 
 uniffi::setup_scaffolding!();
@@ -179,6 +179,28 @@ impl Shide {
     /// Header details of a message: people, attachments, mailbox to act on.
     pub fn message_details(&self, message_id: u64) -> Result<MessageDetailsInfo> {
         Ok(self.core.message_details(message_id)?.into())
+    }
+
+    /// Fetch one attachment of a message, to open or save it.
+    ///
+    /// Inputs: the message and the attachment's position in
+    /// [`MessageDetailsInfo::attachments`]. Returns `None` when there is no
+    /// attachment at that position.
+    pub fn attachment(&self, message_id: u64, index: u32) -> Result<Option<AttachmentFile>> {
+        Ok(self.core.attachment(message_id, index as usize)?.map(|file| AttachmentFile {
+            filename: file.filename,
+            mime: file.mime,
+            data: file.data,
+        }))
+    }
+
+    /// Suggest recipients for the text typed in an address field.
+    ///
+    /// Inputs: the typed text and the maximum number of suggestions. People
+    /// written to often and recently come first.
+    pub fn suggest_recipients(&self, typed: String, limit: u32) -> Result<Vec<Person>> {
+        let suggestions = self.core.suggest_recipients(&typed, limit as usize)?;
+        Ok(suggestions.into_iter().map(|s| Person { name: s.name, email: s.email }).collect())
     }
 
     /// Prepare a reply: recipients, `Re:` subject and the quoted original.
@@ -366,6 +388,9 @@ mod tests {
         assert_eq!((found.rows[0].mailbox_id, rows[0].mailbox_id), (Some(inbox.0), Some(inbox.0)));
         let details = shide.message_details(rows[0].id).unwrap();
         assert_eq!((details.from[0].email.as_str(), details.mailbox_id), ("anna@example.com", Some(inbox.0)));
+        assert_eq!(shide.attachment(rows[0].id, 0).unwrap(), None);
+        let suggested = shide.suggest_recipients("ann".into(), 5).unwrap();
+        assert_eq!((suggested.len(), suggested[0].email.as_str()), (1, "anna@example.com"));
         let reply = shide.reply_draft(rows[0].id, false).unwrap();
         assert_eq!(
             (reply.to, reply.subject.as_str(), reply.in_reply_to),
