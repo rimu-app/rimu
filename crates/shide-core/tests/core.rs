@@ -311,6 +311,7 @@ fn thread_actions_cover_every_message_of_the_conversation_in_that_mailbox() {
     let reply = b"Message-ID: <t2@x>\r\nIn-Reply-To: <t1@x>\r\nReferences: <t1@x>\r\nFrom: b@x.io\r\nSubject: Re: Topic\r\n\r\ntwo\r\n";
     let second = core.ingest(&at(inbox, 81, Flags::default()), reply).unwrap();
     assert_eq!(first.thread, second.thread);
+    while core.index_pending(10).unwrap() > 0 {}
 
     let read = core.set_thread_flags(inbox, first.thread, Flags::SEEN, Flags::default(), Duration::ZERO).unwrap();
     assert_eq!(read.len(), 2);
