@@ -19,8 +19,13 @@ use crate::error::{Result, SyncError};
 use crate::roles::classify;
 use crate::timeout::{self, within};
 
-/// Messages downloaded per FETCH command.
+/// Most messages downloaded per FETCH command.
 const FETCH_BATCH: usize = 50;
+/// Most bytes downloaded per FETCH command, so a run of large attachments
+/// is not held in memory all at once. One message alone may exceed it.
+const FETCH_BATCH_BYTES: u64 = 16 * 1024 * 1024;
+/// UIDs per command when asking for message sizes.
+const SIZE_CHUNK: usize = 1000;
 
 /// What one sync pass did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -272,7 +277,9 @@ pub(crate) async fn sync_mailbox<S: ImapStream>(
         server.iter().copied().filter(|uid| !local.contains_key(uid) && !pending.contains(uid)).collect();
     missing.sort_unstable_by(|a, b| b.cmp(a));
     let account = stored.account;
-    for batch in missing.chunks(FETCH_BATCH) {
+    let sizes = message_sizes(session, &missing).await?;
+    for batch in batches(&missing, &sizes) {
+        let batch = batch.as_slice();
         // On Gmail the same message sits in several label folders. Ask for
         // Gmail's id first and only download what is not stored yet.
         let mut stored_in_batch = 0usize;
@@ -331,6 +338,48 @@ pub(crate) async fn sync_mailbox<S: ImapStream>(
 
     blocking(|| core.store().set_sync_cursor(mailbox, cursor))?;
     Ok(())
+}
+
+/// Ask the server for the sizes of messages.
+///
+/// Inputs: the session and the UIDs. Returns the size in bytes of each UID
+/// the server answered for; a missing entry is treated as small.
+async fn message_sizes<S: ImapStream>(session: &mut Session<S>, uids: &[u32]) -> Result<HashMap<u32, u64>> {
+    let mut sizes = HashMap::with_capacity(uids.len());
+    for chunk in uids.chunks(SIZE_CHUNK) {
+        let set = uid_set(chunk);
+        let asking = async { session.uid_fetch(&set, "(UID RFC822.SIZE)").await?.try_collect::<Vec<Fetch>>().await };
+        for fetch in &within("reading message sizes", timeout::TRANSFER, asking).await? {
+            if let (Some(uid), Some(size)) = (fetch.uid, fetch.size) {
+                sizes.insert(uid, u64::from(size));
+            }
+        }
+    }
+    Ok(sizes)
+}
+
+/// Split UIDs into download batches, keeping their order.
+///
+/// Inputs: the UIDs in download order and their sizes. A batch ends at
+/// [`FETCH_BATCH`] messages or once it holds [`FETCH_BATCH_BYTES`]; a single
+/// message larger than that forms a batch alone. Returns the batches.
+fn batches(uids: &[u32], sizes: &HashMap<u32, u64>) -> Vec<Vec<u32>> {
+    let mut out: Vec<Vec<u32>> = Vec::new();
+    let mut current: Vec<u32> = Vec::new();
+    let mut bytes = 0u64;
+    for uid in uids {
+        let size = sizes.get(uid).copied().unwrap_or(0);
+        if !current.is_empty() && (current.len() >= FETCH_BATCH || bytes + size > FETCH_BATCH_BYTES) {
+            out.push(std::mem::take(&mut current));
+            bytes = 0;
+        }
+        current.push(*uid);
+        bytes += size;
+    }
+    if !current.is_empty() {
+        out.push(current);
+    }
+    out
 }
 
 /// Whether the server is Gmail, which offers `X-GM-MSGID`.
@@ -397,4 +446,25 @@ pub(crate) fn unix_now() -> i64 {
 /// result. Requires the multi-thread Tokio runtime.
 fn blocking<T>(f: impl FnOnce() -> T) -> T {
     tokio::task::block_in_place(f)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn batches_are_capped_by_count_and_by_bytes() {
+        let uids: Vec<u32> = (1..=120).rev().collect();
+        let small = HashMap::new();
+        let by_count = batches(&uids, &small);
+        assert_eq!(by_count.iter().map(Vec::len).collect::<Vec<_>>(), vec![50, 50, 20]);
+        assert_eq!(by_count[0][0], 120, "order is kept");
+
+        let mb = 1024 * 1024;
+        let sizes: HashMap<u32, u64> =
+            [(5, 10 * mb), (4, 10 * mb), (3, 40 * mb), (2, mb), (1, mb)].into_iter().collect();
+        let by_bytes = batches(&[5, 4, 3, 2, 1], &sizes);
+        assert_eq!(by_bytes, vec![vec![5], vec![4], vec![3], vec![2, 1]], "a huge message travels alone");
+        assert!(batches(&[], &small).is_empty());
+    }
 }

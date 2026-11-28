@@ -229,6 +229,9 @@ async fn serve(socket: TcpStream, mailboxes: Mailboxes, password: &'static str) 
                     continue;
                 }
                 out.extend(format!("* {} FETCH (UID {uid} FLAGS ({})", seq + 1, message.flags).as_bytes());
+                if items.contains("RFC822.SIZE") {
+                    out.extend(format!(" RFC822.SIZE {}", message.raw.len()).as_bytes());
+                }
                 if let (true, Some(gmail_id)) = (items.contains("X-GM-MSGID"), message.gmail_id) {
                     out.extend(format!(" X-GM-MSGID {gmail_id}").as_bytes());
                 }
