@@ -324,3 +324,21 @@ fn conversations_collapse_threads_to_their_newest_message() {
     let flagged = store.list_conversations(Scope::Flagged(Flags::FLAGGED), 0, 10).unwrap();
     assert_eq!(flagged.iter().map(|c| (c.newest.subject.as_str(), c.count)).collect::<Vec<_>>(), vec![("Re: Plan", 1)]);
 }
+
+#[test]
+fn messages_stored_later_have_higher_ids_whatever_their_date() {
+    let (_dir, store, inbox, archive) = fixture();
+    let account = store.accounts().unwrap()[0].id;
+    assert_eq!(store.latest_message_id().unwrap(), 0);
+    // A newest-first import: the newer message is stored first.
+    store.ingest(&at(inbox, 2), b"new", &parsed("new@x", &[], "Newer", 200)).unwrap();
+    store.ingest(&at(inbox, 1), b"old", &parsed("old@x", &[], "Older", 100)).unwrap();
+    let mark = store.latest_message_id().unwrap();
+    assert_eq!(mark, 2);
+    assert!(store.inbox_messages_after(account, mark, 10).unwrap().is_empty());
+
+    store.ingest(&at(archive, 1), b"elsewhere", &parsed("arch@x", &[], "Not inbox", 300)).unwrap();
+    store.ingest(&at(inbox, 3), b"arrived", &parsed("arrived@x", &[], "Just arrived", 50)).unwrap();
+    let fresh = store.inbox_messages_after(account, mark, 10).unwrap();
+    assert_eq!(fresh.iter().map(|(m, b)| (m.subject.as_str(), *b)).collect::<Vec<_>>(), vec![("Just arrived", inbox)]);
+}

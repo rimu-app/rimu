@@ -228,6 +228,49 @@ impl Store {
         })
     }
 
+    /// The highest message id stored so far (zero when there is none).
+    ///
+    /// Ids are handed out in the order messages are stored, so anything
+    /// stored later has a higher id whatever its date. That makes this the
+    /// right "seen up to here" mark for new-mail notifications.
+    pub fn latest_message_id(&self) -> Result<DocId> {
+        self.read(|conn| {
+            Ok(conn.query_row("SELECT coalesce(max(id), 0) FROM message", [], |row| row.get::<_, i64>(0))? as DocId)
+        })
+    }
+
+    /// Inbox messages of an account stored after a given message id, newest id first.
+    ///
+    /// Inputs: the account, the id mark from [`Store::latest_message_id`] and
+    /// the maximum number of rows. Returns the summaries with the mailbox of
+    /// the inbox copy; this is what arrived since the mark was taken.
+    pub fn inbox_messages_after(
+        &self,
+        account: AccountId,
+        after: DocId,
+        limit: usize,
+    ) -> Result<Vec<(MessageSummary, MailboxId)>> {
+        self.read(|conn| {
+            let sql = format!(
+                "SELECT {SUMMARY_COLUMNS}, mm.flags, mm.mailbox_id
+                 FROM mailbox_message mm
+                 JOIN mailbox b ON b.id = mm.mailbox_id
+                 JOIN message m ON m.id = mm.message_id
+                 WHERE b.account_id = ?1 AND b.role = 'inbox' AND m.id > ?2
+                 GROUP BY m.id
+                 ORDER BY m.id DESC
+                 LIMIT ?3"
+            );
+            let mut stmt = conn.prepare_cached(&sql)?;
+            let rows = stmt
+                .query_map(params![account.0, after as i64, limit as i64], |row| {
+                    Ok((summary_from_row(row)?, MailboxId(row.get(9)?)))
+                })?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            Ok(rows)
+        })
+    }
+
     /// Message counts of a mailbox, for the sidebar.
     ///
     /// Input: the mailbox. Returns `(total, unread)`.

@@ -355,6 +355,27 @@ impl Shide {
         Ok(rows)
     }
 
+    /// The highest message id stored so far; zero when the store is empty.
+    ///
+    /// Use it as the "seen up to here" mark for new-mail notifications:
+    /// whatever is stored later has a higher id, whatever its date.
+    pub fn latest_message_id(&self) -> Result<u64> {
+        Ok(self.core.store().latest_message_id()?)
+    }
+
+    /// Inbox messages of an account stored after a mark, most recently stored first.
+    ///
+    /// Inputs: the account, a mark from [`Shide::latest_message_id`] and the
+    /// maximum number of rows. This is exactly the mail that arrived since
+    /// the mark was taken, for notifications.
+    pub fn inbox_messages_after(&self, account_id: i64, after_message_id: u64, limit: u32) -> Result<Vec<MessageRow>> {
+        let rows = self.core.store().inbox_messages_after(AccountId(account_id), after_message_id, limit as usize)?;
+        Ok(rows
+            .into_iter()
+            .map(|(row, mailbox)| MessageRow { mailbox_id: Some(mailbox.0), ..MessageRow::from(row) })
+            .collect())
+    }
+
     /// One window of a mailbox's messages, newest first.
     ///
     /// Inputs: the mailbox, the number of rows to skip and the number to return.
