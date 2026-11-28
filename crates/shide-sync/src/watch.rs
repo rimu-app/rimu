@@ -11,6 +11,7 @@ use crate::connect::ImapStream;
 use crate::error::Result;
 use crate::roles::classify;
 use crate::sync::{sync_mailbox, SyncReport};
+use crate::timeout::{self, within};
 
 /// How long one IDLE lasts before it is renewed. RFC 2177 asks for under 29
 /// minutes; many NATs drop quiet connections sooner.
@@ -41,7 +42,7 @@ pub async fn watch_mailbox<S: ImapStream>(
         on_sync(&report);
 
         let mut idle = session.idle();
-        idle.init().await?;
+        within("starting IDLE", timeout::COMMAND, idle.init()).await?;
         let stopped = {
             let (wait, interrupt) = idle.wait_with_timeout(IDLE_REFRESH);
             tokio::pin!(wait);
@@ -58,7 +59,7 @@ pub async fn watch_mailbox<S: ImapStream>(
                 }
             }
         };
-        session = idle.done().await?;
+        session = within("ending IDLE", timeout::COMMAND, idle.done()).await?;
         if stopped {
             return Ok(session);
         }

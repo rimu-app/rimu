@@ -18,6 +18,14 @@ pub enum SyncError {
     /// The server sent an IMAP error or something unparseable.
     #[error("IMAP error: {0}")]
     Imap(#[from] async_imap::error::Error),
+    /// The server did not answer in time. The connection must be dropped.
+    #[error("timed out after {seconds} s while {what}")]
+    Timeout {
+        /// What was being done.
+        what: &'static str,
+        /// The limit that passed.
+        seconds: u64,
+    },
     /// The server's behaviour broke an assumption of the sync engine.
     #[error("unexpected server behaviour: {0}")]
     Protocol(String),

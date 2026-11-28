@@ -313,3 +313,19 @@ async fn a_wrong_password_is_a_login_error() {
     let err = login(stream, "me@example.com", "wrong").await.err().unwrap();
     assert!(matches!(err, SyncError::Login(_)), "{err:?}");
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_server_that_never_greets_times_out() {
+    // Accept the connection and say nothing.
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let silent = tokio::spawn(async move {
+        let (socket, _) = listener.accept().await.unwrap();
+        std::future::pending::<()>().await;
+        drop(socket);
+    });
+    let stream = TcpStream::connect(addr).await.unwrap();
+    let err = login(stream, "me@example.com", PASSWORD).await.err().unwrap();
+    assert!(matches!(err, SyncError::Timeout { .. }), "{err:?}");
+    silent.abort();
+}

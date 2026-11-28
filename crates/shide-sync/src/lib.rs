@@ -10,6 +10,7 @@ mod connect;
 mod error;
 mod roles;
 mod sync;
+mod timeout;
 mod watch;
 
 pub use actions::{flush_actions, FlushReport};

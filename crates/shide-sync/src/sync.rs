@@ -16,6 +16,7 @@ use crate::actions::flush_actions;
 use crate::connect::ImapStream;
 use crate::error::{Result, SyncError};
 use crate::roles::classify;
+use crate::timeout::{self, within};
 
 /// Messages downloaded per FETCH command.
 const FETCH_BATCH: usize = 50;
@@ -60,7 +61,8 @@ pub async fn sync_account<S: ImapStream>(
     let flushed = flush_actions(core, account, session, unix_now()).await?;
     report.actions_applied = flushed.applied;
     report.actions_rejected = flushed.rejected;
-    let names: Vec<_> = session.list(Some(""), Some("*")).await?.try_collect().await?;
+    let listing = async { session.list(Some(""), Some("*")).await?.try_collect::<Vec<_>>().await };
+    let names = within("listing mailboxes", timeout::COMMAND, listing).await?;
     for name in &names {
         let listing = classify(name.name(), name.attributes());
         if !listing.selectable {
@@ -88,7 +90,7 @@ pub(crate) async fn sync_mailbox<S: ImapStream>(
     session: &mut Session<S>,
     report: &mut SyncReport,
 ) -> Result<()> {
-    let status = session.examine(name).await?;
+    let status = within("opening a mailbox", timeout::COMMAND, session.examine(name)).await?;
     let stored = blocking(|| core.store().mailbox(mailbox))?;
     if stored.uidvalidity.is_some() && stored.uidvalidity != status.uid_validity {
         // The server renumbered the mailbox: every stored UID is meaningless.
@@ -106,7 +108,11 @@ pub(crate) async fn sync_mailbox<S: ImapStream>(
     if pending.is_empty() && is_unchanged(&stored_cursor, &cursor, status.exists, local.len()) {
         return Ok(());
     }
-    let server: HashSet<u32> = if status.exists == 0 { HashSet::new() } else { session.uid_search("ALL").await? };
+    let server: HashSet<u32> = if status.exists == 0 {
+        HashSet::new()
+    } else {
+        within("listing message ids", timeout::TRANSFER, session.uid_search("ALL")).await?
+    };
 
     for uid in local.keys().filter(|uid| !server.contains(uid) && !pending.contains(uid)) {
         blocking(|| core.store().remove_copy(mailbox, *uid))?;
@@ -115,7 +121,8 @@ pub(crate) async fn sync_mailbox<S: ImapStream>(
 
     let known: Vec<u32> = local.keys().copied().filter(|uid| server.contains(uid)).collect();
     if !known.is_empty() {
-        let fetches: Vec<Fetch> = session.uid_fetch("1:*", "(UID FLAGS)").await?.try_collect().await?;
+        let fetching = async { session.uid_fetch("1:*", "(UID FLAGS)").await?.try_collect::<Vec<Fetch>>().await };
+        let fetches = within("fetching flags", timeout::TRANSFER, fetching).await?;
         for fetch in &fetches {
             let Some(uid) = fetch.uid else { continue };
             let flags = flags_of(fetch);
@@ -131,7 +138,9 @@ pub(crate) async fn sync_mailbox<S: ImapStream>(
     missing.sort_unstable_by(|a, b| b.cmp(a));
     for batch in missing.chunks(FETCH_BATCH) {
         let set = batch.iter().map(u32::to_string).collect::<Vec<_>>().join(",");
-        let fetches: Vec<Fetch> = session.uid_fetch(&set, "(UID FLAGS BODY.PEEK[])").await?.try_collect().await?;
+        let fetching =
+            async { session.uid_fetch(&set, "(UID FLAGS BODY.PEEK[])").await?.try_collect::<Vec<Fetch>>().await };
+        let fetches = within("downloading messages", timeout::TRANSFER, fetching).await?;
         for fetch in &fetches {
             let (Some(uid), Some(raw)) = (fetch.uid, fetch.body()) else {
                 return Err(SyncError::Protocol(format!("FETCH response without UID or body in {name}")));

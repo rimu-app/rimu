@@ -13,6 +13,7 @@ use tokio_rustls::client::TlsStream;
 use tokio_rustls::TlsConnector;
 
 use crate::error::{Result, SyncError};
+use crate::timeout::{self, within};
 
 /// Address of an IMAP server that speaks implicit TLS.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -42,9 +43,14 @@ pub async fn connect_tls(server: &ImapServer) -> Result<TlsStream<TcpStream>> {
         .map_err(|e| SyncError::Tls(e.to_string()))?
         .with_no_client_auth();
     let name = ServerName::try_from(server.host.clone()).map_err(|e| SyncError::Tls(e.to_string()))?;
-    let tcp = TcpStream::connect((server.host.as_str(), server.port)).await?;
+    let tcp = within(
+        "connecting to the IMAP server",
+        timeout::CONNECT,
+        TcpStream::connect((server.host.as_str(), server.port)),
+    )
+    .await?;
     tcp.set_nodelay(true)?;
-    Ok(TlsConnector::from(Arc::new(config)).connect(name, tcp).await?)
+    within("setting up TLS", timeout::CONNECT, TlsConnector::from(Arc::new(config)).connect(name, tcp)).await
 }
 
 /// Read the greeting and log in with a user name and password.
@@ -54,6 +60,10 @@ pub async fn connect_tls(server: &ImapServer) -> Result<TlsStream<TcpStream>> {
 /// [`SyncError::Login`] with the server's reason.
 pub async fn login<S: ImapStream>(stream: S, username: &str, password: &str) -> Result<Session<S>> {
     let mut client = Client::new(stream);
-    client.read_response().await?.ok_or_else(|| SyncError::Protocol("connection closed before the greeting".into()))?;
-    client.login(username, password).await.map_err(|(e, _client)| SyncError::Login(e.to_string()))
+    within("waiting for the server greeting", timeout::CONNECT, client.read_response())
+        .await?
+        .ok_or_else(|| SyncError::Protocol("connection closed before the greeting".into()))?;
+    let login =
+        async { client.login(username, password).await.map_err(|(e, _client)| SyncError::Login(e.to_string())) };
+    within("logging in", timeout::CONNECT, login).await
 }

@@ -9,6 +9,7 @@ use shide_store::{AccountId, Action, ActionKind, Flags, MailboxId};
 
 use crate::connect::ImapStream;
 use crate::error::{Result, SyncError};
+use crate::timeout::{self, within};
 
 /// What one replay of the queue did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -45,13 +46,18 @@ pub async fn flush_actions<S: ImapStream>(
     if actions.is_empty() {
         return Ok(report);
     }
-    let capabilities = session.capabilities().await?;
+    let capabilities = within("asking for capabilities", timeout::COMMAND, session.capabilities()).await?;
     let (can_move, has_uidplus) = (capabilities.has_str("MOVE"), capabilities.has_str("UIDPLUS"));
     let mut selected: Option<MailboxId> = None;
 
     for action in actions {
         let started = std::time::Instant::now();
-        let outcome = send(core, &action, session, &mut selected, can_move, has_uidplus).await;
+        let outcome = within(
+            "sending a queued action",
+            timeout::COMMAND,
+            send(core, &action, session, &mut selected, can_move, has_uidplus),
+        )
+        .await;
         tracing::debug!(action = action.id.0, kind = ?action.kind, elapsed = ?started.elapsed(), "action sent");
         match outcome {
             Ok(Sent::Applied(new_uid)) => {
