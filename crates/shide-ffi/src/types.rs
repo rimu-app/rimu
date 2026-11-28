@@ -409,6 +409,18 @@ pub enum CoreEvent {
         /// How many of the changes are new messages (for a notification).
         new_messages: u32,
     },
+    /// A sync started with [`crate::Shide::sync`] stored another batch of
+    /// mail. The batch is already searchable; lists should be read again.
+    SyncProgress {
+        /// The account.
+        account_id: i64,
+        /// The mailbox being downloaded.
+        mailbox: String,
+        /// Messages stored locally so far, across the account.
+        done: u64,
+        /// Messages on the server, across the account.
+        total: u64,
+    },
     /// The live connection dropped and will be retried.
     PushDisconnected {
         /// The account.

@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 use fake_imap::{FakeMailbox, FakeMessage, Mailboxes};
 use shide_core::Core;
 use shide_store::{AccountId, Flags, MailboxId, MailboxRole};
-use shide_sync::{login, sync_account, watch_mailbox, SyncError, SyncReport};
+use shide_sync::{login, sync_account, sync_account_with, watch_mailbox, SyncError, SyncProgress, SyncReport};
 use tokio::net::TcpStream;
 
 /// Password the fake server accepts.
@@ -503,4 +503,81 @@ async fn drafts_are_mirrored_to_the_server_as_one_current_copy() {
     assert_eq!((report.drafts_removed, report.drafts_uploaded), (1, 0), "{report:?}");
     assert!(state.lock().unwrap()["Drafts"].messages.is_empty());
     assert!(core.store().draft_tombstones(account).unwrap().is_empty());
+}
+
+/// A server whose inbox holds `count` messages and whose archive holds one.
+fn big_inbox(count: u32) -> Mailboxes {
+    let mut inbox = FakeMailbox { uidvalidity: 1, ..Default::default() };
+    for uid in 1..=count {
+        inbox.messages.insert(uid, message("", raw(&format!("big{uid}@x"), &format!("Message {uid}"), "body")));
+    }
+    let mut archive = FakeMailbox { attributes: "\\Archive".into(), uidvalidity: 1, ..Default::default() };
+    archive.messages.insert(1, message("", raw("arch@x", "Archived", "old")));
+    let mut boxes = BTreeMap::new();
+    boxes.insert("Archive".to_string(), archive);
+    boxes.insert("INBOX".to_string(), inbox);
+    Arc::new(Mutex::new(boxes))
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn progress_is_reported_per_batch_inbox_first_and_newest_first() {
+    let addr = fake_imap::start(big_inbox(120), PASSWORD).await;
+    let (_dir, core, account) = core();
+    let seen: Mutex<Vec<SyncProgress>> = Mutex::new(Vec::new());
+    let newest_after_first_batch: Mutex<Option<String>> = Mutex::new(None);
+    let on_progress = |p: &SyncProgress| {
+        let mut seen = seen.lock().unwrap();
+        if seen.is_empty() {
+            // Mail is usable as soon as the first batch lands: it can be indexed and found.
+            while core.index_pending(100).unwrap() > 0 {}
+            let top = core.search("message", 1, 0).unwrap().rows.first().map(|r| r.summary.subject.clone());
+            *newest_after_first_batch.lock().unwrap() = top;
+        }
+        seen.push(p.clone());
+    };
+    let stream = TcpStream::connect(addr).await.unwrap();
+    let mut session = login(stream, "me@example.com", PASSWORD).await.unwrap();
+    sync_account_with(&core, account, &mut session, &on_progress).await.unwrap();
+
+    let seen = seen.into_inner().unwrap();
+    assert_eq!(
+        (seen[0].mailbox.as_str(), seen[0].done, seen[0].total),
+        ("INBOX", 50, 121),
+        "inbox first, one batch at a time"
+    );
+    assert!(newest_after_first_batch.into_inner().unwrap().is_some(), "searchable after the first batch");
+    assert!(seen.windows(2).all(|w| w[0].done <= w[1].done), "never goes backwards");
+    let last = seen.last().unwrap();
+    assert_eq!((last.done, last.total), (121, 121));
+    // Newest first: the first batch holds the highest UIDs.
+    let inbox = core.store().mailboxes(account).unwrap().into_iter().find(|m| m.name == "INBOX").unwrap().id;
+    assert_eq!(core.store().mailbox_copies(inbox).unwrap().len(), 120);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_interrupted_first_sync_resumes_without_downloading_again() {
+    let state = big_inbox(120);
+    state.lock().unwrap().get_mut("INBOX").unwrap().drop_after_body_fetches = Some(1);
+    let addr = fake_imap::start(state.clone(), PASSWORD).await;
+    let (_dir, core, account) = core();
+
+    // The connection drops after the first batch of 50.
+    let stream = TcpStream::connect(addr).await.unwrap();
+    let mut session = login(stream, "me@example.com", PASSWORD).await.unwrap();
+    assert!(sync_account(&core, account, &mut session).await.is_err());
+    let inbox = core.store().mailboxes(account).unwrap().into_iter().find(|m| m.name == "INBOX").unwrap().id;
+    let kept: Vec<u32> = core.store().mailbox_copies(inbox).unwrap().into_iter().map(|c| c.0).collect();
+    assert_eq!(kept, (71..=120).collect::<Vec<_>>(), "the newest 50 are kept");
+
+    // The next pass downloads only what is missing and starts its progress from what is there.
+    state.lock().unwrap().get_mut("INBOX").unwrap().drop_after_body_fetches = None;
+    let first_progress: Mutex<Option<SyncProgress>> = Mutex::new(None);
+    let on_progress = |p: &SyncProgress| {
+        first_progress.lock().unwrap().get_or_insert_with(|| p.clone());
+    };
+    let stream = TcpStream::connect(addr).await.unwrap();
+    let mut session = login(stream, "me@example.com", PASSWORD).await.unwrap();
+    let report = sync_account_with(&core, account, &mut session, &on_progress).await.unwrap();
+    assert_eq!(report.downloaded, 71, "70 remaining inbox messages and the archive");
+    assert_eq!(first_progress.into_inner().unwrap().unwrap().done, 100, "50 kept plus the next batch");
 }

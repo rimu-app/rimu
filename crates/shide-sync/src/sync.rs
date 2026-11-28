@@ -66,6 +66,77 @@ pub async fn sync_account<S: ImapStream>(
     account: AccountId,
     session: &mut Session<S>,
 ) -> Result<SyncReport> {
+    sync_account_with(core, account, session, &|_| {}).await
+}
+
+/// How far a sync pass has come.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SyncProgress {
+    /// The mailbox being worked on.
+    pub mailbox: String,
+    /// Copies stored locally so far, across the account.
+    pub done: u64,
+    /// Copies the server holds, across the account, as counted when the pass
+    /// started. Mail arriving during the pass is not added, so `done` is
+    /// capped at this value.
+    pub total: u64,
+}
+
+/// Counts stored copies during a pass and reports them.
+pub(crate) struct Tracker<'a> {
+    /// Where progress goes.
+    on_progress: &'a (dyn Fn(&SyncProgress) + Send + Sync),
+    /// Copies stored so far.
+    done: u64,
+    /// Copies on the server.
+    total: u64,
+}
+
+impl<'a> Tracker<'a> {
+    /// A tracker that reports to `on_progress`, starting from given counts.
+    pub(crate) fn new(on_progress: &'a (dyn Fn(&SyncProgress) + Send + Sync), done: u64, total: u64) -> Self {
+        Self { on_progress, done, total }
+    }
+
+    /// Add newly stored copies and report.
+    ///
+    /// Inputs: the mailbox being synced and how many copies were just stored.
+    pub(crate) fn advance(&mut self, mailbox: &str, stored: usize) {
+        self.done += stored as u64;
+        (self.on_progress)(&SyncProgress {
+            mailbox: mailbox.to_string(),
+            done: self.done.min(self.total),
+            total: self.total,
+        });
+    }
+}
+
+/// Order in which mailboxes are synced: what the user looks at first comes first.
+fn sync_rank(role: Option<MailboxRole>) -> u8 {
+    match role {
+        Some(MailboxRole::Inbox) => 0,
+        Some(MailboxRole::Sent) => 1,
+        Some(MailboxRole::Drafts) => 2,
+        None => 3,
+        Some(MailboxRole::Archive) => 4,
+        Some(MailboxRole::All) => 5,
+        Some(MailboxRole::Junk) => 6,
+        Some(MailboxRole::Trash) => 7,
+    }
+}
+
+/// Sync every mailbox of an account once, reporting progress.
+///
+/// Like [`sync_account`], with a callback that is called after every batch
+/// of downloaded messages and after every mailbox. The inbox is synced first
+/// and each mailbox newest first, so the caller can index and show mail
+/// while the pass is still running.
+pub async fn sync_account_with<S: ImapStream>(
+    core: &Core,
+    account: AccountId,
+    session: &mut Session<S>,
+    on_progress: &(dyn Fn(&SyncProgress) + Send + Sync),
+) -> Result<SyncReport> {
     let mut report = SyncReport::default();
     // Local changes go up first, so the download below sees their result.
     let flushed = flush_actions(core, account, session, unix_now()).await?;
@@ -80,17 +151,27 @@ pub async fn sync_account<S: ImapStream>(
         let listing = classify(name.name(), name.attributes());
         if listing.selectable {
             let mailbox = blocking(|| core.store().upsert_mailbox(account, name.name(), listing.role))?;
-            selectable.push((mailbox, name.name()));
+            selectable.push((sync_rank(listing.role), mailbox, name.name()));
         }
     }
+    selectable.sort_by_key(|(rank, mailbox, _)| (*rank, mailbox.0));
     report.sent_copies = file_sent_mail(core, account, session).await?;
     let drafts = sync_drafts(core, account, session).await?;
     report.drafts_uploaded = drafts.uploaded;
     report.drafts_removed = drafts.removed;
     let gmail = is_gmail(session).await?;
-    for (mailbox, name) in selectable {
+    // Count what the server holds and what is already here, for progress.
+    let (mut done, mut total) = (0u64, 0u64);
+    for (_, mailbox, name) in &selectable {
+        let status = within("counting messages", timeout::COMMAND, session.status(name, "(MESSAGES)")).await?;
+        total += u64::from(status.exists);
+        done += u64::from(blocking(|| core.store().mailbox_counts(*mailbox))?.0);
+    }
+    let mut tracker = Tracker::new(on_progress, done, total);
+    for (_, mailbox, name) in selectable {
         let started = std::time::Instant::now();
-        sync_mailbox(core, mailbox, name, gmail, session, &mut report).await?;
+        sync_mailbox(core, mailbox, name, gmail, session, &mut report, &mut tracker).await?;
+        tracker.advance(name, 0);
         tracing::debug!(mailbox = name, elapsed = ?started.elapsed(), "mailbox synced");
         report.mailboxes += 1;
     }
@@ -132,7 +213,8 @@ async fn file_sent_mail<S: ImapStream>(core: &Core, account: AccountId, session:
 /// Sync one mailbox: download new copies, drop vanished ones, refresh flags.
 ///
 /// Inputs: the core, the mailbox's store id and server name, whether the
-/// server is Gmail (see [`is_gmail`]), the session and the report to add to. Returns an error on any server or store failure;
+/// server is Gmail (see [`is_gmail`]), the session, the report to add to and
+/// the progress tracker. Returns an error on any server or store failure;
 /// work done before the failure is kept.
 pub(crate) async fn sync_mailbox<S: ImapStream>(
     core: &Core,
@@ -141,6 +223,7 @@ pub(crate) async fn sync_mailbox<S: ImapStream>(
     gmail: bool,
     session: &mut Session<S>,
     report: &mut SyncReport,
+    tracker: &mut Tracker<'_>,
 ) -> Result<()> {
     let status = within("opening a mailbox", timeout::COMMAND, session.examine(name)).await?;
     let stored = blocking(|| core.store().mailbox(mailbox))?;
@@ -192,6 +275,7 @@ pub(crate) async fn sync_mailbox<S: ImapStream>(
     for batch in missing.chunks(FETCH_BATCH) {
         // On Gmail the same message sits in several label folders. Ask for
         // Gmail's id first and only download what is not stored yet.
+        let mut stored_in_batch = 0usize;
         let mut to_download: Vec<u32> = batch.to_vec();
         if gmail {
             let set = uid_set(batch);
@@ -204,9 +288,11 @@ pub(crate) async fn sync_mailbox<S: ImapStream>(
                     blocking(|| core.store().link_copy(&location, doc_id))?;
                     to_download.retain(|u| *u != uid);
                     report.linked += 1;
+                    stored_in_batch += 1;
                 }
             }
             if to_download.is_empty() {
+                tracker.advance(name, stored_in_batch);
                 continue;
             }
         }
@@ -222,6 +308,7 @@ pub(crate) async fn sync_mailbox<S: ImapStream>(
             match blocking(|| core.ingest(&location, raw)) {
                 Ok(ingested) => {
                     report.downloaded += 1;
+                    stored_in_batch += 1;
                     report.new_messages += usize::from(ingested.is_new);
                     if let Some(gmail_id) = fetch.gmail_msg_id().copied() {
                         blocking(|| core.store().set_gmail_id(ingested.doc_id, gmail_id))?;
@@ -239,6 +326,7 @@ pub(crate) async fn sync_mailbox<S: ImapStream>(
                 ) => return Err(e.into()),
             }
         }
+        tracker.advance(name, stored_in_batch);
     }
 
     blocking(|| core.store().set_sync_cursor(mailbox, cursor))?;

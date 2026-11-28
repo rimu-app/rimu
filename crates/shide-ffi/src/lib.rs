@@ -566,14 +566,36 @@ impl Shide {
     }
 
     /// Run one sync round for an account: send due mail, replay queued
-    /// actions, download changes, and index what arrived.
+    /// actions, download changes, and index what arrived. While it runs, the
+    /// observer receives [`CoreEvent::SyncProgress`] after every batch.
     ///
     /// Inputs: the account and its password (the app reads it from the
     /// Keychain; the core never stores it). Blocks until the round is done.
     pub fn sync(&self, account_id: i64, password: String) -> Result<SyncSummary> {
         let account = self.core.store().account(AccountId(account_id))?;
-        let report = self.runtime.block_on(shide_sync::run_account(&self.core, &account, &password))?;
-        let mut indexed = 0;
+        // Index each batch as it lands and tell the app, so mail shows up and
+        // is searchable while a long first sync is still running.
+        let indexed_during = std::sync::atomic::AtomicUsize::new(0);
+        let on_progress = |progress: &shide_sync::SyncProgress| {
+            while let Ok(n) = tokio::task::block_in_place(|| self.core.index_pending(INDEX_BATCH)) {
+                if n == 0 {
+                    break;
+                }
+                indexed_during.fetch_add(n, std::sync::atomic::Ordering::Relaxed);
+            }
+            let target = lock(&self.observer).clone();
+            if let Some(target) = target {
+                target.on_event(CoreEvent::SyncProgress {
+                    account_id,
+                    mailbox: progress.mailbox.clone(),
+                    done: progress.done,
+                    total: progress.total,
+                });
+            }
+        };
+        let report =
+            self.runtime.block_on(shide_sync::run_account_with(&self.core, &account, &password, &on_progress))?;
+        let mut indexed = indexed_during.load(std::sync::atomic::Ordering::Relaxed);
         loop {
             let n = self.core.index_pending(INDEX_BATCH)?;
             if n == 0 {

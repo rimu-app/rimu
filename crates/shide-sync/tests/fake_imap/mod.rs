@@ -2,7 +2,7 @@
 //!
 //! It understands exactly the commands the sync engine sends: LOGIN, LIST,
 //! EXAMINE, SELECT, CAPABILITY, UID SEARCH ALL, UID FETCH, UID STORE,
-//! UID MOVE, UID SEARCH HEADER, UID EXPUNGE, APPEND, IDLE and LOGOUT. Mailbox contents live in a
+//! UID MOVE, UID SEARCH HEADER, UID EXPUNGE, STATUS, APPEND, IDLE and LOGOUT. Mailbox contents live in a
 //! shared [`Mailboxes`] map that tests change between sync passes.
 
 use std::collections::BTreeMap;
@@ -34,6 +34,9 @@ pub struct FakeMailbox {
     pub highestmodseq: Option<u64>,
     /// Messages by UID.
     pub messages: BTreeMap<u32, FakeMessage>,
+    /// When set, the connection drops once this many body downloads have
+    /// been answered in this mailbox, to simulate an interrupted sync.
+    pub drop_after_body_fetches: Option<usize>,
 }
 
 /// Wakes every idling connection, as a real server does when mail arrives.
@@ -195,6 +198,15 @@ async fn serve(socket: TcpStream, mailboxes: Mailboxes, password: &'static str) 
             let mailbox = state.get_mut(selected.as_ref().unwrap()).unwrap();
             mailbox.messages.retain(|uid, m| !(in_set(&set, *uid) && m.flags.contains("\\Deleted")));
             "OK EXPUNGE done".to_string()
+        } else if upper.starts_with("STATUS ") {
+            let name = rest[7..].split('"').nth(1).unwrap_or("").to_string();
+            match mailboxes.lock().unwrap().get(&name) {
+                Some(mailbox) => {
+                    out.extend(format!("* STATUS \"{name}\" (MESSAGES {})\r\n", mailbox.messages.len()).as_bytes());
+                    "OK STATUS done".to_string()
+                }
+                None => "NO no such mailbox".to_string(),
+            }
         } else if upper == "UID SEARCH ALL" {
             let state = mailboxes.lock().unwrap();
             let uids: Vec<String> = state[selected.as_ref().unwrap()].messages.keys().map(u32::to_string).collect();
@@ -203,8 +215,15 @@ async fn serve(socket: TcpStream, mailboxes: Mailboxes, password: &'static str) 
             "OK SEARCH done".to_string()
         } else if upper.starts_with("UID FETCH ") {
             let (set, items) = rest[10..].split_once(' ').unwrap();
-            let state = mailboxes.lock().unwrap();
-            let mailbox = &state[selected.as_ref().unwrap()];
+            let mut state = mailboxes.lock().unwrap();
+            let mailbox = state.get_mut(selected.as_ref().unwrap()).unwrap();
+            if items.contains("BODY.PEEK[]") {
+                match mailbox.drop_after_body_fetches {
+                    Some(0) => return,
+                    Some(left) => mailbox.drop_after_body_fetches = Some(left - 1),
+                    None => {}
+                }
+            }
             for (seq, (uid, message)) in mailbox.messages.iter().enumerate() {
                 if !in_set(set, *uid) {
                     continue;

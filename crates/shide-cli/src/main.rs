@@ -20,7 +20,8 @@ use shide_embed::FastEmbedder;
 use shide_model::Address;
 use shide_store::{Account, DraftContent, DraftId, Flags, MailboxId, MailboxRole};
 use shide_sync::{
-    connect_smtp, connect_tls, login, send_due, sync_account, watch_mailbox, ImapServer, SmtpServer, SyncReport,
+    connect_smtp, connect_tls, login, send_due, sync_account, sync_account_with, watch_mailbox, ImapServer, SmtpServer,
+    SyncProgress, SyncReport,
 };
 
 /// Directory of downloaded embedding models inside the data directory.
@@ -420,7 +421,16 @@ async fn sync_one(core: &Core, data_dir: &Path, account: &Account) -> anyhow::Re
     send_outbox(core, account, &password).await?;
     let stream = connect_tls(&ImapServer { host, port }).await?;
     let mut session = login(stream, &account.email, &password).await?;
-    let report = sync_account(core, account.id, &mut session).await?;
+    let show = std::io::IsTerminal::is_terminal(&std::io::stderr());
+    let on_progress = |p: &SyncProgress| {
+        if show && p.total > 0 {
+            eprint!("\r{}: {} / {} messages ({})\x1b[K", account.email, p.done, p.total, p.mailbox);
+        }
+    };
+    let report = sync_account_with(core, account.id, &mut session, &on_progress).await?;
+    if show {
+        eprint!("\r\x1b[K");
+    }
     // A failed LOGOUT loses nothing: the sync is already stored.
     let _ = session.logout().await;
     println!(

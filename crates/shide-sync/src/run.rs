@@ -6,7 +6,7 @@ use shide_store::Account;
 use crate::connect::{connect_tls, login, ImapServer};
 use crate::error::{Result, SyncError};
 use crate::smtp::{connect_smtp, send_due, SendReport, SmtpServer};
-use crate::sync::{sync_account, unix_now, SyncReport};
+use crate::sync::{sync_account_with, unix_now, SyncProgress, SyncReport};
 
 /// What one round did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -24,6 +24,19 @@ pub struct RunReport {
 /// for. Indexing is left to the caller. Returns the combined report, or an
 /// error when a server is missing or a connection fails.
 pub async fn run_account(core: &Core, account: &Account, password: &str) -> Result<RunReport> {
+    run_account_with(core, account, password, &|_| {}).await
+}
+
+/// Like [`run_account`], reporting download progress as it goes.
+///
+/// Inputs: as for [`run_account`], plus a callback called after every batch
+/// of downloaded messages; see [`crate::sync_account_with`].
+pub async fn run_account_with(
+    core: &Core,
+    account: &Account,
+    password: &str,
+    on_progress: &(dyn Fn(&SyncProgress) + Send + Sync),
+) -> Result<RunReport> {
     let mut report = RunReport::default();
     let due = tokio::task::block_in_place(|| core.store().due_outgoing(account.id, unix_now()))?;
     if !due.is_empty() {
@@ -40,7 +53,7 @@ pub async fn run_account(core: &Core, account: &Account, password: &str) -> Resu
     let (host, port) = account.imap.clone().ok_or_else(|| SyncError::Protocol("no IMAP server configured".into()))?;
     let stream = connect_tls(&ImapServer { host, port }).await?;
     let mut session = login(stream, &account.email, password).await?;
-    report.sync = sync_account(core, account.id, &mut session).await?;
+    report.sync = sync_account_with(core, account.id, &mut session, on_progress).await?;
     // A failed LOGOUT loses nothing: the sync is already stored.
     let _ = session.logout().await;
     Ok(report)
