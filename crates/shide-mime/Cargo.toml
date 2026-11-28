@@ -1,0 +1,12 @@
+[package]
+name = "shide-mime"
+description = "Parse raw mail into Shide's message model"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+shide-model.workspace = true
+blake3.workspace = true
+mail-parser = "1"
+memchr = "2"

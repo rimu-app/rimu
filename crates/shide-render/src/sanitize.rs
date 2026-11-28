@@ -1,0 +1,154 @@
+//! Allow-list sanitizing of incoming HTML mail (hostile input).
+
+use std::borrow::Cow;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+
+use ammonia::Builder;
+
+use crate::document::{csp_for, wrap_document};
+use crate::remote::{css_is_remote, srcset_is_remote, style_blocks_remote};
+use crate::url::{cid_to_local, is_cid_url, is_data_image, is_remote_url, scheme_of};
+
+/// Whether remote content (images from the network) may load.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum RemoteContent {
+    /// Only embedded (`data:`) and inline (`shide-cid:`) images load.
+    Block,
+    /// Images may also load over `https:` and `http:`.
+    Allow,
+}
+
+/// Rendering options for incoming mail.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ContentPolicy {
+    /// Remote content policy; selects the CSP of the wrapper document.
+    pub remote_content: RemoteContent,
+}
+
+/// Result of rendering incoming HTML.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RenderedHtml {
+    /// Complete HTML document with CSP, ready for the web view.
+    pub document: String,
+    /// True when the original message referenced something the Block policy
+    /// stops (remote `src`/`srcset`/`background`/`poster`, remote CSS). Reported
+    /// whatever policy was used; plain links do not count.
+    pub has_remote_content: bool,
+}
+
+/// Extra tags kept on top of ammonia's defaults (layout and legacy markup).
+const EXTRA_TAGS: &[&str] = &["font", "tfoot", "big", "style", "section", "address"];
+
+/// Attributes allowed on every element.
+const GENERIC_ATTRS: &[&str] =
+    &["style", "class", "id", "dir", "lang", "title", "align", "valign", "bgcolor", "width", "height"];
+
+/// Legacy layout attributes for table elements, per tag.
+const TABLE_ATTRS: &[(&str, &[&str])] = &[
+    ("table", &["border", "cellpadding", "cellspacing", "background", "summary"]),
+    ("tr", &["background"]),
+    ("td", &["colspan", "rowspan", "background", "nowrap"]),
+    ("th", &["colspan", "rowspan", "background", "nowrap"]),
+    ("col", &["span"]),
+    ("colgroup", &["span"]),
+    ("img", &["border", "hspace", "vspace", "srcset"]),
+    ("font", &["color", "face", "size"]),
+    ("ol", &["start", "type"]),
+    ("ul", &["type"]),
+];
+
+/// Sanitizes `html` and wraps it in a CSP document.
+///
+/// Scripts, forms, embeds, `<base>`, `<meta>`, `<link>`, event handlers and
+/// unsafe URL schemes are removed (allow-list). `<style>` elements and `style`
+/// attributes are kept; the CSP, not a CSS parser, stops CSS-borne loads. `cid:`
+/// image sources become `shide-cid:<id>`; links get `rel="noopener noreferrer"`.
+///
+/// ammonia checks schemes on the original value before the attribute filter
+/// runs, so `cid` is allowed there and then rewritten (or dropped for links).
+///
+/// `data:` URLs survive only as `img`/`background` sources of type `image/*`;
+/// `srcset` is always dropped (it is only scanned for remote content). Input:
+/// raw HTML and the policy. Output: the document and whether remote content was
+/// present in the original.
+pub fn render_html(html: &str, policy: &ContentPolicy) -> RenderedHtml {
+    let attr_remote = Arc::new(AtomicBool::new(false));
+    let body = build_sanitizer(Arc::clone(&attr_remote)).clean(html).to_string();
+    let has_remote_content = attr_remote.load(Ordering::Relaxed) || style_blocks_remote(&body);
+    RenderedHtml { document: wrap_document(&body, csp_for(policy.remote_content)), has_remote_content }
+}
+
+/// Builds the ammonia sanitizer; `remote` is set when a remote reference is seen.
+fn build_sanitizer(remote: Arc<AtomicBool>) -> Builder<'static> {
+    let mut b = Builder::default();
+    b.add_tags(EXTRA_TAGS.iter().copied());
+    // Keep <style> text; drop <title> text so it does not leak into the body.
+    b.rm_clean_content_tags(["style"]);
+    b.add_clean_content_tags(["title"]);
+    b.add_generic_attributes(GENERIC_ATTRS.iter().copied());
+    for (tag, attrs) in TABLE_ATTRS {
+        b.add_tag_attributes(*tag, attrs.iter().copied());
+    }
+    b.url_schemes(["http", "https", "mailto", "data", "cid", "shide-cid"].into_iter().collect());
+    b.attribute_filter(move |element, attribute, value| filter_attribute(element, attribute, value, &remote));
+    b
+}
+
+/// Per-attribute policy applied to every attribute before the allow-list.
+///
+/// Records remote references in `remote`, rewrites `cid:` sources and enforces
+/// URL schemes for the attributes ammonia does not scheme-check itself.
+/// Returns the (possibly rewritten) value, or `None` to drop the attribute.
+fn filter_attribute<'a>(element: &str, attribute: &str, value: &'a str, remote: &AtomicBool) -> Option<Cow<'a, str>> {
+    let flag = |is_remote: bool| {
+        if is_remote {
+            remote.store(true, Ordering::Relaxed);
+        }
+    };
+    // Attribute names are an open set: the final arm is a deliberate
+    // pass-through for everything this filter has no opinion about.
+    match attribute {
+        "style" => {
+            flag(css_is_remote(value));
+            Some(Cow::Borrowed(value))
+        }
+        "srcset" => {
+            flag(srcset_is_remote(value));
+            None
+        }
+        "poster" => {
+            flag(is_remote_url(value));
+            None
+        }
+        "src" if element == "img" => {
+            flag(is_remote_url(value));
+            filter_image_source(value)
+        }
+        "background" => {
+            flag(is_remote_url(value));
+            filter_image_source(value)
+        }
+        "href" => match scheme_of(value).as_deref() {
+            None | Some("http") | Some("https") | Some("mailto") => Some(Cow::Borrowed(value)),
+            Some(_) => None,
+        },
+        _ => Some(Cow::Borrowed(value)),
+    }
+}
+
+/// Keeps an image source only if it is relative-free and safe.
+///
+/// `cid:` is rewritten to `shide-cid:`, `http(s)` and `data:image/*` are kept,
+/// anything else (including protocol-relative and `javascript:`) is dropped.
+fn filter_image_source(value: &str) -> Option<Cow<'_, str>> {
+    if is_cid_url(value) {
+        return Some(Cow::Owned(cid_to_local(value)));
+    }
+    match scheme_of(value).as_deref() {
+        Some("http") | Some("https") => Some(Cow::Borrowed(value)),
+        Some("data") if is_data_image(value) => Some(Cow::Borrowed(value)),
+        Some(_) => None,
+        None => None,
+    }
+}

@@ -1,0 +1,76 @@
+# shide-search
+
+Keyword index, query language and hybrid (keyword + semantic) search for Shide.
+Tantivy 0.27 schema, query parser,
+fuzzy/prefix/stem term expansion, `DisjunctionMax` scoring, snippets, and RRF
+(k = 60) fusion with the `shide-embed` vector store.
+
+Differences from `ts-index`:
+
+- One Tantivy document per message (`IndexDoc`), keyed by its `DocId` and never
+  rewritten. Re-adding a `doc_id` replaces the document. No folders, offsets,
+  Message-IDs or query-time de-duplication; no mbox scanning.
+- Mutable state is not in the index. `in:`/`folder:` and `is:` are parsed into
+  `ParsedQuery::state_filters`; the store resolves them into a `DocSet`
+  allow-list that `search` applies to both keyword and semantic hits.
+
+## API
+
+```rust
+use shide_search::{parse_query, SearchIndex, SearchOptions, StateFilter};
+
+let index = SearchIndex::open(dir)?;          // is_fresh(): re-add everything
+index.add(&doc)?;                             // replaces an existing doc_id
+index.delete(doc_id)?;
+index.commit()?;                              // durable + visible to searches
+index.contains(doc_id)?; index.len();
+
+let q = parse_query("from:anna invoice in:inbox -is:read");
+// q.state_filters == [InMailbox { "inbox", false }, Is { Read, negated: true }]
+let allow: Option<DocSet> = store.resolve(&q.state_filters); // caller's job
+let res = index.search(&q, allow.as_ref(), Some((&embedder, &vectors)), 50, 0)?;
+for hit in res.hits { hit.doc_id; hit.score; hit.snippet; /* Vec<Fragment> */ }
+
+// Mode (Hybrid / Lexical / Semantic) and sort (Relevance / Date):
+index.search_with(&q, allow.as_ref(), None, &SearchOptions::default())?;
+
+// Background embedding, newest first, interruptible:
+shide_search::embed_missing(&index, &embedder, &mut vectors, &progress, &cancel, deadline)?;
+```
+
+A query without text returns matching (or all allowed) messages newest first,
+so a state-filter-only query such as `in:inbox is:unread` lists the allowed
+messages by date. An empty allow-list gives no results; `None` means no
+restriction.
+
+## Query syntax
+
+| Syntax | Meaning | Runs in |
+|--------|---------|---------|
+| `invoice anna` | All words, any field. 4+ chars tolerate one typo, 8+ two. Last word also matches as a prefix. English and Russian stemming. | Tantivy |
+| `"exact phrase"`, `a OR b`, `-word`, `-from:x` | Phrase, alternatives, exclusion. | Tantivy |
+| `from:`, `to:` (To+Cc), `cc:`, `subject:`, `body:`, `attachment:`, `filename:` | Field-restricted text. | Tantivy |
+| `has:attachment`, `after:`, `before:`, `date:` (`YYYY[-MM[-DD]]`) | Immutable filters. | Tantivy |
+| `account:gmail` | Account contains this text (case-insensitive). | Tantivy |
+| `in:NAME`, `folder:NAME`, `-in:spam` | `StateFilter::InMailbox { mailbox, negated }` (value as typed). | store |
+| `in:all`, `in:anywhere`, `in:*` | `StateFilter::AllMailboxes` (include Trash/Spam). | store |
+| `is:unread`, `is:read`, `is:starred` (`is:flagged`), `-is:…` | `StateFilter::Is { flag, negated }`. | store |
+
+Unknown operators and invalid values are searched as text. The earlier search tool hid
+Trash/Junk by default; in Shide that default belongs to the store.
+
+## Limits
+
+Body text is capped at 100,000 characters and attachment text at 200,000
+characters per message at index time. The writer uses a 128 MiB heap. The
+semantic scan is restricted to the allowed set when it has at most 200,000
+messages; larger sets post-filter the top 200 candidates.
+
+## Tests
+
+```sh
+cargo test -p shide-search
+cargo clippy -p shide-search --all-targets -- -D warnings
+```
+
+Semantic tests use the deterministic `HashEmbedder`; no model download.

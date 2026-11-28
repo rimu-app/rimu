@@ -1,0 +1,216 @@
+//! Value types returned and accepted by the store.
+
+use shide_model::DocId;
+
+use crate::error::{Result, StoreError};
+
+/// Row id of an account.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct AccountId(pub i64);
+
+/// Row id of a mailbox (an IMAP folder or Gmail label).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct MailboxId(pub i64);
+
+/// Row id of a conversation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct ThreadId(pub i64);
+
+/// The special purpose of a mailbox, from IMAP SPECIAL-USE or its name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum MailboxRole {
+    /// The inbox.
+    Inbox,
+    /// Sent mail.
+    Sent,
+    /// Drafts.
+    Drafts,
+    /// Deleted mail.
+    Trash,
+    /// Spam.
+    Junk,
+    /// The archive folder.
+    Archive,
+    /// Gmail's "All Mail".
+    All,
+}
+
+impl MailboxRole {
+    /// Every role, for iteration in tests and UI lists.
+    pub const ALL: [MailboxRole; 7] = [
+        MailboxRole::Inbox,
+        MailboxRole::Sent,
+        MailboxRole::Drafts,
+        MailboxRole::Trash,
+        MailboxRole::Junk,
+        MailboxRole::Archive,
+        MailboxRole::All,
+    ];
+
+    /// The role's name as stored in the database.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            MailboxRole::Inbox => "inbox",
+            MailboxRole::Sent => "sent",
+            MailboxRole::Drafts => "drafts",
+            MailboxRole::Trash => "trash",
+            MailboxRole::Junk => "junk",
+            MailboxRole::Archive => "archive",
+            MailboxRole::All => "all",
+        }
+    }
+
+    /// Parse a stored role name.
+    ///
+    /// Input: the database text. Returns the role, or
+    /// [`StoreError::Corrupt`] for an unknown name.
+    pub fn parse(text: &str) -> Result<Self> {
+        MailboxRole::ALL
+            .into_iter()
+            .find(|role| role.as_str() == text)
+            .ok_or_else(|| StoreError::Corrupt(format!("mailbox role {text:?}")))
+    }
+}
+
+/// IMAP system flags of one copy of a message, as a bit set.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub struct Flags(pub u32);
+
+impl Flags {
+    /// `\Seen`: the message has been read.
+    pub const SEEN: Flags = Flags(1);
+    /// `\Flagged`: the message is starred.
+    pub const FLAGGED: Flags = Flags(1 << 1);
+    /// `\Answered`: the message has been replied to.
+    pub const ANSWERED: Flags = Flags(1 << 2);
+    /// `\Draft`: the message is a draft.
+    pub const DRAFT: Flags = Flags(1 << 3);
+    /// `\Deleted`: the message is marked for removal.
+    pub const DELETED: Flags = Flags(1 << 4);
+
+    /// Whether every bit of `other` is set in `self`.
+    pub fn contains(self, other: Flags) -> bool {
+        self.0 & other.0 == other.0
+    }
+
+    /// The union of two flag sets.
+    pub fn with(self, other: Flags) -> Flags {
+        Flags(self.0 | other.0)
+    }
+
+    /// `self` with the bits of `other` cleared.
+    pub fn without(self, other: Flags) -> Flags {
+        Flags(self.0 & !other.0)
+    }
+}
+
+/// An account row.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Account {
+    /// Row id.
+    pub id: AccountId,
+    /// The account's e-mail address; also its name in `account:` searches.
+    pub email: String,
+    /// Name shown in the UI.
+    pub display_name: String,
+}
+
+/// A mailbox row with its sync cursor.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Mailbox {
+    /// Row id.
+    pub id: MailboxId,
+    /// Owning account.
+    pub account: AccountId,
+    /// Full server-side name, e.g. `INBOX` or `Work/Receipts`.
+    pub name: String,
+    /// Special purpose, if any.
+    pub role: Option<MailboxRole>,
+    /// IMAP UIDVALIDITY seen at the last sync.
+    pub uidvalidity: Option<u32>,
+    /// IMAP UIDNEXT seen at the last sync.
+    pub uidnext: Option<u32>,
+    /// IMAP HIGHESTMODSEQ seen at the last sync.
+    pub highestmodseq: Option<u64>,
+}
+
+/// The sync position of a mailbox, saved after each sync step.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct SyncCursor {
+    /// IMAP UIDVALIDITY.
+    pub uidvalidity: Option<u32>,
+    /// IMAP UIDNEXT.
+    pub uidnext: Option<u32>,
+    /// IMAP HIGHESTMODSEQ.
+    pub highestmodseq: Option<u64>,
+}
+
+/// Where a downloaded message sits on the server.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Location {
+    /// The mailbox holding this copy.
+    pub mailbox: MailboxId,
+    /// IMAP UID of the copy within the mailbox.
+    pub uid: u32,
+    /// Flags of the copy.
+    pub flags: Flags,
+    /// IMAP MODSEQ of the copy, if the server reports it.
+    pub modseq: Option<u64>,
+}
+
+/// Result of [`crate::Store::ingest`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Ingested {
+    /// Id of the message, new or existing.
+    pub doc_id: DocId,
+    /// Conversation the message belongs to.
+    pub thread: ThreadId,
+    /// True when the message was not in the store before, so it needs
+    /// indexing; false when only a new copy was recorded.
+    pub is_new: bool,
+}
+
+/// One row of a message list.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MessageSummary {
+    /// Message id.
+    pub doc_id: DocId,
+    /// Conversation id.
+    pub thread: ThreadId,
+    /// `Date` header as Unix seconds.
+    pub date: Option<i64>,
+    /// Subject.
+    pub subject: String,
+    /// Sender display name.
+    pub from_name: Option<String>,
+    /// Sender address.
+    pub from_email: Option<String>,
+    /// Start of the body.
+    pub preview: String,
+    /// Whether the message has attachments.
+    pub has_attachments: bool,
+    /// Flags of the listed copy (for thread lists: of any one copy).
+    pub flags: Flags,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_role_round_trips() {
+        for role in MailboxRole::ALL {
+            assert_eq!(MailboxRole::parse(role.as_str()).unwrap(), role);
+        }
+        assert!(MailboxRole::parse("nope").is_err());
+    }
+
+    #[test]
+    fn flag_set_operations() {
+        let f = Flags::SEEN.with(Flags::FLAGGED);
+        assert!(f.contains(Flags::SEEN) && f.contains(Flags::FLAGGED));
+        assert!(!f.contains(Flags::DRAFT));
+        assert_eq!(f.without(Flags::SEEN), Flags::FLAGGED);
+        assert!(!Flags::default().contains(Flags::SEEN));
+    }
+}

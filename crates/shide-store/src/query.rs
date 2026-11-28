@@ -1,0 +1,211 @@
+//! Read paths: message lists, raw bodies, document sets and the index queue.
+
+use rusqlite::{params, OptionalExtension, Row};
+use shide_model::{DocId, DocSet};
+
+use crate::blobs::ContentHash;
+use crate::db::Store;
+use crate::error::{Result, StoreError};
+use crate::types::{AccountId, Flags, MailboxId, MessageSummary, ThreadId};
+
+/// Message columns selected for a [`MessageSummary`]; the flags column is
+/// appended by each query.
+const SUMMARY_COLUMNS: &str =
+    "m.id, m.thread_id, m.date, m.subject, m.from_name, m.from_email, m.preview, m.has_attachments";
+
+impl Store {
+    /// Read the raw bytes of a message.
+    ///
+    /// Input: the message id. Returns the bytes, [`StoreError::NotFound`] for
+    /// an unknown id, or an I/O error if the file is missing.
+    pub fn raw_message(&self, doc_id: DocId) -> Result<Vec<u8>> {
+        let hash: Vec<u8> = self.read(|conn| {
+            conn.query_row("SELECT content_hash FROM message WHERE id = ?1", [doc_id as i64], |row| row.get(0))
+                .optional()?
+                .ok_or(StoreError::NotFound("message"))
+        })?;
+        self.blobs.get(&ContentHash::from_slice(&hash)?)
+    }
+
+    /// The account a message belongs to.
+    ///
+    /// Input: the message id. Returns the account id or
+    /// [`StoreError::NotFound`].
+    pub fn message_account(&self, doc_id: DocId) -> Result<AccountId> {
+        self.read(|conn| {
+            conn.query_row("SELECT account_id FROM message WHERE id = ?1", [doc_id as i64], |row| row.get(0))
+                .optional()?
+                .map(AccountId)
+                .ok_or(StoreError::NotFound("message"))
+        })
+    }
+
+    /// One window of a mailbox's message list, newest first.
+    ///
+    /// Inputs: the mailbox, the number of rows to skip and the number to
+    /// return. Returns the summaries with the flags of the copy in that
+    /// mailbox.
+    pub fn list_mailbox(&self, mailbox: MailboxId, offset: usize, limit: usize) -> Result<Vec<MessageSummary>> {
+        self.read(|conn| {
+            let sql = format!(
+                "SELECT {SUMMARY_COLUMNS}, mm.flags
+                 FROM mailbox_message mm JOIN message m ON m.id = mm.message_id
+                 WHERE mm.mailbox_id = ?1
+                 ORDER BY mm.date DESC, mm.uid DESC
+                 LIMIT ?2 OFFSET ?3"
+            );
+            let mut stmt = conn.prepare_cached(&sql)?;
+            let rows = stmt
+                .query_map(params![mailbox.0, limit as i64, offset as i64], summary_from_row)?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            Ok(rows)
+        })
+    }
+
+    /// The messages of a conversation, oldest first.
+    ///
+    /// Input: the thread id. Returns one summary per unique message, with the
+    /// flags of any one of its copies.
+    pub fn thread_messages(&self, thread: ThreadId) -> Result<Vec<MessageSummary>> {
+        self.read(|conn| {
+            let sql = format!(
+                "SELECT {SUMMARY_COLUMNS},
+                        coalesce((SELECT mm.flags FROM mailbox_message mm WHERE mm.message_id = m.id LIMIT 1), 0)
+                 FROM message m
+                 WHERE m.thread_id = ?1
+                 ORDER BY m.date, m.id"
+            );
+            let mut stmt = conn.prepare_cached(&sql)?;
+            let rows = stmt.query_map([thread.0], summary_from_row)?.collect::<rusqlite::Result<Vec<_>>>()?;
+            Ok(rows)
+        })
+    }
+
+    /// Summaries for specific messages, in the order given.
+    ///
+    /// Input: message ids, typically search hits. Unknown ids are skipped.
+    /// Returns the summaries with the flags of any one copy.
+    pub fn summaries(&self, ids: &[DocId]) -> Result<Vec<MessageSummary>> {
+        self.read(|conn| {
+            let sql = format!(
+                "SELECT {SUMMARY_COLUMNS},
+                        coalesce((SELECT mm.flags FROM mailbox_message mm WHERE mm.message_id = m.id LIMIT 1), 0)
+                 FROM message m WHERE m.id = ?1"
+            );
+            let mut stmt = conn.prepare_cached(&sql)?;
+            let mut out = Vec::with_capacity(ids.len());
+            for id in ids {
+                if let Some(summary) = stmt.query_row([*id as i64], summary_from_row).optional()? {
+                    out.push(summary);
+                }
+            }
+            Ok(out)
+        })
+    }
+
+    /// The set of messages that have a copy in `mailbox`.
+    ///
+    /// Used as a search allow-list for `in:` filters.
+    pub fn mailbox_docs(&self, mailbox: MailboxId) -> Result<DocSet> {
+        self.doc_set("SELECT message_id FROM mailbox_message WHERE mailbox_id = ?1", mailbox.0)
+    }
+
+    /// The set of messages with at least one copy carrying all of `flags`.
+    ///
+    /// Used as a search allow-list for `is:starred` and, negated by the
+    /// caller, for `is:unread`.
+    pub fn flagged_docs(&self, flags: Flags) -> Result<DocSet> {
+        self.doc_set("SELECT message_id FROM mailbox_message WHERE flags & ?1 = ?1", flags.0 as i64)
+    }
+
+    /// The set of all messages that have at least one copy.
+    pub fn all_docs(&self) -> Result<DocSet> {
+        self.doc_set("SELECT message_id FROM mailbox_message WHERE ?1", 1)
+    }
+
+    /// Run a one-parameter query returning message ids and collect a set.
+    ///
+    /// Inputs: the SQL and its parameter. Returns the set of ids.
+    fn doc_set(&self, sql: &str, param: i64) -> Result<DocSet> {
+        self.read(|conn| {
+            let mut stmt = conn.prepare_cached(sql)?;
+            let mut rows = stmt.query([param])?;
+            let mut set = DocSet::new();
+            while let Some(row) = rows.next()? {
+                set.insert(row.get::<_, i64>(0)? as DocId);
+            }
+            Ok(set)
+        })
+    }
+
+    /// Messages waiting for keyword indexing, oldest id first.
+    ///
+    /// Input: the maximum number of ids. Returns the ids.
+    pub fn unindexed(&self, limit: usize) -> Result<Vec<DocId>> {
+        self.queue("SELECT id FROM message WHERE indexed = 0 ORDER BY id LIMIT ?1", limit)
+    }
+
+    /// Messages waiting for embedding, newest date first.
+    ///
+    /// Input: the maximum number of ids. Returns the ids.
+    pub fn unembedded(&self, limit: usize) -> Result<Vec<DocId>> {
+        self.queue("SELECT id FROM message WHERE embedded = 0 ORDER BY date DESC LIMIT ?1", limit)
+    }
+
+    /// Record that messages are in the keyword index.
+    ///
+    /// Input: their ids. Call only after the index has committed them.
+    pub fn mark_indexed(&self, ids: &[DocId]) -> Result<()> {
+        self.mark("UPDATE message SET indexed = 1 WHERE id = ?1", ids)
+    }
+
+    /// Record that messages are in the vector store.
+    ///
+    /// Input: their ids. Call only after the vector store has persisted them.
+    pub fn mark_embedded(&self, ids: &[DocId]) -> Result<()> {
+        self.mark("UPDATE message SET embedded = 1 WHERE id = ?1", ids)
+    }
+
+    /// Run a queue query with a limit and collect the ids.
+    ///
+    /// Inputs: the SQL and the limit. Returns the ids in query order.
+    fn queue(&self, sql: &str, limit: usize) -> Result<Vec<DocId>> {
+        self.read(|conn| {
+            let mut stmt = conn.prepare_cached(sql)?;
+            let rows = stmt
+                .query_map([limit as i64], |row| row.get::<_, i64>(0).map(|id| id as DocId))?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            Ok(rows)
+        })
+    }
+
+    /// Run a one-parameter update for each id in one transaction.
+    ///
+    /// Inputs: the SQL and the ids. Returns an error if any update fails.
+    fn mark(&self, sql: &str, ids: &[DocId]) -> Result<()> {
+        self.write(|tx| {
+            let mut stmt = tx.prepare_cached(sql)?;
+            for id in ids {
+                stmt.execute([*id as i64])?;
+            }
+            Ok(())
+        })
+    }
+}
+
+/// Build a [`MessageSummary`] from [`SUMMARY_COLUMNS`] plus a flags column.
+///
+/// Input: the row. Returns the summary.
+fn summary_from_row(row: &Row<'_>) -> rusqlite::Result<MessageSummary> {
+    Ok(MessageSummary {
+        doc_id: row.get::<_, i64>(0)? as DocId,
+        thread: ThreadId(row.get(1)?),
+        date: row.get(2)?,
+        subject: row.get(3)?,
+        from_name: row.get(4)?,
+        from_email: row.get(5)?,
+        preview: row.get(6)?,
+        has_attachments: row.get(7)?,
+        flags: Flags(row.get(8)?),
+    })
+}

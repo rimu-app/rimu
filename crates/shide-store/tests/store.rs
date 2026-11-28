@@ -1,0 +1,237 @@
+//! Integration tests for [`shide_store::Store`].
+
+use shide_model::{Address, ParsedAttachment, ParsedMessage};
+use shide_store::{Flags, Location, MailboxId, MailboxRole, Store, StoreError, SyncCursor};
+
+/// Build a parsed message with the given ids, subject and date.
+fn parsed(message_id: &str, references: &[&str], subject: &str, date: i64) -> ParsedMessage {
+    ParsedMessage {
+        message_id: message_id.to_string(),
+        references: references.iter().map(|s| s.to_string()).collect(),
+        date: Some(date),
+        subject: subject.to_string(),
+        from: vec![Address { name: Some("Anna".into()), email: Some("anna@example.com".into()) }],
+        preview: format!("preview of {subject}"),
+        ..Default::default()
+    }
+}
+
+/// Build a location with no flags.
+fn at(mailbox: MailboxId, uid: u32) -> Location {
+    Location { mailbox, uid, flags: Flags::default(), modseq: None }
+}
+
+/// Open a store with one account and an inbox and archive mailbox.
+fn fixture() -> (tempfile::TempDir, Store, MailboxId, MailboxId) {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path()).unwrap();
+    let account = store.add_account("me@example.com", "Me").unwrap();
+    let inbox = store.upsert_mailbox(account, "INBOX", Some(MailboxRole::Inbox)).unwrap();
+    let archive = store.upsert_mailbox(account, "Archive", Some(MailboxRole::Archive)).unwrap();
+    (dir, store, inbox, archive)
+}
+
+#[test]
+fn accounts_and_mailboxes_upsert() {
+    let (_dir, store, inbox, _) = fixture();
+    let again = store.add_account("me@example.com", "Renamed").unwrap();
+    let accounts = store.accounts().unwrap();
+    assert_eq!(accounts.len(), 1);
+    assert_eq!((accounts[0].id, accounts[0].display_name.as_str()), (again, "Renamed"));
+    assert_eq!(store.account(again).unwrap().email, "me@example.com");
+
+    assert_eq!(store.upsert_mailbox(again, "INBOX", Some(MailboxRole::Inbox)).unwrap(), inbox);
+    let boxes = store.mailboxes(again).unwrap();
+    assert_eq!(boxes.iter().map(|m| m.name.as_str()).collect::<Vec<_>>(), vec!["Archive", "INBOX"]);
+    assert_eq!(boxes[1].role, Some(MailboxRole::Inbox));
+
+    let cursor = SyncCursor { uidvalidity: Some(7), uidnext: Some(100), highestmodseq: Some(u64::from(u32::MAX) + 5) };
+    store.set_sync_cursor(inbox, cursor).unwrap();
+    let mailbox = store.mailbox(inbox).unwrap();
+    assert_eq!(
+        (mailbox.uidvalidity, mailbox.uidnext, mailbox.highestmodseq),
+        (Some(7), Some(100), cursor.highestmodseq)
+    );
+    assert!(matches!(store.set_sync_cursor(MailboxId(999), cursor), Err(StoreError::NotFound(_))));
+}
+
+#[test]
+fn ingest_stores_raw_bytes_and_lists_newest_first() {
+    let (_dir, store, inbox, _) = fixture();
+    let a = store.ingest(&at(inbox, 1), b"raw a", &parsed("a@x", &[], "First", 100)).unwrap();
+    let b = store.ingest(&at(inbox, 2), b"raw b", &parsed("b@x", &[], "Second", 200)).unwrap();
+    assert!(a.is_new && b.is_new);
+    assert_eq!((a.doc_id, b.doc_id), (1, 2), "ids are dense");
+    assert_eq!(store.raw_message(a.doc_id).unwrap(), b"raw a");
+    assert!(matches!(store.raw_message(99), Err(StoreError::NotFound(_))));
+
+    let list = store.list_mailbox(inbox, 0, 10).unwrap();
+    assert_eq!(list.iter().map(|m| m.subject.as_str()).collect::<Vec<_>>(), vec!["Second", "First"]);
+    assert_eq!(list[0].from_email.as_deref(), Some("anna@example.com"));
+    assert_eq!(list[0].preview, "preview of Second");
+    assert_eq!(store.list_mailbox(inbox, 1, 10).unwrap().len(), 1);
+    assert_eq!(store.summaries(&[b.doc_id, 99, a.doc_id]).unwrap().len(), 2);
+}
+
+#[test]
+fn same_bytes_in_two_mailboxes_are_one_message() {
+    let (_dir, store, inbox, archive) = fixture();
+    let p = parsed("a@x", &[], "Hi", 100);
+    let first = store.ingest(&at(inbox, 1), b"raw", &p).unwrap();
+    let second = store.ingest(&at(archive, 9), b"raw", &p).unwrap();
+    assert_eq!(first.doc_id, second.doc_id);
+    assert!(!second.is_new);
+    assert_eq!(store.mailbox_docs(inbox).unwrap(), store.mailbox_docs(archive).unwrap());
+    assert_eq!(store.all_docs().unwrap().len(), 1);
+}
+
+#[test]
+fn ingest_into_unknown_mailbox_fails() {
+    let (_dir, store, _, _) = fixture();
+    let err = store.ingest(&at(MailboxId(999), 1), b"raw", &parsed("a@x", &[], "Hi", 1));
+    assert!(matches!(err, Err(StoreError::NotFound("mailbox"))));
+}
+
+#[test]
+fn replies_join_threads_and_late_links_merge_them() {
+    let (_dir, store, inbox, _) = fixture();
+    let root = store.ingest(&at(inbox, 1), b"1", &parsed("root@x", &[], "Topic", 1)).unwrap();
+    let reply = store.ingest(&at(inbox, 2), b"2", &parsed("reply@x", &["root@x"], "Re: Topic", 2)).unwrap();
+    assert_eq!(root.thread, reply.thread);
+
+    // A reply whose parent has not arrived yet starts its own thread...
+    let orphan = store.ingest(&at(inbox, 3), b"3", &parsed("late@x", &["missing@x"], "Re: Topic", 4)).unwrap();
+    assert_ne!(orphan.thread, root.thread);
+    // ...until the parent arrives and links both.
+    let link = store.ingest(&at(inbox, 4), b"4", &parsed("missing@x", &["root@x"], "Re: Topic", 3)).unwrap();
+    assert_eq!(link.thread, root.thread);
+
+    let thread = store.thread_messages(root.thread).unwrap();
+    assert_eq!(thread.iter().map(|m| m.doc_id).collect::<Vec<_>>(), vec![1, 2, 4, 3], "oldest first, merged");
+
+    let unrelated = store.ingest(&at(inbox, 5), b"5", &parsed("other@x", &[], "Other", 5)).unwrap();
+    assert_ne!(unrelated.thread, root.thread);
+}
+
+#[test]
+fn flags_update_and_feed_doc_sets() {
+    let (_dir, store, inbox, _) = fixture();
+    let a = store.ingest(&at(inbox, 1), b"1", &parsed("a@x", &[], "A", 1)).unwrap();
+    let b = store.ingest(&at(inbox, 2), b"2", &parsed("b@x", &[], "B", 2)).unwrap();
+    let seen_starred = Flags::SEEN.with(Flags::FLAGGED);
+    assert_eq!(store.set_flags(inbox, 1, seen_starred, Some(11)).unwrap(), Some(a.doc_id));
+    assert_eq!(store.set_flags(inbox, 77, Flags::SEEN, None).unwrap(), None);
+
+    assert_eq!(store.flagged_docs(Flags::FLAGGED).unwrap().iter().collect::<Vec<_>>(), vec![a.doc_id]);
+    let mut unread = store.all_docs().unwrap();
+    unread.subtract(&store.flagged_docs(Flags::SEEN).unwrap());
+    assert_eq!(unread.iter().collect::<Vec<_>>(), vec![b.doc_id]);
+    assert_eq!(store.list_mailbox(inbox, 0, 10).unwrap()[1].flags, seen_starred);
+}
+
+#[test]
+fn a_move_keeps_the_message_and_an_expunge_purges_it() {
+    let (dir, store, inbox, archive) = fixture();
+    let p = parsed("a@x", &[], "Hi", 100);
+    let msg = store.ingest(&at(inbox, 1), b"moved", &p).unwrap();
+    let gone = store.ingest(&at(inbox, 2), b"deleted", &parsed("b@x", &[], "Bye", 50)).unwrap();
+
+    // Move: expunged from the inbox, then seen in the archive.
+    assert_eq!(store.remove_copy(inbox, 1).unwrap(), Some(msg.doc_id));
+    assert_eq!(store.remove_copy(inbox, 1).unwrap(), None);
+    let moved = store.ingest(&at(archive, 5), b"moved", &p).unwrap();
+    assert_eq!((moved.doc_id, moved.is_new), (msg.doc_id, false));
+    // Delete: expunged and never seen again.
+    store.remove_copy(inbox, 2).unwrap();
+
+    assert_eq!(store.purge_orphans().unwrap(), vec![gone.doc_id]);
+    assert!(store.purge_orphans().unwrap().is_empty());
+    assert_eq!(store.raw_message(msg.doc_id).unwrap(), b"moved");
+    assert!(matches!(store.raw_message(gone.doc_id), Err(StoreError::NotFound(_))));
+    assert!(store.thread_messages(gone.thread).unwrap().is_empty());
+
+    // The deleted message's file is gone; ids are never reused.
+    let files = walk(dir.path().join("messages").as_path());
+    assert_eq!(files, 1);
+    let next = store.ingest(&at(inbox, 3), b"new", &parsed("c@x", &[], "New", 1)).unwrap();
+    assert_eq!(next.doc_id, 3);
+}
+
+/// Count regular files under `dir`, recursively.
+fn walk(dir: &std::path::Path) -> usize {
+    std::fs::read_dir(dir)
+        .unwrap()
+        .map(|entry| {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                walk(&path)
+            } else {
+                1
+            }
+        })
+        .sum()
+}
+
+#[test]
+fn reset_mailbox_clears_copies_and_cursor() {
+    let (_dir, store, inbox, _) = fixture();
+    store.ingest(&at(inbox, 1), b"1", &parsed("a@x", &[], "A", 1)).unwrap();
+    store.set_sync_cursor(inbox, SyncCursor { uidvalidity: Some(1), uidnext: Some(2), highestmodseq: None }).unwrap();
+    assert_eq!(store.reset_mailbox(inbox).unwrap(), 1);
+    assert_eq!(store.mailbox(inbox).unwrap().uidvalidity, None);
+    assert!(store.list_mailbox(inbox, 0, 10).unwrap().is_empty());
+}
+
+#[test]
+fn index_queues_drain_as_messages_are_marked() {
+    let (_dir, store, inbox, _) = fixture();
+    let old = store.ingest(&at(inbox, 1), b"1", &parsed("a@x", &[], "Old", 10)).unwrap();
+    let new = store.ingest(&at(inbox, 2), b"2", &parsed("b@x", &[], "New", 20)).unwrap();
+    assert_eq!(store.unindexed(10).unwrap(), vec![old.doc_id, new.doc_id]);
+    assert_eq!(store.unembedded(10).unwrap(), vec![new.doc_id, old.doc_id], "newest first");
+    assert_eq!(store.unindexed(1).unwrap().len(), 1);
+
+    store.mark_indexed(&[old.doc_id]).unwrap();
+    store.mark_embedded(&[new.doc_id]).unwrap();
+    assert_eq!(store.unindexed(10).unwrap(), vec![new.doc_id]);
+    assert_eq!(store.unembedded(10).unwrap(), vec![old.doc_id]);
+}
+
+#[test]
+fn attachments_set_the_summary_flag_unless_inline() {
+    let (_dir, store, inbox, _) = fixture();
+    let mut with_file = parsed("a@x", &[], "File", 2);
+    with_file.attachments = vec![ParsedAttachment {
+        filename: Some("a.pdf".into()),
+        mime: "application/pdf".into(),
+        size: 3,
+        ..Default::default()
+    }];
+    let mut with_logo = parsed("b@x", &[], "Logo", 1);
+    with_logo.attachments = vec![ParsedAttachment {
+        mime: "image/png".into(),
+        content_id: Some("l@x".into()),
+        inline: true,
+        ..Default::default()
+    }];
+    store.ingest(&at(inbox, 1), b"1", &with_file).unwrap();
+    store.ingest(&at(inbox, 2), b"2", &with_logo).unwrap();
+    let list = store.list_mailbox(inbox, 0, 10).unwrap();
+    assert_eq!(list.iter().map(|m| m.has_attachments).collect::<Vec<_>>(), vec![true, false]);
+}
+
+#[test]
+fn data_survives_reopen() {
+    let dir = tempfile::tempdir().unwrap();
+    let inbox = {
+        let store = Store::open(dir.path()).unwrap();
+        let account = store.add_account("me@example.com", "Me").unwrap();
+        let inbox = store.upsert_mailbox(account, "INBOX", None).unwrap();
+        store.ingest(&at(inbox, 1), b"raw", &parsed("a@x", &[], "Kept", 1)).unwrap();
+        inbox
+    };
+    let store = Store::open(dir.path()).unwrap();
+    assert_eq!(store.list_mailbox(inbox, 0, 10).unwrap()[0].subject, "Kept");
+    assert_eq!(store.raw_message(1).unwrap(), b"raw");
+    assert_eq!(store.message_account(1).unwrap(), store.accounts().unwrap()[0].id);
+}

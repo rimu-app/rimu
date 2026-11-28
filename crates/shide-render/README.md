@@ -1,0 +1,37 @@
+# shide-render
+
+Pure, I/O-free rendering for the Shide core.
+
+## API
+
+- `render_html(html, &ContentPolicy) -> RenderedHtml` sanitizes incoming HTML
+  mail (ammonia allow-list) and wraps it in a full document with a
+  Content-Security-Policy `<meta>`. `RenderedHtml::has_remote_content` says
+  whether the original referenced remote images or CSS, whatever the policy.
+- `render_plain_text(text) -> String` escapes a plain body into a safe document.
+- `markdown_to_email(md) -> EmailBody { html, text }` renders outgoing Markdown
+  (tables, strikethrough, task lists, footnotes). Raw HTML is escaped; links and
+  images with unsafe schemes get an empty target. `text` is the source with
+  `\n` line endings.
+- `markdown_preview(md) -> String` full document for the compose preview.
+
+## Modules
+
+`sanitize` (ammonia config and attribute filter), `document` (wrapper, CSP,
+plain text), `remote` (remote-content scan), `markdown`, `url` (scheme helpers).
+
+## Security model
+
+Layers: the sanitizer removes active markup; the CSP (`default-src 'none'`,
+images only, remote only under `RemoteContent::Allow`) stops everything the
+sanitizer does not parse, notably CSS `url()` and `@import`. `cid:` image
+sources become `shide-cid:<percent-encoded id>`. `data:` URLs survive only as
+`image/*` image or background sources. `srcset` is dropped. Remote detection is
+conservative and does not decode CSS escapes; the CSP still blocks them.
+
+## Tests
+
+```sh
+cargo test -p shide-render
+cargo clippy -p shide-render --all-targets -- -D warnings
+```

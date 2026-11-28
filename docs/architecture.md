@@ -1,0 +1,169 @@
+# Shide: architecture and library choices
+
+Nov 28, 2026. Companion to the [product brief](brief.md). This file records
+what the code is built from and why. Update it when a choice changes.
+
+## Rules for dependencies
+
+1. Take a library when the problem is a protocol or a format with a long tail
+   of real-world quirks (IMAP, MIME, HTML parsing, TLS, SQLite, ONNX).
+2. Write it ourselves when the job is small and specific to Shide (threading,
+   the query language, the vector store, migrations, OAuth PKCE, HTML to
+   text). A few hundred tested lines beat a framework.
+3. One library per job, one async runtime (Tokio), one TLS stack (rustls).
+4. Heavy dependencies sit behind a trait in their own crate, so they can be
+   swapped or switched off (`shide-embed`, `shide-extract`).
+5. Search code is ported from an earlier mail search tool by the same author (MIT), not rewritten. It is copied in, because Shide owns its
+   store and does not need the mbox scanning half.
+
+## Shape
+
+```
+apps/macos (SwiftUI, WKWebView)          later: apps/linux (Rust-native UI)
+        |  commands down, change events up
+shide-ffi        UniFFI bindings (the only crate Swift sees)
+shide-core       facade: commands, queries, change events, wiring
+   |-- shide-sync     IMAP sync, SMTP send, OAuth, offline action queue
+   |-- shide-store    SQLite metadata + raw message files
+   |-- shide-mime     parse raw mail, build outgoing mail, threading keys
+   |-- shide-search   Tantivy index, query language, hybrid ranking
+   |-- shide-embed    embedding model + vector store
+   |-- shide-extract  attachment text (PDF, OOXML, ODF, RTF, HTML)
+   |-- shide-render   HTML sanitizer, content policy, Markdown to HTML
+shide-model      plain shared types, no I/O
+shide-cli        headless `shide` binary: add account, sync, search (dev tool)
+```
+
+The UI never opens a socket, the database, or a message file. It calls
+`shide-core` through `shide-ffi` and redraws on change events.
+
+## Choices
+
+| Area | Choice | Why | Rejected |
+| --- | --- | --- | --- |
+| Async runtime | `tokio` | Every mail crate below supports it. | async-std (unmaintained) |
+| TLS | `rustls` via `tokio-rustls`, `rustls-platform-verifier`, `ring` provider | No OpenSSL build; certificates are checked against the macOS / Linux system trust store. | native-tls |
+| IMAP | `async-imap` 0.12 (`runtime-tokio`) | Maintained by Delta Chat and used in production against Gmail, Outlook, Dovecot and odd servers. Has IDLE, CONDSTORE select, MOVE, XOAUTH2, `MODSEQ`, Gmail `X-GM-MSGID` / `X-GM-THRID` / `X-GM-LABELS`. Its parser (`imap-proto`) already understands `VANISHED`, and the session exposes raw commands, so QRESYNC is a small addition in `shide-sync`. | `imap-codec` / `imap-next`: the cleanest design, but stable 1.0 marks CONDSTORE/QRESYNC "unfinished" and has no Gmail extensions, and `imap-next` depends on a 2.0 alpha. Revisit when 2.0 ships. `imap` (jonhoo): blocking, last stable release is old. |
+| SMTP | `mail-send` 0.7 (no DKIM, no MD5 auth features) | About 2k lines, Tokio + rustls, PLAIN / LOGIN / XOAUTH2 / OAUTHBEARER. Same family as the parser and builder. | `lettre`: larger, brings its own message builder and transports we do not need. |
+| MIME parsing | `mail-parser` 1.0 | Zero-copy, no dependencies, handles broken mail and 40+ charsets. Already proven on 33 GB of mail in the earlier search tool. | `mailparse`, `eml-codec` |
+| MIME building | `mail-builder` 2.0 | Tiny; multipart/alternative with inline images and attachments is all compose needs. | lettre's builder |
+| Metadata DB | `rusqlite` 0.43, bundled SQLite, WAL | Synchronous SQLite on one writer thread plus a few readers is the fastest and simplest fit for a local app. Migrations are numbered SQL files applied by `PRAGMA user_version` (own code, ~50 lines). | `sqlx` (async overhead, compile-time DB), ORMs, migration frameworks |
+| Raw messages | Own content-addressed files | `messages/ab/cd/<blake3>.eml`, written to a temp file and renamed. A message in several folders is stored once. | Maildir (no dedup, flag-in-filename renames), blobs in SQLite (bloats the DB) |
+| Keyword search | `tantivy` 0.27 + `rust-stemmers` | Ported from the earlier search tool: typo, prefix and stem expansion, operators, snippets. | SQLite FTS5: no typo tolerance, weaker ranking |
+| Semantic search | `fastembed` 7 (ONNX Runtime) with multilingual-e5-small, behind the `Embedder` trait | Ported from the earlier search tool. Runs locally, covers English and Russian, 384 dims. It is the heaviest dependency, so it is isolated in `shide-embed` and can be compiled out. | candle (slower on CPU today), Apple NLEmbedding (macOS only, vectors would differ per platform) |
+| Vector store | Own int8 append-only log, brute-force scan (ported) | 1M messages is about 390 MB in RAM and scans in tens of milliseconds. Crash-safe, no index to rebuild. | `usearch` / HNSW, `sqlite-vec`: add when measurements ask for it |
+| Ranking | Reciprocal-rank fusion of keyword and semantic lists (ported) | Needs no score calibration. | Learned rankers |
+| Attachment text | `zip`, `quick-xml`, `pdf-extract` (ported `ts-extract`) | Small, pure Rust, panic-isolated. | Tika, Pandoc |
+| Rust to Swift | `uniffi` 0.33, proc-macro mode | Generates Swift async functions, records, enums, errors and callback interfaces from annotated Rust. Kotlin comes free if Android ever happens. Shipped as an XCFramework inside a local Swift package. | `swift-bridge` (little activity), hand-written C ABI |
+| Markdown | `pulldown-cmark` 0.13 (tables, strikethrough, task lists, footnotes) | Small pull parser; we own the HTML writer so output can carry email-safe inline styles. The plain-text part is the Markdown source itself. | `comrak`: full GFM but several times the size |
+| HTML sanitizing | `ammonia` 4 (html5ever) | Allow-list sanitizer on a real HTML5 parser, so it sees what a browser sees. See "Rendering" for the full defence. | `lol_html`: fast rewriter but not a sanitizer; regex stripping |
+| HTML to text | Own | 170 lines, only feeds the index and snippets. | `html2text` |
+| Secrets | `keyring` 4 (Keychain on macOS, Secret Service on Linux) | One API for both platforms. | Passing secrets through the UI layer |
+| OAuth2 | Own PKCE + loopback redirect, HTTP via `ureq` 3 | Two requests (code exchange, refresh) for two providers. | `oauth2` crate + `reqwest` (large tree for two POSTs) |
+| Hashing | `blake3` | Content addresses and document ids. | sha2 |
+| Errors, logs | `thiserror` in libraries, `anyhow` only in the CLI; `tracing` | Typed errors cross the FFI as Swift enums. | |
+
+Linux UI toolkit and the Gmail API / JMAP back ends are out of scope here. The
+sync layer is written against a `Backend` trait so they can be added later.
+
+## Store
+
+SQLite holds metadata only; bodies stay in the raw files.
+
+- `account`, `mailbox` (name, role, UIDVALIDITY, HIGHESTMODSEQ, sync cursor).
+- `message`: one row per unique message (content hash, Message-ID, thread,
+  date, from, subject, preview, size, has-attachment). Row ids are dense
+  integers and are the document ids used by both search indexes.
+- `mailbox_message`: one row per copy on the server (mailbox, UID, flags,
+  MODSEQ). This is what makes "shown once" work for Gmail labels.
+- `thread` and `thread_ref` (Message-ID to thread), `attachment` (name, type,
+  size, Content-ID).
+- Planned with sync: `address` (autocomplete ranking) and `action`, the
+  offline queue. Every user action is applied to local rows
+  first, then replayed to the server; undo cancels or inverts the queued row.
+- `message.indexed` and `message.embedded` mark what the search indexes have
+  already taken in, so indexing resumes after a crash.
+- A message whose last copy was expunged is deleted only at the end of a sync
+  pass (`purge_orphans`), so a move seen as "expunge here, appear there" never
+  re-downloads or re-indexes.
+
+One writer thread owns the write connection; readers use a small pool. Every
+write transaction returns a change set that becomes a UI change event.
+
+## Search
+
+- A Tantivy document is written once per message and never rewritten. It holds
+  only immutable content: subject, body, addresses, attachment names and text,
+  date, account, has-attachment, and the message row id as a fast field.
+- Mutable state (folder, labels, read, starred) is not in the index.
+  `in:`, `is:unread` and similar filters are resolved by the store into a
+  bitset of message ids, kept in memory per mailbox and updated on change
+  events. The Tantivy collector and the vector scan both take that bitset as
+  an allow-list. Moving or flagging a million messages never re-indexes.
+- Indexing runs as mail downloads: sync writes the raw file and rows, then
+  queues the message. Keyword indexing is immediate, embedding runs
+  newest-first at low priority.
+- Query language, expansion weights, RRF and snippets follow the earlier search tool the code was ported from.
+
+## Sync
+
+- Per account: one supervisor task, one IDLE connection on the inbox, one
+  worker connection for everything else.
+- First sync is newest-first across all folders, so recent mail is searchable
+  within seconds. Full bodies are fetched with `BODY.PEEK[]`.
+- Resync uses QRESYNC when the server has it, CONDSTORE (`CHANGEDSINCE`) plus a
+  UID list diff when it does not, and a flag scan as the last resort.
+- Gmail over IMAP: sync `[Gmail]/All Mail` once and read `X-GM-LABELS`, instead
+  of downloading every label folder again.
+- Threads come from `X-GM-THRID` when present, otherwise from
+  `References` / `In-Reply-To` (own code).
+- Sending goes through the outbox with a short undo delay, then SMTP, then an
+  append to Sent unless the server does that itself (Gmail).
+
+## Rendering
+
+Mail HTML is hostile input. Four layers, any one of which is enough to stop
+scripts and tracking:
+
+1. `ammonia` removes scripts, forms, embeds, event handlers and unsafe URL
+   schemes, keeps layout tags, `style` attributes and `<style>` blocks, and
+   rewrites `cid:` images to a local scheme served by the core.
+2. The core wraps the result in a document with a Content-Security-Policy:
+   `default-src 'none'; style-src 'unsafe-inline'; img-src data: shide-cid:`.
+   "Load remote content" re-renders with `https:` added to `img-src`. CSS
+   `url()` and `@import` are covered by the same policy, so the sanitizer does
+   not need to parse CSS.
+3. WKWebView runs with JavaScript off, a non-persistent data store, and a
+   navigation delegate that sends every link to the default browser.
+4. A `WKContentRuleList` blocks all network loads unless the message is allowed.
+
+The sanitizer also reports whether remote content was present, which drives
+the "remote content blocked" note. WebKitGTK honours the same CSP on Linux.
+
+## Bridge
+
+- Commands are `async` Rust functions exported with UniFFI (`archive`,
+  `search`, `send`); they return quickly because they only touch the store and
+  the action queue.
+- Lists are read by query plus window (offset, count), so the UI can virtualise
+  a million-row list.
+- Changes come back through one callback interface, `CoreObserver`, carrying
+  coarse change sets (mailboxes, threads, sync status). The UI re-queries the
+  visible window.
+
+## Testing
+
+- `cargo test --workspace` and `cargo clippy --workspace --all-targets -- -D warnings`.
+- Sync is tested against a scripted in-process IMAP server; optional tests
+  against a real Dovecot are `#[ignore]`d.
+- Sanitizer tests use a corpus of known XSS and tracking payloads.
+- The macOS app gets XCTest UI tests once it exists.
+
+## Build order
+
+1. `shide-model`, `shide-store`, `shide-mime`: ingest a raw message and read it back.
+2. `shide-search`, `shide-embed`, `shide-extract`: ported and wired to the store.
+3. `shide-render`: sanitizer, content policy, Markdown.
+4. `shide-sync`: IMAP download, then actions and SMTP.
+5. `shide-core`, `shide-cli`: sync and search a real account headless.
+6. `shide-ffi` and the SwiftUI app.

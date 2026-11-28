@@ -1,0 +1,30 @@
+//! Keyword index, query language and hybrid search for Shide.
+//!
+//! One Tantivy document per message,
+//! written once; mutable state (mailboxes, flags) is not in the index.
+//!
+//! - [`query`]: parse the user query syntax, including state filters.
+//! - [`build`]: turn a parsed query into Tantivy queries.
+//! - [`expand`]: expand words into index terms (stems, completions, typos).
+//! - [`schema`]: fields, analyzer and document conversion.
+//! - [`index`]: open, write and inspect the index.
+//! - [`semantic`]: background embedding of indexed messages.
+//! - [`search`]: retrieval, allow-list filtering, fusion and hits.
+//! - [`snippet`]: highlighted excerpts.
+
+pub mod build;
+pub mod expand;
+pub mod index;
+pub mod query;
+pub mod schema;
+pub mod search;
+pub mod semantic;
+pub mod snippet;
+
+pub use index::SearchIndex;
+pub use query::{parse_query, Flag, ParsedQuery, StateFilter};
+pub use search::{Hit, MatchKind, SearchMode, SearchOptions, SearchResults, Semantic, SortOrder};
+pub use semantic::embed_missing;
+pub use snippet::Fragment;
+/// Re-exported so dependents use the same Tantivy version.
+pub use tantivy;

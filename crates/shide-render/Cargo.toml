@@ -1,0 +1,12 @@
+[package]
+name = "shide-render"
+description = "Pure rendering: sanitize incoming HTML mail, render outgoing Markdown"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+ammonia = "4"
+pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
+

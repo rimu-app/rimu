@@ -1,0 +1,185 @@
+//! Writing downloaded mail into the store and keeping copies in step with
+//! the server.
+
+use rusqlite::{params, OptionalExtension};
+use shide_model::{DocId, ParsedMessage};
+
+use crate::blobs::ContentHash;
+use crate::db::Store;
+use crate::error::{Result, StoreError};
+use crate::threading::assign_thread;
+use crate::types::{AccountId, Flags, Ingested, Location, MailboxId, ThreadId};
+
+impl Store {
+    /// Store one downloaded message.
+    ///
+    /// Inputs: where the copy sits on the server, the raw bytes and their
+    /// parsed form. The raw file is written first (idempotently), then one
+    /// transaction records the message, its attachments, its thread and the
+    /// copy. If the same bytes are already stored for the account (the
+    /// message sits in another mailbox too), only the copy is recorded.
+    /// Returns the message id, its thread and whether the message is new.
+    pub fn ingest(&self, location: &Location, raw: &[u8], parsed: &ParsedMessage) -> Result<Ingested> {
+        let hash = self.blobs.put(raw)?;
+        self.write(|tx| {
+            let account: i64 = tx
+                .query_row("SELECT account_id FROM mailbox WHERE id = ?1", [location.mailbox.0], |row| row.get(0))
+                .optional()?
+                .ok_or(StoreError::NotFound("mailbox"))?;
+
+            let existing: Option<(i64, i64)> = tx
+                .query_row(
+                    "SELECT id, thread_id FROM message WHERE account_id = ?1 AND content_hash = ?2",
+                    params![account, &hash.0[..]],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .optional()?;
+
+            let (message, thread, is_new) = match existing {
+                Some((message, thread)) => (message, ThreadId(thread), false),
+                None => {
+                    let thread = assign_thread(tx, AccountId(account), parsed)?;
+                    let sender = parsed.from.first();
+                    tx.execute(
+                        "INSERT INTO message (account_id, content_hash, message_id, thread_id, date, subject,
+                                              from_name, from_email, preview, size, has_attachments, has_html)
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+                        params![
+                            account,
+                            &hash.0[..],
+                            parsed.message_id,
+                            thread.0,
+                            parsed.date,
+                            parsed.subject,
+                            sender.and_then(|a| a.name.as_deref()),
+                            sender.and_then(|a| a.email.as_deref()),
+                            parsed.preview,
+                            raw.len() as i64,
+                            parsed.attachments.iter().any(|a| !a.inline),
+                            parsed.has_html,
+                        ],
+                    )?;
+                    let message = tx.last_insert_rowid();
+                    let mut insert = tx.prepare_cached(
+                        "INSERT INTO attachment (message_id, ord, filename, mime, size, content_id, inline)
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                    )?;
+                    for (ord, att) in parsed.attachments.iter().enumerate() {
+                        insert.execute(params![
+                            message,
+                            ord as i64,
+                            att.filename,
+                            att.mime,
+                            att.size as i64,
+                            att.content_id,
+                            att.inline
+                        ])?;
+                    }
+                    (message, thread, true)
+                }
+            };
+
+            tx.execute(
+                "INSERT INTO mailbox_message (mailbox_id, uid, message_id, flags, modseq, date)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+                 ON CONFLICT (mailbox_id, uid) DO UPDATE SET
+                     message_id = excluded.message_id, flags = excluded.flags,
+                     modseq = excluded.modseq, date = excluded.date",
+                params![
+                    location.mailbox.0,
+                    location.uid,
+                    message,
+                    location.flags.0,
+                    location.modseq.map(|v| v as i64),
+                    parsed.date
+                ],
+            )?;
+            Ok(Ingested { doc_id: message as DocId, thread, is_new })
+        })
+    }
+
+    /// Update the flags of one copy.
+    ///
+    /// Inputs: the mailbox, the copy's UID, the new flags and the MODSEQ
+    /// reported with them. Returns the message id, or `None` when the copy is
+    /// not in the store (not downloaded yet).
+    pub fn set_flags(&self, mailbox: MailboxId, uid: u32, flags: Flags, modseq: Option<u64>) -> Result<Option<DocId>> {
+        self.write(|tx| {
+            let message: Option<i64> = tx
+                .query_row(
+                    "UPDATE mailbox_message SET flags = ?3, modseq = coalesce(?4, modseq)
+                     WHERE mailbox_id = ?1 AND uid = ?2 RETURNING message_id",
+                    params![mailbox.0, uid, flags.0, modseq.map(|v| v as i64)],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            Ok(message.map(|id| id as DocId))
+        })
+    }
+
+    /// Forget one copy, after an expunge on the server.
+    ///
+    /// Inputs: the mailbox and the UID. The message itself stays, because a
+    /// move shows up as an expunge here and a new copy elsewhere; call
+    /// [`Store::purge_orphans`] once a sync pass has seen every mailbox.
+    /// Returns the message id, or `None` when the copy was not stored.
+    pub fn remove_copy(&self, mailbox: MailboxId, uid: u32) -> Result<Option<DocId>> {
+        self.write(|tx| {
+            let message: Option<i64> = tx
+                .query_row(
+                    "DELETE FROM mailbox_message WHERE mailbox_id = ?1 AND uid = ?2 RETURNING message_id",
+                    params![mailbox.0, uid],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            Ok(message.map(|id| id as DocId))
+        })
+    }
+
+    /// Delete every message that no longer has a copy in any mailbox.
+    ///
+    /// Removes the rows, empty threads and the raw files. Returns the ids of
+    /// the deleted messages, which the caller must also remove from the
+    /// search indexes.
+    pub fn purge_orphans(&self) -> Result<Vec<DocId>> {
+        let orphans: Vec<(i64, Vec<u8>, i64)> = self.write(|tx| {
+            let mut stmt = tx.prepare(
+                "DELETE FROM message
+                 WHERE NOT EXISTS (SELECT 1 FROM mailbox_message mm WHERE mm.message_id = message.id)
+                 RETURNING id, content_hash, account_id",
+            )?;
+            let rows = stmt
+                .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            drop(stmt);
+            tx.execute(
+                "DELETE FROM thread_ref WHERE thread_id IN
+                     (SELECT id FROM thread WHERE NOT EXISTS (SELECT 1 FROM message m WHERE m.thread_id = thread.id))",
+                [],
+            )?;
+            tx.execute(
+                "DELETE FROM thread WHERE NOT EXISTS (SELECT 1 FROM message m WHERE m.thread_id = thread.id)",
+                [],
+            )?;
+            Ok(rows)
+        })?;
+
+        let mut ids = Vec::with_capacity(orphans.len());
+        for (id, hash, _account) in &orphans {
+            let hash = ContentHash::from_slice(hash)?;
+            // Another account may hold the same bytes; keep the file then.
+            let still_used: bool = self.read(|conn| {
+                Ok(conn.query_row(
+                    "SELECT EXISTS (SELECT 1 FROM message WHERE content_hash = ?1)",
+                    [&hash.0[..]],
+                    |row| row.get(0),
+                )?)
+            })?;
+            if !still_used {
+                self.blobs.remove(&hash)?;
+            }
+            ids.push(*id as DocId);
+        }
+        Ok(ids)
+    }
+}

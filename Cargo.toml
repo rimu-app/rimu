@@ -1,0 +1,29 @@
+[workspace]
+resolver = "2"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+rust-version = "1.85"
+
+[workspace.dependencies]
+shide-model = { path = "crates/shide-model" }
+shide-store = { path = "crates/shide-store" }
+shide-mime = { path = "crates/shide-mime" }
+shide-extract = { path = "crates/shide-extract" }
+shide-embed = { path = "crates/shide-embed" }
+shide-search = { path = "crates/shide-search" }
+shide-render = { path = "crates/shide-render" }
+anyhow = "1"
+thiserror = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+blake3 = "1"
+tracing = "0.1"
+tempfile = "3"
+
+[profile.release]
+debug = 1
+lto = "thin"

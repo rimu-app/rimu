@@ -1,0 +1,344 @@
+//! Translate a [`ParsedQuery`] into a Tantivy query.
+//!
+//! Each word is expanded (see [`crate::expand`]) into concrete terms: the
+//! word itself, same-stem variants (`договорами` → `договор`, `договору`),
+//! completions of the word being typed, and typo corrections. Every expansion
+//! is a BM25-scored term query on the targeted fields, boosted by field and
+//! by expansion weight, so exact matches outrank corrections.
+
+use std::collections::HashMap;
+use std::ops::Bound;
+
+use rust_stemmers::{Algorithm, Stemmer};
+use tantivy::query::{
+    AllQuery, BooleanQuery, BoostQuery, DisjunctionMaxQuery, EmptyQuery, Occur, PhraseQuery, Query, RangeQuery,
+    TermQuery, TermSetQuery,
+};
+use tantivy::schema::{Field, IndexRecordOption};
+use tantivy::Term;
+
+use crate::expand::Expander;
+use crate::query::{Clause, Filters, ParsedQuery, TextField, TextTerm};
+use crate::schema::{tokens, Fields};
+
+/// Fields and boosts for exact matches of a [`TextField`].
+///
+/// Returns the Tantivy fields searched for `field`, each with its boost.
+fn exact_fields(f: &Fields, field: TextField) -> Vec<(Field, f32)> {
+    match field {
+        TextField::Any => vec![
+            (f.subject, 3.0),
+            (f.from, 2.0),
+            (f.to, 1.0),
+            (f.cc, 0.8),
+            (f.body, 1.0),
+            (f.att_names, 1.5),
+            (f.att_text, 0.6),
+        ],
+        TextField::Subject => vec![(f.subject, 1.0)],
+        TextField::Body => vec![(f.body, 1.0)],
+        TextField::From => vec![(f.from, 1.0)],
+        TextField::To => vec![(f.to, 1.0), (f.cc, 1.0)],
+        TextField::Cc => vec![(f.cc, 1.0)],
+        TextField::Attachment => vec![(f.att_names, 1.5), (f.att_text, 1.0)],
+        TextField::Filename => vec![(f.att_names, 1.0)],
+    }
+}
+
+/// Field used for fuzzy/prefix matching of a [`TextField`]: the catch-all for
+/// `Any`, otherwise the targeted fields themselves.
+///
+/// Returns the fields whose term dictionaries are expanded against.
+fn fuzzy_fields(f: &Fields, field: TextField) -> Vec<Field> {
+    match field {
+        TextField::Any => vec![f.all],
+        TextField::Subject
+        | TextField::Body
+        | TextField::From
+        | TextField::To
+        | TextField::Cc
+        | TextField::Attachment
+        | TextField::Filename => exact_fields(f, field).into_iter().map(|(fld, _)| fld).collect(),
+    }
+}
+
+/// Allowed edit distance for a token of `chars` characters.
+///
+/// Returns 0 up to three characters, 1 up to seven, 2 beyond.
+pub fn fuzzy_distance(chars: usize) -> u8 {
+    match chars {
+        0..=3 => 0,
+        4..=7 => 1,
+        _ => 2,
+    }
+}
+
+/// Stem `token` with the Russian stemmer for Cyrillic words, English otherwise.
+///
+/// Returns the stem (possibly equal to `token`).
+pub fn stem(token: &str) -> String {
+    let algo = if token.chars().any(|c| ('\u{0400}'..='\u{04FF}').contains(&c)) {
+        Algorithm::Russian
+    } else {
+        Algorithm::English
+    };
+    Stemmer::create(algo).stem(token).into_owned()
+}
+
+/// Options for query construction.
+#[derive(Debug, Clone, Copy)]
+pub struct BuildOptions {
+    /// Treat the last word as a prefix (search-as-you-type).
+    pub prefix_last: bool,
+}
+
+/// Expanded terms collected while building, mapped to the index of the
+/// query word they came from (used for highlighting).
+pub type HighlightTerms = HashMap<String, usize>;
+
+/// Build the query for one token (a single analyzed word).
+///
+/// `token` is expanded with `expander` against `field`'s dictionaries
+/// (completions only when `is_prefix`); every expansion is recorded in `hl`
+/// under the next query-word index. Returns a [`DisjunctionMaxQuery`] over
+/// all (field, expansion) term queries, boosted by field and weight.
+fn token_query(
+    f: &Fields,
+    field: TextField,
+    token: &str,
+    is_prefix: bool,
+    expander: &Expander<'_>,
+    hl: &mut HighlightTerms,
+) -> Box<dyn Query> {
+    let word_idx = hl.values().copied().max().map_or(0, |m| m + 1);
+    let mut alternatives: Vec<Box<dyn Query>> = Vec::new();
+    for exp in expander.expand(&fuzzy_fields(f, field), token, is_prefix) {
+        for (fld, boost) in exact_fields(f, field) {
+            let tq = TermQuery::new(Term::from_field_text(fld, &exp.term), IndexRecordOption::WithFreqs);
+            alternatives.push(Box::new(BoostQuery::new(Box::new(tq), boost * exp.weight)));
+        }
+        hl.entry(exp.term).or_insert(word_idx);
+    }
+    // Score a word by its best (field, term) match, plus a little for the
+    // others, so a variant appearing in many fields cannot outweigh an exact
+    // match in the subject.
+    Box::new(DisjunctionMaxQuery::with_tie_breaker(alternatives, WORD_TIE_BREAKER))
+}
+
+/// Share of non-best matches added to a word's score.
+const WORD_TIE_BREAKER: f32 = 0.1;
+
+/// Build the query for a phrase: positional match on the fields that store
+/// positions (subject, body, attachment text), exact terms elsewhere.
+///
+/// `toks` are the analyzed words of the phrase. Returns a boolean `Should`
+/// query over the targeted fields.
+fn phrase_query(f: &Fields, field: TextField, toks: &[String]) -> Box<dyn Query> {
+    let mut should: Vec<(Occur, Box<dyn Query>)> = Vec::new();
+    for (fld, boost) in exact_fields(f, field) {
+        let positional = fld == f.subject || fld == f.body || fld == f.att_text;
+        let q: Box<dyn Query> = if positional {
+            Box::new(PhraseQuery::new(toks.iter().map(|t| Term::from_field_text(fld, t)).collect()))
+        } else {
+            let all: Vec<(Occur, Box<dyn Query>)> = toks
+                .iter()
+                .map(|t| {
+                    let tq: Box<dyn Query> =
+                        Box::new(TermQuery::new(Term::from_field_text(fld, t), IndexRecordOption::WithFreqs));
+                    (Occur::Must, tq)
+                })
+                .collect();
+            Box::new(BooleanQuery::new(all))
+        };
+        should.push((Occur::Should, Box::new(BoostQuery::new(q, boost))));
+    }
+    Box::new(BooleanQuery::new(should))
+}
+
+/// Build the query for one text term.
+///
+/// `is_last` marks the last query word (prefix-matched); without an
+/// `expander`, words match exactly (used for exclusions). Highlight terms are
+/// recorded in `hl`. Returns `None` if the term has no indexable tokens.
+fn term_query(
+    f: &Fields,
+    term: &TextTerm,
+    is_last: bool,
+    expander: Option<&Expander<'_>>,
+    hl: &mut HighlightTerms,
+) -> Option<Box<dyn Query>> {
+    let toks = tokens(&term.text);
+    if toks.is_empty() {
+        return None;
+    }
+    if term.phrase && toks.len() > 1 {
+        let base = hl.values().copied().max().map_or(0, |m| m + 1);
+        for (i, t) in toks.iter().enumerate() {
+            hl.entry(t.clone()).or_insert(base + i);
+        }
+        return Some(phrase_query(f, term.field, &toks));
+    }
+    let expander = match expander {
+        Some(e) if !term.phrase => e,
+        _ => {
+            let base = hl.values().copied().max().map_or(0, |m| m + 1);
+            for (i, t) in toks.iter().enumerate() {
+                hl.entry(t.clone()).or_insert(base + i);
+            }
+            return Some(exact_words(f, term.field, &toks));
+        }
+    };
+    let n = toks.len();
+    let must: Vec<(Occur, Box<dyn Query>)> = toks
+        .iter()
+        .enumerate()
+        .map(|(i, t)| (Occur::Must, token_query(f, term.field, t, is_last && i + 1 == n, expander, hl)))
+        .collect();
+    Some(Box::new(BooleanQuery::new(must)))
+}
+
+/// All `toks` must occur exactly in one of the field's fields.
+///
+/// Returns a boolean query with one `Must` clause per token.
+fn exact_words(f: &Fields, field: TextField, toks: &[String]) -> Box<dyn Query> {
+    let must: Vec<(Occur, Box<dyn Query>)> = toks
+        .iter()
+        .map(|t| {
+            let should: Vec<(Occur, Box<dyn Query>)> = exact_fields(f, field)
+                .into_iter()
+                .map(|(fld, _)| {
+                    let tq: Box<dyn Query> =
+                        Box::new(TermQuery::new(Term::from_field_text(fld, t), IndexRecordOption::WithFreqs));
+                    (Occur::Should, tq)
+                })
+                .collect();
+            let q: Box<dyn Query> = Box::new(BooleanQuery::new(should));
+            (Occur::Must, q)
+        })
+        .collect();
+    Box::new(BooleanQuery::new(must))
+}
+
+/// Build the filter-only part (dates, attachments, accounts).
+///
+/// `accounts` are the distinct account values present in the index; the
+/// `account:` substrings are resolved against them (case-insensitively) into
+/// exact terms. Returns clauses to AND with the text query.
+pub fn filter_clauses(f: &Fields, filters: &Filters, accounts: &[String]) -> Vec<(Occur, Box<dyn Query>)> {
+    let mut out: Vec<(Occur, Box<dyn Query>)> = Vec::new();
+    if filters.after.is_some() || filters.before.is_some() {
+        let lo = filters.after.map_or(Bound::Unbounded, |v| Bound::Included(Term::from_field_i64(f.date, v)));
+        let hi = filters.before.map_or(Bound::Unbounded, |v| Bound::Excluded(Term::from_field_i64(f.date, v)));
+        out.push((Occur::Must, Box::new(RangeQuery::new(lo, hi))));
+    }
+    if let Some(has) = filters.has_attachment {
+        let tq = TermQuery::new(Term::from_field_u64(f.has_att, 1), IndexRecordOption::Basic);
+        out.push((if has { Occur::Must } else { Occur::MustNot }, Box::new(tq)));
+    }
+    let keyset = |needles: &[String]| -> Box<dyn Query> {
+        let terms: Vec<Term> = accounts
+            .iter()
+            .filter(|a| {
+                let hay = a.to_lowercase();
+                needles.iter().any(|n| hay.contains(n.as_str()))
+            })
+            .map(|a| Term::from_field_text(f.account, a))
+            .collect();
+        if terms.is_empty() {
+            Box::new(EmptyQuery)
+        } else {
+            Box::new(TermSetQuery::new(terms))
+        }
+    };
+    if !filters.accounts.is_empty() {
+        out.push((Occur::Must, keyset(&filters.accounts)));
+    }
+    if !filters.not_accounts.is_empty() {
+        out.push((Occur::MustNot, keyset(&filters.not_accounts)));
+    }
+    out
+}
+
+/// Wrap clauses into a boolean query; a query of only `MustNot` clauses (or
+/// none) gets an `AllQuery` so it matches something.
+///
+/// Returns the combined query.
+pub fn combine(mut clauses: Vec<(Occur, Box<dyn Query>)>) -> Box<dyn Query> {
+    if !clauses.iter().any(|(o, _)| matches!(o, Occur::Must | Occur::Should)) {
+        clauses.push((Occur::Must, Box::new(AllQuery)));
+    }
+    Box::new(BooleanQuery::new(clauses))
+}
+
+/// Build the full lexical query (text + filters) and the expanded terms to
+/// highlight.
+///
+/// `accounts` are the indexed account values (see [`filter_clauses`]) and
+/// `expander` expands words against the current searcher. Returns `None` when the query has text but none of it is indexable (for
+/// example only punctuation), meaning "no lexical results".
+pub fn build_lexical(
+    f: &Fields,
+    q: &ParsedQuery,
+    accounts: &[String],
+    opts: BuildOptions,
+    expander: &Expander<'_>,
+) -> Option<(Box<dyn Query>, HighlightTerms)> {
+    let mut hl = HighlightTerms::new();
+    let mut clauses = Vec::new();
+    let n = q.must.len();
+    for (i, clause) in q.must.iter().enumerate() {
+        let is_last = opts.prefix_last && i + 1 == n;
+        let sub = match clause {
+            Clause::Term(t) => term_query(f, t, is_last, Some(expander), &mut hl),
+            Clause::Or(ts) => {
+                let alts: Vec<(Occur, Box<dyn Query>)> = ts
+                    .iter()
+                    .filter_map(|t| term_query(f, t, is_last, Some(expander), &mut hl))
+                    .map(|q| (Occur::Should, q))
+                    .collect();
+                (!alts.is_empty()).then(|| Box::new(BooleanQuery::new(alts)) as Box<dyn Query>)
+            }
+        };
+        if let Some(sub) = sub {
+            clauses.push((Occur::Must, sub));
+        }
+    }
+    if q.has_text() && clauses.is_empty() {
+        return None;
+    }
+    clauses.extend(exclusion_clauses(f, q));
+    clauses.extend(filter_clauses(f, &q.filters, accounts));
+    Some((combine(clauses), hl))
+}
+
+/// `MustNot` clauses for the query's exclusions (exact words only).
+///
+/// Returns one clause per indexable excluded term.
+pub fn exclusion_clauses(f: &Fields, q: &ParsedQuery) -> Vec<(Occur, Box<dyn Query>)> {
+    let mut ignored = HighlightTerms::new();
+    q.must_not
+        .iter()
+        .filter_map(|t| term_query(f, t, false, None, &mut ignored))
+        .map(|sub| (Occur::MustNot, sub))
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Edit distance grows with word length.
+    #[test]
+    fn distance_grows_with_length() {
+        assert_eq!(fuzzy_distance(3), 0);
+        assert_eq!(fuzzy_distance(5), 1);
+        assert_eq!(fuzzy_distance(9), 2);
+    }
+
+    /// Russian and English words use their own stemmer.
+    #[test]
+    fn stems_russian_and_english() {
+        assert_eq!(stem("договорами"), "договор");
+        assert_eq!(stem("invoices"), "invoic");
+    }
+}
