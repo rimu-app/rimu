@@ -282,17 +282,34 @@ struct OnboardingChecks: View {
     /// The onboarding model.
     let model: OnboardingModel
 
+    /// What stops the user from continuing while editing, if anything.
+    private var blocker: String? {
+        switch model.step {
+        case .google:
+            return model.googleBlocker
+        case .welcome, .form:
+            return model.connectBlocker
+        }
+    }
+
+    /// The box, or nothing while the form is being filled in. The design
+    /// shows this box for checks in progress and their results only; idle
+    /// "ready" or "enter your address" lines were never part of it. What is
+    /// still missing is the help text of the disabled button instead.
+    @ViewBuilder var body: some View {
+        if case .editing = model.phase {
+            EmptyView()
+        } else {
+            lines
+        }
+    }
+
     /// The lines for the current phase.
-    var body: some View {
+    private var lines: some View {
         VStack(alignment: .leading, spacing: 6) {
             switch model.phase {
             case .editing:
-                switch model.step {
-                case .google:
-                    line(.refresh, model.googleBlocker ?? "Ready to continue on Google's page.", Palette.textTertiary)
-                case .welcome, .form:
-                    line(.refresh, model.connectBlocker ?? "Ready to check the IMAP and SMTP login.", Palette.textTertiary)
-                }
+                line(.alert, blocker ?? "", Palette.textTertiary)
             case .waitingForBrowser:
                 line(.refresh, "Finish signing in in your browser…", Palette.textSecondary)
             case .checking:
