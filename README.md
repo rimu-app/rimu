@@ -22,7 +22,7 @@ Early. The Rust core is being built bottom-up; there is no app yet.
 | `shide-search` | Tantivy index, query language, hybrid ranking | working |
 | `shide-render` | HTML sanitizer, content policy, Markdown to HTML | working |
 | `shide-sync` | IMAP sync, IDLE push for the inbox, replay of queued actions (flags, moves), SMTP sending from the outbox; OAuth to come | started |
-| `shide-core` | Facade: ingest, index, search with folder and flag filters | started (keyword search end to end) |
+| `shide-core` | Facade: ingest, index, keyword and semantic search, actions, sending | working |
 | `shide-cli` | Headless `shide` binary: accounts, sync, search | working |
 | `shide-ffi` | Swift bindings | not started |
 | `apps/macos` | SwiftUI app | not started |
@@ -98,6 +98,14 @@ arrives (IMAP IDLE) until Ctrl-C.
 Where the keychain cannot prompt (a remote shell), add `--password-file` to
 `account add`: the password then goes into a file only you can read, under
 `dev-secrets/` in the data directory. This is for development only.
+
+Semantic search is off by default in the CLI. `--semantic` (or
+`SHIDE_SEMANTIC=1`) switches it on; the first use downloads the embedding
+model, about 120 MB, into the data directory. `shide --semantic embed` then
+embeds the mail already indexed, newest first, and searches run with
+`--semantic` mix in matches by meaning.
+
+Only one `shide` process can use a data directory at a time.
 
 Data lives in `~/Library/Application Support/Shide` (macOS) or
 `~/.local/share/shide`; override with `--data` or `SHIDE_DATA`. Set

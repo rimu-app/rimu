@@ -209,3 +209,35 @@ fn an_inline_image_is_referenced_from_the_html_and_carried_in_the_message() {
     assert!(raw.contains("![Sales](cid:chart1)"), "the text part keeps the Markdown: {raw}");
     assert!(raw.contains("Content-ID: <chart1>"), "{raw}");
 }
+
+#[test]
+fn semantic_search_finds_what_keywords_miss_and_respects_folders() {
+    use shide_embed::{Embedder, HashEmbedder};
+    let dir = tempfile::tempdir().unwrap();
+    let embedder: Box<dyn Embedder> = Box::new(HashEmbedder::new(64));
+    let core = Core::open_with_embedder(dir.path(), embedder).unwrap();
+    let account = core.store().add_account("me@example.com", "Me").unwrap();
+    let inbox = core.store().upsert_mailbox(account, "INBOX", Some(MailboxRole::Inbox)).unwrap();
+    let trash = core.store().upsert_mailbox(account, "Trash", Some(MailboxRole::Trash)).unwrap();
+    let body = "your itinerary for the flight to Oslo departs at noon";
+    core.ingest(&at(inbox, 1, Flags::default()), &raw("1@x", "a@x.io", "Trip", body)).unwrap();
+    core.ingest(&at(trash, 1, Flags::default()), &raw("2@x", "a@x.io", "Trip copy", &format!("{body} again"))).unwrap();
+    core.ingest(&at(inbox, 2, Flags::default()), &raw("3@x", "a@x.io", "Lunch", "pizza on friday")).unwrap();
+    while core.index_pending(10).unwrap() > 0 {}
+
+    // The hash embedder scores shared words, so a query sharing most words
+    // with the body ranks first even though the keyword query alone (all
+    // words required) would not match.
+    let query = "itinerary flight Oslo noon departs zzzunknownword";
+    assert!(subjects(&core, query).is_empty(), "no vectors yet, and keywords alone do not match");
+    assert_eq!(core.embed_pending(None).unwrap(), 3);
+    assert_eq!(core.embed_pending(None).unwrap(), 0);
+    assert_eq!(subjects(&core, query).first().map(String::as_str), Some("Trip"));
+    assert!(!subjects(&core, query).contains(&"Trip copy".to_string()), "Trash stays hidden from semantic hits");
+    assert!(subjects(&core, &format!("{query} in:trash")).contains(&"Trip copy".to_string()));
+
+    // Deleting a message removes its vector.
+    core.store().remove_copy(inbox, 1).unwrap();
+    assert_eq!(core.purge_deleted().unwrap().len(), 1);
+    assert!(!subjects(&core, query).contains(&"Trip".to_string()));
+}

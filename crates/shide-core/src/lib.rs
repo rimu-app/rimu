@@ -11,10 +11,14 @@ mod error;
 mod filters;
 
 use std::path::Path;
+use std::sync::atomic::AtomicBool;
+use std::sync::Mutex;
+use std::time::Instant;
 
+use shide_embed::{Embedder, VectorStore};
 use shide_extract::{extract_text, Limits};
 use shide_model::DocId;
-use shide_search::{parse_query, Fragment, SearchIndex};
+use shide_search::{embed_missing, parse_query, Fragment, SearchIndex};
 use shide_store::{Ingested, Location, MessageSummary, Store};
 
 pub use actions::DEFAULT_UNDO_WINDOW;
@@ -26,6 +30,8 @@ pub use shide_mime::OutgoingAttachment;
 const STORE_DIR: &str = "store";
 /// Directory of the keyword index inside the data directory.
 const INDEX_DIR: &str = "index";
+/// Directory of the vector store inside the data directory.
+const VECTORS_DIR: &str = "vectors";
 
 /// One search result, ready for a list row.
 #[derive(Debug, Clone, PartialEq)]
@@ -53,6 +59,17 @@ pub struct Core {
     store: Store,
     /// Keyword index.
     index: SearchIndex,
+    /// Embedding model and vectors, when semantic search is switched on.
+    semantic: Option<SemanticIndex>,
+}
+
+/// The semantic half of search.
+struct SemanticIndex {
+    /// The embedding model.
+    embedder: Box<dyn Embedder>,
+    /// Vectors by message id; locked for the short time a search or a batch
+    /// of new vectors needs it.
+    vectors: Mutex<VectorStore>,
 }
 
 impl Core {
@@ -67,7 +84,34 @@ impl Core {
         if index.is_fresh() {
             store.reset_indexed()?;
         }
-        Ok(Self { store, index })
+        Ok(Self { store, index, semantic: None })
+    }
+
+    /// Open the core with semantic search switched on.
+    ///
+    /// Inputs: the data directory and the embedding model. Vectors made by a
+    /// different model are discarded by the vector store and rebuilt by
+    /// [`Core::embed_pending`]. Returns the core or the first error.
+    pub fn open_with_embedder(dir: &Path, embedder: Box<dyn Embedder>) -> Result<Self> {
+        let mut core = Self::open(dir)?;
+        let vectors = VectorStore::open(&dir.join(VECTORS_DIR), embedder.model_id(), embedder.dim())
+            .map_err(CoreError::Search)?;
+        core.semantic = Some(SemanticIndex { embedder, vectors: Mutex::new(vectors) });
+        Ok(core)
+    }
+
+    /// Embed indexed messages that have no vectors yet, newest first.
+    ///
+    /// Inputs: an optional deadline after which the pass stops between
+    /// batches, so it can run in short slices beside sync. Only messages
+    /// already in the keyword index are considered. Returns the number of
+    /// messages embedded; zero when semantic search is off or nothing is left.
+    pub fn embed_pending(&self, deadline: Option<Instant>) -> Result<u64> {
+        let Some(semantic) = &self.semantic else { return Ok(0) };
+        let mut vectors = semantic.vectors.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let cancel = AtomicBool::new(false);
+        embed_missing(&self.index, semantic.embedder.as_ref(), &mut vectors, &|_, _| {}, &cancel, deadline)
+            .map_err(CoreError::Search)
     }
 
     /// The local store, for account, mailbox and list queries.
@@ -123,6 +167,13 @@ impl Core {
             for id in &ids {
                 self.index.delete(*id).map_err(CoreError::Search)?;
             }
+            if let Some(semantic) = &self.semantic {
+                let mut vectors = semantic.vectors.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+                for id in &ids {
+                    vectors.remove(*id).map_err(CoreError::Search)?;
+                }
+                vectors.flush().map_err(CoreError::Search)?;
+            }
             self.index.commit().map_err(CoreError::Search)?;
         }
         Ok(ids)
@@ -133,11 +184,17 @@ impl Core {
     /// Inputs: the query in Shide's query language, the number of rows to
     /// return and the number to skip. Folder and flag filters are resolved by
     /// the store; Trash and Junk are hidden unless the query names a mailbox
-    /// or says `in:all`. Returns one page of results, best first.
+    /// or says `in:all`. With semantic search on, messages that match by
+    /// meaning are fused into the ranking. Returns one page of results, best
+    /// first.
     pub fn search(&self, query: &str, limit: usize, offset: usize) -> Result<SearchPage> {
         let parsed = parse_query(query);
         let allow = filters::allow_list(&self.store, &parsed.state_filters)?;
-        let results = self.index.search(&parsed, allow.as_ref(), None, limit, offset).map_err(CoreError::Search)?;
+        let vectors =
+            self.semantic.as_ref().map(|s| (s, s.vectors.lock().unwrap_or_else(|poisoned| poisoned.into_inner())));
+        let semantic = vectors.as_ref().map(|(s, guard)| (s.embedder.as_ref(), &**guard));
+        let results = self.index.search(&parsed, allow.as_ref(), semantic, limit, offset).map_err(CoreError::Search)?;
+        drop(vectors);
 
         let ids: Vec<DocId> = results.hits.iter().map(|hit| hit.doc_id).collect();
         let mut summaries = self.store.summaries(&ids)?.into_iter().peekable();

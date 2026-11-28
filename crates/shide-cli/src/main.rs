@@ -16,12 +16,17 @@ use std::time::{Duration, Instant};
 use anyhow::{bail, Context};
 use clap::{Parser, Subcommand};
 use shide_core::{Core, Draft, OutgoingAttachment};
+use shide_embed::FastEmbedder;
 use shide_model::Address;
 use shide_store::{Account, Flags, MailboxId, MailboxRole};
 use shide_sync::{
     connect_smtp, connect_tls, login, send_due, sync_account, watch_mailbox, ImapServer, SmtpServer, SyncReport,
 };
 
+/// Directory of downloaded embedding models inside the data directory.
+const MODELS_DIR: &str = "models";
+/// How long one embedding slice runs before progress is printed.
+const EMBED_SLICE: Duration = Duration::from_secs(20);
 /// Messages indexed per batch after a sync.
 const INDEX_BATCH: usize = 500;
 
@@ -32,6 +37,10 @@ struct Cli {
     /// Data directory (default: the platform's application data folder).
     #[arg(long, env = "SHIDE_DATA", global = true)]
     data: Option<PathBuf>,
+    /// Switch on semantic search. The first use downloads the embedding
+    /// model (multilingual-e5-small, about 120 MB) into the data directory.
+    #[arg(long, env = "SHIDE_SEMANTIC", global = true)]
+    semantic: bool,
     /// What to do.
     #[command(subcommand)]
     command: Command,
@@ -108,6 +117,8 @@ enum Command {
     },
     /// Show mail waiting in the outbox.
     Outbox,
+    /// Embed indexed mail for semantic search, newest first (needs --semantic).
+    Embed,
     /// Search local mail.
     Search {
         /// The query, e.g. 'from:anna invoce in:inbox'.
@@ -181,7 +192,13 @@ fn main() -> anyhow::Result<()> {
     let cli = Cli::parse();
     let dir = paths::data_dir(cli.data)?;
     let dir = dir.as_path();
-    let core = Core::open(dir).with_context(|| format!("could not open the data directory {}", dir.display()))?;
+    let core = if cli.semantic {
+        let embedder = FastEmbedder::new(&dir.join(MODELS_DIR)).context("could not load the embedding model")?;
+        Core::open_with_embedder(dir, Box::new(embedder))
+    } else {
+        Core::open(dir)
+    }
+    .with_context(|| format!("could not open the data directory {}", dir.display()))?;
     match cli.command {
         Command::Account(AccountCommand::Add { email, host, port, name, smtp_host, smtp_port, password_file }) => {
             let smtp_host = smtp_host.unwrap_or_else(|| default_smtp_host(&host));
@@ -211,6 +228,7 @@ fn main() -> anyhow::Result<()> {
             Ok(())
         }
         Command::Outbox => show_outbox(&core),
+        Command::Embed => embed(&core),
         Command::Mark { what, id, mailbox } => mark(&core, what, id, &mailbox),
         Command::Move { id, to, mailbox } => move_message(&core, id, &to, &mailbox),
         Command::Search { query, limit } => search(&core, &query, limit),
@@ -403,6 +421,27 @@ async fn sync_one(core: &Core, data_dir: &Path, account: &Account) -> anyhow::Re
         report.unparseable,
         started.elapsed()
     );
+    Ok(())
+}
+
+/// Embed everything that has no vectors yet, printing progress.
+///
+/// Input: the core. Runs in slices until nothing is left. Returns an error
+/// if embedding fails; does nothing when semantic search is off.
+fn embed(core: &Core) -> anyhow::Result<()> {
+    let started = Instant::now();
+    let mut total = 0;
+    loop {
+        let done = core.embed_pending(Some(Instant::now() + EMBED_SLICE))?;
+        if done == 0 {
+            break;
+        }
+        total += done;
+        println!("Embedded {total} messages ({:.0?})", started.elapsed());
+    }
+    if total == 0 {
+        println!("Nothing to embed (is --semantic on?).");
+    }
     Ok(())
 }
 

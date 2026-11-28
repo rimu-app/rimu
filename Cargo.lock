@@ -4014,6 +4014,7 @@ dependencies = [
  "keyring",
  "rpassword",
  "shide-core",
+ "shide-embed",
  "shide-model",
  "shide-store",
  "shide-sync",
@@ -4028,6 +4029,7 @@ name = "shide-core"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "shide-embed",
  "shide-extract",
  "shide-mime",
  "shide-model",
