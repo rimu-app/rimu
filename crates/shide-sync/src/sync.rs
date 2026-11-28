@@ -70,7 +70,7 @@ pub async fn sync_account<S: ImapStream>(
 /// Inputs: the core, the mailbox's store id and server name, the session and
 /// the report to add to. Returns an error on any server or store failure;
 /// work done before the failure is kept.
-async fn sync_mailbox<S: ImapStream>(
+pub(crate) async fn sync_mailbox<S: ImapStream>(
     core: &Core,
     mailbox: MailboxId,
     name: &str,

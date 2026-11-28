@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 use fake_imap::{FakeMailbox, FakeMessage, Mailboxes};
 use shide_core::Core;
 use shide_store::{AccountId, Flags, MailboxRole};
-use shide_sync::{login, sync_account, SyncError, SyncReport};
+use shide_sync::{login, sync_account, watch_mailbox, SyncError, SyncReport};
 use tokio::net::TcpStream;
 
 /// Password the fake server accepts.
@@ -181,6 +181,35 @@ async fn an_unchanged_highestmodseq_skips_the_mailbox() {
 
     state.lock().unwrap().get_mut("INBOX").unwrap().highestmodseq = Some(11);
     assert_eq!(sync(&core, account, addr).await.flag_changes, 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn watching_the_inbox_picks_up_new_mail_pushed_by_the_server() {
+    let state = server_state();
+    let addr = fake_imap::start(state.clone(), PASSWORD).await;
+    let (_dir, core, account) = core();
+    let stream = TcpStream::connect(addr).await.unwrap();
+    let session = login(stream, "me@example.com", PASSWORD).await.unwrap();
+
+    let (reports, mut seen) = tokio::sync::mpsc::unbounded_channel();
+    let stop = tokio::sync::Notify::new();
+    let watch = watch_mailbox(&core, account, "INBOX", session, |report| reports.send(*report).unwrap(), &stop);
+    let driver = async {
+        // The watch syncs once on start...
+        assert_eq!(seen.recv().await.unwrap().downloaded, 2);
+        // ...then idles until the server announces new mail.
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        state.lock().unwrap().get_mut("INBOX").unwrap().messages.insert(3, message("", raw("9@x", "Pushed", "Hi.")));
+        fake_imap::NEW_MAIL.notify_waiters();
+        assert_eq!(seen.recv().await.unwrap().downloaded, 1);
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        stop.notify_one();
+    };
+    let (session, ()) = tokio::time::timeout(std::time::Duration::from_secs(10), async { tokio::join!(watch, driver) })
+        .await
+        .expect("watch did not finish in time");
+    session.unwrap().logout().await.unwrap();
+    assert_eq!(found(&core, "pushed"), vec!["Pushed"]);
 }
 
 #[tokio::test(flavor = "multi_thread")]

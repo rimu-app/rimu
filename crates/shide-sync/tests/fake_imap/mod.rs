@@ -1,7 +1,7 @@
 //! A tiny scripted IMAP server for tests.
 //!
 //! It understands exactly the commands the sync engine sends: LOGIN, LIST,
-//! EXAMINE, UID SEARCH ALL, UID FETCH and LOGOUT. Mailbox contents live in a
+//! EXAMINE, UID SEARCH ALL, UID FETCH, IDLE and LOGOUT. Mailbox contents live in a
 //! shared [`Mailboxes`] map that tests change between sync passes.
 
 use std::collections::BTreeMap;
@@ -32,6 +32,9 @@ pub struct FakeMailbox {
     /// Messages by UID.
     pub messages: BTreeMap<u32, FakeMessage>,
 }
+
+/// Wakes every idling connection, as a real server does when mail arrives.
+pub static NEW_MAIL: tokio::sync::Notify = tokio::sync::Notify::const_new();
 
 /// Shared server state: mailboxes by name.
 pub type Mailboxes = Arc<Mutex<BTreeMap<String, FakeMailbox>>>;
@@ -110,6 +113,21 @@ async fn serve(socket: TcpStream, mailboxes: Mailboxes, password: &'static str) 
                 out.extend(b")\r\n");
             }
             "OK FETCH done".to_string()
+        } else if upper == "IDLE" {
+            write.write_all(b"+ idling\r\n").await.unwrap();
+            loop {
+                tokio::select! {
+                    _ = NEW_MAIL.notified() => {
+                        let count = mailboxes.lock().unwrap()[selected.as_ref().unwrap()].messages.len();
+                        write.write_all(format!("* {count} EXISTS\r\n").as_bytes()).await.unwrap();
+                    }
+                    line = lines.next_line() => {
+                        assert_eq!(line.unwrap().as_deref(), Some("DONE"));
+                        break;
+                    }
+                }
+            }
+            "OK IDLE terminated".to_string()
         } else if upper == "LOGOUT" {
             out.extend(b"* BYE bye\r\n");
             "OK LOGOUT done".to_string()

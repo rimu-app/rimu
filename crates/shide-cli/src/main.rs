@@ -16,7 +16,7 @@ use anyhow::{bail, Context};
 use clap::{Parser, Subcommand};
 use shide_core::Core;
 use shide_store::Account;
-use shide_sync::{connect_tls, login, sync_account, ImapServer};
+use shide_sync::{connect_tls, login, sync_account, watch_mailbox, ImapServer, SyncReport};
 
 /// Messages indexed per batch after a sync.
 const INDEX_BATCH: usize = 500;
@@ -41,6 +41,13 @@ enum Command {
     Account(AccountCommand),
     /// Download mail for every account, then index it.
     Sync,
+    /// Sync, then stay connected and fetch new inbox mail as it arrives
+    /// (IMAP IDLE) until Ctrl-C. Watches the first account, or the one named.
+    Watch {
+        /// E-mail address of the account to watch.
+        #[arg(long)]
+        account: Option<String>,
+    },
     /// Search local mail.
     Search {
         /// The query, e.g. 'from:anna invoce in:inbox'.
@@ -94,6 +101,10 @@ fn main() -> anyhow::Result<()> {
         }
         Command::Account(AccountCommand::List) => list_accounts(&core),
         Command::Sync => tokio::runtime::Builder::new_multi_thread().enable_all().build()?.block_on(sync(&core, dir)),
+        Command::Watch { account } => tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()?
+            .block_on(watch(&core, dir, account.as_deref())),
         Command::Search { query, limit } => search(&core, &query, limit),
     }
 }
@@ -166,20 +177,74 @@ async fn sync(core: &Core, data_dir: &Path) -> anyhow::Result<()> {
         }
     }
     let started = Instant::now();
-    let mut indexed = 0;
-    loop {
-        let n = tokio::task::block_in_place(|| core.index_pending(INDEX_BATCH))?;
-        if n == 0 {
-            break;
-        }
-        indexed += n;
-    }
+    let indexed = index_all(core)?;
     if indexed > 0 {
         println!("Indexed {indexed} messages in {:.1?}.", started.elapsed());
     }
     if failures > 0 {
         bail!("{failures} account(s) failed to sync");
     }
+    Ok(())
+}
+
+/// Index everything that is waiting for the keyword index.
+///
+/// Input: the core. Returns the number of messages indexed.
+fn index_all(core: &Core) -> anyhow::Result<usize> {
+    let mut indexed = 0;
+    loop {
+        let n = tokio::task::block_in_place(|| core.index_pending(INDEX_BATCH))?;
+        if n == 0 {
+            return Ok(indexed);
+        }
+        indexed += n;
+    }
+}
+
+/// Sync one account fully, then watch its inbox until Ctrl-C.
+///
+/// Inputs: the core, the data directory and the e-mail address of the account
+/// to watch (the first account when `None`). Returns an error when the
+/// account is unknown or the connection fails.
+async fn watch(core: &Core, data_dir: &Path, email: Option<&str>) -> anyhow::Result<()> {
+    let accounts = core.store().accounts()?;
+    let account = match email {
+        Some(email) => {
+            accounts.into_iter().find(|a| a.email == email).with_context(|| format!("no account {email}"))?
+        }
+        None => accounts.into_iter().next().context("no accounts; run `shide account add` first")?,
+    };
+    let Some((host, port)) = account.imap.clone() else { bail!("no IMAP server configured") };
+    let password = secrets::load_password(data_dir, &account.email)?;
+    let stream = connect_tls(&ImapServer { host, port }).await?;
+    let mut session = login(stream, &account.email, &password).await?;
+    let report = sync_account(core, account.id, &mut session).await?;
+    index_all(core)?;
+    println!("{}: synced ({} downloaded). Watching INBOX; press Ctrl-C to stop.", account.email, report.downloaded);
+
+    let stop = tokio::sync::Notify::new();
+    let on_sync = |report: &SyncReport| {
+        if report.downloaded + report.flag_changes + report.removed_copies == 0 {
+            return;
+        }
+        match index_all(core) {
+            Ok(_) => println!(
+                "INBOX: {} new, {} flag changes, {} removed",
+                report.downloaded, report.flag_changes, report.removed_copies
+            ),
+            Err(e) => eprintln!("indexing failed: {e:#}"),
+        }
+    };
+    let watching = watch_mailbox(core, account.id, "INBOX", session, on_sync, &stop);
+    let interrupt = async {
+        // If Ctrl-C cannot be observed, keep watching until the process is killed.
+        if tokio::signal::ctrl_c().await.is_ok() {
+            stop.notify_one();
+        }
+    };
+    let (session, ()) = tokio::join!(watching, interrupt);
+    // A failed LOGOUT loses nothing: everything is already stored.
+    let _ = session?.logout().await;
     Ok(())
 }
 

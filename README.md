@@ -21,7 +21,7 @@ Early. The Rust core is being built bottom-up; there is no app yet.
 | `shide-embed` | Embedding model and vector store | working |
 | `shide-search` | Tantivy index, query language, hybrid ranking | working |
 | `shide-render` | HTML sanitizer, content policy, Markdown to HTML | working |
-| `shide-sync` | IMAP sync (full read-only pass); SMTP, OAuth, IDLE to come | started |
+| `shide-sync` | IMAP sync (full read-only pass, IDLE push for the inbox); SMTP and OAuth to come | started |
 | `shide-core` | Facade: ingest, index, search with folder and flag filters | started (keyword search end to end) |
 | `shide-cli` | Headless `shide` binary: accounts, sync, search | working |
 | `shide-ffi` | Swift bindings | not started |
@@ -67,6 +67,9 @@ own files. Then:
 ```bash
 ./target/release/shide search 'invoce is:unread'
 ```
+
+`shide watch` syncs, then stays connected and fetches new inbox mail as it
+arrives (IMAP IDLE) until Ctrl-C.
 
 Where the keychain cannot prompt (a remote shell), add `--password-file` to
 `account add`: the password then goes into a file only you can read, under
