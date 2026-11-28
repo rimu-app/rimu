@@ -103,13 +103,16 @@ impl Store {
         })
     }
 
-    /// Every copy stored for a mailbox, as `(uid, flags)` in ascending UID order.
+    /// Every server-confirmed copy stored for a mailbox, as `(uid, flags)` in
+    /// ascending UID order.
     ///
     /// Input: the mailbox. Sync compares this with the server's UID list.
+    /// Placeholder copies of moves still in the action queue are left out.
     pub fn mailbox_copies(&self, mailbox: MailboxId) -> Result<Vec<(u32, Flags)>> {
         self.read(|conn| {
-            let mut stmt =
-                conn.prepare_cached("SELECT uid, flags FROM mailbox_message WHERE mailbox_id = ?1 ORDER BY uid")?;
+            let mut stmt = conn.prepare_cached(
+                "SELECT uid, flags FROM mailbox_message WHERE mailbox_id = ?1 AND uid > 0 ORDER BY uid",
+            )?;
             let rows = stmt
                 .query_map([mailbox.0], |row| Ok((row.get(0)?, Flags(row.get(1)?))))?
                 .collect::<rusqlite::Result<Vec<_>>>()?;

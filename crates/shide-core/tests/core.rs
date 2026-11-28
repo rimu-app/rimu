@@ -1,6 +1,8 @@
 //! End-to-end tests: ingest raw mail, index it, search it.
 
-use shide_core::{Core, CoreError};
+use std::time::Duration;
+
+use shide_core::{Core, CoreError, DEFAULT_UNDO_WINDOW};
 use shide_store::{Flags, Location, MailboxId, MailboxRole};
 
 /// Build a small raw message.
@@ -109,4 +111,39 @@ fn a_lost_index_is_rebuilt_from_the_store() {
 fn garbage_is_rejected() {
     let (_dir, core, inbox, ..) = fixture();
     assert!(matches!(core.ingest(&at(inbox, 9, Flags::default()), b""), Err(CoreError::NotAMessage)));
+}
+
+#[test]
+fn actions_update_lists_and_search_at_once_and_can_be_undone() {
+    let (_dir, core, inbox, archive, trash) = fixture();
+    let invoice = core
+        .store()
+        .list_mailbox(inbox, 0, 10)
+        .unwrap()
+        .into_iter()
+        .find(|m| m.subject.starts_with("Invoice"))
+        .unwrap();
+
+    let read =
+        core.set_flags(inbox, invoice.doc_id, Flags::SEEN, Flags::default(), DEFAULT_UNDO_WINDOW).unwrap().unwrap();
+    assert!(subjects(&core, "is:unread").is_empty());
+    assert!(core.undo(read).unwrap());
+    assert_eq!(subjects(&core, "is:unread"), vec!["Invoice for November"]);
+
+    let archived = core.move_to_role(inbox, invoice.doc_id, MailboxRole::Archive, Duration::ZERO).unwrap();
+    assert_eq!(subject_set(&core, "invoice in:archive").len(), 2);
+    assert!(subjects(&core, "invoice in:inbox").is_empty());
+    assert!(core.undo(archived).unwrap());
+    assert!(!core.undo(archived).unwrap());
+
+    core.move_to(inbox, invoice.doc_id, trash, Duration::ZERO).unwrap();
+    assert_eq!(subjects(&core, "invoice"), vec!["Old invoice"], "deleted mail leaves default search");
+    assert_eq!(core.store().list_mailbox(archive, 0, 10).unwrap().len(), 1);
+}
+
+#[test]
+fn a_missing_role_is_reported() {
+    let (_dir, core, inbox, ..) = fixture();
+    let err = core.move_to_role(inbox, 1, MailboxRole::Junk, Duration::ZERO);
+    assert!(matches!(err, Err(CoreError::NoSuchRole("junk"))), "{err:?}");
 }

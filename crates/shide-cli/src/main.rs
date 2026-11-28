@@ -10,12 +10,12 @@ mod paths;
 mod secrets;
 
 use std::path::{Path, PathBuf};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use anyhow::{bail, Context};
 use clap::{Parser, Subcommand};
 use shide_core::Core;
-use shide_store::Account;
+use shide_store::{Account, Flags, MailboxId, MailboxRole};
 use shide_sync::{connect_tls, login, sync_account, watch_mailbox, ImapServer, SyncReport};
 
 /// Messages indexed per batch after a sync.
@@ -48,6 +48,28 @@ enum Command {
         #[arg(long)]
         account: Option<String>,
     },
+    /// Mark a message read, unread, starred or unstarred. Sent on the next sync.
+    Mark {
+        /// What to set.
+        #[arg(value_enum)]
+        what: MarkKind,
+        /// Message id, as printed by `shide search`.
+        id: u64,
+        /// Mailbox the message is in (name fragment or role).
+        #[arg(long = "in", default_value = "inbox")]
+        mailbox: String,
+    },
+    /// Move a message: `archive`, `trash`, `junk`, `inbox`, or a mailbox name.
+    /// Sent on the next sync.
+    Move {
+        /// Message id, as printed by `shide search`.
+        id: u64,
+        /// Destination: a role or a mailbox name fragment.
+        to: String,
+        /// Mailbox the message is in (name fragment or role).
+        #[arg(long = "in", default_value = "inbox")]
+        mailbox: String,
+    },
     /// Search local mail.
     Search {
         /// The query, e.g. 'from:anna invoce in:inbox'.
@@ -56,6 +78,19 @@ enum Command {
         #[arg(long, default_value_t = 20)]
         limit: usize,
     },
+}
+
+/// What `shide mark` sets.
+#[derive(Debug, Clone, Copy, clap::ValueEnum)]
+enum MarkKind {
+    /// Mark as read.
+    Read,
+    /// Mark as unread.
+    Unread,
+    /// Add a star.
+    Star,
+    /// Remove the star.
+    Unstar,
 }
 
 /// Account commands.
@@ -105,6 +140,8 @@ fn main() -> anyhow::Result<()> {
             .enable_all()
             .build()?
             .block_on(watch(&core, dir, account.as_deref())),
+        Command::Mark { what, id, mailbox } => mark(&core, what, id, &mailbox),
+        Command::Move { id, to, mailbox } => move_message(&core, id, &to, &mailbox),
         Command::Search { query, limit } => search(&core, &query, limit),
     }
 }
@@ -263,8 +300,10 @@ async fn sync_one(core: &Core, data_dir: &Path, account: &Account) -> anyhow::Re
     // A failed LOGOUT loses nothing: the sync is already stored.
     let _ = session.logout().await;
     println!(
-        "{}: {} mailboxes, {} downloaded ({} new), {} flag changes, {} removed, {} deleted, {} unparseable, in {:.1?}",
+        "{}: {} actions sent ({} refused), {} mailboxes, {} downloaded ({} new), {} flag changes, {} removed, {} deleted, {} unparseable, in {:.1?}",
         account.email,
+        report.actions_applied,
+        report.actions_rejected,
         report.mailboxes,
         report.downloaded,
         report.new_messages,
@@ -274,6 +313,64 @@ async fn sync_one(core: &Core, data_dir: &Path, account: &Account) -> anyhow::Re
         report.unparseable,
         started.elapsed()
     );
+    Ok(())
+}
+
+/// Find the one mailbox a name fragment or role refers to.
+///
+/// Inputs: the core and the fragment. Returns the mailbox id, or an error
+/// when nothing or more than one mailbox matches.
+fn resolve_mailbox(core: &Core, fragment: &str) -> anyhow::Result<MailboxId> {
+    let matches = core.store().mailboxes_matching(fragment)?;
+    match matches.as_slice() {
+        [one] => Ok(*one),
+        [] => bail!("no mailbox matches {fragment:?}"),
+        [_, _, ..] => {
+            // Prefer an exact role or name over fragments ("inbox" also matches "Inbox/Old").
+            for id in &matches {
+                let mailbox = core.store().mailbox(*id)?;
+                if mailbox.role.is_some_and(|r| r.as_str() == fragment) || mailbox.name.eq_ignore_ascii_case(fragment) {
+                    return Ok(*id);
+                }
+            }
+            bail!("{fragment:?} matches several mailboxes; be more specific")
+        }
+    }
+}
+
+/// Change a flag on a message and queue the change.
+///
+/// Inputs: the core, what to set, the message id and its mailbox. Returns an
+/// error if the message is not in that mailbox.
+fn mark(core: &Core, what: MarkKind, id: u64, mailbox: &str) -> anyhow::Result<()> {
+    let mailbox = resolve_mailbox(core, mailbox)?;
+    let none = Flags::default();
+    let (add, remove) = match what {
+        MarkKind::Read => (Flags::SEEN, none),
+        MarkKind::Unread => (none, Flags::SEEN),
+        MarkKind::Star => (Flags::FLAGGED, none),
+        MarkKind::Unstar => (none, Flags::FLAGGED),
+    };
+    match core.set_flags(mailbox, id, add, remove, Duration::ZERO)? {
+        Some(_) => println!("Done locally; `shide sync` sends it to the server."),
+        None => println!("Nothing to change."),
+    }
+    Ok(())
+}
+
+/// Move a message and queue the move.
+///
+/// Inputs: the core, the message id, the destination (a role name or a
+/// mailbox name fragment) and the source mailbox. Returns an error if either
+/// mailbox cannot be found.
+fn move_message(core: &Core, id: u64, to: &str, mailbox: &str) -> anyhow::Result<()> {
+    let mailbox = resolve_mailbox(core, mailbox)?;
+    match MailboxRole::parse(&to.to_lowercase()) {
+        Ok(role) => core.move_to_role(mailbox, id, role, Duration::ZERO)?,
+        // Not a role name: treat it as a mailbox name.
+        Err(_) => core.move_to(mailbox, id, resolve_mailbox(core, to)?, Duration::ZERO)?,
+    };
+    println!("Moved locally; `shide sync` sends it to the server.");
     Ok(())
 }
 
@@ -289,9 +386,9 @@ fn search(core: &Core, query: &str, limit: usize) -> anyhow::Result<()> {
         let from = row.summary.from_name.as_deref().or(row.summary.from_email.as_deref()).unwrap_or("");
         let snippet: String =
             row.snippet.iter().map(|f| if f.hl { format!("[{}]", f.text) } else { f.text.clone() }).collect();
-        println!("{:<24.24}  {}", from, row.summary.subject);
+        println!("{:>6}  {:<24.24}  {}", row.summary.doc_id, from, row.summary.subject);
         if !snippet.trim().is_empty() {
-            println!("{:<24}  {}", "", snippet.trim());
+            println!("{:>6}  {:<24}  {}", "", "", snippet.trim());
         }
     }
     println!("{} of {} results in {took:.1?}", page.rows.len(), page.total);

@@ -5,12 +5,14 @@
 //! IDLE ([`watch_mailbox`]); QRESYNC,
 //! server-side actions and SMTP follow. See `docs/architecture.md`.
 
+mod actions;
 mod connect;
 mod error;
 mod roles;
 mod sync;
 mod watch;
 
+pub use actions::{flush_actions, FlushReport};
 pub use connect::{connect_tls, login, ImapServer, ImapStream};
 pub use error::{Result, SyncError};
 pub use sync::{sync_account, SyncReport};

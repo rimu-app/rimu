@@ -11,6 +11,9 @@ pub enum CoreError {
     /// The search index failed.
     #[error("search index error: {0}")]
     Search(#[source] anyhow::Error),
+    /// The account has no mailbox for the requested purpose.
+    #[error("the account has no {0} mailbox")]
+    NoSuchRole(&'static str),
     /// Downloaded bytes could not be parsed as a message.
     #[error("not a mail message")]
     NotAMessage,

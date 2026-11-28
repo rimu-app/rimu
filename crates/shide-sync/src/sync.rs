@@ -12,6 +12,7 @@ use futures_util::TryStreamExt;
 use shide_core::Core;
 use shide_store::{AccountId, Flags, Location, MailboxId, SyncCursor};
 
+use crate::actions::flush_actions;
 use crate::connect::ImapStream;
 use crate::error::{Result, SyncError};
 use crate::roles::classify;
@@ -36,13 +37,17 @@ pub struct SyncReport {
     pub deleted_messages: usize,
     /// Messages the server returned that could not be parsed.
     pub unparseable: usize,
+    /// Queued user actions the server accepted.
+    pub actions_applied: usize,
+    /// Queued user actions the server refused (rolled back locally).
+    pub actions_rejected: usize,
 }
 
 /// Sync every mailbox of an account once.
 ///
 /// Inputs: the core to write into, the account the session belongs to and an
-/// authenticated session. Mailboxes are opened read-only, so nothing changes
-/// on the server. Messages that lost their last copy are deleted at the end
+/// authenticated session. Queued user actions that are due are sent first;
+/// the download itself opens mailboxes read-only. Messages that lost their last copy are deleted at the end
 /// of the pass, which lets a move between mailboxes keep the stored message.
 /// Returns a report of what changed.
 pub async fn sync_account<S: ImapStream>(
@@ -51,6 +56,10 @@ pub async fn sync_account<S: ImapStream>(
     session: &mut Session<S>,
 ) -> Result<SyncReport> {
     let mut report = SyncReport::default();
+    // Local changes go up first, so the download below sees their result.
+    let flushed = flush_actions(core, account, session, unix_now()).await?;
+    report.actions_applied = flushed.applied;
+    report.actions_rejected = flushed.rejected;
     let names: Vec<_> = session.list(Some(""), Some("*")).await?.try_collect().await?;
     for name in &names {
         let listing = classify(name.name(), name.attributes());
@@ -85,17 +94,19 @@ pub(crate) async fn sync_mailbox<S: ImapStream>(
         blocking(|| core.store().reset_mailbox(mailbox))?;
     }
 
+    // Copies with a queued action keep their local state until it is sent.
+    let pending = blocking(|| core.store().pending_uids(mailbox))?;
     let local: HashMap<u32, Flags> = blocking(|| core.store().mailbox_copies(mailbox))?.into_iter().collect();
     let cursor =
         SyncCursor { uidvalidity: status.uid_validity, uidnext: status.uid_next, highestmodseq: status.highest_modseq };
     let stored_cursor =
         SyncCursor { uidvalidity: stored.uidvalidity, uidnext: stored.uidnext, highestmodseq: stored.highestmodseq };
-    if is_unchanged(&stored_cursor, &cursor, status.exists, local.len()) {
+    if pending.is_empty() && is_unchanged(&stored_cursor, &cursor, status.exists, local.len()) {
         return Ok(());
     }
     let server: HashSet<u32> = if status.exists == 0 { HashSet::new() } else { session.uid_search("ALL").await? };
 
-    for uid in local.keys().filter(|uid| !server.contains(uid)) {
+    for uid in local.keys().filter(|uid| !server.contains(uid) && !pending.contains(uid)) {
         blocking(|| core.store().remove_copy(mailbox, *uid))?;
         report.removed_copies += 1;
     }
@@ -106,14 +117,15 @@ pub(crate) async fn sync_mailbox<S: ImapStream>(
         for fetch in &fetches {
             let Some(uid) = fetch.uid else { continue };
             let flags = flags_of(fetch);
-            if local.get(&uid).is_some_and(|old| *old != flags) {
+            if !pending.contains(&uid) && local.get(&uid).is_some_and(|old| *old != flags) {
                 blocking(|| core.store().set_flags(mailbox, uid, flags, fetch.modseq))?;
                 report.flag_changes += 1;
             }
         }
     }
 
-    let mut missing: Vec<u32> = server.iter().copied().filter(|uid| !local.contains_key(uid)).collect();
+    let mut missing: Vec<u32> =
+        server.iter().copied().filter(|uid| !local.contains_key(uid) && !pending.contains(uid)).collect();
     missing.sort_unstable_by(|a, b| b.cmp(a));
     for batch in missing.chunks(FETCH_BATCH) {
         let set = batch.iter().map(u32::to_string).collect::<Vec<_>>().join(",");
@@ -132,7 +144,11 @@ pub(crate) async fn sync_mailbox<S: ImapStream>(
                     tracing::warn!(mailbox = name, uid, "skipping unparseable message");
                     report.unparseable += 1;
                 }
-                Err(e @ (shide_core::CoreError::Store(_) | shide_core::CoreError::Search(_))) => return Err(e.into()),
+                Err(
+                    e @ (shide_core::CoreError::Store(_)
+                    | shide_core::CoreError::Search(_)
+                    | shide_core::CoreError::NoSuchRole(_)),
+                ) => return Err(e.into()),
             }
         }
     }
@@ -173,6 +189,13 @@ fn flags_of(fetch: &Fetch) -> Flags {
         };
     }
     flags
+}
+
+/// The current time as Unix seconds.
+///
+/// Returns zero if the system clock is set before 1970.
+pub(crate) fn unix_now() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)
 }
 
 /// Run a blocking store or core call from async code.

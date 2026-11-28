@@ -5,6 +5,7 @@
 //! [`Core::index_pending`], and is found again through [`Core::search`]. The
 //! UI and the sync engine talk to this crate, never to the parts directly.
 
+mod actions;
 mod error;
 mod filters;
 
@@ -15,6 +16,7 @@ use shide_model::DocId;
 use shide_search::{parse_query, Fragment, SearchIndex};
 use shide_store::{Ingested, Location, MessageSummary, Store};
 
+pub use actions::DEFAULT_UNDO_WINDOW;
 pub use error::{CoreError, Result};
 
 /// Directory of the store inside the data directory.

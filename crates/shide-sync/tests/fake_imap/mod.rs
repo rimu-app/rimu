@@ -1,7 +1,8 @@
 //! A tiny scripted IMAP server for tests.
 //!
 //! It understands exactly the commands the sync engine sends: LOGIN, LIST,
-//! EXAMINE, UID SEARCH ALL, UID FETCH, IDLE and LOGOUT. Mailbox contents live in a
+//! EXAMINE, SELECT, CAPABILITY, UID SEARCH ALL, UID FETCH, UID STORE,
+//! UID MOVE, IDLE and LOGOUT. Mailbox contents live in a
 //! shared [`Mailboxes`] map that tests change between sync passes.
 
 use std::collections::BTreeMap;
@@ -75,8 +76,52 @@ async fn serve(socket: TcpStream, mailboxes: Mailboxes, password: &'static str) 
                 out.extend(format!("* LIST ({}) \"/\" \"{name}\"\r\n", mailbox.attributes).as_bytes());
             }
             "OK LIST done".to_string()
-        } else if upper.starts_with("EXAMINE ") {
-            let name = rest[8..].trim().trim_matches('"').to_string();
+        } else if upper == "CAPABILITY" {
+            out.extend(b"* CAPABILITY IMAP4rev1 IDLE MOVE UIDPLUS\r\n");
+            "OK CAPABILITY done".to_string()
+        } else if upper.starts_with("UID STORE ") {
+            // UID STORE <uid> +FLAGS.SILENT (\Seen \Flagged)
+            let mut parts = rest[10..].splitn(3, ' ');
+            let uid: u32 = parts.next().unwrap().parse().unwrap();
+            let mode = parts.next().unwrap();
+            let names = parts.next().unwrap().trim_matches(|c| c == '(' || c == ')');
+            let mut state = mailboxes.lock().unwrap();
+            match state.get_mut(selected.as_ref().unwrap()).unwrap().messages.get_mut(&uid) {
+                Some(message) => {
+                    let mut flags: Vec<String> = message.flags.split_whitespace().map(String::from).collect();
+                    for name in names.split_whitespace() {
+                        flags.retain(|f| f != name);
+                        if mode.starts_with('+') {
+                            flags.push(name.to_string());
+                        }
+                    }
+                    message.flags = flags.join(" ");
+                    "OK STORE done".to_string()
+                }
+                None => "NO no such message".to_string(),
+            }
+        } else if upper.starts_with("UID MOVE ") {
+            let (uid, dest) = rest[9..].split_once(' ').unwrap();
+            let (uid, dest) = (uid.parse::<u32>().unwrap(), dest.trim_matches('"').to_string());
+            let mut state = mailboxes.lock().unwrap();
+            if !state.contains_key(&dest) {
+                "NO [TRYCREATE] no such destination".to_string()
+            } else {
+                match state.get_mut(selected.as_ref().unwrap()).unwrap().messages.remove(&uid) {
+                    Some(message) => {
+                        let target = state.get_mut(&dest).unwrap();
+                        let new_uid = target.messages.keys().next_back().map_or(1, |last| last + 1);
+                        target.messages.insert(new_uid, message);
+                        out.extend(
+                            format!("* OK [COPYUID {} {uid} {new_uid}] moved\r\n", target.uidvalidity).as_bytes(),
+                        );
+                        "OK MOVE done".to_string()
+                    }
+                    None => "NO no such message".to_string(),
+                }
+            }
+        } else if upper.starts_with("EXAMINE ") || upper.starts_with("SELECT ") {
+            let name = rest.split_once(' ').unwrap().1.trim().trim_matches('"').to_string();
             match mailboxes.lock().unwrap().get(&name) {
                 Some(mailbox) => {
                     let next = mailbox.messages.keys().next_back().map_or(1, |uid| uid + 1);

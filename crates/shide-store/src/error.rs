@@ -27,6 +27,10 @@ pub enum StoreError {
     /// A row that the caller referred to does not exist.
     #[error("{0} not found")]
     NotFound(&'static str),
+    /// The copy was moved locally and the server has not confirmed it yet,
+    /// so it has no server-side identity to act on.
+    #[error("the message is still being moved; try again once the move has synced")]
+    MovePending,
     /// A stored value could not be interpreted.
     #[error("corrupt value in database: {0}")]
     Corrupt(String),

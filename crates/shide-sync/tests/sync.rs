@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 
 use fake_imap::{FakeMailbox, FakeMessage, Mailboxes};
 use shide_core::Core;
-use shide_store::{AccountId, Flags, MailboxRole};
+use shide_store::{AccountId, Flags, MailboxId, MailboxRole};
 use shide_sync::{login, sync_account, watch_mailbox, SyncError, SyncReport};
 use tokio::net::TcpStream;
 
@@ -134,7 +134,8 @@ async fn later_syncs_pick_up_new_mail_flags_moves_and_deletes() {
             flag_changes: 1,
             removed_copies: 2,
             deleted_messages: 1,
-            unparseable: 0
+            unparseable: 0,
+            ..Default::default()
         }
     );
 
@@ -210,6 +211,99 @@ async fn watching_the_inbox_picks_up_new_mail_pushed_by_the_server() {
         .expect("watch did not finish in time");
     session.unwrap().logout().await.unwrap();
     assert_eq!(found(&core, "pushed"), vec!["Pushed"]);
+}
+
+/// Store ids of the inbox, archive and trash after a first sync.
+fn boxes(core: &Core, account: AccountId) -> (MailboxId, MailboxId, MailboxId) {
+    let all = core.store().mailboxes(account).unwrap();
+    let id = |name: &str| all.iter().find(|m| m.name == name).unwrap().id;
+    (id("INBOX"), id("Archive"), id("Trash"))
+}
+
+/// Store id of the message with the given subject in a mailbox.
+fn doc(core: &Core, mailbox: MailboxId, subject: &str) -> u64 {
+    core.store().list_mailbox(mailbox, 0, 50).unwrap().into_iter().find(|m| m.subject == subject).unwrap().doc_id
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn queued_actions_reach_the_server_on_the_next_sync() {
+    let state = server_state();
+    let addr = fake_imap::start(state.clone(), PASSWORD).await;
+    let (_dir, core, account) = core();
+    sync(&core, account, addr).await;
+    let (inbox, archive, _) = boxes(&core, account);
+    let invoice = doc(&core, inbox, "Invoice for November");
+    let lunch = doc(&core, inbox, "Lunch");
+
+    // Mark one message read, unstar and archive the other; all offline.
+    core.store().enqueue_set_flags(inbox, invoice, Flags::SEEN, Flags::default(), 0, 0).unwrap();
+    core.store().enqueue_set_flags(inbox, lunch, Flags::default(), Flags::FLAGGED, 0, 0).unwrap();
+    core.store().enqueue_move(inbox, lunch, archive, 0, 0).unwrap();
+    assert_eq!(found(&core, "lunch in:archive"), vec!["Lunch"], "visible in the archive before any sync");
+
+    let report = sync(&core, account, addr).await;
+    assert_eq!((report.actions_applied, report.actions_rejected), (3, 0), "{report:?}");
+    assert_eq!(
+        (report.downloaded, report.flag_changes, report.removed_copies),
+        (0, 0, 0),
+        "nothing to repair: {report:?}"
+    );
+    {
+        let server = state.lock().unwrap();
+        assert_eq!(server["INBOX"].messages[&1].flags, "\\Seen");
+        assert!(!server["INBOX"].messages.contains_key(&2));
+        assert_eq!(server["Archive"].messages[&8].flags, "\\Seen", "moved with the star removed");
+    }
+    assert_eq!(core.store().mailbox_copies(archive).unwrap().iter().map(|c| c.0).collect::<Vec<_>>(), vec![7, 8]);
+    assert!(found(&core, "is:unread").is_empty());
+
+    // The server's state now matches: another pass changes nothing.
+    assert_eq!(sync(&core, account, addr).await, SyncReport { mailboxes: 3, ..Default::default() });
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn actions_inside_the_undo_window_are_not_sent_and_survive_a_sync() {
+    let state = server_state();
+    let addr = fake_imap::start(state.clone(), PASSWORD).await;
+    let (_dir, core, account) = core();
+    sync(&core, account, addr).await;
+    let (inbox, _, trash) = boxes(&core, account);
+    let invoice = doc(&core, inbox, "Invoice for November");
+
+    let far_future = i64::MAX / 2;
+    let read =
+        core.store().enqueue_set_flags(inbox, invoice, Flags::SEEN, Flags::default(), far_future, 0).unwrap().unwrap();
+    let report = sync(&core, account, addr).await;
+    assert_eq!((report.actions_applied, report.flag_changes), (0, 0), "sync must not undo the local change");
+    assert_eq!(state.lock().unwrap()["INBOX"].messages[&1].flags, "");
+    assert!(found(&core, "is:unread").is_empty());
+    assert!(core.store().undo_action(read).unwrap());
+    assert_eq!(found(&core, "is:unread"), vec!["Invoice for November"]);
+
+    // Same for a delete that is still undoable: the message stays in the trash locally.
+    let deleted = core.store().enqueue_move(inbox, invoice, trash, far_future, 0).unwrap();
+    let report = sync(&core, account, addr).await;
+    assert_eq!((report.downloaded, report.removed_copies, report.deleted_messages), (0, 0, 0), "{report:?}");
+    assert_eq!(found(&core, "invoice in:trash"), vec!["Invoice for November"]);
+    assert!(core.store().undo_action(deleted).unwrap());
+    assert_eq!(found(&core, "invoice in:inbox"), vec!["Invoice for November"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_action_the_server_refuses_is_rolled_back() {
+    let state = server_state();
+    let addr = fake_imap::start(state.clone(), PASSWORD).await;
+    let (_dir, core, account) = core();
+    sync(&core, account, addr).await;
+    let (inbox, archive, _) = boxes(&core, account);
+    let lunch = doc(&core, inbox, "Lunch");
+
+    // The archive disappears on the server before the move is sent.
+    core.store().enqueue_move(inbox, lunch, archive, 0, 0).unwrap();
+    state.lock().unwrap().remove("Archive");
+    let report = sync(&core, account, addr).await;
+    assert_eq!((report.actions_applied, report.actions_rejected), (0, 1), "{report:?}");
+    assert_eq!(found(&core, "lunch in:inbox"), vec!["Lunch"], "back where it was");
 }
 
 #[tokio::test(flavor = "multi_thread")]

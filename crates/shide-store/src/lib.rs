@@ -5,6 +5,7 @@
 //! message bodies stay in the raw files. See `docs/architecture.md`.
 
 mod accounts;
+mod actions;
 mod blobs;
 mod db;
 mod error;
@@ -14,6 +15,7 @@ mod schema;
 mod threading;
 mod types;
 
+pub use actions::{Action, ActionId, ActionKind};
 pub use blobs::ContentHash;
 pub use db::Store;
 pub use error::{Result, StoreError};
