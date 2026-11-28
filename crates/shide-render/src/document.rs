@@ -9,11 +9,18 @@
 
 use crate::sanitize::RemoteContent;
 
-/// Placeholder for the base stylesheet the app themes later.
+/// Base stylesheet of every rendered document.
 ///
-/// Emitted inside `<style id="shide-base">` before the message's own styles so
-/// message CSS can override it. Empty for now.
-pub const BASE_STYLE: &str = "";
+/// Emitted inside `<style id="shide-base">` before the message's own styles,
+/// so message CSS overrides it. It gives unstyled mail the system font and
+/// comfortable margins, follows the light or dark appearance for mail that
+/// sets no colours of its own, and keeps wide images inside the pane.
+pub const BASE_STYLE: &str = "\
+:root{color-scheme:light dark}\
+body{font:15px/1.5 -apple-system,system-ui,sans-serif;margin:16px 20px;overflow-wrap:anywhere}\
+img{max-width:100%;height:auto}\
+pre,code{font:13px/1.45 ui-monospace,SFMono-Regular,Menlo,monospace}\
+blockquote{margin:0 0 0 12px;padding-left:12px;border-left:2px solid color-mix(in srgb,currentColor 25%,transparent)}";
 
 /// CSP used when remote content is blocked (also the preview and plain text).
 pub const CSP_BLOCK: &str = "default-src 'none'; style-src 'unsafe-inline'; img-src data: shide-cid:";

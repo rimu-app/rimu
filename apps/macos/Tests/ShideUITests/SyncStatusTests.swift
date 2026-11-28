@@ -1,0 +1,93 @@
+import Foundation
+import ShideCore
+import XCTest
+
+@testable import ShideUI
+
+/// Sync errors map to the right status line text.
+@MainActor
+final class SyncStatusTests: XCTestCase {
+    /// An error that is not the core's.
+    private struct OtherError: LocalizedError {
+        /// The description shown.
+        var errorDescription: String? { "boom" }
+    }
+
+    /// Every `ShideError` case maps to a failure group and text.
+    func testErrorsMapToStatusText() {
+        let cases: [(Error, SyncFailure, String)] = [
+            (ShideError.Login(message: "x"), .signIn, "Sign-in failed"),
+            (ShideError.Network(message: "x"), .offline, "Offline, will retry"),
+            (ShideError.NotFound(message: "gone"), .other(message: "gone"), "Sync failed: gone"),
+            (ShideError.Invalid(message: "bad"), .other(message: "bad"), "Sync failed: bad"),
+            (ShideError.Storage(message: "disk"), .other(message: "disk"), "Sync failed: disk"),
+            (OtherError(), .other(message: "boom"), "Sync failed: boom"),
+        ]
+        for (error, failure, text) in cases {
+            XCTAssertEqual(SyncFailure.classify(error), failure, "\(error)")
+            XCTAssertEqual(SyncStatus.failed(SyncFailure.classify(error)).text, text)
+        }
+    }
+
+    /// Idle, syncing and missing-password states have their own text.
+    func testOtherStatusText() {
+        XCTAssertEqual(SyncStatus.idle(lastSynced: nil).text, "Not synced yet")
+        XCTAssertTrue(SyncStatus.idle(lastSynced: Date()).text.hasPrefix("Up to date"))
+        XCTAssertEqual(SyncStatus.syncing.text, "Syncing…")
+        XCTAssertEqual(SyncFailure.missingPassword(email: "a@b").text, "No password for a@b")
+        XCTAssertTrue(SyncStatus.failed(.offline).isFailure)
+        XCTAssertFalse(SyncStatus.syncing.isFailure)
+    }
+
+    /// A network error from the core becomes "Offline, will retry".
+    func testCoordinatorReportsOffline() async {
+        let service: FakeMailService = FakeMailService()
+        service.addAccount(id: 1, email: "me@example.com")
+        service.failSync(with: ShideError.Network(message: "timeout"), for: 1)
+        let coordinator: SyncCoordinator = SyncCoordinator(
+            service: service,
+            passwords: PasswordStore(dataDirectory: FileManager.default.temporaryDirectory) { _, _ in "pw" }
+        )
+
+        let ran: Bool = await coordinator.syncAll(accounts: try! service.accounts())
+
+        XCTAssertTrue(ran)
+        XCTAssertEqual(coordinator.status.text, "Offline, will retry")
+        XCTAssertFalse(coordinator.isSyncing)
+    }
+
+    /// Without a password the account is not synced and the status says so.
+    func testCoordinatorReportsMissingPassword() async {
+        let service: FakeMailService = FakeMailService()
+        service.addAccount(id: 1, email: "me@example.com")
+        let empty: URL = FileManager.default.temporaryDirectory.appendingPathComponent("shide-\(UUID().uuidString)")
+        let coordinator: SyncCoordinator = SyncCoordinator(
+            service: service,
+            passwords: PasswordStore(dataDirectory: empty) { _, _ in nil }
+        )
+
+        await coordinator.syncAll(accounts: try! service.accounts())
+
+        XCTAssertEqual(coordinator.status, .failed(.missingPassword(email: "me@example.com")))
+        XCTAssertFalse(service.calls.contains("sync"))
+    }
+
+    /// Success records the time; accounts without a server are skipped.
+    func testCoordinatorSuccessAndSkipsUnsyncable() async {
+        let service: FakeMailService = FakeMailService()
+        service.addAccount(id: 1, email: "me@example.com")
+        service.addAccount(id: 2, email: "local@example.com", canSync: false)
+        let coordinator: SyncCoordinator = SyncCoordinator(
+            service: service,
+            passwords: PasswordStore(dataDirectory: FileManager.default.temporaryDirectory) { _, _ in "pw" }
+        )
+
+        await coordinator.syncAll(accounts: try! service.accounts())
+
+        guard case .idle(let last) = coordinator.status else {
+            return XCTFail("expected idle, got \(coordinator.status)")
+        }
+        XCTAssertNotNil(last)
+        XCTAssertEqual(Set(service.syncPasswords.keys), [1])
+    }
+}

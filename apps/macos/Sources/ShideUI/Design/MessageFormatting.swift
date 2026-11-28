@@ -1,0 +1,65 @@
+import Foundation
+import ShideCore
+
+/// Text formatting for message rows and headers.
+public enum MessageFormatting {
+    /// The sender as shown: display name, else address, else a placeholder.
+    ///
+    /// - Parameter row: The message.
+    /// - Returns: The sender text.
+    public static func sender(of row: MessageRow) -> String {
+        if let name = row.fromName, !name.isEmpty {
+            return name
+        }
+        if let email = row.fromEmail, !email.isEmpty {
+            return email
+        }
+        return "(no sender)"
+    }
+
+    /// The subject, or a placeholder when empty.
+    ///
+    /// - Parameter row: The message.
+    /// - Returns: The subject text.
+    public static func subject(of row: MessageRow) -> String {
+        row.subject.isEmpty ? "(no subject)" : row.subject
+    }
+
+    /// A compact list date: time today, "Yesterday", day and month this year,
+    /// otherwise the short date.
+    ///
+    /// - Parameters:
+    ///   - unixSeconds: The `Date` header as Unix seconds, if any.
+    ///   - now: The current time.
+    ///   - calendar: The calendar to compare days in.
+    /// - Returns: The text, empty without a date.
+    public static func listDate(_ unixSeconds: Int64?, now: Date = Date(), calendar: Calendar = .current) -> String {
+        guard let unixSeconds else {
+            return ""
+        }
+        let date: Date = Date(timeIntervalSince1970: TimeInterval(unixSeconds))
+        if calendar.isDate(date, inSameDayAs: now) {
+            return date.formatted(date: .omitted, time: .shortened)
+        }
+        if let yesterday = calendar.date(byAdding: .day, value: -1, to: now),
+            calendar.isDate(date, inSameDayAs: yesterday)
+        {
+            return "Yesterday"
+        }
+        if calendar.isDate(date, equalTo: now, toGranularity: .year) {
+            return date.formatted(.dateTime.month(.abbreviated).day())
+        }
+        return date.formatted(date: .abbreviated, time: .omitted)
+    }
+
+    /// A full date for the reading pane header.
+    ///
+    /// - Parameter unixSeconds: The `Date` header as Unix seconds, if any.
+    /// - Returns: The text, empty without a date.
+    public static func fullDate(_ unixSeconds: Int64?) -> String {
+        guard let unixSeconds else {
+            return ""
+        }
+        return Date(timeIntervalSince1970: TimeInterval(unixSeconds)).formatted(date: .abbreviated, time: .shortened)
+    }
+}

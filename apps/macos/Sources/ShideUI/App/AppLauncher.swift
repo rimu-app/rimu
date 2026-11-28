@@ -1,0 +1,56 @@
+import Foundation
+import Observation
+
+/// Opens the core for the app and hands out the main window model.
+@MainActor
+@Observable
+public final class AppLauncher {
+    /// Where launching stands.
+    public enum State {
+        /// The core is opening (loading the embedding model can take a while).
+        case opening
+        /// The core is open.
+        case ready(AppModel)
+        /// The core could not be opened, with the reason.
+        case failed(String)
+    }
+
+    /// Where launching stands.
+    public private(set) var state: State = .opening
+    /// Whether `launch()` already ran.
+    @ObservationIgnored private var hasLaunched: Bool = false
+
+    /// Create a launcher.
+    public init() {}
+
+    /// The main window model once the core is open.
+    public var model: AppModel? {
+        switch state {
+        case .ready(let model):
+            return model
+        case .opening, .failed:
+            return nil
+        }
+    }
+
+    /// Open the core in the data directory (off the main thread) and start the
+    /// window model. Runs once; later calls do nothing.
+    public func launch() async {
+        guard !hasLaunched else {
+            return
+        }
+        hasLaunched = true
+        let directory: DataDirectory = DataDirectory.resolve()
+        let semantic: Bool = directory.wantsSemanticSearch()
+        do {
+            let service: ShideMailService = try await Background.run {
+                try ShideMailService.open(dataDirectory: directory.url, semantic: semantic)
+            }
+            let model: AppModel = AppModel(service: service, passwords: PasswordStore(dataDirectory: directory.url))
+            state = .ready(model)
+            await model.start()
+        } catch {
+            state = .failed("Could not open \(directory.url.path): \(ErrorText.describe(error))")
+        }
+    }
+}

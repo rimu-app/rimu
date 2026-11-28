@@ -1,0 +1,331 @@
+import Foundation
+import ShideCore
+import XCTest
+
+@testable import ShideUI
+
+/// Main window behaviour over the fake service: selection, keyboard steps,
+/// read marking, archive and undo, search, and windowed loading.
+@MainActor
+final class AppModelTests: XCTestCase {
+    /// The inbox used by the fixtures.
+    private let inbox: Int64 = 10
+    /// The archive used by the fixtures.
+    private let archive: Int64 = 11
+
+    /// Build a fake with one account, an inbox holding messages 1...count and an archive.
+    ///
+    /// - Parameter count: Number of inbox messages.
+    /// - Returns: The fake.
+    private func makeService(count: UInt64 = 5) -> FakeMailService {
+        let service: FakeMailService = FakeMailService()
+        service.addAccount(id: 1, email: "me@example.com")
+        service.addMailbox(id: inbox, accountID: 1, name: "INBOX", kind: .inbox)
+        service.addMailbox(id: archive, accountID: 1, name: "Archive", kind: .archive)
+        service.addMessages(Array(1...count), to: inbox)
+        return service
+    }
+
+    /// Build a model over a fake with instant undo expiry control and no debounce.
+    ///
+    /// - Parameters:
+    ///   - service: The fake.
+    ///   - pageSize: Rows per window.
+    ///   - undo: The undo model.
+    /// - Returns: The model with the initial state loaded.
+    private func makeModel(
+        _ service: FakeMailService,
+        pageSize: UInt32 = 100,
+        undo: UndoModel = UndoModel(window: .seconds(60))
+    ) async -> AppModel {
+        let model: AppModel = AppModel(
+            service: service,
+            passwords: PasswordStore(dataDirectory: FileManager.default.temporaryDirectory) { _, _ in nil },
+            pageSize: pageSize,
+            searchDebounce: .zero,
+            undo: undo
+        )
+        await model.loadInitialState()
+        return model
+    }
+
+    /// Selecting a mailbox loads its rows, and the default is the inbox.
+    func testMailboxSelectionLoadsRows() async {
+        let service: FakeMailService = makeService()
+        service.addMessages([42], to: archive, read: true)
+        let model: AppModel = await makeModel(service)
+
+        XCTAssertEqual(model.sidebar.selectedMailboxID, inbox)
+        XCTAssertEqual(model.list.rows.map(\.id), [1, 2, 3, 4, 5])
+
+        await model.selectMailbox(archive)
+        XCTAssertEqual(model.sidebar.selectedMailboxID, archive)
+        XCTAssertEqual(model.list.rows.map(\.id), [42])
+        XCTAssertNil(model.list.selectedID)
+        XCTAssertEqual(service.mainThreadCalls, 0, "bridge calls must stay off the main thread")
+    }
+
+    /// `j` and `k` move the selection one row and stop at both ends.
+    func testNextAndPreviousStopAtTheEnds() async {
+        let model: AppModel = await makeModel(makeService(count: 3))
+
+        await model.perform(.previous)
+        XCTAssertEqual(model.list.selectedID, 1, "k with no selection picks the first row")
+        await model.perform(.previous)
+        XCTAssertEqual(model.list.selectedID, 1, "k stops at the top")
+        await model.perform(.next)
+        await model.perform(.next)
+        XCTAssertEqual(model.list.selectedID, 3)
+        await model.perform(.next)
+        XCTAssertEqual(model.list.selectedID, 3, "j stops at the bottom")
+        await model.perform(.previous)
+        XCTAssertEqual(model.list.selectedID, 2)
+    }
+
+    /// Opening a message renders it and marks it read, locally and in the core.
+    func testOpeningMarksRead() async {
+        let service: FakeMailService = makeService()
+        let model: AppModel = await makeModel(service)
+
+        await model.open(2)
+
+        XCTAssertEqual(model.list.selectedRow?.isRead, true)
+        XCTAssertEqual(service.message(2)?.isRead, true)
+        XCTAssertEqual(model.sidebar.mailbox(id: inbox)?.unread, 4)
+        guard case .loaded(let row, let body) = model.reader.state else {
+            return XCTFail("expected a loaded reader, got \(model.reader.state)")
+        }
+        XCTAssertEqual(row.id, 2)
+        XCTAssertEqual(body.document, "<p>Body 2</p>")
+        XCTAssertNil(model.undo.offer, "opening is not an undoable action")
+        XCTAssertEqual(service.mainThreadCalls, 0)
+    }
+
+    /// Archive removes the row, opens the next, offers undo; undo restores the row.
+    func testArchiveRemovesRowAndUndoRestoresIt() async {
+        let service: FakeMailService = makeService()
+        let model: AppModel = await makeModel(service)
+        await model.open(2)
+
+        await model.perform(.archive)
+
+        XCTAssertEqual(model.list.rows.map(\.id), [1, 3, 4, 5])
+        XCTAssertEqual(model.list.selectedID, 3, "the next row opens")
+        XCTAssertEqual(model.undo.offer?.messageID, 2)
+        XCTAssertEqual(model.undo.offer?.label, "Archived")
+        XCTAssertEqual(service.ids(in: inbox), [1, 3, 4, 5])
+
+        await model.perform(.undo)
+
+        XCTAssertNil(model.undo.offer)
+        XCTAssertEqual(model.list.rows.map(\.id), [1, 2, 3, 4, 5])
+        XCTAssertEqual(model.list.selectedID, 2, "the restored message is selected again")
+        XCTAssertEqual(service.ids(in: inbox), [1, 2, 3, 4, 5])
+        XCTAssertEqual(service.mainThreadCalls, 0)
+    }
+
+    /// Archiving the last row selects the one above it.
+    func testArchivingTheLastRowSelectsThePreviousOne() async {
+        let model: AppModel = await makeModel(makeService(count: 3))
+        await model.open(3)
+        await model.perform(.archive)
+        XCTAssertEqual(model.list.selectedID, 2)
+    }
+
+    /// Star toggling updates the row and offers undo, which reverts it.
+    func testStarToggleOffersUndo() async {
+        let service: FakeMailService = makeService()
+        let model: AppModel = await makeModel(service)
+        await model.open(1)
+
+        await model.perform(.toggleStar)
+        XCTAssertEqual(model.list.selectedRow?.isStarred, true)
+        XCTAssertEqual(model.undo.offer?.label, "Starred")
+
+        await model.perform(.undo)
+        XCTAssertEqual(service.message(1)?.isStarred, false)
+        XCTAssertEqual(model.list.selectedRow?.isStarred, false)
+    }
+
+    /// Shift+U marks unread and Shift+I marks read again.
+    func testMarkUnreadAndRead() async {
+        let service: FakeMailService = makeService()
+        let model: AppModel = await makeModel(service)
+        await model.open(1)
+
+        await model.perform(.markUnread)
+        XCTAssertEqual(service.message(1)?.isRead, false)
+        XCTAssertEqual(model.list.selectedRow?.isRead, false)
+        XCTAssertEqual(model.undo.offer?.label, "Marked unread")
+
+        await model.perform(.markRead)
+        XCTAssertEqual(service.message(1)?.isRead, true)
+    }
+
+    /// The undo offer disappears when its window ends.
+    func testUndoOfferExpires() async {
+        let gate: SleepGate = SleepGate()
+        let undo: UndoModel = UndoModel(window: .seconds(5)) { _ in await gate.wait() }
+        let model: AppModel = await makeModel(makeService(), undo: undo)
+        await model.open(1)
+        await model.perform(.archive)
+        XCTAssertNotNil(model.undo.offer)
+
+        await gate.open()
+        await undo.expiryTask?.value
+
+        XCTAssertNil(model.undo.offer)
+        await model.perform(.undo)
+        XCTAssertEqual(model.list.rows.map(\.id), [2, 3, 4, 5], "an expired offer cannot be used")
+    }
+
+    /// Typing a query replaces the list with hits; clearing returns to the mailbox.
+    func testSearchReplacesTheListAndClearingRestoresIt() async {
+        let service: FakeMailService = makeService()
+        service.setSearchHits("invoice", [4, 2])
+        let model: AppModel = await makeModel(service)
+        await model.open(1)
+
+        model.updateSearch("invoice")
+        await model.searchTask?.value
+
+        XCTAssertTrue(model.list.isSearch)
+        XCTAssertEqual(model.list.rows.map(\.id), [4, 2])
+        XCTAssertEqual(model.list.searchTotal, 2)
+        XCTAssertEqual(model.list.rows.first?.snippet.contains { $0.highlighted && $0.text == "invoice" }, true)
+        XCTAssertNil(model.sidebar.selectedMailboxID)
+        XCTAssertEqual(model.reader.state, .empty)
+
+        model.updateSearch("")
+        await model.searchTask?.value
+
+        XCTAssertFalse(model.list.isSearch)
+        XCTAssertEqual(model.sidebar.selectedMailboxID, inbox)
+        XCTAssertEqual(model.list.rows.map(\.id), [1, 2, 3, 4, 5])
+    }
+
+    /// A query without hits shows an empty search.
+    func testSearchWithoutHits() async {
+        let model: AppModel = await makeModel(makeService())
+        model.updateSearch("nothing")
+        await model.searchTask?.value
+        XCTAssertTrue(model.list.isSearch)
+        XCTAssertTrue(model.list.rows.isEmpty)
+        XCTAssertTrue(model.list.reachedEnd)
+    }
+
+    /// Esc clears the search at once and asks for list focus.
+    func testClearSearchCommand() async {
+        let service: FakeMailService = makeService()
+        service.setSearchHits("x", [3])
+        let model: AppModel = await makeModel(service)
+        model.updateSearch("x")
+        await model.searchTask?.value
+
+        await model.perform(.clearSearch)
+
+        XCTAssertEqual(model.searchText, "")
+        XCTAssertEqual(model.list.source, .mailbox(id: inbox))
+        XCTAssertEqual(model.focusRequest, .list)
+    }
+
+    /// Search results have no mailbox: move and flag actions do nothing and explain why.
+    func testActionsAreUnavailableInSearchResults() async {
+        let service: FakeMailService = makeService()
+        service.setSearchHits("x", [3])
+        let model: AppModel = await makeModel(service)
+        model.updateSearch("x")
+        await model.searchTask?.value
+        await model.open(3)
+
+        XCTAssertFalse(model.canPerform(.archive))
+        await model.perform(.archive)
+
+        XCTAssertEqual(service.ids(in: inbox), [1, 2, 3, 4, 5])
+        XCTAssertEqual(model.notice, AppModel.searchActionsUnavailable)
+        XCTAssertEqual(service.message(3)?.isRead, false, "no mailbox, so opening cannot mark read")
+    }
+
+    /// Rows load in windows: the first window, then more as the user nears the end.
+    func testWindowedLoadingAppends() async {
+        let service: FakeMailService = makeService(count: 5)
+        let model: AppModel = await makeModel(service, pageSize: 2)
+
+        XCTAssertEqual(model.list.rows.map(\.id), [1, 2])
+        XCTAssertFalse(model.list.reachedEnd)
+
+        await model.rowAppeared(2)
+        XCTAssertEqual(model.list.rows.map(\.id), [1, 2, 3, 4])
+
+        await model.list.loadMore()
+        XCTAssertEqual(model.list.rows.map(\.id), [1, 2, 3, 4, 5])
+        XCTAssertTrue(model.list.reachedEnd)
+
+        let callsBefore: Int = service.calls.filter { $0 == "messages" }.count
+        await model.list.loadMore()
+        XCTAssertEqual(service.calls.filter { $0 == "messages" }.count, callsBefore, "no fetch past the end")
+    }
+
+    /// `j` near the end of the loaded rows fetches the next window.
+    func testSteppingNearTheEndLoadsMore() async {
+        let model: AppModel = await makeModel(makeService(count: 4), pageSize: 2)
+        await model.perform(.next)
+        await model.perform(.next)
+        XCTAssertEqual(model.list.selectedID, 2)
+        XCTAssertEqual(model.list.rows.count, 4)
+        await model.perform(.next)
+        XCTAssertEqual(model.list.selectedID, 3)
+    }
+
+    /// A sync failure appears in the status line with the right text, and the
+    /// password comes from the injected lookup.
+    func testSyncErrorShowsInStatus() async {
+        let service: FakeMailService = makeService()
+        service.failSync(with: ShideError.Login(message: "bad password"), for: 1)
+        let model: AppModel = AppModel(
+            service: service,
+            passwords: PasswordStore(dataDirectory: FileManager.default.temporaryDirectory) { _, _ in "secret" },
+            searchDebounce: .zero
+        )
+        await model.loadInitialState()
+
+        await model.perform(.sync)
+
+        XCTAssertEqual(model.sync.status, .failed(.signIn))
+        XCTAssertEqual(model.sync.status.text, "Sign-in failed")
+        XCTAssertEqual(service.syncPasswords[1], "secret")
+        XCTAssertEqual(service.mainThreadCalls, 0)
+    }
+
+    /// Without accounts nothing is selected and the list is empty.
+    func testNoAccounts() async {
+        let model: AppModel = await makeModel(FakeMailService())
+        XCTAssertTrue(model.sidebar.hasLoaded)
+        XCTAssertTrue(model.sidebar.sections.isEmpty)
+        XCTAssertEqual(model.list.source, .none)
+        XCTAssertFalse(model.canPerform(.sync))
+    }
+}
+
+/// A sleep stand-in that returns once the test opens it.
+actor SleepGate {
+    /// Continuations of callers waiting for the gate.
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+    /// Whether the gate is open.
+    private var isOpen: Bool = false
+
+    /// Wait until the gate opens (returns at once if it is open).
+    func wait() async {
+        if isOpen {
+            return
+        }
+        await withCheckedContinuation { waiters.append($0) }
+    }
+
+    /// Open the gate and release every waiter.
+    func open() {
+        isOpen = true
+        waiters.forEach { $0.resume() }
+        waiters.removeAll()
+    }
+}

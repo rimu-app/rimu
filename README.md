@@ -10,7 +10,8 @@ wait on the network. MIT licensed.
 
 ## Status
 
-Early. The Rust core is being built bottom-up; there is no app yet.
+Early. The Rust core covers sync, search, actions and sending; the macOS app
+can read, search and triage mail but cannot compose yet.
 
 | Crate | What | State |
 | --- | --- | --- |
@@ -24,8 +25,8 @@ Early. The Rust core is being built bottom-up; there is no app yet.
 | `shide-sync` | IMAP sync, IDLE push for the inbox, replay of queued actions (flags, moves), SMTP sending from the outbox; OAuth to come | started |
 | `shide-core` | Facade: ingest, index, keyword and semantic search, actions, sending | working |
 | `shide-cli` | Headless `shide` binary: accounts, sync, search | working |
-| `shide-ffi` | Swift bindings | not started |
-| `apps/macos` | SwiftUI app | not started |
+| `shide-ffi` | Swift bindings (UniFFI) | working |
+| `apps/macos` | SwiftUI app: three panes, search, reading, shortcuts, undo, sync ([README](apps/macos/README.md)) | first version |
 
 ## Getting started
 
@@ -114,6 +115,7 @@ Data lives in `~/Library/Application Support/Shide` (macOS) or
 ## Layout
 
 ```
-crates/   Rust workspace, one crate per responsibility
-docs/     brief and architecture
+crates/      Rust workspace, one crate per responsibility
+apps/macos/  SwiftUI app (Swift package)
+docs/        brief and architecture
 ```
