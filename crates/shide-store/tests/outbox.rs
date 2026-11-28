@@ -90,6 +90,9 @@ fn smtp_settings_are_stored() {
     store.set_smtp_server(account, "smtp.example.com", 465).unwrap();
     assert_eq!(store.account(account).unwrap().smtp, Some(("smtp.example.com".to_string(), 465)));
     assert_eq!(store.account(account).unwrap().signature, "");
+    assert_eq!(store.account(account).unwrap().auth, shide_store::AuthKind::Password);
+    store.set_account_auth(account, shide_store::AuthKind::Google).unwrap();
+    assert_eq!(store.account(account).unwrap().auth, shide_store::AuthKind::Google);
     store.set_signature(account, "Best,\nMe").unwrap();
     assert_eq!(store.account(account).unwrap().signature, "Best,\nMe");
 }

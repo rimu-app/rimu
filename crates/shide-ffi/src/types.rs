@@ -2,7 +2,7 @@
 
 use shide_core::{MessageDetails, SearchRow};
 use shide_model::Address;
-use shide_store::{Account, Flags, Mailbox, MailboxRole, MessageSummary, OutboxItem, OutboxState};
+use shide_store::{Account, AuthKind, Flags, Mailbox, MailboxRole, MessageSummary, OutboxItem, OutboxState};
 
 /// An account, as shown in the sidebar and settings.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
@@ -17,6 +17,37 @@ pub struct AccountInfo {
     pub signature: String,
     /// True when an IMAP server is configured.
     pub can_sync: bool,
+    /// How the account signs in; decides what the Keychain holds for it.
+    pub auth: AuthMethod,
+}
+
+/// How an account signs in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum AuthMethod {
+    /// A password or app password; the secret passed to sync is that password.
+    Password,
+    /// Sign in with Google; the secret passed to sync is the refresh token.
+    Google,
+}
+
+impl From<AuthKind> for AuthMethod {
+    /// Convert a store auth kind.
+    fn from(kind: AuthKind) -> Self {
+        match kind {
+            AuthKind::Password => AuthMethod::Password,
+            AuthKind::Google => AuthMethod::Google,
+        }
+    }
+}
+
+impl From<AuthMethod> for AuthKind {
+    /// Convert to a store auth kind.
+    fn from(method: AuthMethod) -> Self {
+        match method {
+            AuthMethod::Password => AuthKind::Password,
+            AuthMethod::Google => AuthKind::Google,
+        }
+    }
 }
 
 impl From<Account> for AccountInfo {
@@ -28,6 +59,7 @@ impl From<Account> for AccountInfo {
             display_name: a.display_name,
             signature: a.signature,
             can_sync: a.imap.is_some(),
+            auth: a.auth.into(),
         }
     }
 }

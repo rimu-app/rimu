@@ -4310,10 +4310,14 @@ name = "shide-sync"
 version = "0.1.0"
 dependencies = [
  "async-imap",
+ "base64 0.22.1",
  "futures-util",
  "mail-send",
+ "ring",
  "rustls",
  "rustls-platform-verifier",
+ "serde",
+ "serde_json",
  "shide-core",
  "shide-model",
  "shide-store",
@@ -4322,6 +4326,7 @@ dependencies = [
  "tokio",
  "tokio-rustls",
  "tracing",
+ "ureq",
 ]
 
 [[package]]
@@ -5444,6 +5449,7 @@ dependencies = [
  "percent-encoding",
  "rustls",
  "rustls-pki-types",
+ "rustls-platform-verifier",
  "serde",
  "serde_json",
  "ureq-proto",

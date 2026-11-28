@@ -415,7 +415,13 @@ async fn push_reconnects_after_a_dropped_connection_and_stops_on_request() {
     let core = Arc::new(core);
     let stop = Arc::new(tokio::sync::Notify::new());
     let (events, mut seen) = tokio::sync::mpsc::unbounded_channel();
-    let task = tokio::spawn(push_inbox(core, account, PASSWORD.into(), move |e| events.send(e).unwrap(), stop.clone()));
+    let task = tokio::spawn(push_inbox(
+        core,
+        account,
+        Arc::new(shide_sync::Credential::Password(PASSWORD.into())),
+        move |e| events.send(e).unwrap(),
+        stop.clone(),
+    ));
 
     let first = tokio::time::timeout(std::time::Duration::from_secs(10), seen.recv()).await.unwrap().unwrap();
     assert!(matches!(first, PushEvent::Disconnected { retry_in: 5, .. }), "{first:?}");

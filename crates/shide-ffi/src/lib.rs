@@ -19,14 +19,17 @@ use shide_store::{
     AccountId, ActionId, DraftAttachment, DraftContent, DraftId, Flags, MailboxId, MailboxRole, OutboxId, Scope,
     ThreadId,
 };
-use shide_sync::{ImapServer, PushEvent, ServerSettings, SmtpServer};
+use shide_sync::{
+    Credential, CredentialSource, ImapServer, OAuthClient, OAuthCredentials, OAuthProvider, PushEvent, ServerSettings,
+    SmtpServer,
+};
 use tokio::sync::Notify;
 
 pub use error::ShideError;
 pub use types::{
-    AccountInfo, AttachmentFile, AttachmentInfo, CoreEvent, DraftEntry, DraftFile, DraftInfo, InlineImage, MailboxInfo,
-    MailboxKind, MessageDetailsInfo, MessageRow, OutboxEntry, OutboxStatus, Person, RenderedBody, SearchResults,
-    ServerInfo, SmartMailbox, SmartMailboxInfo, SnippetPart, SyncSummary,
+    AccountInfo, AttachmentFile, AttachmentInfo, AuthMethod, CoreEvent, DraftEntry, DraftFile, DraftInfo, InlineImage,
+    MailboxInfo, MailboxKind, MessageDetailsInfo, MessageRow, OutboxEntry, OutboxStatus, Person, RenderedBody,
+    SearchResults, ServerInfo, SmartMailbox, SmartMailboxInfo, SnippetPart, SyncSummary,
 };
 
 uniffi::setup_scaffolding!();
@@ -66,6 +69,18 @@ fn smart_roles(kind: SmartMailbox) -> Option<&'static [MailboxRole]> {
 /// The current time as Unix seconds (zero if the clock is before 1970).
 fn unix_now() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)
+}
+
+/// The error for Google sign-in without a configured client.
+fn not_configured() -> ShideError {
+    ShideError::Invalid { message: "Sign in with Google is not set up in this build of Shide.".to_string() }
+}
+
+/// Opens a URL in the user's default browser. Called on a background thread.
+#[uniffi::export(callback_interface)]
+pub trait UrlOpener: Send + Sync {
+    /// Open `url` in the default browser.
+    fn open_url(&self, url: String);
 }
 
 /// Receives background changes from the core. Called on a background thread.
@@ -108,6 +123,8 @@ pub struct Shide {
     observer: Arc<Mutex<Option<Arc<dyn CoreObserver>>>>,
     /// Stop signals of the running live-update tasks, by account id.
     pushes: Mutex<HashMap<i64, Arc<Notify>>>,
+    /// Access-token sources for Google accounts, by refresh token (memory only).
+    google_tokens: Mutex<HashMap<String, Arc<dyn CredentialSource>>>,
     /// The data directory, for diagnostics.
     data_dir: PathBuf,
     /// Runtime that drives network work during [`Shide::sync`].
@@ -140,6 +157,7 @@ impl Shide {
             core: Arc::new(core),
             observer: Arc::new(Mutex::new(None)),
             pushes: Mutex::new(HashMap::new()),
+            google_tokens: Mutex::new(HashMap::new()),
             data_dir: dir.to_path_buf(),
             runtime,
         }))
@@ -153,26 +171,62 @@ impl Shide {
     /// Add an account, or update the name and servers of an existing one.
     ///
     /// Inputs: the e-mail address (also the user name), the display name and
-    /// the servers. The password is not stored here: the app keeps it in the
-    /// Keychain. Returns the account id.
-    pub fn add_account(&self, email: String, display_name: String, servers: ServerInfo) -> Result<i64> {
+    /// the servers and how the account signs in. No secret is stored here:
+    /// the app keeps the password or refresh token in the Keychain. Returns
+    /// the account id.
+    pub fn add_account(
+        &self,
+        email: String,
+        display_name: String,
+        servers: ServerInfo,
+        auth: AuthMethod,
+    ) -> Result<i64> {
         let store = self.core.store();
         let id = store.add_account(email.trim(), display_name.trim())?;
+        store.set_account_auth(id, auth.into())?;
         store.set_imap_server(id, servers.imap_host.trim(), servers.imap_port)?;
         store.set_smtp_server(id, servers.smtp_host.trim(), servers.smtp_port)?;
         Ok(id.0)
     }
 
-    /// Check that servers accept an address and password, without storing anything.
+    /// Check that servers accept an address and its secret (a password, or
+    /// for Google a refresh token from [`Shide::sign_in_with_google`]),
+    /// without storing anything.
     ///
     /// Logs in to IMAP and SMTP and out again. Returns a `Login` error for
     /// refused credentials and a `Network` error when a server cannot be reached.
-    pub fn check_login(&self, servers: ServerInfo, email: String, password: String) -> Result<()> {
+    pub fn check_login(&self, servers: ServerInfo, email: String, secret: String, auth: AuthMethod) -> Result<()> {
         let settings = ServerSettings {
             imap: ImapServer { host: servers.imap_host.trim().to_string(), port: servers.imap_port },
             smtp: SmtpServer { host: servers.smtp_host.trim().to_string(), port: servers.smtp_port },
         };
-        Ok(self.runtime.block_on(shide_sync::check_login(&settings, email.trim(), &password))?)
+        // For Google the secret is a refresh token: trade it for an access token first.
+        let credential = self.credential_source(auth, secret)?.credential()?;
+        Ok(self.runtime.block_on(shide_sync::check_login(&settings, email.trim(), &credential))?)
+    }
+
+    /// Whether "Sign in with Google" can be offered: a Google OAuth client is configured.
+    pub fn google_sign_in_available(&self) -> bool {
+        self.google_client().is_some()
+    }
+
+    /// Sign in with Google in the user's browser.
+    ///
+    /// Inputs: the address to pre-fill on Google's page and an object that
+    /// opens a URL in the default browser. Blocks until the user finishes
+    /// (up to five minutes). The user types their password only on Google's
+    /// page; Shide receives a refresh token, which the app must store in the
+    /// Keychain and pass as the secret to [`Shide::check_login`],
+    /// [`Shide::sync`] and [`Shide::start_push`]. Returns an `Invalid` error
+    /// when no Google client is configured and a `Login` error when the user
+    /// cancels or Google refuses.
+    pub fn sign_in_with_google(&self, login_hint: String, opener: Box<dyn UrlOpener>) -> Result<String> {
+        let client = self.google_client().ok_or_else(not_configured)?;
+        let provider = OAuthProvider::google();
+        let tokens = self.runtime.block_on(shide_sync::sign_in(&provider, &client, login_hint.trim(), |url| {
+            opener.open_url(url.to_string())
+        }))?;
+        Ok(tokens.refresh_token)
     }
 
     /// Set or clear who is told about background changes.
@@ -186,8 +240,9 @@ impl Shide {
     /// Inputs: the account and its password. Returns at once; the connection
     /// runs in the background and reconnects by itself. Starting it again for
     /// the same account replaces the running one.
-    pub fn start_push(&self, account_id: i64, password: String) -> Result<()> {
+    pub fn start_push(&self, account_id: i64, secret: String) -> Result<()> {
         let account = self.core.store().account(AccountId(account_id))?;
+        let credentials = self.credential_source(account.auth.into(), secret)?;
         let stop = Arc::new(Notify::new());
         if let Some(previous) = lock(&self.pushes).insert(account_id, stop.clone()) {
             previous.notify_one();
@@ -213,7 +268,7 @@ impl Shide {
                 target.on_event(event);
             }
         };
-        self.runtime.spawn(shide_sync::push_inbox(self.core.clone(), account, password, on_event, stop));
+        self.runtime.spawn(shide_sync::push_inbox(self.core.clone(), account, credentials, on_event, stop));
         Ok(())
     }
 
@@ -569,10 +624,11 @@ impl Shide {
     /// actions, download changes, and index what arrived. While it runs, the
     /// observer receives [`CoreEvent::SyncProgress`] after every batch.
     ///
-    /// Inputs: the account and its password (the app reads it from the
-    /// Keychain; the core never stores it). Blocks until the round is done.
-    pub fn sync(&self, account_id: i64, password: String) -> Result<SyncSummary> {
+    /// Inputs: the account and its secret from the Keychain: the password, or
+    /// for a Google account the refresh token (the core never stores either). Blocks until the round is done.
+    pub fn sync(&self, account_id: i64, secret: String) -> Result<SyncSummary> {
         let account = self.core.store().account(AccountId(account_id))?;
+        let credentials = self.credential_source(account.auth.into(), secret)?;
         // Index each batch as it lands and tell the app, so mail shows up and
         // is searchable while a long first sync is still running.
         let indexed_during = std::sync::atomic::AtomicUsize::new(0);
@@ -593,8 +649,12 @@ impl Shide {
                 });
             }
         };
-        let report =
-            self.runtime.block_on(shide_sync::run_account_with(&self.core, &account, &password, &on_progress))?;
+        let report = self.runtime.block_on(shide_sync::run_account_with(
+            &self.core,
+            &account,
+            credentials.as_ref(),
+            &on_progress,
+        ))?;
         let mut indexed = indexed_during.load(std::sync::atomic::Ordering::Relaxed);
         loop {
             let n = self.core.index_pending(INDEX_BATCH)?;
@@ -641,6 +701,36 @@ impl Shide {
         let actions =
             self.core.move_thread_to_role(MailboxId(mailbox_id), ThreadId(thread_id), role, DEFAULT_UNDO_WINDOW)?;
         Ok(actions.into_iter().map(|a| a.0).collect())
+    }
+
+    /// The Google OAuth client, if one is configured (see [`OAuthClient::google`]).
+    fn google_client(&self) -> Option<OAuthClient> {
+        OAuthClient::google(&self.data_dir)
+    }
+
+    /// Where connections for an account get their credential.
+    ///
+    /// Inputs: how the account signs in and its secret from the Keychain (a
+    /// password, or a Google refresh token). Returns a fixed password, or a
+    /// source that trades the refresh token for access tokens and caches
+    /// them; an `Invalid` error when Google sign-in is not configured.
+    fn credential_source(&self, auth: AuthMethod, secret: String) -> Result<Arc<dyn CredentialSource>> {
+        match auth {
+            AuthMethod::Password => Ok(Arc::new(Credential::Password(secret))),
+            AuthMethod::Google => {
+                let client = self.google_client().ok_or_else(not_configured)?;
+                let mut cache = lock(&self.google_tokens);
+                // One cached source per refresh token, so access tokens are reused across calls.
+                if let Some(source) = cache.get(&secret) {
+                    return Ok(source.clone());
+                }
+                let source: Arc<dyn CredentialSource> =
+                    Arc::new(OAuthCredentials::new(OAuthProvider::google(), client, secret.clone()));
+                cache.clear();
+                cache.insert(secret, source.clone());
+                Ok(source)
+            }
+        }
     }
 
     /// Set or clear one flag on a message.
@@ -766,13 +856,22 @@ mod tests {
         // A closed local port stands in for an unreachable server.
         let unreachable =
             ServerInfo { imap_host: "127.0.0.1".into(), imap_port: 1, smtp_host: "127.0.0.1".into(), smtp_port: 1 };
-        let id = shide.add_account(" me@example.com ".into(), "Me".into(), unreachable.clone()).unwrap();
+        let id = shide
+            .add_account(" me@example.com ".into(), "Me".into(), unreachable.clone(), AuthMethod::Password)
+            .unwrap();
         assert_eq!(shide.accounts().unwrap()[0].email, "me@example.com");
         assert!(shide.accounts().unwrap()[0].can_sync);
         assert!(matches!(
-            shide.check_login(unreachable, "me@example.com".into(), "pw".into()),
+            shide.check_login(unreachable.clone(), "me@example.com".into(), "pw".into(), AuthMethod::Password),
             Err(ShideError::Network { .. })
         ));
+
+        assert_eq!(shide.accounts().unwrap()[0].auth, AuthMethod::Password);
+        // Without a configured client, Google sign-in is unavailable and says so.
+        if !shide.google_sign_in_available() {
+            let refused = shide.check_login(unreachable, "me@example.com".into(), "refresh".into(), AuthMethod::Google);
+            assert!(matches!(refused, Err(ShideError::Invalid { .. })), "{refused:?}");
+        }
 
         let (events, seen) = std::sync::mpsc::channel();
         shide.set_observer(Some(Box::new(Collect(events))));

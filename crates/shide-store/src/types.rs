@@ -104,6 +104,40 @@ impl Flags {
     }
 }
 
+/// How an account signs in to its servers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum AuthKind {
+    /// A password or app password.
+    #[default]
+    Password,
+    /// Google OAuth: a refresh token is exchanged for access tokens.
+    Google,
+}
+
+impl AuthKind {
+    /// Every kind, for iteration in tests.
+    pub const ALL: [AuthKind; 2] = [AuthKind::Password, AuthKind::Google];
+
+    /// The kind's name as stored in the database.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            AuthKind::Password => "password",
+            AuthKind::Google => "google",
+        }
+    }
+
+    /// Parse a stored kind name.
+    ///
+    /// Input: the database text. Returns the kind, or
+    /// [`StoreError::Corrupt`] for an unknown name.
+    pub fn parse(text: &str) -> Result<Self> {
+        AuthKind::ALL
+            .into_iter()
+            .find(|kind| kind.as_str() == text)
+            .ok_or_else(|| StoreError::Corrupt(format!("account auth kind {text:?}")))
+    }
+}
+
 /// An account row.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Account {
@@ -120,6 +154,8 @@ pub struct Account {
     pub smtp: Option<(String, u16)>,
     /// Signature in Markdown, offered when composing; empty for none.
     pub signature: String,
+    /// How the account signs in.
+    pub auth: AuthKind,
 }
 
 /// A mailbox row with its sync cursor.
@@ -203,6 +239,14 @@ pub struct MessageSummary {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_auth_kind_round_trips() {
+        for kind in AuthKind::ALL {
+            assert_eq!(AuthKind::parse(kind.as_str()).unwrap(), kind);
+        }
+        assert!(AuthKind::parse("nope").is_err());
+    }
 
     #[test]
     fn every_role_round_trips() {

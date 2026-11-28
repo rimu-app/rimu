@@ -19,6 +19,20 @@ identity="${SHIDE_SIGN_IDENTITY:--}"
 version="$(sed -n 's/^version = "\(.*\)"/\1/p' "$root/Cargo.toml" | head -1)"
 build_number="$(git -C "$root" rev-list --count HEAD 2>/dev/null || echo 1)"
 
+# Sign in with Google needs an OAuth client. For a build that should carry
+# one, put the JSON from Google's console at
+# Packaging/google-oauth-client.local.json (git-ignored); its id and secret
+# are compiled into the core. Without the file the build still works and
+# looks for google-oauth-client.json in the data directory at run time.
+oauth_file="$here/Packaging/google-oauth-client.local.json"
+if [ -f "$oauth_file" ]; then
+    SHIDE_GOOGLE_CLIENT_ID="$(/usr/bin/python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["installed"]["client_id"])' "$oauth_file")"
+    SHIDE_GOOGLE_CLIENT_SECRET="$(/usr/bin/python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["installed"]["client_secret"])' "$oauth_file")"
+    export SHIDE_GOOGLE_CLIENT_ID SHIDE_GOOGLE_CLIENT_SECRET
+    # The values are read with option_env!, which cargo does not track: rebuild the crate that holds them.
+    touch "$root/crates/shide-sync/src/oauth.rs"
+fi
+
 ./build-core.sh
 swift build -c release --product Shide
 bin_dir="$(swift build -c release --show-bin-path)"

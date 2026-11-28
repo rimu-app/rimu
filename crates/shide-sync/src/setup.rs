@@ -1,8 +1,9 @@
 //! Setting up an account: guessing its servers and checking a login.
 
-use crate::connect::{connect_tls, login, ImapServer};
+use crate::connect::{connect_tls, login_with, ImapServer};
+use crate::credential::Credential;
 use crate::error::Result;
-use crate::smtp::{connect_smtp, SmtpServer};
+use crate::smtp::{connect_smtp_with, SmtpServer};
 
 /// The servers of a mail account.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -49,16 +50,16 @@ pub fn guess_servers(email: &str) -> ServerSettings {
 
 /// Check that an account's servers accept its credentials.
 ///
-/// Inputs: the servers, the user name and the password. Logs in to IMAP and
+/// Inputs: the servers, the user name and the password or OAuth token. Logs in to IMAP and
 /// to SMTP and logs out again; nothing is read or changed. Returns the first
 /// failure: [`crate::SyncError::Login`] for refused credentials, a network or
 /// TLS error otherwise.
-pub async fn check_login(settings: &ServerSettings, username: &str, password: &str) -> Result<()> {
+pub async fn check_login(settings: &ServerSettings, username: &str, credential: &Credential) -> Result<()> {
     let stream = connect_tls(&settings.imap).await?;
-    let mut session = login(stream, username, password).await?;
+    let mut session = login_with(stream, username, credential).await?;
     // A failed LOGOUT does not matter: the login itself succeeded.
     let _ = session.logout().await;
-    let client = connect_smtp(&settings.smtp, username, password).await?;
+    let client = connect_smtp_with(&settings.smtp, username, credential).await?;
     let _ = client.quit().await;
     Ok(())
 }

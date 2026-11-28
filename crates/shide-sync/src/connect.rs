@@ -12,6 +12,7 @@ use tokio::net::TcpStream;
 use tokio_rustls::client::TlsStream;
 use tokio_rustls::TlsConnector;
 
+use crate::credential::{xoauth2_response, Credential};
 use crate::error::{Result, SyncError};
 use crate::timeout::{self, within};
 
@@ -69,11 +70,44 @@ pub async fn connect_tls(server: &ImapServer) -> Result<TlsStream<TcpStream>> {
 /// similar, an app password). Returns the authenticated session, or
 /// [`SyncError::Login`] with the server's reason.
 pub async fn login<S: ImapStream>(stream: S, username: &str, password: &str) -> Result<Session<S>> {
+    login_with(stream, username, &Credential::Password(password.to_string())).await
+}
+
+/// Answers the server's XOAUTH2 exchange.
+struct XOAuth2 {
+    /// The initial response; sent once.
+    response: Option<String>,
+}
+
+impl async_imap::Authenticator for XOAuth2 {
+    type Response = String;
+
+    /// Send the token first; if the server answers with an error challenge,
+    /// reply with an empty line so it can finish the exchange with `NO`.
+    fn process(&mut self, _challenge: &[u8]) -> String {
+        self.response.take().unwrap_or_default()
+    }
+}
+
+/// Read the greeting and log in with a password or an OAuth token.
+///
+/// Inputs: a fresh stream, the user name and the credential. A password uses
+/// IMAP LOGIN; an OAuth token uses `AUTHENTICATE XOAUTH2`. Returns the
+/// authenticated session, or [`SyncError::Login`] with the server's reason.
+pub async fn login_with<S: ImapStream>(stream: S, username: &str, credential: &Credential) -> Result<Session<S>> {
     let mut client = Client::new(stream);
     within("waiting for the server greeting", timeout::CONNECT, client.read_response())
         .await?
         .ok_or_else(|| SyncError::Protocol("connection closed before the greeting".into()))?;
-    let login =
-        async { client.login(username, password).await.map_err(|(e, _client)| SyncError::Login(e.to_string())) };
+    let login = async {
+        match credential {
+            Credential::Password(password) => client.login(username, password).await,
+            Credential::OAuthToken(token) => {
+                let authenticator = XOAuth2 { response: Some(xoauth2_response(username, token)) };
+                client.authenticate("XOAUTH2", authenticator).await
+            }
+        }
+        .map_err(|(e, _client)| SyncError::Login(e.to_string()))
+    };
     within("logging in", timeout::CONNECT, login).await
 }

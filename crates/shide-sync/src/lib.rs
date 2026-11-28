@@ -7,8 +7,10 @@
 
 mod actions;
 mod connect;
+mod credential;
 mod drafts;
 mod error;
+mod oauth;
 mod push;
 mod roles;
 mod run;
@@ -19,12 +21,14 @@ mod timeout;
 mod watch;
 
 pub use actions::{flush_actions, FlushReport};
-pub use connect::{connect_tls, login, ImapServer, ImapStream};
+pub use connect::{connect_tls, login, login_with, ImapServer, ImapStream};
+pub use credential::{Credential, CredentialSource};
 pub use drafts::{sync_drafts, DraftsReport};
 pub use error::{Result, SyncError};
+pub use oauth::{sign_in, OAuthClient, OAuthCredentials, OAuthProvider, OAuthTokens};
 pub use push::{push_inbox, PushEvent};
 pub use run::{run_account, run_account_with, RunReport};
 pub use setup::{check_login, guess_servers, ServerSettings};
-pub use smtp::{connect_smtp, send_due, SendReport, SmtpServer};
+pub use smtp::{connect_smtp, connect_smtp_with, send_due, SendReport, SmtpServer};
 pub use sync::{sync_account, sync_account_with, SyncProgress, SyncReport};
 pub use watch::watch_mailbox;

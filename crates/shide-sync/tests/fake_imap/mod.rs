@@ -70,7 +70,17 @@ async fn serve(socket: TcpStream, mailboxes: Mailboxes, password: &'static str) 
         let (tag, rest) = line.split_once(' ').unwrap_or((&line, ""));
         let upper = rest.to_ascii_uppercase();
         let mut out: Vec<u8> = Vec::new();
-        let status = if upper.starts_with("LOGIN ") {
+        let status = if upper.starts_with("AUTHENTICATE XOAUTH2") {
+            // The client sends the base64 response on the next line; accept the token "good-token".
+            write.write_all(b"+ \r\n").await.unwrap();
+            let response = lines.next_line().await.unwrap().unwrap_or_default();
+            // base64("user=me@example.com\x01auth=Bearer good-token\x01\x01")
+            if response == "dXNlcj1tZUBleGFtcGxlLmNvbQFhdXRoPUJlYXJlciBnb29kLXRva2VuAQE=" {
+                "OK authenticated".to_string()
+            } else {
+                "NO [AUTHENTICATIONFAILED] invalid token".to_string()
+            }
+        } else if upper.starts_with("LOGIN ") {
             if rest.ends_with(&format!("\"{password}\"")) {
                 "OK logged in".to_string()
             } else {

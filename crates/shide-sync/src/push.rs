@@ -7,7 +7,8 @@ use shide_core::Core;
 use shide_store::Account;
 use tokio::sync::Notify;
 
-use crate::connect::{connect_tls, login, ImapServer};
+use crate::connect::{connect_tls, login_with, ImapServer};
+use crate::credential::CredentialSource;
 use crate::error::{Result, SyncError};
 use crate::sync::SyncReport;
 use crate::watch::watch_mailbox;
@@ -35,7 +36,8 @@ pub enum PushEvent {
 
 /// Watch an account's inbox until told to stop, reconnecting as needed.
 ///
-/// Inputs: the core, the account (with its IMAP server), its password, a
+/// Inputs: the core, the account (with its IMAP server), where to get its
+/// credential (asked again on every reconnect), a
 /// callback for events and a stop signal (`stop.notify_one()`). Connection
 /// failures are retried with a growing wait (5 seconds doubling up to 5
 /// minutes, reset after a successful sync); refused credentials end the loop,
@@ -43,7 +45,7 @@ pub enum PushEvent {
 pub async fn push_inbox(
     core: Arc<Core>,
     account: Account,
-    password: String,
+    credentials: Arc<dyn CredentialSource>,
     on_event: impl Fn(PushEvent) + Send + Sync,
     stop: Arc<Notify>,
 ) {
@@ -54,7 +56,9 @@ pub async fn push_inbox(
             let (host, port) =
                 account.imap.clone().ok_or_else(|| SyncError::Protocol("no IMAP server configured".into()))?;
             let stream = connect_tls(&ImapServer { host, port }).await?;
-            let session = login(stream, &account.email, &password).await?;
+            // A fresh credential for every connection: OAuth tokens expire.
+            let credential = tokio::task::block_in_place(|| credentials.credential())?;
+            let session = login_with(stream, &account.email, &credential).await?;
             let on_sync = |report: &SyncReport| {
                 connected.store(true, std::sync::atomic::Ordering::Relaxed);
                 on_event(PushEvent::Synced(*report));

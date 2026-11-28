@@ -18,10 +18,10 @@ use clap::{Parser, Subcommand};
 use shide_core::{Core, Draft, OutgoingAttachment};
 use shide_embed::FastEmbedder;
 use shide_model::Address;
-use shide_store::{Account, DraftContent, DraftId, Flags, MailboxId, MailboxRole};
+use shide_store::{Account, AuthKind, DraftContent, DraftId, Flags, MailboxId, MailboxRole};
 use shide_sync::{
-    connect_smtp, connect_tls, login, send_due, sync_account, sync_account_with, watch_mailbox, ImapServer, SmtpServer,
-    SyncProgress, SyncReport,
+    connect_smtp_with, connect_tls, login_with, send_due, sync_account, sync_account_with, watch_mailbox, Credential,
+    CredentialSource, ImapServer, OAuthClient, OAuthCredentials, OAuthProvider, SmtpServer, SyncProgress, SyncReport,
 };
 
 /// Directory of downloaded embedding models inside the data directory.
@@ -182,6 +182,9 @@ enum AccountCommand {
         /// SMTP server port: 465 for implicit TLS, 587 for STARTTLS.
         #[arg(long, default_value_t = 465)]
         smtp_port: u16,
+        /// Sign in with Google in the browser instead of typing a password.
+        #[arg(long)]
+        google: bool,
         /// Development only: keep the password in a private file under the
         /// data directory instead of the system keychain. Use it where the
         /// keychain cannot prompt, such as a remote shell.
@@ -216,9 +219,22 @@ fn main() -> anyhow::Result<()> {
     }
     .with_context(|| format!("could not open the data directory {}", dir.display()))?;
     match cli.command {
-        Command::Account(AccountCommand::Add { email, host, port, name, smtp_host, smtp_port, password_file }) => {
+        Command::Account(AccountCommand::Add {
+            email,
+            host,
+            port,
+            name,
+            smtp_host,
+            smtp_port,
+            google,
+            password_file,
+        }) => {
             let smtp_host = smtp_host.unwrap_or_else(|| default_smtp_host(&host));
-            add_account(&core, dir, &NewAccount { email, host, port, name, smtp_host, smtp_port, password_file })
+            add_account(
+                &core,
+                dir,
+                &NewAccount { email, host, port, name, smtp_host, smtp_port, google, password_file },
+            )
         }
         Command::Account(AccountCommand::List) => list_accounts(&core),
         Command::Sync => tokio::runtime::Builder::new_multi_thread().enable_all().build()?.block_on(sync(&core, dir)),
@@ -267,7 +283,9 @@ struct NewAccount {
     smtp_host: String,
     /// SMTP server port.
     smtp_port: u16,
-    /// Keep the password in a private file instead of the keychain.
+    /// Sign in with Google instead of asking for a password.
+    google: bool,
+    /// Keep the secret in a private file instead of the keychain.
     password_file: bool,
 }
 
@@ -290,13 +308,20 @@ fn default_smtp_host(imap_host: &str) -> String {
 /// or the store fails.
 fn add_account(core: &Core, data_dir: &Path, new: &NewAccount) -> anyhow::Result<()> {
     let email = new.email.as_str();
-    let password = rpassword::prompt_password(format!("Password (or app password) for {email}: "))?;
-    if password.trim().is_empty() {
-        bail!("no password entered");
-    }
-    // App passwords are often shown in groups; the spaces are not part of them.
-    let password: String =
-        if new.host.ends_with("gmail.com") { password.split_whitespace().collect() } else { password };
+    let password: String = if new.google {
+        google_refresh_token(data_dir, email)?
+    } else {
+        let password = rpassword::prompt_password(format!("Password (or app password) for {email}: "))?;
+        if password.trim().is_empty() {
+            bail!("no password entered");
+        }
+        // App passwords are often shown in groups; the spaces are not part of them.
+        if new.host.ends_with("gmail.com") {
+            password.split_whitespace().collect()
+        } else {
+            password
+        }
+    };
     let place = if new.password_file {
         format!("the private file {}", secrets::store_password_file(data_dir, email, &password)?.display())
     } else {
@@ -305,9 +330,48 @@ fn add_account(core: &Core, data_dir: &Path, new: &NewAccount) -> anyhow::Result
     };
     let account = core.store().add_account(email, &new.name)?;
     core.store().set_imap_server(account, &new.host, new.port)?;
+    core.store().set_account_auth(account, if new.google { AuthKind::Google } else { AuthKind::Password })?;
     core.store().set_smtp_server(account, &new.smtp_host, new.smtp_port)?;
-    println!("Saved {email} ({}:{}). The password is in {place}.", new.host, new.port);
+    let what = if new.google { "Google sign-in token" } else { "password" };
+    println!("Saved {email} ({}:{}). The {what} is in {place}.", new.host, new.port);
     Ok(())
+}
+
+/// Sign in with Google in the browser and return the refresh token.
+///
+/// Inputs: the data directory (where the Google client may be configured)
+/// and the address to pre-fill. Opens the default browser and waits for the
+/// sign-in to finish. Returns the refresh token, never printed.
+fn google_refresh_token(data_dir: &Path, email: &str) -> anyhow::Result<String> {
+    let client = OAuthClient::google(data_dir).context(
+        "Google sign-in is not set up: put the client JSON from Google's console at google-oauth-client.json in the data directory",
+    )?;
+    let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build()?;
+    let open = |url: &str| {
+        println!("Opening your browser to sign in with Google…");
+        if std::process::Command::new("open").arg(url).status().map_or(true, |status| !status.success()) {
+            println!("Could not open the browser. Open this address yourself:\n{url}");
+        }
+    };
+    let tokens = runtime.block_on(shide_sync::sign_in(&OAuthProvider::google(), &client, email, open))?;
+    Ok(tokens.refresh_token)
+}
+
+/// The credential to log in with now, from an account's stored secret.
+///
+/// Inputs: the data directory, the account and its secret (a password, or a
+/// Google refresh token, which is traded for an access token here). Returns
+/// the credential, or an error when Google sign-in is not set up or the
+/// token is no longer accepted.
+fn credential_for(data_dir: &Path, account: &Account, secret: String) -> anyhow::Result<Credential> {
+    match account.auth {
+        AuthKind::Password => Ok(Credential::Password(secret)),
+        AuthKind::Google => {
+            let client = OAuthClient::google(data_dir).context("Google sign-in is not set up on this machine")?;
+            let source = OAuthCredentials::new(OAuthProvider::google(), client, secret);
+            Ok(tokio::task::block_in_place(|| source.credential())?)
+        }
+    }
 }
 
 /// Print the configured accounts.
@@ -374,10 +438,10 @@ async fn watch(core: &Core, data_dir: &Path, email: Option<&str>) -> anyhow::Res
         None => accounts.into_iter().next().context("no accounts; run `shide account add` first")?,
     };
     let Some((host, port)) = account.imap.clone() else { bail!("no IMAP server configured") };
-    let password = secrets::load_password(data_dir, &account.email)?;
-    send_outbox(core, &account, &password).await?;
+    let credential = credential_for(data_dir, &account, secrets::load_password(data_dir, &account.email)?)?;
+    send_outbox(core, &account, &credential).await?;
     let stream = connect_tls(&ImapServer { host, port }).await?;
-    let mut session = login(stream, &account.email, &password).await?;
+    let mut session = login_with(stream, &account.email, &credential).await?;
     let report = sync_account(core, account.id, &mut session).await?;
     index_all(core)?;
     println!("{}: synced ({} downloaded). Watching INBOX; press Ctrl-C to stop.", account.email, report.downloaded);
@@ -415,12 +479,12 @@ async fn watch(core: &Core, data_dir: &Path, email: Option<&str>) -> anyhow::Res
 /// sync fails.
 async fn sync_one(core: &Core, data_dir: &Path, account: &Account) -> anyhow::Result<()> {
     let Some((host, port)) = account.imap.clone() else { bail!("no IMAP server configured") };
-    let password = secrets::load_password(data_dir, &account.email)?;
+    let credential = credential_for(data_dir, account, secrets::load_password(data_dir, &account.email)?)?;
     let started = Instant::now();
     // Outgoing mail first: it is what the user is waiting for.
-    send_outbox(core, account, &password).await?;
+    send_outbox(core, account, &credential).await?;
     let stream = connect_tls(&ImapServer { host, port }).await?;
-    let mut session = login(stream, &account.email, &password).await?;
+    let mut session = login_with(stream, &account.email, &credential).await?;
     let show = std::io::IsTerminal::is_terminal(&std::io::stderr());
     let on_progress = |p: &SyncProgress| {
         if show && p.total > 0 {
@@ -586,9 +650,9 @@ fn show_outbox(core: &Core) -> anyhow::Result<()> {
 
 /// Send the due messages of an account's outbox, if any.
 ///
-/// Inputs: the core, the account and its password. Returns an error when
+/// Inputs: the core, the account and its credential. Returns an error when
 /// mail is waiting but no server is known, or when the connection fails.
-async fn send_outbox(core: &Core, account: &Account, password: &str) -> anyhow::Result<()> {
+async fn send_outbox(core: &Core, account: &Account, credential: &Credential) -> anyhow::Result<()> {
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_secs() as i64;
     if core.store().due_outgoing(account.id, now)?.is_empty() {
         return Ok(());
@@ -599,7 +663,7 @@ async fn send_outbox(core: &Core, account: &Account, password: &str) -> anyhow::
         bail!("mail is waiting but no SMTP server is configured")
     };
     let server = SmtpServer { host, port };
-    let mut client = connect_smtp(&server, &account.email, password).await?;
+    let mut client = connect_smtp_with(&server, &account.email, credential).await?;
     let report = send_due(core, account.id, &mut client, !server.saves_sent_mail(), now).await?;
     // A failed QUIT loses nothing: the messages are already accepted.
     let _ = client.quit().await;

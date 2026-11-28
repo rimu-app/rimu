@@ -1,7 +1,7 @@
 //! Sending the outbox over SMTP.
 
 use mail_send::smtp::message::Message;
-use mail_send::{SmtpClient, SmtpClientBuilder};
+use mail_send::{Credentials, SmtpClient, SmtpClientBuilder};
 use shide_core::Core;
 use shide_store::{AccountId, OutboxItem};
 use tokio::io::{AsyncRead, AsyncWrite};
@@ -9,6 +9,7 @@ use tokio::net::TcpStream;
 use tokio_rustls::client::TlsStream;
 
 use crate::connect::tls_connector;
+use crate::credential::Credential;
 use crate::error::{Result, SyncError};
 use crate::timeout;
 
@@ -67,9 +68,25 @@ pub async fn connect_smtp(
     username: &str,
     password: &str,
 ) -> Result<SmtpClient<TlsStream<TcpStream>>> {
+    connect_smtp_with(server, username, &Credential::Password(password.to_string())).await
+}
+
+/// Connect to an SMTP server and log in with a password or an OAuth token.
+///
+/// Inputs: the server, the user name and the credential (a token uses SASL
+/// XOAUTH2). Otherwise as [`connect_smtp`].
+pub async fn connect_smtp_with(
+    server: &SmtpServer,
+    username: &str,
+    credential: &Credential,
+) -> Result<SmtpClient<TlsStream<TcpStream>>> {
+    let credentials = match credential {
+        Credential::Password(password) => Credentials::Plain { username, secret: password.as_str() },
+        Credential::OAuthToken(token) => Credentials::XOauth2 { username, secret: token.as_str() },
+    };
     SmtpClientBuilder::new_with_tls_connector(server.host.as_str(), server.port, tls_connector()?)
         .implicit_tls(server.port == IMPLICIT_TLS_PORT)
-        .credentials((username, password))
+        .credentials(credentials)
         .timeout(timeout::COMMAND)
         .connect()
         .await

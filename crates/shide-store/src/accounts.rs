@@ -4,7 +4,7 @@ use rusqlite::{params, OptionalExtension, Row};
 
 use crate::db::Store;
 use crate::error::{Result, StoreError};
-use crate::types::{Account, AccountId, Mailbox, MailboxId, MailboxRole, SyncCursor};
+use crate::types::{Account, AccountId, AuthKind, Mailbox, MailboxId, MailboxRole, SyncCursor};
 
 /// Columns selected for a [`Mailbox`], in the order [`mailbox_from_row`] reads them.
 const MAILBOX_COLUMNS: &str = "id, account_id, name, role, uidvalidity, uidnext, highestmodseq";
@@ -31,7 +31,7 @@ impl Store {
     pub fn accounts(&self) -> Result<Vec<Account>> {
         self.read(|conn| {
             let mut stmt = conn.prepare(
-                "SELECT id, email, display_name, imap_host, imap_port, smtp_host, smtp_port, signature FROM account ORDER BY id",
+                "SELECT id, email, display_name, imap_host, imap_port, smtp_host, smtp_port, signature, auth FROM account ORDER BY id",
             )?;
             let rows = stmt.query_map([], account_from_row)?.collect::<rusqlite::Result<Vec<_>>>()?;
             Ok(rows)
@@ -44,7 +44,7 @@ impl Store {
     pub fn account(&self, id: AccountId) -> Result<Account> {
         self.read(|conn| {
             conn.query_row(
-                "SELECT id, email, display_name, imap_host, imap_port, smtp_host, smtp_port, signature FROM account WHERE id = ?1",
+                "SELECT id, email, display_name, imap_host, imap_port, smtp_host, smtp_port, signature, auth FROM account WHERE id = ?1",
                 [id.0],
                 account_from_row,
             )
@@ -95,6 +95,21 @@ impl Store {
         self.write(|tx| {
             let changed =
                 tx.execute("UPDATE account SET signature = ?2 WHERE id = ?1", params![account.0, signature])?;
+            if changed == 0 {
+                return Err(StoreError::NotFound("account"));
+            }
+            Ok(())
+        })
+    }
+
+    /// Set how an account signs in.
+    ///
+    /// Inputs: the account and the kind. Returns [`StoreError::NotFound`] if
+    /// the account does not exist.
+    pub fn set_account_auth(&self, account: AccountId, auth: AuthKind) -> Result<()> {
+        self.write(|tx| {
+            let changed =
+                tx.execute("UPDATE account SET auth = ?2 WHERE id = ?1", params![account.0, auth.as_str()])?;
             if changed == 0 {
                 return Err(StoreError::NotFound("account"));
             }
@@ -226,6 +241,8 @@ fn account_from_row(row: &Row<'_>) -> rusqlite::Result<Account> {
         imap: host.zip(port),
         smtp: smtp_host.zip(smtp_port),
         signature: row.get(7)?,
+        // An unknown kind (written by a newer build) falls back to password sign-in.
+        auth: AuthKind::parse(&row.get::<_, String>(8)?).unwrap_or_default(),
     })
 }
 

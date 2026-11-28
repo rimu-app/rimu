@@ -28,6 +28,6 @@ pub use drafts::{DraftAttachment, DraftContent, DraftId, DraftSummary, DraftUplo
 pub use error::{Result, StoreError};
 pub use outbox::{NewOutgoing, OutboxId, OutboxItem, OutboxState};
 pub use types::{
-    Account, AccountId, Flags, Ingested, Location, Mailbox, MailboxId, MailboxRole, MessageSummary, SyncCursor,
-    ThreadId,
+    Account, AccountId, AuthKind, Flags, Ingested, Location, Mailbox, MailboxId, MailboxRole, MessageSummary,
+    SyncCursor, ThreadId,
 };

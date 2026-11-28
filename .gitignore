@@ -9,3 +9,6 @@ xcuserdata/
 /apps/macos/Sources/ShideCore/shide_ffi.swift
 
 /apps/macos/build
+
+# Local secrets (OAuth clients and the like) never go into the repository
+*.local.json
