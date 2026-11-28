@@ -90,6 +90,43 @@ impl Store {
         })
     }
 
+    /// Find mailboxes by a name fragment, across all accounts.
+    ///
+    /// Input: the text of an `in:` search filter. A mailbox matches when its
+    /// role name equals the fragment or its name contains it, both ignoring
+    /// case. Returns the matching mailbox ids.
+    pub fn mailboxes_matching(&self, fragment: &str) -> Result<Vec<MailboxId>> {
+        let needle = fragment.to_lowercase();
+        self.read(|conn| {
+            let mut stmt = conn.prepare_cached("SELECT id, name, role FROM mailbox ORDER BY id")?;
+            let rows = stmt
+                .query_map([], |row| {
+                    Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?, row.get::<_, Option<String>>(2)?))
+                })?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            Ok(rows
+                .into_iter()
+                .filter(|(_, name, role)| {
+                    role.as_deref() == Some(needle.as_str()) || name.to_lowercase().contains(&needle)
+                })
+                .map(|(id, _, _)| MailboxId(id))
+                .collect())
+        })
+    }
+
+    /// Mailboxes with the given role, across all accounts.
+    ///
+    /// Input: the role. Returns the matching mailbox ids.
+    pub fn mailboxes_with_role(&self, role: MailboxRole) -> Result<Vec<MailboxId>> {
+        self.read(|conn| {
+            let mut stmt = conn.prepare_cached("SELECT id FROM mailbox WHERE role = ?1 ORDER BY id")?;
+            let rows = stmt
+                .query_map([role.as_str()], |row| row.get(0).map(MailboxId))?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            Ok(rows)
+        })
+    }
+
     /// Save the sync position of a mailbox.
     ///
     /// Inputs: the mailbox and the cursor values to store. Returns

@@ -166,6 +166,14 @@ impl Store {
         self.mark("UPDATE message SET embedded = 1 WHERE id = ?1", ids)
     }
 
+    /// Queue every message for keyword indexing again.
+    ///
+    /// Used when the index was lost or rebuilt. Returns the number of
+    /// messages queued.
+    pub fn reset_indexed(&self) -> Result<usize> {
+        self.write(|tx| Ok(tx.execute("UPDATE message SET indexed = 0 WHERE indexed <> 0", [])?))
+    }
+
     /// Run a queue query with a limit and collect the ids.
     ///
     /// Inputs: the SQL and the limit. Returns the ids in query order.

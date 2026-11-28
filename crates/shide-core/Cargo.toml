@@ -1,0 +1,18 @@
+[package]
+name = "shide-core"
+description = "Shide's core facade: wires the store, parsing and search together"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+shide-model.workspace = true
+shide-store.workspace = true
+shide-mime.workspace = true
+shide-extract.workspace = true
+shide-search.workspace = true
+anyhow.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

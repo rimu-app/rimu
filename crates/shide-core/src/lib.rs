@@ -1,0 +1,148 @@
+//! Shide's core facade.
+//!
+//! [`Core`] owns the local store and the search index and keeps them in step:
+//! mail comes in through [`Core::ingest`], is indexed by
+//! [`Core::index_pending`], and is found again through [`Core::search`]. The
+//! UI and the sync engine talk to this crate, never to the parts directly.
+
+mod error;
+mod filters;
+
+use std::path::Path;
+
+use shide_extract::{extract_text, Limits};
+use shide_model::DocId;
+use shide_search::{parse_query, Fragment, SearchIndex};
+use shide_store::{Ingested, Location, MessageSummary, Store};
+
+pub use error::{CoreError, Result};
+
+/// Directory of the store inside the data directory.
+const STORE_DIR: &str = "store";
+/// Directory of the keyword index inside the data directory.
+const INDEX_DIR: &str = "index";
+
+/// One search result, ready for a list row.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SearchRow {
+    /// The message's list summary, read from the store at query time.
+    pub summary: MessageSummary,
+    /// Relevance score; higher is better.
+    pub score: f32,
+    /// Highlighted excerpt as text fragments.
+    pub snippet: Vec<Fragment>,
+}
+
+/// One page of search results.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SearchPage {
+    /// Number of matching messages (an estimate once semantic hits are mixed in).
+    pub total: usize,
+    /// The requested window of results, best first.
+    pub rows: Vec<SearchRow>,
+}
+
+/// The core: local store plus search index.
+pub struct Core {
+    /// Metadata and raw messages.
+    store: Store,
+    /// Keyword index.
+    index: SearchIndex,
+}
+
+impl Core {
+    /// Open the core's data directory, creating it as needed.
+    ///
+    /// Input: the data directory. If the keyword index is new or was rebuilt
+    /// for a schema change, every message is queued for indexing again.
+    /// Returns the core or the first error from the store or the index.
+    pub fn open(dir: &Path) -> Result<Self> {
+        let store = Store::open(&dir.join(STORE_DIR))?;
+        let index = SearchIndex::open(&dir.join(INDEX_DIR)).map_err(CoreError::Search)?;
+        if index.is_fresh() {
+            store.reset_indexed()?;
+        }
+        Ok(Self { store, index })
+    }
+
+    /// The local store, for account, mailbox and list queries.
+    pub fn store(&self) -> &Store {
+        &self.store
+    }
+
+    /// Record one downloaded message.
+    ///
+    /// Inputs: where the copy sits on the server and its raw bytes. The
+    /// message is parsed and stored; indexing happens later in
+    /// [`Core::index_pending`]. Returns the message id, its thread and
+    /// whether it is new, or [`CoreError::NotAMessage`] for unparseable bytes.
+    pub fn ingest(&self, location: &Location, raw: &[u8]) -> Result<Ingested> {
+        // Attachment text is only needed for the index, so skip extraction here.
+        let parsed = shide_mime::parse_message(raw, &shide_mime::no_extract).ok_or(CoreError::NotAMessage)?;
+        Ok(self.store.ingest(location, raw, &parsed)?)
+    }
+
+    /// Index up to `batch` messages that are waiting for the keyword index.
+    ///
+    /// Each message is re-read from its raw file, parsed with attachment text
+    /// extraction and added to the index. The index is committed before the
+    /// messages are marked, so a crash in between only repeats work. Returns
+    /// the number of messages indexed; zero means the queue is empty.
+    pub fn index_pending(&self, batch: usize) -> Result<usize> {
+        let ids = self.store.unindexed(batch)?;
+        if ids.is_empty() {
+            return Ok(0);
+        }
+        let limits = Limits::default();
+        let extract = |data: &[u8], mime: &str, name: Option<&str>| extract_text(data, mime, name, &limits);
+        for id in &ids {
+            let raw = self.store.raw_message(*id)?;
+            let account = self.store.account(self.store.message_account(*id)?)?;
+            // A message that parsed at ingest parses again; skip it if the file changed underneath us.
+            if let Some(parsed) = shide_mime::parse_message(&raw, &extract) {
+                self.index.add(&parsed.to_index_doc(*id, &account.email)).map_err(CoreError::Search)?;
+            }
+        }
+        self.index.commit().map_err(CoreError::Search)?;
+        self.store.mark_indexed(&ids)?;
+        Ok(ids.len())
+    }
+
+    /// Delete messages that no longer exist on the server.
+    ///
+    /// Call at the end of a sync pass. Removes messages without copies from
+    /// the store and the index. Returns the ids removed.
+    pub fn purge_deleted(&self) -> Result<Vec<DocId>> {
+        let ids = self.store.purge_orphans()?;
+        if !ids.is_empty() {
+            for id in &ids {
+                self.index.delete(*id).map_err(CoreError::Search)?;
+            }
+            self.index.commit().map_err(CoreError::Search)?;
+        }
+        Ok(ids)
+    }
+
+    /// Search mail.
+    ///
+    /// Inputs: the query in Shide's query language, the number of rows to
+    /// return and the number to skip. Folder and flag filters are resolved by
+    /// the store; Trash and Junk are hidden unless the query names a mailbox
+    /// or says `in:all`. Returns one page of results, best first.
+    pub fn search(&self, query: &str, limit: usize, offset: usize) -> Result<SearchPage> {
+        let parsed = parse_query(query);
+        let allow = filters::allow_list(&self.store, &parsed.state_filters)?;
+        let results = self.index.search(&parsed, allow.as_ref(), None, limit, offset).map_err(CoreError::Search)?;
+
+        let ids: Vec<DocId> = results.hits.iter().map(|hit| hit.doc_id).collect();
+        let mut summaries = self.store.summaries(&ids)?.into_iter().peekable();
+        let mut rows = Vec::with_capacity(results.hits.len());
+        for hit in results.hits {
+            // `summaries` keeps the hit order and skips ids deleted since indexing.
+            if let Some(summary) = summaries.next_if(|s| s.doc_id == hit.doc_id) {
+                rows.push(SearchRow { summary, score: hit.score, snippet: hit.snippet });
+            }
+        }
+        Ok(SearchPage { total: results.total, rows })
+    }
+}

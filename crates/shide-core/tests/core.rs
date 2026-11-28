@@ -1,0 +1,112 @@
+//! End-to-end tests: ingest raw mail, index it, search it.
+
+use shide_core::{Core, CoreError};
+use shide_store::{Flags, Location, MailboxId, MailboxRole};
+
+/// Build a small raw message.
+fn raw(id: &str, from: &str, subject: &str, body: &str) -> Vec<u8> {
+    format!(
+        "Message-ID: <{id}>\r\nFrom: {from}\r\nTo: me@example.com\r\nSubject: {subject}\r\n\
+         Date: Mon, 16 Nov 2026 10:00:00 +0000\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n{body}\r\n"
+    )
+    .into_bytes()
+}
+
+/// Build a location with the given flags.
+fn at(mailbox: MailboxId, uid: u32, flags: Flags) -> Location {
+    Location { mailbox, uid, flags, modseq: None }
+}
+
+/// A core with an inbox, an archive and a trash, holding four messages.
+fn fixture() -> (tempfile::TempDir, Core, MailboxId, MailboxId, MailboxId) {
+    let dir = tempfile::tempdir().unwrap();
+    let core = Core::open(dir.path()).unwrap();
+    let account = core.store().add_account("me@example.com", "Me").unwrap();
+    let inbox = core.store().upsert_mailbox(account, "INBOX", Some(MailboxRole::Inbox)).unwrap();
+    let archive = core.store().upsert_mailbox(account, "Archive", Some(MailboxRole::Archive)).unwrap();
+    let trash = core.store().upsert_mailbox(account, "Deleted Items", Some(MailboxRole::Trash)).unwrap();
+
+    let anna = "Anna <anna@example.com>";
+    core.ingest(&at(inbox, 1, Flags::default()), &raw("1@x", anna, "Invoice for November", "Please pay the invoice."))
+        .unwrap();
+    core.ingest(&at(archive, 1, Flags::SEEN), &raw("2@x", anna, "Old invoice", "The invoice from last year.")).unwrap();
+    core.ingest(&at(trash, 1, Flags::SEEN), &raw("3@x", "spam@example.com", "Invoice scam", "Fake invoice.")).unwrap();
+    core.ingest(&at(inbox, 2, Flags::SEEN.with(Flags::FLAGGED)), &raw("4@x", "bob@example.com", "Lunch", "Pizza?"))
+        .unwrap();
+    while core.index_pending(2).unwrap() > 0 {}
+    (dir, core, inbox, archive, trash)
+}
+
+/// Subjects of a search, in result order.
+fn subjects(core: &Core, query: &str) -> Vec<String> {
+    core.search(query, 10, 0).unwrap().rows.into_iter().map(|row| row.summary.subject).collect()
+}
+
+/// Subjects of a search, sorted, for order-independent comparison.
+fn subject_set(core: &Core, query: &str) -> Vec<String> {
+    let mut found = subjects(core, query);
+    found.sort();
+    found
+}
+
+#[test]
+fn search_finds_typos_and_hides_trash_by_default() {
+    let (_dir, core, ..) = fixture();
+    assert_eq!(subject_set(&core, "invoce"), vec!["Invoice for November", "Old invoice"]);
+    assert_eq!(subject_set(&core, "invoice in:all").len(), 3);
+    assert_eq!(subjects(&core, "invoice in:trash"), vec!["Invoice scam"]);
+    let page = core.search("invoice", 10, 0).unwrap();
+    assert_eq!(page.total, 2);
+    assert!(page.rows[0].snippet.iter().any(|f| f.hl), "snippet highlights the match");
+}
+
+#[test]
+fn folder_and_flag_filters_use_the_store() {
+    let (_dir, core, inbox, ..) = fixture();
+    assert_eq!(subjects(&core, "invoice in:inbox"), vec!["Invoice for November"]);
+    assert_eq!(subjects(&core, "invoice -in:inbox"), vec!["Old invoice"]);
+    assert_eq!(subjects(&core, "is:unread"), vec!["Invoice for November"]);
+    assert_eq!(subjects(&core, "is:starred"), vec!["Lunch"]);
+    assert_eq!(subject_set(&core, "is:read"), vec!["Lunch", "Old invoice"]);
+    assert_eq!(subjects(&core, "from:anna is:read"), vec!["Old invoice"]);
+
+    // Reading a message changes results without touching the index.
+    core.store().set_flags(inbox, 1, Flags::SEEN, None).unwrap();
+    assert!(subjects(&core, "is:unread").is_empty());
+}
+
+#[test]
+fn moved_mail_is_found_in_its_new_folder_and_deleted_mail_is_gone() {
+    let (_dir, core, inbox, archive, _) = fixture();
+    // Move message 1 from the inbox to the archive; delete message 4.
+    core.store().remove_copy(inbox, 1).unwrap();
+    core.ingest(
+        &at(archive, 2, Flags::SEEN),
+        &raw("1@x", "Anna <anna@example.com>", "Invoice for November", "Please pay the invoice."),
+    )
+    .unwrap();
+    core.store().remove_copy(inbox, 2).unwrap();
+    assert_eq!(core.purge_deleted().unwrap().len(), 1);
+    assert_eq!(core.index_pending(10).unwrap(), 0, "a move re-indexes nothing");
+
+    assert!(subjects(&core, "invoice in:inbox").is_empty());
+    assert_eq!(subject_set(&core, "invoice in:archive"), vec!["Invoice for November", "Old invoice"]);
+    assert!(subjects(&core, "pizza").is_empty());
+}
+
+#[test]
+fn a_lost_index_is_rebuilt_from_the_store() {
+    let (dir, core, ..) = fixture();
+    drop(core);
+    std::fs::remove_dir_all(dir.path().join("index")).unwrap();
+    let core = Core::open(dir.path()).unwrap();
+    assert!(subjects(&core, "invoice").is_empty());
+    assert_eq!(core.index_pending(100).unwrap(), 4);
+    assert_eq!(subject_set(&core, "invoice").len(), 2);
+}
+
+#[test]
+fn garbage_is_rejected() {
+    let (_dir, core, inbox, ..) = fixture();
+    assert!(matches!(core.ingest(&at(inbox, 9, Flags::default()), b""), Err(CoreError::NotAMessage)));
+}

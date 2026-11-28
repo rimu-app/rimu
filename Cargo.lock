@@ -3059,6 +3059,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "shide-core"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "shide-extract",
+ "shide-mime",
+ "shide-model",
+ "shide-search",
+ "shide-store",
+ "tempfile",
+ "thiserror",
+]
+
+[[package]]
 name = "shide-embed"
 version = "0.1.0"
 dependencies = [

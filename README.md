@@ -22,7 +22,8 @@ Early. The Rust core is being built bottom-up; there is no app yet.
 | `shide-search` | Tantivy index, query language, hybrid ranking | working |
 | `shide-render` | HTML sanitizer, content policy, Markdown to HTML | working |
 | `shide-sync` | IMAP sync, SMTP send, OAuth | not started |
-| `shide-core`, `shide-ffi`, `shide-cli` | Facade, Swift bindings, headless CLI | not started |
+| `shide-core` | Facade: ingest, index, search with folder and flag filters | started (keyword search end to end) |
+| `shide-ffi`, `shide-cli` | Swift bindings, headless CLI | not started |
 | `apps/macos` | SwiftUI app | not started |
 
 ## Getting started
