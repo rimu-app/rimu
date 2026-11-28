@@ -25,6 +25,8 @@ public struct MainWindow: View {
     @State private var listWidth: CGFloat = 380
     /// Places the traffic lights on the sidebar's 52 pt title row.
     @State private var trafficLights: TrafficLights = TrafficLights.mainWindow()
+    /// The window showing this view, for handing keyboard focus back from text fields.
+    @State private var hostWindow: NSWindow?
     /// Opens compose windows.
     @Environment(\.openWindow) private var openWindow: OpenWindowAction
 
@@ -64,6 +66,7 @@ public struct MainWindow: View {
         .quickLookPreview(quickLookBinding)
         .background(Palette.window)
         .background(WindowReader { window in
+            hostWindow = window
             window?.isMovableByWindowBackground = true
             trafficLights.attach(to: window)
         })
@@ -129,9 +132,19 @@ public struct MainWindow: View {
         }
         switch request {
         case .search:
-            focus = .search
+            // Clear first: if SwiftUI still believes the field has focus,
+            // assigning the same value again would do nothing.
+            focus = nil
+            DispatchQueue.main.async {
+                focus = .search
+            }
         case .list:
             focus = .list
+            // The list takes no keyboard focus of its own, so make the text
+            // field give it up; otherwise shortcuts would be typed into it.
+            if let window: NSWindow = hostWindow, window.firstResponder is NSTextView {
+                window.makeFirstResponder(nil)
+            }
         }
         model.focusRequestHandled()
     }

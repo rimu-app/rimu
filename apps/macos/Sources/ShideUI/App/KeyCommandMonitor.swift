@@ -12,6 +12,8 @@ import SwiftUI
 final class KeyCommandMonitor {
     /// The installed AppKit monitor, if any.
     private var monitor: Any?
+    /// The installed mouse monitor, if any.
+    private var mouseMonitor: Any?
     /// The window whose key presses are handled; other windows (compose) are left alone.
     weak var window: NSWindow?
     /// While this returns `true` (the command palette is open) keys are left alone.
@@ -36,6 +38,55 @@ final class KeyCommandMonitor {
             }
             return handled ? nil : event
         }
+        startMouseMonitor()
+    }
+
+    /// Start watching clicks, so a text field gives up the keyboard when the
+    /// user clicks elsewhere in the window.
+    ///
+    /// Nothing else in the main window takes keyboard focus, so without this
+    /// the search field would keep it invisibly after a click on the list,
+    /// and single-key shortcuts (including `/`) would be typed into it.
+    private func startMouseMonitor() {
+        mouseMonitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] event in
+            nonisolated(unsafe) let event: NSEvent = event
+            MainActor.assumeIsolated {
+                guard let window = self?.window, event.window === window else {
+                    return
+                }
+                let target: NSView? = window.contentView?.superview?.hitTest(event.locationInWindow)
+                let onTextInput: Bool = KeyCommandMonitor.isTextInput(target)
+                if KeyCommandMonitor.shouldEndEditing(isEditing: window.firstResponder is NSTextView, clickedTextInput: onTextInput) {
+                    window.makeFirstResponder(nil)
+                }
+            }
+            return event
+        }
+    }
+
+    /// Whether a click should take the keyboard away from a text field.
+    ///
+    /// - Parameters:
+    ///   - isEditing: Whether a text field or editor has the keyboard.
+    ///   - clickedTextInput: Whether the click landed on a text field or editor.
+    /// - Returns: `true` when a field is being edited and the click went elsewhere.
+    static func shouldEndEditing(isEditing: Bool, clickedTextInput: Bool) -> Bool {
+        isEditing && !clickedTextInput
+    }
+
+    /// Whether a view is a text field or editor, or sits inside one.
+    ///
+    /// - Parameter view: The view under the click, if any.
+    /// - Returns: `true` for text inputs and their subviews.
+    static func isTextInput(_ view: NSView?) -> Bool {
+        var current: NSView? = view
+        while let candidate = current {
+            if candidate is NSTextView || candidate is NSTextField {
+                return true
+            }
+            current = candidate.superview
+        }
+        return false
     }
 
     /// Stop listening.
@@ -44,6 +95,10 @@ final class KeyCommandMonitor {
             NSEvent.removeMonitor(monitor)
         }
         monitor = nil
+        if let mouseMonitor {
+            NSEvent.removeMonitor(mouseMonitor)
+        }
+        mouseMonitor = nil
     }
 
     /// The command a key press stands for, if it should be handled here.

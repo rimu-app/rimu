@@ -78,3 +78,27 @@ final class KeyboardAndSetupTests: XCTestCase {
         XCTAssertNil(undo.take())
     }
 }
+
+/// Clicks outside a text field end editing, so shortcuts work again.
+final class FocusHandOffTests: XCTestCase {
+    /// Only a click away from a field that is being edited ends editing.
+    @MainActor
+    func testClickElsewhereEndsEditing() {
+        XCTAssertTrue(KeyCommandMonitor.shouldEndEditing(isEditing: true, clickedTextInput: false))
+        XCTAssertFalse(KeyCommandMonitor.shouldEndEditing(isEditing: true, clickedTextInput: true))
+        XCTAssertFalse(KeyCommandMonitor.shouldEndEditing(isEditing: false, clickedTextInput: false))
+    }
+
+    /// Text fields, editors and their subviews count as text inputs; other views do not.
+    @MainActor
+    func testTextInputsAreRecognisedThroughSubviews() {
+        let field: NSTextField = NSTextField()
+        let inner: NSView = NSView()
+        field.addSubview(inner)
+        XCTAssertTrue(KeyCommandMonitor.isTextInput(field))
+        XCTAssertTrue(KeyCommandMonitor.isTextInput(inner))
+        XCTAssertTrue(KeyCommandMonitor.isTextInput(NSTextView()))
+        XCTAssertFalse(KeyCommandMonitor.isTextInput(NSView()))
+        XCTAssertFalse(KeyCommandMonitor.isTextInput(nil))
+    }
+}
