@@ -120,6 +120,95 @@ impl Store {
         })
     }
 
+    /// One window of the messages in every mailbox with one of the given
+    /// roles, across all accounts, newest first.
+    ///
+    /// Inputs: the roles (for example inbox, for "All inboxes"), the number
+    /// of rows to skip and the number to return. A message with copies in
+    /// several matching mailboxes is listed once. Returns each summary with
+    /// the mailbox of the listed copy, which is the one to act on.
+    pub fn list_roles(
+        &self,
+        roles: &[MailboxRole],
+        offset: usize,
+        limit: usize,
+    ) -> Result<Vec<(MessageSummary, MailboxId)>> {
+        let role_list = roles.iter().map(|r| format!("'{}'", r.as_str())).collect::<Vec<_>>().join(",");
+        self.list_where(&format!("b.role IN ({role_list})"), offset, limit)
+    }
+
+    /// One window of the messages carrying all of `flags` in any mailbox
+    /// outside Trash and Junk, across all accounts, newest first.
+    ///
+    /// Inputs: the flags, the number of rows to skip and the number to
+    /// return. Returns each summary once, with the mailbox of the listed copy.
+    pub fn list_flagged(&self, flags: Flags, offset: usize, limit: usize) -> Result<Vec<(MessageSummary, MailboxId)>> {
+        let condition =
+            format!("mm.flags & {0} = {0} AND (b.role IS NULL OR b.role NOT IN ('trash', 'junk'))", flags.0);
+        self.list_where(&condition, offset, limit)
+    }
+
+    /// Total and unread message counts for the mailboxes with given roles.
+    ///
+    /// Input: the roles. Returns `(total, unread)`, counting each message once.
+    pub fn role_counts(&self, roles: &[MailboxRole]) -> Result<(u32, u32)> {
+        let role_list = roles.iter().map(|r| format!("'{}'", r.as_str())).collect::<Vec<_>>().join(",");
+        self.count_where(&format!("b.role IN ({role_list})"))
+    }
+
+    /// Total and unread counts of the messages listed by [`Store::list_flagged`].
+    pub fn flagged_counts(&self, flags: Flags) -> Result<(u32, u32)> {
+        self.count_where(&format!(
+            "mm.flags & {0} = {0} AND (b.role IS NULL OR b.role NOT IN ('trash', 'junk'))",
+            flags.0
+        ))
+    }
+
+    /// List messages whose copies match a condition, one row per message.
+    ///
+    /// Inputs: an SQL condition over `mm` (copy) and `b` (mailbox) built only
+    /// from constants, the offset and the limit. Returns summaries with the
+    /// mailbox of the newest matching copy.
+    fn list_where(&self, condition: &str, offset: usize, limit: usize) -> Result<Vec<(MessageSummary, MailboxId)>> {
+        self.read(|conn| {
+            let sql = format!(
+                "SELECT {SUMMARY_COLUMNS}, mm.flags, mm.mailbox_id, max(mm.uid)
+                 FROM mailbox_message mm
+                 JOIN mailbox b ON b.id = mm.mailbox_id
+                 JOIN message m ON m.id = mm.message_id
+                 WHERE {condition}
+                 GROUP BY m.id
+                 ORDER BY m.date DESC, m.id DESC
+                 LIMIT ?1 OFFSET ?2"
+            );
+            let mut stmt = conn.prepare_cached(&sql)?;
+            let rows = stmt
+                .query_map(params![limit as i64, offset as i64], |row| {
+                    Ok((summary_from_row(row)?, MailboxId(row.get(9)?)))
+                })?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            Ok(rows)
+        })
+    }
+
+    /// Count messages whose copies match a condition.
+    ///
+    /// Input: an SQL condition as for [`Store::list_where`]. Returns
+    /// `(total, unread)` with each message counted once; a message is unread
+    /// when any matching copy lacks the seen flag.
+    fn count_where(&self, condition: &str) -> Result<(u32, u32)> {
+        self.read(|conn| {
+            let sql = format!(
+                "SELECT count(*), coalesce(sum(unread), 0) FROM (
+                     SELECT max(mm.flags & {seen} = 0) AS unread
+                     FROM mailbox_message mm JOIN mailbox b ON b.id = mm.mailbox_id
+                     WHERE {condition} GROUP BY mm.message_id)",
+                seen = Flags::SEEN.0
+            );
+            Ok(conn.query_row(&sql, [], |row| Ok((row.get(0)?, row.get(1)?)))?)
+        })
+    }
+
     /// The mailboxes that hold a server-confirmed copy of a message.
     ///
     /// Input: the message id. Returns each mailbox id with its role, in no

@@ -239,3 +239,44 @@ fn data_survives_reopen() {
     assert_eq!(store.raw_message(1).unwrap(), b"raw");
     assert_eq!(store.message_account(1).unwrap(), store.accounts().unwrap()[0].id);
 }
+
+#[test]
+fn role_and_flag_lists_span_accounts_and_list_each_message_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path()).unwrap();
+    let first = store.add_account("a@example.com", "A").unwrap();
+    let second = store.add_account("b@example.com", "B").unwrap();
+    let inbox_a = store.upsert_mailbox(first, "INBOX", Some(MailboxRole::Inbox)).unwrap();
+    let all_a = store.upsert_mailbox(first, "All Mail", Some(MailboxRole::All)).unwrap();
+    let inbox_b = store.upsert_mailbox(second, "INBOX", Some(MailboxRole::Inbox)).unwrap();
+    let trash_b = store.upsert_mailbox(second, "Trash", Some(MailboxRole::Trash)).unwrap();
+    let starred = Flags::FLAGGED.with(Flags::SEEN);
+    let put = |mailbox, uid, flags, id: &str, subject: &str, date| {
+        let location = Location { mailbox, uid, flags, modseq: None };
+        store.ingest(&location, id.as_bytes(), &parsed(id, &[], subject, date)).unwrap()
+    };
+    put(inbox_a, 1, Flags::default(), "1@x", "Old in A", 10);
+    put(all_a, 1, Flags::default(), "1@x", "Old in A", 10);
+    put(inbox_b, 1, starred, "2@x", "New in B", 20);
+    put(trash_b, 1, Flags::FLAGGED, "3@x", "Starred but trashed", 30);
+
+    let inboxes = store.list_roles(&[MailboxRole::Inbox], 0, 10).unwrap();
+    assert_eq!(
+        inboxes.iter().map(|(m, b)| (m.subject.as_str(), *b)).collect::<Vec<_>>(),
+        vec![("New in B", inbox_b), ("Old in A", inbox_a)]
+    );
+    assert_eq!(store.role_counts(&[MailboxRole::Inbox]).unwrap(), (2, 1));
+    assert_eq!(store.list_roles(&[MailboxRole::Inbox], 1, 10).unwrap().len(), 1);
+
+    // Inbox plus All Mail still lists the shared message once.
+    assert_eq!(store.list_roles(&[MailboxRole::Inbox, MailboxRole::All], 0, 10).unwrap().len(), 2);
+    assert_eq!(store.role_counts(&[MailboxRole::Inbox, MailboxRole::All]).unwrap(), (2, 1));
+
+    let flagged = store.list_flagged(Flags::FLAGGED, 0, 10).unwrap();
+    assert_eq!(
+        flagged.iter().map(|(m, _)| m.subject.as_str()).collect::<Vec<_>>(),
+        vec!["New in B"],
+        "trash is left out"
+    );
+    assert_eq!(store.flagged_counts(Flags::FLAGGED).unwrap(), (1, 0));
+}

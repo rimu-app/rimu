@@ -69,6 +69,36 @@ impl MailboxKind {
     }
 }
 
+/// A mailbox that gathers mail from every account: the top of the sidebar.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, uniffi::Enum)]
+pub enum SmartMailbox {
+    /// Every account's inbox.
+    AllInboxes,
+    /// Starred mail from anywhere but Trash and Spam.
+    Starred,
+    /// Every account's drafts.
+    Drafts,
+    /// Every account's sent mail.
+    Sent,
+    /// Every account's archive (All Mail on Gmail).
+    Archive,
+    /// Every account's spam.
+    Spam,
+    /// Every account's trash.
+    Trash,
+}
+
+/// A smart mailbox with its counts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+pub struct SmartMailboxInfo {
+    /// Which smart mailbox.
+    pub kind: SmartMailbox,
+    /// Number of messages.
+    pub total: u32,
+    /// Number of unread messages.
+    pub unread: u32,
+}
+
 /// A mailbox with its counts.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct MailboxInfo {

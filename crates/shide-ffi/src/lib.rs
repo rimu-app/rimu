@@ -19,7 +19,8 @@ use shide_store::{AccountId, ActionId, Flags, MailboxId, MailboxRole, OutboxId};
 pub use error::ShideError;
 pub use types::{
     AccountInfo, AttachmentInfo, DraftInfo, InlineImage, MailboxInfo, MailboxKind, MessageDetailsInfo, MessageRow,
-    OutboxEntry, OutboxStatus, Person, RenderedBody, SearchResults, SnippetPart, SyncSummary,
+    OutboxEntry, OutboxStatus, Person, RenderedBody, SearchResults, SmartMailbox, SmartMailboxInfo, SnippetPart,
+    SyncSummary,
 };
 
 uniffi::setup_scaffolding!();
@@ -28,6 +29,33 @@ uniffi::setup_scaffolding!();
 const MODELS_DIR: &str = "models";
 /// Messages indexed per batch.
 const INDEX_BATCH: usize = 500;
+
+/// The smart mailboxes in sidebar order.
+const SMART_MAILBOXES: [SmartMailbox; 7] = [
+    SmartMailbox::AllInboxes,
+    SmartMailbox::Starred,
+    SmartMailbox::Drafts,
+    SmartMailbox::Sent,
+    SmartMailbox::Archive,
+    SmartMailbox::Spam,
+    SmartMailbox::Trash,
+];
+
+/// The mailbox roles a smart mailbox gathers.
+///
+/// Input: the smart mailbox. Returns its roles, or `None` for Starred, which
+/// is defined by a flag instead.
+fn smart_roles(kind: SmartMailbox) -> Option<&'static [MailboxRole]> {
+    match kind {
+        SmartMailbox::AllInboxes => Some(&[MailboxRole::Inbox]),
+        SmartMailbox::Starred => None,
+        SmartMailbox::Drafts => Some(&[MailboxRole::Drafts]),
+        SmartMailbox::Sent => Some(&[MailboxRole::Sent]),
+        SmartMailbox::Archive => Some(&[MailboxRole::Archive, MailboxRole::All]),
+        SmartMailbox::Spam => Some(&[MailboxRole::Junk]),
+        SmartMailbox::Trash => Some(&[MailboxRole::Trash]),
+    }
+}
 
 /// Result alias for bridge methods.
 type Result<T> = std::result::Result<T, ShideError>;
@@ -87,6 +115,36 @@ impl Shide {
             out.push(MailboxInfo::new(mailbox, total, unread));
         }
         Ok(out)
+    }
+
+    /// The smart mailboxes with their counts, in sidebar order.
+    pub fn smart_mailboxes(&self) -> Result<Vec<SmartMailboxInfo>> {
+        let store = self.core.store();
+        let mut out = Vec::new();
+        for kind in SMART_MAILBOXES {
+            let (total, unread) = match smart_roles(kind) {
+                Some(roles) => store.role_counts(roles)?,
+                None => store.flagged_counts(Flags::FLAGGED)?,
+            };
+            out.push(SmartMailboxInfo { kind, total, unread });
+        }
+        Ok(out)
+    }
+
+    /// One window of a smart mailbox's messages, newest first.
+    ///
+    /// Inputs: the smart mailbox, the number of rows to skip and the number
+    /// to return. Each row names the real mailbox to act on.
+    pub fn smart_messages(&self, kind: SmartMailbox, offset: u32, limit: u32) -> Result<Vec<MessageRow>> {
+        let store = self.core.store();
+        let rows = match smart_roles(kind) {
+            Some(roles) => store.list_roles(roles, offset as usize, limit as usize)?,
+            None => store.list_flagged(Flags::FLAGGED, offset as usize, limit as usize)?,
+        };
+        Ok(rows
+            .into_iter()
+            .map(|(row, mailbox)| MessageRow { mailbox_id: Some(mailbox.0), ..MessageRow::from(row) })
+            .collect())
     }
 
     /// One window of a mailbox's messages, newest first.
@@ -294,6 +352,10 @@ mod tests {
         let inbox_info = boxes.iter().find(|m| m.kind == MailboxKind::Inbox).unwrap();
         assert_eq!((inbox_info.total, inbox_info.unread), (1, 1));
 
+        let smart = shide.smart_mailboxes().unwrap();
+        assert_eq!((smart.len(), smart[0].kind, smart[0].total, smart[0].unread), (7, SmartMailbox::AllInboxes, 1, 1));
+        assert_eq!(shide.smart_messages(SmartMailbox::AllInboxes, 0, 10).unwrap()[0].mailbox_id, Some(inbox.0));
+        assert!(shide.smart_messages(SmartMailbox::Starred, 0, 10).unwrap().is_empty());
         let rows = shide.messages(inbox.0, 0, 10).unwrap();
         assert_eq!(
             (rows[0].subject.as_str(), rows[0].is_read, rows[0].from_name.as_deref()),
