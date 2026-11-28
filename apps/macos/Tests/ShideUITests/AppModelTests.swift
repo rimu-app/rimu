@@ -40,7 +40,7 @@ final class AppModelTests: XCTestCase {
     ) async -> AppModel {
         let model: AppModel = AppModel(
             service: service,
-            passwords: PasswordStore(dataDirectory: FileManager.default.temporaryDirectory) { _, _ in nil },
+            passwords: PasswordStore(dataDirectory: FileManager.default.temporaryDirectory, keychain: { _, _ in nil }),
             pageSize: pageSize,
             searchDebounce: .zero,
             undo: undo
@@ -314,7 +314,7 @@ final class AppModelTests: XCTestCase {
         service.failSync(with: ShideError.Login(message: "bad password"), for: 1)
         let model: AppModel = AppModel(
             service: service,
-            passwords: PasswordStore(dataDirectory: FileManager.default.temporaryDirectory) { _, _ in "secret" },
+            passwords: PasswordStore(dataDirectory: FileManager.default.temporaryDirectory, keychain: { _, _ in "secret" }),
             searchDebounce: .zero
         )
         await model.loadInitialState()

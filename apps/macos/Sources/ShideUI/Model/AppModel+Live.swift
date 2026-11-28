@@ -36,8 +36,9 @@ extension AppModel {
     public func handle(_ event: CoreEvent) async {
         push.record(event)
         switch event {
-        case .mailChanged:
+        case .mailChanged(let accountID, let newMessages):
             await refreshLive()
+            await notifyNewMail(accountID: accountID, newMessages: newMessages)
         case .pushDisconnected, .pushLoginFailed:
             return
         }

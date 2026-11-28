@@ -60,6 +60,8 @@ public final class SidebarModel {
 
     /// The mail core.
     @ObservationIgnored private let service: MailService
+    /// Called after every successful load with the smart mailboxes' counts (the dock badge).
+    @ObservationIgnored var onLoaded: (@MainActor ([SmartMailboxInfo]) -> Void)?
 
     /// Create a model.
     ///
@@ -198,6 +200,7 @@ public final class SidebarModel {
             self.smart = smart
             sections = loaded
             loadError = nil
+            onLoaded?(smart)
         } catch {
             loadError = "Could not load mailboxes: \(ErrorText.describe(error))"
         }

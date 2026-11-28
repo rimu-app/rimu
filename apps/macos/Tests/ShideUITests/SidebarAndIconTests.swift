@@ -33,7 +33,7 @@ final class SidebarAndIconTests: XCTestCase {
     private func makeModel(_ service: FakeMailService) async -> AppModel {
         let model: AppModel = AppModel(
             service: service,
-            passwords: PasswordStore(dataDirectory: FileManager.default.temporaryDirectory) { _, _ in nil },
+            passwords: PasswordStore(dataDirectory: FileManager.default.temporaryDirectory, keychain: { _, _ in nil }),
             searchDebounce: .zero
         )
         await model.loadInitialState()

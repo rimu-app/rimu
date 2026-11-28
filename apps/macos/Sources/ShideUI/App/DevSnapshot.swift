@@ -38,7 +38,10 @@ public enum DevSnapshot {
             // Quit from the run loop, not from inside this task: the delegate saves
             // drafts asynchronously before quitting, and those main-actor jobs cannot
             // run while a main-actor task is blocked inside `terminate`.
-            RunLoop.main.perform { NSApp.terminate(nil) }
+            RunLoop.main.perform {
+                // The run loop runs this on the main thread.
+                MainActor.assumeIsolated { NSApp.terminate(nil) }
+            }
         }
     }
 

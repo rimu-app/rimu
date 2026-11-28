@@ -55,6 +55,14 @@ public final class AppModel {
     public internal(set) var wantsOnboardingWindow: Bool = false
     /// The first sync of a newly added account, for the banner and the "ready" state.
     public internal(set) var firstSync: FirstSyncState?
+    /// Notification and dock preferences.
+    public let notificationSettings: NotificationSettings
+    /// The dock badge.
+    @ObservationIgnored public let badge: BadgeController
+    /// New-mail notifications.
+    @ObservationIgnored public let notifier: NewMailNotifier
+    /// The system pieces (dock, notifications, activation).
+    @ObservationIgnored let environment: AppEnvironment
 
     /// The search field's text.
     public private(set) var searchText: String = ""
@@ -108,6 +116,7 @@ public final class AppModel {
     ///   - autosaveDelay: Delay between the last compose edit and the autosave.
     ///   - attachmentSession: Where attachments are written for Quick Look and Open.
     ///   - openFile: Opens a file with its default app.
+    ///   - environment: Preferences, dock and notifications (inert unless the app passes `.live()`).
     public init(
         service: MailService,
         passwords: PasswordStore,
@@ -119,8 +128,12 @@ public final class AppModel {
         suggestionDebounce: Duration = RecipientSuggester.defaultDebounce,
         autosaveDelay: Duration = ComposeModel.defaultAutosaveDelay,
         attachmentSession: AttachmentSession = .shared,
-        openFile: @escaping @MainActor (URL) -> Void = { NSWorkspace.shared.open($0) }
+        openFile: @escaping @MainActor (URL) -> Void = { NSWorkspace.shared.open($0) },
+        environment: AppEnvironment = .inert()
     ) {
+        self.environment = environment
+        self.notificationSettings = NotificationSettings(store: environment.preferences)
+        self.badge = BadgeController(dock: environment.dock)
         self.suggestionDebounce = suggestionDebounce
         self.autosaveDelay = autosaveDelay
         self.attachmentSession = attachmentSession
@@ -139,6 +152,15 @@ public final class AppModel {
         self.push = PushCoordinator(service: service, passwords: passwords)
         self.palette = PaletteModel()
         self.passwords = passwords
+        self.notifier = NewMailNotifier(
+            service: service, settings: notificationSettings, poster: environment.notifications)
+        sidebar.onLoaded = { [weak self] smart in self?.refreshBadge(smart: smart) }
+        environment.notifications.setResponseHandler { [weak self] action, target in
+            guard let self else {
+                return
+            }
+            Task { await self.handleNotification(action, target: target) }
+        }
     }
 
     // MARK: Lifecycle

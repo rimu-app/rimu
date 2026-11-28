@@ -112,6 +112,19 @@ Data lives in `~/Library/Application Support/Shide` (macOS) or
 `~/.local/share/shide`; override with `--data` or `SHIDE_DATA`. Set
 `SHIDE_LOG=debug` for logs.
 
+## Building the app
+
+```bash
+cd apps/macos && ./package.sh
+```
+
+This builds `apps/macos/build/Shide.app` with the Rust core embedded and an
+ad-hoc signature, which runs on this Mac. For a build other people can open,
+set `SHIDE_SIGN_IDENTITY` to a "Developer ID Application" certificate and
+`SHIDE_NOTARY_PROFILE` to a stored `notarytool` profile; see the comments in
+[package.sh](apps/macos/package.sh). During development `swift run Shide`
+works too, without notifications (they need the bundle).
+
 ## Layout
 
 ```

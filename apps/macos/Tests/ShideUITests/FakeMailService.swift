@@ -622,6 +622,27 @@ final class FakeMailService: MailService, @unchecked Sendable {
         locked { savedDrafts.count }
     }
 
+    /// Add new messages at the top of a mailbox (newest first), as arriving mail.
+    ///
+    /// - Parameters:
+    ///   - ids: Message ids, newest first.
+    ///   - mailboxID: The mailbox.
+    ///   - read: Whether they are read.
+    ///   - from: The sender's address, if not the default.
+    func receive(_ ids: [UInt64], in mailboxID: Int64, read: Bool = false, from: String? = nil) {
+        locked {
+            for id in ids.reversed() {
+                var row: MessageRow = Self.row(id: id, read: read)
+                if let from {
+                    row.fromEmail = from
+                    row.fromName = nil
+                }
+                messagesByID[id] = row
+                contents[mailboxID, default: []].insert(id, at: 0)
+            }
+        }
+    }
+
     /// Put messages in one conversation.
     ///
     /// - Parameters:

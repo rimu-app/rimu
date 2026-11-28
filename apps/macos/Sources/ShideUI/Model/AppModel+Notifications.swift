@@ -1,0 +1,84 @@
+import Foundation
+import ShideCore
+
+/// The dock badge and new-mail notifications: the main window model's side.
+extension AppModel {
+    /// Update the dock badge from the smart mailboxes' counts.
+    ///
+    /// - Parameter smart: The smart mailboxes; defaults to the sidebar's.
+    public func refreshBadge(smart: [SmartMailboxInfo]? = nil) {
+        badge.update(smart: smart ?? sidebar.smart, enabled: notificationSettings.showsDockBadge)
+    }
+
+    /// Notify an account's new mail, unless its conversation is open in the
+    /// frontmost app.
+    ///
+    /// - Parameters:
+    ///   - accountID: The account.
+    ///   - newMessages: How many new messages the core reported.
+    func notifyNewMail(accountID: Int64, newMessages: UInt32) async {
+        guard newMessages > 0,
+            let section = sidebar.sections.first(where: { $0.id == accountID }),
+            let inbox = section.inbox
+        else {
+            return
+        }
+        let openThread: Int64? = environment.isAppActive() ? reader.state.row?.threadId : nil
+        await notifier.newMail(account: section.account, inboxID: inbox.id, newMessages: newMessages, suppressedThread: openThread)
+    }
+
+    /// React to a click or action on a notification.
+    ///
+    /// Open: bring the app forward, show All inboxes and open the
+    /// conversation (a summary just shows All inboxes). Archive and Mark as
+    /// Read act on the conversation in its inbox with the thread calls,
+    /// without opening anything.
+    ///
+    /// - Parameters:
+    ///   - action: What the user chose.
+    ///   - target: The message, or `nil` for a summary.
+    public func handleNotification(_ action: NotificationAction, target: NotificationTarget?) async {
+        switch action {
+        case .open:
+            environment.activateApp()
+            await select(.smart(.allInboxes))
+            guard let target else {
+                return
+            }
+            if let row = list.rows.first(where: { $0.threadId == target.threadID }) {
+                await open(row.id)
+            } else {
+                notice = "That message is no longer in All inboxes."
+            }
+        case .archive:
+            await actOnThread(target) { service, target in
+                _ = try service.archiveThread(mailboxId: target.mailboxID, threadId: target.threadID)
+            }
+        case .markRead:
+            await actOnThread(target) { service, target in
+                _ = try service.setThreadRead(mailboxId: target.mailboxID, threadId: target.threadID, read: true)
+            }
+        }
+    }
+
+    /// Run a thread action from a notification off the main thread, then refresh.
+    ///
+    /// - Parameters:
+    ///   - target: The message (ignored when `nil`).
+    ///   - action: The bridge call.
+    private func actOnThread(
+        _ target: NotificationTarget?,
+        action: @escaping @Sendable (MailService, NotificationTarget) throws -> Void
+    ) async {
+        guard let target else {
+            return
+        }
+        let service: MailService = self.service
+        do {
+            try await Background.run { try action(service, target) }
+            await refreshLive()
+        } catch {
+            notice = "Could not change the message: \(ErrorText.describe(error))"
+        }
+    }
+}

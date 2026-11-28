@@ -46,7 +46,11 @@ public final class AppLauncher {
             let service: ShideMailService = try await Background.run {
                 try ShideMailService.open(dataDirectory: directory.url, semantic: semantic)
             }
-            let model: AppModel = AppModel(service: service, passwords: PasswordStore(dataDirectory: directory.url))
+            let model: AppModel = AppModel(
+                service: service,
+                passwords: PasswordStore(dataDirectory: directory.url),
+                environment: .live()
+            )
             state = .ready(model)
             ShideAppDelegate.prepareForQuit = { [weak model] in
                 _ = await model?.prepareForQuit(timeout: ShideAppDelegate.quitTimeout)

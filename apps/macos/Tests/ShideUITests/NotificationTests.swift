@@ -1,0 +1,313 @@
+import Foundation
+import ShideCore
+import XCTest
+
+@testable import ShideUI
+
+/// Dock badge and new-mail notifications over fakes (no dock, no notification
+/// center, preferences in memory).
+@MainActor
+final class NotificationTests: XCTestCase {
+    /// Records badge labels.
+    final class FakeDock: DockBadge {
+        /// Every label set, in order.
+        private(set) var labels: [String?] = []
+
+        /// Record the label.
+        ///
+        /// - Parameter label: The label.
+        func setBadge(_ label: String?) {
+            labels.append(label)
+        }
+    }
+
+    /// Records notifications and permission requests; answers clicks on demand.
+    final class FakePoster: NotificationPoster {
+        /// What `requestAuthorization` answers.
+        var grants: Bool = true
+        /// How often permission was asked.
+        private(set) var requests: Int = 0
+        /// Posted notifications, in order.
+        private(set) var posted: [MailNotification] = []
+        /// The response handler.
+        private(set) var handler: (@MainActor (NotificationAction, NotificationTarget?) -> Void)?
+
+        /// Record a request.
+        ///
+        /// - Returns: `grants`.
+        func requestAuthorization() async -> Bool {
+            requests += 1
+            return grants
+        }
+
+        /// Record a notification.
+        ///
+        /// - Parameter notification: The notification.
+        func post(_ notification: MailNotification) async {
+            posted.append(notification)
+        }
+
+        /// Keep the handler.
+        ///
+        /// - Parameter handler: The handler.
+        func setResponseHandler(_ handler: @escaping @MainActor (NotificationAction, NotificationTarget?) -> Void) {
+            self.handler = handler
+        }
+    }
+
+    /// The fakes of one app run.
+    struct Rig {
+        /// The core.
+        let service: FakeMailService
+        /// The dock.
+        let dock: FakeDock
+        /// The notification center.
+        let poster: FakePoster
+        /// The preferences (survive a "restart").
+        let preferences: MemoryPreferences
+        /// The model.
+        let model: AppModel
+    }
+
+    /// Whether the fake app is frontmost.
+    private var active: Bool = false
+    /// How often the app was activated.
+    private var activations: Int = 0
+
+    /// One account (me@example.com, inbox 10 with 1...3, 3 read) and a model.
+    ///
+    /// - Parameters:
+    ///   - service: Reuse a core (for a restart).
+    ///   - preferences: Reuse preferences (for a restart).
+    /// - Returns: The rig.
+    private func makeRig(service: FakeMailService? = nil, preferences: MemoryPreferences = MemoryPreferences()) async -> Rig {
+        let core: FakeMailService = service ?? {
+            let fake: FakeMailService = FakeMailService()
+            fake.addAccount(id: 1, email: "me@example.com", displayName: "Work")
+            fake.addMailbox(id: 10, accountID: 1, name: "INBOX", kind: .inbox)
+            fake.addMailbox(id: 11, accountID: 1, name: "Archive", kind: .archive)
+            fake.addMessages([3, 2], to: 10)
+            fake.addMessages([1], to: 10, read: true)
+            return fake
+        }()
+        let dock: FakeDock = FakeDock()
+        let poster: FakePoster = FakePoster()
+        let environment: AppEnvironment = AppEnvironment(
+            preferences: preferences,
+            dock: dock,
+            notifications: poster,
+            isAppActive: { [unowned self] in self.active },
+            activateApp: { [unowned self] in self.activations += 1 }
+        )
+        let model: AppModel = AppModel(
+            service: core,
+            passwords: PasswordStore(dataDirectory: FileManager.default.temporaryDirectory, keychain: { _, _ in nil }),
+            searchDebounce: .zero,
+            environment: environment
+        )
+        await model.loadInitialState()
+        return Rig(service: core, dock: dock, poster: poster, preferences: preferences, model: model)
+    }
+
+    // MARK: Badge
+
+    /// The badge follows All inboxes' unread count across refreshes, actions and events.
+    func testBadgeNumbers() async {
+        let rig: Rig = await makeRig()
+        XCTAssertEqual(rig.dock.labels.last, "2")
+
+        await rig.model.open(3)
+        XCTAssertEqual(rig.dock.labels.last, "1", "opening marks read")
+
+        rig.service.receive([20, 21], in: 10)
+        await rig.model.handle(.mailChanged(accountId: 1, newMessages: 2))
+        XCTAssertEqual(rig.dock.labels.last, "3")
+
+        await rig.model.open(20)
+        await rig.model.perform(.archive)
+        XCTAssertEqual(rig.dock.labels.last, "1")
+
+        rig.model.notificationSettings.showsDockBadge = false
+        rig.model.refreshBadge()
+        XCTAssertEqual(rig.dock.labels.last, .some(nil), "off hides the badge")
+        XCTAssertEqual(BadgeController.label(for: 0), nil)
+        XCTAssertEqual(BadgeController.label(for: 1000), "999+")
+    }
+
+    /// Unchanged counts do not touch the dock again.
+    func testBadgeSkipsRepeats() async {
+        let rig: Rig = await makeRig()
+        let count: Int = rig.dock.labels.count
+        await rig.model.sidebar.load()
+        XCTAssertEqual(rig.dock.labels.count, count)
+    }
+
+    // MARK: Which messages
+
+    /// New unread mail is notified once with sender, subject, preview and thread;
+    /// permission is asked once, only when there is something to show.
+    func testNewUnreadMailIsNotifiedOnce() async {
+        let rig: Rig = await makeRig()
+        XCTAssertEqual(rig.poster.requests, 0, "not asked at launch")
+
+        rig.service.receive([20], in: 10)
+        await rig.model.handle(.mailChanged(accountId: 1, newMessages: 1))
+
+        XCTAssertEqual(rig.poster.requests, 1)
+        XCTAssertEqual(rig.poster.posted.count, 1)
+        let note: MailNotification = rig.poster.posted[0]
+        XCTAssertEqual(note.title, "Sender 20")
+        XCTAssertEqual(note.subtitle, "Subject 20")
+        XCTAssertEqual(note.body, "Preview 20")
+        XCTAssertEqual(note.threadIdentifier, "thread-20")
+        XCTAssertEqual(note.target, NotificationTarget(messageID: 20, threadID: 20, mailboxID: 10, accountID: 1))
+
+        await rig.model.handle(.mailChanged(accountId: 1, newMessages: 1))
+        XCTAssertEqual(rig.poster.posted.count, 1, "not twice")
+        rig.service.receive([21], in: 10)
+        await rig.model.handle(.mailChanged(accountId: 1, newMessages: 1))
+        XCTAssertEqual(rig.poster.posted.map(\.identifier), ["message-20", "message-21"])
+        XCTAssertEqual(rig.poster.requests, 1, "asked once")
+    }
+
+    /// Own mail and read mail are not notified; events without new mail ask nothing.
+    func testOwnAndReadMailAreSkipped() async {
+        let rig: Rig = await makeRig()
+        await rig.model.handle(.mailChanged(accountId: 1, newMessages: 0))
+        XCTAssertEqual(rig.poster.requests, 0)
+
+        rig.service.receive([20], in: 10, from: "ME@example.com")
+        rig.service.receive([21], in: 10, read: true)
+        await rig.model.handle(.mailChanged(accountId: 1, newMessages: 2))
+        XCTAssertTrue(rig.poster.posted.isEmpty)
+        XCTAssertEqual(rig.poster.requests, 0, "nothing to show, nothing asked")
+    }
+
+    /// After a restart (same preferences) nothing already notified comes back.
+    func testNotNotifiedAgainAfterRestart() async {
+        let preferences: MemoryPreferences = MemoryPreferences()
+        let first: Rig = await makeRig(preferences: preferences)
+        first.service.receive([20], in: 10)
+        await first.model.handle(.mailChanged(accountId: 1, newMessages: 1))
+        XCTAssertEqual(first.poster.posted.count, 1)
+
+        let second: Rig = await makeRig(service: first.service, preferences: preferences)
+        await second.model.handle(.mailChanged(accountId: 1, newMessages: 1))
+        XCTAssertTrue(second.poster.posted.isEmpty)
+    }
+
+    /// More than three new messages: three notifications and a summary.
+    func testCapAndSummary() async {
+        let rig: Rig = await makeRig()
+        rig.service.receive([24, 23, 22, 21, 20], in: 10)
+        await rig.model.handle(.mailChanged(accountId: 1, newMessages: 5))
+        XCTAssertEqual(rig.poster.posted.map(\.identifier), ["message-24", "message-23", "message-22", "summary-1-24"])
+        XCTAssertEqual(rig.poster.posted.last?.title, "5 new messages in Work")
+        XCTAssertNil(rig.poster.posted.last?.target)
+    }
+
+    /// An account turned off gets none; previews off say only who wrote.
+    func testPerAccountOffAndPreviewOff() async {
+        let rig: Rig = await makeRig()
+        rig.model.notificationSettings.setNotifies(false, for: 1)
+        rig.service.receive([20], in: 10)
+        await rig.model.handle(.mailChanged(accountId: 1, newMessages: 1))
+        XCTAssertTrue(rig.poster.posted.isEmpty)
+
+        rig.model.notificationSettings.setNotifies(true, for: 1)
+        rig.model.notificationSettings.showsPreview = false
+        rig.service.receive([21], in: 10)
+        await rig.model.handle(.mailChanged(accountId: 1, newMessages: 1))
+        XCTAssertEqual(rig.poster.posted.map(\.identifier), ["message-21"], "the muted message stays unnotified")
+        XCTAssertEqual(rig.poster.posted.first?.title, "New message from Sender 21")
+        XCTAssertEqual(rig.poster.posted.first?.subtitle, "")
+        XCTAssertEqual(rig.poster.posted.first?.body, "")
+    }
+
+    /// No notification for the conversation open in the frontmost app; others still come.
+    func testSuppressedWhileThatConversationIsOpen() async {
+        let rig: Rig = await makeRig()
+        rig.service.receive([20], in: 10)
+        rig.service.setThread([20, 3], threadId: 3)
+        await rig.model.open(3)
+        active = true
+
+        await rig.model.handle(.mailChanged(accountId: 1, newMessages: 1))
+        XCTAssertTrue(rig.poster.posted.isEmpty)
+
+        active = false
+        rig.service.receive([21], in: 10)
+        rig.service.setThread([21, 3], threadId: 3)
+        await rig.model.handle(.mailChanged(accountId: 1, newMessages: 1))
+        XCTAssertEqual(rig.poster.posted.map(\.identifier), ["message-21"], "not suppressed when the app is in the background")
+    }
+
+    /// Denied permission is remembered and nothing is posted; the badge still updates.
+    func testDeniedQuietly() async {
+        let rig: Rig = await makeRig()
+        rig.poster.grants = false
+        rig.service.receive([20], in: 10)
+        await rig.model.handle(.mailChanged(accountId: 1, newMessages: 1))
+        rig.service.receive([21], in: 10)
+        await rig.model.handle(.mailChanged(accountId: 1, newMessages: 1))
+        XCTAssertTrue(rig.poster.posted.isEmpty)
+        XCTAssertEqual(rig.poster.requests, 1)
+        XCTAssertEqual(rig.model.notifier.authorization, .denied)
+        XCTAssertEqual(rig.dock.labels.last, "4")
+    }
+
+    // MARK: Clicks and actions
+
+    /// A click activates the app, shows All inboxes and opens the conversation.
+    func testClickOpensTheConversation() async throws {
+        let rig: Rig = await makeRig()
+        await rig.model.select(.smart(.trash))
+        rig.service.receive([20], in: 10)
+        await rig.model.handle(.mailChanged(accountId: 1, newMessages: 1))
+        let target: NotificationTarget = try XCTUnwrap(rig.poster.posted.first?.target)
+
+        await rig.model.handleNotification(.open, target: target)
+
+        XCTAssertEqual(activations, 1)
+        XCTAssertEqual(rig.model.sidebar.selection, .smart(.allInboxes))
+        XCTAssertEqual(rig.model.list.selectedID, 20)
+        XCTAssertEqual(rig.model.reader.state.row?.id, 20)
+    }
+
+    /// Archive and Mark as Read act on the conversation without opening anything.
+    func testArchiveAndMarkReadActions() async throws {
+        let rig: Rig = await makeRig()
+        rig.service.receive([21, 20], in: 10)
+        await rig.model.handle(.mailChanged(accountId: 1, newMessages: 2))
+        let targets: [NotificationTarget] = rig.poster.posted.compactMap(\.target)
+        XCTAssertEqual(targets.map(\.messageID), [21, 20])
+
+        await rig.model.handleNotification(.archive, target: targets[0])
+        XCTAssertEqual(rig.service.calls.filter { $0 == "archiveThread" }.count, 1)
+        XCTAssertFalse(rig.service.ids(in: 10).contains(21))
+
+        await rig.model.handleNotification(.markRead, target: targets[1])
+        XCTAssertEqual(rig.service.message(20)?.isRead, true)
+        XCTAssertEqual(activations, 0, "actions do not bring the app forward")
+        XCTAssertNil(rig.model.reader.state.row)
+        XCTAssertEqual(rig.service.mainThreadCalls, 0)
+    }
+
+    /// The poster's response handler is wired to the model.
+    func testResponseHandlerIsInstalled() async {
+        let rig: Rig = await makeRig()
+        XCTAssertNotNil(rig.poster.handler)
+    }
+
+    // MARK: No bundle
+
+    /// Without a bundle identifier no notification center is created.
+    func testNoBundleUsesNoNotifications() async throws {
+        let bare: Bundle = try XCTUnwrap(Bundle(path: FileManager.default.temporaryDirectory.path))
+        XCTAssertNil(bare.bundleIdentifier)
+        let poster: NotificationPoster = NotificationPosterFactory.make(bundle: bare)
+        XCTAssertTrue(poster is NoNotifications)
+        let allowed: Bool = await poster.requestAuthorization()
+        XCTAssertFalse(allowed)
+    }
+}

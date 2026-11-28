@@ -39,10 +39,10 @@ final class PasswordStoreTests: XCTestCase {
     func testKeychainFirst() throws {
         try writeSecret("from-file\n", for: "me@example.com")
         let asked: LockedBox<[String]> = LockedBox([])
-        let store: PasswordStore = PasswordStore(dataDirectory: directory) { service, account in
+        let store: PasswordStore = PasswordStore(dataDirectory: directory, keychain: { service, account in
             asked.update { $0.append("\(service)|\(account)") }
             return "from-keychain"
-        }
+        })
 
         XCTAssertEqual(store.password(for: "me@example.com"), "from-keychain")
         XCTAssertEqual(asked.value, ["app.shide.mail|me@example.com"])
@@ -52,7 +52,7 @@ final class PasswordStoreTests: XCTestCase {
     func testFileFallbackTrimsTrailingNewline() throws {
         try writeSecret("abcd efgh \n\n", for: "me@example.com")
         try writeSecret("crlf\r\n", for: "win@example.com")
-        let store: PasswordStore = PasswordStore(dataDirectory: directory) { _, _ in nil }
+        let store: PasswordStore = PasswordStore(dataDirectory: directory, keychain: { _, _ in nil })
 
         XCTAssertEqual(store.password(for: "me@example.com"), "abcd efgh ", "only newlines are trimmed")
         XCTAssertEqual(store.password(for: "win@example.com"), "crlf")
@@ -61,7 +61,7 @@ final class PasswordStoreTests: XCTestCase {
     /// No item and no file means no password; path tricks are refused.
     func testMissingAndUnsafeNames() throws {
         try "secret".write(to: directory.appendingPathComponent("outside"), atomically: true, encoding: .utf8)
-        let store: PasswordStore = PasswordStore(dataDirectory: directory) { _, _ in nil }
+        let store: PasswordStore = PasswordStore(dataDirectory: directory, keychain: { _, _ in nil })
 
         XCTAssertNil(store.password(for: "nobody@example.com"))
         XCTAssertNil(store.password(for: "../outside"))
@@ -71,7 +71,7 @@ final class PasswordStoreTests: XCTestCase {
     /// An empty Keychain item falls through to the file.
     func testEmptyKeychainItemFallsThrough() throws {
         try writeSecret("file", for: "me@example.com")
-        let store: PasswordStore = PasswordStore(dataDirectory: directory) { _, _ in "" }
+        let store: PasswordStore = PasswordStore(dataDirectory: directory, keychain: { _, _ in "" })
         XCTAssertEqual(store.password(for: "me@example.com"), "file")
     }
 }

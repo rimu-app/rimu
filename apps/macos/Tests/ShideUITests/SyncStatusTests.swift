@@ -46,7 +46,7 @@ final class SyncStatusTests: XCTestCase {
         service.failSync(with: ShideError.Network(message: "timeout"), for: 1)
         let coordinator: SyncCoordinator = SyncCoordinator(
             service: service,
-            passwords: PasswordStore(dataDirectory: FileManager.default.temporaryDirectory) { _, _ in "pw" }
+            passwords: PasswordStore(dataDirectory: FileManager.default.temporaryDirectory, keychain: { _, _ in "pw" })
         )
 
         let ran: Bool = await coordinator.syncAll(accounts: try! service.accounts())
@@ -63,7 +63,7 @@ final class SyncStatusTests: XCTestCase {
         let empty: URL = FileManager.default.temporaryDirectory.appendingPathComponent("shide-\(UUID().uuidString)")
         let coordinator: SyncCoordinator = SyncCoordinator(
             service: service,
-            passwords: PasswordStore(dataDirectory: empty) { _, _ in nil }
+            passwords: PasswordStore(dataDirectory: empty, keychain: { _, _ in nil })
         )
 
         await coordinator.syncAll(accounts: try! service.accounts())
@@ -79,7 +79,7 @@ final class SyncStatusTests: XCTestCase {
         service.addAccount(id: 2, email: "local@example.com", canSync: false)
         let coordinator: SyncCoordinator = SyncCoordinator(
             service: service,
-            passwords: PasswordStore(dataDirectory: FileManager.default.temporaryDirectory) { _, _ in "pw" }
+            passwords: PasswordStore(dataDirectory: FileManager.default.temporaryDirectory, keychain: { _, _ in "pw" })
         )
 
         await coordinator.syncAll(accounts: try! service.accounts())

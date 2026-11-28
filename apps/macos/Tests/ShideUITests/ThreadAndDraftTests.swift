@@ -34,7 +34,7 @@ final class ThreadAndDraftTests: XCTestCase {
     private func makeModel(_ service: FakeMailService, autosaveDelay: Duration = .seconds(3600)) async -> AppModel {
         let model: AppModel = AppModel(
             service: service,
-            passwords: PasswordStore(dataDirectory: FileManager.default.temporaryDirectory) { _, _ in nil },
+            passwords: PasswordStore(dataDirectory: FileManager.default.temporaryDirectory, keychain: { _, _ in nil }),
             searchDebounce: .zero,
             undo: UndoModel(window: .seconds(60)),
             sendSyncDelay: .seconds(3600),

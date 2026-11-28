@@ -75,6 +75,34 @@ higher). Up/Down move, Return runs, Esc or a click outside closes.
 Commands that cannot run now are dimmed with the reason. `MailCommand` is
 the single source for titles, icons, shortcuts, menus and palette entries.
 
+### Notifications and the dock
+
+The dock shows the unread count of All inboxes (hidden at zero, "999+" above
+999), updated whenever the sidebar counts are read: after list refreshes,
+actions, syncs and live events. When the core reports new mail for an
+account, the app reads that inbox newest first and posts one notification per
+new unread message (sender as title, subject as subtitle, the preview as
+body, grouped by conversation), at most three per event plus a summary
+("5 new messages in Work"). It never notifies mail sent from the account's
+own address, mail already read, the conversation open while the app is in
+front, or a message already notified: the newest message considered is kept
+per account in `UserDefaults` (message ids grow as mail arrives), so a
+restart does not repeat anything. Clicking a notification brings the app
+forward, shows All inboxes and opens the conversation; "Archive" and "Mark as
+Read" act on the conversation in its inbox without opening a window.
+Permission is asked the first time there is something to show; a refusal is
+quiet (the badge still works).
+
+Settings (`⌘,`) has a Notifications pane: "Show message preview" (off:
+"New message from <sender>" only), "Unread count in the dock", and on/off
+per account, all kept in `UserDefaults`. The other panes of the design
+(Accounts, Shortcuts, Appearance, Content policy) are listed as "Later".
+
+`UNUserNotificationCenter` traps in a process without a bundle identifier,
+so under `swift run` notifications are off (a no-op poster); the dock badge
+works either way. The packaged app (bundle id `app.shide.mail`) gets the
+system notifications.
+
 ### Live updates and quitting
 
 The core's events reach the app through a `CoreObserver` relay on the main
@@ -98,8 +126,9 @@ appearance. To photograph the empty states without touching your mail, point
 | `Sources/shide_ffiFFI`, `Sources/ShideCore` | Generated UniFFI bindings (git-ignored; `./build-core.sh`) |
 | `Sources/Shide/ShideApp.swift` | The `@main` app: the main window (hidden title bar), one compose window per draft (`WindowGroup(for: UUID.self)`), menu commands |
 | `Sources/ShideUI/App` | Launch (open the core), root view, main window layout, key monitor, window reader, traffic-light placement, menu commands, app delegate, `DevSnapshot` |
-| `Sources/ShideUI/Model` | `MailService` (the bridge behind a protocol) and `ShideMailService`; `@MainActor @Observable` models: `AppModel` (+ `AppModel+Compose`, `AppModel+Attachments`), `SidebarModel`, `MessageListModel`, `ReaderModel`, `UndoModel`, `SyncCoordinator`, `OutboxModel`, `ComposeCenter`, `ComposeModel` (+ `ComposeModel+Drafts`, `ComposeModel+Attachments`), `RecipientSuggester`, `OnboardingModel`, `PaletteModel`, `PushCoordinator` (+ `AppModel+Live`, `AppModel+Palette`); `CoreEventRelay`, `Deadline`, `ComposeDraft`, `InlineImages`, `AddressList`, `RecipientTokens`, `AttachmentSession`, `RiskyFileTypes`, `PasswordStore`, `SystemKeychain`, `DataDirectory`, `SyncStatus`, `MailCommand`, `KeyboardMap`, `MailboxOrdering` |
+| `Sources/ShideUI/Model` | `MailService` (the bridge behind a protocol) and `ShideMailService`; `@MainActor @Observable` models: `AppModel` (+ `AppModel+Compose`, `AppModel+Attachments`), `SidebarModel`, `MessageListModel`, `ReaderModel`, `UndoModel`, `SyncCoordinator`, `OutboxModel`, `ComposeCenter`, `ComposeModel` (+ `ComposeModel+Drafts`, `ComposeModel+Attachments`), `RecipientSuggester`, `OnboardingModel`, `PaletteModel`, `PushCoordinator`, `NewMailNotifier`, `NotificationSettings`, `BadgeController` (+ `AppModel+Live`, `AppModel+Palette`, `AppModel+Notifications`); `AppEnvironment`, `MailNotifications`, `CoreEventRelay`, `Deadline`, `ComposeDraft`, `InlineImages`, `AddressList`, `RecipientTokens`, `AttachmentSession`, `RiskyFileTypes`, `PasswordStore`, `SystemKeychain`, `DataDirectory`, `SyncStatus`, `MailCommand`, `KeyboardMap`, `MailboxOrdering` |
 | `Sources/ShideUI/Views` | Sidebar (items, section headers, status line), toolbar and search field, message list and rows, reading pane (thread header, From row, recipients, attachments, reply buttons), undo bar, keycaps, icon buttons, empty states |
+| `Sources/ShideUI/Settings` | The Settings window: pane sidebar and the Notifications pane |
 | `Sources/ShideUI/Onboarding` | The Add Account window: welcome screen, account and server form, checks box |
 | `Sources/ShideUI/Compose` | The compose window: title bar, fields with recipient chips and suggestions, Markdown editor (`NSTextView`, image paste, reference tokens), preview pane, attachment row, bottom bar, Zen view, compose key monitor, window handle |
 | `Sources/ShideUI/Web` | The message web view's security: `shide-cid` scheme handler, navigation policy and guard, locked-down configuration |
@@ -244,7 +273,8 @@ changes keep it. A row whose mailbox the core does not know cannot be changed.
 
 ## Not built yet
 
-Forward; sign-in with Google or Microsoft (OAuth); new-mail notifications;
+Forward; sign-in with Google or Microsoft (OAuth); the Accounts, Shortcuts,
+Appearance and Content policy settings panes;
 first-sync progress counts (the bridge reports none, so the banner is
 indeterminate); the inline-image thumbnail in the Markdown source and the
 collapsed-quote chip; Zen's hover header and full-screen presentation; drafts

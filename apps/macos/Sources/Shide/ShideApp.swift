@@ -24,6 +24,9 @@ struct ShideApp: App {
         }
         .windowStyle(.hiddenTitleBar)
         .windowResizability(.contentSize)
+        Settings {
+            SettingsView(launcher: launcher)
+        }
         WindowGroup("New Message", for: UUID.self) { $id in
             ComposeRoot(launcher: launcher, id: id)
         }
