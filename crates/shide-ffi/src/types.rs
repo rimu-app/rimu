@@ -1,6 +1,7 @@
 //! Plain records that cross the bridge to Swift.
 
-use shide_core::SearchRow;
+use shide_core::{MessageDetails, SearchRow};
+use shide_model::Address;
 use shide_store::{Account, Flags, Mailbox, MailboxRole, MessageSummary, OutboxItem, OutboxState};
 
 /// An account, as shown in the sidebar and settings.
@@ -117,6 +118,10 @@ pub struct MessageRow {
     pub is_starred: bool,
     /// Search only: the highlighted excerpt; empty in mailbox lists.
     pub snippet: Vec<SnippetPart>,
+    /// The mailbox to act on: the listed mailbox, or for a search hit the
+    /// place the message most plausibly lives (inbox first). `None` when the
+    /// message has no confirmed copy, in which case actions are unavailable.
+    pub mailbox_id: Option<i64>,
 }
 
 /// A piece of a search excerpt.
@@ -143,6 +148,7 @@ impl From<MessageSummary> for MessageRow {
             is_read: m.flags.contains(Flags::SEEN),
             is_starred: m.flags.contains(Flags::FLAGGED),
             snippet: Vec::new(),
+            mailbox_id: None,
         }
     }
 }
@@ -152,6 +158,69 @@ impl From<SearchRow> for MessageRow {
     fn from(row: SearchRow) -> Self {
         let snippet = row.snippet.into_iter().map(|f| SnippetPart { text: f.text, highlighted: f.hl }).collect();
         Self { snippet, ..MessageRow::from(row.summary) }
+    }
+}
+
+/// A person in a message header.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct Person {
+    /// Display name, if the header had one.
+    pub name: Option<String>,
+    /// E-mail address; empty if the header had only a name.
+    pub email: String,
+}
+
+impl From<Address> for Person {
+    /// Convert a model address.
+    fn from(a: Address) -> Self {
+        Self { name: a.name, email: a.email.unwrap_or_default() }
+    }
+}
+
+/// An attachment listed under a message.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct AttachmentInfo {
+    /// File name; empty if the part has none.
+    pub filename: String,
+    /// MIME type.
+    pub mime: String,
+    /// Size in bytes.
+    pub size: u64,
+}
+
+/// Header details of an open message.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct MessageDetailsInfo {
+    /// `From` people.
+    pub from: Vec<Person>,
+    /// `To` people.
+    pub to: Vec<Person>,
+    /// `Cc` people.
+    pub cc: Vec<Person>,
+    /// Subject.
+    pub subject: String,
+    /// Regular attachments.
+    pub attachments: Vec<AttachmentInfo>,
+    /// The mailbox to act on, as in [`MessageRow::mailbox_id`].
+    pub mailbox_id: Option<i64>,
+}
+
+impl From<MessageDetails> for MessageDetailsInfo {
+    /// Convert core details.
+    fn from(d: MessageDetails) -> Self {
+        let people = |list: Vec<Address>| list.into_iter().map(Person::from).collect();
+        Self {
+            from: people(d.from),
+            to: people(d.to),
+            cc: people(d.cc),
+            subject: d.subject,
+            attachments: d
+                .attachments
+                .into_iter()
+                .map(|a| AttachmentInfo { filename: a.filename.unwrap_or_default(), mime: a.mime, size: a.size })
+                .collect(),
+            mailbox_id: d.mailbox.map(|m| m.0),
+        }
     }
 }
 

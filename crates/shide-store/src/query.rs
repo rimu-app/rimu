@@ -6,7 +6,7 @@ use shide_model::{DocId, DocSet};
 use crate::blobs::ContentHash;
 use crate::db::Store;
 use crate::error::{Result, StoreError};
-use crate::types::{AccountId, Flags, MailboxId, MessageSummary, ThreadId};
+use crate::types::{AccountId, Flags, MailboxId, MailboxRole, MessageSummary, ThreadId};
 
 /// Message columns selected for a [`MessageSummary`]; the flags column is
 /// appended by each query.
@@ -117,6 +117,25 @@ impl Store {
                 .query_map([mailbox.0], |row| Ok((row.get(0)?, Flags(row.get(1)?))))?
                 .collect::<rusqlite::Result<Vec<_>>>()?;
             Ok(rows)
+        })
+    }
+
+    /// The mailboxes that hold a server-confirmed copy of a message.
+    ///
+    /// Input: the message id. Returns each mailbox id with its role, in no
+    /// particular order; placeholder copies of pending moves are left out.
+    pub fn mailboxes_of(&self, doc_id: DocId) -> Result<Vec<(MailboxId, Option<MailboxRole>)>> {
+        self.read(|conn| {
+            let mut stmt = conn.prepare_cached(
+                "SELECT DISTINCT b.id, b.role FROM mailbox_message mm JOIN mailbox b ON b.id = mm.mailbox_id
+                 WHERE mm.message_id = ?1 AND mm.uid > 0",
+            )?;
+            let rows = stmt
+                .query_map([doc_id as i64], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, Option<String>>(1)?)))?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            rows.into_iter()
+                .map(|(id, role)| Ok((MailboxId(id), role.as_deref().map(MailboxRole::parse).transpose()?)))
+                .collect()
         })
     }
 

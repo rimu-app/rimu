@@ -262,3 +262,44 @@ fn messages_render_as_safe_documents() {
     assert!(text.document.contains("Pizza?") && !text.has_remote_content);
     assert_eq!(core.inline_image(plain.doc_id, "logo").unwrap(), None);
 }
+
+#[test]
+fn replies_address_the_right_people_and_quote_the_original() {
+    let (_dir, core, inbox, archive, trash) = fixture();
+    let raw =
+        b"Message-ID: <r@x>\r\nFrom: Anna <anna@example.com>\r\nTo: Me <ME@example.com>, Bob <bob@example.com>\r\n\
+Cc: carol@example.com, anna@example.com\r\nSubject: Plan\r\n\r\nLine one\r\n\r\nLine two\r\n";
+    let msg = core.ingest(&at(inbox, 70, Flags::default()), raw).unwrap();
+
+    let single = core.reply_draft(msg.doc_id, false).unwrap();
+    assert_eq!(single.to.iter().map(|a| a.email.clone().unwrap()).collect::<Vec<_>>(), vec!["anna@example.com"]);
+    assert!(single.cc.is_empty());
+    assert_eq!((single.subject.as_str(), single.in_reply_to), ("Re: Plan", Some(msg.doc_id)));
+    assert!(
+        single.markdown.starts_with("\n\nAnna <anna@example.com> wrote:\n\n> Line one\n>\n> Line two\n"),
+        "{:?}",
+        single.markdown
+    );
+
+    let all = core.reply_draft(msg.doc_id, true).unwrap();
+    assert_eq!(
+        all.to.iter().map(|a| a.email.clone().unwrap()).collect::<Vec<_>>(),
+        vec!["anna@example.com", "bob@example.com"]
+    );
+    assert_eq!(
+        all.cc.iter().map(|a| a.email.clone().unwrap()).collect::<Vec<_>>(),
+        vec!["carol@example.com"],
+        "no self, no repeats"
+    );
+
+    let details = core.message_details(msg.doc_id).unwrap();
+    assert_eq!((details.to.len(), details.cc.len(), details.mailbox), (2, 2, Some(inbox)));
+    assert!(core.preview_markdown("**hi**").contains("<strong>hi</strong>"));
+
+    // Without an inbox copy the default mailbox falls back by rank.
+    let archived = core.store().list_mailbox(archive, 0, 10).unwrap()[0].doc_id;
+    assert_eq!(core.default_mailbox(archived).unwrap(), Some(archive));
+    let trashed = core.store().list_mailbox(trash, 0, 10).unwrap()[0].doc_id;
+    assert_eq!(core.default_mailbox(trashed).unwrap(), Some(trash));
+    assert_eq!(core.default_mailbox(9999).unwrap(), None);
+}

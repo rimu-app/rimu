@@ -18,8 +18,8 @@ use shide_store::{AccountId, ActionId, Flags, MailboxId, MailboxRole, OutboxId};
 
 pub use error::ShideError;
 pub use types::{
-    AccountInfo, DraftInfo, InlineImage, MailboxInfo, MailboxKind, MessageRow, OutboxEntry, OutboxStatus, RenderedBody,
-    SearchResults, SnippetPart, SyncSummary,
+    AccountInfo, AttachmentInfo, DraftInfo, InlineImage, MailboxInfo, MailboxKind, MessageDetailsInfo, MessageRow,
+    OutboxEntry, OutboxStatus, Person, RenderedBody, SearchResults, SnippetPart, SyncSummary,
 };
 
 uniffi::setup_scaffolding!();
@@ -94,7 +94,7 @@ impl Shide {
     /// Inputs: the mailbox, the number of rows to skip and the number to return.
     pub fn messages(&self, mailbox_id: i64, offset: u32, limit: u32) -> Result<Vec<MessageRow>> {
         let rows = self.core.store().list_mailbox(MailboxId(mailbox_id), offset as usize, limit as usize)?;
-        Ok(rows.into_iter().map(MessageRow::from).collect())
+        Ok(rows.into_iter().map(|row| MessageRow { mailbox_id: Some(mailbox_id), ..MessageRow::from(row) }).collect())
     }
 
     /// Search mail with Shide's query language.
@@ -102,7 +102,12 @@ impl Shide {
     /// Inputs: the query, the number of rows to skip and the number to return.
     pub fn search(&self, query: String, offset: u32, limit: u32) -> Result<SearchResults> {
         let page = self.core.search(&query, limit as usize, offset as usize)?;
-        Ok(SearchResults { total: page.total as u64, rows: page.rows.into_iter().map(MessageRow::from).collect() })
+        let mut rows = Vec::with_capacity(page.rows.len());
+        for hit in page.rows {
+            let mailbox_id = self.core.default_mailbox(hit.summary.doc_id)?.map(|m| m.0);
+            rows.push(MessageRow { mailbox_id, ..MessageRow::from(hit) });
+        }
+        Ok(SearchResults { total: page.total as u64, rows })
     }
 
     /// Render a message body as a safe HTML document.
@@ -111,6 +116,34 @@ impl Shide {
     pub fn render_message(&self, message_id: u64, allow_remote: bool) -> Result<RenderedBody> {
         let rendered = self.core.render_message(message_id, allow_remote)?;
         Ok(RenderedBody { document: rendered.document, has_remote_content: rendered.has_remote_content })
+    }
+
+    /// Header details of a message: people, attachments, mailbox to act on.
+    pub fn message_details(&self, message_id: u64) -> Result<MessageDetailsInfo> {
+        Ok(self.core.message_details(message_id)?.into())
+    }
+
+    /// Prepare a reply: recipients, `Re:` subject and the quoted original.
+    ///
+    /// Inputs: the message and whether to reply to everyone. Returns a draft
+    /// to edit and pass to [`Shide::send`].
+    pub fn reply_draft(&self, message_id: u64, reply_all: bool) -> Result<DraftInfo> {
+        let draft = self.core.reply_draft(message_id, reply_all)?;
+        let emails = |list: Vec<Address>| list.into_iter().filter_map(|a| a.email).collect();
+        Ok(DraftInfo {
+            account_id: draft.account.0,
+            to: emails(draft.to),
+            cc: emails(draft.cc),
+            bcc: emails(draft.bcc),
+            subject: draft.subject,
+            markdown: draft.markdown,
+            in_reply_to: draft.in_reply_to,
+        })
+    }
+
+    /// Render a Markdown draft as a safe HTML document for the live preview.
+    pub fn preview_markdown(&self, markdown: String) -> String {
+        self.core.preview_markdown(&markdown)
     }
 
     /// Fetch an inline image for a `shide-cid:` URL.
@@ -268,6 +301,15 @@ mod tests {
         );
         let found = shide.search("invoce".into(), 0, 10).unwrap();
         assert_eq!(found.total, 1);
+        assert_eq!((found.rows[0].mailbox_id, rows[0].mailbox_id), (Some(inbox.0), Some(inbox.0)));
+        let details = shide.message_details(rows[0].id).unwrap();
+        assert_eq!((details.from[0].email.as_str(), details.mailbox_id), ("anna@example.com", Some(inbox.0)));
+        let reply = shide.reply_draft(rows[0].id, false).unwrap();
+        assert_eq!(
+            (reply.to, reply.subject.as_str(), reply.in_reply_to),
+            (vec!["anna@example.com".to_string()], "Re: Invoice", Some(rows[0].id))
+        );
+        assert!(shide.preview_markdown("*x*".into()).contains("<em>x</em>"));
         assert!(found.rows[0].snippet.iter().any(|part| part.highlighted) || !found.rows[0].subject.is_empty());
         assert!(shide.render_message(rows[0].id, false).unwrap().document.contains("Please pay."));
         assert_eq!(shide.inline_image(rows[0].id, "nope".into()).unwrap(), None);
