@@ -7,3 +7,5 @@ xcuserdata/
 /apps/macos/Generated
 /apps/macos/Sources/shide_ffiFFI
 /apps/macos/Sources/ShideCore/shide_ffi.swift
+
+/apps/macos/build
