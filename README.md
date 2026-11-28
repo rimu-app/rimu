@@ -21,7 +21,7 @@ Early. The Rust core is being built bottom-up; there is no app yet.
 | `shide-embed` | Embedding model and vector store | working |
 | `shide-search` | Tantivy index, query language, hybrid ranking | working |
 | `shide-render` | HTML sanitizer, content policy, Markdown to HTML | working |
-| `shide-sync` | IMAP sync (full read-only pass, IDLE push for the inbox); SMTP and OAuth to come | started |
+| `shide-sync` | IMAP sync, IDLE push for the inbox, replay of queued actions (flags, moves); SMTP and OAuth to come | started |
 | `shide-core` | Facade: ingest, index, search with folder and flag filters | started (keyword search end to end) |
 | `shide-cli` | Headless `shide` binary: accounts, sync, search | working |
 | `shide-ffi` | Swift bindings | not started |
@@ -46,7 +46,8 @@ by the tests.
 ## Trying it on real mail
 
 The headless CLI syncs an IMAP account into the local store and searches it.
-Sync opens mailboxes read-only, so nothing changes on the server.
+Downloading opens mailboxes read-only; only the `mark` and `move` commands
+change anything on the server.
 
 ```bash
 cargo build --release -p shide-cli
@@ -66,6 +67,17 @@ own files. Then:
 
 ```bash
 ./target/release/shide search 'invoce is:unread'
+```
+
+`shide search` prints a message id in the first column. Use it to act on mail;
+the change shows locally at once and goes to the server on the next sync:
+
+```bash
+./target/release/shide mark read 7
+```
+
+```bash
+./target/release/shide move 7 archive
 ```
 
 `shide watch` syncs, then stays connected and fetches new inbox mail as it

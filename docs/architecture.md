@@ -78,9 +78,13 @@ SQLite holds metadata only; bodies stay in the raw files.
   MODSEQ). This is what makes "shown once" work for Gmail labels.
 - `thread` and `thread_ref` (Message-ID to thread), `attachment` (name, type,
   size, Content-ID).
-- Planned with sync: `address` (autocomplete ranking) and `action`, the
-  offline queue. Every user action is applied to local rows
-  first, then replayed to the server; undo cancels or inverts the queued row.
+- `action`: the offline queue. A user action is applied to the local rows
+  first and replayed to the server on the next sync, after its undo window.
+  Undo before sending restores the rows; an action the server refuses is
+  rolled back the same way. A moved message shows in its destination at once
+  through a placeholder copy with a negative UID, replaced by the real UID
+  from `COPYUID`. Sync leaves copies with a queued action alone.
+- Planned: `address` (autocomplete ranking).
 - `message.indexed` and `message.embedded` mark what the search indexes have
   already taken in, so indexing resumes after a crash.
 - A message whose last copy was expunged is deleted only at the end of a sync
