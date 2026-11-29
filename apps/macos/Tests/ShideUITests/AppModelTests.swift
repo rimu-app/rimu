@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import ShideCore
 import XCTest
@@ -214,6 +215,54 @@ final class AppModelTests: XCTestCase {
         XCTAssertTrue(model.list.isSearch)
         XCTAssertTrue(model.list.rows.isEmpty)
         XCTAssertTrue(model.list.reachedEnd)
+    }
+
+    /// Arrow Down in the search field with results: the first result opens and
+    /// the keyboard goes to the list (query and results stay), so `j` moves on.
+    func testArrowDownMovesFromSearchToTheResults() async {
+        let service: FakeMailService = makeService()
+        service.setSearchHits("invoice", [4, 2])
+        let model: AppModel = await makeModel(service)
+        model.updateSearch("invoice")
+        await model.searchTask?.value
+
+        await model.moveFromSearchToResults()
+
+        XCTAssertEqual(model.list.selectedID, 4)
+        XCTAssertEqual(model.reader.state.row?.id, 4)
+        XCTAssertEqual(model.focusRequest, .list)
+        XCTAssertEqual(model.searchText, "invoice")
+        XCTAssertTrue(model.list.isSearch)
+        XCTAssertEqual(model.list.rows.map(\.id), [4, 2])
+
+        model.focusRequestHandled()
+        await model.perform(.next)
+        XCTAssertEqual(model.list.selectedID, 2)
+    }
+
+    /// Arrow Down does nothing without results, or with no search running.
+    func testArrowDownWithoutResultsDoesNothing() async {
+        let model: AppModel = await makeModel(makeService())
+        await model.moveFromSearchToResults()
+        XCTAssertNil(model.focusRequest, "no search: nothing to move to")
+        XCTAssertNil(model.list.selectedID)
+
+        model.updateSearch("nothing")
+        await model.searchTask?.value
+        await model.moveFromSearchToResults()
+        XCTAssertNil(model.focusRequest)
+        XCTAssertNil(model.list.selectedID)
+        XCTAssertEqual(model.searchText, "nothing")
+    }
+
+    /// The key monitor takes Arrow Down only from a text field being edited, without modifiers.
+    func testArrowDownLeavesOnlyTheSearchField() {
+        let down: String = KeyCommandMonitor.downArrow
+        XCTAssertTrue(KeyCommandMonitor.leavesSearch(characters: down, modifiers: [.numericPad, .function], isTyping: true))
+        XCTAssertFalse(KeyCommandMonitor.leavesSearch(characters: down, modifiers: [.numericPad, .function], isTyping: false))
+        XCTAssertFalse(KeyCommandMonitor.leavesSearch(characters: down, modifiers: [.function, .shift], isTyping: true))
+        XCTAssertFalse(KeyCommandMonitor.leavesSearch(characters: down, modifiers: [.function, .command], isTyping: true))
+        XCTAssertFalse(KeyCommandMonitor.leavesSearch(characters: "j", modifiers: [], isTyping: true))
     }
 
     /// Esc clears the search at once and asks for list focus.

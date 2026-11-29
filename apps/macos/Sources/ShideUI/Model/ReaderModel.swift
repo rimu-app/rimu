@@ -75,7 +75,7 @@ public final class ReaderModel {
     public private(set) var state: ReaderState = .empty
     /// The message `n`/`p` move from and replies go to.
     public private(set) var focusedID: UInt64?
-    /// Messages the user allowed to load remote content, this session only.
+    /// Messages the user loaded remote content for once ("Load once"), this session only.
     public private(set) var remoteAllowed: Set<UInt64> = []
     /// Whether the shown row stands for a conversation.
     @ObservationIgnored private var showsConversation: Bool = false
@@ -196,12 +196,62 @@ public final class ReaderModel {
         return await expand(messages[target].id)
     }
 
-    /// Allow remote content for one message and render it again.
+    /// Carry out a link of a message's remote content note, then render the
+    /// message again: Load once allows remote content for this message only,
+    /// Block again takes that back, Always for this sender and Stop set or
+    /// clear the sender's rule in the core (other shown messages from the same
+    /// sender are rendered again too, and Stop also blocks this one).
+    ///
+    /// - Parameters:
+    ///   - action: The link.
+    ///   - id: The message.
+    /// - Throws: `ShideError` when the sender's rule cannot be stored; nothing changes then.
+    public func perform(_ action: RemoteContentAction, on id: UInt64) async throws {
+        switch action {
+        case .loadOnce:
+            remoteAllowed.insert(id)
+            await render(id, withDetails: false)
+        case .blockAgain:
+            remoteAllowed.remove(id)
+            await render(id, withDetails: false)
+        case .alwaysForSender:
+            try await setSenderRule(for: id, always: true)
+        case .stop:
+            remoteAllowed.remove(id)
+            try await setSenderRule(for: id, always: false)
+        }
+    }
+
+    /// Store a sender's remote content rule and render that sender's shown messages again.
+    ///
+    /// - Parameters:
+    ///   - id: The message whose sender it is.
+    ///   - always: Whether the sender's remote content always loads.
+    /// - Throws: `ShideError` from the core; also when the message has no known sender.
+    private func setSenderRule(for id: UInt64, always: Bool) async throws {
+        guard let sender = renderedSender(of: id), !sender.isEmpty else {
+            throw ShideError.Invalid(message: "The sender of this message is unknown.")
+        }
+        let service: MailService = self.service
+        try await Background.run { try service.setRemoteSender(address: sender, always: always) }
+        let affected: [UInt64] = state.messages.filter { renderedSender(of: $0.id) == sender }.map(\.id)
+        for message in affected {
+            if !always {
+                remoteAllowed.remove(message)
+            }
+            await render(message, withDetails: false)
+        }
+    }
+
+    /// The sender address of a rendered message, as the core reported it.
     ///
     /// - Parameter id: The message.
-    public func loadRemoteContent(for id: UInt64) async {
-        remoteAllowed.insert(id)
-        await render(id, withDetails: false)
+    /// - Returns: The address, or `nil` when the message is not rendered.
+    private func renderedSender(of id: UInt64) -> String? {
+        guard case .loaded(let body) = state.messages.first(where: { $0.id == id })?.body else {
+            return nil
+        }
+        return body.sender
     }
 
     /// Reload the shown conversation after a background change, keeping what

@@ -16,7 +16,7 @@ final class MailboxOrderingTests: XCTestCase {
         MailboxInfo(id: id, accountId: 1, name: name, kind: kind, total: 0, unread: 0)
     }
 
-    /// Gmail's folders come out as Inbox, Starred, folders, Sent, Drafts, Archive, All Mail, Junk, Trash.
+    /// Gmail's folders come out as Inbox, Starred, Drafts, Sent, Archive, All Mail, Spam, Trash, then folders.
     func testGmailOrdering() {
         let input: [MailboxInfo] = [
             mailbox(8, "[Gmail]/Trash", .trash),
@@ -35,7 +35,12 @@ final class MailboxOrderingTests: XCTestCase {
 
         XCTAssertEqual(
             names,
-            ["Inbox", "Starred", "Important", "Receipts", "Sent Mail", "Drafts", "Archive", "All Mail", "Spam", "Trash"]
+            ["Inbox", "Starred", "Drafts", "Sent Mail", "Archive", "All Mail", "Spam", "Trash", "Important", "Receipts"]
+        )
+        let titles: [String] = MailboxOrdering.sorted(input).map(MailboxOrdering.sidebarTitle(of:))
+        XCTAssertEqual(
+            titles,
+            ["Inbox", "Starred", "Drafts", "Sent", "Archive", "All Mail", "Spam", "Trash", "[Gmail]/Important", "Receipts"]
         )
     }
 
@@ -55,5 +60,12 @@ final class MailboxOrderingTests: XCTestCase {
         XCTAssertEqual(MailboxOrdering.displayName(of: mailbox(1, "Work/Clients/Acme", .folder)), "Acme")
         XCTAssertEqual(MailboxOrdering.displayName(of: mailbox(1, "Plain", .folder)), "Plain")
         XCTAssertTrue(MailboxOrdering.isStarredLike(mailbox(1, "Flagged", .folder)))
+    }
+
+    /// Folder titles are the server names, minus Gmail's system prefix.
+    func testFolderTitleKeepsServerNameWithoutGmailPrefix() {
+        XCTAssertEqual(MailboxOrdering.folderTitle(of: "Clients/Acme"), "Clients/Acme")
+        XCTAssertEqual(MailboxOrdering.folderTitle(of: "[Gmail]/Important"), "Important")
+        XCTAssertEqual(MailboxOrdering.folderTitle(of: "[Google Mail]/Important"), "Important")
     }
 }

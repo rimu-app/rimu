@@ -301,7 +301,7 @@ final class OnboardingPaletteLiveTests: XCTestCase {
             _ = command.menuTitle
         }
         XCTAssertTrue(entries.contains { $0.action == .goTo(.smart(.trash)) && $0.title == "Go to Trash" })
-        XCTAssertTrue(entries.contains { $0.action == .goTo(.account(id: 1)) })
+        XCTAssertTrue(entries.contains { $0.action == .goTo(.mailbox(id: 10)) && $0.title == "Go to me@example.com Inbox" })
     }
 
     /// Unavailable commands carry a reason; running one shows it instead of acting.

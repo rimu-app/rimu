@@ -2,8 +2,9 @@ import ShideCore
 
 /// Sidebar order, display names and symbols for mailboxes.
 ///
-/// Order: Inbox, starred-like folders, ordinary folders, Sent, Drafts,
-/// Archive, All Mail, Junk, Trash. Ties are broken by display name.
+/// Order (Figma sidebar, per account): Inbox, starred-like folders, Drafts,
+/// Sent, Archive, All Mail, Junk, Trash, then the ordinary folders. Ties are
+/// broken by display name.
 public enum MailboxOrdering {
     /// Folder leaf names (lowercased) that act as a "Starred" view.
     static let starredNames: Set<String> = ["starred", "flagged"]
@@ -31,19 +32,59 @@ public enum MailboxOrdering {
         case .inbox:
             return 0
         case .folder:
-            return isStarredLike(mailbox) ? 1 : 2
+            return isStarredLike(mailbox) ? 1 : folderRank
+        case .drafts:
+            return 2
         case .sent:
             return 3
-        case .drafts:
-            return 4
         case .archive:
-            return 5
+            return 4
         case .all:
-            return 6
+            return 5
         case .junk:
-            return 7
+            return 6
         case .trash:
-            return 8
+            return 7
+        }
+    }
+
+    /// The rank of ordinary folders and labels: after every special mailbox.
+    static let folderRank: Int = 8
+
+    /// Whether a mailbox is an ordinary folder or label, listed under the
+    /// account's "Folders" or "Labels" header rather than as a special item.
+    ///
+    /// - Parameter mailbox: The mailbox.
+    /// - Returns: `true` for folders that are not starred-like.
+    public static func isOrdinaryFolder(_ mailbox: MailboxInfo) -> Bool {
+        rank(of: mailbox) == folderRank
+    }
+
+    /// The name of a mailbox as an item under its account in the sidebar (and
+    /// in the toolbar title): fixed names for the special mailboxes (Inbox,
+    /// Starred, Drafts, Sent, Archive, All Mail, Spam, Trash), the exact server
+    /// name for folders and labels.
+    ///
+    /// - Parameter mailbox: The mailbox.
+    /// - Returns: The item title.
+    public static func sidebarTitle(of mailbox: MailboxInfo) -> String {
+        switch mailbox.kind {
+        case .inbox:
+            return "Inbox"
+        case .folder:
+            return isStarredLike(mailbox) ? "Starred" : folderTitle(of: mailbox.name)
+        case .drafts:
+            return "Drafts"
+        case .sent:
+            return "Sent"
+        case .archive:
+            return "Archive"
+        case .all:
+            return "All Mail"
+        case .junk:
+            return "Spam"
+        case .trash:
+            return "Trash"
         }
     }
 
@@ -53,6 +94,18 @@ public enum MailboxOrdering {
     /// - Returns: `true` for a folder whose leaf name is Starred or Flagged.
     public static func isStarredLike(_ mailbox: MailboxInfo) -> Bool {
         mailbox.kind == .folder && starredNames.contains(leafName(of: mailbox.name).lowercased())
+    }
+
+    /// A folder's or label's title: its server name, without Gmail's
+    /// `[Gmail]/` system prefix, which is not part of the label's name.
+    ///
+    /// - Parameter name: The full server-side name.
+    /// - Returns: The title, e.g. "Clients/Acme" or "Important".
+    public static func folderTitle(of name: String) -> String {
+        for prefix: String in ["[Gmail]/", "[Google Mail]/"] where name.hasPrefix(prefix) {
+            return String(name.dropFirst(prefix.count))
+        }
+        return name
     }
 
     /// The name shown in the sidebar: "Inbox" for the inbox, otherwise the last
@@ -66,14 +119,20 @@ public enum MailboxOrdering {
 
     /// The icon for a mailbox.
     ///
-    /// - Parameter mailbox: The mailbox.
+    /// - Parameters:
+    ///   - mailbox: The mailbox.
+    ///   - usesLabels: Whether the account's folders are Gmail labels (tag
+    ///     icon) rather than folders (folder icon).
     /// - Returns: An icon from the Figma set.
-    public static func icon(of mailbox: MailboxInfo) -> Icon {
+    public static func icon(of mailbox: MailboxInfo, usesLabels: Bool = false) -> Icon {
         switch mailbox.kind {
         case .inbox:
             return .inbox
         case .folder:
-            return isStarredLike(mailbox) ? .star : .folder
+            if isStarredLike(mailbox) {
+                return .star
+            }
+            return usesLabels ? .tag : .folder
         case .sent:
             return .send
         case .drafts:

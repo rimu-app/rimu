@@ -5,7 +5,7 @@ import ShideCore
 extension AppModel {
     /// Open the palette with entries for the current context.
     public func openPalette() {
-        let context: String? = list.selectedRow.map { "Actions for “\(MessageFormatting.subject(of: $0))”" }
+        let context: String? = actionRow.map { "Actions for “\(MessageFormatting.subject(of: $0))”" }
         palette.open(entries: paletteEntries(), context: context)
     }
 
@@ -31,11 +31,15 @@ extension AppModel {
             entries.append(goTo(selection, title: SmartMailboxText.title(of: smart.kind), icon: SmartMailboxText.icon(of: smart.kind)))
         }
         for section in sidebar.sections {
-            let name: String = section.account.displayName.isEmpty ? section.account.email : section.account.displayName
-            entries.append(goTo(.account(id: section.id), title: "\(name) Inbox", icon: .inbox))
+            if let inbox = section.inbox {
+                entries.append(goTo(.mailbox(id: inbox.id), title: "\(section.name) Inbox", icon: .inbox))
+            }
         }
-        for folder in sidebar.folders {
-            entries.append(goTo(.mailbox(id: folder.id), title: MailboxOrdering.displayName(of: folder.mailbox), icon: .folder))
+        for section in sidebar.sections {
+            for folder in section.folders {
+                entries.append(
+                    goTo(.mailbox(id: folder.id), title: MailboxOrdering.sidebarTitle(of: folder), icon: section.icon(of: folder)))
+            }
         }
         return entries.sorted { lhs, rhs in
             let order: [PaletteSection] = PaletteSection.allCases

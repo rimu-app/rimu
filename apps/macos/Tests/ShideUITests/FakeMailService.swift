@@ -83,6 +83,14 @@ final class FakeMailService: MailService, @unchecked Sendable {
     private(set) var receivedPasswords: [String] = []
     /// Outbox ids passed to `cancelSend`.
     private(set) var cancelledSends: [Int64] = []
+    /// Remote content of messages, by id (none when absent).
+    private var remoteByID: [UInt64: (images: UInt32, trackers: UInt32, sender: String)] = [:]
+    /// Senders whose remote content always loads.
+    private var alwaysSenders: Set<String> = []
+    /// `renderMessage` calls, in order.
+    private(set) var renderRequests: [(id: UInt64, allowRemote: Bool)] = []
+    /// `setRemoteSender` calls, in order.
+    private(set) var remoteSenderCalls: [(address: String, always: Bool)] = []
     /// Markdown received by `previewMarkdown`, in order.
     private(set) var previewedMarkdown: [String] = []
 
@@ -104,13 +112,16 @@ final class FakeMailService: MailService, @unchecked Sendable {
     ///   - displayName: The display name.
     ///   - signature: The signature in Markdown.
     ///   - auth: How it signs in.
+    ///   - usesLabels: Whether its folders are Gmail labels.
     func addAccount(
         id: Int64, email: String, canSync: Bool = true, displayName: String = "", signature: String = "",
-        auth: AuthMethod = .password
+        auth: AuthMethod = .password, usesLabels: Bool = false
     ) {
         locked {
             accountList.append(
-                AccountInfo(id: id, email: email, displayName: displayName, signature: signature, canSync: canSync, auth: auth))
+                AccountInfo(
+                    id: id, email: email, displayName: displayName, signature: signature, canSync: canSync, auth: auth,
+                    usesLabels: usesLabels))
         }
     }
 
@@ -142,6 +153,17 @@ final class FakeMailService: MailService, @unchecked Sendable {
                 contents[mailboxID, default: []].append(id)
             }
         }
+    }
+
+    /// Give a message remote content: images that can load, trackers the core strips, and its sender.
+    ///
+    /// - Parameters:
+    ///   - images: Remote images.
+    ///   - trackers: Trackers.
+    ///   - sender: The sender's lower-cased address ("" when unknown).
+    ///   - id: The message.
+    func setRemote(images: UInt32, trackers: UInt32, sender: String, for id: UInt64) {
+        locked { remoteByID[id] = (images, trackers, sender) }
     }
 
     /// Make a query return these message ids.
@@ -287,13 +309,36 @@ final class FakeMailService: MailService, @unchecked Sendable {
 
     /// See `MailService.renderMessage(messageId:allowRemote:)`.
     ///
-    /// - Returns: A tiny document.
+    /// - Returns: A tiny document with the message's remote content counts; an
+    ///   always-rule for the sender wins over `allowRemote`, as in the core.
     func renderMessage(messageId: UInt64, allowRemote: Bool) throws -> RenderedBody {
         try recordThrowing("renderMessage") {
             guard messagesByID[messageId] != nil else {
                 throw ShideError.NotFound(message: "no message \(messageId)")
             }
-            return RenderedBody(document: "<p>Body \(messageId)</p>", hasRemoteContent: !allowRemote)
+            renderRequests.append((messageId, allowRemote))
+            let remote = remoteByID[messageId] ?? (images: 0, trackers: 0, sender: "")
+            let state: RemoteLoading
+            if !remote.sender.isEmpty && alwaysSenders.contains(remote.sender) {
+                state = .alwaysForSender
+            } else {
+                state = allowRemote ? .loadedOnce : .blocked
+            }
+            return RenderedBody(
+                document: "<p>Body \(messageId)</p>", hasRemoteContent: remote.images > 0, remoteImages: remote.images,
+                trackers: remote.trackers, remote: state, sender: remote.sender)
+        }
+    }
+
+    /// See `MailService.setRemoteSender(address:always:)`.
+    func setRemoteSender(address: String, always: Bool) throws {
+        record("setRemoteSender") {
+            remoteSenderCalls.append((address, always))
+            if always {
+                alwaysSenders.insert(address)
+            } else {
+                alwaysSenders.remove(address)
+            }
         }
     }
 
@@ -774,7 +819,9 @@ final class FakeMailService: MailService, @unchecked Sendable {
             }
             let id: Int64 = (accountList.map(\.id).max() ?? 0) + 1
             accountList.append(
-                AccountInfo(id: id, email: email, displayName: displayName, signature: "", canSync: true, auth: auth))
+                AccountInfo(
+                    id: id, email: email, displayName: displayName, signature: "", canSync: true, auth: auth,
+                    usesLabels: email.hasSuffix("@gmail.com")))
             return id
         }
     }

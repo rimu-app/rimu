@@ -3,11 +3,12 @@ import SwiftUI
 
 /// The sidebar, after the Figma "Sidebar" component: a 52 pt title bar row
 /// with the collapse button, the Mailboxes group (unified smart mailboxes),
-/// Accounts, Folders, then the aurora line and the sync status.
+/// Accounts (each expanding to its mailboxes and folders or labels), then the
+/// aurora line and the sync status.
 ///
 /// Built from plain stacks of `SidebarItem` buttons rather than a sidebar
 /// `List`, so row height, insets and selection colour are exactly the design's.
-/// A seam for saved searches: another section after Folders.
+/// A seam for saved searches: another section after Accounts.
 struct SidebarView: View {
     /// The main window model.
     let model: AppModel
@@ -25,7 +26,6 @@ struct SidebarView: View {
                     VStack(spacing: 1) {
                         mailboxes
                         accounts
-                        folders
                     }
                 }
                 .scrollIndicators(.never)
@@ -77,47 +77,66 @@ struct SidebarView: View {
         }
     }
 
-    /// One row per account, opening its inbox.
+    /// One disclosure row per account; expanded accounts show their mailboxes.
     @ViewBuilder
     private var accounts: some View {
         if !model.sidebar.sections.isEmpty {
             SidebarSectionHeader(title: "Accounts")
             VStack(spacing: 1) {
                 ForEach(Array(model.sidebar.sections.enumerated()), id: \.element.id) { index, section in
-                    let selection: SidebarSelection = .account(id: section.id)
-                    SidebarItem(
-                        title: section.account.displayName.isEmpty ? section.account.email : section.account.displayName,
+                    let expanded: Bool = model.sidebar.isExpanded(section.id)
+                    SidebarAccountRow(
+                        title: section.name,
                         count: section.inbox?.unread ?? 0,
-                        isSelected: model.sidebar.selection == selection,
+                        index: index,
+                        isExpanded: expanded,
                         tooltip: section.account.email,
-                        action: { choose(selection) },
-                        leading: { AccountDot(index: index) }
+                        action: { model.sidebar.toggleExpanded(section.id) }
                     )
+                    if expanded {
+                        accountItems(section)
+                    }
                 }
             }
         }
     }
 
-    /// The ordinary folders of all accounts; omitted when there are none.
-    @ViewBuilder
-    private var folders: some View {
-        let folders: [FolderEntry] = model.sidebar.folders
-        if !folders.isEmpty {
-            SidebarSectionHeader(title: "Folders")
-            VStack(spacing: 1) {
-                ForEach(folders) { folder in
-                    let selection: SidebarSelection = .mailbox(id: folder.id)
-                    SidebarItem(
-                        title: MailboxOrdering.displayName(of: folder.mailbox),
-                        count: folder.mailbox.unread,
-                        isSelected: model.sidebar.selection == selection,
-                        tooltip: "\(folder.mailbox.name) · \(folder.account.email)",
-                        action: { choose(selection) },
-                        leading: { IconView(MailboxOrdering.icon(of: folder.mailbox)) }
-                    )
+    /// An expanded account's items: its special mailboxes, then a "Folders" or
+    /// "Labels" header with its folders, indented 14, 1 apart.
+    ///
+    /// - Parameter section: The account.
+    /// - Returns: The indented stack.
+    private func accountItems(_ section: AccountSection) -> some View {
+        VStack(spacing: 1) {
+            ForEach(section.items, id: \.id) { mailbox in
+                item(mailbox, in: section)
+            }
+            let folders: [MailboxInfo] = section.folders
+            if !folders.isEmpty {
+                SidebarSectionHeader(title: section.foldersHeader, topPadding: 8)
+                ForEach(folders, id: \.id) { mailbox in
+                    item(mailbox, in: section)
                 }
             }
         }
+        .padding(.leading, 14)
+    }
+
+    /// One mailbox of an account as a sidebar item.
+    ///
+    /// - Parameters:
+    ///   - mailbox: The mailbox.
+    ///   - section: Its account.
+    /// - Returns: The item.
+    private func item(_ mailbox: MailboxInfo, in section: AccountSection) -> some View {
+        let selection: SidebarSelection = .mailbox(id: mailbox.id)
+        return SidebarItem(
+            title: MailboxOrdering.sidebarTitle(of: mailbox),
+            count: mailbox.unread,
+            isSelected: model.sidebar.selection == selection,
+            action: { choose(selection) },
+            leading: { IconView(section.icon(of: mailbox)) }
+        )
     }
 
     /// Select a row unless it is already selected.

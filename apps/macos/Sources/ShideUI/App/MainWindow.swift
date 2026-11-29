@@ -4,7 +4,8 @@ import SwiftUI
 
 /// The main window, laid out as in the Figma "Main window" frame: the
 /// sidebar (232 wide, collapsible), then the toolbar over the message list
-/// (380 wide) and the reading pane. Columns resize by dragging their right
+/// (380 wide) and the reading pane. With mail tabs open, a tab bar sits
+/// under the toolbar and a mail tab replaces the list and reading pane. Columns resize by dragging their right
 /// edges. The window's title bar is hidden; the traffic lights sit in the
 /// sidebar's 52 pt title bar row.
 public struct MainWindow: View {
@@ -51,14 +52,14 @@ public struct MainWindow: View {
             }
             VStack(spacing: 0) {
                 MainToolbar(model: model, focus: $focus, sidebarHidden: !sidebarVisible, onShowSidebar: toggleSidebar)
-                HStack(spacing: 0) {
-                    MessageListView(model: model, focus: $focus)
-                        .frame(width: listWidth)
-                        .overlay(alignment: .trailing) {
-                            ResizeHandle(width: $listWidth, range: Self.listWidths)
-                                .offset(x: 3)
-                        }
-                    ReadingPaneView(model: model)
+                if model.tabs.showsTabBar {
+                    TabBar(model: model)
+                }
+                if let tab = model.tabs.active {
+                    MailTabView(model: model, tab: tab)
+                        .id(tab.id)
+                } else {
+                    mailboxTab
                 }
             }
         }
@@ -80,6 +81,8 @@ public struct MainWindow: View {
         }
         .modifier(KeyCommands(
             perform: { command in Task { await model.perform(command) } },
+            leaveSearch: { Task { await model.moveFromSearchToResults() } },
+            tabKey: { key in model.handleTabKey(key) },
             isSuspended: { [model] in model.palette.isOpen }
         ))
         .defaultFocus($focus, .list)
@@ -101,6 +104,19 @@ public struct MainWindow: View {
             if loaded && model.sidebar.sections.isEmpty && model.sidebar.loadError == nil {
                 model.beginOnboarding()
             }
+        }
+    }
+
+    /// Tab 1, the mailbox: the message list and the reading pane.
+    private var mailboxTab: some View {
+        HStack(spacing: 0) {
+            MessageListView(model: model, focus: $focus)
+                .frame(width: listWidth)
+                .overlay(alignment: .trailing) {
+                    ResizeHandle(width: $listWidth, range: Self.listWidths)
+                        .offset(x: 3)
+                }
+            ReadingPaneView(model: model)
         }
     }
 

@@ -65,10 +65,13 @@ struct SidebarItem<Leading: View>: View {
 }
 
 /// The Figma sidebar section header: Semibold 11/14, tracking 0.3,
-/// text/tertiary, padding 14 top, 4 bottom, 8 left (32 high in all).
+/// text/tertiary, padding 14 top (8 for the small "Folders"/"Labels" header
+/// inside an account), 4 bottom, 8 left.
 struct SidebarSectionHeader: View {
     /// The header text, not uppercased.
     let title: String
+    /// The padding above the text.
+    var topPadding: CGFloat = 14
 
     /// The header block.
     var body: some View {
@@ -77,7 +80,7 @@ struct SidebarSectionHeader: View {
             .tracking(Typography.sectionTracking)
             .foregroundStyle(Palette.textTertiary)
             .frame(height: 14)
-            .padding(.top, 14)
+            .padding(.top, topPadding)
             .padding(.bottom, 4)
             .padding(.leading, 8)
             .frame(maxWidth: .infinity, alignment: .leading)

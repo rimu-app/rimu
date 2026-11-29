@@ -54,37 +54,90 @@ final class SidebarAndIconTests: XCTestCase {
         XCTAssertEqual(SmartMailboxText.title(of: .allInboxes), "All inboxes")
     }
 
-    /// An account row shows that account's inbox; its count is the inbox's unread.
-    func testAccountRowSelectsItsInbox() async {
+    /// The account row's count is its inbox's unread; selecting an account's
+    /// mailbox filters the list to it and titles it "<Account> · <Folder>".
+    func testAccountItemsSelectTheirMailbox() async {
         let model: AppModel = await makeModel(makeService())
         XCTAssertEqual(model.sidebar.sections.map(\.account.id), [1, 2])
-        XCTAssertEqual(model.sidebar.unread(of: .account(id: 1)), 2)
-        XCTAssertEqual(model.sidebar.unread(of: .account(id: 2)), 0)
+        XCTAssertEqual(model.sidebar.sections.map(\.name), ["Personal", "work@example.com"])
+        XCTAssertEqual(model.sidebar.sections.map { $0.inbox?.unread ?? 0 }, [2, 0])
 
-        await model.select(.account(id: 2))
+        await model.select(.mailbox(id: 20))
 
-        XCTAssertEqual(model.sidebar.selection, .account(id: 2))
+        XCTAssertEqual(model.sidebar.selection, .mailbox(id: 20))
         XCTAssertEqual(model.list.source, .mailbox(id: 20))
         XCTAssertEqual(model.list.rows.map(\.id), [3])
-        XCTAssertEqual(model.sidebar.title(of: .account(id: 2)), "work@example.com")
-        XCTAssertEqual(model.sidebar.title(of: .account(id: 1)), "Personal")
-    }
-
-    /// Folders lists ordinary folders of all accounts, without starred-like ones.
-    func testFoldersSection() async {
-        let model: AppModel = await makeModel(makeService())
-        XCTAssertEqual(model.sidebar.folders.map(\.mailbox.name), ["Receipts"])
+        XCTAssertEqual(model.sidebar.title(of: .mailbox(id: 20)), "work@example.com · Inbox")
+        XCTAssertEqual(model.sidebar.title(of: .mailbox(id: 11)), "Personal · Receipts")
+        XCTAssertEqual(model.sidebar.title(of: .mailbox(id: 12)), "Personal · Starred")
+        XCTAssertEqual(model.sidebar.title(of: .mailbox(id: 13)), "Personal · Trash")
         await model.select(.mailbox(id: 11))
         XCTAssertEqual(model.list.rows.map(\.id), [4])
     }
 
-    /// Without folders the section is empty (and omitted by the view).
+    /// An account's items: the special mailboxes it has, in sidebar order, then
+    /// its folders with their server names; starred-like folders are the Starred item.
+    func testAccountItemsAndFolders() async {
+        let model: AppModel = await makeModel(makeService())
+        let personal: AccountSection = model.sidebar.sections[0]
+        XCTAssertEqual(personal.items.map(MailboxOrdering.sidebarTitle(of:)), ["Inbox", "Starred", "Trash"])
+        XCTAssertEqual(personal.items.map(\.id), [10, 12, 13])
+        XCTAssertEqual(personal.folders.map(\.name), ["Receipts"])
+        XCTAssertEqual(personal.foldersHeader, "Folders")
+        XCTAssertTrue(model.sidebar.sections[1].folders.isEmpty)
+    }
+
+    /// Gmail accounts list labels (tag icon) under "Labels"; others folders under "Folders".
+    func testLabelsVersusFolders() async {
+        let service: FakeMailService = FakeMailService()
+        service.addAccount(id: 1, email: "me@gmail.com", displayName: "Gmail", usesLabels: true)
+        service.addAccount(id: 2, email: "me@fastmail.com", displayName: "Work")
+        service.addMailbox(id: 10, accountID: 1, name: "INBOX", kind: .inbox)
+        service.addMailbox(id: 11, accountID: 1, name: "Clients/Acme", kind: .folder)
+        service.addMailbox(id: 12, accountID: 1, name: "[Gmail]/All Mail", kind: .all)
+        service.addMailbox(id: 20, accountID: 2, name: "INBOX", kind: .inbox)
+        service.addMailbox(id: 21, accountID: 2, name: "Invoices", kind: .folder)
+        let model: AppModel = await makeModel(service)
+        let gmail: AccountSection = model.sidebar.sections[0]
+        let work: AccountSection = model.sidebar.sections[1]
+        XCTAssertEqual(gmail.foldersHeader, "Labels")
+        XCTAssertEqual(work.foldersHeader, "Folders")
+        XCTAssertEqual(gmail.items.map(MailboxOrdering.sidebarTitle(of:)), ["Inbox", "All Mail"])
+        XCTAssertEqual(gmail.folders.map(MailboxOrdering.sidebarTitle(of:)), ["Clients/Acme"], "exact server name")
+        XCTAssertEqual(gmail.icon(of: gmail.folders[0]), .tag)
+        XCTAssertEqual(work.icon(of: work.folders[0]), .folder)
+        XCTAssertEqual(gmail.icon(of: gmail.items[1]), .archive)
+        XCTAssertEqual(model.sidebar.title(of: .mailbox(id: 21)), "Work · Invoices")
+    }
+
+    /// Accounts start collapsed; expanding is remembered in the preference store
+    /// and read back by a new model.
+    func testExpansionIsRemembered() async {
+        let preferences: MemoryPreferences = MemoryPreferences()
+        let service: FakeMailService = makeService()
+        let first: SidebarModel = SidebarModel(service: service, expansion: AccountExpansionStore(preferences: preferences))
+        await first.load()
+        XCTAssertFalse(first.isExpanded(1))
+        XCTAssertFalse(first.isExpanded(2))
+
+        first.toggleExpanded(2)
+        XCTAssertTrue(first.isExpanded(2))
+        XCTAssertFalse(first.isExpanded(1))
+
+        let second: SidebarModel = SidebarModel(service: service, expansion: AccountExpansionStore(preferences: preferences))
+        XCTAssertTrue(second.isExpanded(2))
+        second.toggleExpanded(2)
+        XCTAssertFalse(second.isExpanded(2))
+        XCTAssertFalse(SidebarModel(service: service, expansion: AccountExpansionStore(preferences: preferences)).isExpanded(2))
+    }
+
+    /// Without folders an account has no folder list (the view then omits the header).
     func testNoFolders() async {
         let service: FakeMailService = FakeMailService()
         service.addAccount(id: 1, email: "me@example.com")
         service.addMailbox(id: 10, accountID: 1, name: "INBOX", kind: .inbox)
         let model: AppModel = await makeModel(service)
-        XCTAssertTrue(model.sidebar.folders.isEmpty)
+        XCTAssertTrue(model.sidebar.sections[0].folders.isEmpty)
     }
 
     /// Account dot colours cycle personal, work, oss.

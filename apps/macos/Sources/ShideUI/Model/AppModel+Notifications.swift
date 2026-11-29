@@ -23,7 +23,7 @@ extension AppModel {
         else {
             return
         }
-        let openThread: Int64? = environment.isAppActive() ? reader.state.row?.threadId : nil
+        let openThread: Int64? = environment.isAppActive() ? activeReader.state.row?.threadId : nil
         await notifier.newMail(account: section.account, inboxID: inbox.id, newMessages: newMessages, suppressedThread: openThread)
     }
 

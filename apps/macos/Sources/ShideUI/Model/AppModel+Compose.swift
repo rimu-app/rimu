@@ -3,10 +3,10 @@ import ShideCore
 
 /// Compose, reply and send with undo: the main window model's side of writing mail.
 extension AppModel {
-    /// The account new messages are sent from: the one owning the shown mailbox,
-    /// else the open message's, else the first.
+    /// The account new messages are sent from: the one owning the shown mail
+    /// tab's message, else the shown mailbox, else the open message's, else the first.
     var composeAccount: AccountInfo? {
-        let mailboxID: Int64? = list.mailboxContext ?? list.selectedRow?.mailboxId
+        let mailboxID: Int64? = tabs.active?.current?.mailboxId ?? list.mailboxContext ?? list.selectedRow?.mailboxId
         if let mailboxID, let account = sidebar.account(owning: mailboxID) {
             return account
         }
@@ -22,11 +22,12 @@ extension AppModel {
         openCompose(ComposeDraft.new(from: account), focus: .to)
     }
 
-    /// Open a compose window replying to the open message, cursor above the quote.
+    /// Open a compose window replying to the open message (in the shown tab),
+    /// cursor above the quote.
     ///
     /// - Parameter all: Whether to reply to everyone.
     public func reply(all: Bool) async {
-        guard let id = reader.replyTargetID ?? list.selectedRow?.id else {
+        guard let id = activeReader.replyTargetID ?? actionRow?.id else {
             return
         }
         await reply(to: id, all: all)

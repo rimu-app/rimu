@@ -2,8 +2,8 @@
 
 The native macOS app: a thin SwiftUI layer over the Rust core. It shows a
 three-pane main window (sidebar, message list, reading pane) with a search
-field on top and Gmail keyboard shortcuts, and opens a separate window for
-each message being written. Everything it knows about mail comes
+field on top, Gmail keyboard shortcuts and mail tabs, and opens a separate
+window for each message being written. Everything it knows about mail comes
 through the UniFFI bridge in `crates/shide-ffi`; the app never touches SQLite,
 mail files or sockets itself.
 
@@ -87,7 +87,7 @@ live updates.
 
 `⌘K` (or the keycap in the toolbar) opens the palette from the Figma
 "Command palette": every command with its keycap, then "Go to" entries for
-the smart mailboxes, accounts and folders, then Add Account. Typing filters
+the smart mailboxes, each account's inbox and folders or labels, then Add Account. Typing filters
 by fuzzy match (letters in order; prefixes, word starts and runs rank
 higher). Up/Down move, Return runs, Esc or a click outside closes.
 Commands that cannot run now are dimmed with the reason. `MailCommand` is
@@ -157,7 +157,8 @@ most 3 s), stops live updates and detaches the observer.
 
 For layout checks without a person at the Mac, `SHIDE_SNAPSHOT_DIR=/tmp/shots
 SHIDE_SNAPSHOT_KEYS=jc swift run Shide` photographs the window, types the keys
-(`j` opens the first message, `c` opens compose), photographs every window
+(`j` opens the first message, `c` opens compose; `↓`/`↑` type the arrow keys
+and `⌘` holds Command for the next key, as in `⌘2`), photographs every window
 again and quits. `SHIDE_SNAPSHOT_APPEARANCE=dark` (or `light`) forces the
 appearance. To photograph the empty states without touching your mail, point
 `SHIDE_DATA` at an empty temporary directory.
@@ -169,8 +170,8 @@ appearance. To photograph the empty states without touching your mail, point
 | `Sources/shide_ffiFFI`, `Sources/ShideCore` | Generated UniFFI bindings (git-ignored; `./build-core.sh`) |
 | `Sources/Shide/ShideApp.swift` | The `@main` app: the main window (hidden title bar), one compose window per draft (`WindowGroup(for: UUID.self)`), menu commands |
 | `Sources/ShideUI/App` | Launch (open the core), root view, main window layout, key monitor, window reader, traffic-light placement, menu commands, app delegate, `DevSnapshot` |
-| `Sources/ShideUI/Model` | `MailService` (the bridge behind a protocol) and `ShideMailService`; `@MainActor @Observable` models: `AppModel` (+ `AppModel+Compose`, `AppModel+Attachments`), `SidebarModel`, `MessageListModel`, `ReaderModel`, `UndoModel`, `SyncCoordinator`, `OutboxModel`, `ComposeCenter`, `ComposeModel` (+ `ComposeModel+Drafts`, `ComposeModel+Attachments`), `RecipientSuggester`, `OnboardingModel` (+ `OnboardingModel+Google`), `PaletteModel`, `PushCoordinator`, `SyncProgress`, `NewMailNotifier`, `NotificationSettings`, `BadgeController` (+ `AppModel+Live`, `AppModel+Palette`, `AppModel+Notifications`); `AppEnvironment`, `MailNotifications`, `CoreEventRelay`, `Deadline`, `ComposeDraft`, `InlineImages`, `AddressList`, `RecipientTokens`, `AttachmentSession`, `RiskyFileTypes`, `SecretStore`, `SystemKeychain`, `DataDirectory`, `SyncStatus`, `MailCommand`, `KeyboardMap`, `MailboxOrdering` |
-| `Sources/ShideUI/Views` | Sidebar (items, section headers, status line), toolbar and search field, message list and rows, reading pane (thread header, From row, recipients, attachments, reply buttons), undo bar, keycaps, icon buttons, empty states |
+| `Sources/ShideUI/Model` | `MailService` (the bridge behind a protocol) and `ShideMailService`; `@MainActor @Observable` models: `AppModel` (+ `AppModel+Compose`, `AppModel+Attachments`), `SidebarModel` (+ `AccountExpansionStore`), `MessageListModel`, `ReaderModel` (+ `RemoteContentNote`), `TabsModel` and `MailTab` (+ `AppModel+Tabs`), `UndoModel`, `SyncCoordinator`, `OutboxModel`, `ComposeCenter`, `ComposeModel` (+ `ComposeModel+Drafts`, `ComposeModel+Attachments`), `RecipientSuggester`, `OnboardingModel` (+ `OnboardingModel+Google`), `PaletteModel`, `PushCoordinator`, `SyncProgress`, `NewMailNotifier`, `NotificationSettings`, `BadgeController` (+ `AppModel+Live`, `AppModel+Palette`, `AppModel+Notifications`); `AppEnvironment`, `MailNotifications`, `CoreEventRelay`, `Deadline`, `ComposeDraft`, `InlineImages`, `AddressList`, `RecipientTokens`, `AttachmentSession`, `RiskyFileTypes`, `SecretStore`, `SystemKeychain`, `DataDirectory`, `SyncStatus`, `MailCommand`, `KeyboardMap`, `MailboxOrdering` |
+| `Sources/ShideUI/Views` | Sidebar (account rows, items, section headers, status line), toolbar and search field, tab bar, mail tab with thread strip and thread panel, message list and rows, reading pane (thread header, From row, recipients, attachments, reply buttons), undo bar, keycaps, icon buttons, empty states |
 | `Sources/ShideUI/Settings` | The Settings window: pane sidebar and the Notifications pane |
 | `Sources/ShideUI/Onboarding` | The Add Account window: welcome screen, account and server form, checks box |
 | `Sources/ShideUI/Compose` | The compose window: title bar, fields with recipient chips and suggestions, Markdown editor (`NSTextView`, image paste, reference tokens), preview pane, attachment row, bottom bar, Zen view, compose key monitor, window handle |
@@ -191,7 +192,13 @@ The web view adds its own layers: JavaScript off, a non-persistent data store,
 a navigation delegate that allows only the app's own `loadHTMLString` and opens
 clicked `http`, `https` and `mailto` links in the default app, and a handler
 for `shide-cid:` URLs that serves inline images (`image/*` only) from the core.
-Remote images stay blocked until the user presses "Load" for that message.
+Trackers are always stripped by the core. Remote content stays blocked and a
+note under the From row says what was blocked ("Remote content blocked · 14
+images, 3 trackers") with "Load once" (this message, this session) and
+"Always for this sender" (a rule in the core, `setRemoteSender`). Once loaded
+the note offers "Always for this sender" and "Block again"; for an
+always-allowed sender it says "Always loaded for <address>" with "Stop". A
+message with only trackers shows the note without links.
 The compose preview uses the same locked-down web view; it has no message, so
 its `shide-cid:` requests are answered "not found".
 
@@ -206,6 +213,39 @@ read every `icon/*` component on the Components page with the Figma plugin API
 (child vectors' `name`, `x`, `y` and `vectorPaths[].data`, skipping the
 "v1"/"unused" sets) into `scripts/icons.json`, then run
 `python3 scripts/gen_icons.py scripts/icons.json > Sources/ShideUI/Design/Icons/Icon.swift`.
+
+### Sidebar
+
+The top group holds the unified smart mailboxes. Under "Accounts" each
+account is a disclosure row (chevron, colour dot, name, inbox unread count);
+clicking it only expands or collapses it. Accounts start collapsed and the
+expanded ones are remembered in `UserDefaults` (`sidebar.expandedAccounts`).
+An expanded account lists its Inbox, Starred, Drafts, Sent, Archive ("All
+Mail" for Gmail's), Spam and Trash (those it has), then "Labels" (Gmail,
+`usesLabels`) or "Folders" with the server's folders under their exact
+names. Choosing one shows that mailbox; the toolbar reads "Work · Invoices".
+
+### Search field
+
+The field turns bg/surface with an accent outline and ring while it has the
+keyboard (as AppKit reports it, so focus given with `/` counts), and its
+keycap then reads "esc". With results shown, Arrow Down moves the keyboard to
+the list and opens the first result; the query and results stay, and `j`/`k`
+or the arrow keys move through them.
+
+### Tabs
+
+Tab 1 is always the mailbox (list and reading pane). `Shift+O` or a
+Cmd-click on a row opens that message in a new tab; opening a message that
+already has a tab shows that tab. A mail tab holds one message: no list, the
+reading pane across the window. When its thread has several messages, a strip
+under the header says "Message 2 of 5 in a thread" with "Show thread" (`;`),
+which opens the thread panel at the right; a row there, or `n`/`p`, shows that
+message in the same tab (and marks it read). Each mail tab has its own reader.
+Archive and trash in a mail tab act on its conversation and close the tab;
+`j`/`k` do nothing there. The tab bar appears under the toolbar once a mail
+tab is open; `Cmd+1` is the mailbox, `Cmd+2`… the mail tabs, `Cmd+W` closes
+the shown mail tab (on the mailbox tab it closes the window as before).
 
 ### Reading
 
@@ -291,13 +331,18 @@ Esc or `Cmd+W` closes a compose window, keeping the draft.
 
 | Key | Action |
 | --- | --- |
-| `j` / `k` | Next / previous conversation |
-| `n` / `p` | Next / previous message in the conversation |
+| `j` / `k` | Next / previous conversation (also the arrow keys in the list) |
+| `n` / `p` | Next / previous message in the conversation (in a mail tab: in its thread) |
+| `Shift+O` | Open the selected message in a new tab (also `Cmd`-click) |
+| `;` | Show or hide the thread panel (mail tab) |
+| `Cmd+1` … `Cmd+9` | Show the mailbox tab / a mail tab |
+| `Cmd+W` | Close the mail tab (on the mailbox tab: close the window) |
 | `e` | Archive |
 | `#` | Move to Trash |
 | `s` | Star or unstar |
 | `Shift+U` / `Shift+I` | Mark unread / read |
 | `/` | Search |
+| Arrow Down | From the search field to the results |
 | `Esc` | Clear the search; close a compose window |
 | `c` | New message (also `Cmd+N`) |
 | `r` / `a` | Reply / reply all |
@@ -322,5 +367,6 @@ first-sync progress counts (the bridge reports none, so the banner is
 indeterminate); the inline-image thumbnail in the Markdown source and the
 collapsed-quote chip; Zen's hover header and full-screen presentation; drafts
 on the server; settings and appearance switching; saved searches; a full
-outbox view. Seams: `MailCommand` takes new commands (menus and the palette
-follow), `SidebarView` takes a Saved searches section.
+outbox view; live refresh of mail tabs (they keep what they loaded). Seams:
+`MailCommand` takes new commands (menus and the palette follow),
+`SidebarView` takes a Saved searches section.

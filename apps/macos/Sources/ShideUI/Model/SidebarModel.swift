@@ -16,34 +16,51 @@ public struct AccountSection: Identifiable, Equatable, Sendable {
     public var inbox: MailboxInfo? {
         mailboxes.first { $0.kind == .inbox }
     }
+
+    /// The account's name in the sidebar and titles: its display name, else its address.
+    public var name: String {
+        account.displayName.isEmpty ? account.email : account.displayName
+    }
+
+    /// The special mailboxes listed first under the expanded account (Inbox,
+    /// Starred, Drafts, Sent, Archive, All Mail, Spam, Trash: those it has), in order.
+    public var items: [MailboxInfo] {
+        mailboxes.filter { !MailboxOrdering.isOrdinaryFolder($0) }
+    }
+
+    /// The account's ordinary folders or labels, listed under `foldersHeader`.
+    public var folders: [MailboxInfo] {
+        mailboxes.filter(MailboxOrdering.isOrdinaryFolder)
+    }
+
+    /// The header over `folders`: "Labels" for Gmail, "Folders" otherwise.
+    public var foldersHeader: String {
+        account.usesLabels ? "Labels" : "Folders"
+    }
+
+    /// The icon of one of this account's mailboxes (a tag for Gmail labels).
+    ///
+    /// - Parameter mailbox: A mailbox of this account.
+    /// - Returns: Its icon.
+    public func icon(of mailbox: MailboxInfo) -> Icon {
+        MailboxOrdering.icon(of: mailbox, usesLabels: account.usesLabels)
+    }
 }
 
 /// What the sidebar has selected.
 public enum SidebarSelection: Hashable, Sendable {
     /// A unified smart mailbox.
     case smart(SmartMailbox)
-    /// An account row: shows that account's inbox.
-    case account(id: Int64)
-    /// A folder (or any single mailbox) by id.
+    /// One mailbox of one account (an item under an expanded account) by id.
     case mailbox(id: Int64)
 }
 
-/// An ordinary folder in the sidebar's Folders section.
-public struct FolderEntry: Identifiable, Equatable, Sendable {
-    /// The folder.
-    public let mailbox: MailboxInfo
-    /// The account it belongs to.
-    public let account: AccountInfo
-
-    /// The mailbox id.
-    public var id: Int64 { mailbox.id }
-}
-
-/// The sidebar's content: smart mailboxes, account rows and folders, plus the selection.
+/// The sidebar's content: smart mailboxes and accounts with their mailboxes,
+/// which accounts are expanded, and the selection.
 ///
 /// Mirrors the Figma "Sidebar": a Mailboxes group (unified across accounts),
-/// an Accounts section, and here a Folders section (Saved searches in Figma,
-/// not built yet).
+/// then an Accounts section where each account expands to its mailboxes and
+/// its folders or labels (Saved searches in Figma, not built yet).
 @MainActor
 @Observable
 public final class SidebarModel {
@@ -57,17 +74,45 @@ public final class SidebarModel {
     public private(set) var hasLoaded: Bool = false
     /// The last load error, shown in place of the sidebar.
     public private(set) var loadError: String?
+    /// The accounts whose mailboxes are shown.
+    public private(set) var expandedAccounts: Set<Int64>
 
     /// The mail core.
     @ObservationIgnored private let service: MailService
     /// Called after every successful load with the smart mailboxes' counts (the dock badge).
     @ObservationIgnored var onLoaded: (@MainActor ([SmartMailboxInfo]) -> Void)?
+    /// Where the expanded accounts are remembered.
+    @ObservationIgnored private let expansion: AccountExpansionStore
 
     /// Create a model.
     ///
-    /// - Parameter service: The mail core.
-    public init(service: MailService) {
+    /// - Parameters:
+    ///   - service: The mail core.
+    ///   - expansion: Where expanded accounts are remembered (memory by default).
+    public init(service: MailService, expansion: AccountExpansionStore = AccountExpansionStore(preferences: MemoryPreferences())) {
         self.service = service
+        self.expansion = expansion
+        self.expandedAccounts = expansion.load()
+    }
+
+    /// Whether an account's mailboxes are shown.
+    ///
+    /// - Parameter accountID: The account.
+    /// - Returns: `true` when expanded; accounts start collapsed.
+    public func isExpanded(_ accountID: Int64) -> Bool {
+        expandedAccounts.contains(accountID)
+    }
+
+    /// Expand a collapsed account or collapse an expanded one, and remember it.
+    ///
+    /// - Parameter accountID: The account.
+    public func toggleExpanded(_ accountID: Int64) {
+        if expandedAccounts.contains(accountID) {
+            expandedAccounts.remove(accountID)
+        } else {
+            expandedAccounts.insert(accountID)
+        }
+        expansion.save(expandedAccounts)
     }
 
     /// All accounts, in order.
@@ -80,24 +125,12 @@ public final class SidebarModel {
         sections.isEmpty ? nil : .smart(.allInboxes)
     }
 
-    /// The ordinary folders of all accounts, by account then name; starred-like
-    /// folders are left out because the smart Starred mailbox covers them.
-    public var folders: [FolderEntry] {
-        sections.flatMap { section in
-            section.mailboxes
-                .filter { $0.kind == .folder && !MailboxOrdering.isStarredLike($0) }
-                .map { FolderEntry(mailbox: $0, account: section.account) }
-        }
-    }
-
-    /// The mailbox id of the selection when it is a single mailbox (an account's
-    /// inbox or a folder); `nil` for smart mailboxes.
+    /// The mailbox id of the selection when it is a single mailbox; `nil` for
+    /// smart mailboxes and no selection.
     public var selectedMailboxID: Int64? {
         switch selection {
         case .mailbox(let id):
             return id
-        case .account(let id):
-            return sections.first { $0.id == id }?.inbox?.id
         case .smart, .none:
             return nil
         }
@@ -111,11 +144,6 @@ public final class SidebarModel {
         switch selection {
         case .smart(let kind):
             return .smart(kind)
-        case .account(let id):
-            guard let inbox = sections.first(where: { $0.id == id })?.inbox else {
-                return .none
-            }
-            return .mailbox(id: inbox.id)
         case .mailbox(let id):
             return .mailbox(id: id)
         }
@@ -149,21 +177,22 @@ public final class SidebarModel {
         self.selection = selection
     }
 
-    /// The title of a selection, for the list header.
+    /// The title of a selection, for the toolbar: the smart mailbox's name,
+    /// or "<Account> · <Folder>" for an account's mailbox ("Work · Invoices").
     ///
     /// - Parameter selection: The row.
-    /// - Returns: Its label.
+    /// - Returns: Its title; "Mailbox" for a mailbox no account has.
     public func title(of selection: SidebarSelection) -> String {
         switch selection {
         case .smart(let kind):
             return SmartMailboxText.title(of: kind)
-        case .account(let id):
-            guard let account = sections.first(where: { $0.id == id })?.account else {
-                return "Inbox"
-            }
-            return account.displayName.isEmpty ? account.email : account.displayName
         case .mailbox(let id):
-            return mailbox(id: id).map(MailboxOrdering.displayName(of:)) ?? "Mailbox"
+            guard let section = sections.first(where: { $0.mailboxes.contains { $0.id == id } }),
+                let mailbox = section.mailboxes.first(where: { $0.id == id })
+            else {
+                return "Mailbox"
+            }
+            return "\(section.name) · \(MailboxOrdering.sidebarTitle(of: mailbox))"
         }
     }
 
@@ -175,8 +204,6 @@ public final class SidebarModel {
         switch selection {
         case .smart(let kind):
             return smart.first { $0.kind == kind }?.unread ?? 0
-        case .account(let id):
-            return sections.first { $0.id == id }?.inbox?.unread ?? 0
         case .mailbox(let id):
             return mailbox(id: id)?.unread ?? 0
         }

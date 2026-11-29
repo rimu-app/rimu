@@ -18,19 +18,40 @@ final class KeyCommandMonitor {
     weak var window: NSWindow?
     /// While this returns `true` (the command palette is open) keys are left alone.
     var isSuspended: (@MainActor () -> Bool)?
+    /// The characters AppKit reports for Arrow Down (`NSDownArrowFunctionKey`).
+    static let downArrow: String = "\u{F701}"
 
     /// Start listening.
     ///
-    /// - Parameter perform: Called with each command a key press maps to.
-    func start(perform: @escaping @MainActor (MailCommand) -> Void) {
+    /// - Parameters:
+    ///   - perform: Called with each command a key press maps to.
+    ///   - leaveSearch: Called for Arrow Down while the search field is being
+    ///     edited (the only text field of the main window outside the palette).
+    ///   - tabKey: Called for Cmd+1…9 and Cmd+W; returns whether it used the key.
+    func start(
+        perform: @escaping @MainActor (MailCommand) -> Void,
+        leaveSearch: @escaping @MainActor () -> Void,
+        tabKey: @escaping @MainActor (TabKey) -> Bool
+    ) {
         stop()
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             // AppKit calls local monitors on the main thread; NSEvent is just not marked Sendable.
             nonisolated(unsafe) let event: NSEvent = event
             let handled: Bool = MainActor.assumeIsolated {
-                guard self?.isSuspended?() != true, let window = self?.window, event.window === window,
-                    let command: MailCommand = KeyCommandMonitor.command(for: event)
-                else {
+                guard self?.isSuspended?() != true, let window = self?.window, event.window === window else {
+                    return false
+                }
+                let modifiers: NSEvent.ModifierFlags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+                if let key: TabKey = KeyCommandMonitor.tabKey(characters: event.charactersIgnoringModifiers ?? "", modifiers: modifiers) {
+                    return tabKey(key)
+                }
+                if KeyCommandMonitor.leavesSearch(
+                    characters: event.characters ?? "", modifiers: modifiers, isTyping: window.firstResponder is NSTextView)
+                {
+                    leaveSearch()
+                    return true
+                }
+                guard let command: MailCommand = KeyCommandMonitor.command(for: event) else {
                     return false
                 }
                 perform(command)
@@ -117,6 +138,40 @@ final class KeyCommandMonitor {
         )
     }
 
+    /// The tab key a press stands for: Command with a digit 1–9 or with W, and
+    /// no other modifier. Taken even while typing, like any menu shortcut.
+    ///
+    /// - Parameters:
+    ///   - characters: The characters ignoring modifiers.
+    ///   - modifiers: The device-independent modifier flags.
+    /// - Returns: The tab key, or `nil`.
+    static func tabKey(characters: String, modifiers: NSEvent.ModifierFlags) -> TabKey? {
+        let others: NSEvent.ModifierFlags = modifiers.subtracting([.command, .numericPad, .function, .capsLock])
+        guard modifiers.contains(.command), others.isEmpty else {
+            return nil
+        }
+        if characters.lowercased() == "w" {
+            return .close
+        }
+        guard let number = Int(characters), (1...9).contains(number) else {
+            return nil
+        }
+        return .select(number)
+    }
+
+    /// Whether a key press moves the keyboard from the search field to the
+    /// results: plain Arrow Down while a text field is being edited.
+    ///
+    /// - Parameters:
+    ///   - characters: The characters the key produced.
+    ///   - modifiers: The device-independent modifier flags (arrows carry
+    ///     `.function` and `.numericPad`, which are ignored).
+    ///   - isTyping: Whether a text view (the field editor) has focus.
+    /// - Returns: `true` to hand the press to `AppModel.moveFromSearchToResults()`.
+    static func leavesSearch(characters: String, modifiers: NSEvent.ModifierFlags, isTyping: Bool) -> Bool {
+        isTyping && characters == downArrow && modifiers.isDisjoint(with: [.command, .control, .option, .shift])
+    }
+
     /// The command for a key press, as a pure decision (tested without events).
     ///
     /// - Parameters:
@@ -141,6 +196,10 @@ final class KeyCommandMonitor {
 struct KeyCommands: ViewModifier {
     /// Called with each command a key press maps to.
     let perform: @MainActor (MailCommand) -> Void
+    /// Called for Arrow Down in the search field.
+    let leaveSearch: @MainActor () -> Void
+    /// Called for Cmd+1…9 and Cmd+W; returns whether the key was used.
+    let tabKey: @MainActor (TabKey) -> Bool
     /// While this returns `true`, shortcuts are off (the palette handles keys).
     var isSuspended: (@MainActor () -> Bool)?
     /// The monitor owned by this modifier.
@@ -155,7 +214,7 @@ struct KeyCommands: ViewModifier {
             .background(WindowReader { window in monitor.window = window })
             .onAppear {
                 monitor.isSuspended = isSuspended
-                monitor.start(perform: perform)
+                monitor.start(perform: perform, leaveSearch: leaveSearch, tabKey: tabKey)
             }
             .onDisappear { monitor.stop() }
     }

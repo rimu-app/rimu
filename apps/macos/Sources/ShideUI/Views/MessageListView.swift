@@ -1,3 +1,4 @@
+import AppKit
 import ShideCore
 import SwiftUI
 
@@ -76,7 +77,13 @@ struct MessageListView: View {
                             .id(row.id)
                             .onTapGesture {
                                 focus.wrappedValue = .list
-                                Task { await model.open(row.id) }
+                                let id: UInt64 = row.id
+                                // Cmd-click opens the message in a new tab.
+                                if NSEvent.modifierFlags.contains(.command) {
+                                    Task { await model.openInNewTab(id) }
+                                } else {
+                                    Task { await model.open(id) }
+                                }
                             }
                             .onAppear {
                                 Task { await model.rowAppeared(row.id) }
@@ -100,6 +107,14 @@ struct MessageListView: View {
             .focusable()
             .focusEffectDisabled()
             .focused(focus, equals: .list)
+            .onKeyPress(.downArrow) {
+                Task { await model.perform(.next) }
+                return .handled
+            }
+            .onKeyPress(.upArrow) {
+                Task { await model.perform(.previous) }
+                return .handled
+            }
             .onChange(of: model.list.selectedID) { _, id in
                 guard let id else {
                     return

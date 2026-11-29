@@ -35,6 +35,9 @@ extension MailCommand {
         case .previousInThread: return "Previous Message in Conversation"
         case .openCommandPalette: return "Command Palette"
         case .addAccount: return "Add Account…"
+        case .openInNewTab: return "Open in New Tab"
+        case .toggleThreadPanel: return "Show or Hide Thread"
+        case .closeTab: return "Close Tab"
         }
     }
 
@@ -58,6 +61,9 @@ extension MailCommand {
         case .previousInThread: return .chevronRight
         case .openCommandPalette: return .command
         case .addAccount: return .user
+        case .openInNewTab: return .mail
+        case .toggleThreadPanel: return .replyAll
+        case .closeTab: return .x
         }
     }
 
@@ -66,7 +72,8 @@ extension MailCommand {
         switch self {
         case .archive, .trash, .toggleStar, .markUnread, .markRead, .reply, .replyAll, .forward, .undo:
             return .message
-        case .next, .previous, .nextInThread, .previousInThread, .focusSearch, .clearSearch, .sync:
+        case .next, .previous, .nextInThread, .previousInThread, .focusSearch, .clearSearch, .sync, .openInNewTab,
+            .toggleThreadPanel, .closeTab:
             return .navigation
         case .compose:
             return .writing
@@ -77,7 +84,9 @@ extension MailCommand {
 
     /// The menu key equivalent, only for shortcuts with Command: single-key
     /// shortcuts are handled by the main window so they never take keys from
-    /// text fields, and are shown as keycaps instead.
+    /// text fields, and are shown as keycaps instead. Close Tab (`Cmd+W`) is
+    /// handled by the main window too, so that on the mailbox tab `Cmd+W`
+    /// still closes the window.
     public var menuShortcut: KeyboardShortcut? {
         switch self {
         case .undo: return KeyboardShortcut("z", modifiers: .command)
@@ -85,7 +94,8 @@ extension MailCommand {
         case .compose: return KeyboardShortcut("n", modifiers: .command)
         case .openCommandPalette: return KeyboardShortcut("k", modifiers: .command)
         case .next, .previous, .archive, .trash, .toggleStar, .markUnread, .markRead, .focusSearch, .clearSearch,
-            .reply, .replyAll, .forward, .nextInThread, .previousInThread, .addAccount:
+            .reply, .replyAll, .forward, .nextInThread, .previousInThread, .addAccount, .openInNewTab,
+            .toggleThreadPanel, .closeTab:
             return nil
         }
     }

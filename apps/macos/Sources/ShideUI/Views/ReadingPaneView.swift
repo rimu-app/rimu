@@ -41,7 +41,10 @@ struct ReadingPaneView: View {
                 ForEach(Array(messages.enumerated()), id: \.element.id) { index, message in
                     Group {
                         if message.isExpanded {
-                            ExpandedMessageView(model: model, message: message)
+                            ExpandedMessageView(model: model, reader: model.reader, message: message) {
+                                let id: UInt64 = message.id
+                                Task { await model.toggleMessage(id) }
+                            }
                         } else {
                             CollapsedMessageRow(message: message.message) {
                                 let id: UInt64 = message.id
@@ -139,23 +142,28 @@ struct CollapsedMessageRow: View {
 }
 
 /// An expanded message of the conversation (Figma "Message (expanded)"):
-/// padding 16/16/20/16, 16 apart; the From row (clicking it collapses the
-/// message), the remote content note, the fitted body and the attachments.
+/// padding 16/16/20/16, 14 apart; the From row (clicking it collapses the
+/// message in a conversation), the remote content note, the fitted body and
+/// the attachments. Shown by the mailbox tab's reader and by mail tabs.
 struct ExpandedMessageView: View {
     /// The main window model.
     let model: AppModel
+    /// The reader showing the message (the mailbox tab's or a mail tab's).
+    let reader: ReaderModel
     /// The message.
     let message: ThreadMessage
+    /// Collapses the message (a click on its From row); `nil` where it cannot collapse.
+    var onCollapse: (() -> Void)?
+
     /// The message's parts.
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
+        VStack(alignment: .leading, spacing: 14) {
             MessageFromRow(model: model, row: message.message, details: message.details)
                 .contentShape(Rectangle())
                 .onTapGesture {
-                    let id: UInt64 = message.id
-                    Task { await model.toggleMessage(id) }
+                    onCollapse?()
                 }
-                .help(model.reader.state.messages.count > 1 ? "Click to collapse" : "")
+                .help(onCollapse != nil && reader.state.messages.count > 1 ? "Click to collapse" : "")
             switch message.body {
             case .notLoaded, .loading:
                 ProgressView()
@@ -165,13 +173,14 @@ struct ExpandedMessageView: View {
                 EmptyStateView(icon: .alert, title: "This message could not be shown", message: reason)
                     .frame(minHeight: 120)
             case .loaded(let rendered):
-                if rendered.hasRemoteContent && !model.reader.remoteAllowed.contains(message.id) {
-                    RemoteContentBar {
+                let note: RemoteContentNote = RemoteContentNote(body: rendered)
+                if note.isShown {
+                    RemoteContentBar(note: note) { action in
                         let id: UInt64 = message.id
-                        Task { await model.reader.loadRemoteContent(for: id) }
+                        Task { await model.remoteContent(action, messageID: id, in: reader) }
                     }
                 }
-                FittedMessageBody(document: rendered.document, messageID: message.id, loader: model.reader.inlineImageLoader)
+                FittedMessageBody(document: rendered.document, messageID: message.id, loader: reader.inlineImageLoader)
                     // A new document (another message, or remote content loaded) starts a fresh layout.
                     .id(BodyHeightCache.Key(messageID: message.id, document: rendered.document))
                 if let attachments = message.details?.attachments, !attachments.isEmpty {

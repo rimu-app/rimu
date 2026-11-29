@@ -9,7 +9,8 @@ import WebKit
 /// message web view, then quits. The app draws itself, so no screen-recording
 /// permission is involved. Used to check layout without a person at the Mac.
 /// `SHIDE_SNAPSHOT_APPEARANCE=dark` (or `light`) forces the appearance first,
-/// so both modes can be photographed.
+/// so both modes can be photographed. In the keys, `↓` and `↑` type the arrow
+/// keys and `⌘` holds Command for the next key (`⌘2`, `⌘w`).
 @MainActor
 public enum DevSnapshot {
     /// Seconds to wait for launch, sync and rendering before each picture.
@@ -27,8 +28,8 @@ public enum DevSnapshot {
             try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             try? await Task.sleep(for: .seconds(settleSeconds))
             saveWindow(to: directory.appendingPathComponent("1-launch.png"))
-            for key: Character in keys {
-                send(key: key)
+            for press: KeyPress in keyPresses(from: keys) {
+                send(press)
                 try? await Task.sleep(for: .seconds(0.5))
             }
             try? await Task.sleep(for: .seconds(settleSeconds))
@@ -115,16 +116,52 @@ public enum DevSnapshot {
         return nil
     }
 
+    /// One key press to type: its characters, modifiers and virtual key code.
+    struct KeyPress: Equatable {
+        /// The characters the key produces.
+        let characters: String
+        /// The modifier flags held.
+        let modifiers: NSEvent.ModifierFlags
+        /// The virtual key code (0 where the app does not look at it).
+        let keyCode: UInt16
+    }
+
+    /// Split the snapshot keys into presses: `↓`/`↑` are the arrow keys,
+    /// `⌘` holds Command for the following key, anything else is typed as is.
+    ///
+    /// - Parameter keys: The `SHIDE_SNAPSHOT_KEYS` text.
+    /// - Returns: The presses in order.
+    static func keyPresses(from keys: String) -> [KeyPress] {
+        var presses: [KeyPress] = []
+        var command: Bool = false
+        for key: Character in keys {
+            switch key {
+            case "⌘":
+                command = true
+                continue
+            case "↓":
+                presses.append(KeyPress(characters: "\u{F701}", modifiers: [.function, .numericPad], keyCode: 125))
+            case "↑":
+                presses.append(KeyPress(characters: "\u{F700}", modifiers: [.function, .numericPad], keyCode: 126))
+            default:
+                // Deliberate fallback: every other character is typed as itself.
+                presses.append(KeyPress(characters: String(key), modifiers: command ? [.command] : [], keyCode: 0))
+            }
+            command = false
+        }
+        return presses
+    }
+
     /// Deliver one key press to the app, as if typed.
     ///
-    /// - Parameter key: The character to type.
-    private static func send(key: Character) {
+    /// - Parameter press: The key press.
+    private static func send(_ press: KeyPress) {
         guard let window: NSWindow = NSApp.windows.first(where: { $0.isVisible }) else { return }
         for type: NSEvent.EventType in [.keyDown, .keyUp] {
             if let event: NSEvent = NSEvent.keyEvent(
-                with: type, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
-                windowNumber: window.windowNumber, context: nil, characters: String(key),
-                charactersIgnoringModifiers: String(key), isARepeat: false, keyCode: 0)
+                with: type, location: .zero, modifierFlags: press.modifiers, timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: window.windowNumber, context: nil, characters: press.characters,
+                charactersIgnoringModifiers: press.characters, isARepeat: false, keyCode: press.keyCode)
             {
                 window.makeKeyAndOrderFront(nil)
                 NSApp.sendEvent(event)

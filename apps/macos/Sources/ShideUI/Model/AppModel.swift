@@ -26,6 +26,10 @@ public final class AppModel {
     public static let syncInterval: Duration = .seconds(300)
     /// Tooltip and notice for a message the core has no mailbox for (actions need one).
     public static let noMailboxForActions: String = "This message has no mailbox to act on."
+    /// Why list commands do nothing in a mail tab.
+    public static let notInMailTab: String = "Not in a mail tab"
+    /// Why thread commands do nothing for a single message.
+    public static let noThread: String = "This message has no thread"
     /// Tooltip and notice for forwarding.
     public static let forwardNotBuilt: String = "Forward is not built yet."
     /// Wait after a send before syncing, so the core's undo window has passed.
@@ -35,8 +39,10 @@ public final class AppModel {
     public let sidebar: SidebarModel
     /// The message list.
     public let list: MessageListModel
-    /// The reading pane.
+    /// The mailbox tab's reading pane.
     public let reader: ReaderModel
+    /// The mail tabs and which tab is shown.
+    public let tabs: TabsModel
     /// The undo offer.
     public let undo: UndoModel
     /// Sync rounds and the status line.
@@ -156,9 +162,10 @@ public final class AppModel {
         self.previewDebounce = previewDebounce
         self.compose = ComposeCenter()
         self.outbox = OutboxModel(service: service)
-        self.sidebar = SidebarModel(service: service)
+        self.sidebar = SidebarModel(service: service, expansion: AccountExpansionStore(preferences: environment.preferences))
         self.list = MessageListModel(service: service, pageSize: pageSize)
         self.reader = ReaderModel(service: service)
+        self.tabs = TabsModel()
         self.undo = undo
         self.sync = SyncCoordinator(service: service, secrets: secrets)
         self.push = PushCoordinator(service: service, secrets: secrets)
@@ -212,10 +219,12 @@ public final class AppModel {
 
     // MARK: Navigation
 
-    /// Show a sidebar row: clears the search, loads the first window and closes the reader.
+    /// Show a sidebar row in the mailbox tab: clears the search, loads the
+    /// first window and closes the reader.
     ///
     /// - Parameter selection: The row (smart mailbox, account inbox or folder).
     public func select(_ selection: SidebarSelection) async {
+        tabs.selectMailbox()
         searchTask?.cancel()
         searchText = ""
         selectionBeforeSearch = nil
@@ -269,6 +278,17 @@ public final class AppModel {
         }
     }
 
+    /// Leave the search field for the results (Arrow Down in the field): open
+    /// the first result and ask for list focus, keeping the query and the
+    /// results. Does nothing unless search results are shown.
+    public func moveFromSearchToResults() async {
+        guard list.isSearch, let first = list.rows.first else {
+            return
+        }
+        await open(first.id)
+        focusRequest = .list
+    }
+
     /// Clear the search immediately and return to the mailbox.
     public func clearSearch() async {
         searchTask?.cancel()
@@ -296,6 +316,7 @@ public final class AppModel {
             }
             return
         }
+        tabs.selectMailbox()
         if !list.isSearch {
             selectionBeforeSearch = sidebar.selection
         }
@@ -310,14 +331,16 @@ public final class AppModel {
     ///
     /// - Parameter command: The command.
     public func perform(_ command: MailCommand) async {
-        if Self.actsThroughMailbox(command), let row = list.selectedRow, row.mailboxId == nil {
+        if Self.actsThroughMailbox(command), let row = actionRow, row.mailboxId == nil {
             notice = Self.noMailboxForActions
             return
         }
         switch command {
         case .next:
+            guard tabs.active == nil else { return }
             await step(by: 1)
         case .previous:
+            guard tabs.active == nil else { return }
             await step(by: -1)
         case .archive:
             await move(
@@ -332,7 +355,7 @@ public final class AppModel {
                 thread: { service, mailbox, thread in try service.trashThread(mailboxId: mailbox, threadId: thread) }
             )
         case .toggleStar:
-            guard let row = list.selectedRow else { return }
+            guard let row = actionRow else { return }
             let starred: Bool = !row.isStarred
             await setFlag(label: starred ? "Starred" : "Unstarred", change: { $0.isStarred = starred }) {
                 service, mailbox, message in
@@ -343,9 +366,9 @@ public final class AppModel {
         case .markRead:
             await setRead(true)
         case .nextInThread:
-            await markExpandedRead(await reader.focus(by: 1))
+            await stepInThread(by: 1)
         case .previousInThread:
-            await markExpandedRead(await reader.focus(by: -1))
+            await stepInThread(by: -1)
         case .focusSearch:
             focusRequest = .search
             searchFocusToken += 1
@@ -367,6 +390,14 @@ public final class AppModel {
             openPalette()
         case .addAccount:
             beginOnboarding()
+        case .openInNewTab:
+            guard tabs.active == nil, let id = list.selectedID else { return }
+            await openInNewTab(id)
+        case .toggleThreadPanel:
+            guard let tab = tabs.active, tab.hasThread else { return }
+            tab.toggleThreadPanel()
+        case .closeTab:
+            tabs.closeActive()
         }
     }
 
@@ -379,7 +410,7 @@ public final class AppModel {
         case .archive, .trash, .toggleStar, .markUnread, .markRead:
             return true
         case .next, .previous, .focusSearch, .clearSearch, .undo, .sync, .compose, .reply, .replyAll, .forward,
-            .nextInThread, .previousInThread, .openCommandPalette, .addAccount:
+            .nextInThread, .previousInThread, .openCommandPalette, .addAccount, .openInNewTab, .toggleThreadPanel, .closeTab:
             return false
         }
     }
@@ -399,11 +430,14 @@ public final class AppModel {
     public func unavailableReason(_ command: MailCommand) -> String? {
         switch command {
         case .archive, .trash, .toggleStar, .markUnread, .markRead:
-            guard let row = list.selectedRow else {
+            guard let row = actionRow else {
                 return "Open a message first"
             }
             return row.mailboxId == nil ? Self.noMailboxForActions : nil
         case .next, .previous:
+            if tabs.active != nil {
+                return Self.notInMailTab
+            }
             return list.rows.isEmpty ? "The list is empty" : nil
         case .focusSearch:
             return nil
@@ -419,15 +453,30 @@ public final class AppModel {
         case .compose:
             return sidebar.accounts.isEmpty ? "Add an account first" : nil
         case .reply, .replyAll:
-            return list.selectedRow == nil ? "Open a message first" : nil
+            return actionRow == nil ? "Open a message first" : nil
         case .forward:
             return Self.forwardNotBuilt
         case .nextInThread, .previousInThread:
+            if let tab = tabs.active {
+                return tab.hasThread ? nil : Self.noThread
+            }
             return reader.state.messages.count > 1 ? nil : "Open a conversation with several messages"
         case .openCommandPalette:
             return palette.isOpen ? "The palette is open" : nil
         case .addAccount:
             return onboarding != nil ? "Already adding an account" : nil
+        case .openInNewTab:
+            if tabs.active != nil {
+                return Self.notInMailTab
+            }
+            return list.selectedRow == nil ? "Open a message first" : nil
+        case .toggleThreadPanel:
+            guard let tab = tabs.active else {
+                return "Open a message in a tab first"
+            }
+            return tab.hasThread ? nil : Self.noThread
+        case .closeTab:
+            return tabs.active == nil ? "No mail tab open" : nil
         }
     }
 
@@ -545,18 +594,27 @@ public final class AppModel {
         message: @escaping @Sendable (MailService, Int64, UInt64) throws -> Int64,
         thread: @escaping @Sendable (MailService, Int64, Int64) throws -> [Int64]
     ) async {
-        guard let row = list.selectedRow, let mailbox = row.mailboxId else {
+        guard let row = actionRow, let mailbox = row.mailboxId else {
             return
         }
         let service: MailService = self.service
         let id: UInt64 = row.id
         let threadID: Int64 = row.threadId
-        let wholeThread: Bool = list.showsConversations
+        let wholeThread: Bool = actsOnWholeThread
+        let tab: MailTab? = tabs.active
         do {
             let actions: UndoOffer.Actions = try await Background.run {
                 wholeThread
                     ? .group(try thread(service, mailbox, threadID))
                     : .single(try message(service, mailbox, id))
+            }
+            if let tab {
+                // A mail tab's message is gone from its mailbox: close the tab
+                // and refresh the mailbox tab, whose list may show it.
+                tabs.close(tab)
+                undo.present(UndoOffer(kind: .move(actions, messageID: tab.originRowID), label: label))
+                await refreshAfterChange()
+                return
             }
             let next: UInt64? = list.remove(id)
             undo.present(UndoOffer(kind: .move(actions, messageID: id), label: label))
@@ -578,13 +636,14 @@ public final class AppModel {
         change: @escaping (inout MessageRow) -> Void,
         action: @escaping @Sendable (MailService, Int64, UInt64) throws -> Int64?
     ) async {
-        guard let row = list.selectedRow, let mailbox = row.mailboxId else {
+        guard let row = actionRow, let mailbox = row.mailboxId else {
             return
         }
         let service: MailService = self.service
         let id: UInt64 = row.id
         do {
             let actionID: Int64? = try await Background.run { try action(service, mailbox, id) }
+            tabs.active?.updateCurrent(change)
             list.update(id, change)
             if let updated = list.selectedRow {
                 reader.refresh(updated)
@@ -603,13 +662,14 @@ public final class AppModel {
     ///
     /// - Parameter read: The wanted state.
     private func setRead(_ read: Bool) async {
-        guard let row = list.selectedRow, let mailbox = row.mailboxId else {
+        guard let row = actionRow, let mailbox = row.mailboxId else {
             return
         }
         let service: MailService = self.service
         let id: UInt64 = row.id
         let threadID: Int64 = row.threadId
-        let wholeThread: Bool = list.showsConversations
+        let wholeThread: Bool = actsOnWholeThread
+        let tab: MailTab? = tabs.active
         let label: String = read ? "Marked read" : "Marked unread"
         do {
             let actions: UndoOffer.Actions? = try await Background.run {
@@ -618,6 +678,14 @@ public final class AppModel {
                     return ids.isEmpty ? nil : .group(ids)
                 }
                 return try service.setRead(mailboxId: mailbox, messageId: id, read: read).map { .single($0) }
+            }
+            if let tab {
+                tab.setRead(wholeThread ? tab.thread.map(\.id) : [id], read: read)
+                if let actions {
+                    undo.present(UndoOffer(kind: .flag(actions, messageID: tab.originRowID), label: label))
+                }
+                await refreshAfterChange()
+                return
             }
             list.update(id) { $0.isRead = read }
             if reader.state.row?.id == id {

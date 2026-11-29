@@ -45,10 +45,19 @@ public protocol MailService: AnyObject, Sendable {
     ///
     /// - Parameters:
     ///   - messageId: The message.
-    ///   - allowRemote: Whether remote images may load for this message.
-    /// - Returns: The document and whether remote content was blocked.
+    ///   - allowRemote: Whether remote content loads for this rendering ("load once").
+    /// - Returns: The document, its remote content and tracker counts, the
+    ///   loading state (always-for-sender wins over `allowRemote`) and the sender.
     /// - Throws: `ShideError.NotFound` when the message is gone.
     func renderMessage(messageId: UInt64, allowRemote: Bool) throws -> RenderedBody
+
+    /// Always load, or stop always loading, remote content from a sender.
+    ///
+    /// - Parameters:
+    ///   - address: The sender's address, as `RenderedBody.sender` gives it.
+    ///   - always: Whether its remote content always loads.
+    /// - Throws: `ShideError` when the rule cannot be stored.
+    func setRemoteSender(address: String, always: Bool) throws
 
     /// Fetch an inline image referenced by a `shide-cid:` URL.
     ///

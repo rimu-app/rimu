@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// The Figma "Toolbar" over the list and reading pane: 52 high, bg/window,
-/// a bottom hairline, the list title (Headline) at left, the search field in
+/// a bottom hairline, the title (Headline: the mailbox, or the mail tab's subject) at left, the search field in
 /// the middle and the compose button at right.
 struct MainToolbar: View {
     /// The main window model.
@@ -56,21 +56,8 @@ struct MainToolbar: View {
         }
     }
 
-    /// The list title: the sidebar row's label, or "Search".
+    /// The title: the mail tab's subject, else the mailbox tab's title.
     private var title: String {
-        switch model.list.source {
-        case .none:
-            return "Shide"
-        case .search:
-            guard let total = model.list.searchTotal else {
-                return "Search"
-            }
-            return total == 1 ? "1 result" : "\(total) results"
-        case .smart, .mailbox:
-            guard let selection = model.sidebar.selection else {
-                return "Mailbox"
-            }
-            return model.sidebar.title(of: selection)
-        }
+        model.toolbarTitle
     }
 }

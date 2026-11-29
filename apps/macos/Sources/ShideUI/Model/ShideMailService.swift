@@ -62,6 +62,15 @@ public final class ShideMailService: MailService {
         try core.renderMessage(messageId: messageId, allowRemote: allowRemote)
     }
 
+    /// Forwards to `Shide.setRemoteSender(address:always:)`.
+    ///
+    /// - Parameters:
+    ///   - address: The sender's address.
+    ///   - always: Whether its remote content always loads.
+    public func setRemoteSender(address: String, always: Bool) throws {
+        try core.setRemoteSender(address: address, always: always)
+    }
+
     /// Forwards to `Shide.inlineImage(messageId:contentId:)`.
     ///
     /// - Returns: The image or `nil`.
