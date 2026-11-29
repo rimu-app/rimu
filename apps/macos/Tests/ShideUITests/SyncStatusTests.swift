@@ -91,3 +91,14 @@ final class SyncStatusTests: XCTestCase {
         XCTAssertEqual(Set(service.syncPasswords.keys), [1])
     }
 }
+
+/// The status area never says the same thing twice.
+final class StatusLineTextTests: XCTestCase {
+    /// A live-update problem that repeats the sync row is folded into it.
+    @MainActor
+    func testDuplicateStatusIsShownOnce() {
+        XCTAssertNil(StatusLine.separatePushStatus(push: "Sign-in failed", sync: "Sign-in failed"))
+        XCTAssertNil(StatusLine.separatePushStatus(push: nil, sync: "Up to date"))
+        XCTAssertEqual(StatusLine.separatePushStatus(push: "Offline, retrying in 5 s", sync: "Up to date · 10:00"), "Offline, retrying in 5 s")
+    }
+}

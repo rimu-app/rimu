@@ -28,7 +28,7 @@ struct StatusLine: View {
                 .help(statusText ?? status.text)
                 .overlay(alignment: .trailing) {
                     // A refused sync sign-in (no live-update line) offers the fix here.
-                    if pushStatus == nil, let onFixSignIn {
+                    if separatePushStatus == nil, let onFixSignIn {
                         Button("Fix…", action: onFixSignIn)
                             .buttonStyle(.link)
                             .font(Typography.caption)
@@ -37,7 +37,7 @@ struct StatusLine: View {
                             .help("Sign in again")
                     }
                 }
-            if let pushStatus {
+            if let pushStatus = separatePushStatus {
                 HStack(spacing: 6) {
                     Circle()
                         .fill(onFixSignIn == nil ? Palette.warning : Palette.danger)
@@ -77,6 +77,28 @@ struct StatusLine: View {
             }
         }
         .accessibilityElement(children: .combine)
+    }
+
+    /// The live-update line, unless it would repeat the sync row.
+    ///
+    /// When sync and live updates fail for the same reason (a refused
+    /// sign-in, typically) both report the same text; one line with the Fix
+    /// action is enough.
+    private var separatePushStatus: String? {
+        StatusLine.separatePushStatus(push: pushStatus, sync: statusText ?? status.text)
+    }
+
+    /// Decide whether the live-update text needs its own line.
+    ///
+    /// - Parameters:
+    ///   - push: The live-update text, if any.
+    ///   - sync: The text of the sync row.
+    /// - Returns: `push` when it says something the sync row does not, else `nil`.
+    static func separatePushStatus(push: String?, sync: String) -> String? {
+        guard let push, push != sync else {
+            return nil
+        }
+        return push
     }
 
     /// One status row.

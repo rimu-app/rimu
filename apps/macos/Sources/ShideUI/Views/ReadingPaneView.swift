@@ -146,9 +146,6 @@ struct ExpandedMessageView: View {
     let model: AppModel
     /// The message.
     let message: ThreadMessage
-    /// The body's measured height.
-    @State private var bodyHeight: CGFloat = 1
-
     /// The message's parts.
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -174,14 +171,9 @@ struct ExpandedMessageView: View {
                         Task { await model.reader.loadRemoteContent(for: id) }
                     }
                 }
-                MessageWebView(
-                    document: rendered.document,
-                    messageID: message.id,
-                    loader: model.reader.inlineImageLoader,
-                    onContentHeight: { bodyHeight = $0 }
-                )
-                .frame(maxWidth: .infinity)
-                .frame(height: bodyHeight)
+                FittedMessageBody(document: rendered.document, messageID: message.id, loader: model.reader.inlineImageLoader)
+                    // A new document (another message, or remote content loaded) starts a fresh layout.
+                    .id(BodyHeightCache.Key(messageID: message.id, document: rendered.document))
                 if let attachments = message.details?.attachments, !attachments.isEmpty {
                     AttachmentsRow(attachments: attachments, actions: AttachmentActions(model: model, messageID: message.id))
                 }
