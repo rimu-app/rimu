@@ -20,6 +20,12 @@ struct ReadingPaneView: View {
     let reader: ReaderModel
     /// The horizontal padding around the conversation.
     var sidePadding: CGFloat = ReadingPaneView.mailboxSidePadding
+    /// The top of the first expanded message in the visible area.
+    @State private var anchorOffset: CGFloat = 0
+    /// The visible area's height.
+    @State private var viewportHeight: CGFloat = 0
+    /// Where to put the first expanded message after an unfold (a fraction of the visible height).
+    @State private var pendingAnchor: CGFloat?
 
     /// The state-dependent content on the surface colour.
     var body: some View {
@@ -46,10 +52,26 @@ struct ReadingPaneView: View {
                     .controlSize(.small)
                     .frame(maxWidth: .infinity, minHeight: 80)
             }
-        case .thread(let row, let messages):
-            pane(row, count: messages.count) {
+        case .thread(let row, let all):
+            let messages: [ThreadMessage] = reader.visibleMessages
+            let anchorID: UInt64? = messages.first { $0.isExpanded }?.id
+            pane(row, count: all.count) {
+                if !reader.foldedIDs.isEmpty {
+                    OlderMessagesRow(summary: FoldedMessagesSummary(folded: reader.foldedMessages)) {
+                        unfold(keeping: anchorID)
+                    }
+                }
                 ForEach(Array(messages.enumerated()), id: \.element.id) { index, message in
                     Group {
+                        if message.id == anchorID {
+                            // Where the first expanded message starts, to keep it in place on unfold.
+                            Color.clear.frame(height: 0)
+                                .id(Self.anchorScrollID)
+                                .background(GeometryReader { geometry in
+                                    Color.clear.preference(
+                                        key: AnchorOffsetKey.self, value: geometry.frame(in: .named(Self.viewportSpace)).minY)
+                                })
+                        }
                         if message.isExpanded {
                             ExpandedMessageView(model: model, reader: reader, message: message) {
                                 let id: UInt64 = message.id
@@ -85,23 +107,90 @@ struct ReadingPaneView: View {
     ///   - content: The card's rows.
     /// - Returns: The pane.
     private func pane<Content: View>(_ row: MessageRow, count: Int, @ViewBuilder content: () -> Content) -> some View {
-        ScrollView(.vertical) {
-            VStack(alignment: .leading, spacing: 0) {
-                ThreadHeader(model: model, row: row, messageCount: count)
+        let rows: Content = content()
+        return ScrollViewReader { proxy in
+            ScrollView(.vertical) {
                 VStack(alignment: .leading, spacing: 0) {
-                    content()
+                    ThreadHeader(model: model, row: row, messageCount: count)
+                    VStack(alignment: .leading, spacing: 0) {
+                        rows
+                    }
+                    // Not clipped: the web views inside must not sit under a clip
+                    // shape. The "Older messages" row rounds its own top corners.
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Palette.borderSubtle, lineWidth: 1)
+                    )
+                    ReplyActionsBar(model: model)
+                        .padding(.top, 16)
                 }
-                .overlay(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Palette.borderSubtle, lineWidth: 1)
-                )
-                ReplyActionsBar(model: model)
-                    .padding(.top, 16)
+                .padding(.top, 24)
+                .padding(.horizontal, sidePadding)
+                .padding(.bottom, 24)
             }
-            .padding(.top, 24)
-            .padding(.horizontal, sidePadding)
-            .padding(.bottom, 24)
+            .scrollIndicators(.automatic)
+            .coordinateSpace(name: Self.viewportSpace)
+            .background(GeometryReader { geometry in
+                Color.clear.preference(key: ViewportHeightKey.self, value: geometry.size.height)
+            })
+            .onPreferenceChange(AnchorOffsetKey.self) { anchorOffset = $0 }
+            .onPreferenceChange(ViewportHeightKey.self) { viewportHeight = $0 }
+            .onChange(of: pendingAnchor) { _, fraction in
+                guard let fraction else {
+                    return
+                }
+                pendingAnchor = nil
+                // After the inserted rows are laid out, put the expanded message back where it was.
+                DispatchQueue.main.async {
+                    proxy.scrollTo(Self.anchorScrollID, anchor: UnitPoint(x: 0, y: fraction))
+                }
+            }
         }
-        .scrollIndicators(.automatic)
+    }
+
+    /// Show the folded messages, keeping the first expanded message where it
+    /// is on screen (the rows appear above it).
+    ///
+    /// - Parameter anchorID: The first expanded message, if any.
+    private func unfold(keeping anchorID: UInt64?) {
+        if anchorID != nil, viewportHeight > 0 {
+            pendingAnchor = anchorOffset / viewportHeight
+        }
+        reader.unfold()
+    }
+
+    /// The scroll id of the marker at the top of the first expanded message.
+    static let anchorScrollID: String = "reading-pane.anchor"
+    /// The coordinate space of the scroll view's visible area.
+    static let viewportSpace: String = "reading-pane.viewport"
+}
+
+/// The top of the first expanded message in the reading pane's visible area.
+struct AnchorOffsetKey: PreferenceKey {
+    /// No marker: zero.
+    static let defaultValue: CGFloat = 0
+
+    /// Keep the latest value.
+    ///
+    /// - Parameters:
+    ///   - value: The value so far.
+    ///   - nextValue: The next one.
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = nextValue()
+    }
+}
+
+/// The height of the reading pane's visible area.
+struct ViewportHeightKey: PreferenceKey {
+    /// Not measured yet: zero.
+    static let defaultValue: CGFloat = 0
+
+    /// Keep the latest value.
+    ///
+    /// - Parameters:
+    ///   - value: The value so far.
+    ///   - nextValue: The next one.
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = nextValue()
     }
 }
 

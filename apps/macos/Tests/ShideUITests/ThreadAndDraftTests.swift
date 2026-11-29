@@ -122,19 +122,21 @@ final class ThreadAndDraftTests: XCTestCase {
         XCTAssertEqual(service.message(3)?.isStarred, false)
     }
 
-    /// Opening expands the first unread message only and marks only it read;
-    /// clicking and `n`/`p` expand others (marking them read); a second click collapses.
-    func testThreadViewExpansionAndMarkRead() async {
+    /// Opening expands every unread message (here only the oldest) and marks
+    /// it read; clicking and `n`/`p` expand others; a second click collapses.
+    func testThreadViewExpansionAndMarkRead() async throws {
         let service: FakeMailService = makeService()
+        _ = try service.setRead(mailboxId: inbox, messageId: 2, read: true)
+        _ = try service.setRead(mailboxId: inbox, messageId: 1, read: true)
+        let setUpCalls: Int = service.mainThreadCalls
         let model: AppModel = await makeModel(service)
 
         await model.open(1)
 
         XCTAssertEqual(model.reader.state.messages.map(\.id), [3, 2, 1], "oldest first")
-        XCTAssertEqual(model.reader.state.messages.map(\.isExpanded), [true, false, false], "the first unread is expanded")
+        XCTAssertEqual(model.reader.state.messages.map(\.isExpanded), [true, false, false], "the unread one is expanded")
         XCTAssertEqual(model.reader.focusedID, 3)
-        XCTAssertEqual([3, 2, 1].map { service.message($0)?.isRead }, [true, false, false], "only the expanded one is read")
-        XCTAssertEqual(model.list.selectedRow?.isRead, false)
+        XCTAssertEqual([3, 2, 1].map { service.message($0)?.isRead }, [true, true, true], "the expanded one is now read")
         guard case .loaded = model.reader.state.messages[0].body else {
             return XCTFail("expected the expanded body to be rendered")
         }
@@ -162,7 +164,7 @@ final class ThreadAndDraftTests: XCTestCase {
         await model.toggleMessage(1)
         XCTAssertEqual(model.reader.state.messages.map(\.isExpanded), [true, true, false])
         XCTAssertEqual(model.reader.replyTargetID, 2)
-        XCTAssertEqual(service.mainThreadCalls, 0)
+        XCTAssertEqual(service.mainThreadCalls, setUpCalls, "the model kept the bridge off the main thread")
     }
 
     /// With every message read, the newest is expanded; search rows open one message.

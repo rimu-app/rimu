@@ -323,11 +323,16 @@ conversation row). Search results and local drafts stay single rows.
 Mailbox and smart-mailbox lists show conversations: one row per thread (its
 newest message), with the number of messages before the attachment marker
 when there are several. Search results stay per message. Opening a
-conversation lists it oldest first in one card: earlier messages as one-line
-rows ("You" for your own), and one expanded message, the first unread one if any are unread, else
-the newest. Clicking a row expands it (its body renders then); clicking an
-expanded message's header collapses it. `n` and `p` move between the
-messages, expanding them. Only messages that get expanded are marked read;
+conversation lists it oldest first in one card. It expands the message it
+was opened on (a search hit, a message row), else every unread message, else
+the newest; the others are one-line rows ("You" for your own). When more than
+three read messages come before the first expanded (or first unread) one, all
+but the last of them fold into an "Older messages" row ("N earlier
+messages", the senders' avatars and the date range); a click or Return
+shows them in place, keeping the expanded message where it was, until the
+conversation opens again. Clicking a row expands it (its body renders then);
+clicking an expanded message's header collapses it. `n` and `p` move between the
+messages, expanding them (onto a folded message they unfold first). Only messages that get expanded are marked read;
 the list row reads as read once all of them are. Each expanded message has
 its own reply button; `r` and `a` reply to the newest expanded one.
 

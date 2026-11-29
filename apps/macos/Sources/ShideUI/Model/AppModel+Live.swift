@@ -129,11 +129,11 @@ extension AppModel {
         await sidebar.load()
         await list.reload()
         if let row = list.selectedRow {
-            await reader.reloadThread(row: row)
+            await markExpandedRead(await reader.reloadThread(row: row), in: reader)
         }
         for tab in tabs.tabs {
             if let row = tab.reader.state.row {
-                await tab.reader.reloadThread(row: row)
+                await markExpandedRead(await tab.reader.reloadThread(row: row), in: tab.reader)
             }
         }
         await refreshDrafts()

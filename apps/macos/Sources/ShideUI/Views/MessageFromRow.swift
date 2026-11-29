@@ -61,7 +61,7 @@ struct MessageFromRow: View {
     ///
     /// - Parameter name: The sender's name or address.
     /// - Returns: The initials, uppercased.
-    static func initials(of name: String) -> String {
+    nonisolated static func initials(of name: String) -> String {
         let words: [Substring] = name.split(whereSeparator: { $0 == " " || $0 == "." || $0 == "@" })
         let letters: [Character] = words.prefix(2).compactMap(\.first)
         return letters.isEmpty ? "?" : String(letters).uppercased()

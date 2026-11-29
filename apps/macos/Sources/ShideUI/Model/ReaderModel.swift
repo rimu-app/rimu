@@ -75,6 +75,9 @@ public final class ReaderModel {
     public private(set) var state: ReaderState = .empty
     /// The message `n`/`p` move from and replies go to.
     public private(set) var focusedID: UInt64?
+    /// Earlier messages folded into the "Older messages" row, oldest first;
+    /// empty once unfolded (until the conversation opens again).
+    public private(set) var foldedIDs: [UInt64] = []
     /// Messages the user loaded remote content for once ("Load once"), this session only.
     public private(set) var remoteAllowed: Set<UInt64> = []
     /// Whether the shown row stands for a conversation.
@@ -102,6 +105,27 @@ public final class ReaderModel {
         }
     }
 
+    /// The messages on screen, oldest first: all but the folded ones.
+    public var visibleMessages: [ThreadMessage] {
+        guard !foldedIDs.isEmpty else {
+            return state.messages
+        }
+        let folded: Set<UInt64> = Set(foldedIDs)
+        return state.messages.filter { !folded.contains($0.id) }
+    }
+
+    /// The folded messages, oldest first (for the "Older messages" row).
+    public var foldedMessages: [MessageRow] {
+        let folded: Set<UInt64> = Set(foldedIDs)
+        return state.messages.filter { folded.contains($0.id) }.map(\.message)
+    }
+
+    /// Show the folded messages as collapsed rows, in place (a click on the
+    /// "Older messages" row). They fold again the next time the conversation opens.
+    public func unfold() {
+        foldedIDs = []
+    }
+
     /// Header details of the focused message, once loaded.
     public var details: MessageDetailsInfo? {
         state.messages.first { $0.id == focusedID }?.details
@@ -113,8 +137,10 @@ public final class ReaderModel {
     }
 
     /// Open a list row: load its conversation (when `conversation` and it has
-    /// more than one message, or a message to expand is given) and expand
-    /// that message, else the first unread, else the newest.
+    /// more than one message, or a message to expand is given), then fold,
+    /// collapse and expand its messages by `ThreadFolding`: the given message,
+    /// else every unread one, else the newest expands; long runs of earlier
+    /// read messages fold. Focus goes to the first expanded message.
     ///
     /// - Parameters:
     ///   - row: The list row.
@@ -138,10 +164,19 @@ public final class ReaderModel {
                 return []
             }
         }
-        let chosen: MessageRow? = target.flatMap { id in messages.first { $0.id == id } }
-        let expanded: MessageRow = chosen ?? messages.first { !$0.isRead } ?? messages[messages.count - 1]
+        let plan: ThreadFoldPlan = ThreadFolding.plan(
+            messages.map { ThreadFolding.Item(id: $0.id, isRead: $0.isRead) }, opened: target)
+        foldedIDs = plan.folded
         state = .thread(row, messages.map { ThreadMessage(message: $0, isExpanded: false, body: .notLoaded) })
-        return await expand(expanded.id)
+        var newlyExpanded: [MessageRow] = []
+        for id in plan.expanded {
+            guard state.row?.id == row.id else {
+                return newlyExpanded
+            }
+            newlyExpanded += await expand(id)
+        }
+        focusedID = plan.expanded.first
+        return newlyExpanded
     }
 
     /// Expand a message (rendering it if needed) and focus it.
@@ -182,7 +217,8 @@ public final class ReaderModel {
     }
 
     /// Move the focus to the next or previous message of the thread (`n`/`p`),
-    /// expanding it; stops at the ends.
+    /// expanding it; stops at the ends. Moving onto a folded message unfolds
+    /// the thread first.
     ///
     /// - Parameter delta: Steps; positive moves to newer messages.
     /// - Returns: The message if it was newly expanded.
@@ -196,6 +232,9 @@ public final class ReaderModel {
         let target: Int = min(max(current + delta, 0), messages.count - 1)
         guard target != current || focusedID == nil else {
             return []
+        }
+        if foldedIDs.contains(messages[target].id) {
+            unfold()
         }
         return await expand(messages[target].id)
     }
@@ -273,10 +312,15 @@ public final class ReaderModel {
     /// is expanded, rendered and focused: known messages take fresh flags,
     /// new ones are added collapsed, removed ones disappear.
     ///
+    /// What was folded stays folded (and what the user unfolded stays
+    /// unfolded); a newly arrived unread message expands.
+    ///
     /// - Parameter row: The fresh list row (it may now stand for more messages).
-    public func reloadThread(row: MessageRow) async {
+    /// - Returns: The newly arrived messages it expanded (to be marked read).
+    @discardableResult
+    public func reloadThread(row: MessageRow) async -> [MessageRow] {
         guard case .thread(let current, let old) = state, current.threadId == row.threadId else {
-            return
+            return []
         }
         var fresh: [MessageRow] = [row]
         if showsConversation {
@@ -285,16 +329,17 @@ public final class ReaderModel {
             guard let loaded = try? await Background.run({ try service.threadMessages(threadId: threadID) }),
                 !loaded.isEmpty
             else {
-                return
+                return []
             }
             fresh = loaded
         } else if let same = old.first?.message, same.id == row.id {
             fresh = [row]
         }
         guard case .thread(let now, let latest) = state, now.threadId == row.threadId else {
-            return
+            return []
         }
         let known: [UInt64: ThreadMessage] = Dictionary(uniqueKeysWithValues: latest.map { ($0.id, $0) })
+        let arrivedUnread: [UInt64] = fresh.filter { known[$0.id] == nil && !$0.isRead }.map(\.id)
         let merged: [ThreadMessage] = fresh.map { message in
             guard var existing = known[message.id] else {
                 return ThreadMessage(message: message, isExpanded: false, body: .notLoaded)
@@ -305,7 +350,14 @@ public final class ReaderModel {
         if let focusedID, !merged.contains(where: { $0.id == focusedID }) {
             self.focusedID = merged.last { $0.isExpanded }?.id
         }
+        let present: Set<UInt64> = Set(merged.map(\.id))
+        foldedIDs = foldedIDs.filter(present.contains)
         state = .thread(row, merged)
+        var expanded: [MessageRow] = []
+        for id in arrivedUnread {
+            expanded += await expand(id)
+        }
+        return expanded
     }
 
     /// Record that messages were marked read (or unread).
@@ -349,6 +401,7 @@ public final class ReaderModel {
     public func clear() {
         state = .empty
         focusedID = nil
+        foldedIDs = []
     }
 
     /// Change one message of the shown thread.
