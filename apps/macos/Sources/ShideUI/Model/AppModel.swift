@@ -28,8 +28,6 @@ public final class AppModel {
     public static let noMailboxForActions: String = "This message has no mailbox to act on."
     /// Why list commands do nothing in a mail tab.
     public static let notInMailTab: String = "Not in a mail tab"
-    /// Tooltip and notice for forwarding.
-    public static let forwardNotBuilt: String = "Forward is not built yet."
     /// Wait after a send before syncing, so the core's undo window has passed.
     public static let defaultSendSyncDelay: Duration = .seconds(6)
 
@@ -65,6 +63,8 @@ public final class AppModel {
     public let appearance: AppearanceSettings
     /// What the Settings window shows.
     public let settings: SettingsModel
+    /// The senders whose remote content always loads (Settings › Remote content).
+    public let remoteSenders: RemoteSendersModel
     /// The dock badge.
     @ObservationIgnored public let badge: BadgeController
     /// New-mail notifications.
@@ -81,7 +81,7 @@ public final class AppModel {
     /// The attachment file Quick Look shows; `nil` when the panel is closed.
     public var quickLookURL: URL?
     /// A pending focus move for the view; cleared by `focusRequestHandled()`.
-    public private(set) var focusRequest: FocusRequest?
+    public internal(set) var focusRequest: FocusRequest?
     /// Bumped each time the search field should take the keyboard; the field
     /// focuses itself through AppKit when it changes.
     public private(set) var searchFocusToken: Int = 0
@@ -155,6 +155,7 @@ public final class AppModel {
         self.notificationSettings = NotificationSettings(store: environment.preferences)
         self.appearance = AppearanceSettings(store: environment.preferences)
         self.settings = SettingsModel()
+        self.remoteSenders = RemoteSendersModel(service: service)
         self.badge = BadgeController(dock: environment.dock)
         self.suggestionDebounce = suggestionDebounce
         self.autosaveDelay = autosaveDelay
@@ -391,7 +392,7 @@ public final class AppModel {
         case .replyAll:
             await reply(all: true)
         case .forward:
-            notice = Self.forwardNotBuilt
+            await forward()
         case .openCommandPalette:
             openPalette()
         case .addAccount:
@@ -401,6 +402,10 @@ public final class AppModel {
             await openInNewTab(id)
         case .closeTab:
             tabs.closeActive()
+        case .openConversation:
+            await openSelectedConversation()
+        case .goToInbox:
+            await goToInbox()
         }
     }
 
@@ -413,7 +418,8 @@ public final class AppModel {
         case .archive, .trash, .toggleStar, .markUnread, .markRead:
             return true
         case .next, .previous, .focusSearch, .clearSearch, .undo, .sync, .compose, .reply, .replyAll, .forward,
-            .nextInThread, .previousInThread, .openCommandPalette, .addAccount, .openInNewTab, .closeTab:
+            .nextInThread, .previousInThread, .openCommandPalette, .addAccount, .openInNewTab, .closeTab,
+            .openConversation, .goToInbox:
             return false
         }
     }
@@ -458,7 +464,7 @@ public final class AppModel {
         case .reply, .replyAll:
             return actionRow == nil ? "Open a message first" : nil
         case .forward:
-            return Self.forwardNotBuilt
+            return actionRow == nil ? "Open a message first" : nil
         case .nextInThread, .previousInThread:
             return activeReader.state.messages.count > 1 ? nil : "Open a conversation with several messages"
         case .openCommandPalette:
@@ -472,6 +478,13 @@ public final class AppModel {
             return list.selectedRow == nil ? "Open a message first" : nil
         case .closeTab:
             return tabs.active == nil ? "No mail tab open" : nil
+        case .openConversation:
+            if tabs.active != nil {
+                return Self.notInMailTab
+            }
+            return list.rows.isEmpty ? "The list is empty" : nil
+        case .goToInbox:
+            return sidebar.accounts.isEmpty ? "Add an account first" : nil
         }
     }
 
@@ -742,6 +755,8 @@ public final class AppModel {
             await undoAction(actions, messageID: messageID, reselect: false)
         case .send(let outboxID, let draftID):
             await undoSend(outboxID: outboxID, draftID: draftID)
+        case .remoteSender(let address):
+            await restoreRemoteSender(address)
         }
     }
 

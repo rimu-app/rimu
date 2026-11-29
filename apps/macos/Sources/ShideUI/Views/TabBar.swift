@@ -4,15 +4,30 @@ import SwiftUI
 /// 39 high including a 1 pt bottom border/subtle, bg/window, padding
 /// 4/12/4/12, tabs 4 apart and centred. Tab 1 is the mailbox (its icon and
 /// title, ⌘1, no close button), then one tab per mail tab (icon/mail and
-/// the subject). Shown only while a mail tab is open.
+/// the subject). Shown only while a mail tab is open. With many tabs
+/// (Figma 123:9920) they share the width down to 124 (`TabBarLayout`), an
+/// "All tabs" menu button follows them, and past 124 they scroll, keeping
+/// the shown tab in view.
 struct TabBar: View {
     /// The main window model.
     let model: AppModel
 
-    /// The mailbox tab and the mail tabs, scrolling sideways when they overflow.
+    /// The tabs and the menu button above the border.
     var body: some View {
         VStack(spacing: 0) {
-            tabs
+            GeometryReader { proxy in
+                let layout: TabBarLayout = TabBarLayout(available: proxy.size.width - 24, count: model.tabs.tabs.count + 1)
+                HStack(spacing: TabBarLayout.gap) {
+                    tabs(layout)
+                    if layout.showsMenu {
+                        allTabsMenu
+                    }
+                }
+                .padding(.vertical, 4)
+                .padding(.horizontal, 12)
+                .frame(width: proxy.size.width, height: 38, alignment: .leading)
+            }
+            .frame(height: 38)
             Rectangle().fill(Palette.borderSubtle).frame(height: 1)
         }
         .frame(height: 39)
@@ -20,42 +35,75 @@ struct TabBar: View {
         .background(Palette.window)
     }
 
-    /// The tabs row (38 high above the border).
-    private var tabs: some View {
-        ScrollView(.horizontal) {
-            HStack(spacing: 4) {
-                TabBarItem(
-                    icon: model.mailboxTabIcon,
-                    title: model.mailboxTabTitle,
-                    key: "⌘1",
-                    isActive: model.tabs.active == nil,
-                    onSelect: { model.tabs.selectMailbox() },
-                    onClose: nil
-                )
-                ForEach(model.tabs.tabs) { tab in
+    /// The tabs, in a sideways scroll view that keeps the shown tab visible.
+    ///
+    /// - Parameter layout: The widths and what each tab shows.
+    /// - Returns: The tabs.
+    private func tabs(_ layout: TabBarLayout) -> some View {
+        ScrollViewReader { proxy in
+            ScrollView(.horizontal) {
+                HStack(spacing: TabBarLayout.gap) {
                     TabBarItem(
-                        icon: .mail,
-                        title: tab.title,
-                        key: model.tabs.shortcutNumber(of: tab).flatMap { $0 <= 9 ? "⌘\($0)" : nil },
-                        isActive: model.tabs.active === tab,
-                        onSelect: { model.tabs.activate(tab) },
-                        onClose: { model.tabs.close(tab) }
+                        icon: model.mailboxTabIcon,
+                        title: model.mailboxTabTitle,
+                        key: "⌘1",
+                        isActive: model.tabs.active == nil,
+                        layout: layout,
+                        onSelect: { model.tabs.selectMailbox() },
+                        onClose: nil
                     )
+                    .id(TabBar.mailboxID)
+                    ForEach(model.tabs.tabs) { tab in
+                        TabBarItem(
+                            icon: .mail,
+                            title: tab.title,
+                            key: model.tabs.shortcutNumber(of: tab).map { "⌘\($0)" },
+                            isActive: model.tabs.active === tab,
+                            layout: layout,
+                            onSelect: { model.tabs.activate(tab) },
+                            onClose: { model.tabs.close(tab) }
+                        )
+                        .id(tab.id)
+                    }
+                }
+                .frame(height: 30)
+            }
+            .scrollIndicators(.never)
+            .scrollDisabled(!layout.scrolls)
+            .onChange(of: model.tabs.active?.id, initial: true) { _, id in
+                withAnimation(.easeOut(duration: 0.15)) {
+                    proxy.scrollTo(id ?? TabBar.mailboxID)
                 }
             }
-            .padding(.top, 4)
-            .padding(.trailing, 12)
-            .padding(.bottom, 4)
-            .padding(.leading, 12)
-            .frame(height: 38)
         }
-        .scrollIndicators(.never)
-        .frame(height: 38)
-        .frame(maxWidth: .infinity, alignment: .leading)
     }
+
+    /// The "All tabs" button (an Icon button with icon/chevron-down) opening
+    /// a menu of every tab.
+    private var allTabsMenu: some View {
+        Menu {
+            Button(model.mailboxTabTitle) { model.tabs.selectMailbox() }
+            ForEach(model.tabs.tabs) { tab in
+                Button(tab.title) { model.tabs.activate(tab) }
+            }
+        } label: {
+            IconView(.chevronDown)
+                .padding(6)
+                .frame(width: 28, height: 28)
+                .contentShape(Rectangle())
+        }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .accessibilityLabel("All tabs")
+    }
+
+    /// The scroll id of the mailbox tab.
+    static let mailboxID: UUID = UUID()
 }
 
-/// The Figma "Tab" (78:229): 220 wide, radius 6, padding 5/6/5/10, 8 apart:
+/// The Figma "Tab" (78:229): 220 wide (down to 124 with many tabs), radius 6, padding 5/6/5/10, 8 apart:
 /// a 14 pt icon, the title (filling, one line, truncated), the key
 /// ("⌘2", Caption, text/tertiary) and a 12 pt close icon. Active: bg/surface,
 /// a 1 pt inside border/subtle stroke, 30 high, Body Medium text/primary.
@@ -69,10 +117,15 @@ struct TabBarItem: View {
     let key: String?
     /// Whether this tab is shown.
     let isActive: Bool
+    /// The bar's layout: the tab width and whether keys and close icons show.
+    let layout: TabBarLayout
     /// Shows the tab.
     let onSelect: () -> Void
     /// Closes the tab; `nil` for the mailbox tab, which has no close icon.
     let onClose: (() -> Void)?
+
+    /// Whether the pointer is over the tab (narrow tabs show close then).
+    @State private var hovering: Bool = false
 
     /// The tab.
     var body: some View {
@@ -86,14 +139,14 @@ struct TabBarItem: View {
                 .truncationMode(.tail)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .frame(height: 18)
-            if let key {
+            if let key, layout.showsKeys {
                 Text(key)
                     .font(Typography.caption)
                     .tracking(Typography.captionTracking)
                     .foregroundStyle(Palette.textTertiary)
                     .frame(height: 14)
             }
-            if let onClose {
+            if let onClose, layout.showsClose(isActive: isActive, isHovered: hovering) {
                 Button(action: onClose) {
                     IconView(.x, size: 12, color: Palette.textTertiary)
                         .frame(width: 12, height: 12)
@@ -107,7 +160,7 @@ struct TabBarItem: View {
         .padding(.trailing, 6)
         .padding(.bottom, 5)
         .padding(.leading, 10)
-        .frame(width: 220, height: isActive ? 30 : 28)
+        .frame(width: layout.tabWidth, height: isActive ? 30 : 28)
         .background(isActive ? Palette.surface : Color.clear, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
         .overlay {
             if isActive {
@@ -116,6 +169,7 @@ struct TabBarItem: View {
         }
         .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
         .onTapGesture(perform: onSelect)
+        .onHover { hovering = $0 }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(title)
         .accessibilityAddTraits(isActive ? [.isSelected, .isButton] : [.isButton])

@@ -33,7 +33,7 @@ public enum MailCommand: CaseIterable, Equatable, Sendable {
     case reply
     /// Reply to everyone on the open message (`a`).
     case replyAll
-    /// Forward the open message (`f`); not built yet.
+    /// Forward the open message (`f`).
     case forward
     /// Open the next message of the conversation (`n`).
     case nextInThread
@@ -47,6 +47,10 @@ public enum MailCommand: CaseIterable, Equatable, Sendable {
     case openInNewTab
     /// Close the shown mail tab (`Cmd+W`).
     case closeTab
+    /// Open the selected conversation in the reading pane (`o`).
+    case openConversation
+    /// Show All inboxes in the mailbox tab (`g` then `i`).
+    case goToInbox
 
     /// The shortcut as shown to the user.
     public var shortcutLabel: String {
@@ -72,6 +76,8 @@ public enum MailCommand: CaseIterable, Equatable, Sendable {
         case .addAccount: return ""
         case .openInNewTab: return "⇧O"
         case .closeTab: return "⌘W"
+        case .openConversation: return "O"
+        case .goToInbox: return "G I"
         }
     }
 }

@@ -336,9 +336,11 @@ public final class OnboardingModel {
         )
     }
 
-    /// Guess the servers for the address off the main thread, unless the user edited them.
+    /// Guess the servers for the address off the main thread, unless the user
+    /// edited them. Not on the Google sign-in step: Google accounts always use
+    /// Gmail's servers (`googleServers`), whatever their domain.
     private func updateGuess() {
-        guard !serversEdited else {
+        guard !serversEdited, step != .google else {
             return
         }
         guessTask?.cancel()

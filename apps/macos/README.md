@@ -77,7 +77,9 @@ item; if that fails the account is not added), calls `addAccount`, then
 syncs while the list shows "Downloading …, newest first" and search already
 works; afterwards the reading pane says "Your newest mail is ready" and live
 updates start. The password is cleared from the form as soon as an attempt
-ends and is never put in a message or log. When the server later refuses a
+ends and is never put in a message or log. Google sign-in accounts always use Gmail's servers
+(`googleServers`), so Google Workspace addresses on their own domain work too.
+When the server later refuses a
 saved sign-in (sync or live updates), the status line shows one line, a red
 dot with "<Account> · sign-in expired" and "Fix", which reopens the Google
 step (Google accounts) or the password form for that account; success replaces the Keychain item and restarts sync and
@@ -140,7 +142,7 @@ quiet (the badge still works).
 
 Settings (`⌘,`, a 900x620 window after the Figma "Settings" frames) has a
 sidebar of panes: Accounts (selected first), Shortcuts, Appearance,
-Notifications, and Content policy ("Later").
+Notifications and Remote content.
 
 - Accounts: one row per account (name, "<email> · Gmail · OAuth" /
   "· Gmail · app password" / "· IMAP · app password", and its sync status:
@@ -152,9 +154,8 @@ Notifications, and Content policy ("Later").
   name saves on Return or when the field loses focus, its Signature 0.8 s
   after the last edit (`updateAccount`; the name then shows everywhere); a
   failed save shows "Couldn't save the display name" (or "… the signature")
-  with Retry, keeping the typed text. The address is read-only. "New-mail
-  notifications" is the account's notification switch; "Sign in again" opens
-  the sign-in fix. "Remove account…" asks "Remove <Account>?" over the window
+  with Retry, keeping the typed text. The address is read-only. "Sign in
+  again" opens the sign-in fix. "Remove account…" asks "Remove <Account>?" over the window
   (Esc or Cancel keep it; Return does nothing); Remove stops live updates,
   deletes the account's local mail in the core (`removeAccount`; the server
   is untouched), its Keychain item and preferences, and closes its mail
@@ -166,17 +167,24 @@ Notifications, and Content policy ("Later").
   shortcuts and the compose keys).
 - Appearance: Theme (System, Light, Dark; applies at once and at launch,
   unless `SHIDE_SNAPSHOT_APPEARANCE` forces one), "Show snippets in the list"
-  (off: rows without the snippet line), "Group by day" (off: no day headers),
-  and "Unread count in the dock" (the same preference as in Notifications).
+  (off: rows without the snippet line) and "Group by day" (off: no day
+  headers).
 - Notifications: "Message previews" (off: "New message from <sender>"
-  only), "Unread count in the dock", and on/off per account. When macOS does
-  not allow Shide's notifications, a banner says so with "Open" (System
-  Settings).
+  only), "Unread count in the dock", and on/off per account: the only place
+  for these switches. When macOS does not allow Shide's notifications, a
+  banner says so with "Open" (System Settings).
+- Remote content: "Blocked by default. Trackers are always blocked.", then
+  the senders whose remote content always loads (`remoteSenders`), each with
+  "Remove", or "No senders". Remove applies at once
+  (`setRemoteSender(…, always: false)`), renders that sender's open messages
+  again and offers undo in the undo bar (`z` or `⌘Z`), which sets the rule
+  again.
 
 All preferences are kept in `UserDefaults`. `SHIDE_SNAPSHOT_SETTINGS=<pane>`
 opens Settings on a pane during a snapshot run; with
 `SHIDE_SNAPSHOT_REMOVE_DIALOG=1` it also opens the Remove dialog for the
-first account (nothing is removed).
+first account (nothing is removed). `SHIDE_SNAPSHOT_ALWAYS_SENDER=<address>`
+stores an always-load rule in the data directory first (use a copy).
 
 `UNUserNotificationCenter` traps in a process without a bundle identifier,
 so under `swift run` notifications are off (a no-op poster); the dock badge
@@ -282,8 +290,13 @@ behaviour, the remote content note and the reply buttons. A search hit opens
 its conversation with the hit expanded. Archive and trash in a mail tab act on
 its conversation and close the tab (with undo); `j`/`k` do nothing there. The
 toolbar shows the subject. The tab bar appears under the toolbar once a mail
-tab is open; `Cmd+1` is the mailbox, `Cmd+2`… the mail tabs, `Cmd+W` closes
-the shown mail tab (on the mailbox tab it closes the window as before).
+tab is open; `Cmd+1` is the mailbox, `Cmd+2`…`Cmd+8` the next tabs, `Cmd+9`
+the last tab, `Cmd+W` closes the shown mail tab (on the mailbox tab it closes
+the window as before). With many tabs they share the width from 220 pt down
+to 124 pt and an "All tabs" menu button (chevron) follows them; below 160 pt
+the "⌘n" keys hide and only the shown tab (or the one under the pointer)
+shows its close icon; past 124 pt the bar scrolls and keeps the shown tab in
+view.
 
 ### Threaded list
 
@@ -340,9 +353,10 @@ workflows, Windows executables, web pages) are only offered Save As; see
 ### Compose and sending
 
 The compose window follows the Figma "Compose" frame: a 52 pt title bar with
-the subject and the more button (Discard Draft), From/To/Subject rows (Cc and
+the subject, From/To/Subject rows (Cc and
 Bcc appear from the To row's toggles), recipient chips, the Markdown source
-(JetBrains Mono 12.5 on a 20 pt line), and a bottom bar with "Preview ⌘ P",
+(JetBrains Mono 12.5 on a 20 pt line), and a bottom bar with the attach,
+image, Markdown and Discard draft (trash) icons, then "Preview ⌘ P",
 "Zen ⌘ ." and "Send ⌘ Enter". Preview is a toggle, off in a new window: on,
 the source and the preview take equal halves; off, the source fills the
 width. Typing in an address field suggests people (80 ms after
@@ -355,15 +369,18 @@ faint footer); `⌘P` toggles the preview.
 first account), starting with the account's signature after a blank line and a
 `-- ` line. `r` and `a` open the core's reply draft (recipients, `Re:`
 subject, the quoted original) with the cursor above the quote; replies get no
-signature. Address fields take comma-separated addresses (`anna@x.org` or
+signature. `f` (or the Forward button) opens the core's forward draft
+(`forwardDraft`: no recipients, `Fwd:` subject, a "Forwarded message" block
+with the original text, the original's attachments in the attachment row)
+with the cursor in To. Address fields take comma-separated addresses (`anna@x.org` or
 `Anna <anna@x.org>`); malformed entries are flagged under the field. The
 editor is plain Markdown in JetBrains Mono when installed (else the system
 monospaced font); the preview (`⌘P`) renders beside it, 150 ms after typing.
 
 Drafts are saved on this Mac (not on the server yet) one second after the
 last edit and when the window closes; an untouched new message is never
-saved. The bottom bar shows "Saved 09:51". Closing never asks; Discard Draft
-in the title bar's more menu deletes the draft after a confirmation. Saved
+saved. The bottom bar shows "Saved 09:51". Closing never asks; the trash
+icon in the bottom bar discards the draft after a confirmation. Saved
 drafts are listed first under Drafts in the sidebar, marked "Local"; clicking
 one reopens it.
 
@@ -373,8 +390,8 @@ image data from a browser) on the text adds an inline image and inserts
 `![name](cid:<id>)` at the cursor (for a drop, where it was dropped). Other
 files dropped on the text, and any file dropped elsewhere in the window, are
 attached; a dropped file never becomes its path in the text. While files
-are dragged over the editor it shows "Drop to add". Zen's editor handles
-drops the same way (without the highlight). The reference is drawn as a token
+are dragged over the editor it shows "Drop to add". In Zen the same
+highlight covers the whole window, inset 24. The reference is drawn as a token
 (tinted background) but stays plain Markdown. The preview shows inline
 images (its `shide-cid:` handler serves only this draft's images; the app
 rewrites the preview's `cid:` sources, which the core leaves as they are).
@@ -396,8 +413,10 @@ Esc or `Cmd+W` closes a compose window, keeping the draft.
 | `j` / `k` | Next / previous row, through the messages of expanded conversations (also Up / Down in the list) |
 | Right / Left | Expand / collapse the selected conversation (from a message row: collapse and select the conversation) |
 | `n` / `p` | Next / previous message in the conversation |
+| `o` | Open the selected conversation (the first row when none is selected) |
+| `g` then `i` | Go to All inboxes (the second key within a second) |
 | `Shift+O` | Open the selected conversation in a new tab (also `Cmd`-click) |
-| `Cmd+1` … `Cmd+9` | Show the mailbox tab / a mail tab |
+| `Cmd+1` … `Cmd+8` / `Cmd+9` | Show the mailbox tab or a mail tab / the last tab |
 | `Cmd+W` | Close the mail tab (on the mailbox tab: close the window) |
 | `e` | Archive |
 | `#` | Move to Trash |
@@ -408,10 +427,10 @@ Esc or `Cmd+W` closes a compose window, keeping the draft.
 | `Esc` | Clear the search; close a compose window |
 | `c` | New message (also `Cmd+N`) |
 | `r` / `a` | Reply / reply all |
-| `f` | Forward (not built yet) |
+| `f` | Forward |
 | `Cmd+Return` | Send (in compose) |
 | `Cmd+.` / `Cmd+P` | Zen mode / preview (in compose) |
-| `Cmd+Z` | Undo the last action (for five seconds) |
+| `z` / `Cmd+Z` | Undo the last action (for five seconds) |
 | `Cmd+R` | Sync now |
 | `Cmd+K` | Command palette |
 
@@ -423,8 +442,7 @@ changes keep it. A row whose mailbox the core does not know cannot be changed.
 
 ## Not built yet
 
-Forward; sign-in with Microsoft (OAuth); the Content policy settings pane;
-the confirmation of Remove account;
+Sign-in with Microsoft (OAuth);
 first-sync progress counts (the bridge reports none, so the banner is
 indeterminate); the inline-image thumbnail in the Markdown source and the
 collapsed-quote chip; Zen's hover header and full-screen presentation; drafts

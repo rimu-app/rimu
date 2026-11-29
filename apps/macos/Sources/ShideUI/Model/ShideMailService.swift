@@ -34,6 +34,21 @@ public final class ShideMailService: MailService {
         try core.accounts()
     }
 
+    /// Forwards to `Shide.forwardDraft(messageId:)`.
+    ///
+    /// - Parameter messageId: The message.
+    /// - Returns: The forward draft.
+    public func forwardDraft(messageId: UInt64) throws -> DraftInfo {
+        try core.forwardDraft(messageId: messageId)
+    }
+
+    /// Forwards to `Shide.remoteSenders()`.
+    ///
+    /// - Returns: The always-allowed senders, sorted.
+    public func remoteSenders() throws -> [String] {
+        try core.remoteSenders()
+    }
+
     /// Forwards to `Shide.updateAccount(accountId:displayName:signature:)`.
     ///
     /// - Parameters:
@@ -290,6 +305,13 @@ public final class ShideMailService: MailService {
     /// - Returns: The guessed servers.
     public func guessServers(email: String) -> ServerInfo {
         ShideCore.guessServers(email: email)
+    }
+
+    /// Forwards to the bridge's `googleServers()`.
+    ///
+    /// - Returns: Gmail's servers.
+    public func googleServers() -> ServerInfo {
+        ShideCore.googleServers()
     }
 
     /// Forwards to `Shide.checkLogin(servers:email:secret:auth:)`.

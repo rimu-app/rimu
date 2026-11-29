@@ -37,6 +37,8 @@ extension MailCommand {
         case .addAccount: return "Add Account…"
         case .openInNewTab: return "Open in New Tab"
         case .closeTab: return "Close Tab"
+        case .openConversation: return "Open Conversation"
+        case .goToInbox: return "Go to Inbox"
         }
     }
 
@@ -62,6 +64,8 @@ extension MailCommand {
         case .addAccount: return .user
         case .openInNewTab: return .mail
         case .closeTab: return .x
+        case .openConversation: return .mail
+        case .goToInbox: return .inbox
         }
     }
 
@@ -71,7 +75,7 @@ extension MailCommand {
         case .archive, .trash, .toggleStar, .markUnread, .markRead, .reply, .replyAll, .forward, .undo:
             return .message
         case .next, .previous, .nextInThread, .previousInThread, .focusSearch, .clearSearch, .sync, .openInNewTab,
-            .closeTab:
+            .closeTab, .openConversation, .goToInbox:
             return .navigation
         case .compose:
             return .writing
@@ -93,7 +97,7 @@ extension MailCommand {
         case .openCommandPalette: return KeyboardShortcut("k", modifiers: .command)
         case .next, .previous, .archive, .trash, .toggleStar, .markUnread, .markRead, .focusSearch, .clearSearch,
             .reply, .replyAll, .forward, .nextInThread, .previousInThread, .addAccount, .openInNewTab,
-            .closeTab:
+            .closeTab, .openConversation, .goToInbox:
             return nil
         }
     }

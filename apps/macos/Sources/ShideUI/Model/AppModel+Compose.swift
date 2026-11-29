@@ -156,3 +156,48 @@ extension AppModel {
         }
     }
 }
+
+/// Forwarding and the keyboard's "open" and "go to" commands.
+extension AppModel {
+    /// Forward the open message (`f`, the Forward button): open the core's
+    /// forward draft (no recipients, "Fwd:" subject, the forwarded text and
+    /// the original's attachments) with the cursor in To.
+    public func forward() async {
+        guard let id = activeReader.replyTargetID ?? actionRow?.id else {
+            return
+        }
+        let service: MailService = self.service
+        do {
+            let info: DraftInfo = try await Background.run { try service.forwardDraft(messageId: id) }
+            openCompose(ComposeDraft(info: info), focus: .to)
+        } catch {
+            notice = "Could not start the forward: \(ErrorText.describe(error))"
+        }
+    }
+
+    /// `o`: open the selected row in the reading pane (the first row when
+    /// none is selected) and give the list the keyboard, as a click does.
+    func openSelectedConversation() async {
+        guard tabs.active == nil else {
+            return
+        }
+        switch list.selection {
+        case .conversation(let id):
+            await open(id)
+        case .child(let row, let message):
+            await openChild(row: row, message: message)
+        case .none:
+            guard let first = list.rows.first else {
+                return
+            }
+            await open(first.id)
+        }
+        focusRequest = .list
+    }
+
+    /// `g` `i`: show All inboxes in the mailbox tab.
+    func goToInbox() async {
+        tabs.selectMailbox()
+        await select(.smart(.allInboxes))
+    }
+}

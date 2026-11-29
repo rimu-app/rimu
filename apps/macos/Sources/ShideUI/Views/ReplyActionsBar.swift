@@ -4,8 +4,8 @@ import SwiftUI
 /// buttons (radius 8, bg/surface, border/strong, padding 6/8/6/10), each with
 /// its icon, a Body Medium label and its keycap, 8 apart.
 ///
-/// Forward is shown but disabled until it is built. No quick-reply field:
-/// replies open their own compose window.
+/// Forward opens the forward draft. No quick-reply field: replies and
+/// forwards open their own compose window.
 struct ReplyActionsBar: View {
     /// The main window model.
     let model: AppModel
@@ -15,7 +15,7 @@ struct ReplyActionsBar: View {
         HStack(spacing: 8) {
             button(.reply, title: "Reply", icon: .reply, tooltip: "Reply (R)")
             button(.replyAll, title: "Reply all", icon: .replyAll, tooltip: "Reply all (A)")
-            button(.forward, title: "Forward", icon: .forward, tooltip: AppModel.forwardNotBuilt)
+            button(.forward, title: "Forward", icon: .forward, tooltip: "Forward (F)")
             Spacer(minLength: 0)
         }
     }

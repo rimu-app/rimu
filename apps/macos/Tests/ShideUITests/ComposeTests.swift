@@ -129,14 +129,25 @@ final class ComposeTests: XCTestCase {
         XCTAssertEqual(service.mainThreadCalls, 0)
     }
 
-    /// Forward is not built: it explains itself and opens nothing.
-    func testForwardIsNotBuilt() async {
-        let model: AppModel = await makeModel(makeService())
+    /// Forward opens the core's forward draft: no recipients, the "Fwd:"
+    /// subject, the original's attachments, the cursor in To.
+    func testForwardOpensTheForwardDraft() async throws {
+        let service: FakeMailService = makeService()
+        service.setAttachments([AttachmentFile(filename: "notes.txt", mime: "text/plain", data: Data("hi".utf8))], for: 1)
+        let model: AppModel = await makeModel(service)
         await model.open(1)
-        XCTAssertFalse(model.canPerform(.forward))
+        XCTAssertTrue(model.canPerform(.forward))
+
         await model.perform(.forward)
-        XCTAssertEqual(model.notice, AppModel.forwardNotBuilt)
-        XCTAssertTrue(model.compose.models.isEmpty)
+
+        let forward: ComposeModel = try onlyDraft(model)
+        XCTAssertEqual(forward.draft.to, "")
+        XCTAssertEqual(forward.draft.subject, "Fwd: Subject 1")
+        XCTAssertTrue(forward.draft.markdown.contains("Forwarded message"))
+        XCTAssertEqual(forward.draft.attachments.map(\.filename), ["notes.txt"])
+        XCTAssertEqual(forward.initialFocus, .to)
+        XCTAssertNil(model.notice)
+        XCTAssertEqual(service.mainThreadCalls, 0)
     }
 
     // MARK: Send and undo

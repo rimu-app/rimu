@@ -73,6 +73,10 @@ final class FakeMailService: MailService, @unchecked Sendable {
     private var signInDelay: TimeInterval = 0
     /// Login hints received by `signInWithGoogle`.
     private(set) var signInHints: [String] = []
+    /// Servers received by `checkLogin`, in order.
+    private(set) var checkedServers: [ServerInfo] = []
+    /// Servers received by `addAccount`, in order.
+    private(set) var addedServers: [ServerInfo] = []
     /// Sign-in methods received by `checkLogin`.
     private(set) var checkedAuth: [AuthMethod] = []
     /// The URL the fake sign-in opens.
@@ -104,8 +108,15 @@ final class FakeMailService: MailService, @unchecked Sendable {
 
     /// Bridge calls made on the main thread (should stay zero).
     private(set) var mainThreadCalls: Int = 0
-    /// Names of the calls made, in order.
-    private(set) var calls: [String] = []
+    /// Names of the calls made, in order; guarded by `lock`.
+    private var callLog: [String] = []
+    /// Names of the calls made, in order. Read under the lock, because
+    /// background work may still be recording calls while a test looks.
+    var calls: [String] {
+        lock.lock()
+        defer { lock.unlock() }
+        return callLog
+    }
     /// Passwords received by `sync`, by account id (tests check the lookup path).
     private(set) var syncPasswords: [Int64: String] = [:]
 
@@ -464,7 +475,7 @@ final class FakeMailService: MailService, @unchecked Sendable {
     /// - Returns: An empty summary.
     func sync(accountId: Int64, secret password: String) throws -> SyncSummary {
         let (steps, delay, inbox): ([SyncStep], TimeInterval, Int64?) = locked {
-            calls.append("sync")
+            callLog.append("sync")
             if Thread.isMainThread {
                 mainThreadCalls += 1
             }
@@ -557,6 +568,36 @@ final class FakeMailService: MailService, @unchecked Sendable {
                 attachments: []
             )
         }
+    }
+
+    /// See `MailService.forwardDraft(messageId:)`.
+    ///
+    /// - Returns: A forward: no recipients, "Fwd:" subject, the forwarded block, the attachments.
+    func forwardDraft(messageId: UInt64) throws -> DraftInfo {
+        try recordThrowing("forwardDraft") {
+            guard let row = messagesByID[messageId] else {
+                throw ShideError.NotFound(message: "no message \(messageId)")
+            }
+            return DraftInfo(
+                accountId: accountList.first?.id ?? 1,
+                to: [],
+                cc: [],
+                bcc: [],
+                subject: "Fwd: \(row.subject)",
+                markdown: "\n\n---------- Forwarded message ----------\nBody \(messageId)",
+                inReplyTo: nil,
+                attachments: (attachmentFiles[messageId] ?? []).map {
+                    DraftFile(filename: $0.filename, mime: $0.mime, data: $0.data, inlineCid: nil)
+                }
+            )
+        }
+    }
+
+    /// See `MailService.remoteSenders()`.
+    ///
+    /// - Returns: The always-allowed senders, sorted.
+    func remoteSenders() throws -> [String] {
+        record("remoteSenders") { alwaysSenders.sorted() }
     }
 
     /// See `MailService.previewMarkdown(markdown:)`.
@@ -837,7 +878,7 @@ final class FakeMailService: MailService, @unchecked Sendable {
     ///
     /// - Parameter name: The step.
     func note(_ name: String) {
-        locked { calls.append(name) }
+        locked { callLog.append(name) }
     }
 
     /// Make `checkLogin` throw.
@@ -845,6 +886,17 @@ final class FakeMailService: MailService, @unchecked Sendable {
     /// - Parameter error: The error, or `nil` to accept.
     func failLogin(with error: Error?) {
         locked { loginError = error }
+    }
+
+    /// Gmail's servers, as `googleServers()` returns them.
+    static let googleServerInfo: ServerInfo = ServerInfo(
+        imapHost: "imap.gmail.com", imapPort: 993, smtpHost: "smtp.gmail.com", smtpPort: 465)
+
+    /// See `MailService.googleServers()`.
+    ///
+    /// - Returns: Gmail's servers.
+    func googleServers() -> ServerInfo {
+        record("googleServers") { Self.googleServerInfo }
     }
 
     /// See `MailService.guessServers(email:)`.
@@ -863,6 +915,7 @@ final class FakeMailService: MailService, @unchecked Sendable {
     /// See `MailService.checkLogin(servers:email:secret:auth:)`; fake, no network.
     func checkLogin(servers: ServerInfo, email: String, secret: String, auth: AuthMethod) throws {
         try recordThrowing("checkLogin") {
+            checkedServers.append(servers)
             receivedPasswords.append(secret)
             checkedAuth.append(auth)
             if let loginError {
@@ -876,6 +929,7 @@ final class FakeMailService: MailService, @unchecked Sendable {
     /// - Returns: The new or existing account id.
     func addAccount(email: String, displayName: String, servers: ServerInfo, auth: AuthMethod) throws -> Int64 {
         record("addAccount") {
+            addedServers.append(servers)
             if let existing = accountList.firstIndex(where: { $0.email == email }) {
                 accountList[existing].displayName = displayName
                 accountList[existing].auth = auth
@@ -918,7 +972,7 @@ final class FakeMailService: MailService, @unchecked Sendable {
     /// - Returns: The scripted refresh token.
     func signInWithGoogle(loginHint: String, opener: UrlOpener) throws -> String {
         let delay: TimeInterval = locked {
-            calls.append("signInWithGoogle")
+            callLog.append("signInWithGoogle")
             if Thread.isMainThread {
                 mainThreadCalls += 1
             }
@@ -1082,7 +1136,7 @@ final class FakeMailService: MailService, @unchecked Sendable {
     /// - Returns: What `body` returned.
     private func record<T>(_ name: String, _ body: () -> T) -> T {
         locked {
-            calls.append(name)
+            callLog.append(name)
             if Thread.isMainThread {
                 mainThreadCalls += 1
             }
@@ -1099,7 +1153,7 @@ final class FakeMailService: MailService, @unchecked Sendable {
     /// - Throws: What `body` threw.
     private func recordThrowing<T>(_ name: String, _ body: () throws -> T) throws -> T {
         try locked {
-            calls.append(name)
+            callLog.append(name)
             if Thread.isMainThread {
                 mainThreadCalls += 1
             }

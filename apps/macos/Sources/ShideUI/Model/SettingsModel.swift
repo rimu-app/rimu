@@ -11,8 +11,8 @@ public enum SettingsPane: CaseIterable, Hashable, Sendable {
     case appearance
     /// Notifications: previews, dock badge, per account.
     case notifications
-    /// Content policy: listed, not built.
-    case contentPolicy
+    /// Remote content: the senders whose remote content always loads.
+    case remoteContent
 
     /// The sidebar label and pane title.
     public var title: String {
@@ -21,7 +21,7 @@ public enum SettingsPane: CaseIterable, Hashable, Sendable {
         case .shortcuts: return "Shortcuts"
         case .appearance: return "Appearance"
         case .notifications: return "Notifications"
-        case .contentPolicy: return "Content policy"
+        case .remoteContent: return "Remote content"
         }
     }
 
@@ -32,25 +32,15 @@ public enum SettingsPane: CaseIterable, Hashable, Sendable {
         case .shortcuts: return .keyboard
         case .appearance: return .sun
         case .notifications: return .bell
-        case .contentPolicy: return .shield
-        }
-    }
-
-    /// Whether the pane is built (Content policy shows "Later").
-    public var isSelectable: Bool {
-        switch self {
-        case .accounts, .shortcuts, .appearance, .notifications:
-            return true
-        case .contentPolicy:
-            return false
+        case .remoteContent: return .shield
         }
     }
 
     /// The pane for a `SHIDE_SNAPSHOT_SETTINGS` value.
     ///
-    /// - Parameter snapshotName: "accounts", "shortcuts", "appearance" or "notifications".
+    /// - Parameter snapshotName: A pane title in any case ("accounts", "remote content").
     public init?(snapshotName: String) {
-        guard let pane = Self.allCases.first(where: { $0.isSelectable && $0.title.lowercased() == snapshotName.lowercased() }) else {
+        guard let pane = Self.allCases.first(where: { $0.title.lowercased() == snapshotName.lowercased() }) else {
             return nil
         }
         self = pane
@@ -100,13 +90,10 @@ public final class SettingsModel {
     /// Create the model (Accounts selected).
     public init() {}
 
-    /// Select a pane; panes that are not built are ignored.
+    /// Select a pane.
     ///
     /// - Parameter pane: The pane.
     public func select(_ pane: SettingsPane) {
-        guard pane.isSelectable else {
-            return
-        }
         self.pane = pane
     }
 

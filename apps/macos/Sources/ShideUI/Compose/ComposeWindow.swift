@@ -2,7 +2,7 @@ import ShideCore
 import SwiftUI
 
 /// One compose window, after the Figma "Compose" frame: a 52 pt title bar
-/// (traffic lights, centred subject, the more button), the fields, the
+/// (traffic lights, centred subject), the fields, the
 /// Markdown source (beside the live preview while Preview is on), and the
 /// bottom bar with the Preview, Zen and Send buttons. In Zen mode
 /// only a centred column with the subject and the text remains, with a faint
@@ -36,7 +36,7 @@ struct ComposeWindow: View {
         VStack(spacing: 0) {
             ComposeTitleBar(model: model)
             if model.isZen {
-                ZenComposeView(model: model)
+                ZenComposeView(model: model, onFileDragChange: { isFileDragOver = $0 })
             } else {
                 ComposeFields(model: model, focus: $focus)
                     .zIndex(1)
@@ -50,6 +50,14 @@ struct ComposeWindow: View {
         }
         .background(Palette.surface)
         .ignoresSafeArea(.container, edges: .top)
+        .overlay {
+            // Zen: the drop highlight covers the whole window, inset 24.
+            if model.isZen && isFileDragOver {
+                ComposeDropHighlight()
+                    .padding(24)
+                    .allowsHitTesting(false)
+            }
+        }
         .frame(minWidth: 640, minHeight: 420)
         .navigationTitle(model.title)
         .background(WindowReader { window in
@@ -194,14 +202,14 @@ struct ComposePane<Content: View>: View {
     }
 }
 
-/// The compose title bar: 52 high, bg/window, a bottom hairline, padding 18
-/// left (the traffic lights) and 12 right; the subject centred (Headline)
-/// and the more button at right, whose menu holds Discard Draft.
+/// The compose title bar (Figma 13:1076): 52 high, bg/window, a bottom
+/// hairline; the traffic lights (drawn by the system) and the subject
+/// centred (Headline).
 struct ComposeTitleBar: View {
     /// The draft.
     let model: ComposeModel
 
-    /// Lights space, title, the more button.
+    /// The lights' space and the centred title.
     var body: some View {
         ZStack {
             Text(model.title)
@@ -209,26 +217,8 @@ struct ComposeTitleBar: View {
                 .foregroundStyle(Palette.textPrimary)
                 .lineLimit(1)
                 .padding(.horizontal, 120)
-            HStack(spacing: 0) {
-                Spacer()
-                Menu {
-                    Button("Discard Draft") {
-                        model.isConfirmingDiscard = true
-                    }
-                } label: {
-                    IconView(.more)
-                        .frame(width: 28, height: 28)
-                        .contentShape(Rectangle())
-                }
-                .menuStyle(.button)
-                .buttonStyle(.plain)
-                .menuIndicator(.hidden)
-                .fixedSize()
-                .accessibilityLabel("More")
-            }
-            .padding(.leading, 18)
-            .padding(.trailing, 12)
         }
+        .frame(maxWidth: .infinity)
         .frame(height: 52)
         .background(Palette.window)
         .overlay(alignment: .bottom) {
@@ -238,8 +228,9 @@ struct ComposeTitleBar: View {
 }
 
 /// The compose bottom bar: 50 high, padding 10/16/12/16, 4 pt gap; attach,
-/// image and Markdown icon buttons, a hint (or the send error), then the
-/// Preview toggle, Zen and Send, each labelled with its shortcut.
+/// image and Markdown icon buttons and Discard draft (trash, with its
+/// confirmation), a hint (or the send error), then the Preview toggle, Zen
+/// and Send, each labelled with its shortcut.
 struct ComposeBottomBar: View {
     /// The draft.
     let model: ComposeModel
@@ -260,6 +251,9 @@ struct ComposeBottomBar: View {
             IconView(.markdown)
                 .padding(6)
                 .help("Write in Markdown; ⌘P shows the preview")
+            IconButton(icon: .trash, title: "Discard Draft", tooltip: "Discard this draft") {
+                model.isConfirmingDiscard = true
+            }
             Text(hint.text)
                 .font(Typography.caption)
                 .tracking(Typography.captionTracking)
@@ -309,6 +303,8 @@ struct ComposeBottomBar: View {
 struct ZenComposeView: View {
     /// The draft.
     let model: ComposeModel
+    /// Told whether a file drag is over the text (the window shows the drop highlight).
+    var onFileDragChange: (@MainActor (Bool) -> Void)?
 
     /// Column and footer.
     var body: some View {
@@ -328,7 +324,8 @@ struct ZenComposeView: View {
                     onPasteImage: { model.addInlineImage($0) },
                     onDropFiles: { inline, attach in
                         Task { await model.drop(inline: inline, attach: attach) }
-                    }
+                    },
+                    onFileDragChange: onFileDragChange
                 ) { model.setMarkdown($0) }
             }
             .frame(maxWidth: 640)

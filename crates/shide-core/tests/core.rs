@@ -412,3 +412,20 @@ Date: Mon, 16 Nov 2026 10:00:00 +0000\r\nMIME-Version: 1.0\r\nContent-Type: mult
     );
     assert!(String::from_utf8_lossy(&forward.attachments[0].data).contains("line one"));
 }
+
+#[test]
+fn forwarding_carries_inline_images_the_text_refers_to() {
+    let (_dir, core, inbox, ..) = fixture();
+    let mail = b"Message-ID: <fi@x>\r\nFrom: anna@example.com\r\nSubject: Chart\r\nMIME-Version: 1.0\r\n\
+Content-Type: multipart/related; boundary=\"b\"\r\n\r\n\
+--b\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nLook: ![chart](cid:chart.png)\r\n\
+--b\r\nContent-Type: image/png\r\nContent-ID: <chart.png>\r\nContent-Disposition: inline\r\n\
+Content-Transfer-Encoding: base64\r\n\r\niVBORw0KGgo=\r\n\
+--b--\r\n";
+    let doc = core.ingest(&at(inbox, 71, Flags::default()), mail).unwrap().doc_id;
+    let forward = core.forward_draft(doc).unwrap();
+    assert!(forward.markdown.contains("![chart](cid:chart.png)"), "{}", forward.markdown);
+    let inline: Vec<_> = forward.attachments.iter().filter(|a| a.inline_cid.is_some()).collect();
+    assert_eq!(inline.len(), 1, "{:?}", forward.attachments.iter().map(|a| &a.filename).collect::<Vec<_>>());
+    assert_eq!((inline[0].inline_cid.as_deref(), inline[0].mime.as_str()), (Some("chart.png"), "image/png"));
+}

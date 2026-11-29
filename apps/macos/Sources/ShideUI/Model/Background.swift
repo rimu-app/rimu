@@ -14,4 +14,16 @@ public enum Background {
             }
         }
     }
+
+    /// Run blocking work that cannot fail on a global queue and wait for it.
+    ///
+    /// - Parameter work: The blocking work, typically one `MailService` call.
+    /// - Returns: What `work` returned.
+    public static func value<T: Sendable>(_ work: @escaping @Sendable () -> T) async -> T {
+        await withCheckedContinuation { (continuation: CheckedContinuation<T, Never>) in
+            DispatchQueue.global(qos: .userInitiated).async {
+                continuation.resume(returning: work())
+            }
+        }
+    }
 }

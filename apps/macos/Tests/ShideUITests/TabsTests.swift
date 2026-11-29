@@ -152,7 +152,7 @@ final class TabsTests: XCTestCase {
         XCTAssertEqual(model.toolbarTitle, "Work · Inbox")
         XCTAssertTrue(model.tabs.select(number: 3))
         XCTAssertTrue(model.tabs.active === tabs[1])
-        XCTAssertFalse(model.tabs.select(number: 9))
+        XCTAssertFalse(model.tabs.select(number: 6), "no sixth tab")
         XCTAssertTrue(model.tabs.active === tabs[1])
 
         XCTAssertTrue(model.tabs.closeActive())

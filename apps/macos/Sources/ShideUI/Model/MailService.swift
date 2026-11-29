@@ -300,6 +300,12 @@ public protocol MailService: AnyObject, Sendable {
     /// - Returns: The guessed servers.
     func guessServers(email: String) -> ServerInfo
 
+    /// Gmail's servers, for every account that signs in with Google
+    /// (gmail.com and Google Workspace domains alike).
+    ///
+    /// - Returns: The servers.
+    func googleServers() -> ServerInfo
+
     /// Check that servers accept an address and secret; stores nothing.
     ///
     /// - Parameters:
@@ -320,6 +326,21 @@ public protocol MailService: AnyObject, Sendable {
     /// - Returns: The account id.
     /// - Throws: `ShideError` on failure.
     func addAccount(email: String, displayName: String, servers: ServerInfo, auth: AuthMethod) throws -> Int64
+
+    /// A forward draft of a message: no recipients, a "Fwd:" subject, a
+    /// "Forwarded message" block with the original text, and the original's
+    /// regular attachments.
+    ///
+    /// - Parameter messageId: The message.
+    /// - Returns: The draft.
+    /// - Throws: `ShideError.NotFound` when the message is gone.
+    func forwardDraft(messageId: UInt64) throws -> DraftInfo
+
+    /// The senders whose remote content always loads.
+    ///
+    /// - Returns: Lower-cased addresses, sorted.
+    /// - Throws: `ShideError` when the store fails.
+    func remoteSenders() throws -> [String]
 
     /// Change an account's display name and signature.
     ///

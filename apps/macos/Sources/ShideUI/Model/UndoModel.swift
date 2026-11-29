@@ -19,6 +19,9 @@ public struct UndoOffer: Equatable, Sendable {
         case flag(Actions, messageID: UInt64)
         /// A message was queued for sending; undone with `cancelSend(outboxId:)`.
         case send(outboxID: Int64, draftID: UUID)
+        /// A sender's always-load rule was removed (Settings › Remote content);
+        /// undone by setting it again.
+        case remoteSender(address: String)
     }
 
     /// Distinguishes offers that look alike, so an old timer never hides a new offer.
@@ -44,7 +47,7 @@ public struct UndoOffer: Equatable, Sendable {
         switch kind {
         case .move(_, let messageID), .flag(_, let messageID):
             return messageID
-        case .send:
+        case .send, .remoteSender:
             return nil
         }
     }

@@ -238,6 +238,17 @@ public final class ReaderModel {
         }
         let service: MailService = self.service
         try await Background.run { try service.setRemoteSender(address: sender, always: always) }
+        await senderRuleChanged(sender, always: always)
+    }
+
+    /// Render again the shown messages from a sender whose remote content
+    /// rule changed (here, or in Settings › Remote content). When the rule
+    /// was removed, a "load once" of those messages is forgotten too.
+    ///
+    /// - Parameters:
+    ///   - sender: The sender's lower-cased address.
+    ///   - always: Whether the sender's remote content now always loads.
+    public func senderRuleChanged(_ sender: String, always: Bool) async {
         let affected: [UInt64] = state.messages.filter { renderedSender(of: $0.id) == sender }.map(\.id)
         for message in affected {
             if !always {

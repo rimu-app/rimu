@@ -12,18 +12,18 @@ import XCTest
 final class SettingsTests: XCTestCase {
     // MARK: Panes
 
-    /// Accounts is selected first; Content policy cannot be selected.
+    /// Accounts is selected first; every pane, Remote content included, can be selected.
     func testPaneSelection() {
         let settings: SettingsModel = SettingsModel()
         XCTAssertEqual(settings.pane, .accounts)
         settings.select(.shortcuts)
         XCTAssertEqual(settings.pane, .shortcuts)
-        settings.select(.contentPolicy)
-        XCTAssertEqual(settings.pane, .shortcuts, "not built")
-        XCTAssertEqual(SettingsPane.allCases.map(\.title), ["Accounts", "Shortcuts", "Appearance", "Notifications", "Content policy"])
+        settings.select(.remoteContent)
+        XCTAssertEqual(settings.pane, .remoteContent)
+        XCTAssertEqual(SettingsPane.allCases.map(\.title), ["Accounts", "Shortcuts", "Appearance", "Notifications", "Remote content"])
         XCTAssertEqual(SettingsPane.allCases.map(\.icon), [.mail, .keyboard, .sun, .bell, .shield])
-        XCTAssertEqual(SettingsPane.allCases.filter(\.isSelectable), [.accounts, .shortcuts, .appearance, .notifications])
         XCTAssertEqual(SettingsPane(snapshotName: "appearance"), .appearance)
+        XCTAssertEqual(SettingsPane(snapshotName: "remote content"), .remoteContent)
         XCTAssertNil(SettingsPane(snapshotName: "nope"))
     }
 

@@ -1,7 +1,7 @@
 //! Starting a reply or a forward: who it goes to, its subject and the
 //! original's text.
 
-use shide_mime::{attachment_data, no_extract, parse_message, OutgoingAttachment};
+use shide_mime::{attachment_data, inline_part, no_extract, parse_message, OutgoingAttachment};
 use shide_model::{Address, DocId};
 
 use crate::compose::Draft;
@@ -56,7 +56,9 @@ impl Core {
     /// `Fwd: ` prefix, and a body that starts with two empty lines followed
     /// by a "Forwarded message" block (sender, date, subject, recipients)
     /// and the original text, unquoted. The original's regular attachments
-    /// are attached again; inline images are not carried over. A forward
+    /// are attached again, and so are the inline images its text refers to
+    /// as `cid:` Markdown images; inline images that only the HTML part
+    /// shows are not carried over. A forward
     /// starts its own conversation. Returns the draft, ready to edit and pass
     /// to [`Core::send`].
     pub fn forward_draft(&self, doc_id: DocId) -> Result<Draft> {
@@ -64,7 +66,7 @@ impl Core {
         let raw = self.store().raw_message(doc_id)?;
         let parsed = parse_message(&raw, &no_extract).ok_or(CoreError::NotAMessage)?;
         let regular = parsed.attachments.iter().filter(|attachment| !attachment.inline).count();
-        let attachments = (0..regular)
+        let mut attachments: Vec<OutgoingAttachment> = (0..regular)
             .filter_map(|index| attachment_data(&raw, index))
             .map(|file| OutgoingAttachment {
                 filename: file.filename,
@@ -73,6 +75,18 @@ impl Core {
                 inline_cid: None,
             })
             .collect();
+        // Images the text itself refers to (`![alt](cid:<id>)`, as mail
+        // written in Markdown has them) travel as inline images again.
+        for content_id in cid_references(&parsed.body_text) {
+            if let Some(part) = inline_part(&raw, &content_id) {
+                attachments.push(OutgoingAttachment {
+                    filename: content_id.clone(),
+                    mime: part.mime,
+                    data: part.data,
+                    inline_cid: Some(content_id),
+                });
+            }
+        }
         Ok(Draft {
             account: account_id,
             to: Vec::new(),
@@ -87,6 +101,23 @@ impl Core {
             attachments,
         })
     }
+}
+
+/// The content ids of the Markdown images in a text: every `](cid:<id>)`,
+/// once each, in order of appearance.
+fn cid_references(text: &str) -> Vec<String> {
+    let mut ids: Vec<String> = Vec::new();
+    let mut rest = text;
+    while let Some(start) = rest.find("](cid:") {
+        rest = &rest[start + 6..];
+        let end = rest.find(')').unwrap_or(rest.len());
+        let id = rest[..end].trim().to_string();
+        if !id.is_empty() && !ids.contains(&id) {
+            ids.push(id);
+        }
+        rest = &rest[end..];
+    }
+    ids
 }
 
 /// The subject of a forward.
@@ -202,6 +233,10 @@ mod tests {
         assert_eq!(forward_subject("Lunch"), "Fwd: Lunch");
         assert_eq!(forward_subject(" FW: Lunch"), "FW: Lunch");
         assert_eq!(forward_subject("fwd: Lunch"), "fwd: Lunch");
+        assert_eq!(
+            cid_references("a ![x](cid:one.png) b ![y](cid:two) ![x](cid:one.png) [l](https://x)"),
+            ["one.png", "two"]
+        );
         assert_eq!(utc_date(1_794_823_200), "16 Nov 2026 10:00 UTC");
         assert_eq!(utc_date(0), "1 Jan 1970 00:00 UTC");
         assert_eq!(utc_date(951_782_399), "28 Feb 2000 23:59 UTC");

@@ -75,12 +75,8 @@ extension OnboardingModel {
             phase = .failed(OnboardingError.classify(error, auth: .google))
             return nil
         }
-        let address: String = hint
-        let servers: ServerInfo? = try? await Background.run { service.guessServers(email: address) }
-        guard let servers else {
-            phase = .failed(.other("Could not find Gmail's servers."))
-            return nil
-        }
+        // Every Google sign-in account uses Gmail's servers, Workspace domains included.
+        let servers: ServerInfo = await Background.value { service.googleServers() }
         return await finish(secret: token, auth: .google, servers: servers)
     }
 

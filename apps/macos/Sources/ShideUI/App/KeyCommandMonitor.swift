@@ -18,6 +18,8 @@ final class KeyCommandMonitor {
     weak var window: NSWindow?
     /// While this returns `true` (the command palette is open) keys are left alone.
     var isSuspended: (@MainActor () -> Bool)?
+    /// The pending `g` of a "Go to Inbox" sequence.
+    private var sequence: KeySequence = KeySequence()
     /// The characters AppKit reports for Arrow Down (`NSDownArrowFunctionKey`).
     static let downArrow: String = "\u{F701}"
 
@@ -59,11 +61,27 @@ final class KeyCommandMonitor {
                 {
                     return threadKey(key)
                 }
-                guard let command: MailCommand = KeyCommandMonitor.command(for: event) else {
+                let typing: Bool = window.firstResponder is NSTextView
+                if typing {
+                    guard let command: MailCommand = KeyCommandMonitor.command(for: event) else {
+                        return false
+                    }
+                    perform(command)
+                    return true
+                }
+                let commandLike: Bool = !modifiers.isDisjoint(with: [.command, .control, .option])
+                guard let monitor = self else {
                     return false
                 }
-                perform(command)
-                return true
+                switch monitor.sequence.resolve(characters: event.characters ?? "", hasCommandLikeModifier: commandLike, now: Date()) {
+                case .command(let command):
+                    perform(command)
+                    return true
+                case .pending:
+                    return true
+                case .passThrough:
+                    return false
+                }
             }
             return handled ? nil : event
         }

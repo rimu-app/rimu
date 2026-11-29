@@ -1,15 +1,11 @@
 import SwiftUI
 
 /// The Appearance pane (Figma 16:1856): the theme, a divider, then the
-/// list options, the dock badge and the density note, 20 apart like every
-/// panel child.
+/// list options and the density note, 20 apart like every panel child. The
+/// dock badge lives in the Notifications pane.
 struct AppearancePane: View {
-    /// The window model (dock badge refresh).
-    let model: AppModel
     /// Theme and list options.
     @Bindable var appearance: AppearanceSettings
-    /// The dock badge preference (shared with the Notifications pane).
-    @Bindable var notifications: NotificationSettings
 
     /// The pane.
     var body: some View {
@@ -29,15 +25,6 @@ struct AppearancePane: View {
                 title: "Show snippets in the list", caption: "Two lines of preview under each subject",
                 isOn: $appearance.showsSnippets)
             SettingsRow(title: "Group by day", caption: "Today, Yesterday, then dates", isOn: $appearance.groupsByDay)
-            SettingsRow(
-                title: "Unread count in the dock", caption: "Off keeps the dock quiet",
-                isOn: Binding(
-                    get: { notifications.showsDockBadge },
-                    set: { value in
-                        notifications.showsDockBadge = value
-                        model.refreshBadge()
-                    }
-                ))
             SettingsNote(title: "Density", caption: "Comfortable and compact arrive with themes")
                 .opacity(0.5)
         }

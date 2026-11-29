@@ -147,9 +147,9 @@ struct AccountRow: View {
     }
 }
 
-/// The selected account's details, 12 apart: the name as a header, Display
-/// name and Email, the signature, new-mail notifications, then Sign in again
-/// and Remove account….
+/// The selected account's details, 12 apart (Figma 16:1629): the name as a
+/// header, Display name and Email, the signature, then Sign in again and
+/// Remove account…. Notifications per account live in the Notifications pane.
 struct AccountDetails: View {
     /// The window model.
     let model: AppModel
@@ -193,17 +193,6 @@ struct AccountDetails: View {
                     .background(Palette.surface, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Palette.borderStrong, lineWidth: 1))
             }
-            SettingsRow(
-                title: "New-mail notifications",
-                caption: "Banner and dock badge for this account",
-                isOn: Binding(
-                    get: { model.notificationSettings.notifies(editor.accountID) },
-                    set: { value in
-                        let id: Int64 = editor.accountID
-                        Task { await model.setNotifications(value, for: id) }
-                    }
-                )
-            )
             HStack(spacing: 8) {
                 ShideButton(title: "Sign in again", kind: .secondary) {
                     model.beginSignInFix(for: editor.accountID)

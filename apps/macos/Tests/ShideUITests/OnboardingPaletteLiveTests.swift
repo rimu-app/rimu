@@ -311,7 +311,7 @@ final class OnboardingPaletteLiveTests: XCTestCase {
         let archive: PaletteEntry? = model.palette.entries.first { $0.action == .command(.archive) }
         XCTAssertEqual(archive?.disabledReason, "Open a message first")
         let forward: PaletteEntry? = model.palette.entries.first { $0.action == .command(.forward) }
-        XCTAssertEqual(forward?.disabledReason, AppModel.forwardNotBuilt)
+        XCTAssertEqual(forward?.disabledReason, "Open a message first")
 
         await model.open(2)
         model.openPalette()

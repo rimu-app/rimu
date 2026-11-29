@@ -200,15 +200,18 @@ final class DesignGapTests: XCTestCase {
         XCTAssertEqual(
             groups.flatMap(\.rows).map(\.label),
             [
-                "Next / previous conversation", "Expand / collapse conversation", "Next / previous message", "Open in a new tab",
-                "Switch tab", "Close tab", "Search", "From search to results", "Command palette",
+                "Next / previous conversation", "Expand / collapse conversation", "Next / previous message", "Open conversation",
+                "Open in a new tab", "Switch tab", "Close tab", "Go to Inbox", "Search", "From search to results",
+                "Command palette",
                 "Archive", "Delete", "Reply / reply all / forward", "Compose", "Star", "Undo",
                 "Send", "Preview", "Zen mode",
             ])
         XCTAssertEqual(groups[0].rows[0].keys, ["j", "k", "↓", "↑"])
-        XCTAssertEqual(groups[0].rows[3].keys, ["⇧ O"])
-        XCTAssertEqual(groups[0].rows[4].keys, ["⌘1–9"])
-        XCTAssertEqual(groups[1].rows.last?.keys, ["⌘Z"])
+        XCTAssertEqual(groups[0].rows[3].keys, ["o"])
+        XCTAssertEqual(groups[0].rows[4].keys, ["⇧ O"])
+        XCTAssertEqual(groups[0].rows[5].keys, ["⌘1–9"])
+        XCTAssertEqual(groups[0].rows[7].keys, ["g", "i"])
+        XCTAssertEqual(groups[1].rows.last?.keys, ["z", "⌘Z"])
         XCTAssertEqual(groups[2].rows.map(\.keys), [["⌘ Enter"], ["⌘ P"], ["⌘ ."]])
         for row in groups.flatMap(\.rows) {
             XCTAssertTrue(ShortcutTable.isBound(row), row.label)

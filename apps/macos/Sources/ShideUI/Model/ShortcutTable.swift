@@ -5,6 +5,8 @@ import SwiftUI
 public enum ShortcutCheck: Sendable {
     /// A single key in the main window (`KeyboardMap`).
     case plain(characters: String, command: MailCommand)
+    /// Two keys in a row in the main window (`KeySequence`).
+    case sequence(first: String, second: String, command: MailCommand)
     /// An arrow key in the message list (`MessageListKeys`).
     case listKey(KeyEquivalent, command: MailCommand)
     /// Right or Left in the main window (`KeyCommandMonitor.threadKey`).
@@ -38,9 +40,8 @@ public struct ShortcutGroup: Sendable {
 }
 
 /// The Settings shortcut table, as the Figma "Shortcuts" frame (16:1731) has
-/// it, leaving out the rows and key caps the app does not implement ("Open
-/// conversation" o, "Go to Inbox" g i, z for undo). `isBound` checks every
-/// row against the real key handling, so the table cannot drift from it.
+/// it. `isBound` checks every row against the real key handling, so the
+/// table cannot drift from it.
 public enum ShortcutTable {
     /// The groups, in order.
     public static let groups: [ShortcutGroup] = [
@@ -57,11 +58,14 @@ public enum ShortcutTable {
             ShortcutRow(
                 label: "Next / previous message", keys: ["n", "p"],
                 checks: [.plain(characters: "n", command: .nextInThread), .plain(characters: "p", command: .previousInThread)]),
+            ShortcutRow(label: "Open conversation", keys: ["o"], checks: [.plain(characters: "o", command: .openConversation)]),
             ShortcutRow(label: "Open in a new tab", keys: ["⇧ O"], checks: [.plain(characters: "O", command: .openInNewTab)]),
             ShortcutRow(
                 label: "Switch tab", keys: ["⌘1–9"],
                 checks: [.tab(characters: "1", key: .select(1)), .tab(characters: "9", key: .select(9))]),
             ShortcutRow(label: "Close tab", keys: ["⌘W"], checks: [.tab(characters: "w", key: .close)]),
+            ShortcutRow(
+                label: "Go to Inbox", keys: ["g", "i"], checks: [.sequence(first: "g", second: "i", command: .goToInbox)]),
             ShortcutRow(label: "Search", keys: ["/"], checks: [.plain(characters: "/", command: .focusSearch)]),
             ShortcutRow(label: "From search to results", keys: ["↓"], checks: [.leaveSearch]),
             ShortcutRow(label: "Command palette", keys: ["⌘K"], checks: [.menu(.openCommandPalette, "k")]),
@@ -77,7 +81,8 @@ public enum ShortcutTable {
                 ]),
             ShortcutRow(label: "Compose", keys: ["c"], checks: [.plain(characters: "c", command: .compose)]),
             ShortcutRow(label: "Star", keys: ["s"], checks: [.plain(characters: "s", command: .toggleStar)]),
-            ShortcutRow(label: "Undo", keys: ["⌘Z"], checks: [.menu(.undo, "z")]),
+            ShortcutRow(
+                label: "Undo", keys: ["z", "⌘Z"], checks: [.plain(characters: "z", command: .undo), .menu(.undo, "z")]),
         ]),
         ShortcutGroup(title: "Write", rows: [
             ShortcutRow(label: "Send", keys: ["⌘ Enter"], checks: [.compose(keyCode: 36, characters: "\r", key: .send)]),
@@ -105,6 +110,11 @@ public enum ShortcutTable {
         switch check {
         case .plain(let characters, let command):
             return KeyboardMap.command(characters: characters, hasCommandLikeModifier: false) == command
+        case .sequence(let first, let second, let command):
+            var sequence: KeySequence = KeySequence()
+            let now: Date = Date()
+            return sequence.resolve(characters: first, hasCommandLikeModifier: false, now: now) == .pending
+                && sequence.resolve(characters: second, hasCommandLikeModifier: false, now: now) == .command(command)
         case .listKey(let key, let command):
             return MessageListKeys.command(for: key) == command
         case .thread(let characters, let key):

@@ -81,19 +81,18 @@ public struct SettingsView: View {
         case .shortcuts:
             ShortcutsPane()
         case .appearance:
-            AppearancePane(model: model, appearance: model.appearance, notifications: model.notificationSettings)
+            AppearancePane(appearance: model.appearance)
         case .notifications:
             NotificationsPane(model: model, settings: model.notificationSettings)
-        case .contentPolicy:
-            // Not selectable; the model never selects it.
-            EmptyView()
+        case .remoteContent:
+            RemoteContentPane(model: model, senders: model.remoteSenders)
         }
     }
 }
 
 /// The Settings sidebar: 212 wide, bg/sidebar, a 1 pt right border/subtle,
 /// padding 8 at the sides, items 1 apart under a 52 pt row for the traffic
-/// lights. Content policy shows "Later" and cannot be selected.
+/// lights.
 struct SettingsSidebar: View {
     /// The pane selection.
     let settings: SettingsModel
@@ -119,27 +118,13 @@ struct SettingsSidebar: View {
     /// One pane's sidebar item.
     ///
     /// - Parameter pane: The pane.
-    /// - Returns: The item; a pane that is not built carries "Later" and is disabled.
-    @ViewBuilder
+    /// - Returns: The item.
     private func item(_ pane: SettingsPane) -> some View {
-        let row = SidebarItem(
+        SidebarItem(
             title: pane.title, count: 0, isSelected: settings.pane == pane, tooltip: pane.title,
             action: { settings.select(pane) },
             leading: { IconView(pane.icon) }
         )
-        if pane.isSelectable {
-            row
-        } else {
-            row
-                .overlay(alignment: .trailing) {
-                    Text("Later")
-                        .font(Typography.caption)
-                        .tracking(Typography.captionTracking)
-                        .foregroundStyle(Palette.textTertiary)
-                        .padding(.trailing, 8)
-                }
-                .disabled(true)
-        }
     }
 }
 

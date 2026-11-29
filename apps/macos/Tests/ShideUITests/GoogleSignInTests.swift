@@ -105,6 +105,24 @@ final class GoogleSignInTests: XCTestCase {
         XCTAssertEqual(rig.service.mainThreadCalls, 0)
     }
 
+    /// A Google Workspace address on its own domain gets Gmail's servers, not a
+    /// guess from the domain (which would not resolve).
+    func testWorkspaceDomainUsesGoogleServers() async throws {
+        let rig: Rig = await makeRig { service, _ in service.scriptGoogle([.success(token)]) }
+        let onboarding: OnboardingModel = try await chooseGmail(rig)
+        onboarding.name = "Someone"
+        onboarding.setEmail("someone@workspace.example")
+        let guessesBefore: Int = rig.service.calls.filter { $0 == "guessServers" }.count
+
+        let id: Int64? = await onboarding.continueWithGoogle()
+
+        XCTAssertNotNil(id)
+        XCTAssertEqual(rig.service.calls.filter { $0 == "guessServers" }.count, guessesBefore, "no guess for Google sign-in")
+        XCTAssertEqual(rig.service.checkedServers.last, FakeMailService.googleServerInfo)
+        XCTAssertEqual(rig.service.addedServers.last, FakeMailService.googleServerInfo)
+        XCTAssertEqual(rig.model.sidebar.accounts.first?.email, "someone@workspace.example")
+    }
+
     /// A failure after sign-in keeps no token and shows none.
     func testTokenNotKeptAfterFailure() async throws {
         let rig: Rig = await makeRig { service, _ in service.scriptGoogle([.success(token)]) }

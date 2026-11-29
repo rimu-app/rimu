@@ -53,12 +53,17 @@ public final class TabsModel {
         active = nil
     }
 
-    /// Show the tab with a Cmd-number: 1 is the mailbox, 2 the first mail tab, and so on.
+    /// Show the tab with a Cmd-number: 1 is the mailbox, 2 the first mail tab,
+    /// up to 8; 9 is always the last tab.
     ///
     /// - Parameter number: The number pressed with Command (1–9).
     /// - Returns: `true` when such a tab exists and is now shown.
     @discardableResult
     public func select(number: Int) -> Bool {
+        if number == 9 {
+            active = tabs.last
+            return true
+        }
         if number == 1 {
             active = nil
             return true
@@ -71,12 +76,20 @@ public final class TabsModel {
         return true
     }
 
-    /// The Cmd-number of a mail tab (2 for the first), shown as "⌘2" while it is 9 or less.
+    /// The Cmd-number of a mail tab: 2 for the first up to 8, and 9 for the
+    /// last tab (⌘9 always picks it).
     ///
     /// - Parameter tab: An open tab.
-    /// - Returns: Its number, or `nil` when it is not open.
+    /// - Returns: Its number, or `nil` when it has none (or is not open).
     public func shortcutNumber(of tab: MailTab) -> Int? {
-        tabs.firstIndex { $0 === tab }.map { $0 + 2 }
+        guard let index = tabs.firstIndex(where: { $0 === tab }) else {
+            return nil
+        }
+        if index == tabs.count - 1 {
+            return 9
+        }
+        let number: Int = index + 2
+        return number <= 8 ? number : nil
     }
 
     /// Close a mail tab. When it was shown, the tab to its left is shown (the
