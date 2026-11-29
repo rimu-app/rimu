@@ -42,18 +42,17 @@ final class TabsTests: XCTestCase {
         return model
     }
 
-    /// The messages a reader shows on screen, with whether each is expanded.
+    /// The messages a reader shows, with whether each is expanded.
     ///
     /// - Parameter reader: The reader.
-    /// - Returns: Id and "+" (expanded) or "-" (collapsed), oldest first.
+    /// - Returns: Pairs of id and expanded state, oldest first.
     private func shown(_ reader: ReaderModel) -> [String] {
-        reader.visibleMessages.map { "\($0.id)\($0.isExpanded ? "+" : "-")" }
+        reader.state.messages.map { "\($0.id)\($0.isExpanded ? "+" : "-")" }
     }
 
-    /// A tab opens on the one message the mailbox tab would expand (the first
-    /// unread), with the others hidden behind "Older messages" and only that
-    /// one marked read; Show thread then shows the conversation exactly as the
-    /// mailbox tab's reading pane does. The tab has its own reader.
+    /// A tab shows a conversation exactly as the mailbox tab's reading pane
+    /// does (earlier messages collapsed, the first unread expanded and marked
+    /// read), in its own reader, leaving the mailbox tab's reader alone.
     func testTabShowsTheSameThreadViewAsTheMailboxTab() async throws {
         let mailboxService: FakeMailService = makeService()
         let mailbox: AppModel = await makeModel(mailboxService)
@@ -68,12 +67,8 @@ final class TabsTests: XCTestCase {
         let tab: MailTab = try XCTUnwrap(model.tabs.active)
         XCTAssertEqual(model.tabs.tabs.count, 1)
         XCTAssertTrue(model.tabs.showsTabBar)
-        XCTAssertEqual(shown(tab.reader), ["3+"])
-        XCTAssertEqual(tab.reader.hiddenMessages.map(\.id), [2, 1])
-        XCTAssertTrue(tab.reader.isSingleMessage)
-        XCTAssertNotNil(model.unavailableReason(.nextInThread), "one message on screen")
-        await model.perform(.nextInThread)
-        XCTAssertEqual(shown(tab.reader), ["3+"], "n does nothing before the thread is shown")
+        XCTAssertEqual(shown(tab.reader), shown(mailbox.reader))
+        XCTAssertEqual(shown(tab.reader), ["3+", "2-", "1-"])
         XCTAssertEqual(tab.reader.state.row?.id, 1)
         XCTAssertEqual(tab.title, "Subject 1")
         XCTAssertEqual(service.message(3)?.isRead, true)
@@ -81,24 +76,14 @@ final class TabsTests: XCTestCase {
         XCTAssertEqual(model.reader.state.row?.id, 4, "the mailbox tab keeps its own reader")
         XCTAssertEqual(model.toolbarTitle, "Subject 1")
         XCTAssertTrue(model.activeReader === tab.reader)
-
-        tab.reader.showThread()
-
-        XCTAssertFalse(tab.reader.isSingleMessage)
-        XCTAssertTrue(tab.reader.hiddenMessages.isEmpty)
-        XCTAssertEqual(shown(tab.reader), shown(mailbox.reader))
-        XCTAssertEqual(shown(tab.reader), ["3+", "2-", "1-"])
-        XCTAssertEqual(service.message(2)?.isRead, false, "showing the thread marks nothing")
     }
 
-    /// With the thread shown, expanding, collapsing and n/p act on the shown
-    /// tab's reader, as in the mailbox tab.
+    /// Expanding, collapsing and n/p act on the shown tab's reader, as in the mailbox tab.
     func testExpandCollapseAndStepInATab() async throws {
         let service: FakeMailService = makeService()
         let model: AppModel = await makeModel(service)
         await model.openInNewTab(1)
         let tab: MailTab = try XCTUnwrap(model.tabs.active)
-        tab.reader.showThread()
 
         await model.expandMessage(1)
         XCTAssertEqual(shown(tab.reader), ["3+", "2-", "1+"])
@@ -133,8 +118,7 @@ final class TabsTests: XCTestCase {
         XCTAssertTrue(model.tabs.active === first)
     }
 
-    /// A search hit opens on the hit alone; Show thread shows its conversation
-    /// with the hit expanded.
+    /// A search hit opens its conversation with the hit expanded.
     func testSearchHitOpensItsConversation() async throws {
         let service: FakeMailService = makeService()
         service.setSearchHits("subject", [2])
@@ -145,13 +129,10 @@ final class TabsTests: XCTestCase {
         await model.openInNewTab(2)
 
         let tab: MailTab = try XCTUnwrap(model.tabs.active)
-        XCTAssertEqual(shown(tab.reader), ["2+"])
-        XCTAssertEqual(tab.reader.hiddenMessages.map(\.id), [3, 1])
+        XCTAssertEqual(shown(tab.reader), ["3-", "2+", "1-"])
         XCTAssertEqual(tab.reader.state.row?.id, 2)
         XCTAssertEqual(service.message(2)?.isRead, true)
         XCTAssertEqual(service.message(3)?.isRead, false)
-        tab.reader.showThread()
-        XCTAssertEqual(shown(tab.reader), ["3-", "2+", "1-"])
     }
 
     /// Cmd+1 is the mailbox, Cmd+2… the mail tabs in order; numbers past the
@@ -194,7 +175,6 @@ final class TabsTests: XCTestCase {
         await model.perform(.openInNewTab)
         XCTAssertEqual(model.tabs.active?.reader.state.row?.id, 5)
         XCTAssertEqual(model.tabs.active.map { self.shown($0.reader) }, ["5+"])
-        XCTAssertEqual(model.tabs.active?.reader.hiddenMessages.count, 0, "no Older messages row")
 
         await model.select(.mailbox(id: 11))
 

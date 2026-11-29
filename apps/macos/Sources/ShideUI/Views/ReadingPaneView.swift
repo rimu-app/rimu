@@ -3,8 +3,7 @@ import SwiftUI
 
 /// The reading pane, after the Figma "Reading pane": bg/surface, padding 24
 /// top and 40 at the sides (200 in a mail tab, the same view over the tab's
-/// own reader, which first shows one message under an "Older messages" row);
-/// the thread header ("N messages" in its meta line),
+/// own reader); the thread header ("N messages" in its meta line),
 /// then the conversation in a card (radius 10, border/subtle): earlier
 /// messages as one-line rows, expanded ones with their From row, remote
 /// content note, body and attachments; then the reply buttons. Each expanded
@@ -47,27 +46,15 @@ struct ReadingPaneView: View {
                     .controlSize(.small)
                     .frame(maxWidth: .infinity, minHeight: 80)
             }
-        case .thread(let row, _):
-            let messages: [ThreadMessage] = reader.visibleMessages
-            let hidden: [MessageRow] = reader.hiddenMessages
+        case .thread(let row, let messages):
             pane(row, count: messages.count) {
-                if !hidden.isEmpty {
-                    OlderMessagesRow(summary: OlderMessagesSummary(others: hidden)) {
-                        reader.showThread()
-                    }
-                }
                 ForEach(Array(messages.enumerated()), id: \.element.id) { index, message in
                     Group {
                         if message.isExpanded {
-                            // The single message of a mail tab's first state does not collapse.
-                            ExpandedMessageView(
-                                model: model, reader: reader, message: message,
-                                onCollapse: reader.isSingleMessage
-                                    ? nil
-                                    : {
-                                        let id: UInt64 = message.id
-                                        Task { await model.toggleMessage(id) }
-                                    })
+                            ExpandedMessageView(model: model, reader: reader, message: message) {
+                                let id: UInt64 = message.id
+                                Task { await model.toggleMessage(id) }
+                            }
                         } else {
                             CollapsedMessageRow(message: message.message) {
                                 let id: UInt64 = message.id

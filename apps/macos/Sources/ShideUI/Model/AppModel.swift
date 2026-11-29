@@ -454,7 +454,7 @@ public final class AppModel {
         case .forward:
             return Self.forwardNotBuilt
         case .nextInThread, .previousInThread:
-            return activeReader.visibleMessages.count > 1 ? nil : "Open a conversation with several messages"
+            return activeReader.state.messages.count > 1 ? nil : "Open a conversation with several messages"
         case .openCommandPalette:
             return palette.isOpen ? "The palette is open" : nil
         case .addAccount:

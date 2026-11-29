@@ -75,10 +75,6 @@ public final class ReaderModel {
     public private(set) var state: ReaderState = .empty
     /// The message `n`/`p` move from and replies go to.
     public private(set) var focusedID: UInt64?
-    /// The only message shown while a mail tab is in its single-message state
-    /// (the others are summarised by the "Older messages" row); `nil` when the
-    /// whole conversation is shown, as always in the mailbox tab.
-    public private(set) var singleMessageID: UInt64?
     /// Messages the user loaded remote content for once ("Load once"), this session only.
     public private(set) var remoteAllowed: Set<UInt64> = []
     /// Whether the shown row stands for a conversation.
@@ -106,33 +102,6 @@ public final class ReaderModel {
         }
     }
 
-    /// Whether only one message of the conversation is shown (a mail tab before "Show thread").
-    public var isSingleMessage: Bool {
-        singleMessageID != nil
-    }
-
-    /// The messages on screen, oldest first: all of them, or only the single message.
-    public var visibleMessages: [ThreadMessage] {
-        guard let singleMessageID else {
-            return state.messages
-        }
-        return state.messages.filter { $0.id == singleMessageID }
-    }
-
-    /// The messages of the conversation not on screen in the single-message
-    /// state, oldest first; empty when the whole conversation is shown.
-    public var hiddenMessages: [MessageRow] {
-        guard let singleMessageID else {
-            return []
-        }
-        return state.messages.filter { $0.id != singleMessageID }.map(\.message)
-    }
-
-    /// Show the whole conversation ("Show thread"); nothing more is expanded or marked read.
-    public func showThread() {
-        singleMessageID = nil
-    }
-
     /// Header details of the focused message, once loaded.
     public var details: MessageDetailsInfo? {
         state.messages.first { $0.id == focusedID }?.details
@@ -152,16 +121,11 @@ public final class ReaderModel {
     ///   - conversation: Whether to show the row's conversation.
     ///   - target: A message of the conversation to expand (a search hit
     ///     opened with its conversation); `nil` for the default choice.
-    ///   - singleMessage: Whether to show only the expanded message (a mail
-    ///     tab's first state) until `showThread()`.
     /// - Returns: The messages expanded (to be marked read).
     @discardableResult
-    public func show(
-        _ row: MessageRow, conversation: Bool, expanding target: UInt64? = nil, singleMessage: Bool = false
-    ) async -> [MessageRow] {
+    public func show(_ row: MessageRow, conversation: Bool, expanding target: UInt64? = nil) async -> [MessageRow] {
         state = .loading(row)
         focusedID = nil
-        singleMessageID = nil
         showsConversation = conversation
         var messages: [MessageRow] = [row]
         if conversation && (row.threadCount > 1 || target != nil) {
@@ -176,7 +140,6 @@ public final class ReaderModel {
         }
         let chosen: MessageRow? = target.flatMap { id in messages.first { $0.id == id } }
         let expanded: MessageRow = chosen ?? messages.first { !$0.isRead } ?? messages[messages.count - 1]
-        singleMessageID = singleMessage ? expanded.id : nil
         state = .thread(row, messages.map { ThreadMessage(message: $0, isExpanded: false, body: .notLoaded) })
         return await expand(expanded.id)
     }
@@ -219,14 +182,13 @@ public final class ReaderModel {
     }
 
     /// Move the focus to the next or previous message of the thread (`n`/`p`),
-    /// expanding it; stops at the ends. Only the messages on screen count, so
-    /// in the single-message state it does nothing.
+    /// expanding it; stops at the ends.
     ///
     /// - Parameter delta: Steps; positive moves to newer messages.
     /// - Returns: The message if it was newly expanded.
     @discardableResult
     public func focus(by delta: Int) async -> [MessageRow] {
-        let messages: [ThreadMessage] = visibleMessages
+        let messages: [ThreadMessage] = state.messages
         guard !messages.isEmpty else {
             return []
         }
@@ -332,10 +294,6 @@ public final class ReaderModel {
         if let focusedID, !merged.contains(where: { $0.id == focusedID }) {
             self.focusedID = merged.last { $0.isExpanded }?.id
         }
-        if let singleMessageID, !merged.contains(where: { $0.id == singleMessageID }) {
-            // The single message is gone: show what is left of the conversation.
-            self.singleMessageID = nil
-        }
         state = .thread(row, merged)
     }
 
@@ -380,7 +338,6 @@ public final class ReaderModel {
     public func clear() {
         state = .empty
         focusedID = nil
-        singleMessageID = nil
     }
 
     /// Change one message of the shown thread.

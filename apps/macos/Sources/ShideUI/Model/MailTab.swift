@@ -2,10 +2,10 @@ import Foundation
 import Observation
 import ShideCore
 
-/// One mail tab: a conversation in its own reader. It opens on one message
-/// (the one the mailbox tab would expand, or the search hit) with the rest
-/// summarised by the "Older messages" row; "Show thread" then shows the
-/// conversation exactly as the mailbox tab's reading pane does.
+/// One mail tab: a conversation in its own reader, shown exactly as the
+/// mailbox tab's reading pane shows one (earlier messages collapsed, the
+/// first unread or the chosen message expanded, the same expand, collapse,
+/// `n`/`p` and mark-read behaviour).
 @MainActor
 @Observable
 public final class MailTab: Identifiable {
@@ -34,7 +34,7 @@ public final class MailTab: Identifiable {
         reader.state.row.map(MessageFormatting.subject(of:)) ?? ""
     }
 
-    /// Show the row's conversation on its single message.
+    /// Show the row's conversation.
     ///
     /// - Parameters:
     ///   - row: The list row the tab was opened from.
@@ -43,6 +43,6 @@ public final class MailTab: Identifiable {
     /// - Returns: The messages expanded, to be marked read.
     @discardableResult
     public func load(_ row: MessageRow, expanding hit: UInt64?) async -> [MessageRow] {
-        await reader.show(row, conversation: true, expanding: hit, singleMessage: true)
+        await reader.show(row, conversation: true, expanding: hit)
     }
 }

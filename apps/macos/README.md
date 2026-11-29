@@ -239,16 +239,12 @@ Tab 1 is always the mailbox (list and reading pane). `Shift+O` or a
 Cmd-click on a row opens its conversation in a new tab; opening any row of a
 conversation that already has a tab shows that tab. A mail tab is the same
 reading pane over its own reader, without the list and with 200 pt at the
-sides. It opens on one message, the one the mailbox tab would expand (the
-first unread, else the newest) or the search hit, with only that one marked
-read; when the thread has other messages, a row at the top of the card says
-"4 more messages in this thread" with their senders' avatars, their dates
-("Nov 20 – 26") and "Show thread". Show thread shows the conversation exactly
-as the mailbox tab does: earlier messages collapsed, the same expand,
-collapse, `n`/`p` and mark-read behaviour, the remote content note and the
-reply buttons. Archive and trash in a mail tab act on its conversation and
-close the tab (with undo); `j`/`k` do nothing there. The toolbar shows the
-subject. The tab bar appears under the toolbar once a mail
+sides: thread header, earlier messages collapsed, the first unread (or the
+newest) expanded, the same expand, collapse, `n`/`p` and mark-read
+behaviour, the remote content note and the reply buttons. A search hit opens
+its conversation with the hit expanded. Archive and trash in a mail tab act on
+its conversation and close the tab (with undo); `j`/`k` do nothing there. The
+toolbar shows the subject. The tab bar appears under the toolbar once a mail
 tab is open; `Cmd+1` is the mailbox, `Cmd+2`… the mail tabs, `Cmd+W` closes
 the shown mail tab (on the mailbox tab it closes the window as before).
 
