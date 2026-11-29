@@ -3,7 +3,9 @@ import SwiftUI
 
 /// One message in the list, after the Figma "Message row": 76 high, radius 8,
 /// padding 10/12, three lines 2 apart. Selected rows get bg/selected and a
-/// 2 pt accent bar on the left edge.
+/// 2 pt accent bar on the left edge. A conversation of several messages shows
+/// a 12 pt disclosure chevron after its count; clicking it expands or
+/// collapses the conversation without selecting the row.
 struct MessageRowView: View {
     /// The message.
     let row: MessageRow
@@ -11,6 +13,10 @@ struct MessageRowView: View {
     let isSelected: Bool
     /// The account's position for its dot, or `nil` to hide the dot (one account).
     let accountIndex: Int?
+    /// Whether the conversation is expanded, or `nil` for a row without children (no chevron).
+    var isExpanded: Bool?
+    /// Expands or collapses the conversation (a click on the chevron).
+    var onToggle: (() -> Void)?
 
     /// Whether the pointer is over the row.
     @State private var hovering: Bool = false
@@ -50,7 +56,8 @@ struct MessageRowView: View {
         return hovering ? Palette.hover : Color.clear
     }
 
-    /// Unread zigzag, sender, thread count, star, attachment, account dot and time.
+    /// Unread zigzag, sender, thread count, disclosure chevron, attachment,
+    /// star, account dot and time, 6 apart.
     private var topLine: some View {
         HStack(spacing: 6) {
             if !row.isRead {
@@ -70,13 +77,20 @@ struct MessageRowView: View {
                     .foregroundStyle(Palette.textTertiary)
                     .accessibilityLabel("\(row.threadCount) messages")
             }
-            if row.isStarred {
-                IconView(.star, size: 12, color: Palette.warning, facetColor: Palette.warning.opacity(0.35))
-                    .accessibilityLabel("Starred")
+            if let isExpanded {
+                IconView(isExpanded ? .chevronDown : .chevronRight, size: 12, color: Palette.textTertiary)
+                    .frame(width: 12, height: 12)
+                    .contentShape(Rectangle())
+                    .highPriorityGesture(TapGesture().onEnded { onToggle?() })
+                    .accessibilityHidden(true)
             }
             if row.hasAttachments {
                 IconView(.paperclip, size: 12, color: Palette.textTertiary)
                     .accessibilityLabel("Has attachments")
+            }
+            if row.isStarred {
+                IconView(.star, size: 12, color: Palette.warning, facetColor: Palette.warning.opacity(0.35))
+                    .accessibilityLabel("Starred")
             }
             if let accountIndex {
                 AccountDot(index: accountIndex)

@@ -14,10 +14,13 @@ public enum ListSource: Equatable, Sendable {
     case search(query: String)
 }
 
-/// The rows of the message list, loaded in windows, and the selected row.
+/// The rows of the message list, loaded in windows, the expanded
+/// conversations with their messages, and the selected row.
 ///
 /// Mailboxes and smart mailboxes list conversations (one row per thread,
-/// its newest message, `threadCount` messages); search lists messages.
+/// its newest message, `threadCount` messages); a conversation of several
+/// messages can expand to one child row per message (see `ThreadedListRows`).
+/// Search lists messages.
 @MainActor
 @Observable
 public final class MessageListModel {
@@ -30,8 +33,12 @@ public final class MessageListModel {
     public private(set) var source: ListSource = .none
     /// The loaded rows.
     public private(set) var rows: [MessageRow] = []
-    /// The selected (open) message.
-    public private(set) var selectedID: UInt64?
+    /// The selected row: a list row, or a child row of an expanded conversation.
+    public private(set) var selection: ListItem?
+    /// The expanded conversations, by thread id (kept across reloads, not saved).
+    public private(set) var expandedThreads: Set<Int64> = []
+    /// The loaded messages of expanded conversations, by thread id, oldest first.
+    public private(set) var childrenByThread: [Int64: [MessageRow]] = [:]
     /// Whether a window is being fetched.
     public private(set) var isLoading: Bool = false
     /// Whether every row has been loaded.
@@ -90,6 +97,115 @@ public final class MessageListModel {
         }
     }
 
+    /// The selected list row (a selected child's conversation row); actions act on it.
+    public var selectedID: UInt64? {
+        selection?.rowID
+    }
+
+    /// The selected child message, when a child row is selected.
+    public var selectedChildID: UInt64? {
+        switch selection {
+        case .child(_, let message):
+            return message
+        case .conversation, .none:
+            return nil
+        }
+    }
+
+    /// The visible rows: list rows and the children of expanded conversations.
+    public var visible: ThreadedListRows {
+        ThreadedListRows(rows: rows, conversations: showsConversations, expanded: expandedThreads, children: childrenByThread)
+    }
+
+    /// Whether a row shows a disclosure chevron.
+    ///
+    /// - Parameter row: The list row.
+    /// - Returns: `true` for a conversation of more than one message.
+    public func hasChildren(_ row: MessageRow) -> Bool {
+        ThreadedListRows.hasChildren(row, conversations: showsConversations)
+    }
+
+    /// Whether a list row's conversation is expanded.
+    ///
+    /// - Parameter rowID: The list row.
+    /// - Returns: `true` when expanded.
+    public func isExpanded(_ rowID: UInt64) -> Bool {
+        guard let row = rows.first(where: { $0.id == rowID }) else {
+            return false
+        }
+        return expandedThreads.contains(row.threadId)
+    }
+
+    /// The loaded messages of a list row's conversation, oldest first.
+    ///
+    /// - Parameter rowID: The list row.
+    /// - Returns: The messages; empty when not loaded.
+    public func children(of rowID: UInt64) -> [MessageRow] {
+        guard let row = rows.first(where: { $0.id == rowID }) else {
+            return []
+        }
+        return childrenByThread[row.threadId] ?? []
+    }
+
+    /// Expand a conversation and load its messages off the main thread.
+    /// Does nothing for rows without children.
+    ///
+    /// - Parameter rowID: The list row.
+    public func expand(_ rowID: UInt64) async {
+        guard let row = rows.first(where: { $0.id == rowID }), hasChildren(row) else {
+            return
+        }
+        expandedThreads.insert(row.threadId)
+        await loadChildren(of: [row.threadId])
+    }
+
+    /// Collapse a conversation; a selected child of it gives the selection to its row.
+    ///
+    /// - Parameter rowID: The list row.
+    public func collapse(_ rowID: UInt64) {
+        guard let row = rows.first(where: { $0.id == rowID }) else {
+            return
+        }
+        expandedThreads.remove(row.threadId)
+        if case .child(let selectedRow, _) = selection, selectedRow == rowID {
+            selection = .conversation(rowID)
+        }
+    }
+
+    /// Record a read state change of child messages.
+    ///
+    /// - Parameters:
+    ///   - ids: The messages.
+    ///   - read: The new state.
+    public func setChildrenRead(_ ids: [UInt64], read: Bool) {
+        let changed: Set<UInt64> = Set(ids)
+        for thread in childrenByThread.keys {
+            guard var messages = childrenByThread[thread] else {
+                continue
+            }
+            for index in messages.indices where changed.contains(messages[index].id) {
+                messages[index].isRead = read
+            }
+            childrenByThread[thread] = messages
+        }
+    }
+
+    /// Load the messages of conversations off the main thread; a failure leaves them as they were.
+    ///
+    /// - Parameter threads: The thread ids.
+    private func loadChildren(of threads: [Int64]) async {
+        let service: MailService = self.service
+        let generation: Int = self.generation
+        for thread in threads {
+            guard let messages = try? await Background.run({ try service.threadMessages(threadId: thread) }),
+                generation == self.generation, expandedThreads.contains(thread)
+            else {
+                continue
+            }
+            childrenByThread[thread] = messages
+        }
+    }
+
     /// The selected row, if loaded.
     public var selectedRow: MessageRow? {
         guard let selectedID else {
@@ -105,7 +221,9 @@ public final class MessageListModel {
         generation += 1
         self.source = source
         rows = []
-        selectedID = nil
+        selection = nil
+        expandedThreads = []
+        childrenByThread = [:]
         reachedEnd = false
         searchTotal = nil
         loadError = nil
@@ -156,7 +274,9 @@ public final class MessageListModel {
     }
 
     /// Re-fetch the loaded part of the list (at least one window, one extra row
-    /// so a restored message fits) and keep the selection when it is still there.
+    /// so a restored message fits) and keep the selection when it is still
+    /// there. Expanded conversations still listed keep their expansion and get
+    /// fresh messages; a selected child that is gone gives the selection to its row.
     public func reload() async {
         let generation: Int = self.generation
         let source: ListSource = self.source
@@ -173,7 +293,14 @@ public final class MessageListModel {
             }
             loadError = nil
             if let selectedID, !rows.contains(where: { $0.id == selectedID }) {
-                self.selectedID = nil
+                selection = nil
+            }
+            let listed: Set<Int64> = Set(rows.filter(hasChildren).map(\.threadId))
+            expandedThreads = expandedThreads.intersection(listed)
+            childrenByThread = childrenByThread.filter { expandedThreads.contains($0.key) }
+            await loadChildren(of: expandedThreads.sorted())
+            if let child = selection, case .child = child, !visible.items.contains(child) {
+                selection = .conversation(child.rowID)
             }
         } catch {
             guard generation == self.generation else {
@@ -183,28 +310,29 @@ public final class MessageListModel {
         }
     }
 
-    /// Select a row by id.
+    /// Select a list row by id.
     ///
-    /// - Parameter id: The message id, or `nil` to clear the selection.
+    /// - Parameter id: The row id, or `nil` to clear the selection.
     public func select(_ id: UInt64?) {
-        selectedID = id
+        selection = id.map(ListItem.conversation)
     }
 
-    /// The id of the row `delta` steps from the selection, clamped to the list.
+    /// Select a child row of an expanded conversation.
     ///
-    /// With no selection any step picks the first row.
+    /// - Parameters:
+    ///   - rowID: The conversation's list row.
+    ///   - messageID: The message.
+    public func selectChild(row rowID: UInt64, message messageID: UInt64) {
+        selection = .child(row: rowID, message: messageID)
+    }
+
+    /// The visible row `delta` steps from the selection (through children),
+    /// clamped to the list. With no selection any step picks the first row.
     ///
     /// - Parameter delta: Steps; positive moves down.
-    /// - Returns: The target row id, or `nil` for an empty list.
-    public func neighbour(by delta: Int) -> UInt64? {
-        guard !rows.isEmpty else {
-            return nil
-        }
-        guard let selectedID, let index = rows.firstIndex(where: { $0.id == selectedID }) else {
-            return rows[0].id
-        }
-        let target: Int = min(max(index + delta, 0), rows.count - 1)
-        return rows[target].id
+    /// - Returns: The target, or `nil` for an empty list.
+    public func neighbour(by delta: Int) -> ListItem? {
+        visible.neighbour(of: selection, by: delta)
     }
 
     /// Remove a row (after archive or trash) and pick the row that took its place.
@@ -222,7 +350,7 @@ public final class MessageListModel {
         guard wasSelected else {
             return nil
         }
-        selectedID = nil
+        selection = nil
         guard !rows.isEmpty else {
             return nil
         }

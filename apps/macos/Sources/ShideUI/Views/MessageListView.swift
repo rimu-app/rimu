@@ -69,10 +69,16 @@ struct MessageListView: View {
                     ForEach(MessageGroup.group(model.list.rows)) { group in
                         groupHeader(group.title)
                         ForEach(group.rows, id: \.id) { row in
+                            let expanded: Bool = model.list.isExpanded(row.id)
                             MessageRowView(
                                 row: row,
-                                isSelected: row.id == model.list.selectedID,
-                                accountIndex: showDots ? accountIndex(of: row) : nil
+                                isSelected: model.list.selection == .conversation(row.id),
+                                accountIndex: showDots ? accountIndex(of: row) : nil,
+                                isExpanded: model.list.hasChildren(row) ? expanded : nil,
+                                onToggle: {
+                                    let id: UInt64 = row.id
+                                    Task { await model.toggleThread(id) }
+                                }
                             )
                             .id(row.id)
                             .onTapGesture {
@@ -87,6 +93,9 @@ struct MessageListView: View {
                             }
                             .onAppear {
                                 Task { await model.rowAppeared(row.id) }
+                            }
+                            if expanded {
+                                children(of: row)
                             }
                         }
                     }
@@ -115,11 +124,38 @@ struct MessageListView: View {
                 Task { await model.perform(.previous) }
                 return .handled
             }
-            .onChange(of: model.list.selectedID) { _, id in
-                guard let id else {
+            .onChange(of: model.list.selection) { _, selection in
+                switch selection {
+                case .none:
                     return
+                case .conversation(let id):
+                    proxy.scrollTo(id)
+                case .child:
+                    proxy.scrollTo(selection)
                 }
-                proxy.scrollTo(id)
+            }
+        }
+    }
+
+    /// The child rows of an expanded conversation, oldest first; clicking one
+    /// opens the conversation with that message expanded.
+    ///
+    /// - Parameter row: The conversation's list row.
+    /// - Returns: The rows.
+    private func children(of row: MessageRow) -> some View {
+        let own: Set<String> = Set(model.sidebar.accounts.map { $0.email.lowercased() })
+        return ForEach(model.list.children(of: row.id), id: \.id) { message in
+            ThreadChildRow(
+                message: message,
+                isSelected: model.list.selection == .child(row: row.id, message: message.id),
+                ownAddresses: own
+            )
+            .id(ListItem.child(row: row.id, message: message.id))
+            .onTapGesture {
+                focus.wrappedValue = .list
+                let rowID: UInt64 = row.id
+                let messageID: UInt64 = message.id
+                Task { await model.openChild(row: rowID, message: messageID) }
             }
         }
     }

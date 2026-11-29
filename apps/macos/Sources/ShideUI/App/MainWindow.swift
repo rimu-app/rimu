@@ -84,6 +84,13 @@ public struct MainWindow: View {
             perform: { command in Task { await model.perform(command) } },
             leaveSearch: { Task { await model.moveFromSearchToResults() } },
             tabKey: { key in model.handleTabKey(key) },
+            threadKey: { key in
+                guard model.tabs.active == nil else {
+                    return false
+                }
+                Task { _ = await model.handleThreadKey(key) }
+                return true
+            },
             isSuspended: { [model] in model.palette.isOpen }
         ))
         .defaultFocus($focus, .list)

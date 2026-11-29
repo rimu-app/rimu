@@ -28,17 +28,47 @@ public struct ZigzagShape: Shape {
     }
 }
 
-/// The unread zigzag in its 8x14 slot, as in list rows.
+/// The unread zigzag in its slot: 4x12 in 8x14 stroked 1.8 in list rows,
+/// 3x9 in 6x11 stroked 1.35 in thread child rows.
 public struct ZigzagMark: View {
+    /// The two sizes of the mark.
+    public enum Size: Sendable {
+        /// List rows and collapsed messages.
+        case regular
+        /// Thread child rows (Figma 100:248).
+        case small
+    }
+
+    /// Which size to draw.
+    let size: Size
+
     /// Create the mark.
-    public init() {}
+    ///
+    /// - Parameter size: The size; regular by default.
+    public init(size: Size = .regular) {
+        self.size = size
+    }
 
     /// The stroked zigzag.
     public var body: some View {
+        let metrics: (shape: CGSize, slot: CGSize, line: CGFloat) = Self.metrics(of: size)
         ZigzagShape()
-            .stroke(Palette.accent, style: StrokeStyle(lineWidth: 1.8, lineCap: .round, lineJoin: .round))
-            .frame(width: 4, height: 12)
-            .frame(width: 8, height: 14)
+            .stroke(Palette.accent, style: StrokeStyle(lineWidth: metrics.line, lineCap: .round, lineJoin: .round))
+            .frame(width: metrics.shape.width, height: metrics.shape.height)
+            .frame(width: metrics.slot.width, height: metrics.slot.height)
             .accessibilityLabel("Unread")
+    }
+
+    /// The shape size, slot size and stroke width of a size.
+    ///
+    /// - Parameter size: The size.
+    /// - Returns: Its metrics.
+    static func metrics(of size: Size) -> (shape: CGSize, slot: CGSize, line: CGFloat) {
+        switch size {
+        case .regular:
+            return (CGSize(width: 4, height: 12), CGSize(width: 8, height: 14), 1.8)
+        case .small:
+            return (CGSize(width: 3, height: 9), CGSize(width: 6, height: 11), 1.35)
+        }
     }
 }

@@ -9,8 +9,8 @@ import WebKit
 /// message web view, then quits. The app draws itself, so no screen-recording
 /// permission is involved. Used to check layout without a person at the Mac.
 /// `SHIDE_SNAPSHOT_APPEARANCE=dark` (or `light`) forces the appearance first,
-/// so both modes can be photographed. In the keys, `↓` and `↑` type the arrow
-/// keys and `⌘` holds Command for the next key (`⌘2`, `⌘w`).
+/// so both modes can be photographed. In the keys, `↓`, `↑`, `→` and `←`
+/// type the arrow keys and `⌘` holds Command for the next key (`⌘2`, `⌘w`).
 @MainActor
 public enum DevSnapshot {
     /// Seconds to wait for launch, sync and rendering before each picture.
@@ -143,6 +143,10 @@ public enum DevSnapshot {
                 presses.append(KeyPress(characters: "\u{F701}", modifiers: [.function, .numericPad], keyCode: 125))
             case "↑":
                 presses.append(KeyPress(characters: "\u{F700}", modifiers: [.function, .numericPad], keyCode: 126))
+            case "→":
+                presses.append(KeyPress(characters: "\u{F703}", modifiers: [.function, .numericPad], keyCode: 124))
+            case "←":
+                presses.append(KeyPress(characters: "\u{F702}", modifiers: [.function, .numericPad], keyCode: 123))
             default:
                 // Deliberate fallback: every other character is typed as itself.
                 presses.append(KeyPress(characters: String(key), modifiers: command ? [.command] : [], keyCode: 0))

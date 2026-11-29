@@ -491,8 +491,14 @@ public final class AppModel {
     /// - Parameters:
     ///   - id: The row, or `nil` to close the reader.
     ///   - markRead: Whether to mark the expanded messages read.
-    func show(_ id: UInt64?, markRead: Bool) async {
-        list.select(id)
+    ///   - child: A message of the row's conversation to select (a child row)
+    ///     and expand instead of the default choice; `nil` selects the row itself.
+    func show(_ id: UInt64?, markRead: Bool, child: UInt64? = nil) async {
+        if let id, let child {
+            list.selectChild(row: id, message: child)
+        } else {
+            list.select(id)
+        }
         guard let id, let row = list.selectedRow else {
             reader.clear()
             return
@@ -501,7 +507,7 @@ public final class AppModel {
         if firstSync?.isDone == true {
             firstSync = nil
         }
-        let expanded: [MessageRow] = await reader.show(row, conversation: list.showsConversations)
+        let expanded: [MessageRow] = await reader.show(row, conversation: list.showsConversations, expanding: child)
         if markRead {
             await markExpandedRead(expanded)
         }
@@ -543,6 +549,7 @@ public final class AppModel {
         let targets: [(Int64, UInt64)] = unread.compactMap { row in row.mailboxId.map { ($0, row.id) } }
         let ids: [UInt64] = unread.map(\.id)
         target.setRead(ids, read: true)
+        list.setChildrenRead(ids, read: true)
         if isMailboxReader {
             updateRowReadState()
         }
@@ -558,6 +565,7 @@ public final class AppModel {
             }
         } catch {
             target.setRead(ids, read: false)
+            list.setChildrenRead(ids, read: false)
             if isMailboxReader {
                 updateRowReadState()
             }
@@ -574,14 +582,20 @@ public final class AppModel {
         list.update(id) { $0.isRead = allRead }
     }
 
-    /// Move the selection by `delta` rows and open the new row.
+    /// Move the selection by `delta` visible rows (through the children of
+    /// expanded conversations) and open the new row.
     ///
     /// - Parameter delta: Steps; positive moves down.
     private func step(by delta: Int) async {
-        guard let target = list.neighbour(by: delta), target != list.selectedID else {
+        guard let target = list.neighbour(by: delta), target != list.selection else {
             return
         }
-        await open(target)
+        switch target {
+        case .conversation(let id):
+            await open(id)
+        case .child(let row, let message):
+            await openChild(row: row, message: message)
+        }
     }
 
     /// Run a move action (archive, trash) on the selected row, through the
@@ -696,6 +710,7 @@ public final class AppModel {
                 return
             }
             list.update(id) { $0.isRead = read }
+            list.setChildrenRead(wholeThread ? list.children(of: id).map(\.id) : [id], read: read)
             if reader.state.row?.id == id {
                 reader.setRead(reader.state.messages.map(\.id), read: read)
             }

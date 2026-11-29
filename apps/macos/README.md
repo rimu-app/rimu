@@ -248,6 +248,21 @@ toolbar shows the subject. The tab bar appears under the toolbar once a mail
 tab is open; `Cmd+1` is the mailbox, `Cmd+2`… the mail tabs, `Cmd+W` closes
 the shown mail tab (on the mailbox tab it closes the window as before).
 
+### Threaded list
+
+A conversation row of several messages shows a chevron after its count;
+clicking it (or Right on the selected row) expands the conversation in place
+without selecting it: one child row per message, oldest first, joined by a
+guide line ("You" for your own messages, unread ones in Semibold with the
+small unread mark). The messages are loaded with `threadMessages` off the main
+thread and reloaded with the list, which keeps expanded conversations
+expanded (not saved across launches). Clicking a child opens its conversation
+with that message expanded; the conversation row is then not drawn selected.
+Commands on a selected child (archive, trash, star, read, `Shift+O`) act on
+its conversation as for the conversation row; `r` and `a` reply to the
+expanded message. Left collapses the conversation (from a child it selects the
+conversation row). Search results and local drafts stay single rows.
+
 ### Reading
 
 Mailbox and smart-mailbox lists show conversations: one row per thread (its
@@ -332,7 +347,8 @@ Esc or `Cmd+W` closes a compose window, keeping the draft.
 
 | Key | Action |
 | --- | --- |
-| `j` / `k` | Next / previous conversation (also the arrow keys in the list) |
+| `j` / `k` | Next / previous row, through the messages of expanded conversations (also Up / Down in the list) |
+| Right / Left | Expand / collapse the selected conversation (from a message row: collapse and select the conversation) |
 | `n` / `p` | Next / previous message in the conversation |
 | `Shift+O` | Open the selected conversation in a new tab (also `Cmd`-click) |
 | `Cmd+1` … `Cmd+9` | Show the mailbox tab / a mail tab |

@@ -28,10 +28,13 @@ final class KeyCommandMonitor {
     ///   - leaveSearch: Called for Arrow Down while the search field is being
     ///     edited (the only text field of the main window outside the palette).
     ///   - tabKey: Called for Cmd+1…9 and Cmd+W; returns whether it used the key.
+    ///   - threadKey: Called for Right and Left (expand, collapse the selected
+    ///     conversation); returns whether it used the key.
     func start(
         perform: @escaping @MainActor (MailCommand) -> Void,
         leaveSearch: @escaping @MainActor () -> Void,
-        tabKey: @escaping @MainActor (TabKey) -> Bool
+        tabKey: @escaping @MainActor (TabKey) -> Bool,
+        threadKey: @escaping @MainActor (ThreadKey) -> Bool
     ) {
         stop()
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
@@ -50,6 +53,11 @@ final class KeyCommandMonitor {
                 {
                     leaveSearch()
                     return true
+                }
+                if let key: ThreadKey = KeyCommandMonitor.threadKey(
+                    characters: event.characters ?? "", modifiers: modifiers, isTyping: window.firstResponder is NSTextView)
+                {
+                    return threadKey(key)
                 }
                 guard let command: MailCommand = KeyCommandMonitor.command(for: event) else {
                     return false
@@ -159,6 +167,30 @@ final class KeyCommandMonitor {
         return .select(number)
     }
 
+    /// The thread key a press stands for: plain Right or Left arrow while
+    /// nothing is being typed.
+    ///
+    /// - Parameters:
+    ///   - characters: The characters the key produced.
+    ///   - modifiers: The device-independent modifier flags (arrows carry
+    ///     `.function` and `.numericPad`, which are ignored).
+    ///   - isTyping: Whether a text view has focus (the arrows then move the caret).
+    /// - Returns: The key, or `nil`.
+    static func threadKey(characters: String, modifiers: NSEvent.ModifierFlags, isTyping: Bool) -> ThreadKey? {
+        guard !isTyping, modifiers.isDisjoint(with: [.command, .control, .option, .shift]) else {
+            return nil
+        }
+        switch characters {
+        case "\u{F703}":
+            return .expand
+        case "\u{F702}":
+            return .collapse
+        default:
+            // Deliberate fallback: every other key is not a thread key.
+            return nil
+        }
+    }
+
     /// Whether a key press moves the keyboard from the search field to the
     /// results: plain Arrow Down while a text field is being edited.
     ///
@@ -200,6 +232,8 @@ struct KeyCommands: ViewModifier {
     let leaveSearch: @MainActor () -> Void
     /// Called for Cmd+1…9 and Cmd+W; returns whether the key was used.
     let tabKey: @MainActor (TabKey) -> Bool
+    /// Called for Right and Left; returns whether the key was used.
+    let threadKey: @MainActor (ThreadKey) -> Bool
     /// While this returns `true`, shortcuts are off (the palette handles keys).
     var isSuspended: (@MainActor () -> Bool)?
     /// The monitor owned by this modifier.
@@ -214,7 +248,7 @@ struct KeyCommands: ViewModifier {
             .background(WindowReader { window in monitor.window = window })
             .onAppear {
                 monitor.isSuspended = isSuspended
-                monitor.start(perform: perform, leaveSearch: leaveSearch, tabKey: tabKey)
+                monitor.start(perform: perform, leaveSearch: leaveSearch, tabKey: tabKey, threadKey: threadKey)
             }
             .onDisappear { monitor.stop() }
     }
