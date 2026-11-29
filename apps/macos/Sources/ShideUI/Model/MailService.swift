@@ -321,6 +321,23 @@ public protocol MailService: AnyObject, Sendable {
     /// - Throws: `ShideError` on failure.
     func addAccount(email: String, displayName: String, servers: ServerInfo, auth: AuthMethod) throws -> Int64
 
+    /// Change an account's display name and signature.
+    ///
+    /// - Parameters:
+    ///   - accountId: The account.
+    ///   - displayName: The new display name (may be empty).
+    ///   - signature: The new signature in Markdown (may be empty).
+    /// - Throws: `ShideError` when the account is unknown or the store fails.
+    func updateAccount(accountId: Int64, displayName: String, signature: String) throws
+
+    /// Remove an account from this Mac: its live connection stops and its
+    /// local mail, drafts and outbox are deleted; the server is untouched.
+    ///
+    /// - Parameter accountId: The account.
+    /// - Returns: How many messages were deleted.
+    /// - Throws: `ShideError` when the account is unknown or the store fails.
+    func removeAccount(accountId: Int64) throws -> UInt64
+
     /// Set or clear who is told about background changes (called on a background thread).
     ///
     /// - Parameter observer: The observer, or `nil`.

@@ -52,6 +52,10 @@ public final class AppLauncher {
                 environment: .live()
             )
             state = .ready(model)
+            DevSnapshot.model = model
+            if !DevSnapshot.overridesAppearance() {
+                model.appearance.applyTheme()
+            }
             ShideAppDelegate.prepareForQuit = { [weak model] in
                 _ = await model?.prepareForQuit(timeout: ShideAppDelegate.quitTimeout)
             }

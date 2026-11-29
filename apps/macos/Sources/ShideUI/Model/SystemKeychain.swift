@@ -69,4 +69,23 @@ public enum SystemKeychain {
             throw WriteError(status: add)
         }
     }
+
+    /// Delete a generic password item. May block; call off the main thread.
+    ///
+    /// - Parameters:
+    ///   - service: The item's service attribute.
+    ///   - account: The item's account attribute.
+    /// - Throws: `WriteError` with the Security status; a missing item is not an error.
+    @Sendable
+    public static func deleteGenericPassword(service: String, account: String) throws {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account,
+        ]
+        let status: OSStatus = SecItemDelete(query as CFDictionary)
+        guard status == errSecSuccess || status == errSecItemNotFound else {
+            throw WriteError(status: status)
+        }
+    }
 }

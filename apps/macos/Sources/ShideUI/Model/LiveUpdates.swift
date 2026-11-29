@@ -97,6 +97,19 @@ public final class PushCoordinator {
         }
     }
 
+    /// Stop one account's live connection and forget its state (a removed account).
+    ///
+    /// - Parameter accountID: The account.
+    public func stop(_ accountID: Int64) async {
+        let service: MailService = self.service
+        let wasRunning: Bool = running.remove(accountID) != nil
+        states[accountID] = nil
+        guard wasRunning else {
+            return
+        }
+        _ = try? await Background.run { service.stopPush(accountId: accountID) }
+    }
+
     /// Stop every live connection (on quit), off the main thread.
     public func stopAll() async {
         let service: MailService = self.service

@@ -111,6 +111,14 @@ public final class NotificationSettings {
         store.set(mutedAccounts.sorted().map { NSNumber(value: $0) }, forKey: Keys.mutedAccounts)
     }
 
+    /// Forget an account's preferences (a removed account): its mute and its mark.
+    ///
+    /// - Parameter accountID: The account.
+    public func forget(_ accountID: Int64) {
+        setNotifies(true, for: accountID)
+        store.set(nil, forKey: Keys.lastNotifiedPrefix + String(accountID))
+    }
+
     /// The newest message already considered for notifications in an account.
     ///
     /// - Parameter accountID: The account.

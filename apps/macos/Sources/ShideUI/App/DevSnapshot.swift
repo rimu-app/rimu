@@ -11,10 +11,23 @@ import WebKit
 /// `SHIDE_SNAPSHOT_APPEARANCE=dark` (or `light`) forces the appearance first,
 /// so both modes can be photographed. In the keys, `↓`, `↑`, `→` and `←`
 /// type the arrow keys and `⌘` holds Command for the next key (`⌘2`, `⌘w`).
+/// `SHIDE_SNAPSHOT_SETTINGS=accounts` (or `shortcuts`, `appearance`,
+/// `notifications`) opens Settings on that pane before the keys, so it is
+/// saved with the other windows.
 @MainActor
 public enum DevSnapshot {
     /// Seconds to wait for launch, sync and rendering before each picture.
     private static let settleSeconds: Double = 6
+    /// The window model, once the core is open (for the Settings hook).
+    public static weak var model: AppModel?
+
+    /// Whether a snapshot run forces the appearance (the saved theme then is not applied).
+    ///
+    /// - Parameter environment: The process environment.
+    /// - Returns: `true` when `SHIDE_SNAPSHOT_APPEARANCE` is set.
+    public static func overridesAppearance(environment: [String: String] = ProcessInfo.processInfo.environment) -> Bool {
+        environment["SHIDE_SNAPSHOT_APPEARANCE"] != nil
+    }
 
     /// Start the snapshot run if the environment asks for one.
     ///
@@ -28,6 +41,11 @@ public enum DevSnapshot {
             try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             try? await Task.sleep(for: .seconds(settleSeconds))
             saveWindow(to: directory.appendingPathComponent("1-launch.png"))
+            if let name = environment["SHIDE_SNAPSHOT_SETTINGS"], let pane = SettingsPane(snapshotName: name) {
+                model?.settings.select(pane)
+                openSettings()
+                try? await Task.sleep(for: .seconds(2))
+            }
             for press: KeyPress in keyPresses(from: keys) {
                 send(press)
                 try? await Task.sleep(for: .seconds(0.5))
@@ -44,6 +62,16 @@ public enum DevSnapshot {
                 MainActor.assumeIsolated { NSApp.terminate(nil) }
             }
         }
+    }
+
+    /// Open the Settings window through the app menu's "Settings…" item (⌘,).
+    private static func openSettings() {
+        guard let appMenu: NSMenu = NSApp.mainMenu?.items.first?.submenu,
+            let index: Int = appMenu.items.firstIndex(where: { $0.keyEquivalent == "," })
+        else {
+            return
+        }
+        appMenu.performActionForItem(at: index)
     }
 
     /// The forced appearance for a name.

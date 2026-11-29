@@ -103,6 +103,16 @@ public final class SidebarModel {
         expandedAccounts.contains(accountID)
     }
 
+    /// Forget that an account was expanded (a removed account).
+    ///
+    /// - Parameter accountID: The account.
+    public func forgetExpansion(_ accountID: Int64) {
+        guard expandedAccounts.remove(accountID) != nil else {
+            return
+        }
+        expansion.save(expandedAccounts)
+    }
+
     /// Expand a collapsed account or collapse an expanded one, and remember it.
     ///
     /// - Parameter accountID: The account.

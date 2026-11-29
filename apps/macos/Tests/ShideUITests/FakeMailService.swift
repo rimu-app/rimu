@@ -91,6 +91,10 @@ final class FakeMailService: MailService, @unchecked Sendable {
     private(set) var renderRequests: [(id: UInt64, allowRemote: Bool)] = []
     /// `setRemoteSender` calls, in order.
     private(set) var remoteSenderCalls: [(address: String, always: Bool)] = []
+    /// `updateAccount` calls, in order.
+    private(set) var accountUpdates: [(id: Int64, displayName: String, signature: String)] = []
+    /// Accounts removed with `removeAccount`, in order.
+    private(set) var removedAccounts: [Int64] = []
     /// Markdown received by `previewMarkdown`, in order.
     private(set) var previewedMarkdown: [String] = []
 
@@ -263,6 +267,42 @@ final class FakeMailService: MailService, @unchecked Sendable {
     /// - Returns: The accounts.
     func accounts() throws -> [AccountInfo] {
         record("accounts") { accountList }
+    }
+
+    /// See `MailService.updateAccount(accountId:displayName:signature:)`.
+    func updateAccount(accountId: Int64, displayName: String, signature: String) throws {
+        try recordThrowing("updateAccount") {
+            guard let index = accountList.firstIndex(where: { $0.id == accountId }) else {
+                throw ShideError.NotFound(message: "no account \(accountId)")
+            }
+            accountList[index].displayName = displayName
+            accountList[index].signature = signature
+            accountUpdates.append((accountId, displayName, signature))
+        }
+    }
+
+    /// See `MailService.removeAccount(accountId:)`.
+    ///
+    /// - Returns: The messages deleted (those in the account's mailboxes).
+    func removeAccount(accountId: Int64) throws -> UInt64 {
+        try recordThrowing("removeAccount") {
+            guard accountList.contains(where: { $0.id == accountId }) else {
+                throw ShideError.NotFound(message: "no account \(accountId)")
+            }
+            let boxes: [Int64] = (mailboxList[accountId] ?? []).map(\.id)
+            let ids: [UInt64] = boxes.flatMap { contents[$0] ?? [] }
+            for box in boxes {
+                contents[box] = nil
+            }
+            for id in ids {
+                messagesByID[id] = nil
+            }
+            mailboxList[accountId] = nil
+            accountList.removeAll { $0.id == accountId }
+            pushing.remove(accountId)
+            removedAccounts.append(accountId)
+            return UInt64(ids.count)
+        }
     }
 
     /// See `MailService.mailboxes(accountId:)`.

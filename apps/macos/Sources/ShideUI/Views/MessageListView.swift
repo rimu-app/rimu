@@ -66,14 +66,17 @@ struct MessageListView: View {
                             }
                         }
                     }
-                    ForEach(MessageGroup.group(model.list.rows)) { group in
-                        groupHeader(group.title)
+                    ForEach(MessageGroup.group(model.list.rows, byDay: model.appearance.groupsByDay)) { group in
+                        if let title = group.title {
+                            groupHeader(title)
+                        }
                         ForEach(group.rows, id: \.id) { row in
                             let expanded: Bool = model.list.isExpanded(row.id)
                             MessageRowView(
                                 row: row,
                                 isSelected: model.list.selection == .conversation(row.id),
                                 accountIndex: showDots ? accountIndex(of: row) : nil,
+                                showsSnippet: model.appearance.showsSnippets,
                                 isExpanded: model.list.hasChildren(row) ? expanded : nil,
                                 onToggle: {
                                     let id: UInt64 = row.id
@@ -246,22 +249,28 @@ struct MessageListView: View {
     }
 }
 
-/// Consecutive rows sharing a day group label.
+/// Consecutive rows sharing a day group label, or all rows under no header
+/// when grouping by day is off (Settings › Appearance).
 struct MessageGroup: Identifiable {
-    /// The label ("Today", "Yesterday", "November 2026").
-    let title: String
+    /// The label ("Today", "Yesterday", "November 2026"), or `nil` for no header.
+    let title: String?
     /// The rows, in list order.
     let rows: [MessageRow]
     /// Stable id: the first row's id (labels can repeat in search results).
     let id: UInt64
 
-    /// Split rows into runs with the same group label.
+    /// Split rows into runs with the same group label, or keep them in one
+    /// group without a header.
     ///
     /// - Parameters:
     ///   - rows: The list rows.
     ///   - now: The current time.
+    ///   - byDay: Whether to group under day headers.
     /// - Returns: The groups in order.
-    static func group(_ rows: [MessageRow], now: Date = Date()) -> [MessageGroup] {
+    static func group(_ rows: [MessageRow], now: Date = Date(), byDay: Bool = true) -> [MessageGroup] {
+        guard byDay else {
+            return rows.first.map { [MessageGroup(title: nil, rows: rows, id: $0.id)] } ?? []
+        }
         var groups: [MessageGroup] = []
         var currentTitle: String?
         var current: [MessageRow] = []

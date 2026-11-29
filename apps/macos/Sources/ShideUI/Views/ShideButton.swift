@@ -36,7 +36,8 @@ struct ShideButton: View {
         /// - Parameters:
         ///   - kind: The kind.
         ///   - isSelected: Whether a toggle button is on (Ghost only; other kinds ignore it).
-        init(kind: Kind, isSelected: Bool) {
+        ///   - isDestructive: Whether a Ghost label is status/danger ("Remove account…").
+        init(kind: Kind, isSelected: Bool, isDestructive: Bool = false) {
             switch kind {
             case .primary:
                 fill = Palette.accent
@@ -50,7 +51,11 @@ struct ShideButton: View {
                 shortcutOpacity = 0.7
             case .ghost:
                 fill = isSelected ? Palette.selected : Color.clear
-                label = isSelected ? Palette.textPrimary : Palette.textSecondary
+                if isDestructive {
+                    label = Palette.danger
+                } else {
+                    label = isSelected ? Palette.textPrimary : Palette.textSecondary
+                }
                 shortcut = Palette.textSecondary
                 shortcutOpacity = 1
             }
@@ -65,6 +70,8 @@ struct ShideButton: View {
     let kind: Kind
     /// Whether a toggle button is on (the Ghost Preview button while the preview shows).
     var isSelected: Bool = false
+    /// Whether a Ghost button's label is status/danger.
+    var isDestructive: Bool = false
     /// Whether the button fills the width it is given (the onboarding provider buttons).
     var stretches: Bool = false
     /// What the button does.
@@ -77,7 +84,7 @@ struct ShideButton: View {
 
     /// The label, shortcut and kind styling.
     var body: some View {
-        let style: Style = Style(kind: kind, isSelected: isSelected)
+        let style: Style = Style(kind: kind, isSelected: isSelected, isDestructive: isDestructive)
         Button(action: action) {
             HStack(spacing: 8) {
                 Text(title)

@@ -136,10 +136,37 @@ Read" act on the conversation in its inbox without opening a window.
 Permission is asked the first time there is something to show; a refusal is
 quiet (the badge still works).
 
-Settings (`⌘,`) has a Notifications pane: "Show message preview" (off:
-"New message from <sender>" only), "Unread count in the dock", and on/off
-per account, all kept in `UserDefaults`. The other panes of the design
-(Accounts, Shortcuts, Appearance, Content policy) are listed as "Later".
+### Settings
+
+Settings (`⌘,`, a 900x620 window after the Figma "Settings" frames) has a
+sidebar of panes: Accounts (selected first), Shortcuts, Appearance,
+Notifications, and Content policy ("Later").
+
+- Accounts: one row per account (name, "<email> · Gmail · OAuth" /
+  "· Gmail · app password" / "· IMAP · app password", and "Synced just now",
+  "Synced N min ago" since its last sync in this run, or "Sign-in expired"),
+  then Add account (the onboarding window). The selected account's Display
+  name saves on Return or when the field loses focus, its Signature 0.8 s
+  after the last edit (`updateAccount`; the name then shows everywhere); the
+  address is read-only. "New-mail notifications" is the account's
+  notification switch; "Sign in again" opens the sign-in fix. "Remove
+  account…" is not connected yet (its confirmation has no design); the
+  model's `removeAccount` stops live updates, deletes the account's local
+  mail in the core (`removeAccount`; the server is untouched), its Keychain
+  item and preferences, closes its mail tabs, and with no account left shows
+  the no-account state and opens onboarding.
+- Shortcuts: the key table, built from the app's real bindings
+  (`ShortcutTable`, checked against `KeyboardMap`, the tab keys, the menu
+  shortcuts and the compose keys by a test). One preset (Gmail).
+- Appearance: Theme (System, Light, Dark; applies at once and at launch,
+  unless `SHIDE_SNAPSHOT_APPEARANCE` forces one), "Show snippets in the list"
+  (off: rows without the snippet line), "Group by day" (off: no day headers),
+  and "Unread count in the dock" (the same preference as in Notifications).
+- Notifications: "Show message preview" (off: "New message from <sender>"
+  only), "Unread count in the dock", and on/off per account.
+
+All preferences are kept in `UserDefaults`. `SHIDE_SNAPSHOT_SETTINGS=<pane>`
+opens Settings on a pane during a snapshot run.
 
 `UNUserNotificationCenter` traps in a process without a bundle identifier,
 so under `swift run` notifications are off (a no-op poster); the dock badge
@@ -172,7 +199,7 @@ appearance. To photograph the empty states without touching your mail, point
 | `Sources/ShideUI/App` | Launch (open the core), root view, main window layout, key monitor, window reader, traffic-light placement, menu commands, app delegate, `DevSnapshot` |
 | `Sources/ShideUI/Model` | `MailService` (the bridge behind a protocol) and `ShideMailService`; `@MainActor @Observable` models: `AppModel` (+ `AppModel+Compose`, `AppModel+Attachments`), `SidebarModel` (+ `AccountExpansionStore`), `MessageListModel`, `ReaderModel` (+ `RemoteContentNote`), `TabsModel` and `MailTab` (+ `AppModel+Tabs`), `UndoModel`, `SyncCoordinator`, `OutboxModel`, `ComposeCenter`, `ComposeModel` (+ `ComposeModel+Drafts`, `ComposeModel+Attachments`), `RecipientSuggester`, `OnboardingModel` (+ `OnboardingModel+Google`), `PaletteModel`, `PushCoordinator`, `SyncProgress`, `NewMailNotifier`, `NotificationSettings`, `BadgeController` (+ `AppModel+Live`, `AppModel+Palette`, `AppModel+Notifications`); `AppEnvironment`, `MailNotifications`, `CoreEventRelay`, `Deadline`, `ComposeDraft`, `InlineImages`, `AddressList`, `RecipientTokens`, `AttachmentSession`, `RiskyFileTypes`, `SecretStore`, `SystemKeychain`, `DataDirectory`, `SyncStatus`, `MailCommand`, `KeyboardMap`, `MailboxOrdering` |
 | `Sources/ShideUI/Views` | Sidebar (account rows, items, section headers, status line), toolbar and search field, tab bar, message list and rows, reading pane, also used by mail tabs (thread header, From row, recipients, attachments, reply buttons), undo bar, keycaps, icon buttons, empty states |
-| `Sources/ShideUI/Settings` | The Settings window: pane sidebar and the Notifications pane |
+| `Sources/ShideUI/Settings` | The Settings window: shell (pane sidebar, panel), Accounts, Shortcuts, Appearance and Notifications panes, settings rows |
 | `Sources/ShideUI/Onboarding` | The Add Account window: welcome screen, account and server form, checks box |
 | `Sources/ShideUI/Compose` | The compose window: title bar, fields with recipient chips and suggestions, Markdown editor (`NSTextView`, image paste, reference tokens), preview pane, attachment row, bottom bar, Zen view, compose key monitor, window handle |
 | `Sources/ShideUI/Web` | The message web view's security: `shide-cid` scheme handler, navigation policy and guard, locked-down configuration |
@@ -384,12 +411,12 @@ changes keep it. A row whose mailbox the core does not know cannot be changed.
 
 ## Not built yet
 
-Forward; sign-in with Microsoft (OAuth); the Accounts, Shortcuts,
-Appearance and Content policy settings panes;
+Forward; sign-in with Microsoft (OAuth); the Content policy settings pane;
+the confirmation of Remove account;
 first-sync progress counts (the bridge reports none, so the banner is
 indeterminate); the inline-image thumbnail in the Markdown source and the
 collapsed-quote chip; Zen's hover header and full-screen presentation; drafts
-on the server; settings and appearance switching; saved searches; a full
+on the server; saved searches; a full
 outbox view. Seams:
 `MailCommand` takes new commands (menus and the palette follow),
 `SidebarView` takes a Saved searches section.

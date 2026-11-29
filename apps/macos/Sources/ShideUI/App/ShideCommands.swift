@@ -18,6 +18,9 @@ public struct ShideCommands: Commands {
 
     /// The menus.
     public var body: some Commands {
+        CommandGroup(replacing: .appSettings) {
+            SettingsMenuItem()
+        }
         CommandGroup(replacing: .newItem) {
             item(.compose)
             item(.addAccount)
@@ -77,5 +80,19 @@ public struct ShideCommands: Commands {
             return
         }
         Task { await model.perform(command) }
+    }
+}
+
+/// Shide › Settings… (`⌘,`): opens the Settings window.
+struct SettingsMenuItem: View {
+    /// Opens windows by scene id.
+    @Environment(\.openWindow) private var openWindow: OpenWindowAction
+
+    /// The menu item.
+    var body: some View {
+        Button("Settings…") {
+            openWindow(id: SettingsView.sceneID)
+        }
+        .keyboardShortcut(",", modifiers: .command)
     }
 }

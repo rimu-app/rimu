@@ -17,6 +17,8 @@ public final class SyncCoordinator {
     public private(set) var succeededAccounts: Set<Int64> = []
     /// Accounts whose last round was refused at sign-in (the status line offers Fix…).
     public private(set) var signInFailedAccounts: Set<Int64> = []
+    /// When each account last synced successfully in this run (in memory only).
+    public private(set) var lastSynced: [Int64: Date] = [:]
     /// Accounts whose last round completed a first or large sync (their
     /// notification high-water mark moves to the newest message).
     public private(set) var completedLargeSyncs: Set<Int64> = []
@@ -75,6 +77,7 @@ public final class SyncCoordinator {
             }
             if outcome == nil {
                 succeededAccounts.insert(account.id)
+                lastSynced[account.id] = Date()
                 if wasLarge || firstSync.contains(account.id) {
                     completedLargeSyncs.insert(account.id)
                 }
@@ -92,6 +95,16 @@ public final class SyncCoordinator {
             status = .idle(lastSynced: Date())
         }
         return true
+    }
+
+    /// Forget everything known about an account (a removed account).
+    ///
+    /// - Parameter accountID: The account.
+    public func forget(_ accountID: Int64) {
+        succeededAccounts.remove(accountID)
+        signInFailedAccounts.remove(accountID)
+        completedLargeSyncs.remove(accountID)
+        lastSynced[accountID] = nil
     }
 
     /// Start repeating rounds. Replaces an earlier schedule.

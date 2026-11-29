@@ -34,6 +34,24 @@ public final class ShideMailService: MailService {
         try core.accounts()
     }
 
+    /// Forwards to `Shide.updateAccount(accountId:displayName:signature:)`.
+    ///
+    /// - Parameters:
+    ///   - accountId: The account.
+    ///   - displayName: The display name.
+    ///   - signature: The signature.
+    public func updateAccount(accountId: Int64, displayName: String, signature: String) throws {
+        try core.updateAccount(accountId: accountId, displayName: displayName, signature: signature)
+    }
+
+    /// Forwards to `Shide.removeAccount(accountId:)`.
+    ///
+    /// - Parameter accountId: The account.
+    /// - Returns: Messages deleted.
+    public func removeAccount(accountId: Int64) throws -> UInt64 {
+        try core.removeAccount(accountId: accountId)
+    }
+
     /// Forwards to `Shide.mailboxes(accountId:)`.
     ///
     /// - Returns: The account's mailboxes.

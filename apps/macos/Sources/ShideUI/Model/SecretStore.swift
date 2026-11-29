@@ -14,6 +14,8 @@ public struct SecretStore: Sendable {
     public typealias KeychainLookup = @Sendable (_ service: String, _ account: String) -> String?
     /// Stores a generic password: (service, account, password), adding or updating the item.
     public typealias KeychainWriter = @Sendable (_ service: String, _ account: String, _ password: String) throws -> Void
+    /// Deletes a generic password item: (service, account); deleting a missing item is not an error.
+    public typealias KeychainRemover = @Sendable (_ service: String, _ account: String) throws -> Void
 
     /// The Keychain service name shared with the `shide` CLI.
     public static let keychainService: String = "app.shide.mail"
@@ -26,20 +28,25 @@ public struct SecretStore: Sendable {
     private let keychain: KeychainLookup
     /// The Keychain writer; injected for the same reason.
     private let writer: KeychainWriter
+    /// The Keychain remover; injected for the same reason.
+    private let remover: KeychainRemover
 
     /// Create a store.
     ///
     /// - Parameters:
     ///   - dataDirectory: The Shide data directory.
     ///   - writer: The Keychain writer; defaults to the system Keychain.
+    ///   - remover: The Keychain remover; defaults to the system Keychain.
     ///   - keychain: The Keychain lookup; defaults to the system Keychain.
     public init(
         dataDirectory: URL,
         writer: @escaping KeychainWriter = SystemKeychain.setGenericPassword,
+        remover: @escaping KeychainRemover = SystemKeychain.deleteGenericPassword,
         keychain: @escaping KeychainLookup = SystemKeychain.genericPassword
     ) {
         self.dataDirectory = dataDirectory
         self.writer = writer
+        self.remover = remover
         self.keychain = keychain
     }
 
@@ -52,6 +59,15 @@ public struct SecretStore: Sendable {
     /// - Throws: The Keychain's error; the secret is never part of it.
     public func store(_ secret: String, for email: String) throws {
         try writer(Self.keychainService, email, secret)
+    }
+
+    /// Delete an account's secret from the Keychain (a removed account).
+    /// Blocks; call off the main thread. The development file is left alone.
+    ///
+    /// - Parameter email: The account's e-mail address.
+    /// - Throws: The Keychain's error; a missing item is not one.
+    public func remove(for email: String) throws {
+        try remover(Self.keychainService, email)
     }
 
     /// The secret for an account (password or refresh token). May block on

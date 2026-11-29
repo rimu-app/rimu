@@ -61,6 +61,10 @@ public final class AppModel {
     public internal(set) var firstSync: FirstSyncState?
     /// Notification and dock preferences.
     public let notificationSettings: NotificationSettings
+    /// Theme and list options.
+    public let appearance: AppearanceSettings
+    /// What the Settings window shows.
+    public let settings: SettingsModel
     /// The dock badge.
     @ObservationIgnored public let badge: BadgeController
     /// New-mail notifications.
@@ -149,6 +153,8 @@ public final class AppModel {
         self.progressRefreshInterval = progressRefreshInterval
         self.environment = environment
         self.notificationSettings = NotificationSettings(store: environment.preferences)
+        self.appearance = AppearanceSettings(store: environment.preferences)
+        self.settings = SettingsModel()
         self.badge = BadgeController(dock: environment.dock)
         self.suggestionDebounce = suggestionDebounce
         self.autosaveDelay = autosaveDelay

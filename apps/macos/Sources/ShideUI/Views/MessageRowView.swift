@@ -13,6 +13,8 @@ struct MessageRowView: View {
     let isSelected: Bool
     /// The account's position for its dot, or `nil` to hide the dot (one account).
     let accountIndex: Int?
+    /// Whether the snippet line shows (Settings › Appearance); off makes the row shorter.
+    var showsSnippet: Bool = true
     /// Whether the conversation is expanded, or `nil` for a row without children (no chevron).
     var isExpanded: Bool?
     /// Expands or collapses the conversation (a click on the chevron).
@@ -30,11 +32,13 @@ struct MessageRowView: View {
                 .foregroundStyle(Palette.textPrimary)
                 .lineLimit(1)
                 .frame(height: 18)
-            excerpt
+            if showsSnippet {
+                excerpt
+            }
         }
         .padding(.vertical, 10)
         .padding(.horizontal, 12)
-        .frame(maxWidth: .infinity, minHeight: 76, alignment: .topLeading)
+        .frame(maxWidth: .infinity, minHeight: Self.minimumHeight(showsSnippet: showsSnippet), alignment: .topLeading)
         .background(background, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
         .overlay(alignment: .leading) {
             if isSelected {
@@ -46,6 +50,15 @@ struct MessageRowView: View {
         .onHover { hovering = $0 }
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(isSelected ? [.isSelected, .isButton] : [.isButton])
+    }
+
+    /// The row height: 76 with the snippet line; without it, the padding and
+    /// the two 18 pt lines 2 apart (58).
+    ///
+    /// - Parameter showsSnippet: Whether the snippet line shows.
+    /// - Returns: The minimum height.
+    static func minimumHeight(showsSnippet: Bool) -> CGFloat {
+        showsSnippet ? 76 : 10 + 18 + 2 + 18 + 10
     }
 
     /// bg/selected when selected, bg/hover under the pointer.
