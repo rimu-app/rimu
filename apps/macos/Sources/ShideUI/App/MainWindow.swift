@@ -5,7 +5,8 @@ import SwiftUI
 /// The main window, laid out as in the Figma "Main window" frame: the
 /// sidebar (232 wide, collapsible), then the toolbar over the message list
 /// (380 wide) and the reading pane. With mail tabs open, a tab bar sits
-/// under the toolbar and a mail tab replaces the list and reading pane. Columns resize by dragging their right
+/// under the toolbar and a mail tab shows the same reading pane, over its own
+/// reader and without the list. Columns resize by dragging their right
 /// edges. The window's title bar is hidden; the traffic lights sit in the
 /// sidebar's 52 pt title bar row.
 public struct MainWindow: View {
@@ -56,7 +57,7 @@ public struct MainWindow: View {
                     TabBar(model: model)
                 }
                 if let tab = model.tabs.active {
-                    MailTabView(model: model, tab: tab)
+                    ReadingPaneView(model: model, reader: tab.reader, sidePadding: ReadingPaneView.mailTabSidePadding)
                         .id(tab.id)
                 } else {
                     mailboxTab
@@ -116,7 +117,7 @@ public struct MainWindow: View {
                     ResizeHandle(width: $listWidth, range: Self.listWidths)
                         .offset(x: 3)
                 }
-            ReadingPaneView(model: model)
+            ReadingPaneView(model: model, reader: model.reader)
         }
     }
 

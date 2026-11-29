@@ -68,8 +68,8 @@ public final class BodyHeightCache {
 ///
 /// The web view has to be collapsed to 1 pt to be measured (see
 /// `MessageWebView`). This keeps that collapse out of the layout: the body
-/// keeps a reserved height, stays hidden until its real height is known, and
-/// then appears at that height.
+/// keeps a reserved height while the web view is 1 pt tall, and the web view
+/// takes its real height once that is known.
 public struct BodyLayout: Equatable, Sendable {
     /// Height reserved before anything is known about a message.
     public static let placeholderHeight: CGFloat = 120
@@ -137,7 +137,7 @@ struct FittedMessageBody: View {
         _layout = State(initialValue: BodyLayout(cachedHeight: cached))
     }
 
-    /// The web view inside its reserved space, hidden until measured.
+    /// The web view inside its reserved space; it takes its height once measured.
     var body: some View {
         ZStack(alignment: .top) {
             MessageWebView(
@@ -151,8 +151,8 @@ struct FittedMessageBody: View {
                 }
             )
             .frame(maxWidth: .infinity)
+            // At 1 pt while measuring the web view shows nothing, so it needs no hiding.
             .frame(height: layout.webHeight)
-            .opacity(layout.isReady ? 1 : 0)
             if !layout.isReady && showsIndicator {
                 ProgressView()
                     .controlSize(.small)
@@ -162,7 +162,6 @@ struct FittedMessageBody: View {
         .frame(maxWidth: .infinity)
         .frame(height: layout.shownHeight, alignment: .top)
         .clipped()
-        .animation(.easeOut(duration: 0.12), value: layout.isReady)
         .task(id: document) {
             // Only slow loads get an indicator; most bodies are ready sooner.
             showsIndicator = false

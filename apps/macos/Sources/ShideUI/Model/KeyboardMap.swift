@@ -31,7 +31,6 @@ public enum KeyboardMap {
         case "n": return .nextInThread
         case "p": return .previousInThread
         case "O": return .openInNewTab
-        case ";": return .toggleThreadPanel
         case "/": return .focusSearch
         case escape: return .clearSearch
         default:

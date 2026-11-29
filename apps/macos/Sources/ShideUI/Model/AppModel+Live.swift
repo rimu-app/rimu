@@ -124,12 +124,17 @@ extension AppModel {
 
     /// Refresh everything visible without losing the selection: sidebar
     /// counts, the loaded list window (rows keep their ids, so the selection
-    /// and scroll position stay) and the open conversation.
+    /// and scroll position stay), the open conversation and those of the mail tabs.
     public func refreshLive() async {
         await sidebar.load()
         await list.reload()
         if let row = list.selectedRow {
             await reader.reloadThread(row: row)
+        }
+        for tab in tabs.tabs {
+            if let row = tab.reader.state.row {
+                await tab.reader.reloadThread(row: row)
+            }
         }
         await refreshDrafts()
     }

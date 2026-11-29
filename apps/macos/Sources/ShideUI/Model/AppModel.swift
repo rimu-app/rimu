@@ -28,8 +28,6 @@ public final class AppModel {
     public static let noMailboxForActions: String = "This message has no mailbox to act on."
     /// Why list commands do nothing in a mail tab.
     public static let notInMailTab: String = "Not in a mail tab"
-    /// Why thread commands do nothing for a single message.
-    public static let noThread: String = "This message has no thread"
     /// Tooltip and notice for forwarding.
     public static let forwardNotBuilt: String = "Forward is not built yet."
     /// Wait after a send before syncing, so the core's undo window has passed.
@@ -366,9 +364,11 @@ public final class AppModel {
         case .markRead:
             await setRead(true)
         case .nextInThread:
-            await stepInThread(by: 1)
+            let shown: ReaderModel = activeReader
+            await markExpandedRead(await shown.focus(by: 1), in: shown)
         case .previousInThread:
-            await stepInThread(by: -1)
+            let shown: ReaderModel = activeReader
+            await markExpandedRead(await shown.focus(by: -1), in: shown)
         case .focusSearch:
             focusRequest = .search
             searchFocusToken += 1
@@ -393,9 +393,6 @@ public final class AppModel {
         case .openInNewTab:
             guard tabs.active == nil, let id = list.selectedID else { return }
             await openInNewTab(id)
-        case .toggleThreadPanel:
-            guard let tab = tabs.active, tab.hasThread else { return }
-            tab.toggleThreadPanel()
         case .closeTab:
             tabs.closeActive()
         }
@@ -410,7 +407,7 @@ public final class AppModel {
         case .archive, .trash, .toggleStar, .markUnread, .markRead:
             return true
         case .next, .previous, .focusSearch, .clearSearch, .undo, .sync, .compose, .reply, .replyAll, .forward,
-            .nextInThread, .previousInThread, .openCommandPalette, .addAccount, .openInNewTab, .toggleThreadPanel, .closeTab:
+            .nextInThread, .previousInThread, .openCommandPalette, .addAccount, .openInNewTab, .closeTab:
             return false
         }
     }
@@ -457,10 +454,7 @@ public final class AppModel {
         case .forward:
             return Self.forwardNotBuilt
         case .nextInThread, .previousInThread:
-            if let tab = tabs.active {
-                return tab.hasThread ? nil : Self.noThread
-            }
-            return reader.state.messages.count > 1 ? nil : "Open a conversation with several messages"
+            return activeReader.state.messages.count > 1 ? nil : "Open a conversation with several messages"
         case .openCommandPalette:
             return palette.isOpen ? "The palette is open" : nil
         case .addAccount:
@@ -470,11 +464,6 @@ public final class AppModel {
                 return Self.notInMailTab
             }
             return list.selectedRow == nil ? "Open a message first" : nil
-        case .toggleThreadPanel:
-            guard let tab = tabs.active else {
-                return "Open a message in a tab first"
-            }
-            return tab.hasThread ? nil : Self.noThread
         case .closeTab:
             return tabs.active == nil ? "No mail tab open" : nil
         }
@@ -519,34 +508,44 @@ public final class AppModel {
         await list.loadMoreIfNeeded(near: id)
     }
 
-    /// Expand a message of the open conversation (a click on a collapsed row) and mark it read.
+    /// Expand a message of the conversation on screen (a click on a collapsed
+    /// row, in the mailbox tab or a mail tab) and mark it read.
     ///
     /// - Parameter id: The message.
     public func expandMessage(_ id: UInt64) async {
-        await markExpandedRead(await reader.expand(id))
+        let shown: ReaderModel = activeReader
+        await markExpandedRead(await shown.expand(id), in: shown)
     }
 
-    /// Expand or collapse a message of the open conversation (a click on its header).
+    /// Expand or collapse a message of the conversation on screen (a click on its header).
     ///
     /// - Parameter id: The message.
     public func toggleMessage(_ id: UInt64) async {
-        await markExpandedRead(await reader.toggle(id))
+        let shown: ReaderModel = activeReader
+        await markExpandedRead(await shown.toggle(id), in: shown)
     }
 
     /// Mark newly expanded unread messages read, without undo offers, and
-    /// update the list row.
+    /// update the list row: directly for the mailbox tab's reader, by
+    /// reloading the list for a mail tab's.
     ///
-    /// - Parameter messages: The messages the reader expanded.
-    func markExpandedRead(_ messages: [MessageRow]) async {
+    /// - Parameters:
+    ///   - messages: The messages the reader expanded.
+    ///   - shown: The reader that expanded them; the mailbox tab's when `nil`.
+    func markExpandedRead(_ messages: [MessageRow], in shown: ReaderModel? = nil) async {
         let unread: [MessageRow] = messages.filter { !$0.isRead && $0.mailboxId != nil }
         guard !unread.isEmpty else {
             return
         }
+        let target: ReaderModel = shown ?? reader
+        let isMailboxReader: Bool = target === reader
         let service: MailService = self.service
         let targets: [(Int64, UInt64)] = unread.compactMap { row in row.mailboxId.map { ($0, row.id) } }
         let ids: [UInt64] = unread.map(\.id)
-        reader.setRead(ids, read: true)
-        updateRowReadState()
+        target.setRead(ids, read: true)
+        if isMailboxReader {
+            updateRowReadState()
+        }
         do {
             try await Background.run {
                 for (mailbox, message) in targets {
@@ -554,9 +553,14 @@ public final class AppModel {
                 }
             }
             await sidebar.load()
+            if !isMailboxReader {
+                await list.reload()
+            }
         } catch {
-            reader.setRead(ids, read: false)
-            updateRowReadState()
+            target.setRead(ids, read: false)
+            if isMailboxReader {
+                updateRowReadState()
+            }
             notice = "Could not mark as read: \(ErrorText.describe(error))"
         }
     }
@@ -612,7 +616,7 @@ public final class AppModel {
                 // A mail tab's message is gone from its mailbox: close the tab
                 // and refresh the mailbox tab, whose list may show it.
                 tabs.close(tab)
-                undo.present(UndoOffer(kind: .move(actions, messageID: tab.originRowID), label: label))
+                undo.present(UndoOffer(kind: .move(actions, messageID: tab.rowID), label: label))
                 await refreshAfterChange()
                 return
             }
@@ -643,7 +647,11 @@ public final class AppModel {
         let id: UInt64 = row.id
         do {
             let actionID: Int64? = try await Background.run { try action(service, mailbox, id) }
-            tabs.active?.updateCurrent(change)
+            if let tab = tabs.active {
+                var updated: MessageRow = row
+                change(&updated)
+                tab.reader.refresh(updated)
+            }
             list.update(id, change)
             if let updated = list.selectedRow {
                 reader.refresh(updated)
@@ -680,9 +688,9 @@ public final class AppModel {
                 return try service.setRead(mailboxId: mailbox, messageId: id, read: read).map { .single($0) }
             }
             if let tab {
-                tab.setRead(wholeThread ? tab.thread.map(\.id) : [id], read: read)
+                tab.reader.setRead(tab.reader.state.messages.map(\.id), read: read)
                 if let actions {
-                    undo.present(UndoOffer(kind: .flag(actions, messageID: tab.originRowID), label: label))
+                    undo.present(UndoOffer(kind: .flag(actions, messageID: tab.rowID), label: label))
                 }
                 await refreshAfterChange()
                 return

@@ -4,9 +4,9 @@ import ShideCore
 /// Compose, reply and send with undo: the main window model's side of writing mail.
 extension AppModel {
     /// The account new messages are sent from: the one owning the shown mail
-    /// tab's message, else the shown mailbox, else the open message's, else the first.
+    /// tab's conversation, else the shown mailbox, else the open message's, else the first.
     var composeAccount: AccountInfo? {
-        let mailboxID: Int64? = tabs.active?.current?.mailboxId ?? list.mailboxContext ?? list.selectedRow?.mailboxId
+        let mailboxID: Int64? = tabs.active?.reader.state.row?.mailboxId ?? list.mailboxContext ?? list.selectedRow?.mailboxId
         if let mailboxID, let account = sidebar.account(owning: mailboxID) {
             return account
         }

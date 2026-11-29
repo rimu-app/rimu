@@ -2,14 +2,24 @@ import ShideCore
 import SwiftUI
 
 /// The reading pane, after the Figma "Reading pane": bg/surface, padding 24
-/// top and 40 at the sides; the thread header ("N messages" in its meta line),
+/// top and 40 at the sides (200 in a mail tab, the same view over the tab's
+/// own reader); the thread header ("N messages" in its meta line),
 /// then the conversation in a card (radius 10, border/subtle): earlier
 /// messages as one-line rows, expanded ones with their From row, remote
 /// content note, body and attachments; then the reply buttons. Each expanded
 /// body hugs its measured height and the pane scrolls as one document.
 struct ReadingPaneView: View {
+    /// The side padding of the mailbox tab's pane.
+    static let mailboxSidePadding: CGFloat = 40
+    /// The side padding of a mail tab's pane.
+    static let mailTabSidePadding: CGFloat = 200
+
     /// The main window model.
     let model: AppModel
+    /// The reader shown: the mailbox tab's or a mail tab's.
+    let reader: ReaderModel
+    /// The horizontal padding around the conversation.
+    var sidePadding: CGFloat = ReadingPaneView.mailboxSidePadding
 
     /// The state-dependent content on the surface colour.
     var body: some View {
@@ -21,7 +31,7 @@ struct ReadingPaneView: View {
     /// The pane for each reader state.
     @ViewBuilder
     private var content: some View {
-        switch model.reader.state {
+        switch reader.state {
         case .empty where model.firstSync?.isDone == true:
             NewestMailReadyView()
         case .empty:
@@ -41,7 +51,7 @@ struct ReadingPaneView: View {
                 ForEach(Array(messages.enumerated()), id: \.element.id) { index, message in
                     Group {
                         if message.isExpanded {
-                            ExpandedMessageView(model: model, reader: model.reader, message: message) {
+                            ExpandedMessageView(model: model, reader: reader, message: message) {
                                 let id: UInt64 = message.id
                                 Task { await model.toggleMessage(id) }
                             }
@@ -88,7 +98,7 @@ struct ReadingPaneView: View {
                     .padding(.top, 16)
             }
             .padding(.top, 24)
-            .padding(.horizontal, 40)
+            .padding(.horizontal, sidePadding)
             .padding(.bottom, 24)
         }
         .scrollIndicators(.automatic)

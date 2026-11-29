@@ -43,10 +43,8 @@ public enum MailCommand: CaseIterable, Equatable, Sendable {
     case openCommandPalette
     /// Add an account (onboarding).
     case addAccount
-    /// Open the selected message in a new tab (`Shift+O`, or Cmd-click a row).
+    /// Open the selected conversation in a new tab (`Shift+O`, or Cmd-click a row).
     case openInNewTab
-    /// Show or hide the thread panel of a mail tab (`;`).
-    case toggleThreadPanel
     /// Close the shown mail tab (`Cmd+W`).
     case closeTab
 
@@ -73,7 +71,6 @@ public enum MailCommand: CaseIterable, Equatable, Sendable {
         case .openCommandPalette: return "⌘K"
         case .addAccount: return ""
         case .openInNewTab: return "⇧O"
-        case .toggleThreadPanel: return ";"
         case .closeTab: return "⌘W"
         }
     }

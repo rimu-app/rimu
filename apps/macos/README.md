@@ -171,7 +171,7 @@ appearance. To photograph the empty states without touching your mail, point
 | `Sources/Shide/ShideApp.swift` | The `@main` app: the main window (hidden title bar), one compose window per draft (`WindowGroup(for: UUID.self)`), menu commands |
 | `Sources/ShideUI/App` | Launch (open the core), root view, main window layout, key monitor, window reader, traffic-light placement, menu commands, app delegate, `DevSnapshot` |
 | `Sources/ShideUI/Model` | `MailService` (the bridge behind a protocol) and `ShideMailService`; `@MainActor @Observable` models: `AppModel` (+ `AppModel+Compose`, `AppModel+Attachments`), `SidebarModel` (+ `AccountExpansionStore`), `MessageListModel`, `ReaderModel` (+ `RemoteContentNote`), `TabsModel` and `MailTab` (+ `AppModel+Tabs`), `UndoModel`, `SyncCoordinator`, `OutboxModel`, `ComposeCenter`, `ComposeModel` (+ `ComposeModel+Drafts`, `ComposeModel+Attachments`), `RecipientSuggester`, `OnboardingModel` (+ `OnboardingModel+Google`), `PaletteModel`, `PushCoordinator`, `SyncProgress`, `NewMailNotifier`, `NotificationSettings`, `BadgeController` (+ `AppModel+Live`, `AppModel+Palette`, `AppModel+Notifications`); `AppEnvironment`, `MailNotifications`, `CoreEventRelay`, `Deadline`, `ComposeDraft`, `InlineImages`, `AddressList`, `RecipientTokens`, `AttachmentSession`, `RiskyFileTypes`, `SecretStore`, `SystemKeychain`, `DataDirectory`, `SyncStatus`, `MailCommand`, `KeyboardMap`, `MailboxOrdering` |
-| `Sources/ShideUI/Views` | Sidebar (account rows, items, section headers, status line), toolbar and search field, tab bar, mail tab with thread strip and thread panel, message list and rows, reading pane (thread header, From row, recipients, attachments, reply buttons), undo bar, keycaps, icon buttons, empty states |
+| `Sources/ShideUI/Views` | Sidebar (account rows, items, section headers, status line), toolbar and search field, tab bar, message list and rows, reading pane, also used by mail tabs (thread header, From row, recipients, attachments, reply buttons), undo bar, keycaps, icon buttons, empty states |
 | `Sources/ShideUI/Settings` | The Settings window: pane sidebar and the Notifications pane |
 | `Sources/ShideUI/Onboarding` | The Add Account window: welcome screen, account and server form, checks box |
 | `Sources/ShideUI/Compose` | The compose window: title bar, fields with recipient chips and suggestions, Markdown editor (`NSTextView`, image paste, reference tokens), preview pane, attachment row, bottom bar, Zen view, compose key monitor, window handle |
@@ -236,14 +236,15 @@ or the arrow keys move through them.
 ### Tabs
 
 Tab 1 is always the mailbox (list and reading pane). `Shift+O` or a
-Cmd-click on a row opens that message in a new tab; opening a message that
-already has a tab shows that tab. A mail tab holds one message: no list, the
-reading pane across the window. When its thread has several messages, a strip
-under the header says "Message 2 of 5 in a thread" with "Show thread" (`;`),
-which opens the thread panel at the right; a row there, or `n`/`p`, shows that
-message in the same tab (and marks it read). Each mail tab has its own reader.
-Archive and trash in a mail tab act on its conversation and close the tab;
-`j`/`k` do nothing there. The tab bar appears under the toolbar once a mail
+Cmd-click on a row opens its conversation in a new tab; opening any row of a
+conversation that already has a tab shows that tab. A mail tab is the same
+reading pane over its own reader, without the list and with 200 pt at the
+sides: thread header, earlier messages collapsed, the first unread (or the
+newest) expanded, the same expand, collapse, `n`/`p` and mark-read
+behaviour, the remote content note and the reply buttons. A search hit opens
+its conversation with the hit expanded. Archive and trash in a mail tab act on
+its conversation and close the tab (with undo); `j`/`k` do nothing there. The
+toolbar shows the subject. The tab bar appears under the toolbar once a mail
 tab is open; `Cmd+1` is the mailbox, `Cmd+2`… the mail tabs, `Cmd+W` closes
 the shown mail tab (on the mailbox tab it closes the window as before).
 
@@ -332,9 +333,8 @@ Esc or `Cmd+W` closes a compose window, keeping the draft.
 | Key | Action |
 | --- | --- |
 | `j` / `k` | Next / previous conversation (also the arrow keys in the list) |
-| `n` / `p` | Next / previous message in the conversation (in a mail tab: in its thread) |
-| `Shift+O` | Open the selected message in a new tab (also `Cmd`-click) |
-| `;` | Show or hide the thread panel (mail tab) |
+| `n` / `p` | Next / previous message in the conversation |
+| `Shift+O` | Open the selected conversation in a new tab (also `Cmd`-click) |
 | `Cmd+1` … `Cmd+9` | Show the mailbox tab / a mail tab |
 | `Cmd+W` | Close the mail tab (on the mailbox tab: close the window) |
 | `e` | Archive |
@@ -367,6 +367,6 @@ first-sync progress counts (the bridge reports none, so the banner is
 indeterminate); the inline-image thumbnail in the Markdown source and the
 collapsed-quote chip; Zen's hover header and full-screen presentation; drafts
 on the server; settings and appearance switching; saved searches; a full
-outbox view; live refresh of mail tabs (they keep what they loaded). Seams:
+outbox view. Seams:
 `MailCommand` takes new commands (menus and the palette follow),
 `SidebarView` takes a Saved searches section.

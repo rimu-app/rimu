@@ -1,22 +1,22 @@
 import Foundation
 import ShideCore
 
-/// Mail tabs: opening messages in their own tabs, moving through their
-/// threads, and what the active tab means for actions, replies and titles.
+/// Mail tabs: opening conversations in their own tabs, and what the active
+/// tab means for actions, replies, reading and titles.
 extension AppModel {
-    /// The message actions, replies and the palette act on: the shown mail
-    /// tab's message, else the selected list row.
+    /// The row actions, replies and the palette act on: the shown mail tab's
+    /// row, else the selected list row.
     var actionRow: MessageRow? {
         if let tab = tabs.active {
-            return tab.current
+            return tab.reader.state.row
         }
         return list.selectedRow
     }
 
     /// Whether archive, trash and read changes act on a whole conversation:
-    /// a mail tab opened from a conversation row, or a conversation list.
+    /// always in a mail tab (it shows one), else in conversation lists.
     var actsOnWholeThread: Bool {
-        tabs.active?.isConversation ?? list.showsConversations
+        tabs.active != nil || list.showsConversations
     }
 
     /// The reader on screen: the shown mail tab's, else the mailbox tab's.
@@ -69,44 +69,26 @@ extension AppModel {
         }
     }
 
-    /// Open a list row in a new mail tab (Shift+O, Cmd-click), or show the tab
-    /// that already shows it. The shown message is marked read.
+    /// Open a list row's conversation in a new mail tab (Shift+O, Cmd-click),
+    /// or show the tab that already shows that conversation. A conversation
+    /// row expands as in the reading pane (the first unread, else the newest);
+    /// a search hit opens its conversation with the hit expanded. Expanded
+    /// messages are marked read.
     ///
     /// - Parameter rowID: The list row.
     public func openInNewTab(_ rowID: UInt64) async {
-        if let existing = tabs.tab(showing: rowID) {
-            tabs.activate(existing)
-            return
-        }
         guard let row = list.rows.first(where: { $0.id == rowID }) else {
             return
         }
-        notice = nil
-        let tab: MailTab = MailTab(row: row, conversation: list.showsConversations, service: service)
-        tabs.append(tab)
-        await markTabRead(tab, await tab.load())
-    }
-
-    /// Show another message of the active tab's thread (a thread panel row).
-    ///
-    /// - Parameter messageID: The message.
-    public func showInTab(_ messageID: UInt64) async {
-        guard let tab = tabs.active else {
+        if let existing = tabs.tab(forThread: row.threadId) {
+            tabs.activate(existing)
             return
         }
-        await markTabRead(tab, await tab.show(messageID))
-    }
-
-    /// `n`/`p`: the next or previous message of the thread, in the active mail
-    /// tab when there is one, else in the mailbox tab's conversation.
-    ///
-    /// - Parameter delta: Steps; positive moves to newer messages.
-    func stepInThread(by delta: Int) async {
-        if let tab = tabs.active {
-            await markTabRead(tab, await tab.step(by: delta))
-        } else {
-            await markExpandedRead(await reader.focus(by: delta))
-        }
+        notice = nil
+        let tab: MailTab = MailTab(row: row, service: service)
+        tabs.append(tab)
+        let hit: UInt64? = list.showsConversations ? nil : row.id
+        await markExpandedRead(await tab.load(row, expanding: hit), in: tab.reader)
     }
 
     /// Cmd+1…9 and Cmd+W from the main window.
@@ -120,34 +102,6 @@ extension AppModel {
             return tabs.select(number: number)
         case .close:
             return tabs.closeActive()
-        }
-    }
-
-    /// Mark messages a mail tab showed read, without undo offers, then refresh
-    /// the counts and the mailbox tab's list.
-    ///
-    /// - Parameters:
-    ///   - tab: The tab.
-    ///   - messages: The messages it expanded.
-    func markTabRead(_ tab: MailTab, _ messages: [MessageRow]) async {
-        let unread: [MessageRow] = messages.filter { !$0.isRead && $0.mailboxId != nil }
-        guard !unread.isEmpty else {
-            return
-        }
-        let service: MailService = self.service
-        let targets: [(Int64, UInt64)] = unread.compactMap { row in row.mailboxId.map { ($0, row.id) } }
-        let ids: [UInt64] = unread.map(\.id)
-        tab.setRead(ids, read: true)
-        do {
-            try await Background.run {
-                for (mailbox, message) in targets {
-                    _ = try service.setRead(mailboxId: mailbox, messageId: message, read: true)
-                }
-            }
-            await refreshAfterChange()
-        } catch {
-            tab.setRead(ids, read: false)
-            notice = "Could not mark as read: \(ErrorText.describe(error))"
         }
     }
 }

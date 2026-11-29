@@ -113,19 +113,22 @@ public final class ReaderModel {
     }
 
     /// Open a list row: load its conversation (when `conversation` and it has
-    /// more than one message) and expand the first unread or the newest message.
+    /// more than one message, or a message to expand is given) and expand
+    /// that message, else the first unread, else the newest.
     ///
     /// - Parameters:
     ///   - row: The list row.
-    ///   - conversation: Whether the row stands for a conversation.
+    ///   - conversation: Whether to show the row's conversation.
+    ///   - target: A message of the conversation to expand (a search hit
+    ///     opened with its conversation); `nil` for the default choice.
     /// - Returns: The messages expanded (to be marked read).
     @discardableResult
-    public func show(_ row: MessageRow, conversation: Bool) async -> [MessageRow] {
+    public func show(_ row: MessageRow, conversation: Bool, expanding target: UInt64? = nil) async -> [MessageRow] {
         state = .loading(row)
         focusedID = nil
         showsConversation = conversation
         var messages: [MessageRow] = [row]
-        if conversation && row.threadCount > 1 {
+        if conversation && (row.threadCount > 1 || target != nil) {
             let service: MailService = self.service
             let threadID: Int64 = row.threadId
             if let loaded = try? await Background.run({ try service.threadMessages(threadId: threadID) }), !loaded.isEmpty {
@@ -135,9 +138,10 @@ public final class ReaderModel {
                 return []
             }
         }
-        let target: MessageRow = messages.first { !$0.isRead } ?? messages[messages.count - 1]
+        let chosen: MessageRow? = target.flatMap { id in messages.first { $0.id == id } }
+        let expanded: MessageRow = chosen ?? messages.first { !$0.isRead } ?? messages[messages.count - 1]
         state = .thread(row, messages.map { ThreadMessage(message: $0, isExpanded: false, body: .notLoaded) })
-        return await expand(target.id)
+        return await expand(expanded.id)
     }
 
     /// Expand a message (rendering it if needed) and focus it.

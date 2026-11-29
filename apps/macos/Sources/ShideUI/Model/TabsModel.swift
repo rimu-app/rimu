@@ -2,7 +2,7 @@ import Foundation
 import Observation
 
 /// The main window's tabs: tab 1 is always the mailbox (list and reading
-/// pane), then one tab per opened message, in opening order.
+/// pane), then one tab per opened conversation, in opening order.
 ///
 /// `active` is `nil` while the mailbox tab is shown. The tab bar is shown
 /// only while at least one mail tab is open.
@@ -22,12 +22,12 @@ public final class TabsModel {
         !tabs.isEmpty
     }
 
-    /// The open tab already showing a message, or opened from that list row.
+    /// The open tab showing a conversation.
     ///
-    /// - Parameter rowID: A message or list row id.
+    /// - Parameter threadID: The conversation.
     /// - Returns: The tab, if any.
-    public func tab(showing rowID: UInt64) -> MailTab? {
-        tabs.first { $0.originRowID == rowID || $0.currentID == rowID }
+    public func tab(forThread threadID: Int64) -> MailTab? {
+        tabs.first { $0.threadID == threadID }
     }
 
     /// Add a tab after the others and show it.
