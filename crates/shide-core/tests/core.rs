@@ -359,3 +359,29 @@ Content-Type: text/html; charset=utf-8\r\n\r\n\
     assert_eq!(core.render_message(doc, false).unwrap().remote, RemoteState::Blocked);
     assert_eq!(core.render_message(doc, true).unwrap().remote, RemoteState::LoadedOnce);
 }
+
+#[test]
+fn removing_an_account_deletes_its_mail_and_search_entries() {
+    let (_dir, core, inbox, ..) = fixture();
+    let account = core.store().mailbox(inbox).unwrap().account;
+    let other = core.store().add_account("other@example.com", "Other").unwrap();
+    let other_inbox = core.store().upsert_mailbox(other, "INBOX", Some(MailboxRole::Inbox)).unwrap();
+    let kept = core
+        .ingest(
+            &at(other_inbox, 1, Flags::default()),
+            b"Message-ID: <keep@x>\r\nFrom: a@example.com\r\nSubject: Keepsake\r\n\r\nStays here.\r\n",
+        )
+        .unwrap();
+    while core.index_pending(50).unwrap() > 0 {}
+    assert!(!subjects(&core, "Pizza").is_empty());
+
+    core.store().set_display_name(account, "Renamed").unwrap();
+    assert_eq!(core.store().account(account).unwrap().display_name, "Renamed");
+
+    assert!(core.remove_account(account).unwrap() > 0);
+    assert!(core.store().account(account).is_err());
+    assert!(subjects(&core, "Pizza").is_empty());
+    assert_eq!(subjects(&core, "Keepsake"), vec!["Keepsake".to_string()]);
+    assert!(core.store().raw_message(kept.doc_id).is_ok());
+    assert!(core.remove_account(account).is_err());
+}

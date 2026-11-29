@@ -102,6 +102,54 @@ impl Store {
         })
     }
 
+    /// Set the name shown for an account.
+    ///
+    /// Inputs: the account and the new display name (empty for none).
+    /// Returns [`StoreError::NotFound`] if the account does not exist.
+    pub fn set_display_name(&self, account: AccountId, display_name: &str) -> Result<()> {
+        self.write(|tx| {
+            let changed =
+                tx.execute("UPDATE account SET display_name = ?2 WHERE id = ?1", params![account.0, display_name])?;
+            if changed == 0 {
+                return Err(StoreError::NotFound("account"));
+            }
+            Ok(())
+        })
+    }
+
+    /// Delete an account with everything that belongs to it.
+    ///
+    /// Input: the account. Removes every copy of its messages first and
+    /// returns the ids of the messages deleted with it, which the caller must
+    /// also remove from the search indexes; their raw files are deleted here.
+    /// Mailboxes, queued actions, outbox, drafts and the address book go with
+    /// the account row (foreign keys cascade). Returns
+    /// [`StoreError::NotFound`] if the account does not exist.
+    pub fn remove_account(&self, account: AccountId) -> Result<Vec<shide_model::DocId>> {
+        self.write(|tx| {
+            let exists: bool =
+                tx.query_row("SELECT EXISTS (SELECT 1 FROM account WHERE id = ?1)", params![account.0], |row| {
+                    row.get(0)
+                })?;
+            if !exists {
+                return Err(StoreError::NotFound("account"));
+            }
+            tx.execute(
+                "DELETE FROM mailbox_message WHERE mailbox_id IN (SELECT id FROM mailbox WHERE account_id = ?1)",
+                params![account.0],
+            )?;
+            Ok(())
+        })?;
+        // Deleting the orphans (rather than letting the cascade take the
+        // message rows) is what removes the raw files and reports the ids.
+        let removed = self.purge_orphans()?;
+        self.write(|tx| {
+            tx.execute("DELETE FROM account WHERE id = ?1", params![account.0])?;
+            Ok(())
+        })?;
+        Ok(removed)
+    }
+
     /// Set how an account signs in.
     ///
     /// Inputs: the account and the kind. Returns [`StoreError::NotFound`] if

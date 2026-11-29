@@ -188,26 +188,48 @@ impl Core {
         Ok(ids.len())
     }
 
+    /// Remove an account and all mail that belongs only to it.
+    ///
+    /// Input: the account. Deletes its rows, then the messages no mailbox
+    /// holds any more, their raw files and their search index entries. Mail
+    /// on the server is untouched. Returns how many messages were deleted
+    /// locally, or an error if the account does not exist.
+    pub fn remove_account(&self, account: shide_store::AccountId) -> Result<usize> {
+        let ids = self.store.remove_account(account)?;
+        self.forget_indexed(&ids)?;
+        Ok(ids.len())
+    }
+
     /// Delete messages that no longer exist on the server.
     ///
     /// Call at the end of a sync pass. Removes messages without copies from
     /// the store and the index. Returns the ids removed.
     pub fn purge_deleted(&self) -> Result<Vec<DocId>> {
         let ids = self.store.purge_orphans()?;
-        if !ids.is_empty() {
-            for id in &ids {
-                self.index.delete(*id).map_err(CoreError::Search)?;
-            }
-            if let Some(semantic) = &self.semantic {
-                let mut vectors = semantic.vectors.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-                for id in &ids {
-                    vectors.remove(*id).map_err(CoreError::Search)?;
-                }
-                vectors.flush().map_err(CoreError::Search)?;
-            }
-            self.index.commit().map_err(CoreError::Search)?;
-        }
+        self.forget_indexed(&ids)?;
         Ok(ids)
+    }
+
+    /// Remove deleted messages from the keyword and semantic indexes.
+    ///
+    /// Input: the ids of messages the store no longer has. Does nothing for
+    /// an empty list.
+    fn forget_indexed(&self, ids: &[DocId]) -> Result<()> {
+        if ids.is_empty() {
+            return Ok(());
+        }
+        for id in ids {
+            self.index.delete(*id).map_err(CoreError::Search)?;
+        }
+        if let Some(semantic) = &self.semantic {
+            let mut vectors = semantic.vectors.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            for id in ids {
+                vectors.remove(*id).map_err(CoreError::Search)?;
+            }
+            vectors.flush().map_err(CoreError::Search)?;
+        }
+        self.index.commit().map_err(CoreError::Search)?;
+        Ok(())
     }
 
     /// Search mail.

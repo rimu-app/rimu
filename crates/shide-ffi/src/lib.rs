@@ -284,6 +284,28 @@ impl Shide {
         Ok(self.core.store().accounts()?.into_iter().map(AccountInfo::from).collect())
     }
 
+    /// Change an account's display name and signature.
+    ///
+    /// Inputs: the account, the name shown in the app and on sent mail, and
+    /// the signature in Markdown (either may be empty).
+    pub fn update_account(&self, account_id: i64, display_name: String, signature: String) -> Result<()> {
+        let store = self.core.store();
+        store.set_display_name(AccountId(account_id), display_name.trim())?;
+        store.set_signature(AccountId(account_id), &signature)?;
+        Ok(())
+    }
+
+    /// Remove an account from this device.
+    ///
+    /// Input: the account. Stops its live connection and deletes its local
+    /// mail, drafts and queued work; nothing changes on the server. The
+    /// caller removes the account's secret from the Keychain. Returns how
+    /// many messages were deleted locally.
+    pub fn remove_account(&self, account_id: i64) -> Result<u64> {
+        self.stop_push(account_id);
+        Ok(self.core.remove_account(AccountId(account_id))? as u64)
+    }
+
     /// The mailboxes of an account with their counts, by name.
     pub fn mailboxes(&self, account_id: i64) -> Result<Vec<MailboxInfo>> {
         let store = self.core.store();
