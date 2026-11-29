@@ -2,8 +2,9 @@ import ShideCore
 import SwiftUI
 
 /// One compose window, after the Figma "Compose" frame: a 52 pt title bar
-/// (traffic lights, centred subject, preview/Zen buttons), the fields, the
-/// Markdown source beside the live preview, and the bottom bar. In Zen mode
+/// (traffic lights, centred subject, the more button), the fields, the
+/// Markdown source (beside the live preview while Preview is on), and the
+/// bottom bar with the Preview, Zen and Send buttons. In Zen mode
 /// only a centred column with the subject and the text remains, with a faint
 /// footer of shortcuts.
 ///
@@ -98,7 +99,9 @@ struct ComposeWindow: View {
         }
     }
 
-    /// The Markdown source pane and, when shown, the preview pane.
+    /// The Markdown source pane and, when Preview is on, the preview pane:
+    /// two equal halves, the source with a 1 pt right border/subtle. Off, the
+    /// source fills the width.
     private var editorSplit: some View {
         HStack(spacing: 0) {
             ComposePane(title: "MARKDOWN", background: Palette.surface) {
@@ -107,13 +110,20 @@ struct ComposeWindow: View {
                     focusAtStart: model.initialFocus == .body,
                     insertion: model.pendingInsertion,
                     onInsertionHandled: { model.insertionHandled() },
-                    onPasteImage: { model.addInlineImage($0) }
+                    onPasteImage: { model.addInlineImage($0) },
+                    onDropFiles: { inline, attach in
+                        Task { await model.drop(inline: inline, attach: attach) }
+                    }
                 ) {
                     model.setMarkdown($0)
                 }
             }
+            .overlay(alignment: .trailing) {
+                if model.showsPreview {
+                    Rectangle().fill(Palette.borderSubtle).frame(width: 1)
+                }
+            }
             if model.showsPreview {
-                Rectangle().fill(Palette.borderSubtle).frame(width: 1)
                 ComposePane(title: "PREVIEW", background: Palette.window) {
                     MessageWebView(document: model.previewDocument ?? "", messageID: nil, loader: previewImageLoader)
                 }
@@ -174,13 +184,14 @@ struct ComposePane<Content: View>: View {
     }
 }
 
-/// The compose title bar: 52 high, bg/window, a bottom hairline, the
-/// subject centred (Headline) and the preview, Zen and more buttons at right.
+/// The compose title bar: 52 high, bg/window, a bottom hairline, padding 18
+/// left (the traffic lights) and 12 right; the subject centred (Headline)
+/// and the more button at right, whose menu holds Discard Draft.
 struct ComposeTitleBar: View {
     /// The draft.
     let model: ComposeModel
 
-    /// Lights space, title, buttons.
+    /// Lights space, title, the more button.
     var body: some View {
         ZStack {
             Text(model.title)
@@ -188,23 +199,24 @@ struct ComposeTitleBar: View {
                 .foregroundStyle(Palette.textPrimary)
                 .lineLimit(1)
                 .padding(.horizontal, 120)
-            HStack(spacing: 2) {
+            HStack(spacing: 0) {
                 Spacer()
-                IconButton(icon: .split, title: "Preview", tooltip: "Show or hide the preview (⌘P)") {
-                    _ = model.handle(.togglePreview)
+                Menu {
+                    Button("Discard Draft") {
+                        model.isConfirmingDiscard = true
+                    }
+                } label: {
+                    IconView(.more)
+                        .frame(width: 28, height: 28)
+                        .contentShape(Rectangle())
                 }
-                .background(
-                    model.showsPreview ? Palette.selected : Color.clear,
-                    in: RoundedRectangle(cornerRadius: 6, style: .continuous)
-                )
-                IconButton(icon: .zen, title: "Zen", tooltip: model.isZen ? "Leave Zen (⌘.)" : "Zen mode (⌘.)") {
-                    model.toggleZen()
-                }
-                .background(
-                    model.isZen ? Palette.selected : Color.clear,
-                    in: RoundedRectangle(cornerRadius: 6, style: .continuous)
-                )
+                .menuStyle(.button)
+                .buttonStyle(.plain)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .accessibilityLabel("More")
             }
+            .padding(.leading, 18)
             .padding(.trailing, 12)
         }
         .frame(height: 52)
@@ -215,8 +227,9 @@ struct ComposeTitleBar: View {
     }
 }
 
-/// The compose bottom bar: padding 10/16/12/16, 4 pt gap; attach, image and
-/// Markdown icon buttons, a hint (or the send error), then Zen and Send.
+/// The compose bottom bar: 50 high, padding 10/16/12/16, 4 pt gap; attach,
+/// image and Markdown icon buttons, a hint (or the send error), then the
+/// Preview toggle, Zen and Send, each labelled with its shortcut.
 struct ComposeBottomBar: View {
     /// The draft.
     let model: ComposeModel
@@ -247,8 +260,8 @@ struct ComposeBottomBar: View {
             if model.phase == .sending {
                 ProgressView().controlSize(.small)
             }
-            IconButton(icon: .trash, title: "Discard Draft", tooltip: "Discard this draft") {
-                model.isConfirmingDiscard = true
+            ShideButton(title: "Preview", shortcut: "⌘ P", kind: .ghost, isSelected: model.showsPreview) {
+                _ = model.handle(.togglePreview)
             }
             ShideButton(title: "Zen", shortcut: "⌘ .", kind: .ghost) {
                 model.toggleZen()
@@ -257,7 +270,6 @@ struct ComposeBottomBar: View {
                 _ = model.handle(.send)
             }
             .disabled(model.phase != .editing)
-            .padding(.leading, 4)
         }
         .padding(.top, 10)
         .padding(.horizontal, 16)
@@ -300,7 +312,13 @@ struct ZenComposeView: View {
                     text: model.draft.markdown,
                     focusAtStart: true,
                     font: Typography.zenEditorFont(),
-                    lineHeight: 30
+                    lineHeight: 30,
+                    insertion: model.pendingInsertion,
+                    onInsertionHandled: { model.insertionHandled() },
+                    onPasteImage: { model.addInlineImage($0) },
+                    onDropFiles: { inline, attach in
+                        Task { await model.drop(inline: inline, attach: attach) }
+                    }
                 ) { model.setMarkdown($0) }
             }
             .frame(maxWidth: 640)

@@ -302,10 +302,12 @@ workflows, Windows executables, web pages) are only offered Save As; see
 ### Compose and sending
 
 The compose window follows the Figma "Compose" frame: a 52 pt title bar with
-the subject and the preview and Zen buttons, From/To/Subject rows (Cc and
+the subject and the more button (Discard Draft), From/To/Subject rows (Cc and
 Bcc appear from the To row's toggles), recipient chips, the Markdown source
-(JetBrains Mono 12.5 on a 20 pt line) beside the preview, and a bottom bar
-with Zen and Send. Typing in an address field suggests people (80 ms after
+(JetBrains Mono 12.5 on a 20 pt line), and a bottom bar with "Preview ⌘ P",
+"Zen ⌘ ." and "Send ⌘ Enter". Preview is a toggle, off in a new window: on,
+the source and the preview take equal halves; off, the source fills the
+width. Typing in an address field suggests people (80 ms after
 typing, from `suggestRecipients`); arrows move, Return or Tab accept (a plain
 address followed by ", "), Esc hides the list. `⌘.` toggles Zen mode (only
 the subject and text in a 640 pt column, SF Pro 18 on a 30 pt line, and a
@@ -322,13 +324,18 @@ monospaced font); the preview (`⌘P`) renders beside it, 150 ms after typing.
 
 Drafts are saved on this Mac (not on the server yet) one second after the
 last edit and when the window closes; an untouched new message is never
-saved. The bottom bar shows "Saved 09:51". Closing never asks; the trash
-button discards the draft after a confirmation. Saved drafts are listed first
-under Drafts in the sidebar, marked "Local"; clicking one reopens it.
+saved. The bottom bar shows "Saved 09:51". Closing never asks; Discard Draft
+in the title bar's more menu deletes the draft after a confirmation. Saved
+drafts are listed first under Drafts in the sidebar, marked "Local"; clicking
+one reopens it.
 
 Attachments: the paperclip (or dropping files on the window) attaches files;
-the image button, or pasting an image into the text, adds an inline image and
-inserts `![name](cid:<id>)` at the cursor. The reference is drawn as a token
+the image button, pasting an image into the text, or dropping image files (or
+image data from a browser) on the text adds an inline image and inserts
+`![name](cid:<id>)` at the cursor (for a drop, where it was dropped). Other
+files dropped on the text, and any file dropped elsewhere in the window, are
+attached; a dropped file never becomes its path in the text. Zen's editor
+behaves the same. The reference is drawn as a token
 (tinted background) but stays plain Markdown. The preview shows inline
 images (its `shide-cid:` handler serves only this draft's images; the app
 rewrites the preview's `cid:` sources, which the core leaves as they are).

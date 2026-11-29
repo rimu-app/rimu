@@ -156,11 +156,12 @@ public enum DevSnapshot {
         return presses
     }
 
-    /// Deliver one key press to the app, as if typed.
+    /// Deliver one key press to the key window (a compose window once `c`
+    /// opened one), else the main window, as if typed.
     ///
     /// - Parameter press: The key press.
     private static func send(_ press: KeyPress) {
-        guard let window: NSWindow = NSApp.windows.first(where: { $0.isVisible }) else { return }
+        guard let window: NSWindow = NSApp.keyWindow ?? NSApp.windows.first(where: { $0.isVisible }) else { return }
         for type: NSEvent.EventType in [.keyDown, .keyUp] {
             if let event: NSEvent = NSEvent.keyEvent(
                 with: type, location: .zero, modifierFlags: press.modifiers, timestamp: ProcessInfo.processInfo.systemUptime,

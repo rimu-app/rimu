@@ -88,8 +88,16 @@ struct MessageWebView: NSViewRepresentable {
         webView.onSizeChange = nil
     }
 
-    /// A web view that reports width changes and can hand scrolling to its parent.
+    /// A web view that reports width changes, can hand scrolling to its
+    /// parent, and is never a drop target: a message or preview is not
+    /// something to drop on, and in compose a file dropped on the preview
+    /// must reach the window, which attaches it.
     final class FittingWebView: WKWebView {
+        /// Take no drags: WebKit's own registration is ignored.
+        ///
+        /// - Parameter newTypes: The types WebKit asks for.
+        override func registerForDraggedTypes(_ newTypes: [NSPasteboard.PasteboardType]) {}
+
         /// Called after every size change, with whether the width changed.
         var onSizeChange: (@MainActor (_ widthChanged: Bool) -> Void)?
         /// Whether scroll-wheel events go to the enclosing scroll view.

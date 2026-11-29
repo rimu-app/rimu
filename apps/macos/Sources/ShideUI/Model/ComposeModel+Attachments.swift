@@ -115,6 +115,22 @@ extension ComposeModel {
         }
     }
 
+    /// Files dropped on the editor: images become inline images whose
+    /// references the editor inserts at the cursor (placed at the drop
+    /// position), the other files attachments.
+    ///
+    /// - Parameters:
+    ///   - inline: The image files.
+    ///   - attach: The other files.
+    public func drop(inline: [URL], attach urls: [URL]) async {
+        if !inline.isEmpty {
+            await insertInlineImages(urls: inline)
+        }
+        if !urls.isEmpty {
+            await attach(urls: urls)
+        }
+    }
+
     /// The editor inserted `pendingInsertion`.
     public func insertionHandled() {
         pendingInsertion = nil

@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import ShideCore
+import SwiftUI
 import XCTest
 
 @testable import ShideUI
@@ -141,6 +142,36 @@ final class RecipientAndAttachmentTests: XCTestCase {
         XCTAssertEqual(ComposeKey.from(keyCode: 35, characters: "p", modifiers: [.command]), .togglePreview)
         XCTAssertNil(ComposeKey.from(keyCode: 35, characters: "p", modifiers: [.command, .shift]))
         XCTAssertNil(ComposeKey.from(keyCode: 0, characters: "a", modifiers: []))
+    }
+
+    /// A new compose window starts with the preview hidden; `⌘P` (the
+    /// Preview button) shows and hides it.
+    func testPreviewToggle() {
+        let compose: ComposeModel = makeCompose(makeService())
+        XCTAssertFalse(compose.showsPreview, "hidden by default")
+        XCTAssertEqual(compose.handle(.togglePreview), .handled)
+        XCTAssertTrue(compose.showsPreview)
+        XCTAssertFalse(compose.isZen)
+        XCTAssertEqual(compose.handle(.togglePreview), .handled)
+        XCTAssertFalse(compose.showsPreview)
+    }
+
+    /// The Preview and Zen buttons are the Ghost button with shortcut: no fill
+    /// and text/secondary, or bg/selected and text/primary while on; the
+    /// shortcut stays text/secondary. Send is Primary.
+    func testComposeButtonStyles() {
+        let off: ShideButton.Style = ShideButton.Style(kind: .ghost, isSelected: false)
+        XCTAssertEqual(off.fill, Color.clear)
+        XCTAssertEqual(off.label, Palette.textSecondary)
+        XCTAssertEqual(off.shortcut, Palette.textSecondary)
+        let on: ShideButton.Style = ShideButton.Style(kind: .ghost, isSelected: true)
+        XCTAssertEqual(on.fill, Palette.selected)
+        XCTAssertEqual(on.label, Palette.textPrimary)
+        XCTAssertEqual(on.shortcut, Palette.textSecondary)
+        let send: ShideButton.Style = ShideButton.Style(kind: .primary, isSelected: false)
+        XCTAssertEqual(send.fill, Palette.accent)
+        XCTAssertEqual(send.label, Palette.textOnAccent)
+        XCTAssertEqual(send.shortcut, Palette.textOnAccent)
     }
 
     /// `⌘.` toggles Zen; `⌘P` in Zen leaves it and shows the preview.

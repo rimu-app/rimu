@@ -28,6 +28,9 @@ struct MarkdownEditor: NSViewRepresentable {
     var onInsertionHandled: (@MainActor () -> Void)?
     /// Turns a pasted image into the Markdown to insert, or `nil` to refuse it.
     var onPasteImage: (@MainActor (IncomingFile) -> String?)?
+    /// Handles files dropped on the text: image files to insert inline at the
+    /// drop position (the cursor is moved there first), other files to attach.
+    var onDropFiles: (@MainActor (_ inline: [URL], _ attach: [URL]) -> Void)?
     /// Called with the new text after each edit.
     let onChange: @MainActor (String) -> Void
 
@@ -69,6 +72,7 @@ struct MarkdownEditor: NSViewRepresentable {
         textView.string = text
         textView.delegate = context.coordinator
         textView.onPasteImage = onPasteImage
+        textView.onDropFiles = onDropFiles
         textView.setAccessibilityLabel("Message body")
         Self.styleTokens(in: textView)
         if focusAtStart {
@@ -96,6 +100,7 @@ struct MarkdownEditor: NSViewRepresentable {
             return
         }
         textView.onPasteImage = onPasteImage
+        textView.onDropFiles = onDropFiles
         if textView.string != text {
             let selection: NSRange = textView.selectedRange()
             textView.string = text
@@ -164,10 +169,98 @@ struct MarkdownEditor: NSViewRepresentable {
         }
     }
 
-    /// The text view: pasted images become inline images; Markdown can be inserted.
+    /// The text view: pasted and dropped images become inline images, other
+    /// dropped files attachments (never their paths as text); Markdown can be inserted.
     final class MarkdownTextView: NSTextView {
         /// Turns a pasted image into Markdown to insert, or refuses it.
         var onPasteImage: (@MainActor (IncomingFile) -> String?)?
+        /// Handles dropped files (image files inline, others attached).
+        var onDropFiles: (@MainActor (_ inline: [URL], _ attach: [URL]) -> Void)?
+
+        /// The text view's own drag types plus file URLs and image data.
+        override var acceptableDragTypes: [NSPasteboard.PasteboardType] {
+            let extra: [NSPasteboard.PasteboardType] = [.fileURL, .png, .tiff]
+            let own: [NSPasteboard.PasteboardType] = super.acceptableDragTypes
+            return own + extra.filter { !own.contains($0) }
+        }
+
+        /// Accept a drag: files and image data as a copy, text as the text view would.
+        ///
+        /// - Parameter sender: The drag.
+        /// - Returns: The operation.
+        override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+            let operation: NSDragOperation = super.draggingEntered(sender)
+            return Self.operation(for: sender.draggingPasteboard, text: operation)
+        }
+
+        /// Keep accepting while the drag moves (the caret follows it).
+        ///
+        /// - Parameter sender: The drag.
+        /// - Returns: The operation.
+        override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
+            let operation: NSDragOperation = super.draggingUpdated(sender)
+            return Self.operation(for: sender.draggingPasteboard, text: operation)
+        }
+
+        /// Drop: files and image data go to the compose model at the drop
+        /// position (see `ComposeDropPlan`); text drops as before.
+        ///
+        /// - Parameter sender: The drag.
+        /// - Returns: Whether the drop was taken.
+        override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+            let board: NSPasteboard = sender.draggingPasteboard
+            switch ComposeDropPlan.forEditor(Self.contents(of: board)) {
+            case .defaultHandling:
+                return super.performDragOperation(sender)
+            case .files(let inline, let attach):
+                placeCaret(at: sender.draggingLocation)
+                onDropFiles?(inline, attach)
+                return onDropFiles != nil
+            case .inlineImageData:
+                placeCaret(at: sender.draggingLocation)
+                guard let image = Self.image(from: board), let onPasteImage else {
+                    return false
+                }
+                if let markdown = onPasteImage(image) {
+                    insertMarkdown(markdown)
+                }
+                return true
+            }
+        }
+
+        /// Move the cursor to where a drag was dropped and end the drag caret.
+        ///
+        /// - Parameter windowPoint: The drop location in window coordinates.
+        private func placeCaret(at windowPoint: NSPoint) {
+            let index: Int = characterIndexForInsertion(at: convert(windowPoint, from: nil))
+            setSelectedRange(NSRange(location: index, length: 0))
+            cleanUpAfterDragOperation()
+        }
+
+        /// The drag operation for a pasteboard.
+        ///
+        /// - Parameters:
+        ///   - board: The drag pasteboard.
+        ///   - text: What the text view itself answered.
+        /// - Returns: Copy for files and image data, else the text view's answer.
+        private static func operation(for board: NSPasteboard, text: NSDragOperation) -> NSDragOperation {
+            switch ComposeDropPlan.forEditor(contents(of: board)) {
+            case .defaultHandling:
+                return text
+            case .files, .inlineImageData:
+                return .copy
+            }
+        }
+
+        /// What a drag pasteboard carries: its file URLs (typed) and whether it has image data.
+        ///
+        /// - Parameter board: The drag pasteboard.
+        /// - Returns: The contents.
+        static func contents(of board: NSPasteboard) -> DragContents {
+            let urls: [URL] = (board.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL]) ?? []
+            let hasImageData: Bool = board.availableType(from: [.png, .tiff]) != nil
+            return DragContents(files: urls.map { DroppedFile(url: $0) }, hasImageData: hasImageData)
+        }
 
         /// Paste: an image without text on the pasteboard becomes an inline
         /// image; everything else pastes as plain text.
