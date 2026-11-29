@@ -40,7 +40,7 @@ final class MailboxOrderingTests: XCTestCase {
         let titles: [String] = MailboxOrdering.sorted(input).map(MailboxOrdering.sidebarTitle(of:))
         XCTAssertEqual(
             titles,
-            ["Inbox", "Starred", "Drafts", "Sent", "Archive", "All Mail", "Spam", "Trash", "[Gmail]/Important", "Receipts"]
+            ["Inbox", "Starred", "Drafts", "Sent", "Archive", "All Mail", "Spam", "Trash", "Important", "Receipts"]
         )
     }
 
