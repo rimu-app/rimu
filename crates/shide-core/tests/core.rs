@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use shide_core::{Core, CoreError, DEFAULT_UNDO_WINDOW};
+use shide_core::{Core, CoreError, RemoteState, DEFAULT_UNDO_WINDOW};
 use shide_store::{Flags, Location, MailboxId, MailboxRole};
 
 /// Build a small raw message.
@@ -256,6 +256,8 @@ fn messages_render_as_safe_documents() {
     assert!(blocked.document.contains("img-src data: shide-cid:\""), "blocking policy: {}", blocked.document);
     let allowed = core.render_message(news.doc_id, true).unwrap();
     assert!(allowed.document.contains("https:"), "{}", allowed.document);
+    assert_eq!(blocked.remote, RemoteState::Blocked);
+    assert_eq!(allowed.remote, RemoteState::LoadedOnce);
 
     let plain = core.store().list_mailbox(inbox, 0, 10).unwrap().into_iter().find(|m| m.subject == "Lunch").unwrap();
     let text = core.render_message(plain.doc_id, false).unwrap();
@@ -329,4 +331,31 @@ fn thread_actions_cover_every_message_of_the_conversation_in_that_mailbox() {
     }
     assert_eq!(core.store().thread_members_in(inbox, first.thread).unwrap().len(), 2);
     assert!(core.store().list_mailbox(archive, 0, 10).unwrap().iter().all(|m| !m.subject.contains("Topic")));
+}
+
+#[test]
+fn remote_content_follows_the_sender_rule_and_trackers_never_load() {
+    let (_dir, core, inbox, ..) = fixture();
+    let mail = b"Message-ID: <r@x>\r\nFrom: Anna <Anna@Example.com>\r\nSubject: Chart\r\n\
+Content-Type: text/html; charset=utf-8\r\n\r\n\
+<p>Hi</p><img src=\"https://cdn.example/chart.png\"><img src=\"https://t.example/open.gif\" width=\"1\" height=\"1\">\r\n";
+    let doc = core.ingest(&at(inbox, 60, Flags::default()), mail).unwrap().doc_id;
+
+    let blocked = core.render_message(doc, false).unwrap();
+    assert_eq!(blocked.remote, RemoteState::Blocked);
+    assert_eq!((blocked.remote_images, blocked.trackers), (1, 1));
+    assert_eq!(blocked.sender.as_deref(), Some("anna@example.com"));
+    assert!(blocked.document.contains("img-src data: shide-cid:\""));
+
+    core.set_remote_sender("ANNA@example.com", true).unwrap();
+    let always = core.render_message(doc, false).unwrap();
+    assert_eq!(always.remote, RemoteState::AlwaysForSender);
+    assert!(always.document.contains("img-src data: shide-cid: https: http:"), "{}", always.document);
+    assert!(always.document.contains("cdn.example/chart.png"));
+    assert!(!always.document.contains("t.example"), "trackers stay out: {}", always.document);
+    assert_eq!(always.trackers, 1);
+
+    core.set_remote_sender("anna@example.com", false).unwrap();
+    assert_eq!(core.render_message(doc, false).unwrap().remote, RemoteState::Blocked);
+    assert_eq!(core.render_message(doc, true).unwrap().remote, RemoteState::LoadedOnce);
 }

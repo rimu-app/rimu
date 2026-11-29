@@ -15,6 +15,7 @@ mod error;
 mod ingest;
 mod outbox;
 mod query;
+mod remote_senders;
 mod schema;
 mod threading;
 mod types;

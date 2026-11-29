@@ -7,6 +7,7 @@ use std::sync::Arc;
 use ammonia::Builder;
 
 use crate::document::{csp_for, wrap_document};
+use crate::images::strip_trackers;
 use crate::remote::{css_is_remote, srcset_is_remote, style_blocks_remote};
 use crate::url::{cid_to_local, is_cid_url, is_data_image, is_remote_url, scheme_of};
 
@@ -33,8 +34,13 @@ pub struct RenderedHtml {
     pub document: String,
     /// True when the original message referenced something the Block policy
     /// stops (remote `src`/`srcset`/`background`/`poster`, remote CSS). Reported
-    /// whatever policy was used; plain links do not count.
+    /// whatever policy was used; plain links and tracking pixels do not count.
     pub has_remote_content: bool,
+    /// Remote images that load under [`RemoteContent::Allow`].
+    pub remote_images: u32,
+    /// Tracking pixels (remote images of 1 px or hidden), removed from the
+    /// document whatever the policy.
+    pub trackers: u32,
 }
 
 /// Extra tags kept on top of ammonia's defaults (layout and legacy markup).
@@ -70,16 +76,24 @@ const TABLE_ATTRS: &[(&str, &[&str])] = &[
 ///
 /// `data:` URLs survive only as `img`/`background` sources of type `image/*`;
 /// `srcset` is always dropped (it is only scanned for remote content). Input:
-/// raw HTML and the policy. Output: the document and whether remote content was
-/// present in the original.
+/// raw HTML and the policy. Tracking pixels are removed under either policy.
+/// Output: the document, whether loadable remote content was present in the
+/// original, and the counts of remote images and trackers.
 pub fn render_html(html: &str, policy: &ContentPolicy) -> RenderedHtml {
-    let attr_remote = Arc::new(AtomicBool::new(false));
-    let body = build_sanitizer(Arc::clone(&attr_remote)).clean(html).to_string();
-    let has_remote_content = attr_remote.load(Ordering::Relaxed) || style_blocks_remote(&body);
-    RenderedHtml { document: wrap_document(&body, csp_for(policy.remote_content)), has_remote_content }
+    let other_remote = Arc::new(AtomicBool::new(false));
+    let sanitized = build_sanitizer(Arc::clone(&other_remote)).clean(html).to_string();
+    let (body, found) = strip_trackers(&sanitized);
+    let has_remote_content = found.images > 0 || other_remote.load(Ordering::Relaxed) || style_blocks_remote(&body);
+    RenderedHtml {
+        document: wrap_document(&body, csp_for(policy.remote_content)),
+        has_remote_content,
+        remote_images: found.images,
+        trackers: found.trackers,
+    }
 }
 
-/// Builds the ammonia sanitizer; `remote` is set when a remote reference is seen.
+/// Builds the ammonia sanitizer; `remote` is set when a remote reference other
+/// than an image source is seen.
 fn build_sanitizer(remote: Arc<AtomicBool>) -> Builder<'static> {
     let mut b = Builder::default();
     b.add_tags(EXTRA_TAGS.iter().copied());
@@ -121,9 +135,13 @@ fn filter_attribute<'a>(element: &str, attribute: &str, value: &'a str, remote: 
             flag(is_remote_url(value));
             None
         }
+        // Remote image sources are counted afterwards, by `strip_trackers`,
+        // which can tell an image from a tracking pixel.
         "src" if element == "img" => {
-            flag(is_remote_url(value));
-            filter_image_source(value)
+            let kept = filter_image_source(value);
+            // A protocol-relative source is dropped here, so it is reported here.
+            flag(kept.is_none() && is_remote_url(value));
+            kept
         }
         "background" => {
             flag(is_remote_url(value));

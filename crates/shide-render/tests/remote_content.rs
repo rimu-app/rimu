@@ -76,3 +76,35 @@ fn csp_differs_by_policy() {
         assert!(doc.find("Content-Security-Policy").unwrap() < doc.find("<body>").unwrap());
     }
 }
+
+#[test]
+fn counts_images_and_removes_trackers() {
+    let html = "<p>Hi</p>\
+        <img src=\"https://cdn.example/a.png\" width=\"600\">\
+        <img src=\"https://cdn.example/b.png\">\
+        <img src=\"https://t.example/open?id=1&amp;u=2\" width=\"1\" height=\"1\">\
+        <img src=\"http://t.example/p.gif\" style=\"display:none\">\
+        <img src=\"https://t.example/q.gif\" height=\"0\" alt=\"a > b\">\
+        <img src=\"cid:logo\" width=\"1\">";
+    for rendered in [block(html), allow(html)] {
+        assert_eq!((rendered.remote_images, rendered.trackers), (2, 3), "{}", rendered.document);
+        assert!(rendered.has_remote_content);
+        assert!(!rendered.document.contains("t.example"), "trackers are gone: {}", rendered.document);
+        assert!(rendered.document.contains("cdn.example/a.png") && rendered.document.contains("cdn.example/b.png"));
+        assert!(rendered.document.contains("shide-cid:logo"), "inline images stay");
+    }
+}
+
+#[test]
+fn a_message_with_only_trackers_has_nothing_to_load() {
+    let rendered = block("<p>Hi</p><img src=\"https://t.example/p.gif\" width=\"1\" height=\"1\">");
+    assert_eq!((rendered.remote_images, rendered.trackers), (0, 1));
+    assert!(!rendered.has_remote_content);
+}
+
+#[test]
+fn remote_css_counts_as_content_but_not_as_an_image() {
+    let rendered = block("<div style=\"background:url(https://cdn.example/bg.png)\">x</div>");
+    assert_eq!((rendered.remote_images, rendered.trackers), (0, 0));
+    assert!(rendered.has_remote_content);
+}

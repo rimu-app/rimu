@@ -19,6 +19,23 @@ pub struct AccountInfo {
     pub can_sync: bool,
     /// How the account signs in; decides what the Keychain holds for it.
     pub auth: AuthMethod,
+    /// True for Gmail, whose folders are labels (one message can carry several).
+    pub uses_labels: bool,
+}
+
+/// Whether an account's folders are Gmail labels.
+///
+/// Inputs: how it signs in and its IMAP host, if configured. Returns true for
+/// Google sign-in and for Gmail's IMAP hosts.
+pub(crate) fn uses_labels(auth: AuthKind, imap_host: Option<&str>) -> bool {
+    let gmail_host = imap_host.is_some_and(|host| {
+        let host = host.to_ascii_lowercase();
+        host.ends_with("gmail.com") || host.ends_with("googlemail.com")
+    });
+    match auth {
+        AuthKind::Google => true,
+        AuthKind::Password => gmail_host,
+    }
 }
 
 /// How an account signs in.
@@ -59,6 +76,7 @@ impl From<Account> for AccountInfo {
             display_name: a.display_name,
             signature: a.signature,
             can_sync: a.imap.is_some(),
+            uses_labels: uses_labels(a.auth, a.imap.as_ref().map(|(host, _)| host.as_str())),
             auth: a.auth.into(),
         }
     }
@@ -315,8 +333,54 @@ pub struct SearchResults {
 pub struct RenderedBody {
     /// A complete, sanitized HTML document with a Content-Security-Policy.
     pub document: String,
-    /// True when remote content was blocked and can be offered for loading.
+    /// True when the message has remote content that can be loaded
+    /// (tracking pixels do not count).
     pub has_remote_content: bool,
+    /// Remote images that load once remote content is allowed.
+    pub remote_images: u32,
+    /// Tracking pixels; removed from the document in every state.
+    pub trackers: u32,
+    /// Whether remote content was loaded for this rendering, and why.
+    pub remote: RemoteLoading,
+    /// The sender's address, lower-cased: the key of the "always" rule.
+    /// Empty when the message has no usable `From` address.
+    pub sender: String,
+}
+
+/// Whether a rendered message loads remote content.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum RemoteLoading {
+    /// Remote content is blocked (the default).
+    Blocked,
+    /// Loaded for this rendering only, at the user's request.
+    LoadedOnce,
+    /// Loaded because the sender is always allowed.
+    AlwaysForSender,
+}
+
+impl From<shide_core::RemoteState> for RemoteLoading {
+    /// Convert the core's state.
+    fn from(state: shide_core::RemoteState) -> Self {
+        match state {
+            shide_core::RemoteState::Blocked => Self::Blocked,
+            shide_core::RemoteState::LoadedOnce => Self::LoadedOnce,
+            shide_core::RemoteState::AlwaysForSender => Self::AlwaysForSender,
+        }
+    }
+}
+
+impl From<shide_core::RenderedMessage> for RenderedBody {
+    /// Convert the core's rendering.
+    fn from(rendered: shide_core::RenderedMessage) -> Self {
+        Self {
+            document: rendered.document,
+            has_remote_content: rendered.has_remote_content,
+            remote_images: rendered.remote_images,
+            trackers: rendered.trackers,
+            remote: rendered.remote.into(),
+            sender: rendered.sender.unwrap_or_default(),
+        }
+    }
 }
 
 /// An inline image served to the web view through the `shide-cid:` scheme.

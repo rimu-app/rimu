@@ -342,3 +342,17 @@ fn messages_stored_later_have_higher_ids_whatever_their_date() {
     let fresh = store.inbox_messages_after(account, mark, 10).unwrap();
     assert_eq!(fresh.iter().map(|(m, b)| (m.subject.as_str(), *b)).collect::<Vec<_>>(), vec![("Just arrived", inbox)]);
 }
+
+#[test]
+fn remote_sender_rules_are_kept_by_address() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path()).unwrap();
+    assert!(!store.is_remote_sender("anna@example.com").unwrap());
+    store.allow_remote_sender(" Anna@Example.com ", 100).unwrap();
+    store.allow_remote_sender("anna@example.com", 200).unwrap();
+    assert!(store.is_remote_sender("ANNA@example.com").unwrap());
+    assert!(!store.is_remote_sender("bob@example.com").unwrap());
+    assert!(store.forget_remote_sender("Anna@example.com").unwrap());
+    assert!(!store.forget_remote_sender("anna@example.com").unwrap());
+    assert!(!store.is_remote_sender("anna@example.com").unwrap());
+}

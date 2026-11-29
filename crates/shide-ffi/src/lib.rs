@@ -399,10 +399,19 @@ impl Shide {
 
     /// Render a message body as a safe HTML document.
     ///
-    /// Inputs: the message and whether remote images may load for it.
+    /// Inputs: the message and whether the user asked to load its remote
+    /// images this once. They also load when the sender is always allowed;
+    /// tracking pixels never do.
     pub fn render_message(&self, message_id: u64, allow_remote: bool) -> Result<RenderedBody> {
-        let rendered = self.core.render_message(message_id, allow_remote)?;
-        Ok(RenderedBody { document: rendered.document, has_remote_content: rendered.has_remote_content })
+        Ok(self.core.render_message(message_id, allow_remote)?.into())
+    }
+
+    /// Always load remote content from a sender, or stop doing so.
+    ///
+    /// Inputs: the sender's address ([`RenderedBody::sender`]) and whether its
+    /// remote content should always load.
+    pub fn set_remote_sender(&self, address: String, always: bool) -> Result<()> {
+        Ok(self.core.set_remote_sender(&address, always)?)
     }
 
     /// Header details of a message: people, attachments, mailbox to act on.

@@ -19,8 +19,28 @@ pub struct RenderedMessage {
     /// [`Core::inline_image`] serves.
     pub document: String,
     /// True when the message refers to remote content that the blocking
-    /// policy stops, so the UI can offer to load it.
+    /// policy stops, so the UI can offer to load it. Trackers do not count.
     pub has_remote_content: bool,
+    /// Remote images that load once remote content is allowed.
+    pub remote_images: u32,
+    /// Tracking pixels; they are removed from the document in every state.
+    pub trackers: u32,
+    /// Whether remote content was loaded for this rendering, and why.
+    pub remote: RemoteState,
+    /// The sender's address, lower-cased: the key of the "always" rule.
+    /// `None` when the message has no usable `From` address.
+    pub sender: Option<String>,
+}
+
+/// Whether a rendered message loads remote content.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RemoteState {
+    /// Remote content is blocked (the default).
+    Blocked,
+    /// Loaded for this rendering only, at the user's request.
+    LoadedOnce,
+    /// Loaded because the sender is always allowed.
+    AlwaysForSender,
 }
 
 /// The header details of a message that lists do not carry.
@@ -102,22 +122,68 @@ impl Core {
 
     /// Render a message body for display.
     ///
-    /// Inputs: the message and whether remote content (images) may load for
-    /// it. HTML mail is sanitized; plain text is escaped and wrapped. Returns
-    /// the document, or [`CoreError::NotAMessage`] if the stored bytes have
+    /// Inputs: the message and whether the user asked to load its remote
+    /// content (images) this once. Remote content also loads when the sender
+    /// is always allowed (see [`Core::set_remote_sender`]); otherwise it is
+    /// blocked. Tracking pixels are removed in every case. HTML mail is
+    /// sanitized; plain text is escaped and wrapped. Returns the document and
+    /// what was found, or [`CoreError::NotAMessage`] if the stored bytes have
     /// no displayable body.
-    pub fn render_message(&self, doc_id: DocId, allow_remote: bool) -> Result<RenderedMessage> {
+    pub fn render_message(&self, doc_id: DocId, load_once: bool) -> Result<RenderedMessage> {
         let raw = self.store().raw_message(doc_id)?;
         match display_body(&raw).ok_or(CoreError::NotAMessage)? {
             DisplayBody::Html(html) => {
-                let remote_content = if allow_remote { RemoteContent::Allow } else { RemoteContent::Block };
+                let sender = parse_message(&raw, &no_extract)
+                    .and_then(|parsed| parsed.from.into_iter().find_map(|address| address.email))
+                    .map(|email| email.trim().to_lowercase())
+                    .filter(|email| !email.is_empty());
+                let always = match &sender {
+                    Some(email) => self.store().is_remote_sender(email)?,
+                    None => false,
+                };
+                let remote = if always {
+                    RemoteState::AlwaysForSender
+                } else if load_once {
+                    RemoteState::LoadedOnce
+                } else {
+                    RemoteState::Blocked
+                };
+                let remote_content = match remote {
+                    RemoteState::Blocked => RemoteContent::Block,
+                    RemoteState::LoadedOnce | RemoteState::AlwaysForSender => RemoteContent::Allow,
+                };
                 let rendered = render_html(&html, &ContentPolicy { remote_content });
-                Ok(RenderedMessage { document: rendered.document, has_remote_content: rendered.has_remote_content })
+                Ok(RenderedMessage {
+                    document: rendered.document,
+                    has_remote_content: rendered.has_remote_content,
+                    remote_images: rendered.remote_images,
+                    trackers: rendered.trackers,
+                    remote,
+                    sender,
+                })
             }
-            DisplayBody::Text(text) => {
-                Ok(RenderedMessage { document: render_plain_text(&text), has_remote_content: false })
-            }
+            DisplayBody::Text(text) => Ok(RenderedMessage {
+                document: render_plain_text(&text),
+                has_remote_content: false,
+                remote_images: 0,
+                trackers: 0,
+                remote: RemoteState::Blocked,
+                sender: None,
+            }),
         }
+    }
+
+    /// Always load remote content from a sender, or stop doing so.
+    ///
+    /// Inputs: the sender's address (case does not matter) and whether its
+    /// remote content should always load. Trackers stay blocked either way.
+    pub fn set_remote_sender(&self, email: &str, always: bool) -> Result<()> {
+        if always {
+            self.store().allow_remote_sender(email, crate::actions::unix_now())?;
+        } else {
+            self.store().forget_remote_sender(email)?;
+        }
+        Ok(())
     }
 
     /// Fetch one attachment of a message, to open or save it.

@@ -156,8 +156,17 @@ scripts and tracking:
    navigation delegate that sends every link to the default browser.
 4. A `WKContentRuleList` blocks all network loads unless the message is allowed.
 
-The sanitizer also reports whether remote content was present, which drives
-the "remote content blocked" note. WebKitGTK honours the same CSP on Linux.
+The sanitizer also reports whether remote content was present and how many
+remote images there are, which drives the "remote content blocked" note.
+Remote content is blocked by default; it loads for one rendering ("Load
+once") or whenever the sender's address has a rule in the `remote_sender`
+table ("Always for this sender").
+
+Tracking pixels never load: a pass over the sanitized body (`images.rs`)
+removes every remote `<img>` that declares 1 px or less in a dimension or is
+hidden by its own `style`, under either policy, and counts them. There is no
+list of tracking hosts (a deliberate scope limit), so a tracker that declares
+a normal size counts as an image. WebKitGTK honours the same CSP on Linux.
 
 ## Bridge
 

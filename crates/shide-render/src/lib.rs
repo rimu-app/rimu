@@ -5,6 +5,7 @@
 //! * [`markdown_to_email`] and [`markdown_preview`] render outgoing Markdown.
 
 mod document;
+mod images;
 mod markdown;
 mod remote;
 mod sanitize;
