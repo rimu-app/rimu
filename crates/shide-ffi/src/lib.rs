@@ -97,12 +97,23 @@ pub trait CoreObserver: Send + Sync {
 /// `smtp.<domain>`.
 #[uniffi::export]
 pub fn guess_servers(email: String) -> ServerInfo {
-    let guess = shide_sync::guess_servers(&email);
+    server_info(shide_sync::guess_servers(&email))
+}
+
+/// The servers of an account that signs in with Google: Gmail's hosts,
+/// whatever the address's domain (Google Workspace accounts included).
+#[uniffi::export]
+pub fn google_servers() -> ServerInfo {
+    server_info(shide_sync::google_servers())
+}
+
+/// Convert server settings for the bridge.
+fn server_info(settings: shide_sync::ServerSettings) -> ServerInfo {
     ServerInfo {
-        imap_host: guess.imap.host,
-        imap_port: guess.imap.port,
-        smtp_host: guess.smtp.host,
-        smtp_port: guess.smtp.port,
+        imap_host: settings.imap.host,
+        imap_port: settings.imap.port,
+        smtp_host: settings.smtp.host,
+        smtp_port: settings.smtp.port,
     }
 }
 

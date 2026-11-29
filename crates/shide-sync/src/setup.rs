@@ -48,6 +48,17 @@ pub fn guess_servers(email: &str) -> ServerSettings {
     }
 }
 
+/// The servers of an account that signs in with Google.
+///
+/// Gmail's hosts serve every Google account, including Google Workspace
+/// accounts on their own domain, so the address's domain is not consulted.
+pub fn google_servers() -> ServerSettings {
+    ServerSettings {
+        imap: ImapServer { host: "imap.gmail.com".to_string(), port: 993 },
+        smtp: SmtpServer { host: "smtp.gmail.com".to_string(), port: 465 },
+    }
+}
+
 /// Check that an account's servers accept its credentials.
 ///
 /// Inputs: the servers, the user name and the password or OAuth token. Logs in to IMAP and
@@ -67,6 +78,12 @@ pub async fn check_login(settings: &ServerSettings, username: &str, credential: 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn google_accounts_use_gmail_hosts_whatever_their_domain() {
+        assert_eq!(google_servers(), guess_servers("someone@gmail.com"));
+        assert_ne!(google_servers(), guess_servers("someone@workspace.example"));
+    }
 
     #[test]
     fn known_providers_and_the_fallback() {
