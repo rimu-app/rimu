@@ -132,12 +132,11 @@ public struct MainWindow: View {
         }
         switch request {
         case .search:
-            // Clear first: if SwiftUI still believes the field has focus,
-            // assigning the same value again would do nothing.
-            focus = nil
-            DispatchQueue.main.async {
-                focus = .search
-            }
+            // The search field focuses itself through AppKit (see
+            // `TextFieldFocuser`), driven by `model.searchFocusToken`.
+            // Assigning `@FocusState` here as well made SwiftUI move the
+            // keyboard to its hosting view right after, undoing that.
+            break
         case .list:
             focus = .list
             // The list takes no keyboard focus of its own, so make the text

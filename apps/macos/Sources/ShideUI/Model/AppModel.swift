@@ -74,6 +74,9 @@ public final class AppModel {
     public var quickLookURL: URL?
     /// A pending focus move for the view; cleared by `focusRequestHandled()`.
     public private(set) var focusRequest: FocusRequest?
+    /// Bumped each time the search field should take the keyboard; the field
+    /// focuses itself through AppKit when it changes.
+    public private(set) var searchFocusToken: Int = 0
 
     /// The mail core.
     @ObservationIgnored let service: MailService
@@ -345,6 +348,7 @@ public final class AppModel {
             await markExpandedRead(await reader.focus(by: -1))
         case .focusSearch:
             focusRequest = .search
+            searchFocusToken += 1
         case .clearSearch:
             await clearSearch()
         case .undo:

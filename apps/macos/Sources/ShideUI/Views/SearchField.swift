@@ -17,6 +17,7 @@ struct SearchField: View {
                 .font(Typography.body)
                 .foregroundStyle(Palette.textPrimary)
                 .focused(focus, equals: .search)
+                .background(TextFieldFocuser(token: model.searchFocusToken))
                 .onExitCommand {
                     Task { await model.clearSearch() }
                 }

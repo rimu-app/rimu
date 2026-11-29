@@ -102,3 +102,40 @@ final class FocusHandOffTests: XCTestCase {
         XCTAssertFalse(KeyCommandMonitor.isTextInput(nil))
     }
 }
+
+/// The AppKit focus helper finds the right field.
+final class TextFieldFocuserTests: XCTestCase {
+    /// The nearest editable text field is found by walking up from the probe.
+    @MainActor
+    func testFindsTheNearestEditableTextField() {
+        let root: NSView = NSView()
+        let toolbar: NSView = NSView()
+        let probeHolder: NSView = NSView()
+        let probe: NSView = NSView()
+        let label: NSTextField = NSTextField(labelWithString: "All inboxes")
+        let search: NSTextField = NSTextField()
+        let other: NSTextField = NSTextField()
+        root.addSubview(toolbar)
+        root.addSubview(other)
+        toolbar.addSubview(label)
+        toolbar.addSubview(probeHolder)
+        toolbar.addSubview(search)
+        probeHolder.addSubview(probe)
+        XCTAssertTrue(TextFieldFocuser.nearestTextField(to: probe) === search, "labels are skipped; the closest field wins")
+        XCTAssertNil(TextFieldFocuser.nearestTextField(to: NSView()))
+    }
+
+    /// `/` bumps the token the search field listens to, every time.
+    @MainActor
+    func testFocusSearchBumpsTheTokenEachTime() async {
+        let model: AppModel = AppModel(
+            service: FakeMailService(),
+            secrets: SecretStore(dataDirectory: FileManager.default.temporaryDirectory, keychain: { _, _ in nil }),
+            searchDebounce: .zero
+        )
+        let before: Int = model.searchFocusToken
+        await model.perform(.focusSearch)
+        await model.perform(.focusSearch)
+        XCTAssertEqual(model.searchFocusToken, before + 2)
+    }
+}
