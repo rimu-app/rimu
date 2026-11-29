@@ -385,3 +385,30 @@ fn removing_an_account_deletes_its_mail_and_search_entries() {
     assert!(core.store().raw_message(kept.doc_id).is_ok());
     assert!(core.remove_account(account).is_err());
 }
+
+#[test]
+fn forwarding_carries_the_text_and_the_attachments() {
+    let (_dir, core, inbox, ..) = fixture();
+    let mail = b"Message-ID: <f@x>\r\nFrom: Anna <anna@example.com>\r\nTo: me@example.com\r\nSubject: Plan\r\n\
+Date: Mon, 16 Nov 2026 10:00:00 +0000\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=\"b\"\r\n\r\n\
+--b\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nSee the notes.\r\n\
+--b\r\nContent-Type: text/plain; name=\"notes.txt\"\r\nContent-Disposition: attachment; filename=\"notes.txt\"\r\n\r\nline one\r\n\
+--b--\r\n";
+    let doc = core.ingest(&at(inbox, 70, Flags::default()), mail).unwrap().doc_id;
+
+    let forward = core.forward_draft(doc).unwrap();
+    assert!(forward.to.is_empty() && forward.cc.is_empty() && forward.in_reply_to.is_none());
+    assert_eq!(forward.subject, "Fwd: Plan");
+    assert!(forward
+        .markdown
+        .starts_with("\n\n---------- Forwarded message ----------  \nFrom: Anna <anna@example.com>"));
+    assert!(forward
+        .markdown
+        .contains("Date: 16 Nov 2026 10:00 UTC  \nSubject: Plan  \nTo: me@example.com\n\nSee the notes."));
+    assert_eq!(forward.attachments.len(), 1);
+    assert_eq!(
+        (forward.attachments[0].filename.as_str(), forward.attachments[0].inline_cid.clone()),
+        ("notes.txt", None)
+    );
+    assert!(String::from_utf8_lossy(&forward.attachments[0].data).contains("line one"));
+}

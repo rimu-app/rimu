@@ -351,6 +351,9 @@ fn remote_sender_rules_are_kept_by_address() {
     store.allow_remote_sender(" Anna@Example.com ", 100).unwrap();
     store.allow_remote_sender("anna@example.com", 200).unwrap();
     assert!(store.is_remote_sender("ANNA@example.com").unwrap());
+    store.allow_remote_sender("bob@example.com", 300).unwrap();
+    assert_eq!(store.remote_senders().unwrap(), ["anna@example.com", "bob@example.com"]);
+    assert!(store.forget_remote_sender("bob@example.com").unwrap());
     assert!(!store.is_remote_sender("bob@example.com").unwrap());
     assert!(store.forget_remote_sender("Anna@example.com").unwrap());
     assert!(!store.forget_remote_sender("anna@example.com").unwrap());

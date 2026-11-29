@@ -41,4 +41,13 @@ impl Store {
             )?)
         })
     }
+
+    /// Every sender whose remote content always loads, by address.
+    pub fn remote_senders(&self) -> Result<Vec<String>> {
+        self.read(|conn| {
+            let mut stmt = conn.prepare("SELECT email FROM remote_sender ORDER BY email")?;
+            let rows = stmt.query_map([], |row| row.get(0))?.collect::<rusqlite::Result<Vec<String>>>()?;
+            Ok(rows)
+        })
+    }
 }

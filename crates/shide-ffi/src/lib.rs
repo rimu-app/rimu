@@ -428,6 +428,11 @@ impl Shide {
         Ok(self.core.render_message(message_id, allow_remote)?.into())
     }
 
+    /// The senders whose remote content always loads, by address.
+    pub fn remote_senders(&self) -> Result<Vec<String>> {
+        Ok(self.core.store().remote_senders()?)
+    }
+
     /// Always load remote content from a sender, or stop doing so.
     ///
     /// Inputs: the sender's address ([`RenderedBody::sender`]) and whether its
@@ -468,18 +473,14 @@ impl Shide {
     /// Inputs: the message and whether to reply to everyone. Returns a draft
     /// to edit and pass to [`Shide::send`].
     pub fn reply_draft(&self, message_id: u64, reply_all: bool) -> Result<DraftInfo> {
-        let draft = self.core.reply_draft(message_id, reply_all)?;
-        let emails = |list: Vec<Address>| list.into_iter().filter_map(|a| a.email).collect();
-        Ok(DraftInfo {
-            account_id: draft.account.0,
-            to: emails(draft.to),
-            cc: emails(draft.cc),
-            bcc: emails(draft.bcc),
-            subject: draft.subject,
-            markdown: draft.markdown,
-            in_reply_to: draft.in_reply_to,
-            attachments: Vec::new(),
-        })
+        Ok(draft_info(self.core.reply_draft(message_id, reply_all)?))
+    }
+
+    /// Prepare a forward of a message: no recipients, a `Fwd:` subject, the
+    /// original's text under a "Forwarded message" block, and its regular
+    /// attachments attached again.
+    pub fn forward_draft(&self, message_id: u64) -> Result<DraftInfo> {
+        Ok(draft_info(self.core.forward_draft(message_id)?))
     }
 
     /// Render a Markdown draft as a safe HTML document for the live preview.
@@ -801,6 +802,32 @@ impl Shide {
     /// Inputs: the mailbox, the message and the role. Returns the action id.
     fn move_to(&self, mailbox_id: i64, message_id: u64, role: MailboxRole) -> Result<i64> {
         Ok(self.core.move_to_role(MailboxId(mailbox_id), message_id, role, DEFAULT_UNDO_WINDOW)?.0)
+    }
+}
+
+/// Convert a core draft for the bridge.
+///
+/// Input: the draft. Addresses without an e-mail part are dropped.
+fn draft_info(draft: shide_core::Draft) -> DraftInfo {
+    let emails = |list: Vec<Address>| list.into_iter().filter_map(|a| a.email).collect();
+    DraftInfo {
+        account_id: draft.account.0,
+        to: emails(draft.to),
+        cc: emails(draft.cc),
+        bcc: emails(draft.bcc),
+        subject: draft.subject,
+        markdown: draft.markdown,
+        in_reply_to: draft.in_reply_to,
+        attachments: draft
+            .attachments
+            .into_iter()
+            .map(|file| DraftFile {
+                filename: file.filename,
+                mime: file.mime,
+                data: file.data,
+                inline_cid: file.inline_cid,
+            })
+            .collect(),
     }
 }
 
