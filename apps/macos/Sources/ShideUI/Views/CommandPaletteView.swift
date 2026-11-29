@@ -125,29 +125,14 @@ struct CommandPaletteView: View {
         return Button {
             Task { await model.runPaletteEntry(entry) }
         } label: {
-            HStack(spacing: 10) {
-                IconView(entry.icon)
-                Text(entry.title)
-                    .font(Typography.body)
-                    .foregroundStyle(Palette.textPrimary)
-                    .lineLimit(1)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                if let reason = entry.disabledReason {
-                    Text(reason)
-                        .font(Typography.caption)
-                        .tracking(Typography.captionTracking)
-                        .foregroundStyle(Palette.textTertiary)
-                        .lineLimit(1)
-                }
-                if let shortcut = entry.shortcut {
-                    Keycap(text: shortcut.count == 1 ? shortcut.lowercased() : shortcut)
-                }
-            }
+            PaletteRowView(
+                icon: entry.icon,
+                title: entry.title,
+                detail: entry.disabledReason,
+                key: entry.shortcut.map { $0.count == 1 ? $0.lowercased() : $0 },
+                state: selected ? .selected : .normal
+            )
             .opacity(entry.disabledReason == nil ? 1 : 0.5)
-            .padding(.vertical, 8)
-            .padding(.horizontal, 12)
-            .background(selected ? Palette.selected : Color.clear, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .onHover { inside in

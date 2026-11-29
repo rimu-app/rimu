@@ -26,7 +26,7 @@ extension AppModel {
         guard await setRemoteSenderRule(address, always: false) else {
             return
         }
-        undo.present(UndoOffer(kind: .remoteSender(address: address), label: ""))
+        undo.present(UndoOffer(kind: .remoteSender(address: address), label: RemoteSenderText.removed(address)))
     }
 
     /// Undo a removal: set the sender's rule again.

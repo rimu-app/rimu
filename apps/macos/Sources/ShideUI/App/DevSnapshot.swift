@@ -15,6 +15,7 @@ import WebKit
 /// `notifications`) opens Settings on that pane before the keys, so it is
 /// saved with the other windows; `SHIDE_SNAPSHOT_REMOVE_DIALOG=1` then opens
 /// the Remove dialog for the first account (it removes nothing).
+/// `SHIDE_SNAPSHOT_TABS_MENU=1` opens the All tabs menu after the keys.
 /// `SHIDE_SNAPSHOT_ALWAYS_SENDER=<address>` stores an always-load rule for
 /// that sender in the data directory first (use it on a copy only).
 @MainActor
@@ -58,6 +59,9 @@ public enum DevSnapshot {
             for press: KeyPress in keyPresses(from: keys) {
                 send(press)
                 try? await Task.sleep(for: .seconds(0.5))
+            }
+            if environment["SHIDE_SNAPSHOT_TABS_MENU"] == "1" {
+                model?.tabs.openMenu()
             }
             try? await Task.sleep(for: .seconds(settleSeconds))
             saveWindow(to: directory.appendingPathComponent("2-after-keys.png"))

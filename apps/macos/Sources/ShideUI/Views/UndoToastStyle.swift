@@ -1,0 +1,57 @@
+import SwiftUI
+
+/// The wording of sender rule changes.
+public enum RemoteSenderText {
+    /// The undo toast after a sender was removed in Settings › Remote content.
+    ///
+    /// - Parameter address: The sender's address.
+    /// - Returns: "Removed <address>".
+    public static func removed(_ address: String) -> String {
+        "Removed \(address)"
+    }
+}
+
+/// What the Figma "Undo toast" (component 5:88) shows for an offer: the
+/// leading icon (icon/check in status/success after a sender was removed,
+/// icon/send in text/secondary while sending, none after archive or a flag
+/// change) and the "z" keycap.
+struct UndoToastStyle: Equatable {
+    /// The keycap after "Undo".
+    static let key: String = "z"
+
+    /// The leading icon, if any.
+    let icon: Icon?
+    /// The icon's line colour.
+    let iconColor: Color
+
+    /// The style for an offer.
+    ///
+    /// - Parameter offer: The offer.
+    init(offer: UndoOffer) {
+        switch offer.kind {
+        case .remoteSender:
+            icon = .check
+            iconColor = Palette.success
+        case .send:
+            icon = .send
+            iconColor = Palette.textSecondary
+        case .move, .flag:
+            icon = nil
+            iconColor = Palette.textSecondary
+        }
+    }
+
+    /// Whether an offer shows in the Settings window (where its action was
+    /// taken) rather than in the main window.
+    ///
+    /// - Parameter offer: The offer.
+    /// - Returns: `true` for a removed sender rule.
+    static func showsInSettings(_ offer: UndoOffer) -> Bool {
+        switch offer.kind {
+        case .remoteSender:
+            return true
+        case .move, .flag, .send:
+            return false
+        }
+    }
+}

@@ -114,6 +114,7 @@ final class HeldDesignTests: XCTestCase {
         XCTAssertEqual(service.remoteSenderCalls.last?.always, false)
         XCTAssertEqual(renderedState(model.reader), .blocked, "the open body renders again")
         XCTAssertEqual(model.undo.offer?.kind, .remoteSender(address: "hello@a.example"))
+        XCTAssertEqual(model.undo.offer?.label, "Removed hello@a.example")
 
         await model.perform(.undo)
 

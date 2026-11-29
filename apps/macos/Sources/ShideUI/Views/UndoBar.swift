@@ -1,26 +1,30 @@
 import SwiftUI
 
-/// The floating bar after an action ("Archived · Undo") or with a short notice.
+/// The floating bar after an action, as the Figma "Undo toast" (5:88):
+/// padding 8/10/8/14, 12 apart, radius 10, bg/elevated, a 1 pt
+/// border/subtle, the Popover shadow; the icon its offer has (see
+/// `UndoToastStyle`), the message (Body), "Undo" (Body Medium, text/accent)
+/// and the "z" keycap. A short notice uses the older bar.
 struct UndoBar: View {
+    /// Which window shows the bar.
+    enum Place {
+        /// The main window: offers taken there, and notices.
+        case mainWindow
+        /// The Settings window: offers taken there (a removed sender rule).
+        case settings
+    }
+
     /// The main window model.
     let model: AppModel
+    /// Which window shows the bar.
+    var place: Place = .mainWindow
 
-    /// The undo offer if there is one, else the notice, else nothing.
+    /// The undo offer if there is one for this window, else the notice (main window only).
     var body: some View {
         Group {
-            if let offer = model.undo.offer {
-                bar {
-                    Text(offer.label)
-                        .foregroundStyle(Palette.textPrimary)
-                    Button("Undo") {
-                        Task { await model.perform(.undo) }
-                    }
-                    .buttonStyle(.link)
-                    .foregroundStyle(Palette.accent)
-                    Text(MailCommand.undo.shortcutLabel)
-                        .foregroundStyle(Palette.textTertiary)
-                }
-            } else if let notice = model.notice {
+            if let offer = model.undo.offer, belongsHere(offer) {
+                toast(offer)
+            } else if place == .mainWindow, let notice = model.notice {
                 bar {
                     Text(notice)
                         .foregroundStyle(Palette.textSecondary)
@@ -38,6 +42,57 @@ struct UndoBar: View {
         }
         .animation(.easeOut(duration: 0.15), value: model.undo.offer)
         .animation(.easeOut(duration: 0.15), value: model.notice)
+    }
+
+    /// Whether an offer shows in this window.
+    ///
+    /// - Parameter offer: The offer.
+    /// - Returns: `true` when it was taken here.
+    private func belongsHere(_ offer: UndoOffer) -> Bool {
+        switch place {
+        case .mainWindow:
+            return !UndoToastStyle.showsInSettings(offer)
+        case .settings:
+            return UndoToastStyle.showsInSettings(offer)
+        }
+    }
+
+    /// The undo toast for an offer.
+    ///
+    /// - Parameter offer: The offer.
+    /// - Returns: The toast.
+    private func toast(_ offer: UndoOffer) -> some View {
+        let style: UndoToastStyle = UndoToastStyle(offer: offer)
+        return HStack(spacing: 12) {
+            if let icon = style.icon {
+                IconView(icon, color: style.iconColor)
+                    .frame(width: 16, height: 16)
+            }
+            Text(offer.label)
+                .font(Typography.body)
+                .foregroundStyle(Palette.textPrimary)
+                .lineLimit(1)
+                .frame(height: 18)
+            Button {
+                Task { await model.perform(.undo) }
+            } label: {
+                Text("Undo")
+                    .font(Typography.bodyMedium)
+                    .foregroundStyle(Palette.textAccent)
+                    .frame(height: 18)
+            }
+            .buttonStyle(.plain)
+            Keycap(text: UndoToastStyle.key)
+        }
+        .padding(.top, 8)
+        .padding(.trailing, 10)
+        .padding(.bottom, 8)
+        .padding(.leading, 14)
+        .background(Palette.elevated, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Palette.borderSubtle, lineWidth: 1))
+        .popoverShadow()
+        .padding(.bottom, 16)
+        .transition(.move(edge: .bottom).combined(with: .opacity))
     }
 
     /// The bar's shape around some content.

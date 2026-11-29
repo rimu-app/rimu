@@ -177,8 +177,8 @@ Notifications and Remote content.
   the senders whose remote content always loads (`remoteSenders`), each with
   "Remove", or "No senders". Remove applies at once
   (`setRemoteSender(…, always: false)`), renders that sender's open messages
-  again and offers undo in the undo bar (`z` or `⌘Z`), which sets the rule
-  again.
+  again and offers undo in the Settings window ("Removed <address>", Undo,
+  `z` or `⌘Z`), which sets the rule again.
 
 All preferences are kept in `UserDefaults`. `SHIDE_SNAPSHOT_SETTINGS=<pane>`
 opens Settings on a pane during a snapshot run; with
@@ -293,7 +293,10 @@ toolbar shows the subject. The tab bar appears under the toolbar once a mail
 tab is open; `Cmd+1` is the mailbox, `Cmd+2`…`Cmd+8` the next tabs, `Cmd+9`
 the last tab, `Cmd+W` closes the shown mail tab (on the mailbox tab it closes
 the window as before). With many tabs they share the width from 220 pt down
-to 124 pt and an "All tabs" menu button (chevron) follows them; below 160 pt
+to 124 pt and an "All tabs" button (chevron) follows them; it opens a menu
+under the tab bar listing every tab with its icon, title and Cmd-number (the
+shown tab highlighted; Up/Down, Return or a click to switch, Esc or a click
+outside to close; up to twelve rows, then it scrolls); below 160 pt
 the "⌘n" keys hide and only the shown tab (or the one under the pointer)
 shows its close icon; past 124 pt the bar scrolls and keeps the shown tab in
 view.

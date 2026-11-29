@@ -1,0 +1,66 @@
+import CoreGraphics
+import Foundation
+
+/// One row of the All tabs menu (Figma 130:10456): the tab's icon, title,
+/// Cmd-number keycap (if it has one) and whether it is the shown tab.
+public struct TabsMenuRow: Equatable, Identifiable, Sendable {
+    /// The row's position: 0 for the mailbox tab, then the mail tabs in order.
+    public let id: Int
+    /// The tab's icon (the mailbox's icon for tab 1, mail for mail tabs).
+    public let icon: Icon
+    /// The tab's title.
+    public let title: String
+    /// "⌘1"…"⌘8", "⌘9" on the last tab, or `nil`.
+    public let key: String?
+    /// Whether it is the shown tab.
+    public let isActive: Bool
+}
+
+/// The menu's size: rows 34.5 high inside 6 pt padding; it grows with its
+/// rows up to twelve, then the list scrolls.
+public enum TabsMenuLayout {
+    /// The menu's width.
+    public static let width: CGFloat = 340
+    /// A Palette row's height (8 + 18.5 keycap + 8).
+    public static let rowHeight: CGFloat = 34.5
+    /// The padding around the rows.
+    public static let padding: CGFloat = 6
+    /// Rows shown before the list scrolls.
+    public static let maxVisibleRows: Int = 12
+
+    /// The menu's height for a number of rows.
+    ///
+    /// - Parameter rows: The rows.
+    /// - Returns: The height, padding included.
+    public static func height(rows: Int) -> CGFloat {
+        CGFloat(min(rows, maxVisibleRows)) * rowHeight + 2 * padding
+    }
+
+    /// Whether the list scrolls.
+    ///
+    /// - Parameter rows: The rows.
+    /// - Returns: `true` past twelve rows.
+    public static func scrolls(rows: Int) -> Bool {
+        rows > maxVisibleRows
+    }
+}
+
+extension AppModel {
+    /// The All tabs menu's rows, in tab order.
+    public var tabsMenuRows: [TabsMenuRow] {
+        let mailbox: TabsMenuRow = TabsMenuRow(
+            id: 0, icon: mailboxTabIcon, title: mailboxTabTitle, key: "⌘1", isActive: tabs.active == nil)
+        let mail: [TabsMenuRow] = tabs.tabs.enumerated().map { index, tab in
+            TabsMenuRow(
+                id: index + 1, icon: .mail, title: tab.title, key: tabs.shortcutNumber(of: tab).map { "⌘\($0)" },
+                isActive: tabs.active === tab)
+        }
+        return [mailbox] + mail
+    }
+
+    /// Whether the main window's single-key shortcuts are off: while the
+    /// command palette or the All tabs menu is open (they take the keys).
+    public var suspendsWindowShortcuts: Bool {
+        palette.isOpen || tabs.isMenuOpen
+    }
+}

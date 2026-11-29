@@ -76,6 +76,11 @@ public struct MainWindow: View {
             UndoBar(model: model)
         }
         .overlay {
+            if model.tabs.isMenuOpen && model.tabs.showsTabBar {
+                TabsMenuView(model: model)
+            }
+        }
+        .overlay {
             if model.palette.isOpen {
                 CommandPaletteView(model: model)
             }
@@ -91,7 +96,7 @@ public struct MainWindow: View {
                 Task { _ = await model.handleThreadKey(key) }
                 return true
             },
-            isSuspended: { [model] in model.palette.isOpen }
+            isSuspended: { [model] in model.suspendsWindowShortcuts }
         ))
         .defaultFocus($focus, .list)
         .onChange(of: model.focusRequest) { _, request in

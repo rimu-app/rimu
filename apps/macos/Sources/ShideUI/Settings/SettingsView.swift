@@ -31,6 +31,10 @@ public struct SettingsView: View {
                     pane(model)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 }
+                .overlay(alignment: .bottom) {
+                    UndoBar(model: model, place: .settings)
+                }
+                .modifier(SettingsUndoKey(model: model))
                 .overlay {
                     if let id = model.settings.removalCandidate {
                         RemoveAccountDialog(

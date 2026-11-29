@@ -13,6 +13,10 @@ public final class TabsModel {
     public private(set) var tabs: [MailTab] = []
     /// The shown mail tab, or `nil` for the mailbox tab.
     public private(set) var active: MailTab?
+    /// Whether the All tabs menu is open.
+    public private(set) var isMenuOpen: Bool = false
+    /// The menu row with the keyboard focus (0 is the mailbox tab).
+    public private(set) var menuFocus: Int = 0
 
     /// Create an empty set of tabs (the mailbox tab only).
     public init() {}
@@ -104,6 +108,10 @@ public final class TabsModel {
         if active === tab {
             active = index > 0 ? tabs[index - 1] : nil
         }
+        if tabs.isEmpty {
+            // No tab bar, so no menu either.
+            isMenuOpen = false
+        }
     }
 
     /// Close the shown mail tab (Cmd+W).
@@ -117,5 +125,57 @@ public final class TabsModel {
         }
         close(active)
         return true
+    }
+
+    // MARK: All tabs menu
+
+    /// The menu row of the shown tab (0 for the mailbox tab).
+    public var activeIndex: Int {
+        guard let active, let index = tabs.firstIndex(where: { $0 === active }) else {
+            return 0
+        }
+        return index + 1
+    }
+
+    /// Open the All tabs menu with the keyboard focus on the shown tab.
+    public func openMenu() {
+        menuFocus = activeIndex
+        isMenuOpen = true
+    }
+
+    /// Close the menu without switching (Esc, a click outside).
+    public func closeMenu() {
+        isMenuOpen = false
+    }
+
+    /// Move the keyboard focus (Up/Down), staying within the rows.
+    ///
+    /// - Parameter delta: Rows to move; positive moves down.
+    public func moveMenuFocus(by delta: Int) {
+        menuFocus = min(max(menuFocus + delta, 0), tabs.count)
+    }
+
+    /// Show the focused row's tab and close the menu (Return).
+    public func chooseMenuFocus() {
+        chooseMenuRow(menuFocus)
+    }
+
+    /// Show a row's tab and close the menu (a click on the row).
+    ///
+    /// - Parameter index: The row: 0 for the mailbox tab, then the mail tabs in order.
+    public func chooseMenuRow(_ index: Int) {
+        if index == 0 {
+            active = nil
+        } else if tabs.indices.contains(index - 1) {
+            active = tabs[index - 1]
+        }
+        isMenuOpen = false
+    }
+
+    /// Put the keyboard focus on a row (the pointer moved over it).
+    ///
+    /// - Parameter index: The row.
+    public func focusMenuRow(_ index: Int) {
+        menuFocus = min(max(index, 0), tabs.count)
     }
 }

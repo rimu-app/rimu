@@ -78,24 +78,27 @@ struct TabBar: View {
         }
     }
 
-    /// The "All tabs" button (an Icon button with icon/chevron-down) opening
-    /// a menu of every tab.
+    /// The "All tabs" button: an Icon button with icon/chevron-down that
+    /// opens the All tabs menu (`TabsMenuView`); State=Active (bg/selected)
+    /// while the menu is open.
     private var allTabsMenu: some View {
-        Menu {
-            Button(model.mailboxTabTitle) { model.tabs.selectMailbox() }
-            ForEach(model.tabs.tabs) { tab in
-                Button(tab.title) { model.tabs.activate(tab) }
+        Button {
+            if model.tabs.isMenuOpen {
+                model.tabs.closeMenu()
+            } else {
+                model.tabs.openMenu()
             }
         } label: {
             IconView(.chevronDown)
                 .padding(6)
                 .frame(width: 28, height: 28)
+                .background(
+                    model.tabs.isMenuOpen ? Palette.selected : Color.clear,
+                    in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+                )
                 .contentShape(Rectangle())
         }
-        .menuStyle(.button)
         .buttonStyle(.plain)
-        .menuIndicator(.hidden)
-        .fixedSize()
         .accessibilityLabel("All tabs")
     }
 
