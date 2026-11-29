@@ -166,7 +166,12 @@ Tracking pixels never load: a pass over the sanitized body (`images.rs`)
 removes every remote `<img>` that declares 1 px or less in a dimension or is
 hidden by its own `style`, under either policy, and counts them. There is no
 list of tracking hosts (a deliberate scope limit), so a tracker that declares
-a normal size counts as an image. WebKitGTK honours the same CSP on Linux.
+a normal size counts as an image.
+
+While remote content is blocked, the same pass replaces every other remote
+`<img>` with a placeholder box (`.shide-blocked` in the base stylesheet): the
+declared pixel size when both dimensions are declared, otherwise full width
+and 48 px, captioned `<file name> · blocked from <host>`. WebKitGTK honours the same CSP on Linux.
 
 ## Bridge
 

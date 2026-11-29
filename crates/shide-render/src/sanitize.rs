@@ -76,13 +76,15 @@ const TABLE_ATTRS: &[(&str, &[&str])] = &[
 ///
 /// `data:` URLs survive only as `img`/`background` sources of type `image/*`;
 /// `srcset` is always dropped (it is only scanned for remote content). Input:
-/// raw HTML and the policy. Tracking pixels are removed under either policy.
+/// raw HTML and the policy. Tracking pixels are removed under either policy,
+/// and under the blocking policy every other remote image is replaced with a
+/// placeholder box naming the file and its host.
 /// Output: the document, whether loadable remote content was present in the
 /// original, and the counts of remote images and trackers.
 pub fn render_html(html: &str, policy: &ContentPolicy) -> RenderedHtml {
     let other_remote = Arc::new(AtomicBool::new(false));
     let sanitized = build_sanitizer(Arc::clone(&other_remote)).clean(html).to_string();
-    let (body, found) = strip_trackers(&sanitized);
+    let (body, found) = strip_trackers(&sanitized, policy.remote_content);
     let has_remote_content = found.images > 0 || other_remote.load(Ordering::Relaxed) || style_blocks_remote(&body);
     RenderedHtml {
         document: wrap_document(&body, csp_for(policy.remote_content)),

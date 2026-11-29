@@ -54,10 +54,11 @@ fn cid_links_are_dropped() {
 }
 
 #[test]
-fn remote_images_are_kept_in_markup_for_both_policies() {
-    // The CSP, not the sanitizer, decides whether they load.
+fn remote_images_stay_in_markup_only_when_allowed() {
+    // Blocked images are replaced by a placeholder; the CSP blocks whatever else is remote.
     let html = "<img src=\"https://t.example/p.gif\">";
-    assert!(block(html).document.contains("https://t.example/p.gif"));
+    assert!(!block(html).document.contains("https://t.example/p.gif"));
+    assert!(block(html).document.contains("p.gif · blocked from t.example"));
     assert!(allow(html).document.contains("https://t.example/p.gif"));
 }
 
@@ -90,9 +91,26 @@ fn counts_images_and_removes_trackers() {
         assert_eq!((rendered.remote_images, rendered.trackers), (2, 3), "{}", rendered.document);
         assert!(rendered.has_remote_content);
         assert!(!rendered.document.contains("t.example"), "trackers are gone: {}", rendered.document);
-        assert!(rendered.document.contains("cdn.example/a.png") && rendered.document.contains("cdn.example/b.png"));
         assert!(rendered.document.contains("shide-cid:logo"), "inline images stay");
     }
+    let allowed = allow(html).document;
+    assert!(allowed.contains("cdn.example/a.png") && allowed.contains("cdn.example/b.png"));
+    assert!(!common::body_lower(&allowed).contains("shide-blocked"));
+}
+
+#[test]
+fn blocked_images_become_placeholders() {
+    let html = "<p>Chart:</p>\
+        <img src=\"https://cdn.ruiz.dev/img/roadmap-q1.png?v=2\" width=\"520\" height=\"180\">\
+        <img src=\"https://cdn.ruiz.dev/\" alt=\"A <b> chart\">\
+        <img src=\"https://cdn.ruiz.dev/x/\" width=\"100%\">";
+    let body = common::body_lower(&block(html).document);
+    assert!(!body.contains("<img"), "no remote image is left: {body}");
+    assert!(body.contains("<div class=\"shide-blocked\" style=\"width:520px;height:180px\">"));
+    assert!(body.contains("<span>roadmap-q1.png · blocked from cdn.ruiz.dev</span>"), "{body}");
+    assert!(body.contains("<span>a &lt;b&gt; chart · blocked from cdn.ruiz.dev</span>"), "{body}");
+    assert!(body.contains("<div class=\"shide-blocked\"><svg"), "no size without both dimensions: {body}");
+    assert!(body.contains("<span>image · blocked from cdn.ruiz.dev</span>"), "{body}");
 }
 
 #[test]

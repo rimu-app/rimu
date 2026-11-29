@@ -14,14 +14,28 @@ use crate::sanitize::RemoteContent;
 /// Emitted inside `<style id="shide-base">` before the message's own styles,
 /// so message CSS overrides it. It gives unstyled mail the system font and
 /// comfortable margins, follows the light or dark appearance for mail that
-/// sets no colours of its own, and keeps wide images inside the pane.
+/// sets no colours of its own, keeps wide images inside the pane, and styles
+/// the placeholder of a blocked image (`.shide-blocked`; the design's
+/// bg/inset, border/strong, text/tertiary and icon colours for both
+/// appearances).
 pub const BASE_STYLE: &str = "\
 :root{color-scheme:light dark}\
 html,body{background:transparent}\
 body{font:15px/1.5 -apple-system,system-ui,sans-serif;margin:16px 20px;overflow-wrap:anywhere}\
 img{max-width:100%;height:auto}\
 pre,code{font:13px/1.45 ui-monospace,SFMono-Regular,Menlo,monospace}\
-blockquote{margin:0 0 0 12px;padding-left:12px;border-left:2px solid color-mix(in srgb,currentColor 25%,transparent)}";
+blockquote{margin:0 0 0 12px;padding-left:12px;border-left:2px solid color-mix(in srgb,currentColor 25%,transparent)}\
+.shide-blocked{display:inline-flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;\
+box-sizing:border-box;width:100%;height:48px;max-width:100%;overflow:hidden;vertical-align:top;\
+border:1px dashed #bfccd8;border-radius:6px;background:#e4ebf1;color:#8294a3;\
+font:11px/14px -apple-system,system-ui,sans-serif;white-space:nowrap}\
+.shide-blocked svg{flex:none}\
+.shide-blocked .f{fill:#bbdae9}\
+.shide-blocked .l{fill:none;stroke:#4d6071;stroke-width:1.25}\
+@media (prefers-color-scheme:dark){\
+.shide-blocked{border-color:#34424f;background:#1c2631;color:#627587}\
+.shide-blocked .f{fill:#24485d}\
+.shide-blocked .l{stroke:#9dafbf}}";
 
 /// CSP used when remote content is blocked (also the preview and plain text).
 pub const CSP_BLOCK: &str = "default-src 'none'; style-src 'unsafe-inline'; img-src data: shide-cid:";
