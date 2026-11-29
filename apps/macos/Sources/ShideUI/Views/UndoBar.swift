@@ -4,7 +4,9 @@ import SwiftUI
 /// padding 8/10/8/14, 12 apart, radius 10, bg/elevated, a 1 pt
 /// border/subtle, the Popover shadow; the icon its offer has (see
 /// `UndoToastStyle`), the message (Body), "Undo" (Body Medium, text/accent)
-/// and the "z" keycap. A short notice uses the older bar.
+/// and the "z" keycap. A failed action shows the "Error toast" instead
+/// (main window). Both sit bottom centre, 28 from the bottom edge. A short
+/// notice uses the older bar.
 struct UndoBar: View {
     /// Which window shows the bar.
     enum Place {
@@ -22,7 +24,9 @@ struct UndoBar: View {
     /// The undo offer if there is one for this window, else the notice (main window only).
     var body: some View {
         Group {
-            if let offer = model.undo.offer, belongsHere(offer) {
+            if place == .mainWindow, let failure = model.errorToast {
+                errorToast(failure)
+            } else if let offer = model.undo.offer, belongsHere(offer) {
                 toast(offer)
             } else if place == .mainWindow, let notice = model.notice {
                 bar {
@@ -41,6 +45,7 @@ struct UndoBar: View {
             }
         }
         .animation(.easeOut(duration: 0.15), value: model.undo.offer)
+        .animation(.easeOut(duration: 0.15), value: model.errorToast)
         .animation(.easeOut(duration: 0.15), value: model.notice)
     }
 
@@ -91,7 +96,44 @@ struct UndoBar: View {
         .background(Palette.elevated, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Palette.borderSubtle, lineWidth: 1))
         .popoverShadow()
-        .padding(.bottom, 16)
+        .padding(.bottom, Self.toastBottom)
+        .transition(.move(edge: .bottom).combined(with: .opacity))
+    }
+
+    /// The toasts' distance from the window's bottom edge (bottom centre).
+    static let toastBottom: CGFloat = 28
+
+    /// The Figma "Error toast" (133:200): the Undo toast's container with
+    /// padding 8/14/8/14, 12 apart; icon/alert in status/danger, the message
+    /// (Body) and one action (Body Medium, text/accent), no keycap.
+    ///
+    /// - Parameter failure: What failed.
+    /// - Returns: The toast.
+    private func errorToast(_ failure: ErrorToast) -> some View {
+        HStack(spacing: 12) {
+            IconView(.alert, color: Palette.danger)
+                .frame(width: 16, height: 16)
+            Text(failure.message)
+                .font(Typography.body)
+                .foregroundStyle(Palette.textPrimary)
+                .lineLimit(1)
+                .frame(height: 18)
+            Button {
+                Task { await model.retryErrorToast() }
+            } label: {
+                Text(failure.action)
+                    .font(Typography.bodyMedium)
+                    .foregroundStyle(Palette.textAccent)
+                    .frame(height: 18)
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.vertical, 8)
+        .padding(.horizontal, 14)
+        .background(Palette.elevated, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Palette.borderSubtle, lineWidth: 1))
+        .popoverShadow()
+        .padding(.bottom, Self.toastBottom)
         .transition(.move(edge: .bottom).combined(with: .opacity))
     }
 

@@ -99,6 +99,10 @@ final class FakeMailService: MailService, @unchecked Sendable {
     private(set) var accountUpdates: [(id: Int64, displayName: String, signature: String)] = []
     /// Accounts removed with `removeAccount`, in order.
     private(set) var removedAccounts: [Int64] = []
+    /// The error `setRemoteSender` throws, if set.
+    private var remoteSenderError: Error?
+    /// The error `forwardDraft` throws, if set.
+    private var forwardError: Error?
     /// The error `removeAccount` throws, if set.
     private var removeError: Error?
     /// The error `updateAccount` throws, if set.
@@ -217,6 +221,20 @@ final class FakeMailService: MailService, @unchecked Sendable {
     /// - Parameter people: The address book.
     func setAddressBook(_ people: [Person]) {
         locked { addressBook = people }
+    }
+
+    /// Make `setRemoteSender` throw.
+    ///
+    /// - Parameter error: The error, or `nil` to succeed again.
+    func failRemoteSender(with error: Error?) {
+        locked { remoteSenderError = error }
+    }
+
+    /// Make `forwardDraft` throw.
+    ///
+    /// - Parameter error: The error, or `nil` to succeed again.
+    func failForward(with error: Error?) {
+        locked { forwardError = error }
     }
 
     /// Make `removeAccount` throw.
@@ -407,7 +425,10 @@ final class FakeMailService: MailService, @unchecked Sendable {
 
     /// See `MailService.setRemoteSender(address:always:)`.
     func setRemoteSender(address: String, always: Bool) throws {
-        record("setRemoteSender") {
+        try recordThrowing("setRemoteSender") {
+            if let remoteSenderError {
+                throw remoteSenderError
+            }
             remoteSenderCalls.append((address, always))
             if always {
                 alwaysSenders.insert(address)
@@ -575,6 +596,9 @@ final class FakeMailService: MailService, @unchecked Sendable {
     /// - Returns: A forward: no recipients, "Fwd:" subject, the forwarded block, the attachments.
     func forwardDraft(messageId: UInt64) throws -> DraftInfo {
         try recordThrowing("forwardDraft") {
+            if let forwardError {
+                throw forwardError
+            }
             guard let row = messagesByID[messageId] else {
                 throw ShideError.NotFound(message: "no message \(messageId)")
             }

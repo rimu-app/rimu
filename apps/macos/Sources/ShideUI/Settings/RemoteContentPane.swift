@@ -4,7 +4,8 @@ import SwiftUI
 /// are always blocked." (Body, text/secondary), "ALWAYS LOAD FOR", then the
 /// senders whose remote content always loads in a bordered list (radius 10,
 /// 1 pt border/subtle), each with "Remove"; "No senders" (Body,
-/// text/tertiary) when there are none. Remove applies at once and offers undo.
+/// text/tertiary) when there are none. Remove applies at once and offers undo;
+/// a removal that fails shows the Danger banner under the title.
 struct RemoteContentPane: View {
     /// The window model (removal and undo).
     let model: AppModel
@@ -14,6 +15,11 @@ struct RemoteContentPane: View {
     /// The pane.
     var body: some View {
         SettingsPanel(title: SettingsPane.remoteContent.title) {
+            if let banner = senders.removalFailureBanner {
+                StatusBanner(content: banner) {
+                    Task { await model.retryRemoteSenderRemoval() }
+                }
+            }
             Text("Blocked by default. Trackers are always blocked.")
                 .font(Typography.body)
                 .foregroundStyle(Palette.textSecondary)

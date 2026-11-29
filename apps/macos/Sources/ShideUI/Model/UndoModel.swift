@@ -65,6 +65,8 @@ public final class UndoModel {
     /// The offer on screen, if any.
     public private(set) var offer: UndoOffer?
 
+    /// Called whenever an offer is shown (another toast then gives way).
+    @ObservationIgnored var onPresent: (@MainActor () -> Void)?
     /// How long an offer stays.
     @ObservationIgnored private let window: Duration
     /// Waits for the window; injected so tests need not wait.
@@ -91,6 +93,7 @@ public final class UndoModel {
     public func present(_ offer: UndoOffer) {
         expiryTask?.cancel()
         self.offer = offer
+        onPresent?()
         let window: Duration = self.window
         let sleep: @Sendable (Duration) async throws -> Void = self.sleep
         expiryTask = Task { @MainActor [weak self] in

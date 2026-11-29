@@ -161,17 +161,25 @@ extension AppModel {
 extension AppModel {
     /// Forward the open message (`f`, the Forward button): open the core's
     /// forward draft (no recipients, "Fwd:" subject, the forwarded text and
-    /// the original's attachments) with the cursor in To.
+    /// the original's attachments) with the cursor in To; see `forward(_:)`.
     public func forward() async {
         guard let id = activeReader.replyTargetID ?? actionRow?.id else {
             return
         }
+        await forward(id)
+    }
+
+    /// Open the forward draft of a message; a failure shows the error toast
+    /// "Couldn't start forwarding", whose Retry tries the same message again.
+    ///
+    /// - Parameter id: The message.
+    func forward(_ id: UInt64) async {
         let service: MailService = self.service
         do {
             let info: DraftInfo = try await Background.run { try service.forwardDraft(messageId: id) }
             openCompose(ComposeDraft(info: info), focus: .to)
         } catch {
-            notice = "Could not start the forward: \(ErrorText.describe(error))"
+            showErrorToast(.forwardNotStarted) { [weak self] in await self?.forward(id) }
         }
     }
 

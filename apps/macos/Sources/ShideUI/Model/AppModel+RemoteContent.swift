@@ -3,7 +3,9 @@ import Foundation
 /// The remote content note's links, for the mailbox tab's reader and mail tabs alike.
 extension AppModel {
     /// Carry out a link of a message's remote content note in the reader
-    /// showing it; a failure shows as a notice.
+    /// showing it. When a sender rule cannot be stored (Always for this
+    /// sender, Stop) the note keeps its state and the error toast "Couldn't
+    /// save the rule" offers Retry, which repeats the same link.
     ///
     /// - Parameters:
     ///   - action: The link.
@@ -13,27 +15,49 @@ extension AppModel {
         do {
             try await reader.perform(action, on: messageID)
         } catch {
-            notice = "\(action.title) failed: \(ErrorText.describe(error))"
+            showErrorToast(.ruleNotSaved) { [weak self, weak reader] in
+                guard let reader else {
+                    return
+                }
+                await self?.remoteContent(action, messageID: messageID, in: reader)
+            }
         }
     }
 
     /// Remove a sender's always-load rule (Settings › Remote content):
     /// applies at once, renders that sender's open messages again, and offers
-    /// undo. A failure shows as a notice.
+    /// undo. A failure changes nothing and shows the Danger banner
+    /// "Couldn't remove <address>" in the pane, whose Retry tries again.
     ///
     /// - Parameter address: The sender's lower-cased address.
     public func removeRemoteSender(_ address: String) async {
-        guard await setRemoteSenderRule(address, always: false) else {
+        do {
+            try await setRemoteSenderRule(address, always: false)
+        } catch {
+            remoteSenders.removalFailure = address
             return
         }
+        remoteSenders.removalFailure = nil
         undo.present(UndoOffer(kind: .remoteSender(address: address), label: RemoteSenderText.removed(address)))
     }
 
-    /// Undo a removal: set the sender's rule again.
+    /// Retry the failed removal (the banner's Retry).
+    public func retryRemoteSenderRemoval() async {
+        guard let address = remoteSenders.removalFailure else {
+            return
+        }
+        await removeRemoteSender(address)
+    }
+
+    /// Undo a removal: set the sender's rule again. A failure shows as a notice.
     ///
     /// - Parameter address: The sender's lower-cased address.
     func restoreRemoteSender(_ address: String) async {
-        _ = await setRemoteSenderRule(address, always: true)
+        do {
+            try await setRemoteSenderRule(address, always: true)
+        } catch {
+            notice = "Could not change the rule: \(ErrorText.describe(error))"
+        }
     }
 
     /// Set or clear a sender's rule in the core, then reload the list and
@@ -42,20 +66,14 @@ extension AppModel {
     /// - Parameters:
     ///   - address: The sender's lower-cased address.
     ///   - always: Whether its remote content always loads.
-    /// - Returns: Whether the core stored the change.
-    private func setRemoteSenderRule(_ address: String, always: Bool) async -> Bool {
+    /// - Throws: The core's error; nothing changed then.
+    private func setRemoteSenderRule(_ address: String, always: Bool) async throws {
         let service: MailService = self.service
-        do {
-            try await Background.run { try service.setRemoteSender(address: address, always: always) }
-        } catch {
-            notice = "Could not change the rule: \(ErrorText.describe(error))"
-            return false
-        }
+        try await Background.run { try service.setRemoteSender(address: address, always: always) }
         await remoteSenders.load()
         await reader.senderRuleChanged(address, always: always)
         for tab in tabs.tabs {
             await tab.reader.senderRuleChanged(address, always: always)
         }
-        return true
     }
 }

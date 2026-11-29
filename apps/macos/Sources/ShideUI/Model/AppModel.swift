@@ -76,6 +76,10 @@ public final class AppModel {
     public private(set) var searchText: String = ""
     /// A short transient message (an action failed, undo came too late).
     public internal(set) var notice: String?
+    /// A designed failure with a Retry (the Error toast), if one is shown.
+    public internal(set) var errorToast: ErrorToast?
+    /// What the error toast's Retry repeats.
+    @ObservationIgnored var errorRetry: (@MainActor () async -> Void)?
     /// Locally saved drafts, most recently edited first (listed under Drafts).
     public internal(set) var drafts: [DraftEntry] = []
     /// The attachment file Quick Look shows; `nil` when the panel is closed.
@@ -179,6 +183,8 @@ public final class AppModel {
         self.notifier = NewMailNotifier(
             service: service, settings: notificationSettings, poster: environment.notifications)
         sidebar.onLoaded = { [weak self] smart in self?.refreshBadge(smart: smart) }
+        // One toast at a time: a new undo offer replaces an error toast.
+        undo.onPresent = { [weak self] in self?.clearErrorToast() }
         environment.notifications.setResponseHandler { [weak self] action, target in
             guard let self else {
                 return

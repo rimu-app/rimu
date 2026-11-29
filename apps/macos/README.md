@@ -178,7 +178,8 @@ Notifications and Remote content.
   "Remove", or "No senders". Remove applies at once
   (`setRemoteSender(…, always: false)`), renders that sender's open messages
   again and offers undo in the Settings window ("Removed <address>", Undo,
-  `z` or `⌘Z`), which sets the rule again.
+  `z` or `⌘Z`), which sets the rule again. If a removal fails, "Couldn't
+  remove <address>" (Nothing was changed., Retry) shows under the title.
 
 All preferences are kept in `UserDefaults`. `SHIDE_SNAPSHOT_SETTINGS=<pane>`
 opens Settings on a pane during a snapshot run; with
@@ -375,7 +376,10 @@ subject, the quoted original) with the cursor above the quote; replies get no
 signature. `f` (or the Forward button) opens the core's forward draft
 (`forwardDraft`: no recipients, `Fwd:` subject, a "Forwarded message" block
 with the original text, the original's attachments in the attachment row)
-with the cursor in To. Address fields take comma-separated addresses (`anna@x.org` or
+with the cursor in To. If it cannot start, a toast says "Couldn't start
+forwarding" with Retry; likewise "Couldn't save the rule" when "Always for
+this sender" or "Stop" fails (the note keeps its state). These toasts stay
+until Retry works or another toast replaces them. Address fields take comma-separated addresses (`anna@x.org` or
 `Anna <anna@x.org>`); malformed entries are flagged under the field. The
 editor is plain Markdown in JetBrains Mono when installed (else the system
 monospaced font); the preview (`⌘P`) renders beside it, 150 ms after typing.
