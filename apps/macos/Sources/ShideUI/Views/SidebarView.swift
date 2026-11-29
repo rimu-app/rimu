@@ -38,8 +38,9 @@ struct SidebarView: View {
                 outboxDetail: model.outbox.failureDetail,
                 outboxHasFailures: !model.outbox.failedEntries.isEmpty,
                 pushStatus: model.push.statusText,
-                onFixSignIn: (model.push.loginFailedAccount ?? model.sync.signInFailedAccounts.min()).map { id in
-                    { model.beginSignInFix(for: id) }
+                signInAccount: signInFailedAccount.map(AccountText.name(of:)),
+                onFixSignIn: signInFailedAccount.map { account in
+                    { model.beginSignInFix(for: account.id) }
                 }
             )
         }
@@ -50,6 +51,14 @@ struct SidebarView: View {
         .overlay(alignment: .trailing) {
             Rectangle().fill(Palette.borderSubtle).frame(width: 1)
         }
+    }
+
+    /// The account whose sign-in was refused (live updates first, then sync), if any.
+    private var signInFailedAccount: AccountInfo? {
+        guard let id = model.push.loginFailedAccount ?? model.sync.signInFailedAccounts.min() else {
+            return nil
+        }
+        return model.sidebar.accounts.first { $0.id == id }
     }
 
     /// The 52 pt row holding the traffic lights (drawn by the system) and the collapse button.

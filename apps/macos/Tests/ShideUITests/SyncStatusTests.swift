@@ -97,8 +97,8 @@ final class StatusLineTextTests: XCTestCase {
     /// A live-update problem that repeats the sync row is folded into it.
     @MainActor
     func testDuplicateStatusIsShownOnce() {
-        XCTAssertNil(StatusLine.separatePushStatus(push: "Sign-in failed", sync: "Sign-in failed"))
-        XCTAssertNil(StatusLine.separatePushStatus(push: nil, sync: "Up to date"))
-        XCTAssertEqual(StatusLine.separatePushStatus(push: "Offline, retrying in 5 s", sync: "Up to date · 10:00"), "Offline, retrying in 5 s")
+        XCTAssertNil(StatusLine.separatePushStatus(push: "Sign-in failed", sync: "Sign-in failed", signInShown: false))
+        XCTAssertNil(StatusLine.separatePushStatus(push: nil, sync: "Up to date", signInShown: false))
+        XCTAssertEqual(StatusLine.separatePushStatus(push: "Offline, retrying in 5 s", sync: "Up to date · 10:00", signInShown: false), "Offline, retrying in 5 s")
     }
 }

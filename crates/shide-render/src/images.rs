@@ -86,6 +86,13 @@ const BLOCKED_ICON: &str = "<svg width=\"20\" height=\"20\" viewBox=\"0 0 16 16\
 <path class=\"f\" transform=\"translate(1.5 7.5)\" d=\"M0 4L4 0L7 3L9 1L13 4.5L13 6L0 6Z\"/>\
 <path class=\"l\" transform=\"translate(1.5 2.5)\" d=\"M0 9L4 5L7 8L9 6L13 9.5M0 0L13 0L13 11L0 11ZM9 1.5L10.3 2.8L9 4.1L7.7 2.8Z\"/></svg>";
 
+/// Narrowest declared box that still shows the caption, in pixels.
+const CAPTION_MIN_WIDTH: u32 = 160;
+/// Lowest declared box that still shows the caption under the icon, in pixels.
+const CAPTION_MIN_HEIGHT: u32 = 48;
+/// Smallest declared side that still shows the 20 px icon, in pixels.
+const ICON_MIN_SIDE: u32 = 24;
+
 /// The box shown where a blocked remote image would be.
 ///
 /// Inputs: the image's source URL and its `alt`, `width` and `height`
@@ -93,7 +100,8 @@ const BLOCKED_ICON: &str = "<svg width=\"20\" height=\"20\" viewBox=\"0 0 16 16\
 /// both dimensions are declared (the stylesheet caps it to the content
 /// width), otherwise the full width and 48 px. Its caption reads
 /// `<file name> · blocked from <host>`; without a file name in the URL the
-/// `alt` text stands in, and without that the word "Image". Returns HTML with
+/// `alt` text stands in, and without that the word "Image". A declared box
+/// too small for them drops the caption, then the icon. Returns HTML with
 /// everything escaped.
 fn blocked_placeholder(src: &str, alt: Option<&str>, width: Option<&str>, height: Option<&str>) -> String {
     let (name, host) = name_and_host(src);
@@ -102,15 +110,23 @@ fn blocked_placeholder(src: &str, alt: Option<&str>, width: Option<&str>, height
         (true, Some(alt)) => alt.to_string(),
         (true, None) => "Image".to_string(),
     };
-    let size = match (width.and_then(pixels), height.and_then(pixels)) {
-        (Some(width), Some(height)) => format!(" style=\"width:{width}px;height:{height}px\""),
-        (Some(_), None) | (None, Some(_)) | (None, None) => String::new(),
+    // A declared box too small for the caption shows the icon alone, and one
+    // too small for the icon shows just the box.
+    let (size, fits_caption, fits_icon) = match (width.and_then(pixels), height.and_then(pixels)) {
+        (Some(width), Some(height)) => (
+            format!(" style=\"width:{width}px;height:{height}px\""),
+            width >= CAPTION_MIN_WIDTH && height >= CAPTION_MIN_HEIGHT,
+            width >= ICON_MIN_SIDE && height >= ICON_MIN_SIDE,
+        ),
+        (Some(_), None) | (None, Some(_)) | (None, None) => (String::new(), true, true),
     };
-    format!(
-        "<div class=\"shide-blocked\"{size}>{BLOCKED_ICON}<span>{} · blocked from {}</span></div>",
-        escape_html(&label),
-        escape_html(&host)
-    )
+    let icon = if fits_icon { BLOCKED_ICON } else { "" };
+    let caption = if fits_caption {
+        format!("<span>{} · blocked from {}</span>", escape_html(&label), escape_html(&host))
+    } else {
+        String::new()
+    };
+    format!("<div class=\"shide-blocked\"{size}>{icon}{caption}</div>")
 }
 
 /// The file name and the host of an image URL.

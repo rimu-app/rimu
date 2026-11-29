@@ -36,7 +36,8 @@ struct ShideButton: View {
         /// - Parameters:
         ///   - kind: The kind.
         ///   - isSelected: Whether a toggle button is on (Ghost only; other kinds ignore it).
-        ///   - isDestructive: Whether a Ghost label is status/danger ("Remove account…").
+        ///   - isDestructive: Whether a Ghost or Secondary label is status/danger
+        ///     ("Remove account…", the dialog's "Remove"; Primary ignores it).
         init(kind: Kind, isSelected: Bool, isDestructive: Bool = false) {
             switch kind {
             case .primary:
@@ -46,7 +47,7 @@ struct ShideButton: View {
                 shortcutOpacity = 1
             case .secondary:
                 fill = Palette.surface
-                label = Palette.textPrimary
+                label = isDestructive ? Palette.danger : Palette.textPrimary
                 shortcut = Palette.textPrimary
                 shortcutOpacity = 0.7
             case .ghost:
@@ -70,7 +71,7 @@ struct ShideButton: View {
     let kind: Kind
     /// Whether a toggle button is on (the Ghost Preview button while the preview shows).
     var isSelected: Bool = false
-    /// Whether a Ghost button's label is status/danger.
+    /// Whether a Ghost or Secondary button's label is status/danger.
     var isDestructive: Bool = false
     /// Whether the button fills the width it is given (the onboarding provider buttons).
     var stretches: Bool = false

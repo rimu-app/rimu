@@ -1,8 +1,61 @@
 import Foundation
 import ShideCore
 
+/// How a removal from Settings ended.
+public enum RemovalOutcome: Equatable, Sendable {
+    /// The account was removed; others remain.
+    case removed
+    /// The last account was removed: Settings closes and onboarding shows.
+    case removedLast
+    /// The removal failed; nothing changed (the banner offers Retry).
+    case failed
+}
+
 /// Accounts in Settings: editing details and removing an account.
 extension AppModel {
+    /// The user's own addresses, lower-cased: their messages read "You".
+    public var ownAddresses: Set<String> {
+        Set(sidebar.accounts.map { $0.email.lowercased() })
+    }
+
+    /// Remove the account the Remove dialog asks about ("Remove").
+    ///
+    /// - Returns: How it ended; nothing happens without an open dialog.
+    @discardableResult
+    public func confirmRemoval() async -> RemovalOutcome {
+        guard let accountID = settings.removalCandidate else {
+            return .failed
+        }
+        return await remove(accountID)
+    }
+
+    /// Try the failed removal again (the banner's Retry).
+    ///
+    /// - Returns: How it ended.
+    @discardableResult
+    public func retryRemoval() async -> RemovalOutcome {
+        guard let accountID = settings.removalFailure?.accountID else {
+            return .failed
+        }
+        return await remove(accountID)
+    }
+
+    /// Remove an account and record the outcome in the Settings model.
+    ///
+    /// - Parameter accountID: The account.
+    /// - Returns: How it ended.
+    private func remove(_ accountID: Int64) async -> RemovalOutcome {
+        let name: String = sidebar.accounts.first { $0.id == accountID }.map(AccountText.name(of:)) ?? ""
+        do {
+            try await removeAccount(accountID)
+        } catch {
+            settings.removalEnded(RemovalFailure(accountID: accountID, name: name))
+            return .failed
+        }
+        settings.removalEnded(nil)
+        return sidebar.accounts.isEmpty ? .removedLast : .removed
+    }
+
     /// An editor for an account's details, or `nil` for an unknown account.
     ///
     /// - Parameters:
@@ -17,7 +70,7 @@ extension AppModel {
             accountID: account.id, email: account.email, displayName: account.displayName, signature: account.signature,
             signatureDebounce: signatureDebounce
         ) { [weak self] id, name, signature in
-            await self?.updateAccount(id, displayName: name, signature: signature)
+            await self?.updateAccount(id, displayName: name, signature: signature) ?? false
         }
     }
 
@@ -28,23 +81,59 @@ extension AppModel {
     ///   - accountID: The account.
     ///   - displayName: The display name.
     ///   - signature: The signature.
-    func updateAccount(_ accountID: Int64, displayName: String, signature: String) async {
+    /// - Returns: Whether the core saved them.
+    func updateAccount(_ accountID: Int64, displayName: String, signature: String) async -> Bool {
         let service: MailService = self.service
-        _ = try? await Background.run {
-            try service.updateAccount(accountId: accountID, displayName: displayName, signature: signature)
+        do {
+            try await Background.run {
+                try service.updateAccount(accountId: accountID, displayName: displayName, signature: signature)
+            }
+        } catch {
+            return false
         }
         await sidebar.load()
+        return true
     }
 
-    /// The status shown for an account in Settings.
+    /// The status shown for an account in Settings, from the sync coordinator
+    /// and live updates: a refused sign-in (either), a running round, no
+    /// connection (the last round, or a dropped live connection), another
+    /// failure of the last round, or the time of the last successful sync.
     ///
     /// - Parameters:
     ///   - accountID: The account.
     ///   - now: The current time.
-    /// - Returns: The status, or `nil`.
-    public func accountStatus(_ accountID: Int64, now: Date = Date()) -> AccountStatus? {
-        let refused: Bool = sync.signInFailedAccounts.contains(accountID) || push.states[accountID] == .loginFailed
-        return AccountText.status(signInFailed: refused, lastSynced: sync.lastSynced[accountID], now: now)
+    /// - Returns: The status.
+    public func accountStatus(_ accountID: Int64, now: Date = Date()) -> AccountStatus {
+        let failure: SyncFailure? = sync.failures[accountID]
+        let pushOffline: Bool
+        switch push.states[accountID] {
+        case .disconnected:
+            pushOffline = true
+        case .live, .loginFailed, .none:
+            pushOffline = false
+        }
+        let facts: AccountSyncFacts = AccountSyncFacts(
+            signInFailed: sync.signInFailedAccounts.contains(accountID) || push.states[accountID] == .loginFailed,
+            isSyncing: sync.isSyncing && sidebar.accounts.contains { $0.id == accountID && $0.canSync },
+            isOffline: failure == .offline || pushOffline,
+            failed: failure.map(Self.isOtherFailure) ?? false,
+            lastSynced: sync.lastSynced[accountID]
+        )
+        return AccountText.status(facts, now: now)
+    }
+
+    /// Whether a failure is shown as "Sync failed" (not sign-in, not offline).
+    ///
+    /// - Parameter failure: The failure.
+    /// - Returns: `true` for a missing secret or another error.
+    static func isOtherFailure(_ failure: SyncFailure) -> Bool {
+        switch failure {
+        case .signIn, .offline:
+            return false
+        case .missingSecret, .other:
+            return true
+        }
     }
 
     /// Remove an account from this Mac: stop its live updates, delete its

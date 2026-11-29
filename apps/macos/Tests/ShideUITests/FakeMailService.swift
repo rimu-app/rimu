@@ -95,6 +95,10 @@ final class FakeMailService: MailService, @unchecked Sendable {
     private(set) var accountUpdates: [(id: Int64, displayName: String, signature: String)] = []
     /// Accounts removed with `removeAccount`, in order.
     private(set) var removedAccounts: [Int64] = []
+    /// The error `removeAccount` throws, if set.
+    private var removeError: Error?
+    /// The error `updateAccount` throws, if set.
+    private var updateError: Error?
     /// Markdown received by `previewMarkdown`, in order.
     private(set) var previewedMarkdown: [String] = []
 
@@ -204,6 +208,20 @@ final class FakeMailService: MailService, @unchecked Sendable {
         locked { addressBook = people }
     }
 
+    /// Make `removeAccount` throw.
+    ///
+    /// - Parameter error: The error, or `nil` to succeed again.
+    func failRemove(with error: Error?) {
+        locked { removeError = error }
+    }
+
+    /// Make `updateAccount` throw.
+    ///
+    /// - Parameter error: The error, or `nil` to succeed again.
+    func failUpdate(with error: Error?) {
+        locked { updateError = error }
+    }
+
     /// Make `send` throw.
     ///
     /// - Parameter error: The error, or `nil` to succeed again.
@@ -272,6 +290,9 @@ final class FakeMailService: MailService, @unchecked Sendable {
     /// See `MailService.updateAccount(accountId:displayName:signature:)`.
     func updateAccount(accountId: Int64, displayName: String, signature: String) throws {
         try recordThrowing("updateAccount") {
+            if let updateError {
+                throw updateError
+            }
             guard let index = accountList.firstIndex(where: { $0.id == accountId }) else {
                 throw ShideError.NotFound(message: "no account \(accountId)")
             }
@@ -286,6 +307,9 @@ final class FakeMailService: MailService, @unchecked Sendable {
     /// - Returns: The messages deleted (those in the account's mailboxes).
     func removeAccount(accountId: Int64) throws -> UInt64 {
         try recordThrowing("removeAccount") {
+            if let removeError {
+                throw removeError
+            }
             guard accountList.contains(where: { $0.id == accountId }) else {
                 throw ShideError.NotFound(message: "no account \(accountId)")
             }

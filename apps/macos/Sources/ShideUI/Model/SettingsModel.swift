@@ -57,6 +57,33 @@ public enum SettingsPane: CaseIterable, Hashable, Sendable {
     }
 }
 
+/// A removal that failed: the Danger banner at the top of Accounts.
+public struct RemovalFailure: Equatable, Sendable {
+    /// The account.
+    public let accountID: Int64
+    /// Its name.
+    public let name: String
+
+    /// "Couldn't remove <Account>", "Nothing was changed.", "Retry".
+    public var banner: BannerContent {
+        BannerContent(kind: .danger, title: "Couldn't remove \(name)", detail: "Nothing was changed.", action: "Retry")
+    }
+}
+
+/// The wording of the Remove account dialog.
+public enum RemoveAccountText {
+    /// "Remove <Account>?".
+    ///
+    /// - Parameter name: The account's name.
+    /// - Returns: The title.
+    public static func title(name: String) -> String {
+        "Remove \(name)?"
+    }
+
+    /// The dialog's body.
+    public static let body: String = "Its mail and drafts are deleted from this Mac. Nothing changes on the server."
+}
+
 /// What the Settings window shows: the selected pane and, in Accounts, the selected account.
 @MainActor
 @Observable
@@ -65,6 +92,10 @@ public final class SettingsModel {
     public private(set) var pane: SettingsPane = .accounts
     /// The account selected in the Accounts pane.
     public private(set) var selectedAccountID: Int64?
+    /// The account the Remove dialog asks about, while it is open.
+    public private(set) var removalCandidate: Int64?
+    /// The last removal that failed, shown as a banner until a removal works.
+    public private(set) var removalFailure: RemovalFailure?
 
     /// Create the model (Accounts selected).
     public init() {}
@@ -84,6 +115,27 @@ public final class SettingsModel {
     /// - Parameter accountID: The account.
     public func selectAccount(_ accountID: Int64?) {
         selectedAccountID = accountID
+    }
+
+    /// Open the Remove dialog for an account ("Remove account…").
+    ///
+    /// - Parameter accountID: The account.
+    public func askToRemove(_ accountID: Int64) {
+        removalCandidate = accountID
+    }
+
+    /// Close the Remove dialog without removing (Cancel or Esc).
+    public func cancelRemoval() {
+        removalCandidate = nil
+    }
+
+    /// Record the outcome of a removal: the dialog closes; a failure shows its
+    /// banner, a success clears it.
+    ///
+    /// - Parameter failure: The failure, or `nil` when the account was removed.
+    func removalEnded(_ failure: RemovalFailure?) {
+        removalCandidate = nil
+        removalFailure = failure
     }
 
     /// Keep the account selection valid: the first account when none (or a

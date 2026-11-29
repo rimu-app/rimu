@@ -2,7 +2,8 @@ import ShideCore
 import SwiftUI
 
 /// The Accounts pane (Figma 16:1629): the account list (with Add account)
-/// and the selected account's details.
+/// and the selected account's details; a Danger banner on top when a
+/// removal failed; "No accounts" (Figma 122:9355) without accounts.
 struct AccountsPane: View {
     /// The window model.
     let model: AppModel
@@ -12,10 +13,19 @@ struct AccountsPane: View {
     /// The list and the details of the selected account.
     var body: some View {
         SettingsPanel(title: SettingsPane.accounts.title) {
-            AccountList(model: model)
-            if let editor {
-                AccountDetails(model: model, editor: editor)
-                    .id(editor.accountID)
+            if let failure = model.settings.removalFailure {
+                StatusBanner(content: failure.banner) {
+                    Task { await model.retryRemoval() }
+                }
+            }
+            if model.sidebar.accounts.isEmpty {
+                NoAccountsView { model.beginOnboarding() }
+            } else {
+                AccountList(model: model)
+                if let editor {
+                    AccountDetails(model: model, editor: editor)
+                        .id(editor.accountID)
+                }
             }
         }
         .onAppear {
@@ -78,10 +88,8 @@ struct AccountList: View {
                 .padding(.vertical, 8)
                 .padding(.leading, 12)
                 .frame(height: 34)
-                .background(Palette.window)
-                .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(SettingsRowButtonStyle(normal: Palette.window, isSelected: false))
         }
         .frame(width: 616)
         .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
@@ -133,10 +141,8 @@ struct AccountRow: View {
             .padding(.leading, 12)
             .padding(.trailing, 14)
             .frame(height: 53)
-            .background(isSelected ? Palette.selected : Color.clear)
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(SettingsRowButtonStyle(normal: Color.clear, isSelected: isSelected))
         .accessibilityAddTraits(isSelected ? [.isSelected] : [])
     }
 }
@@ -160,6 +166,11 @@ struct AccountDetails: View {
                 .tracking(Typography.sectionTracking)
                 .foregroundStyle(Palette.textTertiary)
                 .frame(height: 14)
+            if let failure = editor.saveFailure {
+                StatusBanner(content: failure.banner) {
+                    Task { await editor.retrySave() }
+                }
+            }
             HStack(alignment: .top, spacing: 16) {
                 SettingsField(label: "Display name") {
                     TextField("", text: $editor.displayName)
@@ -218,10 +229,11 @@ struct AccountDetails: View {
         model.sidebar.accounts.first { $0.id == editor.accountID }.map(AccountText.name(of:)) ?? editor.email
     }
 
-    /// HOOK (Remove account…): the confirmation dialog has no design yet, so
-    /// the button does nothing. Once it is designed, confirm and then call
-    /// `try await model.removeAccount(editor.accountID)` here.
-    private func removeAccountHook() {}
+    /// "Remove account…": open the Remove dialog for this account (Settings
+    /// draws it over the whole window; removing happens only on "Remove").
+    private func removeAccountHook() {
+        model.settings.askToRemove(editor.accountID)
+    }
 }
 
 /// A labelled field: the label (Callout, text/secondary), 6 below it the
@@ -261,5 +273,65 @@ struct SettingsFieldLabel: View {
             .font(Typography.callout)
             .foregroundStyle(Palette.textSecondary)
             .frame(height: 16)
+    }
+}
+
+/// A list row's look in its states (Figma States board, "Account row" and
+/// "Add account row"): its own fill normally, bg/hover under the pointer,
+/// bg/selected while pressed or selected.
+struct SettingsRowButtonStyle: ButtonStyle {
+    /// The fill when neither hovered, pressed nor selected.
+    let normal: Color
+    /// Whether the row is selected.
+    let isSelected: Bool
+
+    /// The row.
+    ///
+    /// - Parameter configuration: The label and pressed state.
+    /// - Returns: The styled row.
+    func makeBody(configuration: Configuration) -> some View {
+        HoverReader { hovering in
+            configuration.label
+                .background(fill(hovering: hovering, pressed: configuration.isPressed))
+                .contentShape(Rectangle())
+        }
+    }
+
+    /// The fill for a state.
+    ///
+    /// - Parameters:
+    ///   - hovering: Whether the pointer is over the row.
+    ///   - pressed: Whether it is pressed.
+    /// - Returns: The fill.
+    private func fill(hovering: Bool, pressed: Bool) -> Color {
+        if pressed || isSelected {
+            return Palette.selected
+        }
+        return hovering ? Palette.hover : normal
+    }
+}
+
+/// "No accounts" (Figma 122:9355): centred in the panel, 10 apart; a 48 pt
+/// bg/inset circle with a 22 pt mail icon, "No accounts" (Headline), and
+/// "Add account" (Primary).
+struct NoAccountsView: View {
+    /// Opens onboarding.
+    let onAdd: () -> Void
+
+    /// The empty state, filling the panel below the title (522 pt).
+    var body: some View {
+        VStack(spacing: 10) {
+            IconView(.mail, size: 22, color: Palette.textTertiary)
+                .frame(width: 22, height: 22)
+                .frame(width: 48, height: 48)
+                .background(Palette.inset, in: Circle())
+            Text("No accounts")
+                .font(Typography.headline)
+                .foregroundStyle(Palette.textPrimary)
+                .frame(height: 18)
+            ShideButton(title: "Add account", kind: .primary, action: onAdd)
+        }
+        .frame(maxWidth: .infinity)
+        .frame(height: 522)
     }
 }

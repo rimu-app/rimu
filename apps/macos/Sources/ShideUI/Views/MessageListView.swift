@@ -119,12 +119,11 @@ struct MessageListView: View {
             .focusable()
             .focusEffectDisabled()
             .focused(focus, equals: .list)
-            .onKeyPress(.downArrow) {
-                Task { await model.perform(.next) }
-                return .handled
-            }
-            .onKeyPress(.upArrow) {
-                Task { await model.perform(.previous) }
+            .onKeyPress(keys: [.downArrow, .upArrow]) { press in
+                guard let command = MessageListKeys.command(for: press.key) else {
+                    return .ignored
+                }
+                Task { await model.perform(command) }
                 return .handled
             }
             .onChange(of: model.list.selection) { _, selection in
@@ -146,10 +145,11 @@ struct MessageListView: View {
     /// - Parameter row: The conversation's list row.
     /// - Returns: The rows.
     private func children(of row: MessageRow) -> some View {
-        let own: Set<String> = Set(model.sidebar.accounts.map { $0.email.lowercased() })
+        let own: Set<String> = model.ownAddresses
         return ForEach(model.list.children(of: row.id), id: \.id) { message in
             ThreadChildRow(
                 message: message,
+                isDraft: message.mailboxId.flatMap { model.sidebar.mailbox(id: $0) }?.kind == .drafts,
                 isSelected: model.list.selection == .child(row: row.id, message: message.id),
                 ownAddresses: own
             )

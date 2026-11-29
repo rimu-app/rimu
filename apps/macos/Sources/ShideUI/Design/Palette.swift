@@ -51,6 +51,8 @@ public enum Palette {
     public static let highlightMatch: Color = dynamic(light: 0xC5ECDD, dark: 0x1E4A42)
     /// status/danger: errors.
     public static let danger: Color = dynamic(light: 0xB8485A, dark: 0xE48390)
+    /// status/danger-soft: the fill of danger banners.
+    public static let dangerSoft: Color = dynamic(light: 0xF6E2E6, dark: 0x3C232A)
     /// text/on-accent: text on accent fills (white in both modes).
     public static let textOnAccent: Color = dynamic(light: 0xFFFFFF, dark: 0xFFFFFF)
     /// bg/overlay: the scrim behind the command palette (translucent).

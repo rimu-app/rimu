@@ -17,6 +17,20 @@ public enum MessageFormatting {
         return "(no sender)"
     }
 
+    /// The sender as shown in a conversation: "You" for the user's own
+    /// messages (sent from one of their addresses), else `sender(of:)`.
+    ///
+    /// - Parameters:
+    ///   - row: The message.
+    ///   - ownAddresses: The user's addresses, lower-cased.
+    /// - Returns: The sender text.
+    public static func sender(of row: MessageRow, ownAddresses: Set<String>) -> String {
+        if let email = row.fromEmail?.lowercased(), ownAddresses.contains(email) {
+            return "You"
+        }
+        return sender(of: row)
+    }
+
     /// The subject, or a placeholder when empty.
     ///
     /// - Parameter row: The message.

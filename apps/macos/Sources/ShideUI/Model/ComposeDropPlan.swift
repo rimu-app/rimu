@@ -60,6 +60,17 @@ public enum ComposeDropPlan: Equatable, Sendable {
     /// Nothing for the compose model: the text view handles it (dragged text).
     case defaultHandling
 
+    /// Whether the editor shows the drop highlight ("Drop to add") while the
+    /// drag is over it: only for files.
+    public var highlightsEditor: Bool {
+        switch self {
+        case .files:
+            return true
+        case .inlineImageData, .defaultHandling:
+            return false
+        }
+    }
+
     /// Decide what a drop on the editor becomes.
     ///
     /// - Parameter contents: The drag.

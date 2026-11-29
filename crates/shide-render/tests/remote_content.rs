@@ -114,6 +114,15 @@ fn blocked_images_become_placeholders() {
 }
 
 #[test]
+fn small_blocked_images_drop_the_caption_then_the_icon() {
+    let logo =
+        common::body_lower(&block("<img src=\"https://x.example/logo.png\" width=\"74\" height=\"24\">").document);
+    assert!(logo.contains("style=\"width:74px;height:24px\"><svg") && !logo.contains("blocked from"), "{logo}");
+    let dot = common::body_lower(&block("<img src=\"https://x.example/a.png\" width=\"20\" height=\"20\">").document);
+    assert!(dot.contains("<div class=\"shide-blocked\" style=\"width:20px;height:20px\"></div>"), "{dot}");
+}
+
+#[test]
 fn a_message_with_only_trackers_has_nothing_to_load() {
     let rendered = block("<p>Hi</p><img src=\"https://t.example/p.gif\" width=\"1\" height=\"1\">");
     assert_eq!((rendered.remote_images, rendered.trackers), (0, 1));

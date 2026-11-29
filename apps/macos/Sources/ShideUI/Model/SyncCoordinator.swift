@@ -19,6 +19,8 @@ public final class SyncCoordinator {
     public private(set) var signInFailedAccounts: Set<Int64> = []
     /// When each account last synced successfully in this run (in memory only).
     public private(set) var lastSynced: [Int64: Date] = [:]
+    /// How each account's last round failed; absent after a successful round.
+    public private(set) var failures: [Int64: SyncFailure] = [:]
     /// Accounts whose last round completed a first or large sync (their
     /// notification high-water mark moves to the newest message).
     public private(set) var completedLargeSyncs: Set<Int64> = []
@@ -70,6 +72,7 @@ public final class SyncCoordinator {
         for account in syncable {
             let outcome: SyncFailure? = await syncOne(account)
             let wasLarge: Bool = progress.finished(account.id, failure: outcome)
+            failures[account.id] = outcome
             if outcome == .signIn {
                 signInFailedAccounts.insert(account.id)
             } else {
@@ -105,6 +108,7 @@ public final class SyncCoordinator {
         signInFailedAccounts.remove(accountID)
         completedLargeSyncs.remove(accountID)
         lastSynced[accountID] = nil
+        failures[accountID] = nil
     }
 
     /// Start repeating rounds. Replaces an earlier schedule.

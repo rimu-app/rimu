@@ -31,6 +31,8 @@ struct MarkdownEditor: NSViewRepresentable {
     /// Handles files dropped on the text: image files to insert inline at the
     /// drop position (the cursor is moved there first), other files to attach.
     var onDropFiles: (@MainActor (_ inline: [URL], _ attach: [URL]) -> Void)?
+    /// Told whether a file drag is over the text (the drop highlight shows meanwhile).
+    var onFileDragChange: (@MainActor (Bool) -> Void)?
     /// Called with the new text after each edit.
     let onChange: @MainActor (String) -> Void
 
@@ -73,6 +75,7 @@ struct MarkdownEditor: NSViewRepresentable {
         textView.delegate = context.coordinator
         textView.onPasteImage = onPasteImage
         textView.onDropFiles = onDropFiles
+        textView.onFileDragChange = onFileDragChange
         textView.setAccessibilityLabel("Message body")
         Self.styleTokens(in: textView)
         if focusAtStart {
@@ -101,6 +104,7 @@ struct MarkdownEditor: NSViewRepresentable {
         }
         textView.onPasteImage = onPasteImage
         textView.onDropFiles = onDropFiles
+        textView.onFileDragChange = onFileDragChange
         if textView.string != text {
             let selection: NSRange = textView.selectedRange()
             textView.string = text
@@ -176,6 +180,8 @@ struct MarkdownEditor: NSViewRepresentable {
         var onPasteImage: (@MainActor (IncomingFile) -> String?)?
         /// Handles dropped files (image files inline, others attached).
         var onDropFiles: (@MainActor (_ inline: [URL], _ attach: [URL]) -> Void)?
+        /// Told whether a file drag is over the text.
+        var onFileDragChange: (@MainActor (Bool) -> Void)?
 
         /// The text view's own drag types plus file URLs and image data.
         override var acceptableDragTypes: [NSPasteboard.PasteboardType] {
@@ -190,7 +196,24 @@ struct MarkdownEditor: NSViewRepresentable {
         /// - Returns: The operation.
         override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
             let operation: NSDragOperation = super.draggingEntered(sender)
+            onFileDragChange?(ComposeDropPlan.forEditor(Self.contents(of: sender.draggingPasteboard)).highlightsEditor)
             return Self.operation(for: sender.draggingPasteboard, text: operation)
+        }
+
+        /// The drag left the text: hide the highlight.
+        ///
+        /// - Parameter sender: The drag.
+        override func draggingExited(_ sender: NSDraggingInfo?) {
+            super.draggingExited(sender)
+            onFileDragChange?(false)
+        }
+
+        /// The drag ended (dropped or cancelled): hide the highlight.
+        ///
+        /// - Parameter sender: The drag.
+        override func draggingEnded(_ sender: NSDraggingInfo) {
+            super.draggingEnded(sender)
+            onFileDragChange?(false)
         }
 
         /// Keep accepting while the drag moves (the caret follows it).
@@ -208,6 +231,7 @@ struct MarkdownEditor: NSViewRepresentable {
         /// - Parameter sender: The drag.
         /// - Returns: Whether the drop was taken.
         override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+            onFileDragChange?(false)
             let board: NSPasteboard = sender.draggingPasteboard
             switch ComposeDropPlan.forEditor(Self.contents(of: board)) {
             case .defaultHandling:

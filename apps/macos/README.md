@@ -78,9 +78,9 @@ syncs while the list shows "Downloading …, newest first" and search already
 works; afterwards the reading pane says "Your newest mail is ready" and live
 updates start. The password is cleared from the form as soon as an attempt
 ends and is never put in a message or log. When the server later refuses a
-saved sign-in (sync or live updates), the status line says "Sign-in failed ·
-Fix…", which reopens the Google step (Google accounts) or the password form
-for that account; success replaces the Keychain item and restarts sync and
+saved sign-in (sync or live updates), the status line shows one line, a red
+dot with "<Account> · sign-in expired" and "Fix", which reopens the Google
+step (Google accounts) or the password form for that account; success replaces the Keychain item and restarts sync and
 live updates.
 
 ### Command palette
@@ -143,30 +143,40 @@ sidebar of panes: Accounts (selected first), Shortcuts, Appearance,
 Notifications, and Content policy ("Later").
 
 - Accounts: one row per account (name, "<email> · Gmail · OAuth" /
-  "· Gmail · app password" / "· IMAP · app password", and "Synced just now",
-  "Synced N min ago" since its last sync in this run, or "Sign-in expired"),
-  then Add account (the onboarding window). The selected account's Display
+  "· Gmail · app password" / "· IMAP · app password", and its sync status:
+  "Sign-in expired" or "Sync failed" in red, else "Syncing…", "Offline",
+  "Synced just now", "Synced N min ago", "Synced N h ago", "Synced
+  yesterday", "Synced Nov 27", or "Not synced yet" before its first sync in
+  this run), then Add account (the onboarding window). Without accounts the
+  pane shows "No accounts" and Add account. The selected account's Display
   name saves on Return or when the field loses focus, its Signature 0.8 s
-  after the last edit (`updateAccount`; the name then shows everywhere); the
-  address is read-only. "New-mail notifications" is the account's
-  notification switch; "Sign in again" opens the sign-in fix. "Remove
-  account…" is not connected yet (its confirmation has no design); the
-  model's `removeAccount` stops live updates, deletes the account's local
-  mail in the core (`removeAccount`; the server is untouched), its Keychain
-  item and preferences, closes its mail tabs, and with no account left shows
-  the no-account state and opens onboarding.
+  after the last edit (`updateAccount`; the name then shows everywhere); a
+  failed save shows "Couldn't save the display name" (or "… the signature")
+  with Retry, keeping the typed text. The address is read-only. "New-mail
+  notifications" is the account's notification switch; "Sign in again" opens
+  the sign-in fix. "Remove account…" asks "Remove <Account>?" over the window
+  (Esc or Cancel keep it; Return does nothing); Remove stops live updates,
+  deletes the account's local mail in the core (`removeAccount`; the server
+  is untouched), its Keychain item and preferences, and closes its mail
+  tabs. If that fails, "Couldn't remove <Account>" with Retry shows on top.
+  Removing the last account closes Settings and opens onboarding.
 - Shortcuts: the key table, built from the app's real bindings
-  (`ShortcutTable`, checked against `KeyboardMap`, the tab keys, the menu
-  shortcuts and the compose keys by a test). One preset (Gmail).
+  (`ShortcutTable`, checked by a test against `KeyboardMap`, the list's
+  arrow keys, Right/Left, Arrow Down from search, the tab keys, the menu
+  shortcuts and the compose keys).
 - Appearance: Theme (System, Light, Dark; applies at once and at launch,
   unless `SHIDE_SNAPSHOT_APPEARANCE` forces one), "Show snippets in the list"
   (off: rows without the snippet line), "Group by day" (off: no day headers),
   and "Unread count in the dock" (the same preference as in Notifications).
-- Notifications: "Show message preview" (off: "New message from <sender>"
-  only), "Unread count in the dock", and on/off per account.
+- Notifications: "Message previews" (off: "New message from <sender>"
+  only), "Unread count in the dock", and on/off per account. When macOS does
+  not allow Shide's notifications, a banner says so with "Open" (System
+  Settings).
 
 All preferences are kept in `UserDefaults`. `SHIDE_SNAPSHOT_SETTINGS=<pane>`
-opens Settings on a pane during a snapshot run.
+opens Settings on a pane during a snapshot run; with
+`SHIDE_SNAPSHOT_REMOVE_DIALOG=1` it also opens the Remove dialog for the
+first account (nothing is removed).
 
 `UNUserNotificationCenter` traps in a process without a bundle identifier,
 so under `swift run` notifications are off (a no-op poster); the dock badge
@@ -280,7 +290,8 @@ the shown mail tab (on the mailbox tab it closes the window as before).
 A conversation row of several messages shows a chevron after its count;
 clicking it (or Right on the selected row) expands the conversation in place
 without selecting it: one child row per message, oldest first, joined by a
-guide line ("You" for your own messages, unread ones in Semibold with the
+guide line ("You" for your own messages, "Draft" for a message in a Drafts
+mailbox, unread ones in Semibold with the
 small unread mark). The messages are loaded with `threadMessages` off the main
 thread and reloaded with the list, which keeps expanded conversations
 expanded (not saved across launches). Clicking a child opens its conversation
@@ -296,7 +307,7 @@ Mailbox and smart-mailbox lists show conversations: one row per thread (its
 newest message), with the number of messages before the attachment marker
 when there are several. Search results stay per message. Opening a
 conversation lists it oldest first in one card: earlier messages as one-line
-rows, and one expanded message, the first unread one if any are unread, else
+rows ("You" for your own), and one expanded message, the first unread one if any are unread, else
 the newest. Clicking a row expands it (its body renders then); clicking an
 expanded message's header collapses it. `n` and `p` move between the
 messages, expanding them. Only messages that get expanded are marked read;
@@ -361,8 +372,9 @@ the image button, pasting an image into the text, or dropping image files (or
 image data from a browser) on the text adds an inline image and inserts
 `![name](cid:<id>)` at the cursor (for a drop, where it was dropped). Other
 files dropped on the text, and any file dropped elsewhere in the window, are
-attached; a dropped file never becomes its path in the text. Zen's editor
-behaves the same. The reference is drawn as a token
+attached; a dropped file never becomes its path in the text. While files
+are dragged over the editor it shows "Drop to add". Zen's editor handles
+drops the same way (without the highlight). The reference is drawn as a token
 (tinted background) but stays plain Markdown. The preview shows inline
 images (its `shide-cid:` handler serves only this draft's images; the app
 rewrites the preview's `cid:` sources, which the core leaves as they are).

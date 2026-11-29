@@ -1,87 +1,90 @@
+import AppKit
 import ShideCore
 import SwiftUI
 
-/// The Notifications pane: previews, the dock badge, and notifications per
-/// account; rows follow the Figma settings rows (title, caption, toggle).
+/// The Notifications pane (Figma 121:9338): "Message previews" and "Unread
+/// count in the dock", a divider, "ACCOUNTS", then one row per account (dot,
+/// name, toggle). When the system does not allow Shide's notifications, an
+/// Info banner says so above the rows, with "Open" for System Settings.
 struct NotificationsPane: View {
+    /// The banner shown when notifications are off in System Settings.
+    static let offBanner: BannerContent = BannerContent(
+        kind: .info, title: "Notifications are off in System Settings", detail: "Turn them on to get banners.", action: "Open")
+    /// System Settings › Notifications.
+    static let systemSettingsURL: URL? = URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension")
+
     /// The main window model (accounts, badge refresh).
     let model: AppModel
     /// The preferences.
     @Bindable var settings: NotificationSettings
 
-    /// Padding 28/36, 20 apart.
+    /// The pane.
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
-                Text("Notifications")
-                    .font(Typography.title)
-                    .tracking(Typography.titleTracking)
-                    .foregroundStyle(Palette.textPrimary)
-                SettingsRow(
-                    title: "Show message preview",
-                    caption: "Off: notifications say only “New message from <sender>”",
-                    isOn: $settings.showsPreview
-                )
-                SettingsRow(
-                    title: "Unread count in the dock",
-                    caption: "The unread count of All inboxes; off keeps the dock quiet",
-                    isOn: Binding(
-                        get: { settings.showsDockBadge },
-                        set: { value in
-                            settings.showsDockBadge = value
-                            model.refreshBadge()
-                        }
-                    )
-                )
-                Rectangle().fill(Palette.borderSubtle).frame(height: 1)
-                Text("Accounts")
-                    .font(Typography.section)
-                    .tracking(Typography.sectionTracking)
-                    .foregroundStyle(Palette.textTertiary)
-                if model.sidebar.accounts.isEmpty {
-                    Text("Add an account to choose its notifications.")
-                        .font(Typography.callout)
-                        .foregroundStyle(Palette.textSecondary)
-                }
-                ForEach(model.sidebar.accounts, id: \.id) { account in
-                    SettingsRow(
-                        title: account.displayName.isEmpty ? account.email : account.displayName,
-                        caption: "New-mail alerts for \(account.email)",
-                        isOn: Binding(
-                            get: { settings.notifies(account.id) },
-                            set: { value in
-                                let id: Int64 = account.id
-                                Task { await model.setNotifications(value, for: id) }
-                            }
-                        )
-                    )
-                }
-                if model.notifier.authorization == .denied {
-                    note
+        SettingsPanel(title: SettingsPane.notifications.title) {
+            if model.notifier.authorization == .denied {
+                StatusBanner(content: Self.offBanner) {
+                    if let url = Self.systemSettingsURL {
+                        NSWorkspace.shared.open(url)
+                    }
                 }
             }
-            .padding(.vertical, 28)
-            .padding(.horizontal, 36)
+            ToggleRow(title: "Message previews", isOn: $settings.showsPreview)
+            ToggleRow(
+                title: "Unread count in the dock",
+                isOn: Binding(
+                    get: { settings.showsDockBadge },
+                    set: { value in
+                        settings.showsDockBadge = value
+                        model.refreshBadge()
+                    }
+                ))
+            SettingsDivider()
+            Text("ACCOUNTS")
+                .font(Typography.section)
+                .tracking(Typography.sectionTracking)
+                .foregroundStyle(Palette.textTertiary)
+                .frame(height: 14)
+            ForEach(Array(model.sidebar.accounts.enumerated()), id: \.element.id) { index, account in
+                ToggleRow(
+                    title: AccountText.name(of: account),
+                    dotIndex: index,
+                    isOn: Binding(
+                        get: { settings.notifies(account.id) },
+                        set: { value in
+                            let id: Int64 = account.id
+                            Task { await model.setNotifications(value, for: id) }
+                        }
+                    ))
+            }
         }
     }
+}
 
-    /// The note when notifications are not allowed (Figma's placeholder box style).
-    private var note: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 8) {
-                IconView(.bell, size: 14)
-                Text("Notifications are off for Shide")
-                    .font(Typography.bodyMedium)
-                    .foregroundStyle(Palette.textPrimary)
+/// A plain toggle row (Figma Notifications rows): padding 4 vertically, 10
+/// apart; an optional account dot, the title (Body, text/primary, filling)
+/// and the toggle.
+struct ToggleRow: View {
+    /// The title.
+    let title: String
+    /// The account's position for its dot, if the row is an account.
+    var dotIndex: Int?
+    /// The value.
+    @Binding var isOn: Bool
+
+    /// Dot, title, toggle.
+    var body: some View {
+        HStack(spacing: 10) {
+            if let dotIndex {
+                AccountDot(index: dotIndex)
             }
-            Text("Allow them in System Settings › Notifications › Shide. The dock badge works either way.")
-                .font(Typography.callout)
-                .foregroundStyle(Palette.textSecondary)
+            Text(title)
+                .font(Typography.body)
+                .foregroundStyle(Palette.textPrimary)
+                .lineLimit(1)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(height: 18)
+            ShideToggle(isOn: $isOn, label: title)
         }
-        .padding(.vertical, 12)
-        .padding(.horizontal, 14)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Palette.window, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Palette.borderSubtle, lineWidth: 1))
+        .padding(.vertical, 4)
     }
 }

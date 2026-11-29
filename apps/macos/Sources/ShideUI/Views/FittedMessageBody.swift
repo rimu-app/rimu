@@ -120,8 +120,6 @@ struct FittedMessageBody: View {
 
     /// The current layout.
     @State private var layout: BodyLayout
-    /// Whether loading has taken long enough to show an indicator.
-    @State private var showsIndicator: Bool = false
 
     /// Create the body view, reserving the height known from an earlier visit.
     ///
@@ -153,20 +151,15 @@ struct FittedMessageBody: View {
             .frame(maxWidth: .infinity)
             // At 1 pt while measuring the web view shows nothing, so it needs no hiding.
             .frame(height: layout.webHeight)
-            if !layout.isReady && showsIndicator {
-                ProgressView()
-                    .controlSize(.small)
+            if !layout.isReady {
+                // Centred, 24 below the top of the body area, after 0.3 s.
+                DelayedSpinner()
                     .padding(.top, 24)
+                    .id(document)
             }
         }
         .frame(maxWidth: .infinity)
         .frame(height: layout.shownHeight, alignment: .top)
         .clipped()
-        .task(id: document) {
-            // Only slow loads get an indicator; most bodies are ready sooner.
-            showsIndicator = false
-            try? await Task.sleep(for: .milliseconds(300))
-            showsIndicator = true
-        }
     }
 }

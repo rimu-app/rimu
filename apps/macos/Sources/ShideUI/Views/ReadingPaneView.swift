@@ -56,7 +56,7 @@ struct ReadingPaneView: View {
                                 Task { await model.toggleMessage(id) }
                             }
                         } else {
-                            CollapsedMessageRow(message: message.message) {
+                            CollapsedMessageRow(message: message.message, ownAddresses: model.ownAddresses) {
                                 let id: UInt64 = message.id
                                 Task { await model.expandMessage(id) }
                             }
@@ -111,6 +111,8 @@ struct ReadingPaneView: View {
 struct CollapsedMessageRow: View {
     /// The message.
     let message: MessageRow
+    /// The user's addresses, lower-cased (their messages read "You").
+    var ownAddresses: Set<String> = []
     /// Expands it.
     let onExpand: () -> Void
 
@@ -118,12 +120,12 @@ struct CollapsedMessageRow: View {
     var body: some View {
         Button(action: onExpand) {
             HStack(spacing: 10) {
-                Text(MessageFromRow.initials(of: MessageFormatting.sender(of: message)))
+                Text(MessageFromRow.initials(of: MessageFormatting.sender(of: message, ownAddresses: ownAddresses)))
                     .font(.system(size: 8.25, weight: .medium))
                     .foregroundStyle(Palette.textSecondary)
                     .frame(width: 24, height: 24)
                     .background(Palette.inset, in: Circle())
-                Text(MessageFormatting.sender(of: message))
+                Text(MessageFormatting.sender(of: message, ownAddresses: ownAddresses))
                     .font(Typography.bodyMedium)
                     .foregroundStyle(Palette.textPrimary)
                     .lineLimit(1)
@@ -147,7 +149,7 @@ struct CollapsedMessageRow: View {
         }
         .buttonStyle(.plain)
         .help("Show this message")
-        .accessibilityLabel("\(MessageFormatting.sender(of: message)), \(message.preview)")
+        .accessibilityLabel("\(MessageFormatting.sender(of: message, ownAddresses: ownAddresses)), \(message.preview)")
     }
 }
 
@@ -176,9 +178,9 @@ struct ExpandedMessageView: View {
                 .help(onCollapse != nil && reader.state.messages.count > 1 ? "Click to collapse" : "")
             switch message.body {
             case .notLoaded, .loading:
-                ProgressView()
-                    .controlSize(.small)
-                    .frame(maxWidth: .infinity, minHeight: 60)
+                DelayedSpinner()
+                    .padding(.top, 24)
+                    .frame(maxWidth: .infinity, minHeight: 60, alignment: .top)
             case .failed(let reason):
                 EmptyStateView(icon: .alert, title: "This message could not be shown", message: reason)
                     .frame(minHeight: 120)

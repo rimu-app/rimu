@@ -141,6 +141,9 @@ public final class PushCoordinator {
         }
     }
 
+    /// The live-update text for a refused sign-in.
+    static let signInFailedText: String = "Sign-in failed"
+
     /// The account whose sign-in failed, if any (the status line offers a fix).
     public var loginFailedAccount: Int64? {
         states.filter { $0.value == .loginFailed }.keys.min()
@@ -150,7 +153,7 @@ public final class PushCoordinator {
     /// "Sign-in failed" first, then "Offline, retrying in N s".
     public var statusText: String? {
         if loginFailedAccount != nil {
-            return "Sign-in failed"
+            return Self.signInFailedText
         }
         let retries: [UInt64] = states.values.compactMap { state in
             switch state {

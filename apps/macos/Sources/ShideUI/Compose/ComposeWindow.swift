@@ -26,6 +26,8 @@ struct ComposeWindow: View {
     @State private var windowHandle: WindowHandle = WindowHandle()
     /// Compose keys.
     @State private var keyMonitor: ComposeKeyMonitor = ComposeKeyMonitor()
+    /// Whether a file drag is over the editor (the drop highlight shows).
+    @State private var isFileDragOver: Bool = false
     /// Places the traffic lights on the 52 pt title row.
     @State private var trafficLights: TrafficLights = TrafficLights.composeWindow()
 
@@ -113,7 +115,8 @@ struct ComposeWindow: View {
                     onPasteImage: { model.addInlineImage($0) },
                     onDropFiles: { inline, attach in
                         Task { await model.drop(inline: inline, attach: attach) }
-                    }
+                    },
+                    onFileDragChange: { isFileDragOver = $0 }
                 ) {
                     model.setMarkdown($0)
                 }
@@ -130,6 +133,13 @@ struct ComposeWindow: View {
             }
         }
         .frame(maxHeight: .infinity)
+        .overlay {
+            if isFileDragOver {
+                ComposeDropHighlight()
+                    .padding(8)
+                    .allowsHitTesting(false)
+            }
+        }
     }
 
     /// Serves the preview's `shide-cid:` images from this draft's inline images only.
@@ -398,5 +408,27 @@ public struct ComposeRoot: View {
                 .frame(width: 1, height: 1)
                 .onAppear { dismiss() }
         }
+    }
+}
+
+/// The Figma "Drop target" (compose, dropping files): over the editor, inset
+/// 8; accent/soft with a 2 pt dashed (6/5) accent/default border, radius 10;
+/// a centred paperclip and "Drop to add" (Body Medium, text/accent), 8 apart.
+struct ComposeDropHighlight: View {
+    /// The highlight.
+    var body: some View {
+        HStack(spacing: 8) {
+            IconView(.paperclip, color: Palette.textAccent)
+                .frame(width: 16, height: 16)
+            Text("Drop to add")
+                .font(Typography.bodyMedium)
+                .foregroundStyle(Palette.textAccent)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Palette.accentSoft, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(Palette.accent, style: StrokeStyle(lineWidth: 2, dash: [6, 5]))
+        )
     }
 }

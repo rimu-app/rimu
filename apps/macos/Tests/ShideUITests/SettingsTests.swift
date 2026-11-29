@@ -47,20 +47,6 @@ final class SettingsTests: XCTestCase {
         XCTAssertEqual(AccountText.name(of: account(.password, labels: false)), "me@example.com")
     }
 
-    /// The status: a refused sign-in first, then how long ago it synced.
-    func testAccountStatus() {
-        let now: Date = Date(timeIntervalSince1970: 1_800_000_000)
-        XCTAssertEqual(AccountText.status(signInFailed: true, lastSynced: now, now: now), .signInExpired)
-        XCTAssertEqual(AccountStatus.signInExpired.text, "Sign-in expired")
-        XCTAssertTrue(AccountStatus.signInExpired.isProblem)
-        XCTAssertEqual(AccountText.status(signInFailed: false, lastSynced: now.addingTimeInterval(-59), now: now)?.text, "Synced just now")
-        XCTAssertEqual(AccountText.status(signInFailed: false, lastSynced: now.addingTimeInterval(-60), now: now)?.text, "Synced 1 min ago")
-        XCTAssertEqual(AccountText.status(signInFailed: false, lastSynced: now.addingTimeInterval(-150), now: now)?.text, "Synced 2 min ago")
-        XCTAssertEqual(AccountText.status(signInFailed: false, lastSynced: now.addingTimeInterval(-7200), now: now)?.text, "Synced 120 min ago")
-        XCTAssertNil(AccountText.status(signInFailed: false, lastSynced: nil, now: now))
-        XCTAssertFalse(AccountStatus.synced(minutesAgo: 2).isProblem)
-    }
-
     /// A sync records each account's time.
     func testSyncRecordsTimes() async {
         let rig: Rig = await Rig.make()
@@ -178,28 +164,11 @@ final class SettingsTests: XCTestCase {
     }
 
     // MARK: Shortcuts
-
-    /// Every row's keys really are bound to its action.
-    func testShortcutTableTellsTheTruth() {
-        let groups: [ShortcutGroup] = ShortcutTable.groups
-        XCTAssertEqual(groups.map(\.title), ["Navigate", "Act", "Write"])
-        for row in groups.flatMap(\.rows) {
-            XCTAssertTrue(ShortcutTable.isBound(row), row.label)
-        }
-        XCTAssertEqual(
-            groups.flatMap(\.rows).map(\.label),
-            [
-                "Next / previous conversation", "Open in a new tab", "Switch tab", "Close tab", "Search", "Command palette",
-                "Archive", "Delete", "Reply / reply all / forward", "Compose", "Star", "Undo",
-                "Send", "Toggle Zen mode", "Toggle preview",
-            ])
-        XCTAssertEqual(groups[1].rows.last?.keys, [.key("⌘Z")], "the app's undo key")
-    }
 }
 
 /// A model over the fake service with a fake Keychain.
 @MainActor
-private struct Rig {
+struct Rig {
     /// The fake core.
     let service: FakeMailService
     /// The fake Keychain.
@@ -237,7 +206,7 @@ private struct Rig {
 }
 
 /// Records Keychain removals.
-private final class RemovingKeychain: @unchecked Sendable {
+final class RemovingKeychain: @unchecked Sendable {
     /// Guards `removed`.
     private let lock: NSLock = NSLock()
     /// Accounts whose item was removed.

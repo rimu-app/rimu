@@ -12,6 +12,8 @@ public struct SettingsView: View {
     let launcher: AppLauncher
     /// Places the traffic lights on the sidebar's 52 pt row, as in the main window.
     @State private var trafficLights: TrafficLights = TrafficLights.mainWindow()
+    /// Closes this window (after the last account was removed).
+    @Environment(\.dismissWindow) private var dismissWindow: DismissWindowAction
 
     /// Create the view.
     ///
@@ -29,6 +31,15 @@ public struct SettingsView: View {
                     pane(model)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 }
+                .overlay {
+                    if let id = model.settings.removalCandidate {
+                        RemoveAccountDialog(
+                            name: model.sidebar.accounts.first { $0.id == id }.map(AccountText.name(of:)) ?? "",
+                            onCancel: { model.settings.cancelRemoval() },
+                            onRemove: { confirmRemoval(model) }
+                        )
+                    }
+                }
             } else {
                 EmptyStateView(icon: .settings, title: "Settings are available once mail is open")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -41,6 +52,21 @@ public struct SettingsView: View {
         .frame(width: 900, height: 592)
         .background(WindowReader { window in trafficLights.attach(to: window) })
         .tint(Palette.accent)
+    }
+
+    /// Remove the account the dialog asks about; after the last one, close
+    /// Settings (onboarding opens from the main window).
+    ///
+    /// - Parameter model: The window model.
+    private func confirmRemoval(_ model: AppModel) {
+        Task {
+            switch await model.confirmRemoval() {
+            case .removedLast:
+                dismissWindow(id: Self.sceneID)
+            case .removed, .failed:
+                return
+            }
+        }
     }
 
     /// The selected pane.

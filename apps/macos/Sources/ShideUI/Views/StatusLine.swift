@@ -2,8 +2,10 @@ import SwiftUI
 
 /// The bottom of the sidebar: the aurora line, then the Figma "Sync status"
 /// row (26 high, padding 6/8, a 6 pt dot, gap 6, Caption text), a quiet live
-/// update line when the connection dropped or sign-in failed (with a Fix
-/// action), and an outbox line when mail is waiting or failed.
+/// update line when the connection dropped, and an outbox line when mail is
+/// waiting or failed. A refused sign-in replaces the sync row with the
+/// Figma "Sidebar status line" (States board): a status/danger dot,
+/// "<Account> · sign-in expired" and a "Fix" link; one problem, one line.
 struct StatusLine: View {
     /// The sync status.
     let status: SyncStatus
@@ -17,48 +19,23 @@ struct StatusLine: View {
     let outboxHasFailures: Bool
     /// "Offline, retrying in N s" or "Sign-in failed", if live updates have trouble.
     var pushStatus: String?
-    /// Reopens the password step for the account whose sign-in failed, if any.
+    /// The account whose sign-in was refused, if any.
+    var signInAccount: String?
+    /// Starts signing in again for that account.
     var onFixSignIn: (() -> Void)?
 
-    /// Aurora line, sync row and outbox row.
+    /// Aurora line, sync or sign-in row, live-update row and outbox row.
     var body: some View {
         VStack(alignment: .leading, spacing: 1) {
             AuroraLine()
-            row(dot: dotColor, text: statusText ?? status.text, color: Palette.textTertiary)
-                .help(statusText ?? status.text)
-                .overlay(alignment: .trailing) {
-                    // A refused sync sign-in (no live-update line) offers the fix here.
-                    if separatePushStatus == nil, let onFixSignIn {
-                        Button("Fix…", action: onFixSignIn)
-                            .buttonStyle(.link)
-                            .font(Typography.caption)
-                            .foregroundStyle(Palette.textAccent)
-                            .padding(.trailing, 8)
-                            .help("Sign in again")
-                    }
-                }
+            if let signInAccount, let onFixSignIn {
+                signInRow(account: signInAccount, fix: onFixSignIn)
+            } else {
+                row(dot: dotColor, text: statusText ?? status.text, color: Palette.textTertiary)
+                    .help(statusText ?? status.text)
+            }
             if let pushStatus = separatePushStatus {
-                HStack(spacing: 6) {
-                    Circle()
-                        .fill(onFixSignIn == nil ? Palette.warning : Palette.danger)
-                        .frame(width: 6, height: 6)
-                    Text(pushStatus)
-                        .font(Typography.caption)
-                        .tracking(Typography.captionTracking)
-                        .foregroundStyle(Palette.textTertiary)
-                        .lineLimit(1)
-                    if let onFixSignIn {
-                        Button("Fix…", action: onFixSignIn)
-                            .buttonStyle(.link)
-                            .font(Typography.caption)
-                            .foregroundStyle(Palette.textAccent)
-                            .help("Sign in again")
-                    }
-                    Spacer(minLength: 0)
-                }
-                .padding(.horizontal, 8)
-                .padding(.vertical, 6)
-                .frame(height: 26)
+                row(dot: Palette.warning, text: pushStatus, color: Palette.textTertiary)
             }
             if let outboxSummary {
                 HStack(spacing: 6) {
@@ -79,26 +56,69 @@ struct StatusLine: View {
         .accessibilityElement(children: .combine)
     }
 
-    /// The live-update line, unless it would repeat the sync row.
-    ///
-    /// When sync and live updates fail for the same reason (a refused
-    /// sign-in, typically) both report the same text; one line with the Fix
-    /// action is enough.
+    /// The live-update line, unless it would repeat another line.
     private var separatePushStatus: String? {
-        StatusLine.separatePushStatus(push: pushStatus, sync: statusText ?? status.text)
+        StatusLine.separatePushStatus(
+            push: pushStatus, sync: statusText ?? status.text, signInShown: signInAccount != nil && onFixSignIn != nil)
     }
 
-    /// Decide whether the live-update text needs its own line.
+    /// Decide whether the live-update text needs its own line: not when it
+    /// repeats the sync row, and not for a refused sign-in when the sign-in
+    /// line already shows it (one problem, one line).
     ///
     /// - Parameters:
     ///   - push: The live-update text, if any.
     ///   - sync: The text of the sync row.
-    /// - Returns: `push` when it says something the sync row does not, else `nil`.
-    static func separatePushStatus(push: String?, sync: String) -> String? {
+    ///   - signInShown: Whether the sign-in line is shown.
+    /// - Returns: `push` when it says something else, else `nil`.
+    static func separatePushStatus(push: String?, sync: String, signInShown: Bool) -> String? {
         guard let push, push != sync else {
             return nil
         }
+        if signInShown && push == PushCoordinator.signInFailedText {
+            return nil
+        }
         return push
+    }
+
+    /// "<Account> · sign-in expired".
+    ///
+    /// - Parameter account: The account's name.
+    /// - Returns: The text.
+    static func signInText(account: String) -> String {
+        "\(account) · sign-in expired"
+    }
+
+    /// The sign-in line: a 6 pt status/danger dot, the text (Caption,
+    /// text/tertiary, filling) and "Fix" (Caption Medium, text/accent), 6 apart.
+    ///
+    /// - Parameters:
+    ///   - account: The account's name.
+    ///   - fix: Starts signing in again.
+    /// - Returns: The row.
+    private func signInRow(account: String, fix: @escaping () -> Void) -> some View {
+        HStack(spacing: 6) {
+            Circle()
+                .fill(Palette.danger)
+                .frame(width: 6, height: 6)
+            Text(Self.signInText(account: account))
+                .font(Typography.caption)
+                .tracking(Typography.captionTracking)
+                .foregroundStyle(Palette.textTertiary)
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Button(action: fix) {
+                Text("Fix")
+                    .font(Typography.captionMedium)
+                    .tracking(Typography.captionTracking)
+                    .foregroundStyle(Palette.textAccent)
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+        .frame(height: 26)
     }
 
     /// One status row.

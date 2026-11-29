@@ -13,7 +13,8 @@ import WebKit
 /// type the arrow keys and `⌘` holds Command for the next key (`⌘2`, `⌘w`).
 /// `SHIDE_SNAPSHOT_SETTINGS=accounts` (or `shortcuts`, `appearance`,
 /// `notifications`) opens Settings on that pane before the keys, so it is
-/// saved with the other windows.
+/// saved with the other windows; `SHIDE_SNAPSHOT_REMOVE_DIALOG=1` then opens
+/// the Remove dialog for the first account (it removes nothing).
 @MainActor
 public enum DevSnapshot {
     /// Seconds to wait for launch, sync and rendering before each picture.
@@ -43,6 +44,9 @@ public enum DevSnapshot {
             saveWindow(to: directory.appendingPathComponent("1-launch.png"))
             if let name = environment["SHIDE_SNAPSHOT_SETTINGS"], let pane = SettingsPane(snapshotName: name) {
                 model?.settings.select(pane)
+                if environment["SHIDE_SNAPSHOT_REMOVE_DIALOG"] == "1", let first = model?.sidebar.accounts.first {
+                    model?.settings.askToRemove(first.id)
+                }
                 openSettings()
                 try? await Task.sleep(for: .seconds(2))
             }

@@ -1,7 +1,8 @@
 import SwiftUI
 
-/// The Appearance pane (Figma 16:1856): the theme, list options, the dock
-/// badge, the density note, and the remote content card.
+/// The Appearance pane (Figma 16:1856): the theme, a divider, then the
+/// list options, the dock badge and the density note, 20 apart like every
+/// panel child.
 struct AppearancePane: View {
     /// The window model (dock badge refresh).
     let model: AppModel
@@ -24,54 +25,29 @@ struct AppearancePane: View {
                 }
             }
             SettingsDivider()
-            VStack(alignment: .leading, spacing: 0) {
-                SettingsRow(
-                    title: "Show snippets in the list", caption: "Two lines of preview under each subject",
-                    isOn: $appearance.showsSnippets)
-                SettingsRow(title: "Group by day", caption: "Today, Yesterday, then dates", isOn: $appearance.groupsByDay)
-                SettingsRow(
-                    title: "Unread count in the dock", caption: "Off keeps the dock quiet",
-                    isOn: Binding(
-                        get: { notifications.showsDockBadge },
-                        set: { value in
-                            notifications.showsDockBadge = value
-                            model.refreshBadge()
-                        }
-                    ))
-                SettingsNote(title: "Density", caption: "Comfortable and compact arrive with themes")
-            }
-            SettingsDivider()
-            remoteContentCard
+            SettingsRow(
+                title: "Show snippets in the list", caption: "Two lines of preview under each subject",
+                isOn: $appearance.showsSnippets)
+            SettingsRow(title: "Group by day", caption: "Today, Yesterday, then dates", isOn: $appearance.groupsByDay)
+            SettingsRow(
+                title: "Unread count in the dock", caption: "Off keeps the dock quiet",
+                isOn: Binding(
+                    get: { notifications.showsDockBadge },
+                    set: { value in
+                        notifications.showsDockBadge = value
+                        model.refreshBadge()
+                    }
+                ))
+            SettingsNote(title: "Density", caption: "Comfortable and compact arrive with themes")
+                .opacity(0.5)
         }
-    }
-
-    /// The remote content card: padding 12/14, 6 apart, radius 10, bg/window,
-    /// a 1 pt border/subtle.
-    private var remoteContentCard: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 8) {
-                IconView(.shield, size: 14)
-                    .frame(width: 14, height: 14)
-                Text("Remote content")
-                    .font(Typography.bodyMedium)
-                    .foregroundStyle(Palette.textPrimary)
-            }
-            Text("Blocked by default. Load it per message from the note above the message.")
-                .font(Typography.callout)
-                .foregroundStyle(Palette.textSecondary)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .padding(.vertical, 12)
-        .padding(.horizontal, 14)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Palette.window, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Palette.borderSubtle, lineWidth: 1))
     }
 }
 
 /// The theme segmented control: 30 high, padding 2, segments 2 apart,
 /// radius 8, bg/inset; segments 26 high, padding 4/14, radius 6; the
-/// selected one bg/surface with Body Medium text/primary, the others Body text/secondary.
+/// selected one bg/surface with Body Medium text/primary, the others Body
+/// text/secondary (text/primary under the pointer, on bg/hover while pressed).
 struct ThemePicker: View {
     /// The selected theme.
     let selection: Theme
@@ -88,20 +64,50 @@ struct ThemePicker: View {
                 } label: {
                     Text(theme.title)
                         .font(selected ? Typography.bodyMedium : Typography.body)
-                        .foregroundStyle(selected ? Palette.textPrimary : Palette.textSecondary)
-                        .padding(.vertical, 4)
-                        .padding(.horizontal, 14)
-                        .frame(height: 26)
-                        .background(selected ? Palette.surface : Color.clear, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                        .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(ThemeSegmentStyle(isSelected: selected))
                 .accessibilityAddTraits(selected ? [.isSelected] : [])
             }
         }
         .padding(2)
         .frame(height: 30)
         .background(Palette.inset, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+    }
+}
+
+/// A theme segment's look in its states (Figma "Theme segments").
+struct ThemeSegmentStyle: ButtonStyle {
+    /// Whether the segment is the selected theme.
+    let isSelected: Bool
+
+    /// The segment.
+    ///
+    /// - Parameter configuration: The label and pressed state.
+    /// - Returns: The styled segment.
+    func makeBody(configuration: Configuration) -> some View {
+        HoverReader { hovering in
+            configuration.label
+                .foregroundStyle(isSelected || hovering || configuration.isPressed ? Palette.textPrimary : Palette.textSecondary)
+                .padding(.vertical, 4)
+                .padding(.horizontal, 14)
+                .frame(height: 26)
+                .background(
+                    fill(pressed: configuration.isPressed),
+                    in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+                )
+                .contentShape(Rectangle())
+        }
+    }
+
+    /// bg/surface when selected, bg/hover while pressed, else none.
+    ///
+    /// - Parameter pressed: Whether the segment is pressed.
+    /// - Returns: The fill.
+    private func fill(pressed: Bool) -> Color {
+        if isSelected {
+            return Palette.surface
+        }
+        return pressed ? Palette.hover : Color.clear
     }
 }
 
