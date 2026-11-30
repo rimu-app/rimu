@@ -1,7 +1,8 @@
 import SwiftUI
 
 /// The menus, built from `MailCommand` so they match the palette and keys:
-/// File (New Message, Add Account…), Edit › Undo, a Message menu and a
+/// File (New Message, Add Account…), Edit › Undo and Redo (which go to the
+/// text being edited while one has the keyboard), a Message menu and a
 /// Mailbox menu. Only shortcuts with Command are menu key equivalents;
 /// single-key shortcuts are handled by the main window (so they never take
 /// keys from text fields) and appear in the item titles instead.
@@ -26,11 +27,28 @@ public struct ShideCommands: Commands {
             item(.addAccount)
         }
         CommandGroup(replacing: .undoRedo) {
+            // Never disabled: while a text is being edited the key belongs to
+            // that text, whatever the mail undo history holds, and the menu
+            // is not rebuilt when the keyboard moves between views.
             Button(undoTitle) {
-                run(.undo)
+                switch TextUndoRouter.target(isEditingText: TextUndoRouter.isEditingText) {
+                case .text:
+                    TextUndoRouter.undoText()
+                case .mailActions:
+                    run(.undo)
+                }
             }
             .keyboardShortcut("z", modifiers: .command)
-            .disabled(!(launcher.model?.canPerform(.undo) ?? false))
+            Button("Redo") {
+                switch TextUndoRouter.target(isEditingText: TextUndoRouter.isEditingText) {
+                case .text:
+                    TextUndoRouter.redoText()
+                case .mailActions:
+                    // Mail actions have no redo.
+                    break
+                }
+            }
+            .keyboardShortcut("z", modifiers: [.command, .shift])
         }
         CommandMenu("Message") {
             ForEach(MailCommand.allCases.filter { $0.group == .message && $0 != .undo }, id: \.self) { command in

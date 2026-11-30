@@ -138,4 +138,11 @@ final class TextFieldFocuserTests: XCTestCase {
         await model.perform(.focusSearch)
         XCTAssertEqual(model.searchFocusToken, before + 2)
     }
+
+    /// ⌘Z and ⇧⌘Z belong to the text being edited; only otherwise does ⌘Z
+    /// take back a mail action.
+    func testUndoKeysGoToTheTextWhileTyping() {
+        XCTAssertEqual(TextUndoRouter.target(isEditingText: true), .text)
+        XCTAssertEqual(TextUndoRouter.target(isEditingText: false), .mailActions)
+    }
 }
