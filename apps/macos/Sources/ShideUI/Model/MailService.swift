@@ -347,6 +347,16 @@ public protocol MailService: AnyObject, Sendable {
     /// - Throws: `ShideError.NotFound` when it is gone.
     func loadDraft(draftId: Int64) throws -> DraftInfo
 
+    /// Link a saved forward draft to the message it was started from, so
+    /// `drafts()` reports it with `forwardOf` and `forwardThreadId`; the link
+    /// survives later saves. `nil` clears it.
+    ///
+    /// - Parameters:
+    ///   - draftId: The saved draft.
+    ///   - messageId: The forwarded message, or `nil`.
+    /// - Throws: `ShideError` when the draft does not exist.
+    func setDraftForwardOf(draftId: Int64, messageId: UInt64?) throws
+
     /// Delete a saved draft.
     ///
     /// - Parameter draftId: The draft.

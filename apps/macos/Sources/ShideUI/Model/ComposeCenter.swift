@@ -69,11 +69,12 @@ public final class ComposeCenter {
         pendingOpen.removeAll { $0 == id }
     }
 
-    /// Forget a draft when its window closed without sending.
+    /// Forget a draft when its window closed without sending; a discarded
+    /// draft stays registered so its undo can reopen the window.
     ///
     /// - Parameter id: The window id.
     public func windowClosed(_ id: UUID) {
-        guard let model = models[id] else {
+        guard let model = models[id], !model.isDiscarded else {
             return
         }
         switch model.phase {

@@ -1,0 +1,238 @@
+import ShideCore
+import SwiftUI
+
+/// The "Recipients" row (39:152): padding 8/12/8/8, a 1 pt border/subtle
+/// bottom line; the mode button, "To" with its chips, "Cc" with its chips
+/// when there are Cc recipients (or its input is open), the "+" that turns
+/// into an address input, the "Cc" link (Callout, text/accent) while there
+/// is no Cc, and the From control at the right end of the first line. Items
+/// are 8 apart and wrap onto further lines 6 apart (`RecipientsRowLayout`).
+/// After a send without recipients "To" and "Add a recipient" are
+/// status/danger, with the input open after them.
+struct QuickReplyRecipientsRow: View {
+    /// The main window model.
+    let model: AppModel
+    /// The quick reply.
+    let quick: QuickReplyModel
+    /// The mode button's frame (global), for the mode menu.
+    @State private var modeFrame: CGRect = .zero
+
+    /// The row.
+    var body: some View {
+        let compose: ComposeModel = quick.compose
+        let showsCc: Bool = !compose.chips(in: .cc).isEmpty || quick.addressInput == .cc
+        RecipientsRowLayout {
+            modeButton
+            label("To", color: compose.needsRecipient ? Palette.danger : Palette.textTertiary)
+            if compose.needsRecipient {
+                Text("Add a recipient")
+                    .font(Typography.callout)
+                    .foregroundStyle(Palette.danger)
+                    .fixedSize()
+            }
+            chips(.to)
+            if quick.addressInput == .to {
+                QuickReplyAddressInput(quick: quick, field: .to)
+            }
+            if showsCc {
+                label("Cc")
+                chips(.cc)
+                if quick.addressInput == .cc {
+                    QuickReplyAddressInput(quick: quick, field: .cc)
+                }
+            }
+            if quick.addressInput == nil {
+                IconButtonPlain(icon: .plus, title: "Add a recipient") {
+                    quick.openAddressInput(.to)
+                }
+            }
+            if quick.addressInput == nil, !showsCc {
+                Button("Cc") {
+                    quick.openAddressInput(.cc)
+                }
+                .buttonStyle(.plain)
+                .font(Typography.callout)
+                .foregroundStyle(Palette.textAccent)
+                .fixedSize()
+                .accessibilityLabel("Add Cc")
+            }
+            QuickReplyFromControl(quick: quick)
+        }
+        .frame(minHeight: 26)
+        .padding(.top, 8)
+        .padding(.bottom, 8)
+        .padding(.leading, 8)
+        .padding(.trailing, 12)
+        .overlay(alignment: .bottom) {
+            Rectangle().fill(Palette.borderSubtle).frame(height: 1)
+        }
+        .zIndex(1)
+        .onAppear {
+            if quick.mode == .forward, compose.chips(in: .to).isEmpty {
+                quick.openAddressInput(.to)
+            }
+        }
+    }
+
+    /// The mode button (39:153): bg/inset, radius 6, padding 4/6/4/8, 6
+    /// apart: the mode's icon, its label (Body Medium) and a chevron. It
+    /// opens the mode menu directly under it, left-aligned, 4 below.
+    private var modeButton: some View {
+        Button {
+            quick.toggleModeMenu()
+        } label: {
+            HStack(spacing: 6) {
+                IconView(QuickReplyRecipientsRow.icon(for: quick.mode))
+                Text(quick.mode.label)
+                    .font(Typography.bodyMedium)
+                    .foregroundStyle(Palette.textPrimary)
+                    .frame(height: 18)
+                IconView(.chevronDown, color: Palette.textTertiary)
+            }
+            .padding(.top, 4)
+            .padding(.bottom, 4)
+            .padding(.leading, 8)
+            .padding(.trailing, 6)
+            .background(Palette.inset, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .fixedSize()
+        .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) { modeFrame = $0 }
+        .overlay(alignment: .topLeading) {
+            if let menu = quick.modeMenu {
+                QuickReplyModeMenuView(model: model, quick: quick, menu: menu, anchor: modeFrame)
+                    .fixedSize()
+                    .offset(y: modeFrame.height + 4)
+            }
+        }
+        .accessibilityLabel("Mode: \(quick.mode.label)")
+    }
+
+    /// A field label ("To", "Cc"): Callout, text/tertiary (To turns
+    /// status/danger while a recipient is missing).
+    ///
+    /// - Parameters:
+    ///   - text: The label.
+    ///   - color: Its colour.
+    /// - Returns: The label view.
+    private func label(_ text: String, color: Color = Palette.textTertiary) -> some View {
+        Text(text)
+            .font(Typography.callout)
+            .foregroundStyle(color)
+            .fixedSize()
+    }
+
+    /// The chips of one address field, each its own item of the row.
+    ///
+    /// - Parameter field: The field.
+    /// - Returns: The chips.
+    private func chips(_ field: AddressField) -> some View {
+        let compose: ComposeModel = quick.compose
+        return ForEach(Array(compose.chips(in: field).enumerated()), id: \.offset) { index, chip in
+            QuickReplyChip(chip: chip) {
+                compose.removeChip(at: index, in: field)
+            }
+            .fixedSize()
+        }
+    }
+
+    /// The icon of a mode.
+    ///
+    /// - Parameter mode: The mode.
+    /// - Returns: Its icon.
+    static func icon(for mode: QuickReplyMode) -> Icon {
+        switch mode {
+        case .reply:
+            return .reply
+        case .replyAll:
+            return .replyAll
+        case .forward:
+            return .forward
+        }
+    }
+}
+
+/// The From control at the right end of the recipients row's first line:
+/// "From" (Callout, text/tertiary), the account dot, the sending address
+/// (Body, truncating in the middle when the row is narrow) and a chevron,
+/// 8 apart. With more than one address it opens the compose From menu (400
+/// wide) under it, right-aligned with the box's right edge, 4 below.
+struct QuickReplyFromControl: View {
+    /// The quick reply.
+    let quick: QuickReplyModel
+    /// The control's frame (global), for the menu.
+    @State private var frame: CGRect = .zero
+
+    /// The box's right padding of the row: the menu's right edge is the box's.
+    static let rowTrailingPadding: CGFloat = 12
+
+    /// The control.
+    var body: some View {
+        let compose: ComposeModel = quick.compose
+        HStack(spacing: 8) {
+            Text("From")
+                .font(Typography.callout)
+                .foregroundStyle(Palette.textTertiary)
+                .fixedSize()
+            Button {
+                if compose.fromMenu == nil {
+                    compose.openFromMenu()
+                } else {
+                    compose.closeFromMenu()
+                }
+            } label: {
+                HStack(spacing: 8) {
+                    if let index = compose.accounts.firstIndex(where: { $0.id == compose.draft.accountID }) {
+                        AccountDot(index: index)
+                    }
+                    Text(compose.currentFrom?.email ?? "")
+                        .font(Typography.body)
+                        .foregroundStyle(Palette.textPrimary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .frame(height: 18)
+                    IconView(.chevronDown, color: Palette.textTertiary)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(!compose.canChooseFrom)
+            .accessibilityLabel("From")
+        }
+        .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) { frame = $0 }
+        .overlay(alignment: .topTrailing) {
+            if let menu = compose.fromMenu {
+                QuickReplyFromMenu(quick: quick, menu: menu, anchor: frame)
+                    .fixedSize()
+                    .offset(x: Self.rowTrailingPadding, y: frame.height + 4)
+            }
+        }
+    }
+}
+
+/// The compose From menu under the box's From control; choosing an address
+/// also swaps the signature in the reply's tail. A click away closes it.
+struct QuickReplyFromMenu: View {
+    /// The quick reply.
+    let quick: QuickReplyModel
+    /// The menu.
+    let menu: FromMenu
+    /// The From control's frame (global), where a click is not "away".
+    let anchor: CGRect
+    /// Closes the menu on a click away.
+    @State private var clicks: OutsideClickMonitor = OutsideClickMonitor()
+
+    /// The compose From menu.
+    var body: some View {
+        FromMenuView(model: quick.compose, menu: menu) { accountID, email in
+            quick.chooseFrom(accountID: accountID, email: email)
+        }
+        .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) { frame in
+            clicks.insideFrames = [frame, anchor]
+        }
+        .background(WindowReader { clicks.window = $0 })
+        .onAppear { clicks.start { [quick] in quick.compose.closeFromMenu() } }
+        .onDisappear { clicks.stop() }
+    }
+}

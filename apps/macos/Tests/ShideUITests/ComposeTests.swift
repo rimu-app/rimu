@@ -261,7 +261,8 @@ final class ComposeTests: XCTestCase {
         XCTAssertTrue(service.sentDrafts.isEmpty)
     }
 
-    /// Discarding deletes the saved draft and the closed window is forgotten.
+    /// Discarding deletes the saved draft; the closed window's draft stays
+    /// registered for the "Draft discarded" undo.
     func testDiscardDeletesTheDraft() async throws {
         let service: FakeMailService = makeService()
         let model: AppModel = await makeModel(service)
@@ -277,7 +278,8 @@ final class ComposeTests: XCTestCase {
         XCTAssertEqual(service.savedDraftCount, 0, "a discarded draft is not saved on close")
 
         model.compose.windowClosed(draft.id)
-        XCTAssertNil(model.compose.model(for: draft.id), "a closed draft is forgotten")
+        XCTAssertNotNil(model.compose.model(for: draft.id), "kept for the undo")
+        XCTAssertEqual(model.undo.offer?.label, "Draft discarded")
     }
 
     // MARK: Preview

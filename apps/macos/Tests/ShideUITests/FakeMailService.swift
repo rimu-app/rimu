@@ -99,6 +99,10 @@ final class FakeMailService: MailService, @unchecked Sendable {
     private var savedDrafts: [Int64: (draft: DraftInfo, updatedAt: Int64)] = [:]
     /// The next draft id.
     private var nextDraftID: Int64 = 500
+    /// Forward links set with `setDraftForwardOf`, by draft id.
+    private var forwardLinks: [Int64: UInt64] = [:]
+    /// The error `saveDraft` throws, if set.
+    private var saveError: Error?
     /// A clock for draft timestamps, advanced on every save.
     private var draftClock: Int64 = 1_700_000_000
     /// How long `saveDraft` blocks (to test the quit bound).
@@ -1251,7 +1255,10 @@ final class FakeMailService: MailService, @unchecked Sendable {
         if delay > 0 {
             Thread.sleep(forTimeInterval: delay)
         }
-        return record("saveDraft") {
+        return try recordThrowing("saveDraft") {
+            if let saveError {
+                throw saveError
+            }
             let id: Int64 = draftId ?? { nextDraftID += 1; return nextDraftID }()
             draftClock += 60
             savedDrafts[id] = (draft, draftClock)
@@ -1276,7 +1283,9 @@ final class FakeMailService: MailService, @unchecked Sendable {
                         updatedAt: saved.updatedAt,
                         inReplyTo: saved.draft.inReplyTo,
                         // Unlocked lookup: `record` already holds the lock.
-                        replyThreadId: saved.draft.inReplyTo.flatMap { messagesByID[$0]?.threadId }
+                        replyThreadId: saved.draft.inReplyTo.flatMap { messagesByID[$0]?.threadId },
+                        forwardOf: forwardLinks[id],
+                        forwardThreadId: forwardLinks[id].flatMap { messagesByID[$0]?.threadId }
                     )
                 }
         }
@@ -1320,11 +1329,45 @@ final class FakeMailService: MailService, @unchecked Sendable {
         }
     }
 
+    /// See `MailService.setDraftForwardOf(draftId:messageId:)`: the link
+    /// survives later saves, as in the core.
+    ///
+    /// - Parameters:
+    ///   - draftId: The saved draft.
+    ///   - messageId: The forwarded message, or `nil` to clear the link.
+    /// - Throws: `ShideError.NotFound` when the draft does not exist.
+    func setDraftForwardOf(draftId: Int64, messageId: UInt64?) throws {
+        try recordThrowing("setDraftForwardOf") {
+            guard savedDrafts[draftId] != nil else {
+                throw ShideError.NotFound(message: "no draft \(draftId)")
+            }
+            forwardLinks[draftId] = messageId
+        }
+    }
+
+    /// Make `saveDraft` throw (or succeed again with `nil`).
+    ///
+    /// - Parameter error: The error.
+    func failSave(with error: Error?) {
+        locked { saveError = error }
+    }
+
+    /// The forward link of a saved draft, for assertions.
+    ///
+    /// - Parameter id: The draft id.
+    /// - Returns: The forwarded message, or `nil`.
+    func forwardLink(of id: Int64) -> UInt64? {
+        locked { forwardLinks[id] }
+    }
+
     /// See `MailService.deleteDraft(draftId:)`.
     ///
     /// - Returns: Whether it existed.
     func deleteDraft(draftId: Int64) throws -> Bool {
-        record("deleteDraft") { savedDrafts.removeValue(forKey: draftId) != nil }
+        record("deleteDraft") {
+            forwardLinks[draftId] = nil
+            return savedDrafts.removeValue(forKey: draftId) != nil
+        }
     }
 
     /// A saved draft, for assertions.

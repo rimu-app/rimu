@@ -111,16 +111,11 @@ struct ComposeWindow: View {
             }
             return true
         }
-        .confirmationDialog("Discard this draft?", isPresented: $model.isConfirmingDiscard) {
-            Button("Discard Draft", role: .destructive) {
-                Task {
-                    await model.discard()
-                    windowHandle.close()
-                }
+        .onChange(of: model.isDiscarded) { _, discarded in
+            // Discard closes the window; the main window offers undo.
+            if discarded {
+                windowHandle.close()
             }
-            Button("Keep Editing", role: .cancel) {}
-        } message: {
-            Text("The saved draft and its attachments are deleted.")
         }
     }
 
@@ -243,8 +238,8 @@ struct ComposeTitleBar: View {
 }
 
 /// The compose bottom bar: 50 high, padding 10/16/12/16, 4 pt gap; attach,
-/// image and Markdown icon buttons and Discard draft (trash, with its
-/// confirmation), a hint (or the send error), then the Preview toggle, Zen
+/// image and Markdown icon buttons and Discard draft (trash: closes the
+/// window, the main window offers undo), a hint (or the send error), then the Preview toggle, Zen
 /// and Send, each labelled with its shortcut.
 struct ComposeBottomBar: View {
     /// The draft.
@@ -267,7 +262,7 @@ struct ComposeBottomBar: View {
                 .padding(6)
                 .help("Write in Markdown; ⌘P shows the preview")
             IconButton(icon: .trash, title: "Discard Draft", tooltip: "Discard this draft") {
-                model.isConfirmingDiscard = true
+                Task { await model.discard() }
             }
             Text(hint.text)
                 .font(Typography.caption)

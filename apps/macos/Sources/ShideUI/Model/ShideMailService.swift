@@ -295,6 +295,15 @@ public final class ShideMailService: MailService {
         try core.loadDraft(draftId: draftId)
     }
 
+    /// Forwards to `Shide.setDraftForwardOf`.
+    ///
+    /// - Parameters:
+    ///   - draftId: The saved draft.
+    ///   - messageId: The forwarded message, or `nil` to clear the link.
+    public func setDraftForwardOf(draftId: Int64, messageId: UInt64?) throws {
+        try core.setDraftForwardOf(draftId: draftId, messageId: messageId)
+    }
+
     /// Forwards to `Shide.deleteDraft`.
     ///
     /// - Returns: Whether it existed.

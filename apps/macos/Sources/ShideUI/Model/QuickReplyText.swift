@@ -20,6 +20,18 @@ public enum QuickReplyMode: CaseIterable, Sendable {
             return "Forward"
         }
     }
+
+    /// The mode's key in the main window, shown as its keycap in the mode menu.
+    public var key: String {
+        switch self {
+        case .reply:
+            return "r"
+        case .replyAll:
+            return "a"
+        case .forward:
+            return "f"
+        }
+    }
 }
 
 /// The split between what the quick-reply box edits and the rest of the
@@ -68,6 +80,23 @@ public enum QuickReplyText {
             return nil
         }
         return String(markdown.dropLast(tail.count))
+    }
+
+    /// Whether a saved reply draft is a reply or a reply all (the draft does
+    /// not store it): a reply all when the people only reply all adds are
+    /// all among the draft's recipients, else a reply.
+    ///
+    /// - Parameters:
+    ///   - draft: The draft's To and Cc entries.
+    ///   - reply: The To and Cc of the core's reply draft for its message.
+    ///   - replyAll: The To and Cc of the core's reply-all draft.
+    /// - Returns: `.replyAll` or `.reply`.
+    public static func savedReplyMode(draft: [String], reply: [String], replyAll: [String]) -> QuickReplyMode {
+        let addresses: ([String]) -> Set<String> = { entries in
+            Set(entries.map { (AddressList.address(in: $0) ?? $0).lowercased() })
+        }
+        let extra: Set<String> = addresses(replyAll).subtracting(addresses(reply))
+        return !extra.isEmpty && extra.isSubset(of: addresses(draft)) ? .replyAll : .reply
     }
 
     /// The first line with text, for the idle box of a thread with a saved draft.

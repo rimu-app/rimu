@@ -2,10 +2,15 @@ import AppKit
 
 /// Keys the open quick-reply box takes while one of its fields is edited.
 public enum QuickReplyKey: Equatable, Sendable {
+    /// The hardware key code of Backspace.
+    static let deleteKeyCode: UInt16 = 51
+
     /// A compose key (Esc, Up, Down, Return, Tab, `⌘Return`), handled as in compose.
     case compose(ComposeKey)
     /// `⌘O`: move the reply into the full compose window.
     case fullEditor
+    /// Backspace (an empty address input removes the last chip).
+    case deleteBackward
 
     /// The quick-reply key for a key press. Zen and the preview exist only in
     /// the full editor, so their keys are not taken.
@@ -19,6 +24,9 @@ public enum QuickReplyKey: Equatable, Sendable {
         let others: NSEvent.ModifierFlags = modifiers.intersection([.control, .option, .shift])
         if modifiers.contains(.command), others.isEmpty, characters?.lowercased() == "o" {
             return .fullEditor
+        }
+        if keyCode == Self.deleteKeyCode, modifiers.intersection([.command, .control, .option, .shift]).isEmpty {
+            return .deleteBackward
         }
         guard let key: ComposeKey = ComposeKey.from(keyCode: keyCode, characters: characters, modifiers: modifiers) else {
             return nil

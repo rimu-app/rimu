@@ -30,6 +30,16 @@ public final class QuickReplyModel {
     public private(set) var hasTail: Bool
     /// Bumped whenever the body should take the keyboard.
     public private(set) var focusRequests: Int = 0
+    /// The field whose address input is open in the recipients row (the
+    /// "+" or the "Cc" link turned into an input); `nil` shows them.
+    public private(set) var addressInput: AddressField?
+    /// Bumped whenever the address input should take the keyboard.
+    public private(set) var addressFocusRequests: Int = 0
+    /// The mode menu, while it is open.
+    public private(set) var modeMenu: QuickReplyModeMenu?
+    /// Bumped whenever the address input should take the keyboard (a send
+    /// refused for having no recipient).
+    public private(set) var recipientFocusRequests: Int = 0
     /// Attachments that came with the core's draft (a forward's originals),
     /// replaced when the mode or target changes; the user's own stay.
     @ObservationIgnored private var coreAttachmentIDs: Set<UUID>
@@ -61,6 +71,7 @@ public final class QuickReplyModel {
         self.userText = userText
         self.isOpen = isOpen
         self.coreAttachmentIDs = Set(compose.draft.attachments.map(\.id))
+        compose.forwardOf = Self.forwardOf(mode: mode, target: targetID)
         if isOpen {
             focusRequests = 1
         }
@@ -101,14 +112,20 @@ public final class QuickReplyModel {
         !(compose.account?.signature ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
-    /// Whether the reply is still being written (not sending or sent).
+    /// Whether the reply is still being written (not sending, sent or discarded).
     public var isEditing: Bool {
         switch compose.phase {
         case .editing:
-            return true
+            return !compose.isDiscarded
         case .sending, .sent:
             return false
         }
+    }
+
+    /// Whether the closed box holds a draft worth showing in the idle field:
+    /// it was saved or something was changed.
+    public var hasDraft: Bool {
+        compose.savedDraftID != nil || !compose.isUntouched
     }
 
     /// The first line of the user's text, for the idle row of a closed box.
@@ -128,6 +145,91 @@ public final class QuickReplyModel {
     public func open() {
         isOpen = true
         focusRequests += 1
+    }
+
+    /// Open the mode menu on the current mode, or close it when it is open.
+    public func toggleModeMenu() {
+        modeMenu = modeMenu == nil ? QuickReplyModeMenu(current: mode) : nil
+    }
+
+    /// Close the mode menu without choosing (Esc, a click outside).
+    public func closeModeMenu() {
+        modeMenu = nil
+    }
+
+    /// Move the mode menu's highlight (Up -1, Down +1).
+    ///
+    /// - Parameter delta: Rows to move.
+    public func moveModeHighlight(by delta: Int) {
+        modeMenu?.move(by: delta)
+    }
+
+    /// Highlight the mode menu row under the pointer.
+    ///
+    /// - Parameter mode: The row's mode.
+    public func highlightMode(_ mode: QuickReplyMode) {
+        modeMenu?.highlight(mode)
+    }
+
+    /// Give the address input the keyboard (after a send without recipients).
+    public func requestRecipientFocus() {
+        recipientFocusRequests += 1
+        openAddressInput(.to)
+    }
+
+    /// Open a field's address input with the keyboard (the "+", the "Cc"
+    /// link, a forward's empty To); another field's input closes.
+    ///
+    /// - Parameter field: The field.
+    public func openAddressInput(_ field: AddressField) {
+        if let open = addressInput, open != field {
+            compose.finishTyping(in: open)
+        }
+        addressInput = field
+        addressFocusRequests += 1
+    }
+
+    /// Close the address input (Esc, a click away): a valid typed address
+    /// becomes a chip, the rest is dropped, and the "+" shows again.
+    public func closeAddressInput() {
+        guard let field = addressInput else {
+            return
+        }
+        compose.finishTyping(in: field)
+        addressInput = nil
+    }
+
+    /// A key while the address input has the keyboard: Return and Tab turn
+    /// the selected suggestion or a valid address into a chip (otherwise
+    /// nothing happens), Backspace in an empty input removes the last chip,
+    /// Esc closes the suggestions, then the input; Up and Down move in the
+    /// suggestions.
+    ///
+    /// - Parameter key: The key.
+    /// - Returns: `true` when the input used it; `false` when no input is open
+    ///   or the key goes on to the field.
+    public func handleAddressKey(_ key: QuickReplyKey) -> Bool {
+        guard let field = addressInput else {
+            return false
+        }
+        switch key {
+        case .compose(.accept):
+            compose.commitTyping(in: field)
+            return true
+        case .compose(.tab):
+            return compose.commitTyping(in: field)
+        case .compose(.escape):
+            if compose.suggester.isShowing {
+                compose.suggester.dismiss()
+            } else {
+                closeAddressInput()
+            }
+            return true
+        case .deleteBackward:
+            return compose.removeLastChip(in: field)
+        case .compose(.up), .compose(.down), .compose(.send), .compose(.toggleZen), .compose(.togglePreview), .fullEditor:
+            return false
+        }
     }
 
     /// Close the box to the idle row (the text stays; the caller saves it).
@@ -157,6 +259,7 @@ public final class QuickReplyModel {
     public func retarget(_ info: DraftInfo, mode: QuickReplyMode, targetID: UInt64) {
         self.mode = mode
         self.targetID = targetID
+        compose.forwardOf = Self.forwardOf(mode: mode, target: targetID)
         original = info.markdown
         hasTail = true
         let fresh: ComposeDraft = Self.committingRecipients(ComposeDraft(info: info))
@@ -187,6 +290,21 @@ public final class QuickReplyModel {
     /// the draft (after the From menu changed the account by keyboard).
     public func syncTail() {
         rejoin()
+    }
+
+    /// The message a quick reply's saved draft is linked to as a forward.
+    ///
+    /// - Parameters:
+    ///   - mode: The mode.
+    ///   - target: The message answered.
+    /// - Returns: The target for a forward, else `nil` (a reply is found by `inReplyTo`).
+    static func forwardOf(mode: QuickReplyMode, target: UInt64) -> UInt64? {
+        switch mode {
+        case .forward:
+            return target
+        case .reply, .replyAll:
+            return nil
+        }
     }
 
     /// Put the user's text and the current tail back into the draft.

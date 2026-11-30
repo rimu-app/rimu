@@ -29,6 +29,9 @@ public struct UndoOffer: Equatable, Sendable {
         /// A waiting message was taken back to Drafts (Outbox › Cancel);
         /// undone by sending that draft again.
         case outgoingCancelled(draftID: Int64, accountID: Int64)
+        /// A draft was discarded (the quick reply's or a compose window's
+        /// trash); undone by bringing the same draft back where it was.
+        case draftDiscarded(draftID: UUID)
     }
 
     /// Distinguishes offers that look alike, so an old timer never hides a new offer.
@@ -58,7 +61,7 @@ public struct UndoOffer: Equatable, Sendable {
         switch kind {
         case .send:
             return true
-        case .move, .flag, .remoteSender, .senderAddress, .outgoingCancelled:
+        case .move, .flag, .remoteSender, .senderAddress, .outgoingCancelled, .draftDiscarded:
             return false
         }
     }
@@ -68,7 +71,7 @@ public struct UndoOffer: Equatable, Sendable {
         switch kind {
         case .move(_, let messageID), .flag(_, let messageID):
             return messageID
-        case .send, .remoteSender, .senderAddress, .outgoingCancelled:
+        case .send, .remoteSender, .senderAddress, .outgoingCancelled, .draftDiscarded:
             return nil
         }
     }

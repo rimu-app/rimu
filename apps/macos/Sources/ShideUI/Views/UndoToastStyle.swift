@@ -12,7 +12,8 @@ public enum RemoteSenderText {
 }
 
 /// What the Figma "Undo toast" (component 5:88) shows for an offer: the
-/// leading icon (icon/check in status/success after a sender was removed,
+/// leading icon (icon/check in status/success after a sender was removed
+/// or a draft discarded,
 /// icon/send in text/secondary while sending, none after archive or a flag
 /// change) and the "z" keycap.
 struct UndoToastStyle: Equatable {
@@ -29,7 +30,7 @@ struct UndoToastStyle: Equatable {
     /// - Parameter offer: The offer.
     init(offer: UndoOffer) {
         switch offer.kind {
-        case .remoteSender, .senderAddress:
+        case .remoteSender, .senderAddress, .draftDiscarded:
             icon = .check
             iconColor = Palette.success
         case .send:
@@ -50,7 +51,7 @@ struct UndoToastStyle: Equatable {
         switch offer.kind {
         case .remoteSender, .senderAddress:
             return true
-        case .move, .flag, .send, .outgoingCancelled:
+        case .move, .flag, .send, .outgoingCancelled, .draftDiscarded:
             return false
         }
     }

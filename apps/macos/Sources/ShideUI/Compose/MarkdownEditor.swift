@@ -12,7 +12,9 @@ import SwiftUI
 ///
 /// Inline image references (`![name](cid:…)`) are drawn as tokens: bg/inset
 /// behind the reference and text/secondary text, through temporary layout
-/// attributes, so the stored text stays plain Markdown.
+/// attributes, so the stored text stays plain Markdown. Markdown marker
+/// characters (`#`, `**`, backticks, `>`, list bullets, link punctuation) are
+/// drawn in text/tertiary the same way (see `MarkdownMarkers`).
 struct MarkdownEditor: NSViewRepresentable {
     /// The current text.
     let text: String
@@ -155,11 +157,14 @@ struct MarkdownEditor: NSViewRepresentable {
         }
     }
 
-    /// Draw inline image references as tokens (display only; the text is unchanged).
+    /// Draw inline image references as tokens and Markdown marker characters
+    /// in text/tertiary. Display only: both go through temporary layout
+    /// attributes, so the text, undo stack, caret and selection are untouched.
+    /// Skipped while an input method has marked text (restyled when it commits).
     ///
     /// - Parameter textView: The text view.
     static func styleTokens(in textView: NSTextView) {
-        guard let layout = textView.layoutManager else {
+        guard let layout = textView.layoutManager, !textView.hasMarkedText() else {
             return
         }
         let whole: NSRange = NSRange(location: 0, length: (textView.string as NSString).length)
@@ -170,6 +175,10 @@ struct MarkdownEditor: NSViewRepresentable {
                 [.backgroundColor: NSColor(Palette.inset), .foregroundColor: NSColor(Palette.textSecondary)],
                 forCharacterRange: range
             )
+        }
+        let marker: NSColor = NSColor(Palette.textTertiary)
+        for range in MarkdownMarkers.ranges(in: textView.string) {
+            layout.addTemporaryAttribute(.foregroundColor, value: marker, forCharacterRange: range)
         }
     }
 

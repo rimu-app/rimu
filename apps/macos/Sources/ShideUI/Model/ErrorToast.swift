@@ -8,6 +8,8 @@ public enum ErrorToast: Equatable, Sendable {
     case ruleNotSaved
     /// The forward draft could not be made.
     case forwardNotStarted
+    /// A quick reply's draft could not be saved.
+    case draftNotSaved
 
     /// The message.
     public var message: String {
@@ -16,13 +18,15 @@ public enum ErrorToast: Equatable, Sendable {
             return "Couldn't save the rule"
         case .forwardNotStarted:
             return "Couldn't start forwarding"
+        case .draftNotSaved:
+            return "Couldn't save the draft"
         }
     }
 
     /// The action's label.
     public var action: String {
         switch self {
-        case .ruleNotSaved, .forwardNotStarted:
+        case .ruleNotSaved, .forwardNotStarted, .draftNotSaved:
             return "Retry"
         }
     }

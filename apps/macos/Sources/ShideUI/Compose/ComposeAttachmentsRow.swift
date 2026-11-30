@@ -14,7 +14,7 @@ struct ComposeAttachmentsRow: View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
                 ForEach(model.draft.attachments) { attachment in
-                    chip(attachment)
+                    ComposeAttachmentChip(model: model, attachment: attachment)
                 }
             }
             .padding(.vertical, 10)
@@ -24,16 +24,26 @@ struct ComposeAttachmentsRow: View {
             Rectangle().fill(Palette.borderSubtle).frame(height: 1)
         }
     }
+}
 
-    /// One chip with its remove button.
-    ///
-    /// - Parameter attachment: The attachment.
-    /// - Returns: The chip.
-    private func chip(_ attachment: ComposeAttachment) -> some View {
+/// One attachment of a draft as the Figma "Attachment" (padding 8/12/8/10,
+/// 10 apart: a 28 pt type tile, name and meta) with a remove button. Inline
+/// images say "shown in the text"; once their reference is gone they say
+/// "attached". Used by the compose window and the quick reply.
+struct ComposeAttachmentChip: View {
+    /// The draft.
+    let model: ComposeModel
+    /// The attachment.
+    let attachment: ComposeAttachment
+    /// Removes it; `nil` removes it from the draft directly.
+    var onRemove: (@MainActor () -> Void)?
+
+    /// The chip.
+    var body: some View {
         let inline: Bool = attachment.isShownInline(in: model.draft.markdown)
         let meta: String = AttachmentFormatting.meta(
             mime: attachment.mime, filename: attachment.filename, size: UInt64(attachment.data.count))
-        return HStack(spacing: 10) {
+        HStack(spacing: 10) {
             IconView(attachment.mime.lowercased().hasPrefix("image/") ? .image : .draft)
                 .padding(6)
                 .background(Palette.inset, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
@@ -50,7 +60,11 @@ struct ComposeAttachmentsRow: View {
                     .frame(height: 14)
             }
             IconButton(icon: .x, title: "Remove \(attachment.filename)") {
-                model.removeAttachment(attachment.id)
+                if let onRemove {
+                    onRemove()
+                } else {
+                    model.removeAttachment(attachment.id)
+                }
             }
         }
         .padding(.vertical, 8)

@@ -1,0 +1,53 @@
+import Foundation
+import ShideCore
+import XCTest
+
+@testable import ShideUI
+
+/// Shared fixtures for the quick-reply state tests.
+@MainActor
+enum QuickReplyFixtures {
+    /// A fake with one account (signature "Gleb") and one read conversation
+    /// (thread 100) of messages 1...3 (1 is the newest) in its inbox (10).
+    ///
+    /// - Returns: The fake.
+    static func makeService() -> FakeMailService {
+        let service: FakeMailService = FakeMailService()
+        service.addAccount(id: 1, email: "me@example.com", signature: "Gleb")
+        service.addMailbox(id: 10, accountID: 1, name: "INBOX", kind: .inbox)
+        service.addMessages([1, 2, 3], to: 10, read: true)
+        service.setThread([1, 2, 3], threadId: 100)
+        return service
+    }
+
+    /// A model over the fake with the conversation open.
+    ///
+    /// - Parameter service: The fake.
+    /// - Returns: The model.
+    static func makeModel(_ service: FakeMailService) async -> AppModel {
+        let model: AppModel = AppModel(
+            service: service,
+            secrets: SecretStore(dataDirectory: FileManager.default.temporaryDirectory, keychain: { _, _ in nil }),
+            searchDebounce: .zero,
+            undo: UndoModel(window: .seconds(60)),
+            sendSyncDelay: .seconds(3600),
+            previewDebounce: .zero,
+            suggestionDebounce: .zero,
+            autosaveDelay: .seconds(3600)
+        )
+        await model.loadInitialState()
+        await model.selectMailbox(10)
+        await model.open(1)
+        return model
+    }
+
+    /// Wait for a condition on the main actor, up to two seconds.
+    ///
+    /// - Parameter condition: The condition.
+    static func waitUntil(_ condition: @MainActor () -> Bool) async throws {
+        for _ in 0..<200 where !condition() {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertTrue(condition())
+    }
+}

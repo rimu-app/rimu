@@ -267,6 +267,12 @@ directory first (use a copy). `SHIDE_SNAPSHOT_UNREAD=1` marks
 the list's first conversation unread in the data directory before the keys
 (use a copy), to photograph a long thread with every message expanded. To photograph the empty states without touching your mail, point
 `SHIDE_DATA` at an empty temporary directory.
+`SHIDE_SNAPSHOT_QUICK_REPLY=<state>` puts the open conversation's quick reply
+into a Figma "Quick reply · states" state after the keys: `no-recipients`,
+`save-failed`, `discard`, `mode-menu`, `markers`, `markers-compose`,
+`adding` (types `SHIDE_SNAPSHOT_TYPED`, default `sa`), `cc-wrap`,
+`from-menu`, `saved-forward` or `attachments` (use a data copy: drafts are
+saved).
 
 ## Layout
 
@@ -493,23 +499,51 @@ a "Write a reply…" field (`r`) with "Reply all" (`a`) and "Forward" (`f`).
 Clicking the field, those keys, the buttons or a message's own reply button
 open it in place as a card and scroll it into view: a context row "Replying to
 <sender> · <date>" with "Reply to the latest instead" when the message is not
-the newest; the mode button (Reply, Reply all, Forward; changing it takes the
-core's recipients and subject for that mode), To and Cc chips (x removes, +
-adds with the usual suggestions), From (the compose From menu, aliases
-included); the Markdown body (14 on a 22 pt line, 84 pt up to half the pane);
-attachments; attach and image buttons, "Signature added on send" when the
-sending account has a signature, "Full editor ⌘ O" and "Send ⌘ Enter". The box
-is a `ComposeModel` (`QuickReplyModel`): the draft is the user's text followed
-by the tail compose would start a reply with (empty lines, signature, quote),
+the newest; the mode button, whose menu (200 wide, under the button) lists
+Reply, Reply all and Forward with their keycaps, the current one selected
+(Up/Down, Return or a click, Esc or a click away closes; changing the mode
+takes the core's recipients and subject for that mode); then To and Cc chips
+(x removes) and the From control at the right end of the first line; chips
+wrap onto further lines. "+" turns into an address input with the people
+suggestions under it (up to six, the first selected); Return, Tab or a comma
+make the selected suggestion or a valid typed address a chip (an invalid
+address stays typed), Backspace in the empty input removes the last chip,
+Esc or a click away closes the input (keeping a valid typed address). Without
+Cc a "Cc" link follows the "+" and opens a Cc input. From opens the compose
+From menu (aliases included) under it, at the box's right edge. Then the
+Markdown body (14 on a 22 pt line, 84 pt up to half the pane); the
+attachments (wrapping, with remove); attach, image and discard (trash)
+buttons, "Signature added on send" when the sending account has a
+signature, "Full editor ⌘ O" and "Send ⌘ Enter". The box is a
+`ComposeModel` (`QuickReplyModel`): the draft is the user's text followed by
+the tail compose would start a reply with (empty lines, signature, quote),
 so it saves, sends (undo bar "Sending…", delivery, Outbox) and undoes exactly
 as compose; undo brings the box back. Only the user's part is shown
 (`QuickReplyText`: a saved draft that still ends with the regenerated tail
-splits back; otherwise the box edits all of it). Esc closes it and saves the
-draft; the idle field then shows its first line, also for a saved reply draft
-of the conversation (`DraftEntry.replyThreadId`), which opening restores.
+splits back; otherwise the box edits all of it). Send without any recipient
+sends nothing: "To" and "Add a recipient" turn red and the caret goes to the
+address input until a recipient is added. A failed save shows "Couldn't save
+the draft" with Retry at the bottom of the window; the box keeps its text
+(Esc whose save fails opens it again). The trash discards the draft (the
+saved one is deleted) and closes the box; the undo bar "Draft discarded"
+(`z`) brings it back with everything. Esc closes the box and saves the
+draft; a saved reply draft of the conversation (`DraftEntry.replyThreadId`)
+or a forward started in the quick reply (linked to its message with
+`setDraftForwardOf` after its first save, found by
+`DraftEntry.forwardThreadId`) shows in the idle field as its mode's icon,
+its first line, "Draft" and `r`, with Reply all and Forward hidden; a click
+or `r` reopens it in that mode with recipients, From, text and attachments.
+The mode is not stored: a reply draft is a reply all when everyone the core's
+reply all adds is among its recipients (`QuickReplyText.savedReplyMode`).
 `⌘O` moves the very draft into a compose window. In a forward the cursor
 starts in To. Without an open conversation `r`, `a` and `f` still open a
-compose window.
+compose window (a forward started there is not linked).
+
+In the quick reply, the compose window and Zen, Markdown marker characters
+(heading `#`, emphasis `*`/`_`, backticks, quote `>`, list markers, link and
+image brackets, parentheses and URLs) are drawn in text/tertiary; the text
+keeps its colour (`MarkdownMarkers`, temporary layout attributes, so undo and
+typing are untouched).
 
 `e`, `#`, `Shift+I` and `Shift+U` act on the whole conversation in the
 mailbox you are in (`archiveThread`, `trashThread`, `setThreadRead`), with
@@ -592,7 +626,8 @@ monospaced font); the preview (`⌘P`) renders beside it, 150 ms after typing.
 Drafts are saved on this Mac (not on the server yet) one second after the
 last edit and when the window closes; an untouched new message is never
 saved. The bottom bar shows "Saved 09:51". Closing never asks; the trash
-icon in the bottom bar discards the draft after a confirmation. Saved
+icon in the bottom bar discards the draft and closes the window, and the main
+window offers "Draft discarded" with Undo (`z`), which reopens it. Saved
 drafts are listed first under Drafts in the sidebar, marked "Local"; clicking
 one reopens it. A draft message sitting in a Drafts mailbox reopens in compose
 too (`draftForMessage`): clicking or `o` on a row of an account's Drafts
@@ -697,6 +732,7 @@ reads "Offline · N waiting to send". `SHIDE_SNAPSHOT_OUTBOX=normal` (or
 | `r` / `a` | Reply / reply all (quick reply) |
 | `f` | Forward (quick reply) |
 | `⌘O` / `Cmd+Return` / Esc | In the quick reply: full editor / send / close and keep the draft |
+| Return, Tab, `,` / Backspace / Esc | In the quick reply's address input: add the chip / remove the last chip (empty input) / close the input |
 | `Cmd+Return` | Send (in compose) |
 | `Cmd+.` / `Cmd+P` | Zen mode / preview (in compose) |
 | `z` / `Cmd+Z` | Undo the last action; press again to step further back (the last 20 actions of this run) |
@@ -715,7 +751,10 @@ changes keep it. A row whose mailbox the core does not know cannot be changed.
 Sign-in with Microsoft (OAuth);
 first-sync progress counts (the bridge reports none, so the banner is
 indeterminate); the inline-image thumbnail in the Markdown source and the
-collapsed-quote chip; Zen's hover header and full-screen presentation; drafts
+collapsed-quote chip; Zen's hover header and full-screen presentation; a
+quoted or forwarded HTML original on the paper card in the Outbox and the
+compose preview (the core quotes originals as text, so there is no HTML
+original to show); drafts
 on the server; saved searches; a full
 outbox view. Seams:
 `MailCommand` takes new commands (menus and the palette follow),

@@ -26,12 +26,13 @@ extension AppModel {
     }
 
     /// Reply to the open message (in the shown tab) in the quick-reply box
-    /// under the conversation; without an open conversation, in a compose window.
+    /// under the conversation (`r` reopens a draft of it in its own mode);
+    /// without an open conversation, in a compose window.
     ///
     /// - Parameter all: Whether to reply to everyone.
     public func reply(all: Bool) async {
         if activeReader.state.row != nil {
-            await openQuickReply(all ? .replyAll : .reply)
+            await openQuickReply(all ? .replyAll : nil)
             return
         }
         guard let id = actionRow?.id else {
@@ -101,8 +102,9 @@ extension AppModel {
     }
 
     /// A compose model wired to the app: the drafts list refreshes after it
-    /// saves, and a send offers undo and schedules delivery (`handleSent`).
-    /// Used by compose windows and quick replies alike.
+    /// saves, a send offers undo and schedules delivery (`handleSent`), a
+    /// discard offers undo and a failed quick-reply save shows the error
+    /// toast (`wireDraftCallbacks`). Used by compose windows and quick replies alike.
     ///
     /// - Parameters:
     ///   - draft: The starting draft.
@@ -128,6 +130,7 @@ extension AppModel {
             self?.compose.track(model)
             self?.handleSent(model, outboxID: outboxID)
         }
+        wireDraftCallbacks(model)
         return model
     }
 

@@ -42,6 +42,14 @@ public struct RecipientChip: Equatable, Sendable {
     public let isValid: Bool
 }
 
+/// A saved draft's link to the message it forwards, as last stored in the core.
+public struct ForwardLink: Equatable, Sendable {
+    /// The saved draft.
+    public let draftID: Int64
+    /// The forwarded message, or `nil` for no link.
+    public let messageID: UInt64?
+}
+
 /// Which field gets the cursor when a compose window opens.
 public enum ComposeFocus: Equatable, Sendable {
     /// The `To` field (new messages).
@@ -90,8 +98,6 @@ public final class ComposeModel: Identifiable {
     public private(set) var sendAttempted: Bool = false
     /// Whether the draft was discarded (deleted); closing then saves nothing.
     public internal(set) var isDiscarded: Bool = false
-    /// Whether the "Discard draft?" confirmation is showing.
-    public var isConfirmingDiscard: Bool = false
     /// The saved draft's id, once saved (or when reopened from Drafts).
     public internal(set) var savedDraftID: Int64?
     /// When the draft was last saved, for "Saved HH:mm".
@@ -123,6 +129,18 @@ public final class ComposeModel: Identifiable {
     @ObservationIgnored var onSent: (@MainActor (ComposeModel, Int64) -> Void)?
     /// Called after the saved draft was created, updated or deleted.
     @ObservationIgnored var onDraftsChanged: (@MainActor () -> Void)?
+    /// Called after a save failed (`saveError` holds why).
+    @ObservationIgnored var onSaveFailed: (@MainActor (ComposeModel) -> Void)?
+    /// Called after the draft was discarded, so the app can offer undo.
+    @ObservationIgnored var onDiscarded: (@MainActor (ComposeModel) -> Void)?
+    /// The message a quick-reply forward was started from; saved drafts are
+    /// linked to it (`setDraftForwardOf`) so they reopen on its conversation.
+    /// `nil` for everything else (a forward from the full compose window is not linked).
+    public internal(set) var forwardOf: UInt64?
+    /// The link last stored for the saved draft: (draft, message or `nil`).
+    @ObservationIgnored var storedForwardLink: ForwardLink?
+    /// Whether the draft had been saved when it was discarded (undo saves it again).
+    public internal(set) var wasSavedWhenDiscarded: Bool = false
     /// Delay between the last edit and the autosave.
     @ObservationIgnored let autosaveDelay: Duration
     /// The pending autosave; exposed so tests can await it.
@@ -327,6 +345,69 @@ public final class ComposeModel: Identifiable {
     ///   - field: Which field.
     public func setTyping(_ token: String, in field: AddressField) {
         setAddresses(field, RecipientTokens.replacingTrailing(in: addresses(field), with: token))
+    }
+
+    /// Finish the token being typed in a field (Return, Tab or a comma in
+    /// an address input): the highlighted suggestion, else the token when
+    /// it is a valid address. Anything else stays as typed.
+    ///
+    /// - Parameter field: Which field.
+    /// - Returns: `true` when a chip was added.
+    @discardableResult
+    public func commitTyping(in field: AddressField) -> Bool {
+        if suggester.field == field, suggester.isShowing, acceptSuggestion() {
+            return true
+        }
+        let token: String = typing(in: field).trimmingCharacters(in: .whitespaces)
+        guard !token.isEmpty, AddressList.address(in: token) != nil else {
+            return false
+        }
+        store(RecipientTokens.accepting(token, in: addresses(field)), in: field)
+        sendError = nil
+        suggester.dismiss()
+        return true
+    }
+
+    /// Type into a field's address input: a comma or semicolon finishes the
+    /// entry as `commitTyping` does (a selected suggestion or a valid
+    /// address becomes a chip); after an invalid entry the separator is dropped.
+    ///
+    /// - Parameters:
+    ///   - text: The input's new text.
+    ///   - field: Which field.
+    public func typeAddress(_ text: String, in field: AddressField) {
+        guard let separator = text.rangeOfCharacter(from: RecipientTokens.separators) else {
+            setTyping(text, in: field)
+            return
+        }
+        let before: String = String(text[..<separator.lowerBound])
+        store(RecipientTokens.replacingTrailing(in: addresses(field), with: before), in: field)
+        commitTyping(in: field)
+    }
+
+    /// Remove the last chip of a field (Backspace in its empty input).
+    ///
+    /// - Parameter field: Which field.
+    /// - Returns: `true` when a chip was removed.
+    @discardableResult
+    public func removeLastChip(in field: AddressField) -> Bool {
+        let count: Int = chips(in: field).count
+        guard count > 0, typing(in: field).isEmpty else {
+            return false
+        }
+        removeChip(at: count - 1, in: field)
+        return true
+    }
+
+    /// Leave a field's address input: a valid typed address becomes a chip,
+    /// anything else typed is dropped, and the suggestions close.
+    ///
+    /// - Parameter field: Which field.
+    public func finishTyping(in field: AddressField) {
+        if !commitTyping(in: field), !typing(in: field).isEmpty {
+            store(RecipientTokens.replacingTrailing(in: addresses(field), with: ""), in: field)
+        }
+        suggester.dismiss()
     }
 
     /// Remove a chip.
@@ -578,13 +659,28 @@ public final class ComposeModel: Identifiable {
     public func reopenAfterUndo() {
         phase = .editing
         isDiscarded = false
-        isConfirmingDiscard = false
+        sendError = nil
     }
 
     /// React to a change of the draft: re-render the preview and schedule an autosave.
     private func draftDidChange() {
         schedulePreview()
         scheduleAutosave()
+    }
+
+    /// The send error when the draft has no recipient at all.
+    public static let noRecipientProblem: String = "Add at least one recipient."
+
+    /// The number of valid recipients in To, Cc and Bcc.
+    public var recipientCount: Int {
+        AddressField.allCases.reduce(0) { $0 + AddressList.parse(addresses($1)).addresses.count }
+    }
+
+    /// Whether a send was refused for having no recipient and there is
+    /// still none (the quick reply's "Add a recipient" state); adding one
+    /// ends it.
+    public var needsRecipient: Bool {
+        sendError == Self.noRecipientProblem && recipientCount == 0
     }
 
     /// Why the draft cannot be sent, if it cannot.
@@ -598,9 +694,8 @@ public final class ComposeModel: Identifiable {
                 return "\(name): not an address: \(invalid.joined(separator: ", "))"
             }
         }
-        let recipients: Int = AddressField.allCases.reduce(0) { $0 + AddressList.parse(addresses($1)).addresses.count }
-        if recipients == 0 {
-            return "Add at least one recipient."
+        if recipientCount == 0 {
+            return Self.noRecipientProblem
         }
         if account == nil {
             return "Choose an account to send from."

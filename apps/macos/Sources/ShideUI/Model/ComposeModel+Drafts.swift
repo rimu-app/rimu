@@ -69,25 +69,61 @@ extension ComposeModel {
             savedDraftID = saved
             lastSavedAt = Date()
             saveError = nil
+            await storeForwardLink(draftID: saved)
             onDraftsChanged?()
         } catch {
             saveError = "Could not save the draft: \(ErrorText.describe(error))"
+            onSaveFailed?(self)
         }
     }
 
-    /// Delete the saved draft (if any) and stop saving; the window then closes.
+    /// Link the saved draft to `forwardOf` in the core when the stored link
+    /// differs (a new draft id, or the forward became a reply); the core
+    /// keeps the link across later saves. A draft never linked stays unlinked.
+    ///
+    /// - Parameter draftID: The saved draft.
+    func storeForwardLink(draftID: Int64) async {
+        let wanted: ForwardLink = ForwardLink(draftID: draftID, messageID: forwardOf)
+        let unlinkedNew: Bool = forwardOf == nil && storedForwardLink?.draftID != draftID
+        guard wanted != storedForwardLink, !unlinkedNew else {
+            return
+        }
+        let service: MailService = mailService
+        let messageID: UInt64? = forwardOf
+        do {
+            try await Background.run { try service.setDraftForwardOf(draftId: draftID, messageId: messageID) }
+            storedForwardLink = wanted
+        } catch {
+            // The next save tries again; the draft itself is saved.
+        }
+    }
+
+    /// Delete the saved draft (if any) and stop saving; the window (or the
+    /// quick reply) then closes. The model keeps its draft, so the undo
+    /// offered through `onDiscarded` can bring it back.
     public func discard() async {
         autosaveTask?.cancel()
         await saveChain?.value
         isDiscarded = true
-        isConfirmingDiscard = false
-        guard let id = savedDraftID else {
-            return
+        wasSavedWhenDiscarded = savedDraftID != nil
+        if let id = savedDraftID {
+            let service: MailService = mailService
+            _ = try? await Background.run { try service.deleteDraft(draftId: id) }
+            savedDraftID = nil
+            onDraftsChanged?()
         }
-        let service: MailService = mailService
-        _ = try? await Background.run { try service.deleteDraft(draftId: id) }
-        savedDraftID = nil
-        onDraftsChanged?()
+        onDiscarded?(self)
+    }
+
+    /// Bring a discarded draft back (its undo): it is edited again and, when
+    /// it had been saved or has changes, saved again as a new draft.
+    public func restoreAfterDiscard() async {
+        let save: Bool = wasSavedWhenDiscarded || !isUntouched
+        reopenAfterUndo()
+        wasSavedWhenDiscarded = false
+        if save {
+            await saveNow(force: true)
+        }
     }
 
     /// Called when the window closed: save a draft worth keeping.

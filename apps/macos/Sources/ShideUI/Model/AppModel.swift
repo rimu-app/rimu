@@ -909,6 +909,8 @@ public final class AppModel {
             await restoreSenderAddress(email, displayName: displayName, wasDefault: wasDefault, account: accountID)
         case .outgoingCancelled(let draftID, let accountID):
             await sendCancelledAgain(draftID: draftID, accountID: accountID)
+        case .draftDiscarded(let draftID):
+            await restoreDiscardedDraft(draftID)
         }
     }
 

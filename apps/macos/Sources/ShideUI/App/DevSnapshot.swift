@@ -44,6 +44,9 @@ import WebKit
 /// the list closed, open with Clients open, or open with Clients closed;
 /// `virtual` adds "Alarm.com/[Notion]" and selects the "Alarm.com" parent,
 /// which is not a label of its own (its list is empty: the samples hold no mail).
+/// `SHIDE_SNAPSHOT_QUICK_REPLY=<state>` puts the open conversation's quick
+/// reply into a Figma "Quick reply · states" state after the keys (see
+/// `QuickReplySnapshotSample.State`: `no-recipients`, `save-failed`, `discard`, …).
 @MainActor
 public enum DevSnapshot {
     /// Seconds to wait for launch, sync and rendering before each picture.
@@ -117,6 +120,11 @@ public enum DevSnapshot {
                 model.onboarding?.name = "Gleb Vodovozov"
                 model.onboarding?.setEmail("gleb@example.org")
                 try? await Task.sleep(for: .seconds(1))
+            }
+            if let model, let name = environment["SHIDE_SNAPSHOT_QUICK_REPLY"],
+                let state = QuickReplySnapshotSample.State(name: name)
+            {
+                await QuickReplySnapshotSample.show(state, in: model)
             }
             if let model, let labels = environment["SHIDE_SNAPSHOT_LABELS"] {
                 await showSampleLabels(labels, in: model)
