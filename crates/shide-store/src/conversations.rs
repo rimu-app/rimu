@@ -12,6 +12,9 @@ use crate::types::{Flags, MailboxId, MailboxRole, MessageSummary};
 pub enum Scope<'a> {
     /// One mailbox.
     Mailbox(MailboxId),
+    /// Several mailboxes together (a parent label standing for the labels
+    /// under it). No mailboxes means no rows.
+    Mailboxes(&'a [MailboxId]),
     /// Every mailbox with one of these roles, across accounts.
     Roles(&'a [MailboxRole]),
     /// Every message carrying all of these flags, outside Trash and Junk.
@@ -38,6 +41,11 @@ impl Scope<'_> {
     fn condition(&self) -> String {
         match self {
             Scope::Mailbox(id) => format!("mm.mailbox_id = {}", id.0),
+            Scope::Mailboxes([]) => "0".to_string(),
+            Scope::Mailboxes(ids) => {
+                let list = ids.iter().map(|id| id.0.to_string()).collect::<Vec<_>>().join(",");
+                format!("mm.mailbox_id IN ({list})")
+            }
             Scope::Roles(roles) => {
                 let list = roles.iter().map(|r| format!("'{}'", r.as_str())).collect::<Vec<_>>().join(",");
                 format!("b.role IN ({list})")

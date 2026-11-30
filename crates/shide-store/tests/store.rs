@@ -371,3 +371,30 @@ fn message_counts_report_stored_and_unindexed() {
     store.mark_indexed(&ids).unwrap();
     assert_eq!(store.message_counts().unwrap(), (2, 1));
 }
+
+#[test]
+fn conversations_of_several_mailboxes_are_listed_together() {
+    let (_dir, store, inbox, archive) = fixture();
+    let account = store.mailbox(inbox).unwrap().account;
+    let other = store.upsert_mailbox(account, "Clients/Acme", None).unwrap();
+    store.ingest(&at(inbox, 1), b"raw a", &parsed("a@x", &[], "In inbox", 100)).unwrap();
+    store.ingest(&at(archive, 1), b"raw b", &parsed("b@x", &[], "In archive", 200)).unwrap();
+    store.ingest(&at(other, 1), b"raw c", &parsed("c@x", &[], "In Acme", 300)).unwrap();
+    store.ingest(&at(other, 2), b"raw d", &parsed("d@x", &["b@x"], "Re: In archive", 400)).unwrap();
+
+    let subjects = |ids: &[MailboxId]| -> Vec<(String, u32)> {
+        store
+            .list_conversations(Scope::Mailboxes(ids), 0, 10)
+            .unwrap()
+            .into_iter()
+            .map(|c| (c.newest.subject, c.count))
+            .collect()
+    };
+    assert_eq!(
+        subjects(&[archive, other]),
+        [("Re: In archive".to_string(), 2), ("In Acme".to_string(), 1)],
+        "newest first, one row per thread across the mailboxes"
+    );
+    assert_eq!(subjects(&[other]), [("Re: In archive".to_string(), 1), ("In Acme".to_string(), 1)]);
+    assert!(subjects(&[]).is_empty());
+}

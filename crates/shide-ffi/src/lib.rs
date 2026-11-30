@@ -383,6 +383,16 @@ impl Shide {
         self.conversations(Scope::Mailbox(MailboxId(mailbox_id)), offset, limit)
     }
 
+    /// One window of the conversations of several mailboxes together, newest
+    /// first (a parent label that stands for the labels under it). A thread
+    /// with messages in more than one of them is one row.
+    ///
+    /// Inputs: the mailboxes, the number of rows to skip and the number to return.
+    pub fn mailboxes_conversations(&self, mailbox_ids: Vec<i64>, offset: u32, limit: u32) -> Result<Vec<MessageRow>> {
+        let ids: Vec<MailboxId> = mailbox_ids.into_iter().map(MailboxId).collect();
+        self.conversations(Scope::Mailboxes(&ids), offset, limit)
+    }
+
     /// One window of a smart mailbox's conversations, newest first.
     ///
     /// Inputs: the smart mailbox, the number of rows to skip and the number to return.
