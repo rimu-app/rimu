@@ -202,16 +202,17 @@ final class ComposeTests: XCTestCase {
         XCTAssertEqual(service.mainThreadCalls, 0)
     }
 
-    /// The outbox line counts queued messages after a send.
-    func testOutboxLineAfterSend() async throws {
+    /// The Outbox counts a queued message after a send.
+    func testOutboxCountAfterSend() async throws {
         let service: FakeMailService = makeService()
         let model: AppModel = await makeModel(service)
         await model.perform(.compose)
         let draft: ComposeModel = try onlyDraft(model)
         draft.setAddresses(.to, "anna@example.com")
         await draft.send()
-        await model.outbox.refresh(accounts: model.sidebar.accounts)
-        XCTAssertEqual(model.outbox.summary, "1 sending")
+        await model.outbox.refresh()
+        XCTAssertEqual(model.outbox.waitingCount, 1)
+        XCTAssertTrue(model.showsOutboxRow)
     }
 
     /// A failed send keeps the window open with the error.

@@ -533,8 +533,30 @@ waits for a first download. One account never runs two passes at once; an
 account without a saved secret is skipped; a failed pass is retried at the
 next trigger. After a pass the outbox line updates and Activity logs "Sent 1
 message" (or the failure) when something happened.
-The sidebar's status area shows "1 sending" or "1 failed" (the error on hover).
+Waiting mail lives in the Outbox (below).
 Esc or `Cmd+W` closes a compose window, keeping the draft.
+
+### Outbox
+
+An "Outbox" row under Sent in the sidebar counts the messages waiting to be
+sent (queued or refused, all accounts); it shows while any wait or while it
+is selected. The list has one row per message, newest first: "To: <first
+recipient>" (+N), the subject, the account dot, the time it was queued, a
+paperclip with attachments, and its state: "Sending…" while its account's
+delivery pass runs, "Queued · not tried yet", "Waiting for connection · tried
+N times" while offline (with the "You are offline" banner), or "Failed ·
+<reason> · tried N times" (a refusal such as "550 mailbox unavailable",
+"sign-in expired", "couldn't reach <host>"; a message whose last attempt
+failed reads as failed until it is retried). The reading pane shows the
+subject, a status strip with Retry (try now and deliver at once), Edit (back
+into compose; it leaves the queue) and Cancel (back to Drafts, with the undo
+bar "Moved to Drafts", whose Undo sends it again), the recipients, account
+and attempts, and the message as it will be sent with its attachments. `j`
+and `k` move, `#` cancels, archive and the other mail keys do nothing there.
+The list follows every delivery pass, send, undo, retry, edit, cancel and the
+regular tick. The sidebar's status line shows sync status only; offline it
+reads "Offline · N waiting to send". `SHIDE_SNAPSHOT_OUTBOX=normal` (or
+`offline`, `empty`) shows the Figma sample messages in memory.
 
 ## Shortcuts
 
@@ -549,7 +571,7 @@ Esc or `Cmd+W` closes a compose window, keeping the draft.
 | `Cmd+1` … `Cmd+8` / `Cmd+9` | Show the mailbox tab or a mail tab / the last tab |
 | `Cmd+W` | Close the mail tab (on the mailbox tab: close the window) |
 | `e` | Archive |
-| `#` | Move to Trash |
+| `#` | Move to Trash (in the Outbox: Cancel, back to Drafts) |
 | `s` | Star or unstar |
 | `Shift+U` / `Shift+I` | Mark unread / read |
 | `/` | Search |

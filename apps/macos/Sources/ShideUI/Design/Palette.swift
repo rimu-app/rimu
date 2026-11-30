@@ -53,6 +53,8 @@ public enum Palette {
     public static let danger: Color = dynamic(light: 0xB8485A, dark: 0xE48390)
     /// status/danger-soft: the fill of danger banners.
     public static let dangerSoft: Color = dynamic(light: 0xF6E2E6, dark: 0x3C232A)
+    /// status/warning-soft: the Outbox's offline strip.
+    public static let warningSoft: Color = dynamic(light: 0xF5EEDD, dark: 0x353022)
     /// text/on-accent: text on accent fills (white in both modes).
     public static let textOnAccent: Color = dynamic(light: 0xFFFFFF, dark: 0xFFFFFF)
     /// bg/overlay: the scrim behind the command palette (translucent).

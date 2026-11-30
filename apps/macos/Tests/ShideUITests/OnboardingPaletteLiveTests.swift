@@ -360,10 +360,10 @@ final class OnboardingPaletteLiveTests: XCTestCase {
 
     // MARK: Thread counts
 
-    /// The meta line counts what the view shows and how many are in the mailbox.
+    /// The meta line counts the conversation's messages (the row's count is
+    /// now the whole thread, so there is no "· N in <mailbox>" part any more).
     func testThreadCountText() {
-        XCTAssertEqual(ThreadHeader.countText(shown: 1, inScope: 1, mailbox: "Inbox"), "")
-        XCTAssertEqual(ThreadHeader.countText(shown: 3, inScope: 3, mailbox: "Inbox"), " · 3 messages")
-        XCTAssertEqual(ThreadHeader.countText(shown: 3, inScope: 2, mailbox: "Inbox"), " · 3 messages · 2 in Inbox")
+        XCTAssertEqual(ThreadHeader.countText(shown: 1), "")
+        XCTAssertEqual(ThreadHeader.countText(shown: 3), " · 3 messages")
     }
 }

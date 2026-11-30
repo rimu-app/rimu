@@ -167,6 +167,52 @@ public protocol MailService: AnyObject, Sendable {
     /// - Throws: `ShideError` when the store fails.
     func outbox(accountId: Int64) throws -> [OutboxEntry]
 
+    /// Queued and failed messages of all accounts, newest first (the Outbox).
+    ///
+    /// - Returns: The entries.
+    /// - Throws: `ShideError` when the store fails.
+    func waitingOutbox() throws -> [OutboxEntry]
+
+    /// A waiting message as it will be sent: its sanitised document,
+    /// recipients and attachments.
+    ///
+    /// - Parameter outboxId: The message.
+    /// - Returns: The message, or `nil` when it is gone.
+    /// - Throws: `ShideError` when the store fails.
+    func outgoingMessage(outboxId: Int64) throws -> OutgoingMessage?
+
+    /// An inline image of a waiting message.
+    ///
+    /// - Parameters:
+    ///   - outboxId: The message.
+    ///   - contentId: The image's content id.
+    /// - Returns: The image, if any.
+    /// - Throws: `ShideError` when the store fails.
+    func outgoingInlineImage(outboxId: Int64, contentId: String) throws -> InlineImage?
+
+    /// An attachment of a waiting message.
+    ///
+    /// - Parameters:
+    ///   - outboxId: The message.
+    ///   - index: The attachment's position.
+    /// - Returns: The file, if any.
+    /// - Throws: `ShideError` when the store fails.
+    func outgoingAttachment(outboxId: Int64, index: UInt32) throws -> AttachmentFile?
+
+    /// Make a waiting message due at once (clearing a permanent failure).
+    ///
+    /// - Parameter outboxId: The message.
+    /// - Returns: Whether it was still waiting.
+    /// - Throws: `ShideError` when the store fails.
+    func retrySend(outboxId: Int64) throws -> Bool
+
+    /// Take a waiting message out of the queue as a saved draft with everything it had.
+    ///
+    /// - Parameter outboxId: The message.
+    /// - Returns: The saved draft's id, or `nil` when it was already sent or cancelled.
+    /// - Throws: `ShideError` when the store fails.
+    func outgoingToDraft(outboxId: Int64) throws -> Int64?
+
     /// The unified smart mailboxes (All inboxes, Starred, Drafts, Sent, Archive,
     /// Spam, Trash) with counts across accounts, in sidebar order.
     ///

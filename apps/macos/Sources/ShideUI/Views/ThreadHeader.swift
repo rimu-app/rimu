@@ -46,7 +46,7 @@ struct ThreadHeader: View {
             return nil
         }
         let name: String = MailboxOrdering.displayName(of: mailbox)
-        let count: String = ThreadHeader.countText(shown: messageCount, inScope: Int(row.threadCount), mailbox: name)
+        let count: String = ThreadHeader.countText(shown: messageCount)
         guard let account = model.sidebar.account(owning: mailboxID) else {
             return name + count
         }
@@ -54,23 +54,14 @@ struct ThreadHeader: View {
         return "\(accountName) · \(name)\(count)"
     }
 
-    /// The meta line's count: what the view shows ("3 messages"), and, when
-    /// the list row stands for fewer (the rest live in other mailboxes, such
-    /// as Sent), how many are in the mailbox ("3 messages · 2 in Inbox").
+    /// The meta line's count: the conversation's messages ("3 messages").
+    /// A list row's count is the whole thread (every mailbox), the same
+    /// number, so no "in <mailbox>" part is needed.
     ///
-    /// - Parameters:
-    ///   - shown: Messages the thread view shows.
-    ///   - inScope: Messages the list row stands for.
-    ///   - mailbox: The mailbox name.
+    /// - Parameter shown: Messages the thread view shows.
     /// - Returns: The text with a leading " · ", or empty for a single message.
-    static func countText(shown: Int, inScope: Int, mailbox: String) -> String {
-        guard shown > 1 else {
-            return ""
-        }
-        guard inScope >= 1, inScope < shown else {
-            return " · \(shown) messages"
-        }
-        return " · \(shown) messages · \(inScope) in \(mailbox)"
+    static func countText(shown: Int) -> String {
+        shown > 1 ? " · \(shown) messages" : ""
     }
 
     /// The account's sidebar position for the dot.

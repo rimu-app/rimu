@@ -10,6 +10,8 @@ public enum ListSource: Equatable, Sendable {
     case mailbox(id: Int64)
     /// Several mailboxes together (a parent label's), newest first; each row names its mailbox.
     case mailboxes(ids: [Int64])
+    /// The Outbox: its rows come from `OutboxModel`, not from this list.
+    case outbox
     /// A unified smart mailbox across accounts, newest first.
     case smart(SmartMailbox)
     /// Search results for a query, best first.
@@ -73,7 +75,7 @@ public final class MessageListModel {
         switch source {
         case .mailbox(let id):
             return id
-        case .mailboxes, .smart, .search, .none:
+        case .mailboxes, .smart, .search, .outbox, .none:
             return nil
         }
     }
@@ -84,7 +86,7 @@ public final class MessageListModel {
         switch source {
         case .mailbox, .mailboxes, .smart:
             return true
-        case .search, .none:
+        case .search, .outbox, .none:
             return false
         }
     }
@@ -94,7 +96,7 @@ public final class MessageListModel {
         switch source {
         case .search:
             return true
-        case .mailbox, .mailboxes, .smart, .none:
+        case .mailbox, .mailboxes, .smart, .outbox, .none:
             return false
         }
     }
@@ -390,7 +392,7 @@ public final class MessageListModel {
     private func fetch(source: ListSource, offset: UInt32, limit: UInt32) async throws -> Page {
         let service: MailService = self.service
         switch source {
-        case .none:
+        case .none, .outbox:
             return Page(rows: [], total: nil)
         case .mailbox(let id):
             return try await Background.run {

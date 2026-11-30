@@ -37,6 +37,12 @@ final class FakeMailService: MailService, @unchecked Sendable {
     private var sendError: Error?
     /// The outbox, all accounts.
     private var outboxEntries: [(account: Int64, entry: OutboxEntry)] = []
+    /// The drafts behind outbox entries, by outbox id.
+    private var outboxDrafts: [Int64: DraftInfo] = [:]
+    /// Recipients with names, by outbox id.
+    private var outgoingPeople: [Int64: [Person]] = [:]
+    /// When the fake queues messages (Unix seconds).
+    var outboxClock: Int64 = 1_700_000_000
     /// The next outbox id.
     private var nextOutboxID: Int64 = 100
     /// What `storageStats` returns.
@@ -639,6 +645,116 @@ final class FakeMailService: MailService, @unchecked Sendable {
         }
     }
 
+    /// Put a message in the outbox as it stands after attempts (tests of the Outbox).
+    ///
+    /// - Parameters:
+    ///   - id: The outbox id.
+    ///   - accountID: The account.
+    ///   - subject: The subject.
+    ///   - to: The recipients (name, address).
+    ///   - status: Queued, sent or failed.
+    ///   - error: The last failure text.
+    ///   - attempts: Failed attempts so far.
+    ///   - queuedAt: When it was queued (Unix seconds).
+    ///   - lastAttempt: When the last attempt failed.
+    ///   - attachments: Attachment names.
+    func addOutboxEntry(
+        id: Int64, accountID: Int64, subject: String, to: [Person], status: OutboxStatus = .queued, error: String? = nil,
+        attempts: UInt32 = 0, queuedAt: Int64 = 1_700_000_000, lastAttempt: Int64? = nil, attachments: [String] = []
+    ) {
+        locked {
+            let entry: OutboxEntry = OutboxEntry(
+                id: id, accountId: accountID, fromAddress: "", subject: subject, recipients: to.map(\.email), status: status,
+                error: error, attempts: attempts, queuedAt: queuedAt, notBefore: queuedAt, lastAttempt: lastAttempt)
+            outboxEntries.append((accountID, entry))
+            outboxDrafts[id] = DraftInfo(
+                accountId: accountID, fromAddress: nil, to: to.map(\.email), cc: [], bcc: [], subject: subject,
+                markdown: "Body of \(subject)", inReplyTo: nil,
+                attachments: attachments.map { DraftFile(filename: $0, mime: "application/pdf", data: Data([1]), inlineCid: nil) })
+            outgoingPeople[id] = to
+        }
+    }
+
+    /// See `MailService.waitingOutbox()`.
+    ///
+    /// - Returns: Queued and failed messages of all accounts, newest first.
+    func waitingOutbox() throws -> [OutboxEntry] {
+        record("waitingOutbox") {
+            outboxEntries.map(\.entry).filter { entry in
+                switch entry.status {
+                case .queued, .failed: return true
+                case .sent: return false
+                }
+            }.sorted { ($0.queuedAt, $0.id) > ($1.queuedAt, $1.id) }
+        }
+    }
+
+    /// See `MailService.outgoingMessage(outboxId:)`.
+    ///
+    /// - Returns: The message, or `nil` when gone.
+    func outgoingMessage(outboxId: Int64) throws -> OutgoingMessage? {
+        record("outgoingMessage") {
+            guard let draft = outboxDrafts[outboxId], outboxEntries.contains(where: { $0.entry.id == outboxId }) else {
+                return nil
+            }
+            let people: [Person] = outgoingPeople[outboxId] ?? draft.to.map { Person(name: nil, email: $0) }
+            return OutgoingMessage(
+                document: "<p>\(draft.markdown)</p>", to: people, cc: [], bcc: draft.bcc,
+                attachments: draft.attachments.map { AttachmentInfo(filename: $0.filename, mime: $0.mime, size: UInt64($0.data.count)) })
+        }
+    }
+
+    /// See `MailService.outgoingInlineImage(outboxId:contentId:)`.
+    ///
+    /// - Returns: `nil` (the fake has no inline images).
+    func outgoingInlineImage(outboxId: Int64, contentId: String) throws -> InlineImage? {
+        record("outgoingInlineImage") { nil }
+    }
+
+    /// See `MailService.outgoingAttachment(outboxId:index:)`.
+    ///
+    /// - Returns: The attachment, if any.
+    func outgoingAttachment(outboxId: Int64, index: UInt32) throws -> AttachmentFile? {
+        record("outgoingAttachment") {
+            let files: [DraftFile] = outboxDrafts[outboxId]?.attachments ?? []
+            guard files.indices.contains(Int(index)) else {
+                return nil
+            }
+            let file: DraftFile = files[Int(index)]
+            return AttachmentFile(filename: file.filename, mime: file.mime, data: file.data)
+        }
+    }
+
+    /// See `MailService.retrySend(outboxId:)`: makes it queued and due.
+    ///
+    /// - Returns: Whether it was waiting.
+    func retrySend(outboxId: Int64) throws -> Bool {
+        record("retrySend") {
+            guard let index = outboxEntries.firstIndex(where: { $0.entry.id == outboxId }) else {
+                return false
+            }
+            outboxEntries[index].entry.status = .queued
+            outboxEntries[index].entry.notBefore = 0
+            return true
+        }
+    }
+
+    /// See `MailService.outgoingToDraft(outboxId:)`: takes it out of the
+    /// queue and saves it as a draft.
+    ///
+    /// - Returns: The saved draft id, or `nil` when it is gone.
+    func outgoingToDraft(outboxId: Int64) throws -> Int64? {
+        record("outgoingToDraft") {
+            guard let index = outboxEntries.firstIndex(where: { $0.entry.id == outboxId }), let draft = outboxDrafts[outboxId] else {
+                return nil
+            }
+            outboxEntries.remove(at: index)
+            nextDraftID += 1
+            savedDrafts[nextDraftID] = (draft, draftClock)
+            return nextDraftID
+        }
+    }
+
     /// See `MailService.deliver(accountId:secret:)`: records the call, marks
     /// the account's queued outbox entries sent and reports them (plus any
     /// scripted counts), throws a scripted error, and can be held open.
@@ -883,8 +999,12 @@ final class FakeMailService: MailService, @unchecked Sendable {
             }
             let id: Int64 = nextOutboxID
             nextOutboxID += 1
-            let entry: OutboxEntry = OutboxEntry(id: id, subject: draft.subject, recipients: draft.to, status: .queued, error: nil)
+            let entry: OutboxEntry = OutboxEntry(
+                id: id, accountId: draft.accountId, fromAddress: draft.fromAddress ?? "", subject: draft.subject,
+                recipients: draft.to + draft.cc + draft.bcc, status: .queued, error: nil, attempts: 0,
+                queuedAt: outboxClock, notBefore: outboxClock + 5, lastAttempt: nil)
             outboxEntries.append((draft.accountId, entry))
+            outboxDrafts[id] = draft
             return id
         }
     }

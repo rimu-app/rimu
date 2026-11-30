@@ -32,11 +32,8 @@ struct SidebarView: View {
             }
             Spacer(minLength: 0)
             StatusLine(
-                status: model.sync.status,
-                statusText: model.sync.progress.statusText(for: model.sync.status),
-                outboxSummary: model.outbox.summary,
-                outboxDetail: model.outbox.failureDetail,
-                outboxHasFailures: !model.outbox.failedEntries.isEmpty,
+                status: model.statusLineStatus,
+                statusText: model.statusLineText,
                 pushStatus: model.push.statusText,
                 signInAccount: signInFailedAccount.map(AccountText.name(of:)),
                 onFixSignIn: signInFailedAccount.map { account in
@@ -83,8 +80,24 @@ struct SidebarView: View {
                     action: { choose(selection) },
                     leading: { IconView(SmartMailboxText.icon(of: smart.kind)) }
                 )
+                if smart.kind == .sent && model.showsOutboxRow {
+                    outboxRow
+                }
             }
         }
+    }
+
+    /// The Outbox row (Figma "Outbox item"), directly under Sent: the
+    /// number of waiting messages as its count; shown while messages wait
+    /// or while it is selected.
+    private var outboxRow: some View {
+        SidebarItem(
+            title: "Outbox",
+            count: UInt32(clamping: model.outbox.waitingCount),
+            isSelected: model.sidebar.selection == .outbox,
+            action: { choose(.outbox) },
+            leading: { IconView(.outbox) }
+        )
     }
 
     /// One disclosure row per account; expanded accounts show their mailboxes.

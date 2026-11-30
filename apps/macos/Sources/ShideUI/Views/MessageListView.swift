@@ -38,6 +38,8 @@ struct MessageListView: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if list.source == .outbox {
+            OutboxListView(model: model, focus: focus)
         } else if list.rows.isEmpty && !list.isLoading && list.loadError == nil && localDrafts.isEmpty
             && model.sync.progress.banner == nil
         {
@@ -201,6 +203,8 @@ struct MessageListView: View {
         switch model.list.source {
         case .none:
             EmptyStateView(icon: .inbox, title: "No mailbox selected")
+        case .outbox:
+            OutboxEmptyText()
         case .mailbox, .mailboxes, .smart:
             EmptyStateView(icon: .inbox, title: "Nothing here", message: "This mailbox is empty.")
         case .search(let query):

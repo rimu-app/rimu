@@ -133,7 +133,11 @@ public struct MainWindow: View {
                     ResizeHandle(width: $listWidth, range: Self.listWidths)
                         .offset(x: 3)
                 }
-            ReadingPaneView(model: model, reader: model.reader)
+            if model.list.source == .outbox {
+                OutboxReadingPane(model: model)
+            } else {
+                ReadingPaneView(model: model, reader: model.reader)
+            }
         }
     }
 

@@ -127,7 +127,7 @@ extension AppModel {
         let delay: Duration = sendSyncDelay
         let draftID: UUID = model.id
         sendFollowUpTask = Task { @MainActor [weak self] in
-            await self?.outbox.refresh(accounts: self?.sidebar.accounts ?? [])
+            await self?.outbox.refresh()
             do {
                 try await Task.sleep(for: delay)
             } catch {
@@ -139,7 +139,7 @@ extension AppModel {
             if let sent = self.compose.model(for: draftID), sent.phase != .editing {
                 self.compose.remove(draftID)
             }
-            await self.outbox.refresh(accounts: self.sidebar.accounts)
+            await self.outbox.refresh()
         }
     }
 
@@ -153,7 +153,7 @@ extension AppModel {
         let service: MailService = self.service
         do {
             let cancelled: Bool = try await Background.run { try service.cancelSend(outboxId: outboxID) }
-            await outbox.refresh(accounts: sidebar.accounts)
+            await outbox.refresh()
             guard cancelled else {
                 notice = "Too late to undo: the message is already on its way."
                 return

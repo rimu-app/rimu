@@ -387,6 +387,48 @@ public final class ShideMailService: MailService {
         try core.setDefaultSender(accountId: accountId, email: email)
     }
 
+    /// Forwards to `Shide.waitingOutbox()`.
+    ///
+    /// - Returns: The entries.
+    public func waitingOutbox() throws -> [OutboxEntry] {
+        try core.waitingOutbox()
+    }
+
+    /// Forwards to `Shide.outgoingMessage(outboxId:)`.
+    ///
+    /// - Returns: The message, or `nil`.
+    public func outgoingMessage(outboxId: Int64) throws -> OutgoingMessage? {
+        try core.outgoingMessage(outboxId: outboxId)
+    }
+
+    /// Forwards to `Shide.outgoingInlineImage(outboxId:contentId:)`.
+    ///
+    /// - Returns: The image, if any.
+    public func outgoingInlineImage(outboxId: Int64, contentId: String) throws -> InlineImage? {
+        try core.outgoingInlineImage(outboxId: outboxId, contentId: contentId)
+    }
+
+    /// Forwards to `Shide.outgoingAttachment(outboxId:index:)`.
+    ///
+    /// - Returns: The file, if any.
+    public func outgoingAttachment(outboxId: Int64, index: UInt32) throws -> AttachmentFile? {
+        try core.outgoingAttachment(outboxId: outboxId, index: index)
+    }
+
+    /// Forwards to `Shide.retrySend(outboxId:)`.
+    ///
+    /// - Returns: Whether it was waiting.
+    public func retrySend(outboxId: Int64) throws -> Bool {
+        try core.retrySend(outboxId: outboxId)
+    }
+
+    /// Forwards to `Shide.outgoingToDraft(outboxId:)`.
+    ///
+    /// - Returns: The saved draft id, or `nil`.
+    public func outgoingToDraft(outboxId: Int64) throws -> Int64? {
+        try core.outgoingToDraft(outboxId: outboxId)
+    }
+
     /// Forwards to `Shide.deliver(accountId:secret:)`.
     ///
     /// - Parameters:

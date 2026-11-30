@@ -7,21 +7,41 @@ import SwiftUI
 struct AttachmentActions {
     /// The main window model.
     let model: AppModel
-    /// The message the attachments belong to.
-    let messageID: UInt64
+    /// Where the attachments come from.
+    let source: AttachmentSource
+
+    /// Actions on a stored message's attachments.
+    ///
+    /// - Parameters:
+    ///   - model: The main window model.
+    ///   - messageID: The message.
+    init(model: AppModel, messageID: UInt64) {
+        self.model = model
+        self.source = .message(messageID)
+    }
+
+    /// Actions on attachments from a source (a message or the Outbox).
+    ///
+    /// - Parameters:
+    ///   - model: The main window model.
+    ///   - source: Where they come from.
+    init(model: AppModel, source: AttachmentSource) {
+        self.model = model
+        self.source = source
+    }
 
     /// Show an attachment in Quick Look.
     ///
     /// - Parameter index: The attachment's position.
     func preview(_ index: Int) {
-        Task { await model.perform(.preview, messageID: messageID, index: index) }
+        Task { await model.perform(.preview, from: source, index: index) }
     }
 
     /// Open an attachment with its default app.
     ///
     /// - Parameter index: The attachment's position.
     func open(_ index: Int) {
-        Task { await model.perform(.open, messageID: messageID, index: index) }
+        Task { await model.perform(.open, from: source, index: index) }
     }
 
     /// Ask where to save an attachment, then save it there.
@@ -34,13 +54,13 @@ struct AttachmentActions {
         panel.nameFieldStringValue = AttachmentSession.sanitizedName(name)
         panel.canCreateDirectories = true
         let model: AppModel = self.model
-        let messageID: UInt64 = self.messageID
+        let source: AttachmentSource = self.source
         panel.begin { response in
             guard response == .OK, let url = panel.url else {
                 return
             }
             Task { @MainActor in
-                await model.saveAttachment(messageID: messageID, index: index, to: url)
+                await model.saveAttachment(from: source, index: index, to: url)
             }
         }
     }

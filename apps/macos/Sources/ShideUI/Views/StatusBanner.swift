@@ -3,18 +3,21 @@ import SwiftUI
 /// The Figma "Status banner" (States board, card "Banners"): padding
 /// 9/10/9/12, 10 apart, top-aligned, radius 8; a 16 pt icon, the title (Body
 /// Medium) over the detail (Caption, text/secondary) 2 apart and filling,
-/// then the action (12 Semibold). Colours and icon come from its kind.
+/// then the action (12 Semibold; none when the content has no action text).
+/// Colours and icon come from its kind; a banner may name its own icon.
 struct StatusBanner: View {
     /// What it says.
     let content: BannerContent
+    /// The icon instead of the kind's (the Outbox's offline banner uses icon/cloud-off).
+    var icon: Icon?
     /// What the action does.
-    let action: () -> Void
+    var action: () -> Void = {}
 
     /// The banner.
     var body: some View {
         let style: BannerStyle = BannerStyle(kind: content.kind)
         HStack(alignment: .top, spacing: 10) {
-            IconView(style.icon, color: style.iconColor)
+            IconView(icon ?? style.icon, color: style.iconColor)
                 .frame(width: 16, height: 16)
             VStack(alignment: .leading, spacing: 2) {
                 Text(content.title)
@@ -29,14 +32,16 @@ struct StatusBanner: View {
             }
             .lineLimit(1)
             .frame(maxWidth: .infinity, alignment: .leading)
-            Button(action: action) {
-                Text(content.action)
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(style.action)
-                    .frame(height: 16)
-                    .contentShape(Rectangle())
+            if !content.action.isEmpty {
+                Button(action: action) {
+                    Text(content.action)
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(style.action)
+                        .frame(height: 16)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
             }
-            .buttonStyle(.plain)
         }
         .padding(.top, 9)
         .padding(.trailing, 10)

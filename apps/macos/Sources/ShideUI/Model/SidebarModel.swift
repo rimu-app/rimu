@@ -56,6 +56,8 @@ public enum SidebarSelection: Hashable, Sendable {
     /// A parent label that is not a label of its own: the mail of every label
     /// under it ("Alarm.com" for "Alarm.com/[Notion]").
     case labelGroup(accountID: Int64, path: String)
+    /// The Outbox: messages of all accounts waiting to be sent.
+    case outbox
 }
 
 /// The sidebar's content: smart mailboxes and accounts with their mailboxes,
@@ -290,7 +292,7 @@ public final class SidebarModel {
         switch selection {
         case .mailbox(let id):
             return id
-        case .smart, .labelGroup, .none:
+        case .smart, .labelGroup, .outbox, .none:
             return nil
         }
     }
@@ -307,6 +309,8 @@ public final class SidebarModel {
             return .mailbox(id: id)
         case .labelGroup(let accountID, let path):
             return .mailboxes(ids: labelGroupMailboxIDs(accountID: accountID, path: path))
+        case .outbox:
+            return .outbox
         }
     }
 
@@ -375,6 +379,8 @@ public final class SidebarModel {
                 return parent
             }
             return "\(section.name) · \(parent)"
+        case .outbox:
+            return "Outbox"
         }
     }
 
@@ -390,6 +396,9 @@ public final class SidebarModel {
             return mailbox(id: id)?.unread ?? 0
         case .labelGroup:
             // Not designed: a parent that is not a label shows no count.
+            return 0
+        case .outbox:
+            // The Outbox's count is its waiting messages (`OutboxModel.waitingCount`), not unread mail.
             return 0
         }
     }

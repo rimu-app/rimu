@@ -9,6 +9,14 @@ public enum AttachmentAction: Equatable, Sendable {
     case open
 }
 
+/// Where an attachment comes from.
+public enum AttachmentSource: Equatable, Sendable {
+    /// A stored message (`attachment(messageId:index:)`).
+    case message(UInt64)
+    /// A message waiting in the Outbox (`outgoingAttachment(outboxId:index:)`).
+    case outgoing(Int64)
+}
+
 /// Received attachments: Quick Look, Open and Save As. Nothing opens by itself.
 extension AppModel {
     /// Whether an attachment may only be saved (it can run code when opened).
@@ -27,10 +35,26 @@ extension AppModel {
     /// - Returns: The file.
     /// - Throws: The core's error, or `ShideError.NotFound` when there is none.
     public func fetchAttachment(messageID: UInt64, index: Int) async throws -> AttachmentFile {
+        try await fetchAttachment(from: .message(messageID), index: index)
+    }
+
+    /// Fetch an attachment's bytes off the main thread, from a message or the Outbox.
+    ///
+    /// - Parameters:
+    ///   - source: Where it comes from.
+    ///   - index: The attachment's position.
+    /// - Returns: The file.
+    /// - Throws: The core's error, or `ShideError.NotFound` when there is none.
+    public func fetchAttachment(from source: AttachmentSource, index: Int) async throws -> AttachmentFile {
         let service: MailService = self.service
         let position: UInt32 = UInt32(clamping: index)
-        let file: AttachmentFile? = try await Background.run {
-            try service.attachment(messageId: messageID, index: position)
+        let file: AttachmentFile? = try await Background.run { () throws -> AttachmentFile? in
+            switch source {
+            case .message(let messageID):
+                return try service.attachment(messageId: messageID, index: position)
+            case .outgoing(let outboxID):
+                return try service.outgoingAttachment(outboxId: outboxID, index: position)
+            }
         }
         guard let file else {
             throw ShideError.NotFound(message: "the attachment is no longer in the message")
@@ -48,8 +72,20 @@ extension AppModel {
     /// - Returns: The written file, or `nil` when refused or failed (with a notice).
     @discardableResult
     public func perform(_ action: AttachmentAction, messageID: UInt64, index: Int) async -> URL? {
+        await perform(action, from: .message(messageID), index: index)
+    }
+
+    /// Preview or open an attachment of a message or of the Outbox (see `perform(_:messageID:index:)`).
+    ///
+    /// - Parameters:
+    ///   - action: Preview or open.
+    ///   - source: Where it comes from.
+    ///   - index: The attachment's position.
+    /// - Returns: The written file, or `nil` when refused or failed.
+    @discardableResult
+    public func perform(_ action: AttachmentAction, from source: AttachmentSource, index: Int) async -> URL? {
         do {
-            let file: AttachmentFile = try await fetchAttachment(messageID: messageID, index: index)
+            let file: AttachmentFile = try await fetchAttachment(from: source, index: index)
             guard !RiskyFileTypes.isRisky(filename: file.filename, mime: file.mime) else {
                 notice = RiskyFileTypes.explanation
                 return nil
@@ -78,8 +114,18 @@ extension AppModel {
     ///   - index: The attachment's position.
     ///   - destination: The file the save panel returned.
     public func saveAttachment(messageID: UInt64, index: Int, to destination: URL) async {
+        await saveAttachment(from: .message(messageID), index: index, to: destination)
+    }
+
+    /// Save an attachment of a message or of the Outbox where the user chose.
+    ///
+    /// - Parameters:
+    ///   - source: Where it comes from.
+    ///   - index: The attachment's position.
+    ///   - destination: The file the save panel returned.
+    public func saveAttachment(from source: AttachmentSource, index: Int, to destination: URL) async {
         do {
-            let file: AttachmentFile = try await fetchAttachment(messageID: messageID, index: index)
+            let file: AttachmentFile = try await fetchAttachment(from: source, index: index)
             let data: Data = file.data
             try await Background.run {
                 try data.write(to: destination, options: [.atomic])

@@ -223,7 +223,7 @@ public final class AppModel {
         if let selection = sidebar.defaultSelection {
             await select(selection)
         }
-        await outbox.refresh(accounts: sidebar.accounts)
+        await outbox.refresh()
         await refreshDrafts()
     }
 
@@ -237,6 +237,7 @@ public final class AppModel {
         deliverAll()
         sync.startSchedule(every: Self.syncInterval) { [weak self] in
             self?.deliverForSyncingAccounts()
+            await self?.outbox.refresh()
             await self?.syncNow()
         }
         await syncNow()
@@ -370,6 +371,9 @@ public final class AppModel {
     ///
     /// - Parameter command: The command.
     public func perform(_ command: MailCommand) async {
+        if list.source == .outbox, await performInOutbox(command) {
+            return
+        }
         if Self.actsThroughMailbox(command), let row = actionRow, row.mailboxId == nil {
             notice = Self.noMailboxForActions
             return
@@ -841,6 +845,8 @@ public final class AppModel {
             await restoreRemoteSender(address)
         case .senderAddress(let accountID, let email, let displayName, let wasDefault):
             await restoreSenderAddress(email, displayName: displayName, wasDefault: wasDefault, account: accountID)
+        case .outgoingCancelled(let draftID, let accountID):
+            await sendCancelledAgain(draftID: draftID, accountID: accountID)
         }
     }
 

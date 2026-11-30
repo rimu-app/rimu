@@ -28,7 +28,7 @@ extension AppModel {
             return sidebar.account(owning: id)?.id
         case .mailboxes(let ids):
             return ids.first.flatMap { sidebar.account(owning: $0)?.id }
-        case .smart, .search, .none:
+        case .smart, .search, .outbox, .none:
             return nil
         }
     }
@@ -57,7 +57,7 @@ extension AppModel {
                 return "Search"
             }
             return total == 1 ? "1 result" : "\(total) results"
-        case .smart, .mailbox, .mailboxes:
+        case .smart, .mailbox, .mailboxes, .outbox:
             guard let selection = sidebar.selection else {
                 return "Mailbox"
             }
@@ -80,6 +80,8 @@ extension AppModel {
             }
             let usesLabels: Bool = sidebar.account(owning: id)?.usesLabels ?? false
             return MailboxOrdering.icon(of: mailbox, usesLabels: usesLabels)
+        case .outbox:
+            return .outbox
         case .mailboxes(let ids):
             // A parent label: the tag (labels) or folder icon of its account.
             let usesLabels: Bool = ids.first.flatMap { sidebar.account(owning: $0) }?.usesLabels ?? false

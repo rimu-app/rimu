@@ -2,8 +2,9 @@ import SwiftUI
 
 /// The bottom of the sidebar: the aurora line, then the Figma "Sync status"
 /// row (26 high, padding 6/8, a 6 pt dot, gap 6, Caption text), a quiet live
-/// update line when the connection dropped, and an outbox line when mail is
-/// waiting or failed. A refused sign-in replaces the sync row with the
+/// update line when the connection dropped. Waiting mail lives in the
+/// Outbox (its sidebar row), not here; offline the sync row reads
+/// "Offline · N waiting to send". A refused sign-in replaces the sync row with the
 /// Figma "Sidebar status line" (States board): a status/danger dot,
 /// "<Account> · sign-in expired" and a "Fix" link; one problem, one line.
 /// The sync or sign-in row opens Activity (Figma "Activity · entry points"):
@@ -14,12 +15,6 @@ struct StatusLine: View {
     let status: SyncStatus
     /// The text to show instead of the status's own ("Syncing · 18,204 / 212,880").
     var statusText: String?
-    /// The outbox summary ("1 sending · 1 failed"), if any.
-    let outboxSummary: String?
-    /// The failures with their errors, for the hover text.
-    let outboxDetail: String?
-    /// Whether any outbox entry failed (drawn in the danger colour).
-    let outboxHasFailures: Bool
     /// "Offline, retrying in N s" or "Sign-in failed", if live updates have trouble.
     var pushStatus: String?
     /// The account whose sign-in was refused, if any.
@@ -29,7 +24,7 @@ struct StatusLine: View {
     /// Opens the Activity window.
     var onOpenActivity: (() -> Void)?
 
-    /// Aurora line, sync or sign-in row, live-update row and outbox row.
+    /// Aurora line, sync or sign-in row and live-update row.
     var body: some View {
         VStack(alignment: .leading, spacing: 1) {
             AuroraLine()
@@ -41,21 +36,6 @@ struct StatusLine: View {
             }
             if let pushStatus = separatePushStatus {
                 row(dot: Palette.warning, text: pushStatus, color: Palette.textTertiary)
-            }
-            if let outboxSummary {
-                HStack(spacing: 6) {
-                    IconView(.outbox, size: 12, color: outboxHasFailures ? Palette.danger : Palette.textTertiary)
-                        .frame(width: 6)
-                    Text(outboxSummary)
-                        .font(Typography.caption)
-                        .tracking(Typography.captionTracking)
-                        .foregroundStyle(outboxHasFailures ? Palette.danger : Palette.textTertiary)
-                        .lineLimit(1)
-                }
-                .padding(.horizontal, 8)
-                .padding(.vertical, 6)
-                .frame(height: 26)
-                .help(outboxDetail ?? outboxSummary)
             }
         }
         .accessibilityElement(children: .combine)

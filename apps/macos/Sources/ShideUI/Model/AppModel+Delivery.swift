@@ -39,7 +39,7 @@ extension AppModel {
     ///   - outcome: How the pass ended.
     ///   - duration: How long it took.
     func delivered(_ accountID: Int64, outcome: DeliveryOutcome, duration: Duration) async {
-        await outbox.refresh(accounts: sidebar.accounts)
+        await outbox.refresh()
         var sendErrors: [String] = []
         if case .delivered(let summary) = outcome, summary.sendFailures > 0 {
             sendErrors = outbox.failedEntries.compactMap(\.error)

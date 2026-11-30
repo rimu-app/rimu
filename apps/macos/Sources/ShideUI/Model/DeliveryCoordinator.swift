@@ -45,6 +45,8 @@ public final class DeliveryCoordinator {
 
     /// Accounts whose pass is running.
     public private(set) var running: Set<Int64> = []
+    /// Accounts whose last pass could not reach the server (cleared by the next pass that does).
+    public private(set) var offlineAccounts: Set<Int64> = []
     /// Called after each pass with the account, how it ended and how long it took.
     @ObservationIgnored var onDelivered: (@MainActor (Int64, DeliveryOutcome, Duration) async -> Void)?
     /// Finds an account by id (for its address, the secret's key).
@@ -173,6 +175,12 @@ public final class DeliveryCoordinator {
                 outcome = .failed(SyncFailure.classify(error), message: ErrorText.describe(error))
             }
             if let outcome {
+                switch outcome {
+                case .failed(.offline, _):
+                    offlineAccounts.insert(accountID)
+                case .delivered, .failed(.signIn, _), .failed(.missingSecret, _), .failed(.other, _):
+                    offlineAccounts.remove(accountID)
+                }
                 await onDelivered?(accountID, outcome, ContinuousClock.now - started)
             }
         }

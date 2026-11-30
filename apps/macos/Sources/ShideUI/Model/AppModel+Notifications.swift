@@ -50,7 +50,7 @@ extension AppModel {
         // This account's round is over: refresh what shows it, without waiting for other accounts.
         await refreshAfterChange()
         await settleNotificationMark(report.accountID)
-        await outbox.refresh(accounts: sidebar.accounts)
+        await outbox.refresh()
         if sync.succeededAccounts.contains(report.accountID),
             let account = sidebar.accounts.first(where: { $0.id == report.accountID })
         {

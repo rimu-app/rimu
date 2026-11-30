@@ -30,6 +30,8 @@ import WebKit
 /// `SHIDE_SNAPSHOT_ADDRESSES=1` shows the sample addresses of the second
 /// account (else the first) in Settings › Accounts (use it with
 /// `SHIDE_SNAPSHOT_SETTINGS=accounts`); `dialog` also opens Add address.
+/// `SHIDE_SNAPSHOT_OUTBOX=normal` (or `offline`, `empty`) shows the Outbox
+/// with the Figma sample messages, in memory only.
 /// `SHIDE_SNAPSHOT_LABELS=collapsed` (or `open`, `parent-collapsed`) shows the
 /// Figma "Account folders" sample labels (Clients, Clients/Acme, Invoices,
 /// Receipts) under the second account (else the first), in memory only, with
@@ -83,6 +85,9 @@ public enum DevSnapshot {
             }
             if environment["SHIDE_SNAPSHOT_TABS_MENU"] == "1" {
                 model?.tabs.openMenu()
+            }
+            if let model, let state = environment["SHIDE_SNAPSHOT_OUTBOX"] {
+                await OutboxSnapshotSample.show(state, in: model)
             }
             if let model, environment["SHIDE_SNAPSHOT_FROM_MENU"] == "1" {
                 SenderAddressSnapshotSample.openFromMenu(in: model)

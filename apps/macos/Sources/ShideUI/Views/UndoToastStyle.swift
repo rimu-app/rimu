@@ -35,7 +35,7 @@ struct UndoToastStyle: Equatable {
         case .send:
             icon = .send
             iconColor = Palette.textSecondary
-        case .move, .flag:
+        case .move, .flag, .outgoingCancelled:
             icon = nil
             iconColor = Palette.textSecondary
         }
@@ -50,7 +50,7 @@ struct UndoToastStyle: Equatable {
         switch offer.kind {
         case .remoteSender, .senderAddress:
             return true
-        case .move, .flag, .send:
+        case .move, .flag, .send, .outgoingCancelled:
             return false
         }
     }
