@@ -37,7 +37,7 @@ final class SettingsTests: XCTestCase {
     /// - Returns: The account.
     private func account(_ auth: AuthMethod, labels: Bool) -> AccountInfo {
         AccountInfo(
-            id: 1, email: "me@example.com", username: "me@example.com", displayName: "", signature: "", canSync: true, auth: auth, usesLabels: labels)
+            id: 1, email: "me@example.com", username: "me@example.com", displayName: "", signature: "", canSync: true, auth: auth, usesLabels: labels, addresses: [])
     }
 
     /// The subtitle names the server kind and sign-in.

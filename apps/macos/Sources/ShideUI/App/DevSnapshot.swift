@@ -25,6 +25,11 @@ import WebKit
 /// example rows for that state.
 /// `SHIDE_SNAPSHOT_ONBOARDING=other` opens Add Account on the "Other IMAP"
 /// form with the frame's sample address and name (nothing is connected).
+/// `SHIDE_SNAPSHOT_FROM_MENU=1` opens a compose window with the Figma
+/// sample accounts and addresses (in memory) and its From menu open.
+/// `SHIDE_SNAPSHOT_ADDRESSES=1` shows the sample addresses of the second
+/// account (else the first) in Settings › Accounts (use it with
+/// `SHIDE_SNAPSHOT_SETTINGS=accounts`); `dialog` also opens Add address.
 /// `SHIDE_SNAPSHOT_LABELS=collapsed` (or `open`, `parent-collapsed`) shows the
 /// Figma "Account folders" sample labels (Clients, Clients/Acme, Invoices,
 /// Receipts) under the second account (else the first), in memory only, with
@@ -61,6 +66,9 @@ public enum DevSnapshot {
             if let sender = environment["SHIDE_SNAPSHOT_ALWAYS_SENDER"], let service = model?.service {
                 _ = try? await Background.run { try service.setRemoteSender(address: sender, always: true) }
             }
+            if let model, let addresses = environment["SHIDE_SNAPSHOT_ADDRESSES"] {
+                SenderAddressSnapshotSample.showAddresses(in: model, dialog: addresses == "dialog")
+            }
             if let name = environment["SHIDE_SNAPSHOT_SETTINGS"], let pane = SettingsPane(snapshotName: name) {
                 model?.settings.select(pane)
                 if environment["SHIDE_SNAPSHOT_REMOVE_DIALOG"] == "1", let first = model?.sidebar.accounts.first {
@@ -75,6 +83,10 @@ public enum DevSnapshot {
             }
             if environment["SHIDE_SNAPSHOT_TABS_MENU"] == "1" {
                 model?.tabs.openMenu()
+            }
+            if let model, environment["SHIDE_SNAPSHOT_FROM_MENU"] == "1" {
+                SenderAddressSnapshotSample.openFromMenu(in: model)
+                try? await Task.sleep(for: .seconds(1))
             }
             if let model, environment["SHIDE_SNAPSHOT_ONBOARDING"] == "other" {
                 model.beginOnboarding()

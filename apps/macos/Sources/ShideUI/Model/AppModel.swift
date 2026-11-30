@@ -49,6 +49,8 @@ public final class AppModel {
     public let outbox: OutboxModel
     /// Live inbox updates per account.
     public let push: PushCoordinator
+    /// Sending queued mail and applying queued actions between sync rounds.
+    public let delivery: DeliveryCoordinator
     /// The command palette.
     public let palette: PaletteModel
     /// The account being added or fixed, while the onboarding window is open.
@@ -147,6 +149,7 @@ public final class AppModel {
     ///   - progressRefreshInterval: Least time between refreshes driven by sync progress.
     ///   - environment: Preferences, dock and notifications (inert unless the app passes `.live()`).
     ///   - activityStorage: Where the Activity log is kept (memory unless the app passes a file).
+    ///   - deliverySleep: How delivery timers wait (tests drive it by hand).
     public init(
         service: MailService,
         secrets: SecretStore,
@@ -161,8 +164,10 @@ public final class AppModel {
         openFile: @escaping @MainActor (URL) -> Void = { NSWorkspace.shared.open($0) },
         progressRefreshInterval: Duration = .seconds(1),
         environment: AppEnvironment = .inert(),
-        activityStorage: ActivityLogStorage = MemoryActivityLogStorage()
+        activityStorage: ActivityLogStorage = MemoryActivityLogStorage(),
+        deliverySleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
     ) {
+        self.delivery = DeliveryCoordinator(service: service, secrets: secrets, sleep: deliverySleep)
         self.activity = ActivityLog(storage: activityStorage)
         self.progressRefreshInterval = progressRefreshInterval
         self.environment = environment
@@ -196,6 +201,10 @@ public final class AppModel {
             service: service, settings: notificationSettings, poster: environment.notifications, now: environment.now)
         sidebar.onLoaded = { [weak self] smart in self?.refreshBadge(smart: smart) }
         sync.onAccountSynced = { [weak self] report in await self?.accountSynced(report) }
+        delivery.account = { [weak self] id in self?.sidebar.accounts.first { $0.id == id } }
+        delivery.onDelivered = { [weak self] id, outcome, duration in
+            await self?.delivered(id, outcome: outcome, duration: duration)
+        }
         // One toast at a time: a new undo offer replaces an error toast.
         undo.onPresent = { [weak self] in self?.clearErrorToast() }
         environment.notifications.setResponseHandler { [weak self] action, target in
@@ -224,7 +233,10 @@ public final class AppModel {
         await installObserver()
         await loadInitialState()
         await prepareLiveMail()
+        // Queued mail and actions go out at once, even while a long first download runs.
+        deliverAll()
         sync.startSchedule(every: Self.syncInterval) { [weak self] in
+            self?.deliverForSyncingAccounts()
             await self?.syncNow()
         }
         await syncNow()
@@ -371,20 +383,20 @@ public final class AppModel {
             await step(by: -1)
         case .archive:
             await move(
-                .archive, label: "Archived",
+                .archive, label: "Archived", failure: MailCommand.archive.title,
                 message: { service, mailbox, message in try service.archive(mailboxId: mailbox, messageId: message) },
                 thread: { service, mailbox, thread in try service.archiveThread(mailboxId: mailbox, threadId: thread) }
             )
         case .trash:
             await move(
-                .trash, label: "Moved to Trash",
+                .trash, label: "Moved to Trash", failure: MailCommand.trash.title,
                 message: { service, mailbox, message in try service.trash(mailboxId: mailbox, messageId: message) },
                 thread: { service, mailbox, thread in try service.trashThread(mailboxId: mailbox, threadId: thread) }
             )
         case .toggleStar:
             guard let row = actionRow else { return }
             let starred: Bool = !row.isStarred
-            await setFlag(label: starred ? "Starred" : "Unstarred", change: { $0.isStarred = starred }) {
+            await setFlag(label: starred ? "Starred" : "Unstarred", failure: starred ? "Star" : "Unstar", change: { $0.isStarred = starred }) {
                 service, mailbox, message in
                 try service.setStarred(mailboxId: mailbox, messageId: message, starred: starred)
             }
@@ -662,11 +674,13 @@ public final class AppModel {
     /// - Parameters:
     ///   - kind: Archive or trash, for the Activity log.
     ///   - label: The undo bar label.
+    ///   - failure: The action named as a command, for "<failure> failed: …".
     ///   - message: The per-message bridge call (service, mailbox, message) to an action id.
     ///   - thread: The per-thread bridge call (service, mailbox, thread) to action ids.
     private func move(
         _ kind: ActivityMove,
         label: String,
+        failure: String,
         message: @escaping @Sendable (MailService, Int64, UInt64) throws -> Int64,
         thread: @escaping @Sendable (MailService, Int64, Int64) throws -> [Int64]
     ) async {
@@ -691,16 +705,16 @@ public final class AppModel {
                 // A mail tab's message is gone from its mailbox: close the tab
                 // and refresh the mailbox tab, whose list may show it.
                 tabs.close(tab)
-                undo.present(UndoOffer(kind: .move(actions, messageID: tab.rowID), label: label, accountID: accountID))
+                offerUndo(UndoOffer(kind: .move(actions, messageID: tab.rowID), label: label, accountID: accountID))
                 await refreshAfterChange()
                 return
             }
             let next: UInt64? = list.remove(id)
-            undo.present(UndoOffer(kind: .move(actions, messageID: id), label: label, accountID: accountID))
+            offerUndo(UndoOffer(kind: .move(actions, messageID: id), label: label, accountID: accountID))
             await show(next, markRead: true)
             await sidebar.load()
         } catch {
-            notice = "\(label) failed: \(ErrorText.describe(error))"
+            notice = "\(failure) failed: \(ErrorText.describe(error))"
         }
     }
 
@@ -708,10 +722,12 @@ public final class AppModel {
     ///
     /// - Parameters:
     ///   - label: The undo bar label.
+    ///   - failure: The action named as a command ("Star"), for "<failure> failed: …".
     ///   - change: The local change to the row.
     ///   - action: The bridge call; returns the action id or `nil` when nothing changed.
     private func setFlag(
         label: String,
+        failure: String,
         change: @escaping (inout MessageRow) -> Void,
         action: @escaping @Sendable (MailService, Int64, UInt64) throws -> Int64?
     ) async {
@@ -732,14 +748,14 @@ public final class AppModel {
                 reader.refresh(updated)
             }
             if let actionID {
-                undo.present(
+                offerUndo(
                     UndoOffer(
                         kind: .flag(.single(actionID), messageID: id), label: label,
                         accountID: sidebar.account(owning: mailbox)?.id))
             }
             await sidebar.load()
         } catch {
-            notice = "\(label) failed: \(ErrorText.describe(error))"
+            notice = "\(failure) failed: \(ErrorText.describe(error))"
         }
     }
 
@@ -758,6 +774,7 @@ public final class AppModel {
         let tab: MailTab? = tabs.active
         let accountID: Int64? = sidebar.account(owning: mailbox)?.id
         let label: String = read ? "Marked read" : "Marked unread"
+        let failure: String = read ? MailCommand.markRead.title : MailCommand.markUnread.title
         do {
             let actions: UndoOffer.Actions? = try await Background.run {
                 if wholeThread {
@@ -769,7 +786,7 @@ public final class AppModel {
             if let tab {
                 tab.reader.setRead(tab.reader.state.messages.map(\.id), read: read)
                 if let actions {
-                    undo.present(UndoOffer(kind: .flag(actions, messageID: tab.rowID), label: label, accountID: accountID))
+                    offerUndo(UndoOffer(kind: .flag(actions, messageID: tab.rowID), label: label, accountID: accountID))
                 }
                 await refreshAfterChange()
                 return
@@ -780,11 +797,11 @@ public final class AppModel {
                 reader.setRead(reader.state.messages.map(\.id), read: read)
             }
             if let actions {
-                undo.present(UndoOffer(kind: .flag(actions, messageID: id), label: label, accountID: accountID))
+                offerUndo(UndoOffer(kind: .flag(actions, messageID: id), label: label, accountID: accountID))
             }
             await sidebar.load()
         } catch {
-            notice = "\(label) failed: \(ErrorText.describe(error))"
+            notice = "\(failure) failed: \(ErrorText.describe(error))"
         }
     }
 
@@ -822,6 +839,8 @@ public final class AppModel {
             await undoSend(outboxID: outboxID, draftID: draftID)
         case .remoteSender(let address):
             await restoreRemoteSender(address)
+        case .senderAddress(let accountID, let email, let displayName, let wasDefault):
+            await restoreSenderAddress(email, displayName: displayName, wasDefault: wasDefault, account: accountID)
         }
     }
 

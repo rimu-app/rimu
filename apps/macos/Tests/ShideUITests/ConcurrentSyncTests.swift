@@ -145,10 +145,10 @@ final class ConcurrentSyncTests: XCTestCase {
         let progress: SyncProgress = SyncProgress()
         let one: AccountInfo = AccountInfo(
             id: 1, email: "one@example.com", username: "one@example.com", displayName: "One", signature: "", canSync: true,
-            auth: .password, usesLabels: false)
+            auth: .password, usesLabels: false, addresses: [])
         let two: AccountInfo = AccountInfo(
             id: 2, email: "two@example.com", username: "two@example.com", displayName: "Two", signature: "", canSync: true,
-            auth: .password, usesLabels: false)
+            auth: .password, usesLabels: false, addresses: [])
         progress.started(one, isFirst: true)
         progress.started(two, isFirst: true)
         XCTAssertEqual(progress.banner(preferring: nil)?.accountID, 1)

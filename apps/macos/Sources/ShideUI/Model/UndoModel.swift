@@ -22,6 +22,10 @@ public struct UndoOffer: Equatable, Sendable {
         /// A sender's always-load rule was removed (Settings › Remote content);
         /// undone by setting it again.
         case remoteSender(address: String)
+        /// A sender address was removed from an account (Settings › Accounts);
+        /// undone by adding it again with its name, and making it the default
+        /// again when it was.
+        case senderAddress(accountID: Int64, email: String, displayName: String, wasDefault: Bool)
     }
 
     /// Distinguishes offers that look alike, so an old timer never hides a new offer.
@@ -51,7 +55,7 @@ public struct UndoOffer: Equatable, Sendable {
         switch kind {
         case .send:
             return true
-        case .move, .flag, .remoteSender:
+        case .move, .flag, .remoteSender, .senderAddress:
             return false
         }
     }
@@ -61,7 +65,7 @@ public struct UndoOffer: Equatable, Sendable {
         switch kind {
         case .move(_, let messageID), .flag(_, let messageID):
             return messageID
-        case .send, .remoteSender:
+        case .send, .remoteSender, .senderAddress:
             return nil
         }
     }

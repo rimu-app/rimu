@@ -61,8 +61,8 @@ public final class ComposeModel: Identifiable {
 
     /// Identifies the window (`WindowGroup(for: UUID.self)`).
     public let id: UUID
-    /// Accounts that can send, for the From picker.
-    public let accounts: [AccountInfo]
+    /// Accounts that can send, for the From menu (development snapshots replace them with samples).
+    public internal(set) var accounts: [AccountInfo]
     /// Where the cursor starts.
     public let initialFocus: ComposeFocus
     /// The draft as the window opened, to tell whether anything was typed.
@@ -78,6 +78,8 @@ public final class ComposeModel: Identifiable {
     }
     /// Whether the side-by-side preview is shown.
     public private(set) var showsPreview: Bool = false
+    /// The From menu, while it is open.
+    public private(set) var fromMenu: FromMenu?
     /// The last rendered preview document.
     public private(set) var previewDocument: String?
     /// Where the window stands.
@@ -178,6 +180,94 @@ public final class ComposeModel: Identifiable {
         accounts.first { $0.id == draft.accountID }
     }
 
+    /// The address the draft sends from: the one chosen, else the account's default.
+    public var currentFrom: SenderAddressInfo? {
+        account.map { SenderAddresses.address(draft.fromAddress, of: $0) }
+    }
+
+    /// Whether the From line opens a menu: more than one address in all.
+    public var canChooseFrom: Bool {
+        FromMenu.addressCount(accounts) > 1
+    }
+
+    /// The draft as the core's record (what is saved and sent).
+    ///
+    /// - Returns: The record.
+    public func info() -> DraftInfo {
+        draft.info()
+    }
+
+    /// Open the From menu on the current address (only with more than one address).
+    public func openFromMenu() {
+        guard canChooseFrom, let current = currentFrom else {
+            return
+        }
+        fromMenu = FromMenu(accounts: accounts, currentAccount: draft.accountID, currentEmail: current.email)
+    }
+
+    /// Close the From menu without choosing (Esc, a click outside).
+    public func closeFromMenu() {
+        fromMenu = nil
+    }
+
+    /// Move the menu's highlight (Up -1, Down +1).
+    ///
+    /// - Parameter delta: Rows to move.
+    public func moveFromMenu(_ delta: Int) {
+        fromMenu?.move(delta)
+    }
+
+    /// Highlight a row under the pointer.
+    ///
+    /// - Parameter item: The row.
+    public func highlightFrom(_ item: FromMenuItem) {
+        fromMenu?.highlight(item)
+    }
+
+    /// The From menu's keys while it is open: Up and Down move, Return
+    /// chooses, Esc closes; other keys behave as usual.
+    ///
+    /// - Parameter key: The key.
+    /// - Returns: The outcome, or `nil` for keys the menu leaves alone.
+    func handleFromMenu(_ key: ComposeKey) -> ComposeKeyOutcome? {
+        switch key {
+        case .up:
+            moveFromMenu(-1)
+            return .handled
+        case .down:
+            moveFromMenu(1)
+            return .handled
+        case .accept:
+            chooseHighlightedFrom()
+            return .handled
+        case .escape:
+            closeFromMenu()
+            return .handled
+        case .tab, .send, .toggleZen, .togglePreview:
+            return nil
+        }
+    }
+
+    /// Choose the highlighted row (Return).
+    public func chooseHighlightedFrom() {
+        guard let item = fromMenu?.highlighted else {
+            return
+        }
+        chooseFrom(accountID: item.accountID, email: item.email)
+    }
+
+    /// Send from an address: one of another account switches the sending
+    /// account too (and its signature); the choice is kept with the draft.
+    ///
+    /// - Parameters:
+    ///   - accountID: The address's account.
+    ///   - email: The address.
+    public func chooseFrom(accountID: Int64, email: String) {
+        setAccount(accountID)
+        draft.fromAddress = email
+        fromMenu = nil
+    }
+
     /// The window title: the subject, or "New Message".
     public var title: String {
         draft.subject.isEmpty ? "New Message" : draft.subject
@@ -266,6 +356,8 @@ public final class ComposeModel: Identifiable {
     public func toggleZen() {
         isZen.toggle()
         suggester.dismiss()
+        // The preview moves to a new web view: give it the current text at once.
+        schedulePreview(immediately: true)
     }
 
     /// Handle a compose key.
@@ -273,6 +365,9 @@ public final class ComposeModel: Identifiable {
     /// - Parameter key: The key.
     /// - Returns: What the window should do.
     public func handle(_ key: ComposeKey) -> ComposeKeyOutcome {
+        if fromMenu != nil, let outcome = handleFromMenu(key) {
+            return outcome
+        }
         switch key {
         case .escape:
             if suggester.isShowing {
@@ -395,6 +490,8 @@ public final class ComposeModel: Identifiable {
             setMarkdown(draft.markdown + newBlock)
         }
         draft.accountID = accountID
+        // Another account sends from its own default until an address is chosen.
+        draft.fromAddress = nil
     }
 
     // MARK: Preview

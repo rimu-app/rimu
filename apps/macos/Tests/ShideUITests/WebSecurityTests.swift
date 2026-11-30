@@ -89,4 +89,18 @@ final class WebSecurityTests: XCTestCase {
         guardian.expectInitialLoad()
         XCTAssertTrue(guardian.awaitingInitialLoad)
     }
+
+    /// Two documents loaded back to back (the preview's empty first document,
+    /// then the rendered one) are both allowed: the second is not cancelled
+    /// as an unexpected navigation (the preview stayed blank until the next edit).
+    func testBackToBackLoadsAreBothAllowed() {
+        let guardian: NavigationGuard = NavigationGuard { _ in }
+        let blank: URL? = URL(string: "about:blank")
+        guardian.expectInitialLoad()
+        guardian.expectInitialLoad()
+        XCTAssertEqual(guardian.decide(url: blank, isLinkActivation: false, isMainFrame: true), .allow)
+        XCTAssertEqual(guardian.decide(url: blank, isLinkActivation: false, isMainFrame: true), .allow)
+        XCTAssertFalse(guardian.awaitingInitialLoad)
+        XCTAssertEqual(guardian.decide(url: blank, isLinkActivation: false, isMainFrame: true), .cancel, "no more than announced")
+    }
 }

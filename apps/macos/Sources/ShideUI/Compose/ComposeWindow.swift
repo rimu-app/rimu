@@ -50,6 +50,21 @@ struct ComposeWindow: View {
         }
         .background(Palette.surface)
         .ignoresSafeArea(.container, edges: .top)
+        .overlay(alignment: .topLeading) {
+            if let menu = model.fromMenu, !model.isZen {
+                // A click outside closes the menu; the menu sits under the
+                // From line (52 title + 35 row + 1), aligned with the account dot.
+                ZStack(alignment: .topLeading) {
+                    Color.clear
+                        .contentShape(Rectangle())
+                        .onTapGesture { model.closeFromMenu() }
+                    FromMenuView(model: model, menu: menu)
+                        .padding(.leading, 86)
+                        .padding(.top, 88)
+                }
+                .ignoresSafeArea(.container, edges: .top)
+            }
+        }
         .overlay {
             // Zen: the drop highlight covers the whole window, inset 24.
             if model.isZen && isFileDragOver {

@@ -168,7 +168,7 @@ public final class NewMailNotifier {
         if let date = row.date, TimeInterval(date) < now.timeIntervalSince1970 - recentWindow {
             return false
         }
-        if let from = row.fromEmail, from.caseInsensitiveCompare(account.email) == .orderedSame {
+        if let from = row.fromEmail, SenderAddresses.own([account]).contains(from.lowercased()) {
             return false
         }
         return row.threadId != suppressedThread

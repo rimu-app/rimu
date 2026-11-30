@@ -36,6 +36,11 @@ public struct SettingsView: View {
                 }
                 .modifier(SettingsUndoKey(model: model))
                 .overlay {
+                    if let form = model.settings.addressForm {
+                        AddAddressDialog(model: model, form: form)
+                    }
+                }
+                .overlay {
                     if let id = model.settings.removalCandidate {
                         RemoveAccountDialog(
                             name: model.sidebar.accounts.first { $0.id == id }.map(AccountText.name(of:)) ?? "",

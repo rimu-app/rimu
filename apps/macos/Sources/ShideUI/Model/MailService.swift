@@ -427,6 +427,43 @@ public protocol MailService: AnyObject, Sendable {
     /// - Throws: `ShideError` when the store fails.
     func mailboxesConversations(mailboxIds: [Int64], offset: UInt32, limit: UInt32) throws -> [MessageRow]
 
+    /// Send an account's due mail and apply its due actions now, on short
+    /// connections, without syncing; safe while a round of the account runs.
+    ///
+    /// - Parameters:
+    ///   - accountId: The account.
+    ///   - secret: Its password or refresh token.
+    /// - Returns: What was sent and applied.
+    /// - Throws: `ShideError.Login` / `.Network` like a sync.
+    func deliver(accountId: Int64, secret: String) throws -> DeliverySummary
+
+    /// Add an address the account can send from, or rename an existing alias.
+    ///
+    /// - Parameters:
+    ///   - accountId: The account.
+    ///   - email: The address.
+    ///   - displayName: Its display name.
+    /// - Returns: `false` when it is the account's own address.
+    /// - Throws: `ShideError` when the store fails.
+    func addSenderAddress(accountId: Int64, email: String, displayName: String) throws -> Bool
+
+    /// Remove an alias of an account.
+    ///
+    /// - Parameters:
+    ///   - accountId: The account.
+    ///   - email: The alias.
+    /// - Returns: Whether it was removed.
+    /// - Throws: `ShideError` when the store fails.
+    func removeSenderAddress(accountId: Int64, email: String) throws -> Bool
+
+    /// Make one of an account's addresses its default.
+    ///
+    /// - Parameters:
+    ///   - accountId: The account.
+    ///   - email: The address.
+    /// - Throws: `ShideError` when it is not one of the account's addresses.
+    func setDefaultSender(accountId: Int64, email: String) throws
+
     /// The saved draft to open for a message in a Drafts mailbox (a draft
     /// from another mail client is turned into a saved draft first).
     ///

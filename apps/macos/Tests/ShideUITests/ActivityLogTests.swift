@@ -102,9 +102,9 @@ final class ActivityLogTests: XCTestCase {
     func testDownloadsFromSyncProgress() {
         let progress: SyncProgress = SyncProgress()
         let work: AccountInfo = AccountInfo(
-            id: 1, email: "w@example.com", username: "w@example.com", displayName: "Work", signature: "", canSync: true, auth: .password, usesLabels: false)
+            id: 1, email: "w@example.com", username: "w@example.com", displayName: "Work", signature: "", canSync: true, auth: .password, usesLabels: false, addresses: [])
         let home: AccountInfo = AccountInfo(
-            id: 2, email: "h@example.com", username: "h@example.com", displayName: "", signature: "", canSync: true, auth: .password, usesLabels: false)
+            id: 2, email: "h@example.com", username: "h@example.com", displayName: "", signature: "", canSync: true, auth: .password, usesLabels: false, addresses: [])
         progress.started(work, isFirst: true)
         progress.started(home, isFirst: false)
         XCTAssertTrue(ActivityOperation.downloads(from: progress).isEmpty, "no counts yet")

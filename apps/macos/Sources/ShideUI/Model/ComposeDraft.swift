@@ -23,6 +23,8 @@ public struct ComposeDraft: Equatable, Sendable {
     public var inReplyTo: UInt64?
     /// Attached files and inline images, in the order added.
     public var attachments: [ComposeAttachment] = []
+    /// The address to send from; `nil` sends from the account's default address.
+    public var fromAddress: String?
 
     /// Create a draft.
     ///
@@ -66,6 +68,7 @@ public struct ComposeDraft: Equatable, Sendable {
             inReplyTo: info.inReplyTo
         )
         attachments = info.attachments.map(ComposeAttachment.init(file:))
+        fromAddress = info.fromAddress
     }
 
     /// A new, empty message from an account, starting with its signature.
@@ -122,6 +125,7 @@ public struct ComposeDraft: Equatable, Sendable {
     public func info() -> DraftInfo {
         DraftInfo(
             accountId: accountID,
+            fromAddress: fromAddress,
             to: AddressList.parse(to).addresses,
             cc: AddressList.parse(cc).addresses,
             bcc: AddressList.parse(bcc).addresses,

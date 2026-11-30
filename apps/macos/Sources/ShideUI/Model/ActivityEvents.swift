@@ -85,6 +85,56 @@ public enum ActivityEvents {
         }
     }
 
+    /// The entries of a delivery pass (mail and actions sent between sync
+    /// rounds), in the sync's wording: "Sent N message(s)" with the pass's
+    /// duration, refused sends, or the failure. A pass that did nothing
+    /// visible (no mail sent or refused) logs nothing.
+    ///
+    /// - Parameters:
+    ///   - accountID: The account.
+    ///   - accountName: Its name.
+    ///   - outcome: How the pass ended.
+    ///   - duration: How long the pass took.
+    ///   - servers: The account's configured servers, if known.
+    ///   - sendErrors: The outbox's error texts for refused sends.
+    ///   - now: The time to log.
+    ///   - locale: The locale for the counts.
+    /// - Returns: The entries, oldest first.
+    public static func delivery(
+        accountID: Int64, accountName: String, outcome: DeliveryOutcome, duration: Duration, servers: ServerInfo?,
+        sendErrors: [String], now: Date, locale: Locale = .current
+    ) -> [ActivityEntry] {
+        switch outcome {
+        case .delivered(let summary):
+            var entries: [ActivityEntry] = []
+            if summary.sent > 0 {
+                entries.append(
+                    ActivityEntry(
+                        time: now, accountID: accountID, accountName: accountName, status: .done,
+                        text: "Sent \(ActivityFormat.messages(UInt64(summary.sent), locale: locale))",
+                        result: ActivityFormat.actionDuration(duration), detail: nil))
+            }
+            if summary.sendFailures > 0 {
+                let detail: ActivityErrorDetail? =
+                    sendErrors.isEmpty
+                    ? nil
+                    : ActivityErrorDetail(
+                        host: servers.flatMap { host($0.smtpHost) }, message: sendErrors.joined(separator: "\n"),
+                        fixable: false)
+                entries.append(
+                    ActivityEntry(
+                        time: now, accountID: accountID, accountName: accountName, status: .error,
+                        text: "Couldn't send \(ActivityFormat.messages(UInt64(summary.sendFailures), locale: locale))",
+                        result: nil, detail: detail))
+            }
+            return entries
+        case .failed(let failure, let message):
+            return syncRound(
+                accountID: accountID, accountName: accountName, outcome: .failed(failure, message: message),
+                duration: duration, servers: servers, sendErrors: [], now: now, locale: locale)
+        }
+    }
+
     /// Whether a successful round changed nothing: no mail in or out, no
     /// queued action replayed or refused, nothing indexed.
     ///

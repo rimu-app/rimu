@@ -94,6 +94,8 @@ public final class SidebarModel {
     @ObservationIgnored private let folderStore: SidebarFolderStore
     /// Development snapshots only: sample folders shown instead of an account's own.
     @ObservationIgnored private var snapshotFolders: [Int64: [MailboxInfo]] = [:]
+    /// Development snapshots only: sample sender addresses shown instead of an account's own.
+    @ObservationIgnored private var snapshotAddresses: [Int64: [SenderAddressInfo]] = [:]
 
     /// Create a model.
     ///
@@ -209,17 +211,31 @@ public final class SidebarModel {
         self.selection = selection
     }
 
-    /// Replace a section's folders with snapshot samples, if any.
+    /// Development snapshots only: show sample sender addresses for an
+    /// account, in memory (nothing is stored).
+    ///
+    /// - Parameters:
+    ///   - addresses: The samples.
+    ///   - accountID: The account.
+    func showAddressesForSnapshot(_ addresses: [SenderAddressInfo], accountID: Int64) {
+        snapshotAddresses[accountID] = addresses
+        sections = sections.map(applySnapshotFolders)
+    }
+
+    /// Replace a section's folders and addresses with snapshot samples, if any.
     ///
     /// - Parameter section: The section as loaded.
     /// - Returns: The section to show.
     private func applySnapshotFolders(_ section: AccountSection) -> AccountSection {
+        var account: AccountInfo = section.account
+        if let addresses = snapshotAddresses[section.id] {
+            account.addresses = addresses
+        }
         guard let folders = snapshotFolders[section.id] else {
-            return section
+            return AccountSection(account: account, mailboxes: section.mailboxes)
         }
         return AccountSection(
-            account: section.account,
-            mailboxes: section.mailboxes.filter { !MailboxOrdering.isOrdinaryFolder($0) } + folders)
+            account: account, mailboxes: section.mailboxes.filter { !MailboxOrdering.isOrdinaryFolder($0) } + folders)
     }
 
     /// Whether an account's mailboxes are shown.

@@ -4,8 +4,17 @@ import WebKit
 /// The message web view's navigation delegate; applies `NavigationPolicy`.
 @MainActor
 public final class NavigationGuard: NSObject, WKNavigationDelegate {
-    /// True between `expectInitialLoad()` and the load it announces.
-    public private(set) var awaitingInitialLoad: Bool = false
+    /// Loads of the app's own document announced and not yet decided. A
+    /// count, not a flag: two documents loaded back to back (the compose
+    /// preview's empty first document, then the rendered one) must both be
+    /// allowed; with a flag the second was cancelled and the preview stayed
+    /// blank until the next edit.
+    private var pendingInitialLoads: Int = 0
+
+    /// Whether an announced load of the app's own document is still to come.
+    public var awaitingInitialLoad: Bool {
+        pendingInitialLoads > 0
+    }
 
     /// Opens URLs outside the app; injected for tests.
     private let openExternally: @MainActor (URL) -> Void
@@ -32,7 +41,27 @@ public final class NavigationGuard: NSObject, WKNavigationDelegate {
 
     /// Announce that the next main-frame load of `about:blank` is the app's own document.
     public func expectInitialLoad() {
-        awaitingInitialLoad = true
+        pendingInitialLoads += 1
+    }
+
+    /// Decide a navigation with `NavigationPolicy`; an allowed one uses up
+    /// one announced load.
+    ///
+    /// - Parameters:
+    ///   - url: The URL.
+    ///   - isLinkActivation: Whether the user clicked a link.
+    ///   - isMainFrame: Whether it targets the main frame.
+    /// - Returns: The decision.
+    func decide(url: URL?, isLinkActivation: Bool, isMainFrame: Bool) -> NavigationDecision {
+        let decision: NavigationDecision = NavigationPolicy.decide(
+            url: url, isLinkActivation: isLinkActivation, isMainFrame: isMainFrame, awaitingInitialLoad: awaitingInitialLoad)
+        switch decision {
+        case .allow:
+            pendingInitialLoads = max(0, pendingInitialLoads - 1)
+        case .cancel, .openExternally:
+            break
+        }
+        return decision
     }
 
     /// Decide a navigation (called by WebKit).
@@ -46,15 +75,13 @@ public final class NavigationGuard: NSObject, WKNavigationDelegate {
         decidePolicyFor navigationAction: WKNavigationAction,
         decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void
     ) {
-        let decision: NavigationDecision = NavigationPolicy.decide(
+        let decision: NavigationDecision = decide(
             url: navigationAction.request.url,
             isLinkActivation: navigationAction.navigationType == .linkActivated,
-            isMainFrame: navigationAction.targetFrame?.isMainFrame ?? false,
-            awaitingInitialLoad: awaitingInitialLoad
+            isMainFrame: navigationAction.targetFrame?.isMainFrame ?? false
         )
         switch decision {
         case .allow:
-            awaitingInitialLoad = false
             decisionHandler(.allow)
         case .cancel:
             decisionHandler(.cancel)

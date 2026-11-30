@@ -507,10 +507,32 @@ Removing an inline image removes its references; deleting the reference
 leaves the file as a plain attachment. Above 20 MB in total the bar warns;
 files that would take the total above 25 MB are refused.
 
+Sending from aliases: each account can send from its own address and from
+addresses added in Settings › Accounts › Addresses ("Add address": email and
+name; "Make default"; "Remove" with undo; the account's own address cannot
+be removed). Each address has its own display name; signatures stay one per
+account. The compose From line shows the sending address; clicking it (with
+more than one address in all) opens the From menu, the draft's account first:
+Up/Down move, Return chooses, Esc closes. Choosing an address of another
+account switches the account and its signature. New mail starts from the
+default address of the account in view (the first account in unified views);
+a reply or forward from the address the original was sent to, when it is one
+of yours. The choice is saved with the draft. Mail from any of your addresses
+reads "You" and never notifies.
+
 `Cmd+Return` queues the message and closes the window (a saved draft is
 deleted by the core once queued); the undo bar shows "Sending…" for five
 seconds and `Cmd+Z` takes it back, saves the draft again and reopens it.
-About six seconds after sending, the app syncs, which is when the core sends.
+Five and a half seconds after sending (once the undo window has passed) the
+app delivers that account's queued mail (`deliver`: short connections, no
+sync, safe while a long download runs). Archive, trash, star and read
+changes are applied on the server the same way about six seconds after the
+last one (one pass for many quick actions). Each sync tick also delivers for
+accounts still mid-round, and launch delivers once per account, so nothing
+waits for a first download. One account never runs two passes at once; an
+account without a saved secret is skipped; a failed pass is retried at the
+next trigger. After a pass the outbox line updates and Activity logs "Sent 1
+message" (or the failure) when something happened.
 The sidebar's status area shows "1 sending" or "1 failed" (the error on hover).
 Esc or `Cmd+W` closes a compose window, keeping the draft.
 

@@ -38,42 +38,37 @@ struct ComposeFields: View {
         .padding(.horizontal, 20)
     }
 
-    /// From: the account's dot, "Name <address>" and a chevron opening the account menu.
+    /// From: the account's dot, "Name <address>" (the sending address with
+    /// its own display name) and a chevron; clicking opens the From menu.
+    /// With only one address in all there is no chevron and no menu.
     private var fromRow: some View {
         ComposeRow(label: "From", verticalPadding: 8) {
-            Menu {
-                ForEach(Array(model.accounts.enumerated()), id: \.element.id) { index, account in
-                    Button(Self.fromText(account)) { model.setAccount(account.id) }
-                        .disabled(account.id == model.draft.accountID)
+            Button {
+                if model.fromMenu == nil {
+                    model.openFromMenu()
+                } else {
+                    model.closeFromMenu()
                 }
             } label: {
                 HStack(spacing: 10) {
                     if let index = model.accounts.firstIndex(where: { $0.id == model.draft.accountID }) {
                         AccountDot(index: index)
                     }
-                    Text(model.account.map(Self.fromText) ?? "Choose an account")
+                    Text(model.currentFrom.map(SenderAddresses.fromText) ?? "Choose an account")
                         .font(Typography.body)
                         .foregroundStyle(Palette.textPrimary)
                         .frame(height: 18)
-                    if model.accounts.count > 1 {
+                    if model.canChooseFrom {
                         IconView(.chevronDown, size: 14, color: Palette.textTertiary)
                     }
                 }
+                .contentShape(Rectangle())
             }
-            .menuStyle(.borderlessButton)
-            .menuIndicator(.hidden)
+            .buttonStyle(.plain)
             .fixedSize()
-            .disabled(model.accounts.count < 2)
-            .help(model.accounts.count < 2 ? "The only account" : "Choose the account to send from")
+            .disabled(!model.canChooseFrom)
+            .accessibilityLabel("From")
         }
-    }
-
-    /// "Name <address>", or the address alone.
-    ///
-    /// - Parameter account: The account.
-    /// - Returns: The text.
-    static func fromText(_ account: AccountInfo) -> String {
-        account.displayName.isEmpty ? account.email : "\(account.displayName) <\(account.email)>"
     }
 
     /// The subject.

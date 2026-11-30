@@ -368,6 +368,35 @@ public final class ShideMailService: MailService {
         try core.mailboxesConversations(mailboxIds: mailboxIds, offset: offset, limit: limit)
     }
 
+    /// Forwards to `Shide.addSenderAddress(accountId:email:displayName:)`.
+    ///
+    /// - Returns: `false` for the account's own address.
+    public func addSenderAddress(accountId: Int64, email: String, displayName: String) throws -> Bool {
+        try core.addSenderAddress(accountId: accountId, email: email, displayName: displayName)
+    }
+
+    /// Forwards to `Shide.removeSenderAddress(accountId:email:)`.
+    ///
+    /// - Returns: Whether it was removed.
+    public func removeSenderAddress(accountId: Int64, email: String) throws -> Bool {
+        try core.removeSenderAddress(accountId: accountId, email: email)
+    }
+
+    /// Forwards to `Shide.setDefaultSender(accountId:email:)`.
+    public func setDefaultSender(accountId: Int64, email: String) throws {
+        try core.setDefaultSender(accountId: accountId, email: email)
+    }
+
+    /// Forwards to `Shide.deliver(accountId:secret:)`.
+    ///
+    /// - Parameters:
+    ///   - accountId: The account.
+    ///   - secret: Its secret.
+    /// - Returns: What was sent and applied.
+    public func deliver(accountId: Int64, secret: String) throws -> DeliverySummary {
+        try core.deliver(accountId: accountId, secret: secret)
+    }
+
     /// Forwards to `Shide.draftForMessage(messageId:)`.
     ///
     /// - Parameter messageId: The message.

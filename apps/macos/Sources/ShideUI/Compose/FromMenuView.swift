@@ -1,0 +1,90 @@
+import SwiftUI
+
+/// The compose From menu (Figma 147:14688): a 400 pt popover under the From
+/// line, left-aligned with the account dot; radius 10, bg/elevated, a 1 pt
+/// border/subtle, the Popover shadow, padding 6. Each account has a header
+/// (its dot and name in Section style, text/tertiary, padding 8/0/4/10, 6
+/// apart) over one row per address (padding 7/10/7/12, 8 apart, radius 8):
+/// the address (Body), the display name (Caption, text/tertiary, filling)
+/// and a 14 pt check (text/accent) on the current one. The highlighted row
+/// (pointer or keyboard) has bg/hover.
+struct FromMenuView: View {
+    /// The draft.
+    let model: ComposeModel
+    /// The menu.
+    let menu: FromMenu
+
+    /// The popover.
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(menu.sections) { section in
+                HStack(spacing: 6) {
+                    AccountDot(index: section.index)
+                    Text(section.name.uppercased())
+                        .font(Typography.section)
+                        .tracking(Typography.sectionTracking)
+                        .foregroundStyle(Palette.textTertiary)
+                        .lineLimit(1)
+                        .frame(height: 14)
+                }
+                .padding(.top, 8)
+                .padding(.bottom, 4)
+                .padding(.leading, 10)
+                ForEach(section.items) { item in
+                    row(item)
+                }
+            }
+        }
+        .padding(6)
+        .frame(width: 400, alignment: .leading)
+        .background(Palette.elevated, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Palette.borderSubtle, lineWidth: 1))
+        .popoverShadow()
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("From")
+    }
+
+    /// One address row.
+    ///
+    /// - Parameter item: The row.
+    /// - Returns: The row as a button.
+    private func row(_ item: FromMenuItem) -> some View {
+        Button {
+            model.chooseFrom(accountID: item.accountID, email: item.email)
+        } label: {
+            HStack(spacing: 8) {
+                Text(item.email)
+                    .font(Typography.body)
+                    .foregroundStyle(Palette.textPrimary)
+                    .lineLimit(1)
+                    .frame(height: 18)
+                Text(item.displayName)
+                    .font(Typography.caption)
+                    .tracking(Typography.captionTracking)
+                    .foregroundStyle(Palette.textTertiary)
+                    .lineLimit(1)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                if item.isCurrent {
+                    IconView(.check, size: 14, color: Palette.textAccent)
+                        .frame(width: 14, height: 14)
+                }
+            }
+            .padding(.vertical, 7)
+            .padding(.leading, 12)
+            .padding(.trailing, 10)
+            .frame(height: 32)
+            .background(
+                menu.highlighted == item ? Palette.hover : Color.clear,
+                in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { inside in
+            if inside {
+                model.highlightFrom(item)
+            }
+        }
+        .accessibilityAddTraits(item.isCurrent ? [.isSelected] : [])
+    }
+}

@@ -6,10 +6,13 @@ extension AppModel {
     /// The account new messages are sent from: the one owning the shown mail
     /// tab's conversation, else the shown mailbox, else the open message's, else the first.
     var composeAccount: AccountInfo? {
-        let mailboxID: Int64? = tabs.active?.reader.state.row?.mailboxId ?? list.mailboxContext ?? list.selectedRow?.mailboxId
-        if let mailboxID, let account = sidebar.account(owning: mailboxID) {
+        if let mailboxID = tabs.active?.reader.state.row?.mailboxId, let account = sidebar.account(owning: mailboxID) {
             return account
         }
+        if let accountID = listAccountID, let account = sidebar.accounts.first(where: { $0.id == accountID }) {
+            return account
+        }
+        // A unified view (smart mailboxes, search): the first account.
         return sidebar.accounts.first
     }
 
@@ -110,7 +113,8 @@ extension AppModel {
     }
 
     /// After the core queued a message: offer undo, show it in the outbox,
-    /// and sync once the undo window has passed so it actually goes out.
+    /// and deliver that account's mail once the undo window has passed
+    /// (`DeliveryCoordinator`, which does not wait for a sync round).
     ///
     /// - Parameters:
     ///   - model: The sent draft (its window closes itself).
@@ -118,6 +122,8 @@ extension AppModel {
     func handleSent(_ model: ComposeModel, outboxID: Int64) {
         undo.present(
             UndoOffer(kind: .send(outboxID: outboxID, draftID: model.id), label: "Sending…", accountID: model.draft.accountID))
+        delivery.schedule(
+            .send(outboxID: outboxID, accountID: model.draft.accountID), after: DeliveryCoordinator.sendDelay)
         let delay: Duration = sendSyncDelay
         let draftID: UUID = model.id
         sendFollowUpTask = Task { @MainActor [weak self] in
@@ -133,7 +139,6 @@ extension AppModel {
             if let sent = self.compose.model(for: draftID), sent.phase != .editing {
                 self.compose.remove(draftID)
             }
-            await self.syncNow()
             await self.outbox.refresh(accounts: self.sidebar.accounts)
         }
     }
@@ -144,6 +149,7 @@ extension AppModel {
     ///   - outboxID: The outbox id.
     ///   - draftID: The compose window id.
     func undoSend(outboxID: Int64, draftID: UUID) async {
+        delivery.cancelSend(outboxID: outboxID)
         let service: MailService = self.service
         do {
             let cancelled: Bool = try await Background.run { try service.cancelSend(outboxId: outboxID) }

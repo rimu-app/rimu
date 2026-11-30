@@ -112,7 +112,7 @@ final class OnboardingFormTests: XCTestCase {
         service.addAccount(id: 1, email: "gleb@example.org", username: "gleb")
         let account: AccountInfo = (try? service.accounts().first) ?? AccountInfo(
             id: 1, email: "gleb@example.org", username: "gleb", displayName: "", signature: "", canSync: true, auth: .password,
-            usesLabels: false)
+            usesLabels: false, addresses: [])
         let model: OnboardingModel = OnboardingModel(
             fixing: account, service: service,
             secrets: SecretStore(

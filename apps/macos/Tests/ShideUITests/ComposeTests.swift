@@ -140,7 +140,7 @@ final class ComposeTests: XCTestCase {
         XCTAssertEqual(ComposeDraft.withSignature(block, above: "\n\n"), block, "nothing quoted")
 
         let info: DraftInfo = DraftInfo(
-            accountId: 1, to: ["anna@example.com"], cc: [], bcc: [], subject: "Fwd: Plan",
+            accountId: 1, fromAddress: nil, to: ["anna@example.com"], cc: [], bcc: [], subject: "Fwd: Plan",
             markdown: "\n\n---------- Forwarded message ----------\nSee the notes.\n", inReplyTo: nil, attachments: [])
         let draft: ComposeDraft = ComposeDraft.answering(info, signature: " Gleb ")
         XCTAssertEqual(draft.markdown, "\n\n-- \nGleb\n\n---------- Forwarded message ----------\nSee the notes.\n")
@@ -297,6 +297,31 @@ final class ComposeTests: XCTestCase {
         XCTAssertEqual(service.previewedMarkdown, ["a", "abcd"], "one render after the burst")
         XCTAssertEqual(compose.previewDocument, "<p>abcd</p>")
         XCTAssertEqual(service.mainThreadCalls, mainThreadCallsBefore, "previews render off the main thread")
+    }
+
+    /// The preview always shows the current text: on showing it, after an
+    /// edit made while it was hidden, and after Zen is switched.
+    func testPreviewShowsTheCurrentText() async throws {
+        let service: FakeMailService = makeService()
+        let account: AccountInfo = try XCTUnwrap(try service.accounts().first)
+        let compose: ComposeModel = ComposeModel(
+            draft: ComposeDraft(accountID: account.id, markdown: "start"), accounts: [account], initialFocus: .to,
+            service: service, previewDebounce: .milliseconds(150))
+        compose.togglePreview()
+        await compose.previewTask?.value
+        XCTAssertEqual(compose.previewDocument, "<p>start</p>", "rendered on toggle, with the opened text")
+        compose.togglePreview()
+        compose.setMarkdown("hidden edit")
+        compose.togglePreview()
+        await compose.previewTask?.value
+        XCTAssertEqual(compose.previewDocument, "<p>hidden edit</p>")
+        compose.setMarkdown("in zen")
+        compose.toggleZen()
+        await compose.previewTask?.value
+        XCTAssertEqual(compose.previewDocument, "<p>in zen</p>", "switching Zen renders at once")
+        compose.setMarkdown("last")
+        await compose.previewTask?.value
+        XCTAssertEqual(compose.previewDocument, "<p>last</p>", "the last edit always renders")
     }
 
     // MARK: Keys

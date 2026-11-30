@@ -86,6 +86,8 @@ public final class SettingsModel {
     public private(set) var removalCandidate: Int64?
     /// The last removal that failed, shown as a banner until a removal works.
     public private(set) var removalFailure: RemovalFailure?
+    /// The Add address dialog's fields, while it is open.
+    public var addressForm: AddAddressForm?
 
     /// Create the model (Accounts selected).
     public init() {}

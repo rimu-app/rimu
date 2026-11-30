@@ -43,10 +43,28 @@ final class FakeMailService: MailService, @unchecked Sendable {
     private var stats: StorageStats = StorageStats(messages: 0, unindexed: 0, bytes: 0)
     /// Configured servers by account id.
     private var servers: [Int64: ServerInfo] = [:]
+    /// Sender aliases by account, in the order added.
+    private var aliases: [Int64: [SenderAddressInfo]] = [:]
+    /// Each account's default sender address, when not its own.
+    private var defaultSenders: [Int64: String] = [:]
+    /// The error message actions (archive, trash, star, read) throw, if set.
+    private var actionError: Error?
     /// Saved drafts `draftForMessage` answers, by message id.
     private var draftsForMessages: [UInt64: Int64] = [:]
     /// Messages passed to `draftForMessage`, in order.
     private(set) var draftRequests: [UInt64] = []
+    /// Accounts passed to `deliver`, in order.
+    private(set) var deliverCalls: [Int64] = []
+    /// Scripted delivery counts, by account id (once).
+    private var deliverSummaries: [Int64: DeliverySummary] = [:]
+    /// Scripted delivery errors, by account id (once).
+    private var deliverErrors: [Int64: Error] = [:]
+    /// Gates holding deliveries open, by account id.
+    private var deliverGates: [Int64: DispatchSemaphore] = [:]
+    /// Deliveries running now, by account id.
+    private var deliveriesRunning: [Int64: Int] = [:]
+    /// The most deliveries that ran at once, by account id.
+    private var maxConcurrentDeliveries: [Int64: Int] = [:]
     /// Gates holding syncs open, by account id.
     private var syncGates: [Int64: DispatchSemaphore] = [:]
     /// Syncs running now, by account id.
@@ -167,7 +185,7 @@ final class FakeMailService: MailService, @unchecked Sendable {
             accountList.append(
                 AccountInfo(
                     id: id, email: email, username: username ?? email, displayName: displayName, signature: signature,
-                    canSync: canSync, auth: auth, usesLabels: usesLabels))
+                    canSync: canSync, auth: auth, usesLabels: usesLabels, addresses: []))
         }
     }
 
@@ -336,7 +354,70 @@ final class FakeMailService: MailService, @unchecked Sendable {
     ///
     /// - Returns: The accounts.
     func accounts() throws -> [AccountInfo] {
-        record("accounts") { accountList }
+        record("accounts") {
+            accountList.map { account in
+                var filled: AccountInfo = account
+                filled.addresses = senderAddresses(of: account)
+                return filled
+            }
+        }
+    }
+
+    /// An account's sender addresses: its own first, then aliases; one default. Caller holds the lock.
+    ///
+    /// - Parameter account: The account.
+    /// - Returns: The addresses.
+    private func senderAddresses(of account: AccountInfo) -> [SenderAddressInfo] {
+        let main: SenderAddressInfo = SenderAddressInfo(
+            email: account.email, displayName: account.displayName, isMain: true, isDefault: false)
+        let all: [SenderAddressInfo] = [main] + (aliases[account.id] ?? [])
+        let chosen: String = defaultSenders[account.id] ?? account.email
+        return all.map { address in
+            var marked: SenderAddressInfo = address
+            marked.isDefault = address.email.caseInsensitiveCompare(chosen) == .orderedSame
+            return marked
+        }
+    }
+
+    /// See `MailService.addSenderAddress(accountId:email:displayName:)`.
+    ///
+    /// - Returns: `false` for the account's own address.
+    func addSenderAddress(accountId: Int64, email: String, displayName: String) throws -> Bool {
+        record("addSenderAddress") {
+            guard let account = accountList.first(where: { $0.id == accountId }),
+                account.email.caseInsensitiveCompare(email) != .orderedSame
+            else {
+                return false
+            }
+            var list: [SenderAddressInfo] = aliases[accountId] ?? []
+            let alias: SenderAddressInfo = SenderAddressInfo(email: email, displayName: displayName, isMain: false, isDefault: false)
+            if let index = list.firstIndex(where: { $0.email.caseInsensitiveCompare(email) == .orderedSame }) {
+                list[index] = alias
+            } else {
+                list.append(alias)
+            }
+            aliases[accountId] = list
+            return true
+        }
+    }
+
+    /// See `MailService.removeSenderAddress(accountId:email:)`.
+    ///
+    /// - Returns: Whether an alias was removed.
+    func removeSenderAddress(accountId: Int64, email: String) throws -> Bool {
+        record("removeSenderAddress") {
+            let before: Int = aliases[accountId]?.count ?? 0
+            aliases[accountId]?.removeAll { $0.email.caseInsensitiveCompare(email) == .orderedSame }
+            if defaultSenders[accountId]?.caseInsensitiveCompare(email) == .orderedSame {
+                defaultSenders[accountId] = nil
+            }
+            return (aliases[accountId]?.count ?? 0) < before
+        }
+    }
+
+    /// See `MailService.setDefaultSender(accountId:email:)`.
+    func setDefaultSender(accountId: Int64, email: String) throws {
+        record("setDefaultSender") { defaultSenders[accountId] = email }
     }
 
     /// See `MailService.updateAccount(accountId:displayName:signature:)`.
@@ -479,7 +560,10 @@ final class FakeMailService: MailService, @unchecked Sendable {
     ///
     /// - Returns: An action id or `nil`.
     func setStarred(mailboxId: Int64, messageId: UInt64, starred: Bool) throws -> Int64? {
-        record("setStarred") { changeFlag(messageId) { $0.isStarred = starred } read: { $0.isStarred } }
+        if let error = locked({ actionError }) {
+            throw error
+        }
+        return record("setStarred") { changeFlag(messageId) { $0.isStarred = starred } read: { $0.isStarred } }
     }
 
     /// See `MailService.archive(mailboxId:messageId:)`.
@@ -553,6 +637,91 @@ final class FakeMailService: MailService, @unchecked Sendable {
             return syncSummaries.removeValue(forKey: accountId)
                 ?? SyncSummary(sent: 0, sendFailures: 0, newMessages: 0, actionsApplied: 0, actionsRejected: 0, indexed: 0)
         }
+    }
+
+    /// See `MailService.deliver(accountId:secret:)`: records the call, marks
+    /// the account's queued outbox entries sent and reports them (plus any
+    /// scripted counts), throws a scripted error, and can be held open.
+    ///
+    /// - Returns: The summary.
+    func deliver(accountId: Int64, secret: String) throws -> DeliverySummary {
+        let gate: DispatchSemaphore? = locked {
+            deliverCalls.append(accountId)
+            deliveriesRunning[accountId, default: 0] += 1
+            maxConcurrentDeliveries[accountId] = max(maxConcurrentDeliveries[accountId] ?? 0, deliveriesRunning[accountId] ?? 0)
+            return deliverGates[accountId]
+        }
+        defer { locked { deliveriesRunning[accountId, default: 1] -= 1 } }
+        gate?.wait()
+        return try locked {
+            if let error = deliverErrors.removeValue(forKey: accountId) {
+                throw error
+            }
+            var sent: UInt32 = 0
+            for index in outboxEntries.indices where outboxEntries[index].account == accountId {
+                if case .queued = outboxEntries[index].entry.status {
+                    outboxEntries[index].entry.status = .sent
+                    sent += 1
+                }
+            }
+            outboxEntries.removeAll { entry in
+                if case .sent = entry.entry.status { return true }
+                return false
+            }
+            let scripted: DeliverySummary? = deliverSummaries.removeValue(forKey: accountId)
+            return DeliverySummary(
+                sent: sent + (scripted?.sent ?? 0), sendFailures: scripted?.sendFailures ?? 0,
+                actionsApplied: scripted?.actionsApplied ?? 0, actionsRejected: scripted?.actionsRejected ?? 0)
+        }
+    }
+
+    /// Script the next delivery of an account.
+    ///
+    /// - Parameters:
+    ///   - summary: Counts added to what the fake sends.
+    ///   - accountID: The account.
+    func setDeliverySummary(_ summary: DeliverySummary, for accountID: Int64) {
+        locked { deliverSummaries[accountID] = summary }
+    }
+
+    /// Make the next delivery of an account throw.
+    ///
+    /// - Parameters:
+    ///   - error: The error.
+    ///   - accountID: The account.
+    func failDelivery(with error: Error, for accountID: Int64) {
+        locked { deliverErrors[accountID] = error }
+    }
+
+    /// Hold the next deliveries of an account open until `releaseDelivery`.
+    ///
+    /// - Parameter accountID: The account.
+    func holdDelivery(for accountID: Int64) {
+        locked { deliverGates[accountID] = DispatchSemaphore(value: 0) }
+    }
+
+    /// Let a held delivery of an account finish.
+    ///
+    /// - Parameter accountID: The account.
+    func releaseDelivery(for accountID: Int64) {
+        let gate: DispatchSemaphore? = locked { deliverGates.removeValue(forKey: accountID) }
+        gate?.signal()
+    }
+
+    /// Deliveries of an account running now.
+    ///
+    /// - Parameter accountID: The account.
+    /// - Returns: The count.
+    func runningDeliveries(of accountID: Int64) -> Int {
+        locked { deliveriesRunning[accountID] ?? 0 }
+    }
+
+    /// The most deliveries of an account that ever ran at once.
+    ///
+    /// - Parameter accountID: The account.
+    /// - Returns: The count.
+    func mostConcurrentDeliveries(of accountID: Int64) -> Int {
+        locked { maxConcurrentDeliveries[accountID] ?? 0 }
     }
 
     /// Hold the next syncs of an account open (blocked off the main thread)
@@ -644,7 +813,7 @@ final class FakeMailService: MailService, @unchecked Sendable {
             }
             let cc: [String] = replyAll ? (detailsByID[messageId]?.cc.map(\.email) ?? ["carl@example.com"]) : []
             return DraftInfo(
-                accountId: accountList.first?.id ?? 1,
+            accountId: accountList.first?.id ?? 1, fromAddress: nil,
                 to: [row.fromEmail ?? ""],
                 cc: cc,
                 bcc: [],
@@ -668,7 +837,7 @@ final class FakeMailService: MailService, @unchecked Sendable {
                 throw ShideError.NotFound(message: "no message \(messageId)")
             }
             return DraftInfo(
-                accountId: accountList.first?.id ?? 1,
+            accountId: accountList.first?.id ?? 1, fromAddress: nil,
                 to: [],
                 cc: [],
                 bcc: [],
@@ -840,21 +1009,34 @@ final class FakeMailService: MailService, @unchecked Sendable {
     ///
     /// - Returns: One action id per message moved.
     func archiveThread(mailboxId: Int64, threadId: Int64) throws -> [Int64] {
-        try recordThrowing("archiveThread") { try moveThread(mailboxId: mailboxId, threadId: threadId) }
+        try recordThrowing("archiveThread") {
+            if let actionError {
+                throw actionError
+            }
+            return try moveThread(mailboxId: mailboxId, threadId: threadId)
+        }
     }
 
     /// See `MailService.trashThread(mailboxId:threadId:)`.
     ///
     /// - Returns: One action id per message moved.
     func trashThread(mailboxId: Int64, threadId: Int64) throws -> [Int64] {
-        try recordThrowing("trashThread") { try moveThread(mailboxId: mailboxId, threadId: threadId) }
+        try recordThrowing("trashThread") {
+            if let actionError {
+                throw actionError
+            }
+            return try moveThread(mailboxId: mailboxId, threadId: threadId)
+        }
     }
 
     /// See `MailService.setThreadRead(mailboxId:threadId:read:)`.
     ///
     /// - Returns: The ids of actions that changed something.
     func setThreadRead(mailboxId: Int64, threadId: Int64, read: Bool) throws -> [Int64] {
-        record("setThreadRead") {
+        if let error = locked({ actionError }) {
+            throw error
+        }
+        return record("setThreadRead") {
             threadIDs(in: mailboxId, threadId: threadId).compactMap { id in
                 changeFlag(id) { $0.isRead = read } read: { $0.isRead }
             }
@@ -913,6 +1095,13 @@ final class FakeMailService: MailService, @unchecked Sendable {
                     )
                 }
         }
+    }
+
+    /// Make archive, trash, star and read changes throw (or succeed again with `nil`).
+    ///
+    /// - Parameter error: The error.
+    func failActions(with error: Error?) {
+        locked { actionError = error }
     }
 
     /// See `MailService.draftForMessage(messageId:)`.
@@ -1069,7 +1258,7 @@ final class FakeMailService: MailService, @unchecked Sendable {
             accountList.append(
                 AccountInfo(
                     id: id, email: email, username: login, displayName: displayName, signature: "", canSync: true,
-                    auth: auth, usesLabels: email.hasSuffix("@gmail.com")))
+                    auth: auth, usesLabels: email.hasSuffix("@gmail.com"), addresses: []))
             return id
         }
     }
