@@ -8,8 +8,10 @@ import SwiftUI
 public enum Typography {
     /// Title: Semibold 17/22, tracking -0.2. The reading pane subject.
     public static let title: Font = .system(size: 17, weight: .semibold)
-    /// Headline: Semibold 13/18. Unread senders, the toolbar title.
+    /// Headline: Semibold 13/18. Read senders in the list, the toolbar title.
     public static let headline: Font = .system(size: 13, weight: .semibold)
+    /// Headline Bold: Bold 13/18. Unread senders in the list.
+    public static let headlineBold: Font = .system(size: 13, weight: .bold)
     /// Body Medium: Medium 13/18. Unread subjects, the selected sidebar item, buttons.
     public static let bodyMedium: Font = .system(size: 13, weight: .medium)
     /// Body: Regular 13/18. Default UI text.

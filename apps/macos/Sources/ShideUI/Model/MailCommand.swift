@@ -43,7 +43,7 @@ public enum MailCommand: CaseIterable, Equatable, Sendable {
     case openCommandPalette
     /// Add an account (onboarding).
     case addAccount
-    /// Open the selected conversation in a new tab (`Shift+O`, or Cmd-click a row).
+    /// Open the selected conversation in a new tab (`Shift+O`).
     case openInNewTab
     /// Close the shown mail tab (`Cmd+W`).
     case closeTab
@@ -53,6 +53,16 @@ public enum MailCommand: CaseIterable, Equatable, Sendable {
     case goToInbox
     /// Open the Activity window, or bring it to the front (`Option+Cmd+0`).
     case showActivity
+    /// Toggle the cursor row in or out of the selection (`x`).
+    case toggleSelection
+    /// Move the cursor down and extend the selection (`Shift+J`, `Shift+Down`).
+    case extendSelectionDown
+    /// Move the cursor up and extend the selection (`Shift+K`, `Shift+Up`).
+    case extendSelectionUp
+    /// Select every conversation of the list (`Cmd+A`).
+    case selectAll
+    /// Move the selected conversations to another mailbox (`v`).
+    case move
 
     /// The shortcut as shown to the user.
     public var shortcutLabel: String {
@@ -81,6 +91,11 @@ public enum MailCommand: CaseIterable, Equatable, Sendable {
         case .openConversation: return "O"
         case .goToInbox: return "G I"
         case .showActivity: return "⌥⌘0"
+        case .toggleSelection: return "X"
+        case .extendSelectionDown: return "⇧J"
+        case .extendSelectionUp: return "⇧K"
+        case .selectAll: return "⌘A"
+        case .move: return "V"
         }
     }
 }

@@ -295,7 +295,9 @@ final class OnboardingPaletteLiveTests: XCTestCase {
         let entries: [PaletteEntry] = model.paletteEntries()
         for command in MailCommand.allCases {
             XCTAssertFalse(command.title.isEmpty, "\(command)")
-            XCTAssertTrue(entries.contains { $0.action == .command(command) }, "\(command) is missing")
+            // Selection keys have no design in the palette.
+            XCTAssertEqual(
+                entries.contains { $0.action == .command(command) }, command.group != .selection, "\(command)")
             _ = command.icon
             _ = command.group
             _ = command.menuTitle

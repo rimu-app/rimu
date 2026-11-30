@@ -3,7 +3,9 @@ import SwiftUI
 
 /// One message in the list, after the Figma "Message row": 76 high, radius 8,
 /// padding 10/12, three lines 2 apart. Selected rows get bg/selected and a
-/// 2 pt accent bar on the left edge. A conversation of several messages shows
+/// 2 pt accent bar on the left edge. With several rows selected, rows in the
+/// selection have bg/selected without the bar ("In selection"); the cursor
+/// row keeps the bar, without fill when it was toggled out. A conversation of several messages shows
 /// a 12 pt disclosure chevron after its count; clicking it expands or
 /// collapses the conversation without selecting the row.
 struct MessageRowView: View {
@@ -11,6 +13,31 @@ struct MessageRowView: View {
     let row: MessageRow
     /// Whether this row is open in the reading pane.
     let isSelected: Bool
+    /// How the row shows multiple selection.
+    var selectionLook: SelectionLook?
+    /// Whether the row is a search result (Figma "Search result" 6:101: the
+    /// sender always Headline, the subject text/primary, the snippet text/secondary).
+    var isSearchResult: Bool = false
+
+    /// A row's part in multiple selection.
+    struct SelectionLook: Equatable {
+        /// Whether it is the cursor row.
+        let isCursor: Bool
+        /// Whether it is in the selection.
+        let inSelection: Bool
+        /// Whether any row is selected.
+        let selecting: Bool
+
+        /// Whether the row is filled with bg/selected.
+        var filled: Bool {
+            selecting ? inSelection : isCursor
+        }
+
+        /// Whether the row has the 2 pt accent bar (the cursor row).
+        var hasBar: Bool {
+            isCursor
+        }
+    }
     /// The account's position for its dot, or `nil` to hide the dot (one account).
     let accountIndex: Int?
     /// Whether the snippet line shows (Settings › Appearance); off makes the row shorter.
@@ -27,9 +54,10 @@ struct MessageRowView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             topLine
+            // Sender leads: the subject is Body, text/primary when unread, text/secondary when read.
             Text(MessageFormatting.subject(of: row))
-                .font(row.isRead ? Typography.body : Typography.bodyMedium)
-                .foregroundStyle(Palette.textPrimary)
+                .font(Typography.body)
+                .foregroundStyle(row.isRead && !isSearchResult ? Palette.textSecondary : Palette.textPrimary)
                 .lineLimit(1)
                 .frame(height: 18)
             if showsSnippet {
@@ -41,7 +69,7 @@ struct MessageRowView: View {
         .frame(maxWidth: .infinity, minHeight: Self.minimumHeight(showsSnippet: showsSnippet), alignment: .topLeading)
         .background(background, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
         .overlay(alignment: .leading) {
-            if isSelected {
+            if selectionLook?.hasBar ?? isSelected {
                 Rectangle().fill(Palette.accent).frame(width: 2)
             }
         }
@@ -63,7 +91,7 @@ struct MessageRowView: View {
 
     /// bg/selected when selected, bg/hover under the pointer.
     private var background: Color {
-        if isSelected {
+        if selectionLook?.filled ?? isSelected {
             return Palette.selected
         }
         return hovering ? Palette.hover : Color.clear
@@ -77,7 +105,7 @@ struct MessageRowView: View {
                 ZigzagMark()
             }
             Text(MessageFormatting.sender(of: row))
-                .font(row.isRead ? Typography.body : Typography.headline)
+                .font(row.isRead || isSearchResult ? Typography.headline : Typography.headlineBold)
                 .foregroundStyle(Palette.textPrimary)
                 .lineLimit(1)
                 .frame(height: 18)
@@ -124,7 +152,7 @@ struct MessageRowView: View {
         if row.snippet.isEmpty {
             Text(row.preview)
                 .font(Typography.callout)
-                .foregroundStyle(Palette.textSecondary)
+                .foregroundStyle(isSearchResult ? Palette.textSecondary : Palette.textTertiary)
                 .lineLimit(1)
                 .frame(height: 16)
         } else {

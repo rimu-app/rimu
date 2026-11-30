@@ -20,6 +20,7 @@ extension AppModel {
     ///
     /// - Parameter id: The list row.
     public func activate(_ id: UInt64) async {
+        clearSelection()
         if let row = list.rows.first(where: { $0.id == id }), isDraft(row) {
             list.select(id)
             if await reopenDraft(row) {
@@ -37,6 +38,7 @@ extension AppModel {
     ///   - rowID: The conversation's list row.
     ///   - messageID: The message.
     public func activateChild(row rowID: UInt64, message messageID: UInt64) async {
+        clearSelection()
         if let message = list.children(of: rowID).first(where: { $0.id == messageID }), isDraft(message) {
             list.selectChild(row: rowID, message: messageID)
             if await reopenDraft(message) {

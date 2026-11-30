@@ -19,6 +19,8 @@ public enum ShortcutCheck: Sendable {
     case tab(characters: String, key: TabKey)
     /// A compose window key (`ComposeKey.from`).
     case compose(keyCode: UInt16, characters: String, key: ComposeKey)
+    /// `Cmd+A` in the main window while nothing is typed (`KeyCommandMonitor.selectsAll`).
+    case selectAll
 }
 
 /// A row of the shortcut table: the action and its key caps.
@@ -81,6 +83,17 @@ public enum ShortcutTable {
                 ]),
             ShortcutRow(label: "Compose", keys: ["c"], checks: [.plain(characters: "c", command: .compose)]),
             ShortcutRow(label: "Star", keys: ["s"], checks: [.plain(characters: "s", command: .toggleStar)]),
+            ShortcutRow(label: "Select", keys: ["x"], checks: [.plain(characters: "x", command: .toggleSelection)]),
+            ShortcutRow(
+                label: "Extend selection", keys: ["⇧ j", "⇧ k"],
+                checks: [
+                    .plain(characters: "J", command: .extendSelectionDown), .plain(characters: "K", command: .extendSelectionUp),
+                ]),
+            ShortcutRow(label: "Select all", keys: ["⌘A"], checks: [.selectAll]),
+            ShortcutRow(label: "Move", keys: ["v"], checks: [.plain(characters: "v", command: .move)]),
+            ShortcutRow(
+                label: "Mark read / unread", keys: ["⇧ I", "⇧ U"],
+                checks: [.plain(characters: "I", command: .markRead), .plain(characters: "U", command: .markUnread)]),
             ShortcutRow(
                 label: "Undo", keys: ["z", "⌘Z"], checks: [.plain(characters: "z", command: .undo), .menu(.undo, "z")]),
         ]),
@@ -130,13 +143,36 @@ public enum ShortcutTable {
             return KeyCommandMonitor.tabKey(characters: characters, modifiers: [.command]) == key
         case .compose(let keyCode, let characters, let key):
             return ComposeKey.from(keyCode: keyCode, characters: characters, modifiers: [.command]) == key
+        case .selectAll:
+            return KeyCommandMonitor.selectsAll(characters: "a", modifiers: [.command], isTyping: false)
         }
     }
 }
 
 /// The keys the message list handles itself while it has focus: Up and Down
-/// move like `k` and `j`.
+/// move like `k` and `j`; with Shift they extend the selection.
 public enum MessageListKeys {
+    /// The command for a key the list receives, with or without Shift.
+    ///
+    /// - Parameters:
+    ///   - key: The key.
+    ///   - shift: Whether Shift is held.
+    /// - Returns: The command, or `nil`.
+    public static func command(for key: KeyEquivalent, shift: Bool) -> MailCommand? {
+        guard shift else {
+            return command(for: key)
+        }
+        switch key {
+        case .downArrow:
+            return .extendSelectionDown
+        case .upArrow:
+            return .extendSelectionUp
+        default:
+            // Deliberate fallback: every other key is left to the system.
+            return nil
+        }
+    }
+
     /// The command for a key the list receives.
     ///
     /// - Parameter key: The key.

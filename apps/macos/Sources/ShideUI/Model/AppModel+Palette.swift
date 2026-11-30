@@ -14,7 +14,7 @@ extension AppModel {
     ///
     /// - Returns: The entries in their natural order.
     public func paletteEntries() -> [PaletteEntry] {
-        var entries: [PaletteEntry] = MailCommand.allCases.map { command in
+        var entries: [PaletteEntry] = MailCommand.allCases.filter { $0.group != .selection }.map { command in
             PaletteEntry(
                 id: "command.\(command)",
                 title: command.title,
@@ -72,7 +72,7 @@ extension AppModel {
         switch command.group {
         case .message, .navigation, .writing:
             return .actions
-        case .app:
+        case .app, .selection:
             return .settings
         }
     }

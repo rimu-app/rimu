@@ -81,6 +81,9 @@ public struct MainWindow: View {
             }
         }
         .overlay {
+            if let picker = model.movePicker {
+                MovePickerView(model: model, picker: picker)
+            }
             if model.palette.isOpen {
                 CommandPaletteView(model: model)
             }
@@ -135,6 +138,8 @@ public struct MainWindow: View {
                 }
             if model.list.source == .outbox {
                 OutboxReadingPane(model: model)
+            } else if model.showsBulkView {
+                BulkSelectionPane(model: model)
             } else {
                 ReadingPaneView(model: model, reader: model.reader)
             }

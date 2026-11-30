@@ -285,6 +285,17 @@ public protocol MailService: AnyObject, Sendable {
     /// - Throws: `ShideError` on failure.
     func archiveThread(mailboxId: Int64, threadId: Int64) throws -> [Int64]
 
+    /// Move a whole conversation as seen in a mailbox to another mailbox of
+    /// the same account.
+    ///
+    /// - Parameters:
+    ///   - mailboxId: The mailbox it is seen in.
+    ///   - threadId: The conversation.
+    ///   - destinationId: The mailbox to move it to.
+    /// - Returns: One action id per message moved (empty when already there), for `undoAll`.
+    /// - Throws: `ShideError` for mailboxes of different accounts.
+    func moveThreadTo(mailboxId: Int64, threadId: Int64, destinationId: Int64) throws -> [Int64]
+
     /// Move a conversation as seen in a mailbox to Trash.
     ///
     /// - Parameters:

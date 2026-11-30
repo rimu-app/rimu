@@ -39,6 +39,8 @@ public final class MessageListModel {
     public private(set) var rows: [MessageRow] = []
     /// The selected row: a list row, or a child row of an expanded conversation.
     public private(set) var selection: ListItem?
+    /// The conversations selected beyond the cursor row (multiple selection).
+    public internal(set) var multi: ListSelection = ListSelection()
     /// The expanded conversations, by thread id (kept across reloads, not saved).
     public private(set) var expandedThreads: Set<Int64> = []
     /// The loaded messages of expanded conversations, by thread id, oldest first.
@@ -226,6 +228,7 @@ public final class MessageListModel {
         self.source = source
         rows = []
         selection = nil
+        multi.clear()
         expandedThreads = []
         childrenByThread = [:]
         reachedEnd = false
@@ -291,6 +294,7 @@ public final class MessageListModel {
                 return
             }
             rows = page.rows
+            multi.prune(rows.map(\.id))
             reachedEnd = page.rows.count < Int(limit)
             if let total = page.total {
                 searchTotal = total
@@ -311,6 +315,22 @@ public final class MessageListModel {
                 return
             }
             loadError = ErrorText.describe(error)
+        }
+    }
+
+    /// The selected conversations in list order.
+    public var selectedRows: [MessageRow] {
+        rows.filter { multi.contains($0.id) }
+    }
+
+    /// Load every remaining window (⌘A selects the whole list).
+    public func loadAll() async {
+        while !reachedEnd && loadError == nil {
+            let before: Int = rows.count
+            await loadMore()
+            if rows.count == before && !reachedEnd {
+                return
+            }
         }
     }
 
@@ -351,6 +371,7 @@ public final class MessageListModel {
         }
         let wasSelected: Bool = selectedID == id
         rows.remove(at: index)
+        multi.prune(rows.map(\.id))
         guard wasSelected else {
             return nil
         }

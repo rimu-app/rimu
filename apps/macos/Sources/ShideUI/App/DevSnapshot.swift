@@ -109,7 +109,9 @@ public enum DevSnapshot {
             if environment["SHIDE_SNAPSHOT_ACTIVITY"] == "1" {
                 await model?.perform(.showActivity)
             }
-            try? await Task.sleep(for: .seconds(settleSeconds))
+            // `SHIDE_SNAPSHOT_SETTLE` shortens the last wait, for example to catch
+            // the undo bar before its 5 s window closes.
+            try? await Task.sleep(for: .seconds(Double(environment["SHIDE_SNAPSHOT_SETTLE"] ?? "") ?? settleSeconds))
             saveWindow(to: directory.appendingPathComponent("2-after-keys.png"))
             await saveWebView(to: directory.appendingPathComponent("3-message-body.png"))
             saveOtherWindows(to: directory)

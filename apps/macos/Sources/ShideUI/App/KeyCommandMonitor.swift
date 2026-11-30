@@ -62,6 +62,10 @@ final class KeyCommandMonitor {
                     return threadKey(key)
                 }
                 let typing: Bool = window.firstResponder is NSTextView
+                if KeyCommandMonitor.selectsAll(characters: event.charactersIgnoringModifiers ?? "", modifiers: modifiers, isTyping: typing) {
+                    perform(.selectAll)
+                    return true
+                }
                 if typing {
                     guard let command: MailCommand = KeyCommandMonitor.command(for: event) else {
                         return false
@@ -183,6 +187,19 @@ final class KeyCommandMonitor {
             return nil
         }
         return .select(number)
+    }
+
+    /// Whether a key press is the list's Select All: `Cmd+A` while nothing
+    /// is being typed (in a text field `Cmd+A` keeps selecting its text).
+    ///
+    /// - Parameters:
+    ///   - characters: The characters ignoring modifiers.
+    ///   - modifiers: The device-independent modifier flags.
+    ///   - isTyping: Whether a text view has focus.
+    /// - Returns: `true` to select every conversation.
+    static func selectsAll(characters: String, modifiers: NSEvent.ModifierFlags, isTyping: Bool) -> Bool {
+        let others: NSEvent.ModifierFlags = modifiers.subtracting([.command, .numericPad, .function, .capsLock])
+        return !isTyping && modifiers.contains(.command) && others.isEmpty && characters.lowercased() == "a"
     }
 
     /// The thread key a press stands for: plain Right or Left arrow while

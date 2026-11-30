@@ -387,6 +387,13 @@ public final class ShideMailService: MailService {
         try core.setDefaultSender(accountId: accountId, email: email)
     }
 
+    /// Forwards to `Shide.moveThreadTo(mailboxId:threadId:destinationId:)`.
+    ///
+    /// - Returns: The action ids.
+    public func moveThreadTo(mailboxId: Int64, threadId: Int64, destinationId: Int64) throws -> [Int64] {
+        try core.moveThreadTo(mailboxId: mailboxId, threadId: threadId, destinationId: destinationId)
+    }
+
     /// Forwards to `Shide.waitingOutbox()`.
     ///
     /// - Returns: The entries.

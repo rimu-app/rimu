@@ -12,13 +12,14 @@ final class KeyboardAndSetupTests: XCTestCase {
         let expected: [(String, MailCommand)] = [
             ("j", .next), ("k", .previous), ("e", .archive), ("#", .trash), ("s", .toggleStar),
             ("U", .markUnread), ("I", .markRead), ("/", .focusSearch), ("\u{1B}", .clearSearch),
+            ("x", .toggleSelection), ("J", .extendSelectionDown), ("K", .extendSelectionUp), ("v", .move),
         ]
         for (characters, command) in expected {
             XCTAssertEqual(KeyboardMap.command(characters: characters, hasCommandLikeModifier: false), command)
         }
         XCTAssertNil(KeyboardMap.command(characters: "j", hasCommandLikeModifier: true))
         XCTAssertNil(KeyboardMap.command(characters: "u", hasCommandLikeModifier: false), "plain u is not Shift+U")
-        XCTAssertNil(KeyboardMap.command(characters: "x", hasCommandLikeModifier: false))
+        XCTAssertNil(KeyboardMap.command(characters: "q", hasCommandLikeModifier: false))
     }
 
     /// Every command has a shortcut label and a defined mailbox requirement.

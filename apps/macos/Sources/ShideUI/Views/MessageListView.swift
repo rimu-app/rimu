@@ -77,6 +77,10 @@ struct MessageListView: View {
                             MessageRowView(
                                 row: row,
                                 isSelected: model.list.selection == .conversation(row.id),
+                                selectionLook: MessageRowView.SelectionLook(
+                                    isCursor: model.list.selection == .conversation(row.id), inSelection: model.list.multi.contains(row.id),
+                                    selecting: !model.list.multi.isEmpty),
+                                isSearchResult: model.list.isSearch,
                                 accountIndex: showDots ? accountIndex(of: row) : nil,
                                 showsSnippet: model.appearance.showsSnippets,
                                 isExpanded: model.list.hasChildren(row) ? expanded : nil,
@@ -89,9 +93,12 @@ struct MessageListView: View {
                             .onTapGesture {
                                 focus.wrappedValue = .list
                                 let id: UInt64 = row.id
-                                // Cmd-click opens the message in a new tab.
-                                if NSEvent.modifierFlags.contains(.command) {
-                                    Task { await model.openInNewTab(id) }
+                                // ⌘-click toggles the row in the selection; ⇧-click selects a range.
+                                let flags: NSEvent.ModifierFlags = NSEvent.modifierFlags
+                                if flags.contains(.command) {
+                                    Task { await model.toggleSelection(id) }
+                                } else if flags.contains(.shift) {
+                                    Task { await model.selectRange(to: id) }
                                 } else {
                                     Task { await model.activate(id) }
                                 }
@@ -122,7 +129,7 @@ struct MessageListView: View {
             .focusEffectDisabled()
             .focused(focus, equals: .list)
             .onKeyPress(keys: [.downArrow, .upArrow]) { press in
-                guard let command = MessageListKeys.command(for: press.key) else {
+                guard let command = MessageListKeys.command(for: press.key, shift: press.modifiers.contains(.shift)) else {
                     return .ignored
                 }
                 Task { await model.perform(command) }
@@ -160,7 +167,12 @@ struct MessageListView: View {
                 focus.wrappedValue = .list
                 let rowID: UInt64 = row.id
                 let messageID: UInt64 = message.id
-                Task { await model.activateChild(row: rowID, message: messageID) }
+                // A child row cannot be multi-selected: ⌘-click selects its conversation.
+                if NSEvent.modifierFlags.contains(.command) {
+                    Task { await model.toggleSelection(rowID) }
+                } else {
+                    Task { await model.activateChild(row: rowID, message: messageID) }
+                }
             }
         }
     }

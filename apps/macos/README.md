@@ -260,8 +260,9 @@ For layout checks without a person at the Mac, `SHIDE_SNAPSHOT_DIR=/tmp/shots
 SHIDE_SNAPSHOT_KEYS=jc swift run Shide` photographs the window, types the keys
 (`j` opens the first message, `c` opens compose; `↓`/`↑` type the arrow keys
 and `⌘` holds Command for the next key, as in `⌘2`), photographs every window
-again and quits. `SHIDE_SNAPSHOT_APPEARANCE=dark` (or `light`) forces the
-appearance. To photograph the empty states without touching your mail, point
+again and quits. `SHIDE_SNAPSHOT_SETTLE=1` shortens the wait after the keys
+(seconds; 6 by default), for example to catch the undo bar.
+`SHIDE_SNAPSHOT_APPEARANCE=dark` (or `light`) forces the appearance. To photograph the empty states without touching your mail, point
 `SHIDE_DATA` at an empty temporary directory.
 
 ## Layout
@@ -350,8 +351,9 @@ or the arrow keys move through them.
 
 ### Tabs
 
-Tab 1 is always the mailbox (list and reading pane). `Shift+O` or a
-Cmd-click on a row opens its conversation in a new tab; opening any row of a
+Tab 1 is always the mailbox (list and reading pane). `Shift+O` opens the
+selected conversation in a new tab (Cmd-click now selects, see Multiple
+selection); opening any row of a
 conversation that already has a tab shows that tab. A mail tab is the same
 reading pane over its own reader, without the list and with 200 pt at the
 sides: thread header, earlier messages collapsed, the first unread (or the
@@ -387,11 +389,44 @@ its conversation as for the conversation row; `r` and `a` reply to the
 expanded message. Left collapses the conversation (from a child it selects the
 conversation row). Search results and local drafts stay single rows.
 
+### Multiple selection
+
+In a mailbox, a smart mailbox or search results (not the Outbox or Drafts),
+Cmd-click toggles a conversation (a child row's Cmd-click selects its
+conversation), Shift-click selects the range from the cursor, `x` toggles the
+cursor row, `Shift+J`/`Shift+K` and Shift+Down/Up extend or shrink from the
+anchor, and `Cmd+A` selects every conversation (loading the rest of the list
+first). Esc clears and keeps the cursor; a plain click, `j`/`k`, changing
+mailbox, searching or reloading also clear it. A selected row has the
+bg/selected fill without the bar; the cursor keeps its bar (and its fill only
+while selected). With two or more selected the reading pane shows
+"N conversations selected", the bulk buttons (Archive `e`, Delete `#`,
+Move `v`, Mark read `Shift+I` or Mark unread `Shift+U` when all are read,
+Star `s` or Unstar when all are starred) and an "esc clear" hint; the mail
+keys act on the whole selection. Each bulk action is one undo (`undoAll` over
+every action id) and one Activity row ("Archived 3 conversations", "Moved 3
+conversations to Trash", "Moved 3 conversations to Invoices", "Marked 3 as
+read", "Starred 3", singular forms for one); delivery is scheduled once per
+account. A partial failure keeps what succeeded (undoable) and shows the
+"<Command> failed: …" notice. After archive, delete or move the selection
+clears and the cursor goes to the row after the last removed one.
+
+`v` opens the Move picker (also for the single cursor conversation, "Move 1
+conversation to…"): a 560 pt card in the palette's place with the account
+name, then Inbox, the archive, the labels ("Parent / Child"), Spam and Trash,
+without the rows' current mailbox, fuzzy-filtered as you type; Up/Down,
+Return to move, Esc to close. Across two accounts Move is shown at 40% and
+`v` does nothing. The bridge call is `moveThreadTo`.
+
 ### Reading
 
 Mailbox and smart-mailbox lists show conversations: one row per thread (its
 newest message), with the number of messages before the attachment marker
-when there are several. Search results stay per message. Opening a
+when there are several. The sender leads a row: Headline Bold when unread,
+Headline when read; the subject is Body in text/primary (unread) or
+text/secondary (read); the preview is Callout text/tertiary. Search results
+keep their own look (sender Headline, subject text/primary, snippet
+text/secondary). Search results stay per message. Opening a
 conversation lists it oldest first in one card. It expands the message it
 was opened on (a search hit, a message row), else every unread message, else
 the newest; the others are one-line rows ("You" for your own). When more than
@@ -567,7 +602,11 @@ reads "Offline · N waiting to send". `SHIDE_SNAPSHOT_OUTBOX=normal` (or
 | `n` / `p` | Next / previous message in the conversation |
 | `o` | Open the selected conversation (the first row when none is selected) |
 | `g` then `i` | Go to All inboxes (the second key within a second) |
-| `Shift+O` | Open the selected conversation in a new tab (also `Cmd`-click) |
+| `Shift+O` | Open the selected conversation in a new tab |
+| `x` / `Cmd`-click | Select or deselect a conversation |
+| `Shift+J` / `Shift+K` (Shift+Down / Up) | Extend or shrink the selection (also Shift-click for a range) |
+| `Cmd+A` | Select all conversations in the list |
+| `v` | Move to a mailbox of the same account |
 | `Cmd+1` … `Cmd+8` / `Cmd+9` | Show the mailbox tab or a mail tab / the last tab |
 | `Cmd+W` | Close the mail tab (on the mailbox tab: close the window) |
 | `e` | Archive |
@@ -576,7 +615,7 @@ reads "Offline · N waiting to send". `SHIDE_SNAPSHOT_OUTBOX=normal` (or
 | `Shift+U` / `Shift+I` | Mark unread / read |
 | `/` | Search |
 | Arrow Down | From the search field to the results |
-| `Esc` | Clear the search; close a compose window |
+| `Esc` | Clear the selection or the search; close a compose window |
 | `c` | New message (also `Cmd+N`) |
 | `r` / `a` | Reply / reply all |
 | `f` | Forward |

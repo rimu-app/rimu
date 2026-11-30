@@ -61,6 +61,6 @@ extension AppModel {
     /// Whether the main window's single-key shortcuts are off: while the
     /// command palette or the All tabs menu is open (they take the keys).
     public var suspendsWindowShortcuts: Bool {
-        palette.isOpen || tabs.isMenuOpen
+        palette.isOpen || tabs.isMenuOpen || movePicker != nil
     }
 }

@@ -1137,6 +1137,38 @@ final class FakeMailService: MailService, @unchecked Sendable {
         }
     }
 
+    /// See `MailService.moveThreadTo(mailboxId:threadId:destinationId:)`:
+    /// moves the thread's messages from one mailbox to the other (same
+    /// account only); undo moves them back.
+    ///
+    /// - Returns: One action id per message moved.
+    func moveThreadTo(mailboxId: Int64, threadId: Int64, destinationId: Int64) throws -> [Int64] {
+        try recordThrowing("moveThreadTo") {
+            let account: (Int64) -> Int64? = { id in
+                self.mailboxList.first { $0.value.contains { $0.id == id } }?.key
+            }
+            guard account(mailboxId) == account(destinationId) else {
+                throw ShideError.Invalid(message: "mailboxes of different accounts")
+            }
+            guard mailboxId != destinationId else {
+                return []
+            }
+            return threadIDs(in: mailboxId, threadId: threadId).map { messageID in
+                let index: Int = contents[mailboxId]?.firstIndex(of: messageID) ?? 0
+                contents[mailboxId]?.remove(at: index)
+                contents[destinationId, default: []].insert(messageID, at: 0)
+                let actionID: Int64 = nextActionID
+                nextActionID += 1
+                undoActions[actionID] = { [unowned self] in
+                    contents[destinationId]?.removeAll { $0 == messageID }
+                    let count: Int = contents[mailboxId]?.count ?? 0
+                    contents[mailboxId]?.insert(messageID, at: min(index, count))
+                }
+                return actionID
+            }
+        }
+    }
+
     /// See `MailService.trashThread(mailboxId:threadId:)`.
     ///
     /// - Returns: One action id per message moved.
@@ -1211,7 +1243,10 @@ final class FakeMailService: MailService, @unchecked Sendable {
                         to: saved.draft.to,
                         subject: saved.draft.subject,
                         preview: String(saved.draft.markdown.prefix(40)),
-                        updatedAt: saved.updatedAt
+                        updatedAt: saved.updatedAt,
+                        inReplyTo: saved.draft.inReplyTo,
+                        // Unlocked lookup: `record` already holds the lock.
+                        replyThreadId: saved.draft.inReplyTo.flatMap { messagesByID[$0]?.threadId }
                     )
                 }
         }

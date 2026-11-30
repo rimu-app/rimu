@@ -55,6 +55,8 @@ public final class AppModel {
     public let palette: PaletteModel
     /// The account being added or fixed, while the onboarding window is open.
     public internal(set) var onboarding: OnboardingModel?
+    /// The Move picker, while it is open.
+    public internal(set) var movePicker: MovePickerModel?
     /// Bumped each time the Activity window should open or come to the front.
     public internal(set) var activityWindowRequest: Int = 0
     /// The Activity log.
@@ -374,6 +376,14 @@ public final class AppModel {
         if list.source == .outbox, await performInOutbox(command) {
             return
         }
+        if command == .clearSearch, !list.multi.isEmpty {
+            // Esc clears the selection first; the cursor row stays.
+            clearSelection()
+            return
+        }
+        if let targets = bulkTargets, await performBulk(command, on: targets) {
+            return
+        }
         if Self.actsThroughMailbox(command), let row = actionRow, row.mailboxId == nil {
             notice = Self.noMailboxForActions
             return
@@ -381,9 +391,11 @@ public final class AppModel {
         switch command {
         case .next:
             guard tabs.active == nil else { return }
+            clearSelection()
             await step(by: 1)
         case .previous:
             guard tabs.active == nil else { return }
+            clearSelection()
             await step(by: -1)
         case .archive:
             await move(
@@ -446,6 +458,20 @@ public final class AppModel {
             await goToInbox()
         case .showActivity:
             activityWindowRequest += 1
+        case .toggleSelection:
+            if let cursor = list.selectedID {
+                await toggleSelection(cursor)
+            }
+        case .extendSelectionDown:
+            await extendSelection(by: 1)
+        case .extendSelectionUp:
+            await extendSelection(by: -1)
+        case .selectAll:
+            await selectAllConversations()
+        case .move:
+            if let row = actionRow, tabs.active == nil {
+                openMovePicker(for: [row])
+            }
         }
     }
 
@@ -459,7 +485,8 @@ public final class AppModel {
             return true
         case .next, .previous, .focusSearch, .clearSearch, .undo, .sync, .compose, .reply, .replyAll, .forward,
             .nextInThread, .previousInThread, .openCommandPalette, .addAccount, .openInNewTab, .closeTab,
-            .openConversation, .goToInbox, .showActivity:
+            .openConversation, .goToInbox, .showActivity, .toggleSelection, .extendSelectionDown, .extendSelectionUp,
+            .selectAll, .move:
             return false
         }
     }
@@ -527,6 +554,10 @@ public final class AppModel {
             return sidebar.accounts.isEmpty ? "Add an account first" : nil
         case .showActivity:
             return nil
+        case .toggleSelection, .extendSelectionDown, .extendSelectionUp, .selectAll:
+            return selectionAllowed ? nil : "Not in this list"
+        case .move:
+            return actionRow == nil ? "Open a message first" : nil
         }
     }
 

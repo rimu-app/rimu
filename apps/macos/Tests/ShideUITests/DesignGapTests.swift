@@ -203,7 +203,8 @@ final class DesignGapTests: XCTestCase {
                 "Next / previous conversation", "Expand / collapse conversation", "Next / previous message", "Open conversation",
                 "Open in a new tab", "Switch tab", "Close tab", "Go to Inbox", "Search", "From search to results",
                 "Command palette",
-                "Archive", "Delete", "Reply / reply all / forward", "Compose", "Star", "Undo",
+                "Archive", "Delete", "Reply / reply all / forward", "Compose", "Star", "Select", "Extend selection",
+                "Select all", "Move", "Mark read / unread", "Undo",
                 "Send", "Preview", "Zen mode",
             ])
         XCTAssertEqual(groups[0].rows[0].keys, ["j", "k", "↓", "↑"])
@@ -212,6 +213,16 @@ final class DesignGapTests: XCTestCase {
         XCTAssertEqual(groups[0].rows[5].keys, ["⌘1–9"])
         XCTAssertEqual(groups[0].rows[7].keys, ["g", "i"])
         XCTAssertEqual(groups[1].rows.last?.keys, ["z", "⌘Z"])
+        XCTAssertEqual(
+            groups[1].rows.dropFirst(5).dropLast().map(\.keys),
+            [["x"], ["⇧ j", "⇧ k"], ["⌘A"], ["v"], ["⇧ I", "⇧ U"]])
+        XCTAssertTrue(KeyCommandMonitor.selectsAll(characters: "a", modifiers: [.command], isTyping: false))
+        XCTAssertFalse(KeyCommandMonitor.selectsAll(characters: "a", modifiers: [.command], isTyping: true), "text fields keep ⌘A")
+        for key in ["x", "v", "J", "K", "z"] {
+            XCTAssertNil(KeyCommandMonitor.command(characters: key, modifiers: [], isTyping: true), "typing keeps \(key)")
+        }
+        XCTAssertEqual(MessageListKeys.command(for: .downArrow, shift: true), .extendSelectionDown)
+        XCTAssertEqual(MessageListKeys.command(for: .upArrow, shift: true), .extendSelectionUp)
         XCTAssertEqual(groups[2].rows.map(\.keys), [["⌘ Enter"], ["⌘ P"], ["⌘ ."]])
         for row in groups.flatMap(\.rows) {
             XCTAssertTrue(ShortcutTable.isBound(row), row.label)

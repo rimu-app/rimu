@@ -10,6 +10,8 @@ public enum CommandGroupKind: String, CaseIterable, Sendable {
     case writing
     /// The app itself (palette "Settings").
     case app
+    /// Multiple selection in the list: keys only, in no menu and not in the palette (no design).
+    case selection
 }
 
 extension MailCommand {
@@ -40,6 +42,10 @@ extension MailCommand {
         case .openConversation: return "Open Conversation"
         case .goToInbox: return "Go to Inbox"
         case .showActivity: return "Show Activity"
+        case .toggleSelection: return "Select"
+        case .extendSelectionDown, .extendSelectionUp: return "Extend selection"
+        case .selectAll: return "Select all"
+        case .move: return "Move"
         }
     }
 
@@ -68,6 +74,8 @@ extension MailCommand {
         case .openConversation: return .mail
         case .goToInbox: return .inbox
         case .showActivity: return .refresh
+        case .toggleSelection, .extendSelectionDown, .extendSelectionUp, .selectAll: return .check
+        case .move: return .folder
         }
     }
 
@@ -83,6 +91,8 @@ extension MailCommand {
             return .writing
         case .openCommandPalette, .addAccount, .showActivity:
             return .app
+        case .toggleSelection, .extendSelectionDown, .extendSelectionUp, .selectAll, .move:
+            return .selection
         }
     }
 
@@ -98,6 +108,10 @@ extension MailCommand {
         case .compose: return KeyboardShortcut("n", modifiers: .command)
         case .openCommandPalette: return KeyboardShortcut("k", modifiers: .command)
         case .showActivity: return KeyboardShortcut("0", modifiers: [.option, .command])
+        case .toggleSelection, .extendSelectionDown, .extendSelectionUp, .move: return nil
+        // ⌘A is taken by the main window's key monitor only while nothing is
+        // being typed, so Select All keeps working in text fields.
+        case .selectAll: return nil
         case .next, .previous, .archive, .trash, .toggleStar, .markUnread, .markRead, .focusSearch, .clearSearch,
             .reply, .replyAll, .forward, .nextInThread, .previousInThread, .addAccount, .openInNewTab,
             .closeTab, .openConversation, .goToInbox:
