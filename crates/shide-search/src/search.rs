@@ -55,6 +55,8 @@ pub enum SortOrder {
     Relevance,
     /// Newest first.
     Date,
+    /// Oldest first.
+    DateAscending,
 }
 
 /// Why a hit was returned.
@@ -223,8 +225,12 @@ impl SearchIndex {
         if opts.mode != SearchMode::Semantic || !pq.has_text() {
             if let Some((q, _)) = &built {
                 let k = (want * 3 + 50).min(2000);
-                let by_date = opts.sort == SortOrder::Date || !pq.has_text();
-                lexical = self.top_docs(&searcher, &**q, k, by_date, allow)?;
+                let order = match opts.sort {
+                    SortOrder::Relevance if pq.has_text() => None,
+                    SortOrder::Relevance | SortOrder::Date => Some(Order::Desc),
+                    SortOrder::DateAscending => Some(Order::Asc),
+                };
+                lexical = self.top_docs(&searcher, &**q, k, order, allow)?;
                 lexical_total = collect(&searcher, &**q, Count, allow)?;
             }
         }
@@ -257,6 +263,7 @@ impl SearchIndex {
         let mut ranked: Vec<(DocId, Candidate)> = fused.into_iter().collect();
         match opts.sort {
             SortOrder::Date => ranked.sort_by_key(|c| (std::cmp::Reverse(c.1.date), std::cmp::Reverse(c.0))),
+            SortOrder::DateAscending => ranked.sort_by_key(|c| (c.1.date, c.0)),
             SortOrder::Relevance if !pq.has_text() => {
                 ranked.sort_by_key(|c| (std::cmp::Reverse(c.1.date), std::cmp::Reverse(c.0)))
             }
@@ -273,8 +280,8 @@ impl SearchIndex {
         Ok(SearchResults { total, hits, took_ms: started.elapsed().as_millis() as u64 })
     }
 
-    /// Top `k` allowed documents for `q`, by score or (with `by_date`) newest
-    /// first.
+    /// Top `k` allowed documents for `q`: by score, or by date in the given
+    /// order (`Desc` newest first, `Asc` oldest first).
     ///
     /// Returns them with their doc ids and dates.
     fn top_docs(
@@ -282,16 +289,17 @@ impl SearchIndex {
         searcher: &Searcher,
         q: &dyn Query,
         k: usize,
-        by_date: bool,
+        by_date: Option<Order>,
         allow: Option<&Arc<DocSet>>,
     ) -> Result<Vec<Retrieved>> {
-        let addrs: Vec<(f32, DocAddress)> = if by_date {
-            collect(searcher, q, TopDocs::with_limit(k).order_by_fast_field::<i64>(DATE_FIELD, Order::Desc), allow)?
-                .into_iter()
-                .map(|(_, a)| (0.0, a))
-                .collect()
-        } else {
-            collect(searcher, q, TopDocs::with_limit(k).order_by_score(), allow)?
+        let addrs: Vec<(f32, DocAddress)> = match by_date {
+            Some(order) => {
+                collect(searcher, q, TopDocs::with_limit(k).order_by_fast_field::<i64>(DATE_FIELD, order), allow)?
+                    .into_iter()
+                    .map(|(_, a)| (0.0, a))
+                    .collect()
+            }
+            None => collect(searcher, q, TopDocs::with_limit(k).order_by_score(), allow)?,
         };
         self.with_ids(searcher, addrs)
     }

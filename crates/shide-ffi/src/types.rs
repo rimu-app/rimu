@@ -623,6 +623,17 @@ pub struct DeliverySummary {
     pub actions_rejected: u32,
 }
 
+/// The order of search results.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum SearchSort {
+    /// Best match first (the default).
+    Relevance,
+    /// Newest first.
+    NewestFirst,
+    /// Oldest first.
+    OldestFirst,
+}
+
 /// How much mail is kept on this device.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
 pub struct StorageStats {

@@ -22,7 +22,7 @@ pub mod semantic;
 pub mod snippet;
 
 pub use index::SearchIndex;
-pub use query::{parse_query, Flag, ParsedQuery, StateFilter};
+pub use query::{parse_query, parse_query_at, DayClock, Flag, ParsedQuery, StateFilter};
 pub use search::{Hit, MatchKind, SearchMode, SearchOptions, SearchResults, Semantic, SortOrder};
 pub use semantic::embed_missing;
 pub use snippet::Fragment;

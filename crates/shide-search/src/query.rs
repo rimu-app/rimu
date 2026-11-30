@@ -282,6 +282,40 @@ fn tokenize(input: &str) -> Vec<Token> {
 /// Returns the [`ParsedQuery`], with state operators in
 /// [`ParsedQuery::state_filters`].
 pub fn parse_query(input: &str) -> ParsedQuery {
+    parse_query_at(input, DayClock::utc_now())
+}
+
+/// What "today" means for relative dates (`after:today`, `before:7d`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DayClock {
+    /// The current time, Unix seconds.
+    pub now: i64,
+    /// The user's offset from UTC in seconds (east is positive), so that
+    /// "today" starts at their local midnight.
+    pub utc_offset: i32,
+}
+
+impl DayClock {
+    /// The system clock, with days starting at UTC midnight.
+    pub fn utc_now() -> Self {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |elapsed| elapsed.as_secs() as i64);
+        Self { now, utc_offset: 0 }
+    }
+
+    /// Unix seconds at which the user's current day started.
+    fn start_of_today(&self) -> i64 {
+        let offset = i64::from(self.utc_offset);
+        (self.now + offset).div_euclid(86_400) * 86_400 - offset
+    }
+}
+
+/// Parse a query string, resolving relative dates against a given day.
+///
+/// As [`parse_query`], with the clock that decides what `today`,
+/// `yesterday` and `7d` mean.
+pub fn parse_query_at(input: &str, clock: DayClock) -> ParsedQuery {
     let mut q = ParsedQuery::default();
     let tokens = tokenize(input);
     let mut pending_or = false;
@@ -295,7 +329,7 @@ pub fn parse_query(input: &str) -> ParsedQuery {
             Some(p) => match TextField::from_prefix(p) {
                 Some(field) => Some(TextTerm { field, text: tok.value.clone(), phrase: tok.quoted }),
                 None => {
-                    if apply_filter(&mut q.filters, &mut q.state_filters, p, &tok.value, tok.negated) {
+                    if apply_filter(&mut q.filters, &mut q.state_filters, p, &tok.value, tok.negated, clock) {
                         None
                     } else {
                         // Unknown operator, e.g. a URL `https://x`: plain text.
@@ -339,28 +373,35 @@ pub fn parse_query(input: &str) -> ParsedQuery {
 /// filter operator or its value is invalid (it is then treated as text). The
 /// operator is arbitrary user text, so the final arm is a deliberate fallback
 /// for an open domain.
-fn apply_filter(filters: &mut Filters, state: &mut Vec<StateFilter>, prefix: &str, value: &str, negated: bool) -> bool {
+fn apply_filter(
+    filters: &mut Filters,
+    state: &mut Vec<StateFilter>,
+    prefix: &str,
+    value: &str,
+    negated: bool,
+    clock: DayClock,
+) -> bool {
     let lower = value.to_lowercase();
     match prefix {
         "has" if matches!(lower.as_str(), "attachment" | "attachments" | "att") => {
             filters.has_attachment = Some(!negated);
             true
         }
-        "after" | "since" => match parse_date_range(value) {
+        "after" | "since" => match parse_date_value(value, clock) {
             Some((start, _)) => {
                 filters.after = Some(start);
                 true
             }
             None => false,
         },
-        "before" | "until" => match parse_date_range(value) {
+        "before" | "until" => match parse_date_value(value, clock) {
             Some((start, _)) => {
                 filters.before = Some(start);
                 true
             }
             None => false,
         },
-        "date" | "on" => match parse_date_range(value) {
+        "date" | "on" => match parse_date_value(value, clock) {
             Some((start, end)) => {
                 filters.after = Some(start);
                 filters.before = Some(end);
@@ -392,6 +433,28 @@ fn apply_filter(filters: &mut Filters, state: &mut Vec<StateFilter>, prefix: &st
             true
         }
         _ => false,
+    }
+}
+
+/// Parse a date operator's value: a relative day or an absolute date.
+///
+/// Relative forms, resolved in the user's time zone: `today`, `yesterday`,
+/// and `Nd` for the day N days ago (`7d`, `30d`). Otherwise as
+/// [`parse_date_range`]. Returns the half-open interval `[start, end)` of
+/// that day (or month, or year) in Unix seconds, or `None`.
+pub fn parse_date_value(value: &str, clock: DayClock) -> Option<(i64, i64)> {
+    let lower = value.trim().to_lowercase();
+    let days_ago = match lower.as_str() {
+        "today" => Some(0),
+        "yesterday" => Some(1),
+        other => other.strip_suffix('d').and_then(|n| n.parse::<i64>().ok()).filter(|n| (0..=36_500).contains(n)),
+    };
+    match days_ago {
+        Some(days) => {
+            let start = clock.start_of_today() - days * 86_400;
+            Some((start, start + 86_400))
+        }
+        None => parse_date_range(value),
     }
 }
 
@@ -450,6 +513,28 @@ mod tests {
     }
 
     /// Plain words become required any-field terms.
+    #[test]
+    fn relative_dates_follow_the_users_day() {
+        // 2026-11-30 02:30 UTC is still 29 November in New York (UTC-5) and already 30 November in Singapore (UTC+8).
+        let now = 1_796_005_800;
+        let singapore = DayClock { now, utc_offset: 8 * 3600 };
+        let new_york = DayClock { now, utc_offset: -5 * 3600 };
+        let day = 86_400;
+        let sg_today = 1_795_968_000; // 2026-11-30T00:00+08:00
+        assert_eq!(parse_date_value("today", singapore), Some((sg_today, sg_today + day)));
+        assert_eq!(parse_date_value("Yesterday", singapore), Some((sg_today - day, sg_today)));
+        assert_eq!(parse_date_value("7d", singapore), Some((sg_today - 7 * day, sg_today - 6 * day)));
+        let ny_today = 1_795_928_400; // 2026-11-29T00:00-05:00
+        assert_eq!(parse_date_value("today", new_york), Some((ny_today, ny_today + day)));
+        assert_eq!(parse_date_value("2026-11", singapore), parse_date_range("2026-11"));
+        assert_eq!(parse_date_value("soon", singapore), None);
+        assert_eq!(parse_date_value("-3d", singapore), None);
+
+        let q = parse_query_at("invoice after:7d before:today", singapore);
+        assert_eq!((q.filters.after, q.filters.before), (Some(sg_today - 7 * day), Some(sg_today)));
+        assert_eq!(q.free_text(), "invoice");
+    }
+
     #[test]
     fn plain_words_are_required_any_field_terms() {
         let q = parse_query("invoice  anna");

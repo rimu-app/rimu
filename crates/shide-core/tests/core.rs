@@ -611,3 +611,31 @@ fn a_waiting_message_can_be_viewed_retried_and_taken_back_as_a_draft() {
     assert!(core.outgoing_view(id).unwrap().is_none());
     assert!(!core.store().retry_outgoing(id).unwrap());
 }
+
+#[test]
+fn search_results_can_be_ordered_by_date_and_filtered_by_relative_days() {
+    use shide_core::{DayClock, SortOrder};
+    let (_dir, core, inbox, ..) = fixture();
+    for (uid, id, date) in [
+        (90, "d1", "Sat, 28 Nov 2026 09:00:00 +0000"),
+        (91, "d2", "Sun, 29 Nov 2026 09:00:00 +0000"),
+        (92, "d3", "Mon, 30 Nov 2026 01:00:00 +0000"),
+    ] {
+        let mail = format!(
+            "Message-ID: <{id}@x>\r\nFrom: anna@example.com\r\nSubject: Report {id}\r\nDate: {date}\r\n\r\nQuarterly report.\r\n"
+        );
+        core.ingest(&at(inbox, uid, Flags::default()), mail.as_bytes()).unwrap();
+    }
+    while core.index_pending(10).unwrap() > 0 {}
+    // 2026-11-30 02:30 UTC, for a user in UTC+8 (their day started at 16:00 UTC on the 29th).
+    let clock = DayClock { now: 1_796_005_800, utc_offset: 8 * 3600 };
+    let subjects = |query: &str, sort: SortOrder| -> Vec<String> {
+        core.search_sorted(query, sort, clock, 10, 0).unwrap().rows.into_iter().map(|r| r.summary.subject).collect()
+    };
+    assert_eq!(subjects("quarterly", SortOrder::Date), ["Report d3", "Report d2", "Report d1"]);
+    assert_eq!(subjects("quarterly", SortOrder::DateAscending), ["Report d1", "Report d2", "Report d3"]);
+    assert_eq!(subjects("quarterly", SortOrder::Relevance).len(), 3);
+    assert_eq!(subjects("quarterly after:today", SortOrder::Date), ["Report d3"]);
+    assert_eq!(subjects("quarterly after:yesterday before:today", SortOrder::Date), ["Report d2"]);
+    assert_eq!(subjects("quarterly after:2d", SortOrder::DateAscending), ["Report d1", "Report d2", "Report d3"]);
+}

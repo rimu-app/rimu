@@ -21,7 +21,8 @@ use std::time::Instant;
 use shide_embed::{Embedder, VectorStore};
 use shide_extract::{extract_text, Limits};
 use shide_model::DocId;
-use shide_search::{embed_missing, parse_query, Fragment, SearchIndex};
+use shide_search::{embed_missing, parse_query_at, Fragment, SearchIndex, SearchOptions};
+pub use shide_search::{DayClock, SortOrder};
 use shide_store::{AddressSuggestion, Ingested, Location, MessageSummary, Store};
 
 pub use actions::DEFAULT_UNDO_WINDOW;
@@ -243,12 +244,30 @@ impl Core {
     /// meaning are fused into the ranking. Returns one page of results, best
     /// first.
     pub fn search(&self, query: &str, limit: usize, offset: usize) -> Result<SearchPage> {
-        let parsed = parse_query(query);
+        self.search_sorted(query, SortOrder::Relevance, DayClock::utc_now(), limit, offset)
+    }
+
+    /// Search with a chosen order and the user's day for relative dates.
+    ///
+    /// Inputs: as [`Core::search`], plus the order (relevance, newest first
+    /// or oldest first; a date order returns one flat list that includes the
+    /// matches by meaning) and the clock that decides what `after:today`,
+    /// `before:yesterday` and `after:7d` mean. Returns one page of results.
+    pub fn search_sorted(
+        &self,
+        query: &str,
+        sort: SortOrder,
+        clock: DayClock,
+        limit: usize,
+        offset: usize,
+    ) -> Result<SearchPage> {
+        let parsed = parse_query_at(query, clock);
         let allow = filters::allow_list(&self.store, &parsed.state_filters)?;
         let vectors =
             self.semantic.as_ref().map(|s| (s, s.vectors.lock().unwrap_or_else(|poisoned| poisoned.into_inner())));
         let semantic = vectors.as_ref().map(|(s, guard)| (s.embedder.as_ref(), &**guard));
-        let results = self.index.search(&parsed, allow.as_ref(), semantic, limit, offset).map_err(CoreError::Search)?;
+        let options = SearchOptions { sort, limit, offset, ..SearchOptions::default() };
+        let results = self.index.search_with(&parsed, allow.as_ref(), semantic, &options).map_err(CoreError::Search)?;
         drop(vectors);
 
         let ids: Vec<DocId> = results.hits.iter().map(|hit| hit.doc_id).collect();

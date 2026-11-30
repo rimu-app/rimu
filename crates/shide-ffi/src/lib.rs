@@ -29,7 +29,7 @@ pub use error::ShideError;
 pub use types::{
     AccountInfo, AttachmentFile, AttachmentInfo, AuthMethod, CoreEvent, DeliverySummary, DraftEntry, DraftFile,
     DraftInfo, InlineImage, MailboxInfo, MailboxKind, MessageDetailsInfo, MessageRow, OutboxEntry, OutboxStatus,
-    OutgoingMessage, Person, RenderedBody, SearchResults, SenderAddressInfo, ServerInfo, SmartMailbox,
+    OutgoingMessage, Person, RenderedBody, SearchResults, SearchSort, SenderAddressInfo, ServerInfo, SmartMailbox,
     SmartMailboxInfo, SnippetPart, StorageStats, SyncSummary,
 };
 
@@ -482,7 +482,31 @@ impl Shide {
     ///
     /// Inputs: the query, the number of rows to skip and the number to return.
     pub fn search(&self, query: String, offset: u32, limit: u32) -> Result<SearchResults> {
-        let page = self.core.search(&query, limit as usize, offset as usize)?;
+        self.search_sorted(query, SearchSort::Relevance, 0, offset, limit)
+    }
+
+    /// Search with a chosen order.
+    ///
+    /// Inputs: the query, the order, the user's offset from UTC in seconds
+    /// (east positive; it decides what `after:today`, `before:yesterday` and
+    /// `after:7d` mean), the number of rows to skip and the number to return.
+    /// With a date order the result is one flat list that includes the
+    /// matches by meaning.
+    pub fn search_sorted(
+        &self,
+        query: String,
+        sort: SearchSort,
+        utc_offset_seconds: i32,
+        offset: u32,
+        limit: u32,
+    ) -> Result<SearchResults> {
+        let order = match sort {
+            SearchSort::Relevance => shide_core::SortOrder::Relevance,
+            SearchSort::NewestFirst => shide_core::SortOrder::Date,
+            SearchSort::OldestFirst => shide_core::SortOrder::DateAscending,
+        };
+        let clock = shide_core::DayClock { now: unix_now(), utc_offset: utc_offset_seconds };
+        let page = self.core.search_sorted(&query, order, clock, limit as usize, offset as usize)?;
         let mut rows = Vec::with_capacity(page.rows.len());
         for hit in page.rows {
             let mailbox_id = self.core.default_mailbox(hit.summary.doc_id)?.map(|m| m.0);
