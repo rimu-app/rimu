@@ -10,6 +10,7 @@ shide-model.workspace = true
 blake3.workspace = true
 thiserror.workspace = true
 rusqlite = { version = "0.43", features = ["bundled"] }
+zstd = "0.14"
 
 [dev-dependencies]
 tempfile.workspace = true

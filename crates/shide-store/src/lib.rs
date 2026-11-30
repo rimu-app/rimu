@@ -22,7 +22,7 @@ mod types;
 
 pub use actions::{Action, ActionId, ActionKind};
 pub use addresses::AddressSuggestion;
-pub use blobs::ContentHash;
+pub use blobs::{CompressionPass, ContentHash};
 pub use conversations::{Conversation, Scope};
 pub use db::Store;
 pub use drafts::{DraftAttachment, DraftContent, DraftId, DraftSummary, DraftUpload};

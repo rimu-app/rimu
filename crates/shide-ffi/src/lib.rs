@@ -164,8 +164,10 @@ impl Shide {
             .enable_all()
             .build()
             .map_err(|e| ShideError::Storage { message: format!("could not start the network runtime: {e}") })?;
+        let core = Arc::new(core);
+        compress_in_background(Arc::clone(&core));
         Ok(Arc::new(Self {
-            core: Arc::new(core),
+            core,
             observer: Arc::new(Mutex::new(None)),
             pushes: Mutex::new(HashMap::new()),
             google_tokens: Mutex::new(HashMap::new()),
@@ -813,6 +815,31 @@ impl Shide {
     /// Inputs: the mailbox, the message and the role. Returns the action id.
     fn move_to(&self, mailbox_id: i64, message_id: u64, role: MailboxRole) -> Result<i64> {
         Ok(self.core.move_to_role(MailboxId(mailbox_id), message_id, role, DEFAULT_UNDO_WINDOW)?.0)
+    }
+}
+
+/// Files converted per step of the background compression pass.
+const COMPRESSION_BATCH: usize = 50;
+
+/// Compress raw message files stored before compression, on a background thread.
+///
+/// Input: the core. Works through the store in small batches with a short
+/// pause between them, so reading mail and syncing are not held up, and
+/// stops when nothing plain is left or on the first error (the next launch
+/// continues; every file is readable in either form meanwhile).
+fn compress_in_background(core: Arc<Core>) {
+    let spawned = std::thread::Builder::new().name("shide-compress".to_string()).spawn(move || loop {
+        match core.store().compress_stored_messages(COMPRESSION_BATCH) {
+            Ok(pass) if pass.more => std::thread::sleep(Duration::from_millis(20)),
+            Ok(_) => return,
+            Err(error) => {
+                tracing::warn!("compressing stored messages stopped: {error}");
+                return;
+            }
+        }
+    });
+    if let Err(error) = spawned {
+        tracing::warn!("could not start compressing stored messages: {error}");
     }
 }
 

@@ -195,6 +195,15 @@ impl Store {
         })
     }
 
+    /// Convert raw message files stored before compression to compressed ones.
+    ///
+    /// Input: the most files to convert in this call. Safe to run while the
+    /// store is in use and to interrupt; see [`crate::blobs::BlobStore::compress_plain`].
+    /// Returns how many were converted and whether more may remain.
+    pub fn compress_stored_messages(&self, limit: usize) -> Result<crate::CompressionPass> {
+        self.blobs.compress_plain(limit)
+    }
+
     /// Delete every message that no longer has a copy in any mailbox.
     ///
     /// Removes the rows, empty threads and the raw files. Returns the ids of

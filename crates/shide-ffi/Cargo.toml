@@ -13,6 +13,7 @@ name = "uniffi-bindgen"
 path = "src/bin/uniffi-bindgen.rs"
 
 [dependencies]
+tracing.workspace = true
 shide-core.workspace = true
 shide-store.workspace = true
 shide-sync.workspace = true
