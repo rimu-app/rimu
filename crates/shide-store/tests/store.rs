@@ -359,3 +359,15 @@ fn remote_sender_rules_are_kept_by_address() {
     assert!(!store.forget_remote_sender("anna@example.com").unwrap());
     assert!(!store.is_remote_sender("anna@example.com").unwrap());
 }
+
+#[test]
+fn message_counts_report_stored_and_unindexed() {
+    let (_dir, store, inbox, _) = fixture();
+    assert_eq!(store.message_counts().unwrap(), (0, 0));
+    store.ingest(&at(inbox, 1), b"raw a", &parsed("a@x", &[], "First", 100)).unwrap();
+    store.ingest(&at(inbox, 2), b"raw b", &parsed("b@x", &[], "Second", 200)).unwrap();
+    assert_eq!(store.message_counts().unwrap(), (2, 2));
+    let ids = store.unindexed(1).unwrap();
+    store.mark_indexed(&ids).unwrap();
+    assert_eq!(store.message_counts().unwrap(), (2, 1));
+}

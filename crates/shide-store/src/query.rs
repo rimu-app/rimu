@@ -319,6 +319,17 @@ impl Store {
         })
     }
 
+    /// How many messages are stored, and how many still wait for the keyword index.
+    ///
+    /// Returns `(stored, waiting)`.
+    pub fn message_counts(&self) -> Result<(u64, u64)> {
+        self.read(|conn| {
+            Ok(conn.query_row("SELECT COUNT(*), COALESCE(SUM(indexed = 0), 0) FROM message", [], |row| {
+                Ok((row.get::<_, i64>(0)? as u64, row.get::<_, i64>(1)? as u64))
+            })?)
+        })
+    }
+
     /// Messages waiting for keyword indexing, oldest id first.
     ///
     /// Input: the maximum number of ids. Returns the ids.

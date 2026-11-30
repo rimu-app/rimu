@@ -535,6 +535,17 @@ pub enum CoreEvent {
     },
 }
 
+/// How much mail is kept on this device.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+pub struct StorageStats {
+    /// Messages stored.
+    pub messages: u64,
+    /// Stored messages still waiting for the search index.
+    pub unindexed: u64,
+    /// Bytes on disk of the message store and the search index together.
+    pub bytes: u64,
+}
+
 /// What one sync round did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
 pub struct SyncSummary {

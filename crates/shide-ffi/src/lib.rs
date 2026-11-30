@@ -29,7 +29,7 @@ pub use error::ShideError;
 pub use types::{
     AccountInfo, AttachmentFile, AttachmentInfo, AuthMethod, CoreEvent, DraftEntry, DraftFile, DraftInfo, InlineImage,
     MailboxInfo, MailboxKind, MessageDetailsInfo, MessageRow, OutboxEntry, OutboxStatus, Person, RenderedBody,
-    SearchResults, ServerInfo, SmartMailbox, SmartMailboxInfo, SnippetPart, SyncSummary,
+    SearchResults, ServerInfo, SmartMailbox, SmartMailboxInfo, SnippetPart, StorageStats, SyncSummary,
 };
 
 uniffi::setup_scaffolding!();
@@ -441,6 +441,14 @@ impl Shide {
         Ok(self.core.render_message(message_id, allow_remote)?.into())
     }
 
+    /// How much mail is kept on this device: message counts and the size on
+    /// disk of the store and the search index. Walks the data directory, so
+    /// call it off the main thread.
+    pub fn storage_stats(&self) -> Result<StorageStats> {
+        let (messages, unindexed) = self.core.store().message_counts()?;
+        Ok(StorageStats { messages, unindexed, bytes: directory_size(&self.data_dir) })
+    }
+
     /// The senders whose remote content always loads, by address.
     pub fn remote_senders(&self) -> Result<Vec<String>> {
         Ok(self.core.store().remote_senders()?)
@@ -816,6 +824,24 @@ impl Shide {
     fn move_to(&self, mailbox_id: i64, message_id: u64, role: MailboxRole) -> Result<i64> {
         Ok(self.core.move_to_role(MailboxId(mailbox_id), message_id, role, DEFAULT_UNDO_WINDOW)?.0)
     }
+}
+
+/// The total size of the files under a directory, in bytes.
+///
+/// Input: the directory. Entries that cannot be read (for example a file
+/// deleted meanwhile) count as zero; symbolic links are not followed.
+fn directory_size(dir: &Path) -> u64 {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return 0;
+    };
+    entries
+        .flatten()
+        .map(|entry| match entry.file_type() {
+            Ok(kind) if kind.is_dir() => directory_size(&entry.path()),
+            Ok(kind) if kind.is_file() => entry.metadata().map_or(0, |meta| meta.len()),
+            Ok(_) | Err(_) => 0,
+        })
+        .sum()
 }
 
 /// Files converted per step of the background compression pass.
