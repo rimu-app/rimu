@@ -4,13 +4,17 @@ import SwiftUI
 /// thread's card: 41 high with its 1 pt bottom border/subtle, bg/window,
 /// padding 9/16, 8 apart; up to three 22 pt avatars of the most recent
 /// distinct senders overlapping by 6 (bg/inset with a 2 pt bg/window ring,
-/// initials Medium 7.5625 text/secondary), "N earlier messages" (Callout,
+/// initials Medium 7.5625 text/secondary; the senders' colours while sender
+/// avatars are on), "N earlier messages" (Callout,
 /// text/secondary, filling), the date range (Caption, text/tertiary) and a
 /// 14 pt chevron-down (text/tertiary). A click, or Return while it has the
 /// keyboard, shows the folded messages.
 struct OlderMessagesRow: View {
     /// What it says.
     let summary: FoldedMessagesSummary
+    /// Whether the avatars have the senders' colours (sender avatars on;
+    /// initials only at 22, as in "Avatars · colours").
+    var coloredAvatars: Bool = false
     /// Shows the folded messages.
     let onUnfold: () -> Void
 
@@ -19,12 +23,9 @@ struct OlderMessagesRow: View {
         Button(action: onUnfold) {
             HStack(spacing: 8) {
                 HStack(spacing: -6) {
-                    ForEach(Array(summary.avatarInitials.enumerated()), id: \.offset) { _, initials in
-                        Text(initials)
-                            .font(.system(size: 7.5625, weight: .medium))
-                            .foregroundStyle(Palette.textSecondary)
-                            .frame(width: 22, height: 22)
-                            .background(Palette.inset, in: Circle())
+                    ForEach(Array(zip(summary.avatarInitials, summary.avatarSenders).enumerated()), id: \.offset) {
+                        _, pair in
+                        SenderAvatar(sender: pair.1, size: 22, style: coloredAvatars ? .colored : .plain(pair.0))
                             .overlay(Circle().strokeBorder(Palette.window, lineWidth: 2))
                     }
                 }

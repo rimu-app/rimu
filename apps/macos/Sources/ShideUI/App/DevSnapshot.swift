@@ -47,6 +47,10 @@ import WebKit
 /// `SHIDE_SNAPSHOT_QUICK_REPLY=<state>` puts the open conversation's quick
 /// reply into a Figma "Quick reply · states" state after the keys (see
 /// `QuickReplySnapshotSample.State`: `no-recipients`, `save-failed`, `discard`, …).
+/// `SHIDE_SNAPSHOT_LOGOS=<directory>` stores the logo files there
+/// (`<domain>.svg`, `.png`, `.ico`, …) in the data directory's logo cache
+/// before the first picture (use it on a copy only; see `LogoSnapshotSample`),
+/// so the list can show logos without the network.
 @MainActor
 public enum DevSnapshot {
     /// Seconds to wait for launch, sync and rendering before each picture.
@@ -72,6 +76,9 @@ public enum DevSnapshot {
         NSApp.appearance = appearance(named: environment["SHIDE_SNAPSHOT_APPEARANCE"])
         Task { @MainActor in
             try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            if let logos = environment["SHIDE_SNAPSHOT_LOGOS"] {
+                await LogoSnapshotSample.seed(from: logos)
+            }
             try? await Task.sleep(for: .seconds(settleSeconds))
             saveWindow(to: directory.appendingPathComponent("1-launch.png"))
             if let sender = environment["SHIDE_SNAPSHOT_ALWAYS_SENDER"], let service = model?.service {

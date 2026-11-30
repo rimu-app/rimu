@@ -5,6 +5,7 @@
 //! sockets: it asks for rows and bodies, issues actions, and triggers sync.
 
 mod error;
+mod logos;
 mod types;
 
 use std::collections::HashMap;
@@ -26,6 +27,7 @@ use shide_sync::{
 use tokio::sync::Notify;
 
 pub use error::ShideError;
+pub use logos::{sender_logo_domain, SenderLogo, SenderLogoSource, SenderLogoState};
 pub use types::{
     AccountInfo, AttachmentFile, AttachmentInfo, AuthMethod, CoreEvent, DeliverySummary, DraftEntry, DraftFile,
     DraftInfo, InlineImage, MailboxInfo, MailboxKind, MessageDetailsInfo, MessageRow, OutboxEntry, OutboxStatus,
@@ -143,6 +145,8 @@ pub struct Shide {
     data_dir: PathBuf,
     /// Runtime that drives network work during [`Shide::sync`].
     runtime: tokio::runtime::Runtime,
+    /// Sender logo lookups and their cache policy.
+    logos: logos::SenderLogos,
 }
 
 #[uniffi::export]
@@ -176,6 +180,7 @@ impl Shide {
             google_tokens: Mutex::new(HashMap::new()),
             data_dir: dir.to_path_buf(),
             runtime,
+            logos: logos::sender_logos(),
         }))
     }
 
@@ -525,13 +530,16 @@ impl Shide {
     }
 
     /// How much mail is kept on this device: message counts and the size on
-    /// disk of the store and the search indexes (not the embedding model).
-    /// Walks those directories, so call it off the main thread.
+    /// disk of the store and the search indexes, without the embedding model
+    /// and without the cached sender logos (which share the store's database
+    /// file; their image bytes are subtracted). Walks those directories, so
+    /// call it off the main thread. Returns the statistics or a storage error.
     pub fn storage_stats(&self) -> Result<StorageStats> {
         let (messages, unindexed) = self.core.store().message_counts()?;
         // The mail itself: the store, the keyword index and the vectors. The
         // downloaded embedding model is not mail and is left out.
-        let bytes = MAIL_DIRS.iter().map(|name| directory_size(&self.data_dir.join(name))).sum();
+        let on_disk: u64 = MAIL_DIRS.iter().map(|name| directory_size(&self.data_dir.join(name))).sum();
+        let bytes = on_disk.saturating_sub(self.core.store().sender_logo_bytes()?);
         Ok(StorageStats { messages, unindexed, bytes })
     }
 

@@ -30,6 +30,7 @@ shide-core       facade: commands, queries, change events, wiring
    |-- shide-embed    embedding model + vector store
    |-- shide-extract  attachment text (PDF, OOXML, ODF, RTF, HTML)
    |-- shide-render   HTML sanitizer, content policy, Markdown to HTML
+   |-- shide-logo     sender avatars: BIMI and favicon lookup, cached
 shide-model      plain shared types, no I/O
 shide-cli        headless `shide` binary: add account, sync, search (dev tool)
 ```
@@ -60,6 +61,7 @@ The UI never opens a socket, the database, or a message file. It calls
 | HTML to text | Own | 170 lines, only feeds the index and snippets. | `html2text` |
 | Secrets | `keyring` 4, `v1` API (Keychain on macOS, Secret Service on Linux) | One API for both platforms. Only the CLI links it today; the core takes the password as an argument, so the app can use the platform keychain directly. | Storing secrets in the database |
 | OAuth2 | Own PKCE + loopback redirect, HTTP via `ureq` 3 | Two requests (code exchange, refresh) for two providers. | `oauth2` crate + `reqwest` (large tree for two POSTs) |
+| Sender logos | Own DNS TXT client over UDP (`shide-logo`), HTTPS via `ureq` 3 | One question type (TXT) and one HTTPS GET per hop; about 250 tested lines of DNS beat a resolver framework, and `ureq` is already used for OAuth. | `hickory-resolver` (large async tree for one TXT query), `reqwest` (large tree, follows redirects itself) |
 | Hashing | `blake3` | Content addresses and document ids. | sha2 |
 | Errors, logs | `thiserror` in libraries, `anyhow` only in the CLI; `tracing` | Typed errors cross the FFI as Swift enums. | |
 
@@ -94,6 +96,9 @@ SQLite holds metadata only; bodies stay in the raw files.
 - `address`: people seen in mail, with how often the user wrote to them and
   heard from them and when last. Recipient suggestions rank by those counts
   (sent weighs four times received), halved every 180 days of silence.
+- `sender_logo`: company logos for sender avatars by lookup domain (image
+  bytes, type, source), and misses with the time they were looked up. See
+  "Sender logos".
 - `message.indexed` and `message.embedded` mark what the search indexes have
   already taken in, so indexing resumes after a crash.
 - A message whose last copy was expunged is deleted only at the end of a sync
@@ -172,6 +177,61 @@ While remote content is blocked, the same pass replaces every other remote
 `<img>` with a placeholder box (`.shide-blocked` in the base stylesheet): the
 declared pixel size when both dimensions are declared, otherwise full width
 and 48 px, captioned `<file name> · blocked from <host>`. WebKitGTK honours the same CSP on Linux.
+
+## Sender logos
+
+A sender at a company domain is shown with that company's logo; people get
+initials. `crates/shide-logo` does the lookup, the store caches it, and the
+bridge exposes `sender_logo_domain`, `sender_logo` (cache only),
+`fetch_sender_logo` and `store_sender_logo` (seeding for development and
+snapshots).
+
+- Initials and their colour are drawn by the app, not the core: the first
+  letters of the first and last words of the display name (else the first
+  letter of the address), on one of eight colours picked by FNV-1a (32-bit)
+  of the trimmed, lower-cased address modulo 8 (blue, teal, green, amber,
+  coral, pink, violet, slate). Another platform should use the same rule.
+- What is looked up: only the domain of the sender's address, never the
+  address. Personal mail providers (Gmail, iCloud, Outlook, Yahoo, Proton,
+  GMX, Yandex, Mail.ru and others, listed once in
+  `crates/shide-logo/src/providers.rs`) are never looked up, nor IP literals
+  or invalid names. International names are converted to ASCII first.
+- Order: the sender's domain is first reduced to its organisational domain
+  (the last two labels, or three under a country suffix like `co.uk`; not
+  the Public Suffix List). Subdomains are never looked up, so a sender
+  cannot use a different subdomain per recipient to learn who displayed
+  their mail. For that domain the BIMI record `default._bimi.<domain>`
+  (TXT) is read; its `l=` SVG is fetched when it names an `https:` URL (an
+  empty `l=` means the domain declines). The logo's VMC certificate (`a=`)
+  is not checked. Without a BIMI logo, `https://<domain>/favicon.ico` is
+  fetched. The app
+  can ask to skip BIMI when it cannot draw the SVG. The home page's
+  `<link rel="icon">` is not looked up: parsing arbitrary HTML is not small
+  or safe enough for an avatar.
+- What leaves the machine: a DNS TXT query for `default._bimi.<domain>` to
+  the nameservers in `/etc/resolv.conf` (own UDP client: random query id,
+  answers checked against id and question, 5 s per lookup), and HTTPS GETs
+  to the BIMI URL's host and to `<domain>`. Requests carry a generic user
+  agent (`Mozilla/5.0 (compatible)`), `Accept: image/*`, no cookies, no
+  `Referer`, no credentials, no proxy, nothing about the user.
+- When: only when the app shows a sender from a non-personal domain, the
+  setting is on, and the cache has nothing or an old result. Concurrent
+  requests for one domain run one lookup.
+- Limits: `https:` only, default port, host names only (no IP literals); at
+  most 3 redirects, each `https:`; 5 s per request; 512 KiB per image; a 2xx
+  with an image type (`image/svg+xml` with an `<svg` tag in the first KiB
+  for BIMI; ICO, PNG, SVG, GIF, JPEG, WebP for favicons). Before each
+  request the host is resolved and refused if any address is loopback,
+  private, carrier-grade NAT, link-local, unique-local, multicast, reserved,
+  or an IPv6 form embedding such an IPv4 address. Gap: `ureq` resolves the
+  name again to connect, so DNS rebinding is not prevented; the exposure is
+  an unauthenticated GET whose reply is only used as an image.
+- Cache: the `sender_logo` table. A logo is refreshed after 30 days (the old
+  one is shown meanwhile), a miss is retried after 7 days. An HTTP failure
+  counts as a miss; a DNS failure on the first query counts as offline and
+  caches nothing. Rows are not purged when an account is removed (they
+  describe domains, not mail) and their bytes are left out of
+  `storageStats`.
 
 ## Bridge
 

@@ -1,6 +1,7 @@
 //! The error type Swift sees.
 
 use shide_core::CoreError;
+use shide_logo::LogoError;
 use shide_store::StoreError;
 use shide_sync::SyncError;
 
@@ -82,6 +83,16 @@ impl From<SyncError> for ShideError {
             | SyncError::Timeout { .. }
             | SyncError::Smtp(_)
             | SyncError::Protocol(_) => ShideError::Network { message },
+        }
+    }
+}
+
+impl From<LogoError> for ShideError {
+    /// Group a sender logo error.
+    fn from(e: LogoError) -> Self {
+        match e {
+            LogoError::Invalid(message) => ShideError::Invalid { message },
+            LogoError::Store(store) => store.into(),
         }
     }
 }

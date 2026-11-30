@@ -62,7 +62,10 @@ struct ReadingPaneView: View {
             let anchorID: UInt64? = messages.first { $0.isExpanded }?.id
             pane(row, count: all.count) {
                 if !reader.foldedIDs.isEmpty {
-                    OlderMessagesRow(summary: FoldedMessagesSummary(folded: reader.foldedMessages)) {
+                    OlderMessagesRow(
+                        summary: FoldedMessagesSummary(folded: reader.foldedMessages),
+                        coloredAvatars: model.appearance.showsSenderAvatars
+                    ) {
                         unfold(keeping: anchorID)
                     }
                 }
@@ -85,7 +88,10 @@ struct ReadingPaneView: View {
                                 Task { await model.toggleMessage(id) }
                             }
                         } else {
-                            CollapsedMessageRow(message: message.message, ownAddresses: model.ownAddresses) {
+                            CollapsedMessageRow(
+                                message: message.message, ownAddresses: model.ownAddresses,
+                                coloredAvatar: model.appearance.showsSenderAvatars
+                            ) {
                                 let id: UInt64 = message.id
                                 Task { await model.expandMessage(id) }
                             }
@@ -352,6 +358,9 @@ struct CollapsedMessageRow: View {
     let message: MessageRow
     /// The user's addresses, lower-cased (their messages read "You").
     var ownAddresses: Set<String> = []
+    /// Whether the avatar has the sender's colour (sender avatars on; the
+    /// 24 pt avatar shows initials only, no logo: the frame shows none at 24).
+    var coloredAvatar: Bool = false
     /// Expands it.
     let onExpand: () -> Void
 
@@ -359,11 +368,14 @@ struct CollapsedMessageRow: View {
     var body: some View {
         Button(action: onExpand) {
             HStack(spacing: 10) {
-                Text(MessageFromRow.initials(of: MessageFormatting.sender(of: message, ownAddresses: ownAddresses)))
-                    .font(.system(size: 8.25, weight: .medium))
-                    .foregroundStyle(Palette.textSecondary)
-                    .frame(width: 24, height: 24)
-                    .background(Palette.inset, in: Circle())
+                SenderAvatar(
+                    sender: AvatarSender(
+                        name: message.fromName, email: message.fromEmail,
+                        isOwn: message.fromEmail.map { ownAddresses.contains($0.lowercased()) } ?? false),
+                    size: 24,
+                    style: coloredAvatar
+                        ? .colored
+                        : .plain(MessageFromRow.initials(of: MessageFormatting.sender(of: message, ownAddresses: ownAddresses))))
                 Text(MessageFormatting.sender(of: message, ownAddresses: ownAddresses))
                     .font(Typography.bodyMedium)
                     .foregroundStyle(Palette.textPrimary)

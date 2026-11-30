@@ -223,7 +223,7 @@ Notifications and Remote content.
 - Appearance: Theme (System, Light, Dark; applies at once and at launch,
   unless `SHIDE_SNAPSHOT_APPEARANCE` forces one), "Show snippets in the list"
   (off: rows without the snippet line) and "Group by day" (off: no day
-  headers).
+  headers) and "Sender avatars" (on by default; see Sender avatars).
 - Notifications: "Message previews" (off: "New message from <sender>"
   only), "Unread count in the dock", and on/off per account: the only place
   for these switches. When macOS does not allow Shide's notifications, a
@@ -267,6 +267,7 @@ directory first (use a copy). `SHIDE_SNAPSHOT_UNREAD=1` marks
 the list's first conversation unread in the data directory before the keys
 (use a copy), to photograph a long thread with every message expanded. To photograph the empty states without touching your mail, point
 `SHIDE_DATA` at an empty temporary directory.
+`SHIDE_SNAPSHOT_LOGOS=<directory>` seeds sender logos (see Sender avatars).
 `SHIDE_SNAPSHOT_QUICK_REPLY=<state>` puts the open conversation's quick reply
 into a Figma "Quick reply · states" state after the keys: `no-recipients`,
 `save-failed`, `discard`, `mode-menu`, `markers`, `markers-compose`,
@@ -281,13 +282,13 @@ saved).
 | `Sources/shide_ffiFFI`, `Sources/ShideCore` | Generated UniFFI bindings (git-ignored; `./build-core.sh`) |
 | `Sources/Shide/ShideApp.swift` | The `@main` app: the main window (hidden title bar), one compose window per draft (`WindowGroup(for: UUID.self)`), menu commands |
 | `Sources/ShideUI/App` | Launch (open the core), root view, main window layout, key monitor, window reader, traffic-light placement, menu commands, app delegate, `DevSnapshot` |
-| `Sources/ShideUI/Model` | `MailService` (the bridge behind a protocol) and `ShideMailService`; `@MainActor @Observable` models: `AppModel` (+ `AppModel+Compose`, `AppModel+Attachments`), `SidebarModel` (+ `AccountExpansionStore`), `MessageListModel`, `ReaderModel` (+ `RemoteContentNote`), `TabsModel` and `MailTab` (+ `AppModel+Tabs`), `UndoModel`, `SyncCoordinator`, `OutboxModel`, `ComposeCenter`, `ComposeModel` (+ `ComposeModel+Drafts`, `ComposeModel+Attachments`), `RecipientSuggester`, `OnboardingModel` (+ `OnboardingModel+Google`), `PaletteModel`, `PushCoordinator`, `SyncProgress`, `NewMailNotifier`, `NotificationSettings`, `BadgeController` (+ `AppModel+Live`, `AppModel+Palette`, `AppModel+Notifications`); `AppEnvironment`, `MailNotifications`, `CoreEventRelay`, `Deadline`, `ComposeDraft`, `InlineImages`, `AddressList`, `RecipientTokens`, `AttachmentSession`, `RiskyFileTypes`, `SecretStore`, `SystemKeychain`, `DataDirectory`, `SyncStatus`, `MailCommand`, `KeyboardMap`, `MailboxOrdering` |
-| `Sources/ShideUI/Views` | Sidebar (account rows, items, section headers, status line), toolbar and search field, tab bar, message list and rows, reading pane, also used by mail tabs (thread header, From row, recipients, attachments, quick reply), undo bar, keycaps, icon buttons, empty states |
+| `Sources/ShideUI/Model` | `MailService` (the bridge behind a protocol) and `ShideMailService`; `@MainActor @Observable` models: `AppModel` (+ `AppModel+Compose`, `AppModel+Attachments`), `SidebarModel` (+ `AccountExpansionStore`), `MessageListModel`, `ReaderModel` (+ `RemoteContentNote`), `TabsModel` and `MailTab` (+ `AppModel+Tabs`), `UndoModel`, `SyncCoordinator`, `OutboxModel`, `ComposeCenter`, `ComposeModel` (+ `ComposeModel+Drafts`, `ComposeModel+Attachments`), `RecipientSuggester`, `OnboardingModel` (+ `OnboardingModel+Google`), `PaletteModel`, `PushCoordinator`, `SyncProgress`, `NewMailNotifier`, `NotificationSettings`, `BadgeController` (+ `AppModel+Live`, `AppModel+Palette`, `AppModel+Notifications`); `AppEnvironment`, `MailNotifications`, `CoreEventRelay`, `Deadline`, `ComposeDraft`, `InlineImages`, `SenderLogoStore`, `LogoDecoder`, `AvatarInitials`, `AddressList`, `RecipientTokens`, `AttachmentSession`, `RiskyFileTypes`, `SecretStore`, `SystemKeychain`, `DataDirectory`, `SyncStatus`, `MailCommand`, `KeyboardMap`, `MailboxOrdering` |
+| `Sources/ShideUI/Views` | Sidebar (account rows, items, section headers, status line), toolbar and search field, tab bar, message list and rows, sender avatars (`SenderAvatar`), reading pane, also used by mail tabs (thread header, From row, recipients, attachments, quick reply), undo bar, keycaps, icon buttons, empty states |
 | `Sources/ShideUI/Settings` | The Settings window: shell (pane sidebar, panel), Accounts, Shortcuts, Appearance and Notifications panes, settings rows |
 | `Sources/ShideUI/Onboarding` | The Add Account window: welcome screen, account and server form, checks box |
 | `Sources/ShideUI/Compose` | The compose window: title bar, fields with recipient chips and suggestions, Markdown editor (`NSTextView`, image paste, reference tokens), preview pane, attachment row, bottom bar, Zen view, compose key monitor, window handle |
 | `Sources/ShideUI/Web` | The message web view's security: `shide-cid` scheme handler, navigation policy and guard, locked-down configuration |
-| `Sources/ShideUI/Design` | Palette (every Figma colour variable, light and dark), typography, the icon set (`Icons/`), the zigzag unread mark, the aurora line, account dots, formatting |
+| `Sources/ShideUI/Design` | Palette (every Figma colour variable, light and dark), avatar colours, typography, the icon set (`Icons/`), the zigzag unread mark, the aurora line, account dots, formatting |
 | `scripts/` | `icons.json` (the icon geometry read from Figma) and `gen_icons.py`, which writes `Design/Icons/Icon.swift` |
 | `Tests/ShideUITests` | View model, compose, sidebar and icon tests over `FakeMailService`; web view security tests (one loads a hostile document into a real `WKWebView`); password, ordering, keyboard tests |
 | `Tests/ShideCoreTests` | Bridge smoke test against a temporary data directory |
@@ -491,6 +492,42 @@ left edge. Only messages that get expanded are marked read; the list row
 reads as read once all of them are. Each expanded message has its own reply
 button; `r`, `a`, `f` and the quick reply under the conversation act on the
 newest expanded message, or on the focused one once `n`/`p` were used.
+
+### Sender avatars
+
+With Settings › Appearance › "Sender avatars" on (Figma "Main window, with
+avatars", "Avatars · colours"), each conversation row in a mailbox list
+starts with a 32 pt avatar, 10 before the text and top-aligned (the text is
+42 narrower; the unread mark stays by the name). Search results and the
+Outbox keep their rows. People get initials (Medium 11, the first letters of
+the first and last words of the name, else the address's first letter;
+`AvatarInitials`) on one of eight soft colours picked from the address
+(`AvatarColor`: FNV-1a of the lower-cased address, modulo 8). A company gets
+its logo: 18 pt, radius 4, in a bg/surface circle with a 1 pt border/subtle
+edge. The reading pane follows the same switch: the From row's 32 pt avatar
+(logo too), the collapsed messages' 24 pt and the folded senders' 22 pt
+avatars (initials only) take the colours. Off, the list has no avatars and
+looks exactly as before, the reading pane keeps its plain bg/inset initials,
+and no logo is looked up.
+
+Logos come from the core (`senderLogoDomain`, `senderLogo`,
+`fetchSenderLogo`; see "Sender logos" in `docs/architecture.md`): personal
+providers and your own addresses get initials and are never looked up. The
+app shows initials first, reads the core's cache off the main thread, and
+when it has nothing or an old answer runs the network lookup (at most four
+at a time, once per domain per run) and swaps the logo in
+(`SenderLogoStore`, an in-memory cache for the run). Logos are decoded with
+`NSImage` only (no web view, so an SVG's scripts never run; `LogoDecoder`
+keeps the largest size of an icon file). A BIMI SVG that `NSImage` cannot
+draw is replaced by the favicon (`fetchSenderLogo(skipBimi: true)`), else
+initials. Small favicons are drawn at 18 pt like any logo.
+
+`SHIDE_SNAPSHOT_LOGOS=<directory>` seeds the core's logo cache from files
+named after their domain (`github.com.png`, `linear.app.svg`, `.ico`,
+`.gif`, `.jpg`, `.webp`) before the first picture, so a snapshot run without
+network shows logos (use a data copy: they are written into the store).
+Launching with `-appearance.senderAvatars '<false/>'` turns the switch off for
+one run without changing the saved preference.
 
 ### Quick reply
 

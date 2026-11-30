@@ -69,6 +69,8 @@ public final class AppModel {
     public let notificationSettings: NotificationSettings
     /// Theme and list options.
     public let appearance: AppearanceSettings
+    /// Company logos for sender avatars (memory cache over the core's).
+    public let logos: SenderLogoStore
     /// What the Settings window shows.
     public let settings: SettingsModel
     /// The senders whose remote content always loads (Settings › Remote content).
@@ -195,7 +197,9 @@ public final class AppModel {
         self.progressRefreshInterval = progressRefreshInterval
         self.environment = environment
         self.notificationSettings = NotificationSettings(store: environment.preferences)
-        self.appearance = AppearanceSettings(store: environment.preferences)
+        let appearance: AppearanceSettings = AppearanceSettings(store: environment.preferences)
+        self.appearance = appearance
+        self.logos = SenderLogoStore(service: service, isEnabled: { appearance.showsSenderAvatars })
         self.settings = SettingsModel()
         self.remoteSenders = RemoteSendersModel(service: service)
         self.badge = BadgeController(dock: environment.dock)

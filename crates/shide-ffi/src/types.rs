@@ -659,7 +659,8 @@ pub struct StorageStats {
     pub messages: u64,
     /// Stored messages still waiting for the search index.
     pub unindexed: u64,
-    /// Bytes on disk of the message store and the search index together.
+    /// Bytes on disk of the message store and the search index together,
+    /// minus the cached sender logo images kept in the same database.
     pub bytes: u64,
 }
 

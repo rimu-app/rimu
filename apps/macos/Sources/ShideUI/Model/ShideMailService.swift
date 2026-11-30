@@ -42,6 +42,42 @@ public final class ShideMailService: MailService {
         try core.forwardDraft(messageId: messageId)
     }
 
+    /// Forwards to the core's `senderLogoDomain(email:)`.
+    ///
+    /// - Parameter email: The sender's address.
+    /// - Returns: The lookup domain, or `nil` for a person's provider.
+    public func logoDomain(email: String) -> String? {
+        senderLogoDomain(email: email)
+    }
+
+    /// Forwards to `Shide.senderLogo(domain:)`.
+    ///
+    /// - Parameter domain: The domain.
+    /// - Returns: The cached logo and whether a lookup is due.
+    public func senderLogo(domain: String) throws -> SenderLogoState {
+        try core.senderLogo(domain: domain)
+    }
+
+    /// Forwards to `Shide.fetchSenderLogo(domain:skipBimi:)`.
+    ///
+    /// - Parameters:
+    ///   - domain: The domain.
+    ///   - skipBimi: Take the favicon instead of BIMI.
+    /// - Returns: The logo, or `nil`.
+    public func fetchSenderLogo(domain: String, skipBimi: Bool) throws -> SenderLogo? {
+        try core.fetchSenderLogo(domain: domain, skipBimi: skipBimi)
+    }
+
+    /// Forwards to `Shide.storeSenderLogo(domain:mime:bytes:)`.
+    ///
+    /// - Parameters:
+    ///   - domain: The domain.
+    ///   - mime: The image type.
+    ///   - bytes: The image.
+    public func storeSenderLogo(domain: String, mime: String, bytes: Data) throws {
+        try core.storeSenderLogo(domain: domain, mime: mime, bytes: bytes)
+    }
+
     /// Forwards to `Shide.remoteSenders()`.
     ///
     /// - Returns: The always-allowed senders, sorted.

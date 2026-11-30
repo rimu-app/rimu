@@ -23,6 +23,7 @@ can read, search and triage mail but cannot compose yet.
 | `shide-search` | Tantivy index, query language, hybrid ranking | working |
 | `shide-render` | HTML sanitizer, content policy, Markdown to HTML | working |
 | `shide-sync` | IMAP sync, IDLE push for the inbox, replay of queued actions (flags, moves), SMTP sending from the outbox; OAuth to come | started |
+| `shide-logo` | Sender avatars: company logos from BIMI DNS records and favicons, cached in the store | working |
 | `shide-core` | Facade: ingest, index, keyword and semantic search, actions, sending | working |
 | `shide-cli` | Headless `shide` binary: accounts, sync, search | working |
 | `shide-ffi` | Swift bindings (UniFFI) | working |
@@ -124,6 +125,19 @@ set `SHIDE_SIGN_IDENTITY` to a "Developer ID Application" certificate and
 `SHIDE_NOTARY_PROFILE` to a stored `notarytool` profile; see the comments in
 [package.sh](apps/macos/package.sh). During development `swift run Shide`
 works too, without notifications (they need the bundle).
+
+## Sender avatars and privacy
+
+With "Sender avatars" on (Settings › Appearance, on by default) the message
+list shows each sender's initials on a colour picked from the address, or a
+company's logo. For a sender whose domain is not a personal mail provider
+(Gmail, iCloud, Outlook, Yahoo, Proton and the like), the app looks the logo
+up once and caches it: a DNS TXT query for `default._bimi.<domain>` (BIMI),
+then an HTTPS request for the logo it names or for
+`https://<domain>/favicon.ico`. Only the domain is used, never the address
+or anything about you; your own addresses are never looked up. Turning the
+switch off stops all lookups. Details in
+[architecture](docs/architecture.md#sender-logos).
 
 ## Layout
 

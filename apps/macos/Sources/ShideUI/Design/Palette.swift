@@ -66,6 +66,38 @@ public enum Palette {
     )
     /// icon/facet: the tinted facet of icons.
     public static let iconFacet: Color = dynamic(light: 0xBBDAE9, dark: 0x24485D)
+    /// avatar/blue-bg: the fill of a blue initials avatar.
+    public static let avatarBlueBackground: Color = dynamic(light: 0xDCE8FA, dark: 0x233A5E)
+    /// avatar/blue-fg: the initials on a blue avatar.
+    public static let avatarBlueForeground: Color = dynamic(light: 0x2F5FB3, dark: 0xA9C6F5)
+    /// avatar/teal-bg.
+    public static let avatarTealBackground: Color = dynamic(light: 0xD5EEEA, dark: 0x1C423D)
+    /// avatar/teal-fg.
+    public static let avatarTealForeground: Color = dynamic(light: 0x1F7A6C, dark: 0x8FD9CC)
+    /// avatar/green-bg.
+    public static let avatarGreenBackground: Color = dynamic(light: 0xDDF0DC, dark: 0x24432A)
+    /// avatar/green-fg.
+    public static let avatarGreenForeground: Color = dynamic(light: 0x3A7D36, dark: 0xA5D9A0)
+    /// avatar/amber-bg.
+    public static let avatarAmberBackground: Color = dynamic(light: 0xF7E8C8, dark: 0x4A3A17)
+    /// avatar/amber-fg.
+    public static let avatarAmberForeground: Color = dynamic(light: 0x8A6212, dark: 0xEBCB83)
+    /// avatar/coral-bg.
+    public static let avatarCoralBackground: Color = dynamic(light: 0xF9DDD6, dark: 0x4F2A22)
+    /// avatar/coral-fg.
+    public static let avatarCoralForeground: Color = dynamic(light: 0xB04A36, dark: 0xF2A898)
+    /// avatar/pink-bg.
+    public static let avatarPinkBackground: Color = dynamic(light: 0xF8DCE9, dark: 0x4C2338)
+    /// avatar/pink-fg.
+    public static let avatarPinkForeground: Color = dynamic(light: 0xA83E73, dark: 0xF0A3C8)
+    /// avatar/violet-bg.
+    public static let avatarVioletBackground: Color = dynamic(light: 0xE6DFF7, dark: 0x33295A)
+    /// avatar/violet-fg.
+    public static let avatarVioletForeground: Color = dynamic(light: 0x6748B5, dark: 0xC3B2F2)
+    /// avatar/slate-bg.
+    public static let avatarSlateBackground: Color = dynamic(light: 0xDFE5EB, dark: 0x2A3541)
+    /// avatar/slate-fg.
+    public static let avatarSlateForeground: Color = dynamic(light: 0x4D6071, dark: 0xB5C3D0)
     /// account/personal, account/work, account/oss: the account dots, cycled in account order.
     public static let accountColors: [Color] = [
         dynamic(light: 0x4A7BD0, dark: 0x86A8E8),

@@ -25,6 +25,9 @@ struct AppearancePane: View {
                 title: "Show snippets in the list", caption: "Two lines of preview under each subject",
                 isOn: $appearance.showsSnippets)
             SettingsRow(title: "Group by day", caption: "Today, Yesterday, then dates", isOn: $appearance.groupsByDay)
+            SettingsRow(
+                title: "Sender avatars", caption: "Initials or the sender's logo in the list",
+                isOn: $appearance.showsSenderAvatars)
             SettingsNote(title: "Density", caption: "Comfortable and compact arrive with themes")
                 .opacity(0.5)
         }

@@ -7,7 +7,8 @@ import SwiftUI
 /// selection have bg/selected without the bar ("In selection"); the cursor
 /// row keeps the bar, without fill when it was toggled out. A conversation of several messages shows
 /// a 12 pt disclosure chevron after its count; clicking it expands or
-/// collapses the conversation without selecting the row.
+/// collapses the conversation without selecting the row. With sender
+/// avatars on, a 32 pt avatar leads the row and the text is 42 narrower.
 struct MessageRowView: View {
     /// The message.
     let row: MessageRow
@@ -50,19 +51,20 @@ struct MessageRowView: View {
     /// Whether the pointer is over the row.
     @State private var hovering: Bool = false
 
-    /// Top line, subject and preview (or search snippet).
+    /// The sender's avatar at the far left (Figma "Main window, with avatars"),
+    /// or `nil` for the row without one.
+    var avatar: AvatarSender?
+    /// Where the avatar's company logo comes from.
+    var logos: SenderLogoStore?
+
+    /// The avatar (32 pt, 10 before the text, top-aligned) when there is
+    /// one, then the top line, subject and preview (or search snippet).
     var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            topLine
-            // Sender leads: the subject is Body, text/primary when unread, text/secondary when read.
-            Text(MessageFormatting.subject(of: row))
-                .font(Typography.body)
-                .foregroundStyle(row.isRead && !isSearchResult ? Palette.textSecondary : Palette.textPrimary)
-                .lineLimit(1)
-                .frame(height: 18)
-            if showsSnippet {
-                excerpt
+        HStack(alignment: .top, spacing: 10) {
+            if let avatar {
+                SenderAvatar(sender: avatar, size: 32, logos: logos)
             }
+            lines
         }
         .padding(.vertical, 10)
         .padding(.horizontal, 12)
@@ -78,6 +80,22 @@ struct MessageRowView: View {
         .onHover { hovering = $0 }
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(isSelected ? [.isSelected, .isButton] : [.isButton])
+    }
+
+    /// Top line, subject and preview (or search snippet), 2 apart.
+    private var lines: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            topLine
+            // Sender leads: the subject is Body, text/primary when unread, text/secondary when read.
+            Text(MessageFormatting.subject(of: row))
+                .font(Typography.body)
+                .foregroundStyle(row.isRead && !isSearchResult ? Palette.textSecondary : Palette.textPrimary)
+                .lineLimit(1)
+                .frame(height: 18)
+            if showsSnippet {
+                excerpt
+            }
+        }
     }
 
     /// The row height: 76 with the snippet line; without it, the padding and

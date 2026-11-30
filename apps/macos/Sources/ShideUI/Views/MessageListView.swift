@@ -87,7 +87,9 @@ struct MessageListView: View {
                                 onToggle: {
                                     let id: UInt64 = row.id
                                     Task { await model.toggleThread(id) }
-                                }
+                                },
+                                avatar: avatar(of: row),
+                                logos: model.logos
                             )
                             .id(row.id)
                             .onTapGesture {
@@ -196,6 +198,20 @@ struct MessageListView: View {
             .padding(.bottom, 6)
             .padding(.leading, 12)
             .accessibilityAddTraits(.isHeader)
+    }
+
+    /// The avatar of a conversation row: its sender, while sender avatars
+    /// are on. Search results keep their own row without one (the "Search
+    /// result" frame has none).
+    ///
+    /// - Parameter row: The list row.
+    /// - Returns: The sender, or `nil` for no avatar.
+    private func avatar(of row: MessageRow) -> AvatarSender? {
+        guard model.appearance.showsSenderAvatars, !model.list.isSearch else {
+            return nil
+        }
+        let own: Bool = row.fromEmail.map { model.ownAddresses.contains($0.lowercased()) } ?? false
+        return AvatarSender(name: row.fromName, email: row.fromEmail, isOwn: own)
     }
 
     /// The sidebar position of the account owning a row's mailbox.

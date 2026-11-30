@@ -4243,6 +4243,7 @@ version = "0.1.0"
 dependencies = [
  "shide-core",
  "shide-embed",
+ "shide-logo",
  "shide-model",
  "shide-store",
  "shide-sync",
@@ -4251,6 +4252,18 @@ dependencies = [
  "tokio",
  "tracing",
  "uniffi",
+]
+
+[[package]]
+name = "shide-logo"
+version = "0.1.0"
+dependencies = [
+ "shide-store",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tracing",
+ "ureq",
+ "url",
 ]
 
 [[package]]

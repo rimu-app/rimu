@@ -47,6 +47,12 @@ final class FakeMailService: MailService, @unchecked Sendable {
     private var nextOutboxID: Int64 = 100
     /// What `storageStats` returns.
     private var stats: StorageStats = StorageStats(messages: 0, unindexed: 0, bytes: 0)
+    /// Cached logos `senderLogo` answers, by domain (absent: none cached, lookup due).
+    private var cachedLogos: [String: SenderLogoState] = [:]
+    /// What `fetchSenderLogo` finds, by domain and whether BIMI was skipped.
+    private var foundLogos: [String: [Bool: SenderLogo]] = [:]
+    /// `fetchSenderLogo` calls, in order.
+    private var logoFetches: [(domain: String, skipBimi: Bool)] = []
     /// Configured servers by account id.
     private var servers: [Int64: ServerInfo] = [:]
     /// Sender aliases by account, in the order added.
@@ -1555,6 +1561,78 @@ final class FakeMailService: MailService, @unchecked Sendable {
     /// - Returns: The scripted statistics (all zero unless set).
     func storageStats() throws -> StorageStats {
         record("storageStats") { stats }
+    }
+
+    /// See `MailService.logoDomain(email:)`: the lower-cased domain, `nil`
+    /// for gmail.com (a personal provider) and for addresses without one.
+    ///
+    /// - Parameter email: The address.
+    /// - Returns: The domain, or `nil`.
+    func logoDomain(email: String) -> String? {
+        guard let at = email.lastIndex(of: "@") else {
+            return nil
+        }
+        let domain: String = String(email[email.index(after: at)...]).lowercased()
+        return domain.isEmpty || domain == "gmail.com" ? nil : domain
+    }
+
+    /// See `MailService.senderLogo(domain:)`.
+    ///
+    /// - Parameter domain: The domain.
+    /// - Returns: What `setCachedLogo` set, else nothing cached and a lookup due.
+    func senderLogo(domain: String) throws -> SenderLogoState {
+        record("senderLogo") { cachedLogos[domain] ?? SenderLogoState(logo: nil, needsFetch: true) }
+    }
+
+    /// See `MailService.fetchSenderLogo(domain:skipBimi:)`; records the call.
+    ///
+    /// - Parameters:
+    ///   - domain: The domain.
+    ///   - skipBimi: Whether BIMI is skipped.
+    /// - Returns: What `setFoundLogo` set for that pair, else `nil`.
+    func fetchSenderLogo(domain: String, skipBimi: Bool) throws -> SenderLogo? {
+        record("fetchSenderLogo") {
+            logoFetches.append((domain, skipBimi))
+            return foundLogos[domain]?[skipBimi]
+        }
+    }
+
+    /// See `MailService.storeSenderLogo(domain:mime:bytes:)`: caches it as fresh.
+    ///
+    /// - Parameters:
+    ///   - domain: The domain.
+    ///   - mime: The image type.
+    ///   - bytes: The image.
+    func storeSenderLogo(domain: String, mime: String, bytes: Data) throws {
+        record("storeSenderLogo") {
+            let source: SenderLogoSource = mime == "image/svg+xml" ? .bimi : .favicon
+            cachedLogos[domain] = SenderLogoState(
+                logo: SenderLogo(domain: domain, mime: mime, bytes: bytes, source: source), needsFetch: false)
+        }
+    }
+
+    /// Script what `senderLogo(domain:)` answers for a domain.
+    ///
+    /// - Parameters:
+    ///   - state: The cached state.
+    ///   - domain: The domain.
+    func setCachedLogo(_ state: SenderLogoState, for domain: String) {
+        locked { cachedLogos[domain] = state }
+    }
+
+    /// Script what a network lookup finds for a domain.
+    ///
+    /// - Parameters:
+    ///   - logo: The logo, or `nil` for none.
+    ///   - domain: The domain.
+    ///   - skipBimi: For lookups with or without BIMI.
+    func setFoundLogo(_ logo: SenderLogo?, for domain: String, skipBimi: Bool = false) {
+        locked { foundLogos[domain, default: [:]][skipBimi] = logo }
+    }
+
+    /// The `fetchSenderLogo` calls so far.
+    var senderLogoFetches: [(domain: String, skipBimi: Bool)] {
+        locked { logoFetches }
     }
 
     /// See `MailService.accountServers(accountId:)`.

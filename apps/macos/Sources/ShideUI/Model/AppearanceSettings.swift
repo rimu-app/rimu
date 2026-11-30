@@ -31,7 +31,7 @@ public enum Theme: String, CaseIterable, Sendable {
 }
 
 /// Appearance preferences, kept in the preference store: the theme and the
-/// message list options (snippets, day groups). All apply live.
+/// message list options (snippets, day groups, sender avatars). All apply live.
 @MainActor
 @Observable
 public final class AppearanceSettings {
@@ -47,6 +47,13 @@ public final class AppearanceSettings {
     public var groupsByDay: Bool {
         didSet { store.set(groupsByDay, forKey: Keys.groupsByDay) }
     }
+    /// Whether senders get avatars: initials on a colour picked from the
+    /// address, or the company's logo (looked up from the sender's domain).
+    /// Off, the list has no avatars, the reading pane keeps its plain ones
+    /// and no logo is looked up.
+    public var showsSenderAvatars: Bool {
+        didSet { store.set(showsSenderAvatars, forKey: Keys.showsSenderAvatars) }
+    }
 
     /// Where the preferences live.
     @ObservationIgnored private let store: PreferenceStore
@@ -59,9 +66,12 @@ public final class AppearanceSettings {
         static let showsSnippets: String = "appearance.showsSnippets"
         /// Whether the list is grouped by day.
         static let groupsByDay: String = "appearance.groupsByDay"
+        /// Whether sender avatars show.
+        static let showsSenderAvatars: String = "appearance.senderAvatars"
     }
 
-    /// Read the preferences (System, snippets on, grouped by day when unset).
+    /// Read the preferences (System, snippets on, grouped by day, sender
+    /// avatars on when unset).
     ///
     /// - Parameter store: Where they live.
     public init(store: PreferenceStore) {
@@ -69,6 +79,7 @@ public final class AppearanceSettings {
         self.theme = (store.object(forKey: Keys.theme) as? String).flatMap(Theme.init(rawValue:)) ?? .system
         self.showsSnippets = store.object(forKey: Keys.showsSnippets) as? Bool ?? true
         self.groupsByDay = store.object(forKey: Keys.groupsByDay) as? Bool ?? true
+        self.showsSenderAvatars = store.object(forKey: Keys.showsSenderAvatars) as? Bool ?? true
     }
 
     /// Apply the theme to the whole app.

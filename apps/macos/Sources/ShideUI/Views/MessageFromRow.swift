@@ -1,7 +1,8 @@
 import ShideCore
 import SwiftUI
 
-/// The Figma "From" row of an expanded message: a 32 pt initials avatar, the
+/// The Figma "From" row of an expanded message: a 32 pt avatar (coloured, or
+/// the company logo, while sender avatars are on; else plain initials), the
 /// sender (Headline) with the address (Caption), the recipients below, the
 /// date, and the per-message actions (reply).
 struct MessageFromRow: View {
@@ -15,13 +16,7 @@ struct MessageFromRow: View {
     /// Avatar, who, date and actions, 10 apart.
     var body: some View {
         HStack(alignment: .center, spacing: 10) {
-            Text(Self.initials(of: MessageFormatting.sender(of: row)))
-                .font(Typography.captionMedium)
-                .tracking(Typography.captionTracking)
-                .foregroundStyle(Palette.textSecondary)
-                .frame(width: 32, height: 32)
-                .background(Palette.inset, in: Circle())
-                .accessibilityHidden(true)
+            avatar
             VStack(alignment: .leading, spacing: 1) {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     Text(MessageFormatting.sender(of: row))
@@ -57,13 +52,26 @@ struct MessageFromRow: View {
         }
     }
 
-    /// Up to two initials of a name ("Anna Petrova" gives "AP").
+    /// The 32 pt avatar: the sender's colour or logo while sender avatars are
+    /// on, else the plain initials of the shown name.
+    @ViewBuilder
+    private var avatar: some View {
+        if model.appearance.showsSenderAvatars {
+            let own: Bool = row.fromEmail.map { model.ownAddresses.contains($0.lowercased()) } ?? false
+            SenderAvatar(sender: AvatarSender(name: row.fromName, email: row.fromEmail, isOwn: own), size: 32, logos: model.logos)
+        } else {
+            SenderAvatar(
+                sender: AvatarSender(name: row.fromName, email: row.fromEmail), size: 32,
+                style: .plain(Self.initials(of: MessageFormatting.sender(of: row))))
+        }
+    }
+
+    /// Up to two initials of a name ("Anna Petrova" gives "AP"), for the plain
+    /// avatars (`AvatarInitials.plain`).
     ///
     /// - Parameter name: The sender's name or address.
     /// - Returns: The initials, uppercased.
     nonisolated static func initials(of name: String) -> String {
-        let words: [Substring] = name.split(whereSeparator: { $0 == " " || $0 == "." || $0 == "@" })
-        let letters: [Character] = words.prefix(2).compactMap(\.first)
-        return letters.isEmpty ? "?" : String(letters).uppercased()
+        AvatarInitials.plain(of: name)
     }
 }

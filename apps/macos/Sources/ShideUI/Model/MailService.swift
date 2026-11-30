@@ -1,3 +1,4 @@
+import Foundation
 import ShideCore
 
 /// Everything the UI asks of the mail core.
@@ -485,6 +486,41 @@ public protocol MailService: AnyObject, Sendable {
     /// - Returns: The statistics.
     /// - Throws: `ShideError` when the store fails.
     func storageStats() throws -> StorageStats
+
+    /// The domain a sender's logo is looked up under, or `nil` when the
+    /// sender gets initials only (a personal mail provider such as Gmail, or
+    /// an address without a usable domain). Pure; no network.
+    ///
+    /// - Parameter email: The sender's address.
+    /// - Returns: The lower-cased lookup domain, or `nil`.
+    func logoDomain(email: String) -> String?
+
+    /// The cached logo of a domain, without any network (fast).
+    ///
+    /// - Parameter domain: A domain from `logoDomain(email:)`.
+    /// - Returns: The cached logo, if any, and whether a lookup is due.
+    /// - Throws: `ShideError` when the store fails.
+    func senderLogo(domain: String) throws -> SenderLogoState
+
+    /// Look a domain's logo up on the network (BIMI, then the favicon) and
+    /// cache the answer. Blocks for up to a few seconds; never call it on the
+    /// main thread. Concurrent calls for one domain share one lookup.
+    ///
+    /// - Parameters:
+    ///   - domain: A domain from `logoDomain(email:)`.
+    ///   - skipBimi: Skip BIMI (its SVG could not be drawn) and take the favicon.
+    /// - Returns: The logo, or `nil` when there is none or the network is down.
+    /// - Throws: `ShideError` when the store fails.
+    func fetchSenderLogo(domain: String, skipBimi: Bool) throws -> SenderLogo?
+
+    /// Put a logo into the cache directly (snapshot runs seed logos from files).
+    ///
+    /// - Parameters:
+    ///   - domain: The domain.
+    ///   - mime: The image type, `image/*`.
+    ///   - bytes: The image, at most 512 KB.
+    /// - Throws: `ShideError.Invalid` for another type or a larger image.
+    func storeSenderLogo(domain: String, mime: String, bytes: Data) throws
 
     /// The conversations of several mailboxes together, newest first: one row
     /// per thread across them, each naming its own mailbox (a parent label).
