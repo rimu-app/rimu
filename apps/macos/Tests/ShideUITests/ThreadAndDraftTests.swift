@@ -181,7 +181,9 @@ final class ThreadAndDraftTests: XCTestCase {
         model.updateSearch("x")
         await model.searchTask?.value
         await model.open(2)
-        XCTAssertEqual(model.reader.state.messages.map(\.id), [2], "search rows are single messages")
+        XCTAssertEqual(model.reader.state.messages.map(\.id), [3, 2, 1], "a search hit opens its whole conversation")
+        XCTAssertEqual(
+            model.reader.state.messages.filter(\.isExpanded).map(\.id), [2], "with the found message expanded")
     }
 
     // MARK: Drafts

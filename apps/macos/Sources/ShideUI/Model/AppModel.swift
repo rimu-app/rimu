@@ -506,8 +506,9 @@ public final class AppModel {
 
     // MARK: Private
 
-    /// Select a list row and open it in the reader: its conversation (in
-    /// mailbox lists) with one message expanded, or the single message (search).
+    /// Select a list row and open it in the reader: its conversation, with
+    /// the default message expanded in mailbox lists and the found message
+    /// expanded for a search result.
     ///
     /// Mark-read rule: only messages the reader expands are marked read (the
     /// first unread one when opening, later any message expanded by a click or
@@ -532,7 +533,9 @@ public final class AppModel {
         if firstSync?.isDone == true {
             firstSync = nil
         }
-        let expanded: [MessageRow] = await reader.show(row, conversation: list.showsConversations, expanding: child)
+        // A search result is one message: open its whole conversation with that message expanded.
+        let hit: UInt64? = list.showsConversations ? nil : row.id
+        let expanded: [MessageRow] = await reader.show(row, conversation: true, expanding: child ?? hit)
         if markRead {
             await markExpandedRead(expanded)
         }
