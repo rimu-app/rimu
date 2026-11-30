@@ -156,6 +156,16 @@ pub struct Account {
     pub signature: String,
     /// How the account signs in.
     pub auth: AuthKind,
+    /// The name it signs in with when that differs from the address.
+    pub username: Option<String>,
+}
+
+impl Account {
+    /// The name to sign in with on the IMAP and SMTP servers: the configured
+    /// user name, or the e-mail address when none is set.
+    pub fn login_name(&self) -> &str {
+        self.username.as_deref().unwrap_or(&self.email)
+    }
 }
 
 /// A mailbox row with its sync cursor.

@@ -185,39 +185,42 @@ impl Shide {
 
     /// Add an account, or update the name and servers of an existing one.
     ///
-    /// Inputs: the e-mail address (also the user name), the display name and
-    /// the servers and how the account signs in. No secret is stored here:
+    /// Inputs: the e-mail address, the user name to sign in with (empty or
+    /// equal to the address when the address is the user name), the display
+    /// name, the servers and how the account signs in. No secret is stored here:
     /// the app keeps the password or refresh token in the Keychain. Returns
     /// the account id.
     pub fn add_account(
         &self,
         email: String,
+        username: String,
         display_name: String,
         servers: ServerInfo,
         auth: AuthMethod,
     ) -> Result<i64> {
         let store = self.core.store();
         let id = store.add_account(email.trim(), display_name.trim())?;
+        store.set_username(id, Some(&username))?;
         store.set_account_auth(id, auth.into())?;
         store.set_imap_server(id, servers.imap_host.trim(), servers.imap_port)?;
         store.set_smtp_server(id, servers.smtp_host.trim(), servers.smtp_port)?;
         Ok(id.0)
     }
 
-    /// Check that servers accept an address and its secret (a password, or
+    /// Check that servers accept a user name and its secret (a password, or
     /// for Google a refresh token from [`Shide::sign_in_with_google`]),
     /// without storing anything.
     ///
     /// Logs in to IMAP and SMTP and out again. Returns a `Login` error for
     /// refused credentials and a `Network` error when a server cannot be reached.
-    pub fn check_login(&self, servers: ServerInfo, email: String, secret: String, auth: AuthMethod) -> Result<()> {
+    pub fn check_login(&self, servers: ServerInfo, username: String, secret: String, auth: AuthMethod) -> Result<()> {
         let settings = ServerSettings {
             imap: ImapServer { host: servers.imap_host.trim().to_string(), port: servers.imap_port },
             smtp: SmtpServer { host: servers.smtp_host.trim().to_string(), port: servers.smtp_port },
         };
         // For Google the secret is a refresh token: trade it for an access token first.
         let credential = self.credential_source(auth, secret)?.credential()?;
-        Ok(self.runtime.block_on(shide_sync::check_login(&settings, email.trim(), &credential))?)
+        Ok(self.runtime.block_on(shide_sync::check_login(&settings, username.trim(), &credential))?)
     }
 
     /// Whether "Sign in with Google" can be offered: a Google OAuth client is configured.
@@ -1030,9 +1033,16 @@ mod tests {
         let unreachable =
             ServerInfo { imap_host: "127.0.0.1".into(), imap_port: 1, smtp_host: "127.0.0.1".into(), smtp_port: 1 };
         let id = shide
-            .add_account(" me@example.com ".into(), "Me".into(), unreachable.clone(), AuthMethod::Password)
+            .add_account(
+                " me@example.com ".into(),
+                " login-name ".into(),
+                "Me".into(),
+                unreachable.clone(),
+                AuthMethod::Password,
+            )
             .unwrap();
         assert_eq!(shide.accounts().unwrap()[0].email, "me@example.com");
+        assert_eq!(shide.accounts().unwrap()[0].username, "login-name", "the user name is kept, trimmed");
         assert!(shide.accounts().unwrap()[0].can_sync);
         assert!(matches!(
             shide.check_login(unreachable.clone(), "me@example.com".into(), "pw".into(), AuthMethod::Password),

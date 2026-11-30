@@ -11,6 +11,8 @@ pub struct AccountInfo {
     pub id: i64,
     /// E-mail address.
     pub email: String,
+    /// The name it signs in with: the address unless another user name was set.
+    pub username: String,
     /// Display name; may be empty.
     pub display_name: String,
     /// Signature in Markdown; may be empty.
@@ -72,6 +74,7 @@ impl From<Account> for AccountInfo {
     fn from(a: Account) -> Self {
         Self {
             id: a.id.0,
+            username: a.login_name().to_string(),
             email: a.email,
             display_name: a.display_name,
             signature: a.signature,

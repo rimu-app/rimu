@@ -49,14 +49,14 @@ pub async fn run_account_with(
             .clone()
             .ok_or_else(|| SyncError::Smtp("mail is waiting but no SMTP server is configured".into()))?;
         let server = SmtpServer { host, port };
-        let mut client = connect_smtp_with(&server, &account.email, &credential).await?;
+        let mut client = connect_smtp_with(&server, account.login_name(), &credential).await?;
         report.sent = send_due(core, account.id, &mut client, !server.saves_sent_mail(), unix_now()).await?;
         // A failed QUIT loses nothing: the messages are already accepted.
         let _ = client.quit().await;
     }
     let (host, port) = account.imap.clone().ok_or_else(|| SyncError::Protocol("no IMAP server configured".into()))?;
     let stream = connect_tls(&ImapServer { host, port }).await?;
-    let mut session = login_with(stream, &account.email, &credential).await?;
+    let mut session = login_with(stream, account.login_name(), &credential).await?;
     report.sync = sync_account_with(core, account.id, &mut session, on_progress).await?;
     // A failed LOGOUT loses nothing: the sync is already stored.
     let _ = session.logout().await;

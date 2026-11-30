@@ -441,7 +441,7 @@ async fn watch(core: &Core, data_dir: &Path, email: Option<&str>) -> anyhow::Res
     let credential = credential_for(data_dir, &account, secrets::load_password(data_dir, &account.email)?)?;
     send_outbox(core, &account, &credential).await?;
     let stream = connect_tls(&ImapServer { host, port }).await?;
-    let mut session = login_with(stream, &account.email, &credential).await?;
+    let mut session = login_with(stream, account.login_name(), &credential).await?;
     let report = sync_account(core, account.id, &mut session).await?;
     index_all(core)?;
     println!("{}: synced ({} downloaded). Watching INBOX; press Ctrl-C to stop.", account.email, report.downloaded);
@@ -484,7 +484,7 @@ async fn sync_one(core: &Core, data_dir: &Path, account: &Account) -> anyhow::Re
     // Outgoing mail first: it is what the user is waiting for.
     send_outbox(core, account, &credential).await?;
     let stream = connect_tls(&ImapServer { host, port }).await?;
-    let mut session = login_with(stream, &account.email, &credential).await?;
+    let mut session = login_with(stream, account.login_name(), &credential).await?;
     let show = std::io::IsTerminal::is_terminal(&std::io::stderr());
     let on_progress = |p: &SyncProgress| {
         if show && p.total > 0 {
@@ -663,7 +663,7 @@ async fn send_outbox(core: &Core, account: &Account, credential: &Credential) ->
         bail!("mail is waiting but no SMTP server is configured")
     };
     let server = SmtpServer { host, port };
-    let mut client = connect_smtp_with(&server, &account.email, credential).await?;
+    let mut client = connect_smtp_with(&server, account.login_name(), credential).await?;
     let report = send_due(core, account.id, &mut client, !server.saves_sent_mail(), now).await?;
     // A failed QUIT loses nothing: the messages are already accepted.
     let _ = client.quit().await;

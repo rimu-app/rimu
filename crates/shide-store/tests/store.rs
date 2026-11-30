@@ -398,3 +398,18 @@ fn conversations_of_several_mailboxes_are_listed_together() {
     assert_eq!(subjects(&[other]), [("Re: In archive".to_string(), 1), ("In Acme".to_string(), 1)]);
     assert!(subjects(&[]).is_empty());
 }
+
+#[test]
+fn an_account_signs_in_with_its_address_unless_a_user_name_is_set() {
+    let (_dir, store, inbox, _) = fixture();
+    let account = store.mailbox(inbox).unwrap().account;
+    assert_eq!(store.account(account).unwrap().login_name(), "me@example.com");
+    store.set_username(account, Some(" gleb ")).unwrap();
+    assert_eq!(store.account(account).unwrap().login_name(), "gleb");
+    assert_eq!(store.accounts().unwrap()[0].username.as_deref(), Some("gleb"));
+    for same_as_address in [Some("me@example.com"), Some("  "), None] {
+        store.set_username(account, same_as_address).unwrap();
+        let stored = store.account(account).unwrap();
+        assert_eq!((stored.username.as_deref(), stored.login_name()), (None, "me@example.com"));
+    }
+}

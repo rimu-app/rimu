@@ -58,7 +58,7 @@ pub async fn push_inbox(
             let stream = connect_tls(&ImapServer { host, port }).await?;
             // A fresh credential for every connection: OAuth tokens expire.
             let credential = tokio::task::block_in_place(|| credentials.credential())?;
-            let session = login_with(stream, &account.email, &credential).await?;
+            let session = login_with(stream, account.login_name(), &credential).await?;
             let on_sync = |report: &SyncReport| {
                 connected.store(true, std::sync::atomic::Ordering::Relaxed);
                 on_event(PushEvent::Synced(*report));

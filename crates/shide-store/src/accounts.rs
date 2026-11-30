@@ -31,7 +31,7 @@ impl Store {
     pub fn accounts(&self) -> Result<Vec<Account>> {
         self.read(|conn| {
             let mut stmt = conn.prepare(
-                "SELECT id, email, display_name, imap_host, imap_port, smtp_host, smtp_port, signature, auth FROM account ORDER BY id",
+                "SELECT id, email, display_name, imap_host, imap_port, smtp_host, smtp_port, signature, auth, username FROM account ORDER BY id",
             )?;
             let rows = stmt.query_map([], account_from_row)?.collect::<rusqlite::Result<Vec<_>>>()?;
             Ok(rows)
@@ -44,7 +44,7 @@ impl Store {
     pub fn account(&self, id: AccountId) -> Result<Account> {
         self.read(|conn| {
             conn.query_row(
-                "SELECT id, email, display_name, imap_host, imap_port, smtp_host, smtp_port, signature, auth FROM account WHERE id = ?1",
+                "SELECT id, email, display_name, imap_host, imap_port, smtp_host, smtp_port, signature, auth, username FROM account WHERE id = ?1",
                 [id.0],
                 account_from_row,
             )
@@ -148,6 +148,25 @@ impl Store {
             Ok(())
         })?;
         Ok(removed)
+    }
+
+    /// Set the name an account signs in with.
+    ///
+    /// Inputs: the account and the user name; `None`, an empty name or the
+    /// account's own address mean "the address is the user name". Returns
+    /// [`StoreError::NotFound`] if the account does not exist.
+    pub fn set_username(&self, account: AccountId, username: Option<&str>) -> Result<()> {
+        self.write(|tx| {
+            let wanted = username.map(str::trim).filter(|name| !name.is_empty());
+            let changed = tx.execute(
+                "UPDATE account SET username = CASE WHEN ?2 = email THEN NULL ELSE ?2 END WHERE id = ?1",
+                params![account.0, wanted],
+            )?;
+            if changed == 0 {
+                return Err(StoreError::NotFound("account"));
+            }
+            Ok(())
+        })
     }
 
     /// Set how an account signs in.
@@ -291,6 +310,7 @@ fn account_from_row(row: &Row<'_>) -> rusqlite::Result<Account> {
         signature: row.get(7)?,
         // An unknown kind (written by a newer build) falls back to password sign-in.
         auth: AuthKind::parse(&row.get::<_, String>(8)?).unwrap_or_default(),
+        username: row.get(9)?,
     })
 }
 
