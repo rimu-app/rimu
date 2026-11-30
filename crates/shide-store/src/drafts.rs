@@ -63,6 +63,10 @@ pub struct DraftSummary {
     pub preview: String,
     /// When the draft was last saved, Unix seconds.
     pub updated_at: i64,
+    /// The stored message it replies to, if any and if it still exists.
+    pub in_reply_to: Option<DocId>,
+    /// The conversation of that message: where a reply draft belongs.
+    pub reply_thread: Option<i64>,
 }
 
 /// Characters of the body kept in a draft's list preview.
@@ -282,8 +286,11 @@ impl Store {
     /// Saved drafts, most recently edited first.
     pub fn drafts(&self) -> Result<Vec<DraftSummary>> {
         self.read(|conn| {
-            let mut stmt = conn
-                .prepare_cached("SELECT id, account_id, to_list, subject, markdown, updated_at FROM draft ORDER BY updated_at DESC, id DESC")?;
+            let mut stmt = conn.prepare_cached(
+                "SELECT d.id, d.account_id, d.to_list, d.subject, d.markdown, d.updated_at, d.in_reply_to, m.thread_id
+                     FROM draft d LEFT JOIN message m ON m.id = d.in_reply_to
+                     ORDER BY d.updated_at DESC, d.id DESC",
+            )?;
             let rows = stmt
                 .query_map([], |row| {
                     let markdown: String = row.get(4)?;
@@ -292,8 +299,16 @@ impl Store {
                         account: AccountId(row.get(1)?),
                         to: lines(&row.get::<_, String>(2)?),
                         subject: row.get(3)?,
-                        preview: markdown.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(PREVIEW_CHARS).collect(),
+                        preview: markdown
+                            .split_whitespace()
+                            .collect::<Vec<_>>()
+                            .join(" ")
+                            .chars()
+                            .take(PREVIEW_CHARS)
+                            .collect(),
                         updated_at: row.get(5)?,
+                        in_reply_to: row.get::<_, Option<i64>>(6)?.map(|id| id as DocId),
+                        reply_thread: row.get(7)?,
                     })
                 })?
                 .collect::<rusqlite::Result<Vec<_>>>()?;

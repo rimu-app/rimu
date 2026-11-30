@@ -724,6 +724,8 @@ impl Shide {
                 subject: d.subject,
                 preview: d.preview,
                 updated_at: d.updated_at,
+                in_reply_to: d.in_reply_to,
+                reply_thread_id: d.reply_thread,
             })
             .collect())
     }

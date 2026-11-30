@@ -478,6 +478,11 @@ pub struct DraftEntry {
     pub preview: String,
     /// When it was last saved, Unix seconds.
     pub updated_at: i64,
+    /// The message it replies to, if any.
+    pub in_reply_to: Option<u64>,
+    /// The conversation of that message: the thread a reply draft belongs to
+    /// (quick reply restores it there).
+    pub reply_thread_id: Option<i64>,
 }
 
 /// Where an outgoing message is.

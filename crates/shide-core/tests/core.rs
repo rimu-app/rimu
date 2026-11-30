@@ -639,3 +639,32 @@ fn search_results_can_be_ordered_by_date_and_filtered_by_relative_days() {
     assert_eq!(subjects("quarterly after:yesterday before:today", SortOrder::Date), ["Report d2"]);
     assert_eq!(subjects("quarterly after:2d", SortOrder::DateAscending), ["Report d1", "Report d2", "Report d3"]);
 }
+
+#[test]
+fn a_saved_reply_draft_names_the_thread_it_belongs_to() {
+    let (_dir, core, inbox, ..) = fixture();
+    let account = core.store().accounts().unwrap()[0].id;
+    let lunch = core.store().list_mailbox(inbox, 0, 10).unwrap().into_iter().find(|m| m.subject == "Lunch").unwrap();
+    let reply = shide_store::DraftContent {
+        account,
+        from: None,
+        to: vec!["bob@example.com".into()],
+        cc: Vec::new(),
+        bcc: Vec::new(),
+        subject: "Re: Lunch".into(),
+        markdown: "On my way.".into(),
+        in_reply_to: Some(lunch.doc_id),
+        attachments: Vec::new(),
+    };
+    let fresh = shide_store::DraftContent { in_reply_to: None, subject: "New".into(), ..reply.clone() };
+    core.store().save_draft(None, &reply, 100).unwrap();
+    core.store().save_draft(None, &fresh, 200).unwrap();
+
+    let drafts = core.store().drafts().unwrap();
+    assert_eq!(drafts.len(), 2);
+    let saved_reply = drafts.iter().find(|d| d.subject == "Re: Lunch").unwrap();
+    assert_eq!(saved_reply.in_reply_to, Some(lunch.doc_id));
+    assert_eq!(saved_reply.reply_thread, Some(lunch.thread.0));
+    let saved_new = drafts.iter().find(|d| d.subject == "New").unwrap();
+    assert_eq!((saved_new.in_reply_to, saved_new.reply_thread), (None, None));
+}
