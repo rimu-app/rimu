@@ -355,6 +355,14 @@ public final class ShideMailService: MailService {
         core.stopPush(accountId: accountId)
     }
 
+    /// Forwards to `Shide.accountServers(accountId:)`.
+    ///
+    /// - Parameter accountId: The account.
+    /// - Returns: The servers, or `nil` without an IMAP server.
+    public func accountServers(accountId: Int64) throws -> ServerInfo? {
+        try core.accountServers(accountId: accountId)
+    }
+
     /// Forwards to `Shide.storageStats()`.
     ///
     /// - Returns: The statistics.

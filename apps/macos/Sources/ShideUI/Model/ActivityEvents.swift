@@ -22,20 +22,24 @@ public enum ActivityMove: Sendable {
 /// source in the app are here.
 public enum ActivityEvents {
     /// The entries of one account's sync call, in the order the round does
-    /// the work: sends, the sync itself, then indexing; or the failure.
+    /// the work: sends, the sync itself, then indexing; or the failure. A
+    /// round that changed nothing (every summary count zero) logs nothing.
+    /// An unreachable server is named by its IMAP host when known; error
+    /// details carry the host the error came from (SMTP for refused sends).
     ///
     /// - Parameters:
     ///   - accountID: The account.
     ///   - accountName: Its name.
     ///   - outcome: How the call ended.
     ///   - duration: How long the call took.
+    ///   - servers: The account's configured servers, if known.
     ///   - sendErrors: The outbox's error texts for refused sends.
     ///   - now: The time to log.
     ///   - locale: The locale for the counts.
     /// - Returns: The entries, oldest first.
     public static func syncRound(
-        accountID: Int64, accountName: String, outcome: SyncRoundOutcome, duration: Duration, sendErrors: [String],
-        now: Date, locale: Locale = .current
+        accountID: Int64, accountName: String, outcome: SyncRoundOutcome, duration: Duration, servers: ServerInfo?,
+        sendErrors: [String], now: Date, locale: Locale = .current
     ) -> [ActivityEntry] {
         /// An entry for this account at `now`.
         func make(_ status: ActivityStatus, _ text: String, result: String? = nil, detail: ActivityErrorDetail? = nil)
@@ -47,13 +51,20 @@ public enum ActivityEvents {
         }
         switch outcome {
         case .synced(let summary):
+            guard !isQuiet(summary) else {
+                return []
+            }
             var entries: [ActivityEntry] = []
             if summary.sent > 0 {
                 entries.append(make(.done, "Sent \(ActivityFormat.messages(UInt64(summary.sent), locale: locale))"))
             }
             if summary.sendFailures > 0 {
                 let detail: ActivityErrorDetail? =
-                    sendErrors.isEmpty ? nil : ActivityErrorDetail(message: sendErrors.joined(separator: "\n"), fixable: false)
+                    sendErrors.isEmpty
+                    ? nil
+                    : ActivityErrorDetail(
+                        host: servers.flatMap { host($0.smtpHost) }, message: sendErrors.joined(separator: "\n"),
+                        fixable: false)
                 entries.append(
                     make(
                         .error, "Couldn't send \(ActivityFormat.messages(UInt64(summary.sendFailures), locale: locale))",
@@ -66,9 +77,50 @@ public enum ActivityEvents {
             }
             return entries
         case .failed(let failure, let message):
-            let detail: ActivityErrorDetail? = message.map { ActivityErrorDetail(message: $0, fixable: failure == .signIn) }
-            return [make(.error, failure.text, detail: detail)]
+            let imap: String? = servers.flatMap { host($0.imapHost) }
+            let detail: ActivityErrorDetail? = message.map {
+                ActivityErrorDetail(host: imap, message: $0, fixable: failure == .signIn)
+            }
+            return [make(.error, failureText(failure, host: imap), detail: detail)]
         }
+    }
+
+    /// Whether a successful round changed nothing: no mail in or out, no
+    /// queued action replayed or refused, nothing indexed.
+    ///
+    /// - Parameter summary: The round's summary.
+    /// - Returns: `true` when every count is zero.
+    public static func isQuiet(_ summary: SyncSummary) -> Bool {
+        summary.sent == 0 && summary.sendFailures == 0 && summary.newMessages == 0 && summary.actionsApplied == 0
+            && summary.actionsRejected == 0 && summary.indexed == 0
+    }
+
+    /// The text of a failure: "Couldn't reach <host>" for an unreachable
+    /// server whose host is known, else the status line's wording.
+    ///
+    /// - Parameters:
+    ///   - failure: The failure.
+    ///   - host: The server's host, if known.
+    /// - Returns: The text.
+    static func failureText(_ failure: SyncFailure, host: String?) -> String {
+        switch failure {
+        case .offline:
+            guard let host else {
+                return failure.text
+            }
+            return "Couldn't reach \(host)"
+        case .signIn, .missingSecret, .other:
+            return failure.text
+        }
+    }
+
+    /// A host name, or `nil` when blank.
+    ///
+    /// - Parameter name: The configured host.
+    /// - Returns: The trimmed host, if any.
+    static func host(_ name: String) -> String? {
+        let trimmed: String = name.trimmingCharacters(in: .whitespaces)
+        return trimmed.isEmpty ? nil : trimmed
     }
 
     /// "New mail in Inbox" · "3 messages" from live updates (which watch the inbox).
@@ -91,18 +143,23 @@ public enum ActivityEvents {
             result: ActivityFormat.messages(UInt64(count), locale: locale), detail: nil)
     }
 
-    /// The live connection dropped (it is retried): the status line's offline wording.
+    /// The live connection dropped (it is retried): "Couldn't reach <host>",
+    /// or the status line's offline wording when the host is not known.
     ///
     /// - Parameters:
     ///   - accountID: The account.
     ///   - accountName: Its name.
+    ///   - host: The IMAP host, if known.
     ///   - error: The core's reason.
     ///   - now: The time to log.
     /// - Returns: The entry.
-    public static func pushDropped(accountID: Int64, accountName: String, error: String, now: Date) -> ActivityEntry {
+    public static func pushDropped(accountID: Int64, accountName: String, host: String?, error: String, now: Date)
+        -> ActivityEntry
+    {
         ActivityEntry(
-            time: now, accountID: accountID, accountName: accountName, status: .error, text: SyncFailure.offline.text,
-            result: nil, detail: ActivityErrorDetail(message: error, fixable: false))
+            time: now, accountID: accountID, accountName: accountName, status: .error,
+            text: failureText(.offline, host: host), result: nil,
+            detail: ActivityErrorDetail(host: host, message: error, fixable: false))
     }
 
     /// The server refused the sign-in of the live connection.
@@ -110,13 +167,16 @@ public enum ActivityEvents {
     /// - Parameters:
     ///   - accountID: The account.
     ///   - accountName: Its name.
+    ///   - host: The IMAP host, if known.
     ///   - error: The server's reason.
     ///   - now: The time to log.
     /// - Returns: The entry, with "Fix" offered.
-    public static func pushSignInFailed(accountID: Int64, accountName: String, error: String, now: Date) -> ActivityEntry {
+    public static func pushSignInFailed(accountID: Int64, accountName: String, host: String?, error: String, now: Date)
+        -> ActivityEntry
+    {
         ActivityEntry(
             time: now, accountID: accountID, accountName: accountName, status: .error, text: SyncFailure.signIn.text,
-            result: nil, detail: ActivityErrorDetail(message: error, fixable: true))
+            result: nil, detail: ActivityErrorDetail(host: host, message: error, fixable: true))
     }
 
     /// "Archived 1 conversation" · "0.3 s", "Moved 1 message to Trash" · "0.1 s".

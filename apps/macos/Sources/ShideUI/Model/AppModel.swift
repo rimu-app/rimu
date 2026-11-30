@@ -126,6 +126,9 @@ public final class AppModel {
     @ObservationIgnored let openFile: @MainActor (URL) -> Void
     /// The pending post-send sync; exposed so tests can await it.
     @ObservationIgnored public internal(set) var sendFollowUpTask: Task<Void, Never>?
+    /// Each account's configured servers for Activity's error wording,
+    /// looked up once (a `nil` value: none configured); see `activityServers(for:)`.
+    @ObservationIgnored var activityServerCache: [Int64: ServerInfo?] = [:]
 
     /// Create the model.
     ///

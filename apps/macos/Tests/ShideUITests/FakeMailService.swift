@@ -41,6 +41,8 @@ final class FakeMailService: MailService, @unchecked Sendable {
     private var nextOutboxID: Int64 = 100
     /// What `storageStats` returns.
     private var stats: StorageStats = StorageStats(messages: 0, unindexed: 0, bytes: 0)
+    /// Configured servers by account id.
+    private var servers: [Int64: ServerInfo] = [:]
     /// Summaries for the next sync, by account id (once).
     private var syncSummaries: [Int64: SyncSummary] = [:]
 
@@ -1037,6 +1039,23 @@ final class FakeMailService: MailService, @unchecked Sendable {
     /// - Returns: The scripted statistics (all zero unless set).
     func storageStats() throws -> StorageStats {
         record("storageStats") { stats }
+    }
+
+    /// See `MailService.accountServers(accountId:)`.
+    ///
+    /// - Parameter accountId: The account.
+    /// - Returns: The servers set with `setAccountServers`, else `nil`.
+    func accountServers(accountId: Int64) throws -> ServerInfo? {
+        record("accountServers") { servers[accountId] }
+    }
+
+    /// Set the servers `accountServers` returns for an account.
+    ///
+    /// - Parameters:
+    ///   - info: The servers.
+    ///   - accountID: The account.
+    func setAccountServers(_ info: ServerInfo, for accountID: Int64) {
+        locked { servers[accountID] = info }
     }
 
     /// Set what `storageStats` returns.

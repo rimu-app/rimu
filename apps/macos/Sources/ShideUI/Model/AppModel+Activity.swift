@@ -36,7 +36,8 @@ extension AppModel {
         }
         let entries: [ActivityEntry] = ActivityEvents.syncRound(
             accountID: report.accountID, accountName: report.accountName, outcome: report.outcome,
-            duration: report.duration, sendErrors: sendErrors, now: Date())
+            duration: report.duration, servers: await activityServers(for: report.accountID), sendErrors: sendErrors,
+            now: Date())
         for entry in entries {
             activity.record(entry)
         }
@@ -45,7 +46,7 @@ extension AppModel {
     /// Log a core event: new inbox mail, a dropped live connection, a refused sign-in.
     ///
     /// - Parameter event: The event.
-    func logEvent(_ event: CoreEvent) {
+    func logEvent(_ event: CoreEvent) async {
         switch event {
         case .mailChanged(let accountID, let newMessages):
             if let entry = ActivityEvents.newMail(
@@ -54,15 +55,38 @@ extension AppModel {
                 activity.record(entry)
             }
         case .pushDisconnected(let accountID, let error, _):
+            let host: String? = await activityServers(for: accountID).flatMap { ActivityEvents.host($0.imapHost) }
             activity.record(
-                ActivityEvents.pushDropped(accountID: accountID, accountName: accountName(accountID) ?? "", error: error, now: Date()))
+                ActivityEvents.pushDropped(
+                    accountID: accountID, accountName: accountName(accountID) ?? "", host: host, error: error, now: Date()))
         case .pushLoginFailed(let accountID, let error):
+            let host: String? = await activityServers(for: accountID).flatMap { ActivityEvents.host($0.imapHost) }
             activity.record(
                 ActivityEvents.pushSignInFailed(
-                    accountID: accountID, accountName: accountName(accountID) ?? "", error: error, now: Date()))
+                    accountID: accountID, accountName: accountName(accountID) ?? "", host: host, error: error, now: Date()))
         case .syncProgress:
             // Progress shows in the RUNNING section; it is not a finished event.
             return
+        }
+    }
+
+    /// An account's configured servers, for naming hosts in the log: looked
+    /// up off the main thread the first time, then cached (also when the
+    /// account has none). A failed lookup is not cached.
+    ///
+    /// - Parameter accountID: The account.
+    /// - Returns: The servers, or `nil` when none are configured or the lookup failed.
+    func activityServers(for accountID: Int64) async -> ServerInfo? {
+        if let cached = activityServerCache[accountID] {
+            return cached
+        }
+        let service: MailService = self.service
+        do {
+            let servers: ServerInfo? = try await Background.run { try service.accountServers(accountId: accountID) }
+            activityServerCache[accountID] = .some(servers)
+            return servers
+        } catch {
+            return nil
         }
     }
 

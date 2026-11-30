@@ -127,42 +127,88 @@ final class ActivityLogTests: XCTestCase {
 
     // MARK: Events
 
-    /// A successful round logs sends, the sync and indexing; failures log errors.
+    /// The servers of a test account.
+    private let servers: ServerInfo = ServerInfo(
+        imapHost: "imap.fastmail.com", imapPort: 993, smtpHost: "smtp.fastmail.com", smtpPort: 465)
+
+    /// One account's sync call as entries, with the fixed clock and locale.
+    ///
+    /// - Parameters:
+    ///   - outcome: How the call ended.
+    ///   - servers: The account's servers, if known.
+    ///   - sendErrors: The outbox's error texts.
+    /// - Returns: The entries.
+    private func round(_ outcome: SyncRoundOutcome, servers: ServerInfo? = nil, sendErrors: [String] = [])
+        -> [ActivityEntry]
+    {
+        ActivityEvents.syncRound(
+            accountID: 3, accountName: "OSS", outcome: outcome, duration: .milliseconds(400), servers: servers,
+            sendErrors: sendErrors, now: now, locale: locale)
+    }
+
+    /// A summary with only some counts set.
+    ///
+    /// - Returns: The summary.
+    private func summary(
+        sent: UInt32 = 0, sendFailures: UInt32 = 0, new: UInt32 = 0, applied: UInt32 = 0, rejected: UInt32 = 0,
+        indexed: UInt32 = 0
+    ) -> SyncSummary {
+        SyncSummary(
+            sent: sent, sendFailures: sendFailures, newMessages: new, actionsApplied: applied, actionsRejected: rejected,
+            indexed: indexed)
+    }
+
+    /// A successful round logs sends, the sync and indexing, in the order the round does them.
     func testSyncRoundWording() {
-        let summary: SyncSummary = SyncSummary(
-            sent: 1, sendFailures: 0, newMessages: 2, actionsApplied: 0, actionsRejected: 0, indexed: 1_000)
-        let ok: [ActivityEntry] = ActivityEvents.syncRound(
-            accountID: 1, accountName: "Work", outcome: .synced(summary), duration: .milliseconds(400), sendErrors: [],
-            now: now, locale: locale)
-        XCTAssertEqual(ok.map(\.text), ["Sent 1 message", "Synced", "Indexed 1,000 messages"], "in the order the round does them")
+        let ok: [ActivityEntry] = round(.synced(summary(sent: 1, new: 2, indexed: 1_000)))
+        XCTAssertEqual(ok.map(\.text), ["Sent 1 message", "Synced", "Indexed 1,000 messages"])
         XCTAssertEqual(ok.map(\.result), [nil, "2 new · 0.4 s", nil])
         XCTAssertEqual(Set(ok.map(\.status)), [.done])
 
-        let refused: SyncSummary = SyncSummary(
-            sent: 0, sendFailures: 2, newMessages: 0, actionsApplied: 0, actionsRejected: 0, indexed: 0)
-        let failedSends: [ActivityEntry] = ActivityEvents.syncRound(
-            accountID: 1, accountName: "Work", outcome: .synced(refused), duration: .milliseconds(100),
-            sendErrors: ["550 mailbox unavailable"], now: now, locale: locale)
-        XCTAssertEqual(failedSends.map(\.text), ["Couldn't send 2 messages", "Synced"])
-        XCTAssertEqual(failedSends.first?.status, .error)
-        XCTAssertEqual(failedSends.first?.detail?.message, "550 mailbox unavailable")
-        XCTAssertEqual(failedSends.first?.detail?.fixable, false)
+        let twoNew: [ActivityEntry] = round(.synced(summary(new: 2)))
+        XCTAssertEqual(twoNew.map(\.text), ["Synced"])
+        XCTAssertEqual(twoNew.first?.result, "2 new · 0.4 s")
+    }
 
-        let signIn: [ActivityEntry] = ActivityEvents.syncRound(
-            accountID: 3, accountName: "OSS", outcome: .failed(.signIn, message: "invalid_grant: Token has been expired"),
-            duration: .milliseconds(100), sendErrors: [], now: now, locale: locale)
+    /// A round that changed nothing logs nothing; one that only replayed
+    /// actions keeps its "Synced" row.
+    func testQuietRoundIsNotLogged() {
+        XCTAssertTrue(round(.synced(summary())).isEmpty)
+        XCTAssertEqual(round(.synced(summary(applied: 1))).map(\.text), ["Synced"])
+        XCTAssertEqual(round(.synced(summary(rejected: 1))).map(\.text), ["Synced"])
+        XCTAssertEqual(round(.synced(summary(indexed: 5))).map(\.text), ["Synced", "Indexed 5 messages"])
+    }
+
+    /// Refused sends: the outbox's errors as the detail, from the SMTP host when known.
+    func testFailedSends() {
+        let failed: [ActivityEntry] = round(
+            .synced(summary(sendFailures: 2)), servers: servers, sendErrors: ["550 mailbox unavailable"])
+        XCTAssertEqual(failed.map(\.text), ["Couldn't send 2 messages", "Synced"])
+        XCTAssertEqual(failed.first?.status, .error)
+        XCTAssertEqual(
+            failed.first?.detail,
+            ActivityErrorDetail(host: "smtp.fastmail.com", message: "550 mailbox unavailable", fixable: false))
+        XCTAssertNil(round(.synced(summary(sendFailures: 1)), sendErrors: ["x"]).first?.detail?.host)
+    }
+
+    /// Failures: an unreachable server names its host when known, else the
+    /// status line's wording; details carry the IMAP host.
+    func testSyncFailureWording() {
+        let offline: [ActivityEntry] = round(.failed(.offline, message: "timed out"), servers: servers)
+        XCTAssertEqual(offline.map(\.text), ["Couldn't reach imap.fastmail.com"])
+        XCTAssertEqual(offline.first?.detail, ActivityErrorDetail(host: "imap.fastmail.com", message: "timed out", fixable: false))
+        XCTAssertEqual(
+            ActivityFormat.detailText(offline[0]), "OSS · imap.fastmail.com\ntimed out", "the account and host, as in the frame")
+
+        let unknown: [ActivityEntry] = round(.failed(.offline, message: "timed out"))
+        XCTAssertEqual(unknown.map(\.text), ["Offline, will retry"])
+        XCTAssertEqual(unknown.first?.detail, ActivityErrorDetail(message: "timed out", fixable: false))
+
+        let signIn: [ActivityEntry] = round(.failed(.signIn, message: "invalid_grant"), servers: servers)
         XCTAssertEqual(signIn.map(\.text), ["Sign-in failed"])
-        XCTAssertEqual(signIn.first?.detail, ActivityErrorDetail(message: "invalid_grant: Token has been expired", fixable: true))
+        XCTAssertEqual(signIn.first?.detail, ActivityErrorDetail(host: "imap.fastmail.com", message: "invalid_grant", fixable: true))
 
-        let offline: [ActivityEntry] = ActivityEvents.syncRound(
-            accountID: 3, accountName: "OSS", outcome: .failed(.offline, message: "timed out"),
-            duration: .milliseconds(100), sendErrors: [], now: now, locale: locale)
-        XCTAssertEqual(offline.map(\.text), ["Offline, will retry"])
-        XCTAssertEqual(offline.first?.detail?.fixable, false)
-
-        let missing: [ActivityEntry] = ActivityEvents.syncRound(
-            accountID: 3, accountName: "OSS", outcome: .failed(.missingSecret(email: "o@example.com"), message: nil),
-            duration: .milliseconds(100), sendErrors: [], now: now, locale: locale)
+        let missing: [ActivityEntry] = round(.failed(.missingSecret(email: "o@example.com"), message: nil), servers: servers)
         XCTAssertEqual(missing.map(\.text), ["No saved sign-in for o@example.com"])
         XCTAssertNil(missing.first?.detail, "no server message to show")
     }
@@ -173,12 +219,20 @@ final class ActivityLogTests: XCTestCase {
         XCTAssertEqual(mail?.text, "New mail in Inbox")
         XCTAssertEqual(mail?.result, "3 messages")
         XCTAssertNil(ActivityEvents.newMail(accountID: 1, accountName: "Work", count: 0, now: now, locale: locale))
-        let dropped: ActivityEntry = ActivityEvents.pushDropped(accountID: 1, accountName: "Work", error: "reset", now: now)
-        XCTAssertEqual(dropped.text, "Offline, will retry")
-        XCTAssertEqual(dropped.detail, ActivityErrorDetail(message: "reset", fixable: false))
-        let refused: ActivityEntry = ActivityEvents.pushSignInFailed(accountID: 1, accountName: "Work", error: "no", now: now)
+
+        let dropped: ActivityEntry = ActivityEvents.pushDropped(
+            accountID: 1, accountName: "Work", host: "imap.fastmail.com", error: "reset", now: now)
+        XCTAssertEqual(dropped.text, "Couldn't reach imap.fastmail.com")
+        XCTAssertEqual(dropped.detail, ActivityErrorDetail(host: "imap.fastmail.com", message: "reset", fixable: false))
+        let droppedUnknown: ActivityEntry = ActivityEvents.pushDropped(
+            accountID: 1, accountName: "Work", host: nil, error: "reset", now: now)
+        XCTAssertEqual(droppedUnknown.text, "Offline, will retry")
+        XCTAssertEqual(droppedUnknown.detail, ActivityErrorDetail(message: "reset", fixable: false))
+
+        let refused: ActivityEntry = ActivityEvents.pushSignInFailed(
+            accountID: 1, accountName: "Work", host: "imap.fastmail.com", error: "no", now: now)
         XCTAssertEqual(refused.text, "Sign-in failed")
-        XCTAssertEqual(refused.detail?.fixable, true)
+        XCTAssertEqual(refused.detail, ActivityErrorDetail(host: "imap.fastmail.com", message: "no", fixable: true))
     }
 
     /// User actions and sign-ins: what happened, then the duration.

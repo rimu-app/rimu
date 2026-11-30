@@ -127,12 +127,15 @@ lists downloads in flight ("Downloading messages", "18,204 downloaded ·
 194,676 remaining") and, while the window is open during a sync, indexing of
 the account being synced (sampled from the store every three seconds). The
 log, newest first under one header per day, records what the app observes:
-each account's sync call ("Synced" · "2 new · 0.4 s", "Sent 1 message",
-"Indexed 1,000 messages", "Couldn't send 2 messages", or the failure in the
+each account's sync call that changed something ("Synced" · "2 new ·
+0.4 s", "Sent 1 message", "Indexed 1,000 messages", "Couldn't send 2
+messages"; a round that changed nothing logs nothing), failures ("Couldn't
+reach imap.example.com" for an unreachable server, named by the account's
+configured host from `accountServers`, looked up once per account; else the
 status line's words), new inbox mail from live updates, a dropped live
 connection or refused sign-in, archive and move to Trash with the time the
 call took, and "Signed in" after onboarding's sign-in check. An error row's
-"Details" shows the account and the raw server message, with "Fix" for a
+"Details" shows the account and host, then the raw server message, with "Fix" for a
 refused sign-in and "Copy details". "Copy log" copies what is shown as plain
 text; "Export log…" saves the whole log as a text file. The footer shows the
 store's message count and size (`storageStats`, read when the window opens

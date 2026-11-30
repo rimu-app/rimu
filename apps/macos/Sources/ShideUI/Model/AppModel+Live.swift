@@ -36,7 +36,7 @@ extension AppModel {
     public func handle(_ event: CoreEvent) async {
         let reconnected: Bool = Self.isReconnect(event, states: push.states)
         push.record(event)
-        logEvent(event)
+        await logEvent(event)
         switch event {
         case .mailChanged(let accountID, let newMessages):
             await refreshLive()
@@ -198,6 +198,8 @@ extension AppModel {
         guard let account = sidebar.accounts.first(where: { $0.id == accountID }) else {
             return
         }
+        // A fixed account may have new servers: look them up again when needed.
+        activityServerCache[accountID] = nil
         if let duration = onboarding?.checkDuration {
             logSignedIn(accountID, duration: duration)
         }

@@ -63,6 +63,7 @@ final class ActivityWiringTests: XCTestCase {
             SyncSummary(sent: 1, sendFailures: 0, newMessages: 2, actionsApplied: 0, actionsRejected: 0, indexed: 0), for: 1)
         await model.syncNow()
         XCTAssertEqual(model.activity.entries.map(\.text), ["Synced", "Sent 1 message"])
+        XCTAssertEqual(model.activity.entries.first?.result?.hasPrefix("2 new · "), true)
         XCTAssertEqual(model.activity.entries.first?.accountName, "Work")
         XCTAssertEqual(model.activity.entries.first?.result?.hasPrefix("2 new · "), true)
         XCTAssertNil(model.sync.currentAccountID)
@@ -91,6 +92,41 @@ final class ActivityWiringTests: XCTestCase {
             model.activity.entries.map(\.text), ["Sign-in failed", "Offline, will retry", "New mail in Inbox"])
         XCTAssertEqual(model.activity.entries.last?.result, "3 messages")
         XCTAssertEqual(model.activity.entries.first?.detail?.fixable, true)
+    }
+
+    /// A quiet round logs nothing; a round that brought mail logs "Synced".
+    func testQuietRoundIsNotLogged() async {
+        let (service, model) = await makeApp()
+        await model.syncNow()
+        XCTAssertTrue(model.activity.entries.isEmpty)
+        service.setSyncSummary(
+            SyncSummary(sent: 0, sendFailures: 0, newMessages: 2, actionsApplied: 0, actionsRejected: 0, indexed: 0), for: 1)
+        await model.syncNow()
+        XCTAssertEqual(model.activity.entries.map(\.text), ["Synced"])
+    }
+
+    /// An unreachable server is named by its host, looked up off the main
+    /// thread once per account; without a host the old wording stays.
+    func testUnreachableHost() async {
+        let (service, model) = await makeApp()
+        service.failSync(with: ShideError.Network(message: "timed out"), for: 1)
+        await model.syncNow()
+        XCTAssertEqual(model.activity.entries.first?.text, "Offline, will retry", "no servers configured")
+
+        let (hosted, hostedModel) = await makeApp()
+        hosted.setAccountServers(
+            ServerInfo(imapHost: "imap.example.com", imapPort: 993, smtpHost: "smtp.example.com", smtpPort: 465), for: 1)
+        hosted.failSync(with: ShideError.Network(message: "timed out"), for: 1)
+        let before: Int = hosted.mainThreadCalls
+        await hostedModel.syncNow()
+        XCTAssertEqual(hostedModel.activity.entries.first?.text, "Couldn't reach imap.example.com")
+        XCTAssertEqual(hostedModel.activity.entries.first?.detail?.host, "imap.example.com")
+        await hostedModel.handle(.pushDisconnected(accountId: 1, error: "reset", retryIn: 5))
+        XCTAssertEqual(hostedModel.activity.entries.first?.detail?.message, "reset")
+        XCTAssertEqual(hostedModel.activity.entries.first?.text, "Couldn't reach imap.example.com")
+        XCTAssertEqual(hosted.calls.filter { $0 == "accountServers" }.count, 1, "cached per account")
+        XCTAssertEqual(hosted.mainThreadCalls, before)
+        _ = service
     }
 
     /// Archive is logged with the account of its mailbox.

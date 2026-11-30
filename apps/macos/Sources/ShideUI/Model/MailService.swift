@@ -414,4 +414,11 @@ public protocol MailService: AnyObject, Sendable {
     /// - Returns: The statistics.
     /// - Throws: `ShideError` when the store fails.
     func storageStats() throws -> StorageStats
+
+    /// The servers configured for an account, for display (an error naming its host).
+    ///
+    /// - Parameter accountId: The account.
+    /// - Returns: The servers, or `nil` when it has no IMAP server configured.
+    /// - Throws: `ShideError` when the store fails.
+    func accountServers(accountId: Int64) throws -> ServerInfo?
 }
