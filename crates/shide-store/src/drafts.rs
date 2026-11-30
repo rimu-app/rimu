@@ -30,6 +30,8 @@ pub struct DraftAttachment {
 pub struct DraftContent {
     /// The account to send from.
     pub account: AccountId,
+    /// The address of that account to send from; `None` for its default.
+    pub from: Option<String>,
     /// `To` addresses.
     pub to: Vec<String>,
     /// `Cc` addresses.
@@ -130,6 +132,7 @@ impl Store {
                     (draft, Vec::new())
                 }
             };
+            tx.execute("UPDATE draft SET from_address = ?2 WHERE id = ?1", params![draft.0, content.from])?;
             let mut insert = tx.prepare_cached(
                 "INSERT INTO draft_attachment (draft_id, ord, filename, mime, inline_cid, content_hash)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
@@ -224,11 +227,13 @@ impl Store {
         let (mut content, parts) = self.read(|conn| {
             let content = conn
                 .query_row(
-                    "SELECT account_id, to_list, cc_list, bcc_list, subject, markdown, in_reply_to FROM draft WHERE id = ?1",
+                    "SELECT account_id, to_list, cc_list, bcc_list, subject, markdown, in_reply_to, from_address
+                     FROM draft WHERE id = ?1",
                     [id.0],
                     |row| {
                         Ok(DraftContent {
                             account: AccountId(row.get(0)?),
+                            from: row.get(7)?,
                             to: lines(&row.get::<_, String>(1)?),
                             cc: lines(&row.get::<_, String>(2)?),
                             bcc: lines(&row.get::<_, String>(3)?),

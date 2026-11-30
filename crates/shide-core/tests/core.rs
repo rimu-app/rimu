@@ -156,6 +156,7 @@ fn a_reply_is_queued_as_markdown_plus_html_with_threading_headers() {
     let original = core.store().list_mailbox(inbox, 0, 10).unwrap().into_iter().find(|m| m.subject == "Lunch").unwrap();
     let draft = shide_core::Draft {
         account,
+        from: None,
         to: vec![Address { name: Some("Bob".into()), email: Some("bob@example.com".into()) }],
         cc: Vec::new(),
         bcc: vec![Address { name: None, email: Some("boss@example.com".into()) }],
@@ -189,6 +190,7 @@ fn an_inline_image_is_referenced_from_the_html_and_carried_in_the_message() {
     let account = core.store().accounts().unwrap()[0].id;
     let draft = shide_core::Draft {
         account,
+        from: None,
         to: vec![Address { name: None, email: Some("bob@example.com".into()) }],
         cc: Vec::new(),
         bcc: Vec::new(),
@@ -454,4 +456,48 @@ In-Reply-To: <1@x>\r\nSubject: Re: Invoice for November\r\nContent-Type: text/pl
 
     let lunch = core.store().list_mailbox(inbox, 0, 10).unwrap().into_iter().find(|m| m.subject == "Lunch").unwrap();
     assert_eq!(core.edit_draft_message(lunch.doc_id).unwrap(), None, "ordinary mail is not a draft");
+}
+
+#[test]
+fn mail_is_sent_from_the_chosen_alias_and_replies_answer_from_the_address_written_to() {
+    use shide_model::Address;
+    let (_dir, core, inbox, ..) = fixture();
+    let account = core.store().accounts().unwrap()[0].id;
+    core.store().add_sender_address(account, "sales@example.com", "Sales team").unwrap();
+
+    let draft = shide_core::Draft {
+        account,
+        from: Some("Sales@example.com".into()),
+        to: vec![Address { name: None, email: Some("bob@example.com".into()) }],
+        cc: Vec::new(),
+        bcc: Vec::new(),
+        subject: "Offer".into(),
+        markdown: "Hello.".into(),
+        in_reply_to: None,
+        attachments: Vec::new(),
+    };
+    let id = core.send(&draft, DEFAULT_UNDO_WINDOW).unwrap();
+    assert_eq!(core.store().outbox(account).unwrap()[0].mail_from, "sales@example.com");
+    let raw = String::from_utf8(core.store().outgoing_raw(id).unwrap()).unwrap();
+    assert!(
+        raw.contains("From: \"Sales team\" <sales@example.com>")
+            || raw.contains("From: Sales team <sales@example.com>"),
+        "{raw}"
+    );
+
+    // Mail written to the alias is answered from the alias, and reply-all leaves both own addresses out.
+    let mail =
+        b"Message-ID: <al@x>\r\nFrom: Anna <anna@example.com>\r\nTo: Sales <sales@example.com>, bob@example.com\r\n\
+Cc: me@example.com\r\nSubject: Question\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nHow much?\r\n";
+    let doc = core.ingest(&at(inbox, 80, Flags::default()), mail).unwrap().doc_id;
+    let reply = core.reply_draft(doc, true).unwrap();
+    assert_eq!(reply.from.as_deref(), Some("sales@example.com"));
+    let people = |list: &[Address]| list.iter().filter_map(|a| a.email.clone()).collect::<Vec<_>>();
+    assert_eq!(people(&reply.to), ["anna@example.com", "bob@example.com"]);
+    assert!(reply.cc.is_empty(), "{:?}", reply.cc);
+    assert_eq!(core.forward_draft(doc).unwrap().from.as_deref(), Some("sales@example.com"));
+
+    // Mail that names none of the user's addresses uses the default.
+    let lunch = core.store().list_mailbox(inbox, 0, 20).unwrap().into_iter().find(|m| m.subject == "Lunch").unwrap();
+    assert_eq!(core.reply_draft(lunch.doc_id, false).unwrap().from, Some("me@example.com".to_string()));
 }

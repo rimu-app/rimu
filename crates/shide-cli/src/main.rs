@@ -588,6 +588,7 @@ fn queue_mail(core: &Core, account: Option<&str>, mail: NewMail) -> anyhow::Resu
         |list: &[String]| list.iter().map(|email| Address { name: None, email: Some(email.clone()) }).collect();
     let draft = Draft {
         account: account.id,
+        from: None,
         to: addresses(&mail.to),
         cc: addresses(&mail.cc),
         bcc: Vec::new(),
@@ -615,6 +616,7 @@ fn draft(core: &Core, to: Vec<String>, subject: String, body: String, discard: O
     let account = pick_account(core, None)?;
     let content = DraftContent {
         account: account.id,
+        from: None,
         to,
         cc: Vec::new(),
         bcc: Vec::new(),

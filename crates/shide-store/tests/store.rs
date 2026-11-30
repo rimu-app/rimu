@@ -413,3 +413,39 @@ fn an_account_signs_in_with_its_address_unless_a_user_name_is_set() {
         assert_eq!((stored.username.as_deref(), stored.login_name()), (None, "me@example.com"));
     }
 }
+
+#[test]
+fn an_account_sends_from_its_address_and_its_aliases() {
+    let (_dir, store, inbox, _) = fixture();
+    let account = store.mailbox(inbox).unwrap().account;
+    let emails = |store: &Store| -> Vec<(String, bool, bool)> {
+        store.sender_addresses(account).unwrap().into_iter().map(|a| (a.email, a.is_main, a.is_default)).collect()
+    };
+    assert_eq!(emails(&store), [("me@example.com".to_string(), true, true)]);
+
+    assert!(store.add_sender_address(account, " Sales@Example.com ", " Sales team ").unwrap());
+    assert!(store.add_sender_address(account, "alias@example.com", "Me").unwrap());
+    assert!(!store.add_sender_address(account, "ME@example.com", "Me").unwrap(), "the main address is not an alias");
+    assert_eq!(
+        emails(&store),
+        [
+            ("me@example.com".to_string(), true, true),
+            ("alias@example.com".to_string(), false, false),
+            ("sales@example.com".to_string(), false, false)
+        ]
+    );
+    assert_eq!(store.sender_addresses(account).unwrap()[2].display_name, "Sales team");
+
+    store.set_default_sender(account, "SALES@example.com").unwrap();
+    assert_eq!(store.sender_for(account, None).unwrap().email, "sales@example.com");
+    assert_eq!(store.sender_for(account, Some("Alias@example.com")).unwrap().email, "alias@example.com");
+    assert_eq!(store.sender_for(account, Some("stranger@example.com")).unwrap().email, "sales@example.com");
+    assert!(matches!(store.set_default_sender(account, "stranger@example.com"), Err(StoreError::NotFound(_))));
+
+    assert!(!store.remove_sender_address(account, "me@example.com").unwrap(), "the main address stays");
+    assert!(store.remove_sender_address(account, "sales@example.com").unwrap());
+    assert_eq!(store.sender_for(account, None).unwrap().email, "me@example.com", "the default falls back");
+    store.set_default_sender(account, "alias@example.com").unwrap();
+    store.set_default_sender(account, "me@example.com").unwrap();
+    assert!(emails(&store)[0].2);
+}

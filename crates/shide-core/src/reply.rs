@@ -17,14 +17,19 @@ impl Core {
     /// Inputs: the message and whether to reply to everyone. The reply goes
     /// to `Reply-To` if present, otherwise to the sender; "reply all" also
     /// keeps the other `To` and `Cc` recipients, minus the user's own
-    /// address. The subject gets one `Re: ` prefix, and the body starts with
+    /// addresses (the account's address and its aliases). It is sent from
+    /// the address the original was sent to when that is one of them,
+    /// otherwise from the account's default. The subject gets one `Re: ` prefix, and the body starts with
     /// two empty lines followed by the original quoted in Markdown. Returns
     /// the draft, ready to edit and pass to [`Core::send`].
     pub fn reply_draft(&self, doc_id: DocId, reply_all: bool) -> Result<Draft> {
         let account_id = self.store().message_account(doc_id)?;
-        let me = self.store().account(account_id)?.email.to_lowercase();
+        let mine = self.own_addresses(account_id)?;
         let details = self.message_details(doc_id)?;
-        let is_me = |address: &Address| address.email.as_deref().is_some_and(|email| email.to_lowercase() == me);
+        let is_me = |address: &Address| {
+            address.email.as_deref().is_some_and(|email| mine.contains(&email.trim().to_lowercase()))
+        };
+        let from = addressed_to(&mine, details.to.iter().chain(&details.cc));
 
         let mut to: Vec<Address> =
             if details.reply_to.is_empty() { details.from.clone() } else { details.reply_to.clone() };
@@ -40,6 +45,7 @@ impl Core {
         let author = details.from.first().map(Address::display).unwrap_or_default();
         Ok(Draft {
             account: account_id,
+            from,
             to,
             cc,
             bcc: Vec::new(),
@@ -83,8 +89,16 @@ impl Core {
                 data: file.data,
             })
             .collect();
+        let mine = self.own_addresses(account)?;
+        let from = parsed
+            .from
+            .iter()
+            .filter_map(|address| address.email.as_deref())
+            .map(|email| email.trim().to_lowercase())
+            .find(|email| mine.contains(email));
         let content = shide_store::DraftContent {
             account,
+            from,
             to: emails(&parsed.to),
             cc: emails(&parsed.cc),
             bcc: emails(&parsed.bcc),
@@ -95,6 +109,16 @@ impl Core {
         };
         let answers = parsed.in_reply_to.first().or(parsed.references.last()).map(String::as_str);
         Ok(Some(self.store().adopt_draft(doc_id, &content, answers, crate::actions::unix_now())?))
+    }
+
+    /// Every address an account can send from, lower-cased.
+    fn own_addresses(&self, account: shide_store::AccountId) -> Result<Vec<String>> {
+        Ok(self
+            .store()
+            .sender_addresses(account)?
+            .into_iter()
+            .map(|address| address.email.trim().to_lowercase())
+            .collect())
     }
 
     /// Prepare a forward of a message.
@@ -134,8 +158,10 @@ impl Core {
                 });
             }
         }
+        let mine = self.own_addresses(account_id)?;
         Ok(Draft {
             account: account_id,
+            from: addressed_to(&mine, parsed.to.iter().chain(&parsed.cc)),
             to: Vec::new(),
             cc: Vec::new(),
             bcc: Vec::new(),
@@ -148,6 +174,19 @@ impl Core {
             attachments,
         })
     }
+}
+
+/// The address to answer from: the first of the original's recipients that
+/// is one of the user's own addresses.
+///
+/// Inputs: the user's addresses (lower-cased) and the original's `To` then
+/// `Cc`. Returns `None` when the original was sent to none of them (a
+/// mailing list, a Bcc), which means the account's default.
+fn addressed_to<'a>(mine: &[String], recipients: impl Iterator<Item = &'a Address>) -> Option<String> {
+    recipients
+        .filter_map(|address| address.email.as_deref())
+        .map(|email| email.trim().to_lowercase())
+        .find(|email| mine.contains(email))
 }
 
 /// The content ids of the Markdown images in a text: every `](cid:<id>)`,

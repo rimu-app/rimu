@@ -18,6 +18,10 @@ use crate::Core;
 pub struct Draft {
     /// The account to send from.
     pub account: AccountId,
+    /// The address of that account to send from (its own address or an
+    /// alias); `None`, or an address the account does not have, means its
+    /// default address.
+    pub from: Option<String>,
     /// `To` recipients.
     pub to: Vec<Address>,
     /// `Cc` recipients.
@@ -39,14 +43,17 @@ impl Core {
     /// Put a draft in the outbox.
     ///
     /// Inputs: the draft and the undo-send delay. The Markdown becomes the
-    /// HTML part and, as written, the plain-text part. A reply gets
+    /// HTML part and, as written, the plain-text part. `From` and the
+    /// envelope sender are the draft's chosen address of the account with
+    /// that address's display name (the account's default when none is
+    /// chosen). A reply gets
     /// `In-Reply-To` and `References` from the original. The message is sent
     /// by the next sync after the delay. Returns the outbox id for
     /// [`Core::cancel_send`], or [`CoreError::NoRecipients`].
     pub fn send(&self, draft: &Draft, undo_window: Duration) -> Result<OutboxId> {
-        let account = self.store().account(draft.account)?;
+        let sender = self.store().sender_for(draft.account, draft.from.as_deref())?;
         let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
-        let message_id = new_message_id(&account.email, now.as_nanos());
+        let message_id = new_message_id(&sender.email, now.as_nanos());
         let message = self.outgoing_message(draft, message_id)?;
         let recipients = envelope_recipients(&message);
         if recipients.is_empty() {
@@ -56,7 +63,7 @@ impl Core {
         let outgoing = NewOutgoing {
             account: draft.account,
             raw: &raw,
-            mail_from: &account.email,
+            mail_from: &sender.email,
             rcpt_to: &recipients,
             subject: &draft.subject,
         };
@@ -69,7 +76,7 @@ impl Core {
     /// the HTML part and, as written, the plain-text part; a reply gets its
     /// threading headers from the original. Returns the message, dated now.
     fn outgoing_message(&self, draft: &Draft, message_id: String) -> Result<OutgoingMessage> {
-        let account = self.store().account(draft.account)?;
+        let sender = self.store().sender_for(draft.account, draft.from.as_deref())?;
         let (in_reply_to, references) = match draft.in_reply_to {
             Some(doc_id) => {
                 let original = self.store().raw_message(doc_id)?;
@@ -85,8 +92,8 @@ impl Core {
             message_id,
             date: unix_now(),
             from: Address {
-                name: Some(account.display_name.clone()).filter(|name| !name.is_empty()),
-                email: Some(account.email.clone()),
+                name: Some(sender.display_name.clone()).filter(|name| !name.is_empty()),
+                email: Some(sender.email.clone()),
             },
             to: draft.to.clone(),
             cc: draft.cc.clone(),
@@ -115,6 +122,7 @@ impl Core {
         };
         let draft = Draft {
             account: content.account,
+            from: content.from,
             to: addresses(&content.to),
             cc: addresses(&content.cc),
             bcc: addresses(&content.bcc),

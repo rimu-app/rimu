@@ -27,7 +27,7 @@ pub use drafts::{sync_drafts, DraftsReport};
 pub use error::{Result, SyncError};
 pub use oauth::{sign_in, OAuthClient, OAuthCredentials, OAuthProvider, OAuthTokens};
 pub use push::{push_inbox, PushEvent};
-pub use run::{run_account, run_account_with, RunReport};
+pub use run::{deliver_account, run_account, run_account_with, DeliveryReport, RunReport};
 pub use setup::{check_login, google_servers, guess_servers, ServerSettings};
 pub use smtp::{connect_smtp, connect_smtp_with, send_due, SendReport, SmtpServer};
 pub use sync::{sync_account, sync_account_with, SyncProgress, SyncReport};

@@ -16,7 +16,7 @@ use crate::actions::flush_actions;
 use crate::connect::ImapStream;
 use crate::drafts::sync_drafts;
 use crate::error::{Result, SyncError};
-use crate::roles::classify;
+use crate::roles::{archive_by_name, classify};
 use crate::timeout::{self, within};
 
 /// Most messages downloaded per FETCH command.
@@ -165,13 +165,21 @@ pub async fn sync_account_with<S: ImapStream>(
     let names = within("listing mailboxes", timeout::COMMAND, listing).await?;
     // Record every mailbox before touching any, so a first sync already
     // knows where Sent is.
+    let mut listed: Vec<(&str, Option<MailboxRole>)> = names
+        .iter()
+        .map(|name| (name.name(), classify(name.name(), name.attributes())))
+        .filter(|(_, listing)| listing.selectable)
+        .map(|(name, listing)| (name, listing.role))
+        .collect();
+    // A server that marks no archive (some iCloud accounts) still gets one
+    // when it has a folder called Archive or Archives.
+    if let Some(found) = archive_by_name(&listed) {
+        listed[found].1 = Some(MailboxRole::Archive);
+    }
     let mut selectable = Vec::new();
-    for name in &names {
-        let listing = classify(name.name(), name.attributes());
-        if listing.selectable {
-            let mailbox = blocking(|| core.store().upsert_mailbox(account, name.name(), listing.role))?;
-            selectable.push((sync_rank(listing.role), mailbox, name.name()));
-        }
+    for (name, role) in listed {
+        let mailbox = blocking(|| core.store().upsert_mailbox(account, name, role))?;
+        selectable.push((sync_rank(role), mailbox, name));
     }
     selectable.sort_by_key(|(rank, mailbox, _)| (*rank, mailbox.0));
     report.sent_copies = file_sent_mail(core, account, session).await?;

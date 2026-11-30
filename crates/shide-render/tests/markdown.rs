@@ -69,3 +69,21 @@ fn plain_text_document() {
     assert!(doc.contains("white-space: pre-wrap"));
     assert!(doc.contains(CSP_BLOCK));
 }
+
+#[test]
+fn a_single_line_break_is_a_line_break_in_the_mail() {
+    use shide_render::markdown_to_email;
+    let body = markdown_to_email("Hi Anna,\nthanks for the invoice.\n\n-- \nGleb\nShide");
+    assert!(body.html.contains("Hi Anna,<br />\nthanks for the invoice."), "{}", body.html);
+    assert!(
+        body.html.contains("</p>\n<p>--<br />\nGleb<br />\nShide</p>"),
+        "a blank line still starts a paragraph, and the signature keeps its lines: {}",
+        body.html
+    );
+    assert_eq!(body.text, "Hi Anna,\nthanks for the invoice.\n\n-- \nGleb\nShide");
+
+    let code = markdown_to_email("```\nline one\nline two\n```");
+    assert!(code.html.contains("line one\nline two") && !code.html.contains("<br"), "{}", code.html);
+    let list = markdown_to_email("- one\n- two");
+    assert!(!list.html.contains("<br"), "list items are not broken: {}", list.html);
+}

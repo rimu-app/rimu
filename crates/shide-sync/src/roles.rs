@@ -43,9 +43,49 @@ pub(crate) fn classify(name: &str, attributes: &[NameAttribute<'_>]) -> Listing 
     Listing { selectable, role }
 }
 
+/// Folder names taken as the archive when the server marks none, in order of preference.
+const ARCHIVE_NAMES: [&str; 2] = ["Archive", "Archives"];
+
+/// Pick an archive mailbox by name for a server that declares none.
+///
+/// Input: every selectable mailbox with its declared role. When no mailbox
+/// has the archive role and none is "All Mail" (where archiving means
+/// leaving the inbox), a mailbox whose name, or last path part after `/` or
+/// `.`, is "Archive" is chosen, then "Archives" (case does not matter; a
+/// top-level folder wins over a nested one). Returns its position, or `None`
+/// when the server has an archive already or no such folder.
+pub(crate) fn archive_by_name(mailboxes: &[(&str, Option<MailboxRole>)]) -> Option<usize> {
+    let declared = |role: MailboxRole| mailboxes.iter().any(|(_, r)| *r == Some(role));
+    if declared(MailboxRole::Archive) || declared(MailboxRole::All) {
+        return None;
+    }
+    let leaf = |name: &'_ str| name.rsplit(['/', '.']).next().unwrap_or(name).to_string();
+    for wanted in ARCHIVE_NAMES {
+        let exact = mailboxes.iter().position(|(name, role)| role.is_none() && name.eq_ignore_ascii_case(wanted));
+        let nested =
+            || mailboxes.iter().position(|(name, role)| role.is_none() && leaf(name).eq_ignore_ascii_case(wanted));
+        if let Some(found) = exact.or_else(nested) {
+            return Some(found);
+        }
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_archive_folder_is_found_by_name_only_when_none_is_declared() {
+        let plain = [("INBOX", Some(MailboxRole::Inbox)), ("Archives", None), ("Work", None), ("archive", None)];
+        assert_eq!(archive_by_name(&plain), Some(3), "Archive is preferred over Archives");
+        assert_eq!(archive_by_name(&plain[..3]), Some(1));
+        assert_eq!(archive_by_name(&[("INBOX", Some(MailboxRole::Inbox)), ("INBOX.Archive", None)]), Some(1));
+        assert_eq!(archive_by_name(&[("Work/Archive", None), ("Archive", None)]), Some(1), "top level wins");
+        assert_eq!(archive_by_name(&[("Old", Some(MailboxRole::Archive)), ("Archive", None)]), None);
+        assert_eq!(archive_by_name(&[("[Gmail]/All Mail", Some(MailboxRole::All)), ("Archive", None)]), None);
+        assert_eq!(archive_by_name(&[("Archive", Some(MailboxRole::Trash)), ("Work", None)]), None);
+    }
 
     #[test]
     fn inbox_by_name_and_special_use_by_attribute() {

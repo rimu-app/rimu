@@ -10,7 +10,7 @@ use mail_send::SmtpClientBuilder;
 use shide_core::{Core, Draft};
 use shide_model::Address;
 use shide_store::{AccountId, OutboxState};
-use shide_sync::{send_due, SendReport};
+use shide_sync::{deliver_account, send_due, Credential, DeliveryReport, SendReport, SyncError};
 
 /// Open a core with one account.
 fn core() -> (tempfile::TempDir, Core, AccountId) {
@@ -24,6 +24,7 @@ fn core() -> (tempfile::TempDir, Core, AccountId) {
 fn draft(account: AccountId, to: &str, subject: &str) -> Draft {
     Draft {
         account,
+        from: None,
         to: vec![Address { name: None, email: Some(to.to_string()) }],
         cc: Vec::new(),
         bcc: Vec::new(),
@@ -116,4 +117,22 @@ async fn refused_mail_is_parked_deferred_mail_retried_and_good_mail_still_goes()
 /// The current time as Unix seconds.
 fn unix_now() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_delivery_pass_contacts_no_server_when_nothing_is_due() {
+    let (_dir, core, account) = core();
+    // No servers are configured: a pass with nothing to do must still succeed.
+    let stored = core.store().account(account).unwrap();
+    let password = Credential::Password("test-password".into());
+    assert_eq!(deliver_account(&core, &stored, &password).await.unwrap(), DeliveryReport::default());
+
+    // Mail inside its undo window is not due yet either.
+    core.send(&draft(account, "anna@example.com", "Later"), Duration::from_secs(3600)).unwrap();
+    assert_eq!(deliver_account(&core, &stored, &password).await.unwrap(), DeliveryReport::default());
+
+    // Due mail without an SMTP server is an error, and the message stays queued.
+    core.send(&draft(account, "anna@example.com", "Now"), Duration::ZERO).unwrap();
+    assert!(matches!(deliver_account(&core, &stored, &password).await, Err(SyncError::Smtp(_))));
+    assert_eq!(core.store().outbox(account).unwrap().len(), 2);
 }

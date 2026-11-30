@@ -6,6 +6,7 @@ use shide_store::{DraftAttachment, DraftContent, Store, StoreError};
 fn content(account: shide_store::AccountId, subject: &str) -> DraftContent {
     DraftContent {
         account,
+        from: None,
         to: vec!["anna@example.com".into(), "bob@example.com".into()],
         cc: Vec::new(),
         bcc: vec!["boss@example.com".into()],

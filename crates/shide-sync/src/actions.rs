@@ -28,12 +28,23 @@ enum Sent {
     Rejected(String),
 }
 
+/// One lock per account for applying actions, so two passes that overlap
+/// never apply the same queued action twice.
+fn flush_lock(account: AccountId) -> std::sync::Arc<tokio::sync::Mutex<()>> {
+    static LOCKS: std::sync::OnceLock<
+        std::sync::Mutex<std::collections::HashMap<i64, std::sync::Arc<tokio::sync::Mutex<()>>>>,
+    > = std::sync::OnceLock::new();
+    let mut locks = LOCKS.get_or_init(Default::default).lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    locks.entry(account.0).or_default().clone()
+}
+
 /// Send every due action of an account to the server, oldest first.
 ///
 /// Inputs: the core, the account, an authenticated session and the current
 /// time in Unix seconds (actions inside their undo window are skipped). An
 /// action the server refuses (`NO` or `BAD`) is rolled back locally; a
 /// connection failure leaves it queued and ends the flush with that error.
+/// The due actions are read after the account's flush lock is taken.
 /// Returns how many actions were applied and rejected.
 pub async fn flush_actions<S: ImapStream>(
     core: &Core,
@@ -41,6 +52,9 @@ pub async fn flush_actions<S: ImapStream>(
     session: &mut Session<S>,
     now: i64,
 ) -> Result<FlushReport> {
+    // One flush per account at a time: a sync round and a delivery pass may overlap.
+    let lock = flush_lock(account);
+    let _flushing = lock.lock().await;
     let mut report = FlushReport::default();
     let actions = blocking(|| core.store().due_actions(account, now))?;
     if actions.is_empty() {

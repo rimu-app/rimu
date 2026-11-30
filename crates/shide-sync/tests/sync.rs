@@ -514,6 +514,7 @@ async fn drafts_are_mirrored_to_the_server_as_one_current_copy() {
 
     let draft = |subject: &str, body: &str| shide_store::DraftContent {
         account,
+        from: None,
         to: vec!["anna@example.com".into()],
         cc: Vec::new(),
         bcc: Vec::new(),

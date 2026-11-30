@@ -32,8 +32,11 @@ fn destination_is_safe(dest: &str, is_image: bool) -> bool {
     }
 }
 
-/// Neutralizes one parser event.
+/// Neutralizes one parser event and applies the mail-writing line rule.
 ///
+/// A single line break inside a paragraph becomes a hard break (`<br>`), so
+/// lines stay lines; a blank line still starts a new paragraph, and code
+/// blocks are unaffected.
 /// Raw HTML (block or inline) becomes plain text, which the writer escapes, so
 /// it is shown literally rather than dropped. Links and images with an unsafe
 /// scheme (for example `javascript:`) get an empty destination. Every other
@@ -42,6 +45,11 @@ fn destination_is_safe(dest: &str, is_image: bool) -> bool {
 fn neutralize(event: Event<'_>) -> Event<'_> {
     if let Event::Html(raw) | Event::InlineHtml(raw) = event {
         return Event::Text(raw);
+    }
+    // One line break in the source is one line break in the mail, as people
+    // write mail (CommonMark alone would join the lines into one).
+    if let Event::SoftBreak = event {
+        return Event::HardBreak;
     }
     if let Event::Start(Tag::Link { link_type, dest_url, title, id }) = event {
         let dest_url = if destination_is_safe(&dest_url, false) { dest_url } else { CowStr::from("") };
@@ -65,7 +73,8 @@ fn render_fragment(markdown: &str) -> String {
 /// Converts Markdown into the two parts of an outgoing mail.
 ///
 /// Input: Markdown source (CommonMark plus tables, strikethrough, task lists,
-/// footnotes). Output: [`EmailBody`] whose `html` is a fragment and whose
+/// footnotes; a single line break is kept as a line break). Output:
+/// [`EmailBody`] whose `html` is a fragment and whose
 /// `text` is the source with `\r\n`/`\r` normalized to `\n`. Raw HTML in the
 /// source is escaped; unsafe link/image schemes are blanked.
 pub fn markdown_to_email(markdown: &str) -> EmailBody {

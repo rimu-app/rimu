@@ -23,6 +23,34 @@ pub struct AccountInfo {
     pub auth: AuthMethod,
     /// True for Gmail, whose folders are labels (one message can carry several).
     pub uses_labels: bool,
+    /// The addresses it can send from: its own address first, then aliases.
+    /// Exactly one is the default.
+    pub addresses: Vec<SenderAddressInfo>,
+}
+
+/// One address an account can send from.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct SenderAddressInfo {
+    /// The address.
+    pub email: String,
+    /// The name shown to recipients; may be empty.
+    pub display_name: String,
+    /// Whether this is the account's own address (it cannot be removed).
+    pub is_main: bool,
+    /// Whether new mail is sent from this address.
+    pub is_default: bool,
+}
+
+impl From<shide_store::SenderAddress> for SenderAddressInfo {
+    /// Convert a store sender address.
+    fn from(address: shide_store::SenderAddress) -> Self {
+        Self {
+            email: address.email,
+            display_name: address.display_name,
+            is_main: address.is_main,
+            is_default: address.is_default,
+        }
+    }
 }
 
 /// Whether an account's folders are Gmail labels.
@@ -78,6 +106,8 @@ impl From<Account> for AccountInfo {
             email: a.email,
             display_name: a.display_name,
             signature: a.signature,
+            // Filled in by `Shide::accounts`, which reads them from the store.
+            addresses: Vec::new(),
             can_sync: a.imap.is_some(),
             uses_labels: uses_labels(a.auth, a.imap.as_ref().map(|(host, _)| host.as_str())),
             auth: a.auth.into(),
@@ -400,6 +430,9 @@ pub struct InlineImage {
 pub struct DraftInfo {
     /// Sending account.
     pub account_id: i64,
+    /// The address of that account to send from (its own or an alias);
+    /// `None` for the account's default.
+    pub from_address: Option<String>,
     /// `To` addresses.
     pub to: Vec<String>,
     /// `Cc` addresses.
@@ -536,6 +569,19 @@ pub enum CoreEvent {
         /// The server's reason.
         error: String,
     },
+}
+
+/// What one delivery pass did: see [`crate::Shide::deliver`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+pub struct DeliverySummary {
+    /// Messages sent from the outbox.
+    pub sent: u32,
+    /// Outgoing messages the server refused.
+    pub send_failures: u32,
+    /// Queued actions applied on the server.
+    pub actions_applied: u32,
+    /// Queued actions the server refused (rolled back locally).
+    pub actions_rejected: u32,
 }
 
 /// How much mail is kept on this device.

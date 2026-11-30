@@ -17,6 +17,7 @@ mod outbox;
 mod query;
 mod remote_senders;
 mod schema;
+mod senders;
 mod threading;
 mod types;
 
@@ -28,6 +29,7 @@ pub use db::Store;
 pub use drafts::{DraftAttachment, DraftContent, DraftId, DraftSummary, DraftUpload};
 pub use error::{Result, StoreError};
 pub use outbox::{NewOutgoing, OutboxId, OutboxItem, OutboxState};
+pub use senders::SenderAddress;
 pub use types::{
     Account, AccountId, AuthKind, Flags, Ingested, Location, Mailbox, MailboxId, MailboxRole, MessageSummary,
     SyncCursor, ThreadId,

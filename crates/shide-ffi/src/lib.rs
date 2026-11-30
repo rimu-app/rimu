@@ -27,9 +27,10 @@ use tokio::sync::Notify;
 
 pub use error::ShideError;
 pub use types::{
-    AccountInfo, AttachmentFile, AttachmentInfo, AuthMethod, CoreEvent, DraftEntry, DraftFile, DraftInfo, InlineImage,
-    MailboxInfo, MailboxKind, MessageDetailsInfo, MessageRow, OutboxEntry, OutboxStatus, Person, RenderedBody,
-    SearchResults, ServerInfo, SmartMailbox, SmartMailboxInfo, SnippetPart, StorageStats, SyncSummary,
+    AccountInfo, AttachmentFile, AttachmentInfo, AuthMethod, CoreEvent, DeliverySummary, DraftEntry, DraftFile,
+    DraftInfo, InlineImage, MailboxInfo, MailboxKind, MessageDetailsInfo, MessageRow, OutboxEntry, OutboxStatus,
+    Person, RenderedBody, SearchResults, SenderAddressInfo, ServerInfo, SmartMailbox, SmartMailboxInfo, SnippetPart,
+    StorageStats, SyncSummary,
 };
 
 uniffi::setup_scaffolding!();
@@ -299,7 +300,13 @@ impl Shide {
 
     /// All accounts, in creation order.
     pub fn accounts(&self) -> Result<Vec<AccountInfo>> {
-        Ok(self.core.store().accounts()?.into_iter().map(AccountInfo::from).collect())
+        let store = self.core.store();
+        let mut accounts = Vec::new();
+        for account in store.accounts()? {
+            let addresses = store.sender_addresses(account.id)?.into_iter().map(SenderAddressInfo::from).collect();
+            accounts.push(AccountInfo { addresses, ..AccountInfo::from(account) });
+        }
+        Ok(accounts)
     }
 
     /// Change an account's display name and signature.
@@ -335,6 +342,30 @@ impl Shide {
             let (smtp_host, smtp_port) = account.smtp.unwrap_or_else(|| (imap_host.clone(), 465));
             ServerInfo { imap_host, imap_port, smtp_host, smtp_port }
         }))
+    }
+
+    /// Add an address (alias) the account can send from, or change the
+    /// display name of one it already has.
+    ///
+    /// Inputs: the account, the address and the name shown to recipients.
+    /// Returns false when the address is the account's own.
+    pub fn add_sender_address(&self, account_id: i64, email: String, display_name: String) -> Result<bool> {
+        Ok(self.core.store().add_sender_address(AccountId(account_id), &email, &display_name)?)
+    }
+
+    /// Remove an alias. The account's own address cannot be removed; if the
+    /// alias was the default, the account's own address becomes the default.
+    ///
+    /// Inputs: the account and the address. Returns whether an alias was removed.
+    pub fn remove_sender_address(&self, account_id: i64, email: String) -> Result<bool> {
+        Ok(self.core.store().remove_sender_address(AccountId(account_id), &email)?)
+    }
+
+    /// Choose the address new mail of an account is sent from.
+    ///
+    /// Inputs: the account and one of its sender addresses.
+    pub fn set_default_sender(&self, account_id: i64, email: String) -> Result<()> {
+        Ok(self.core.store().set_default_sender(AccountId(account_id), &email)?)
     }
 
     /// The mailboxes of an account with their counts, by name.
@@ -626,6 +657,7 @@ impl Shide {
     pub fn save_draft(&self, draft_id: Option<i64>, draft: DraftInfo) -> Result<i64> {
         let content = DraftContent {
             account: AccountId(draft.account_id),
+            from: draft.from_address,
             to: draft.to,
             cc: draft.cc,
             bcc: draft.bcc,
@@ -673,6 +705,7 @@ impl Shide {
         let d = self.core.store().draft(DraftId(draft_id))?;
         Ok(DraftInfo {
             account_id: d.account.0,
+            from_address: d.from,
             to: d.to,
             cc: d.cc,
             bcc: d.bcc,
@@ -702,6 +735,7 @@ impl Shide {
             |list: Vec<String>| list.into_iter().map(|email| Address { name: None, email: Some(email) }).collect();
         let draft = Draft {
             account: AccountId(draft.account_id),
+            from: draft.from_address,
             to: addresses(draft.to),
             cc: addresses(draft.cc),
             bcc: addresses(draft.bcc),
@@ -786,6 +820,27 @@ impl Shide {
             actions_applied: report.sync.actions_applied as u32,
             actions_rejected: report.sync.actions_rejected as u32,
             indexed: indexed as u32,
+        })
+    }
+
+    /// Send an account's due mail and apply its due actions (archive,
+    /// trash, flags) on the server now, without syncing any mailbox.
+    ///
+    /// A sync round does both only when it starts, so during a long round
+    /// the app calls this to keep sending and archiving prompt: a few
+    /// seconds after a message or an action is queued (their undo delay) and
+    /// on its regular schedule. It is safe to call while a round of the same
+    /// account is running. Inputs: the account and its secret. Blocks on the
+    /// network; call it off the main thread. Returns what was done.
+    pub fn deliver(&self, account_id: i64, secret: String) -> Result<DeliverySummary> {
+        let account = self.core.store().account(AccountId(account_id))?;
+        let credentials = self.credential_source(account.auth.into(), secret)?;
+        let report = self.runtime.block_on(shide_sync::deliver_account(&self.core, &account, credentials.as_ref()))?;
+        Ok(DeliverySummary {
+            sent: report.sent.sent as u32,
+            send_failures: report.sent.failed as u32,
+            actions_applied: report.actions.applied as u32,
+            actions_rejected: report.actions.rejected as u32,
         })
     }
 
@@ -918,6 +973,7 @@ fn draft_info(draft: shide_core::Draft) -> DraftInfo {
     let emails = |list: Vec<Address>| list.into_iter().filter_map(|a| a.email).collect();
     DraftInfo {
         account_id: draft.account.0,
+        from_address: draft.from,
         to: emails(draft.to),
         cc: emails(draft.cc),
         bcc: emails(draft.bcc),
@@ -1004,6 +1060,7 @@ mod tests {
 
         let draft = DraftInfo {
             account_id: account.0,
+            from_address: None,
             to: vec!["bob@example.com".into()],
             cc: Vec::new(),
             bcc: Vec::new(),
