@@ -181,7 +181,9 @@ public final class AppModel {
         self.previewDebounce = previewDebounce
         self.compose = ComposeCenter()
         self.outbox = OutboxModel(service: service)
-        self.sidebar = SidebarModel(service: service, expansion: AccountExpansionStore(preferences: environment.preferences))
+        self.sidebar = SidebarModel(
+            service: service, expansion: AccountExpansionStore(preferences: environment.preferences),
+            folders: SidebarFolderStore(preferences: environment.preferences))
         self.list = MessageListModel(service: service, pageSize: pageSize)
         self.reader = ReaderModel(service: service)
         self.tabs = TabsModel()

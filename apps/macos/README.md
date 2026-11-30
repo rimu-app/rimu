@@ -308,9 +308,21 @@ account is a disclosure row (chevron, colour dot, name, inbox unread count);
 clicking it only expands or collapses it. Accounts start collapsed and the
 expanded ones are remembered in `UserDefaults` (`sidebar.expandedAccounts`).
 An expanded account lists its Inbox, Starred, Drafts, Sent, Archive ("All
-Mail" for Gmail's), Spam and Trash (those it has), then "Labels" (Gmail,
-`usesLabels`) or "Folders" with the server's folders under their exact
-names. Choosing one shows that mailbox; the toolbar reads "Work · Invoices".
+Mail" for Gmail's), Spam and Trash (those it has), then a "Labels" (Gmail,
+`usesLabels`) or "Folders" header over the server's folders. The header opens
+and closes the list (closed, it shows the number of labels); lists start
+closed. Labels are a tree split on "/" (the bridge reports no hierarchy
+delimiter; Gmail's "[Gmail]/" prefix is not a parent): "Clients/Acme" is a row
+"Acme" indented 14 under "Clients", siblings sorted alphabetically. A parent
+has a chevron at its right end that shows or hides its children (parents start
+closed); clicking the rest of the row selects it. A parent that is not a label
+of its own (only "Alarm.com/[Notion]" exists) only opens and closes: listing
+the mail of several mailboxes needs a bridge call. Hiding the selected label
+keeps it selected. The open lists and parents are remembered per account in
+`UserDefaults` (`sidebar.expandedFolderLists`, `sidebar.expandedLabels`).
+Choosing a mailbox shows it; the toolbar reads "Work · Invoices".
+`SHIDE_SNAPSHOT_LABELS=collapsed` (or `open`, `parent-collapsed`) shows the
+Figma sample labels in memory for a snapshot.
 
 ### Search field
 

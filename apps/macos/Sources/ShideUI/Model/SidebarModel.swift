@@ -76,6 +76,10 @@ public final class SidebarModel {
     public private(set) var loadError: String?
     /// The accounts whose mailboxes are shown.
     public private(set) var expandedAccounts: Set<Int64>
+    /// The accounts whose Labels / Folders list is open (closed by default).
+    public private(set) var expandedFolderLists: Set<Int64>
+    /// The parent labels that show their children, by account (closed by default).
+    public private(set) var expandedLabels: [Int64: Set<String>]
 
     /// The mail core.
     @ObservationIgnored private let service: MailService
@@ -83,16 +87,135 @@ public final class SidebarModel {
     @ObservationIgnored var onLoaded: (@MainActor ([SmartMailboxInfo]) -> Void)?
     /// Where the expanded accounts are remembered.
     @ObservationIgnored private let expansion: AccountExpansionStore
+    /// Where the open lists and parent labels are remembered.
+    @ObservationIgnored private let folderStore: SidebarFolderStore
+    /// Development snapshots only: sample folders shown instead of an account's own.
+    @ObservationIgnored private var snapshotFolders: [Int64: [MailboxInfo]] = [:]
 
     /// Create a model.
     ///
     /// - Parameters:
     ///   - service: The mail core.
     ///   - expansion: Where expanded accounts are remembered (memory by default).
-    public init(service: MailService, expansion: AccountExpansionStore = AccountExpansionStore(preferences: MemoryPreferences())) {
+    ///   - folders: Where open lists and parent labels are remembered (memory by default).
+    public init(
+        service: MailService,
+        expansion: AccountExpansionStore = AccountExpansionStore(preferences: MemoryPreferences()),
+        folders: SidebarFolderStore = SidebarFolderStore(preferences: MemoryPreferences())
+    ) {
         self.service = service
         self.expansion = expansion
+        self.folderStore = folders
         self.expandedAccounts = expansion.load()
+        self.expandedFolderLists = folders.loadLists()
+        self.expandedLabels = folders.loadLabels()
+    }
+
+    // MARK: Labels and folders
+
+    /// Whether an account's Labels / Folders list is open.
+    ///
+    /// - Parameter accountID: The account.
+    /// - Returns: `true` when open; lists start closed.
+    public func isFolderListExpanded(_ accountID: Int64) -> Bool {
+        expandedFolderLists.contains(accountID)
+    }
+
+    /// Open or close an account's Labels / Folders list and remember it.
+    /// The selection does not change, even when it is hidden.
+    ///
+    /// - Parameter accountID: The account.
+    public func toggleFolderList(_ accountID: Int64) {
+        if expandedFolderLists.contains(accountID) {
+            expandedFolderLists.remove(accountID)
+        } else {
+            expandedFolderLists.insert(accountID)
+        }
+        folderStore.saveLists(expandedFolderLists)
+    }
+
+    /// Whether a parent label shows its children.
+    ///
+    /// - Parameters:
+    ///   - path: The label's path.
+    ///   - account: The account.
+    /// - Returns: `true` when open; parents start closed.
+    public func isLabelExpanded(_ path: String, account: Int64) -> Bool {
+        expandedLabels[account]?.contains(path) ?? false
+    }
+
+    /// Show or hide a parent label's children and remember it. The selection
+    /// does not change, even when it is hidden.
+    ///
+    /// - Parameters:
+    ///   - path: The label's path.
+    ///   - account: The account.
+    public func toggleLabel(_ path: String, account: Int64) {
+        var open: Set<String> = expandedLabels[account] ?? []
+        if open.contains(path) {
+            open.remove(path)
+        } else {
+            open.insert(path)
+        }
+        expandedLabels[account] = open.isEmpty ? nil : open
+        folderStore.saveLabels(expandedLabels)
+    }
+
+    /// The number of labels or folders an account has (the closed header shows it).
+    ///
+    /// - Parameter section: The account.
+    /// - Returns: The count of its ordinary folders, nested ones included.
+    public func folderCount(_ section: AccountSection) -> Int {
+        section.folders.count
+    }
+
+    /// The label rows to draw under an account's header: none while the list
+    /// is closed, else the tree with closed parents' children hidden.
+    ///
+    /// - Parameter section: The account.
+    /// - Returns: The rows, top to bottom.
+    public func folderRows(_ section: AccountSection) -> [LabelRow] {
+        guard isFolderListExpanded(section.id) else {
+            return []
+        }
+        return LabelTree.visibleRows(LabelTree.build(section.folders), expanded: expandedLabels[section.id] ?? [])
+    }
+
+    /// Development snapshots only: show sample folders for an account and
+    /// set the sidebar's open state and selection in memory (nothing is stored).
+    ///
+    /// - Parameters:
+    ///   - folders: The sample folders.
+    ///   - accountID: The account.
+    ///   - listOpen: Whether the list is open.
+    ///   - openLabels: Parent labels that show their children.
+    ///   - selection: The row to select (the message list is not loaded).
+    func showForSnapshot(
+        folders: [MailboxInfo], accountID: Int64, listOpen: Bool, openLabels: Set<String>, selection: SidebarSelection?
+    ) {
+        snapshotFolders[accountID] = folders
+        sections = sections.map(applySnapshotFolders)
+        expandedAccounts.insert(accountID)
+        if listOpen {
+            expandedFolderLists.insert(accountID)
+        } else {
+            expandedFolderLists.remove(accountID)
+        }
+        expandedLabels[accountID] = openLabels
+        self.selection = selection
+    }
+
+    /// Replace a section's folders with snapshot samples, if any.
+    ///
+    /// - Parameter section: The section as loaded.
+    /// - Returns: The section to show.
+    private func applySnapshotFolders(_ section: AccountSection) -> AccountSection {
+        guard let folders = snapshotFolders[section.id] else {
+            return section
+        }
+        return AccountSection(
+            account: section.account,
+            mailboxes: section.mailboxes.filter { !MailboxOrdering.isOrdinaryFolder($0) } + folders)
     }
 
     /// Whether an account's mailboxes are shown.
@@ -103,10 +226,16 @@ public final class SidebarModel {
         expandedAccounts.contains(accountID)
     }
 
-    /// Forget that an account was expanded (a removed account).
+    /// Forget that an account was expanded, and its open list and parent labels (a removed account).
     ///
     /// - Parameter accountID: The account.
     public func forgetExpansion(_ accountID: Int64) {
+        if expandedFolderLists.remove(accountID) != nil {
+            folderStore.saveLists(expandedFolderLists)
+        }
+        if expandedLabels.removeValue(forKey: accountID) != nil {
+            folderStore.saveLabels(expandedLabels)
+        }
         guard expandedAccounts.remove(accountID) != nil else {
             return
         }
@@ -235,7 +364,7 @@ public final class SidebarModel {
                 return (try service.smartMailboxes(), sections)
             }
             self.smart = smart
-            sections = loaded
+            sections = loaded.map(applySnapshotFolders)
             loadError = nil
             onLoaded?(smart)
         } catch {

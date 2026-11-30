@@ -121,15 +121,52 @@ struct SidebarView: View {
             ForEach(section.items, id: \.id) { mailbox in
                 item(mailbox, in: section)
             }
-            let folders: [MailboxInfo] = section.folders
-            if !folders.isEmpty {
-                SidebarSectionHeader(title: section.foldersHeader, topPadding: 8)
-                ForEach(folders, id: \.id) { mailbox in
-                    item(mailbox, in: section)
+            let count: Int = model.sidebar.folderCount(section)
+            if count > 0 {
+                let open: Bool = model.sidebar.isFolderListExpanded(section.id)
+                SidebarFolderHeader(title: section.foldersHeader, count: count, isExpanded: open) {
+                    model.sidebar.toggleFolderList(section.id)
+                }
+                // Figma: 6 below the last item, 2 above the list (plus the stack's 1).
+                .padding(.top, 6)
+                .padding(.bottom, 2)
+                ForEach(model.sidebar.folderRows(section)) { row in
+                    labelItem(row, in: section)
+                        .padding(.leading, CGFloat(row.depth) * 14)
                 }
             }
         }
         .padding(.leading, 14)
+    }
+
+    /// One label or folder row: a label selects its mailbox; a parent that
+    /// is not a label of its own only shows or hides its children.
+    ///
+    /// - Parameters:
+    ///   - row: The row.
+    ///   - section: Its account.
+    /// - Returns: The item.
+    private func labelItem(_ row: LabelRow, in section: AccountSection) -> some View {
+        let toggle: () -> Void = { model.sidebar.toggleLabel(row.path, account: section.id) }
+        let selection: SidebarSelection? = row.mailbox.map { .mailbox(id: $0.id) }
+        return SidebarItem(
+            title: row.title,
+            count: row.mailbox?.unread ?? 0,
+            isSelected: selection != nil && model.sidebar.selection == selection,
+            tooltip: row.path,
+            action: {
+                if let selection {
+                    choose(selection)
+                } else {
+                    toggle()
+                }
+            },
+            disclosure: row.disclosure,
+            onDisclosure: toggle,
+            leading: {
+                IconView(row.mailbox.map(section.icon(of:)) ?? (section.account.usesLabels ? .tag : .folder))
+            }
+        )
     }
 
     /// One mailbox of an account as a sidebar item.

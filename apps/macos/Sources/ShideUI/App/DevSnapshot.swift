@@ -1,4 +1,5 @@
 import AppKit
+import ShideCore
 import WebKit
 
 /// Development aid: lets the app photograph its own window.
@@ -22,6 +23,10 @@ import WebKit
 /// `SHIDE_SNAPSHOT_ACTIVITY_SAMPLE=all` (or `errors`, `running`, `idle`,
 /// `empty`) first fills the log, in memory only, with the Figma frame's
 /// example rows for that state.
+/// `SHIDE_SNAPSHOT_LABELS=collapsed` (or `open`, `parent-collapsed`) shows the
+/// Figma "Account folders" sample labels (Clients, Clients/Acme, Invoices,
+/// Receipts) under the second account (else the first), in memory only, with
+/// the list closed, open with Clients open, or open with Clients closed.
 @MainActor
 public enum DevSnapshot {
     /// Seconds to wait for launch, sync and rendering before each picture.
@@ -67,6 +72,9 @@ public enum DevSnapshot {
             if environment["SHIDE_SNAPSHOT_TABS_MENU"] == "1" {
                 model?.tabs.openMenu()
             }
+            if let model, let labels = environment["SHIDE_SNAPSHOT_LABELS"] {
+                showSampleLabels(labels, in: model)
+            }
             if let model, let sample = activitySample(environment: environment) {
                 ActivitySnapshotSample.apply(sample, to: model)
             }
@@ -85,6 +93,25 @@ public enum DevSnapshot {
                 MainActor.assumeIsolated { NSApp.terminate(nil) }
             }
         }
+    }
+
+    /// Show the Figma sample labels under an account (in memory only).
+    ///
+    /// - Parameters:
+    ///   - state: "collapsed", "open" or "parent-collapsed".
+    ///   - model: The window model.
+    private static func showSampleLabels(_ state: String, in model: AppModel) {
+        let accounts: [AccountInfo] = model.sidebar.accounts
+        guard let account = accounts.dropFirst().first ?? accounts.first else {
+            return
+        }
+        let names: [(Int64, String)] = [(-1, "Clients"), (-2, "Clients/Acme"), (-3, "Invoices"), (-4, "Receipts")]
+        let folders: [MailboxInfo] = names.map { id, name in
+            MailboxInfo(id: id, accountId: account.id, name: name, kind: .folder, total: 0, unread: 0)
+        }
+        model.sidebar.showForSnapshot(
+            folders: folders, accountID: account.id, listOpen: state != "collapsed",
+            openLabels: state == "open" ? ["Clients"] : [], selection: .mailbox(id: -3))
     }
 
     /// The sample state `SHIDE_SNAPSHOT_ACTIVITY_SAMPLE` asks for, if any.

@@ -2,7 +2,10 @@ import SwiftUI
 
 /// The Figma "Sidebar item": 28 high, radius 6, padding 5/8, a 16 pt leading
 /// slot, 8 pt gap, the label (Regular 13, Medium when selected) and a
-/// right-aligned unread count (Caption, hidden at zero).
+/// right-aligned unread count (Caption, hidden at zero). With "Has
+/// children", a 12 pt chevron (text/tertiary; down when the children show,
+/// right when hidden) ends the row, right of the count; clicking it shows or
+/// hides the children, clicking the rest of the row selects it.
 struct SidebarItem<Leading: View>: View {
     /// The label.
     let title: String
@@ -14,6 +17,10 @@ struct SidebarItem<Leading: View>: View {
     var tooltip: String?
     /// What selecting the row does.
     let action: () -> Void
+    /// Whether the row has children and whether they show (no chevron without children).
+    var disclosure: LabelRow.Disclosure = .none
+    /// Shows or hides the children (a click on the chevron).
+    var onDisclosure: (() -> Void)?
     /// The 16 pt leading icon or dot.
     @ViewBuilder let leading: () -> Leading
 
@@ -41,6 +48,10 @@ struct SidebarItem<Leading: View>: View {
                         .foregroundStyle(Palette.textTertiary)
                         .frame(height: 14)
                 }
+                if hasChevron {
+                    // The chevron's place; the chevron itself is its own button on top.
+                    Color.clear.frame(width: 12, height: 12)
+                }
             }
             .padding(.horizontal, 8)
             .padding(.vertical, 5)
@@ -49,10 +60,35 @@ struct SidebarItem<Leading: View>: View {
             .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
         }
         .buttonStyle(.plain)
+        .overlay(alignment: .trailing) {
+            if hasChevron {
+                Button {
+                    onDisclosure?()
+                } label: {
+                    IconView(disclosure.isExpanded ? .chevronDown : .chevronRight, size: 12, color: Palette.textTertiary)
+                        .frame(width: 12, height: 12)
+                        .padding(4)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .padding(.trailing, 4)
+                .accessibilityLabel(disclosure.isExpanded ? "Hide \(title)'s labels" : "Show \(title)'s labels")
+            }
+        }
         .onHover { hovering = $0 }
         .help(tooltip ?? title)
         .accessibilityLabel(count > 0 ? "\(title), \(count) unread" : title)
         .accessibilityAddTraits(isSelected ? [.isSelected] : [])
+    }
+
+    /// Whether the row ends with a chevron ("Has children").
+    private var hasChevron: Bool {
+        switch disclosure {
+        case .none:
+            return false
+        case .collapsed, .expanded:
+            return true
+        }
     }
 
     /// bg/selected when selected, bg/hover under the pointer, else none.
