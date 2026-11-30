@@ -36,6 +36,8 @@ uniffi::setup_scaffolding!();
 
 /// Directory of downloaded embedding models inside the data directory.
 const MODELS_DIR: &str = "models";
+/// The directories under the data directory that hold mail and its indexes.
+const MAIL_DIRS: [&str; 3] = ["store", "index", "vectors"];
 /// Messages indexed per batch.
 const INDEX_BATCH: usize = 500;
 
@@ -455,11 +457,14 @@ impl Shide {
     }
 
     /// How much mail is kept on this device: message counts and the size on
-    /// disk of the store and the search index. Walks the data directory, so
-    /// call it off the main thread.
+    /// disk of the store and the search indexes (not the embedding model).
+    /// Walks those directories, so call it off the main thread.
     pub fn storage_stats(&self) -> Result<StorageStats> {
         let (messages, unindexed) = self.core.store().message_counts()?;
-        Ok(StorageStats { messages, unindexed, bytes: directory_size(&self.data_dir) })
+        // The mail itself: the store, the keyword index and the vectors. The
+        // downloaded embedding model is not mail and is left out.
+        let bytes = MAIL_DIRS.iter().map(|name| directory_size(&self.data_dir.join(name))).sum();
+        Ok(StorageStats { messages, unindexed, bytes })
     }
 
     /// The senders whose remote content always loads, by address.

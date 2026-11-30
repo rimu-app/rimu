@@ -40,7 +40,7 @@ pub async fn watch_mailbox<S: ImapStream>(
     let silent = |_: &SyncProgress| {};
     loop {
         let mut report = SyncReport { mailboxes: 1, ..Default::default() };
-        let mut tracker = Tracker::new(&silent, 0, 0);
+        let mut tracker = Tracker::new(&silent, 0, 0, true);
         sync_mailbox(core, mailbox, mailbox_name, gmail, &mut session, &mut report, &mut tracker).await?;
         on_sync(&report);
 

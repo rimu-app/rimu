@@ -366,6 +366,54 @@ async fn sent_mail_is_copied_to_the_sent_mailbox_and_comes_back_as_one_message()
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn gmail_progress_counts_each_message_once() {
+    // Two messages, both in All Mail; one also in the inbox and under a label.
+    let mut boxes = BTreeMap::new();
+    for (name, attributes, uids) in
+        [("INBOX", "", vec![(4, 1)]), ("Work", "", vec![(7, 1)]), ("[Gmail]/All Mail", "\\All", vec![(90, 1), (91, 2)])]
+    {
+        let mut mailbox = FakeMailbox { attributes: attributes.into(), uidvalidity: 1, ..Default::default() };
+        for (uid, id) in uids {
+            let msg = FakeMessage {
+                flags: String::new(),
+                raw: raw(&format!("g{id}@x"), &format!("Message {id}"), "Body."),
+                gmail_id: Some(1000 + id),
+            };
+            mailbox.messages.insert(uid, msg);
+        }
+        boxes.insert(name.to_string(), mailbox);
+    }
+    let state: Mailboxes = Arc::new(Mutex::new(boxes));
+    let addr = fake_imap::start(state.clone(), PASSWORD).await;
+    let (_dir, core, account) = core();
+
+    let seen: Mutex<Vec<SyncProgress>> = Mutex::new(Vec::new());
+    let on_progress = |p: &SyncProgress| seen.lock().unwrap().push(p.clone());
+    let stream = TcpStream::connect(addr).await.unwrap();
+    let mut session = login(stream, "me@example.com", PASSWORD).await.unwrap();
+    let report = sync_account_with(&core, account, &mut session, &on_progress).await.unwrap();
+    session.logout().await.unwrap();
+
+    assert_eq!((report.downloaded, report.linked), (2, 2), "{report:?}");
+    let seen = seen.into_inner().unwrap();
+    assert!(seen.iter().all(|p| p.total == 2), "two messages, not four copies: {seen:?}");
+    assert_eq!(seen.last().map(|p| p.done), Some(2));
+    assert_eq!(core.store().account_message_count(account).unwrap(), 2);
+
+    // A later pass starts from what is stored, counted the same way.
+    let first: Mutex<Option<SyncProgress>> = Mutex::new(None);
+    let on_progress = |p: &SyncProgress| {
+        first.lock().unwrap().get_or_insert_with(|| p.clone());
+    };
+    let stream = TcpStream::connect(addr).await.unwrap();
+    let mut session = login(stream, "me@example.com", PASSWORD).await.unwrap();
+    sync_account_with(&core, account, &mut session, &on_progress).await.unwrap();
+    session.logout().await.unwrap();
+    let first = first.into_inner().unwrap().unwrap();
+    assert_eq!((first.done, first.total), (2, 2));
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn gmail_label_copies_are_linked_instead_of_downloaded_again() {
     // The same message under two labels, as Gmail presents it over IMAP.
     let mut boxes = BTreeMap::new();

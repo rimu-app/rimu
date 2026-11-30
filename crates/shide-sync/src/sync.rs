@@ -79,28 +79,42 @@ pub async fn sync_account<S: ImapStream>(
 pub struct SyncProgress {
     /// The mailbox being worked on.
     pub mailbox: String,
-    /// Copies stored locally so far, across the account.
+    /// Messages stored locally so far, across the account. On Gmail, where
+    /// one message appears in several label folders, each message counts
+    /// once; elsewhere every folder's copy counts.
     pub done: u64,
-    /// Copies the server holds, across the account, as counted when the pass
-    /// started. Mail arriving during the pass is not added, so `done` is
-    /// capped at this value.
+    /// Messages the server holds, across the account, counted the same way
+    /// when the pass started. Mail arriving during the pass is not added, so
+    /// `done` is capped at this value.
     pub total: u64,
 }
 
-/// Counts stored copies during a pass and reports them.
+/// Counts stored messages during a pass and reports them.
 pub(crate) struct Tracker<'a> {
     /// Where progress goes.
     on_progress: &'a (dyn Fn(&SyncProgress) + Send + Sync),
-    /// Copies stored so far.
+    /// Messages stored so far.
     done: u64,
-    /// Copies on the server.
+    /// Messages on the server.
     total: u64,
+    /// Whether a copy linked to an already stored message counts as
+    /// progress: yes when every folder copy counts, no when each message
+    /// counts once (Gmail).
+    pub(crate) counts_links: bool,
 }
 
 impl<'a> Tracker<'a> {
     /// A tracker that reports to `on_progress`, starting from given counts.
-    pub(crate) fn new(on_progress: &'a (dyn Fn(&SyncProgress) + Send + Sync), done: u64, total: u64) -> Self {
-        Self { on_progress, done, total }
+    ///
+    /// Inputs: where progress goes, what is stored and what the server holds
+    /// (in the same unit), and whether linked copies count.
+    pub(crate) fn new(
+        on_progress: &'a (dyn Fn(&SyncProgress) + Send + Sync),
+        done: u64,
+        total: u64,
+        counts_links: bool,
+    ) -> Self {
+        Self { on_progress, done, total, counts_links }
     }
 
     /// Add newly stored copies and report.
@@ -166,13 +180,29 @@ pub async fn sync_account_with<S: ImapStream>(
     report.drafts_removed = drafts.removed;
     let gmail = is_gmail(session).await?;
     // Count what the server holds and what is already here, for progress.
+    // On Gmail every message is in All Mail, Spam or Trash exactly once and
+    // again under each of its labels, so only those three are counted and
+    // progress is in messages; elsewhere every folder's copies are counted.
+    let roles = blocking(|| core.store().mailboxes(account))?;
+    let role_of = |id: MailboxId| roles.iter().find(|m| m.id == id).and_then(|m| m.role);
+    let each_message_once = gmail && selectable.iter().any(|(_, id, _)| role_of(*id) == Some(MailboxRole::All));
     let (mut done, mut total) = (0u64, 0u64);
     for (_, mailbox, name) in &selectable {
+        let holds_each_once =
+            matches!(role_of(*mailbox), Some(MailboxRole::All | MailboxRole::Junk | MailboxRole::Trash));
+        if each_message_once && !holds_each_once {
+            continue;
+        }
         let status = within("counting messages", timeout::COMMAND, session.status(name, "(MESSAGES)")).await?;
         total += u64::from(status.exists);
-        done += u64::from(blocking(|| core.store().mailbox_counts(*mailbox))?.0);
+        if !each_message_once {
+            done += u64::from(blocking(|| core.store().mailbox_counts(*mailbox))?.0);
+        }
     }
-    let mut tracker = Tracker::new(on_progress, done, total);
+    if each_message_once {
+        done = blocking(|| core.store().account_message_count(account))?;
+    }
+    let mut tracker = Tracker::new(on_progress, done, total, !each_message_once);
     for (_, mailbox, name) in selectable {
         let started = std::time::Instant::now();
         sync_mailbox(core, mailbox, name, gmail, session, &mut report, &mut tracker).await?;
@@ -295,7 +325,7 @@ pub(crate) async fn sync_mailbox<S: ImapStream>(
                     blocking(|| core.store().link_copy(&location, doc_id))?;
                     to_download.retain(|u| *u != uid);
                     report.linked += 1;
-                    stored_in_batch += 1;
+                    stored_in_batch += usize::from(tracker.counts_links);
                 }
             }
             if to_download.is_empty() {

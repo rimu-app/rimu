@@ -271,6 +271,16 @@ impl Store {
         })
     }
 
+    /// How many messages of an account are stored, each counted once however
+    /// many mailboxes hold a copy.
+    pub fn account_message_count(&self, account: AccountId) -> Result<u64> {
+        self.read(|conn| {
+            Ok(conn.query_row("SELECT COUNT(*) FROM message WHERE account_id = ?1", params![account.0], |row| {
+                row.get::<_, i64>(0)
+            })? as u64)
+        })
+    }
+
     /// Message counts of a mailbox, for the sidebar.
     ///
     /// Input: the mailbox. Returns `(total, unread)`.
