@@ -67,6 +67,11 @@ pub struct DraftSummary {
     pub in_reply_to: Option<DocId>,
     /// The conversation of that message: where a reply draft belongs.
     pub reply_thread: Option<i64>,
+    /// The stored message a forward was started from in the reading pane, if
+    /// any and if it still exists.
+    pub forward_of: Option<DocId>,
+    /// The conversation of that message: where such a forward draft belongs.
+    pub forward_thread: Option<i64>,
 }
 
 /// Characters of the body kept in a draft's list preview.
@@ -240,6 +245,25 @@ impl Store {
         })
     }
 
+    /// Record which stored message a forward draft was started from.
+    ///
+    /// Inputs: the draft and the message, or `None` to clear the link. The
+    /// link survives later saves of the draft and is not sent anywhere; the
+    /// draft is not marked as changed. Returns [`StoreError::NotFound`] when
+    /// the draft does not exist.
+    pub fn set_draft_forward_of(&self, draft: DraftId, message: Option<DocId>) -> Result<()> {
+        self.write(|tx| {
+            let changed = tx.execute(
+                "UPDATE draft SET forward_of = ?2 WHERE id = ?1",
+                params![draft.0, message.map(|d| d as i64)],
+            )?;
+            if changed == 0 {
+                return Err(StoreError::NotFound("draft"));
+            }
+            Ok(())
+        })
+    }
+
     /// Load a saved draft with its attachments.
     ///
     /// Input: the draft id. Returns the content or [`StoreError::NotFound`].
@@ -287,8 +311,10 @@ impl Store {
     pub fn drafts(&self) -> Result<Vec<DraftSummary>> {
         self.read(|conn| {
             let mut stmt = conn.prepare_cached(
-                "SELECT d.id, d.account_id, d.to_list, d.subject, d.markdown, d.updated_at, d.in_reply_to, m.thread_id
+                "SELECT d.id, d.account_id, d.to_list, d.subject, d.markdown, d.updated_at, d.in_reply_to, m.thread_id,
+                            d.forward_of, f.thread_id
                      FROM draft d LEFT JOIN message m ON m.id = d.in_reply_to
+                                  LEFT JOIN message f ON f.id = d.forward_of
                      ORDER BY d.updated_at DESC, d.id DESC",
             )?;
             let rows = stmt
@@ -309,6 +335,8 @@ impl Store {
                         updated_at: row.get(5)?,
                         in_reply_to: row.get::<_, Option<i64>>(6)?.map(|id| id as DocId),
                         reply_thread: row.get(7)?,
+                        forward_of: row.get::<_, Option<i64>>(8)?.map(|id| id as DocId),
+                        forward_thread: row.get(9)?,
                     })
                 })?
                 .collect::<rusqlite::Result<Vec<_>>>()?;

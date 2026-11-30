@@ -726,6 +726,8 @@ impl Shide {
                 updated_at: d.updated_at,
                 in_reply_to: d.in_reply_to,
                 reply_thread_id: d.reply_thread,
+                forward_of: d.forward_of,
+                forward_thread_id: d.forward_thread,
             })
             .collect())
     }
@@ -759,6 +761,15 @@ impl Shide {
                 .map(|a| DraftFile { filename: a.filename, mime: a.mime, data: a.data, inline_cid: a.inline_cid })
                 .collect(),
         })
+    }
+
+    /// Link a saved forward draft to the message it was started from, so it
+    /// is found again on that conversation; `None` clears the link.
+    ///
+    /// Inputs: the draft id and the message id. Fails when the draft does
+    /// not exist.
+    pub fn set_draft_forward_of(&self, draft_id: i64, message_id: Option<u64>) -> Result<()> {
+        Ok(self.core.store().set_draft_forward_of(DraftId(draft_id), message_id)?)
     }
 
     /// Delete a saved draft. Returns true if it existed.

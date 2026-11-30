@@ -667,6 +667,19 @@ fn a_saved_reply_draft_names_the_thread_it_belongs_to() {
     assert_eq!(saved_reply.reply_thread, Some(lunch.thread.0));
     let saved_new = drafts.iter().find(|d| d.subject == "New").unwrap();
     assert_eq!((saved_new.in_reply_to, saved_new.reply_thread), (None, None));
+    assert_eq!((saved_new.forward_of, saved_new.forward_thread), (None, None));
+
+    // A forward started in the reading pane is linked to its conversation, and
+    // the link survives saving the draft again.
+    core.store().set_draft_forward_of(saved_new.id, Some(lunch.doc_id)).unwrap();
+    core.store().save_draft(Some(saved_new.id), &fresh, 300).unwrap();
+    let drafts = core.store().drafts().unwrap();
+    let forward = drafts.iter().find(|d| d.subject == "New").unwrap();
+    assert_eq!((forward.forward_of, forward.forward_thread), (Some(lunch.doc_id), Some(lunch.thread.0)));
+    assert_eq!(forward.in_reply_to, None);
+    core.store().set_draft_forward_of(forward.id, None).unwrap();
+    assert_eq!(core.store().drafts().unwrap().iter().find(|d| d.subject == "New").unwrap().forward_of, None);
+    assert!(core.store().set_draft_forward_of(shide_store::DraftId(9_999), None).is_err());
 }
 
 #[test]

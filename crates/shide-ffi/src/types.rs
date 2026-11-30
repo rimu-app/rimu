@@ -492,6 +492,10 @@ pub struct DraftEntry {
     /// The conversation of that message: the thread a reply draft belongs to
     /// (quick reply restores it there).
     pub reply_thread_id: Option<i64>,
+    /// The message a forward was started from in the reading pane, if any.
+    pub forward_of: Option<u64>,
+    /// The conversation of that message: the thread such a forward belongs to.
+    pub forward_thread_id: Option<i64>,
 }
 
 /// Where an outgoing message is.
