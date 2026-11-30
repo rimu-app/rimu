@@ -139,7 +139,20 @@ public final class SyncProgress {
     /// The account the banner is about: the first running one that shows a
     /// banner, else the first paused one.
     public var banner: AccountSyncProgress? {
+        banner(preferring: nil)
+    }
+
+    /// The account the banner is about, when several download at once: the
+    /// preferred account (the one whose list is on screen) when it shows a
+    /// banner, else the first running one, else the first paused one.
+    ///
+    /// - Parameter accountID: The account to prefer, if any.
+    /// - Returns: The account's progress, or `nil` when no banner shows.
+    public func banner(preferring accountID: Int64?) -> AccountSyncProgress? {
         let candidates: [AccountSyncProgress] = order.compactMap { accounts[$0] }.filter(\.showsBanner)
+        if let accountID, let preferred = candidates.first(where: { $0.accountID == accountID }) {
+            return preferred
+        }
         return candidates.first { $0.phase == .running } ?? candidates.first
     }
 
@@ -148,8 +161,16 @@ public final class SyncProgress {
         guard let banner else {
             return []
         }
-        return order.compactMap { accounts[$0] }
-            .filter { $0.accountID != banner.accountID && $0.showsBanner && $0.isIncomplete }
+        return waitingNames(besides: banner.accountID)
+    }
+
+    /// The accounts other than the banner's that still download.
+    ///
+    /// - Parameter accountID: The banner's account.
+    /// - Returns: Their names, in start order.
+    public func waitingNames(besides accountID: Int64) -> [String] {
+        order.compactMap { accounts[$0] }
+            .filter { $0.accountID != accountID && $0.showsBanner && $0.isIncomplete }
             .map(\.accountName)
     }
 

@@ -314,16 +314,18 @@ public final class ShideMailService: MailService {
         ShideCore.googleServers()
     }
 
-    /// Forwards to `Shide.checkLogin(servers:email:secret:auth:)`.
-    public func checkLogin(servers: ServerInfo, email: String, secret: String, auth: AuthMethod) throws {
-        try core.checkLogin(servers: servers, email: email, secret: secret, auth: auth)
+    /// Forwards to `Shide.checkLogin(servers:username:secret:auth:)`.
+    public func checkLogin(servers: ServerInfo, username: String, secret: String, auth: AuthMethod) throws {
+        try core.checkLogin(servers: servers, username: username, secret: secret, auth: auth)
     }
 
-    /// Forwards to `Shide.addAccount(email:displayName:servers:auth:)`.
+    /// Forwards to `Shide.addAccount(email:username:displayName:servers:auth:)`.
     ///
     /// - Returns: The account id.
-    public func addAccount(email: String, displayName: String, servers: ServerInfo, auth: AuthMethod) throws -> Int64 {
-        try core.addAccount(email: email, displayName: displayName, servers: servers, auth: auth)
+    public func addAccount(
+        email: String, username: String, displayName: String, servers: ServerInfo, auth: AuthMethod
+    ) throws -> Int64 {
+        try core.addAccount(email: email, username: username, displayName: displayName, servers: servers, auth: auth)
     }
 
     /// Forwards to `Shide.setObserver(observer:)`.
@@ -364,6 +366,14 @@ public final class ShideMailService: MailService {
     /// - Returns: The rows.
     public func mailboxesConversations(mailboxIds: [Int64], offset: UInt32, limit: UInt32) throws -> [MessageRow] {
         try core.mailboxesConversations(mailboxIds: mailboxIds, offset: offset, limit: limit)
+    }
+
+    /// Forwards to `Shide.draftForMessage(messageId:)`.
+    ///
+    /// - Parameter messageId: The message.
+    /// - Returns: The saved draft id, or `nil` when it is not a draft.
+    public func draftForMessage(messageId: UInt64) throws -> Int64? {
+        try core.draftForMessage(messageId: messageId)
     }
 
     /// Forwards to `Shide.accountServers(accountId:)`.

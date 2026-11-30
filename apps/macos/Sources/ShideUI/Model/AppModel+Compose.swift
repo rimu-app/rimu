@@ -200,14 +200,14 @@ extension AppModel {
         }
         switch list.selection {
         case .conversation(let id):
-            await open(id)
+            await activate(id)
         case .child(let row, let message):
-            await openChild(row: row, message: message)
+            await activateChild(row: row, message: message)
         case .none:
             guard let first = list.rows.first else {
                 return
             }
-            await open(first.id)
+            await activate(first.id)
         }
         focusRequest = .list
     }

@@ -16,17 +16,22 @@ public struct SyncReport: Sendable {
     public let isLarge: Bool
 }
 
-/// Runs sync rounds for every syncable account and publishes the status line.
+/// Runs sync rounds per account and publishes the status line.
 ///
-/// Rounds run off the main thread; only one runs at a time. A schedule repeats
-/// them (every five minutes in the app).
+/// Each account syncs independently: rounds of different accounts run at
+/// the same time (each blocking bridge call off the main thread), and an
+/// account never runs two rounds at once. A long first download of one
+/// account therefore never holds back another. A schedule repeats the
+/// rounds (every five minutes in the app); each start skips the accounts
+/// already mid-round.
 @MainActor
 @Observable
 public final class SyncCoordinator {
-    /// The status line state.
+    /// The status line state: syncing while any account runs; once all are
+    /// idle, the first failure in account order, else idle with the latest time.
     public private(set) var status: SyncStatus = .idle(lastSynced: nil)
-    /// Whether a round is running.
-    public private(set) var isSyncing: Bool = false
+    /// The accounts whose round is running.
+    public private(set) var syncingAccounts: Set<Int64> = []
     /// Accounts whose last round succeeded (live updates start for these).
     public private(set) var succeededAccounts: Set<Int64> = []
     /// Accounts whose last round was refused at sign-in (the status line offers Fix…).
@@ -36,13 +41,13 @@ public final class SyncCoordinator {
     /// How each account's last round failed; absent after a successful round.
     public private(set) var failures: [Int64: SyncFailure] = [:]
     /// Accounts whose last round completed a first or large sync (their
-    /// notification high-water mark moves to the newest message).
+    /// notification high-water mark moves to the newest message); an
+    /// account leaves the set when its next round starts.
     public private(set) var completedLargeSyncs: Set<Int64> = []
     /// First-sync and catch-up progress, fed by `syncProgress` events.
     public let progress: SyncProgress = SyncProgress()
-    /// The account whose sync call is running, if any.
-    public private(set) var currentAccountID: Int64?
-    /// Called on the main actor after each account's sync call (the Activity log).
+    /// Called on the main actor when each account's round ends, after the
+    /// bookkeeping (the Activity log, notifications, refreshes, live updates).
     @ObservationIgnored public var onAccountSynced: (@MainActor (SyncReport) async -> Void)?
 
     /// The mail core.
@@ -51,6 +56,8 @@ public final class SyncCoordinator {
     @ObservationIgnored private let secrets: SecretStore
     /// The repeating schedule, if started.
     @ObservationIgnored private var scheduleTask: Task<Void, Never>?
+    /// The accounts in sidebar order, for the status's failure precedence.
+    @ObservationIgnored private var accountOrder: [Int64] = []
 
     /// Create a coordinator.
     ///
@@ -62,75 +69,116 @@ public final class SyncCoordinator {
         self.secrets = secrets
     }
 
-    /// Run one round for every account that can sync, one after another.
-    ///
-    /// Does nothing when a round is already running. The first failure is kept
-    /// for the status line; later accounts are still synced.
+    /// Whether any account is syncing.
+    public var isSyncing: Bool {
+        !syncingAccounts.isEmpty
+    }
+
+    /// Start a round for every account that can sync and is idle (accounts
+    /// already mid-round are skipped), all at once, and wait for the rounds
+    /// this call started. Each round's completion work (`onAccountSynced`)
+    /// runs as soon as that round ends.
     ///
     /// - Parameters:
-    ///   - accounts: The accounts to consider (those with `canSync`).
+    ///   - accounts: The accounts to consider (those with `canSync`), in sidebar order.
     ///   - firstSync: Accounts syncing for the first time (the banner shows at once).
-    /// - Returns: `true` when a round ran (so lists should be refreshed).
+    /// - Returns: `true` when this call started at least one round.
     @discardableResult
     public func syncAll(accounts: [AccountInfo], firstSync: Set<Int64> = []) async -> Bool {
-        guard !isSyncing else {
+        if accounts.count > 1 {
+            accountOrder = accounts.map(\.id)
+        } else {
+            accountOrder += accounts.map(\.id).filter { !accountOrder.contains($0) }
+        }
+        let starting: [AccountInfo] = accounts.filter { $0.canSync && !syncingAccounts.contains($0.id) }
+        guard !starting.isEmpty else {
             return false
         }
-        let syncable: [AccountInfo] = accounts.filter(\.canSync)
-        guard !syncable.isEmpty else {
-            return false
-        }
-        isSyncing = true
-        status = .syncing
-        var failure: SyncFailure?
-        completedLargeSyncs = []
-        for account in syncable {
+        for account in starting {
+            syncingAccounts.insert(account.id)
+            completedLargeSyncs.remove(account.id)
             progress.started(account, isFirst: firstSync.contains(account.id))
         }
-        for account in syncable {
-            currentAccountID = account.id
-            let started: ContinuousClock.Instant = ContinuousClock.now
-            let result: SyncRoundOutcome = await syncOne(account)
-            let duration: Duration = ContinuousClock.now - started
-            currentAccountID = nil
-            let outcome: SyncFailure?
-            switch result {
-            case .synced:
-                outcome = nil
-            case .failed(let failure, _):
-                outcome = failure
+        updateStatus()
+        let rounds: [Task<Void, Never>] = starting.map { account in
+            let isFirst: Bool = firstSync.contains(account.id)
+            return Task { @MainActor in
+                await self.round(account, isFirst: isFirst)
             }
-            let wasLarge: Bool = progress.finished(account.id, failure: outcome)
-            failures[account.id] = outcome
-            if outcome == .signIn {
-                signInFailedAccounts.insert(account.id)
-            } else {
-                signInFailedAccounts.remove(account.id)
-            }
-            if outcome == nil {
-                succeededAccounts.insert(account.id)
-                lastSynced[account.id] = Date()
-                if wasLarge || firstSync.contains(account.id) {
-                    completedLargeSyncs.insert(account.id)
-                }
-            } else {
-                succeededAccounts.remove(account.id)
-            }
-            if failure == nil {
-                failure = outcome
-            }
-            await onAccountSynced?(
-                SyncReport(
-                    accountID: account.id, accountName: AccountText.name(of: account), outcome: result, duration: duration,
-                    isLarge: wasLarge || firstSync.contains(account.id)))
         }
-        isSyncing = false
-        if let failure {
-            status = .failed(failure)
-        } else {
-            status = .idle(lastSynced: Date())
+        for round in rounds {
+            await round.value
         }
         return true
+    }
+
+    /// One account's round: the blocking sync off the main thread, then its
+    /// bookkeeping, the status and the completion work.
+    ///
+    /// - Parameters:
+    ///   - account: The account (marked syncing by the caller).
+    ///   - isFirst: Whether it is the account's first sync.
+    private func round(_ account: AccountInfo, isFirst: Bool) async {
+        let started: ContinuousClock.Instant = ContinuousClock.now
+        let result: SyncRoundOutcome = await syncOne(account)
+        let duration: Duration = ContinuousClock.now - started
+        let outcome: SyncFailure?
+        switch result {
+        case .synced:
+            outcome = nil
+        case .failed(let failure, _):
+            outcome = failure
+        }
+        let wasLarge: Bool = progress.finished(account.id, failure: outcome) || isFirst
+        failures[account.id] = outcome
+        if outcome == .signIn {
+            signInFailedAccounts.insert(account.id)
+        } else {
+            signInFailedAccounts.remove(account.id)
+        }
+        if outcome == nil {
+            succeededAccounts.insert(account.id)
+            lastSynced[account.id] = Date()
+            if wasLarge {
+                completedLargeSyncs.insert(account.id)
+            }
+        } else {
+            succeededAccounts.remove(account.id)
+        }
+        syncingAccounts.remove(account.id)
+        updateStatus()
+        await onAccountSynced?(
+            SyncReport(
+                accountID: account.id, accountName: AccountText.name(of: account), outcome: result, duration: duration,
+                isLarge: wasLarge))
+    }
+
+    /// Recompute the status line from the per-account state.
+    private func updateStatus() {
+        status = Self.aggregate(syncing: syncingAccounts, failures: failures, lastSynced: lastSynced, order: accountOrder)
+    }
+
+    /// The status line for per-account state: syncing while any account
+    /// runs; with all idle, the failure of the first failed account in
+    /// sidebar order (then any other), else idle with the latest success.
+    ///
+    /// - Parameters:
+    ///   - syncing: The accounts mid-round.
+    ///   - failures: Each account's last failure.
+    ///   - lastSynced: Each account's last success.
+    ///   - order: The accounts in sidebar order.
+    /// - Returns: The status.
+    static func aggregate(
+        syncing: Set<Int64>, failures: [Int64: SyncFailure], lastSynced: [Int64: Date], order: [Int64]
+    ) -> SyncStatus {
+        guard syncing.isEmpty else {
+            return .syncing
+        }
+        let ordered: [Int64] = order + failures.keys.filter { !order.contains($0) }.sorted()
+        if let failure = ordered.lazy.compactMap({ failures[$0] }).first {
+            return .failed(failure)
+        }
+        return .idle(lastSynced: lastSynced.values.max())
     }
 
     /// Forget everything known about an account (a removed account).
@@ -142,6 +190,8 @@ public final class SyncCoordinator {
         completedLargeSyncs.remove(accountID)
         lastSynced[accountID] = nil
         failures[accountID] = nil
+        accountOrder.removeAll { $0 == accountID }
+        updateStatus()
     }
 
     /// Start repeating rounds. Replaces an earlier schedule.

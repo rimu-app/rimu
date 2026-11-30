@@ -574,6 +574,37 @@ fn big_inbox(count: u32) -> Mailboxes {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn two_accounts_sync_at_the_same_time() {
+    // Two servers, two accounts, one core: the rounds overlap and both finish complete.
+    let first_server = fake_imap::start(big_inbox(120), PASSWORD).await;
+    let second_server = fake_imap::start(big_inbox(80), PASSWORD).await;
+    let (_dir, core, first) = core();
+    let second = core.store().add_account("other@example.com", "Other").unwrap();
+
+    let (first_report, second_report) =
+        tokio::join!(sync(&core, first, first_server), sync(&core, second, second_server));
+    // Both accounts hold the same test messages: each downloads its own copies.
+    assert_eq!((first_report.downloaded, second_report.downloaded), (121, 81));
+    assert_eq!(core.store().account_message_count(first).unwrap(), 121);
+    assert_eq!(core.store().account_message_count(second).unwrap(), 81);
+    for (account, inbox_total) in [(first, 120), (second, 80)] {
+        let boxes = core.store().mailboxes(account).unwrap();
+        assert_eq!(boxes.len(), 2);
+        let inbox = boxes.iter().find(|m| m.name == "INBOX").unwrap();
+        assert_eq!(core.store().mailbox_counts(inbox.id).unwrap().0, inbox_total);
+    }
+    while core.index_pending(100).unwrap() > 0 {}
+    assert_eq!(core.store().message_counts().unwrap(), (202, 0), "everything stored is indexed once");
+
+    // A second overlapping pass finds nothing to do and removes nothing.
+    let (first_report, second_report) =
+        tokio::join!(sync(&core, first, first_server), sync(&core, second, second_server));
+    assert_eq!((first_report.downloaded, second_report.downloaded), (0, 0));
+    assert_eq!((first_report.deleted_messages, second_report.deleted_messages), (0, 0));
+    assert_eq!(core.store().message_counts().unwrap().0, 202);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn progress_is_reported_per_batch_inbox_first_and_newest_first() {
     let addr = fake_imap::start(big_inbox(120), PASSWORD).await;
     let (_dir, core, account) = core();

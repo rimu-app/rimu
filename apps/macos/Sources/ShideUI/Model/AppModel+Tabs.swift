@@ -19,6 +19,20 @@ extension AppModel {
         tabs.active != nil || list.showsConversations
     }
 
+    /// The account of the mailbox the list shows, if it shows one account's
+    /// mailbox (a smart mailbox or search spans accounts: `nil`). Picks the
+    /// download banner when several accounts download at once.
+    public var listAccountID: Int64? {
+        switch list.source {
+        case .mailbox(let id):
+            return sidebar.account(owning: id)?.id
+        case .mailboxes(let ids):
+            return ids.first.flatMap { sidebar.account(owning: $0)?.id }
+        case .smart, .search, .none:
+            return nil
+        }
+    }
+
     /// The reader on screen: the shown mail tab's, else the mailbox tab's.
     public var activeReader: ReaderModel {
         tabs.active?.reader ?? reader

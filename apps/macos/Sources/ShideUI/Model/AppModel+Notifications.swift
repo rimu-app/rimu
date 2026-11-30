@@ -45,7 +45,16 @@ extension AppModel {
                 await notifyNewMail(accountID: report.accountID, newMessages: summary.newMessages)
             }
         case .failed:
-            return
+            break
+        }
+        // This account's round is over: refresh what shows it, without waiting for other accounts.
+        await refreshAfterChange()
+        await settleNotificationMark(report.accountID)
+        await outbox.refresh(accounts: sidebar.accounts)
+        if sync.succeededAccounts.contains(report.accountID),
+            let account = sidebar.accounts.first(where: { $0.id == report.accountID })
+        {
+            await push.startIfNeeded(account)
         }
     }
 

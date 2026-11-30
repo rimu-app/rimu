@@ -230,17 +230,18 @@ public final class AppModel {
         await syncNow()
     }
 
-    /// Sync every account now, then refresh the sidebar and the list.
+    /// Start a round for every idle account and wait for the rounds started
+    /// here; each account's refreshes, notification mark, outbox and live
+    /// updates follow as soon as its own round ends (`accountSynced`), so a
+    /// long download never holds back another account.
     public func syncNow() async {
         guard await sync.syncAll(accounts: sidebar.accounts) else {
             return
         }
-        pendingProgressRefresh?.cancel()
-        pendingProgressRefresh = nil
-        await refreshAfterChange()
-        await settleNotificationMarks()
-        await outbox.refresh(accounts: sidebar.accounts)
-        await startPushForSyncedAccounts()
+        if !sync.isSyncing {
+            pendingProgressRefresh?.cancel()
+            pendingProgressRefresh = nil
+        }
     }
 
     // MARK: Navigation
@@ -566,6 +567,9 @@ public final class AppModel {
     ///
     /// - Parameter id: The message.
     public func expandMessage(_ id: UInt64) async {
+        if await reopenIfDraft(id) {
+            return
+        }
         let shown: ReaderModel = activeReader
         await markExpandedRead(await shown.expand(id), in: shown)
     }
@@ -574,6 +578,9 @@ public final class AppModel {
     ///
     /// - Parameter id: The message.
     public func toggleMessage(_ id: UInt64) async {
+        if await reopenIfDraft(id) {
+            return
+        }
         let shown: ReaderModel = activeReader
         await markExpandedRead(await shown.toggle(id), in: shown)
     }

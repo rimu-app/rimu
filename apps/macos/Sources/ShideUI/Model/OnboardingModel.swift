@@ -64,20 +64,56 @@ public final class OnboardingModel {
     public private(set) var step: Step
     /// The chosen provider.
     public private(set) var provider: Provider = .other
-    /// The display name.
-    public var name: String = ""
-    /// The address (also the user name).
+    /// The display name (one line: pasted line breaks are removed).
+    public var name: String = "" {
+        didSet {
+            // Assign only when it differs: an `@Observable` property's observer runs on every assignment.
+            let cleaned: String = FormText.oneLine(name)
+            if cleaned != name { name = cleaned }
+        }
+    }
+    /// The address.
     public private(set) var email: String = ""
-    /// The password, held only until the next connect attempt ends.
-    public var password: String = ""
-    /// IMAP host.
-    public var imapHost: String = "" { didSet { if imapHost != oldValue { serversEdited = true } } }
-    /// IMAP port (implicit TLS).
-    public var imapPort: String = "993" { didSet { if imapPort != oldValue { serversEdited = true } } }
-    /// SMTP host.
-    public var smtpHost: String = "" { didSet { if smtpHost != oldValue { serversEdited = true } } }
-    /// SMTP port (465 implicit TLS, else STARTTLS).
-    public var smtpPort: String = "465" { didSet { if smtpPort != oldValue { serversEdited = true } } }
+    /// The user name to sign in with: the address until the user edits it.
+    public private(set) var username: String = ""
+    /// Whether the user changed the user name (it no longer follows the address).
+    public private(set) var usernameEdited: Bool = false
+    /// The password, held only until the next connect attempt ends. One
+    /// line; a pasted value is trimmed at both ends (`FormText.password`).
+    public var password: String = "" {
+        didSet {
+            let cleaned: String = FormText.password(password, previous: oldValue)
+            if cleaned != password { password = cleaned }
+        }
+    }
+    /// IMAP host (one line).
+    public var imapHost: String = "" {
+        didSet {
+            let cleaned: String = FormText.oneLine(imapHost)
+            if cleaned != imapHost { imapHost = cleaned } else if imapHost != oldValue { serversEdited = true }
+        }
+    }
+    /// IMAP port (implicit TLS; digits only).
+    public var imapPort: String = "993" {
+        didSet {
+            let cleaned: String = FormText.digits(imapPort)
+            if cleaned != imapPort { imapPort = cleaned } else if imapPort != oldValue { serversEdited = true }
+        }
+    }
+    /// SMTP host (one line).
+    public var smtpHost: String = "" {
+        didSet {
+            let cleaned: String = FormText.oneLine(smtpHost)
+            if cleaned != smtpHost { smtpHost = cleaned } else if smtpHost != oldValue { serversEdited = true }
+        }
+    }
+    /// SMTP port (465 implicit TLS, else STARTTLS; digits only).
+    public var smtpPort: String = "465" {
+        didSet {
+            let cleaned: String = FormText.digits(smtpPort)
+            if cleaned != smtpPort { smtpPort = cleaned } else if smtpPort != oldValue { serversEdited = true }
+        }
+    }
     /// Whether the user changed the servers (guesses no longer overwrite them).
     public private(set) var serversEdited: Bool = false
     /// Where the connect attempt stands.
@@ -138,6 +174,9 @@ public final class OnboardingModel {
         self.fixingAccountID = account.id
         self.name = account.displayName
         self.email = account.email
+        let login: String = account.username.isEmpty ? account.email : account.username
+        self.username = login
+        self.usernameEdited = login != account.email
         switch account.auth {
         case .google:
             self.step = .google
@@ -189,14 +228,36 @@ public final class OnboardingModel {
     ///
     /// - Parameter text: The new address.
     public func setEmail(_ text: String) {
-        guard fixingAccountID == nil, text != email else {
+        let line: String = FormText.oneLine(text)
+        guard fixingAccountID == nil, line != email else {
             return
         }
-        email = text
+        email = line
+        if !usernameEdited {
+            username = line
+        }
         if case .failed = phase {
             phase = .editing
         }
         updateGuess()
+    }
+
+    /// Change the user name. A value keeps the user's choice; clearing it
+    /// makes the user name follow the address again.
+    ///
+    /// - Parameter text: The new user name.
+    public func setUsername(_ text: String) {
+        let line: String = FormText.oneLine(text)
+        if line.trimmingCharacters(in: .whitespaces).isEmpty {
+            usernameEdited = false
+            username = email
+        } else {
+            usernameEdited = true
+            username = line
+        }
+        if case .failed = phase {
+            phase = .editing
+        }
     }
 
     /// The text under the title: what was filled in and the provider's note.
@@ -241,10 +302,10 @@ public final class OnboardingModel {
 
     /// Why Connect is not possible yet, if it is not.
     public var connectBlocker: String? {
-        if !AddressList.isValid(email.trimmingCharacters(in: .whitespaces)) {
+        if !AddressList.isValid(FormText.used(email)) {
             return "Enter your e-mail address."
         }
-        if password.isEmpty {
+        if FormText.used(password).isEmpty {
             return "Enter the password."
         }
         if imapHost.trimmingCharacters(in: .whitespaces).isEmpty || smtpHost.trimmingCharacters(in: .whitespaces).isEmpty {
@@ -292,15 +353,24 @@ public final class OnboardingModel {
     ///   - auth: The sign-in method.
     ///   - servers: The servers.
     /// - Returns: The account id on success.
-    func finish(secret: String, auth: AuthMethod, servers: ServerInfo) async -> Int64? {
-        let address: String = email.trimmingCharacters(in: .whitespaces)
-        let displayName: String = name.trimmingCharacters(in: .whitespaces)
+    func finish(secret rawSecret: String, auth: AuthMethod, servers: ServerInfo) async -> Int64? {
+        let address: String = FormText.used(email)
+        let displayName: String = FormText.used(name)
+        let secret: String = FormText.used(rawSecret)
+        // Google always signs in with the address; otherwise the user name, or the address when it is blank.
+        let login: String
+        switch auth {
+        case .google:
+            login = address
+        case .password:
+            login = FormText.used(username).isEmpty ? address : FormText.used(username)
+        }
         let service: MailService = self.service
         let secrets: SecretStore = self.secrets
         phase = .checking
         let started: ContinuousClock.Instant = ContinuousClock.now
         do {
-            try await Background.run { try service.checkLogin(servers: servers, email: address, secret: secret, auth: auth) }
+            try await Background.run { try service.checkLogin(servers: servers, username: login, secret: secret, auth: auth) }
             checkDuration = ContinuousClock.now - started
         } catch {
             phase = .failed(OnboardingError.classify(error, auth: auth))
@@ -308,6 +378,7 @@ public final class OnboardingModel {
         }
         phase = .adding
         do {
+            // The Keychain key stays the address, so secrets saved before keep working.
             try await Background.run { try secrets.store(secret, for: address) }
         } catch {
             phase = .failed(.keychain(error.localizedDescription))
@@ -316,7 +387,8 @@ public final class OnboardingModel {
         let accountID: Int64
         do {
             accountID = try await Background.run {
-                try service.addAccount(email: address, displayName: displayName, servers: servers, auth: auth)
+                try service.addAccount(
+                    email: address, username: login, displayName: displayName, servers: servers, auth: auth)
             }
         } catch {
             phase = .failed(OnboardingError.classify(error, auth: auth))
@@ -333,9 +405,9 @@ public final class OnboardingModel {
             return nil
         }
         return ServerInfo(
-            imapHost: imapHost.trimmingCharacters(in: .whitespaces),
+            imapHost: FormText.used(imapHost),
             imapPort: imap,
-            smtpHost: smtpHost.trimmingCharacters(in: .whitespaces),
+            smtpHost: FormText.used(smtpHost),
             smtpPort: smtp
         )
     }

@@ -306,26 +306,27 @@ public protocol MailService: AnyObject, Sendable {
     /// - Returns: The servers.
     func googleServers() -> ServerInfo
 
-    /// Check that servers accept an address and secret; stores nothing.
+    /// Check that servers accept a user name and secret; stores nothing.
     ///
     /// - Parameters:
     ///   - servers: The servers.
-    ///   - email: The address (also the user name).
+    ///   - username: The name to sign in with (usually the address).
     ///   - secret: The password, or for Google the refresh token.
     ///   - auth: How the account signs in.
     /// - Throws: `ShideError.Login` for refused credentials, `.Network` when unreachable.
-    func checkLogin(servers: ServerInfo, email: String, secret: String, auth: AuthMethod) throws
+    func checkLogin(servers: ServerInfo, username: String, secret: String, auth: AuthMethod) throws
 
     /// Add an account, or update an existing one's name, servers and sign-in method.
     ///
     /// - Parameters:
     ///   - email: The address.
+    ///   - username: The name to sign in with; empty or the address when the address is the user name.
     ///   - displayName: The name.
     ///   - servers: The servers.
     ///   - auth: How it signs in (decides what the Keychain holds).
     /// - Returns: The account id.
     /// - Throws: `ShideError` on failure.
-    func addAccount(email: String, displayName: String, servers: ServerInfo, auth: AuthMethod) throws -> Int64
+    func addAccount(email: String, username: String, displayName: String, servers: ServerInfo, auth: AuthMethod) throws -> Int64
 
     /// A forward draft of a message: no recipients, a "Fwd:" subject, a
     /// "Forwarded message" block with the original text, and the original's
@@ -425,6 +426,14 @@ public protocol MailService: AnyObject, Sendable {
     /// - Returns: The rows of the window.
     /// - Throws: `ShideError` when the store fails.
     func mailboxesConversations(mailboxIds: [Int64], offset: UInt32, limit: UInt32) throws -> [MessageRow]
+
+    /// The saved draft to open for a message in a Drafts mailbox (a draft
+    /// from another mail client is turned into a saved draft first).
+    ///
+    /// - Parameter messageId: The message.
+    /// - Returns: The draft id for `loadDraft`, or `nil` when it is not a draft.
+    /// - Throws: `ShideError` when the store fails.
+    func draftForMessage(messageId: UInt64) throws -> Int64?
 
     /// The servers configured for an account, for display (an error naming its host).
     ///

@@ -66,7 +66,7 @@ final class ActivityWiringTests: XCTestCase {
         XCTAssertEqual(model.activity.entries.first?.result?.hasPrefix("2 new · "), true)
         XCTAssertEqual(model.activity.entries.first?.accountName, "Work")
         XCTAssertEqual(model.activity.entries.first?.result?.hasPrefix("2 new · "), true)
-        XCTAssertNil(model.sync.currentAccountID)
+        XCTAssertTrue(model.sync.syncingAccounts.isEmpty)
     }
 
     /// A refused sign-in is logged as a fixable error with the server's message.

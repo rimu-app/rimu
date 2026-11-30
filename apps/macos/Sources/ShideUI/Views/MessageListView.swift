@@ -53,8 +53,8 @@ struct MessageListView: View {
         return ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
-                    if let banner = model.sync.progress.banner {
-                        FirstSyncBanner(progress: banner, waiting: model.sync.progress.waitingNames)
+                    if let banner = model.sync.progress.banner(preferring: model.listAccountID) {
+                        FirstSyncBanner(progress: banner, waiting: model.sync.progress.waitingNames(besides: banner.accountID))
                             .padding(.top, 4)
                     }
                     if !localDrafts.isEmpty {
@@ -91,7 +91,7 @@ struct MessageListView: View {
                                 if NSEvent.modifierFlags.contains(.command) {
                                     Task { await model.openInNewTab(id) }
                                 } else {
-                                    Task { await model.open(id) }
+                                    Task { await model.activate(id) }
                                 }
                             }
                             .onAppear {
@@ -158,7 +158,7 @@ struct MessageListView: View {
                 focus.wrappedValue = .list
                 let rowID: UInt64 = row.id
                 let messageID: UInt64 = message.id
-                Task { await model.openChild(row: rowID, message: messageID) }
+                Task { await model.activateChild(row: rowID, message: messageID) }
             }
         }
     }

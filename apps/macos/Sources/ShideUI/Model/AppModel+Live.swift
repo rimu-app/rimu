@@ -101,12 +101,22 @@ extension AppModel {
     /// mark to the latest stored message, so only mail stored later notifies
     /// (also for accounts that never had a mark).
     func settleNotificationMarks() async {
-        for section in sidebar.sections where sync.succeededAccounts.contains(section.id) {
-            let needsMark: Bool = sync.completedLargeSyncs.contains(section.id)
-                || notificationSettings.lastNotified(section.id) == nil
-            if needsMark {
-                await notifier.markAllSeen(accountID: section.id)
-            }
+        for section in sidebar.sections {
+            await settleNotificationMark(section.id)
+        }
+    }
+
+    /// After an account's round: when it succeeded and was a first or large
+    /// sync (or the account has no mark yet), move its notification mark to
+    /// the latest stored message.
+    ///
+    /// - Parameter accountID: The account.
+    func settleNotificationMark(_ accountID: Int64) async {
+        guard sync.succeededAccounts.contains(accountID) else {
+            return
+        }
+        if sync.completedLargeSyncs.contains(accountID) || notificationSettings.lastNotified(accountID) == nil {
+            await notifier.markAllSeen(accountID: accountID)
         }
     }
 
@@ -138,13 +148,6 @@ extension AppModel {
             }
         }
         await refreshDrafts()
-    }
-
-    /// Start live updates for every account whose last sync succeeded.
-    func startPushForSyncedAccounts() async {
-        for account in sidebar.accounts where sync.succeededAccounts.contains(account.id) {
-            await push.startIfNeeded(account)
-        }
     }
 
     // MARK: Onboarding
@@ -220,14 +223,10 @@ extension AppModel {
                 await select(selection)
             }
         }
+        // Starts even while other accounts sync; its completion work runs in `accountSynced`.
         _ = await sync.syncAll(accounts: [account], firstSync: fixed ? [] : [accountID])
-        await refreshAfterChange()
-        await settleNotificationMarks()
         if !fixed {
             firstSync?.isDone = true
-        }
-        if sync.succeededAccounts.contains(accountID) {
-            await push.startIfNeeded(account)
         }
     }
 

@@ -40,9 +40,16 @@ If `<data dir>/models` exists, semantic search is turned on.
 
 Add accounts in the app (File › Add Account…, or the window that opens
 when there is none) or with the CLI. The app syncs every account that has a
-server on launch, on `Cmd+R` and every five minutes, and after an account's
-first successful sync keeps its inbox live over IMAP IDLE (the five-minute
-sync stays as the safety net). It reads the account's secret (a password, or for Google accounts a
+server on launch, on `Cmd+R` and every five minutes, and keeps each inbox
+live over IMAP IDLE (the five-minute sync stays as the safety net). Accounts
+sync independently and at the same time: a start skips only the accounts
+already mid-round (an account never runs two rounds at once), so a long first
+download of one account never holds back another, and each account's
+refreshes, notification mark, outbox and Activity rows follow as soon as its
+own round ends. The status line reads "Syncing" while any account syncs; once
+all are idle it shows the first failed account's problem, else the latest
+sync time. With several large downloads the list's banner follows the account
+whose mailbox is shown, else the first; Activity shows one card per account. It reads the account's secret (a password, or for Google accounts a
 refresh token) from the Keychain (service `app.shide.mail`, account = the
 e-mail address) or, for development, from `<data dir>/dev-secrets/<email>`.
 It never logs or shows the secret.
@@ -52,7 +59,13 @@ It never logs or shows the secret.
 The "Add Account" window follows the Figma "Onboarding" frames: a welcome
 screen (Sign in with Gmail, Sign in with Outlook, Other IMAP account…), then
 one form with the account (name, address, password) beside the servers,
-which are guessed from the address (`guessServers`) until you edit them.
+which are guessed from the address (`guessServers`) until you edit them,
+and the user name, which follows the address until you edit it (clearing it
+follows the address again; Google sign-in always uses the address).
+`checkLogin` and `addAccount` get the user name; the Keychain item stays
+keyed by the address. Fields are one line: pasted line breaks and tabs are
+removed as they are set, a pasted password loses whitespace at both ends,
+ports keep digits only, and every value is trimmed when it is used.
 "Sign in with Gmail" asks for the address and name, then "Continue with
 Google" opens Google's page in the browser ("Finish signing in in your
 browser…", with Cancel); the user types the Google password only there. The
@@ -82,7 +95,8 @@ ends and is never put in a message or log. Google sign-in accounts always use Gm
 When the server later refuses a
 saved sign-in (sync or live updates), the status line shows one line, a red
 dot with "<Account> · sign-in expired" and "Fix", which reopens the Google
-step (Google accounts) or the password form for that account; success replaces the Keychain item and restarts sync and
+step (Google accounts) or the password form for that account (its user name
+prefilled and editable); success replaces the Keychain item and restarts sync and
 live updates.
 
 ### Command palette
@@ -470,7 +484,13 @@ last edit and when the window closes; an untouched new message is never
 saved. The bottom bar shows "Saved 09:51". Closing never asks; the trash
 icon in the bottom bar discards the draft after a confirmation. Saved
 drafts are listed first under Drafts in the sidebar, marked "Local"; clicking
-one reopens it.
+one reopens it. A draft message sitting in a Drafts mailbox reopens in compose
+too (`draftForMessage`): clicking or `o` on a row of an account's Drafts
+mailbox or on a "Draft" child row, or clicking a collapsed draft in a
+conversation. A draft written in another mail client becomes a saved draft
+first (its text becomes the Markdown body); the lists and the conversation
+then refresh. `j`/`k` onto a draft still show it read-only, as any row. If
+the core says the message is not a draft, it opens as a message.
 
 Attachments: the paperclip (or dropping files on the window) attaches files;
 the image button, pasting an image into the text, or dropping image files (or

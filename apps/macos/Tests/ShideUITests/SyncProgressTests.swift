@@ -10,7 +10,8 @@ import XCTest
 @MainActor
 final class SyncProgressTests: XCTestCase {
     /// A test account.
-    private let account: AccountInfo = AccountInfo(id: 1, email: "me@example.com", displayName: "Work", signature: "", canSync: true, auth: .password, usesLabels: false)
+    private let account: AccountInfo = AccountInfo(
+            id: 1, email: "me@example.com", username: "me@example.com", displayName: "Work", signature: "", canSync: true, auth: .password, usesLabels: false)
 
     // MARK: State machine
 

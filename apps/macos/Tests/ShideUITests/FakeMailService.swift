@@ -43,6 +43,16 @@ final class FakeMailService: MailService, @unchecked Sendable {
     private var stats: StorageStats = StorageStats(messages: 0, unindexed: 0, bytes: 0)
     /// Configured servers by account id.
     private var servers: [Int64: ServerInfo] = [:]
+    /// Saved drafts `draftForMessage` answers, by message id.
+    private var draftsForMessages: [UInt64: Int64] = [:]
+    /// Messages passed to `draftForMessage`, in order.
+    private(set) var draftRequests: [UInt64] = []
+    /// Gates holding syncs open, by account id.
+    private var syncGates: [Int64: DispatchSemaphore] = [:]
+    /// Syncs running now, by account id.
+    private var syncsRunning: [Int64: Int] = [:]
+    /// The most syncs that ran at once, by account id.
+    private var maxConcurrentSyncs: [Int64: Int] = [:]
     /// Summaries for the next sync, by account id (once).
     private var syncSummaries: [Int64: SyncSummary] = [:]
 
@@ -83,6 +93,10 @@ final class FakeMailService: MailService, @unchecked Sendable {
     private(set) var signInHints: [String] = []
     /// Servers received by `checkLogin`, in order.
     private(set) var checkedServers: [ServerInfo] = []
+    /// User names received by `checkLogin`, in order.
+    private(set) var checkedUsernames: [String] = []
+    /// User names received by `addAccount`, in order.
+    private(set) var addedUsernames: [String] = []
     /// Servers received by `addAccount`, in order.
     private(set) var addedServers: [ServerInfo] = []
     /// Sign-in methods received by `checkLogin`.
@@ -144,15 +158,16 @@ final class FakeMailService: MailService, @unchecked Sendable {
     ///   - signature: The signature in Markdown.
     ///   - auth: How it signs in.
     ///   - usesLabels: Whether its folders are Gmail labels.
+    ///   - username: The login name (the address by default).
     func addAccount(
         id: Int64, email: String, canSync: Bool = true, displayName: String = "", signature: String = "",
-        auth: AuthMethod = .password, usesLabels: Bool = false
+        auth: AuthMethod = .password, usesLabels: Bool = false, username: String? = nil
     ) {
         locked {
             accountList.append(
                 AccountInfo(
-                    id: id, email: email, displayName: displayName, signature: signature, canSync: canSync, auth: auth,
-                    usesLabels: usesLabels))
+                    id: id, email: email, username: username ?? email, displayName: displayName, signature: signature,
+                    canSync: canSync, auth: auth, usesLabels: usesLabels))
         }
     }
 
@@ -513,6 +528,15 @@ final class FakeMailService: MailService, @unchecked Sendable {
             let inbox: Int64? = mailboxList[accountId]?.first { $0.kind == .inbox }?.id
             return (steps, syncStepDelay, inbox)
         }
+        let gate: DispatchSemaphore? = locked {
+            syncsRunning[accountId, default: 0] += 1
+            maxConcurrentSyncs[accountId] = max(maxConcurrentSyncs[accountId] ?? 0, syncsRunning[accountId] ?? 0)
+            return syncGates[accountId]
+        }
+        defer { locked { syncsRunning[accountId, default: 1] -= 1 } }
+        if let gate {
+            gate.wait()
+        }
         for step in steps {
             if let inbox, !step.newMessages.isEmpty {
                 receive(step.newMessages, in: inbox)
@@ -529,6 +553,38 @@ final class FakeMailService: MailService, @unchecked Sendable {
             return syncSummaries.removeValue(forKey: accountId)
                 ?? SyncSummary(sent: 0, sendFailures: 0, newMessages: 0, actionsApplied: 0, actionsRejected: 0, indexed: 0)
         }
+    }
+
+    /// Hold the next syncs of an account open (blocked off the main thread)
+    /// until `releaseSync` (a long first download).
+    ///
+    /// - Parameter accountID: The account.
+    func holdSync(for accountID: Int64) {
+        locked { syncGates[accountID] = DispatchSemaphore(value: 0) }
+    }
+
+    /// Let a held sync of an account finish; later syncs run freely.
+    ///
+    /// - Parameter accountID: The account.
+    func releaseSync(for accountID: Int64) {
+        let gate: DispatchSemaphore? = locked { syncGates.removeValue(forKey: accountID) }
+        gate?.signal()
+    }
+
+    /// How many syncs of an account are running now.
+    ///
+    /// - Parameter accountID: The account.
+    /// - Returns: The count.
+    func runningSyncs(of accountID: Int64) -> Int {
+        locked { syncsRunning[accountID] ?? 0 }
+    }
+
+    /// The most syncs of an account that ever ran at once.
+    ///
+    /// - Parameter accountID: The account.
+    /// - Returns: The count.
+    func mostConcurrentSyncs(of accountID: Int64) -> Int {
+        locked { maxConcurrentSyncs[accountID] ?? 0 }
     }
 
     /// One scripted progress step of a fake sync.
@@ -859,6 +915,25 @@ final class FakeMailService: MailService, @unchecked Sendable {
         }
     }
 
+    /// See `MailService.draftForMessage(messageId:)`.
+    ///
+    /// - Returns: The draft set with `setDraft(_:for:)`, else `nil`.
+    func draftForMessage(messageId: UInt64) throws -> Int64? {
+        record("draftForMessage") {
+            draftRequests.append(messageId)
+            return draftsForMessages[messageId]
+        }
+    }
+
+    /// Make `draftForMessage` answer a saved draft for a message.
+    ///
+    /// - Parameters:
+    ///   - draftID: The saved draft.
+    ///   - messageID: The message.
+    func setDraft(_ draftID: Int64, for messageID: UInt64) {
+        locked { draftsForMessages[messageID] = draftID }
+    }
+
     /// See `MailService.loadDraft(draftId:)`.
     ///
     /// - Returns: The saved draft.
@@ -964,8 +1039,9 @@ final class FakeMailService: MailService, @unchecked Sendable {
     }
 
     /// See `MailService.checkLogin(servers:email:secret:auth:)`; fake, no network.
-    func checkLogin(servers: ServerInfo, email: String, secret: String, auth: AuthMethod) throws {
+    func checkLogin(servers: ServerInfo, username: String, secret: String, auth: AuthMethod) throws {
         try recordThrowing("checkLogin") {
+            checkedUsernames.append(username)
             checkedServers.append(servers)
             receivedPasswords.append(secret)
             checkedAuth.append(auth)
@@ -975,22 +1051,25 @@ final class FakeMailService: MailService, @unchecked Sendable {
         }
     }
 
-    /// See `MailService.addAccount(email:displayName:servers:auth:)`.
+    /// See `MailService.addAccount(email:username:displayName:servers:auth:)`.
     ///
     /// - Returns: The new or existing account id.
-    func addAccount(email: String, displayName: String, servers: ServerInfo, auth: AuthMethod) throws -> Int64 {
+    func addAccount(email: String, username: String, displayName: String, servers: ServerInfo, auth: AuthMethod) throws -> Int64 {
         record("addAccount") {
             addedServers.append(servers)
+            addedUsernames.append(username)
+            let login: String = username.isEmpty ? email : username
             if let existing = accountList.firstIndex(where: { $0.email == email }) {
                 accountList[existing].displayName = displayName
                 accountList[existing].auth = auth
+                accountList[existing].username = login
                 return accountList[existing].id
             }
             let id: Int64 = (accountList.map(\.id).max() ?? 0) + 1
             accountList.append(
                 AccountInfo(
-                    id: id, email: email, displayName: displayName, signature: "", canSync: true, auth: auth,
-                    usesLabels: email.hasSuffix("@gmail.com")))
+                    id: id, email: email, username: login, displayName: displayName, signature: "", canSync: true,
+                    auth: auth, usesLabels: email.hasSuffix("@gmail.com")))
             return id
         }
     }

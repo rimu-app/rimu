@@ -170,7 +170,9 @@ extension AppModel {
     ///
     /// - Parameter wasSyncing: Whether a round ran at the previous sample.
     func sampleActivity(wasSyncing: Bool) async {
-        guard sync.isSyncing, let accountID = sync.currentAccountID else {
+        // The store's unindexed count is not per account: attribute it only
+        // when exactly one account is syncing.
+        guard sync.isSyncing, sync.syncingAccounts.count == 1, let accountID = sync.syncingAccounts.first else {
             activity.indexing = nil
             if wasSyncing && !sync.isSyncing {
                 await refreshStorageStats()

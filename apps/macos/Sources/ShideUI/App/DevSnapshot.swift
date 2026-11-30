@@ -23,6 +23,8 @@ import WebKit
 /// `SHIDE_SNAPSHOT_ACTIVITY_SAMPLE=all` (or `errors`, `running`, `idle`,
 /// `empty`) first fills the log, in memory only, with the Figma frame's
 /// example rows for that state.
+/// `SHIDE_SNAPSHOT_ONBOARDING=other` opens Add Account on the "Other IMAP"
+/// form with the frame's sample address and name (nothing is connected).
 /// `SHIDE_SNAPSHOT_LABELS=collapsed` (or `open`, `parent-collapsed`) shows the
 /// Figma "Account folders" sample labels (Clients, Clients/Acme, Invoices,
 /// Receipts) under the second account (else the first), in memory only, with
@@ -73,6 +75,13 @@ public enum DevSnapshot {
             }
             if environment["SHIDE_SNAPSHOT_TABS_MENU"] == "1" {
                 model?.tabs.openMenu()
+            }
+            if let model, environment["SHIDE_SNAPSHOT_ONBOARDING"] == "other" {
+                model.beginOnboarding()
+                model.onboarding?.choose(.other)
+                model.onboarding?.name = "Gleb Vodovozov"
+                model.onboarding?.setEmail("gleb@example.org")
+                try? await Task.sleep(for: .seconds(1))
             }
             if let model, let labels = environment["SHIDE_SNAPSHOT_LABELS"] {
                 await showSampleLabels(labels, in: model)

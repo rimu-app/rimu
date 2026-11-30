@@ -192,6 +192,7 @@ struct AccountFormView: View {
             }
             OnboardingField(label: "Password or app password") {
                 SecureField("", text: $model.password)
+                    .lineLimit(1)
                     .focused($focused, equals: .password)
             }
         }
@@ -209,9 +210,10 @@ struct AccountFormView: View {
                 serverRow(host: $model.smtpHost, port: $model.smtpPort, security: model.smtpPort == "465" ? "TLS" : "STARTTLS")
             }
             OnboardingField(label: "Username") {
-                Text(model.email.isEmpty ? "Same as the address" : model.email)
-                    .foregroundStyle(model.email.isEmpty ? Palette.textTertiary : Palette.textPrimary)
-                    .help("The address is the user name")
+                // Follows the address until edited; clearing it follows the address again.
+                TextField(
+                    "", text: Binding(get: { model.username }, set: { model.setUsername($0) }),
+                    prompt: Text("you@example.org"))
             }
         }
         .frame(maxWidth: .infinity)
@@ -264,6 +266,8 @@ struct OnboardingField<Content: View>: View {
                 .frame(height: 16)
             content()
                 .textFieldStyle(.plain)
+                .lineLimit(1)
+                .frame(maxWidth: .infinity, alignment: .leading)
                 .font(Typography.body)
                 .foregroundStyle(Palette.textPrimary)
                 .padding(.vertical, 6)

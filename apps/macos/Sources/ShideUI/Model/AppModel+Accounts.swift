@@ -115,7 +115,7 @@ extension AppModel {
         }
         let facts: AccountSyncFacts = AccountSyncFacts(
             signInFailed: sync.signInFailedAccounts.contains(accountID) || push.states[accountID] == .loginFailed,
-            isSyncing: sync.isSyncing && sidebar.accounts.contains { $0.id == accountID && $0.canSync },
+            isSyncing: sync.syncingAccounts.contains(accountID),
             isOffline: failure == .offline || pushOffline,
             failed: failure.map(Self.isOtherFailure) ?? false,
             lastSynced: sync.lastSynced[accountID]
