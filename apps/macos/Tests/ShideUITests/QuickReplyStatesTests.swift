@@ -62,6 +62,9 @@ final class QuickReplyStatesTests: XCTestCase {
         XCTAssertTrue(quick.compose.needsRecipient)
         XCTAssertEqual(quick.recipientFocusRequests, requests + 1, "the caret moves to the address input")
 
+        quick.compose.typeAddress("", in: .to)
+        XCTAssertTrue(quick.compose.needsRecipient, "an input re-reporting its empty text keeps the state")
+
         quick.compose.setTyping("anna@example.org", in: .to)
         XCTAssertTrue(quick.compose.commitTyping(in: .to))
         XCTAssertFalse(quick.compose.needsRecipient, "back to normal once a recipient is added")

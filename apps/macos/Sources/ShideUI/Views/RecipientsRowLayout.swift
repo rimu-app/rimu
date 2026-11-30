@@ -18,6 +18,39 @@ struct RecipientsRowLayout: Layout {
         arrangement(subviews: subviews, width: proposal.width ?? 600).size
     }
 
+    /// No alignment guides of its own. The default implementation places
+    /// the subviews to merge theirs, also while a parent only measures (the
+    /// reading pane's minimum-width pass), and such a placement could stay
+    /// on screen; with `nil` the parent uses the default guides.
+    ///
+    /// - Parameters:
+    ///   - guide: The guide.
+    ///   - bounds: The area.
+    ///   - proposal: The proposed size.
+    ///   - subviews: The subviews.
+    ///   - cache: Unused.
+    /// - Returns: `nil`.
+    func explicitAlignment(
+        of guide: HorizontalAlignment, in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()
+    ) -> CGFloat? {
+        nil
+    }
+
+    /// No vertical alignment guides of its own (see the horizontal one).
+    ///
+    /// - Parameters:
+    ///   - guide: The guide.
+    ///   - bounds: The area.
+    ///   - proposal: The proposed size.
+    ///   - subviews: The subviews.
+    ///   - cache: Unused.
+    /// - Returns: `nil`.
+    func explicitAlignment(
+        of guide: VerticalAlignment, in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()
+    ) -> CGFloat? {
+        nil
+    }
+
     /// Place the items and the From control.
     ///
     /// - Parameters:

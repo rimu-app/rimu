@@ -50,35 +50,58 @@ struct TextFieldFocuser: NSViewRepresentable {
         var token: Int = 0
     }
 
-    /// The text field closest to a view in the view tree.
+    /// The text field a probe view stands for: among the editable text
+    /// fields of the smallest enclosing ancestor that has any, the one whose
+    /// frame contains the probe's centre, else the one nearest to it.
     ///
-    /// - Parameter view: The starting view.
-    /// - Returns: The first text field found in the smallest enclosing
-    ///   ancestor that contains one, or `nil`.
+    /// SwiftUI often hosts every text field of a window as siblings under one
+    /// view, so the first field found in the tree is not necessarily the
+    /// probe's own (the search field would answer for the quick reply's
+    /// address input); geometry decides.
+    ///
+    /// - Parameter view: The probe, placed over (or behind) its field.
+    /// - Returns: The field, or `nil` when there is none.
     static func nearestTextField(to view: NSView) -> NSTextField? {
+        let centre: CGPoint = view.convert(CGPoint(x: view.bounds.midX, y: view.bounds.midY), to: nil)
         var ancestor: NSView? = view.superview
         while let current = ancestor {
-            if let field: NSTextField = firstTextField(in: current) {
-                return field
+            let fields: [NSTextField] = textFields(in: current)
+            if !fields.isEmpty {
+                let frames: [CGRect] = fields.map { $0.convert($0.bounds, to: nil) }
+                return closest(to: centre, among: frames).map { fields[$0] }
             }
             ancestor = current.superview
         }
         return nil
     }
 
-    /// The first editable text field below a view, depth first.
+    /// The frame for a point: the first that contains it, else the one whose
+    /// nearest edge is closest.
+    ///
+    /// - Parameters:
+    ///   - point: The point.
+    ///   - frames: The candidates.
+    /// - Returns: The chosen index, or `nil` when there are no frames.
+    static func closest(to point: CGPoint, among frames: [CGRect]) -> Int? {
+        if let inside = frames.firstIndex(where: { $0.contains(point) }) {
+            return inside
+        }
+        let distance: (CGRect) -> CGFloat = { frame in
+            let dx: CGFloat = max(frame.minX - point.x, 0, point.x - frame.maxX)
+            let dy: CGFloat = max(frame.minY - point.y, 0, point.y - frame.maxY)
+            return dx * dx + dy * dy
+        }
+        return frames.indices.min { distance(frames[$0]) < distance(frames[$1]) }
+    }
+
+    /// Every editable text field below a view, depth first.
     ///
     /// - Parameter view: The root to search.
-    /// - Returns: The field, or `nil`.
-    private static func firstTextField(in view: NSView) -> NSTextField? {
+    /// - Returns: The fields in tree order.
+    private static func textFields(in view: NSView) -> [NSTextField] {
         if let field: NSTextField = view as? NSTextField, field.isEditable {
-            return field
+            return [field]
         }
-        for child: NSView in view.subviews {
-            if let found: NSTextField = firstTextField(in: child) {
-                return found
-            }
-        }
-        return nil
+        return view.subviews.flatMap { textFields(in: $0) }
     }
 }

@@ -291,14 +291,17 @@ public final class ComposeModel: Identifiable {
         draft.subject.isEmpty ? "New Message" : draft.subject
     }
 
-    /// Change an address field.
+    /// Change an address field; a real change clears the send error.
     ///
     /// - Parameters:
     ///   - field: Which field.
     ///   - text: Its new text.
     public func setAddresses(_ field: AddressField, _ text: String) {
+        // A field re-reporting its unchanged text (focus moving) keeps the error.
+        if text != addresses(field) {
+            sendError = nil
+        }
         store(text, in: field)
-        sendError = nil
         suggester.update(field: field, token: RecipientTokens.trailing(text), exclude: allAddresses())
     }
 

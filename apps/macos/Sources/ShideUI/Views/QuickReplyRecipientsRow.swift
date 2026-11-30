@@ -22,7 +22,10 @@ struct QuickReplyRecipientsRow: View {
         let compose: ComposeModel = quick.compose
         let showsCc: Bool = !compose.chips(in: .cc).isEmpty || quick.addressInput == .cc
         RecipientsRowLayout {
+            // Raised so the menus and suggestions they open draw over the
+            // items placed after them (chips wrapped onto the next line).
             modeButton
+                .zIndex(1)
             label("To", color: compose.needsRecipient ? Palette.danger : Palette.textTertiary)
             if compose.needsRecipient {
                 Text("Add a recipient")
@@ -33,12 +36,14 @@ struct QuickReplyRecipientsRow: View {
             chips(.to)
             if quick.addressInput == .to {
                 QuickReplyAddressInput(quick: quick, field: .to)
+                    .zIndex(1)
             }
             if showsCc {
                 label("Cc")
                 chips(.cc)
                 if quick.addressInput == .cc {
                     QuickReplyAddressInput(quick: quick, field: .cc)
+                        .zIndex(1)
                 }
             }
             if quick.addressInput == nil {
