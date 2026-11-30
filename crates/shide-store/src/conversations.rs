@@ -30,7 +30,9 @@ pub struct Conversation {
     pub newest: MessageSummary,
     /// Mailbox of that newest message's copy, to act on.
     pub mailbox: MailboxId,
-    /// Number of the thread's messages inside the scope.
+    /// Number of messages in the whole thread, in any mailbox: what opening
+    /// the conversation shows (its Sent replies and archived messages count
+    /// too, not only the ones inside the scope).
     pub count: u32,
 }
 
@@ -100,10 +102,11 @@ impl Store {
                        AND m.message_id NOT IN (SELECT message_id FROM draft WHERE message_id IS NOT NULL)
                        AND m.message_id NOT IN (SELECT message_id FROM draft_tombstone)),
                  agg AS (
-                     SELECT thread_id, count(DISTINCT message_id) AS n, min(flags & {seen}) AS all_seen,
+                     SELECT thread_id, min(flags & {seen}) AS all_seen,
                             max(flags & {flagged}) AS any_flagged, max(date) AS newest
                      FROM scope GROUP BY thread_id)
-                 SELECT {SUMMARY_COLUMNS}, agg.all_seen | agg.any_flagged, s.mailbox_id, agg.n
+                 SELECT {SUMMARY_COLUMNS}, agg.all_seen | agg.any_flagged, s.mailbox_id,
+                        (SELECT count(*) FROM message t WHERE t.thread_id = agg.thread_id)
                  FROM agg
                  JOIN scope s ON s.thread_id = agg.thread_id AND s.date = agg.newest
                  JOIN message m ON m.id = s.message_id

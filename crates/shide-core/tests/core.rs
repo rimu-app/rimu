@@ -501,3 +501,90 @@ Cc: me@example.com\r\nSubject: Question\r\nContent-Type: text/plain; charset=utf
     let lunch = core.store().list_mailbox(inbox, 0, 20).unwrap().into_iter().find(|m| m.subject == "Lunch").unwrap();
     assert_eq!(core.reply_draft(lunch.doc_id, false).unwrap().from, Some("me@example.com".to_string()));
 }
+
+#[test]
+fn a_waiting_message_can_be_viewed_retried_and_taken_back_as_a_draft() {
+    use shide_core::OutgoingAttachment;
+    use shide_model::Address;
+    let (_dir, core, inbox, ..) = fixture();
+    let account = core.store().accounts().unwrap()[0].id;
+    let original = core.store().list_mailbox(inbox, 0, 10).unwrap().into_iter().find(|m| m.subject == "Lunch").unwrap();
+    let draft = shide_core::Draft {
+        account,
+        from: None,
+        to: vec![Address { name: Some("Bob".into()), email: Some("bob@example.com".into()) }],
+        cc: vec![Address { name: None, email: Some("carl@example.com".into()) }],
+        bcc: vec![Address { name: None, email: Some("boss@example.com".into()) }],
+        subject: "Re: Lunch".into(),
+        markdown: "Yes, **pizza**.\nSee ![chart](cid:c1).".into(),
+        in_reply_to: Some(original.doc_id),
+        attachments: vec![
+            OutgoingAttachment {
+                filename: "menu.txt".into(),
+                mime: "text/plain".into(),
+                data: b"margherita".to_vec(),
+                inline_cid: None,
+            },
+            OutgoingAttachment {
+                filename: "c.png".into(),
+                mime: "image/png".into(),
+                data: vec![1, 2, 3],
+                inline_cid: Some("c1".into()),
+            },
+        ],
+    };
+    let id = core.send(&draft, DEFAULT_UNDO_WINDOW).unwrap();
+
+    let waiting = core.store().waiting_outgoing().unwrap();
+    assert_eq!(waiting.len(), 1);
+    assert!(
+        waiting[0].queued_at > 0 && waiting[0].not_before >= waiting[0].queued_at && waiting[0].last_attempt.is_none()
+    );
+
+    let view = core.outgoing_view(id).unwrap().unwrap();
+    assert!(
+        view.document.contains("<strong>pizza</strong>") && view.document.contains("shide-cid:c1"),
+        "{}",
+        view.document
+    );
+    assert_eq!(view.to[0].name.as_deref(), Some("Bob"));
+    assert_eq!(view.bcc, ["boss@example.com"]);
+    assert_eq!(view.attachments.len(), 1, "inline images are not listed");
+    assert_eq!(core.outgoing_attachment(id, 0).unwrap().unwrap().data, b"margherita");
+    assert_eq!(core.outgoing_inline_image(id, "c1").unwrap().unwrap().data, vec![1, 2, 3]);
+
+    // A permanent failure is cleared by Retry and the message is due at once.
+    core.store().fail_outgoing(id, "550 mailbox unavailable", true).unwrap();
+    let failed = core.store().outgoing(id).unwrap().unwrap();
+    assert_eq!((failed.attempts, failed.last_error.as_deref()), (1, Some("550 mailbox unavailable")));
+    assert!(failed.last_attempt.is_some());
+    assert!(core.store().due_outgoing(account, i64::MAX / 2).unwrap().is_empty());
+    assert!(core.store().retry_outgoing(id).unwrap());
+    assert_eq!(core.store().due_outgoing(account, 1).unwrap().len(), 1);
+
+    // Edit / Cancel: back to a draft with everything it had.
+    let draft_id = core.outgoing_to_draft(id).unwrap().expect("still waiting");
+    assert!(core.store().waiting_outgoing().unwrap().is_empty());
+    let back = core.store().draft(draft_id).unwrap();
+    assert_eq!(
+        (back.to, back.cc, back.bcc),
+        (
+            vec!["bob@example.com".to_string()],
+            vec!["carl@example.com".to_string()],
+            vec!["boss@example.com".to_string()]
+        )
+    );
+    assert_eq!(back.subject, "Re: Lunch");
+    assert_eq!(back.markdown.trim(), "Yes, **pizza**.\nSee ![chart](cid:c1).");
+    assert_eq!(back.from.as_deref(), Some("me@example.com"));
+    assert_eq!(back.in_reply_to, Some(original.doc_id));
+    let mut files: Vec<(String, Option<String>)> =
+        back.attachments.iter().map(|a| (a.filename.clone(), a.inline_cid.clone())).collect();
+    files.sort();
+    // An inline image is sent without a file name, so it comes back named by its content id.
+    assert_eq!(files, [("c1".to_string(), Some("c1".to_string())), ("menu.txt".to_string(), None)]);
+
+    assert_eq!(core.outgoing_to_draft(id).unwrap(), None, "it is gone from the queue");
+    assert!(core.outgoing_view(id).unwrap().is_none());
+    assert!(!core.store().retry_outgoing(id).unwrap());
+}

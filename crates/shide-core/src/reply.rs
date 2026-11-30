@@ -103,7 +103,7 @@ impl Core {
             cc: emails(&parsed.cc),
             bcc: emails(&parsed.bcc),
             subject: parsed.subject.clone(),
-            markdown: parsed.body_text.clone(),
+            markdown: parsed.body_text.replace("\r\n", "\n"),
             in_reply_to: None,
             attachments,
         };

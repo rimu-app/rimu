@@ -70,6 +70,12 @@ pub struct OutboxItem {
     pub attempts: u32,
     /// Why the last attempt failed, if it did.
     pub last_error: Option<String>,
+    /// When it was queued, Unix seconds (0 for entries older than this field).
+    pub queued_at: i64,
+    /// Unix seconds before which it is not sent (the undo-send delay).
+    pub not_before: i64,
+    /// When sending was last attempted and failed, Unix seconds.
+    pub last_attempt: Option<i64>,
 }
 
 /// A message to put in the outbox.
@@ -88,7 +94,8 @@ pub struct NewOutgoing<'a> {
 }
 
 /// Columns selected for an [`OutboxItem`], in the order [`item_from_row`] reads them.
-const ITEM_COLUMNS: &str = "id, account_id, mail_from, rcpt_to, subject, state, attempts, last_error";
+const ITEM_COLUMNS: &str =
+    "id, account_id, mail_from, rcpt_to, subject, state, attempts, last_error, queued_at, not_before, last_attempt";
 
 impl Store {
     /// Queue a message for sending.
@@ -104,9 +111,9 @@ impl Store {
         let hash = self.blobs.put(raw)?;
         self.write(|tx| {
             tx.execute(
-                "INSERT INTO outbox (account_id, content_hash, mail_from, rcpt_to, subject, not_before)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-                params![account.0, &hash.0[..], mail_from, rcpt_to.join("\n"), subject, now + delay],
+                "INSERT INTO outbox (account_id, content_hash, mail_from, rcpt_to, subject, not_before, queued_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                params![account.0, &hash.0[..], mail_from, rcpt_to.join("\n"), subject, now + delay, now],
             )?;
             Ok(OutboxId(tx.last_insert_rowid()))
         })
@@ -133,6 +140,37 @@ impl Store {
             }
             None => Ok(false),
         }
+    }
+
+    /// One outbox entry.
+    ///
+    /// Input: its id. Returns the entry, or `None` when it is gone (sent and
+    /// filed, or cancelled).
+    pub fn outgoing(&self, id: OutboxId) -> Result<Option<OutboxItem>> {
+        Ok(self.outbox_query("id = ?1", params![id.0])?.into_iter().next())
+    }
+
+    /// Everything still waiting to go out, across accounts, newest first:
+    /// queued and failed messages (sent ones that only await their copy in
+    /// the Sent mailbox are left out).
+    pub fn waiting_outgoing(&self) -> Result<Vec<OutboxItem>> {
+        let mut items = self.outbox_query("state IN ('queued', 'failed') AND ?1", params![true])?;
+        items.reverse();
+        Ok(items)
+    }
+
+    /// Put a queued or failed message at the front of the line: it becomes
+    /// due at once and a permanent failure is cleared for another attempt.
+    ///
+    /// Input: the outbox id. Returns false when the message is no longer
+    /// waiting (already sent or cancelled).
+    pub fn retry_outgoing(&self, id: OutboxId) -> Result<bool> {
+        self.write(|tx| {
+            Ok(tx.execute(
+                "UPDATE outbox SET state = 'queued', not_before = 0 WHERE id = ?1 AND state IN ('queued', 'failed')",
+                [id.0],
+            )? > 0)
+        })
     }
 
     /// Every outbox entry of an account, oldest first.
@@ -205,7 +243,9 @@ impl Store {
         let state = if permanent { OutboxState::Failed } else { OutboxState::Queued };
         self.write(|tx| {
             tx.execute(
-                "UPDATE outbox SET attempts = attempts + 1, last_error = ?2, state = ?3 WHERE id = ?1",
+                "UPDATE outbox SET attempts = attempts + 1, last_error = ?2, state = ?3,
+                                   last_attempt = CAST(strftime('%s', 'now') AS INTEGER)
+                 WHERE id = ?1",
                 params![id.0, error, state.as_str()],
             )?;
             Ok(())
@@ -262,5 +302,8 @@ fn item_from_row(row: &Row<'_>) -> rusqlite::Result<Result<OutboxItem>> {
         state,
         attempts: row.get(6)?,
         last_error: row.get(7)?,
+        queued_at: row.get(8)?,
+        not_before: row.get(9)?,
+        last_attempt: row.get(10)?,
     }))
 }

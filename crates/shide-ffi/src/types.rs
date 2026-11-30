@@ -496,14 +496,26 @@ pub enum OutboxStatus {
 pub struct OutboxEntry {
     /// Outbox id.
     pub id: i64,
+    /// Sending account.
+    pub account_id: i64,
+    /// The address it is sent from.
+    pub from_address: String,
     /// Subject.
     pub subject: String,
-    /// Recipient addresses.
+    /// Recipient addresses (To, Cc and Bcc).
     pub recipients: Vec<String>,
     /// Where the message is.
     pub status: OutboxStatus,
     /// Why the last attempt failed, if it did.
     pub error: Option<String>,
+    /// How many times sending was attempted and failed.
+    pub attempts: u32,
+    /// When it was queued, Unix seconds (0 when unknown).
+    pub queued_at: i64,
+    /// Unix seconds before which it is not sent (the undo-send delay).
+    pub not_before: i64,
+    /// When the last failed attempt was made, Unix seconds.
+    pub last_attempt: Option<i64>,
 }
 
 impl From<OutboxItem> for OutboxEntry {
@@ -514,8 +526,35 @@ impl From<OutboxItem> for OutboxEntry {
             OutboxState::Sent => OutboxStatus::Sent,
             OutboxState::Failed => OutboxStatus::Failed,
         };
-        Self { id: item.id.0, subject: item.subject, recipients: item.rcpt_to, status, error: item.last_error }
+        Self {
+            id: item.id.0,
+            account_id: item.account.0,
+            from_address: item.mail_from,
+            subject: item.subject,
+            recipients: item.rcpt_to,
+            status,
+            error: item.last_error,
+            attempts: item.attempts,
+            queued_at: item.queued_at,
+            not_before: item.not_before,
+            last_attempt: item.last_attempt,
+        }
     }
+}
+
+/// A waiting outgoing message as the recipient will get it.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct OutgoingMessage {
+    /// The body as a complete, sanitized HTML document.
+    pub document: String,
+    /// `To` recipients, with names.
+    pub to: Vec<Person>,
+    /// `Cc` recipients, with names.
+    pub cc: Vec<Person>,
+    /// `Bcc` addresses.
+    pub bcc: Vec<String>,
+    /// Regular attachments (inline images are part of the body).
+    pub attachments: Vec<AttachmentInfo>,
 }
 
 /// The servers of an account.

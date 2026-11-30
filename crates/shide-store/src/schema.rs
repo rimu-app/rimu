@@ -19,6 +19,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0011_remote_senders.sql"),
     include_str!("../migrations/0012_account_username.sql"),
     include_str!("../migrations/0013_sender_addresses.sql"),
+    include_str!("../migrations/0014_outbox_times.sql"),
 ];
 
 /// Bring the database up to the newest schema version.

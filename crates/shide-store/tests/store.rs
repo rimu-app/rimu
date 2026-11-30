@@ -312,7 +312,8 @@ fn conversations_collapse_threads_to_their_newest_message() {
     let rows = store.list_conversations(Scope::Mailbox(inbox), 0, 10).unwrap();
     assert_eq!(
         rows.iter().map(|c| (c.newest.subject.as_str(), c.count)).collect::<Vec<_>>(),
-        vec![("Re: Plan (latest)", 3), ("Solo", 1)]
+        vec![("Re: Plan (latest)", 4), ("Solo", 1)],
+        "the count is the whole thread, including the message that lives only in the archive"
     );
     assert_eq!(rows[0].newest.flags, Flags::FLAGGED, "unread because one message is; starred because one is");
     assert_eq!(rows[0].mailbox, inbox);
@@ -322,7 +323,11 @@ fn conversations_collapse_threads_to_their_newest_message() {
     let both = store.list_conversations(Scope::Roles(&roles), 0, 10).unwrap();
     assert_eq!(both[0].count, 4);
     let flagged = store.list_conversations(Scope::Flagged(Flags::FLAGGED), 0, 10).unwrap();
-    assert_eq!(flagged.iter().map(|c| (c.newest.subject.as_str(), c.count)).collect::<Vec<_>>(), vec![("Re: Plan", 1)]);
+    assert_eq!(
+        flagged.iter().map(|c| (c.newest.subject.as_str(), c.count)).collect::<Vec<_>>(),
+        vec![("Re: Plan", 4)],
+        "the row shows the starred message, the count is still the whole thread"
+    );
 }
 
 #[test]
@@ -395,7 +400,7 @@ fn conversations_of_several_mailboxes_are_listed_together() {
         [("Re: In archive".to_string(), 2), ("In Acme".to_string(), 1)],
         "newest first, one row per thread across the mailboxes"
     );
-    assert_eq!(subjects(&[other]), [("Re: In archive".to_string(), 1), ("In Acme".to_string(), 1)]);
+    assert_eq!(subjects(&[other]), [("Re: In archive".to_string(), 2), ("In Acme".to_string(), 1)]);
     assert!(subjects(&[]).is_empty());
 }
 

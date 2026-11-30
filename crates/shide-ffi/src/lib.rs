@@ -29,8 +29,8 @@ pub use error::ShideError;
 pub use types::{
     AccountInfo, AttachmentFile, AttachmentInfo, AuthMethod, CoreEvent, DeliverySummary, DraftEntry, DraftFile,
     DraftInfo, InlineImage, MailboxInfo, MailboxKind, MessageDetailsInfo, MessageRow, OutboxEntry, OutboxStatus,
-    Person, RenderedBody, SearchResults, SenderAddressInfo, ServerInfo, SmartMailbox, SmartMailboxInfo, SnippetPart,
-    StorageStats, SyncSummary,
+    OutgoingMessage, Person, RenderedBody, SearchResults, SenderAddressInfo, ServerInfo, SmartMailbox,
+    SmartMailboxInfo, SnippetPart, StorageStats, SyncSummary,
 };
 
 uniffi::setup_scaffolding!();
@@ -763,6 +763,60 @@ impl Shide {
     /// Take a message back out of the outbox. Returns false if it was already sent.
     pub fn cancel_send(&self, outbox_id: i64) -> Result<bool> {
         Ok(self.core.cancel_send(OutboxId(outbox_id))?)
+    }
+
+    /// Everything still waiting to go out, across accounts, newest first:
+    /// queued and failed messages.
+    pub fn waiting_outbox(&self) -> Result<Vec<OutboxEntry>> {
+        Ok(self.core.store().waiting_outgoing()?.into_iter().map(OutboxEntry::from).collect())
+    }
+
+    /// A waiting outgoing message as it will be sent, for the Outbox reading
+    /// pane. Returns `None` when it is gone (sent or cancelled).
+    pub fn outgoing_message(&self, outbox_id: i64) -> Result<Option<OutgoingMessage>> {
+        Ok(self.core.outgoing_view(OutboxId(outbox_id))?.map(|view| OutgoingMessage {
+            document: view.document,
+            to: view.to.into_iter().map(Person::from).collect(),
+            cc: view.cc.into_iter().map(Person::from).collect(),
+            bcc: view.bcc,
+            attachments: view
+                .attachments
+                .into_iter()
+                .map(|a| AttachmentInfo { filename: a.filename.unwrap_or_default(), mime: a.mime, size: a.size })
+                .collect(),
+        }))
+    }
+
+    /// An inline image of a waiting outgoing message, for the web view.
+    pub fn outgoing_inline_image(&self, outbox_id: i64, content_id: String) -> Result<Option<InlineImage>> {
+        Ok(self
+            .core
+            .outgoing_inline_image(OutboxId(outbox_id), &content_id)?
+            .map(|part| InlineImage { mime: part.mime, data: part.data }))
+    }
+
+    /// One regular attachment of a waiting outgoing message, to open or save.
+    pub fn outgoing_attachment(&self, outbox_id: i64, index: u32) -> Result<Option<AttachmentFile>> {
+        Ok(self.core.outgoing_attachment(OutboxId(outbox_id), index as usize)?.map(|file| AttachmentFile {
+            filename: file.filename,
+            mime: file.mime,
+            data: file.data,
+        }))
+    }
+
+    /// Make a waiting message due at once and clear a permanent failure, so
+    /// the next [`Shide::deliver`] tries it again (the Outbox "Retry").
+    /// Returns false when it is no longer waiting.
+    pub fn retry_send(&self, outbox_id: i64) -> Result<bool> {
+        Ok(self.core.store().retry_outgoing(OutboxId(outbox_id))?)
+    }
+
+    /// Take a waiting message out of the outbox and turn it back into a saved
+    /// draft (the Outbox "Edit", and "Cancel", which moves it to Drafts).
+    /// Returns the draft id for [`Shide::load_draft`], or `None` when the
+    /// message has already been sent or cancelled.
+    pub fn outgoing_to_draft(&self, outbox_id: i64) -> Result<Option<i64>> {
+        Ok(self.core.outgoing_to_draft(OutboxId(outbox_id))?.map(|id| id.0))
     }
 
     /// The outbox of an account, oldest first.

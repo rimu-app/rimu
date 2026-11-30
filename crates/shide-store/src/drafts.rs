@@ -220,6 +220,22 @@ impl Store {
         Ok(draft)
     }
 
+    /// Record which stored message a draft answers, by that message's `Message-ID`.
+    ///
+    /// Inputs: the draft, its account and the `Message-ID` it answers. Does
+    /// nothing when no such message is stored. The draft is not marked as
+    /// changed.
+    pub fn set_draft_reply_target(&self, draft: DraftId, account: AccountId, answers: &str) -> Result<()> {
+        self.write(|tx| {
+            tx.execute(
+                "UPDATE draft SET in_reply_to = (SELECT id FROM message WHERE account_id = ?2 AND message_id = ?3 ORDER BY id LIMIT 1)
+                 WHERE id = ?1 AND EXISTS (SELECT 1 FROM message WHERE account_id = ?2 AND message_id = ?3)",
+                params![draft.0, account.0, answers],
+            )?;
+            Ok(())
+        })
+    }
+
     /// Load a saved draft with its attachments.
     ///
     /// Input: the draft id. Returns the content or [`StoreError::NotFound`].
