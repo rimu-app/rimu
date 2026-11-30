@@ -50,6 +50,53 @@ impl Core {
         })
     }
 
+    /// Make a draft that sits in a Drafts mailbox editable here.
+    ///
+    /// Input: the message. If it is the server copy of a draft written in
+    /// Shide, that local draft is returned. A draft written in another mail
+    /// client is turned into a local draft: recipients, subject, the plain
+    /// text as the Markdown body, its regular attachments, and the message
+    /// it answers when that one is stored. The local draft takes the server
+    /// copy's place: lists show it instead, and saving it replaces the copy
+    /// on the server. Returns the draft's id, or `None` when the message is
+    /// not in a Drafts mailbox.
+    pub fn edit_draft_message(&self, doc_id: DocId) -> Result<Option<shide_store::DraftId>> {
+        if let Some(existing) = self.store().draft_of_message(doc_id)? {
+            return Ok(Some(existing));
+        }
+        let in_drafts =
+            self.store().mailboxes_of(doc_id)?.iter().any(|(_, role)| *role == Some(shide_store::MailboxRole::Drafts));
+        if !in_drafts {
+            return Ok(None);
+        }
+        let account = self.store().message_account(doc_id)?;
+        let raw = self.store().raw_message(doc_id)?;
+        let parsed = parse_message(&raw, &no_extract).ok_or(CoreError::NotAMessage)?;
+        let emails = |list: &[Address]| list.iter().filter_map(|address| address.email.clone()).collect::<Vec<_>>();
+        let regular = parsed.attachments.iter().filter(|attachment| !attachment.inline).count();
+        let attachments = (0..regular)
+            .filter_map(|index| attachment_data(&raw, index))
+            .map(|file| shide_store::DraftAttachment {
+                filename: file.filename,
+                mime: file.mime,
+                inline_cid: None,
+                data: file.data,
+            })
+            .collect();
+        let content = shide_store::DraftContent {
+            account,
+            to: emails(&parsed.to),
+            cc: emails(&parsed.cc),
+            bcc: emails(&parsed.bcc),
+            subject: parsed.subject.clone(),
+            markdown: parsed.body_text.clone(),
+            in_reply_to: None,
+            attachments,
+        };
+        let answers = parsed.in_reply_to.first().or(parsed.references.last()).map(String::as_str);
+        Ok(Some(self.store().adopt_draft(doc_id, &content, answers, crate::actions::unix_now())?))
+    }
+
     /// Prepare a forward of a message.
     ///
     /// Input: the message. The draft has no recipients, the subject with one

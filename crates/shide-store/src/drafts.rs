@@ -152,6 +152,71 @@ impl Store {
         Ok(draft)
     }
 
+    /// The local draft that a stored message is the server copy of, if any.
+    ///
+    /// Input: the message. Returns the draft whose versions are uploaded
+    /// under that message's `Message-ID`.
+    pub fn draft_of_message(&self, message: DocId) -> Result<Option<DraftId>> {
+        self.read(|conn| {
+            Ok(conn
+                .query_row(
+                    "SELECT d.id FROM draft d JOIN message m ON m.message_id = d.message_id
+                     WHERE m.id = ?1 AND d.account_id = m.account_id ORDER BY d.id LIMIT 1",
+                    [message as i64],
+                    |row| row.get(0),
+                )
+                .optional()?
+                .map(DraftId))
+        })
+    }
+
+    /// Turn a draft that exists only on the server (written in another mail
+    /// client) into a local draft that can be edited here.
+    ///
+    /// Inputs: the stored message, its content as a draft, the `Message-ID`
+    /// of the message it answers (if any) and the current time. The local
+    /// draft takes over the message's own `Message-ID` and starts as "already
+    /// uploaded", so the server copy is hidden behind it in lists and is
+    /// replaced when the draft is next saved. If the message already has a
+    /// local draft, that one is returned unchanged. Returns the draft's id,
+    /// or [`StoreError::NotFound`] when the message does not exist.
+    pub fn adopt_draft(
+        &self,
+        message: DocId,
+        content: &DraftContent,
+        answers: Option<&str>,
+        now: i64,
+    ) -> Result<DraftId> {
+        if let Some(existing) = self.draft_of_message(message)? {
+            return Ok(existing);
+        }
+        let draft = self.save_draft(None, content, now)?;
+        self.write(|tx| {
+            let message_id: Option<String> = tx
+                .query_row("SELECT message_id FROM message WHERE id = ?1", [message as i64], |row| row.get(0))
+                .optional()?;
+            let Some(message_id) = message_id else {
+                return Err(StoreError::NotFound("message"));
+            };
+            let in_reply_to: Option<i64> = match answers {
+                Some(answered) => tx
+                    .query_row(
+                        "SELECT id FROM message WHERE account_id = ?1 AND message_id = ?2 ORDER BY id LIMIT 1",
+                        params![content.account.0, answered],
+                        |row| row.get(0),
+                    )
+                    .optional()?,
+                None => None,
+            };
+            tx.execute(
+                "UPDATE draft SET message_id = ?2, dirty = 0, in_reply_to = coalesce(?3, in_reply_to) WHERE id = ?1",
+                params![draft.0, message_id, in_reply_to],
+            )?;
+            Ok(())
+        })?;
+        Ok(draft)
+    }
+
     /// Load a saved draft with its attachments.
     ///
     /// Input: the draft id. Returns the content or [`StoreError::NotFound`].

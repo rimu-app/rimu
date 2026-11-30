@@ -657,6 +657,17 @@ impl Shide {
             .collect())
     }
 
+    /// The saved draft to open for a message that sits in a Drafts mailbox.
+    ///
+    /// Input: the message (a row of a list or thread). A draft written in
+    /// Shide gives its saved draft; a draft written in another mail client
+    /// is first turned into a saved draft (its text becomes the Markdown
+    /// body). Returns the draft id for [`Shide::load_draft`], or `None` when
+    /// the message is not a draft.
+    pub fn draft_for_message(&self, message_id: u64) -> Result<Option<i64>> {
+        Ok(self.core.edit_draft_message(message_id)?.map(|id| id.0))
+    }
+
     /// Load a saved draft to continue editing it.
     pub fn load_draft(&self, draft_id: i64) -> Result<DraftInfo> {
         let d = self.core.store().draft(DraftId(draft_id))?;

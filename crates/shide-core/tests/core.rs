@@ -429,3 +429,29 @@ Content-Transfer-Encoding: base64\r\n\r\niVBORw0KGgo=\r\n\
     assert_eq!(inline.len(), 1, "{:?}", forward.attachments.iter().map(|a| &a.filename).collect::<Vec<_>>());
     assert_eq!((inline[0].inline_cid.as_deref(), inline[0].mime.as_str()), (Some("chart.png"), "image/png"));
 }
+
+#[test]
+fn a_draft_from_another_client_becomes_an_editable_local_draft() {
+    let (_dir, core, inbox, ..) = fixture();
+    let account = core.store().mailbox(inbox).unwrap().account;
+    let drafts = core.store().upsert_mailbox(account, "Drafts", Some(MailboxRole::Drafts)).unwrap();
+    let mail = b"Message-ID: <foreign-draft@x>\r\nFrom: me@example.com\r\nTo: anna@example.com\r\nCc: bob@example.com\r\n\
+In-Reply-To: <1@x>\r\nSubject: Re: Invoice for November\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nHalf written.\r\n";
+    let doc = core.ingest(&at(drafts, 1, Flags::SEEN), mail).unwrap().doc_id;
+    let answered =
+        core.store().list_mailbox(inbox, 0, 10).unwrap().into_iter().find(|m| m.subject == "Invoice for November");
+
+    let id = core.edit_draft_message(doc).unwrap().expect("a draft");
+    let draft = core.store().draft(id).unwrap();
+    assert_eq!((draft.to, draft.cc), (vec!["anna@example.com".to_string()], vec!["bob@example.com".to_string()]));
+    assert_eq!((draft.subject.as_str(), draft.markdown.trim()), ("Re: Invoice for November", "Half written."));
+    assert_eq!(draft.in_reply_to, answered.map(|m| m.doc_id), "it still answers the stored message");
+    assert_eq!(core.edit_draft_message(doc).unwrap(), Some(id), "asking again gives the same draft");
+    assert_eq!(core.store().drafts().unwrap().len(), 1);
+    assert!(core.store().drafts_to_upload(account).unwrap().is_empty(), "nothing to upload until it is edited");
+    let listed = core.store().list_conversations(shide_store::Scope::Mailbox(drafts), 0, 10).unwrap();
+    assert!(listed.is_empty(), "the server copy is hidden behind the local draft");
+
+    let lunch = core.store().list_mailbox(inbox, 0, 10).unwrap().into_iter().find(|m| m.subject == "Lunch").unwrap();
+    assert_eq!(core.edit_draft_message(lunch.doc_id).unwrap(), None, "ordinary mail is not a draft");
+}
