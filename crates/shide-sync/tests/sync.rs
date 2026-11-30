@@ -108,6 +108,18 @@ async fn first_sync_downloads_everything_and_makes_it_searchable() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_flag_update_nobody_asked_for_does_not_stop_a_download() {
+    let state = server_state();
+    state.lock().unwrap().get_mut("INBOX").unwrap().unsolicited_flag_updates = true;
+    let addr = fake_imap::start(state, PASSWORD).await;
+    let (_dir, core, account) = core();
+
+    let report = sync(&core, account, addr).await;
+    assert_eq!(report.downloaded, 3, "the update without UID or body is passed over");
+    assert_eq!(found(&core, "invoice"), ["Invoice for November", "Old invoice"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn later_syncs_pick_up_new_mail_flags_moves_and_deletes() {
     let state = server_state();
     let addr = fake_imap::start(state.clone(), PASSWORD).await;

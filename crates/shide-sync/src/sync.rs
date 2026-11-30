@@ -15,7 +15,7 @@ use shide_store::{AccountId, Flags, Location, MailboxId, MailboxRole, SyncCursor
 use crate::actions::flush_actions;
 use crate::connect::ImapStream;
 use crate::drafts::sync_drafts;
-use crate::error::{Result, SyncError};
+use crate::error::Result;
 use crate::roles::{archive_by_name, classify};
 use crate::timeout::{self, within};
 
@@ -346,9 +346,12 @@ pub(crate) async fn sync_mailbox<S: ImapStream>(
         let fetching = async { session.uid_fetch(&set, items).await?.try_collect::<Vec<Fetch>>().await };
         let fetches = within("downloading messages", timeout::TRANSFER, fetching).await?;
         for fetch in &fetches {
-            let (Some(uid), Some(raw)) = (fetch.uid, fetch.body()) else {
-                return Err(SyncError::Protocol(format!("FETCH response without UID or body in {name}")));
-            };
+            // A server may mix in FETCH responses nobody asked for (Gmail
+            // reports flag changes this way, without UID or body). They are
+            // not downloads: pass over them. A message that really came
+            // without its body stays missing and is asked for again on the
+            // next sync.
+            let (Some(uid), Some(raw)) = (fetch.uid, fetch.body()) else { continue };
             let location = Location { mailbox, uid, flags: flags_of(fetch), modseq: fetch.modseq };
             match blocking(|| core.ingest(&location, raw)) {
                 Ok(ingested) => {

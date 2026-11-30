@@ -37,6 +37,10 @@ pub struct FakeMailbox {
     /// When set, the connection drops once this many body downloads have
     /// been answered in this mailbox, to simulate an interrupted sync.
     pub drop_after_body_fetches: Option<usize>,
+    /// When set, every body download is preceded by a flag update nobody
+    /// asked for (`* 1 FETCH (FLAGS (\Seen))`, without UID or body), as
+    /// Gmail sends when a message changes during a sync.
+    pub unsolicited_flag_updates: bool,
 }
 
 /// Wakes every idling connection, as a real server does when mail arrives.
@@ -233,6 +237,9 @@ async fn serve(socket: TcpStream, mailboxes: Mailboxes, password: &'static str) 
                     Some(left) => mailbox.drop_after_body_fetches = Some(left - 1),
                     None => {}
                 }
+            }
+            if items.contains("BODY.PEEK[]") && mailbox.unsolicited_flag_updates {
+                out.extend(b"* 1 FETCH (FLAGS (\\Seen))\r\n");
             }
             for (seq, (uid, message)) in mailbox.messages.iter().enumerate() {
                 if !in_set(set, *uid) {
