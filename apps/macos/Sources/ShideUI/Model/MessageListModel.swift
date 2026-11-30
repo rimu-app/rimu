@@ -14,8 +14,8 @@ public enum ListSource: Equatable, Sendable {
     case outbox
     /// A unified smart mailbox across accounts, newest first.
     case smart(SmartMailbox)
-    /// Search results for a query, best first.
-    case search(query: String)
+    /// Search results for a query, in the chosen order (best first by default).
+    case search(query: String, sort: SearchResultsSort = .relevance)
 }
 
 /// The rows of the message list, loaded in windows, the expanded
@@ -427,9 +427,11 @@ public final class MessageListModel {
             return try await Background.run {
                 Page(rows: try service.smartConversations(kind: kind, offset: offset, limit: limit), total: nil)
             }
-        case .search(let query):
+        case .search(let query, let sort):
+            let zone: Int32 = Int32(TimeZone.current.secondsFromGMT())
             return try await Background.run {
-                let results: SearchResults = try service.search(query: query, offset: offset, limit: limit)
+                let results: SearchResults = try service.searchSorted(
+                    query: query, sort: sort.core, utcOffsetSeconds: zone, offset: offset, limit: limit)
                 return Page(rows: results.rows, total: results.total)
             }
         }

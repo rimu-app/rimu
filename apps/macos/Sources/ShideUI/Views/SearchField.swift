@@ -1,7 +1,8 @@
 import SwiftUI
 
 /// The Figma "Search" field: 32 high, radius 8, bg/inset, icon/search, a `/` keycap.
-/// `/` focuses it; Esc clears it. While it has the keyboard it takes the
+/// `/` focuses it; Esc closes the hint panel, then clears it. While it has
+/// the keyboard the hint panel opens under it (`SearchHintPanelView`). While it has the keyboard it takes the
 /// focused look of `SearchFieldStyle` (bg/surface, accent stroke and ring, "esc").
 struct SearchField: View {
     /// The main window model.
@@ -21,7 +22,14 @@ struct SearchField: View {
                 .foregroundStyle(Palette.textPrimary)
                 .focused(focus, equals: .search)
                 .background(TextFieldFocuser(token: model.searchFocusToken))
-                .background(TextFieldFocusObserver { isFocused = $0 })
+                .background(TextFieldFocusObserver { focused in
+                    isFocused = focused
+                    model.searchFocusChanged(focused)
+                })
+                .background(SearchCaretBridge(
+                    request: model.searchCaretRequest,
+                    onCaret: { model.searchCaretMoved(to: $0) },
+                    installReader: { model.searchCaretReader = $0 }))
                 .onExitCommand {
                     Task { await model.clearSearch() }
                 }
@@ -53,6 +61,14 @@ struct SearchField: View {
             if let stroke = style.stroke {
                 RoundedRectangle(cornerRadius: SearchFieldStyle.cornerRadius, style: .continuous)
                     .strokeBorder(stroke.color, lineWidth: stroke.width)
+            }
+        }
+        .overlay(alignment: .topLeading) {
+            // The hint panel, 6 below the field, as wide as it.
+            if model.showsSearchHints, let list = model.searchHints.list {
+                SearchHintPanelView(model: model, list: list)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .offset(y: 32 + 6)
             }
         }
         .overlay {

@@ -219,7 +219,7 @@ struct MessageListView: View {
             OutboxEmptyText()
         case .mailbox, .mailboxes, .smart:
             EmptyStateView(icon: .inbox, title: "Nothing here", message: "This mailbox is empty.")
-        case .search(let query):
+        case .search(let query, _):
             EmptyStateView(
                 icon: .search,
                 title: "No results",

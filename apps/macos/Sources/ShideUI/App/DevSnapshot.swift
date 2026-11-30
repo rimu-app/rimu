@@ -16,6 +16,9 @@ import WebKit
 /// `notifications`) opens Settings on that pane before the keys, so it is
 /// saved with the other windows; `SHIDE_SNAPSHOT_REMOVE_DIALOG=1` then opens
 /// the Remove dialog for the first account (it removes nothing).
+/// `SHIDE_SNAPSHOT_UNREAD=1` marks the list's first conversation unread in
+/// the data directory before the keys (use it on a copy only).
+/// `SHIDE_SNAPSHOT_SORT_MENU=1` opens the search results' Sort menu after the keys.
 /// `SHIDE_SNAPSHOT_TABS_MENU=1` opens the All tabs menu after the keys.
 /// `SHIDE_SNAPSHOT_ALWAYS_SENDER=<address>` stores an always-load rule for
 /// that sender in the data directory first (use it on a copy only).
@@ -68,6 +71,10 @@ public enum DevSnapshot {
             if let sender = environment["SHIDE_SNAPSHOT_ALWAYS_SENDER"], let service = model?.service {
                 _ = try? await Background.run { try service.setRemoteSender(address: sender, always: true) }
             }
+            if let model, environment["SHIDE_SNAPSHOT_UNREAD"] == "1" {
+                await UnreadSnapshotSample.markFirstConversationUnread(in: model)
+                try? await Task.sleep(for: .seconds(1))
+            }
             if let model, let addresses = environment["SHIDE_SNAPSHOT_ADDRESSES"] {
                 SenderAddressSnapshotSample.showAddresses(in: model, dialog: addresses == "dialog")
             }
@@ -85,6 +92,9 @@ public enum DevSnapshot {
             }
             if environment["SHIDE_SNAPSHOT_TABS_MENU"] == "1" {
                 model?.tabs.openMenu()
+            }
+            if environment["SHIDE_SNAPSHOT_SORT_MENU"] == "1" {
+                model?.toggleSortMenu()
             }
             if let model, let state = environment["SHIDE_SNAPSHOT_OUTBOX"] {
                 await OutboxSnapshotSample.show(state, in: model)

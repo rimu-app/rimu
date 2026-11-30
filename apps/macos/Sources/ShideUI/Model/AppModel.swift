@@ -81,7 +81,28 @@ public final class AppModel {
     @ObservationIgnored let environment: AppEnvironment
 
     /// The search field's text.
-    public private(set) var searchText: String = ""
+    public internal(set) var searchText: String = ""
+    /// The caret in the search field (a UTF-16 offset), as the field editor reports it.
+    public internal(set) var searchCaret: Int = 0
+    /// Whether the search field has the keyboard (as AppKit reports it).
+    public internal(set) var searchFieldFocused: Bool = false
+    /// The search hint panel under the field.
+    public internal(set) var searchHints: SearchHintPanel = SearchHintPanel()
+    /// A caret the search field should move to (with a token so equal
+    /// carets are applied again); set after a hint was chosen.
+    public internal(set) var searchCaretRequest: SearchCaretRequest?
+    /// The order of search results; back to relevance when the field is cleared.
+    public internal(set) var searchSort: SearchResultsSort = .relevance
+    /// Whether the Sort menu is open, and its highlighted row.
+    public internal(set) var sortMenu: SortMenuState?
+    /// Reads the field editor's caret while the search field is edited (set by the view).
+    @ObservationIgnored public var searchCaretReader: (@MainActor () -> Int?)?
+    /// People suggested for the `from:`/`to:`/`cc:` value being typed.
+    @ObservationIgnored var hintPeople: [Person] = []
+    /// The value `hintPeople` were fetched for.
+    @ObservationIgnored var hintPeopleQuery: String?
+    /// The pending people lookup.
+    @ObservationIgnored var hintPeopleTask: Task<Void, Never>?
     /// A short transient message (an action failed, undo came too late).
     public internal(set) var notice: String?
     /// A designed failure with a Retry (the Error toast), if one is shown.
@@ -302,12 +323,19 @@ public final class AppModel {
     ///
     /// Empty text returns to the mailbox shown before the search.
     ///
-    /// - Parameter text: The field's new text.
-    public func updateSearch(_ text: String) {
+    /// - Parameters:
+    ///   - text: The field's new text.
+    ///   - caret: The caret after the change when the app made it (a chosen
+    ///     hint); `nil` reads it from the field editor.
+    public func updateSearch(_ text: String, caret: Int? = nil) {
         guard text != searchText else {
             return
         }
         searchText = text
+        if let caret {
+            searchCaret = caret
+        }
+        refreshSearchHints(textChanged: true, readsCaret: caret == nil)
         searchTask?.cancel()
         let debounce: Duration = searchDebounce
         searchTask = Task { @MainActor [weak self] in
@@ -345,6 +373,9 @@ public final class AppModel {
     func applySearch(_ text: String) async {
         let query: String = text.trimmingCharacters(in: .whitespacesAndNewlines)
         if query.isEmpty {
+            // The chosen order lasts until the field is cleared.
+            searchSort = .relevance
+            sortMenu = nil
             guard list.isSearch else {
                 return
             }
@@ -364,7 +395,7 @@ public final class AppModel {
         }
         sidebar.select(nil)
         reader.clear()
-        await list.show(.search(query: query))
+        await list.show(.search(query: query, sort: searchSort))
     }
 
     // MARK: Commands

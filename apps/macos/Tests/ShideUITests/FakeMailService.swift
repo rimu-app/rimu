@@ -137,6 +137,24 @@ final class FakeMailService: MailService, @unchecked Sendable {
     private var remoteByID: [UInt64: (images: UInt32, trackers: UInt32, sender: String)] = [:]
     /// Senders whose remote content always loads.
     private var alwaysSenders: Set<String> = []
+    /// One `searchSorted` call's query, order and time zone.
+    struct SearchOrder: Equatable {
+        /// The query.
+        let query: String
+        /// The order asked for.
+        let sort: SearchSort
+        /// The time-zone offset passed.
+        let utcOffsetSeconds: Int32
+    }
+
+    /// `searchSorted` calls, in order; read under `lock` through `searchOrderLog`.
+    private var searchOrders: [SearchOrder] = []
+
+    /// The `searchSorted` calls so far.
+    var searchOrderLog: [SearchOrder] {
+        locked { searchOrders }
+    }
+
     /// `renderMessage` calls, in order.
     private(set) var renderRequests: [(id: UInt64, allowRemote: Bool)] = []
     /// `setRemoteSender` calls, in order.
@@ -493,11 +511,13 @@ final class FakeMailService: MailService, @unchecked Sendable {
         }
     }
 
-    /// See `MailService.search(query:offset:limit:)`.
+    /// See `MailService.searchSorted(query:sort:utcOffsetSeconds:offset:limit:)`;
+    /// the sort and offset of each call are kept in `searchOrders`.
     ///
-    /// - Returns: One window of hits.
-    func search(query: String, offset: UInt32, limit: UInt32) throws -> SearchResults {
+    /// - Returns: One window of hits (in the stored order whatever the sort).
+    func searchSorted(query: String, sort: SearchSort, utcOffsetSeconds: Int32, offset: UInt32, limit: UInt32) throws -> SearchResults {
         record("search") {
+            searchOrders.append(SearchOrder(query: query, sort: sort, utcOffsetSeconds: utcOffsetSeconds))
             let ids: [UInt64] = searchHits[query] ?? []
             let rows: [MessageRow] = Self.window(ids, offset: offset, limit: limit).compactMap { id in
                 row(id: id, in: mailboxContaining(id)).map { row in

@@ -29,12 +29,15 @@ final class KeyCommandMonitor {
     ///   - perform: Called with each command a key press maps to.
     ///   - leaveSearch: Called for Arrow Down while the search field is being
     ///     edited (the only text field of the main window outside the palette).
+    ///   - searchKey: Called first for Up, Down, Return, Tab and Esc while the
+    ///     search field is edited (the hint panel); returns whether it used the key.
     ///   - tabKey: Called for Cmd+1…9 and Cmd+W; returns whether it used the key.
     ///   - threadKey: Called for Right and Left (expand, collapse the selected
     ///     conversation); returns whether it used the key.
     func start(
         perform: @escaping @MainActor (MailCommand) -> Void,
         leaveSearch: @escaping @MainActor () -> Void,
+        searchKey: @escaping @MainActor (SearchHintPanel.Key) -> Bool,
         tabKey: @escaping @MainActor (TabKey) -> Bool,
         threadKey: @escaping @MainActor (ThreadKey) -> Bool
     ) {
@@ -49,6 +52,12 @@ final class KeyCommandMonitor {
                 let modifiers: NSEvent.ModifierFlags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
                 if let key: TabKey = KeyCommandMonitor.tabKey(characters: event.charactersIgnoringModifiers ?? "", modifiers: modifiers) {
                     return tabKey(key)
+                }
+                if let key: SearchHintPanel.Key = KeyCommandMonitor.searchPanelKey(
+                    characters: event.characters ?? "", modifiers: modifiers, isTyping: window.firstResponder is NSTextView),
+                    searchKey(key)
+                {
+                    return true
                 }
                 if KeyCommandMonitor.leavesSearch(
                     characters: event.characters ?? "", modifiers: modifiers, isTyping: window.firstResponder is NSTextView)
@@ -239,6 +248,36 @@ final class KeyCommandMonitor {
         isTyping && characters == downArrow && modifiers.isDisjoint(with: [.command, .control, .option, .shift])
     }
 
+    /// The hint panel key a press stands for while the search field is
+    /// edited: plain Up, Down, Return, Tab or Esc.
+    ///
+    /// - Parameters:
+    ///   - characters: The characters the key produced.
+    ///   - modifiers: The device-independent modifier flags (arrows carry
+    ///     `.function` and `.numericPad`, which are ignored).
+    ///   - isTyping: Whether a text view (the field editor) has focus.
+    /// - Returns: The key, or `nil` when it is none of these or nothing is edited.
+    static func searchPanelKey(characters: String, modifiers: NSEvent.ModifierFlags, isTyping: Bool) -> SearchHintPanel.Key? {
+        guard isTyping, modifiers.isDisjoint(with: [.command, .control, .option, .shift]) else {
+            return nil
+        }
+        switch characters {
+        case "\u{F700}":
+            return .up
+        case downArrow:
+            return .down
+        case "\r":
+            return .enter
+        case "\t":
+            return .tab
+        case "\u{1B}":
+            return .escape
+        default:
+            // Deliberate fallback: every other key is typed into the field.
+            return nil
+        }
+    }
+
     /// The command for a key press, as a pure decision (tested without events).
     ///
     /// - Parameters:
@@ -265,6 +304,8 @@ struct KeyCommands: ViewModifier {
     let perform: @MainActor (MailCommand) -> Void
     /// Called for Arrow Down in the search field.
     let leaveSearch: @MainActor () -> Void
+    /// Called first for the hint panel's keys in the search field; returns whether the key was used.
+    var searchKey: @MainActor (SearchHintPanel.Key) -> Bool = { _ in false }
     /// Called for Cmd+1…9 and Cmd+W; returns whether the key was used.
     let tabKey: @MainActor (TabKey) -> Bool
     /// Called for Right and Left; returns whether the key was used.
@@ -283,7 +324,7 @@ struct KeyCommands: ViewModifier {
             .background(WindowReader { window in monitor.window = window })
             .onAppear {
                 monitor.isSuspended = isSuspended
-                monitor.start(perform: perform, leaveSearch: leaveSearch, tabKey: tabKey, threadKey: threadKey)
+                monitor.start(perform: perform, leaveSearch: leaveSearch, searchKey: searchKey, tabKey: tabKey, threadKey: threadKey)
             }
             .onDisappear { monitor.stop() }
     }

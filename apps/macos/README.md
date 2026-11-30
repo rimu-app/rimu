@@ -262,7 +262,9 @@ SHIDE_SNAPSHOT_KEYS=jc swift run Shide` photographs the window, types the keys
 and `⌘` holds Command for the next key, as in `⌘2`), photographs every window
 again and quits. `SHIDE_SNAPSHOT_SETTLE=1` shortens the wait after the keys
 (seconds; 6 by default), for example to catch the undo bar.
-`SHIDE_SNAPSHOT_APPEARANCE=dark` (or `light`) forces the appearance. To photograph the empty states without touching your mail, point
+`SHIDE_SNAPSHOT_APPEARANCE=dark` (or `light`) forces the appearance. `SHIDE_SNAPSHOT_UNREAD=1` marks
+the list's first conversation unread in the data directory before the keys
+(use a copy), to photograph a long thread with every message expanded. To photograph the empty states without touching your mail, point
 `SHIDE_DATA` at an empty temporary directory.
 
 ## Layout
@@ -348,6 +350,38 @@ keyboard (as AppKit reports it, so focus given with `/` counts), and its
 keycap then reads "esc". With results shown, Arrow Down moves the keyboard to
 the list and opens the first result; the query and results stay, and `j`/`k`
 or the arrow keys move through them.
+
+While the field has the keyboard, a hint panel opens under it (as wide as
+the field, after the Figma "Search, operator hints", "completing a person"
+and "date values" frames). Empty, or after `/`, it lists the operators
+("FILTERS": `from:`, `to:` (To or Cc), `subject:`, `has:attachment`,
+`filename:`, `after:`/`before:`, `in:`, `account:`, `is:unread`/`is:starred`,
+`"exact phrase"`, `-word`, `a OR b`); Enter or a click inserts the operator
+part (`from:`, `has:attachment` whole, the quotes with the caret between
+them, `-`, ` OR `) and keeps the keyboard in the field. Typing the start of
+an operator narrows the list; anything else closes it. After an operator
+the panel lists values: people from mail history for `from:`, `to:` and
+`cc:` ("PEOPLE", ranked as recipient autocomplete, 80 ms after typing; the
+address is inserted), `today`, `yesterday`, `7d`, `30d` and the current
+month, day and year for `after:`/`before:`, the folders and labels of all
+accounts (those of an `account:` already typed) plus `all` for `in:`, the
+account addresses for `account:` (the core matches an address fragment),
+`unread`/`read`/`starred` for `is:` and `attachment` for `has:`. Tab or a
+click completes the value (quoted when it has a space) and adds a space.
+Up/Down move in the panel; Esc closes it (typing opens it again) and a
+second Esc clears the search as before; with the panel closed Arrow Down
+goes to the results. Enter runs the search at once with the text as typed
+(otherwise it runs 120 ms after typing). Relative dates resolve in the
+Mac's time zone (`searchSorted` gets its UTC offset). The model is
+`SearchHints`/`SearchHintPanel` (pure, tested); the caret comes from the
+field editor through `SearchCaretBridge`.
+
+Search results show a filter bar under the toolbar with the "Sort:" chip on
+the right (Figma "Search results, sort menu"); its menu offers Relevance,
+Newest first and Oldest first (Up/Down, Return or a click, Esc or a click
+outside to close). The order is kept while you refine the query and goes
+back to Relevance when the field is cleared. `SHIDE_SNAPSHOT_SORT_MENU=1`
+opens the menu in a snapshot run.
 
 ### Tabs
 
@@ -438,7 +472,10 @@ conversation opens again. Clicking a row expands it (its body renders then);
 clicking an expanded message's header collapses it. Each open conversation
 has one focused message, at first the one the opening rules expanded. `n` and
 `p` move the focus to the next or previous message (nothing at the ends): a
-collapsed message expands on arrival and its header scrolls into view, and
+collapsed message expands on arrival, and its header (the top of its row)
+scrolls to the top of the pane, 12 pt down, unless it is already fully
+visible; while bodies load and change height (until the layout has been
+still for 2 s) it is brought back the same way (`FocusScroll`). It
 collapses again when `n`/`p` leave it, so `p` then `n` restores the view; a
 message that was already expanded (or that a click expanded) stays expanded.
 `p` onto the "Older messages" row opens it and focuses its last message.
@@ -614,7 +651,9 @@ reads "Offline · N waiting to send". `SHIDE_SNAPSHOT_OUTBOX=normal` (or
 | `s` | Star or unstar |
 | `Shift+U` / `Shift+I` | Mark unread / read |
 | `/` | Search |
-| Arrow Down | From the search field to the results |
+| Up / Down, Enter, Tab, Esc | In the search hint panel: move, insert an operator (Enter) or complete a value (Tab), close |
+| Enter | In the search field: search now |
+| Arrow Down | From the search field to the results (when the hint panel is closed) |
 | `Esc` | Clear the selection or the search; close a compose window |
 | `c` | New message (also `Cmd+N`) |
 | `r` / `a` | Reply / reply all |

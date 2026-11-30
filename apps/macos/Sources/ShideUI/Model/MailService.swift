@@ -34,12 +34,15 @@ public protocol MailService: AnyObject, Sendable {
     /// One window of search results, best first.
     ///
     /// - Parameters:
-    ///   - query: Text in Shide's query language.
+    ///   - query: Text in Shide's query language (relative dates such as
+    ///     `after:today` or `before:7d` resolve in the given time zone).
+    ///   - sort: Relevance, or by date either way.
+    ///   - utcOffsetSeconds: The user's offset from UTC (east positive).
     ///   - offset: Rows to skip.
     ///   - limit: Rows to return at most.
     /// - Returns: The total hit count and the rows of the window.
     /// - Throws: `ShideError.Invalid` for a malformed query, others on failure.
-    func search(query: String, offset: UInt32, limit: UInt32) throws -> SearchResults
+    func searchSorted(query: String, sort: SearchSort, utcOffsetSeconds: Int32, offset: UInt32, limit: UInt32) throws -> SearchResults
 
     /// Render a message body as a sanitized HTML document.
     ///

@@ -28,6 +28,9 @@ struct ReadingPaneView: View {
     @State private var viewportHeight: CGFloat = 0
     /// Where to put the first expanded message after an unfold (a fraction of the visible height).
     @State private var pendingAnchor: CGFloat?
+    /// Where the focused header is and whether `n`/`p` still keep it in view
+    /// (a plain object, so its frequent updates never redraw the pane).
+    @State private var focusTracker: FocusScrollTracker = FocusScrollTracker()
 
     /// The state-dependent content on the surface colour.
     var body: some View {
@@ -89,8 +92,18 @@ struct ReadingPaneView: View {
                         }
                     }
                     .background(alignment: .top) {
-                        // The header area n/p scroll into view on arrival.
-                        Color.clear.frame(height: Self.headerScrollHeight).id(Self.messageScrollID(message.id))
+                        // The header area n/p scroll into view on arrival; the focused
+                        // one reports where it is, for the scroll decision.
+                        Color.clear.frame(height: Self.headerScrollHeight)
+                            .background(GeometryReader { geometry in
+                                Color.clear.preference(
+                                    key: FocusHeaderKey.self,
+                                    value: reader.focusedID == message.id
+                                        ? FocusHeaderFrame(
+                                            id: message.id, top: geometry.frame(in: .named(Self.viewportSpace)).minY)
+                                        : nil)
+                            })
+                            .id(Self.messageScrollID(message.id))
                     }
                     .overlay(alignment: .leading) {
                         // Figma 141:12637: a 2 pt accent/default bar on the focused message's
@@ -144,22 +157,35 @@ struct ReadingPaneView: View {
                 .padding(.top, 24)
                 .padding(.horizontal, sidePadding)
                 .padding(.bottom, 24)
+                .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { height in
+                    focusTracker.contentHeight = height
+                    // A body loaded or was measured (scrolling never changes this height).
+                    if focusTracker.pendingID != nil {
+                        keepFocusInView(proxy)
+                    }
+                }
             }
             .scrollIndicators(.automatic)
             .coordinateSpace(name: Self.viewportSpace)
-            .background(GeometryReader { geometry in
-                Color.clear.preference(key: ViewportHeightKey.self, value: geometry.size.height)
-            })
+            .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { height in
+                viewportHeight = height
+                focusTracker.viewportHeight = height
+            }
             .onPreferenceChange(AnchorOffsetKey.self) { anchorOffset = $0 }
-            .onPreferenceChange(ViewportHeightKey.self) { viewportHeight = $0 }
+            .onPreferenceChange(FocusHeaderKey.self) { frame in
+                let arrived: Bool = frame?.id != focusTracker.header?.id
+                focusTracker.header = frame
+                // The focused message's header was just laid out for the first time.
+                if arrived, let id = frame?.id, id == focusTracker.pendingID {
+                    keepFocusInView(proxy)
+                }
+            }
             .onChange(of: reader.focusMoves) { _, _ in
-                guard let id = reader.focusedID else {
+                focusTracker.pendingID = reader.focusedID
+                guard reader.focusedID != nil else {
                     return
                 }
-                // After the arriving message is laid out, bring its header into view.
-                DispatchQueue.main.async {
-                    proxy.scrollTo(Self.messageScrollID(id), anchor: nil)
-                }
+                keepFocusInView(proxy)
             }
             .onChange(of: pendingAnchor) { _, fraction in
                 guard let fraction else {
@@ -170,6 +196,39 @@ struct ReadingPaneView: View {
                 DispatchQueue.main.async {
                     proxy.scrollTo(Self.anchorScrollID, anchor: UnitPoint(x: 0, y: fraction))
                 }
+            }
+        }
+    }
+
+    /// After the current layout pass, scroll the pending focused message's
+    /// header to the top of the visible area unless it is fully visible
+    /// (`FocusScroll`), and end the pending focus once the layout has not
+    /// changed for `focusSettleSeconds`.
+    ///
+    /// - Parameter proxy: The pane's scroll proxy.
+    private func keepFocusInView(_ proxy: ScrollViewProxy) {
+        let tracker: FocusScrollTracker = focusTracker
+        tracker.generation += 1
+        let generation: Int = tracker.generation
+        DispatchQueue.main.async {
+            guard let id = tracker.pendingID else {
+                return
+            }
+            // Not laid out yet: the header's first report runs this again.
+            if let header = tracker.header, header.id == id {
+                switch FocusScroll.action(
+                    viewportHeight: tracker.viewportHeight, headerTop: header.top, headerHeight: Self.headerScrollHeight)
+                {
+                case .none:
+                    break
+                case .alignTop(let anchorY):
+                    proxy.scrollTo(Self.messageScrollID(id), anchor: UnitPoint(x: 0, y: anchorY))
+                }
+            }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.focusSettleSeconds) {
+            if generation == tracker.generation {
+                tracker.pendingID = nil
             }
         }
     }
@@ -190,6 +249,10 @@ struct ReadingPaneView: View {
 
     /// The height of a message's top that `n`/`p` keep visible (its From row with padding).
     static let headerScrollHeight: CGFloat = 56
+
+    /// How long the layout must stay unchanged after `n`/`p` before bodies
+    /// loading or growing stop pulling the focused header back into view.
+    static let focusSettleSeconds: Double = 2
 
     /// The scroll id of a message's header area.
     ///
@@ -243,18 +306,28 @@ struct AnchorOffsetKey: PreferenceKey {
     }
 }
 
-/// The height of the reading pane's visible area.
-struct ViewportHeightKey: PreferenceKey {
-    /// Not measured yet: zero.
-    static let defaultValue: CGFloat = 0
+/// Where the focused message's header lies in the reading pane's visible area.
+struct FocusHeaderFrame: Equatable {
+    /// The focused message.
+    let id: UInt64
+    /// The top of its header area, in the visible area's coordinates.
+    let top: CGFloat
+}
 
-    /// Keep the latest value.
+/// The focused message's header frame (only that message reports one).
+struct FocusHeaderKey: PreferenceKey {
+    /// No focused message laid out: `nil`.
+    static let defaultValue: FocusHeaderFrame? = nil
+
+    /// Keep the one reported value among the messages' `nil`s.
     ///
     /// - Parameters:
     ///   - value: The value so far.
     ///   - nextValue: The next one.
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
-        value = nextValue()
+    static func reduce(value: inout FocusHeaderFrame?, nextValue: () -> FocusHeaderFrame?) {
+        if let next: FocusHeaderFrame = nextValue() {
+            value = next
+        }
     }
 }
 

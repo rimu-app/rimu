@@ -53,6 +53,11 @@ public struct MainWindow: View {
             }
             VStack(spacing: 0) {
                 MainToolbar(model: model, focus: $focus, sidebarHidden: !sidebarVisible, onShowSidebar: toggleSidebar)
+                    // Above the list and pane, which the search hint panel overlaps.
+                    .zIndex(1)
+                if model.list.isSearch && model.tabs.active == nil {
+                    SearchFilterBar(model: model)
+                }
                 if model.tabs.showsTabBar {
                     TabBar(model: model)
                 }
@@ -75,6 +80,13 @@ public struct MainWindow: View {
         .overlay(alignment: .bottom) {
             UndoBar(model: model)
         }
+        .overlayPreferenceValue(SortChipAnchorKey.self) { anchor in
+            GeometryReader { proxy in
+                if model.sortMenu != nil, let anchor {
+                    SortMenuView(model: model, chip: proxy[anchor])
+                }
+            }
+        }
         .overlay {
             if model.tabs.isMenuOpen && model.tabs.showsTabBar {
                 TabsMenuView(model: model)
@@ -91,6 +103,7 @@ public struct MainWindow: View {
         .modifier(KeyCommands(
             perform: { command in Task { await model.perform(command) } },
             leaveSearch: { Task { await model.moveFromSearchToResults() } },
+            searchKey: { key in model.handleSearchKey(key) },
             tabKey: { key in model.handleTabKey(key) },
             threadKey: { key in
                 guard model.tabs.active == nil else {

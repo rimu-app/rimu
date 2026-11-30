@@ -81,11 +81,13 @@ public final class ShideMailService: MailService {
         try core.messages(mailboxId: mailboxId, offset: offset, limit: limit)
     }
 
-    /// Forwards to `Shide.search(query:offset:limit:)`.
+    /// Forwards to `Shide.searchSorted(query:sort:utcOffsetSeconds:offset:limit:)`.
     ///
     /// - Returns: One window of hits.
-    public func search(query: String, offset: UInt32, limit: UInt32) throws -> SearchResults {
-        try core.search(query: query, offset: offset, limit: limit)
+    public func searchSorted(
+        query: String, sort: SearchSort, utcOffsetSeconds: Int32, offset: UInt32, limit: UInt32
+    ) throws -> SearchResults {
+        try core.searchSorted(query: query, sort: sort, utcOffsetSeconds: utcOffsetSeconds, offset: offset, limit: limit)
     }
 
     /// Forwards to `Shide.renderMessage(messageId:allowRemote:)`.
