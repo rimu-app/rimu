@@ -69,6 +69,10 @@ final class NotificationTests: XCTestCase {
         let model: AppModel
     }
 
+    /// The tests' clock: just after the fake's messages are dated
+    /// (message `n` is dated `1_700_000_000 - n`), so they count as recent.
+    static let now: Date = Date(timeIntervalSince1970: 1_700_000_000)
+
     /// Whether the fake app is frontmost.
     private var active: Bool = false
     /// How often the app was activated.
@@ -97,7 +101,8 @@ final class NotificationTests: XCTestCase {
             dock: dock,
             notifications: poster,
             isAppActive: { [unowned self] in self.active },
-            activateApp: { [unowned self] in self.activations += 1 }
+            activateApp: { [unowned self] in self.activations += 1 },
+            now: { Self.now }
         )
         let model: AppModel = AppModel(
             service: core,
@@ -269,6 +274,8 @@ final class NotificationTests: XCTestCase {
             ],
             for: 1
         )
+        rig.service.setSyncSummary(
+            SyncSummary(sent: 0, sendFailures: 0, newMessages: 3, actionsApplied: 0, actionsRejected: 0, indexed: 0), for: 1)
         rig.model.notificationSettings.setNotifies(true, for: 1)
         await rig.model.installObserver()
         await rig.model.syncNow()
@@ -305,6 +312,91 @@ final class NotificationTests: XCTestCase {
         await rig.model.handle(.mailChanged(accountId: 1, newMessages: 1))
         XCTAssertTrue(rig.poster.posted.isEmpty)
         XCTAssertEqual(rig.model.notificationSettings.lastNotified(1), 20)
+    }
+
+    // MARK: Launch, sync rounds and old mail
+
+    /// Permission is asked at launch when an account exists, and not without one.
+    func testPermissionAskedAtLaunch() async {
+        let rig: Rig = await makeRig()
+        await rig.model.start()
+        rig.model.sync.stopSchedule()
+        XCTAssertEqual(rig.poster.requests, 1)
+        XCTAssertEqual(rig.model.notifier.authorization, .granted)
+        rig.service.receive([20], in: 10)
+        await rig.model.handle(.mailChanged(accountId: 1, newMessages: 1))
+        XCTAssertEqual(rig.poster.requests, 1, "the answer is remembered")
+
+        let empty: Rig = await makeRig(service: FakeMailService())
+        await empty.model.start()
+        empty.model.sync.stopSchedule()
+        XCTAssertEqual(empty.poster.requests, 0)
+    }
+
+    /// Permission is not asked at launch when every account is turned off.
+    func testPermissionNotAskedWhenAllAccountsAreOff() async {
+        let preferences: MemoryPreferences = MemoryPreferences()
+        let rig: Rig = await makeRig(preferences: preferences)
+        rig.model.notificationSettings.setNotifies(false, for: 1)
+        await rig.model.start()
+        rig.model.sync.stopSchedule()
+        XCTAssertEqual(rig.poster.requests, 0)
+    }
+
+    /// Live updates start at launch without waiting for a successful sync.
+    func testPushStartsBeforeSync() async {
+        let rig: Rig = await makeRig()
+        rig.service.failSync(with: ShideError.Network(message: "slow"), for: 1)
+        await rig.model.start()
+        rig.model.sync.stopSchedule()
+        XCTAssertTrue(rig.model.sync.succeededAccounts.isEmpty)
+        XCTAssertEqual(rig.model.push.running, [1])
+        XCTAssertEqual(rig.service.calls.filter { $0 == "startPush" }.count, 1)
+    }
+
+    /// A sync round that brought new mail notifies it.
+    func testSyncRoundNotifies() async {
+        let rig: Rig = await makeRig()
+        rig.service.receive([20, 21], in: 10)
+        rig.service.setSyncSummary(
+            SyncSummary(sent: 0, sendFailures: 0, newMessages: 2, actionsApplied: 0, actionsRejected: 0, indexed: 0), for: 1)
+        await rig.model.syncNow()
+        XCTAssertEqual(Set(rig.poster.posted.map(\.identifier)), ["message-20", "message-21"])
+    }
+
+    /// Mail reported by both the live connection and a sync round notifies once.
+    func testLiveAndSyncNotifyOnce() async {
+        let rig: Rig = await makeRig()
+        rig.service.receive([20], in: 10)
+        await rig.model.handle(.mailChanged(accountId: 1, newMessages: 1))
+        rig.service.setSyncSummary(
+            SyncSummary(sent: 0, sendFailures: 0, newMessages: 1, actionsApplied: 0, actionsRejected: 0, indexed: 0), for: 1)
+        await rig.model.syncNow()
+        XCTAssertEqual(rig.poster.posted.map(\.identifier), ["message-20"])
+    }
+
+    /// Mail dated more than 24 hours ago is not notified (a long download
+    /// storing old mail after the mark); recent mail in the same batch is,
+    /// and the mark moves over both.
+    func testOldMailIsSkipped() async {
+        let rig: Rig = await makeRig()
+        // Message n is dated 1_700_000_000 - n: 100,000 is about 28 hours old.
+        rig.service.receive([100_000, 21], in: 10)
+        await rig.model.handle(.mailChanged(accountId: 1, newMessages: 2))
+        XCTAssertEqual(rig.poster.posted.map(\.identifier), ["message-21"])
+        XCTAssertEqual(rig.model.notificationSettings.lastNotified(1), 100_000)
+    }
+
+    /// A brand-new account whose inbox the sidebar does not list yet: the
+    /// sidebar is read again once, then the mail notifies.
+    func testInboxNotListedYet() async {
+        let rig: Rig = await makeRig()
+        rig.service.addAccount(id: 2, email: "new@example.com", displayName: "New")
+        rig.service.addMailbox(id: 20, accountID: 2, name: "INBOX", kind: .inbox)
+        rig.model.notificationSettings.setLastNotified(3, for: 2)
+        rig.service.receive([30], in: 20)
+        await rig.model.handle(.mailChanged(accountId: 2, newMessages: 1))
+        XCTAssertEqual(rig.poster.posted.map(\.identifier), ["message-30"])
     }
 
     // MARK: Clicks and actions

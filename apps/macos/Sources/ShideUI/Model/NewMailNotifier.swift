@@ -17,8 +17,11 @@ import ShideCore
 /// sent from the account's own address, and the conversation open while the
 /// app is frontmost. At most three notifications per event; beyond
 /// that a summary "N new messages in <account>" follows. Accounts turned off
-/// get none. Permission is asked the first time something would be posted;
-/// a refusal is remembered and nothing is posted (the badge still works).
+/// get none. Mail dated more than `recentWindow` before now is not notified
+/// (a long download stores old mail after the mark); the mark still moves
+/// over it. Permission is asked at launch (`requestAuthorizationIfNeeded`)
+/// or else the first time something would be posted; the answer is
+/// remembered for the run and a refusal posts nothing (the badge still works).
 @MainActor
 @Observable
 public final class NewMailNotifier {
@@ -26,6 +29,8 @@ public final class NewMailNotifier {
     public static let perEventCap: Int = 3
     /// The most messages read per event (only the count beyond the cap matters).
     static let readLimit: UInt32 = 500
+    /// Mail dated longer ago than this is never notified, in seconds (24 hours).
+    public static let recentWindow: TimeInterval = 86_400
 
     /// Whether notifications may be shown.
     public enum Authorization: Equatable, Sendable {
@@ -46,6 +51,8 @@ public final class NewMailNotifier {
     @ObservationIgnored private let settings: NotificationSettings
     /// The system (or a stand-in).
     @ObservationIgnored private let poster: NotificationPoster
+    /// The clock.
+    @ObservationIgnored private let now: @MainActor () -> Date
 
     /// Create a notifier.
     ///
@@ -53,10 +60,22 @@ public final class NewMailNotifier {
     ///   - service: The mail core.
     ///   - settings: The preferences.
     ///   - poster: Where notifications go.
-    public init(service: MailService, settings: NotificationSettings, poster: NotificationPoster) {
+    ///   - now: The clock.
+    public init(
+        service: MailService, settings: NotificationSettings, poster: NotificationPoster,
+        now: @escaping @MainActor () -> Date = { Date() }
+    ) {
         self.service = service
         self.settings = settings
         self.poster = poster
+        self.now = now
+    }
+
+    /// Ask for permission now unless this run already has an answer (at
+    /// launch with an account, and after the first account is added). Only
+    /// the system prompt shows, and only the first time ever.
+    public func requestAuthorizationIfNeeded() async {
+        _ = await isAuthorized()
     }
 
     /// Notify the new mail of an account.
@@ -93,7 +112,10 @@ public final class NewMailNotifier {
             return []
         }
         advanceMark(to: rows.map(\.id).max() ?? latest, for: account.id)
-        let fresh: [MessageRow] = rows.filter { Self.shouldNotify($0, account: account, suppressedThread: suppressedThread) }
+        let current: Date = now()
+        let fresh: [MessageRow] = rows.filter {
+            Self.shouldNotify($0, account: account, suppressedThread: suppressedThread, now: current)
+        }
         guard settings.notifies(account.id), !fresh.isEmpty, await isAuthorized() else {
             return []
         }
@@ -136,9 +158,14 @@ public final class NewMailNotifier {
     ///   - row: The message.
     ///   - account: Its account.
     ///   - suppressedThread: The conversation open in the frontmost app, if any.
-    /// - Returns: `false` for read mail, own mail and the open conversation.
-    static func shouldNotify(_ row: MessageRow, account: AccountInfo, suppressedThread: Int64?) -> Bool {
+    ///   - now: The current time.
+    /// - Returns: `false` for read mail, mail dated more than a day ago, own
+    ///   mail and the open conversation. Mail without a date counts as recent.
+    static func shouldNotify(_ row: MessageRow, account: AccountInfo, suppressedThread: Int64?, now: Date) -> Bool {
         if row.isRead {
+            return false
+        }
+        if let date = row.date, TimeInterval(date) < now.timeIntervalSince1970 - recentWindow {
             return false
         }
         if let from = row.fromEmail, from.caseInsensitiveCompare(account.email) == .orderedSame {

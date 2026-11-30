@@ -12,6 +12,8 @@ public struct SyncReport: Sendable {
     public let outcome: SyncRoundOutcome
     /// How long the call took.
     public let duration: Duration
+    /// Whether it was a first or large sync (an import: it never notifies).
+    public let isLarge: Bool
 }
 
 /// Runs sync rounds for every syncable account and publishes the status line.
@@ -119,7 +121,8 @@ public final class SyncCoordinator {
             }
             await onAccountSynced?(
                 SyncReport(
-                    accountID: account.id, accountName: AccountText.name(of: account), outcome: result, duration: duration))
+                    accountID: account.id, accountName: AccountText.name(of: account), outcome: result, duration: duration,
+                    isLarge: wasLarge || firstSync.contains(account.id)))
         }
         isSyncing = false
         if let failure {

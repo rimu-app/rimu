@@ -17,14 +17,50 @@ extension AppModel {
     ///   - accountID: The account.
     ///   - newMessages: How many new messages the core reported.
     func notifyNewMail(accountID: Int64, newMessages: UInt32) async {
-        guard newMessages > 0,
-            let section = sidebar.sections.first(where: { $0.id == accountID }),
-            let inbox = section.inbox
-        else {
+        guard newMessages > 0 else {
+            return
+        }
+        if sidebar.sections.first(where: { $0.id == accountID })?.inbox == nil {
+            // A brand-new account: its mailboxes may not be listed yet; read them once.
+            await sidebar.load()
+        }
+        guard let section = sidebar.sections.first(where: { $0.id == accountID }), let inbox = section.inbox else {
             return
         }
         let openThread: Int64? = environment.isAppActive() ? activeReader.state.row?.threadId : nil
         await notifier.newMail(account: section.account, inboxID: inbox.id, newMessages: newMessages, suppressedThread: openThread)
+    }
+
+    /// After one account's sync call: log it in Activity, and notify the new
+    /// mail of a successful ordinary round (a first or large sync is an
+    /// import: its mark moves to the latest message instead, see
+    /// `settleNotificationMarks`).
+    ///
+    /// - Parameter report: What the call did.
+    func accountSynced(_ report: SyncReport) async {
+        await logSync(report)
+        switch report.outcome {
+        case .synced(let summary):
+            if !report.isLarge {
+                await notifyNewMail(accountID: report.accountID, newMessages: summary.newMessages)
+            }
+        case .failed:
+            return
+        }
+    }
+
+    /// Before the first sync: ask for notification permission when an
+    /// account exists that notifies, and start live updates for every
+    /// account that can sync (without waiting for a successful round, which
+    /// a large first download can delay for long).
+    func prepareLiveMail() async {
+        let accounts: [AccountInfo] = sidebar.accounts
+        if accounts.contains(where: { notificationSettings.notifies($0.id) }) {
+            await notifier.requestAuthorizationIfNeeded()
+        }
+        for account in accounts {
+            await push.startIfNeeded(account)
+        }
     }
 
     /// React to a click or action on a notification.

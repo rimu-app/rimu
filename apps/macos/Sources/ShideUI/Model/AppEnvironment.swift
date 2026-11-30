@@ -18,6 +18,9 @@ public struct AppEnvironment {
     /// Opens the Google sign-in page in the browser.
     public let urlOpener: UrlOpener
 
+    /// The clock (new-mail notifications skip mail older than a day).
+    public let now: @MainActor () -> Date
+
     /// Create an environment.
     ///
     /// - Parameters:
@@ -27,14 +30,17 @@ public struct AppEnvironment {
     ///   - isAppActive: Whether the app is frontmost.
     ///   - activateApp: Brings the app forward.
     ///   - urlOpener: Opens the Google sign-in page.
+    ///   - now: The clock.
     public init(
         preferences: PreferenceStore,
         dock: DockBadge,
         notifications: NotificationPoster,
         isAppActive: @escaping @MainActor () -> Bool,
         activateApp: @escaping @MainActor () -> Void,
-        urlOpener: UrlOpener = NoURLOpener()
+        urlOpener: UrlOpener = NoURLOpener(),
+        now: @escaping @MainActor () -> Date = { Date() }
     ) {
+        self.now = now
         self.urlOpener = urlOpener
         self.preferences = preferences
         self.dock = dock

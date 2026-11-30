@@ -79,7 +79,7 @@ struct UndoBar: View {
                 .lineLimit(1)
                 .frame(height: 18)
             Button {
-                Task { await model.perform(.undo) }
+                Task { await model.undoFromBar() }
             } label: {
                 Text("Undo")
                     .font(Typography.bodyMedium)

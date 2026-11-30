@@ -108,7 +108,8 @@ extension AppModel {
     ///   - model: The sent draft (its window closes itself).
     ///   - outboxID: The outbox id for `cancelSend`.
     func handleSent(_ model: ComposeModel, outboxID: Int64) {
-        undo.present(UndoOffer(kind: .send(outboxID: outboxID, draftID: model.id), label: "Sending…"))
+        undo.present(
+            UndoOffer(kind: .send(outboxID: outboxID, draftID: model.id), label: "Sending…", accountID: model.draft.accountID))
         let delay: Duration = sendSyncDelay
         let draftID: UUID = model.id
         sendFollowUpTask = Task { @MainActor [weak self] in

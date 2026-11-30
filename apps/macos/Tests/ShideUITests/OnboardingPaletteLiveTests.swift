@@ -115,8 +115,8 @@ final class OnboardingPaletteLiveTests: XCTestCase {
 
         XCTAssertNotNil(id)
         XCTAssertEqual(onboarding.password, "", "the password is not kept after success")
-        let steps: [String] = service.calls.filter { ["checkLogin", "keychain", "addAccount", "sync", "startPush"].contains($0) }
-        XCTAssertEqual(steps, ["checkLogin", "keychain", "addAccount", "sync", "startPush"])
+        let steps: [String] = service.calls.filter { ["checkLogin", "keychain", "addAccount", "startPush", "sync"].contains($0) }
+        XCTAssertEqual(steps, ["checkLogin", "keychain", "addAccount", "startPush", "sync"])
         XCTAssertEqual(keychain.read(service: SecretStore.keychainService, account: "gleb@example.org"), "s3cret-pass")
         XCTAssertEqual(model.firstSync?.isDone, true)
         XCTAssertEqual(model.sidebar.accounts.map(\.email), ["gleb@example.org"])

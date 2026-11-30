@@ -22,7 +22,7 @@ struct SettingsUndoKey: ViewModifier {
                     guard let offer = model.undo.offer, UndoToastStyle.showsInSettings(offer) else {
                         return false
                     }
-                    Task { await model.perform(.undo) }
+                    Task { await model.undoFromBar() }
                     return true
                 }
             }

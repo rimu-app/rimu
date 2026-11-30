@@ -191,9 +191,9 @@ public final class AppModel {
         self.palette = PaletteModel()
         self.secrets = secrets
         self.notifier = NewMailNotifier(
-            service: service, settings: notificationSettings, poster: environment.notifications)
+            service: service, settings: notificationSettings, poster: environment.notifications, now: environment.now)
         sidebar.onLoaded = { [weak self] smart in self?.refreshBadge(smart: smart) }
-        sync.onAccountSynced = { [weak self] report in await self?.logSync(report) }
+        sync.onAccountSynced = { [weak self] report in await self?.accountSynced(report) }
         // One toast at a time: a new undo offer replaces an error toast.
         undo.onPresent = { [weak self] in self?.clearErrorToast() }
         environment.notifications.setResponseHandler { [weak self] action, target in
@@ -221,6 +221,7 @@ public final class AppModel {
         await activity.load()
         await installObserver()
         await loadInitialState()
+        await prepareLiveMail()
         sync.startSchedule(every: Self.syncInterval) { [weak self] in
             await self?.syncNow()
         }
@@ -473,7 +474,7 @@ public final class AppModel {
         case .clearSearch:
             return !searchText.isEmpty || list.isSearch ? nil : "No search to clear"
         case .undo:
-            return undo.offer == nil ? "Nothing to undo" : nil
+            return undo.newest == nil ? "Nothing to undo" : nil
         case .sync:
             if sync.isSyncing {
                 return "Already syncing"
@@ -668,6 +669,7 @@ public final class AppModel {
         let threadID: Int64 = row.threadId
         let wholeThread: Bool = actsOnWholeThread
         let tab: MailTab? = tabs.active
+        let accountID: Int64? = sidebar.account(owning: mailbox)?.id
         let started: ContinuousClock.Instant = ContinuousClock.now
         do {
             let actions: UndoOffer.Actions = try await Background.run {
@@ -680,12 +682,12 @@ public final class AppModel {
                 // A mail tab's message is gone from its mailbox: close the tab
                 // and refresh the mailbox tab, whose list may show it.
                 tabs.close(tab)
-                undo.present(UndoOffer(kind: .move(actions, messageID: tab.rowID), label: label))
+                undo.present(UndoOffer(kind: .move(actions, messageID: tab.rowID), label: label, accountID: accountID))
                 await refreshAfterChange()
                 return
             }
             let next: UInt64? = list.remove(id)
-            undo.present(UndoOffer(kind: .move(actions, messageID: id), label: label))
+            undo.present(UndoOffer(kind: .move(actions, messageID: id), label: label, accountID: accountID))
             await show(next, markRead: true)
             await sidebar.load()
         } catch {
@@ -721,7 +723,10 @@ public final class AppModel {
                 reader.refresh(updated)
             }
             if let actionID {
-                undo.present(UndoOffer(kind: .flag(.single(actionID), messageID: id), label: label))
+                undo.present(
+                    UndoOffer(
+                        kind: .flag(.single(actionID), messageID: id), label: label,
+                        accountID: sidebar.account(owning: mailbox)?.id))
             }
             await sidebar.load()
         } catch {
@@ -742,6 +747,7 @@ public final class AppModel {
         let threadID: Int64 = row.threadId
         let wholeThread: Bool = actsOnWholeThread
         let tab: MailTab? = tabs.active
+        let accountID: Int64? = sidebar.account(owning: mailbox)?.id
         let label: String = read ? "Marked read" : "Marked unread"
         do {
             let actions: UndoOffer.Actions? = try await Background.run {
@@ -754,7 +760,7 @@ public final class AppModel {
             if let tab {
                 tab.reader.setRead(tab.reader.state.messages.map(\.id), read: read)
                 if let actions {
-                    undo.present(UndoOffer(kind: .flag(actions, messageID: tab.rowID), label: label))
+                    undo.present(UndoOffer(kind: .flag(actions, messageID: tab.rowID), label: label, accountID: accountID))
                 }
                 await refreshAfterChange()
                 return
@@ -765,7 +771,7 @@ public final class AppModel {
                 reader.setRead(reader.state.messages.map(\.id), read: read)
             }
             if let actions {
-                undo.present(UndoOffer(kind: .flag(actions, messageID: id), label: label))
+                undo.present(UndoOffer(kind: .flag(actions, messageID: id), label: label, accountID: accountID))
             }
             await sidebar.load()
         } catch {
@@ -773,12 +779,31 @@ public final class AppModel {
         }
     }
 
-    /// Undo the offered action: a move or flag through the core's action
-    /// queue (then reload and reselect the message), a send by cancelling it.
+    /// Undo the newest action of the history (`z`, `⌘Z`, Edit › Undo, the
+    /// palette), with no time limit; each call steps one action further back.
     private func undoLast() async {
+        guard let offer = undo.takeNewest() else {
+            return
+        }
+        await takeBack(offer)
+    }
+
+    /// Undo the action on the undo bar (its Undo button, or `z` in Settings
+    /// while the bar shows); it leaves the history too.
+    public func undoFromBar() async {
         guard let offer = undo.take() else {
             return
         }
+        await takeBack(offer)
+    }
+
+    /// Take back one action: a move or flag through the core's action queue
+    /// (then reload and reselect the message), a send by cancelling it, a
+    /// removed sender rule by setting it again. A refusal shows the failure
+    /// notice; the action is gone from the history either way.
+    ///
+    /// - Parameter offer: The action.
+    private func takeBack(_ offer: UndoOffer) async {
         switch offer.kind {
         case .move(let actions, let messageID):
             await undoAction(actions, messageID: messageID, reselect: true)

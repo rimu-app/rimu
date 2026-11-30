@@ -152,12 +152,16 @@ Figma frame's example rows.
 The dock shows the unread count of All inboxes (hidden at zero, "999+" above
 999), updated whenever the sidebar counts are read: after list refreshes,
 actions, syncs and live events. When the core reports new mail for an
-account, the app reads that inbox newest first and posts one notification per
+account (a live update, or an ordinary sync round with new messages), the app
+reads that inbox newest first and posts one notification per
 new unread message (sender as title, subject as subtitle, the preview as
 body, grouped by conversation), at most three per event plus a summary
 ("5 new messages in Work"). It never notifies mail sent from the account's
 own address, mail already read, the conversation open while the app is in
-front, or a message already notified. Each account has a mark in
+front, a message already notified (the mark below, so mail reported by both
+a live update and a sync round notifies once), or mail dated more than 24
+hours ago (a long download stores old mail after the mark; the mark still
+moves over it). Each account has a mark in
 `UserDefaults`: the highest message id considered. Ids follow storage order,
 so the app asks the core for that account's inbox messages stored after the
 mark (`inboxMessagesAfter`), notifies them and moves the mark forward (to
@@ -167,8 +171,13 @@ mark, the mark becomes `latestMessageId()`, so an import never notifies and a
 restart repeats nothing. Clicking a notification brings the app
 forward, shows All inboxes and opens the conversation; "Archive" and "Mark as
 Read" act on the conversation in its inbox without opening a window.
-Permission is asked the first time there is something to show; a refusal is
-quiet (the badge still works).
+Permission is asked at launch when an account notifies, and right after the
+first account is added (only the system prompt); the answer is kept for the
+run, a refusal is quiet (the badge still works) and the Notifications pane
+says so. Live updates start at launch and when an account is added or its
+sign-in fixed, without waiting for a sync round to succeed, since a large
+first download can take hours; they are started again after each round if
+they stopped.
 
 ### Settings
 
@@ -381,6 +390,18 @@ conversation act on the newest expanded message, or on the focused one once
 mailbox you are in (`archiveThread`, `trashThread`, `setThreadRead`), with
 one undo for all its messages (`undoAll`); `s` stars the newest message.
 
+Every undoable action (archive, trash, star and read changes, a removed
+sender rule, a send) goes on an undo history of the last 20 actions of this
+run, kept in memory only. `z`, `Cmd+Z` (Edit › Undo, "Undo <action>") and the
+palette's Undo take back its newest action with no time limit, one per press,
+restoring the list and selection as the undo bar does; the core undoes even
+changes that already reached the server. The undo bar still shows only the
+latest action for five seconds, and its Undo removes that action from the
+history. A send can only be cancelled within its five seconds; after that it
+leaves the history and the next press undoes the action before it. An undo
+the core refuses shows the failure notice and leaves the history. Removing an
+account drops its actions. There is no redo.
+
 The web view draws no background of its own: the core's stylesheet makes the
 page transparent and sets `color-scheme: light dark`, so mail without its own
 colours sits on the card in both appearances with readable text, and mail
@@ -483,7 +504,7 @@ Esc or `Cmd+W` closes a compose window, keeping the draft.
 | `f` | Forward |
 | `Cmd+Return` | Send (in compose) |
 | `Cmd+.` / `Cmd+P` | Zen mode / preview (in compose) |
-| `z` / `Cmd+Z` | Undo the last action (for five seconds) |
+| `z` / `Cmd+Z` | Undo the last action; press again to step further back (the last 20 actions of this run) |
 | `Cmd+R` | Sync now |
 | `Cmd+K` | Command palette |
 | `Option+Cmd+0` | Activity window |

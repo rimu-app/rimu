@@ -203,6 +203,16 @@ extension AppModel {
         if let duration = onboarding?.checkDuration {
             logSignedIn(accountID, duration: duration)
         }
+        if notificationSettings.notifies(accountID) {
+            // The first account added: ask now (later ones find the answer remembered).
+            await notifier.requestAuthorizationIfNeeded()
+        }
+        // Live updates start before the (possibly long) first sync.
+        if fixed {
+            await push.start(account)
+        } else {
+            await push.startIfNeeded(account)
+        }
         if !fixed {
             let name: String = account.displayName.isEmpty ? account.email : account.displayName
             firstSync = FirstSyncState(accountID: accountID, accountName: name, isDone: false)
@@ -217,11 +227,7 @@ extension AppModel {
             firstSync?.isDone = true
         }
         if sync.succeededAccounts.contains(accountID) {
-            if fixed {
-                await push.start(account)
-            } else {
-                await push.startIfNeeded(account)
-            }
+            await push.startIfNeeded(account)
         }
     }
 

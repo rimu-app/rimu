@@ -91,9 +91,9 @@ final class GoogleSignInTests: XCTestCase {
 
         XCTAssertNotNil(id)
         let steps: [String] = rig.service.calls.filter {
-            ["signInWithGoogle", "checkLogin", "keychain", "addAccount", "sync", "startPush"].contains($0)
+            ["signInWithGoogle", "checkLogin", "keychain", "addAccount", "startPush", "sync"].contains($0)
         }
-        XCTAssertEqual(steps, ["signInWithGoogle", "checkLogin", "keychain", "addAccount", "sync", "startPush"])
+        XCTAssertEqual(steps, ["signInWithGoogle", "checkLogin", "keychain", "addAccount", "startPush", "sync"])
         XCTAssertEqual(rig.service.checkedAuth, [.google])
         XCTAssertEqual(rig.service.signInHints, ["gleb@gmail.com"])
         XCTAssertEqual(rig.opened.value, [FakeMailService.signInURL], "the opener gets the core's URL")

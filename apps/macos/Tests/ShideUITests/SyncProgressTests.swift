@@ -109,7 +109,7 @@ final class SyncProgressTests: XCTestCase {
             progressRefreshInterval: interval,
             environment: AppEnvironment(
                 preferences: MemoryPreferences(), dock: NoDockBadge(), notifications: poster,
-                isAppActive: { false }, activateApp: {})
+                isAppActive: { false }, activateApp: {}, now: { NotificationTests.now })
         )
         await model.installObserver()
         await model.loadInitialState()

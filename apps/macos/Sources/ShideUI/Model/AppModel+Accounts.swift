@@ -156,6 +156,7 @@ extension AppModel {
         _ = try await Background.run { try service.removeAccount(accountId: accountID) }
         _ = try? await Background.run { try secrets.remove(for: email) }
         sync.forget(accountID)
+        undo.forget(accountID: accountID)
         notificationSettings.forget(accountID)
         sidebar.forgetExpansion(accountID)
         for tab in tabs.tabs where tab.reader.state.row?.mailboxId.map(mailboxes.contains) == true {

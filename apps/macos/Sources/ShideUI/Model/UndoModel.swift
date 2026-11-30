@@ -30,16 +30,30 @@ public struct UndoOffer: Equatable, Sendable {
     public let kind: Kind
     /// Short label, e.g. "Archived" or "Sending…".
     public let label: String
+    /// The account the action belongs to, if any (removing it drops the offer).
+    public let accountID: Int64?
 
     /// Create an offer.
     ///
     /// - Parameters:
     ///   - kind: What was done.
     ///   - label: The undo bar text.
-    public init(kind: Kind, label: String) {
+    ///   - accountID: The account it belongs to; `nil` for app-wide actions (a sender rule).
+    public init(kind: Kind, label: String, accountID: Int64? = nil) {
         self.id = UUID()
         self.kind = kind
         self.label = label
+        self.accountID = accountID
+    }
+
+    /// Whether the offer is a send (cancellable only within its window).
+    public var isSend: Bool {
+        switch kind {
+        case .send:
+            return true
+        case .move, .flag, .remoteSender:
+            return false
+        }
     }
 
     /// The message a move or flag changed; `nil` for a send.
@@ -53,9 +67,104 @@ public struct UndoOffer: Equatable, Sendable {
     }
 }
 
-/// Holds the current undo offer and lets it expire.
-///
-/// The core accepts an undo for five seconds; the offer is shown that long.
+/// The undoable actions of this run, newest first: at most `capacity`, not
+/// persisted. Any entry can be taken back later (the core applies the
+/// opposite action), except a send, which can only be cancelled within its
+/// window; an expired send is dropped as soon as it would come next.
+public struct UndoHistory: Equatable, Sendable {
+    /// The most entries kept; older ones fall off.
+    public static let capacity: Int = 20
+
+    /// One recorded action.
+    public struct Entry: Equatable, Sendable {
+        /// The action.
+        public let offer: UndoOffer
+        /// When it was recorded.
+        public let time: Date
+    }
+
+    /// The entries, newest first.
+    public private(set) var entries: [Entry] = []
+    /// How long a send can be cancelled, in seconds.
+    let sendWindow: TimeInterval
+
+    /// Create an empty history.
+    ///
+    /// - Parameter sendWindow: How long a send can be cancelled, in seconds.
+    public init(sendWindow: TimeInterval = 5) {
+        self.sendWindow = sendWindow
+    }
+
+    /// Record an action, dropping the oldest beyond `capacity`.
+    ///
+    /// - Parameters:
+    ///   - offer: The action.
+    ///   - time: When it happened.
+    public mutating func push(_ offer: UndoOffer, at time: Date) {
+        entries.insert(Entry(offer: offer, time: time), at: 0)
+        if entries.count > Self.capacity {
+            entries.removeLast(entries.count - Self.capacity)
+        }
+    }
+
+    /// The action the next undo takes back: the newest one, skipping sends
+    /// whose window has passed.
+    ///
+    /// - Parameter now: The current time.
+    /// - Returns: The action, or `nil` when nothing can be undone.
+    public func newest(now: Date) -> UndoOffer? {
+        entries.first { !Self.isExpired($0, now: now, window: sendWindow) }?.offer
+    }
+
+    /// Remove and return the newest undoable action; expired sends in front of it are dropped.
+    ///
+    /// - Parameter now: The current time.
+    /// - Returns: The action, or `nil` when nothing can be undone.
+    public mutating func popNewest(now: Date) -> UndoOffer? {
+        dropExpired(now: now)
+        guard !entries.isEmpty else {
+            return nil
+        }
+        return entries.removeFirst().offer
+    }
+
+    /// Drop every send whose window has passed.
+    ///
+    /// - Parameter now: The current time.
+    public mutating func dropExpired(now: Date) {
+        let window: TimeInterval = sendWindow
+        entries.removeAll { Self.isExpired($0, now: now, window: window) }
+    }
+
+    /// Remove one action (undone from the bar).
+    ///
+    /// - Parameter id: The offer's id.
+    public mutating func remove(_ id: UUID) {
+        entries.removeAll { $0.offer.id == id }
+    }
+
+    /// Remove an account's actions (the account was removed).
+    ///
+    /// - Parameter accountID: The account.
+    public mutating func removeAccount(_ accountID: Int64) {
+        entries.removeAll { $0.offer.accountID == accountID }
+    }
+
+    /// Whether an entry is a send whose window has passed (at the window's end it is over).
+    ///
+    /// - Parameters:
+    ///   - entry: The entry.
+    ///   - now: The current time.
+    ///   - window: How long a send can be cancelled, in seconds.
+    /// - Returns: `true` for an expired send.
+    private static func isExpired(_ entry: Entry, now: Date, window: TimeInterval) -> Bool {
+        entry.offer.isSend && now.timeIntervalSince(entry.time) >= window
+    }
+}
+
+/// Holds the undo offer on screen (it expires after five seconds) and the
+/// undo history behind it (`z` / `⌘Z` take back its newest entry, without a
+/// time limit).
 @MainActor
 @Observable
 public final class UndoModel {
@@ -64,6 +173,8 @@ public final class UndoModel {
 
     /// The offer on screen, if any.
     public private(set) var offer: UndoOffer?
+    /// The undoable actions of this run, newest first.
+    public private(set) var history: UndoHistory
 
     /// Called whenever an offer is shown (another toast then gives way).
     @ObservationIgnored var onPresent: (@MainActor () -> Void)?
@@ -73,18 +184,38 @@ public final class UndoModel {
     @ObservationIgnored private let sleep: @Sendable (Duration) async throws -> Void
     /// The running expiry timer; exposed to tests so they can await it.
     @ObservationIgnored public private(set) var expiryTask: Task<Void, Never>?
+    /// The clock that decides whether a send can still be cancelled.
+    @ObservationIgnored private let now: @MainActor () -> Date
 
     /// Create a model.
     ///
     /// - Parameters:
     ///   - window: How long an offer stays.
     ///   - sleep: How to wait; defaults to `Task.sleep(for:)`.
+    ///   - now: The clock for the send window (tests move it).
     public init(
         window: Duration = UndoModel.defaultWindow,
-        sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
+        sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
+        now: @escaping @MainActor () -> Date = { Date() }
     ) {
         self.window = window
         self.sleep = sleep
+        self.now = now
+        self.history = UndoHistory(sendWindow: Self.seconds(UndoModel.defaultWindow))
+    }
+
+    /// A duration in seconds.
+    ///
+    /// - Parameter duration: The duration.
+    /// - Returns: Seconds.
+    private static func seconds(_ duration: Duration) -> TimeInterval {
+        let parts: (seconds: Int64, attoseconds: Int64) = duration.components
+        return Double(parts.seconds) + Double(parts.attoseconds) / 1e18
+    }
+
+    /// The action the next `z` / `⌘Z` takes back, if any.
+    public var newest: UndoOffer? {
+        history.newest(now: now())
     }
 
     /// Show a new offer, replacing any earlier one, and start its timer.
@@ -92,6 +223,7 @@ public final class UndoModel {
     /// - Parameter offer: The offer.
     public func present(_ offer: UndoOffer) {
         expiryTask?.cancel()
+        history.push(offer, at: now())
         self.offer = offer
         onPresent?()
         let window: Duration = self.window
@@ -109,13 +241,42 @@ public final class UndoModel {
         }
     }
 
-    /// Remove the current offer and hand it to the caller, who undoes it.
+    /// Remove the offer on screen (and its history entry) and hand it to the
+    /// caller, who undoes it: the bar's Undo.
     ///
     /// - Returns: The offer, or `nil` when none is shown.
     public func take() -> UndoOffer? {
         let current: UndoOffer? = offer
+        if let current {
+            history.remove(current.id)
+        }
         dismiss()
         return current
+    }
+
+    /// Remove the newest undoable action from the history and hand it to the
+    /// caller, who undoes it (`z` / `⌘Z`); expired sends are dropped on the
+    /// way. The bar goes too when it showed that action.
+    ///
+    /// - Returns: The action, or `nil` when nothing can be undone.
+    public func takeNewest() -> UndoOffer? {
+        guard let newest = history.popNewest(now: now()) else {
+            return nil
+        }
+        if offer?.id == newest.id {
+            dismiss()
+        }
+        return newest
+    }
+
+    /// Drop an account's actions (the account was removed), and the bar when it showed one.
+    ///
+    /// - Parameter accountID: The account.
+    public func forget(accountID: Int64) {
+        history.removeAccount(accountID)
+        if offer?.accountID == accountID {
+            dismiss()
+        }
     }
 
     /// Remove the current offer without undoing it.

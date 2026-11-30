@@ -68,9 +68,9 @@ public struct ShideCommands: Commands {
         }
     }
 
-    /// "Undo Archived" and similar, or plain "Undo".
+    /// "Undo Archived" and similar for the newest action of the history, or plain "Undo".
     private var undoTitle: String {
-        guard let label = launcher.model?.undo.offer?.label else {
+        guard let label = launcher.model?.undo.newest?.label else {
             return "Undo"
         }
         return "Undo \(label)"

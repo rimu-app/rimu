@@ -165,7 +165,8 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(service.message(1)?.isRead, true)
     }
 
-    /// The undo offer disappears when its window ends.
+    /// The undo bar disappears when its window ends; the action stays in
+    /// the history, so ⌘Z still takes it back.
     func testUndoOfferExpires() async {
         let gate: SleepGate = SleepGate()
         let undo: UndoModel = UndoModel(window: .seconds(5)) { _ in await gate.wait() }
@@ -179,7 +180,7 @@ final class AppModelTests: XCTestCase {
 
         XCTAssertNil(model.undo.offer)
         await model.perform(.undo)
-        XCTAssertEqual(model.list.rows.map(\.id), [2, 3, 4, 5], "an expired offer cannot be used")
+        XCTAssertEqual(model.list.rows.map(\.id), [1, 2, 3, 4, 5], "the history outlives the bar")
     }
 
     /// Typing a query replaces the list with hits; clearing returns to the mailbox.
