@@ -319,6 +319,19 @@ impl Shide {
         Ok(self.core.remove_account(AccountId(account_id))? as u64)
     }
 
+    /// The servers configured for an account, for display (for example in
+    /// an error that names the host).
+    ///
+    /// Input: the account. Returns `None` when it has no IMAP server
+    /// configured; a missing SMTP server falls back to the IMAP host.
+    pub fn account_servers(&self, account_id: i64) -> Result<Option<ServerInfo>> {
+        let account = self.core.store().account(AccountId(account_id))?;
+        Ok(account.imap.map(|(imap_host, imap_port)| {
+            let (smtp_host, smtp_port) = account.smtp.unwrap_or_else(|| (imap_host.clone(), 465));
+            ServerInfo { imap_host, imap_port, smtp_host, smtp_port }
+        }))
+    }
+
     /// The mailboxes of an account with their counts, by name.
     pub fn mailboxes(&self, account_id: i64) -> Result<Vec<MailboxInfo>> {
         let store = self.core.store();
@@ -913,6 +926,8 @@ mod tests {
         while shide.core.index_pending(10).unwrap() > 0 {}
 
         let accounts = shide.accounts().unwrap();
+        assert_eq!(shide.account_servers(accounts[0].id).unwrap(), None, "no server configured yet");
+        assert!(shide.account_servers(999).is_err());
         assert_eq!((accounts.len(), accounts[0].email.as_str(), accounts[0].can_sync), (1, "me@example.com", false));
         let boxes = shide.mailboxes(account.0).unwrap();
         let inbox_info = boxes.iter().find(|m| m.kind == MailboxKind::Inbox).unwrap();
