@@ -20,8 +20,8 @@ import ShideCore
 /// get none. Mail dated more than `recentWindow` before now is not notified
 /// (a long download stores old mail after the mark); the mark still moves
 /// over it. Permission is asked at launch (`requestAuthorizationIfNeeded`)
-/// or else the first time something would be posted; the answer is
-/// remembered for the run and a refusal posts nothing (the badge still works).
+/// and checked again each time something would be posted (a prompt left
+/// unanswered at launch may be allowed later); a refusal posts nothing.
 @MainActor
 @Observable
 public final class NewMailNotifier {
@@ -36,9 +36,9 @@ public final class NewMailNotifier {
     public enum Authorization: Equatable, Sendable {
         /// Not asked yet in this run.
         case unknown
-        /// Allowed.
+        /// Allowed when last asked.
         case granted
-        /// Refused (or no bundle).
+        /// Refused when last asked (or no bundle).
         case denied
     }
 
@@ -71,9 +71,9 @@ public final class NewMailNotifier {
         self.now = now
     }
 
-    /// Ask for permission now unless this run already has an answer (at
-    /// launch with an account, and after the first account is added). Only
-    /// the system prompt shows, and only the first time ever.
+    /// Ask for permission now (at launch with an account, and after the
+    /// first account is added). Only the system prompt shows, and only the
+    /// first time ever.
     public func requestAuthorizationIfNeeded() async {
         _ = await isAuthorized()
     }
@@ -215,18 +215,18 @@ public final class NewMailNotifier {
         return result
     }
 
-    /// Ask for permission the first time; remember the answer for this run.
+    /// Ask the system whether notifications may be posted.
     ///
-    /// - Returns: Whether notifications may be posted.
+    /// A refusal is never taken as final for the run: the system's prompt can
+    /// go unanswered at launch and be allowed later (from the prompt left in
+    /// Notification Center or in System Settings), so the system is asked
+    /// again each time; it shows its prompt only the first time ever. The
+    /// latest answer is kept in `authorization` for the Settings pane.
+    ///
+    /// - Returns: Whether notifications may be posted now.
     private func isAuthorized() async -> Bool {
-        switch authorization {
-        case .granted:
-            return true
-        case .denied:
-            return false
-        case .unknown:
-            authorization = await poster.requestAuthorization() ? .granted : .denied
-            return authorization == .granted
-        }
+        let granted: Bool = await poster.requestAuthorization()
+        authorization = granted ? .granted : .denied
+        return granted
     }
 }

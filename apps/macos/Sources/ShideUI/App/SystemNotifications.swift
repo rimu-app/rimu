@@ -1,4 +1,5 @@
 import Foundation
+import OSLog
 import UserNotifications
 
 /// Chooses the notification poster for this process.
@@ -24,6 +25,8 @@ public enum NotificationPosterFactory {
 public final class SystemNotifications: NSObject, NotificationPoster, UNUserNotificationCenterDelegate {
     /// The category of message notifications.
     static let messageCategory: String = "message"
+    /// Where failures are logged (readable with `log show --predicate 'subsystem == "app.shide.mail"'`).
+    private static let log: Logger = Logger(subsystem: "app.shide.mail", category: "notifications")
 
     /// Receives clicks and actions.
     private var handler: (@MainActor (NotificationAction, NotificationTarget?) -> Void)?
@@ -46,7 +49,26 @@ public final class SystemNotifications: NSObject, NotificationPoster, UNUserNoti
     ///
     /// - Returns: Whether alerts may be shown.
     public func requestAuthorization() async -> Bool {
-        (try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])) ?? false
+        let center: UNUserNotificationCenter = UNUserNotificationCenter.current()
+        do {
+            // The badge option is what lets the dock badge show.
+            if try await center.requestAuthorization(options: [.alert, .sound, .badge]) {
+                return true
+            }
+        } catch {
+            Self.log.error("notification permission request failed: \(String(describing: error), privacy: .public)")
+        }
+        // The request answers "no" while its prompt is unanswered; the settings say what holds now.
+        let status: UNAuthorizationStatus = await center.notificationSettings().authorizationStatus
+        switch status {
+        case .authorized, .provisional:
+            return true
+        case .notDetermined, .denied:
+            return false
+        @unknown default:
+            Self.log.error("unknown notification authorization status \(status.rawValue, privacy: .public)")
+            return false
+        }
     }
 
     /// Post a notification now.
@@ -65,7 +87,11 @@ public final class SystemNotifications: NSObject, NotificationPoster, UNUserNoti
         }
         let request: UNNotificationRequest = UNNotificationRequest(
             identifier: notification.identifier, content: content, trigger: nil)
-        try? await UNUserNotificationCenter.current().add(request)
+        do {
+            try await UNUserNotificationCenter.current().add(request)
+        } catch {
+            Self.log.error("posting a notification failed: \(String(describing: error), privacy: .public)")
+        }
     }
 
     /// Receive clicks and actions.

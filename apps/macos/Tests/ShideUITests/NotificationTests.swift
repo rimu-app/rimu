@@ -174,7 +174,7 @@ final class NotificationTests: XCTestCase {
         rig.service.receive([21], in: 10)
         await rig.model.handle(.mailChanged(accountId: 1, newMessages: 1))
         XCTAssertEqual(rig.poster.posted.map(\.identifier), ["message-20", "message-21"])
-        XCTAssertEqual(rig.poster.requests, 1, "asked once")
+        XCTAssertEqual(rig.poster.requests, 2, "the system is asked each time something is about to be posted")
     }
 
     /// Own mail and read mail are not notified; events without new mail ask nothing.
@@ -249,8 +249,11 @@ final class NotificationTests: XCTestCase {
         XCTAssertEqual(rig.poster.posted.map(\.identifier), ["message-21"], "not suppressed when the app is in the background")
     }
 
-    /// Denied permission is remembered and nothing is posted; the badge still updates.
-    func testDeniedQuietly() async {
+    /// While permission is refused nothing is posted and the badge still
+    /// updates; a refusal is not final for the run: once the user allows
+    /// notifications (the prompt can go unanswered at launch), the next new
+    /// mail is notified.
+    func testDeniedQuietlyThenAllowedLater() async {
         let rig: Rig = await makeRig()
         rig.poster.grants = false
         rig.service.receive([20], in: 10)
@@ -258,9 +261,16 @@ final class NotificationTests: XCTestCase {
         rig.service.receive([21], in: 10)
         await rig.model.handle(.mailChanged(accountId: 1, newMessages: 1))
         XCTAssertTrue(rig.poster.posted.isEmpty)
-        XCTAssertEqual(rig.poster.requests, 1)
         XCTAssertEqual(rig.model.notifier.authorization, .denied)
         XCTAssertEqual(rig.dock.labels.last, "4")
+        let markWhileDenied: UInt64? = rig.model.notificationSettings.lastNotified(1)
+
+        rig.poster.grants = true
+        rig.service.receive([22], in: 10)
+        await rig.model.handle(.mailChanged(accountId: 1, newMessages: 1))
+        XCTAssertEqual(rig.poster.posted.map(\.identifier), ["message-22"], "allowed later in the same run")
+        XCTAssertEqual(rig.model.notifier.authorization, .granted)
+        XCTAssertNotEqual(rig.model.notificationSettings.lastNotified(1), markWhileDenied)
     }
 
     /// A large import that stores older mail later (higher ids, older dates)
@@ -325,7 +335,7 @@ final class NotificationTests: XCTestCase {
         XCTAssertEqual(rig.model.notifier.authorization, .granted)
         rig.service.receive([20], in: 10)
         await rig.model.handle(.mailChanged(accountId: 1, newMessages: 1))
-        XCTAssertEqual(rig.poster.requests, 1, "the answer is remembered")
+        XCTAssertEqual(rig.poster.requests, 2, "asked again when something is about to be posted")
 
         let empty: Rig = await makeRig(service: FakeMailService())
         await empty.model.start()
