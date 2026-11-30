@@ -367,6 +367,7 @@ pub(crate) async fn sync_mailbox<S: ImapStream>(
                     e @ (shide_core::CoreError::Store(_)
                     | shide_core::CoreError::Search(_)
                     | shide_core::CoreError::NoSuchRole(_)
+                    | shide_core::CoreError::DifferentAccounts
                     | shide_core::CoreError::NoRecipients),
                 ) => return Err(e.into()),
             }

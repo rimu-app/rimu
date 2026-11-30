@@ -61,9 +61,10 @@ impl From<CoreError> for ShideError {
         match e {
             CoreError::Store(store) => store.into(),
             CoreError::Search(_) => ShideError::Storage { message },
-            CoreError::NoSuchRole(_) | CoreError::NoRecipients | CoreError::NotAMessage => {
-                ShideError::Invalid { message }
-            }
+            CoreError::NoSuchRole(_)
+            | CoreError::DifferentAccounts
+            | CoreError::NoRecipients
+            | CoreError::NotAMessage => ShideError::Invalid { message },
         }
     }
 }

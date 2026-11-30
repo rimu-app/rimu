@@ -621,6 +621,21 @@ impl Shide {
         self.move_thread(mailbox_id, thread_id, MailboxRole::Trash)
     }
 
+    /// Move a whole conversation to another mailbox of the same account.
+    ///
+    /// Inputs: the mailbox being viewed, the thread and the destination
+    /// mailbox. Returns the action ids for [`Shide::undo_all`]; empty when
+    /// the conversation is already there.
+    pub fn move_thread_to(&self, mailbox_id: i64, thread_id: i64, destination_id: i64) -> Result<Vec<i64>> {
+        let actions = self.core.move_thread_to(
+            MailboxId(mailbox_id),
+            ThreadId(thread_id),
+            MailboxId(destination_id),
+            DEFAULT_UNDO_WINDOW,
+        )?;
+        Ok(actions.into_iter().map(|a| a.0).collect())
+    }
+
     /// Mark a whole conversation as seen in a mailbox read or unread.
     ///
     /// Returns the ids of the actions that changed something.

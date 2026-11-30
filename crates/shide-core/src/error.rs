@@ -14,6 +14,9 @@ pub enum CoreError {
     /// The account has no mailbox for the requested purpose.
     #[error("the account has no {0} mailbox")]
     NoSuchRole(&'static str),
+    /// A move was asked between mailboxes of two different accounts.
+    #[error("the two mailboxes belong to different accounts")]
+    DifferentAccounts,
     /// A draft has nobody to go to.
     #[error("the message has no recipients")]
     NoRecipients,

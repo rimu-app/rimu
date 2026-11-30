@@ -333,6 +333,29 @@ fn thread_actions_cover_every_message_of_the_conversation_in_that_mailbox() {
     }
     assert_eq!(core.store().thread_members_in(inbox, first.thread).unwrap().len(), 2);
     assert!(core.store().list_mailbox(archive, 0, 10).unwrap().iter().all(|m| !m.subject.contains("Topic")));
+
+    // Moving to any folder of the account, undone as one.
+    let account = core.store().mailbox(inbox).unwrap().account;
+    let label = core.store().upsert_mailbox(account, "Clients/Acme", None).unwrap();
+    let moved = core.move_thread_to(inbox, first.thread, label, Duration::ZERO).unwrap();
+    assert_eq!(moved.len(), 2);
+    assert_eq!(
+        core.store().thread_members_in(label, first.thread).unwrap().len(),
+        0,
+        "placeholders until the server confirms"
+    );
+    assert!(core.store().thread_members_in(inbox, first.thread).unwrap().is_empty());
+    assert!(core.move_thread_to(inbox, first.thread, inbox, Duration::ZERO).unwrap().is_empty(), "already there");
+    for action in moved {
+        assert!(core.undo(action).unwrap());
+    }
+    assert_eq!(core.store().thread_members_in(inbox, first.thread).unwrap().len(), 2);
+    let other = core.store().add_account("other@example.com", "Other").unwrap();
+    let foreign = core.store().upsert_mailbox(other, "INBOX", Some(MailboxRole::Inbox)).unwrap();
+    assert!(matches!(
+        core.move_thread_to(inbox, first.thread, foreign, Duration::ZERO),
+        Err(CoreError::DifferentAccounts)
+    ));
 }
 
 #[test]

@@ -92,6 +92,34 @@ impl Core {
         Ok(actions)
     }
 
+    /// Move every message of a conversation that sits in a mailbox to
+    /// another mailbox of the same account (the "Move" picker).
+    ///
+    /// Inputs: the mailbox being viewed, the thread, the destination and the
+    /// undo window. Moving to the mailbox the messages are already in does
+    /// nothing. Returns one action id per message moved, all undoable with
+    /// [`Core::undo`], or an error when the two mailboxes belong to
+    /// different accounts.
+    pub fn move_thread_to(
+        &self,
+        mailbox: MailboxId,
+        thread: ThreadId,
+        dest: MailboxId,
+        undo_window: Duration,
+    ) -> Result<Vec<ActionId>> {
+        if mailbox == dest {
+            return Ok(Vec::new());
+        }
+        if self.store().mailbox(mailbox)?.account != self.store().mailbox(dest)?.account {
+            return Err(CoreError::DifferentAccounts);
+        }
+        let mut actions = Vec::new();
+        for doc_id in self.store().thread_members_in(mailbox, thread)? {
+            actions.push(self.move_to(mailbox, doc_id, dest, undo_window)?);
+        }
+        Ok(actions)
+    }
+
     /// Add and remove flags on every message of a conversation in a mailbox.
     ///
     /// Inputs: the mailbox being viewed, the thread, the flags to add and to
