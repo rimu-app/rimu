@@ -201,7 +201,7 @@ struct MessageListView: View {
         switch model.list.source {
         case .none:
             EmptyStateView(icon: .inbox, title: "No mailbox selected")
-        case .mailbox, .smart:
+        case .mailbox, .mailboxes, .smart:
             EmptyStateView(icon: .inbox, title: "Nothing here", message: "This mailbox is empty.")
         case .search(let query):
             EmptyStateView(

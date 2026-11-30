@@ -179,7 +179,8 @@ public enum ActivityEvents {
             result: nil, detail: ActivityErrorDetail(host: host, message: error, fixable: true))
     }
 
-    /// "Archived 1 conversation" · "0.3 s", "Moved 1 message to Trash" · "0.1 s".
+    /// "Archived 1 conversation" · "0.3 s", "Moved 1 message to Trash" · "0.1 s";
+    /// no result when the call took under 0.05 s.
     ///
     /// - Parameters:
     ///   - move: Archive or trash.
@@ -202,7 +203,7 @@ public enum ActivityEvents {
         }
         return ActivityEntry(
             time: now, accountID: accountID, accountName: accountName, status: .done, text: text,
-            result: ActivityFormat.duration(duration), detail: nil)
+            result: ActivityFormat.actionDuration(duration), detail: nil)
     }
 
     /// "Signed in" · "1.2 s" after the sign-in check of an added or fixed account.

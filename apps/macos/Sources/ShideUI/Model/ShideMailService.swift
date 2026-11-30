@@ -355,6 +355,17 @@ public final class ShideMailService: MailService {
         core.stopPush(accountId: accountId)
     }
 
+    /// Forwards to `Shide.mailboxesConversations(mailboxIds:offset:limit:)`.
+    ///
+    /// - Parameters:
+    ///   - mailboxIds: The mailboxes.
+    ///   - offset: Rows to skip.
+    ///   - limit: Rows to return at most.
+    /// - Returns: The rows.
+    public func mailboxesConversations(mailboxIds: [Int64], offset: UInt32, limit: UInt32) throws -> [MessageRow] {
+        try core.mailboxesConversations(mailboxIds: mailboxIds, offset: offset, limit: limit)
+    }
+
     /// Forwards to `Shide.accountServers(accountId:)`.
     ///
     /// - Parameter accountId: The account.

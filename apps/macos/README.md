@@ -316,13 +316,15 @@ delimiter; Gmail's "[Gmail]/" prefix is not a parent): "Clients/Acme" is a row
 "Acme" indented 14 under "Clients", siblings sorted alphabetically. A parent
 has a chevron at its right end that shows or hides its children (parents start
 closed); clicking the rest of the row selects it. A parent that is not a label
-of its own (only "Alarm.com/[Notion]" exists) only opens and closes: listing
-the mail of several mailboxes needs a bridge call. Hiding the selected label
+of its own (only "Alarm.com/[Notion]" exists) still selects: it lists the mail
+of every label under it at any depth (`mailboxesConversations`, paged like any
+list, each row acting through its own mailbox), titled "Work · Alarm.com",
+with no unread count. Hiding the selected label
 keeps it selected. The open lists and parents are remembered per account in
 `UserDefaults` (`sidebar.expandedFolderLists`, `sidebar.expandedLabels`).
 Choosing a mailbox shows it; the toolbar reads "Work · Invoices".
-`SHIDE_SNAPSHOT_LABELS=collapsed` (or `open`, `parent-collapsed`) shows the
-Figma sample labels in memory for a snapshot.
+`SHIDE_SNAPSHOT_LABELS=collapsed` (or `open`, `parent-collapsed`, `virtual`)
+shows the Figma sample labels in memory for a snapshot.
 
 ### Search field
 

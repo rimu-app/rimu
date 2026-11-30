@@ -80,6 +80,15 @@ public enum ActivityFormat {
         return String(format: "%.1f s", seconds)
     }
 
+    /// The duration on an action's row: "0.3 s", or `nil` when it would read
+    /// "0.0 s" (under 0.05 s), so the row shows no result.
+    ///
+    /// - Parameter duration: The time the action took.
+    /// - Returns: The text, or `nil` for a duration that rounds to zero.
+    public static func actionDuration(_ duration: Duration) -> String? {
+        duration < .milliseconds(50) ? nil : self.duration(duration)
+    }
+
     /// "6.2 GB": a size on disk in decimal units.
     ///
     /// - Parameters:

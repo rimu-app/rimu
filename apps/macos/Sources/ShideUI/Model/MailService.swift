@@ -415,6 +415,17 @@ public protocol MailService: AnyObject, Sendable {
     /// - Throws: `ShideError` when the store fails.
     func storageStats() throws -> StorageStats
 
+    /// The conversations of several mailboxes together, newest first: one row
+    /// per thread across them, each naming its own mailbox (a parent label).
+    ///
+    /// - Parameters:
+    ///   - mailboxIds: The mailboxes; empty gives no rows.
+    ///   - offset: Rows to skip.
+    ///   - limit: Rows to return at most.
+    /// - Returns: The rows of the window.
+    /// - Throws: `ShideError` when the store fails.
+    func mailboxesConversations(mailboxIds: [Int64], offset: UInt32, limit: UInt32) throws -> [MessageRow]
+
     /// The servers configured for an account, for display (an error naming its host).
     ///
     /// - Parameter accountId: The account.

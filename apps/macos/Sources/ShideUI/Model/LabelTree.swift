@@ -43,6 +43,8 @@ public struct LabelRow: Equatable, Identifiable, Sendable {
         }
     }
 
+    /// The account.
+    public let accountID: Int64
     /// The node's path (also the key of its open/closed state).
     public let path: String
     /// The title shown.
@@ -57,6 +59,15 @@ public struct LabelRow: Equatable, Identifiable, Sendable {
     /// Identifies the row by its path.
     public var id: String {
         path
+    }
+
+    /// What selecting the row shows: its mailbox, or for a parent that is not
+    /// a label of its own, the mail of every label under it.
+    public var selection: SidebarSelection {
+        guard let mailbox else {
+            return .labelGroup(accountID: accountID, path: path)
+        }
+        return .mailbox(id: mailbox.id)
     }
 }
 
@@ -96,8 +107,9 @@ public enum LabelTree {
     /// - Parameters:
     ///   - nodes: The top-level nodes.
     ///   - expanded: Paths of the parents that show their children.
+    ///   - accountID: The account the labels belong to.
     /// - Returns: The rows, top to bottom.
-    public static func visibleRows(_ nodes: [LabelNode], expanded: Set<String>) -> [LabelRow] {
+    public static func visibleRows(_ nodes: [LabelNode], expanded: Set<String>, accountID: Int64) -> [LabelRow] {
         var rows: [LabelRow] = []
         for node in nodes {
             let disclosure: LabelRow.Disclosure
@@ -107,12 +119,40 @@ public enum LabelTree {
                 disclosure = expanded.contains(node.path) ? .expanded : .collapsed
             }
             rows.append(
-                LabelRow(path: node.path, title: node.title, mailbox: node.mailbox, depth: node.depth, disclosure: disclosure))
+                LabelRow(
+                    accountID: accountID, path: node.path, title: node.title, mailbox: node.mailbox, depth: node.depth,
+                    disclosure: disclosure))
             if disclosure.isExpanded {
-                rows.append(contentsOf: visibleRows(node.children, expanded: expanded))
+                rows.append(contentsOf: visibleRows(node.children, expanded: expanded, accountID: accountID))
             }
         }
         return rows
+    }
+
+    /// The node at a path.
+    ///
+    /// - Parameters:
+    ///   - path: The path ("Alarm.com/Ops").
+    ///   - nodes: The top-level nodes.
+    /// - Returns: The node, or `nil` when no label lies at or under that path.
+    public static func node(at path: String, in nodes: [LabelNode]) -> LabelNode? {
+        for node in nodes {
+            if node.path == path {
+                return node
+            }
+            if path.hasPrefix(node.path + String(delimiter)), let found = self.node(at: path, in: node.children) {
+                return found
+            }
+        }
+        return nil
+    }
+
+    /// The mailboxes of a node and every label under it, at any depth.
+    ///
+    /// - Parameter node: The node.
+    /// - Returns: The mailbox ids, top to bottom.
+    public static func mailboxIDs(under node: LabelNode) -> [Int64] {
+        (node.mailbox.map { [$0.id] } ?? []) + node.children.flatMap(mailboxIDs(under:))
     }
 
     /// A mutable trie node used while building.

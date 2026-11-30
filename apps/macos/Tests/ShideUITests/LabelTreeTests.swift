@@ -65,19 +65,19 @@ final class LabelTreeTests: XCTestCase {
         let nodes: [LabelNode] = LabelTree.build([
             folder(2, "Clients"), folder(3, "Clients/Acme"), folder(4, "Invoices"), folder(5, "Clients/Acme/Old"),
         ])
-        let collapsed: [LabelRow] = LabelTree.visibleRows(nodes, expanded: [])
+        let collapsed: [LabelRow] = LabelTree.visibleRows(nodes, expanded: [], accountID: 1)
         XCTAssertEqual(collapsed.map(\.title), ["Clients", "Invoices"])
         XCTAssertEqual(collapsed.map(\.disclosure), [.collapsed, .none])
 
-        let open: [LabelRow] = LabelTree.visibleRows(nodes, expanded: ["Clients"])
+        let open: [LabelRow] = LabelTree.visibleRows(nodes, expanded: ["Clients"], accountID: 1)
         XCTAssertEqual(open.map(\.title), ["Clients", "Acme", "Invoices"])
         XCTAssertEqual(open.map(\.depth), [0, 1, 0])
         XCTAssertEqual(open.map(\.disclosure), [.expanded, .collapsed, .none])
 
-        let deep: [LabelRow] = LabelTree.visibleRows(nodes, expanded: ["Clients", "Clients/Acme"])
+        let deep: [LabelRow] = LabelTree.visibleRows(nodes, expanded: ["Clients", "Clients/Acme"], accountID: 1)
         XCTAssertEqual(deep.map(\.title), ["Clients", "Acme", "Old", "Invoices"])
         XCTAssertEqual(
-            LabelTree.visibleRows(nodes, expanded: ["Clients/Acme"]).map(\.title), ["Clients", "Invoices"],
+            LabelTree.visibleRows(nodes, expanded: ["Clients/Acme"], accountID: 1).map(\.title), ["Clients", "Invoices"],
             "an open child under a closed parent stays hidden")
         for disclosure in [LabelRow.Disclosure.none, .collapsed, .expanded] {
             _ = disclosure.isExpanded
@@ -152,5 +152,81 @@ final class LabelTreeTests: XCTestCase {
         second.forgetExpansion(1)
         XCTAssertEqual(store.loadLists(), [])
         XCTAssertEqual(store.loadLabels(), [:])
+    }
+}
+
+/// Selecting a parent that is not a label of its own lists the mail of every
+/// label under it (`mailboxesConversations`).
+@MainActor
+final class LabelGroupTests: XCTestCase {
+    /// A Gmail account "Work" with "Alarm.com/Notion" (30), "Alarm.com/Ops/Pager" (31),
+    /// "Invoices" (32), and messages 1…3 in Notion, 4 in Pager, 5 in Invoices.
+    ///
+    /// - Parameter pageSize: Rows per window.
+    /// - Returns: The fake and the model.
+    private func makeApp(pageSize: UInt32 = 100) async -> (FakeMailService, AppModel) {
+        let service: FakeMailService = FakeMailService()
+        service.addAccount(id: 1, email: "me@gmail.com", displayName: "Work")
+        service.addMailbox(id: 10, accountID: 1, name: "INBOX", kind: .inbox)
+        service.addMailbox(id: 30, accountID: 1, name: "Alarm.com/Notion", kind: .folder)
+        service.addMailbox(id: 31, accountID: 1, name: "Alarm.com/Ops/Pager", kind: .folder)
+        service.addMailbox(id: 32, accountID: 1, name: "Invoices", kind: .folder)
+        service.addMessages([1, 2, 3], to: 30)
+        service.addMessages([4], to: 31)
+        service.addMessages([5], to: 32)
+        let model: AppModel = AppModel(
+            service: service,
+            secrets: SecretStore(dataDirectory: FileManager.default.temporaryDirectory, keychain: { _, _ in nil }),
+            pageSize: pageSize,
+            searchDebounce: .zero,
+            undo: UndoModel(window: .seconds(60))
+        )
+        await model.loadInitialState()
+        return (service, model)
+    }
+
+    /// The parent's row selects every label under it, at any depth; the title names the parent.
+    func testSelectingAVirtualParent() async {
+        let (service, model) = await makeApp()
+        let section: AccountSection = model.sidebar.sections[0]
+        model.sidebar.toggleFolderList(1)
+        let row: LabelRow? = model.sidebar.folderRows(section).first { $0.title == "Alarm.com" }
+        XCTAssertNil(row?.mailbox)
+        XCTAssertEqual(row?.selection, .labelGroup(accountID: 1, path: "Alarm.com"))
+
+        await model.select(.labelGroup(accountID: 1, path: "Alarm.com"))
+        XCTAssertEqual(service.mailboxesCalls.last.map(Set.init), [30, 31])
+        XCTAssertEqual(Set(model.list.rows.map(\.id)), [1, 2, 3, 4])
+        XCTAssertEqual(model.list.rows.first { $0.id == 4 }?.mailboxId, 31, "each row names its own mailbox")
+        XCTAssertEqual(model.toolbarTitle, "Work · Alarm.com")
+        XCTAssertEqual(model.mailboxTabIcon, section.account.usesLabels ? .tag : .folder, "the account's label or folder icon")
+        XCTAssertEqual(model.sidebar.unread(of: .labelGroup(accountID: 1, path: "Alarm.com")), 0)
+        XCTAssertTrue(model.list.showsConversations)
+        XCTAssertNil(model.list.mailboxContext, "rows name their own mailbox")
+
+        model.sidebar.toggleFolderList(1)
+        XCTAssertEqual(model.sidebar.selection, .labelGroup(accountID: 1, path: "Alarm.com"), "survives collapse")
+    }
+
+    /// The list pages through the parent's mail like any mailbox, and reloads live.
+    func testPagingAndReload() async {
+        let (service, model) = await makeApp(pageSize: 2)
+        await model.select(.labelGroup(accountID: 1, path: "Alarm.com"))
+        XCTAssertEqual(model.list.rows.count, 2)
+        await model.list.loadMore()
+        XCTAssertEqual(model.list.rows.count, 4)
+        service.addMessages([6], to: 31)
+        await model.refreshLive()
+        XCTAssertTrue(model.list.rows.contains { $0.id == 6 })
+    }
+
+    /// Archive from the parent's list acts through the row's own mailbox.
+    func testActionUsesTheRowsMailbox() async {
+        let (service, model) = await makeApp()
+        await model.select(.labelGroup(accountID: 1, path: "Alarm.com"))
+        await model.open(4)
+        await model.perform(.archive)
+        XCTAssertEqual(service.ids(in: 31), [])
+        XCTAssertEqual(service.ids(in: 30), [1, 2, 3])
     }
 }

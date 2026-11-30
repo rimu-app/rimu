@@ -137,7 +137,7 @@ final class ActivityWiringTests: XCTestCase {
         let entry: ActivityEntry? = model.activity.entries.first
         XCTAssertEqual(entry?.text, "Archived 1 conversation")
         XCTAssertEqual(entry?.accountID, 1)
-        XCTAssertEqual(entry?.result?.hasSuffix(" s"), true)
+        XCTAssertTrue(entry?.result.map { $0.hasSuffix(" s") } ?? true, "a duration, or nothing when under 0.05 s")
     }
 
     /// The footer's statistics are read off the main thread.

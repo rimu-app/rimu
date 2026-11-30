@@ -53,6 +53,9 @@ public enum SidebarSelection: Hashable, Sendable {
     case smart(SmartMailbox)
     /// One mailbox of one account (an item under an expanded account) by id.
     case mailbox(id: Int64)
+    /// A parent label that is not a label of its own: the mail of every label
+    /// under it ("Alarm.com" for "Alarm.com/[Notion]").
+    case labelGroup(accountID: Int64, path: String)
 }
 
 /// The sidebar's content: smart mailboxes and accounts with their mailboxes,
@@ -178,7 +181,8 @@ public final class SidebarModel {
         guard isFolderListExpanded(section.id) else {
             return []
         }
-        return LabelTree.visibleRows(LabelTree.build(section.folders), expanded: expandedLabels[section.id] ?? [])
+        return LabelTree.visibleRows(
+            LabelTree.build(section.folders), expanded: expandedLabels[section.id] ?? [], accountID: section.id)
     }
 
     /// Development snapshots only: show sample folders for an account and
@@ -270,7 +274,7 @@ public final class SidebarModel {
         switch selection {
         case .mailbox(let id):
             return id
-        case .smart, .none:
+        case .smart, .labelGroup, .none:
             return nil
         }
     }
@@ -285,7 +289,24 @@ public final class SidebarModel {
             return .smart(kind)
         case .mailbox(let id):
             return .mailbox(id: id)
+        case .labelGroup(let accountID, let path):
+            return .mailboxes(ids: labelGroupMailboxIDs(accountID: accountID, path: path))
         }
+    }
+
+    /// The mailboxes of every label under a parent, at any depth.
+    ///
+    /// - Parameters:
+    ///   - accountID: The account.
+    ///   - path: The parent's path.
+    /// - Returns: The mailbox ids; empty when the account or path is unknown.
+    public func labelGroupMailboxIDs(accountID: Int64, path: String) -> [Int64] {
+        guard let section = sections.first(where: { $0.id == accountID }),
+            let node = LabelTree.node(at: path, in: LabelTree.build(section.folders))
+        else {
+            return []
+        }
+        return LabelTree.mailboxIDs(under: node)
     }
 
     /// The account owning a mailbox.
@@ -332,6 +353,12 @@ public final class SidebarModel {
                 return "Mailbox"
             }
             return "\(section.name) · \(MailboxOrdering.sidebarTitle(of: mailbox))"
+        case .labelGroup(let accountID, let path):
+            let parent: String = path.split(separator: LabelTree.delimiter).last.map(String.init) ?? path
+            guard let section = sections.first(where: { $0.id == accountID }) else {
+                return parent
+            }
+            return "\(section.name) · \(parent)"
         }
     }
 
@@ -345,6 +372,9 @@ public final class SidebarModel {
             return smart.first { $0.kind == kind }?.unread ?? 0
         case .mailbox(let id):
             return mailbox(id: id)?.unread ?? 0
+        case .labelGroup:
+            // Not designed: a parent that is not a label shows no count.
+            return 0
         }
     }
 

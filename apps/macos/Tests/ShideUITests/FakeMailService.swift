@@ -57,6 +57,8 @@ final class FakeMailService: MailService, @unchecked Sendable {
     private(set) var sentDrafts: [DraftInfo] = []
     /// The saved draft ids passed to `send`, in order.
     private(set) var sentSavedDraftIDs: [Int64?] = []
+    /// Mailbox id lists passed to `mailboxesConversations`, in order.
+    private(set) var mailboxesCalls: [[Int64]] = []
     /// Action id lists passed to `undoAll`, in order.
     private(set) var undoAllCalls: [[Int64]] = []
     /// Saved drafts by id.
@@ -734,6 +736,24 @@ final class FakeMailService: MailService, @unchecked Sendable {
     func mailboxConversations(mailboxId: Int64, offset: UInt32, limit: UInt32) throws -> [MessageRow] {
         record("mailboxConversations") {
             let rows: [MessageRow] = conversationRows(contents[mailboxId] ?? [], mailbox: { _ in mailboxId })
+            return Self.window(rows, offset: offset, limit: limit)
+        }
+    }
+
+    /// See `MailService.mailboxesConversations(mailboxIds:offset:limit:)`.
+    ///
+    /// - Returns: One row per thread across the mailboxes, newest first, each naming its mailbox.
+    func mailboxesConversations(mailboxIds: [Int64], offset: UInt32, limit: UInt32) throws -> [MessageRow] {
+        record("mailboxesConversations") {
+            mailboxesCalls.append(mailboxIds)
+            var owner: [UInt64: Int64] = [:]
+            for mailbox in mailboxIds {
+                for id in contents[mailbox] ?? [] where owner[id] == nil {
+                    owner[id] = mailbox
+                }
+            }
+            let ids: [UInt64] = owner.keys.sorted { (messagesByID[$0]?.date ?? 0, $0) > (messagesByID[$1]?.date ?? 0, $1) }
+            let rows: [MessageRow] = conversationRows(ids, mailbox: { owner[$0] })
             return Self.window(rows, offset: offset, limit: limit)
         }
     }

@@ -8,6 +8,8 @@ public enum ListSource: Equatable, Sendable {
     case none
     /// A mailbox, newest first.
     case mailbox(id: Int64)
+    /// Several mailboxes together (a parent label's), newest first; each row names its mailbox.
+    case mailboxes(ids: [Int64])
     /// A unified smart mailbox across accounts, newest first.
     case smart(SmartMailbox)
     /// Search results for a query, best first.
@@ -71,7 +73,7 @@ public final class MessageListModel {
         switch source {
         case .mailbox(let id):
             return id
-        case .smart, .search, .none:
+        case .mailboxes, .smart, .search, .none:
             return nil
         }
     }
@@ -80,7 +82,7 @@ public final class MessageListModel {
     /// search results are single messages.
     public var showsConversations: Bool {
         switch source {
-        case .mailbox, .smart:
+        case .mailbox, .mailboxes, .smart:
             return true
         case .search, .none:
             return false
@@ -92,7 +94,7 @@ public final class MessageListModel {
         switch source {
         case .search:
             return true
-        case .mailbox, .smart, .none:
+        case .mailbox, .mailboxes, .smart, .none:
             return false
         }
     }
@@ -393,6 +395,10 @@ public final class MessageListModel {
         case .mailbox(let id):
             return try await Background.run {
                 Page(rows: try service.mailboxConversations(mailboxId: id, offset: offset, limit: limit), total: nil)
+            }
+        case .mailboxes(let ids):
+            return try await Background.run {
+                Page(rows: try service.mailboxesConversations(mailboxIds: ids, offset: offset, limit: limit), total: nil)
             }
         case .smart(let kind):
             return try await Background.run {

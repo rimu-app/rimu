@@ -54,6 +54,9 @@ final class ActivityLogTests: XCTestCase {
         XCTAssertEqual(ActivityFormat.duration(.milliseconds(600)), "0.6 s")
         XCTAssertEqual(ActivityFormat.duration(.milliseconds(2_140)), "2.1 s")
         XCTAssertEqual(ActivityFormat.duration(.milliseconds(20)), "0.0 s")
+        XCTAssertNil(ActivityFormat.actionDuration(.milliseconds(49)), "would read 0.0 s: no result")
+        XCTAssertEqual(ActivityFormat.actionDuration(.milliseconds(50)), "0.1 s")
+        XCTAssertEqual(ActivityFormat.actionDuration(.milliseconds(300)), "0.3 s")
         XCTAssertEqual(ActivityFormat.messages(3, locale: locale), "3 messages")
         XCTAssertEqual(ActivityFormat.messages(1, locale: locale), "1 message")
         XCTAssertEqual(ActivityFormat.bytes(6_200_000_000, locale: locale), "6.2 GB")
@@ -241,6 +244,9 @@ final class ActivityLogTests: XCTestCase {
             .archive, conversation: true, accountID: 1, accountName: "Work", duration: .milliseconds(300), now: now)
         XCTAssertEqual(archived.text, "Archived 1 conversation")
         XCTAssertEqual(archived.result, "0.3 s")
+        XCTAssertNil(
+            ActivityEvents.moved(.archive, conversation: true, accountID: 1, accountName: "Work", duration: .milliseconds(10), now: now)
+                .result, "a duration under 0.05 s is left out")
         XCTAssertEqual(
             ActivityEvents.moved(.archive, conversation: false, accountID: 1, accountName: "Work", duration: .zero, now: now).text,
             "Archived 1 message")

@@ -140,7 +140,7 @@ struct SidebarView: View {
     }
 
     /// One label or folder row: a label selects its mailbox; a parent that
-    /// is not a label of its own only shows or hides its children.
+    /// is not a label of its own selects the mail of every label under it.
     ///
     /// - Parameters:
     ///   - row: The row.
@@ -148,19 +148,13 @@ struct SidebarView: View {
     /// - Returns: The item.
     private func labelItem(_ row: LabelRow, in section: AccountSection) -> some View {
         let toggle: () -> Void = { model.sidebar.toggleLabel(row.path, account: section.id) }
-        let selection: SidebarSelection? = row.mailbox.map { .mailbox(id: $0.id) }
+        let selection: SidebarSelection = row.selection
         return SidebarItem(
             title: row.title,
             count: row.mailbox?.unread ?? 0,
-            isSelected: selection != nil && model.sidebar.selection == selection,
+            isSelected: model.sidebar.selection == selection,
             tooltip: row.path,
-            action: {
-                if let selection {
-                    choose(selection)
-                } else {
-                    toggle()
-                }
-            },
+            action: { choose(selection) },
             disclosure: row.disclosure,
             onDisclosure: toggle,
             leading: {

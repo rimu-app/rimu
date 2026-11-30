@@ -26,7 +26,9 @@ import WebKit
 /// `SHIDE_SNAPSHOT_LABELS=collapsed` (or `open`, `parent-collapsed`) shows the
 /// Figma "Account folders" sample labels (Clients, Clients/Acme, Invoices,
 /// Receipts) under the second account (else the first), in memory only, with
-/// the list closed, open with Clients open, or open with Clients closed.
+/// the list closed, open with Clients open, or open with Clients closed;
+/// `virtual` adds "Alarm.com/[Notion]" and selects the "Alarm.com" parent,
+/// which is not a label of its own (its list is empty: the samples hold no mail).
 @MainActor
 public enum DevSnapshot {
     /// Seconds to wait for launch, sync and rendering before each picture.
@@ -73,7 +75,7 @@ public enum DevSnapshot {
                 model?.tabs.openMenu()
             }
             if let model, let labels = environment["SHIDE_SNAPSHOT_LABELS"] {
-                showSampleLabels(labels, in: model)
+                await showSampleLabels(labels, in: model)
             }
             if let model, let sample = activitySample(environment: environment) {
                 ActivitySnapshotSample.apply(sample, to: model)
@@ -100,18 +102,27 @@ public enum DevSnapshot {
     /// - Parameters:
     ///   - state: "collapsed", "open" or "parent-collapsed".
     ///   - model: The window model.
-    private static func showSampleLabels(_ state: String, in model: AppModel) {
+    private static func showSampleLabels(_ state: String, in model: AppModel) async {
         let accounts: [AccountInfo] = model.sidebar.accounts
         guard let account = accounts.dropFirst().first ?? accounts.first else {
             return
         }
-        let names: [(Int64, String)] = [(-1, "Clients"), (-2, "Clients/Acme"), (-3, "Invoices"), (-4, "Receipts")]
+        var names: [(Int64, String)] = [(-1, "Clients"), (-2, "Clients/Acme"), (-3, "Invoices"), (-4, "Receipts")]
+        let virtual: Bool = state == "virtual"
+        if virtual {
+            names.append((-5, "Alarm.com/[Notion]"))
+        }
         let folders: [MailboxInfo] = names.map { id, name in
             MailboxInfo(id: id, accountId: account.id, name: name, kind: .folder, total: 0, unread: 0)
         }
+        let parent: SidebarSelection = .labelGroup(accountID: account.id, path: "Alarm.com")
         model.sidebar.showForSnapshot(
             folders: folders, accountID: account.id, listOpen: state != "collapsed",
-            openLabels: state == "open" ? ["Clients"] : [], selection: .mailbox(id: -3))
+            openLabels: state == "open" ? ["Clients"] : (virtual ? ["Alarm.com"] : []),
+            selection: virtual ? parent : .mailbox(id: -3))
+        if virtual {
+            await model.select(parent)
+        }
     }
 
     /// The sample state `SHIDE_SNAPSHOT_ACTIVITY_SAMPLE` asks for, if any.
