@@ -106,10 +106,13 @@ fn blocked_images_become_placeholders() {
         <img src=\"https://cdn.ruiz.dev/x/\" width=\"100%\">";
     let body = common::body_lower(&block(html).document);
     assert!(!body.contains("<img"), "no remote image is left: {body}");
-    assert!(body.contains("<div class=\"shide-blocked\" style=\"width:520px;height:180px\">"));
+    assert!(body.contains("<div class=\"shide-blocked\" style=\"width:520px;height:180px\"><div><svg"));
     assert!(body.contains("<span>roadmap-q1.png · blocked from cdn.ruiz.dev</span>"), "{body}");
     assert!(body.contains("<span>a &lt;b&gt; chart · blocked from cdn.ruiz.dev</span>"), "{body}");
-    assert!(body.contains("<div class=\"shide-blocked\"><svg"), "no size without both dimensions: {body}");
+    assert!(
+        body.contains("<div class=\"shide-blocked\" style=\"min-width:48px\"><div><svg"),
+        "no size without both dimensions: {body}"
+    );
     assert!(body.contains("<span>image · blocked from cdn.ruiz.dev</span>"), "{body}");
 }
 
@@ -117,9 +120,9 @@ fn blocked_images_become_placeholders() {
 fn small_blocked_images_drop_the_caption_then_the_icon() {
     let logo =
         common::body_lower(&block("<img src=\"https://x.example/logo.png\" width=\"74\" height=\"24\">").document);
-    assert!(logo.contains("style=\"width:74px;height:24px\"><svg") && !logo.contains("blocked from"), "{logo}");
+    assert!(logo.contains("style=\"width:74px;height:24px\"><div><svg") && !logo.contains("blocked from"), "{logo}");
     let dot = common::body_lower(&block("<img src=\"https://x.example/a.png\" width=\"20\" height=\"20\">").document);
-    assert!(dot.contains("<div class=\"shide-blocked\" style=\"width:20px;height:20px\"></div>"), "{dot}");
+    assert!(dot.contains("<div class=\"shide-blocked\" style=\"width:20px;height:20px\"><div></div></div>"), "{dot}");
 }
 
 #[test]

@@ -118,7 +118,9 @@ fn blocked_placeholder(src: &str, alt: Option<&str>, width: Option<&str>, height
             width >= CAPTION_MIN_WIDTH && height >= CAPTION_MIN_HEIGHT,
             width >= ICON_MIN_SIDE && height >= ICON_MIN_SIDE,
         ),
-        (Some(_), None) | (None, Some(_)) | (None, None) => (String::new(), true, true),
+        // Without a declared size the box fills the width it is given; the
+        // minimum keeps it visible in a table cell that has nothing else.
+        (Some(_), None) | (None, Some(_)) | (None, None) => (" style=\"min-width:48px\"".to_string(), true, true),
     };
     let icon = if fits_icon { BLOCKED_ICON } else { "" };
     let caption = if fits_caption {
@@ -126,7 +128,9 @@ fn blocked_placeholder(src: &str, alt: Option<&str>, width: Option<&str>, height
     } else {
         String::new()
     };
-    format!("<div class=\"shide-blocked\"{size}>{icon}{caption}</div>")
+    // The icon and caption sit in an absolutely positioned layer, so a long
+    // caption never widens the box or the table cell around it.
+    format!("<div class=\"shide-blocked\"{size}><div>{icon}{caption}</div></div>")
 }
 
 /// The file name and the host of an image URL.

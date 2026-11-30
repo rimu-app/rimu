@@ -25,10 +25,14 @@ body{font:15px/1.5 -apple-system,system-ui,sans-serif;margin:16px 20px;overflow-
 img{max-width:100%;height:auto}\
 pre,code{font:13px/1.45 ui-monospace,SFMono-Regular,Menlo,monospace}\
 blockquote{margin:0 0 0 12px;padding-left:12px;border-left:2px solid color-mix(in srgb,currentColor 25%,transparent)}\
-.shide-blocked{display:inline-flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;\
-box-sizing:border-box;width:100%;height:48px;max-width:100%;overflow:hidden;vertical-align:top;\
+.shide-blocked{display:inline-block;position:relative;box-sizing:border-box;width:100%;height:48px;\
+max-width:100%;overflow:hidden;vertical-align:top;\
 border:1px dashed #bfccd8;border-radius:6px;background:#e4ebf1;color:#8294a3;\
-font:11px/14px -apple-system,system-ui,sans-serif;white-space:nowrap}\
+font:11px/14px -apple-system,system-ui,sans-serif;text-align:center}\
+.shide-blocked>div{position:absolute;top:0;right:0;bottom:0;left:0;display:flex;flex-direction:column;\
+align-items:center;justify-content:center;gap:6px;overflow:hidden}\
+.shide-blocked span{max-width:100%;box-sizing:border-box;padding:0 8px;overflow:hidden;\
+text-overflow:ellipsis;white-space:nowrap}\
 .shide-blocked svg{flex:none}\
 .shide-blocked .f{fill:#bbdae9}\
 .shide-blocked .l{fill:none;stroke:#4d6071;stroke-width:1.25}\
