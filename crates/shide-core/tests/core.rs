@@ -668,3 +668,26 @@ fn a_saved_reply_draft_names_the_thread_it_belongs_to() {
     let saved_new = drafts.iter().find(|d| d.subject == "New").unwrap();
     assert_eq!((saved_new.in_reply_to, saved_new.reply_thread), (None, None));
 }
+
+#[test]
+fn a_rendered_body_says_how_it_is_shown_in_dark_appearance() {
+    use shide_core::DarkModeBody;
+    let (_dir, core, inbox, ..) = fixture();
+    let mut uid = 100;
+    let mut render = |content_type: &str, body: &str| {
+        uid += 1;
+        let mail = format!("Message-ID: <dm{uid}@x>\r\nFrom: a@example.com\r\nSubject: S\r\nContent-Type: {content_type}; charset=utf-8\r\n\r\n{body}\r\n");
+        let doc = core.ingest(&at(inbox, uid, Flags::default()), mail.as_bytes()).unwrap().doc_id;
+        core.render_message(doc, false).unwrap().dark_mode
+    };
+    assert_eq!(render("text/plain", "Hello"), DarkModeBody::FollowsApp);
+    assert_eq!(render("text/html", "<p>Yes, <strong>pizza</strong>.</p>"), DarkModeBody::FollowsApp);
+    assert_eq!(
+        render("text/html", "<table bgcolor=\"#ffffff\"><tr><td style=\"color:#111\">News</td></tr></table>"),
+        DarkModeBody::LightPaper
+    );
+    assert_eq!(
+        render("text/html", "<html><head><meta name=\"color-scheme\" content=\"light dark\"></head><body><p style=\"color:#111\">x</p></body></html>"),
+        DarkModeBody::FollowsApp
+    );
+}

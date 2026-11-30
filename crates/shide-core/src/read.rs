@@ -5,7 +5,7 @@ use shide_mime::{
 };
 use shide_model::{Address, DocId, ParsedAttachment};
 use shide_render::markdown_preview;
-use shide_render::{render_html, render_plain_text, ContentPolicy, RemoteContent};
+use shide_render::{render_html, render_plain_text, ColorSupport, ContentPolicy, RemoteContent};
 use shide_store::{MailboxId, MailboxRole};
 
 use crate::error::{CoreError, Result};
@@ -30,6 +30,21 @@ pub struct RenderedMessage {
     /// The sender's address, lower-cased: the key of the "always" rule.
     /// `None` when the message has no usable `From` address.
     pub sender: Option<String>,
+    /// How the body is shown when the app is dark.
+    pub dark_mode: DarkModeBody,
+}
+
+/// How a message body is shown when the app is in dark appearance. In light
+/// appearance every body is shown the same way.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DarkModeBody {
+    /// Follows the app: plain text, mail that sets no colours of its own
+    /// (such as mail written in Markdown), and HTML that declares dark
+    /// support are drawn with the dark colour scheme on the pane's surface.
+    FollowsApp,
+    /// HTML styled for a light page: drawn with the light colour scheme on a
+    /// light "paper" card.
+    LightPaper,
 }
 
 /// Whether a rendered message loads remote content.
@@ -160,6 +175,10 @@ impl Core {
                     trackers: rendered.trackers,
                     remote,
                     sender,
+                    dark_mode: match rendered.color_support {
+                        ColorSupport::DeclaresDark | ColorSupport::Unstyled => DarkModeBody::FollowsApp,
+                        ColorSupport::LightOnly => DarkModeBody::LightPaper,
+                    },
                 })
             }
             DisplayBody::Text(text) => Ok(RenderedMessage {
@@ -169,6 +188,7 @@ impl Core {
                 trackers: 0,
                 remote: RemoteState::Blocked,
                 sender: None,
+                dark_mode: DarkModeBody::FollowsApp,
             }),
         }
     }

@@ -9,6 +9,7 @@ use ammonia::Builder;
 use crate::document::{csp_for, wrap_document};
 use crate::images::strip_trackers;
 use crate::remote::{css_is_remote, srcset_is_remote, style_blocks_remote};
+use crate::scheme::{color_support, ColorSupport};
 use crate::url::{cid_to_local, is_cid_url, is_data_image, is_remote_url, scheme_of};
 
 /// Whether remote content (images from the network) may load.
@@ -41,6 +42,9 @@ pub struct RenderedHtml {
     /// Tracking pixels (remote images of 1 px or hidden), removed from the
     /// document whatever the policy.
     pub trackers: u32,
+    /// How the mail relates to dark appearance: it declares dark support,
+    /// sets no colours, or is styled for a light page only.
+    pub color_support: ColorSupport,
 }
 
 /// Extra tags kept on top of ammonia's defaults (layout and legacy markup).
@@ -91,6 +95,7 @@ pub fn render_html(html: &str, policy: &ContentPolicy) -> RenderedHtml {
         has_remote_content,
         remote_images: found.images,
         trackers: found.trackers,
+        color_support: color_support(html, &body),
     }
 }
 

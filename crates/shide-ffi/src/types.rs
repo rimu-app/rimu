@@ -378,6 +378,11 @@ pub struct RenderedBody {
     /// The sender's address, lower-cased: the key of the "always" rule.
     /// Empty when the message has no usable `From` address.
     pub sender: String,
+    /// True when, in dark appearance, the body must be drawn with the light
+    /// colour scheme on a light "paper" card: HTML that is styled for a
+    /// light page and does not declare dark support. False for plain text,
+    /// unstyled mail and mail that declares dark support, which follow the app.
+    pub needs_light_paper: bool,
 }
 
 /// Whether a rendered message loads remote content.
@@ -412,6 +417,10 @@ impl From<shide_core::RenderedMessage> for RenderedBody {
             trackers: rendered.trackers,
             remote: rendered.remote.into(),
             sender: rendered.sender.unwrap_or_default(),
+            needs_light_paper: match rendered.dark_mode {
+                shide_core::DarkModeBody::FollowsApp => false,
+                shide_core::DarkModeBody::LightPaper => true,
+            },
         }
     }
 }

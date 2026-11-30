@@ -29,7 +29,7 @@ pub use actions::DEFAULT_UNDO_WINDOW;
 pub use compose::Draft;
 pub use error::{CoreError, Result};
 pub use outbox::OutgoingView;
-pub use read::{MessageDetails, RemoteState, RenderedMessage};
+pub use read::{DarkModeBody, MessageDetails, RemoteState, RenderedMessage};
 pub use shide_mime::OutgoingAttachment;
 pub use shide_mime::{AttachmentData, InlinePart};
 
