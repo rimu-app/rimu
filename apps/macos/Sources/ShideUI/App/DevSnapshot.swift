@@ -16,6 +16,9 @@ import WebKit
 /// `notifications`) opens Settings on that pane before the keys, so it is
 /// saved with the other windows; `SHIDE_SNAPSHOT_REMOVE_DIALOG=1` then opens
 /// the Remove dialog for the first account (it removes nothing).
+/// `SHIDE_SNAPSHOT_SIGNATURE=<text>` sets every account's signature in the
+/// data directory first (use it on a copy only), to show the quick reply's
+/// "Signature added on send".
 /// `SHIDE_SNAPSHOT_UNREAD=1` marks the list's first conversation unread in
 /// the data directory before the keys (use it on a copy only).
 /// `SHIDE_SNAPSHOT_SORT_MENU=1` opens the search results' Sort menu after the keys.
@@ -70,6 +73,11 @@ public enum DevSnapshot {
             saveWindow(to: directory.appendingPathComponent("1-launch.png"))
             if let sender = environment["SHIDE_SNAPSHOT_ALWAYS_SENDER"], let service = model?.service {
                 _ = try? await Background.run { try service.setRemoteSender(address: sender, always: true) }
+            }
+            if let model, let signature = environment["SHIDE_SNAPSHOT_SIGNATURE"] {
+                for account: AccountInfo in model.sidebar.accounts {
+                    _ = await model.updateAccount(account.id, displayName: account.displayName, signature: signature)
+                }
             }
             if let model, environment["SHIDE_SNAPSHOT_UNREAD"] == "1" {
                 await UnreadSnapshotSample.markFirstConversationUnread(in: model)

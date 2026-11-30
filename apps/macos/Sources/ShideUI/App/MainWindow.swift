@@ -112,7 +112,9 @@ public struct MainWindow: View {
                 Task { _ = await model.handleThreadKey(key) }
                 return true
             },
-            isSuspended: { [model] in model.suspendsWindowShortcuts }
+            isSuspended: { [model] in model.suspendsWindowShortcuts },
+            quickReplyOwnsTyping: { [model] in model.quickReplyOwnsTyping },
+            quickReplyKey: { [model] key in model.handleQuickReplyKey(key) }
         ))
         .defaultFocus($focus, .list)
         .onChange(of: model.focusRequest) { _, request in

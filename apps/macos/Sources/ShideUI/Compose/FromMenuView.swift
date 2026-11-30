@@ -13,6 +13,21 @@ struct FromMenuView: View {
     let model: ComposeModel
     /// The menu.
     let menu: FromMenu
+    /// Chooses an address (account id, address); `nil` lets the draft choose it.
+    var onChoose: (@MainActor (Int64, String) -> Void)?
+
+    /// Create the menu.
+    ///
+    /// - Parameters:
+    ///   - model: The draft.
+    ///   - menu: The menu.
+    ///   - onChoose: Chooses an address instead of the draft (a quick reply
+    ///     also swaps the signature in its tail); `nil` for the draft's own choice.
+    init(model: ComposeModel, menu: FromMenu, onChoose: (@MainActor (Int64, String) -> Void)? = nil) {
+        self.model = model
+        self.menu = menu
+        self.onChoose = onChoose
+    }
 
     /// The popover.
     var body: some View {
@@ -50,7 +65,11 @@ struct FromMenuView: View {
     /// - Returns: The row as a button.
     private func row(_ item: FromMenuItem) -> some View {
         Button {
-            model.chooseFrom(accountID: item.accountID, email: item.email)
+            if let onChoose {
+                onChoose(item.accountID, item.email)
+            } else {
+                model.chooseFrom(accountID: item.accountID, email: item.email)
+            }
         } label: {
             HStack(spacing: 8) {
                 Text(item.email)

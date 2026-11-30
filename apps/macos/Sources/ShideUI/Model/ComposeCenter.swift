@@ -34,6 +34,14 @@ public final class ComposeCenter {
         requestWindow(model.id)
     }
 
+    /// Register a draft without asking for a window (a quick reply being
+    /// sent, so an undone send can find it).
+    ///
+    /// - Parameter model: The draft.
+    public func track(_ model: ComposeModel) {
+        models[model.id] = model
+    }
+
     /// Ask for a registered draft's window again (after an undone send).
     ///
     /// - Parameter id: The window id.

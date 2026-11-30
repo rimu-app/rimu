@@ -18,6 +18,12 @@ final class KeyCommandMonitor {
     weak var window: NSWindow?
     /// While this returns `true` (the command palette is open) keys are left alone.
     var isSuspended: (@MainActor () -> Bool)?
+    /// Whether the open quick-reply box takes typing keys (it is open and the
+    /// search field does not have the keyboard).
+    var quickReplyOwnsTyping: (@MainActor () -> Bool)?
+    /// Called for the box's keys while one of its fields is edited; returns
+    /// whether it used the key (otherwise the field gets it).
+    var quickReplyKey: (@MainActor (QuickReplyKey) -> Bool)?
     /// The pending `g` of a "Go to Inbox" sequence.
     private var sequence: KeySequence = KeySequence()
     /// The characters AppKit reports for Arrow Down (`NSDownArrowFunctionKey`).
@@ -52,6 +58,15 @@ final class KeyCommandMonitor {
                 let modifiers: NSEvent.ModifierFlags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
                 if let key: TabKey = KeyCommandMonitor.tabKey(characters: event.charactersIgnoringModifiers ?? "", modifiers: modifiers) {
                     return tabKey(key)
+                }
+                if window.firstResponder is NSTextView, self?.quickReplyOwnsTyping?() == true {
+                    // Typing in the quick-reply box: only its own keys, never the search's or the list's.
+                    guard let key: QuickReplyKey = QuickReplyKey.from(
+                        keyCode: event.keyCode, characters: event.charactersIgnoringModifiers, modifiers: modifiers)
+                    else {
+                        return false
+                    }
+                    return self?.quickReplyKey?(key) ?? false
                 }
                 if let key: SearchHintPanel.Key = KeyCommandMonitor.searchPanelKey(
                     characters: event.characters ?? "", modifiers: modifiers, isTyping: window.firstResponder is NSTextView),
@@ -312,6 +327,10 @@ struct KeyCommands: ViewModifier {
     let threadKey: @MainActor (ThreadKey) -> Bool
     /// While this returns `true`, shortcuts are off (the palette handles keys).
     var isSuspended: (@MainActor () -> Bool)?
+    /// Whether the open quick-reply box takes typing keys.
+    var quickReplyOwnsTyping: (@MainActor () -> Bool)?
+    /// Called for the quick-reply box's keys; returns whether the key was used.
+    var quickReplyKey: (@MainActor (QuickReplyKey) -> Bool)?
     /// The monitor owned by this modifier.
     @State private var monitor: KeyCommandMonitor = KeyCommandMonitor()
 
@@ -324,6 +343,8 @@ struct KeyCommands: ViewModifier {
             .background(WindowReader { window in monitor.window = window })
             .onAppear {
                 monitor.isSuspended = isSuspended
+                monitor.quickReplyOwnsTyping = quickReplyOwnsTyping
+                monitor.quickReplyKey = quickReplyKey
                 monitor.start(perform: perform, leaveSearch: leaveSearch, searchKey: searchKey, tabKey: tabKey, threadKey: threadKey)
             }
             .onDisappear { monitor.stop() }

@@ -52,7 +52,7 @@ struct MessageFromRow: View {
                 .foregroundStyle(Palette.textTertiary)
             IconButton(icon: .reply, title: "Reply", tooltip: "Reply to this message") {
                 let id: UInt64 = row.id
-                Task { await model.reply(to: id, all: false) }
+                Task { await model.openQuickReply(.reply, to: id) }
             }
         }
     }

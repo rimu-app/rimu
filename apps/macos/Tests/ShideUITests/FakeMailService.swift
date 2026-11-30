@@ -135,6 +135,8 @@ final class FakeMailService: MailService, @unchecked Sendable {
     private(set) var cancelledSends: [Int64] = []
     /// Remote content of messages, by id (none when absent).
     private var remoteByID: [UInt64: (images: UInt32, trackers: UInt32, sender: String)] = [:]
+    /// Messages whose HTML declares no dark support (rendered with `needsLightPaper`).
+    private var lightPaperIDs: Set<UInt64> = []
     /// Senders whose remote content always loads.
     private var alwaysSenders: Set<String> = []
     /// One `searchSorted` call's query, order and time zone.
@@ -252,6 +254,13 @@ final class FakeMailService: MailService, @unchecked Sendable {
     ///   - id: The message.
     func setRemote(images: UInt32, trackers: UInt32, sender: String, for id: UInt64) {
         locked { remoteByID[id] = (images, trackers, sender) }
+    }
+
+    /// Mark a message as light-only HTML: its rendering then has `needsLightPaper` set.
+    ///
+    /// - Parameter id: The message.
+    func setNeedsLightPaper(for id: UInt64) {
+        locked { _ = lightPaperIDs.insert(id) }
     }
 
     /// Make a query return these message ids.
@@ -549,7 +558,8 @@ final class FakeMailService: MailService, @unchecked Sendable {
             }
             return RenderedBody(
                 document: "<p>Body \(messageId)</p>", hasRemoteContent: remote.images > 0, remoteImages: remote.images,
-                trackers: remote.trackers, remote: state, sender: remote.sender)
+                trackers: remote.trackers, remote: state, sender: remote.sender,
+                needsLightPaper: lightPaperIDs.contains(messageId))
         }
     }
 

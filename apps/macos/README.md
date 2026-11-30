@@ -262,7 +262,8 @@ SHIDE_SNAPSHOT_KEYS=jc swift run Shide` photographs the window, types the keys
 and `⌘` holds Command for the next key, as in `⌘2`), photographs every window
 again and quits. `SHIDE_SNAPSHOT_SETTLE=1` shortens the wait after the keys
 (seconds; 6 by default), for example to catch the undo bar.
-`SHIDE_SNAPSHOT_APPEARANCE=dark` (or `light`) forces the appearance. `SHIDE_SNAPSHOT_UNREAD=1` marks
+`SHIDE_SNAPSHOT_APPEARANCE=dark` (or `light`) forces the appearance. `SHIDE_SNAPSHOT_SIGNATURE=<text>` sets every account's signature in the data
+directory first (use a copy). `SHIDE_SNAPSHOT_UNREAD=1` marks
 the list's first conversation unread in the data directory before the keys
 (use a copy), to photograph a long thread with every message expanded. To photograph the empty states without touching your mail, point
 `SHIDE_DATA` at an empty temporary directory.
@@ -275,7 +276,7 @@ the list's first conversation unread in the data directory before the keys
 | `Sources/Shide/ShideApp.swift` | The `@main` app: the main window (hidden title bar), one compose window per draft (`WindowGroup(for: UUID.self)`), menu commands |
 | `Sources/ShideUI/App` | Launch (open the core), root view, main window layout, key monitor, window reader, traffic-light placement, menu commands, app delegate, `DevSnapshot` |
 | `Sources/ShideUI/Model` | `MailService` (the bridge behind a protocol) and `ShideMailService`; `@MainActor @Observable` models: `AppModel` (+ `AppModel+Compose`, `AppModel+Attachments`), `SidebarModel` (+ `AccountExpansionStore`), `MessageListModel`, `ReaderModel` (+ `RemoteContentNote`), `TabsModel` and `MailTab` (+ `AppModel+Tabs`), `UndoModel`, `SyncCoordinator`, `OutboxModel`, `ComposeCenter`, `ComposeModel` (+ `ComposeModel+Drafts`, `ComposeModel+Attachments`), `RecipientSuggester`, `OnboardingModel` (+ `OnboardingModel+Google`), `PaletteModel`, `PushCoordinator`, `SyncProgress`, `NewMailNotifier`, `NotificationSettings`, `BadgeController` (+ `AppModel+Live`, `AppModel+Palette`, `AppModel+Notifications`); `AppEnvironment`, `MailNotifications`, `CoreEventRelay`, `Deadline`, `ComposeDraft`, `InlineImages`, `AddressList`, `RecipientTokens`, `AttachmentSession`, `RiskyFileTypes`, `SecretStore`, `SystemKeychain`, `DataDirectory`, `SyncStatus`, `MailCommand`, `KeyboardMap`, `MailboxOrdering` |
-| `Sources/ShideUI/Views` | Sidebar (account rows, items, section headers, status line), toolbar and search field, tab bar, message list and rows, reading pane, also used by mail tabs (thread header, From row, recipients, attachments, reply buttons), undo bar, keycaps, icon buttons, empty states |
+| `Sources/ShideUI/Views` | Sidebar (account rows, items, section headers, status line), toolbar and search field, tab bar, message list and rows, reading pane, also used by mail tabs (thread header, From row, recipients, attachments, quick reply), undo bar, keycaps, icon buttons, empty states |
 | `Sources/ShideUI/Settings` | The Settings window: shell (pane sidebar, panel), Accounts, Shortcuts, Appearance and Notifications panes, settings rows |
 | `Sources/ShideUI/Onboarding` | The Add Account window: welcome screen, account and server form, checks box |
 | `Sources/ShideUI/Compose` | The compose window: title bar, fields with recipient chips and suggestions, Markdown editor (`NSTextView`, image paste, reference tokens), preview pane, attachment row, bottom bar, Zen view, compose key monitor, window handle |
@@ -392,7 +393,7 @@ conversation that already has a tab shows that tab. A mail tab is the same
 reading pane over its own reader, without the list and with 200 pt at the
 sides: thread header, earlier messages collapsed, the first unread (or the
 newest) expanded, the same expand, collapse, `n`/`p` and mark-read
-behaviour, the remote content note and the reply buttons. A search hit opens
+behaviour, the remote content note and the quick reply. A search hit opens
 its conversation with the hit expanded. Archive and trash in a mail tab act on
 its conversation and close the tab (with undo); `j`/`k` do nothing there. The
 toolbar shows the subject. The tab bar appears under the toolbar once a mail
@@ -482,9 +483,33 @@ message that was already expanded (or that a click expanded) stays expanded.
 After the first `n`/`p` the focused message shows a 2 pt accent bar on its
 left edge. Only messages that get expanded are marked read; the list row
 reads as read once all of them are. Each expanded message has its own reply
-button; `r`, `a`, `f` and the Reply / Reply all / Forward buttons under the
-conversation act on the newest expanded message, or on the focused one once
-`n`/`p` were used.
+button; `r`, `a`, `f` and the quick reply under the conversation act on the
+newest expanded message, or on the focused one once `n`/`p` were used.
+
+### Quick reply
+
+Under each conversation (mail tabs too) sits the Figma "Quick reply": idle,
+a "Write a reply…" field (`r`) with "Reply all" (`a`) and "Forward" (`f`).
+Clicking the field, those keys, the buttons or a message's own reply button
+open it in place as a card and scroll it into view: a context row "Replying to
+<sender> · <date>" with "Reply to the latest instead" when the message is not
+the newest; the mode button (Reply, Reply all, Forward; changing it takes the
+core's recipients and subject for that mode), To and Cc chips (x removes, +
+adds with the usual suggestions), From (the compose From menu, aliases
+included); the Markdown body (14 on a 22 pt line, 84 pt up to half the pane);
+attachments; attach and image buttons, "Signature added on send" when the
+sending account has a signature, "Full editor ⌘ O" and "Send ⌘ Enter". The box
+is a `ComposeModel` (`QuickReplyModel`): the draft is the user's text followed
+by the tail compose would start a reply with (empty lines, signature, quote),
+so it saves, sends (undo bar "Sending…", delivery, Outbox) and undoes exactly
+as compose; undo brings the box back. Only the user's part is shown
+(`QuickReplyText`: a saved draft that still ends with the regenerated tail
+splits back; otherwise the box edits all of it). Esc closes it and saves the
+draft; the idle field then shows its first line, also for a saved reply draft
+of the conversation (`DraftEntry.replyThreadId`), which opening restores.
+`⌘O` moves the very draft into a compose window. In a forward the cursor
+starts in To. Without an open conversation `r`, `a` and `f` still open a
+compose window.
 
 `e`, `#`, `Shift+I` and `Shift+U` act on the whole conversation in the
 mailbox you are in (`archiveThread`, `trashThread`, `setThreadRead`), with
@@ -506,6 +531,18 @@ The web view draws no background of its own: the core's stylesheet makes the
 page transparent and sets `color-scheme: light dark`, so mail without its own
 colours sits on the card in both appearances with readable text, and mail
 that paints its own background keeps it.
+
+In the dark appearance, HTML mail that the core marks light-only
+(`RenderedBody.needsLightPaper`: no dark support declared) is shown on a
+paper card (Figma "Reading view, HTML mail on paper — Dark"): white, radius
+8, the body inset 20 above and below and 24 at the sides, no border or
+shadow, the web view pinned to the light appearance (so
+`prefers-color-scheme` and the blocked-image placeholders are light), and the
+whole card dimmed to 90% brightness by a 10% black overlay (white reads as
+#E6E6E6). The From row, remote content note and attachments stay outside on
+the dark surface. Plain text, Markdown-authored mail and HTML with dark
+support are drawn straight on the pane as before; the light appearance never
+uses the card (`BodyPaper`). Body heights are cached per mode.
 
 Each expanded body hugs its content: after a document loads, the web view is
 measured through WebKit's PDF export of the page (no JavaScript), first
@@ -538,9 +575,10 @@ faint footer); `⌘P` toggles the preview.
 
 `c` opens a new message from the account of the mailbox you are in (or the
 first account), starting with the account's signature after a blank line and a
-`-- ` line. `r` and `a` open the core's reply draft (recipients, `Re:`
-subject, the quoted original) with the cursor above the quote; replies get no
-signature. `f` (or the Forward button) opens the core's forward draft
+`-- ` line. Replies and forwards start in the quick reply (above); in a
+compose window (`⌘O` from it) a reply is the core's reply draft (recipients,
+`Re:` subject, the quoted original) with the cursor above the quote and the
+signature above the quote. A forward is the core's forward draft
 (`forwardDraft`: no recipients, `Fwd:` subject, a "Forwarded message" block
 with the original text, the original's attachments in the attachment row)
 with the cursor in To. If it cannot start, a toast says "Couldn't start
@@ -656,8 +694,9 @@ reads "Offline · N waiting to send". `SHIDE_SNAPSHOT_OUTBOX=normal` (or
 | Arrow Down | From the search field to the results (when the hint panel is closed) |
 | `Esc` | Clear the selection or the search; close a compose window |
 | `c` | New message (also `Cmd+N`) |
-| `r` / `a` | Reply / reply all |
-| `f` | Forward |
+| `r` / `a` | Reply / reply all (quick reply) |
+| `f` | Forward (quick reply) |
+| `⌘O` / `Cmd+Return` / Esc | In the quick reply: full editor / send / close and keep the draft |
 | `Cmd+Return` | Send (in compose) |
 | `Cmd+.` / `Cmd+P` | Zen mode / preview (in compose) |
 | `z` / `Cmd+Z` | Undo the last action; press again to step further back (the last 20 actions of this run) |

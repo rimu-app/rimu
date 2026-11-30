@@ -93,6 +93,9 @@ public final class ReaderModel {
     public private(set) var remoteAllowed: Set<UInt64> = []
     /// Whether the shown row stands for a conversation.
     @ObservationIgnored private var showsConversation: Bool = false
+    /// The quick reply under the shown conversation, once one was opened
+    /// (or a saved one restored); dropped when another conversation opens.
+    public var quickReply: QuickReplyModel?
 
     /// The mail core.
     @ObservationIgnored private let service: MailService
@@ -165,6 +168,9 @@ public final class ReaderModel {
     /// - Returns: The messages expanded (to be marked read).
     @discardableResult
     public func show(_ row: MessageRow, conversation: Bool, expanding target: UInt64? = nil) async -> [MessageRow] {
+        if quickReply?.threadID != row.threadId {
+            dropQuickReply()
+        }
         state = .loading(row)
         focusedID = nil
         showsFocus = false
@@ -444,8 +450,18 @@ public final class ReaderModel {
         }
     }
 
+    /// Forget the quick reply, saving its draft first when it is worth keeping.
+    public func dropQuickReply() {
+        guard let old = quickReply else {
+            return
+        }
+        quickReply = nil
+        Task { await old.compose.windowDidClose() }
+    }
+
     /// Show nothing.
     public func clear() {
+        dropQuickReply()
         state = .empty
         focusedID = nil
         showsFocus = false

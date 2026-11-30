@@ -25,12 +25,16 @@ extension AppModel {
         openCompose(ComposeDraft.new(from: account), focus: .to)
     }
 
-    /// Open a compose window replying to the open message (in the shown tab),
-    /// cursor above the quote.
+    /// Reply to the open message (in the shown tab) in the quick-reply box
+    /// under the conversation; without an open conversation, in a compose window.
     ///
     /// - Parameter all: Whether to reply to everyone.
     public func reply(all: Bool) async {
-        guard let id = activeReader.replyTargetID ?? actionRow?.id else {
+        if activeReader.state.row != nil {
+            await openQuickReply(all ? .replyAll : .reply)
+            return
+        }
+        guard let id = actionRow?.id else {
             return
         }
         await reply(to: id, all: all)
@@ -93,6 +97,19 @@ extension AppModel {
     ///   - focus: Where the cursor starts.
     ///   - savedDraftID: The saved draft it continues, if any.
     func openCompose(_ draft: ComposeDraft, focus: ComposeFocus, savedDraftID: Int64? = nil) {
+        compose.open(makeComposeModel(draft, focus: focus, savedDraftID: savedDraftID))
+    }
+
+    /// A compose model wired to the app: the drafts list refreshes after it
+    /// saves, and a send offers undo and schedules delivery (`handleSent`).
+    /// Used by compose windows and quick replies alike.
+    ///
+    /// - Parameters:
+    ///   - draft: The starting draft.
+    ///   - focus: Where the cursor starts.
+    ///   - savedDraftID: The saved draft it continues, if any.
+    /// - Returns: The model (not registered with the compose center).
+    func makeComposeModel(_ draft: ComposeDraft, focus: ComposeFocus, savedDraftID: Int64? = nil) -> ComposeModel {
         let model: ComposeModel = ComposeModel(
             draft: draft,
             accounts: sidebar.accounts,
@@ -107,9 +124,11 @@ extension AppModel {
             Task { await self?.refreshDrafts() }
         }
         model.onSent = { [weak self] model, outboxID in
+            // A quick reply has no window: register it so an undone send finds it.
+            self?.compose.track(model)
             self?.handleSent(model, outboxID: outboxID)
         }
-        compose.open(model)
+        return model
     }
 
     /// After the core queued a message: offer undo, show it in the outbox,
@@ -165,7 +184,13 @@ extension AppModel {
             model.reopenAfterUndo()
             // The core deleted the saved draft when the message was queued; save it again.
             await model.saveNow(force: true)
-            compose.requestWindow(draftID)
+            if let quick = quickReply(composeID: draftID) {
+                // A quick reply comes back in its box, not in a window.
+                compose.remove(draftID)
+                quick.open()
+            } else {
+                compose.requestWindow(draftID)
+            }
         } catch {
             notice = "Undo failed: \(ErrorText.describe(error))"
         }
@@ -174,11 +199,16 @@ extension AppModel {
 
 /// Forwarding and the keyboard's "open" and "go to" commands.
 extension AppModel {
-    /// Forward the open message (`f`, the Forward button): open the core's
-    /// forward draft (no recipients, "Fwd:" subject, the forwarded text and
-    /// the original's attachments) with the cursor in To; see `forward(_:)`.
+    /// Forward the open message (`f`, the Forward button) in the quick-reply
+    /// box under the conversation; without an open conversation, open the
+    /// core's forward draft (no recipients, "Fwd:" subject, the forwarded text
+    /// and the original's attachments) in a compose window; see `forward(_:)`.
     public func forward() async {
-        guard let id = activeReader.replyTargetID ?? actionRow?.id else {
+        if activeReader.state.row != nil {
+            await openQuickReply(.forward)
+            return
+        }
+        guard let id = actionRow?.id else {
             return
         }
         await forward(id)

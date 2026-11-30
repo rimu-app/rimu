@@ -102,7 +102,8 @@ final class ErrorToastTests: XCTestCase {
         await model.retryErrorToast()
 
         XCTAssertNil(model.errorToast)
-        XCTAssertEqual(model.compose.models.count, 1)
+        XCTAssertEqual(model.reader.quickReply?.mode, .forward, "Retry opens the forward in the quick-reply box")
+        XCTAssertTrue(model.compose.models.isEmpty)
     }
 
     /// The error toast stays until Retry works or another toast replaces it.

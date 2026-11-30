@@ -50,6 +50,17 @@ final class ComposeTests: XCTestCase {
         return try XCTUnwrap(model.compose.models.values.first)
     }
 
+    /// The open quick reply's draft under the shown conversation.
+    ///
+    /// - Parameter model: The app model.
+    /// - Returns: Its compose model, failing the test when no quick reply is open.
+    private func quickDraft(_ model: AppModel) throws -> ComposeModel {
+        XCTAssertTrue(model.compose.models.isEmpty, "a quick reply opens no window")
+        let quick: QuickReplyModel = try XCTUnwrap(model.reader.quickReply)
+        XCTAssertTrue(quick.isOpen)
+        return quick.compose
+    }
+
     // MARK: Addresses and signatures
 
     /// Bare and named addresses parse; malformed entries are reported.
@@ -107,26 +118,26 @@ final class ComposeTests: XCTestCase {
 
     // MARK: Reply
 
-    /// `r` and `a` open prefilled reply drafts with the cursor above the quote.
+    /// `r` and `a` open prefilled reply drafts in the quick-reply box, with
+    /// the cursor above the quote.
     func testReplyAndReplyAllOpenPrefilled() async throws {
         let service: FakeMailService = makeService()
         let model: AppModel = await makeModel(service)
         await model.open(2)
 
         await model.perform(.reply)
-        let reply: ComposeModel = try onlyDraft(model)
-        XCTAssertEqual(reply.draft.to, "sender2@example.com")
+        let reply: ComposeModel = try quickDraft(model)
+        XCTAssertEqual(reply.chips(in: .to).map(\.label), ["sender2@example.com"])
         XCTAssertEqual(reply.draft.cc, "")
         XCTAssertEqual(reply.draft.subject, "Re: Subject 2")
         XCTAssertEqual(reply.draft.inReplyTo, 2)
         XCTAssertTrue(
             reply.draft.markdown.hasPrefix("\n\n-- \nGleb\n\n> quoted 2"), "the signature sits above the quote: \(reply.draft.markdown)")
         XCTAssertEqual(reply.initialFocus, .body)
-        model.compose.remove(reply.id)
 
         await model.perform(.replyAll)
-        let all: ComposeModel = try onlyDraft(model)
-        XCTAssertEqual(all.draft.cc, "carl@example.com")
+        let all: ComposeModel = try quickDraft(model)
+        XCTAssertEqual(all.chips(in: .cc).map(\.label), ["carl@example.com"])
         XCTAssertEqual(service.mainThreadCalls, 0)
     }
 
@@ -147,8 +158,8 @@ final class ComposeTests: XCTestCase {
         XCTAssertEqual(draft.subject, "Fwd: Plan")
     }
 
-    /// Forward opens the core's forward draft: no recipients, the "Fwd:"
-    /// subject, the original's attachments, the cursor in To.
+    /// Forward opens the core's forward draft in the quick-reply box: no
+    /// recipients, the "Fwd:" subject, the original's attachments, the cursor in To.
     func testForwardOpensTheForwardDraft() async throws {
         let service: FakeMailService = makeService()
         service.setAttachments([AttachmentFile(filename: "notes.txt", mime: "text/plain", data: Data("hi".utf8))], for: 1)
@@ -158,7 +169,7 @@ final class ComposeTests: XCTestCase {
 
         await model.perform(.forward)
 
-        let forward: ComposeModel = try onlyDraft(model)
+        let forward: ComposeModel = try quickDraft(model)
         XCTAssertEqual(forward.draft.to, "")
         XCTAssertEqual(forward.draft.subject, "Fwd: Subject 1")
         XCTAssertTrue(forward.draft.markdown.contains("Forwarded message"))

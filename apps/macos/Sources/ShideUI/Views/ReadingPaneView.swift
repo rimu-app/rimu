@@ -6,7 +6,7 @@ import SwiftUI
 /// own reader); the thread header ("N messages" in its meta line),
 /// then the conversation in a card (radius 10, border/subtle): earlier
 /// messages as one-line rows, expanded ones with their From row, remote
-/// content note, body and attachments; then the reply buttons. Each expanded
+/// content note, body and attachments; then the quick reply. Each expanded
 /// body hugs its measured height and the pane scrolls as one document. Once
 /// `n`/`p` moved the focus, the focused message has a 2 pt accent bar on its
 /// left edge and its header is scrolled into view.
@@ -129,7 +129,7 @@ struct ReadingPaneView: View {
         }
     }
 
-    /// The scrolling pane: header, the card around `content`, the reply buttons.
+    /// The scrolling pane: header, the card around `content`, the quick reply.
     ///
     /// - Parameters:
     ///   - row: The list row.
@@ -151,8 +151,9 @@ struct ReadingPaneView: View {
                         RoundedRectangle(cornerRadius: Self.cardRadius, style: .continuous)
                             .strokeBorder(Palette.borderSubtle, lineWidth: 1)
                     )
-                    ReplyActionsBar(model: model)
+                    QuickReplyBar(model: model, reader: reader, paneHeight: viewportHeight)
                         .padding(.top, 16)
+                        .id(Self.quickReplyScrollID)
                 }
                 .padding(.top, 24)
                 .padding(.horizontal, sidePadding)
@@ -186,6 +187,15 @@ struct ReadingPaneView: View {
                     return
                 }
                 keepFocusInView(proxy)
+            }
+            .onChange(of: reader.quickReply?.focusRequests) { _, requests in
+                guard requests != nil else {
+                    return
+                }
+                // The box opened: scroll so all of it is visible, after it is laid out.
+                DispatchQueue.main.async {
+                    proxy.scrollTo(Self.quickReplyScrollID, anchor: .bottom)
+                }
             }
             .onChange(of: pendingAnchor) { _, fraction in
                 guard let fraction else {
@@ -261,6 +271,9 @@ struct ReadingPaneView: View {
     static func messageScrollID(_ id: UInt64) -> String {
         "reading-pane.message.\(id)"
     }
+
+    /// The scroll id of the quick reply under the conversation.
+    static let quickReplyScrollID: String = "reading-pane.quick-reply"
 
     /// The scroll id of the marker at the top of the first expanded message.
     static let anchorScrollID: String = "reading-pane.anchor"
@@ -381,8 +394,9 @@ struct CollapsedMessageRow: View {
 
 /// An expanded message of the conversation (Figma "Message (expanded)"):
 /// padding 16/16/20/16, 14 apart; the From row (clicking it collapses the
-/// message in a conversation), the remote content note, the fitted body and
-/// the attachments. Shown by the mailbox tab's reader and by mail tabs.
+/// message in a conversation), the remote content note, the fitted body (on
+/// the light paper card for light-only HTML in the dark appearance, see
+/// `BodyPaper`) and the attachments. Shown by the mailbox tab's reader and by mail tabs.
 struct ExpandedMessageView: View {
     /// The main window model.
     let model: AppModel
@@ -392,6 +406,8 @@ struct ExpandedMessageView: View {
     let message: ThreadMessage
     /// Collapses the message (a click on its From row); `nil` where it cannot collapse.
     var onCollapse: (() -> Void)?
+    /// The pane's appearance (light-only HTML goes on paper in the dark one).
+    @Environment(\.colorScheme) private var colorScheme: ColorScheme
 
     /// The message's parts.
     var body: some View {
@@ -418,9 +434,14 @@ struct ExpandedMessageView: View {
                         Task { await model.remoteContent(action, messageID: id, in: reader) }
                     }
                 }
-                FittedMessageBody(document: rendered.document, messageID: message.id, loader: reader.inlineImageLoader)
-                    // A new document (another message, or remote content loaded) starts a fresh layout.
-                    .id(BodyHeightCache.Key(messageID: message.id, document: rendered.document))
+                let onPaper: Bool = BodyPaper.usesPaper(
+                    appearance: colorScheme == .dark ? .dark : .light, needsLightPaper: rendered.needsLightPaper)
+                FittedMessageBody(
+                    document: rendered.document, messageID: message.id, loader: reader.inlineImageLoader, onPaper: onPaper
+                )
+                // A new document (another message, remote content loaded) or a
+                // switch to or from paper starts a fresh layout.
+                .id(BodyHeightCache.Key(messageID: message.id, document: rendered.document, onPaper: onPaper))
                 if let attachments = message.details?.attachments, !attachments.isEmpty {
                     AttachmentsRow(attachments: attachments, actions: AttachmentActions(model: model, messageID: message.id))
                 }

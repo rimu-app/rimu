@@ -7,22 +7,27 @@ public final class BodyHeightCache {
     /// The cache shared by the reading pane.
     public static let shared: BodyHeightCache = BodyHeightCache()
 
-    /// What a height belongs to: a message and the exact document shown
-    /// (loading remote content changes the document, and its height).
+    /// What a height belongs to: a message, the exact document shown
+    /// (loading remote content changes the document, and its height) and
+    /// whether it sits on the paper card (narrower, so a different height).
     public struct Key: Hashable, Sendable {
         /// The message.
         public let messageID: UInt64
         /// A hash of the rendered document.
         public let documentHash: Int
+        /// Whether the body is shown on the paper card.
+        public let onPaper: Bool
 
         /// Make a key.
         ///
         /// - Parameters:
         ///   - messageID: The message.
         ///   - document: The rendered document.
-        public init(messageID: UInt64, document: String) {
+        ///   - onPaper: Whether the body is shown on the paper card.
+        public init(messageID: UInt64, document: String, onPaper: Bool = false) {
             self.messageID = messageID
             self.documentHash = document.hashValue
+            self.onPaper = onPaper
         }
     }
 
@@ -109,7 +114,9 @@ public struct BodyLayout: Equatable, Sendable {
     }
 }
 
-/// A message body sized to its content without the layout jumping while it loads.
+/// A message body sized to its content without the layout jumping while it
+/// loads. On paper (`onPaper`) the web view renders with the light colour
+/// scheme inside the `BodyPaperCard`.
 struct FittedMessageBody: View {
     /// The sanitized HTML document.
     let document: String
@@ -117,6 +124,8 @@ struct FittedMessageBody: View {
     let messageID: UInt64
     /// Loads inline images.
     let loader: CIDSchemeHandler.Loader
+    /// Whether the body sits on the light paper card.
+    let onPaper: Bool
 
     /// The current layout.
     @State private var layout: BodyLayout
@@ -127,16 +136,27 @@ struct FittedMessageBody: View {
     ///   - document: The sanitized HTML document.
     ///   - messageID: The message.
     ///   - loader: Loads inline images.
-    init(document: String, messageID: UInt64, loader: @escaping CIDSchemeHandler.Loader) {
+    ///   - onPaper: Whether the body sits on the light paper card.
+    init(document: String, messageID: UInt64, loader: @escaping CIDSchemeHandler.Loader, onPaper: Bool = false) {
         self.document = document
         self.messageID = messageID
         self.loader = loader
-        let cached: CGFloat? = BodyHeightCache.shared.height(for: BodyHeightCache.Key(messageID: messageID, document: document))
+        self.onPaper = onPaper
+        let cached: CGFloat? = BodyHeightCache.shared.height(
+            for: BodyHeightCache.Key(messageID: messageID, document: document, onPaper: onPaper))
         _layout = State(initialValue: BodyLayout(cachedHeight: cached))
     }
 
-    /// The web view inside its reserved space; it takes its height once measured.
+    /// The web view inside its reserved space (on the paper card when
+    /// `onPaper`); it takes its height once measured.
     var body: some View {
+        BodyPaperCard(isOn: onPaper) {
+            fitted
+        }
+    }
+
+    /// The web view in its reserved space.
+    private var fitted: some View {
         ZStack(alignment: .top) {
             MessageWebView(
                 document: document,
@@ -144,9 +164,11 @@ struct FittedMessageBody: View {
                 loader: loader,
                 onContentHeight: { height in
                     if let measured: CGFloat = layout.report(height) {
-                        BodyHeightCache.shared.store(measured, for: BodyHeightCache.Key(messageID: messageID, document: document))
+                        BodyHeightCache.shared.store(
+                            measured, for: BodyHeightCache.Key(messageID: messageID, document: document, onPaper: onPaper))
                     }
-                }
+                },
+                lightScheme: onPaper
             )
             .frame(maxWidth: .infinity)
             // At 1 pt while measuring the web view shows nothing, so it needs no hiding.

@@ -23,6 +23,10 @@ struct MessageWebView: NSViewRepresentable {
     let loader: CIDSchemeHandler.Loader
     /// Receives the content height; `nil` for a view that scrolls by itself.
     var onContentHeight: (@MainActor (CGFloat) -> Void)?
+    /// Whether the page renders with the light colour scheme whatever the
+    /// app's appearance (a body on the paper card), so `prefers-color-scheme`
+    /// resolves to light and blocked-image placeholders use light tokens.
+    var lightScheme: Bool = false
 
     /// Create the coordinator holding the scheme handler and navigation guard.
     ///
@@ -32,7 +36,8 @@ struct MessageWebView: NSViewRepresentable {
         Coordinator(schemeHandler: CIDSchemeHandler(loader: loader), navigationGuard: NavigationGuard())
     }
 
-    /// Create the web view with the locked-down configuration.
+    /// Create the web view with the locked-down configuration, pinned to the
+    /// light appearance when `lightScheme` is set.
     ///
     /// - Parameter context: Carries the coordinator.
     /// - Returns: The web view.
@@ -44,19 +49,33 @@ struct MessageWebView: NSViewRepresentable {
         webView.allowsBackForwardNavigationGestures = false
         webView.allowsLinkPreview = false
         Self.makeTransparent(webView)
+        webView.appearance = Self.schemeAppearance(lightScheme: lightScheme)
         context.coordinator.attach(webView)
         return webView
     }
 
-    /// Load the document when it or the message changed.
+    /// Pin the colour scheme (`lightScheme`), and load the document when it
+    /// or the message changed.
     ///
     /// - Parameters:
     ///   - webView: The web view.
     ///   - context: Carries the coordinator.
     func updateNSView(_ webView: FittingWebView, context: Context) {
+        let appearance: NSAppearance? = Self.schemeAppearance(lightScheme: lightScheme)
+        if webView.appearance?.name != appearance?.name {
+            webView.appearance = appearance
+        }
         context.coordinator.onContentHeight = onContentHeight
         webView.passesScrollToParent = onContentHeight != nil
         context.coordinator.load(document: document, messageID: messageID, into: webView)
+    }
+
+    /// The appearance the web view is pinned to.
+    ///
+    /// - Parameter lightScheme: Whether the page must render light.
+    /// - Returns: Aqua for a light page, else `nil` to follow the window.
+    static func schemeAppearance(lightScheme: Bool) -> NSAppearance? {
+        lightScheme ? NSAppearance(named: .aqua) : nil
     }
 
     /// Stop the web view painting its own background, so mail without its own
