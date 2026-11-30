@@ -76,6 +76,36 @@ public struct ComposeDraft: Equatable, Sendable {
         ComposeDraft(accountID: account.id, markdown: signatureBlock(account.signature))
     }
 
+    /// A reply or forward prepared by the core, with the account's signature
+    /// placed above the quoted or forwarded text.
+    ///
+    /// The core's text starts with two empty lines (where the user types)
+    /// followed by the original; the signature block goes between them.
+    ///
+    /// - Parameters:
+    ///   - info: The core's reply or forward draft.
+    ///   - signature: The sending account's signature in Markdown; may be empty.
+    /// - Returns: The draft to open.
+    public static func answering(_ info: DraftInfo, signature: String) -> ComposeDraft {
+        var draft: ComposeDraft = ComposeDraft(info: info)
+        draft.markdown = withSignature(signatureBlock(signature), above: draft.markdown)
+        return draft
+    }
+
+    /// Put a signature block above the original text of a reply or forward.
+    ///
+    /// - Parameters:
+    ///   - block: The block from `signatureBlock(_:)`; empty for no signature.
+    ///   - text: The core's text: empty lines, then the original.
+    /// - Returns: The text with the block between the typing space and the original.
+    public static func withSignature(_ block: String, above text: String) -> String {
+        guard !block.isEmpty else {
+            return text
+        }
+        let original: Substring = text.drop(while: { $0.isNewline })
+        return original.isEmpty ? block : "\(block)\n\n\(original)"
+    }
+
     /// The text a signature adds to a new message: a blank line, a `-- ` line
     /// and the signature; empty when there is no signature.
     ///

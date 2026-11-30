@@ -119,7 +119,8 @@ final class ComposeTests: XCTestCase {
         XCTAssertEqual(reply.draft.cc, "")
         XCTAssertEqual(reply.draft.subject, "Re: Subject 2")
         XCTAssertEqual(reply.draft.inReplyTo, 2)
-        XCTAssertTrue(reply.draft.markdown.hasPrefix("\n\n> quoted 2"))
+        XCTAssertTrue(
+            reply.draft.markdown.hasPrefix("\n\n-- \nGleb\n\n> quoted 2"), "the signature sits above the quote: \(reply.draft.markdown)")
         XCTAssertEqual(reply.initialFocus, .body)
         model.compose.remove(reply.id)
 
@@ -127,6 +128,23 @@ final class ComposeTests: XCTestCase {
         let all: ComposeModel = try onlyDraft(model)
         XCTAssertEqual(all.draft.cc, "carl@example.com")
         XCTAssertEqual(service.mainThreadCalls, 0)
+    }
+
+    /// A reply and a forward carry the account's signature above the original.
+    func testReplyAndForwardCarryTheSignatureAboveTheOriginal() {
+        let block: String = ComposeDraft.signatureBlock("Gleb\nShide")
+        XCTAssertEqual(
+            ComposeDraft.withSignature(block, above: "\n\n> quoted"), "\n\n-- \nGleb\nShide\n\n> quoted",
+            "typing space, signature, then the quote")
+        XCTAssertEqual(ComposeDraft.withSignature("", above: "\n\n> quoted"), "\n\n> quoted", "no signature, no change")
+        XCTAssertEqual(ComposeDraft.withSignature(block, above: "\n\n"), block, "nothing quoted")
+
+        let info: DraftInfo = DraftInfo(
+            accountId: 1, to: ["anna@example.com"], cc: [], bcc: [], subject: "Fwd: Plan",
+            markdown: "\n\n---------- Forwarded message ----------\nSee the notes.\n", inReplyTo: nil, attachments: [])
+        let draft: ComposeDraft = ComposeDraft.answering(info, signature: " Gleb ")
+        XCTAssertEqual(draft.markdown, "\n\n-- \nGleb\n\n---------- Forwarded message ----------\nSee the notes.\n")
+        XCTAssertEqual(draft.subject, "Fwd: Plan")
     }
 
     /// Forward opens the core's forward draft: no recipients, the "Fwd:"

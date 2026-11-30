@@ -374,7 +374,9 @@ public final class ComposeModel: Identifiable {
         draft.markdown = markdown
     }
 
-    /// Switch the sending account; an untouched signature is swapped for the new account's.
+    /// Switch the sending account; an untouched signature is swapped for the
+    /// new account's (at the end of a new message, above the original in a
+    /// reply or forward).
     ///
     /// - Parameter accountID: The new account.
     public func setAccount(_ accountID: Int64) {
@@ -383,7 +385,11 @@ public final class ComposeModel: Identifiable {
         }
         let oldBlock: String = ComposeDraft.signatureBlock(account?.signature ?? "")
         let newBlock: String = ComposeDraft.signatureBlock(new.signature)
-        if draft.inReplyTo == nil, !oldBlock.isEmpty, draft.markdown.hasSuffix(oldBlock) {
+        if !oldBlock.isEmpty, draft.markdown.hasPrefix(oldBlock + "\n\n") {
+            // A reply or forward: the untouched signature sits above the original.
+            let original: String = String(draft.markdown.dropFirst(oldBlock.count).drop(while: { $0.isNewline }))
+            setMarkdown(newBlock.isEmpty ? "\n\n" + original : ComposeDraft.withSignature(newBlock, above: original))
+        } else if draft.inReplyTo == nil, !oldBlock.isEmpty, draft.markdown.hasSuffix(oldBlock) {
             setMarkdown(String(draft.markdown.dropLast(oldBlock.count)) + newBlock)
         } else if draft.inReplyTo == nil, oldBlock.isEmpty, !newBlock.isEmpty {
             setMarkdown(draft.markdown + newBlock)

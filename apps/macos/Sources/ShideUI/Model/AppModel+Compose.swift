@@ -42,10 +42,18 @@ extension AppModel {
         let service: MailService = self.service
         do {
             let info: DraftInfo = try await Background.run { try service.replyDraft(messageId: id, replyAll: all) }
-            openCompose(ComposeDraft(info: info), focus: .body)
+            openCompose(ComposeDraft.answering(info, signature: signature(of: info.accountId)), focus: .body)
         } catch {
             notice = "Could not start the reply: \(ErrorText.describe(error))"
         }
+    }
+
+    /// The signature of an account, for a reply or forward sent from it.
+    ///
+    /// - Parameter accountID: The account.
+    /// - Returns: Its signature in Markdown; empty when it has none or is unknown.
+    func signature(of accountID: Int64) -> String {
+        sidebar.accounts.first { $0.id == accountID }?.signature ?? ""
     }
 
     /// Reload the saved drafts list off the main thread; keeps the old list on failure.
@@ -178,7 +186,7 @@ extension AppModel {
         let service: MailService = self.service
         do {
             let info: DraftInfo = try await Background.run { try service.forwardDraft(messageId: id) }
-            openCompose(ComposeDraft(info: info), focus: .to)
+            openCompose(ComposeDraft.answering(info, signature: signature(of: info.accountId)), focus: .to)
         } catch {
             showErrorToast(.forwardNotStarted) { [weak self] in await self?.forward(id) }
         }
