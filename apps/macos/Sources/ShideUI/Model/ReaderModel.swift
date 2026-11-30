@@ -73,8 +73,19 @@ public enum ReaderState: Equatable, Sendable {
 public final class ReaderModel {
     /// What the pane shows.
     public private(set) var state: ReaderState = .empty
-    /// The message `n`/`p` move from and replies go to.
+    /// The thread's focused message: where `n`/`p` move from (and, once they
+    /// were used, where replies go). Opening focuses the first message the
+    /// opening rules expand.
     public private(set) var focusedID: UInt64?
+    /// Whether `n`/`p` moved the focus in this thread: the focused message
+    /// then shows its accent bar and replies go to it.
+    public private(set) var showsFocus: Bool = false
+    /// Bumped each time `n`/`p` moves the focus, so the view scrolls the
+    /// focused message's header into view.
+    public private(set) var focusMoves: Int = 0
+    /// The focused message when `n`/`p` expanded it on arrival: leaving it
+    /// with `n`/`p` collapses it again.
+    @ObservationIgnored private var expandedOnArrival: UInt64?
     /// Earlier messages folded into the "Older messages" row, oldest first;
     /// empty once unfolded (until the conversation opens again).
     public private(set) var foldedIDs: [UInt64] = []
@@ -131,9 +142,13 @@ public final class ReaderModel {
         state.messages.first { $0.id == focusedID }?.details
     }
 
-    /// The message replies go to: the newest expanded message.
+    /// The message replies go to: the focused one once `n`/`p` were used,
+    /// else the newest expanded message.
     public var replyTargetID: UInt64? {
-        state.messages.last { $0.isExpanded }?.id ?? state.row?.id
+        if showsFocus, let focusedID {
+            return focusedID
+        }
+        return state.messages.last { $0.isExpanded }?.id ?? state.row?.id
     }
 
     /// Open a list row: load its conversation (when `conversation` and it has
@@ -152,6 +167,8 @@ public final class ReaderModel {
     public func show(_ row: MessageRow, conversation: Bool, expanding target: UInt64? = nil) async -> [MessageRow] {
         state = .loading(row)
         focusedID = nil
+        showsFocus = false
+        expandedOnArrival = nil
         showsConversation = conversation
         var messages: [MessageRow] = [row]
         if conversation && (row.threadCount > 1 || target != nil) {
@@ -173,22 +190,36 @@ public final class ReaderModel {
             guard state.row?.id == row.id else {
                 return newlyExpanded
             }
-            newlyExpanded += await expand(id)
+            newlyExpanded += await open(id, focusing: false)
         }
         focusedID = plan.expanded.first
         return newlyExpanded
     }
 
-    /// Expand a message (rendering it if needed) and focus it.
+    /// Expand a message (a click on its row) and focus it. It then counts as
+    /// expanded by the user: `n`/`p` leaving it keep it expanded.
     ///
     /// - Parameter id: The message.
     /// - Returns: The message if it was newly expanded, else nothing.
     @discardableResult
     public func expand(_ id: UInt64) async -> [MessageRow] {
+        expandedOnArrival = nil
+        return await open(id, focusing: true)
+    }
+
+    /// Expand a message, rendering it if needed.
+    ///
+    /// - Parameters:
+    ///   - id: The message.
+    ///   - focusing: Whether the focus moves to it.
+    /// - Returns: The message if it was newly expanded, else nothing.
+    private func open(_ id: UInt64, focusing: Bool) async -> [MessageRow] {
         guard let index = state.messages.firstIndex(where: { $0.id == id }) else {
             return []
         }
-        focusedID = id
+        if focusing {
+            focusedID = id
+        }
         let wasExpanded: Bool = state.messages[index].isExpanded
         update(id) { $0.isExpanded = true }
         if case .notLoaded = state.messages[index].body {
@@ -207,6 +238,9 @@ public final class ReaderModel {
             return []
         }
         if message.isExpanded {
+            if expandedOnArrival == id {
+                expandedOnArrival = nil
+            }
             update(id) { $0.isExpanded = false }
             if focusedID == id {
                 focusedID = state.messages.last { $0.isExpanded }?.id
@@ -216,12 +250,15 @@ public final class ReaderModel {
         return await expand(id)
     }
 
-    /// Move the focus to the next or previous message of the thread (`n`/`p`),
-    /// expanding it; stops at the ends. Moving onto a folded message unfolds
-    /// the thread first.
+    /// Move the focus to the next or previous message of the thread (`n`/`p`);
+    /// at the ends nothing happens. Leaving puts the message back as it was
+    /// before `n`/`p` arrived: one they expanded collapses again. Arriving
+    /// expands a collapsed message (and remembers that); a folded one first
+    /// opens the "Older messages" row. After the first move the focused
+    /// message shows its bar and replies go to it.
     ///
     /// - Parameter delta: Steps; positive moves to newer messages.
-    /// - Returns: The message if it was newly expanded.
+    /// - Returns: The message if it was newly expanded (to be marked read).
     @discardableResult
     public func focus(by delta: Int) async -> [MessageRow] {
         let messages: [ThreadMessage] = state.messages
@@ -233,10 +270,18 @@ public final class ReaderModel {
         guard target != current || focusedID == nil else {
             return []
         }
-        if foldedIDs.contains(messages[target].id) {
+        if let left = focusedID, left == expandedOnArrival {
+            update(left) { $0.isExpanded = false }
+        }
+        let arriving: ThreadMessage = messages[target]
+        if foldedIDs.contains(arriving.id) {
             unfold()
         }
-        return await expand(messages[target].id)
+        let wasExpanded: Bool = state.messages.first { $0.id == arriving.id }?.isExpanded ?? false
+        expandedOnArrival = wasExpanded ? nil : arriving.id
+        showsFocus = true
+        focusMoves += 1
+        return await open(arriving.id, focusing: true)
     }
 
     /// Carry out a link of a message's remote content note, then render the
@@ -349,13 +394,15 @@ public final class ReaderModel {
         }
         if let focusedID, !merged.contains(where: { $0.id == focusedID }) {
             self.focusedID = merged.last { $0.isExpanded }?.id
+            expandedOnArrival = nil
         }
         let present: Set<UInt64> = Set(merged.map(\.id))
         foldedIDs = foldedIDs.filter(present.contains)
         state = .thread(row, merged)
         var expanded: [MessageRow] = []
         for id in arrivedUnread {
-            expanded += await expand(id)
+            // The focus stays where it is.
+            expanded += await open(id, focusing: false)
         }
         return expanded
     }
@@ -401,6 +448,8 @@ public final class ReaderModel {
     public func clear() {
         state = .empty
         focusedID = nil
+        showsFocus = false
+        expandedOnArrival = nil
         foldedIDs = []
     }
 

@@ -37,6 +37,10 @@ public struct ShideCommands: Commands {
                 item(command)
             }
         }
+        CommandGroup(before: .windowList) {
+            ActivityMenuItem()
+            Divider()
+        }
         CommandMenu("Mailbox") {
             ForEach(MailCommand.allCases.filter { $0.group == .navigation }, id: \.self) { command in
                 item(command)
@@ -94,5 +98,25 @@ struct SettingsMenuItem: View {
             openWindow(id: SettingsView.sceneID)
         }
         .keyboardShortcut(",", modifiers: .command)
+    }
+}
+
+/// Window › Show Activity (`⌥⌘0`): opens the Activity window, or brings it
+/// to the front, from any window of the app.
+struct ActivityMenuItem: View {
+    /// Opens windows by scene id.
+    @Environment(\.openWindow) private var openWindow: OpenWindowAction
+
+    /// The menu item.
+    var body: some View {
+        let command: MailCommand = .showActivity
+        let button = Button(command.menuTitle) {
+            openWindow(id: ActivityWindow.sceneID)
+        }
+        if let shortcut = command.menuShortcut {
+            button.keyboardShortcut(shortcut)
+        } else {
+            button
+        }
     }
 }

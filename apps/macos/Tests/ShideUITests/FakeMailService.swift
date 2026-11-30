@@ -39,6 +39,10 @@ final class FakeMailService: MailService, @unchecked Sendable {
     private var outboxEntries: [(account: Int64, entry: OutboxEntry)] = []
     /// The next outbox id.
     private var nextOutboxID: Int64 = 100
+    /// What `storageStats` returns.
+    private var stats: StorageStats = StorageStats(messages: 0, unindexed: 0, bytes: 0)
+    /// Summaries for the next sync, by account id (once).
+    private var syncSummaries: [Int64: SyncSummary] = [:]
 
     /// Attachment files by message id, in detail order.
     private var attachmentFiles: [UInt64: [AttachmentFile]] = [:]
@@ -518,7 +522,8 @@ final class FakeMailService: MailService, @unchecked Sendable {
             if let error = syncErrors.removeValue(forKey: accountId) {
                 throw error
             }
-            return SyncSummary(sent: 0, sendFailures: 0, newMessages: 0, actionsApplied: 0, actionsRejected: 0, indexed: 0)
+            return syncSummaries.removeValue(forKey: accountId)
+                ?? SyncSummary(sent: 0, sendFailures: 0, newMessages: 0, actionsApplied: 0, actionsRejected: 0, indexed: 0)
         }
     }
 
@@ -1025,6 +1030,29 @@ final class FakeMailService: MailService, @unchecked Sendable {
             signInDelay = delay
             googleAvailable = available
         }
+    }
+
+    /// See `MailService.storageStats()`.
+    ///
+    /// - Returns: The scripted statistics (all zero unless set).
+    func storageStats() throws -> StorageStats {
+        record("storageStats") { stats }
+    }
+
+    /// Set what `storageStats` returns.
+    ///
+    /// - Parameter stats: The statistics.
+    func setStorageStats(_ stats: StorageStats) {
+        locked { self.stats = stats }
+    }
+
+    /// Set the summary the next `sync` of an account returns.
+    ///
+    /// - Parameters:
+    ///   - summary: The summary.
+    ///   - accountID: The account.
+    func setSyncSummary(_ summary: SyncSummary, for accountID: Int64) {
+        locked { syncSummaries[accountID] = summary }
     }
 
     /// See `MailService.latestMessageId()`.

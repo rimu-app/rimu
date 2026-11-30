@@ -407,4 +407,11 @@ public protocol MailService: AnyObject, Sendable {
     /// - Returns: The rows, each naming its mailbox.
     /// - Throws: `ShideError` when the store fails.
     func inboxMessagesAfter(accountId: Int64, afterMessageId: UInt64, limit: UInt32) throws -> [MessageRow]
+
+    /// How much mail is kept on this Mac: message counts and the size on disk
+    /// of the store and the search index. Walks the data directory.
+    ///
+    /// - Returns: The statistics.
+    /// - Throws: `ShideError` when the store fails.
+    func storageStats() throws -> StorageStats
 }

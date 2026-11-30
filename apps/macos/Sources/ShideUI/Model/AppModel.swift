@@ -53,6 +53,10 @@ public final class AppModel {
     public let palette: PaletteModel
     /// The account being added or fixed, while the onboarding window is open.
     public internal(set) var onboarding: OnboardingModel?
+    /// Bumped each time the Activity window should open or come to the front.
+    public internal(set) var activityWindowRequest: Int = 0
+    /// The Activity log.
+    public let activity: ActivityLog
     /// Set when the view should open the onboarding window; cleared by `onboardingWindowOpened()`.
     public internal(set) var wantsOnboardingWindow: Bool = false
     /// The first sync of a newly added account, for the banner and the "ready" state.
@@ -139,6 +143,7 @@ public final class AppModel {
     ///   - openFile: Opens a file with its default app.
     ///   - progressRefreshInterval: Least time between refreshes driven by sync progress.
     ///   - environment: Preferences, dock and notifications (inert unless the app passes `.live()`).
+    ///   - activityStorage: Where the Activity log is kept (memory unless the app passes a file).
     public init(
         service: MailService,
         secrets: SecretStore,
@@ -152,8 +157,10 @@ public final class AppModel {
         attachmentSession: AttachmentSession = .shared,
         openFile: @escaping @MainActor (URL) -> Void = { NSWorkspace.shared.open($0) },
         progressRefreshInterval: Duration = .seconds(1),
-        environment: AppEnvironment = .inert()
+        environment: AppEnvironment = .inert(),
+        activityStorage: ActivityLogStorage = MemoryActivityLogStorage()
     ) {
+        self.activity = ActivityLog(storage: activityStorage)
         self.progressRefreshInterval = progressRefreshInterval
         self.environment = environment
         self.notificationSettings = NotificationSettings(store: environment.preferences)
@@ -183,6 +190,7 @@ public final class AppModel {
         self.notifier = NewMailNotifier(
             service: service, settings: notificationSettings, poster: environment.notifications)
         sidebar.onLoaded = { [weak self] smart in self?.refreshBadge(smart: smart) }
+        sync.onAccountSynced = { [weak self] report in await self?.logSync(report) }
         // One toast at a time: a new undo offer replaces an error toast.
         undo.onPresent = { [weak self] in self?.clearErrorToast() }
         environment.notifications.setResponseHandler { [weak self] action, target in
@@ -207,6 +215,7 @@ public final class AppModel {
 
     /// Load the initial state, sync once, and sync again every five minutes.
     public func start() async {
+        await activity.load()
         await installObserver()
         await loadInitialState()
         sync.startSchedule(every: Self.syncInterval) { [weak self] in
@@ -355,13 +364,13 @@ public final class AppModel {
             await step(by: -1)
         case .archive:
             await move(
-                label: "Archived",
+                .archive, label: "Archived",
                 message: { service, mailbox, message in try service.archive(mailboxId: mailbox, messageId: message) },
                 thread: { service, mailbox, thread in try service.archiveThread(mailboxId: mailbox, threadId: thread) }
             )
         case .trash:
             await move(
-                label: "Moved to Trash",
+                .trash, label: "Moved to Trash",
                 message: { service, mailbox, message in try service.trash(mailboxId: mailbox, messageId: message) },
                 thread: { service, mailbox, thread in try service.trashThread(mailboxId: mailbox, threadId: thread) }
             )
@@ -412,6 +421,8 @@ public final class AppModel {
             await openSelectedConversation()
         case .goToInbox:
             await goToInbox()
+        case .showActivity:
+            activityWindowRequest += 1
         }
     }
 
@@ -425,7 +436,7 @@ public final class AppModel {
             return true
         case .next, .previous, .focusSearch, .clearSearch, .undo, .sync, .compose, .reply, .replyAll, .forward,
             .nextInThread, .previousInThread, .openCommandPalette, .addAccount, .openInNewTab, .closeTab,
-            .openConversation, .goToInbox:
+            .openConversation, .goToInbox, .showActivity:
             return false
         }
     }
@@ -491,6 +502,8 @@ public final class AppModel {
             return list.rows.isEmpty ? "The list is empty" : nil
         case .goToInbox:
             return sidebar.accounts.isEmpty ? "Add an account first" : nil
+        case .showActivity:
+            return nil
         }
     }
 
@@ -631,11 +644,15 @@ public final class AppModel {
     /// for all its messages), the single message in search results. The row
     /// leaves the list and the next row opens.
     ///
+    /// The move is logged in Activity with the time the call took.
+    ///
     /// - Parameters:
+    ///   - kind: Archive or trash, for the Activity log.
     ///   - label: The undo bar label.
     ///   - message: The per-message bridge call (service, mailbox, message) to an action id.
     ///   - thread: The per-thread bridge call (service, mailbox, thread) to action ids.
     private func move(
+        _ kind: ActivityMove,
         label: String,
         message: @escaping @Sendable (MailService, Int64, UInt64) throws -> Int64,
         thread: @escaping @Sendable (MailService, Int64, Int64) throws -> [Int64]
@@ -648,12 +665,14 @@ public final class AppModel {
         let threadID: Int64 = row.threadId
         let wholeThread: Bool = actsOnWholeThread
         let tab: MailTab? = tabs.active
+        let started: ContinuousClock.Instant = ContinuousClock.now
         do {
             let actions: UndoOffer.Actions = try await Background.run {
                 wholeThread
                     ? .group(try thread(service, mailbox, threadID))
                     : .single(try message(service, mailbox, id))
             }
+            logMove(kind, conversation: wholeThread, mailboxID: mailbox, duration: ContinuousClock.now - started)
             if let tab {
                 // A mail tab's message is gone from its mailbox: close the tab
                 // and refresh the mailbox tab, whose list may show it.

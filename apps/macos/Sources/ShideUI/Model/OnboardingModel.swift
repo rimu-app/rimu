@@ -93,6 +93,8 @@ public final class OnboardingModel {
     @ObservationIgnored private let secrets: SecretStore
     /// Called after the account was added (or its password fixed), with its id.
     @ObservationIgnored var onAdded: (@MainActor (Int64) async -> Void)?
+    /// How long the last successful sign-in check took (the Activity log's "Signed in").
+    @ObservationIgnored public private(set) var checkDuration: Duration?
     /// The pending server guess; exposed so tests can await it.
     @ObservationIgnored public private(set) var guessTask: Task<Void, Never>?
     /// The pending availability check; exposed so tests can await it.
@@ -296,8 +298,10 @@ public final class OnboardingModel {
         let service: MailService = self.service
         let secrets: SecretStore = self.secrets
         phase = .checking
+        let started: ContinuousClock.Instant = ContinuousClock.now
         do {
             try await Background.run { try service.checkLogin(servers: servers, email: address, secret: secret, auth: auth) }
+            checkDuration = ContinuousClock.now - started
         } catch {
             phase = .failed(OnboardingError.classify(error, auth: auth))
             return nil

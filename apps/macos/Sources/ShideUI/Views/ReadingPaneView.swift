@@ -7,7 +7,9 @@ import SwiftUI
 /// then the conversation in a card (radius 10, border/subtle): earlier
 /// messages as one-line rows, expanded ones with their From row, remote
 /// content note, body and attachments; then the reply buttons. Each expanded
-/// body hugs its measured height and the pane scrolls as one document.
+/// body hugs its measured height and the pane scrolls as one document. Once
+/// `n`/`p` moved the focus, the focused message has a 2 pt accent bar on its
+/// left edge and its header is scrolled into view.
 struct ReadingPaneView: View {
     /// The side padding of the mailbox tab's pane.
     static let mailboxSidePadding: CGFloat = 40
@@ -62,7 +64,9 @@ struct ReadingPaneView: View {
                     }
                 }
                 ForEach(Array(messages.enumerated()), id: \.element.id) { index, message in
-                    Group {
+                    // One container per message: a `Group` would give the zero-height
+                    // anchor its own separator line (seen above the first message).
+                    VStack(alignment: .leading, spacing: 0) {
                         if message.id == anchorID {
                             // Where the first expanded message starts, to keep it in place on unfold.
                             Color.clear.frame(height: 0)
@@ -82,6 +86,19 @@ struct ReadingPaneView: View {
                                 let id: UInt64 = message.id
                                 Task { await model.expandMessage(id) }
                             }
+                        }
+                    }
+                    .background(alignment: .top) {
+                        // The header area n/p scroll into view on arrival.
+                        Color.clear.frame(height: Self.headerScrollHeight).id(Self.messageScrollID(message.id))
+                    }
+                    .overlay(alignment: .leading) {
+                        // Figma 141:12637: a 2 pt accent/default bar on the focused message's
+                        // left edge, full height, once n/p were used in this thread.
+                        if reader.showsFocus && reader.focusedID == message.id {
+                            FocusBar(
+                                top: index == 0 && reader.foldedIDs.isEmpty ? Self.cardRadius : 0,
+                                bottom: index == messages.count - 1 ? Self.cardRadius : 0)
                         }
                     }
                     .overlay(alignment: .bottom) {
@@ -118,7 +135,8 @@ struct ReadingPaneView: View {
                     // Not clipped: the web views inside must not sit under a clip
                     // shape. The "Older messages" row rounds its own top corners.
                     .overlay(
-                        RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Palette.borderSubtle, lineWidth: 1)
+                        RoundedRectangle(cornerRadius: Self.cardRadius, style: .continuous)
+                            .strokeBorder(Palette.borderSubtle, lineWidth: 1)
                     )
                     ReplyActionsBar(model: model)
                         .padding(.top, 16)
@@ -134,6 +152,15 @@ struct ReadingPaneView: View {
             })
             .onPreferenceChange(AnchorOffsetKey.self) { anchorOffset = $0 }
             .onPreferenceChange(ViewportHeightKey.self) { viewportHeight = $0 }
+            .onChange(of: reader.focusMoves) { _, _ in
+                guard let id = reader.focusedID else {
+                    return
+                }
+                // After the arriving message is laid out, bring its header into view.
+                DispatchQueue.main.async {
+                    proxy.scrollTo(Self.messageScrollID(id), anchor: nil)
+                }
+            }
             .onChange(of: pendingAnchor) { _, fraction in
                 guard let fraction else {
                     return
@@ -158,10 +185,47 @@ struct ReadingPaneView: View {
         reader.unfold()
     }
 
+    /// The corner radius of the conversation card.
+    static let cardRadius: CGFloat = 10
+
+    /// The height of a message's top that `n`/`p` keep visible (its From row with padding).
+    static let headerScrollHeight: CGFloat = 56
+
+    /// The scroll id of a message's header area.
+    ///
+    /// - Parameter id: The message.
+    /// - Returns: The id.
+    static func messageScrollID(_ id: UInt64) -> String {
+        "reading-pane.message.\(id)"
+    }
+
     /// The scroll id of the marker at the top of the first expanded message.
     static let anchorScrollID: String = "reading-pane.anchor"
     /// The coordinate space of the scroll view's visible area.
     static let viewportSpace: String = "reading-pane.viewport"
+}
+
+/// The focused message's 2 pt accent/default bar on its left edge, full
+/// height; at the card's first or last message it follows the card's corner.
+struct FocusBar: View {
+    /// The card radius at the message's top-left corner (0 inside the card).
+    let top: CGFloat
+    /// The card radius at the message's bottom-left corner (0 inside the card).
+    let bottom: CGFloat
+
+    /// The bar.
+    var body: some View {
+        UnevenRoundedRectangle(
+            topLeadingRadius: top, bottomLeadingRadius: bottom, bottomTrailingRadius: 0, topTrailingRadius: 0,
+            style: .continuous
+        )
+        .fill(Palette.accent)
+        .mask(alignment: .leading) {
+            Rectangle().frame(width: 2)
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
 }
 
 /// The top of the first expanded message in the reading pane's visible area.

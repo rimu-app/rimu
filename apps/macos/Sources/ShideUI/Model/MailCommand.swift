@@ -51,6 +51,8 @@ public enum MailCommand: CaseIterable, Equatable, Sendable {
     case openConversation
     /// Show All inboxes in the mailbox tab (`g` then `i`).
     case goToInbox
+    /// Open the Activity window, or bring it to the front (`Option+Cmd+0`).
+    case showActivity
 
     /// The shortcut as shown to the user.
     public var shortcutLabel: String {
@@ -78,6 +80,7 @@ public enum MailCommand: CaseIterable, Equatable, Sendable {
         case .closeTab: return "⌘W"
         case .openConversation: return "O"
         case .goToInbox: return "G I"
+        case .showActivity: return "⌥⌘0"
         }
     }
 }

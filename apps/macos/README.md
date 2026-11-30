@@ -115,6 +115,35 @@ the banner says "Paused · will continue" with the counts kept; the next sync
 continues where it stopped. Imported mail never notifies: after a first or
 large sync the account's notification mark moves to the latest stored message.
 
+### Activity
+
+Window › Show Activity (`⌥⌘0`, from any window; it comes to the front when
+already open), the palette's "Show Activity", or a click on the sync status
+line at the bottom of the sidebar (its "Fix" link keeps its own action) opens
+the Activity window: what mailbox work is running, what finished and what
+failed. Filters: All, Running (only the RUNNING section) and Errors (only
+errors, with their count on the segment), and one account or all. RUNNING
+lists downloads in flight ("Downloading messages", "18,204 downloaded ·
+194,676 remaining") and, while the window is open during a sync, indexing of
+the account being synced (sampled from the store every three seconds). The
+log, newest first under one header per day, records what the app observes:
+each account's sync call ("Synced" · "2 new · 0.4 s", "Sent 1 message",
+"Indexed 1,000 messages", "Couldn't send 2 messages", or the failure in the
+status line's words), new inbox mail from live updates, a dropped live
+connection or refused sign-in, archive and move to Trash with the time the
+call took, and "Signed in" after onboarding's sign-in check. An error row's
+"Details" shows the account and the raw server message, with "Fix" for a
+refused sign-in and "Copy details". "Copy log" copies what is shown as plain
+text; "Export log…" saves the whole log as a text file. The footer shows the
+store's message count and size (`storageStats`, read when the window opens
+and after each sync round). The log is kept as JSON Lines in
+`<data dir>/activity.log` for seven days; it holds no message bodies,
+subjects, correspondents' addresses, passwords or tokens (an error keeps the
+server's message as its detail). `SHIDE_SNAPSHOT_ACTIVITY=1` opens the window
+in a snapshot run; `SHIDE_SNAPSHOT_ACTIVITY_SAMPLE=all` (or `errors`,
+`running`, `idle`, `empty`) first fills the log, in memory only, with the
+Figma frame's example rows.
+
 ### Notifications and the dock
 
 The dock shows the unread count of All inboxes (hidden at zero, "999+" above
@@ -331,10 +360,19 @@ but the last of them fold into an "Older messages" row ("N earlier
 messages", the senders' avatars and the date range); a click or Return
 shows them in place, keeping the expanded message where it was, until the
 conversation opens again. Clicking a row expands it (its body renders then);
-clicking an expanded message's header collapses it. `n` and `p` move between the
-messages, expanding them (onto a folded message they unfold first). Only messages that get expanded are marked read;
-the list row reads as read once all of them are. Each expanded message has
-its own reply button; `r` and `a` reply to the newest expanded one.
+clicking an expanded message's header collapses it. Each open conversation
+has one focused message, at first the one the opening rules expanded. `n` and
+`p` move the focus to the next or previous message (nothing at the ends): a
+collapsed message expands on arrival and its header scrolls into view, and
+collapses again when `n`/`p` leave it, so `p` then `n` restores the view; a
+message that was already expanded (or that a click expanded) stays expanded.
+`p` onto the "Older messages" row opens it and focuses its last message.
+After the first `n`/`p` the focused message shows a 2 pt accent bar on its
+left edge. Only messages that get expanded are marked read; the list row
+reads as read once all of them are. Each expanded message has its own reply
+button; `r`, `a`, `f` and the Reply / Reply all / Forward buttons under the
+conversation act on the newest expanded message, or on the focused one once
+`n`/`p` were used.
 
 `e`, `#`, `Shift+I` and `Shift+U` act on the whole conversation in the
 mailbox you are in (`archiveThread`, `trashThread`, `setThreadRead`), with
@@ -445,6 +483,7 @@ Esc or `Cmd+W` closes a compose window, keeping the draft.
 | `z` / `Cmd+Z` | Undo the last action (for five seconds) |
 | `Cmd+R` | Sync now |
 | `Cmd+K` | Command palette |
+| `Option+Cmd+0` | Activity window |
 
 Opening a conversation marks the messages it expands as read. Single-key shortcuts only act in the main
 window and are off while a text field or the compose editor has focus. Actions

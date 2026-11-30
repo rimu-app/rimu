@@ -18,6 +18,10 @@ import WebKit
 /// `SHIDE_SNAPSHOT_TABS_MENU=1` opens the All tabs menu after the keys.
 /// `SHIDE_SNAPSHOT_ALWAYS_SENDER=<address>` stores an always-load rule for
 /// that sender in the data directory first (use it on a copy only).
+/// `SHIDE_SNAPSHOT_ACTIVITY=1` opens the Activity window after the keys;
+/// `SHIDE_SNAPSHOT_ACTIVITY_SAMPLE=all` (or `errors`, `running`, `idle`,
+/// `empty`) first fills the log, in memory only, with the Figma frame's
+/// example rows for that state.
 @MainActor
 public enum DevSnapshot {
     /// Seconds to wait for launch, sync and rendering before each picture.
@@ -63,6 +67,12 @@ public enum DevSnapshot {
             if environment["SHIDE_SNAPSHOT_TABS_MENU"] == "1" {
                 model?.tabs.openMenu()
             }
+            if let model, let sample = activitySample(environment: environment) {
+                ActivitySnapshotSample.apply(sample, to: model)
+            }
+            if environment["SHIDE_SNAPSHOT_ACTIVITY"] == "1" {
+                await model?.perform(.showActivity)
+            }
             try? await Task.sleep(for: .seconds(settleSeconds))
             saveWindow(to: directory.appendingPathComponent("2-after-keys.png"))
             await saveWebView(to: directory.appendingPathComponent("3-message-body.png"))
@@ -75,6 +85,16 @@ public enum DevSnapshot {
                 MainActor.assumeIsolated { NSApp.terminate(nil) }
             }
         }
+    }
+
+    /// The sample state `SHIDE_SNAPSHOT_ACTIVITY_SAMPLE` asks for, if any.
+    ///
+    /// - Parameter environment: The process environment.
+    /// - Returns: The state, or `nil` when unset or unknown.
+    public static func activitySample(
+        environment: [String: String] = ProcessInfo.processInfo.environment
+    ) -> ActivitySnapshotSample.State? {
+        environment["SHIDE_SNAPSHOT_ACTIVITY_SAMPLE"].flatMap(ActivitySnapshotSample.State.init(name:))
     }
 
     /// Open the Settings window through the app menu's "Settings…" item (⌘,).

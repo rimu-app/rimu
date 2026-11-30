@@ -355,6 +355,13 @@ public final class ShideMailService: MailService {
         core.stopPush(accountId: accountId)
     }
 
+    /// Forwards to `Shide.storageStats()`.
+    ///
+    /// - Returns: The statistics.
+    public func storageStats() throws -> StorageStats {
+        try core.storageStats()
+    }
+
     /// Forwards to `Shide.latestMessageId()`.
     ///
     /// - Returns: The highest stored message id.

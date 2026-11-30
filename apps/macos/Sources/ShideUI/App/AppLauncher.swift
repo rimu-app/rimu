@@ -46,10 +46,16 @@ public final class AppLauncher {
             let service: ShideMailService = try await Background.run {
                 try ShideMailService.open(dataDirectory: directory.url, semantic: semantic)
             }
+            // A snapshot with sample activity keeps the log in memory, so the
+            // samples never reach the data directory's activity.log.
+            let activityStorage: ActivityLogStorage =
+                DevSnapshot.activitySample() == nil
+                ? FileActivityLogStorage(directory: directory.url) : MemoryActivityLogStorage()
             let model: AppModel = AppModel(
                 service: service,
                 secrets: SecretStore(dataDirectory: directory.url),
-                environment: .live()
+                environment: .live(),
+                activityStorage: activityStorage
             )
             state = .ready(model)
             DevSnapshot.model = model

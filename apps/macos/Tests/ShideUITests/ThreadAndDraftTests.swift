@@ -152,7 +152,7 @@ final class ThreadAndDraftTests: XCTestCase {
         await model.expandMessage(1)
         XCTAssertEqual(service.message(1)?.isRead, true)
         XCTAssertEqual(model.list.selectedRow?.isRead, true, "the row is read once all messages are")
-        XCTAssertEqual(model.reader.replyTargetID, 1, "replies go to the newest expanded message")
+        XCTAssertEqual(model.reader.replyTargetID, 1, "replies go to the focused message (a click moved it)")
 
         await model.perform(.nextInThread)
         XCTAssertEqual(model.reader.focusedID, 1, "n stops at the newest")
@@ -163,7 +163,7 @@ final class ThreadAndDraftTests: XCTestCase {
 
         await model.toggleMessage(1)
         XCTAssertEqual(model.reader.state.messages.map(\.isExpanded), [true, true, false])
-        XCTAssertEqual(model.reader.replyTargetID, 2)
+        XCTAssertEqual(model.reader.replyTargetID, 3, "after n/p, replies go to the focused message")
         XCTAssertEqual(service.mainThreadCalls, setUpCalls, "the model kept the bridge off the main thread")
     }
 

@@ -41,7 +41,8 @@ struct SidebarView: View {
                 signInAccount: signInFailedAccount.map(AccountText.name(of:)),
                 onFixSignIn: signInFailedAccount.map { account in
                     { model.beginSignInFix(for: account.id) }
-                }
+                },
+                onOpenActivity: { Task { await model.perform(.showActivity) } }
             )
         }
         .padding(.horizontal, 8)

@@ -36,6 +36,7 @@ extension AppModel {
     public func handle(_ event: CoreEvent) async {
         let reconnected: Bool = Self.isReconnect(event, states: push.states)
         push.record(event)
+        logEvent(event)
         switch event {
         case .mailChanged(let accountID, let newMessages):
             await refreshLive()
@@ -196,6 +197,9 @@ extension AppModel {
         await sidebar.load()
         guard let account = sidebar.accounts.first(where: { $0.id == accountID }) else {
             return
+        }
+        if let duration = onboarding?.checkDuration {
+            logSignedIn(accountID, duration: duration)
         }
         if !fixed {
             let name: String = account.displayName.isEmpty ? account.email : account.displayName

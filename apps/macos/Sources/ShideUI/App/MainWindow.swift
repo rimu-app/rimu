@@ -106,6 +106,10 @@ public struct MainWindow: View {
             openPendingComposeWindows()
         }
         .onAppear(perform: openPendingComposeWindows)
+        .onChange(of: model.activityWindowRequest) { _, _ in
+            // Opens the Activity window, or brings it to the front.
+            openWindow(id: ActivityWindow.sceneID)
+        }
         .onChange(of: model.wantsOnboardingWindow) { _, wants in
             if wants {
                 openWindow(id: OnboardingWindow.sceneID)

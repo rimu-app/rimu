@@ -6,6 +6,9 @@ import SwiftUI
 /// waiting or failed. A refused sign-in replaces the sync row with the
 /// Figma "Sidebar status line" (States board): a status/danger dot,
 /// "<Account> · sign-in expired" and a "Fix" link; one problem, one line.
+/// The sync or sign-in row opens Activity (Figma "Activity · entry points"):
+/// under the pointer and while pressed it gets bg/hover (radius 6) and
+/// text/secondary text; the sign-in row's "Fix" keeps its own action.
 struct StatusLine: View {
     /// The sync status.
     let status: SyncStatus
@@ -23,15 +26,17 @@ struct StatusLine: View {
     var signInAccount: String?
     /// Starts signing in again for that account.
     var onFixSignIn: (() -> Void)?
+    /// Opens the Activity window.
+    var onOpenActivity: (() -> Void)?
 
     /// Aurora line, sync or sign-in row, live-update row and outbox row.
     var body: some View {
         VStack(alignment: .leading, spacing: 1) {
             AuroraLine()
             if let signInAccount, let onFixSignIn {
-                signInRow(account: signInAccount, fix: onFixSignIn)
+                opensActivity(signInRow(account: signInAccount, fix: onFixSignIn))
             } else {
-                row(dot: dotColor, text: statusText ?? status.text, color: Palette.textTertiary)
+                opensActivity(row(dot: dotColor, text: statusText ?? status.text, color: Palette.textTertiary))
                     .help(statusText ?? status.text)
             }
             if let pushStatus = separatePushStatus {
@@ -54,6 +59,20 @@ struct StatusLine: View {
             }
         }
         .accessibilityElement(children: .combine)
+    }
+
+    /// Make a row open Activity when clicked, with the hover and pressed look.
+    /// Buttons inside the row (the sign-in "Fix") keep their own action.
+    ///
+    /// - Parameter row: The row.
+    /// - Returns: The clickable row, or the row as is without an action.
+    @ViewBuilder
+    private func opensActivity(_ row: some View) -> some View {
+        if let onOpenActivity {
+            StatusLineActivityRow(action: onOpenActivity) { row }
+        } else {
+            row
+        }
     }
 
     /// The live-update line, unless it would repeat another line.
@@ -101,10 +120,7 @@ struct StatusLine: View {
             Circle()
                 .fill(Palette.danger)
                 .frame(width: 6, height: 6)
-            Text(Self.signInText(account: account))
-                .font(Typography.caption)
-                .tracking(Typography.captionTracking)
-                .foregroundStyle(Palette.textTertiary)
+            StatusRowText(text: Self.signInText(account: account), color: Palette.textTertiary)
                 .lineLimit(1)
                 .truncationMode(.tail)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -133,10 +149,7 @@ struct StatusLine: View {
             Circle()
                 .fill(dot)
                 .frame(width: 6, height: 6)
-            Text(text)
-                .font(Typography.caption)
-                .tracking(Typography.captionTracking)
-                .foregroundStyle(color)
+            StatusRowText(text: text, color: color)
                 .lineLimit(1)
                 .truncationMode(.tail)
             Spacer(minLength: 0)
@@ -161,5 +174,75 @@ struct StatusLine: View {
                 return Palette.danger
             }
         }
+    }
+}
+
+/// Whether a status row is under the pointer or pressed (its text turns text/secondary).
+private struct StatusRowHighlightKey: EnvironmentKey {
+    /// Not highlighted by default.
+    static let defaultValue: Bool = false
+}
+
+extension EnvironmentValues {
+    /// Whether the enclosing status row is under the pointer or pressed.
+    var statusRowHighlighted: Bool {
+        get { self[StatusRowHighlightKey.self] }
+        set { self[StatusRowHighlightKey.self] = newValue }
+    }
+}
+
+/// A status row's Caption text: its own colour, text/secondary while the row
+/// is highlighted.
+struct StatusRowText: View {
+    /// The text.
+    let text: String
+    /// The colour when not highlighted.
+    let color: Color
+    /// Whether the row is under the pointer or pressed.
+    @Environment(\.statusRowHighlighted) private var highlighted: Bool
+
+    /// The text.
+    var body: some View {
+        Text(text)
+            .font(Typography.caption)
+            .tracking(Typography.captionTracking)
+            .foregroundStyle(highlighted ? Palette.textSecondary : color)
+    }
+}
+
+/// A status row that opens Activity: the whole row is the click target;
+/// under the pointer and while pressed it gets bg/hover, radius 6.
+struct StatusLineActivityRow<Content: View>: View {
+    /// Opens Activity.
+    let action: () -> Void
+    /// The row.
+    @ViewBuilder let content: () -> Content
+    /// Whether the pointer is over the row.
+    @State private var hovering: Bool = false
+    /// Whether the row is pressed.
+    @State private var pressed: Bool = false
+
+    /// The row with its click target.
+    var body: some View {
+        content()
+            .environment(\.statusRowHighlighted, hovering || pressed)
+            .background(
+                hovering || pressed ? Palette.hover : Color.clear,
+                in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+            )
+            .contentShape(Rectangle())
+            .onHover { hovering = $0 }
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { _ in pressed = true }
+                    .onEnded { value in
+                        pressed = false
+                        if abs(value.translation.width) < 4 && abs(value.translation.height) < 4 {
+                            action()
+                        }
+                    }
+            )
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction { action() }
     }
 }
