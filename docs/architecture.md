@@ -239,7 +239,7 @@ with `include_str!`) is converted from Trocker's open-tracker list
 and never runs it: 20 vendors, 79 patterns. Only open trackers (images) are
 taken; Trocker's click-tracker list is not used, because Shide never unwraps
 redirects. Trocker's vendor codes are replaced by display names; two codes
-whose vendor is unknown are named "Unidentified tracker (Trocker code ...)".
+whose vendor is unknown are named by their host.
 
 The list in use is held by `SharedTrackerList` (in the core, passed to
 `render_html` through `ContentPolicy`), parsed once: the bundled list, or the
