@@ -145,8 +145,13 @@ write transaction returns a change set that becomes a UI change event.
 - Query language, expansion weights, RRF and snippets follow the earlier search tool the code was ported from.
 - Ranking by relevance has two strict groups: keyword hits (anything the
   keyword query matches, including typo expansions, also when found by
-  meaning too) before meaning-only hits, with the RRF order kept inside
-  each group. A semantic candidate missing from the keyword top list is
+  meaning too) before meaning-only hits. Keyword hits keep the keyword
+  (BM25) order: being found by meaning too does not move a hit, because
+  that depends on which messages have been embedded so far and lifted an
+  older copy over an identical newer one while mail was still being
+  indexed. Among keyword scores within 10% of the best score of a run the
+  newer message comes first (`prefer_recent_among_near_ties`).
+  Meaning-only hits are ordered by similarity. A semantic candidate missing from the keyword top list is
   checked against the keyword query, so it is never mislabelled
   meaning-only. The keyword depth of a relevance search is fixed (2000) and
   independent of the offset, so pages are stable across the group boundary.

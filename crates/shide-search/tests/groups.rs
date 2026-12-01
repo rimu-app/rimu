@@ -238,3 +238,26 @@ fn no_corrections_without_the_keyword_retriever() {
     assert!(fx.search("invoce", SearchMode::Semantic, SortOrder::Relevance, 100, 0).corrections.is_empty());
     assert!(fx.search("before:2030", SearchMode::Hybrid, SortOrder::Relevance, 100, 0).corrections.is_empty());
 }
+
+/// Two near-identical messages: the newer one is first by relevance even
+/// when only the older one has been embedded so far (mail still being
+/// indexed), which used to lift the older one through the meaning ranking.
+#[test]
+fn the_newer_of_two_alike_messages_wins_whatever_has_been_embedded() {
+    let body = "Your application is ready for collection of passport: VFS E-ICR counter.";
+    let mut docs = vec![
+        msg(1, "VFS Global Notification", body),
+        msg(2, "VFS Global Notification", body),
+        msg(3, "VFS Global Notification", body),
+    ];
+    for id in 10..40 {
+        docs.push(msg(id, "Weekly notes", "Nothing about visas, only a passing mention of the vfs office."));
+    }
+    let mut fx = Fixture::new(&docs);
+    // The two newer copies are not embedded yet.
+    fx.store.remove(2).unwrap();
+    fx.store.remove(3).unwrap();
+    let hits = fx.all("vfs").hits;
+    assert_eq!(&ids(&hits)[..3], &[3, 2, 1], "newest first among the equal matches");
+    assert!(hits.iter().take(3).all(|h| !h.is_meaning_only()));
+}

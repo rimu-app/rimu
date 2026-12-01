@@ -45,3 +45,21 @@ fn semantic_candidates_beyond_the_keyword_list_are_keyword_hits() {
     assert!(!res.hits[0].is_meaning_only());
     assert_eq!(res.hits[0].matched.len(), 2);
 }
+
+/// Near ties are found from the best score of a run, not on a fixed grid:
+/// two scores 3% apart are one run wherever they fall, and the newer wins.
+#[test]
+fn near_ties_do_not_depend_on_where_the_scores_fall() {
+    let addr = DocAddress::new(0, 0);
+    // (id, score, date): 1 and 2 are 3% apart, 3 is clearly worse, 4 and 5 tie exactly.
+    let mut hits: Vec<Retrieved> =
+        vec![(1, addr, 2.10, 100), (2, addr, 2.04, 900), (3, addr, 1.50, 999), (4, addr, 1.0, 5), (5, addr, 1.0, 7)];
+    prefer_recent_among_near_ties(&mut hits);
+    assert_eq!(hits.iter().map(|h| h.0).collect::<Vec<_>>(), vec![2, 1, 3, 5, 4]);
+
+    // A slow slide of small steps is not one run: each run is measured from its best score.
+    let mut slide: Vec<Retrieved> = (0..10).map(|i| (i as u64, addr, 2.0 * 0.95f32.powi(i), i as i64)).collect();
+    prefer_recent_among_near_ties(&mut slide);
+    assert_eq!(slide.first().map(|h| h.0), Some(1), "only the scores within the ratio of the best join it");
+    assert_eq!(slide.last().map(|h| h.0), Some(8), "the last run is 8 and 9, newer first");
+}

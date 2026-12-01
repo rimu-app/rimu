@@ -322,9 +322,14 @@ fn hybrid_and_semantic_modes_with_filters_and_allow_list() {
     assert_eq!(hits.first().map(|h| h.doc_id), Some(4));
     assert!(hits.iter().all(|h| h.matched == vec![MatchKind::Semantic]));
 
+    // Keyword hits keep the keyword order in hybrid mode: being found by
+    // meaning too marks a hit, it does not move it.
     let hybrid = fx.run("invoice", None, sem, SearchMode::Hybrid);
-    assert_eq!(hybrid[0].doc_id, 1);
-    assert!(hybrid[0].matched.contains(&MatchKind::Lexical));
+    let keyword: Vec<DocId> =
+        hybrid.iter().filter(|h| h.matched.contains(&MatchKind::Lexical)).map(|h| h.doc_id).collect();
+    assert_eq!(keyword, fx.ids("invoice"));
+    assert!(keyword.contains(&1));
+    assert!(hybrid[..keyword.len()].iter().all(|h| h.matched.contains(&MatchKind::Lexical)), "keyword hits come first");
 
     let filtered = fx.run("lisbon tokyo seat before:2025", None, sem, SearchMode::Semantic);
     assert!(filtered.iter().all(|h| h.date.unwrap() < 1_735_689_600), "{filtered:#?}");
@@ -340,7 +345,7 @@ fn hybrid_and_semantic_modes_with_filters_and_allow_list() {
 
     // The default convenience entry point is hybrid.
     let res = fx.index.search(&parse_query("invoice"), None, Some((&embedder, &store)), 10, 0).unwrap();
-    assert_eq!(res.hits[0].doc_id, 1);
+    assert_eq!(res.hits.iter().map(|h| h.doc_id).collect::<Vec<_>>()[..keyword.len()], keyword[..]);
 
     // Deleted messages drop out of semantic results even with vectors left.
     fx.index.delete(4).unwrap();

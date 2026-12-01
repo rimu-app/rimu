@@ -148,32 +148,40 @@ struct Candidate {
     date: i64,
     /// Retrievers that returned it.
     matched: Vec<MatchKind>,
+    /// Its place in the keyword list (after near ties were put newest
+    /// first); `None` when the keyword retriever did not return it.
+    keyword_rank: Option<usize>,
 }
 
 /// A retrieved message: `(doc_id, address, score, date)`.
 type Retrieved = (DocId, DocAddress, f32, i64);
 
-/// Keyword scores within this ratio of each other count as the same match
-/// quality; among them the newer message ranks first.
-const NEAR_TIE_RATIO: f32 = 1.05;
+/// Keyword scores within this ratio of the best score of a run count as the
+/// same match quality; among them the newer message ranks first.
+const NEAR_TIE_RATIO: f32 = 1.10;
 
 /// Reorder keyword hits so that, among messages that match about equally,
 /// the newer one comes first.
 ///
-/// Input: hits sorted by score, best first. Each score is put in a bucket on
-/// a logarithmic scale ([`NEAR_TIE_RATIO`] wide), and the list is sorted by
-/// bucket, then date (newest first), then id. A clearly better match keeps
-/// its place whatever its age, because it is in a higher bucket. Scores that
-/// are not positive share the lowest bucket.
+/// Input: hits sorted by score, best first. The list is cut into runs: a run
+/// starts at the best remaining hit and takes every following hit whose
+/// score is within [`NEAR_TIE_RATIO`] of that first score (measured from the
+/// run's best score, so a long slide of small steps is not one run, and two
+/// close scores are never split by where they happen to fall). Each run is
+/// sorted by date (newest first), then id. A clearly better match keeps its
+/// place whatever its age. Scores that are not positive form the last run.
 fn prefer_recent_among_near_ties(hits: &mut [Retrieved]) {
-    let bucket = |score: f32| -> i64 {
-        if score > 0.0 && score.is_finite() {
-            (score.ln() / NEAR_TIE_RATIO.ln()).floor() as i64
-        } else {
-            i64::MIN
+    hits.sort_by(|a, b| b.2.total_cmp(&a.2));
+    let mut start = 0;
+    while start < hits.len() {
+        let best = hits[start].2;
+        let mut end = start + 1;
+        while end < hits.len() && (best <= 0.0 || !best.is_finite() || hits[end].2 * NEAR_TIE_RATIO >= best) {
+            end += 1;
         }
-    };
-    hits.sort_by(|a, b| bucket(b.2).cmp(&bucket(a.2)).then(b.3.cmp(&a.3)).then(b.0.cmp(&a.0)));
+        hits[start..end].sort_by(|a, b| b.3.cmp(&a.3).then(b.0.cmp(&a.0)));
+        start = end;
+    }
 }
 
 /// Run `collector` over `q`, keeping only documents whose `doc_id` is in
@@ -335,13 +343,18 @@ impl SearchIndex {
         let mut add = |list: &[Retrieved], kind: MatchKind, rrf: bool| {
             for (rank, &(id, addr, score, date)) in list.iter().enumerate() {
                 let gain = if rrf { 1.0 / (RRF_K + rank as f32) } else { score };
+                let keyword_rank = match kind {
+                    MatchKind::Lexical => Some(rank),
+                    MatchKind::Semantic => None,
+                };
                 match fused.get_mut(&id) {
                     Some(c) => {
                         c.matched.push(kind);
                         c.score += gain;
+                        c.keyword_rank = c.keyword_rank.or(keyword_rank);
                     }
                     None => {
-                        fused.insert(id, Candidate { addr, score: gain, date, matched: vec![kind] });
+                        fused.insert(id, Candidate { addr, score: gain, date, matched: vec![kind], keyword_rank });
                     }
                 }
             }
@@ -363,10 +376,19 @@ impl SearchIndex {
                 ranked.sort_by_key(|c| (std::cmp::Reverse(c.1.date), std::cmp::Reverse(c.0)))
             }
             SortOrder::Relevance => {
-                // Every keyword hit before every meaning-only hit; fused order inside each group.
+                // Every keyword hit before every meaning-only hit. Keyword hits
+                // keep the keyword list's order (best match first, the newer of
+                // near-equal matches first): whether a message is also found by
+                // meaning does not move it, because that depends on which
+                // messages have been embedded so far and would lift an older
+                // copy over an identical newer one. Keyword hits found only
+                // through the membership check follow, then the meaning-only
+                // hits, each by fused score.
+                let place = |c: &Candidate| c.keyword_rank.unwrap_or(usize::MAX);
                 ranked.sort_by(|a, b| {
                     meaning_only(&a.1)
                         .cmp(&meaning_only(&b.1))
+                        .then(place(&a.1).cmp(&place(&b.1)))
                         .then(b.1.score.total_cmp(&a.1.score))
                         .then(b.1.date.cmp(&a.1.date))
                         .then(b.0.cmp(&a.0))
