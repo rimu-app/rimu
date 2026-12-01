@@ -17,4 +17,10 @@ final class FocusScrollTracker {
     /// Bumped with every layout change while `pendingID` is set; the pending
     /// focus ends when it stays unchanged for a while.
     var generation: Int = 0
+    /// Set while a just-opened quick reply is kept fully in view as it
+    /// finishes laying out (recipients, attachments and the editor arrive in
+    /// steps and make it taller); cleared once the layout settled.
+    var quickReplyOpening: Bool = false
+    /// Bumped with every layout change while `quickReplyOpening` is set.
+    var quickReplyGeneration: Int = 0
 }

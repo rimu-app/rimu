@@ -167,10 +167,15 @@ struct ReadingPaneView: View {
                 .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { height in
                     focusTracker.contentHeight = height
                     // A body loaded or was measured (scrolling never changes this height).
-                    if focusTracker.pendingID != nil {
+                    if focusTracker.quickReplyOpening {
+                        keepQuickReplyInView(proxy)
+                    } else if focusTracker.pendingID != nil {
                         keepFocusInView(proxy)
                     }
                 }
+                // The very end of the content, below the bottom padding: what
+                // an open quick reply scrolls to, so all of it is visible.
+                Color.clear.frame(height: 0).id(Self.endScrollID)
             }
             .scrollIndicators(.automatic)
             .coordinateSpace(name: Self.viewportSpace)
@@ -198,10 +203,12 @@ struct ReadingPaneView: View {
                 guard requests != nil else {
                     return
                 }
-                // The box opened: scroll so all of it is visible, after it is laid out.
-                DispatchQueue.main.async {
-                    proxy.scrollTo(Self.quickReplyScrollID, anchor: .bottom)
-                }
+                // The box opened: scroll so all of it is visible, and keep it
+                // so while it finishes laying out. This wins over keeping the
+                // focused message's header at the top.
+                focusTracker.pendingID = nil
+                focusTracker.quickReplyOpening = true
+                keepQuickReplyInView(proxy)
             }
             .onChange(of: pendingAnchor) { _, fraction in
                 guard let fraction else {
@@ -212,6 +219,28 @@ struct ReadingPaneView: View {
                 DispatchQueue.main.async {
                     proxy.scrollTo(Self.anchorScrollID, anchor: UnitPoint(x: 0, y: fraction))
                 }
+            }
+        }
+    }
+
+    /// After the current layout pass, scroll to the end of the content so an
+    /// open quick reply is visible down to its Send row, and stop following
+    /// once the layout has not changed for `focusSettleSeconds`.
+    ///
+    /// - Parameter proxy: The pane's scroll proxy.
+    private func keepQuickReplyInView(_ proxy: ScrollViewProxy) {
+        let tracker: FocusScrollTracker = focusTracker
+        tracker.quickReplyGeneration += 1
+        let generation: Int = tracker.quickReplyGeneration
+        DispatchQueue.main.async {
+            guard tracker.quickReplyOpening else {
+                return
+            }
+            proxy.scrollTo(Self.endScrollID, anchor: .bottom)
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.focusSettleSeconds) {
+            if generation == tracker.quickReplyGeneration {
+                tracker.quickReplyOpening = false
             }
         }
     }
@@ -280,6 +309,8 @@ struct ReadingPaneView: View {
 
     /// The scroll id of the quick reply under the conversation.
     static let quickReplyScrollID: String = "reading-pane.quick-reply"
+    /// Scroll id of the end of the pane's content (below the bottom padding).
+    static let endScrollID: String = "reading-pane.end"
 
     /// The scroll id of the marker at the top of the first expanded message.
     static let anchorScrollID: String = "reading-pane.anchor"
