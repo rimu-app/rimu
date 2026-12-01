@@ -99,7 +99,7 @@ public struct SearchHintList: Equatable, Sendable {
     public enum Mode: Equatable, Sendable {
         /// Operator rows: Enter inserts ("↑↓ select, Enter insert, esc close").
         case operators
-        /// Values: Tab completes, Enter searches ("↑↓ select, Tab complete, Enter search").
+        /// Values: Enter or Tab completes the highlighted value ("↑↓ select, Enter complete, esc close").
         case values
     }
 
@@ -248,7 +248,8 @@ public enum SearchHints {
     ///   - sources: Mailboxes, accounts and suggested people.
     ///   - now: The current time (for the date values).
     ///   - calendar: The user's calendar and time zone.
-    ///   - text: The whole search text (an `account:` in it narrows `in:`).
+    ///   - text: The whole search text (an `account:` in it narrows `in:`; the full
+    ///     operator list is offered only while it is empty).
     /// - Returns: The list, or `nil` when there are no rows.
     public static func list(
         for context: SearchHintContext, sources: SearchHintSources, now: Date, calendar: Calendar, text: String = ""
@@ -258,8 +259,16 @@ public enum SearchHints {
         case .none:
             list = nil
         case .operators(let prefix):
-            let rows: [SearchHintRow] = prefix.isEmpty ? operatorRows : operatorRows.filter { matches($0, prefix: prefix) }
-            list = SearchHintList(header: "FILTERS", rows: rows, mode: .operators)
+            if prefix.isEmpty {
+                // The whole list is for an empty field only. After other
+                // text (a finished filter and a space) nothing is offered,
+                // so Enter there runs the search.
+                let isEmptyField: Bool = text.allSatisfy(\.isWhitespace)
+                list = isEmptyField ? SearchHintList(header: "FILTERS", rows: operatorRows, mode: .operators) : nil
+            } else {
+                let rows: [SearchHintRow] = operatorRows.filter { matches($0, prefix: prefix) }
+                list = SearchHintList(header: "FILTERS", rows: rows, mode: .operators)
+            }
         case .value(let name, let partial):
             list = valueList(name, partial: partial, sources: sources, now: now, calendar: calendar, text: text)
         }
@@ -517,11 +526,11 @@ public struct SearchHintPanel: Equatable, Sendable {
             isDismissed = true
             return .handled
         case .enter:
+            // Enter takes the highlighted row in both lists; with the panel
+            // closed (Esc, or nothing to complete) it runs the search.
             switch list.mode {
-            case .operators:
+            case .operators, .values:
                 return .choose(selected)
-            case .values:
-                return .runSearch
             }
         case .tab:
             switch list.mode {

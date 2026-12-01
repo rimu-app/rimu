@@ -64,6 +64,30 @@ final class SearchHintsFlowTests: XCTestCase {
         XCTAssertEqual(model.searchCaretRequest?.caret, 25)
     }
 
+    /// Enter on a highlighted person fills in the address and keeps the
+    /// keyboard in the field; the next Enter runs the search.
+    func testEnterCompletesThePersonThenSearches() async throws {
+        let service: FakeMailService = makeService()
+        service.setSearchHits("from:anna@petrova.studio", [2])
+        let model: AppModel = await makeModel(service)
+        model.searchFocusChanged(true)
+        type("from:an", into: model)
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(model.searchHints.list?.header, "PEOPLE")
+
+        XCTAssertTrue(model.handleSearchKey(.enter))
+        XCTAssertEqual(model.searchText, "from:anna@petrova.studio ")
+        XCTAssertEqual(model.searchCaretRequest?.caret, 25)
+        XCTAssertTrue(model.searchFieldFocused)
+
+        model.searchCaretReader = { 25 }
+        model.searchCaretMoved(to: 25)
+        XCTAssertFalse(model.showsSearchHints, "nothing to complete after the space")
+        XCTAssertTrue(model.handleSearchKey(.enter))
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertTrue(model.list.isSearch)
+    }
+
     /// Esc closes the panel and keeps the text; the second Esc is left to the
     /// window (it clears the search as before). Typing reopens the panel.
     func testEscTwice() async {

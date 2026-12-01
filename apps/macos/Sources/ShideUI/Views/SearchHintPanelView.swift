@@ -52,8 +52,8 @@ struct SearchHintPanelView: View {
                 hint("esc", "close")
             case .values:
                 hint("↑↓", "select")
-                hint("Tab", "complete")
-                hint("Enter", "search")
+                hint("Enter", "complete")
+                hint("esc", "close")
             }
         }
         .padding(.top, 8)

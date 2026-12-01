@@ -374,11 +374,11 @@ address is inserted), `today`, `yesterday`, `7d`, `30d` and the current
 month, day and year for `after:`/`before:`, the folders and labels of all
 accounts (those of an `account:` already typed) plus `all` for `in:`, the
 account addresses for `account:` (the core matches an address fragment),
-`unread`/`read`/`starred` for `is:` and `attachment` for `has:`. Tab or a
-click completes the value (quoted when it has a space) and adds a space.
+`unread`/`read`/`starred` for `is:` and `attachment` for `has:`. Enter, Tab or a
+click completes the highlighted value (quoted when it has a space) and adds a space.
 Up/Down move in the panel; Esc closes it (typing opens it again) and a
 second Esc clears the search as before; with the panel closed Arrow Down
-goes to the results. Enter runs the search at once with the text as typed
+goes to the results. With no panel open, Enter runs the search at once with the text as typed
 (otherwise it runs 120 ms after typing). Relative dates resolve in the
 Mac's time zone (`searchSorted` gets its UTC offset). The model is
 `SearchHints`/`SearchHintPanel` (pure, tested); the caret comes from the
@@ -761,7 +761,7 @@ reads "Offline · N waiting to send". `SHIDE_SNAPSHOT_OUTBOX=normal` (or
 | `s` | Star or unstar |
 | `Shift+U` / `Shift+I` | Mark unread / read |
 | `/` | Search |
-| Up / Down, Enter, Tab, Esc | In the search hint panel: move, insert an operator (Enter) or complete a value (Tab), close |
+| Up / Down, Enter, Tab, Esc | In the search hint panel: move, insert an operator (Enter) or complete a value (Enter or Tab), close |
 | Enter | In the search field: search now |
 | Arrow Down | From the search field to the results (when the hint panel is closed) |
 | `Esc` | Clear the selection or the search; close a compose window |

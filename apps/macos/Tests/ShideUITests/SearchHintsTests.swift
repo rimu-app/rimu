@@ -177,13 +177,15 @@ final class SearchHintsTests: XCTestCase {
         XCTAssertEqual(panel.handle(.enter), .runSearch)
     }
 
-    /// A value panel: Tab completes, Enter runs the search unchanged.
+    /// A value panel: Enter and Tab both complete the highlighted value.
     func testValuePanelKeys() throws {
         var panel: SearchHintPanel = SearchHintPanel()
         panel.show(try XCTUnwrap(list("is:")))
         XCTAssertEqual(panel.handle(.down), .handled)
         XCTAssertEqual(panel.handle(.tab), .choose(1))
-        XCTAssertEqual(panel.handle(.enter), .runSearch)
+        XCTAssertEqual(panel.handle(.enter), .choose(1))
+        XCTAssertEqual(panel.handle(.escape), .handled)
+        XCTAssertEqual(panel.handle(.enter), .runSearch, "with the panel closed Enter searches what is typed")
     }
 
     /// Without a panel, Arrow Down goes to the results and Enter runs the search.
