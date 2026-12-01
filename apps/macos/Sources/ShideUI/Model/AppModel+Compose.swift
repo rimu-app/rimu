@@ -135,8 +135,9 @@ extension AppModel {
     }
 
     /// After the core queued a message: offer undo, show it in the outbox,
-    /// and deliver that account's mail once the undo window has passed
-    /// (`DeliveryCoordinator`, which does not wait for a sync round).
+    /// its conversation (an "Outgoing message" row) and the list at once
+    /// (`showQueuedMessage`), and deliver that account's mail once the undo
+    /// window has passed (`DeliveryCoordinator`, which does not wait for a sync round).
     ///
     /// - Parameters:
     ///   - model: The sent draft (its window closes itself).
@@ -146,10 +147,12 @@ extension AppModel {
             UndoOffer(kind: .send(outboxID: outboxID, draftID: model.id), label: "Sending…", accountID: model.draft.accountID))
         delivery.schedule(
             .send(outboxID: outboxID, accountID: model.draft.accountID), after: DeliveryCoordinator.sendDelay)
+        queuedRefreshTask = Task { @MainActor [weak self] in
+            await self?.showQueuedMessage()
+        }
         let delay: Duration = sendSyncDelay
         let draftID: UUID = model.id
         sendFollowUpTask = Task { @MainActor [weak self] in
-            await self?.outbox.refresh()
             do {
                 try await Task.sleep(for: delay)
             } catch {
@@ -165,7 +168,9 @@ extension AppModel {
         }
     }
 
-    /// Undo a send: take the message out of the outbox and reopen its draft.
+    /// Undo a send: take the message out of the outbox and reopen its draft
+    /// where it was written; its row leaves the conversation and the list
+    /// row goes back to where it was.
     ///
     /// - Parameters:
     ///   - outboxID: The outbox id.
@@ -176,6 +181,7 @@ extension AppModel {
         do {
             let cancelled: Bool = try await Background.run { try service.cancelSend(outboxId: outboxID) }
             await outbox.refresh()
+            await refreshLive()
             guard cancelled else {
                 notice = "Too late to undo: the message is already on its way."
                 return

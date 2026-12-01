@@ -361,6 +361,8 @@ async fn sent_mail_is_copied_to_the_sent_mailbox_and_comes_back_as_one_message()
         mail_from: "me@example.com",
         rcpt_to: &rcpt,
         subject: "Quarterly numbers",
+        thread_anchor: None,
+        preview: "",
     };
     let id = core.store().enqueue_outgoing(&outgoing, 0, 0).unwrap();
     core.store().mark_outgoing_sent(id, true).unwrap();

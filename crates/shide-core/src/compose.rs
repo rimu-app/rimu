@@ -34,6 +34,9 @@ pub struct Draft {
     pub markdown: String,
     /// The message this one replies to, if any; sets the threading headers.
     pub in_reply_to: Option<DocId>,
+    /// The message this one forwards, if any; puts it in that conversation
+    /// while it waits in the outbox (no headers are set).
+    pub forward_of: Option<DocId>,
     /// Files to send along. An inline image has an `inline_cid` and is
     /// referred to in the Markdown as `![alt](cid:<id>)`.
     pub attachments: Vec<OutgoingAttachment>,
@@ -48,8 +51,11 @@ impl Core {
     /// that address's display name (the account's default when none is
     /// chosen). A reply gets
     /// `In-Reply-To` and `References` from the original. The message is sent
-    /// by the next sync after the delay. Returns the outbox id for
-    /// [`Core::cancel_send`], or [`CoreError::NoRecipients`].
+    /// by the next sync after the delay. A reply or forward is anchored to
+    /// the conversation of its original (the original's Message-ID), so the
+    /// conversation shows it while it waits; the start of its text is kept
+    /// for that row. Returns the outbox id for [`Core::cancel_send`], or
+    /// [`CoreError::NoRecipients`].
     pub fn send(&self, draft: &Draft, undo_window: Duration) -> Result<OutboxId> {
         let sender = self.store().sender_for(draft.account, draft.from.as_deref())?;
         let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
@@ -60,12 +66,20 @@ impl Core {
             return Err(CoreError::NoRecipients);
         }
         let raw = build_message(&message);
+        let anchor = match (&message.in_reply_to, draft.forward_of) {
+            (Some(original), _) => Some(original.clone()),
+            (None, Some(source)) => self.store().message_header_id(source)?,
+            (None, None) => None,
+        };
+        let preview = parse_message(&raw, &no_extract).map(|parsed| parsed.preview).unwrap_or_default();
         let outgoing = NewOutgoing {
             account: draft.account,
             raw: &raw,
             mail_from: &sender.email,
             rcpt_to: &recipients,
             subject: &draft.subject,
+            thread_anchor: anchor.as_deref(),
+            preview: &preview,
         };
         Ok(self.store().enqueue_outgoing(&outgoing, unix_now(), undo_window.as_secs() as i64)?)
     }
@@ -129,6 +143,7 @@ impl Core {
             subject: content.subject,
             markdown: content.markdown,
             in_reply_to: content.in_reply_to.filter(|_| reply_exists),
+            forward_of: None,
             attachments: content
                 .attachments
                 .into_iter()
@@ -149,5 +164,17 @@ impl Core {
     /// and is now discarded, false when it is already on its way.
     pub fn cancel_send(&self, id: OutboxId) -> Result<bool> {
         Ok(self.store().cancel_outgoing(id)?)
+    }
+
+    /// File a message the SMTP server has just accepted in its account's
+    /// Sent mailbox locally, so its conversation shows it as delivered at
+    /// once; the server's copy takes its place when it is downloaded.
+    ///
+    /// Inputs: the account, the outbox id and the raw bytes that were sent.
+    /// Returns true when it was filed, false when the account has no Sent
+    /// mailbox yet; [`CoreError::NotAMessage`] for unparseable bytes.
+    pub fn file_sent_locally(&self, account: AccountId, id: OutboxId, raw: &[u8]) -> Result<bool> {
+        let parsed = parse_message(raw, &no_extract).ok_or(CoreError::NotAMessage)?;
+        Ok(self.store().file_sent_locally(account, id, raw, &parsed)?.is_some())
     }
 }

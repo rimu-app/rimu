@@ -7,9 +7,37 @@ import SwiftUI
 /// selection have bg/selected without the bar ("In selection"); the cursor
 /// row keeps the bar, without fill when it was toggled out. A conversation of several messages shows
 /// a 12 pt disclosure chevron after its count; clicking it expands or
-/// collapses the conversation without selecting the row. With sender
-/// avatars on, a 32 pt avatar leads the row and the text is 42 narrower.
+/// collapses the conversation without selecting the row. A mailbox row leads
+/// with the 10x32 "Unread slot" (the zigzag when unread, empty when read, so
+/// avatars line up), then the 32 pt avatar when sender avatars are on, then
+/// the text (Figma "Message row" 6:78). Search results keep their own row
+/// (Figma "Search result" 6:101): padding 12, the mark by the sender.
 struct MessageRowView: View {
+    /// The leading metrics of a mailbox row (Figma "Message row" 6:78).
+    enum SlotLayout {
+        /// Padding before the slot.
+        static let leadingPadding: CGFloat = 6
+        /// The cursor row's accent bar, which the slot sits inside: Figma's
+        /// inside stroke takes part in the layout, so a barred row's content is 2 further right.
+        static let barWidth: CGFloat = 2
+
+        /// The padding before the slot.
+        ///
+        /// - Parameter hasBar: Whether the row draws the 2 pt accent bar.
+        /// - Returns: 6, or 8 behind the bar.
+        static func leading(hasBar: Bool) -> CGFloat {
+            hasBar ? leadingPadding + barWidth : leadingPadding
+        }
+        /// Padding after the content.
+        static let trailingPadding: CGFloat = 12
+        /// The unread slot.
+        static let slotSize: CGSize = CGSize(width: 10, height: 32)
+        /// Between the slot, the avatar and the content.
+        static let gap: CGFloat = 6
+        /// The content column's own left padding.
+        static let contentInset: CGFloat = 4
+    }
+
     /// The message.
     let row: MessageRow
     /// Whether this row is open in the reading pane.
@@ -57,21 +85,16 @@ struct MessageRowView: View {
     /// Where the avatar's company logo comes from.
     var logos: SenderLogoStore?
 
-    /// The avatar (32 pt, 10 before the text, top-aligned) when there is
-    /// one, then the top line, subject and preview (or search snippet).
+    /// The leading part (the unread slot and avatar for a mailbox row, the
+    /// avatar alone for a search result), then the top line, subject and
+    /// preview (or search snippet), framed, filled and barred.
     var body: some View {
-        HStack(alignment: .top, spacing: 10) {
-            if let avatar {
-                SenderAvatar(sender: avatar, size: 32, logos: logos)
-            }
-            lines
-        }
+        content
         .padding(.vertical, 10)
-        .padding(.horizontal, 12)
         .frame(maxWidth: .infinity, minHeight: Self.minimumHeight(showsSnippet: showsSnippet), alignment: .topLeading)
         .background(background, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
         .overlay(alignment: .leading) {
-            if selectionLook?.hasBar ?? isSelected {
+            if hasBar {
                 Rectangle().fill(Palette.accent).frame(width: 2)
             }
         }
@@ -80,6 +103,48 @@ struct MessageRowView: View {
         .onHover { hovering = $0 }
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(isSelected ? [.isSelected, .isButton] : [.isButton])
+    }
+
+    /// A mailbox row: padding 6, the unread slot, 6, the avatar when on, 6,
+    /// the text with its own inset 4, padding 12. A search result: padding 12,
+    /// the avatar when given (10 before the text), the text.
+    @ViewBuilder
+    private var content: some View {
+        if isSearchResult {
+            HStack(alignment: .top, spacing: 10) {
+                if let avatar {
+                    SenderAvatar(sender: avatar, size: 32, logos: logos)
+                }
+                lines
+            }
+            .padding(.horizontal, 12)
+        } else {
+            HStack(alignment: .top, spacing: SlotLayout.gap) {
+                unreadSlot
+                if let avatar {
+                    SenderAvatar(sender: avatar, size: 32, logos: logos)
+                }
+                lines
+                    .padding(.leading, SlotLayout.contentInset)
+            }
+            .padding(.leading, SlotLayout.leading(hasBar: hasBar))
+            .padding(.trailing, SlotLayout.trailingPadding)
+        }
+    }
+
+    /// Whether the row draws the 2 pt accent bar on its left edge (the cursor row).
+    private var hasBar: Bool {
+        selectionLook?.hasBar ?? isSelected
+    }
+
+    /// The "Unread slot": 10x32, the large zigzag centred when unread, empty when read.
+    private var unreadSlot: some View {
+        ZStack {
+            if !row.isRead {
+                ZigzagMark(size: .large)
+            }
+        }
+        .frame(width: SlotLayout.slotSize.width, height: SlotLayout.slotSize.height)
     }
 
     /// Top line, subject and preview (or search snippet), 2 apart.
@@ -115,11 +180,11 @@ struct MessageRowView: View {
         return hovering ? Palette.hover : Color.clear
     }
 
-    /// Unread zigzag, sender, thread count, disclosure chevron, attachment,
-    /// star, account dot and time, 6 apart.
+    /// Sender (after the unread zigzag in a search result only), thread
+    /// count, disclosure chevron, attachment, star, account dot and time, 6 apart.
     private var topLine: some View {
         HStack(spacing: 6) {
-            if !row.isRead {
+            if isSearchResult && !row.isRead {
                 ZigzagMark()
             }
             Text(MessageFormatting.sender(of: row))

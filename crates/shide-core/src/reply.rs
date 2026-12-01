@@ -52,6 +52,7 @@ impl Core {
             subject: reply_subject(&details.subject),
             markdown: format!("\n\n{}", quote(&author, &details.body_text)),
             in_reply_to: Some(doc_id),
+            forward_of: None,
             attachments: Vec::new(),
         })
     }
@@ -171,6 +172,7 @@ impl Core {
                 forwarded_block(&parsed.from, parsed.date, &parsed.subject, &parsed.to, &parsed.body_text)
             ),
             in_reply_to: None,
+            forward_of: Some(doc_id),
             attachments,
         })
     }

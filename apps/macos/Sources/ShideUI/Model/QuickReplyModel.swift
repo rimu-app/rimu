@@ -271,6 +271,7 @@ public final class QuickReplyModel {
         draft.bcc = fresh.bcc
         draft.subject = fresh.subject
         draft.inReplyTo = fresh.inReplyTo
+        draft.forwardOf = fresh.forwardOf
         draft.attachments = fresh.attachments + own
         draft.markdown = QuickReplyText.join(user: userText, tail: tail)
         compose.draft = draft

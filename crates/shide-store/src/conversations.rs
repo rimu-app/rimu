@@ -4,6 +4,7 @@ use rusqlite::params;
 
 use crate::db::Store;
 use crate::error::Result;
+use crate::outgoing_threads::OUTBOX_THREAD;
 use crate::query::{summary_from_row, SUMMARY_COLUMNS};
 use crate::types::{Flags, MailboxId, MailboxRole, MessageSummary};
 
@@ -32,7 +33,8 @@ pub struct Conversation {
     pub mailbox: MailboxId,
     /// Number of messages in the whole thread, in any mailbox: what opening
     /// the conversation shows (its Sent replies and archived messages count
-    /// too, not only the ones inside the scope).
+    /// too, not only the ones inside the scope), plus its replies and
+    /// forwards still waiting in the outbox.
     pub count: u32,
 }
 
@@ -87,7 +89,10 @@ impl Store {
     ///
     /// Inputs: the scope, the number of conversations to skip and the number
     /// to return. Messages of one thread inside the scope collapse into one
-    /// row showing the newest. Returns the rows.
+    /// row showing the newest. A reply or forward waiting in the outbox
+    /// (queued or failed) counts as the newest message of its conversation:
+    /// the row sorts by the time it was sent and shows that time and its
+    /// text, and its count includes it; read state is unchanged. Returns the rows.
     pub fn list_conversations(&self, scope: Scope<'_>, offset: usize, limit: usize) -> Result<Vec<Conversation>> {
         let condition = scope.condition();
         self.read(|conn| {
@@ -104,14 +109,24 @@ impl Store {
                  agg AS (
                      SELECT thread_id, min(flags & {seen}) AS all_seen,
                             max(flags & {flagged}) AS any_flagged, max(date) AS newest
-                     FROM scope GROUP BY thread_id)
+                     FROM scope GROUP BY thread_id),
+                 waiting AS (
+                     SELECT o.id, o.queued_at, o.preview, {OUTBOX_THREAD} AS thread_id
+                     FROM outbox o WHERE o.state IN ('queued', 'failed') AND o.thread_anchor IS NOT NULL),
+                 outgoing AS (
+                     SELECT thread_id, count(*) AS n, max(queued_at) AS sent_at FROM waiting
+                     WHERE thread_id IS NOT NULL GROUP BY thread_id)
                  SELECT {SUMMARY_COLUMNS}, agg.all_seen | agg.any_flagged, s.mailbox_id,
-                        (SELECT count(*) FROM message t WHERE t.thread_id = agg.thread_id)
+                        (SELECT count(*) FROM message t WHERE t.thread_id = agg.thread_id) + coalesce(og.n, 0),
+                        og.sent_at,
+                        (SELECT w.preview FROM waiting w WHERE w.thread_id = agg.thread_id
+                         ORDER BY w.queued_at DESC, w.id DESC LIMIT 1)
                  FROM agg
+                 LEFT JOIN outgoing og ON og.thread_id = agg.thread_id
                  JOIN scope s ON s.thread_id = agg.thread_id AND s.date = agg.newest
                  JOIN message m ON m.id = s.message_id
                  GROUP BY agg.thread_id
-                 ORDER BY agg.newest DESC, agg.thread_id DESC
+                 ORDER BY max(agg.newest, coalesce(og.sent_at, 0)) DESC, agg.thread_id DESC
                  LIMIT ?1 OFFSET ?2",
                 seen = Flags::SEEN.0,
                 flagged = Flags::FLAGGED.0,
@@ -119,11 +134,16 @@ impl Store {
             let mut stmt = conn.prepare_cached(&sql)?;
             let rows = stmt
                 .query_map(params![limit as i64, offset as i64], |row| {
-                    Ok(Conversation {
-                        newest: summary_from_row(row)?,
-                        mailbox: MailboxId(row.get(9)?),
-                        count: row.get(10)?,
-                    })
+                    let mut newest = summary_from_row(row)?;
+                    let sent_at: Option<i64> = row.get(11)?;
+                    let sent_text: Option<String> = row.get(12)?;
+                    if let (Some(at), Some(text)) = (sent_at, sent_text) {
+                        if at > 0 && at >= newest.date.unwrap_or(0) {
+                            newest.date = Some(at);
+                            newest.preview = text;
+                        }
+                    }
+                    Ok(Conversation { newest, mailbox: MailboxId(row.get(9)?), count: row.get(10)? })
                 })?
                 .collect::<rusqlite::Result<Vec<_>>>()?;
             Ok(rows)

@@ -28,12 +28,15 @@ public struct ZigzagShape: Shape {
     }
 }
 
-/// The unread zigzag in its slot: 4x12 in 8x14 stroked 1.8 in list rows,
-/// 3x9 in 6x11 stroked 1.35 in thread child rows.
+/// The unread zigzag in its slot: 5x15 in 10x17.5 stroked 2.25 in the message
+/// row's unread slot, 4x12 in 8x14 stroked 1.8 in collapsed messages and
+/// search results, 3x9 in 6x11 stroked 1.35 in thread child rows.
 public struct ZigzagMark: View {
     /// The two sizes of the mark.
     public enum Size: Sendable {
-        /// List rows and collapsed messages.
+        /// The message row's unread slot (Figma "Message row" 6:78): the regular mark scaled 1.25.
+        case large
+        /// Collapsed messages and search results.
         case regular
         /// Thread child rows (Figma 100:248).
         case small
@@ -65,6 +68,8 @@ public struct ZigzagMark: View {
     /// - Returns: Its metrics.
     static func metrics(of size: Size) -> (shape: CGSize, slot: CGSize, line: CGFloat) {
         switch size {
+        case .large:
+            return (CGSize(width: 5, height: 15), CGSize(width: 10, height: 17.5), 2.25)
         case .regular:
             return (CGSize(width: 4, height: 12), CGSize(width: 8, height: 14), 1.8)
         case .small:

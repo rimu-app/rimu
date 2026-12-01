@@ -104,7 +104,8 @@ pub async fn connect_smtp_with(
 /// (messages inside their undo-send delay are skipped). A message the server
 /// refuses stays in the outbox as failed; a temporary refusal leaves it
 /// queued; a broken connection ends the pass with an error and leaves the
-/// current message queued. Returns the counts.
+/// current message queued. An accepted message is filed in the Sent
+/// mailbox locally before it leaves the outbox. Returns the counts.
 pub async fn send_due<T>(
     core: &Core,
     account: AccountId,
@@ -120,6 +121,10 @@ where
         let raw = blocking(|| core.store().outgoing_raw(item.id))?;
         match attempt(client, &item, &raw).await {
             Ok(Attempt::Sent) => {
+                // The conversation shows it as delivered at once; a failure here only delays that until sync.
+                if let Err(e) = blocking(|| core.file_sent_locally(account, item.id, &raw)) {
+                    tracing::warn!(outbox = item.id.0, error = %e, "could not file a sent message locally");
+                }
                 blocking(|| core.store().mark_outgoing_sent(item.id, needs_copy))?;
                 report.sent += 1;
             }

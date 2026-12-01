@@ -771,6 +771,7 @@ impl Shide {
             subject: d.subject,
             markdown: d.markdown,
             in_reply_to: d.in_reply_to,
+            forward_of: self.saved_forward_of(draft_id)?,
             attachments: d
                 .attachments
                 .into_iter()
@@ -801,6 +802,11 @@ impl Shide {
     pub fn send(&self, draft: DraftInfo, saved_draft_id: Option<i64>) -> Result<i64> {
         let addresses =
             |list: Vec<String>| list.into_iter().map(|email| Address { name: None, email: Some(email) }).collect();
+        let forward_of = match (draft.forward_of, saved_draft_id) {
+            (Some(source), _) => Some(source),
+            (None, Some(id)) => self.saved_forward_of(id)?,
+            (None, None) => None,
+        };
         let draft = Draft {
             account: AccountId(draft.account_id),
             from: draft.from_address,
@@ -810,6 +816,7 @@ impl Shide {
             subject: draft.subject,
             markdown: draft.markdown,
             in_reply_to: draft.in_reply_to,
+            forward_of,
             attachments: draft
                 .attachments
                 .into_iter()
@@ -837,6 +844,24 @@ impl Shide {
     /// queued and failed messages.
     pub fn waiting_outbox(&self) -> Result<Vec<OutboxEntry>> {
         Ok(self.core.store().waiting_outgoing()?.into_iter().map(OutboxEntry::from).collect())
+    }
+
+    /// The replies and forwards of a conversation still waiting to go out
+    /// (queued or failed), oldest first, for its "Outgoing message" rows.
+    ///
+    /// Input: the thread id from a row. Messages the server has accepted are
+    /// not listed: they are in [`Shide::thread_messages`] (filed in Sent locally).
+    pub fn thread_outgoing(&self, thread_id: i64) -> Result<Vec<OutboxEntry>> {
+        let items = self.core.store().outgoing_in_thread(ThreadId(thread_id))?;
+        Ok(items.into_iter().map(OutboxEntry::from).collect())
+    }
+
+    /// The conversation a waiting outgoing message belongs to.
+    ///
+    /// Input: the outbox id. Returns the thread id, or `None` for mail that
+    /// starts a conversation or an entry that is gone.
+    pub fn outgoing_thread(&self, outbox_id: i64) -> Result<Option<i64>> {
+        Ok(self.core.store().outgoing_thread(OutboxId(outbox_id))?.map(|t| t.0))
     }
 
     /// A waiting outgoing message as it will be sent, for the Outbox reading
@@ -976,6 +1001,14 @@ impl Shide {
 }
 
 impl Shide {
+    /// The message a saved draft forwards, if it is a forward started from one.
+    ///
+    /// Input: the draft id. Returns the message id, or `None` (also for an unknown draft).
+    fn saved_forward_of(&self, draft_id: i64) -> Result<Option<u64>> {
+        let drafts = self.core.store().drafts()?;
+        Ok(drafts.into_iter().find(|d| d.id == DraftId(draft_id)).and_then(|d| d.forward_of))
+    }
+
     /// List conversations in a scope as rows.
     ///
     /// Inputs: the scope, the offset and the limit. Returns one row per thread.
@@ -1102,6 +1135,7 @@ fn draft_info(draft: shide_core::Draft) -> DraftInfo {
         subject: draft.subject,
         markdown: draft.markdown,
         in_reply_to: draft.in_reply_to,
+        forward_of: draft.forward_of,
         attachments: draft
             .attachments
             .into_iter()
@@ -1189,6 +1223,7 @@ mod tests {
             subject: "Hi".into(),
             markdown: "Hello".into(),
             in_reply_to: None,
+            forward_of: None,
             attachments: vec![DraftFile {
                 filename: "a.txt".into(),
                 mime: "text/plain".into(),

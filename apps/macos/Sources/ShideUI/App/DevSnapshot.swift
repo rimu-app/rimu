@@ -47,6 +47,11 @@ import WebKit
 /// `SHIDE_SNAPSHOT_QUICK_REPLY=<state>` puts the open conversation's quick
 /// reply into a Figma "Quick reply · states" state after the keys (see
 /// `QuickReplySnapshotSample.State`: `no-recipients`, `save-failed`, `discard`, …).
+/// `SHIDE_SNAPSHOT_OUTGOING=undo` (or `sending`, `waiting`, `failed`,
+/// `delivered`) shows a reply to the open conversation as its "Outgoing
+/// message" row in that state after the keys, in memory only (`undo` also
+/// shows the undo bar; `delivered` a collapsed message from you instead; see
+/// `OutgoingSnapshotSample`).
 /// `SHIDE_SNAPSHOT_LOGOS=<directory>` stores the logo files there
 /// (`<domain>.svg`, `.png`, `.ico`, …) in the data directory's logo cache
 /// before the first picture (use it on a copy only; see `LogoSnapshotSample`),
@@ -144,6 +149,12 @@ public enum DevSnapshot {
                 let state = QuickReplySnapshotSample.State(name: name)
             {
                 await QuickReplySnapshotSample.show(state, in: model)
+            }
+            if let model, let name = environment["SHIDE_SNAPSHOT_OUTGOING"],
+                let state = OutgoingSnapshotSample.State(name: name)
+            {
+                OutgoingSnapshotSample.show(
+                    state, in: model, settleSeconds: Double(environment["SHIDE_SNAPSHOT_SETTLE"] ?? "") ?? settleSeconds)
             }
             if let model, let labels = environment["SHIDE_SNAPSHOT_LABELS"] {
                 await showSampleLabels(labels, in: model)

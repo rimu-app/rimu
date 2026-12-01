@@ -12,7 +12,7 @@ fn fixture() -> (tempfile::TempDir, Store, AccountId) {
 
 /// An outgoing message from the test account.
 fn mail<'a>(account: AccountId, raw: &'a [u8], rcpt_to: &'a [String], subject: &'a str) -> NewOutgoing<'a> {
-    NewOutgoing { account, raw, mail_from: "me@example.com", rcpt_to, subject }
+    NewOutgoing { account, raw, mail_from: "me@example.com", rcpt_to, subject, thread_anchor: None, preview: "" }
 }
 
 /// Recipients as owned strings.

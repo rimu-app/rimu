@@ -82,7 +82,8 @@ extension AppModel {
         }
     }
 
-    /// Retry: make the message due at once, then deliver its account now.
+    /// Retry: make the message due at once, then deliver its account now;
+    /// the Outbox and the open conversations' outgoing rows follow.
     ///
     /// - Parameter id: The outbox id.
     public func retryOutgoing(_ id: Int64) async {
@@ -94,6 +95,7 @@ extension AppModel {
             _ = try await Background.run { try service.retrySend(outboxId: id) }
             delivery.deliver(entry.accountId)
             await outbox.refresh()
+            await reloadOutgoingRows()
         } catch {
             notice = "Could not retry: \(ErrorText.describe(error))"
         }
@@ -124,7 +126,8 @@ extension AppModel {
                 accountID: entry.accountId))
     }
 
-    /// Turn a waiting message into a saved draft (off the main thread) and read the Outbox again.
+    /// Turn a waiting message into a saved draft (off the main thread) and
+    /// read the Outbox, the list and the open conversations again.
     ///
     /// - Parameter id: The outbox id.
     /// - Returns: The saved draft's id, or `nil` when it was already gone (with a notice on failure).
@@ -133,6 +136,8 @@ extension AppModel {
         do {
             let draftID: Int64? = try await Background.run { try service.outgoingToDraft(outboxId: id) }
             await outbox.refresh()
+            // Its row leaves its conversation; the list row goes back.
+            await refreshLive()
             return draftID
         } catch {
             notice = "Could not take the message back: \(ErrorText.describe(error))"
@@ -142,7 +147,8 @@ extension AppModel {
 
     /// Undo of Cancel: send the draft again through the core's send (the
     /// core queues it with its undo-send delay; no new undo offer), deliver
-    /// its account once that delay has passed, and read the Outbox again.
+    /// its account once that delay has passed, and read the Outbox, the
+    /// drafts, the list and the open conversations again (its row comes back).
     ///
     /// - Parameters:
     ///   - draftID: The saved draft.
@@ -156,7 +162,7 @@ extension AppModel {
             }
             delivery.schedule(.send(outboxID: outboxID, accountID: accountID), after: DeliveryCoordinator.sendDelay)
             await outbox.refresh()
-            await refreshDrafts()
+            await refreshLive()
         } catch {
             notice = "Undo failed: \(ErrorText.describe(error))"
         }

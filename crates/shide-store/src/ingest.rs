@@ -8,6 +8,7 @@ use crate::addresses::record_addresses;
 use crate::blobs::ContentHash;
 use crate::db::Store;
 use crate::error::{Result, StoreError};
+use crate::outgoing_threads::{adopt_local_sent, drop_local_sent_copies};
 use crate::threading::assign_thread;
 use crate::types::{AccountId, Flags, Ingested, Location, MailboxId, ThreadId};
 
@@ -20,24 +21,55 @@ impl Store {
     /// copy. If the same bytes are already stored for the account (the
     /// message sits in another mailbox too), only the copy is recorded.
     /// Returns the message id, its thread and whether the message is new.
+    /// A message filed locally after sending (see `outgoing_threads`) is
+    /// taken over by its server copy: by the same bytes, or by the same
+    /// Message-ID with other bytes, and its placeholder copy is dropped.
     pub fn ingest(&self, location: &Location, raw: &[u8], parsed: &ParsedMessage) -> Result<Ingested> {
+        self.ingest_at(location.mailbox, i64::from(location.uid), location.flags, location.modseq, raw, parsed)
+    }
+
+    /// Store one message with a copy at any UID, a negative one being a
+    /// local placeholder.
+    ///
+    /// Inputs: the mailbox, the UID, the copy's flags and MODSEQ, the raw
+    /// bytes and their parsed form. A positive UID (a server copy) adopts a
+    /// locally filed sent message with the same Message-ID and drops its
+    /// placeholders. Returns the message id, its thread and whether it is new.
+    pub(crate) fn ingest_at(
+        &self,
+        mailbox: MailboxId,
+        uid: i64,
+        flags: Flags,
+        modseq: Option<u64>,
+        raw: &[u8],
+        parsed: &ParsedMessage,
+    ) -> Result<Ingested> {
         let hash = self.blobs.put(raw)?;
-        self.write(|tx| {
+        let mut replaced: Option<Vec<u8>> = None;
+        let ingested = self.write(|tx| {
             let account: i64 = tx
-                .query_row("SELECT account_id FROM mailbox WHERE id = ?1", [location.mailbox.0], |row| row.get(0))
+                .query_row("SELECT account_id FROM mailbox WHERE id = ?1", [mailbox.0], |row| row.get(0))
                 .optional()?
                 .ok_or(StoreError::NotFound("mailbox"))?;
 
-            let existing: Option<(i64, i64)> = tx
+            let mut existing: Option<(i64, ThreadId)> = tx
                 .query_row(
                     "SELECT id, thread_id FROM message WHERE account_id = ?1 AND content_hash = ?2",
                     params![account, &hash.0[..]],
-                    |row| Ok((row.get(0)?, row.get(1)?)),
+                    |row| Ok((row.get(0)?, ThreadId(row.get(1)?))),
                 )
                 .optional()?;
+            if existing.is_none() && uid > 0 {
+                if let Some((id, thread, old_hash)) =
+                    adopt_local_sent(tx, AccountId(account), &parsed.message_id, &hash.0[..], raw.len())?
+                {
+                    existing = Some((id, thread));
+                    replaced = Some(old_hash);
+                }
+            }
 
             let (message, thread, is_new) = match existing {
-                Some((message, thread)) => (message, ThreadId(thread), false),
+                Some((message, thread)) => (message, thread, false),
                 None => {
                     let thread = assign_thread(tx, AccountId(account), parsed)?;
                     let sender = parsed.from.first();
@@ -87,17 +119,17 @@ impl Store {
                  ON CONFLICT (mailbox_id, uid) DO UPDATE SET
                      message_id = excluded.message_id, flags = excluded.flags,
                      modseq = excluded.modseq, date = excluded.date",
-                params![
-                    location.mailbox.0,
-                    location.uid,
-                    message,
-                    location.flags.0,
-                    location.modseq.map(|v| v as i64),
-                    parsed.date
-                ],
+                params![mailbox.0, uid, message, flags.0, modseq.map(|v| v as i64), parsed.date],
             )?;
+            if uid > 0 {
+                drop_local_sent_copies(tx, message)?;
+            }
             Ok(Ingested { doc_id: message as DocId, thread, is_new })
-        })
+        })?;
+        if let Some(old) = replaced {
+            self.remove_blob_if_unused(&ContentHash::from_slice(&old)?)?;
+        }
+        Ok(ingested)
     }
 
     /// Remember Gmail's id for a message.

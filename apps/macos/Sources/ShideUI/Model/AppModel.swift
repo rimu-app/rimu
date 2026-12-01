@@ -162,6 +162,9 @@ public final class AppModel {
     @ObservationIgnored let openFile: @MainActor (URL) -> Void
     /// The pending post-send sync; exposed so tests can await it.
     @ObservationIgnored public internal(set) var sendFollowUpTask: Task<Void, Never>?
+    /// The refresh that shows a just-queued message in its conversation and
+    /// the list (`showQueuedMessage`); exposed so tests can await it.
+    @ObservationIgnored public internal(set) var queuedRefreshTask: Task<Void, Never>?
     /// Each account's configured servers for Activity's error wording,
     /// looked up once (a `nil` value: none configured); see `activityServers(for:)`.
     @ObservationIgnored var activityServerCache: [Int64: ServerInfo?] = [:]
@@ -285,6 +288,7 @@ public final class AppModel {
         sync.startSchedule(every: Self.syncInterval) { [weak self] in
             self?.deliverForSyncingAccounts()
             await self?.outbox.refresh()
+            await self?.reloadOutgoingRows()
             await self?.syncNow()
         }
         await syncNow()

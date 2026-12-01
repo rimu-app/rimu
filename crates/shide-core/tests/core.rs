@@ -163,6 +163,7 @@ fn a_reply_is_queued_as_markdown_plus_html_with_threading_headers() {
         subject: "Re: Lunch".into(),
         markdown: "Yes, **pizza**.".into(),
         in_reply_to: Some(original.doc_id),
+        forward_of: None,
         attachments: Vec::new(),
     };
     let id = core.send(&draft, DEFAULT_UNDO_WINDOW).unwrap();
@@ -197,6 +198,7 @@ fn an_inline_image_is_referenced_from_the_html_and_carried_in_the_message() {
         subject: "Chart".into(),
         markdown: "Look:\n\n![Sales](cid:chart1)".into(),
         in_reply_to: None,
+        forward_of: None,
         attachments: vec![OutgoingAttachment {
             filename: "chart.png".into(),
             mime: "image/png".into(),
@@ -534,6 +536,7 @@ fn mail_is_sent_from_the_chosen_alias_and_replies_answer_from_the_address_writte
         subject: "Offer".into(),
         markdown: "Hello.".into(),
         in_reply_to: None,
+        forward_of: None,
         attachments: Vec::new(),
     };
     let id = core.send(&draft, DEFAULT_UNDO_WINDOW).unwrap();
@@ -578,6 +581,7 @@ fn a_waiting_message_can_be_viewed_retried_and_taken_back_as_a_draft() {
         subject: "Re: Lunch".into(),
         markdown: "Yes, **pizza**.\nSee ![chart](cid:c1).".into(),
         in_reply_to: Some(original.doc_id),
+        forward_of: None,
         attachments: vec![
             OutgoingAttachment {
                 filename: "menu.txt".into(),

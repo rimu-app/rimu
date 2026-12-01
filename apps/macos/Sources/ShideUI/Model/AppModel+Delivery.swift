@@ -32,7 +32,9 @@ extension AppModel {
     }
 
     /// After a pass: read the outbox again (the status line's "1 sending"
-    /// and "1 failed") and log what happened in Activity.
+    /// and "1 failed"), and when mail went out or failed, the list and the
+    /// open conversations too (a delivered message replaces its outgoing
+    /// row; a failed one reads "Not sent"); then log what happened in Activity.
     ///
     /// - Parameters:
     ///   - accountID: The account.
@@ -40,6 +42,9 @@ extension AppModel {
     ///   - duration: How long it took.
     func delivered(_ accountID: Int64, outcome: DeliveryOutcome, duration: Duration) async {
         await outbox.refresh()
+        if case .delivered(let summary) = outcome, summary.sent > 0 || summary.sendFailures > 0 {
+            await refreshLive()
+        }
         var sendErrors: [String] = []
         if case .delivered(let summary) = outcome, summary.sendFailures > 0 {
             sendErrors = outbox.failedEntries.compactMap(\.error)

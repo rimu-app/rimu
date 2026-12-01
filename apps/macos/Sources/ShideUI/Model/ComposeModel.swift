@@ -619,7 +619,9 @@ public final class ComposeModel: Identifiable {
 
     // MARK: Sending and closing
 
-    /// Validate and queue the message off the main thread.
+    /// Validate and queue the message off the main thread; a reply names
+    /// its message in `inReplyTo` and a forward in `forwardOf`, so the core
+    /// shows it in that conversation.
     ///
     /// On success the phase becomes `.sent` (the window closes) and `onSent`
     /// runs; on failure the error is kept and the window stays open.
@@ -639,7 +641,10 @@ public final class ComposeModel: Identifiable {
         phase = .sending
         autosaveTask?.cancel()
         await saveChain?.value
-        let info: DraftInfo = draft.info()
+        var record: DraftInfo = draft.info()
+        // A quick-reply forward names its message here even when its draft was not started as one.
+        record.forwardOf = forwardOf ?? record.forwardOf
+        let info: DraftInfo = record
         let service: MailService = self.service
         let savedID: Int64? = savedDraftID
         do {

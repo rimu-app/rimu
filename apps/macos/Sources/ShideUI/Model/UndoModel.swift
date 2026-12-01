@@ -282,6 +282,30 @@ public final class UndoModel {
         return newest
     }
 
+    /// Remove the undo offer of a send from the history (and the bar when it
+    /// shows it) and hand back its compose id, so the caller undoes it: the
+    /// "Undo" link of the send's row in its conversation. A send whose window
+    /// has passed is not handed back.
+    ///
+    /// - Parameter outboxID: The queued message.
+    /// - Returns: The sent draft's compose id, or `nil` when no offer of that send is left.
+    public func takeSend(outboxID: Int64) -> UUID? {
+        history.dropExpired(now: now())
+        for entry in history.entries {
+            switch entry.offer.kind {
+            case .send(let id, let draftID) where id == outboxID:
+                history.remove(entry.offer.id)
+                if offer?.id == entry.offer.id {
+                    dismiss()
+                }
+                return draftID
+            case .send, .move, .flag, .remoteSender, .senderAddress, .outgoingCancelled, .draftDiscarded, .themeRemoved:
+                continue
+            }
+        }
+        return nil
+    }
+
     /// Drop an account's actions (the account was removed), and the bar when it showed one.
     ///
     /// - Parameter accountID: The account.

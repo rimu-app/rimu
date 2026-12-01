@@ -14,6 +14,7 @@ mod drafts;
 mod error;
 mod ingest;
 mod outbox;
+mod outgoing_threads;
 mod query;
 mod remote_senders;
 mod schema;

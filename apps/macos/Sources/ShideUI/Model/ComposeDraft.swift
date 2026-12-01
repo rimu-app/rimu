@@ -21,6 +21,9 @@ public struct ComposeDraft: Equatable, Sendable {
     public var markdown: String
     /// The message replied to, if any.
     public var inReplyTo: UInt64?
+    /// The message forwarded, if any: the core files the sent forward in that
+    /// message's conversation (its "Outgoing message" row).
+    public var forwardOf: UInt64?
     /// Attached files and inline images, in the order added.
     public var attachments: [ComposeAttachment] = []
     /// The address to send from; `nil` sends from the account's default address.
@@ -67,6 +70,7 @@ public struct ComposeDraft: Equatable, Sendable {
             markdown: info.markdown,
             inReplyTo: info.inReplyTo
         )
+        forwardOf = info.forwardOf
         attachments = info.attachments.map(ComposeAttachment.init(file:))
         fromAddress = info.fromAddress
     }
@@ -119,7 +123,8 @@ public struct ComposeDraft: Equatable, Sendable {
         return trimmed.isEmpty ? "" : "\n\n-- \n\(trimmed)"
     }
 
-    /// The draft as the core's record, with addresses parsed.
+    /// The draft as the core's record, with addresses parsed (a forward names
+    /// the forwarded message in `forwardOf`).
     ///
     /// - Returns: The record for `MailService.send(draft:)`.
     public func info() -> DraftInfo {
@@ -132,6 +137,7 @@ public struct ComposeDraft: Equatable, Sendable {
             subject: subject,
             markdown: markdown,
             inReplyTo: inReplyTo,
+            forwardOf: forwardOf,
             attachments: attachments.map { $0.file(referencedIn: markdown) }
         )
     }

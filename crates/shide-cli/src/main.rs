@@ -595,6 +595,7 @@ fn queue_mail(core: &Core, account: Option<&str>, mail: NewMail) -> anyhow::Resu
         subject: mail.subject,
         markdown,
         in_reply_to: mail.reply_to,
+        forward_of: None,
         attachments: mail.attachments,
     };
     core.send(&draft, Duration::ZERO)?;

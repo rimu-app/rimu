@@ -344,6 +344,12 @@ into a Figma "Quick reply · states" state after the keys: `no-recipients`,
 `adding` (types `SHIDE_SNAPSHOT_TYPED`, default `sa`), `cc-wrap`,
 `from-menu`, `saved-forward` or `attachments` (use a data copy: drafts are
 saved).
+`SHIDE_SNAPSHOT_OUTGOING=undo` (or `sending`, `waiting`, `failed`,
+`delivered`) shows a reply to the open conversation as its "Outgoing message"
+row in that state after the keys, in memory only and without the network:
+`undo` also shows the undo bar ("Sending in N s" counts from 5 at the
+picture, with `SHIDE_SNAPSHOT_SETTLE` taken into account), `delivered` a
+collapsed message from you in its place.
 
 ## Layout
 
@@ -568,7 +574,12 @@ Return to move, Esc to close. Across two accounts Move is shown at 40% and
 
 Mailbox and smart-mailbox lists show conversations: one row per thread (its
 newest message), with the number of messages before the attachment marker
-when there are several. The sender leads a row: Headline Bold when unread,
+when there are several. Unread slot (Figma "Message row" 6:78): every
+mailbox row starts, 6 from its left edge (8 behind the cursor row's 2 pt
+bar), with a 10x32 slot holding the zigzag (5x15, stroke 2.25) when unread
+and nothing when read, so avatars and text line up; then 6, the avatar when
+on, 6, and the text with its own inset of 4. Thread child rows keep their
+small zigzag; search results keep their row. The sender leads a row: Headline Bold when unread,
 Headline when read; the subject is Body in text/primary (unread) or
 text/secondary (read); the preview is Callout text/tertiary. Search results
 keep their own look (sender Headline, subject text/primary, snippet
@@ -597,12 +608,31 @@ reads as read once all of them are. Each expanded message has its own reply
 button; `r`, `a`, `f` and the quick reply under the conversation act on the
 newest expanded message, or on the focused one once `n`/`p` were used.
 
+Replies and forwards of the conversation still waiting to go out
+(`threadOutgoing`: queued or failed) are its last rows, Figma "Outgoing
+message" 211:299: bg/window, a 1 pt top line, 45 high; your 24 pt avatar
+(coloured as the other collapsed rows), "You", the first line of the text,
+then a 14 pt icon, the status and its links (`OutgoingRowStatus`, from the
+Outbox's own phase so both agree): "Sending in N s" (clock, text/accent,
+counting down every second, "Undo") while queued inside the undo window;
+"Sending…" (clock, text/accent) once past it while online, also while the
+account's pass runs; "Waiting for connection" (cloud-off, status/warning)
+while queued offline; "Not sent" (alert, status/danger, "Retry" and "Open in
+Outbox") when refused or after a failed attempt until retried. Undo is the
+undo bar's undo (the bar goes too), Retry the Outbox's, and Open in Outbox
+selects the message there. The header's "N messages" counts these rows.
+Once delivered, the core files the message in Sent and it replaces the row
+in the same place as a collapsed message (nothing expands, nothing scrolls).
+Mail tabs show the same rows. The rows are read again with the conversation
+after each send, undo, cancel, edit, retry and delivery pass, on every core
+change and on the regular tick.
+
 ### Sender avatars
 
 With Settings › Appearance › "Sender avatars" on (Figma "Main window, with
 avatars", "Avatars · colours"), each conversation row in a mailbox list
-starts with a 32 pt avatar, 10 before the text and top-aligned (the text is
-42 narrower; the unread mark stays by the name). Search results and the
+has a 32 pt avatar after the unread slot, 6 before the text and
+top-aligned (see "Unread slot" under Reading). Search results and the
 Outbox keep their rows. People get initials (Medium 11, the first letters of
 the first and last words of the name, else the address's first letter;
 `AvatarInitials`) on one of eight soft colours picked from the address
@@ -820,7 +850,14 @@ waits for a first download. One account never runs two passes at once; an
 account without a saved secret is skipped; a failed pass is retried at the
 next trigger. After a pass the outbox line updates and Activity logs "Sent 1
 message" (or the failure) when something happened.
-Waiting mail lives in the Outbox (below).
+Waiting mail lives in the Outbox (below). A reply or forward (from compose,
+Zen or the quick reply) shows in its conversation as an "Outgoing message"
+row as soon as Send returns, before any network work (see Reading): the
+message answered stays expanded, the quick reply closes to Idle, and the
+list re-reads, so the conversation moves up by the send time with the sent
+text as its preview. A reply is anchored to its conversation by
+`inReplyTo`, a forward by `forwardOf` (the forwarded message; every forward
+the app sends passes it).
 Esc or `Cmd+W` closes a compose window, keeping the draft.
 
 ### Outbox
@@ -843,7 +880,9 @@ and `k` move, `#` cancels, archive and the other mail keys do nothing there.
 The list follows every delivery pass, send, undo, retry, edit, cancel and the
 regular tick. The sidebar's status line shows sync status only; offline it
 reads "Offline · N waiting to send". `SHIDE_SNAPSHOT_OUTBOX=normal` (or
-`offline`, `empty`) shows the Figma sample messages in memory.
+`offline`, `empty`) shows the Figma sample messages in memory. A waiting
+reply or forward also shows in its conversation (see Reading); Cancel and
+Edit take its row away there, Retry updates it.
 
 ## Shortcuts
 
@@ -898,6 +937,7 @@ quoted or forwarded HTML original on the paper card in the Outbox and the
 compose preview (the core quotes originals as text, so there is no HTML
 original to show); drafts
 on the server; saved searches; a full
-outbox view. Seams:
+outbox view; expanding an "Outgoing message" row in its conversation (no
+Figma frame draws it yet). Seams:
 `MailCommand` takes new commands (menus and the palette follow),
 `SidebarView` takes a Saved searches section.

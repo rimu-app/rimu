@@ -490,6 +490,22 @@ public final class ShideMailService: MailService {
         try core.retrySend(outboxId: outboxId)
     }
 
+    /// Forwards to `Shide.threadOutgoing(threadId:)`.
+    ///
+    /// - Parameter threadId: The thread.
+    /// - Returns: Its waiting replies and forwards, oldest first.
+    public func threadOutgoing(threadId: Int64) throws -> [OutboxEntry] {
+        try core.threadOutgoing(threadId: threadId)
+    }
+
+    /// Forwards to `Shide.outgoingThread(outboxId:)`.
+    ///
+    /// - Parameter outboxId: The message.
+    /// - Returns: Its thread, if any.
+    public func outgoingThread(outboxId: Int64) throws -> Int64? {
+        try core.outgoingThread(outboxId: outboxId)
+    }
+
     /// Forwards to `Shide.outgoingToDraft(outboxId:)`.
     ///
     /// - Returns: The saved draft id, or `nil`.

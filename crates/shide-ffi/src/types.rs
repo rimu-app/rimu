@@ -462,6 +462,10 @@ pub struct DraftInfo {
     pub markdown: String,
     /// Id of the message replied to, if any.
     pub in_reply_to: Option<u64>,
+    /// Id of the message forwarded, if any: the conversation it belongs to
+    /// shows the forward while it waits to be sent.
+    #[uniffi(default = None)]
+    pub forward_of: Option<u64>,
     /// Files to send along. An inline image has `inline_cid` set and is
     /// referred to from the Markdown as an image with the URL `cid:<id>`.
     pub attachments: Vec<DraftFile>,
@@ -542,6 +546,9 @@ pub struct OutboxEntry {
     pub not_before: i64,
     /// When the last failed attempt was made, Unix seconds.
     pub last_attempt: Option<i64>,
+    /// The start of its text (the thread's "Outgoing message" row, the list row's snippet).
+    #[uniffi(default = "")]
+    pub preview: String,
 }
 
 impl From<OutboxItem> for OutboxEntry {
@@ -564,6 +571,7 @@ impl From<OutboxItem> for OutboxEntry {
             queued_at: item.queued_at,
             not_before: item.not_before,
             last_attempt: item.last_attempt,
+            preview: item.preview,
         }
     }
 }

@@ -76,6 +76,8 @@ pub struct OutboxItem {
     pub not_before: i64,
     /// When sending was last attempted and failed, Unix seconds.
     pub last_attempt: Option<i64>,
+    /// The start of its text, shown in its thread and conversation row while it waits.
+    pub preview: String,
 }
 
 /// A message to put in the outbox.
@@ -91,11 +93,16 @@ pub struct NewOutgoing<'a> {
     pub rcpt_to: &'a [String],
     /// Subject, for display.
     pub subject: &'a str,
+    /// The Message-ID of the message it replies to or forwards, which puts
+    /// it in that conversation; `None` for mail that starts one.
+    pub thread_anchor: Option<&'a str>,
+    /// The start of its text.
+    pub preview: &'a str,
 }
 
 /// Columns selected for an [`OutboxItem`], in the order [`item_from_row`] reads them.
-const ITEM_COLUMNS: &str =
-    "id, account_id, mail_from, rcpt_to, subject, state, attempts, last_error, queued_at, not_before, last_attempt";
+const ITEM_COLUMNS: &str = "id, account_id, mail_from, rcpt_to, subject, state, attempts, last_error, queued_at, \
+     not_before, last_attempt, preview";
 
 impl Store {
     /// Queue a message for sending.
@@ -104,16 +111,27 @@ impl Store {
     /// seconds and the undo-send delay in seconds. Returns the outbox id, or
     /// [`StoreError::NotFound`] when there are no recipients.
     pub fn enqueue_outgoing(&self, message: &NewOutgoing<'_>, now: i64, delay: i64) -> Result<OutboxId> {
-        let NewOutgoing { account, raw, mail_from, rcpt_to, subject } = *message;
+        let NewOutgoing { account, raw, mail_from, rcpt_to, subject, thread_anchor, preview } = *message;
         if rcpt_to.is_empty() {
             return Err(StoreError::NotFound("recipient"));
         }
         let hash = self.blobs.put(raw)?;
         self.write(|tx| {
             tx.execute(
-                "INSERT INTO outbox (account_id, content_hash, mail_from, rcpt_to, subject, not_before, queued_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-                params![account.0, &hash.0[..], mail_from, rcpt_to.join("\n"), subject, now + delay, now],
+                "INSERT INTO outbox (account_id, content_hash, mail_from, rcpt_to, subject, not_before, queued_at,
+                                     thread_anchor, preview)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                params![
+                    account.0,
+                    &hash.0[..],
+                    mail_from,
+                    rcpt_to.join("\n"),
+                    subject,
+                    now + delay,
+                    now,
+                    thread_anchor,
+                    preview
+                ],
             )?;
             Ok(OutboxId(tx.last_insert_rowid()))
         })
@@ -274,8 +292,9 @@ impl Store {
 
     /// Select outbox entries matching a condition, oldest first.
     ///
-    /// Inputs: an SQL condition and its parameters. Returns the entries.
-    fn outbox_query(&self, condition: &str, params: impl rusqlite::Params) -> Result<Vec<OutboxItem>> {
+    /// Inputs: an SQL condition over the `outbox` table and its parameters.
+    /// Returns the entries.
+    pub(crate) fn outbox_query(&self, condition: &str, params: impl rusqlite::Params) -> Result<Vec<OutboxItem>> {
         self.read(|conn| {
             let sql = format!("SELECT {ITEM_COLUMNS} FROM outbox WHERE {condition} ORDER BY id");
             let mut stmt = conn.prepare_cached(&sql)?;
@@ -305,5 +324,6 @@ fn item_from_row(row: &Row<'_>) -> rusqlite::Result<Result<OutboxItem>> {
         queued_at: row.get(8)?,
         not_before: row.get(9)?,
         last_attempt: row.get(10)?,
+        preview: row.get(11)?,
     }))
 }

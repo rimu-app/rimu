@@ -6,7 +6,9 @@ import SwiftUI
 /// own reader); the thread header ("N messages" in its meta line),
 /// then the conversation in a card (radius 10, border/subtle): earlier
 /// messages as one-line rows, expanded ones with their From row, remote
-/// content note, body and attachments; then the quick reply. Each expanded
+/// content note, body and attachments; replies and forwards still waiting
+/// to go out as "Outgoing message" rows at the end of the card (counted in
+/// "N messages"); then the quick reply. Each expanded
 /// body hugs its measured height and the pane scrolls as one document. Once
 /// `n`/`p` moved the focus, the focused message has a 2 pt accent bar on its
 /// left edge and its header is scrolled into view.
@@ -69,7 +71,8 @@ struct ReadingPaneView: View {
         case .thread(let row, let all):
             let messages: [ThreadMessage] = reader.visibleMessages
             let anchorID: UInt64? = messages.first { $0.isExpanded }?.id
-            pane(row, count: all.count) {
+            let outgoing: [OutboxEntry] = reader.outgoing
+            pane(row, count: all.count + outgoing.count) {
                 if !reader.foldedIDs.isEmpty {
                     OlderMessagesRow(
                         summary: FoldedMessagesSummary(folded: reader.foldedMessages),
@@ -126,7 +129,7 @@ struct ReadingPaneView: View {
                         if reader.showsFocus && reader.focusedID == message.id {
                             FocusBar(
                                 top: index == 0 && reader.foldedIDs.isEmpty ? Self.cardRadius : 0,
-                                bottom: index == messages.count - 1 ? Self.cardRadius : 0)
+                                bottom: index == messages.count - 1 && outgoing.isEmpty ? Self.cardRadius : 0)
                         }
                     }
                     .overlay(alignment: .bottom) {
@@ -136,6 +139,17 @@ struct ReadingPaneView: View {
                     }
                     // An open trackers popover may reach over the messages below.
                     .zIndex(reader.trackersPopover == message.id ? 1 : 0)
+                }
+                // Replies and forwards still waiting to go out: the card's last rows.
+                ForEach(Array(outgoing.enumerated()), id: \.element.id) { index, entry in
+                    OutgoingMessageRow(
+                        entry: entry, sender: model.outgoingSender(entry),
+                        coloredAvatar: model.appearance.showsSenderAvatars, isLast: index == outgoing.count - 1,
+                        status: { date in model.outgoingStatus(entry, at: date) }
+                    ) { link in
+                        let id: Int64 = entry.id
+                        Task { await model.outgoingLink(link, for: id) }
+                    }
                 }
             }
         case .failed(let row, let reason):

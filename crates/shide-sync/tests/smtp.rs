@@ -31,6 +31,7 @@ fn draft(account: AccountId, to: &str, subject: &str) -> Draft {
         subject: subject.to_string(),
         markdown: "Hello **there**.".to_string(),
         in_reply_to: None,
+        forward_of: None,
         attachments: Vec::new(),
     }
 }
@@ -135,4 +136,19 @@ async fn a_delivery_pass_contacts_no_server_when_nothing_is_due() {
     core.send(&draft(account, "anna@example.com", "Now"), Duration::ZERO).unwrap();
     assert!(matches!(deliver_account(&core, &stored, &password).await, Err(SyncError::Smtp(_))));
     assert_eq!(core.store().outbox(account).unwrap().len(), 2);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn accepted_mail_is_filed_in_sent_locally_at_once() {
+    let bag: Mailbag = Arc::new(Mutex::new(Vec::new()));
+    let addr = fake_smtp::start(bag.clone()).await;
+    let (_dir, core, account) = core();
+    let sent = core.store().upsert_mailbox(account, "Sent", Some(shide_store::MailboxRole::Sent)).unwrap();
+    core.send(&draft(account, "anna@example.com", "Filed"), Duration::ZERO).unwrap();
+
+    let report = send(&core, account, addr, true, unix_now()).await;
+    assert_eq!(report.sent, 1);
+    let listed = core.store().list_conversations(shide_store::Scope::Mailbox(sent), 0, 10).unwrap();
+    assert_eq!(listed.iter().map(|c| c.newest.subject.as_str()).collect::<Vec<_>>(), vec!["Filed"]);
+    assert!(core.store().waiting_outgoing().unwrap().is_empty());
 }

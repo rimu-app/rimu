@@ -210,6 +210,22 @@ public protocol MailService: AnyObject, Sendable {
     /// - Throws: `ShideError` when the store fails.
     func retrySend(outboxId: Int64) throws -> Bool
 
+    /// The replies and forwards of a conversation still waiting to go out
+    /// (queued or failed), oldest first, for its "Outgoing message" rows.
+    /// Messages the server accepted are not listed: they are in `threadMessages`.
+    ///
+    /// - Parameter threadId: The thread id from a row.
+    /// - Returns: The waiting entries, oldest first.
+    /// - Throws: `ShideError` when the store fails.
+    func threadOutgoing(threadId: Int64) throws -> [OutboxEntry]
+
+    /// The conversation a waiting outgoing message belongs to.
+    ///
+    /// - Parameter outboxId: The message.
+    /// - Returns: The thread id, or `nil` for mail that starts a conversation or an entry that is gone.
+    /// - Throws: `ShideError` when the store fails.
+    func outgoingThread(outboxId: Int64) throws -> Int64?
+
     /// Take a waiting message out of the queue as a saved draft with everything it had.
     ///
     /// - Parameter outboxId: The message.

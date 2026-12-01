@@ -102,6 +102,12 @@ public final class ReaderModel {
     /// The link under the pointer or keyboard focus in this reader's message
     /// bodies, for the link destination label.
     public let linkHover: LinkHoverModel = LinkHoverModel()
+    /// The shown conversation's replies and forwards still waiting to go out
+    /// (queued or failed), oldest first: its "Outgoing message" rows, the
+    /// last rows of the thread card. Empty unless a conversation is shown.
+    public private(set) var outgoing: [OutboxEntry] = []
+    /// Development snapshots only: the sample outgoing rows stay (reloads keep them).
+    @ObservationIgnored private var pinnedOutgoing: Bool = false
 
     /// The mail core.
     @ObservationIgnored private let service: MailService
@@ -146,6 +152,12 @@ public final class ReaderModel {
         foldedIDs = []
     }
 
+    /// Messages the thread header counts: the conversation's messages plus
+    /// its outgoing rows ("N messages").
+    public var messageCount: Int {
+        state.messages.count + outgoing.count
+    }
+
     /// Header details of the focused message, once loaded.
     public var details: MessageDetailsInfo? {
         state.messages.first { $0.id == focusedID }?.details
@@ -184,16 +196,29 @@ public final class ReaderModel {
         showsFocus = false
         expandedOnArrival = nil
         showsConversation = conversation
+        if !pinnedOutgoing {
+            outgoing = []
+        }
         var messages: [MessageRow] = [row]
-        if conversation && (row.threadCount > 1 || target != nil) {
+        var waiting: [OutboxEntry] = []
+        if conversation {
             let service: MailService = self.service
             let threadID: Int64 = row.threadId
-            if let loaded = try? await Background.run({ try service.threadMessages(threadId: threadID) }), !loaded.isEmpty {
+            let loadsThread: Bool = row.threadCount > 1 || target != nil
+            let (loaded, outgoingLoaded): ([MessageRow]?, [OutboxEntry]) = await Background.value {
+                let loaded: [MessageRow]? = loadsThread ? try? service.threadMessages(threadId: threadID) : nil
+                return (loaded, (try? service.threadOutgoing(threadId: threadID)) ?? [])
+            }
+            if let loaded, !loaded.isEmpty {
                 messages = loaded
             }
+            waiting = outgoingLoaded
             guard state.row?.id == row.id else {
                 return []
             }
+        }
+        if !pinnedOutgoing {
+            outgoing = waiting
         }
         let plan: ThreadFoldPlan = ThreadFolding.plan(
             messages.map { ThreadFolding.Item(id: $0.id, isRead: $0.isRead) }, opened: target)
@@ -374,23 +399,30 @@ public final class ReaderModel {
     /// What was folded stays folded (and what the user unfolded stays
     /// unfolded); a newly arrived unread message expands.
     ///
+    /// The thread's outgoing rows are read with it: a delivered message
+    /// leaves them as it arrives among the messages (collapsed, being read),
+    /// in the same update. Development snapshots keep their sample state.
+    ///
     /// - Parameter row: The fresh list row (it may now stand for more messages).
     /// - Returns: The newly arrived messages it expanded (to be marked read).
     @discardableResult
     public func reloadThread(row: MessageRow) async -> [MessageRow] {
-        guard case .thread(let current, let old) = state, current.threadId == row.threadId else {
+        guard !pinnedOutgoing, case .thread(let current, let old) = state, current.threadId == row.threadId else {
             return []
         }
         var fresh: [MessageRow] = [row]
+        var waiting: [OutboxEntry] = []
         if showsConversation {
             let service: MailService = self.service
             let threadID: Int64 = row.threadId
-            guard let loaded = try? await Background.run({ try service.threadMessages(threadId: threadID) }),
-                !loaded.isEmpty
-            else {
+            let (loaded, outgoingLoaded): ([MessageRow]?, [OutboxEntry]) = await Background.value {
+                (try? service.threadMessages(threadId: threadID), (try? service.threadOutgoing(threadId: threadID)) ?? [])
+            }
+            guard let loaded, !loaded.isEmpty else {
                 return []
             }
             fresh = loaded
+            waiting = outgoingLoaded
         } else if let same = old.first?.message, same.id == row.id {
             fresh = [row]
         }
@@ -412,13 +444,50 @@ public final class ReaderModel {
         }
         let present: Set<UInt64> = Set(merged.map(\.id))
         foldedIDs = foldedIDs.filter(present.contains)
+        // One update for both, so a delivered message replaces its outgoing
+        // row in the same frame (no flash, no height jump).
         state = .thread(row, merged)
+        if !pinnedOutgoing {
+            outgoing = waiting
+        }
         var expanded: [MessageRow] = []
         for id in arrivedUnread {
             // The focus stays where it is.
             expanded += await open(id, focusing: false)
         }
         return expanded
+    }
+
+    /// Read the shown conversation's outgoing rows again (the regular tick,
+    /// after a retry), leaving its messages as they are.
+    public func reloadOutgoing() async {
+        guard !pinnedOutgoing, showsConversation, case .thread(let row, _) = state else {
+            return
+        }
+        let service: MailService = self.service
+        let threadID: Int64 = row.threadId
+        guard let loaded = try? await Background.run({ try service.threadOutgoing(threadId: threadID) }),
+            state.row?.threadId == threadID
+        else {
+            return
+        }
+        if loaded != outgoing {
+            outgoing = loaded
+        }
+    }
+
+    /// Development snapshots only: show these outgoing rows (and append these
+    /// messages collapsed, for the delivered state); later reloads keep them.
+    ///
+    /// - Parameters:
+    ///   - entries: The outgoing rows.
+    ///   - delivered: Messages to add as collapsed rows after the thread's own.
+    func showOutgoingForSnapshot(_ entries: [OutboxEntry], delivered: [MessageRow] = []) {
+        pinnedOutgoing = true
+        outgoing = entries
+        if case .thread(let row, let messages) = state, !delivered.isEmpty {
+            state = .thread(row, messages + delivered.map { ThreadMessage(message: $0, isExpanded: false, body: .notLoaded) })
+        }
     }
 
     /// Record that messages were marked read (or unread).
@@ -471,6 +540,7 @@ public final class ReaderModel {
     public func clear() {
         dropQuickReply()
         state = .empty
+        outgoing = []
         trackersPopover = nil
         linkHover.clear()
         focusedID = nil

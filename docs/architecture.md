@@ -92,7 +92,21 @@ SQLite holds metadata only; bodies stay in the raw files.
 - `outbox`: mail waiting to be sent, with its undo-send delay. The raw
   message sits in the same content-addressed files. States: queued, sent
   (awaiting its copy in Sent), failed (refused by the server, kept for the
-  user to edit or discard).
+  user to edit or discard). A reply or forward keeps `thread_anchor`, the
+  Message-ID of its original, and `preview`, the start of its text; its
+  conversation is looked up through `thread_ref` when read, so later thread
+  merges still match. While it is queued or failed, the conversation lists
+  it (`outgoing_in_thread`, bridged as `threadOutgoing`) and its
+  conversation row sorts by the send time, shows that time and text and
+  counts it; read state is unchanged. Undo or Cancel deletes the entry, so
+  both revert. Once the SMTP server accepts it, it is filed in the
+  account's Sent mailbox locally as a read placeholder copy with a UID at or
+  below `-2^40` (`-(2^40 + outbox id)`, apart from the `-action id`
+  placeholders of moves; sync ignores both). The server's copy takes over
+  when downloaded: the same bytes join that message, other bytes with the
+  same Message-ID replace its file (Gmail's own Sent copy); the placeholder
+  is then dropped, so it is shown once. Mail that starts a conversation has
+  no anchor and shows only in the Outbox until delivered.
 - `draft` and `draft_attachment`: drafts being written, saved locally as the
   user types, with attachment bytes in the same content-addressed files.
   Uploading them to the server's Drafts mailbox is not built yet.

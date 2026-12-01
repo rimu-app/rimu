@@ -39,6 +39,8 @@ final class FakeMailService: MailService, @unchecked Sendable {
     private var outboxEntries: [(account: Int64, entry: OutboxEntry)] = []
     /// The drafts behind outbox entries, by outbox id.
     private var outboxDrafts: [Int64: DraftInfo] = [:]
+    /// Threads set for outbox entries by `setOutgoingThread`, by outbox id.
+    private var outgoingThreads: [Int64: Int64] = [:]
     /// Recipients with names, by outbox id.
     private var outgoingPeople: [Int64: [Person]] = [:]
     /// When the fake queues messages (Unix seconds).
@@ -781,6 +783,68 @@ final class FakeMailService: MailService, @unchecked Sendable {
         }
     }
 
+    /// See `MailService.threadOutgoing(threadId:)`: the queued and failed
+    /// entries whose draft answers (`inReplyTo`) or forwards (`forwardOf`) a
+    /// message of the thread, or that `setOutgoingThread` put there, oldest first.
+    ///
+    /// - Parameter threadId: The thread.
+    /// - Returns: The waiting entries.
+    func threadOutgoing(threadId: Int64) throws -> [OutboxEntry] {
+        record("threadOutgoing") {
+            outboxEntries.map(\.entry).filter { entry in
+                switch entry.status {
+                case .queued, .failed: return outgoingThreadLocked(entry.id) == threadId
+                case .sent: return false
+                }
+            }.sorted { ($0.queuedAt, $0.id) < ($1.queuedAt, $1.id) }
+        }
+    }
+
+    /// See `MailService.outgoingThread(outboxId:)`.
+    ///
+    /// - Parameter outboxId: The entry.
+    /// - Returns: Its thread, or `nil`.
+    func outgoingThread(outboxId: Int64) throws -> Int64? {
+        record("outgoingThread") { outgoingThreadLocked(outboxId) }
+    }
+
+    /// The thread of an outbox entry (call with the lock held).
+    ///
+    /// - Parameter id: The entry.
+    /// - Returns: The explicit thread, else the thread of the message its draft answers or forwards.
+    private func outgoingThreadLocked(_ id: Int64) -> Int64? {
+        guard outboxEntries.contains(where: { $0.entry.id == id }) else {
+            return nil
+        }
+        if let explicit = outgoingThreads[id] {
+            return explicit
+        }
+        let draft: DraftInfo? = outboxDrafts[id]
+        return (draft?.inReplyTo ?? draft?.forwardOf).flatMap { messagesByID[$0]?.threadId }
+    }
+
+    /// Put an outbox entry in a thread (tests of the outgoing rows).
+    ///
+    /// - Parameters:
+    ///   - outboxID: The entry.
+    ///   - threadID: The thread.
+    func setOutgoingThread(_ outboxID: Int64, threadID: Int64) {
+        locked { outgoingThreads[outboxID] = threadID }
+    }
+
+    /// Change an outbox entry in place (tests of the outgoing rows' states).
+    ///
+    /// - Parameters:
+    ///   - id: The entry.
+    ///   - change: The change.
+    func updateOutboxEntry(_ id: Int64, _ change: (inout OutboxEntry) -> Void) {
+        locked {
+            if let index = outboxEntries.firstIndex(where: { $0.entry.id == id }) {
+                change(&outboxEntries[index].entry)
+            }
+        }
+    }
+
     /// See `MailService.outgoingToDraft(outboxId:)`: takes it out of the
     /// queue and saves it as a draft.
     ///
@@ -985,7 +1049,7 @@ final class FakeMailService: MailService, @unchecked Sendable {
 
     /// See `MailService.forwardDraft(messageId:)`.
     ///
-    /// - Returns: A forward: no recipients, "Fwd:" subject, the forwarded block, the attachments.
+    /// - Returns: A forward: no recipients, "Fwd:" subject, the forwarded block, the attachments, `forwardOf` the message.
     func forwardDraft(messageId: UInt64) throws -> DraftInfo {
         try recordThrowing("forwardDraft") {
             if let forwardError {
@@ -1002,6 +1066,7 @@ final class FakeMailService: MailService, @unchecked Sendable {
                 subject: "Fwd: \(row.subject)",
                 markdown: "\n\n---------- Forwarded message ----------\nBody \(messageId)",
                 inReplyTo: nil,
+                forwardOf: messageId,
                 attachments: (attachmentFiles[messageId] ?? []).map {
                     DraftFile(filename: $0.filename, mime: $0.mime, data: $0.data, inlineCid: nil)
                 }
@@ -1044,7 +1109,8 @@ final class FakeMailService: MailService, @unchecked Sendable {
             let entry: OutboxEntry = OutboxEntry(
                 id: id, accountId: draft.accountId, fromAddress: draft.fromAddress ?? "", subject: draft.subject,
                 recipients: draft.to + draft.cc + draft.bcc, status: .queued, error: nil, attempts: 0,
-                queuedAt: outboxClock, notBefore: outboxClock + 5, lastAttempt: nil)
+                queuedAt: outboxClock, notBefore: outboxClock + 5, lastAttempt: nil,
+                preview: draft.markdown.split(separator: "\n").first.map(String.init) ?? "")
             outboxEntries.append((draft.accountId, entry))
             outboxDrafts[id] = draft
             return id
@@ -1408,6 +1474,20 @@ final class FakeMailService: MailService, @unchecked Sendable {
                 }
                 messagesByID[id] = row
                 contents[mailboxID, default: []].insert(id, at: 0)
+            }
+        }
+    }
+
+    /// Change a stored message in place (its date, sender, preview…).
+    ///
+    /// - Parameters:
+    ///   - id: The message.
+    ///   - change: The change.
+    func updateMessage(_ id: UInt64, _ change: (inout MessageRow) -> Void) {
+        locked {
+            if var row = messagesByID[id] {
+                change(&row)
+                messagesByID[id] = row
             }
         }
     }
