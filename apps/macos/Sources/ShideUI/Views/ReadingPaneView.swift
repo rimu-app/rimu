@@ -113,16 +113,17 @@ struct ReadingPaneView: View {
                         // The header area n/p scroll into view on arrival; the focused
                         // one reports where it is, for the scroll decision.
                         Color.clear.frame(height: Self.headerScrollHeight)
-                            .background(GeometryReader { geometry in
-                                Color.clear.preference(
-                                    key: FocusHeaderKey.self,
-                                    value: reader.focusedID == message.id
-                                        ? FocusHeaderFrame(
-                                            id: message.id, top: geometry.frame(in: .named(Self.viewportSpace)).minY)
-                                        : nil)
-                            })
                             .id(Self.messageScrollID(message.id))
                     }
+                    .background(GeometryReader { geometry in
+                        // The whole message's frame: the focused one reports it.
+                        let frame: CGRect = geometry.frame(in: .named(Self.viewportSpace))
+                        Color.clear.preference(
+                            key: FocusHeaderKey.self,
+                            value: reader.focusedID == message.id
+                                ? FocusHeaderFrame(id: message.id, top: frame.minY, height: frame.height)
+                                : nil)
+                    })
                     .overlay(alignment: .leading) {
                         // Figma 141:12637: a 2 pt accent/default bar on the focused message's
                         // left edge, full height, once n/p were used in this thread.
@@ -270,9 +271,9 @@ struct ReadingPaneView: View {
         }
     }
 
-    /// After the current layout pass, scroll the pending focused message's
-    /// header to the top of the visible area unless it is fully visible
-    /// (`FocusScroll`), and end the pending focus once the layout has not
+    /// After the current layout pass, scroll so that as much as possible of
+    /// the pending focused message shows (`FocusScroll`: whole when it fits,
+    /// else from its top), and end the pending focus once the layout has not
     /// changed for `focusSettleSeconds`.
     ///
     /// - Parameter proxy: The pane's scroll proxy.
@@ -287,7 +288,8 @@ struct ReadingPaneView: View {
             // Not laid out yet: the header's first report runs this again.
             if let header = tracker.header, header.id == id {
                 switch FocusScroll.action(
-                    viewportHeight: tracker.viewportHeight, headerTop: header.top, headerHeight: Self.headerScrollHeight)
+                    viewportHeight: tracker.viewportHeight, messageTop: header.top, messageHeight: header.height,
+                    headerHeight: Self.headerScrollHeight)
                 {
                 case .none:
                     break
@@ -381,12 +383,14 @@ struct AnchorOffsetKey: PreferenceKey {
     }
 }
 
-/// Where the focused message's header lies in the reading pane's visible area.
+/// Where the focused message lies in the reading pane's visible area.
 struct FocusHeaderFrame: Equatable {
     /// The focused message.
     let id: UInt64
-    /// The top of its header area, in the visible area's coordinates.
+    /// The top of the message, in the visible area's coordinates.
     let top: CGFloat
+    /// The whole message's height (header and body), as laid out so far.
+    let height: CGFloat
 }
 
 /// The focused message's header frame (only that message reports one).
