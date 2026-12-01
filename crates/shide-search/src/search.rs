@@ -130,6 +130,29 @@ struct Candidate {
 /// A retrieved message: `(doc_id, address, score, date)`.
 type Retrieved = (DocId, DocAddress, f32, i64);
 
+/// Keyword scores within this ratio of each other count as the same match
+/// quality; among them the newer message ranks first.
+const NEAR_TIE_RATIO: f32 = 1.05;
+
+/// Reorder keyword hits so that, among messages that match about equally,
+/// the newer one comes first.
+///
+/// Input: hits sorted by score, best first. Each score is put in a bucket on
+/// a logarithmic scale ([`NEAR_TIE_RATIO`] wide), and the list is sorted by
+/// bucket, then date (newest first), then id. A clearly better match keeps
+/// its place whatever its age, because it is in a higher bucket. Scores that
+/// are not positive share the lowest bucket.
+fn prefer_recent_among_near_ties(hits: &mut [Retrieved]) {
+    let bucket = |score: f32| -> i64 {
+        if score > 0.0 && score.is_finite() {
+            (score.ln() / NEAR_TIE_RATIO.ln()).floor() as i64
+        } else {
+            i64::MIN
+        }
+    };
+    hits.sort_by(|a, b| bucket(b.2).cmp(&bucket(a.2)).then(b.3.cmp(&a.3)).then(b.0.cmp(&a.0)));
+}
+
 /// Run `collector` over `q`, keeping only documents whose `doc_id` is in
 /// `allow` (all documents when `allow` is `None`).
 ///
@@ -231,6 +254,9 @@ impl SearchIndex {
                     SortOrder::DateAscending => Some(Order::Asc),
                 };
                 lexical = self.top_docs(&searcher, &**q, k, order, allow)?;
+                if order.is_none() {
+                    prefer_recent_among_near_ties(&mut lexical);
+                }
                 lexical_total = collect(&searcher, &**q, Count, allow)?;
             }
         }
@@ -267,7 +293,9 @@ impl SearchIndex {
             SortOrder::Relevance if !pq.has_text() => {
                 ranked.sort_by_key(|c| (std::cmp::Reverse(c.1.date), std::cmp::Reverse(c.0)))
             }
-            SortOrder::Relevance => ranked.sort_by(|a, b| b.1.score.total_cmp(&a.1.score).then(b.0.cmp(&a.0))),
+            SortOrder::Relevance => {
+                ranked.sort_by(|a, b| b.1.score.total_cmp(&a.1.score).then(b.1.date.cmp(&a.1.date)).then(b.0.cmp(&a.0)))
+            }
         }
         let total = lexical_total.max(ranked.len());
 

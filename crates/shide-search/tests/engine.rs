@@ -361,3 +361,24 @@ fn sort_by_date_and_lexical_without_semantic() {
     let res = fx.index.search_with(&parse_query("invoice"), None, None, &opts).unwrap();
     assert_eq!(res.hits.iter().map(|h| h.doc_id).collect::<Vec<_>>(), vec![5, 1]);
 }
+
+/// Of two messages that match about equally, the newer one comes first by
+/// relevance; a clearly better match still wins whatever its age.
+#[test]
+fn near_equal_matches_prefer_the_newer_message() {
+    let fx = Fixture::new();
+    let body = "Your visa application at the VFS centre was received.";
+    fx.add(&[
+        // The older copy has the higher id, which used to win the tie.
+        msg(20, "VFS <info@vfs.example>", "Application update", OCT_14_2024, body),
+        msg(10, "VFS <info@vfs.example>", "Application update", OCT_14_2024 + 700 * DAY, body),
+        msg(11, "VFS <info@vfs.example>", "Application update", OCT_14_2024 + 300 * DAY, body),
+        // Much older, but a far better match: the word is in the subject and all over the body.
+        msg(30, "VFS <info@vfs.example>", "VFS", OCT_14_2024 - 900 * DAY, "VFS VFS VFS"),
+        msg(40, "Bob <bob@example.org>", "Lunch", OCT_14_2024 + 800 * DAY, "Nothing about visas here."),
+    ]);
+    for mode in [SearchMode::Hybrid, SearchMode::Lexical] {
+        let ids: Vec<DocId> = fx.run("vfs", None, None, mode).into_iter().map(|h| h.doc_id).collect();
+        assert_eq!(ids, vec![30, 10, 11, 20], "{mode:?}");
+    }
+}
