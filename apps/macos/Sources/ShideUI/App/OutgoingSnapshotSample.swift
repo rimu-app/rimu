@@ -82,7 +82,7 @@ enum OutgoingSnapshotSample {
             let sent: MessageRow = MessageRow(
                 id: UInt64.max - 1, threadId: row.threadId, date: now, subject: "Re: \(row.subject)", fromName: name,
                 fromEmail: email, preview: sampleText, hasAttachments: false, isRead: true, isStarred: false, snippet: [],
-                mailboxId: nil, threadCount: 1)
+                mailboxId: nil, threadCount: 1, meaningOnly: false)
             reader.showOutgoingForSnapshot([], delivered: [sent])
         }
     }

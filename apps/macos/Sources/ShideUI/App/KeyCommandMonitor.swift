@@ -40,12 +40,15 @@ final class KeyCommandMonitor {
     ///   - tabKey: Called for Cmd+1…9 and Cmd+W; returns whether it used the key.
     ///   - threadKey: Called for Right and Left (expand, collapse the selected
     ///     conversation); returns whether it used the key.
+    ///   - resultInTab: Called for Cmd+Return (open the selected search
+    ///     result in a tab); returns whether it used the key.
     func start(
         perform: @escaping @MainActor (MailCommand) -> Void,
         leaveSearch: @escaping @MainActor () -> Void,
         searchKey: @escaping @MainActor (SearchHintPanel.Key) -> Bool,
         tabKey: @escaping @MainActor (TabKey) -> Bool,
-        threadKey: @escaping @MainActor (ThreadKey) -> Bool
+        threadKey: @escaping @MainActor (ThreadKey) -> Bool,
+        resultInTab: @escaping @MainActor () -> Bool = { false }
     ) {
         stop()
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
@@ -67,6 +70,9 @@ final class KeyCommandMonitor {
                         return false
                     }
                     return self?.quickReplyKey?(key) ?? false
+                }
+                if KeyCommandMonitor.opensResultInTab(characters: event.characters ?? "", modifiers: modifiers), resultInTab() {
+                    return true
                 }
                 if let key: SearchHintPanel.Key = KeyCommandMonitor.searchPanelKey(
                     characters: event.characters ?? "", modifiers: modifiers, isTyping: window.firstResponder is NSTextView),
@@ -226,6 +232,19 @@ final class KeyCommandMonitor {
         return !isTyping && modifiers.contains(.command) && others.isEmpty && characters.lowercased() == "a"
     }
 
+    /// Whether a key press is `Cmd+Return` (or `Cmd+Enter` on the keypad)
+    /// with no other modifier: it opens the selected search result in a tab,
+    /// like `⇧O`. Taken while the search field is edited too.
+    ///
+    /// - Parameters:
+    ///   - characters: The characters the key produced.
+    ///   - modifiers: The device-independent modifier flags.
+    /// - Returns: `true` for Command with Return or Enter.
+    static func opensResultInTab(characters: String, modifiers: NSEvent.ModifierFlags) -> Bool {
+        let others: NSEvent.ModifierFlags = modifiers.subtracting([.command, .numericPad, .function, .capsLock])
+        return modifiers.contains(.command) && others.isEmpty && (characters == "\r" || characters == "\u{3}")
+    }
+
     /// The thread key a press stands for: plain Right or Left arrow while
     /// nothing is being typed.
     ///
@@ -325,6 +344,8 @@ struct KeyCommands: ViewModifier {
     let tabKey: @MainActor (TabKey) -> Bool
     /// Called for Right and Left; returns whether the key was used.
     let threadKey: @MainActor (ThreadKey) -> Bool
+    /// Called for Cmd+Return; returns whether the key was used (a selected search result opened in a tab).
+    var resultInTab: @MainActor () -> Bool = { false }
     /// While this returns `true`, shortcuts are off (the palette handles keys).
     var isSuspended: (@MainActor () -> Bool)?
     /// Whether the open quick-reply box takes typing keys.
@@ -345,7 +366,9 @@ struct KeyCommands: ViewModifier {
                 monitor.isSuspended = isSuspended
                 monitor.quickReplyOwnsTyping = quickReplyOwnsTyping
                 monitor.quickReplyKey = quickReplyKey
-                monitor.start(perform: perform, leaveSearch: leaveSearch, searchKey: searchKey, tabKey: tabKey, threadKey: threadKey)
+                monitor.start(
+                    perform: perform, leaveSearch: leaveSearch, searchKey: searchKey, tabKey: tabKey, threadKey: threadKey,
+                    resultInTab: resultInTab)
             }
             .onDisappear { monitor.stop() }
     }

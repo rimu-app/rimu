@@ -49,7 +49,7 @@ fn exact_fields(f: &Fields, field: TextField) -> Vec<(Field, f32)> {
 /// `Any`, otherwise the targeted fields themselves.
 ///
 /// Returns the fields whose term dictionaries are expanded against.
-fn fuzzy_fields(f: &Fields, field: TextField) -> Vec<Field> {
+pub(crate) fn fuzzy_fields(f: &Fields, field: TextField) -> Vec<Field> {
     match field {
         TextField::Any => vec![f.all],
         TextField::Subject

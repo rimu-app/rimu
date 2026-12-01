@@ -653,6 +653,17 @@ fn a_waiting_message_can_be_viewed_retried_and_taken_back_as_a_draft() {
     assert!(!core.store().retry_outgoing(id).unwrap());
 }
 
+/// A search page carries the words it corrected and each row's meaning-only flag.
+#[test]
+fn a_search_page_carries_corrections_and_the_meaning_only_flag() {
+    let (_dir, core, ..) = fixture();
+    let page = core.search("invoce", 10, 0).unwrap();
+    assert!(!page.rows.is_empty());
+    assert!(page.rows.iter().all(|row| !row.meaning_only), "without semantic search every hit is a keyword hit");
+    assert_eq!(page.corrections, vec![shide_search::Correction { typed: "invoce".into(), used: "invoice".into() }]);
+    assert!(core.search("invoice", 10, 0).unwrap().corrections.is_empty());
+}
+
 #[test]
 fn search_results_can_be_ordered_by_date_and_filtered_by_relative_days() {
     use shide_core::{DayClock, SortOrder};

@@ -89,6 +89,18 @@ extension AppModel {
         }
     }
 
+    /// `⌘ Enter`: open the selected search result in a new tab, like `⇧O`.
+    ///
+    /// - Returns: `true` when a search result is selected in the mailbox tab
+    ///   (the tab opens); `false` leaves the key to the rest of the window.
+    public func openSelectedResultInTab() -> Bool {
+        guard list.isSearch, tabs.active == nil, list.selectedID != nil else {
+            return false
+        }
+        Task { await perform(.openInNewTab) }
+        return true
+    }
+
     /// Open a list row's conversation in a new mail tab (Shift+O, Cmd-click),
     /// or show the tab that already shows that conversation. A conversation
     /// row expands as in the reading pane (the first unread, else the newest);

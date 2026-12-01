@@ -35,8 +35,8 @@ pub use trackers::{
 pub use types::{
     AccountInfo, AttachmentFile, AttachmentInfo, AuthMethod, CoreEvent, DeliverySummary, DraftEntry, DraftFile,
     DraftInfo, InlineImage, MailboxInfo, MailboxKind, MessageDetailsInfo, MessageRow, OutboxEntry, OutboxStatus,
-    OutgoingMessage, Person, RenderedBody, SearchResults, SearchSort, SenderAddressInfo, ServerInfo, SmartMailbox,
-    SmartMailboxInfo, SnippetPart, StorageStats, SyncSummary,
+    OutgoingMessage, Person, RenderedBody, SearchCorrection, SearchResults, SearchSort, SenderAddressInfo, ServerInfo,
+    SmartMailbox, SmartMailboxInfo, SnippetPart, StorageStats, SyncSummary,
 };
 
 uniffi::setup_scaffolding!();
@@ -524,7 +524,9 @@ impl Shide {
             let mailbox_id = self.core.default_mailbox(hit.summary.doc_id)?.map(|m| m.0);
             rows.push(MessageRow { mailbox_id, ..MessageRow::from(hit) });
         }
-        Ok(SearchResults { total: page.total as u64, rows })
+        let corrections =
+            page.corrections.into_iter().map(|c| SearchCorrection { typed: c.typed, used: c.used }).collect();
+        Ok(SearchResults { total: page.total as u64, rows, corrections })
     }
 
     /// Render a message body as a safe HTML document.

@@ -109,6 +109,15 @@ model, about 470 MB, into the data directory. `shide --semantic embed` then
 embeds the mail already indexed, newest first, and searches run with
 `--semantic` mix in matches by meaning.
 
+By relevance, every message that matches the words (typo-corrected words
+and messages found both ways included) comes before every message found by
+meaning alone; each search result says whether it is meaning-only, and the
+app shows the two groups as "Best matches" and "Similar in meaning". A
+typed word that matches nothing is searched as its closest indexed word
+(fewest edits, then a word of the same length, then the most common, then alphabetical); the search reports
+each such (typed, used) pair. A quoted word (`"invoce"`) is searched
+literally, never corrected.
+
 Only one `shide` process can use a data directory at a time.
 
 Data lives in `~/Library/Application Support/Shide` (macOS) or

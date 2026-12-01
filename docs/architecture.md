@@ -143,6 +143,25 @@ write transaction returns a change set that becomes a UI change event.
   queues the message. Keyword indexing is immediate, embedding runs
   newest-first at low priority.
 - Query language, expansion weights, RRF and snippets follow the earlier search tool the code was ported from.
+- Ranking by relevance has two strict groups: keyword hits (anything the
+  keyword query matches, including typo expansions, also when found by
+  meaning too) before meaning-only hits, with the RRF order kept inside
+  each group. A semantic candidate missing from the keyword top list is
+  checked against the keyword query, so it is never mislabelled
+  meaning-only. The keyword depth of a relevance search is fixed (2000) and
+  independent of the offset, so pages are stable across the group boundary.
+  Date orders stay one mixed list; every hit carries `meaning_only`. The
+  total is the keyword count plus the meaning-only candidates.
+- Corrections (`shide-search/src/correct.rs`, `Expander::correction`): a
+  plain, unquoted one-token word is corrected when its exact term has no
+  postings, no same-stem variant is indexed, it is not the prefix of an
+  indexed term while being typed, and it has 4+ characters. "Used" is the
+  indexed term within the typo distance with the fewest Damerau-Levenshtein
+  edits, then the same length as the typed word (`tset` is `test`, not
+  `set`), then the highest document frequency, then the lexicographically
+  smallest: always one of the searched terms.
+  Results return the (typed, used) pairs in query order; a quoted word is
+  searched literally and never corrected.
 
 ## Sync
 

@@ -51,6 +51,9 @@ public final class MessageListModel {
     public private(set) var reachedEnd: Bool = false
     /// Total hits for a search; `nil` for mailboxes.
     public private(set) var searchTotal: UInt64?
+    /// Search only: the words the core corrected for these results
+    /// (typed, used), in query order; empty otherwise.
+    public private(set) var searchCorrections: [SearchCorrection] = []
     /// The last load error, shown above the list.
     public private(set) var loadError: String?
 
@@ -250,6 +253,7 @@ public final class MessageListModel {
         childrenByThread = [:]
         reachedEnd = false
         searchTotal = nil
+        searchCorrections = []
         loadError = nil
         isLoading = false
         await loadMore()
@@ -275,6 +279,9 @@ public final class MessageListModel {
             reachedEnd = page.rows.count < Int(pageSize)
             if let total = page.total {
                 searchTotal = total
+            }
+            if offset == 0 {
+                searchCorrections = page.corrections
             }
         } catch {
             guard generation == self.generation else {
@@ -316,6 +323,7 @@ public final class MessageListModel {
             if let total = page.total {
                 searchTotal = total
             }
+            searchCorrections = page.corrections
             loadError = nil
             if let selectedID, !rows.contains(where: { $0.id == selectedID }) {
                 selection = nil
@@ -411,12 +419,34 @@ public final class MessageListModel {
         change(&rows[index])
     }
 
+    /// Development snapshots only (`SHIDE_SNAPSHOT_SEARCH_SAMPLE`): mark the
+    /// last rows of the shown search results as found by meaning alone and
+    /// set corrected words, in memory, as a core with semantic search would.
+    ///
+    /// - Parameters:
+    ///   - meaningOnlyCount: How many rows, from the end, become meaning-only.
+    ///   - corrections: The corrected words to show; `nil` keeps the core's.
+    func showSnapshotSample(meaningOnlyCount: Int, corrections: [SearchCorrection]?) {
+        guard isSearch else {
+            return
+        }
+        let first: Int = max(0, rows.count - meaningOnlyCount)
+        for index in rows.indices {
+            rows[index].meaningOnly = index >= first
+        }
+        if let corrections {
+            searchCorrections = corrections
+        }
+    }
+
     /// One fetched window.
     private struct Page: Sendable {
         /// The rows.
         let rows: [MessageRow]
         /// Total hits for searches.
         let total: UInt64?
+        /// Corrected words, for searches.
+        var corrections: [SearchCorrection] = []
     }
 
     /// Fetch one window of a source off the main thread.
@@ -449,7 +479,7 @@ public final class MessageListModel {
             return try await Background.run {
                 let results: SearchResults = try service.searchSorted(
                     query: query, sort: sort.core, utcOffsetSeconds: zone, offset: offset, limit: limit)
-                return Page(rows: results.rows, total: results.total)
+                return Page(rows: results.rows, total: results.total, corrections: results.corrections)
             }
         }
     }

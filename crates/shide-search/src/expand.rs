@@ -126,6 +126,53 @@ impl<'a> Expander<'a> {
         out
     }
 
+    /// The indexed word the search uses in place of a mistyped `token`, if any.
+    ///
+    /// Rule (deterministic): a word is corrected only when (1) the exact
+    /// token has document frequency 0 in `fields`, (2) it has no same-stem
+    /// variant in use: not (stem != token && stem has >= 3 chars && stem has
+    /// df > 0), (3) when it is the word being typed (`is_prefix`) with >= 2
+    /// chars, no indexed term starts with it (a completion is not a
+    /// correction), and (4) the token is long enough for typo tolerance
+    /// (`fuzzy_distance(chars) > 0`, i.e. 4+ chars). Then among the indexed
+    /// terms within `fuzzy_distance` edits (the same automaton [`Expander::expand`]
+    /// uses), the one with the fewest Damerau-Levenshtein edits is used, then
+    /// one of the same length as the typed word (swapped or mistyped letters
+    /// are likelier than a dropped or extra one: `tset` is `test`, not
+    /// `set`), then the highest document frequency, then the
+    /// lexicographically smallest. The result is always among the terms
+    /// actually searched by [`Expander::expand`].
+    ///
+    /// Inputs: the fields to look in, the analyzed token and whether it is the
+    /// word being typed. Returns the index term, or `None` when the word is
+    /// not corrected.
+    pub fn correction(&self, fields: &[Field], token: &str, is_prefix: bool) -> Option<String> {
+        let chars = token.chars().count();
+        if self.doc_freq(fields, token) > 0 {
+            return None;
+        }
+        let stemmed = stem(token);
+        if stemmed != token && stemmed.chars().count() >= 3 && self.doc_freq(fields, &stemmed) > 0 {
+            return None;
+        }
+        if is_prefix && chars >= 2 && !self.prefix_terms(fields, token).is_empty() {
+            return None;
+        }
+        let distance = fuzzy_distance(chars);
+        if distance == 0 {
+            return None;
+        }
+        self.fuzzy_terms(fields, token, distance)
+            .into_iter()
+            .map(|(term, df)| {
+                let edits = strsim::damerau_levenshtein(&term, token);
+                let other_length = term.chars().count() != chars;
+                (edits, other_length, std::cmp::Reverse(df), term)
+            })
+            .min()
+            .map(|(_, _, _, term)| term)
+    }
+
     /// Expand one analyzed token searched in `fields`.
     ///
     /// The exact token is always included. Same-stem variants are added only

@@ -238,6 +238,8 @@ pub struct MessageRow {
     /// Conversation lists only: how many messages of the thread the row
     /// stands for. 1 everywhere else.
     pub thread_count: u32,
+    /// Search only: found by meaning alone, not by any keyword; false in mailbox lists.
+    pub meaning_only: bool,
 }
 
 /// A piece of a search excerpt.
@@ -266,6 +268,7 @@ impl From<MessageSummary> for MessageRow {
             snippet: Vec::new(),
             mailbox_id: None,
             thread_count: 1,
+            meaning_only: false,
         }
     }
 }
@@ -274,7 +277,7 @@ impl From<SearchRow> for MessageRow {
     /// Convert a search hit, keeping its excerpt.
     fn from(row: SearchRow) -> Self {
         let snippet = row.snippet.into_iter().map(|f| SnippetPart { text: f.text, highlighted: f.hl }).collect();
-        Self { snippet, ..MessageRow::from(row.summary) }
+        Self { snippet, meaning_only: row.meaning_only, ..MessageRow::from(row.summary) }
     }
 }
 
@@ -359,6 +362,17 @@ pub struct SearchResults {
     pub total: u64,
     /// The requested window, best first.
     pub rows: Vec<MessageRow>,
+    /// Words typed that matched nothing and the indexed word searched instead, in query order.
+    pub corrections: Vec<SearchCorrection>,
+}
+
+/// A typed word that matched nothing and the indexed word searched instead.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct SearchCorrection {
+    /// The word as typed.
+    pub typed: String,
+    /// The indexed word the search used.
+    pub used: String,
 }
 
 /// A message body ready for the web view.

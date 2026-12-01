@@ -103,7 +103,7 @@ final class ListSelectionTests: XCTestCase {
     private func row(_ id: UInt64, read: Bool, starred: Bool, mailbox: Int64 = 10) -> MessageRow {
         MessageRow(
             id: id, threadId: Int64(id), date: nil, subject: "s", fromName: nil, fromEmail: nil, preview: "",
-            hasAttachments: false, isRead: read, isStarred: starred, snippet: [], mailboxId: mailbox, threadCount: 1)
+            hasAttachments: false, isRead: read, isStarred: starred, snippet: [], mailboxId: mailbox, threadCount: 1, meaningOnly: false)
     }
 
     /// The buttons flip to Mark unread / Unstar when every row already is; Move needs one account.

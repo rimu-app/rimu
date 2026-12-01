@@ -259,7 +259,7 @@ final class SenderAddressTests: XCTestCase {
         let personal: AccountInfo = try XCTUnwrap(model.sidebar.accounts.first { $0.id == 2 })
         var row: MessageRow = MessageRow(
             id: 1, threadId: 1, date: 1_700_000_000, subject: "s", fromName: "Gleb", fromEmail: "Hello@Vodovozov.example",
-            preview: "", hasAttachments: false, isRead: false, isStarred: false, snippet: [], mailboxId: 20, threadCount: 1)
+            preview: "", hasAttachments: false, isRead: false, isStarred: false, snippet: [], mailboxId: 20, threadCount: 1, meaningOnly: false)
         XCTAssertEqual(MessageFormatting.sender(of: row, ownAddresses: model.ownAddresses), "You")
         XCTAssertFalse(
             NewMailNotifier.shouldNotify(row, account: personal, suppressedThread: nil, now: Date(timeIntervalSince1970: 1_700_000_000)))

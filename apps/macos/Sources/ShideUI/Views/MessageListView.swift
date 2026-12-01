@@ -49,8 +49,19 @@ struct MessageListView: View {
         }
     }
 
-    /// The scrolling rows under their group headers; the selection is kept in view.
+    /// The scrolling rows, with the key hints fixed under them for search results.
     private var rows: some View {
+        VStack(spacing: 0) {
+            scrollingRows
+            if model.list.isSearch && !model.list.rows.isEmpty {
+                KeyHintsFooter()
+                    .padding(.horizontal, 8)
+            }
+        }
+    }
+
+    /// The scrolling rows under their group headers; the selection is kept in view.
+    private var scrollingRows: some View {
         let showDots: Bool = model.sidebar.sections.count > 1
         return ScrollViewReader { proxy in
             ScrollView {
@@ -68,9 +79,13 @@ struct MessageListView: View {
                             }
                         }
                     }
-                    ForEach(MessageGroup.group(model.list.rows, byDay: model.appearance.groupsByDay && model.list.isInDateOrder)) { group in
+                    ForEach(MessageGroup.forList(model.list.rows, source: model.list.source, byDay: model.appearance.groupsByDay)) { group in
                         if let title = group.title {
-                            groupHeader(title)
+                            if model.list.isSearch {
+                                SearchGroupHeader(title: title)
+                            } else {
+                                groupHeader(title)
+                            }
                         }
                         ForEach(group.rows, id: \.id) { row in
                             let expanded: Bool = model.list.isExpanded(row.id)
@@ -123,8 +138,9 @@ struct MessageListView: View {
                         incompleteNote
                     }
                 }
-                // Results by relevance have no headers: the first row starts 8 below the filter bar.
-                .padding(.top, model.list.isInDateOrder ? 4 : 8)
+                // Search results start 8 below the filter bar (Figma "Results" padding 8, with or without
+                // group headings); mailbox lists 4 below the toolbar.
+                .padding(.top, model.list.isSearch ? 8 : 4)
                 .padding(.horizontal, 8)
             }
             .scrollIndicators(.automatic)

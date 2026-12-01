@@ -3,14 +3,16 @@ import SwiftUI
 
 /// Connects the search field's caret to the model through AppKit: reports
 /// every selection change of the field editor working for the neighbouring
-/// text field, lets the model read the caret while it handles an edit, and
-/// moves the caret (taking the keyboard back first) when the request changes.
+/// text field (caret and length), lets the model read the caret while it
+/// handles an edit, and moves the caret or selects a range (taking the
+/// keyboard back first) when the request changes.
 /// Put it in the `.background` of the `TextField`, next to `TextFieldFocuser`.
 struct SearchCaretBridge: NSViewRepresentable {
     /// The caret to move to; applied whenever its token changes.
     let request: SearchCaretRequest?
-    /// Called on the main thread with the caret after each selection change.
-    let onCaret: @MainActor (Int) -> Void
+    /// Called on the main thread with the caret (the selection's start) and
+    /// the selection's length after each selection change.
+    let onCaret: @MainActor (Int, Int) -> Void
     /// Receives a reader of the current caret (or `nil` while not editing).
     let installReader: @MainActor (@escaping @MainActor () -> Int?) -> Void
 
@@ -39,14 +41,14 @@ struct SearchCaretBridge: NSViewRepresentable {
         view.appliedToken = request.token
         // After SwiftUI has put the new text into the field.
         DispatchQueue.main.async {
-            view.moveCaret(to: request.caret)
+            view.moveCaret(to: request.caret, length: request.length)
         }
     }
 
     /// The probe: watches the field editor's selection.
     final class ProbeView: NSView {
-        /// Called with the caret after each selection change.
-        var onCaret: (@MainActor (Int) -> Void)?
+        /// Called with the caret and the selection's length after each selection change.
+        var onCaret: (@MainActor (Int, Int) -> Void)?
         /// The last caret request applied.
         var appliedToken: Int?
         /// The selection observation.
@@ -57,12 +59,17 @@ struct SearchCaretBridge: NSViewRepresentable {
             TextFieldFocuser.nearestTextField(to: self)
         }
 
-        /// The caret of the field editor, while the field is edited.
+        /// The caret of the field editor (the selection's start), while the field is edited.
         var caret: Int? {
+            selection?.location
+        }
+
+        /// The selection of the field editor, while the field is edited.
+        var selection: NSRange? {
             guard let editor = field?.currentEditor() as? NSTextView else {
                 return nil
             }
-            return editor.selectedRange().location
+            return editor.selectedRange()
         }
 
         /// Start or stop observing as the probe enters or leaves a window.
@@ -81,19 +88,22 @@ struct SearchCaretBridge: NSViewRepresentable {
                 // Delivered on the main queue.
                 nonisolated(unsafe) let sender: AnyObject? = notification.object as AnyObject?
                 MainActor.assumeIsolated {
-                    guard let self, let editor = self.field?.currentEditor(), editor === sender, let caret = self.caret else {
+                    guard let self, let editor = self.field?.currentEditor(), editor === sender, let selection = self.selection else {
                         return
                     }
-                    self.onCaret?(caret)
+                    self.onCaret?(selection.location, selection.length)
                 }
             }
         }
 
         /// Give the field the keyboard if it lost it (a click on the hint
-        /// panel) and put the caret at an offset.
+        /// panel or a filter chip) and put the caret at an offset, or select
+        /// a range from it.
         ///
-        /// - Parameter caret: The caret, a UTF-16 offset.
-        func moveCaret(to caret: Int) {
+        /// - Parameters:
+        ///   - caret: The caret or the selection's start, a UTF-16 offset.
+        ///   - length: The selection's length (0: a caret).
+        func moveCaret(to caret: Int, length: Int) {
             guard let window, let field else {
                 return
             }
@@ -103,8 +113,9 @@ struct SearchCaretBridge: NSViewRepresentable {
             guard let editor = field.currentEditor() else {
                 return
             }
-            let length: Int = (editor.string as NSString).length
-            editor.selectedRange = NSRange(location: min(caret, length), length: 0)
+            let textLength: Int = (editor.string as NSString).length
+            let start: Int = min(caret, textLength)
+            editor.selectedRange = NSRange(location: start, length: min(length, textLength - start))
         }
     }
 }

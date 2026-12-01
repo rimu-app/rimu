@@ -112,6 +112,7 @@ public struct MainWindow: View {
                 Task { _ = await model.handleThreadKey(key) }
                 return true
             },
+            resultInTab: { [model] in model.openSelectedResultInTab() },
             isSuspended: { [model] in model.suspendsWindowShortcuts },
             quickReplyOwnsTyping: { [model] in model.quickReplyOwnsTyping },
             quickReplyKey: { [model] key in model.handleQuickReplyKey(key) }

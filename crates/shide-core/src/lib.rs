@@ -50,6 +50,9 @@ pub struct SearchRow {
     pub score: f32,
     /// Highlighted excerpt as text fragments.
     pub snippet: Vec<Fragment>,
+    /// True when only the semantic retriever found the message, not any keyword
+    /// (typo-corrected words count as keywords).
+    pub meaning_only: bool,
 }
 
 /// One page of search results.
@@ -59,6 +62,9 @@ pub struct SearchPage {
     pub total: usize,
     /// The requested window of results, best first.
     pub rows: Vec<SearchRow>,
+    /// Typed words that matched nothing and the indexed word searched
+    /// instead, in query order.
+    pub corrections: Vec<shide_search::Correction>,
 }
 
 /// The core: local store plus search index.
@@ -280,11 +286,12 @@ impl Core {
         let mut summaries = self.store.summaries(&ids)?.into_iter().peekable();
         let mut rows = Vec::with_capacity(results.hits.len());
         for hit in results.hits {
+            let meaning_only = hit.is_meaning_only();
             // `summaries` keeps the hit order and skips ids deleted since indexing.
             if let Some(summary) = summaries.next_if(|s| s.doc_id == hit.doc_id) {
-                rows.push(SearchRow { summary, score: hit.score, snippet: hit.snippet });
+                rows.push(SearchRow { summary, score: hit.score, meaning_only, snippet: hit.snippet });
             }
         }
-        Ok(SearchPage { total: results.total, rows })
+        Ok(SearchPage { total: results.total, rows, corrections: results.corrections })
     }
 }

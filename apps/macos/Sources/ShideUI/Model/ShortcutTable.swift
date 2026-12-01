@@ -21,6 +21,8 @@ public enum ShortcutCheck: Sendable {
     case compose(keyCode: UInt16, characters: String, key: ComposeKey)
     /// `Cmd+A` in the main window while nothing is typed (`KeyCommandMonitor.selectsAll`).
     case selectAll
+    /// `Cmd+Return` on a selected search result (`KeyCommandMonitor.opensResultInTab`).
+    case resultInTab
 }
 
 /// A row of the shortcut table: the action and its key caps.
@@ -61,7 +63,9 @@ public enum ShortcutTable {
                 label: "Next / previous message", keys: ["n", "p"],
                 checks: [.plain(characters: "n", command: .nextInThread), .plain(characters: "p", command: .previousInThread)]),
             ShortcutRow(label: "Open conversation", keys: ["o"], checks: [.plain(characters: "o", command: .openConversation)]),
-            ShortcutRow(label: "Open in a new tab", keys: ["⇧ O"], checks: [.plain(characters: "O", command: .openInNewTab)]),
+            ShortcutRow(
+                label: "Open in a new tab", keys: ["⇧ O", "⌘ Enter"],
+                checks: [.plain(characters: "O", command: .openInNewTab), .resultInTab]),
             ShortcutRow(
                 label: "Switch tab", keys: ["⌘1–9"],
                 checks: [.tab(characters: "1", key: .select(1)), .tab(characters: "9", key: .select(9))]),
@@ -145,6 +149,8 @@ public enum ShortcutTable {
             return ComposeKey.from(keyCode: keyCode, characters: characters, modifiers: [.command]) == key
         case .selectAll:
             return KeyCommandMonitor.selectsAll(characters: "a", modifiers: [.command], isTyping: false)
+        case .resultInTab:
+            return KeyCommandMonitor.opensResultInTab(characters: "\r", modifiers: [.command])
         }
     }
 }

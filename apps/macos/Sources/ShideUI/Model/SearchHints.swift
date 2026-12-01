@@ -228,6 +228,28 @@ public enum SearchHints {
         return .value(operator: name, partial: String(partial))
     }
 
+    /// What the field asks for with a selection: as `context(text:caret:)`
+    /// at the selection's start, except that a selected people value
+    /// (`from:`, `to:`, `cc:`) is the partial value, so its people are
+    /// listed (a filter chip's click selects the value to show its list).
+    ///
+    /// - Parameters:
+    ///   - text: The search text.
+    ///   - caret: The selection's start, a UTF-16 offset.
+    ///   - selectionLength: The selection's length in UTF-16 units (0: a caret).
+    /// - Returns: The context.
+    public static func context(text: String, caret: Int, selectionLength: Int) -> SearchHintContext {
+        let base: SearchHintContext = context(text: text, caret: caret)
+        guard selectionLength > 0, case .value(let name, _) = base, ["from", "to", "cc"].contains(name) else {
+            return base
+        }
+        let units: [UInt16] = Array(text.utf16)
+        let start: Int = min(caret, units.count)
+        let end: Int = min(caret + selectionLength, units.count)
+        let selected: String = String(decoding: units[start..<end], as: UTF16.self)
+        return .value(operator: name, partial: selected.trimmingCharacters(in: CharacterSet(charactersIn: "\"")))
+    }
+
     /// Whether an operator row inserts an operator starting with a prefix.
     ///
     /// - Parameters:

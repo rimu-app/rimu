@@ -25,6 +25,10 @@ final class FakeMailService: MailService, @unchecked Sendable {
     private var nextActionID: Int64 = 1
     /// Search hits by exact query.
     private var searchHits: [String: [UInt64]] = [:]
+    /// Hits found by meaning alone, by query.
+    private var meaningOnlyHits: [String: Set<UInt64>] = [:]
+    /// The corrected words a query reports.
+    private var searchCorrections: [String: [SearchCorrection]] = [:]
     /// Errors to throw from `sync`, by account id (once).
     private var syncErrors: [Int64: Error] = [:]
     /// Scripted progress for the next sync, by account id.
@@ -286,6 +290,20 @@ final class FakeMailService: MailService, @unchecked Sendable {
         locked { searchHits[query] = ids }
     }
 
+    /// Make a query report some hits as found by meaning alone and some
+    /// corrected words, as the core does.
+    ///
+    /// - Parameters:
+    ///   - query: The exact query.
+    ///   - meaningOnly: The hits found by meaning alone.
+    ///   - corrections: The (typed, used) pairs, in query order.
+    func setSearchDetails(_ query: String, meaningOnly: Set<UInt64> = [], corrections: [SearchCorrection] = []) {
+        locked {
+            meaningOnlyHits[query] = meaningOnly
+            searchCorrections[query] = corrections
+        }
+    }
+
     /// Set the header details of a message.
     ///
     /// - Parameters:
@@ -391,7 +409,8 @@ final class FakeMailService: MailService, @unchecked Sendable {
             isStarred: false,
             snippet: [],
             mailboxId: nil,
-            threadCount: 1
+            threadCount: 1,
+            meaningOnly: false
         )
     }
 
@@ -537,7 +556,7 @@ final class FakeMailService: MailService, @unchecked Sendable {
     /// See `MailService.searchSorted(query:sort:utcOffsetSeconds:offset:limit:)`;
     /// the sort and offset of each call are kept in `searchOrders`.
     ///
-    /// - Returns: One window of hits (in the stored order whatever the sort).
+    /// - Returns: One window of hits (in the stored order whatever the sort), with the flags and corrections of `setSearchDetails`.
     func searchSorted(query: String, sort: SearchSort, utcOffsetSeconds: Int32, offset: UInt32, limit: UInt32) throws -> SearchResults {
         record("search") {
             searchOrders.append(SearchOrder(query: query, sort: sort, utcOffsetSeconds: utcOffsetSeconds))
@@ -546,10 +565,11 @@ final class FakeMailService: MailService, @unchecked Sendable {
                 row(id: id, in: mailboxContaining(id)).map { row in
                     var hit: MessageRow = row
                     hit.snippet = [SnippetPart(text: "about ", highlighted: false), SnippetPart(text: query, highlighted: true)]
+                    hit.meaningOnly = meaningOnlyHits[query]?.contains(id) ?? false
                     return hit
                 }
             }
-            return SearchResults(total: UInt64(ids.count), rows: rows)
+            return SearchResults(total: UInt64(ids.count), rows: rows, corrections: searchCorrections[query] ?? [])
         }
     }
 

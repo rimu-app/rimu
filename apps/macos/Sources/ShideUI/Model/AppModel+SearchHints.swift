@@ -1,13 +1,27 @@
 import Foundation
 import ShideCore
 
-/// A caret position the search field should take, with a token so the same
-/// position can be asked for twice.
+/// A caret position (or a selection) the search field should take, with a
+/// token so the same position can be asked for twice.
 public struct SearchCaretRequest: Equatable, Sendable {
-    /// The caret, a UTF-16 offset.
+    /// The caret, a UTF-16 offset; the selection's start when `length` > 0.
     public let caret: Int
+    /// The selection's length in UTF-16 units; 0 for a plain caret.
+    public let length: Int
     /// Bumped with every request.
     public let token: Int
+
+    /// Make a request.
+    ///
+    /// - Parameters:
+    ///   - caret: The caret or the selection's start, a UTF-16 offset.
+    ///   - length: The selection's length (0: a caret).
+    ///   - token: Bumped with every request.
+    public init(caret: Int, length: Int = 0, token: Int) {
+        self.caret = caret
+        self.length = length
+        self.token = token
+    }
 }
 
 /// The open Sort menu: which row the pointer or the arrows highlight.
@@ -39,14 +53,18 @@ extension AppModel {
         }
     }
 
-    /// The caret moved in the search field (arrows, a click, typing).
+    /// The caret or the selection moved in the search field (arrows, a
+    /// click, typing, a filter chip's click).
     ///
-    /// - Parameter caret: The new caret, a UTF-16 offset.
-    public func searchCaretMoved(to caret: Int) {
-        guard caret != searchCaret else {
+    /// - Parameters:
+    ///   - caret: The new caret (the selection's start), a UTF-16 offset.
+    ///   - length: The selection's length (0: a caret).
+    public func searchCaretMoved(to caret: Int, length: Int = 0) {
+        guard caret != searchCaret || length != searchSelectionLength else {
             return
         }
         searchCaret = caret
+        searchSelectionLength = length
         refreshSearchHints(textChanged: false)
     }
 
@@ -61,7 +79,7 @@ extension AppModel {
             searchCaret = live
         }
         let caret: Int = min(searchCaret, searchText.utf16.count)
-        let context: SearchHintContext = SearchHints.context(text: searchText, caret: caret)
+        let context: SearchHintContext = SearchHints.context(text: searchText, caret: caret, selectionLength: searchSelectionLength)
         lookUpPeople(for: context)
         let list: SearchHintList? = SearchHints.list(
             for: context, sources: searchHintSources, now: Date(), calendar: Calendar.current, text: searchText)
@@ -147,7 +165,8 @@ extension AppModel {
         }
         let caret: Int = min(searchCaret, searchText.utf16.count)
         let edit: SearchEdit = SearchHints.choose(
-            list.rows[index], in: searchText, caret: caret, context: SearchHints.context(text: searchText, caret: caret))
+            list.rows[index], in: searchText, caret: caret,
+            context: SearchHints.context(text: searchText, caret: caret, selectionLength: searchSelectionLength))
         updateSearch(edit.text, caret: edit.caret)
         searchCaretRequest = SearchCaretRequest(caret: edit.caret, token: (searchCaretRequest?.token ?? 0) + 1)
     }

@@ -1,26 +1,99 @@
 import SwiftUI
 
-/// The search results' filter bar (Figma "Filter bar" in 156:19515): across
+/// The search results' filter bar (Figma "Filter bar" in 10:352): across
 /// the list and the reading pane under the toolbar, bg/window, padding
-/// 10/16, a 1 pt border/subtle at the bottom; the Sort chip on the right.
-/// (The frame's filter chips are not built.)
+/// 10/16, gap 6, a 1 pt border/subtle at the bottom. On the left the chips
+/// of the query (operators, then corrected words), a 1×16 border/subtle
+/// divider, the grey filters to add; the Sort chip pinned right. One line:
+/// grey chips drop from the end first, then the query chips scroll,
+/// clipped 10 before Sort (`FilterBarLayout`).
 struct SearchFilterBar: View {
     /// The main window model.
     let model: AppModel
+    /// The bar's width.
+    @State private var barWidth: CGFloat = 0
+    /// The Sort chip's width.
+    @State private var sortWidth: CGFloat = 0
+    /// Each chip's natural width, by chip id (measured off screen).
+    @State private var chipWidths: [String: CGFloat] = [:]
 
     /// The bar.
     var body: some View {
-        HStack(spacing: 6) {
-            Spacer(minLength: 0)
+        let chips: FilterChipSet = model.filterChips
+        let available: CGFloat = barWidth > 0 ? barWidth - 32 : .infinity
+        let fit: FilterBarFit = FilterBarLayout.fit(
+            available: available, queryWidths: chips.query.map { chipWidths[$0.id] ?? 0 },
+            suggestionWidths: chips.suggestions.map { chipWidths[$0.id] ?? 0 }, sortWidth: sortWidth)
+        let suggestions: [FilterChip] = Array(chips.suggestions.prefix(fit.suggestionCount))
+        HStack(spacing: 0) {
+            if fit.scrollsQuery {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    row(chips.query)
+                }
+                .frame(width: FilterBarLayout.scrollWidth(available: available, sortWidth: sortWidth))
+                Spacer(minLength: FilterBarLayout.scrollSortGap)
+            } else {
+                HStack(spacing: FilterBarLayout.gap) {
+                    row(chips.query)
+                    if FilterBarLayout.showsDivider(queryCount: chips.query.count, suggestionCount: suggestions.count) {
+                        Rectangle().fill(Palette.borderSubtle).frame(width: FilterBarLayout.dividerWidth, height: 16)
+                    }
+                    row(suggestions)
+                }
+                Spacer(minLength: FilterBarLayout.sortGap)
+            }
             SortChip(model: model)
+                .fixedSize()
+                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { sortWidth = $0 }
         }
+        // Take the width offered, never the chips' natural width, so a narrow
+        // window measures its real width (chips past it are clipped until the
+        // fit drops or scrolls them).
+        .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+        .clipped()
         .padding(.vertical, 10)
         .padding(.horizontal, 16)
+        .background(alignment: .topLeading) {
+            measurer(chips.query + chips.suggestions)
+        }
         .background(Palette.window)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { barWidth = $0 }
         .overlay(alignment: .bottom) {
             Rectangle().fill(Palette.borderSubtle).frame(height: 1)
         }
         .padding(.bottom, 1)
+    }
+
+    /// Chips 6 apart.
+    ///
+    /// - Parameter chips: The chips.
+    /// - Returns: The row (empty for none).
+    private func row(_ chips: [FilterChip]) -> some View {
+        HStack(spacing: FilterBarLayout.gap) {
+            ForEach(chips) { chip in
+                FilterChipView(
+                    chip: chip,
+                    onClick: { model.clickFilterChip(chip) },
+                    onRemove: { model.removeFilterChip(chip) })
+            }
+        }
+    }
+
+    /// Invisible copies of every chip at their natural width, to measure them.
+    ///
+    /// - Parameter chips: All chips, shown or not.
+    /// - Returns: The hidden measuring views.
+    private func measurer(_ chips: [FilterChip]) -> some View {
+        ZStack(alignment: .topLeading) {
+            ForEach(chips) { chip in
+                FilterChipView(chip: chip, onClick: {}, onRemove: {})
+                    .fixedSize()
+                    .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { chipWidths[chip.id] = $0 }
+            }
+        }
+        .hidden()
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 }
 

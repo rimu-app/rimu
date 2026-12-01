@@ -63,6 +63,10 @@ import WebKit
 /// list's last check failed, in memory, after the keys (see
 /// `TrackersSnapshotSample`). `SHIDE_SNAPSHOT_ACTIVITY_SAMPLE=trackers` (or
 /// `tracker-details`) fills the log with the tracker list rows.
+/// `SHIDE_SNAPSHOT_SEARCH_SAMPLE=<typed>:<used>[,…]` marks the last third
+/// of the shown search results as found by meaning alone and shows those
+/// corrected words, in memory, after the keys (see `SearchSnapshotSample`);
+/// `SHIDE_SNAPSHOT_SEARCH_SORT=newest` first shows the results newest first.
 /// `SHIDE_SNAPSHOT_THEME=<name>`, `SHIDE_SNAPSHOT_THEME_IMPORT=<file.json>`
 /// and `SHIDE_SNAPSHOT_THEME_FAILED=<file>` pick, import and fail a theme
 /// (see `ThemeSnapshotSample.swift`).
@@ -158,6 +162,12 @@ public enum DevSnapshot {
             }
             if let model, let labels = environment["SHIDE_SNAPSHOT_LABELS"] {
                 await showSampleLabels(labels, in: model)
+            }
+            if let model, environment["SHIDE_SNAPSHOT_SEARCH_SORT"] == "newest" {
+                await model.chooseSort(.newestFirst)
+            }
+            if let model, let sample = environment["SHIDE_SNAPSHOT_SEARCH_SAMPLE"] {
+                SearchSnapshotSample.apply(sample, to: model)
             }
             if let model {
                 TrackersSnapshotSample.apply(environment: environment, to: model)

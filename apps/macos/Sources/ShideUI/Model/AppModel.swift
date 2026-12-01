@@ -90,6 +90,8 @@ public final class AppModel {
     public internal(set) var searchText: String = ""
     /// The caret in the search field (a UTF-16 offset), as the field editor reports it.
     public internal(set) var searchCaret: Int = 0
+    /// The selection's length in the search field (0: just a caret).
+    public internal(set) var searchSelectionLength: Int = 0
     /// Whether the search field has the keyboard (as AppKit reports it).
     public internal(set) var searchFieldFocused: Bool = false
     /// The search hint panel under the field.
@@ -360,6 +362,8 @@ public final class AppModel {
             return
         }
         searchText = text
+        // A change of text replaces any selection: the caret is plain again.
+        searchSelectionLength = 0
         if let caret {
             searchCaret = caret
         }

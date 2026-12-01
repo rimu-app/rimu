@@ -14,6 +14,7 @@ use tantivy::schema::{Field, Value};
 use tantivy::{DocAddress, Order, Searcher, TantivyDocument, Term};
 
 use crate::build::{build_lexical, combine, exclusion_clauses, filter_clauses, BuildOptions};
+use crate::correct::{corrections, Correction};
 use crate::expand::Expander;
 use crate::index::SearchIndex;
 use crate::query::ParsedQuery;
@@ -29,6 +30,12 @@ const SEMANTIC_DROP: f32 = 0.08;
 /// When the allowed set has at most this many messages, the vector scan is
 /// restricted to it; otherwise candidates are post-filtered.
 const ALLOW_LIST_MAX: usize = 200_000;
+/// Keyword hits fetched for a relevance search with text, whatever the page.
+///
+/// Independent of the offset so that the keyword group, and with it every
+/// page, is stable: a page that ends within the first 2000 keyword hits does
+/// not change with the page size or the offset.
+const LEXICAL_RELEVANCE_K: usize = 2000;
 /// Snippet width in bytes.
 const SNIPPET_WIDTH: usize = 220;
 
@@ -103,13 +110,29 @@ pub struct Hit {
     pub matched: Vec<MatchKind>,
 }
 
+impl Hit {
+    /// Whether the message was found by the semantic retriever alone.
+    ///
+    /// Returns true when no keyword match (including typo-corrected
+    /// expansions) was recorded for it, false for keyword and both-ways hits.
+    pub fn is_meaning_only(&self) -> bool {
+        !self.matched.contains(&MatchKind::Lexical)
+    }
+}
+
 /// A page of results.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SearchResults {
-    /// Estimated number of matching messages (at least the hits seen).
+    /// Number of matching messages. When the keyword retriever ran, it is the
+    /// number of keyword matches plus the meaning-only candidates found (the
+    /// semantic candidates are capped, so that part is an estimate); otherwise
+    /// the number of candidates ranked.
     pub total: usize,
     /// The requested page.
     pub hits: Vec<Hit>,
+    /// Typed words that matched nothing and the indexed word searched
+    /// instead, in query order. Empty without query text or in semantic mode.
+    pub corrections: Vec<Correction>,
     /// Wall time of the search.
     pub took_ms: u64,
 }
@@ -222,6 +245,20 @@ impl SearchIndex {
         semantic: Option<Semantic<'_>>,
         opts: &SearchOptions,
     ) -> Result<SearchResults> {
+        self.search_inner(query, allow, semantic, opts, LEXICAL_RELEVANCE_K)
+    }
+
+    /// [`SearchIndex::search_with`] with the keyword depth of a relevance
+    /// search as a parameter (`relevance_k`, at least the page end), so tests
+    /// can shrink it. Returns the page selected by `opts`.
+    pub(crate) fn search_inner(
+        &self,
+        query: &ParsedQuery,
+        allow: Option<&DocSet>,
+        semantic: Option<Semantic<'_>>,
+        opts: &SearchOptions,
+        relevance_k: usize,
+    ) -> Result<SearchResults> {
         let started = Instant::now();
         let searcher = self.searcher();
         let pq = query;
@@ -239,6 +276,7 @@ impl SearchIndex {
         // its highlight terms.
         let mut lexical: Vec<Retrieved> = Vec::new();
         let mut lexical_total = 0usize;
+        let mut lexical_ran = false;
         let expander = Expander::new(&searcher);
         let built = build_lexical(&self.fields, pq, &accounts, build_opts, &expander);
         let highlighter = match &built {
@@ -247,7 +285,11 @@ impl SearchIndex {
         };
         if opts.mode != SearchMode::Semantic || !pq.has_text() {
             if let Some((q, _)) = &built {
-                let k = (want * 3 + 50).min(2000);
+                let k = match opts.sort {
+                    SortOrder::Relevance if pq.has_text() => relevance_k.max(want),
+                    SortOrder::Relevance | SortOrder::Date | SortOrder::DateAscending => (want * 3 + 50).min(2000),
+                };
+                lexical_ran = true;
                 let order = match opts.sort {
                     SortOrder::Relevance if pq.has_text() => None,
                     SortOrder::Relevance | SortOrder::Date => Some(Order::Desc),
@@ -265,6 +307,27 @@ impl SearchIndex {
         let mut semantic_hits: Vec<Retrieved> = Vec::new();
         if let (Some(sem), true, true) = (semantic, opts.mode != SearchMode::Lexical, pq.has_text()) {
             semantic_hits = self.semantic_candidates(&searcher, sem, pq, &accounts, allow)?;
+        }
+
+        // Semantic candidates beyond the keyword list may still match the
+        // keyword query: they count as keyword hits.
+        let mut keyword_members: HashSet<DocId> = HashSet::new();
+        if let (true, Some((q, _))) = (lexical_ran, &built) {
+            let known: HashSet<DocId> = lexical.iter().map(|r| r.0).collect();
+            let missing: Vec<Term> = semantic_hits
+                .iter()
+                .filter(|r| !known.contains(&r.0))
+                .map(|r| Term::from_field_u64(self.fields.doc_id, r.0))
+                .collect();
+            if !missing.is_empty() {
+                let check = BooleanQuery::new(vec![
+                    (Occur::Must, q.box_clone()),
+                    (Occur::Must, Box::new(TermSetQuery::new(missing)) as Box<dyn Query>),
+                ]);
+                let addrs = collect(&searcher, &check, DocSetCollector, allow)?;
+                let addrs = addrs.into_iter().map(|a| (0.0, a)).collect();
+                keyword_members = self.with_ids(&searcher, addrs)?.into_iter().map(|r| r.0).collect();
+            }
         }
 
         // Fuse.
@@ -286,7 +349,13 @@ impl SearchIndex {
         let rrf = opts.mode == SearchMode::Hybrid;
         add(&lexical, MatchKind::Lexical, rrf);
         add(&semantic_hits, MatchKind::Semantic, rrf);
+        for (id, c) in fused.iter_mut() {
+            if keyword_members.contains(id) && !c.matched.contains(&MatchKind::Lexical) {
+                c.matched.push(MatchKind::Lexical);
+            }
+        }
         let mut ranked: Vec<(DocId, Candidate)> = fused.into_iter().collect();
+        let meaning_only = |c: &Candidate| !c.matched.contains(&MatchKind::Lexical);
         match opts.sort {
             SortOrder::Date => ranked.sort_by_key(|c| (std::cmp::Reverse(c.1.date), std::cmp::Reverse(c.0))),
             SortOrder::DateAscending => ranked.sort_by_key(|c| (c.1.date, c.0)),
@@ -294,10 +363,26 @@ impl SearchIndex {
                 ranked.sort_by_key(|c| (std::cmp::Reverse(c.1.date), std::cmp::Reverse(c.0)))
             }
             SortOrder::Relevance => {
-                ranked.sort_by(|a, b| b.1.score.total_cmp(&a.1.score).then(b.1.date.cmp(&a.1.date)).then(b.0.cmp(&a.0)))
+                // Every keyword hit before every meaning-only hit; fused order inside each group.
+                ranked.sort_by(|a, b| {
+                    meaning_only(&a.1)
+                        .cmp(&meaning_only(&b.1))
+                        .then(b.1.score.total_cmp(&a.1.score))
+                        .then(b.1.date.cmp(&a.1.date))
+                        .then(b.0.cmp(&a.0))
+                })
             }
         }
-        let total = lexical_total.max(ranked.len());
+        let total = if lexical_ran {
+            lexical_total + ranked.iter().filter(|(_, c)| meaning_only(c)).count()
+        } else {
+            ranked.len()
+        };
+        let corrected = if pq.has_text() && opts.mode != SearchMode::Semantic {
+            corrections(&self.fields, pq, build_opts, &expander)
+        } else {
+            Vec::new()
+        };
 
         let hits = ranked
             .into_iter()
@@ -305,7 +390,7 @@ impl SearchIndex {
             .take(opts.limit)
             .map(|(id, c)| self.make_hit(&searcher, id, &c, &highlighter))
             .collect::<Result<Vec<_>>>()?;
-        Ok(SearchResults { total, hits, took_ms: started.elapsed().as_millis() as u64 })
+        Ok(SearchResults { total, hits, corrections: corrected, took_ms: started.elapsed().as_millis() as u64 })
     }
 
     /// Top `k` allowed documents for `q`: by score, or by date in the given
@@ -422,3 +507,7 @@ impl SearchIndex {
         Ok(Hit { doc_id: id, score: c.score, date, snippet, matched: c.matched.clone() })
     }
 }
+
+#[cfg(test)]
+#[path = "search_k_tests.rs"]
+mod k_tests;

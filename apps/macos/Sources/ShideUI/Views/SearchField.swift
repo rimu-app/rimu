@@ -28,7 +28,7 @@ struct SearchField: View {
                 })
                 .background(SearchCaretBridge(
                     request: model.searchCaretRequest,
-                    onCaret: { model.searchCaretMoved(to: $0) },
+                    onCaret: { model.searchCaretMoved(to: $0, length: $1) },
                     installReader: { model.searchCaretReader = $0 }))
                 .onExitCommand {
                     Task { await model.clearSearch() }

@@ -501,6 +501,39 @@ outside to close). The order is kept while you refine the query and goes
 back to Relevance when the field is cleared. `SHIDE_SNAPSHOT_SORT_MENU=1`
 opens the menu in a snapshot run.
 
+The filter bar's chips (Figma "Filter chip", states board "Search · chips,
+groups and footer states") are always derived from the field's text
+(`FilterChips`, pure): on the left one accent chip per operator in order of
+appearance (`from`, `to`, `cc`, `subject`, `body`, `attachment`,
+`filename`, `has:attachment`, `in`, `account`, `after`, `before`, `is`;
+aliases such as `f:`, `folder:` or `since:` show the canonical name; words,
+phrases, `-exclusions`, invalid values and anything joined by `OR` get
+none), then one "typed → used" chip per word the core corrected. The x
+removes the operator from the text (a correction's x puts the word back
+quoted, so it is searched as typed); the search runs again as when typing.
+Clicking a chip selects its value in the field and opens its value list
+(people, dates, folders, accounts, flags), or for `has:attachment` and the
+free-text operators selects the token; a correction's body puts the
+corrected word in. After a 1×16 divider come grey chips "has: attachment",
+"in: any folder", "account: all" (two or more accounts) and "after: any
+time", each hidden once its operator is typed: `has` adds `has:attachment`,
+the others add the bare operator and open its list. The bar stays one
+line: grey chips drop from the end first, then the query chips scroll,
+clipped 10 before Sort (`FilterBarLayout`). Chips are mouse-only.
+
+By relevance, results come in two groups headed "Best matches" (word
+matches, corrected words included) and "Similar in meaning" (found by
+meaning alone); with no meaning-only hit there is no heading, with only
+those just "Similar in meaning" (`RelevanceGroups`). Newest and Oldest
+first keep the date headings with both kinds mixed. Under the results, in
+every order, the key hints stay fixed: "↑↓ select", "Enter open", "⌘ Enter
+open in tab", "esc clear" (hidden with no results). `⌘ Enter` on a selected
+result opens it in a tab, like `Shift+O`.
+`SHIDE_SNAPSHOT_SEARCH_SAMPLE=<typed>:<used>[,…]` marks the last third of
+the results meaning-only and shows those corrections in a snapshot run (an
+empty value keeps the core's corrections); `SHIDE_SNAPSHOT_SEARCH_SORT=newest`
+shows them newest first.
+
 ### Tabs
 
 Tab 1 is always the mailbox (list and reading pane). `Shift+O` opens the
@@ -894,6 +927,7 @@ Edit take its row away there, Retry updates it.
 | `o` | Open the selected conversation (the first row when none is selected) |
 | `g` then `i` | Go to All inboxes (the second key within a second) |
 | `Shift+O` | Open the selected conversation in a new tab |
+| `Cmd+Return` | On a selected search result: open it in a new tab |
 | `x` / `Cmd`-click | Select or deselect a conversation |
 | `Shift+J` / `Shift+K` (Shift+Down / Up) | Extend or shrink the selection (also Shift-click for a range) |
 | `Cmd+A` | Select all conversations in the list |
