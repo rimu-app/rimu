@@ -7,8 +7,11 @@ import SwiftUI
 /// Secondary (bg/surface with a border/strong outline, text/primary, the
 /// shortcut at 70%) and Ghost (no fill, label and shortcut text/secondary;
 /// a selected Ghost, such as the Preview toggle when on, takes bg/selected
-/// and a text/primary label). Figma has no disabled variant; disabled
-/// buttons keep their kind's colours at 45% opacity so text stays crisp.
+/// and a text/primary label). Figma has no disabled variant. A disabled
+/// Secondary or Ghost button keeps its colours at 45% opacity. A disabled
+/// Primary button is drawn solid in bg/inset with a text/tertiary label
+/// instead: dimming it would leave a text/on-accent label on a pale accent
+/// fill, which cannot be read in the light themes.
 struct ShideButton: View {
     /// The Figma button kinds.
     enum Kind {
@@ -30,6 +33,8 @@ struct ShideButton: View {
         let shortcut: Color
         /// The shortcut's opacity.
         let shortcutOpacity: Double
+        /// The opacity of the whole button (below 1 for a dimmed disabled button).
+        let opacity: Double
 
         /// The colours of a kind.
         ///
@@ -38,18 +43,21 @@ struct ShideButton: View {
         ///   - isSelected: Whether a toggle button is on (Ghost only; other kinds ignore it).
         ///   - isDestructive: Whether a Ghost or Secondary label is status/danger
         ///     ("Remove account…", the dialog's "Remove"; Primary ignores it).
-        init(kind: Kind, isSelected: Bool, isDestructive: Bool = false) {
+        ///   - isEnabled: Whether the button can be pressed.
+        init(kind: Kind, isSelected: Bool, isDestructive: Bool = false, isEnabled: Bool = true) {
             switch kind {
             case .primary:
-                fill = Palette.accent
-                label = Palette.textOnAccent
-                shortcut = Palette.textOnAccent
+                fill = isEnabled ? Palette.accent : Palette.inset
+                label = isEnabled ? Palette.textOnAccent : Palette.textTertiary
+                shortcut = isEnabled ? Palette.textOnAccent : Palette.textTertiary
                 shortcutOpacity = 1
+                opacity = 1
             case .secondary:
                 fill = Palette.surface
                 label = isDestructive ? Palette.danger : Palette.textPrimary
                 shortcut = Palette.textPrimary
                 shortcutOpacity = 0.7
+                opacity = isEnabled ? 1 : 0.45
             case .ghost:
                 fill = isSelected ? Palette.selected : Color.clear
                 if isDestructive {
@@ -59,6 +67,7 @@ struct ShideButton: View {
                 }
                 shortcut = Palette.textSecondary
                 shortcutOpacity = 1
+                opacity = isEnabled ? 1 : 0.45
             }
         }
     }
@@ -85,7 +94,7 @@ struct ShideButton: View {
 
     /// The label, shortcut and kind styling.
     var body: some View {
-        let style: Style = Style(kind: kind, isSelected: isSelected, isDestructive: isDestructive)
+        let style: Style = Style(kind: kind, isSelected: isSelected, isDestructive: isDestructive, isEnabled: isEnabled)
         Button(action: action) {
             HStack(spacing: 8) {
                 Text(title)
@@ -112,10 +121,10 @@ struct ShideButton: View {
                     EmptyView()
                 }
             }
-            .opacity(isEnabled ? 1 : 0.45)
+            .opacity(style.opacity)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(UndimmedButtonStyle())
         .onHover { hovering = $0 }
     }
 
@@ -133,5 +142,19 @@ struct ShideButton: View {
         case .ghost:
             return hovering && isEnabled && !isSelected ? Palette.hover : style.fill
         }
+    }
+}
+
+/// A button style that draws the label as given, in every state. The
+/// system's plain style also fades a disabled button, on top of the
+/// button's own disabled colours, which made a disabled Primary button
+/// nearly invisible; `ShideButton` decides its disabled look itself.
+struct UndimmedButtonStyle: ButtonStyle {
+    /// The label, unchanged.
+    ///
+    /// - Parameter configuration: The button's label and state.
+    /// - Returns: The label.
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
     }
 }

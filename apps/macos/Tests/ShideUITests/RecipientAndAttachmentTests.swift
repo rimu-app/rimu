@@ -172,6 +172,24 @@ final class RecipientAndAttachmentTests: XCTestCase {
         XCTAssertEqual(send.fill, Palette.accent)
         XCTAssertEqual(send.label, Palette.textOnAccent)
         XCTAssertEqual(send.shortcut, Palette.textOnAccent)
+        XCTAssertEqual(send.opacity, 1)
+    }
+
+    /// A disabled Primary button stays readable in every theme: a solid
+    /// bg/inset fill with a text/tertiary label, not a dimmed accent with a
+    /// text/on-accent label. The quieter kinds are dimmed.
+    func testDisabledButtonStyles() {
+        let add: ShideButton.Style = ShideButton.Style(kind: .primary, isSelected: false, isEnabled: false)
+        XCTAssertEqual(add.fill, Palette.inset)
+        XCTAssertEqual(add.label, Palette.textTertiary)
+        XCTAssertEqual(add.shortcut, Palette.textTertiary)
+        XCTAssertEqual(add.opacity, 1)
+        let cancel: ShideButton.Style = ShideButton.Style(kind: .secondary, isSelected: false, isEnabled: false)
+        XCTAssertEqual(cancel.fill, Palette.surface)
+        XCTAssertEqual(cancel.label, Palette.textPrimary)
+        XCTAssertEqual(cancel.opacity, 0.45)
+        XCTAssertEqual(ShideButton.Style(kind: .ghost, isSelected: false, isEnabled: false).opacity, 0.45)
+        XCTAssertEqual(ShideButton.Style(kind: .secondary, isSelected: false).opacity, 1)
     }
 
     /// `⌘.` toggles Zen; `⌘P` in Zen leaves it and shows the preview.

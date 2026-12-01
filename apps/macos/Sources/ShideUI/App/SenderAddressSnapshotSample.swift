@@ -66,7 +66,9 @@ enum SenderAddressSnapshotSample {
     /// - Parameters:
     ///   - model: The window model.
     ///   - dialog: Whether to open the Add address dialog with the frame's values.
-    static func showAddresses(in model: AppModel, dialog: Bool) {
+    ///   - empty: With the dialog, whether to leave its fields as they open
+    ///     (no address yet, so Add is disabled).
+    static func showAddresses(in model: AppModel, dialog: Bool, empty: Bool = false) {
         let accounts: [AccountInfo] = model.sidebar.accounts
         guard let account = accounts.dropFirst().first ?? accounts.first else {
             return
@@ -77,8 +79,10 @@ enum SenderAddressSnapshotSample {
         model.settings.selectAccount(account.id)
         if dialog {
             model.beginAddAddress(for: account.id)
-            model.settings.addressForm?.setEmail("billing@work.example")
-            model.settings.addressForm?.setName("Billing")
+            if !empty {
+                model.settings.addressForm?.setEmail("billing@work.example")
+                model.settings.addressForm?.setName("Billing")
+            }
         }
     }
 }

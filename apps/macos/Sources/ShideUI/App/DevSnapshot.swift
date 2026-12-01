@@ -35,7 +35,8 @@ import WebKit
 /// sample accounts and addresses (in memory) and its From menu open.
 /// `SHIDE_SNAPSHOT_ADDRESSES=1` shows the sample addresses of the second
 /// account (else the first) in Settings › Accounts (use it with
-/// `SHIDE_SNAPSHOT_SETTINGS=accounts`); `dialog` also opens Add address.
+/// `SHIDE_SNAPSHOT_SETTINGS=accounts`); `dialog` also opens Add address
+/// (`dialog-empty` with nothing typed, so Add is disabled).
 /// `SHIDE_SNAPSHOT_OUTBOX=normal` (or `offline`, `empty`) shows the Outbox
 /// with the Figma sample messages, in memory only.
 /// `SHIDE_SNAPSHOT_LABELS=collapsed` (or `open`, `parent-collapsed`) shows the
@@ -115,7 +116,8 @@ public enum DevSnapshot {
                 try? await Task.sleep(for: .seconds(1))
             }
             if let model, let addresses = environment["SHIDE_SNAPSHOT_ADDRESSES"] {
-                SenderAddressSnapshotSample.showAddresses(in: model, dialog: addresses == "dialog")
+                SenderAddressSnapshotSample.showAddresses(
+                    in: model, dialog: addresses.hasPrefix("dialog"), empty: addresses == "dialog-empty")
             }
             if let name = environment["SHIDE_SNAPSHOT_SETTINGS"], let pane = SettingsPane(snapshotName: name) {
                 model?.settings.select(pane)

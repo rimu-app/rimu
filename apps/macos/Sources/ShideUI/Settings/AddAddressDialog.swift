@@ -54,7 +54,6 @@ struct AddAddressDialog: View {
                 ShideButton(title: "Add", kind: .primary, action: submit)
                     .keyboardShortcut(.defaultAction)
                     .disabled(!model.canAddAddress)
-                    .opacity(model.canAddAddress ? 1 : 0.4)
             }
             .padding(.top, 6)
         }
