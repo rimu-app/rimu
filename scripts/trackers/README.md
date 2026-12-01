@@ -5,7 +5,24 @@ open-tracker list (Apache License 2.0, see `THIRD_PARTY_NOTICES.md`) by
 `seed_from_trocker.py`. The script only reads the downloaded file as text; it
 never runs it.
 
-To regenerate, download the pinned file into an empty directory of its own and
+## Refreshing from Trocker
+
+```bash
+python3 -I scripts/trackers/update_from_trocker.py
+```
+
+This asks GitHub for Trocker's newest commit, downloads its `LICENSE` and
+`chrome/tracker-data.js` into a temporary folder (read as text only), stops
+if the licence is no longer Apache 2.0 or a vendor code has no display name,
+and otherwise rewrites the list with a larger revision and today's date and
+updates the pinned commit in `THIRD_PARTY_NOTICES.md` and below. When the
+entries are unchanged it writes nothing. `--check` only reports what would
+change (exit status 1 when something would); `--commit <id>` uses a given
+commit. Afterwards run `cargo test -p shide-render` and review `git diff`.
+
+## By hand
+
+To regenerate by hand, download the pinned file into an empty directory of its own and
 convert it:
 
 ```bash
