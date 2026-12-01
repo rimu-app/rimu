@@ -47,6 +47,24 @@ public struct AccountSyncProgress: Equatable, Sendable {
     }
 }
 
+/// The download banner's numbers: every account that shows a banner, added up.
+public struct CombinedSyncProgress: Equatable, Sendable {
+    /// Running while any of the accounts downloads; paused when all of them wait.
+    public let phase: AccountSyncProgress.Phase
+    /// Messages stored so far across the accounts; `nil` before any of them reported counts.
+    public let done: UInt64?
+    /// Messages on the servers across the accounts; `nil` before any of them reported counts.
+    public let total: UInt64?
+
+    /// The fraction downloaded, or `nil` before the first counts (indeterminate).
+    public var fraction: Double? {
+        guard let done, let total, total > 0 else {
+            return nil
+        }
+        return min(1, Double(done) / Double(total))
+    }
+}
+
 /// First-sync and catch-up progress across accounts.
 ///
 /// A sync starts indeterminate; each `syncProgress` event brings account-wide
@@ -154,6 +172,23 @@ public final class SyncProgress {
             return preferred
         }
         return candidates.first { $0.phase == .running } ?? candidates.first
+    }
+
+    /// The banner's numbers when it shows: the counts of every account with
+    /// a first or large sync running or paused, added up, so two accounts
+    /// downloading at once read as one total. An account that has not
+    /// reported counts yet adds nothing until it does.
+    public var combinedBanner: CombinedSyncProgress? {
+        let shown: [AccountSyncProgress] = order.compactMap { accounts[$0] }.filter(\.showsBanner)
+        guard !shown.isEmpty else {
+            return nil
+        }
+        let counted: [AccountSyncProgress] = shown.filter { $0.done != nil && $0.total != nil }
+        let isRunning: Bool = shown.contains { $0.phase == .running }
+        return CombinedSyncProgress(
+            phase: isRunning ? .running : .paused,
+            done: counted.isEmpty ? nil : counted.reduce(0) { $0 + ($1.done ?? 0) },
+            total: counted.isEmpty ? nil : counted.reduce(0) { $0 + ($1.total ?? 0) })
     }
 
     /// The other accounts still to download, for "<names> start next".

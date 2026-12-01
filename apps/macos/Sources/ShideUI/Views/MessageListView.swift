@@ -55,8 +55,8 @@ struct MessageListView: View {
         return ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
-                    if let banner = model.sync.progress.banner(preferring: model.listAccountID) {
-                        FirstSyncBanner(progress: banner, waiting: model.sync.progress.waitingNames(besides: banner.accountID))
+                    if let banner = model.sync.progress.combinedBanner {
+                        FirstSyncBanner(progress: banner)
                             .padding(.top, 4)
                     }
                     if !localDrafts.isEmpty {

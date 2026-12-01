@@ -156,4 +156,40 @@ final class ConcurrentSyncTests: XCTestCase {
         XCTAssertEqual(progress.waitingNames(besides: 2), ["One"])
         XCTAssertEqual(progress.banner(preferring: 3)?.accountID, 1, "an account without a banner falls back to the first")
     }
+
+    /// The download banner adds up every downloading account, so two
+    /// accounts read as one total; it runs while any of them runs.
+    func testBannerCombinesTheAccounts() {
+        let progress: SyncProgress = SyncProgress()
+        XCTAssertNil(progress.combinedBanner)
+        let one: AccountInfo = AccountInfo(
+            id: 1, email: "one@example.com", username: "one@example.com", displayName: "One", signature: "", canSync: true,
+            auth: .password, usesLabels: false, addresses: [])
+        let two: AccountInfo = AccountInfo(
+            id: 2, email: "two@example.com", username: "two@example.com", displayName: "Two", signature: "", canSync: true,
+            auth: .password, usesLabels: false, addresses: [])
+        progress.started(one, isFirst: true)
+        progress.started(two, isFirst: true)
+        XCTAssertEqual(progress.combinedBanner, CombinedSyncProgress(phase: .running, done: nil, total: nil))
+        XCTAssertNil(progress.combinedBanner?.fraction)
+
+        progress.record(accountID: 1, mailbox: "INBOX", done: 63_360, total: 63_706)
+        XCTAssertEqual(progress.combinedBanner?.total, 63_706, "an account without counts adds nothing yet")
+        progress.record(accountID: 2, mailbox: "INBOX", done: 1_000, total: 21_026)
+        let combined: CombinedSyncProgress? = progress.combinedBanner
+        XCTAssertEqual(combined, CombinedSyncProgress(phase: .running, done: 64_360, total: 84_732))
+        XCTAssertEqual(combined?.fraction ?? 0, 64_360.0 / 84_732.0, accuracy: 0.0001)
+        XCTAssertEqual(
+            FirstSyncBanner.counts(done: 64_360, total: 84_732).filter { $0.isNumber || $0 == " " || $0.isLetter },
+            "64360 downloaded  20372 remaining")
+
+        progress.finished(1, failure: .offline)
+        XCTAssertEqual(progress.combinedBanner?.phase, .running, "the other account still downloads")
+        progress.finished(2, failure: .offline)
+        XCTAssertEqual(progress.combinedBanner?.phase, .paused)
+        progress.finished(1, failure: nil)
+        XCTAssertEqual(progress.combinedBanner, CombinedSyncProgress(phase: .paused, done: 1_000, total: 21_026))
+        progress.finished(2, failure: nil)
+        XCTAssertNil(progress.combinedBanner)
+    }
 }

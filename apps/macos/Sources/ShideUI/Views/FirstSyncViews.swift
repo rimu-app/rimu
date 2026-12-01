@@ -4,13 +4,12 @@ import SwiftUI
 /// radius 8, bg/surface, border/subtle, padding 10/12/12/12, 8 apart. The top
 /// line says what downloads with the counts at right ("18,204 / 212,880");
 /// the bar fills with the fraction (indeterminate before the first count);
-/// the caption names the mailbox and says search already works. A sync
-/// stopped by the network shows "Paused · will continue" with its counts.
+/// the caption gives the downloaded and remaining counts, added up over
+/// every account that is downloading. A sync stopped by the network shows
+/// "Download paused" with its counts.
 struct FirstSyncBanner: View {
-    /// The account's progress.
-    let progress: AccountSyncProgress
-    /// Accounts that download after this one.
-    let waiting: [String]
+    /// The progress of every downloading account, added up.
+    let progress: CombinedSyncProgress
     /// Animation phase of the indeterminate bar.
     @State private var phase: CGFloat = 0
 
