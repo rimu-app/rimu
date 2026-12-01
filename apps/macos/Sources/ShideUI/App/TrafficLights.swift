@@ -4,8 +4,13 @@ import AppKit
 /// frames draw them: centred on a 52 pt title row, 12 pt lights 8 pt apart.
 ///
 /// The buttons stay native (hover glyphs, full screen); only their frames
-/// move. AppKit lays the title bar out again on resize, key changes and
-/// full-screen transitions, so the placement is re-applied after each.
+/// move. AppKit lays the title bar out again on resize, key changes,
+/// full-screen transitions and a light/dark change, so the placement is
+/// re-applied after each. Because not every such pass has a notification
+/// (a light/dark change moved the buttons back until the window was next
+/// resized or activated), the buttons and their container also report
+/// their own frame changes, and any move away from the design's place is
+/// undone at once.
 @MainActor
 final class TrafficLights {
     /// Centre-to-centre distance: a 12 pt light plus an 8 pt gap.
@@ -19,6 +24,8 @@ final class TrafficLights {
     private weak var window: NSWindow?
     /// Notification observers to remove on detach.
     private var observers: [NSObjectProtocol] = []
+    /// Watches the window's light or dark appearance.
+    private var appearanceObservation: NSKeyValueObservation?
 
     /// Create a placement.
     ///
@@ -61,7 +68,11 @@ final class TrafficLights {
                 }
             )
         }
+        appearanceObservation = window.observe(\.effectiveAppearance) { [weak self] _, _ in
+            Task { @MainActor [weak self] in self?.applySoon() }
+        }
         apply()
+        observeFrames(in: window)
         applySoon()
     }
 
@@ -69,6 +80,30 @@ final class TrafficLights {
     func detach() {
         observers.forEach(NotificationCenter.default.removeObserver)
         observers.removeAll()
+        appearanceObservation?.invalidate()
+        appearanceObservation = nil
+    }
+
+    /// Re-apply the placement whenever AppKit moves a button, the title bar
+    /// or its container. `apply` only writes frames that differ, so its own
+    /// changes settle after one more notification.
+    ///
+    /// - Parameter window: The window.
+    private func observeFrames(in window: NSWindow) {
+        let kinds: [NSWindow.ButtonType] = [.closeButton, .miniaturizeButton, .zoomButton]
+        let buttons: [NSView] = kinds.compactMap { window.standardWindowButton($0) }
+        let titlebar: NSView? = buttons.first?.superview
+        let views: [NSView] = buttons + [titlebar, titlebar?.superview].compactMap { $0 }
+        for view in views {
+            view.postsFrameChangedNotifications = true
+            observers.append(
+                NotificationCenter.default.addObserver(
+                    forName: NSView.frameDidChangeNotification, object: view, queue: .main
+                ) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.apply() }
+                }
+            )
+        }
     }
 
     /// Apply now and again after AppKit's own layout pass.
