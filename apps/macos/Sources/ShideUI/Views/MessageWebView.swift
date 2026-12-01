@@ -31,6 +31,9 @@ struct MessageWebView: NSViewRepresentable {
     /// app's appearance (a body on the paper card), so `prefers-color-scheme`
     /// resolves to light and blocked-image placeholders use light tokens.
     var lightScheme: Bool = false
+    /// The active theme, read when the view is built so the parent re-renders
+    /// on a theme change; its colours reach the page through `ThemeStyle`.
+    var theme: Theme = ActiveTheme.shared.theme
     /// Receives the address of the link under the pointer or keyboard focus
     /// (`nil` when there is none); `nil` installs no hover reporting (the
     /// compose preview).
@@ -69,7 +72,8 @@ struct MessageWebView: NSViewRepresentable {
     }
 
     /// Pin the colour scheme (`lightScheme`), pass on the hover callback,
-    /// and load the document when it or the message changed.
+    /// and load the document, with the theme's style prelude, when it, the
+    /// theme or the message changed.
     ///
     /// - Parameters:
     ///   - webView: The web view.
@@ -82,7 +86,8 @@ struct MessageWebView: NSViewRepresentable {
         context.coordinator.onContentHeight = onContentHeight
         context.coordinator.linkHover?.onLinkHover = onLinkHover
         webView.passesScrollToParent = onContentHeight != nil
-        context.coordinator.load(document: document, messageID: messageID, into: webView)
+        let themed: String = ThemeStyle.inject(ThemeStyle.style(for: theme, onPaper: lightScheme), into: document)
+        context.coordinator.load(document: themed, messageID: messageID, into: webView)
     }
 
     /// The appearance the web view is pinned to.

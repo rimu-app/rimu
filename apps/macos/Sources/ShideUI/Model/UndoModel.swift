@@ -32,6 +32,9 @@ public struct UndoOffer: Equatable, Sendable {
         /// A draft was discarded (the quick reply's or a compose window's
         /// trash); undone by bringing the same draft back where it was.
         case draftDiscarded(draftID: UUID)
+        /// An imported theme was removed (Settings › Appearance); undone by
+        /// bringing its file back, and the selection when it was selected.
+        case themeRemoved(RemovedTheme)
     }
 
     /// Distinguishes offers that look alike, so an old timer never hides a new offer.
@@ -61,7 +64,7 @@ public struct UndoOffer: Equatable, Sendable {
         switch kind {
         case .send:
             return true
-        case .move, .flag, .remoteSender, .senderAddress, .outgoingCancelled, .draftDiscarded:
+        case .move, .flag, .remoteSender, .senderAddress, .outgoingCancelled, .draftDiscarded, .themeRemoved:
             return false
         }
     }
@@ -71,7 +74,7 @@ public struct UndoOffer: Equatable, Sendable {
         switch kind {
         case .move(_, let messageID), .flag(_, let messageID):
             return messageID
-        case .send, .remoteSender, .senderAddress, .outgoingCancelled, .draftDiscarded:
+        case .send, .remoteSender, .senderAddress, .outgoingCancelled, .draftDiscarded, .themeRemoved:
             return nil
         }
     }

@@ -126,20 +126,20 @@ final class SettingsTests: XCTestCase {
     func testAppearancePreferences() {
         let store: MemoryPreferences = MemoryPreferences()
         let first: AppearanceSettings = AppearanceSettings(store: store)
-        XCTAssertEqual(first.theme, .system)
+        XCTAssertEqual(first.mode, .system)
         XCTAssertTrue(first.showsSnippets)
         XCTAssertTrue(first.groupsByDay)
-        first.theme = .dark
+        first.mode = .dark
         first.showsSnippets = false
         first.groupsByDay = false
         let second: AppearanceSettings = AppearanceSettings(store: store)
-        XCTAssertEqual(second.theme, .dark)
+        XCTAssertEqual(second.mode, .dark)
         XCTAssertFalse(second.showsSnippets)
         XCTAssertFalse(second.groupsByDay)
-        XCTAssertEqual(Theme.allCases.map(\.title), ["System", "Light", "Dark"])
-        XCTAssertNil(Theme.system.appearanceName)
-        XCTAssertEqual(Theme.light.appearanceName, .aqua)
-        XCTAssertEqual(Theme.dark.appearanceName, .darkAqua)
+        XCTAssertEqual(AppearanceMode.allCases.map(\.title), ["System", "Light", "Dark"])
+        XCTAssertNil(AppearanceMode.system.appearanceName)
+        XCTAssertEqual(AppearanceMode.light.appearanceName, .aqua)
+        XCTAssertEqual(AppearanceMode.dark.appearanceName, .darkAqua)
     }
 
     /// Without day groups the list is one group with no header; a row

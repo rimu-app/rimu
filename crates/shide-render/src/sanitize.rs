@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use ammonia::Builder;
 
-use crate::document::{csp_for, wrap_document};
+use crate::document::{csp_for, wrap_document, BodyText};
 use crate::images::strip_trackers;
 use crate::remote::{srcset_is_remote, style_blocks_remote};
 use crate::scheme::{color_support, ColorSupport};
@@ -120,14 +120,19 @@ pub fn render_html(html: &str, policy: &ContentPolicy<'_>) -> RenderedHtml {
             tracker_names.push(vendor.clone());
         }
     }
+    let color_support = color_support(html, &body);
+    let body_text = match color_support {
+        ColorSupport::Unstyled => BodyText::Themed,
+        ColorSupport::DeclaresDark | ColorSupport::LightOnly => BodyText::Own,
+    };
     RenderedHtml {
-        document: wrap_document(&body, csp_for(policy.remote_content)),
+        document: wrap_document(&body, csp_for(policy.remote_content), body_text),
         has_remote_content,
         remote_images: found.images,
         trackers: found.trackers,
         tracker_names,
         blocked_trackers: found.blocked,
-        color_support: color_support(html, &body),
+        color_support,
     }
 }
 

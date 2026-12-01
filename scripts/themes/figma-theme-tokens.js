@@ -1,0 +1,20 @@
+// Read-only: dump every COLOR variable of the "Shide color" collection in every mode, as JSON
+// { "<mode name> <mode id>": { "<token>": "#RRGGBB" or "#RRGGBBAA" } }. Pass the whole text as `code` to use_figma.
+// Verified working on 2026-12-01: modes are Arctic Light 2:0, Arctic Dark 2:1, Solarized Light 204:0,
+// Solarized Dark 204:1, Catppuccin Latte 204:2, Catppuccin Mocha 204:3, Monokai Light 204:4, Monokai Dark 204:5;
+// 51 tokens per mode (bg/*, text/*, border/*, accent/*, highlight/match, status/*, account/*, traffic/*, aurora/*,
+// icon/facet, avatar/*-bg and -fg).
+const cols = await figma.variables.getLocalVariableCollectionsAsync();
+const out = {};
+for (const c of cols) {
+  if (c.name !== 'Shide color') continue;
+  const hex = v => { const h = x => Math.round(x*255).toString(16).padStart(2,'0').toUpperCase(); let s = '#'+h(v.r)+h(v.g)+h(v.b); if (v.a !== undefined && v.a < 0.999) s += h(v.a); return s; };
+  const resolve = async (val, modeId, depth) => { if (val && val.type === 'VARIABLE_ALIAS' && depth < 5) { const t = await figma.variables.getVariableByIdAsync(val.id); const m = t.valuesByMode[modeId] !== undefined ? t.valuesByMode[modeId] : Object.values(t.valuesByMode)[0]; return resolve(m, modeId, depth+1); } return val; };
+  for (const m of c.modes) out[m.name + ' ' + m.modeId] = {};
+  for (const id of c.variableIds) {
+    const v = await figma.variables.getVariableByIdAsync(id);
+    if (v.resolvedType !== 'COLOR') continue;
+    for (const m of c.modes) { const val = await resolve(v.valuesByMode[m.modeId], m.modeId, 0); out[m.name + ' ' + m.modeId][v.name] = val ? hex(val) : null; }
+  }
+}
+return JSON.stringify(out);

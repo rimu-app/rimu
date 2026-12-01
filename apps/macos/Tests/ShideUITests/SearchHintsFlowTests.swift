@@ -154,6 +154,7 @@ final class SearchHintsFlowTests: XCTestCase {
         await model.searchTask?.value
         let zone: Int32 = Int32(TimeZone.current.secondsFromGMT())
         XCTAssertEqual(service.searchOrderLog.last, FakeMailService.SearchOrder(query: "invoice", sort: .relevance, utcOffsetSeconds: zone))
+        XCTAssertFalse(model.list.isInDateOrder, "results by relevance get no date headers")
 
         model.toggleSortMenu()
         XCTAssertEqual(model.sortMenu, SortMenuState(highlighted: .relevance))
@@ -164,6 +165,7 @@ final class SearchHintsFlowTests: XCTestCase {
         XCTAssertEqual(model.searchSort, .oldestFirst)
         XCTAssertEqual(model.list.source, .search(query: "invoice", sort: .oldestFirst))
         XCTAssertEqual(service.searchOrderLog.last?.sort, .oldestFirst)
+        XCTAssertTrue(model.list.isInDateOrder, "results by date keep their headers")
 
         type("invoice 2", into: model)
         await model.searchTask?.value
@@ -171,6 +173,7 @@ final class SearchHintsFlowTests: XCTestCase {
 
         await model.clearSearch()
         XCTAssertEqual(model.searchSort, .relevance)
+        XCTAssertTrue(model.list.isInDateOrder, "a mailbox is in date order")
         type("invoice", into: model)
         await model.searchTask?.value
         XCTAssertEqual(service.searchOrderLog.last?.sort, .relevance)

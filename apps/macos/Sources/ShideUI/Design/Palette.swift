@@ -1,143 +1,194 @@
 import AppKit
 import SwiftUI
 
-/// Shide's arctic colours, each with a light (snow) and dark (polar night) variant.
-///
-/// Values follow the "Shide color" variables in the Figma file.
+/// Every colour the views draw with, by its Figma "Shide color" token
+/// (`PaletteColor.token` is the one table). Each resolves from the active
+/// theme (`ActiveTheme`) for the current appearance, so switching theme or
+/// Mode repaints at once.
 public enum Palette {
     /// Fjord blue accent: selection bar, unread mark, links in snippets.
-    public static let accent: Color = dynamic(light: 0x1F7AA3, dark: 0x3C97C2)
+    public static var accent: Color { color(.accent) }
     /// The window background behind the list.
-    public static let window: Color = dynamic(light: 0xF3F6F9, dark: 0x121922)
+    public static var window: Color { color(.window) }
     /// The sidebar background.
-    public static let sidebar: Color = dynamic(light: 0xE7EDF2, dark: 0x0D131A)
+    public static var sidebar: Color { color(.sidebar) }
     /// Raised surfaces: the reading pane.
-    public static let surface: Color = dynamic(light: 0xFBFCFD, dark: 0x161E28)
+    public static var surface: Color { color(.surface) }
     /// Inset fills: the search field, bars.
-    public static let inset: Color = dynamic(light: 0xE4EBF1, dark: 0x1C2631)
+    public static var inset: Color { color(.inset) }
     /// The selected row background.
-    public static let selected: Color = dynamic(light: 0xD9E5EE, dark: 0x22303F)
+    public static var selected: Color { color(.selected) }
     /// Hairline dividers.
-    public static let borderSubtle: Color = dynamic(light: 0xDAE3EA, dark: 0x212C38)
+    public static var borderSubtle: Color { color(.borderSubtle) }
     /// Stronger outlines, used sparingly.
-    public static let borderStrong: Color = dynamic(light: 0xBFCCD8, dark: 0x34424F)
+    public static var borderStrong: Color { color(.borderStrong) }
     /// Main text.
-    public static let textPrimary: Color = dynamic(light: 0x15212C, dark: 0xE6EDF3)
+    public static var textPrimary: Color { color(.textPrimary) }
     /// Secondary text: previews, metadata.
-    public static let textSecondary: Color = dynamic(light: 0x4D6071, dark: 0x9DAFBF)
+    public static var textSecondary: Color { color(.textSecondary) }
     /// Tertiary text: dates, counts, captions.
-    public static let textTertiary: Color = dynamic(light: 0x8294A3, dark: 0x627587)
+    public static var textTertiary: Color { color(.textTertiary) }
     /// Success (the "up to date" dot).
-    public static let success: Color = dynamic(light: 0x2B8A6C, dark: 0x5FC6A3)
+    public static var success: Color { color(.success) }
     /// Warnings (sync failures, the star).
-    public static let warning: Color = dynamic(light: 0x9C6C14, dark: 0xE3B462)
+    public static var warning: Color { color(.warning) }
     /// Aurora green, start of the aurora line.
-    public static let auroraGreen: Color = dynamic(light: 0x3DBF9A, dark: 0x62D9B4)
+    public static var auroraGreen: Color { color(.auroraGreen) }
     /// Aurora blue, middle of the aurora line.
-    public static let auroraBlue: Color = dynamic(light: 0x3B9BD1, dark: 0x5BB6E6)
+    public static var auroraBlue: Color { color(.auroraBlue) }
     /// Aurora violet, end of the aurora line.
-    public static let auroraViolet: Color = dynamic(light: 0x8B7BD8, dark: 0xA99BEA)
+    public static var auroraViolet: Color { color(.auroraViolet) }
     /// bg/elevated: popovers and floating bars.
-    public static let elevated: Color = dynamic(light: 0xFFFFFF, dark: 0x1E2834)
+    public static var elevated: Color { color(.elevated) }
     /// bg/hover: rows under the pointer.
-    public static let hover: Color = dynamic(light: 0xEAF0F5, dark: 0x1A232E)
+    public static var hover: Color { color(.hover) }
     /// bg/selected-accent: accent-tinted selection.
-    public static let selectedAccent: Color = dynamic(light: 0xD3E6F1, dark: 0x1B3848)
+    public static var selectedAccent: Color { color(.selectedAccent) }
     /// text/accent: accent-coloured text.
-    public static let textAccent: Color = dynamic(light: 0x1B6A8F, dark: 0x7FCBEA)
+    public static var textAccent: Color { color(.textAccent) }
     /// accent/soft: faint accent fills.
-    public static let accentSoft: Color = dynamic(light: 0xD5E8F2, dark: 0x1B3848)
+    public static var accentSoft: Color { color(.accentSoft) }
     /// highlight/match: matched words in search snippets.
-    public static let highlightMatch: Color = dynamic(light: 0xC5ECDD, dark: 0x1E4A42)
+    public static var highlightMatch: Color { color(.highlightMatch) }
     /// status/danger: errors.
-    public static let danger: Color = dynamic(light: 0xB8485A, dark: 0xE48390)
+    public static var danger: Color { color(.danger) }
     /// status/danger-soft: the fill of danger banners.
-    public static let dangerSoft: Color = dynamic(light: 0xF6E2E6, dark: 0x3C232A)
+    public static var dangerSoft: Color { color(.dangerSoft) }
     /// status/warning-soft: the Outbox's offline strip.
-    public static let warningSoft: Color = dynamic(light: 0xF5EEDD, dark: 0x353022)
-    /// text/on-accent: text on accent fills (white in both modes).
-    public static let textOnAccent: Color = dynamic(light: 0xFFFFFF, dark: 0xFFFFFF)
+    public static var warningSoft: Color { color(.warningSoft) }
+    /// text/on-accent: text and icons on accent fills (dark in Catppuccin Mocha).
+    public static var textOnAccent: Color { color(.textOnAccent) }
     /// bg/overlay: the scrim behind the command palette (translucent).
-    public static let overlay: Color = Color(
-        nsColor: NSColor(name: nil) { appearance in
-            let isDark: Bool = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
-            return isDark ? rgb(0x000000).withAlphaComponent(0.55) : rgb(0x0F1B26).withAlphaComponent(0.28)
-        }
-    )
+    public static var overlay: Color { color(.overlay) }
     /// icon/facet: the tinted facet of icons.
-    public static let iconFacet: Color = dynamic(light: 0xBBDAE9, dark: 0x24485D)
+    public static var iconFacet: Color { color(.iconFacet) }
     /// avatar/blue-bg: the fill of a blue initials avatar.
-    public static let avatarBlueBackground: Color = dynamic(light: 0xDCE8FA, dark: 0x233A5E)
+    public static var avatarBlueBackground: Color { color(.avatarBlueBackground) }
     /// avatar/blue-fg: the initials on a blue avatar.
-    public static let avatarBlueForeground: Color = dynamic(light: 0x2F5FB3, dark: 0xA9C6F5)
+    public static var avatarBlueForeground: Color { color(.avatarBlueForeground) }
     /// avatar/teal-bg.
-    public static let avatarTealBackground: Color = dynamic(light: 0xD5EEEA, dark: 0x1C423D)
+    public static var avatarTealBackground: Color { color(.avatarTealBackground) }
     /// avatar/teal-fg.
-    public static let avatarTealForeground: Color = dynamic(light: 0x1F7A6C, dark: 0x8FD9CC)
+    public static var avatarTealForeground: Color { color(.avatarTealForeground) }
     /// avatar/green-bg.
-    public static let avatarGreenBackground: Color = dynamic(light: 0xDDF0DC, dark: 0x24432A)
+    public static var avatarGreenBackground: Color { color(.avatarGreenBackground) }
     /// avatar/green-fg.
-    public static let avatarGreenForeground: Color = dynamic(light: 0x3A7D36, dark: 0xA5D9A0)
+    public static var avatarGreenForeground: Color { color(.avatarGreenForeground) }
     /// avatar/amber-bg.
-    public static let avatarAmberBackground: Color = dynamic(light: 0xF7E8C8, dark: 0x4A3A17)
+    public static var avatarAmberBackground: Color { color(.avatarAmberBackground) }
     /// avatar/amber-fg.
-    public static let avatarAmberForeground: Color = dynamic(light: 0x8A6212, dark: 0xEBCB83)
+    public static var avatarAmberForeground: Color { color(.avatarAmberForeground) }
     /// avatar/coral-bg.
-    public static let avatarCoralBackground: Color = dynamic(light: 0xF9DDD6, dark: 0x4F2A22)
+    public static var avatarCoralBackground: Color { color(.avatarCoralBackground) }
     /// avatar/coral-fg.
-    public static let avatarCoralForeground: Color = dynamic(light: 0xB04A36, dark: 0xF2A898)
+    public static var avatarCoralForeground: Color { color(.avatarCoralForeground) }
     /// avatar/pink-bg.
-    public static let avatarPinkBackground: Color = dynamic(light: 0xF8DCE9, dark: 0x4C2338)
+    public static var avatarPinkBackground: Color { color(.avatarPinkBackground) }
     /// avatar/pink-fg.
-    public static let avatarPinkForeground: Color = dynamic(light: 0xA83E73, dark: 0xF0A3C8)
+    public static var avatarPinkForeground: Color { color(.avatarPinkForeground) }
     /// avatar/violet-bg.
-    public static let avatarVioletBackground: Color = dynamic(light: 0xE6DFF7, dark: 0x33295A)
+    public static var avatarVioletBackground: Color { color(.avatarVioletBackground) }
     /// avatar/violet-fg.
-    public static let avatarVioletForeground: Color = dynamic(light: 0x6748B5, dark: 0xC3B2F2)
+    public static var avatarVioletForeground: Color { color(.avatarVioletForeground) }
     /// avatar/slate-bg.
-    public static let avatarSlateBackground: Color = dynamic(light: 0xDFE5EB, dark: 0x2A3541)
+    public static var avatarSlateBackground: Color { color(.avatarSlateBackground) }
     /// avatar/slate-fg.
-    public static let avatarSlateForeground: Color = dynamic(light: 0x4D6071, dark: 0xB5C3D0)
+    public static var avatarSlateForeground: Color { color(.avatarSlateForeground) }
     /// account/personal, account/work, account/oss: the account dots, cycled in account order.
-    public static let accountColors: [Color] = [
-        dynamic(light: 0x4A7BD0, dark: 0x86A8E8),
-        dynamic(light: 0x35967F, dark: 0x6CC7AC),
-        dynamic(light: 0x8A68C0, dark: 0xB9A0E4),
-    ]
+    public static var accountColors: [Color] {
+        [color(.accountPersonal), color(.accountWork), color(.accountOSS)]
+    }
 
     /// The dot colour of the account at a position, cycling through `accountColors`.
     ///
     /// - Parameter index: The account's position in the sidebar.
     /// - Returns: The colour.
     public static func accountColor(at index: Int) -> Color {
-        accountColors[((index % accountColors.count) + accountColors.count) % accountColors.count]
+        let colors: [Color] = accountColors
+        return colors[((index % colors.count) + colors.count) % colors.count]
     }
 
-    /// A colour that follows the system appearance.
+    /// A Palette colour from the active theme (observed by SwiftUI).
     ///
-    /// - Parameters:
-    ///   - light: 0xRRGGBB for light mode.
-    ///   - dark: 0xRRGGBB for dark mode.
-    /// - Returns: The dynamic colour.
-    static func dynamic(light: UInt32, dark: UInt32) -> Color {
-        Color(
-            nsColor: NSColor(name: nil) { appearance in
-                let isDark: Bool = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
-                return rgb(isDark ? dark : light)
-            }
-        )
+    /// - Parameter paletteColor: The colour.
+    /// - Returns: The dynamic colour of its token.
+    static func color(_ paletteColor: PaletteColor) -> Color {
+        ActiveTheme.shared.color(paletteColor.token)
     }
 
-    /// An sRGB colour from a hex value.
+    /// A Palette colour for AppKit drawing; re-read it after
+    /// `ActiveTheme.didChangeNotification`.
     ///
-    /// - Parameter hex: 0xRRGGBB.
-    /// - Returns: The colour.
-    static func rgb(_ hex: UInt32) -> NSColor {
-        NSColor(
-            srgbRed: CGFloat((hex >> 16) & 0xFF) / 255,
-            green: CGFloat((hex >> 8) & 0xFF) / 255,
-            blue: CGFloat(hex & 0xFF) / 255,
-            alpha: 1
-        )
+    /// - Parameter paletteColor: The colour.
+    /// - Returns: The dynamic colour of its token.
+    static func nsColor(_ paletteColor: PaletteColor) -> NSColor {
+        ActiveTheme.shared.nsColor(paletteColor.token)
+    }
+}
+
+/// The Palette's colours, one per `ThemeToken`.
+public enum PaletteColor: CaseIterable, Sendable {
+    case accent, window, sidebar, surface, inset, selected, borderSubtle, borderStrong
+    case textPrimary, textSecondary, textTertiary, success, warning
+    case auroraGreen, auroraBlue, auroraViolet
+    case elevated, hover, selectedAccent, textAccent, accentSoft, highlightMatch
+    case danger, dangerSoft, warningSoft, textOnAccent, overlay, iconFacet
+    case avatarBlueBackground, avatarBlueForeground, avatarTealBackground, avatarTealForeground
+    case avatarGreenBackground, avatarGreenForeground, avatarAmberBackground, avatarAmberForeground
+    case avatarCoralBackground, avatarCoralForeground, avatarPinkBackground, avatarPinkForeground
+    case avatarVioletBackground, avatarVioletForeground, avatarSlateBackground, avatarSlateForeground
+    case accountPersonal, accountWork, accountOSS
+
+    /// The Figma token each Palette colour is drawn with: the one mapping table.
+    public var token: ThemeToken {
+        switch self {
+        case .accent: return .accentDefault
+        case .window: return .bgWindow
+        case .sidebar: return .bgSidebar
+        case .surface: return .bgSurface
+        case .inset: return .bgInset
+        case .selected: return .bgSelected
+        case .borderSubtle: return .borderSubtle
+        case .borderStrong: return .borderStrong
+        case .textPrimary: return .textPrimary
+        case .textSecondary: return .textSecondary
+        case .textTertiary: return .textTertiary
+        case .success: return .statusSuccess
+        case .warning: return .statusWarning
+        case .auroraGreen: return .auroraGreen
+        case .auroraBlue: return .auroraBlue
+        case .auroraViolet: return .auroraViolet
+        case .elevated: return .bgElevated
+        case .hover: return .bgHover
+        case .selectedAccent: return .bgSelectedAccent
+        case .textAccent: return .textAccent
+        case .accentSoft: return .accentSoft
+        case .highlightMatch: return .highlightMatch
+        case .danger: return .statusDanger
+        case .dangerSoft: return .statusDangerSoft
+        case .warningSoft: return .statusWarningSoft
+        case .textOnAccent: return .textOnAccent
+        case .overlay: return .bgOverlay
+        case .iconFacet: return .iconFacet
+        case .avatarBlueBackground: return .avatarBlueBg
+        case .avatarBlueForeground: return .avatarBlueFg
+        case .avatarTealBackground: return .avatarTealBg
+        case .avatarTealForeground: return .avatarTealFg
+        case .avatarGreenBackground: return .avatarGreenBg
+        case .avatarGreenForeground: return .avatarGreenFg
+        case .avatarAmberBackground: return .avatarAmberBg
+        case .avatarAmberForeground: return .avatarAmberFg
+        case .avatarCoralBackground: return .avatarCoralBg
+        case .avatarCoralForeground: return .avatarCoralFg
+        case .avatarPinkBackground: return .avatarPinkBg
+        case .avatarPinkForeground: return .avatarPinkFg
+        case .avatarVioletBackground: return .avatarVioletBg
+        case .avatarVioletForeground: return .avatarVioletFg
+        case .avatarSlateBackground: return .avatarSlateBg
+        case .avatarSlateForeground: return .avatarSlateFg
+        case .accountPersonal: return .accountPersonal
+        case .accountWork: return .accountWork
+        case .accountOSS: return .accountOss
+        }
     }
 }

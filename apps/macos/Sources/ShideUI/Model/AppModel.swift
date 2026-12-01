@@ -67,8 +67,10 @@ public final class AppModel {
     public internal(set) var firstSync: FirstSyncState?
     /// Notification and dock preferences.
     public let notificationSettings: NotificationSettings
-    /// Theme and list options.
+    /// Mode and list options.
     public let appearance: AppearanceSettings
+    /// The colour themes and the selected one.
+    public let themes: ThemeLibrary
     /// Company logos for sender avatars (memory cache over the core's).
     public let logos: SenderLogoStore
     /// What the Settings window shows.
@@ -181,6 +183,7 @@ public final class AppModel {
     ///   - progressRefreshInterval: Least time between refreshes driven by sync progress.
     ///   - environment: Preferences, dock and notifications (inert unless the app passes `.live()`).
     ///   - activityStorage: Where the Activity log is kept (memory unless the app passes a file).
+    ///   - themesFolder: Where imported themes are copied (`<data>/themes`); `nil` uses a fresh temporary folder.
     ///   - deliverySleep: How delivery timers wait (tests drive it by hand).
     public init(
         service: MailService,
@@ -197,6 +200,7 @@ public final class AppModel {
         progressRefreshInterval: Duration = .seconds(1),
         environment: AppEnvironment = .inert(),
         activityStorage: ActivityLogStorage = MemoryActivityLogStorage(),
+        themesFolder: URL? = nil,
         deliverySleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
     ) {
         self.delivery = DeliveryCoordinator(service: service, secrets: secrets, sleep: deliverySleep)
@@ -206,6 +210,12 @@ public final class AppModel {
         self.notificationSettings = NotificationSettings(store: environment.preferences)
         let appearance: AppearanceSettings = AppearanceSettings(store: environment.preferences)
         self.appearance = appearance
+        // Without a folder (tests), imports go to a fresh temporary folder, never the data directory.
+        self.themes = ThemeLibrary(
+            folder: themesFolder
+                ?? FileManager.default.temporaryDirectory.appendingPathComponent(
+                    "shide-themes-\(UUID().uuidString)", isDirectory: true),
+            store: environment.preferences)
         self.logos = SenderLogoStore(service: service, isEnabled: { appearance.showsSenderAvatars })
         self.settings = SettingsModel()
         self.privacy = PrivacySettings(store: environment.preferences)
@@ -925,6 +935,8 @@ public final class AppModel {
             await sendCancelledAgain(draftID: draftID, accountID: accountID)
         case .draftDiscarded(let draftID):
             await restoreDiscardedDraft(draftID)
+        case .themeRemoved(let removed):
+            restoreTheme(removed)
         }
     }
 

@@ -1,25 +1,34 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
-/// The Appearance pane (Figma 16:1856): the theme, a divider, then the
-/// list options and the density note, 20 apart like every panel child. The
-/// dock badge lives in the Notifications pane.
+/// The Appearance pane (Figma 16:1856, with themes 205:25198): the import
+/// failure banner when there is one, Mode, the Theme picker, a divider, then
+/// the list options and the density note, 20 apart like every panel child.
+/// Dropping a .json file on the pane imports it; leaving the pane clears the
+/// failure banner. The dock badge lives in the Notifications pane.
 struct AppearancePane: View {
-    /// Theme and list options.
-    @Bindable var appearance: AppearanceSettings
+    /// The window model (Mode, themes, undo).
+    let model: AppModel
+    /// The file panels (injected for tests and snapshots).
+    var panels: ThemePanels = .live
 
     /// The pane.
     var body: some View {
+        @Bindable var appearance: AppearanceSettings = model.appearance
         SettingsPanel(title: SettingsPane.appearance.title) {
+            if let failure = model.themes.importFailure {
+                StatusBanner(content: failure.banner)
+            }
             // Figma: the label above the control, 8 apart.
             VStack(alignment: .leading, spacing: 8) {
-                Text("Theme")
+                Text("Mode")
                     .font(Typography.body)
                     .foregroundStyle(Palette.textPrimary)
-                ThemePicker(selection: appearance.theme) { theme in
-                    appearance.theme = theme
-                    appearance.applyTheme()
+                ModePicker(selection: appearance.mode) { mode in
+                    model.setAppearanceMode(mode)
                 }
             }
+            ThemePickerView(model: model, library: model.themes, panels: panels)
             SettingsDivider()
             SettingsRow(
                 title: "Show snippets in the list", caption: "Two lines of preview under each subject",
@@ -31,31 +40,47 @@ struct AppearancePane: View {
             SettingsNote(title: "Density", caption: "Comfortable and compact arrive with themes")
                 .opacity(0.5)
         }
+        .onDrop(of: [.fileURL], isTargeted: nil, perform: drop)
+        .onDisappear { model.themes.clearImportFailure() }
+    }
+
+    /// Import the first dropped .json file.
+    ///
+    /// - Parameter providers: The dropped items.
+    /// - Returns: Whether a file URL was offered.
+    private func drop(_ providers: [NSItemProvider]) -> Bool {
+        guard let provider = providers.first(where: { $0.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) })
+        else { return false }
+        _ = provider.loadObject(ofClass: URL.self) { url, _ in
+            guard let url, url.pathExtension.lowercased() == "json" else { return }
+            Task { @MainActor in model.importTheme(from: url) }
+        }
+        return true
     }
 }
 
-/// The theme segmented control: 30 high, padding 2, segments 2 apart,
+/// The Mode segmented control: 30 high, padding 2, segments 2 apart,
 /// radius 8, bg/inset; segments 26 high, padding 4/14, radius 6; the
 /// selected one bg/surface with Body Medium text/primary, the others Body
 /// text/secondary (text/primary under the pointer, on bg/hover while pressed).
-struct ThemePicker: View {
-    /// The selected theme.
-    let selection: Theme
-    /// Called with the chosen theme.
-    let onSelect: (Theme) -> Void
+struct ModePicker: View {
+    /// The selected Mode.
+    let selection: AppearanceMode
+    /// Called with the chosen Mode.
+    let onSelect: (AppearanceMode) -> Void
 
     /// The segments.
     var body: some View {
         HStack(spacing: 2) {
-            ForEach(Theme.allCases, id: \.self) { theme in
-                let selected: Bool = theme == selection
+            ForEach(AppearanceMode.allCases, id: \.self) { mode in
+                let selected: Bool = mode == selection
                 Button {
-                    onSelect(theme)
+                    onSelect(mode)
                 } label: {
-                    Text(theme.title)
+                    Text(mode.title)
                         .font(selected ? Typography.bodyMedium : Typography.body)
                 }
-                .buttonStyle(ThemeSegmentStyle(isSelected: selected))
+                .buttonStyle(ModeSegmentStyle(isSelected: selected))
                 .accessibilityAddTraits(selected ? [.isSelected] : [])
             }
         }
@@ -65,9 +90,9 @@ struct ThemePicker: View {
     }
 }
 
-/// A theme segment's look in its states (Figma "Theme segments").
-struct ThemeSegmentStyle: ButtonStyle {
-    /// Whether the segment is the selected theme.
+/// A Mode segment's look in its states (Figma "Theme segments").
+struct ModeSegmentStyle: ButtonStyle {
+    /// Whether the segment is the selected Mode.
     let isSelected: Bool
 
     /// The segment.

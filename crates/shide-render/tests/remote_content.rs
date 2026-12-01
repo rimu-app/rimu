@@ -74,7 +74,7 @@ fn csp_differs_by_policy() {
         assert!(doc.starts_with("<!DOCTYPE html>"));
         assert!(doc.contains("<meta charset=\"utf-8\">"));
         assert!(doc.contains("<style id=\"shide-base\">"));
-        assert!(doc.find("Content-Security-Policy").unwrap() < doc.find("<body>").unwrap());
+        assert!(doc.find("Content-Security-Policy").unwrap() < doc.find("<body").unwrap());
     }
 }
 

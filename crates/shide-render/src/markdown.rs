@@ -2,7 +2,7 @@
 
 use pulldown_cmark::{html, CowStr, Event, Options, Parser, Tag};
 
-use crate::document::{wrap_document, CSP_BLOCK};
+use crate::document::{wrap_document, BodyText, CSP_BLOCK};
 use crate::url::{is_cid_url, is_data_image, scheme_of};
 
 /// Both parts of an outgoing multipart/alternative message.
@@ -87,5 +87,5 @@ pub fn markdown_to_email(markdown: &str) -> EmailBody {
 /// inline `cid:` images need rewriting by the caller only if it wants them shown
 /// (this function rewrites nothing). Input: Markdown. Output: the document.
 pub fn markdown_preview(markdown: &str) -> String {
-    wrap_document(&render_fragment(markdown), CSP_BLOCK)
+    wrap_document(&render_fragment(markdown), CSP_BLOCK, BodyText::Themed)
 }

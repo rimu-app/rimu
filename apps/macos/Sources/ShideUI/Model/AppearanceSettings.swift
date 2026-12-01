@@ -2,8 +2,8 @@ import AppKit
 import Foundation
 import Observation
 
-/// The app's theme.
-public enum Theme: String, CaseIterable, Sendable {
+/// The Appearance "Mode" control: which of the theme's two colour sets is used.
+public enum AppearanceMode: String, CaseIterable, Sendable {
     /// Follow the system.
     case system
     /// Always light.
@@ -30,14 +30,25 @@ public enum Theme: String, CaseIterable, Sendable {
     }
 }
 
-/// Appearance preferences, kept in the preference store: the theme and the
+extension ReadingAppearance {
+    /// The AppKit appearance name: aqua or dark aqua.
+    public var appearanceName: NSAppearance.Name {
+        switch self {
+        case .light: return .aqua
+        case .dark: return .darkAqua
+        }
+    }
+}
+
+/// Appearance preferences, kept in the preference store: the Mode and the
 /// message list options (snippets, day groups, sender avatars). All apply live.
+/// The colour theme itself is `ThemeLibrary`.
 @MainActor
 @Observable
 public final class AppearanceSettings {
-    /// The theme.
-    public var theme: Theme {
-        didSet { store.set(theme.rawValue, forKey: Keys.theme) }
+    /// The Mode (System, Light, Dark).
+    public var mode: AppearanceMode {
+        didSet { store.set(mode.rawValue, forKey: Keys.mode) }
     }
     /// Whether message rows show their snippet line.
     public var showsSnippets: Bool {
@@ -60,8 +71,8 @@ public final class AppearanceSettings {
 
     /// The preference keys.
     enum Keys {
-        /// The theme's raw value.
-        static let theme: String = "appearance.theme"
+        /// The Mode's raw value (the key predates themes, when the Mode was called Theme).
+        static let mode: String = "appearance.theme"
         /// Whether snippets show.
         static let showsSnippets: String = "appearance.showsSnippets"
         /// Whether the list is grouped by day.
@@ -76,14 +87,25 @@ public final class AppearanceSettings {
     /// - Parameter store: Where they live.
     public init(store: PreferenceStore) {
         self.store = store
-        self.theme = (store.object(forKey: Keys.theme) as? String).flatMap(Theme.init(rawValue:)) ?? .system
+        self.mode = (store.object(forKey: Keys.mode) as? String).flatMap(AppearanceMode.init(rawValue:)) ?? .system
         self.showsSnippets = store.object(forKey: Keys.showsSnippets) as? Bool ?? true
         self.groupsByDay = store.object(forKey: Keys.groupsByDay) as? Bool ?? true
         self.showsSenderAvatars = store.object(forKey: Keys.showsSenderAvatars) as? Bool ?? true
     }
 
-    /// Apply the theme to the whole app.
-    public func applyTheme() {
-        NSApp.appearance = theme.appearanceName.flatMap(NSAppearance.init(named:))
+    /// Apply the Mode and a colour theme to the whole app: the theme becomes
+    /// the one every Palette colour resolves from, and the app's appearance
+    /// follows the Mode (a single-set theme forces its set's appearance; see
+    /// `ThemeResolution`).
+    ///
+    /// - Parameters:
+    ///   - theme: The active theme.
+    ///   - forcesAppearance: Whether to set the app's appearance (`false` when
+    ///     a snapshot run forces one).
+    public func apply(theme: Theme, forcesAppearance: Bool = true) {
+        ActiveTheme.shared.apply(theme)
+        guard forcesAppearance else { return }
+        let forced: ReadingAppearance? = ThemeResolution.forcedAppearance(mode: mode, theme: theme)
+        NSApp?.appearance = forced.flatMap { NSAppearance(named: $0.appearanceName) }
     }
 }

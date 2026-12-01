@@ -141,6 +141,48 @@ or anything about you; your own addresses are never looked up. Turning the
 switch off stops all lookups. Details in
 [architecture](docs/architecture.md#sender-logos).
 
+## Themes
+
+Settings › Appearance picks a colour theme (Arctic, the default; Solarized;
+Catppuccin; Monokai) and a Mode (System, Light, Dark) that chooses its light
+or dark set. Everything the app draws follows the theme, including plain-text
+and Markdown mail; HTML mail and the window's traffic lights do not. Themes
+can be imported from a file (the "Import…" card, or a .json dropped on the
+pane; the file is copied into `<data dir>/themes/`) and the active theme
+exported with "Export this theme".
+
+A theme file is UTF-8 JSON, at most 64 KB:
+
+```json
+{
+  "shide_theme": 1,
+  "name": "Rosé Pine",
+  "author": "optional",
+  "light": { "bg/window": "#FAF4ED", "text/primary": "#575279", "accent/default": "#286983" },
+  "dark": { "bg/window": "#191724", "text/primary": "#E0DEF4", "bg/overlay": "#0000008C" }
+}
+```
+
+- `shide_theme` must be 1; `name` is required, 1 to 40 characters. A name
+  that matches an imported theme replaces it; a built-in name gets " 2".
+- `light` and `dark` map token names to `#RRGGBB` or `#RRGGBBAA`. At least
+  one must be present; if only one is, it is used for both modes.
+- Tokens are the Figma "Shide color" variables except `traffic/*`:
+  `bg/window`, `bg/sidebar`, `bg/surface`, `bg/elevated`, `bg/hover`,
+  `bg/selected`, `bg/selected-accent`, `bg/inset`, `bg/overlay`,
+  `text/primary`, `text/secondary`, `text/tertiary`, `text/on-accent`,
+  `text/accent`, `border/subtle`, `border/strong`, `accent/default`,
+  `accent/soft`, `highlight/match`, `status/success`, `status/warning`,
+  `status/warning-soft`, `status/danger`, `status/danger-soft`,
+  `account/personal`, `account/work`, `account/oss`, `aurora/green`,
+  `aurora/blue`, `aurora/violet`, `icon/facet` and `avatar/<blue, teal,
+  green, amber, coral, pink, violet, slate>-<bg, fg>`.
+- A missing token takes Arctic's value for the same mode. Unknown keys are
+  ignored. An invalid colour fails the whole file.
+
+Export writes every token of each set, so the file imports back to the same
+theme.
+
 ## Trackers and links
 
 Messages never load trackers: tracking pixels (remote images of 1 px or
@@ -169,5 +211,5 @@ overrides it. Details in [architecture](docs/architecture.md#tracker-list).
 crates/      Rust workspace, one crate per responsibility
 apps/macos/  SwiftUI app (Swift package)
 docs/        brief and architecture
-scripts/     maintenance scripts (tracker list seeding)
+scripts/     maintenance scripts (tracker list seeding, theme colours from Figma)
 ```

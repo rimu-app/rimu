@@ -15,7 +15,8 @@ pub fn allow(html: &str) -> RenderedHtml {
 
 /// Returns only the `<body>` part of a rendered document, lowercased.
 pub fn body_lower(doc: &str) -> String {
-    let start = doc.find("<body>").expect("body") + 6;
+    let tag = doc.find("<body").expect("body");
+    let start = tag + doc[tag..].find('>').expect("body tag end") + 1;
     doc[start..].to_ascii_lowercase()
 }
 

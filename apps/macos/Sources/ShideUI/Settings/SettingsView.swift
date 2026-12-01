@@ -90,7 +90,7 @@ public struct SettingsView: View {
         case .shortcuts:
             ShortcutsPane()
         case .appearance:
-            AppearancePane(appearance: model.appearance)
+            AppearancePane(model: model)
         case .notifications:
             NotificationsPane(model: model, settings: model.notificationSettings)
         case .remoteContent:

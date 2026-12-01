@@ -30,7 +30,7 @@ struct UndoToastStyle: Equatable {
     /// - Parameter offer: The offer.
     init(offer: UndoOffer) {
         switch offer.kind {
-        case .remoteSender, .senderAddress, .draftDiscarded:
+        case .remoteSender, .senderAddress, .draftDiscarded, .themeRemoved:
             icon = .check
             iconColor = Palette.success
         case .send:
@@ -46,10 +46,10 @@ struct UndoToastStyle: Equatable {
     /// taken) rather than in the main window.
     ///
     /// - Parameter offer: The offer.
-    /// - Returns: `true` for a removed sender rule or sender address.
+    /// - Returns: `true` for a removed sender rule, sender address or theme.
     static func showsInSettings(_ offer: UndoOffer) -> Bool {
         switch offer.kind {
-        case .remoteSender, .senderAddress:
+        case .remoteSender, .senderAddress, .themeRemoved:
             return true
         case .move, .flag, .send, .outgoingCancelled, .draftDiscarded:
             return false

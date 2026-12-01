@@ -17,7 +17,11 @@ use crate::sanitize::RemoteContent;
 /// sets no colours of its own, keeps wide images inside the pane, and styles
 /// the placeholder of a blocked image (`.shide-blocked`; the design's
 /// bg/inset, border/strong, text/tertiary and icon colours for both
-/// appearances).
+/// appearances). Each of those colours reads a `--shide-*` custom property
+/// (`border-strong`, `bg-inset`, `text-tertiary`, `icon-facet`,
+/// `text-secondary`) with today's value as fallback, and `.shide-text` reads
+/// `--shide-text-primary`; the app may define them in a `<style>` it inserts
+/// before `</head>`.
 pub const BASE_STYLE: &str = "\
 :root{color-scheme:light dark}\
 html,body{background:transparent}\
@@ -27,19 +31,22 @@ pre,code{font:13px/1.45 ui-monospace,SFMono-Regular,Menlo,monospace}\
 blockquote{margin:0 0 0 12px;padding-left:12px;border-left:2px solid color-mix(in srgb,currentColor 25%,transparent)}\
 .shide-blocked{display:inline-block;position:relative;box-sizing:border-box;width:100%;height:48px;\
 max-width:100%;overflow:hidden;vertical-align:top;\
-border:1px dashed #bfccd8;border-radius:6px;background:#e4ebf1;color:#8294a3;\
+border:1px dashed var(--shide-border-strong,#bfccd8);border-radius:6px;background:var(--shide-bg-inset,#e4ebf1);\
+color:var(--shide-text-tertiary,#8294a3);\
 font:11px/14px -apple-system,system-ui,sans-serif;text-align:center}\
 .shide-blocked>div{position:absolute;top:0;right:0;bottom:0;left:0;display:flex;flex-direction:column;\
 align-items:center;justify-content:center;gap:6px;overflow:hidden}\
 .shide-blocked span{max-width:100%;box-sizing:border-box;padding:0 8px;overflow:hidden;\
 text-overflow:ellipsis;white-space:nowrap}\
 .shide-blocked svg{flex:none}\
-.shide-blocked .f{fill:#bbdae9}\
-.shide-blocked .l{fill:none;stroke:#4d6071;stroke-width:1.25}\
+.shide-blocked .f{fill:var(--shide-icon-facet,#bbdae9)}\
+.shide-blocked .l{fill:none;stroke:var(--shide-text-secondary,#4d6071);stroke-width:1.25}\
+.shide-text{color:var(--shide-text-primary,CanvasText)}\
 @media (prefers-color-scheme:dark){\
-.shide-blocked{border-color:#34424f;background:#1c2631;color:#627587}\
-.shide-blocked .f{fill:#24485d}\
-.shide-blocked .l{stroke:#9dafbf}}";
+.shide-blocked{border-color:var(--shide-border-strong,#34424f);background:var(--shide-bg-inset,#1c2631);\
+color:var(--shide-text-tertiary,#627587)}\
+.shide-blocked .f{fill:var(--shide-icon-facet,#24485d)}\
+.shide-blocked .l{stroke:var(--shide-text-secondary,#9dafbf)}}";
 
 /// CSP used when remote content is blocked (also the preview and plain text).
 pub const CSP_BLOCK: &str = "default-src 'none'; style-src 'unsafe-inline'; img-src data: shide-cid:";
@@ -57,16 +64,31 @@ pub fn csp_for(policy: RemoteContent) -> &'static str {
     }
 }
 
+/// Who decides the colour of a document's body text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum BodyText {
+    /// The app themes the text: `<body class="shide-text">`, coloured by `--shide-text-primary`.
+    Themed,
+    /// The message's own styles decide: a bare `<body>`.
+    Own,
+}
+
 /// Wraps an already-safe body fragment in a complete HTML document.
 ///
 /// The head holds `<meta charset>`, the CSP `<meta http-equiv>` (first, before
 /// any content) and the base style placeholder. `body` is inserted verbatim and
-/// must already be sanitized or escaped. `csp` must not contain `"`.
-pub(crate) fn wrap_document(body: &str, csp: &str) -> String {
+/// must already be sanitized or escaped. `csp` must not contain `"`. `text`
+/// picks `<body class="shide-text">` ([`BodyText::Themed`]) or `<body>`
+/// ([`BodyText::Own`]). Returns the document.
+pub(crate) fn wrap_document(body: &str, csp: &str, text: BodyText) -> String {
+    let body_tag = match text {
+        BodyText::Themed => "<body class=\"shide-text\">",
+        BodyText::Own => "<body>",
+    };
     format!(
         "<!DOCTYPE html>\n<html>\n<head>\n<meta charset=\"utf-8\">\n\
          <meta http-equiv=\"Content-Security-Policy\" content=\"{csp}\">\n\
-         <style id=\"shide-base\">{BASE_STYLE}</style>\n</head>\n<body>\n{body}\n</body>\n</html>\n"
+         <style id=\"shide-base\">{BASE_STYLE}</style>\n</head>\n{body_tag}\n{body}\n</body>\n</html>\n"
     )
 }
 
@@ -95,7 +117,7 @@ pub fn render_plain_text(text: &str) -> String {
         "<div class=\"shide-plain\" style=\"white-space: pre-wrap; overflow-wrap: anywhere;\">{}</div>",
         escape_html(text)
     );
-    wrap_document(&body, CSP_BLOCK)
+    wrap_document(&body, CSP_BLOCK, BodyText::Themed)
 }
 
 #[cfg(test)]
@@ -109,6 +131,45 @@ mod tests {
         assert!(!doc.contains("<script>"));
         assert!(doc.contains("pre-wrap"));
         assert!(doc.contains(CSP_BLOCK));
+    }
+
+    #[test]
+    fn base_style_reads_custom_properties_with_todays_colours() {
+        let (base, dark) = BASE_STYLE.split_once("@media (prefers-color-scheme:dark){").expect("dark block");
+        for (needle, fallback_light, fallback_dark) in [
+            ("border:1px dashed var(--shide-border-strong,", "#bfccd8", ""),
+            ("background:var(--shide-bg-inset,", "#e4ebf1", ""),
+            ("color:var(--shide-text-tertiary,", "#8294a3", ""),
+            ("fill:var(--shide-icon-facet,", "#bbdae9", ""),
+            ("stroke:var(--shide-text-secondary,", "#4d6071", ""),
+            ("border-color:var(--shide-border-strong,", "", "#34424f"),
+            ("background:var(--shide-bg-inset,", "", "#1c2631"),
+            ("color:var(--shide-text-tertiary,", "", "#627587"),
+            ("fill:var(--shide-icon-facet,", "", "#24485d"),
+            ("stroke:var(--shide-text-secondary,", "", "#9dafbf"),
+        ] {
+            let (block, fallback) =
+                if fallback_dark.is_empty() { (base, fallback_light) } else { (dark, fallback_dark) };
+            assert!(block.contains(&format!("{needle}{fallback})")), "{needle}{fallback}");
+        }
+        assert!(BASE_STYLE.contains(".shide-text{color:var(--shide-text-primary,CanvasText)}"));
+    }
+
+    #[test]
+    fn plain_text_body_is_themed() {
+        assert!(render_plain_text("x").contains("<body class=\"shide-text\">"));
+    }
+
+    #[test]
+    fn wrap_document_body_class_follows_body_text() {
+        assert!(wrap_document("x", CSP_BLOCK, BodyText::Themed).contains("<body class=\"shide-text\">\n"));
+        assert!(wrap_document("x", CSP_BLOCK, BodyText::Own).contains("<body>\n"));
+    }
+
+    #[test]
+    fn csp_comes_before_any_style() {
+        let doc = render_plain_text("x");
+        assert!(doc.find("Content-Security-Policy").unwrap() < doc.find("<style").unwrap());
     }
 
     #[test]

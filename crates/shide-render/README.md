@@ -24,6 +24,17 @@ Pure, I/O-free rendering for the Shide core.
   `\n` line endings.
 - `markdown_preview(md) -> String` full document for the compose preview.
 
+## Theming
+
+Plain text, Markdown previews and HTML that sets no colours get
+`<body class="shide-text">`; HTML with its own colours keeps a bare `<body>`.
+The app may insert a `<style>` defining custom properties right before
+`</head>`: `--shide-text-primary` (body text, fallback `CanvasText`) and, for
+blocked-image placeholders, `--shide-border-strong`, `--shide-bg-inset`,
+`--shide-text-tertiary`, `--shide-icon-facet`, `--shide-text-secondary`. Every
+use has today's colour as fallback, so without the `<style>` nothing changes.
+The CSP is untouched.
+
 ## Modules
 
 `sanitize` (ammonia config and attribute filter), `document` (wrapper, CSP,

@@ -68,7 +68,7 @@ struct MessageListView: View {
                             }
                         }
                     }
-                    ForEach(MessageGroup.group(model.list.rows, byDay: model.appearance.groupsByDay)) { group in
+                    ForEach(MessageGroup.group(model.list.rows, byDay: model.appearance.groupsByDay && model.list.isInDateOrder)) { group in
                         if let title = group.title {
                             groupHeader(title)
                         }
@@ -123,7 +123,8 @@ struct MessageListView: View {
                         incompleteNote
                     }
                 }
-                .padding(.top, 4)
+                // Results by relevance have no headers: the first row starts 8 below the filter bar.
+                .padding(.top, model.list.isInDateOrder ? 4 : 8)
                 .padding(.horizontal, 8)
             }
             .scrollIndicators(.automatic)

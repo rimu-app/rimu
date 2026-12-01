@@ -12,8 +12,10 @@ public enum ReadingAppearance: Sendable, CaseIterable {
 /// view, HTML mail on paper — Dark", node "HTML paper"): HTML mail that
 /// declares no dark support is shown in the dark appearance on a white card,
 /// rendered with the light colour scheme and dimmed to 90% brightness.
-/// Light appearance, plain text, Markdown-authored mail and HTML that
-/// declares dark support are drawn straight on the pane.
+/// With themes, the card applies whenever the active colour set is a dark
+/// one (the theme's dark set, or the one set of a dark-only theme file). A
+/// light set, plain text, Markdown-authored mail and HTML that declares dark
+/// support are drawn straight on the pane.
 public enum BodyPaper {
     /// The card's corner radius.
     public static let cornerRadius: CGFloat = 8
@@ -28,11 +30,11 @@ public enum BodyPaper {
     /// Decide whether a body goes on the paper card.
     ///
     /// - Parameters:
-    ///   - appearance: The reading pane's appearance.
+    ///   - activeSet: The colour set the reading pane is drawn with.
     ///   - needsLightPaper: The core's verdict that the HTML is light-only.
-    /// - Returns: `true` only in the dark appearance for light-only HTML.
-    public static func usesPaper(appearance: ReadingAppearance, needsLightPaper: Bool) -> Bool {
-        switch appearance {
+    /// - Returns: `true` only for light-only HTML while the active set is a dark one.
+    public static func usesPaper(activeSet: ColorSet, needsLightPaper: Bool) -> Bool {
+        switch activeSet.scheme {
         case .light:
             return false
         case .dark:

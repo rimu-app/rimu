@@ -103,6 +103,23 @@ public final class MessageListModel {
         }
     }
 
+    /// Whether the rows are in an order that date headers describe. Search
+    /// results by relevance are not in date order, so they get no headers;
+    /// mailboxes and results by date do.
+    public var isInDateOrder: Bool {
+        switch source {
+        case .search(_, let sort):
+            switch sort {
+            case .relevance:
+                return false
+            case .newestFirst, .oldestFirst:
+                return true
+            }
+        case .mailbox, .mailboxes, .smart, .outbox, .none:
+            return true
+        }
+    }
+
     /// The selected list row (a selected child's conversation row); actions act on it.
     public var selectedID: UInt64? {
         selection?.rowID

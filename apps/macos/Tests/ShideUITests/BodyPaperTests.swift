@@ -4,22 +4,32 @@ import XCTest
 
 /// Which bodies go on the light paper card, and that their heights are kept apart.
 final class BodyPaperTests: XCTestCase {
-    /// Every appearance and verdict pair has its expected answer.
-    func testPaperOnlyInDarkForLightOnlyMail() {
-        for appearance: ReadingAppearance in ReadingAppearance.allCases {
+    /// Every set kind and verdict pair has its expected answer.
+    func testPaperOnlyOnADarkSetForLightOnlyMail() {
+        for scheme: ReadingAppearance in ReadingAppearance.allCases {
+            let set: ColorSet = BuiltInThemes.solarized.set(for: scheme)
             for needsLightPaper: Bool in [false, true] {
                 let expected: Bool
-                switch appearance {
+                switch scheme {
                 case .light:
                     expected = false
                 case .dark:
                     expected = needsLightPaper
                 }
                 XCTAssertEqual(
-                    BodyPaper.usesPaper(appearance: appearance, needsLightPaper: needsLightPaper), expected,
-                    "\(appearance), needsLightPaper \(needsLightPaper)")
+                    BodyPaper.usesPaper(activeSet: set, needsLightPaper: needsLightPaper), expected,
+                    "\(scheme), needsLightPaper \(needsLightPaper)")
             }
         }
+    }
+
+    /// A dark-only theme file uses its dark set in Light mode too, so its light-only HTML goes on paper.
+    func testDarkOnlyThemePutsLightOnlyMailOnPaperInLightMode() throws {
+        let data: Data = Data(##"{"shide_theme":1,"name":"Night","dark":{"bg/window":"#000000"}}"##.utf8)
+        let theme: Theme = try ThemeFile.parse(data, origin: .builtIn)
+        let set: ColorSet = ThemeResolution.activeSet(mode: .light, theme: theme, systemAppearance: .light)
+        XCTAssertTrue(BodyPaper.usesPaper(activeSet: set, needsLightPaper: true))
+        XCTAssertFalse(BodyPaper.usesPaper(activeSet: BuiltInThemes.arctic.light, needsLightPaper: true))
     }
 
     /// The card's measurements follow the Figma "HTML paper" frame.

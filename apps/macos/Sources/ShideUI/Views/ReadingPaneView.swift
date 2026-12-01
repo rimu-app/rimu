@@ -495,7 +495,8 @@ struct ExpandedMessageView: View {
                     .zIndex(1)
                 }
                 let onPaper: Bool = BodyPaper.usesPaper(
-                    appearance: colorScheme == .dark ? .dark : .light, needsLightPaper: rendered.needsLightPaper)
+                    activeSet: ActiveTheme.shared.theme.set(for: colorScheme == .dark ? .dark : .light),
+                    needsLightPaper: rendered.needsLightPaper)
                 FittedMessageBody(
                     document: rendered.document, messageID: message.id, loader: reader.inlineImageLoader, onPaper: onPaper,
                     onLinkHover: { [linkHover = reader.linkHover] href in linkHover.report(href) }

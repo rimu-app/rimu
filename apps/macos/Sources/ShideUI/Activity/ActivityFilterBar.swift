@@ -3,7 +3,7 @@ import SwiftUI
 
 /// The Activity filter bar (Figma "Filter bar"): padding 4/20/12/20, 12
 /// apart, a 1 pt border/subtle line below. The All / Running / Errors
-/// segments (built like the Theme segments; "Errors" carries the error count
+/// segments (built like the Mode segments; "Errors" carries the error count
 /// in Caption status/danger when above zero), the account filter button with
 /// the standard menu, and the "Copy log" link on the right.
 struct ActivityFilterBar: View {
@@ -54,7 +54,7 @@ struct ActivityFilterBar: View {
                         }
                     }
                 }
-                .buttonStyle(ThemeSegmentStyle(isSelected: selected))
+                .buttonStyle(ModeSegmentStyle(isSelected: selected))
                 .shadow(color: selected ? .black.opacity(0.08) : .clear, radius: 1, y: 1)
                 .accessibilityAddTraits(selected ? [.isSelected] : [])
             }

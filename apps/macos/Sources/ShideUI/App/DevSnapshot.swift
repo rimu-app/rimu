@@ -58,6 +58,9 @@ import WebKit
 /// list's last check failed, in memory, after the keys (see
 /// `TrackersSnapshotSample`). `SHIDE_SNAPSHOT_ACTIVITY_SAMPLE=trackers` (or
 /// `tracker-details`) fills the log with the tracker list rows.
+/// `SHIDE_SNAPSHOT_THEME=<name>`, `SHIDE_SNAPSHOT_THEME_IMPORT=<file.json>`
+/// and `SHIDE_SNAPSHOT_THEME_FAILED=<file>` pick, import and fail a theme
+/// (see `ThemeSnapshotSample.swift`).
 @MainActor
 public enum DevSnapshot {
     /// Seconds to wait for launch, sync and rendering before each picture.

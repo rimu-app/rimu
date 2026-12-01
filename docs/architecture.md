@@ -168,6 +168,14 @@ scripts and tracking:
    navigation delegate that sends every link to the default browser.
 4. A `WKContentRuleList` blocks all network loads unless the message is allowed.
 
+Theming: plain text, Markdown previews and HTML with no colours of its own
+(`ColorSupport::Unstyled`) get `<body class="shide-text">`; other HTML keeps a
+bare `<body>` and does not follow the app theme. The app may insert a `<style>`
+defining `--shide-text-primary`, `--shide-border-strong`, `--shide-bg-inset`,
+`--shide-text-tertiary`, `--shide-icon-facet` and `--shide-text-secondary`
+right before `</head>`; every use falls back to the built-in colour, so
+without it the document looks exactly as before.
+
 The sanitizer also reports whether remote content was present and how many
 remote images there are, which drives the "remote content blocked" note.
 Remote content is blocked by default; it loads for one rendering ("Load

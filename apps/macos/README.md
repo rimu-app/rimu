@@ -230,8 +230,9 @@ Notifications and Remote content.
   (`ShortcutTable`, checked by a test against `KeyboardMap`, the list's
   arrow keys, Right/Left, Arrow Down from search, the tab keys, the menu
   shortcuts and the compose keys).
-- Appearance: Theme (System, Light, Dark; applies at once and at launch,
-  unless `SHIDE_SNAPSHOT_APPEARANCE` forces one), "Show snippets in the list"
+- Appearance: Mode (System, Light, Dark; applies at once and at launch,
+  unless `SHIDE_SNAPSHOT_APPEARANCE` forces one), then Theme (see Themes),
+  "Show snippets in the list"
   (off: rows without the snippet line) and "Group by day" (off: no day
   headers) and "Sender avatars" (on by default; see Sender avatars).
 - Notifications: "Message previews" (off: "New message from <sender>"
@@ -264,6 +265,57 @@ failed, in memory, to photograph the danger caption.
 so under `swift run` notifications are off (a no-op poster); the dock badge
 works either way. The packaged app (bundle id `app.shide.mail`) gets the
 system notifications.
+
+### Themes
+
+A theme is a named pair of colour sets, light and dark, over the Figma
+"Shide color" tokens; Mode picks the set. Built in: Arctic (default),
+Solarized, Catppuccin (Latte / Mocha) and Monokai. Settings › Appearance
+shows a card per theme drawn in its own colours for the current mode (a
+click applies it at once), imported themes after the built-ins in import
+order with an x that removes them ("Removed <name>" / Undo; removing the
+selected one switches to Arctic, Undo restores theme and selection), the
+dashed "Import…" card (an open panel for .json; dropping a .json on the pane
+does the same; a success selects the new theme) and "Export this theme"
+(a save panel for "<name>.json"). A refused file shows "Couldn't read
+<file>" with "It isn't a Shide theme file." (too large, not UTF-8 JSON, not
+an object, no `"shide_theme": 1`, no 1 to 40 character name, `light`/`dark`
+not an object) or "It is missing colours." (neither `light` nor `dark`, or a
+token with an invalid colour); it clears on the next successful import or
+when the pane is left. Imported files are copied byte for byte into
+`<data dir>/themes/` (`SHIDE_DATA` applies); the selection is the
+`appearance.colorTheme` preference and falls back to Arctic when its theme
+is gone. The file format is in the [main README](../../README.md#themes).
+
+Every `Palette` colour is a computed property reading `ActiveTheme`, an
+`@Observable` table of one dynamic `NSColor` per token (light and dark
+values of the active theme): a theme change swaps the table, so every
+SwiftUI body that used a Palette colour, in every window, re-renders, with
+no view identity or state reset; a Mode change is resolved by AppKit's
+appearance as before. The compose editor's AppKit text recolours itself on
+the change. `PaletteColor.token` is the one Palette-to-token table (a test
+checks it covers every token once). A theme file with one set uses it for
+both modes and forces that set's appearance. The traffic lights and HTML
+mail never follow the theme. The built-in colours are generated:
+`scripts/themes/figma-theme-tokens.js` (read-only, through the Figma plugin
+API) dumps the variables to `scripts/themes/theme-tokens.json`, and
+`python3 scripts/themes/gen_themes.py` writes `Model/ThemeToken.swift` and
+`Model/BuiltInThemeData.swift`.
+
+Plain text, Markdown mail, the compose preview and the blocked-image
+placeholders follow the theme: the web view inserts a `<style>` before the
+core document's `</head>` that defines the custom properties the core's
+stylesheet reads (`ThemeStyle`; the theme's light set, its dark set under
+`prefers-color-scheme: dark`). A body on the paper card gets Arctic's light
+set (the Figma paper frame binds its content to Arctic Light); the card
+itself is the same white in every theme, and it applies whenever the active
+set is a dark one.
+
+`SHIDE_SNAPSHOT_THEME=<name>` selects a theme for a snapshot run (in memory),
+`SHIDE_SNAPSHOT_THEME_IMPORT=<file.json>` imports a file first (it is copied
+into the data directory: use a copy) and `SHIDE_SNAPSHOT_THEME_FAILED=<file>`
+shows the import-failed banner (`missing:<file>` for the missing-colours
+detail).
 
 ### Live updates and quitting
 
@@ -300,13 +352,13 @@ saved).
 | `Sources/shide_ffiFFI`, `Sources/ShideCore` | Generated UniFFI bindings (git-ignored; `./build-core.sh`) |
 | `Sources/Shide/ShideApp.swift` | The `@main` app: the main window (hidden title bar), one compose window per draft (`WindowGroup(for: UUID.self)`), menu commands |
 | `Sources/ShideUI/App` | Launch (open the core), root view, main window layout, key monitor, window reader, traffic-light placement, menu commands, app delegate, `DevSnapshot` |
-| `Sources/ShideUI/Model` | `MailService` (the bridge behind a protocol) and `ShideMailService`; `@MainActor @Observable` models: `AppModel` (+ `AppModel+Compose`, `AppModel+Attachments`), `SidebarModel` (+ `AccountExpansionStore`), `MessageListModel`, `ReaderModel` (+ `RemoteContentNote`), `TabsModel` and `MailTab` (+ `AppModel+Tabs`), `UndoModel`, `SyncCoordinator`, `OutboxModel`, `ComposeCenter`, `ComposeModel` (+ `ComposeModel+Drafts`, `ComposeModel+Attachments`), `RecipientSuggester`, `OnboardingModel` (+ `OnboardingModel+Google`), `PaletteModel`, `PushCoordinator`, `SyncProgress`, `NewMailNotifier`, `NotificationSettings`, `BadgeController` (+ `AppModel+Live`, `AppModel+Palette`, `AppModel+Notifications`); `AppEnvironment`, `MailNotifications`, `CoreEventRelay`, `Deadline`, `ComposeDraft`, `InlineImages`, `SenderLogoStore`, `LogoDecoder`, `AvatarInitials`, `AddressList`, `RecipientTokens`, `AttachmentSession`, `RiskyFileTypes`, `SecretStore`, `SystemKeychain`, `DataDirectory`, `SyncStatus`, `MailCommand`, `KeyboardMap`, `MailboxOrdering` |
+| `Sources/ShideUI/Model` | Themes: `ThemeToken` and `BuiltInThemeData` (generated), `ThemeColor`, `Theme` (+ `ColorSet`, `ThemeResolution`), `BuiltInThemes`, `ThemeFile`, `ThemeLibrary`, `ThemeStyle`, `AppModel+Themes`; `MailService` (the bridge behind a protocol) and `ShideMailService`; `@MainActor @Observable` models: `AppModel` (+ `AppModel+Compose`, `AppModel+Attachments`), `SidebarModel` (+ `AccountExpansionStore`), `MessageListModel`, `ReaderModel` (+ `RemoteContentNote`), `TabsModel` and `MailTab` (+ `AppModel+Tabs`), `UndoModel`, `SyncCoordinator`, `OutboxModel`, `ComposeCenter`, `ComposeModel` (+ `ComposeModel+Drafts`, `ComposeModel+Attachments`), `RecipientSuggester`, `OnboardingModel` (+ `OnboardingModel+Google`), `PaletteModel`, `PushCoordinator`, `SyncProgress`, `NewMailNotifier`, `NotificationSettings`, `BadgeController` (+ `AppModel+Live`, `AppModel+Palette`, `AppModel+Notifications`); `AppEnvironment`, `MailNotifications`, `CoreEventRelay`, `Deadline`, `ComposeDraft`, `InlineImages`, `SenderLogoStore`, `LogoDecoder`, `AvatarInitials`, `AddressList`, `RecipientTokens`, `AttachmentSession`, `RiskyFileTypes`, `SecretStore`, `SystemKeychain`, `DataDirectory`, `SyncStatus`, `MailCommand`, `KeyboardMap`, `MailboxOrdering` |
 | `Sources/ShideUI/Views` | Sidebar (account rows, items, section headers, status line), toolbar and search field, tab bar, message list and rows, sender avatars (`SenderAvatar`), reading pane, also used by mail tabs (thread header, From row, recipients, attachments, quick reply), undo bar, keycaps, icon buttons, empty states |
 | `Sources/ShideUI/Settings` | The Settings window: shell (pane sidebar, panel), Accounts, Shortcuts, Appearance and Notifications panes, settings rows |
 | `Sources/ShideUI/Onboarding` | The Add Account window: welcome screen, account and server form, checks box |
 | `Sources/ShideUI/Compose` | The compose window: title bar, fields with recipient chips and suggestions, Markdown editor (`NSTextView`, image paste, reference tokens), preview pane, attachment row, bottom bar, Zen view, compose key monitor, window handle |
 | `Sources/ShideUI/Web` | The message web view's security: `shide-cid` scheme handler, navigation policy and guard, locked-down configuration, link cleaner, the isolated-world link hover script |
-| `Sources/ShideUI/Design` | Palette (every Figma colour variable, light and dark), avatar colours, typography, the icon set (`Icons/`), the zigzag unread mark, the aurora line, account dots, formatting |
+| `Sources/ShideUI/Design` | Palette (every Figma colour variable, resolved from `ActiveTheme`), avatar colours, typography, the icon set (`Icons/`), the zigzag unread mark, the aurora line, account dots, formatting |
 | `scripts/` | `icons.json` (the icon geometry read from Figma) and `gen_icons.py`, which writes `Design/Icons/Icon.swift` |
 | `Tests/ShideUITests` | View model, compose, sidebar and icon tests over `FakeMailService`; web view security tests (one loads a hostile document into a real `WKWebView`); password, ordering, keyboard tests |
 | `Tests/ShideCoreTests` | Bridge smoke test against a temporary data directory |
@@ -370,7 +422,7 @@ its `shide-cid:` requests are answered "not found".
 
 The views follow the Figma file (page "Screens",
 "Main window" frame; components on "Components"). Colours are the "Shide
-color" variables in `Palette`, text styles are in `Typography`, and the icons
+color" variables in `Palette`, resolved from the active theme (see Themes), text styles are in `Typography`, and the icons
 are the `icon/<name>` components: each has an optional facet (filled with
 icon/facet) and lines (stroked 1.25, mitred, butt caps). To refresh the icons,
 read every `icon/*` component on the Components page with the Figma plugin API
@@ -655,12 +707,13 @@ page transparent and sets `color-scheme: light dark`, so mail without its own
 colours sits on the card in both appearances with readable text, and mail
 that paints its own background keeps it.
 
-In the dark appearance, HTML mail that the core marks light-only
+When the active colour set is a dark one, HTML mail that the core marks light-only
 (`RenderedBody.needsLightPaper`: no dark support declared) is shown on a
 paper card (Figma "Reading view, HTML mail on paper — Dark"): white, radius
 8, the body inset 20 above and below and 24 at the sides, no border or
 shadow, the web view pinned to the light appearance (so
-`prefers-color-scheme` and the blocked-image placeholders are light), and the
+`prefers-color-scheme` and the blocked-image placeholders are light, in
+Arctic's light colours), and the
 whole card dimmed to 90% brightness by a 10% black overlay (white reads as
 #E6E6E6). The From row, remote content note and attachments stay outside on
 the dark surface. Plain text, Markdown-authored mail and HTML with dark

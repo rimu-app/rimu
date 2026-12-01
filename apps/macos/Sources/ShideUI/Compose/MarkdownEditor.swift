@@ -38,6 +38,10 @@ struct MarkdownEditor: NSViewRepresentable {
     /// Called with the new text after each edit.
     let onChange: @MainActor (String) -> Void
 
+    /// The active theme, read when the view is built: a theme change makes
+    /// SwiftUI update the editor, which recolours its AppKit text.
+    var theme: Theme = ActiveTheme.shared.theme
+
     /// Create the coordinator that relays edits.
     ///
     /// - Parameter context: Unused.
@@ -94,7 +98,8 @@ struct MarkdownEditor: NSViewRepresentable {
     }
 
     /// Replace the text only when it changed from outside (an account switch,
-    /// a removed image), keeping the cursor otherwise; insert pending Markdown.
+    /// a removed image), keeping the cursor otherwise; recolour it after a
+    /// theme change; insert pending Markdown.
     ///
     /// - Parameters:
     ///   - scrollView: The scroll view.
@@ -114,10 +119,11 @@ struct MarkdownEditor: NSViewRepresentable {
             let location: Int = min(selection.location, (text as NSString).length)
             textView.setSelectedRange(NSRange(location: location, length: 0))
             Self.styleTokens(in: textView)
-        } else if textView.font != font {
+        } else if textView.font != font || context.coordinator.styledTheme != theme {
             Self.style(textView, font: font, lineHeight: lineHeight)
             Self.styleTokens(in: textView)
         }
+        context.coordinator.styledTheme = theme
         if let insertion, !context.coordinator.isInserting {
             context.coordinator.isInserting = true
             let handled: (@MainActor () -> Void)? = onInsertionHandled
@@ -341,6 +347,8 @@ struct MarkdownEditor: NSViewRepresentable {
         var onChange: @MainActor (String) -> Void
         /// Whether a pending insertion is scheduled (so it is inserted once).
         var isInserting: Bool = false
+        /// The theme the text was last coloured with.
+        var styledTheme: Theme?
 
         /// Create a coordinator.
         ///

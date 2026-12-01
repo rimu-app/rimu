@@ -55,13 +55,13 @@ public final class AppLauncher {
                 service: service,
                 secrets: SecretStore(dataDirectory: directory.url),
                 environment: .live(),
-                activityStorage: activityStorage
+                activityStorage: activityStorage,
+                themesFolder: ThemeLibrary.folder(in: directory)
             )
             state = .ready(model)
             DevSnapshot.model = model
-            if !DevSnapshot.overridesAppearance() {
-                model.appearance.applyTheme()
-            }
+            DevSnapshot.seedThemes(model)
+            model.applyAppearance()
             ShideAppDelegate.prepareForQuit = { [weak model] in
                 _ = await model?.prepareForQuit(timeout: ShideAppDelegate.quitTimeout)
             }
