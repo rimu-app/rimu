@@ -396,7 +396,7 @@ accent link after the summary (Figma 201:24071): "Remote content blocked ·
 14 images ·" "3 trackers: Mailchimp, HubSpot +1" ("3 trackers blocked: …"
 once loaded or always loaded; "1 tracker: Mailchimp"); the count covers
 every tracker, at most two vendor names show, then "+N" for the other
-vendors; without names the plain form stays. The link opens the trackers
+vendors; trackers with no known vendor give the count alone ("1 tracker"), still a link. The link opens the trackers
 popover (300 wide, 4 below the link): "TRACKERS BLOCKED", then each
 `blockedTrackers` pair, the vendor with its host, or the host alone for a
 tracker that is not on the list. Esc, a click outside it, another

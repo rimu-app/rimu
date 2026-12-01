@@ -39,7 +39,7 @@ public enum RemoteContentAction: CaseIterable, Equatable, Sendable {
 /// trackers popover: "3 trackers: Mailchimp, HubSpot +1" while blocked,
 /// "3 trackers blocked: …" once loaded. The count covers every tracker; at
 /// most two names show, then "+N" for the other vendors. Without names the
-/// plain form stays, with no link.
+/// link is the count alone ("1 tracker"), and the popover lists the hosts.
 public struct RemoteContentNote: Equatable, Sendable {
     /// The loading state.
     public let remote: RemoteLoading
@@ -143,20 +143,27 @@ public struct RemoteContentNote: Equatable, Sendable {
 
     /// The trackers link after the summary: the count, then at most two
     /// vendor names and "+N" ("3 trackers: Mailchimp, HubSpot +1"; "3
-    /// trackers blocked: …" once remote content loaded). `nil` without
-    /// vendor names or trackers: the summary then carries the count.
+    /// trackers blocked: …" once remote content loaded). Trackers with no
+    /// known vendor give the count alone ("1 tracker"), still a link, so
+    /// the popover can show their hosts. `nil` without trackers, or when
+    /// nothing is known about them: the summary then carries the count.
     public var trackersLink: String? {
-        guard !trackerNames.isEmpty, let count = Self.count(trackers, "tracker", "trackers") else {
+        guard !blockedTrackers.isEmpty || !trackerNames.isEmpty,
+            let count = Self.count(trackers, "tracker", "trackers")
+        else {
             return nil
         }
         let shown: String = trackerNames.prefix(Self.shownNames).joined(separator: ", ")
         let others: Int = trackerNames.count - Self.shownNames
         let names: String = others > 0 ? "\(shown) +\(others)" : shown
+        // Trackers without a known vendor still get the link (the popover
+        // lists their hosts); there are just no names after the count.
+        let suffix: String = names.isEmpty ? "" : ": \(names)"
         switch remote {
         case .blocked:
-            return "\(count): \(names)"
+            return count + suffix
         case .loadedOnce, .alwaysForSender:
-            return "\(count) blocked: \(names)"
+            return "\(count) blocked" + suffix
         }
     }
 

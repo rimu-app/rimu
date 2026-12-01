@@ -125,4 +125,29 @@ final class TrackerNamingTests: XCTestCase {
         reader.clear()
         XCTAssertNil(reader.trackersPopover)
     }
+
+    /// A tracker with no known vendor (a 1 px image from a host that is not
+    /// on the list) is still a link, by its count alone, so the popover can
+    /// say where it pointed.
+    func testUnnamedTrackersAreStillALink() {
+        let pixel: BlockedTracker = BlockedTracker(vendor: nil, host: "click.example.com")
+        let blocked: RemoteContentNote = RemoteContentNote(
+            remote: .blocked, hasRemoteContent: true, remoteImages: 19, trackers: 1, sender: "a@example.com",
+            trackerNames: [], blockedTrackers: [pixel])
+        XCTAssertEqual(blocked.summary, "Remote content blocked · 19 images ·")
+        XCTAssertEqual(blocked.trackersLink, "1 tracker")
+
+        let loaded: RemoteContentNote = RemoteContentNote(
+            remote: .loadedOnce, hasRemoteContent: true, remoteImages: 19, trackers: 2, sender: "a@example.com",
+            trackerNames: [], blockedTrackers: [pixel])
+        XCTAssertEqual(loaded.summary, "Loaded for this message ·")
+        XCTAssertEqual(loaded.trackersLink, "2 trackers blocked")
+
+        let only: RemoteContentNote = RemoteContentNote(
+            remote: .blocked, hasRemoteContent: false, remoteImages: 0, trackers: 1, sender: "",
+            trackerNames: [], blockedTrackers: [pixel])
+        XCTAssertEqual(only.summary, "Remote content blocked ·")
+        XCTAssertEqual(only.trackersLink, "1 tracker")
+        XCTAssertEqual(TrackerRow.rows(of: [pixel]).map(\.title), ["click.example.com"])
+    }
 }
