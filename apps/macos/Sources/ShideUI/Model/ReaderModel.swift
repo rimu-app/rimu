@@ -205,8 +205,10 @@ public final class ReaderModel {
             let service: MailService = self.service
             let threadID: Int64 = row.threadId
             let loadsThread: Bool = row.threadCount > 1 || target != nil
+            let openedID: UInt64 = row.id
             let (loaded, outgoingLoaded): ([MessageRow]?, [OutboxEntry]) = await Background.value {
-                let loaded: [MessageRow]? = loadsThread ? try? service.threadMessages(threadId: threadID) : nil
+                let loaded: [MessageRow]? =
+                    loadsThread ? try? service.threadMessages(threadId: threadID, openedMessage: openedID) : nil
                 return (loaded, (try? service.threadOutgoing(threadId: threadID)) ?? [])
             }
             if let loaded, !loaded.isEmpty {
@@ -415,8 +417,12 @@ public final class ReaderModel {
         if showsConversation {
             let service: MailService = self.service
             let threadID: Int64 = row.threadId
+            let openedID: UInt64 = row.id
             let (loaded, outgoingLoaded): ([MessageRow]?, [OutboxEntry]) = await Background.value {
-                (try? service.threadMessages(threadId: threadID), (try? service.threadOutgoing(threadId: threadID)) ?? [])
+                (
+                    try? service.threadMessages(threadId: threadID, openedMessage: openedID),
+                    (try? service.threadOutgoing(threadId: threadID)) ?? []
+                )
             }
             guard let loaded, !loaded.isEmpty else {
                 return []

@@ -292,8 +292,8 @@ public final class ShideMailService: MailService {
     /// Forwards to `Shide.threadMessages`.
     ///
     /// - Returns: The thread's messages, oldest first.
-    public func threadMessages(threadId: Int64) throws -> [MessageRow] {
-        try core.threadMessages(threadId: threadId)
+    public func threadMessages(threadId: Int64, openedMessage: UInt64?) throws -> [MessageRow] {
+        try core.threadMessages(threadId: threadId, openedMessage: openedMessage)
     }
 
     /// Forwards to `Shide.archiveThread`.

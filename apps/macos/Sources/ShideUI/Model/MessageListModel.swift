@@ -223,7 +223,12 @@ public final class MessageListModel {
         let service: MailService = self.service
         let generation: Int = self.generation
         for thread in threads {
-            guard let messages = try? await Background.run({ try service.threadMessages(threadId: thread) }),
+            // The conversation as it opens from its row in this list.
+            let opened: UInt64? = rows.first { $0.threadId == thread }?.id
+            guard
+                let messages = try? await Background.run({
+                    try service.threadMessages(threadId: thread, openedMessage: opened)
+                }),
                 generation == self.generation, expandedThreads.contains(thread)
             else {
                 continue

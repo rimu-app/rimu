@@ -64,19 +64,33 @@ impl Store {
 
     /// The messages of a conversation, oldest first.
     ///
-    /// Input: the thread id. Returns one summary per unique message, with the
-    /// flags of any one of its copies.
-    pub fn thread_messages(&self, thread: ThreadId) -> Result<Vec<MessageSummary>> {
+    /// Inputs: the thread id and the message the conversation was opened
+    /// from, if any. Messages that were thrown away or never sent are left
+    /// out: those whose every copy is in Trash or Junk, and those with a
+    /// copy in a Drafts mailbox (other mail programs save each version of a
+    /// draft as a message of its own and move the old ones to Trash, which
+    /// would otherwise show as a row of identical replies). Such a message
+    /// is still included when it shares a mailbox with the opened message,
+    /// so a conversation opened from Trash, Junk or Drafts shows what was
+    /// clicked and its neighbours there. Returns one summary per unique
+    /// message, with the flags of any one of its copies.
+    pub fn thread_messages(&self, thread: ThreadId, opened: Option<DocId>) -> Result<Vec<MessageSummary>> {
         self.read(|conn| {
             let sql = format!(
                 "SELECT {SUMMARY_COLUMNS},
                         coalesce((SELECT mm.flags FROM mailbox_message mm WHERE mm.message_id = m.id LIMIT 1), 0)
                  FROM message m
                  WHERE m.thread_id = ?1
-                 ORDER BY m.date, m.id"
+                   AND (NOT ({hidden})
+                        OR EXISTS (SELECT 1 FROM mailbox_message a JOIN mailbox_message o ON o.mailbox_id = a.mailbox_id
+                                   WHERE a.message_id = m.id AND o.message_id = ?2))
+                 ORDER BY m.date, m.id",
+                hidden = hidden_from_threads("m"),
             );
             let mut stmt = conn.prepare_cached(&sql)?;
-            let rows = stmt.query_map([thread.0], summary_from_row)?.collect::<rusqlite::Result<Vec<_>>>()?;
+            let rows = stmt
+                .query_map(params![thread.0, opened.map(|id| id as i64)], summary_from_row)?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
             Ok(rows)
         })
     }
@@ -401,6 +415,23 @@ impl Store {
             Ok(())
         })
     }
+}
+
+/// SQL condition that is true for a message left out of its conversation:
+/// it has a copy in a Drafts mailbox, or it has copies and all of them are in
+/// Trash or Junk. A message with no copies at all is not hidden.
+///
+/// Input: the alias of the `message` table in the surrounding query.
+/// Returns the condition text.
+pub(crate) fn hidden_from_threads(alias: &str) -> String {
+    format!(
+        "(EXISTS (SELECT 1 FROM mailbox_message hm JOIN mailbox hb ON hb.id = hm.mailbox_id
+                  WHERE hm.message_id = {alias}.id AND hb.role = 'drafts')
+          OR (EXISTS (SELECT 1 FROM mailbox_message hm WHERE hm.message_id = {alias}.id)
+              AND NOT EXISTS (SELECT 1 FROM mailbox_message hm JOIN mailbox hb ON hb.id = hm.mailbox_id
+                              WHERE hm.message_id = {alias}.id
+                                AND (hb.role IS NULL OR hb.role NOT IN ('trash', 'junk')))))"
+    )
 }
 
 /// Build a [`MessageSummary`] from [`SUMMARY_COLUMNS`] plus a flags column.

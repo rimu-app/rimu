@@ -291,10 +291,15 @@ public protocol MailService: AnyObject, Sendable {
 
     /// The messages of a conversation, oldest first, each naming its mailbox.
     ///
-    /// - Parameter threadId: The thread id from a row.
+    /// Messages only in Trash or Junk, and drafts, are left out unless they
+    /// share a mailbox with the opened message.
+    ///
+    /// - Parameters:
+    ///   - threadId: The thread id from a row.
+    ///   - openedMessage: The id of the row the conversation is opened from, if any.
     /// - Returns: The messages.
     /// - Throws: `ShideError` when the store fails.
-    func threadMessages(threadId: Int64) throws -> [MessageRow]
+    func threadMessages(threadId: Int64, openedMessage: UInt64?) throws -> [MessageRow]
 
     /// Archive a conversation as seen in a mailbox.
     ///

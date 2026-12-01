@@ -5,7 +5,7 @@ use rusqlite::{params, OptionalExtension};
 use crate::db::Store;
 use crate::error::Result;
 use crate::outgoing_threads::OUTBOX_THREAD;
-use crate::query::{summary_from_row, SUMMARY_COLUMNS};
+use crate::query::{hidden_from_threads, summary_from_row, SUMMARY_COLUMNS};
 use crate::types::{Flags, MailboxId, MailboxRole, MessageSummary};
 
 /// Which messages a conversation list is built from.
@@ -96,6 +96,9 @@ impl Store {
     /// and shows that time and its text, so answering keeps a conversation
     /// on top; the row's message, mailbox and read state stay those of the
     /// newest message in the scope, and the count includes a waiting one.
+    /// The count is the conversation as it opens from this list: thrown-away
+    /// messages and drafts outside the scope are not counted (see
+    /// [`Store::thread_messages`]).
     /// Returns the rows.
     pub fn list_conversations(&self, scope: Scope<'_>, offset: usize, limit: usize) -> Result<Vec<Conversation>> {
         let condition = scope.condition();
@@ -129,7 +132,7 @@ impl Store {
                      WHERE t.thread_id IN (SELECT thread_id FROM agg)
                      GROUP BY t.thread_id)
                  SELECT {SUMMARY_COLUMNS}, agg.all_seen | agg.any_flagged, s.mailbox_id,
-                        (SELECT count(*) FROM message t WHERE t.thread_id = agg.thread_id) + coalesce(og.n, 0),
+                        coalesce(og.n, 0),
                         og.sent_at,
                         (SELECT w.preview FROM waiting w WHERE w.thread_id = agg.thread_id
                          ORDER BY w.queued_at DESC, w.id DESC LIMIT 1),
@@ -145,6 +148,15 @@ impl Store {
                 seen = Flags::SEEN.0,
                 flagged = Flags::FLAGGED.0,
             );
+            // The size of a conversation as it opens from this list: counted
+            // only for the rows returned, not for every thread of the scope.
+            let mut size = conn.prepare_cached(&format!(
+                "SELECT count(*) FROM message t WHERE t.thread_id = ?1
+                   AND (NOT ({hidden})
+                        OR EXISTS (SELECT 1 FROM mailbox_message mm JOIN mailbox b ON b.id = mm.mailbox_id
+                                   WHERE mm.message_id = t.id AND ({condition})))",
+                hidden = hidden_from_threads("t"),
+            ))?;
             let mut stmt = conn.prepare_cached(&sql)?;
             // The text of the newest delivered mail of a thread; looked up only
             // for the rows returned, and only when that mail is the newest.
@@ -169,6 +181,8 @@ impl Store {
                 .collect::<rusqlite::Result<Vec<_>>>()?;
             let mut rows = Vec::with_capacity(found.len());
             for (mut conversation, waiting, delivered_at) in found {
+                let stored: u32 = size.query_row([conversation.newest.thread.0], |row| row.get(0))?;
+                conversation.count += stored;
                 // The user's own newer mail in the thread takes over the row's
                 // time and text: delivered mail first, then mail still waiting
                 // (which wins a tie).

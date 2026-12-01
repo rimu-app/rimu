@@ -451,10 +451,13 @@ impl Shide {
 
     /// The messages of a conversation, oldest first.
     ///
-    /// Input: the thread id from a row. Each message names the mailbox to act on.
-    pub fn thread_messages(&self, thread_id: i64) -> Result<Vec<MessageRow>> {
+    /// Inputs: the thread id from a row and that row's message id (the
+    /// message the conversation is opened from), if known. Messages in Trash
+    /// or Junk only, and drafts, are left out unless they share a mailbox
+    /// with the opened message. Each message names the mailbox to act on.
+    pub fn thread_messages(&self, thread_id: i64, opened_message: Option<u64>) -> Result<Vec<MessageRow>> {
         let mut rows = Vec::new();
-        for message in self.core.store().thread_messages(ThreadId(thread_id))? {
+        for message in self.core.store().thread_messages(ThreadId(thread_id), opened_message)? {
             let mailbox_id = self.core.default_mailbox(message.doc_id)?.map(|m| m.0);
             rows.push(MessageRow { mailbox_id, ..MessageRow::from(message) });
         }
@@ -1186,7 +1189,7 @@ mod tests {
             (1, 1, Some(inbox.0))
         );
         assert_eq!(shide.smart_conversations(SmartMailbox::AllInboxes, 0, 10).unwrap().len(), 1);
-        assert_eq!(shide.thread_messages(conversations[0].thread_id).unwrap()[0].subject, "Invoice");
+        assert_eq!(shide.thread_messages(conversations[0].thread_id, None).unwrap()[0].subject, "Invoice");
         let rows = shide.messages(inbox.0, 0, 10).unwrap();
         assert_eq!(
             (rows[0].subject.as_str(), rows[0].is_read, rows[0].from_name.as_deref()),

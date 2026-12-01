@@ -100,7 +100,7 @@ fn delivered_mail_settles_into_the_thread_once() {
     core.store().mark_outgoing_sent(id, true).unwrap();
 
     assert!(core.store().outgoing_in_thread(thread).unwrap().is_empty());
-    let messages = core.store().thread_messages(thread).unwrap();
+    let messages = core.store().thread_messages(thread, None).unwrap();
     assert_eq!(messages.len(), 2);
     assert_eq!(messages[1].from_email.as_deref(), Some("me@example.com"));
     let rows = core.store().list_conversations(Scope::Mailbox(inbox), 0, 10).unwrap();

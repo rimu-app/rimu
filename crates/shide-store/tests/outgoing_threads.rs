@@ -147,7 +147,7 @@ fn delivered_mail_is_filed_locally_and_merges_with_the_same_bytes() {
     f.store.mark_outgoing_sent(reply, true).unwrap();
     assert_eq!(filed.thread, f.thread);
 
-    let thread = f.store.thread_messages(f.thread).unwrap();
+    let thread = f.store.thread_messages(f.thread, None).unwrap();
     assert_eq!(thread.len(), 2);
     assert!(thread[1].flags.contains(Flags::SEEN));
     assert!(f.store.outgoing_in_thread(f.thread).unwrap().is_empty());
@@ -159,7 +159,7 @@ fn delivered_mail_is_filed_locally_and_merges_with_the_same_bytes() {
     let copy = Location { mailbox: f.sent, uid: 9, flags: Flags::SEEN, modseq: None };
     let merged = f.store.ingest(&copy, b"my reply", &mine).unwrap();
     assert_eq!((merged.doc_id, merged.is_new), (filed.doc_id, false));
-    assert_eq!(f.store.thread_messages(f.thread).unwrap().len(), 2);
+    assert_eq!(f.store.thread_messages(f.thread, None).unwrap().len(), 2);
     assert_eq!(f.store.mailbox_copies(f.sent).unwrap().len(), 1);
     assert!(f.store.purge_orphans().unwrap().is_empty());
 }
@@ -176,7 +176,7 @@ fn a_server_copy_with_other_bytes_merges_by_message_id() {
     let copy = Location { mailbox: f.sent, uid: 3, flags: Flags::SEEN, modseq: None };
     let merged = f.store.ingest(&copy, b"my reply, as gmail keeps it", &mine).unwrap();
     assert_eq!((merged.doc_id, merged.is_new), (filed.doc_id, false));
-    assert_eq!(f.store.thread_messages(f.thread).unwrap().len(), 2, "never shown twice");
+    assert_eq!(f.store.thread_messages(f.thread, None).unwrap().len(), 2, "never shown twice");
     assert_eq!(f.store.raw_message(filed.doc_id).unwrap(), b"my reply, as gmail keeps it");
 }
 
@@ -187,4 +187,49 @@ fn no_sent_mailbox_files_nothing() {
     let account = store.add_account("me@example.com", "Me").unwrap();
     let mine = parsed("r@me", &[], 500, "Hi");
     assert_eq!(store.file_sent_locally(account, OutboxId(1), b"x", &mine).unwrap(), None);
+}
+
+/// Old versions of a draft that another mail program left in Trash, and a
+/// draft still in Drafts, are not part of the conversation: not in the
+/// thread, not in its count. Opened from Trash or Drafts they are shown.
+#[test]
+fn discarded_copies_and_drafts_stay_out_of_the_conversation() {
+    let f = fixture();
+    let trash = f.store.upsert_mailbox(f.account, "Trash", Some(MailboxRole::Trash)).unwrap();
+    let junk = f.store.upsert_mailbox(f.account, "Junk", Some(MailboxRole::Junk)).unwrap();
+    let drafts = f.store.upsert_mailbox(f.account, "Drafts", Some(MailboxRole::Drafts)).unwrap();
+    let all = f.store.upsert_mailbox(f.account, "All Mail", Some(MailboxRole::All)).unwrap();
+    let put = |mailbox: MailboxId, uid: u32, id: &str, date: i64| {
+        let location = Location { mailbox, uid, flags: Flags::SEEN, modseq: None };
+        f.store
+            .ingest(&location, id.as_bytes(), &parsed(id, &["a@x"], date, "Hi, apologies for the delay"))
+            .unwrap()
+            .doc_id
+    };
+    // Three discarded versions in Trash, one in Junk, the draft in Drafts (and, as on Gmail, in All Mail).
+    let old: Vec<_> = (0..3u32).map(|i| put(trash, 10 + i, &format!("v{i}@me"), 200 + i64::from(i))).collect();
+    let spam = put(junk, 1, "spam@x", 210);
+    let draft = put(drafts, 1, "draft@me", 220);
+    let location = Location { mailbox: all, uid: 5, flags: Flags::SEEN, modseq: None };
+    f.store.ingest(&location, b"draft@me", &parsed("draft@me", &["a@x"], 220, "Hi, apologies for the delay")).unwrap();
+    // The reply that was really sent.
+    let sent = put(f.sent, 3, "sent@me", 230);
+
+    let ids = |opened: Option<u64>| -> Vec<u64> {
+        f.store.thread_messages(f.thread, opened).unwrap().into_iter().map(|m| m.doc_id).collect()
+    };
+    let first = ids(None)[0];
+    assert_eq!(ids(None), vec![first, sent], "only what was received and what was sent");
+    assert_eq!(ids(Some(first)), vec![first, sent]);
+    let rows = f.store.list_conversations(Scope::Mailbox(f.inbox), 0, 10).unwrap();
+    assert_eq!(rows[0].count, 2);
+    assert_eq!(rows[0].newest.date, Some(230), "the sent reply still leads the row");
+
+    // From Trash: the discarded versions are shown, with the kept messages.
+    assert_eq!(ids(Some(old[1])), vec![first, old[0], old[1], old[2], sent]);
+    let in_trash = f.store.list_conversations(Scope::Mailbox(trash), 0, 10).unwrap();
+    assert_eq!(in_trash[0].count, 5);
+    // From Junk and from Drafts: that message and the kept ones.
+    assert_eq!(ids(Some(spam)), vec![first, spam, sent]);
+    assert_eq!(ids(Some(draft)), vec![first, draft, sent]);
 }

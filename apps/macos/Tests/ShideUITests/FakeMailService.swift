@@ -1241,10 +1241,11 @@ final class FakeMailService: MailService, @unchecked Sendable {
         }
     }
 
-    /// See `MailService.threadMessages(threadId:)`.
+    /// See `MailService.threadMessages(threadId:openedMessage:)`. The fake
+    /// has no Trash or Drafts rule: it returns every message of the thread.
     ///
     /// - Returns: The thread's messages, oldest first, each naming its mailbox.
-    func threadMessages(threadId: Int64) throws -> [MessageRow] {
+    func threadMessages(threadId: Int64, openedMessage: UInt64?) throws -> [MessageRow] {
         record("threadMessages") {
             messagesByID.values
                 .filter { $0.threadId == threadId && mailboxContaining($0.id) != nil }
