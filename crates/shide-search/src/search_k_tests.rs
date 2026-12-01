@@ -54,12 +54,17 @@ fn near_ties_do_not_depend_on_where_the_scores_fall() {
     // (id, score, date): 1 and 2 are 3% apart, 3 is clearly worse, 4 and 5 tie exactly.
     let mut hits: Vec<Retrieved> =
         vec![(1, addr, 2.10, 100), (2, addr, 2.04, 900), (3, addr, 1.50, 999), (4, addr, 1.0, 5), (5, addr, 1.0, 7)];
-    prefer_recent_among_near_ties(&mut hits);
+    prefer_recent_among_near_ties(&mut hits, NearTie::Keyword);
     assert_eq!(hits.iter().map(|h| h.0).collect::<Vec<_>>(), vec![2, 1, 3, 5, 4]);
 
     // A slow slide of small steps is not one run: each run is measured from its best score.
     let mut slide: Vec<Retrieved> = (0..10).map(|i| (i as u64, addr, 2.0 * 0.95f32.powi(i), i as i64)).collect();
-    prefer_recent_among_near_ties(&mut slide);
+    prefer_recent_among_near_ties(&mut slide, NearTie::Keyword);
     assert_eq!(slide.first().map(|h| h.0), Some(1), "only the scores within the ratio of the best join it");
     assert_eq!(slide.last().map(|h| h.0), Some(8), "the last run is 8 and 9, newer first");
+
+    // Similarities: within 0.01 of the run's best is a near tie.
+    let mut close: Vec<Retrieved> = vec![(1, addr, 0.812, 100), (2, addr, 0.806, 900), (3, addr, 0.79, 999)];
+    prefer_recent_among_near_ties(&mut close, NearTie::Meaning);
+    assert_eq!(close.iter().map(|h| h.0).collect::<Vec<_>>(), vec![2, 1, 3]);
 }

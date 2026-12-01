@@ -148,9 +148,6 @@ struct Candidate {
     date: i64,
     /// Retrievers that returned it.
     matched: Vec<MatchKind>,
-    /// Its place in the keyword list (after near ties were put newest
-    /// first); `None` when the keyword retriever did not return it.
-    keyword_rank: Option<usize>,
 }
 
 /// A retrieved message: `(doc_id, address, score, date)`.
@@ -159,24 +156,49 @@ type Retrieved = (DocId, DocAddress, f32, i64);
 /// Keyword scores within this ratio of the best score of a run count as the
 /// same match quality; among them the newer message ranks first.
 const NEAR_TIE_RATIO: f32 = 1.10;
+/// Similarities within this distance of the best one of a run count as the
+/// same closeness in meaning; among them the newer message ranks first.
+const NEAR_TIE_SIMILARITY: f32 = 0.01;
 
-/// Reorder keyword hits so that, among messages that match about equally,
+/// How close two scores of one ranking must be to count as a near tie.
+#[derive(Debug, Clone, Copy)]
+enum NearTie {
+    /// Keyword (BM25) scores: within [`NEAR_TIE_RATIO`] of the run's best.
+    Keyword,
+    /// Similarities: within [`NEAR_TIE_SIMILARITY`] of the run's best.
+    Meaning,
+}
+
+impl NearTie {
+    /// Whether `score` is a near tie of `best`, the best score of its run.
+    ///
+    /// Inputs: the run's best score and a score not above it. Returns true
+    /// when they count as equally good.
+    fn holds(self, best: f32, score: f32) -> bool {
+        match self {
+            NearTie::Keyword => best <= 0.0 || !best.is_finite() || score * NEAR_TIE_RATIO >= best,
+            NearTie::Meaning => best - score <= NEAR_TIE_SIMILARITY,
+        }
+    }
+}
+
+/// Reorder one ranking so that, among messages that score about equally,
 /// the newer one comes first.
 ///
-/// Input: hits sorted by score, best first. The list is cut into runs: a run
-/// starts at the best remaining hit and takes every following hit whose
-/// score is within [`NEAR_TIE_RATIO`] of that first score (measured from the
-/// run's best score, so a long slide of small steps is not one run, and two
-/// close scores are never split by where they happen to fall). Each run is
-/// sorted by date (newest first), then id. A clearly better match keeps its
-/// place whatever its age. Scores that are not positive form the last run.
-fn prefer_recent_among_near_ties(hits: &mut [Retrieved]) {
+/// Inputs: hits of one retriever (sorted here by score, best first) and the
+/// kind of near tie. The list is cut into runs: a run starts at the best
+/// remaining hit and takes every following hit that is a near tie of that
+/// first score (measured from the run's best score, so a long slide of small
+/// steps is not one run, and two close scores are never split by where they
+/// happen to fall). Each run is sorted by date (newest first), then id. A
+/// clearly better match keeps its place whatever its age.
+fn prefer_recent_among_near_ties(hits: &mut [Retrieved], near: NearTie) {
     hits.sort_by(|a, b| b.2.total_cmp(&a.2));
     let mut start = 0;
     while start < hits.len() {
         let best = hits[start].2;
         let mut end = start + 1;
-        while end < hits.len() && (best <= 0.0 || !best.is_finite() || hits[end].2 * NEAR_TIE_RATIO >= best) {
+        while end < hits.len() && near.holds(best, hits[end].2) {
             end += 1;
         }
         hits[start..end].sort_by(|a, b| b.3.cmp(&a.3).then(b.0.cmp(&a.0)));
@@ -305,7 +327,7 @@ impl SearchIndex {
                 };
                 lexical = self.top_docs(&searcher, &**q, k, order, allow)?;
                 if order.is_none() {
-                    prefer_recent_among_near_ties(&mut lexical);
+                    prefer_recent_among_near_ties(&mut lexical, NearTie::Keyword);
                 }
                 lexical_total = collect(&searcher, &**q, Count, allow)?;
             }
@@ -315,6 +337,9 @@ impl SearchIndex {
         let mut semantic_hits: Vec<Retrieved> = Vec::new();
         if let (Some(sem), true, true) = (semantic, opts.mode != SearchMode::Lexical, pq.has_text()) {
             semantic_hits = self.semantic_candidates(&searcher, sem, pq, &accounts, allow)?;
+            if opts.sort == SortOrder::Relevance {
+                prefer_recent_among_near_ties(&mut semantic_hits, NearTie::Meaning);
+            }
         }
 
         // Semantic candidates beyond the keyword list may still match the
@@ -343,18 +368,13 @@ impl SearchIndex {
         let mut add = |list: &[Retrieved], kind: MatchKind, rrf: bool| {
             for (rank, &(id, addr, score, date)) in list.iter().enumerate() {
                 let gain = if rrf { 1.0 / (RRF_K + rank as f32) } else { score };
-                let keyword_rank = match kind {
-                    MatchKind::Lexical => Some(rank),
-                    MatchKind::Semantic => None,
-                };
                 match fused.get_mut(&id) {
                     Some(c) => {
                         c.matched.push(kind);
                         c.score += gain;
-                        c.keyword_rank = c.keyword_rank.or(keyword_rank);
                     }
                     None => {
-                        fused.insert(id, Candidate { addr, score: gain, date, matched: vec![kind], keyword_rank });
+                        fused.insert(id, Candidate { addr, score: gain, date, matched: vec![kind] });
                     }
                 }
             }
@@ -376,19 +396,14 @@ impl SearchIndex {
                 ranked.sort_by_key(|c| (std::cmp::Reverse(c.1.date), std::cmp::Reverse(c.0)))
             }
             SortOrder::Relevance => {
-                // Every keyword hit before every meaning-only hit. Keyword hits
-                // keep the keyword list's order (best match first, the newer of
-                // near-equal matches first): whether a message is also found by
-                // meaning does not move it, because that depends on which
-                // messages have been embedded so far and would lift an older
-                // copy over an identical newer one. Keyword hits found only
-                // through the membership check follow, then the meaning-only
-                // hits, each by fused score.
-                let place = |c: &Candidate| c.keyword_rank.unwrap_or(usize::MAX);
+                // Every keyword hit before every meaning-only hit; fused order
+                // (keyword rank plus meaning rank) inside each group, so a
+                // message that is also close in meaning rises among the word
+                // matches. Each ranking already has the newer of near-equal
+                // hits first, and equal fused scores go to the newer message.
                 ranked.sort_by(|a, b| {
                     meaning_only(&a.1)
                         .cmp(&meaning_only(&b.1))
-                        .then(place(&a.1).cmp(&place(&b.1)))
                         .then(b.1.score.total_cmp(&a.1.score))
                         .then(b.1.date.cmp(&a.1.date))
                         .then(b.0.cmp(&a.0))

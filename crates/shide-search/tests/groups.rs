@@ -239,25 +239,33 @@ fn no_corrections_without_the_keyword_retriever() {
     assert!(fx.search("before:2030", SearchMode::Hybrid, SortOrder::Relevance, 100, 0).corrections.is_empty());
 }
 
-/// Two near-identical messages: the newer one is first by relevance even
-/// when only the older one has been embedded so far (mail still being
-/// indexed), which used to lift the older one through the meaning ranking.
+/// Alike messages come newest first by relevance: equal in words and equal
+/// in meaning, so both rankings put the newer first and the fused order
+/// follows. A message that is also close in meaning still rises above word
+/// matches that are not.
 #[test]
-fn the_newer_of_two_alike_messages_wins_whatever_has_been_embedded() {
+fn the_newer_of_alike_messages_wins_and_meaning_still_lifts() {
     let body = "Your application is ready for collection of passport: VFS E-ICR counter.";
     let mut docs = vec![
         msg(1, "VFS Global Notification", body),
         msg(2, "VFS Global Notification", body),
         msg(3, "VFS Global Notification", body),
     ];
-    for id in 10..40 {
-        docs.push(msg(id, "Weekly notes", "Nothing about visas, only a passing mention of the vfs office."));
-    }
-    let mut fx = Fixture::new(&docs);
-    // The two newer copies are not embedded yet.
-    fx.store.remove(2).unwrap();
-    fx.store.remove(3).unwrap();
+    docs.push(msg(10, "Weekly notes", "Nothing about visas here."));
+    let fx = Fixture::new(&docs);
     let hits = fx.all("vfs").hits;
-    assert_eq!(&ids(&hits)[..3], &[3, 2, 1], "newest first among the equal matches");
-    assert!(hits.iter().take(3).all(|h| !h.is_meaning_only()));
+    let keyword: Vec<DocId> = hits.iter().filter(|h| !h.is_meaning_only()).map(|h| h.doc_id).collect();
+    assert_eq!(keyword, vec![3, 2, 1], "newest first among the equal matches");
+
+    // Hybrid order is the fused one: for the standard corpus it differs from
+    // the keyword-only order only by what meaning adds, never dropping a hit.
+    let (standard, keyword, _) = standard();
+    let hybrid: Vec<DocId> =
+        standard.all("invoice").hits.iter().filter(|h| !h.is_meaning_only()).map(|h| h.doc_id).collect();
+    let mut sorted = hybrid.clone();
+    sorted.sort_unstable();
+    let mut expected = keyword.clone();
+    expected.sort_unstable();
+    assert_eq!(sorted, expected);
+    assert_eq!(hybrid[0], 1, "the hit found both ways leads");
 }

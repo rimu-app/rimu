@@ -113,8 +113,8 @@ By relevance, every message that matches the words (typo-corrected words
 and messages found both ways included) comes before every message found by
 meaning alone; each search result says whether it is meaning-only, and the
 app shows the two groups as "Best matches" and "Similar in meaning". Word
-matches are ordered by how well they match, and of matches that are about
-equally good the newer message comes first. A
+matches are ordered by how well they match and how close they are in
+meaning, and of messages that are about equally good the newer comes first. A
 typed word that matches nothing is searched as its closest indexed word
 (fewest edits, then a word of the same length, then the most common, then alphabetical); the search reports
 each such (typed, used) pair. A quoted word (`"invoce"`) is searched
