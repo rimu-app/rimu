@@ -7,11 +7,12 @@ import SwiftUI
 /// Secondary (bg/surface with a border/strong outline, text/primary, the
 /// shortcut at 70%) and Ghost (no fill, label and shortcut text/secondary;
 /// a selected Ghost, such as the Preview toggle when on, takes bg/selected
-/// and a text/primary label). Figma has no disabled variant. A disabled
-/// Secondary or Ghost button keeps its colours at 45% opacity. A disabled
-/// Primary button is drawn solid in bg/inset with a text/tertiary label
-/// instead: dimming it would leave a text/on-accent label on a pale accent
-/// fill, which cannot be read in the light themes.
+/// and a text/primary label). Disabled (Figma State=Disabled): a Secondary
+/// or Ghost button keeps its colours at 45% opacity; a Primary button is
+/// drawn solid in bg/inset with a text/tertiary label and a 1 pt
+/// border/strong outline (237:32158), since dimming it would leave a
+/// text/on-accent label on a pale accent fill. Disabled buttons do not
+/// change on hover or press.
 struct ShideButton: View {
     /// The Figma button kinds.
     enum Kind {
@@ -35,6 +36,10 @@ struct ShideButton: View {
         let shortcutOpacity: Double
         /// The opacity of the whole button (below 1 for a dimmed disabled button).
         let opacity: Double
+        /// Whether the button has the 1 pt inside border/strong outline:
+        /// Secondary always, and a disabled Primary (Figma 237:32158), whose
+        /// bg/inset fill has no visible edge on a dark dialog otherwise.
+        let hasBorder: Bool
 
         /// The colours of a kind.
         ///
@@ -52,12 +57,14 @@ struct ShideButton: View {
                 shortcut = isEnabled ? Palette.textOnAccent : Palette.textTertiary
                 shortcutOpacity = 1
                 opacity = 1
+                hasBorder = !isEnabled
             case .secondary:
                 fill = Palette.surface
                 label = isDestructive ? Palette.danger : Palette.textPrimary
                 shortcut = Palette.textPrimary
                 shortcutOpacity = 0.7
                 opacity = isEnabled ? 1 : 0.45
+                hasBorder = true
             case .ghost:
                 fill = isSelected ? Palette.selected : Color.clear
                 if isDestructive {
@@ -68,6 +75,7 @@ struct ShideButton: View {
                 shortcut = Palette.textSecondary
                 shortcutOpacity = 1
                 opacity = isEnabled ? 1 : 0.45
+                hasBorder = false
             }
         }
     }
@@ -114,11 +122,8 @@ struct ShideButton: View {
             .padding(.horizontal, 12)
             .background(fill(style), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
             .overlay {
-                switch kind {
-                case .secondary:
+                if style.hasBorder {
                     RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Palette.borderStrong, lineWidth: 1)
-                case .primary, .ghost:
-                    EmptyView()
                 }
             }
             .opacity(style.opacity)
