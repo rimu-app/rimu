@@ -31,6 +31,8 @@ shide-core       facade: commands, queries, change events, wiring
    |-- shide-extract  attachment text (PDF, OOXML, ODF, RTF, HTML)
    |-- shide-render   HTML sanitizer, content policy, Markdown to HTML
    |-- shide-logo     sender avatars: BIMI and favicon lookup, cached
+   |-- shide-trackers daily refresh of the known-tracker list
+   |-- shide-net      one-hop HTTPS GET with destination checks (logos, tracker list)
 shide-model      plain shared types, no I/O
 shide-cli        headless `shide` binary: add account, sync, search (dev tool)
 ```
@@ -61,7 +63,8 @@ The UI never opens a socket, the database, or a message file. It calls
 | HTML to text | Own | 170 lines, only feeds the index and snippets. | `html2text` |
 | Secrets | `keyring` 4, `v1` API (Keychain on macOS, Secret Service on Linux) | One API for both platforms. Only the CLI links it today; the core takes the password as an argument, so the app can use the platform keychain directly. | Storing secrets in the database |
 | OAuth2 | Own PKCE + loopback redirect, HTTP via `ureq` 3 | Two requests (code exchange, refresh) for two providers. | `oauth2` crate + `reqwest` (large tree for two POSTs) |
-| Sender logos | Own DNS TXT client over UDP (`shide-logo`), HTTPS via `ureq` 3 | One question type (TXT) and one HTTPS GET per hop; about 250 tested lines of DNS beat a resolver framework, and `ureq` is already used for OAuth. | `hickory-resolver` (large async tree for one TXT query), `reqwest` (large tree, follows redirects itself) |
+| Tracker list | Own line-based format, matched by host suffix and path prefix in `shide-render`; seeded from Trocker (Apache 2.0) | Diff-friendly, parsed in ~150 lines with hard limits, no pattern language read from downloaded data. | Regex lists (a regex engine over untrusted patterns), Disconnect / Tracker Radar / AdGuard and other lists without a clear licence compatible with MIT bundling |
+| Sender logos | Own DNS TXT client over UDP (`shide-logo`), HTTPS via `ureq` 3 (shared with the tracker list in `shide-net`) | One question type (TXT) and one HTTPS GET per hop; about 250 tested lines of DNS beat a resolver framework, and `ureq` is already used for OAuth. | `hickory-resolver` (large async tree for one TXT query), `reqwest` (large tree, follows redirects itself) |
 | Hashing | `blake3` | Content addresses and document ids. | sha2 |
 | Errors, logs | `thiserror` in libraries, `anyhow` only in the CLI; `tracing` | Typed errors cross the FFI as Swift enums. | |
 
@@ -99,6 +102,10 @@ SQLite holds metadata only; bodies stay in the raw files.
 - `sender_logo`: company logos for sender avatars by lookup domain (image
   bytes, type, source), and misses with the time they were looked up. See
   "Sender logos".
+- `tracker_list`: one row: the downloaded tracker list (text, revision,
+  download time, `ETag` / `Last-Modified`), the URL and time of the last
+  check, and the last failure (time, reason) until a check succeeds. See
+  "Tracker list".
 - `message.indexed` and `message.embedded` mark what the search indexes have
   already taken in, so indexing resumes after a crash.
 - A message whose last copy was expunged is deleted only at the end of a sync
@@ -167,16 +174,123 @@ Remote content is blocked by default; it loads for one rendering ("Load
 once") or whenever the sender's address has a rule in the `remote_sender`
 table ("Always for this sender").
 
-Tracking pixels never load: a pass over the sanitized body (`images.rs`)
-removes every remote `<img>` that declares 1 px or less in a dimension or is
-hidden by its own `style`, under either policy, and counts them. There is no
-list of tracking hosts (a deliberate scope limit), so a tracker that declares
-a normal size counts as an image.
+Trackers never load. A pass over the sanitized body (`images.rs`) removes,
+under either policy and so also after "Load once" and for "Always for this
+sender":
+
+- every remote `<img>` whose URL matches the known-tracker list (see
+  "Tracker list"), and every `background` attribute that does;
+- every URL in CSS (`style` attributes and `<style>` blocks) that matches the
+  list: it becomes `data:,`, which loads nothing. CSS escapes are not
+  decoded, so an escaped tracker URL is missed; the CSP blocks it unless
+  remote content is allowed;
+- tracking pixels: every other remote `<img>` that declares 1 px or less in
+  a dimension or is hidden by its own `style`.
+
+Each removed reference counts once in `trackers` (a listed pixel is not
+counted twice). The rendering also reports `tracker_names`, the distinct
+vendors in order of first appearance, and `blocked_trackers`, each distinct
+(vendor, host) pair in order of first appearance, pixels without a list match
+having no vendor. A tracker that is on no list and declares a normal size
+still counts as an image.
 
 While remote content is blocked, the same pass replaces every other remote
 `<img>` with a placeholder box (`.shide-blocked` in the base stylesheet): the
 declared pixel size when both dimensions are declared, otherwise full width
 and 48 px, captioned `<file name> · blocked from <host>`. WebKitGTK honours the same CSP on Linux.
+
+## Tracker list
+
+Known email trackers come from a list in Shide's own format, read by
+`crates/shide-render/src/trackers/parse.rs` (which documents it):
+
+```text
+# comments
+shide-tracker-list 1
+revision 2026120100
+updated 2026-12-01
+
+vendor Mailchimp
+match list-manage.com/track/open
+match mandrillapp.com/track/open contains id=
+```
+
+- The first line is the format and its version; any other version is
+  refused whole. `revision` only grows (by convention `YYYYMMDDNN`);
+  `updated` is the list's date.
+- `vendor` names a display name (1 to 80 characters); each `match` after it
+  is a host suffix (lower-case ASCII, at least two labels, covering every
+  subdomain), an optional path prefix from the first `/` (case-sensitive),
+  and an optional `contains <text>` that must occur in the path and query.
+- Limits: 512 KiB, 512 bytes a line, 5,000 vendors, 50,000 patterns, every
+  vendor with a pattern. Anything else is an error; a list is used whole or
+  not at all.
+- Matching parses the image URL once (WHATWG rules: lower-cased IDNA host,
+  dot segments resolved), looks each suffix of the host up in a hash map
+  and compares the few rules found by plain prefix and substring tests. No
+  pattern language (regex, globs) is read from the list, so a downloaded
+  list cannot make matching slow. IP-literal hosts never match.
+
+The bundled list (`crates/shide-render/trackers/trackers.txt`, compiled in
+with `include_str!`) is converted from Trocker's open-tracker list
+(<https://github.com/trockerapp/trocker>, Apache License 2.0; attribution in
+`THIRD_PARTY_NOTICES.md` and the list's header) by
+`scripts/trackers/seed_from_trocker.py`, which reads Trocker's file as text
+and never runs it: 20 vendors, 79 patterns. Only open trackers (images) are
+taken; Trocker's click-tracker list is not used, because Shide never unwraps
+redirects. Trocker's vendor codes are replaced by display names; two codes
+whose vendor is unknown are named "Unidentified tracker (Trocker code ...)".
+
+The list in use is held by `SharedTrackerList` (in the core, passed to
+`render_html` through `ContentPolicy`), parsed once: the bundled list, or the
+downloaded copy in the store when its revision is greater than the bundled
+one's. A cached list older than (or as old as) the bundled one, as after an
+app update, is ignored.
+
+### Refresh
+
+`shide-trackers` checks the list online, at most once a day (the app asks at
+launch and daily while its "update automatically" preference is on, the
+default). The URL is the single constant `TRACKER_LIST_URL` in
+`crates/shide-trackers/src/config.rs`, `None` until the repository is
+public; then it is the raw URL of `trackers.txt` in the repository. The
+environment variable `SHIDE_TRACKER_LIST_URL` overrides it for testing.
+Without a URL a refresh does nothing and reports "not configured".
+
+- What leaves the machine: one HTTPS GET of that URL through `shide-net`
+  (the logo client's rules: `https:` only, default port, host names only,
+  every resolved address public, 5 s, a generic user agent, no cookies,
+  `Referer`, credentials or proxy), conditional (`If-None-Match`,
+  `If-Modified-Since`) when the stored copy came from the same URL; at most
+  3 `https:` redirects; 512 KiB at most. Nothing about the user or their
+  mail is sent.
+- Acceptance: UTF-8, format 1, parses completely, and names at least half
+  as many vendors as the bundled list (a truncated or emptied file is
+  refused). Accepted lists are stored with their revision, download time
+  and validators, and replace the list in use for later renders when newer
+  than the bundled one.
+- Outcomes (`TrackerListRefresh` across the bridge): updated (vendors,
+  patterns, revision), unchanged (304, the same revision, or not newer than
+  the bundled list), failed (reason), not due, not configured. A failure
+  never changes the list in use and is recorded with its time until the next
+  success. The app logs only "updated" and "failed" in Activity.
+- `trackerListInfo()` gives the list in use: counts, revision, source
+  (bundled or downloaded), when it was updated (the download time, or the
+  bundled list's own date), the last check and the last failure.
+
+## Link cleaning
+
+Before the app opens a link clicked in a message, `clean_link`
+(`crates/shide-render/src/links.rs`, bridged as `cleanLink`) removes known
+tracking query parameters: names (percent-decoded, ASCII case ignored) on
+the fixed list there (`fbclid`, `gclid`, `dclid`, `msclkid`, `mc_eid`,
+`mc_cid`, `_hsenc`, `_hsmi`, `mkt_tok`, `igshid`, `yclid`, `vero_id`,
+`oly_enc_id`, `oly_anon_id`, `s_cid` and similar) or starting with `utm_`.
+Only `http:` and `https:` links are touched; everything else in the link
+(other parameters, their order and encoding, the fragment) stays byte for
+byte, a link with nothing to remove is returned unchanged, and redirect
+wrappers are never unwrapped. The parameter names are in code, not in the
+downloadable list, so a list update cannot change where links go.
 
 ## Sender logos
 

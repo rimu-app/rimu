@@ -8,8 +8,9 @@ use ammonia::Builder;
 
 use crate::document::{csp_for, wrap_document};
 use crate::images::strip_trackers;
-use crate::remote::{css_is_remote, srcset_is_remote, style_blocks_remote};
+use crate::remote::{srcset_is_remote, style_blocks_remote};
 use crate::scheme::{color_support, ColorSupport};
+use crate::trackers::TrackerList;
 use crate::url::{cid_to_local, is_cid_url, is_data_image, is_remote_url, scheme_of};
 
 /// Whether remote content (images from the network) may load.
@@ -23,9 +24,21 @@ pub enum RemoteContent {
 
 /// Rendering options for incoming mail.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ContentPolicy {
+pub struct ContentPolicy<'a> {
     /// Remote content policy; selects the CSP of the wrapper document.
     pub remote_content: RemoteContent,
+    /// Known trackers, removed under either policy.
+    pub trackers: &'a TrackerList,
+}
+
+/// One kind of tracker removed from a message: who and where.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct BlockedTracker {
+    /// The vendor's display name from the tracker list; `None` for a
+    /// tracking pixel that matched no list entry.
+    pub vendor: Option<String>,
+    /// The host the tracker would have been loaded from, lower-case.
+    pub host: String,
 }
 
 /// Result of rendering incoming HTML.
@@ -39,9 +52,17 @@ pub struct RenderedHtml {
     pub has_remote_content: bool,
     /// Remote images that load under [`RemoteContent::Allow`].
     pub remote_images: u32,
-    /// Tracking pixels (remote images of 1 px or hidden), removed from the
-    /// document whatever the policy.
+    /// Trackers removed from the document whatever the policy: references
+    /// matching the tracker list (images, `background` attributes, CSS
+    /// URLs) and tracking pixels (remote images of 1 px or hidden). Each is
+    /// counted once.
     pub trackers: u32,
+    /// Vendors of the trackers that matched the list, unique, in order of
+    /// first appearance. Tracking pixels without a list match have no name.
+    pub tracker_names: Vec<String>,
+    /// Each distinct (vendor, host) among the removed trackers, list
+    /// matches and tracking pixels alike, in order of first appearance.
+    pub blocked_trackers: Vec<BlockedTracker>,
     /// How the mail relates to dark appearance: it declares dark support,
     /// sets no colours, or is styled for a light page only.
     pub color_support: ColorSupport,
@@ -80,21 +101,32 @@ const TABLE_ATTRS: &[(&str, &[&str])] = &[
 ///
 /// `data:` URLs survive only as `img`/`background` sources of type `image/*`;
 /// `srcset` is always dropped (it is only scanned for remote content). Input:
-/// raw HTML and the policy. Tracking pixels are removed under either policy,
-/// and under the blocking policy every other remote image is replaced with a
-/// placeholder box naming the file and its host.
+/// raw HTML and the policy. Known trackers (from the policy's list) and
+/// tracking pixels are removed under either policy, and under the blocking
+/// policy every other remote image is replaced with a placeholder box naming
+/// the file and its host.
 /// Output: the document, whether loadable remote content was present in the
-/// original, and the counts of remote images and trackers.
-pub fn render_html(html: &str, policy: &ContentPolicy) -> RenderedHtml {
+/// original (trackers aside), the counts of remote images and trackers, and
+/// the vendors and hosts of the removed trackers.
+pub fn render_html(html: &str, policy: &ContentPolicy<'_>) -> RenderedHtml {
     let other_remote = Arc::new(AtomicBool::new(false));
     let sanitized = build_sanitizer(Arc::clone(&other_remote)).clean(html).to_string();
-    let (body, found) = strip_trackers(&sanitized, policy.remote_content);
-    let has_remote_content = found.images > 0 || other_remote.load(Ordering::Relaxed) || style_blocks_remote(&body);
+    let (body, found) = strip_trackers(&sanitized, policy.remote_content, policy.trackers);
+    let has_remote_content =
+        found.images > 0 || found.other_remote || other_remote.load(Ordering::Relaxed) || style_blocks_remote(&body);
+    let mut tracker_names: Vec<String> = Vec::new();
+    for vendor in found.blocked.iter().filter_map(|blocked| blocked.vendor.as_ref()) {
+        if !tracker_names.contains(vendor) {
+            tracker_names.push(vendor.clone());
+        }
+    }
     RenderedHtml {
         document: wrap_document(&body, csp_for(policy.remote_content)),
         has_remote_content,
         remote_images: found.images,
         trackers: found.trackers,
+        tracker_names,
+        blocked_trackers: found.blocked,
         color_support: color_support(html, &body),
     }
 }
@@ -118,8 +150,11 @@ fn build_sanitizer(remote: Arc<AtomicBool>) -> Builder<'static> {
 
 /// Per-attribute policy applied to every attribute before the allow-list.
 ///
-/// Records remote references in `remote`, rewrites `cid:` sources and enforces
-/// URL schemes for the attributes ammonia does not scheme-check itself.
+/// Records remote references that are dropped here (`srcset`, `poster`,
+/// protocol-relative sources) in `remote`, rewrites `cid:` sources and
+/// enforces URL schemes for the attributes ammonia does not scheme-check
+/// itself. Kept `style` and `background` values are checked later, by
+/// `strip_trackers`, once known trackers are out of them.
 /// Returns the (possibly rewritten) value, or `None` to drop the attribute.
 fn filter_attribute<'a>(element: &str, attribute: &str, value: &'a str, remote: &AtomicBool) -> Option<Cow<'a, str>> {
     let flag = |is_remote: bool| {
@@ -130,10 +165,6 @@ fn filter_attribute<'a>(element: &str, attribute: &str, value: &'a str, remote: 
     // Attribute names are an open set: the final arm is a deliberate
     // pass-through for everything this filter has no opinion about.
     match attribute {
-        "style" => {
-            flag(css_is_remote(value));
-            Some(Cow::Borrowed(value))
-        }
         "srcset" => {
             flag(srcset_is_remote(value));
             None
@@ -151,8 +182,9 @@ fn filter_attribute<'a>(element: &str, attribute: &str, value: &'a str, remote: 
             kept
         }
         "background" => {
-            flag(is_remote_url(value));
-            filter_image_source(value)
+            let kept = filter_image_source(value);
+            flag(kept.is_none() && is_remote_url(value));
+            kept
         }
         "href" => match scheme_of(value).as_deref() {
             None | Some("http") | Some("https") | Some("mailto") => Some(Cow::Borrowed(value)),

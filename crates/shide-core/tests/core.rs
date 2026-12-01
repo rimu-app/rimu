@@ -386,6 +386,43 @@ Content-Type: text/html; charset=utf-8\r\n\r\n\
 }
 
 #[test]
+fn known_trackers_stay_out_when_remote_content_loads() {
+    let (_dir, core, inbox, ..) = fixture();
+    let mail = b"Message-ID: <k@x>\r\nFrom: News <news@shop.example>\r\nSubject: Sale\r\n\
+Content-Type: text/html; charset=utf-8\r\n\r\n\
+<p>Sale</p><img src=\"https://us5.list-manage.com/track/open.php?u=1\" width=\"600\" height=\"10\">\
+<img src=\"https://t.example/p.gif\" width=\"1\">\r\n";
+    let doc = core.ingest(&at(inbox, 61, Flags::default()), mail).unwrap().doc_id;
+    for load_once in [false, true] {
+        let rendered = core.render_message(doc, load_once).unwrap();
+        assert_eq!((rendered.remote_images, rendered.trackers), (0, 2));
+        assert_eq!(rendered.tracker_names, ["Mailchimp"]);
+        assert_eq!(rendered.blocked_trackers.len(), 2);
+        assert_eq!(rendered.blocked_trackers[1].vendor, None);
+        assert!(!rendered.document.contains("list-manage"), "{}", rendered.document);
+    }
+}
+
+#[test]
+fn a_stored_list_newer_than_the_bundled_one_is_used_after_reopening() {
+    let dir = tempfile::tempdir().unwrap();
+    let bundled = shide_render::TrackerList::bundled();
+    {
+        let core = Core::open(dir.path()).unwrap();
+        assert_eq!(core.tracker_lists().current().1, shide_render::ListSource::Bundled);
+        let newer = bundled.revision() + 1;
+        let body =
+            format!("shide-tracker-list 1\nrevision {newer}\nupdated 2027-01-01\nvendor Acme\nmatch acme.example\n");
+        let list = shide_store::CachedTrackerList { body, revision: newer, fetched_at: 5 };
+        core.store().store_tracker_list("https://lists.example/t.txt", &list, None, None).unwrap();
+    }
+    let core = Core::open(dir.path()).unwrap();
+    let (list, source) = core.tracker_lists().current();
+    assert_eq!((list.revision(), source), (bundled.revision() + 1, shide_render::ListSource::Downloaded));
+    assert_eq!(list.vendor_for("https://x.acme.example/o.gif"), Some("Acme"));
+}
+
+#[test]
 fn removing_an_account_deletes_its_mail_and_search_entries() {
     let (_dir, core, inbox, ..) = fixture();
     let account = core.store().mailbox(inbox).unwrap().account;

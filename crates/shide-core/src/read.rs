@@ -5,7 +5,7 @@ use shide_mime::{
 };
 use shide_model::{Address, DocId, ParsedAttachment};
 use shide_render::markdown_preview;
-use shide_render::{render_html, render_plain_text, ColorSupport, ContentPolicy, RemoteContent};
+use shide_render::{render_html, render_plain_text, BlockedTracker, ColorSupport, ContentPolicy, RemoteContent};
 use shide_store::{MailboxId, MailboxRole};
 
 use crate::error::{CoreError, Result};
@@ -23,8 +23,15 @@ pub struct RenderedMessage {
     pub has_remote_content: bool,
     /// Remote images that load once remote content is allowed.
     pub remote_images: u32,
-    /// Tracking pixels; they are removed from the document in every state.
+    /// Trackers removed from the document in every state: references that
+    /// match the known-tracker list, and tracking pixels.
     pub trackers: u32,
+    /// Vendors of the trackers that matched the list, unique, in order of
+    /// first appearance.
+    pub tracker_names: Vec<String>,
+    /// Each distinct (vendor, host) among the removed trackers, in order of
+    /// first appearance; tracking pixels with no list match have no vendor.
+    pub blocked_trackers: Vec<BlockedTracker>,
     /// Whether remote content was loaded for this rendering, and why.
     pub remote: RemoteState,
     /// The sender's address, lower-cased: the key of the "always" rule.
@@ -140,7 +147,8 @@ impl Core {
     /// Inputs: the message and whether the user asked to load its remote
     /// content (images) this once. Remote content also loads when the sender
     /// is always allowed (see [`Core::set_remote_sender`]); otherwise it is
-    /// blocked. Tracking pixels are removed in every case. HTML mail is
+    /// blocked. Known trackers and tracking pixels are removed in every case,
+    /// with "Load once" and "Always for this sender" too. HTML mail is
     /// sanitized; plain text is escaped and wrapped. Returns the document and
     /// what was found, or [`CoreError::NotAMessage`] if the stored bytes have
     /// no displayable body.
@@ -167,12 +175,15 @@ impl Core {
                     RemoteState::Blocked => RemoteContent::Block,
                     RemoteState::LoadedOnce | RemoteState::AlwaysForSender => RemoteContent::Allow,
                 };
-                let rendered = render_html(&html, &ContentPolicy { remote_content });
+                let (trackers, _) = self.tracker_lists().current();
+                let rendered = render_html(&html, &ContentPolicy { remote_content, trackers: &trackers });
                 Ok(RenderedMessage {
                     document: rendered.document,
                     has_remote_content: rendered.has_remote_content,
                     remote_images: rendered.remote_images,
                     trackers: rendered.trackers,
+                    tracker_names: rendered.tracker_names,
+                    blocked_trackers: rendered.blocked_trackers,
                     remote,
                     sender,
                     dark_mode: match rendered.color_support {
@@ -186,6 +197,8 @@ impl Core {
                 has_remote_content: false,
                 remote_images: 0,
                 trackers: 0,
+                tracker_names: Vec::new(),
+                blocked_trackers: Vec::new(),
                 remote: RemoteState::Blocked,
                 sender: None,
                 dark_mode: DarkModeBody::FollowsApp,

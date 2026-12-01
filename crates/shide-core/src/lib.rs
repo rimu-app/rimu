@@ -12,6 +12,7 @@ mod filters;
 mod outbox;
 mod read;
 mod reply;
+mod trackers;
 
 use std::path::Path;
 use std::sync::atomic::AtomicBool;
@@ -68,6 +69,8 @@ pub struct Core {
     index: SearchIndex,
     /// Embedding model and vectors, when semantic search is switched on.
     semantic: Option<SemanticIndex>,
+    /// Known trackers, removed from rendered mail.
+    trackers: std::sync::Arc<shide_render::SharedTrackerList>,
 }
 
 /// The semantic half of search.
@@ -83,15 +86,18 @@ impl Core {
     /// Open the core's data directory, creating it as needed.
     ///
     /// Input: the data directory. If the keyword index is new or was rebuilt
-    /// for a schema change, every message is queued for indexing again.
-    /// Returns the core or the first error from the store or the index.
+    /// for a schema change, every message is queued for indexing again. The
+    /// tracker list in use is the stored download when it is newer than the
+    /// bundled one. Returns the core or the first error from the store or
+    /// the index.
     pub fn open(dir: &Path) -> Result<Self> {
         let store = Store::open(&dir.join(STORE_DIR))?;
         let index = SearchIndex::open(&dir.join(INDEX_DIR)).map_err(CoreError::Search)?;
         if index.is_fresh() {
             store.reset_indexed()?;
         }
-        let core = Self { store, index, semantic: None };
+        let trackers = trackers::load_tracker_list(&store)?;
+        let core = Self { store, index, semantic: None, trackers };
         core.build_address_book_if_missing()?;
         Ok(core)
     }

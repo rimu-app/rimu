@@ -1,16 +1,16 @@
 //! Shared helpers for integration tests.
 #![allow(dead_code)]
 
-use shide_render::{render_html, ContentPolicy, RemoteContent, RenderedHtml};
+use shide_render::{render_html, ContentPolicy, RemoteContent, RenderedHtml, TrackerList};
 
 /// Renders `html` under the Block policy.
 pub fn block(html: &str) -> RenderedHtml {
-    render_html(html, &ContentPolicy { remote_content: RemoteContent::Block })
+    render_html(html, &ContentPolicy { remote_content: RemoteContent::Block, trackers: &TrackerList::bundled() })
 }
 
 /// Renders `html` under the Allow policy.
 pub fn allow(html: &str) -> RenderedHtml {
-    render_html(html, &ContentPolicy { remote_content: RemoteContent::Allow })
+    render_html(html, &ContentPolicy { remote_content: RemoteContent::Allow, trackers: &TrackerList::bundled() })
 }
 
 /// Returns only the `<body>` part of a rendered document, lowercased.

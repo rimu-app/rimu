@@ -19,6 +19,8 @@ shide-render = { path = "crates/shide-render" }
 shide-core = { path = "crates/shide-core" }
 shide-sync = { path = "crates/shide-sync" }
 shide-logo = { path = "crates/shide-logo" }
+shide-net = { path = "crates/shide-net" }
+shide-trackers = { path = "crates/shide-trackers" }
 tokio = { version = "1", features = ["rt-multi-thread", "net", "macros", "io-util", "time", "sync"] }
 anyhow = "1"
 thiserror = "2"

@@ -234,12 +234,7 @@ pub(crate) mod tests {
         fn get(&self, url: &str) -> Result<HttpReply, HttpError> {
             self.asked.lock().unwrap().push(url.to_string());
             std::thread::sleep(self.delay);
-            self.replies.get(url).cloned().unwrap_or(Ok(HttpReply {
-                status: 404,
-                location: None,
-                content_type: None,
-                body: Vec::new(),
-            }))
+            self.replies.get(url).cloned().unwrap_or(Ok(HttpReply { status: 404, ..HttpReply::default() }))
         }
     }
 
@@ -247,14 +242,19 @@ pub(crate) mod tests {
     ///
     /// Inputs: the content type and body. Returns the reply.
     pub(crate) fn ok(content_type: &str, body: &[u8]) -> Result<HttpReply, HttpError> {
-        Ok(HttpReply { status: 200, location: None, content_type: Some(content_type.into()), body: body.to_vec() })
+        Ok(HttpReply {
+            status: 200,
+            content_type: Some(content_type.into()),
+            body: body.to_vec(),
+            ..HttpReply::default()
+        })
     }
 
     /// A redirect reply.
     ///
     /// Inputs: the status and the `Location`. Returns the reply.
     fn redirect(status: u16, location: &str) -> Result<HttpReply, HttpError> {
-        Ok(HttpReply { status, location: Some(location.into()), content_type: None, body: Vec::new() })
+        Ok(HttpReply { status, location: Some(location.into()), ..HttpReply::default() })
     }
 
     /// A BIMI record naming a logo URL.
@@ -376,11 +376,16 @@ pub(crate) mod tests {
             ok("application/octet-stream", b"ICO"),
             ok("image/png", b""),
             ok("image/tiff", b"TIFF"),
-            Ok(HttpReply { status: 200, location: None, content_type: None, body: b"ICO".to_vec() }),
+            Ok(HttpReply { status: 200, body: b"ICO".to_vec(), ..HttpReply::default() }),
             ok("image/png", &vec![0u8; MAX_LOGO_BYTES + 1]),
             Err(HttpError::TooLarge),
             Err(HttpError::Network("reset".into())),
-            Ok(HttpReply { status: 500, location: None, content_type: Some("image/png".into()), body: b"x".to_vec() }),
+            Ok(HttpReply {
+                status: 500,
+                content_type: Some("image/png".into()),
+                body: b"x".to_vec(),
+                ..HttpReply::default()
+            }),
             redirect(301, ""),
         ] {
             let http = FakeHttp::default().with("https://example.com/favicon.ico", reply.clone());

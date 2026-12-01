@@ -1,37 +1,67 @@
-//! Counting remote images, removing tracking pixels, and standing a
-//! placeholder in for each blocked image.
+//! Counting remote images, removing trackers, and standing a placeholder
+//! in for each blocked image.
 //!
 //! Works on the sanitizer's output (serializer HTML: attribute values are
 //! always double-quoted with `"` escaped, text is escaped, and only `<style>`
 //! holds raw text), so a small tag scanner is enough.
 //!
-//! A tracker is a remote `<img>` nobody is meant to see: declared 1 px or
-//! smaller in either dimension, or hidden by its own `style`. Trackers are
-//! removed whatever the remote-content policy is. Known limit: there is no
-//! list of tracking hosts, so a tracker that declares a normal size (or none)
-//! counts as an image.
+//! A tracker is either a known one, a remote reference whose URL matches the
+//! [`TrackerList`] (an `<img>` source, a `background` attribute, or a URL in
+//! CSS), or a tracking pixel: a remote `<img>` nobody is meant to see,
+//! declared 1 px or smaller in either dimension or hidden by its own
+//! `style`. Trackers are removed whatever the remote-content policy is, and
+//! each is counted once; known ones are also named by vendor.
 
 use crate::document::escape_html;
+use crate::remote::css_is_remote;
+use crate::sanitize::BlockedTracker;
 use crate::sanitize::RemoteContent;
+use crate::trackers::css::neutralize_css;
+use crate::trackers::list::host_of;
+use crate::trackers::TrackerList;
 use crate::url::{is_remote_url, normalize};
 
 /// What the remote-image pass found in a message body.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub(crate) struct RemoteImages {
     /// Remote images that are shown once remote content is allowed.
     pub images: u32,
-    /// Tracking pixels, removed from the body.
+    /// Trackers removed from the body: known ones and tracking pixels.
     pub trackers: u32,
+    /// Each distinct (vendor, host) of the removed trackers, in order of
+    /// first appearance; pixel-rule trackers have no vendor.
+    pub blocked: Vec<BlockedTracker>,
+    /// A remote `background` attribute or remote CSS in a `style` attribute
+    /// is left after the trackers were removed.
+    pub other_remote: bool,
 }
 
-/// Removes tracking pixels from a sanitized body, counts remote images and,
-/// under the blocking policy, replaces each remote image with a placeholder.
+impl RemoteImages {
+    /// Count one removed tracker.
+    ///
+    /// Inputs: the vendor's display name (`None` for a pixel-rule tracker)
+    /// and the tracker's URL. Adds one to the count, and the (vendor, host)
+    /// pair to [`RemoteImages::blocked`] unless it is already there.
+    fn tracker(&mut self, vendor: Option<&str>, url: &str) {
+        self.trackers += 1;
+        let host = host_of(url).unwrap_or_else(|| name_and_host(url).1);
+        let seen = self.blocked.iter().any(|b| b.vendor.as_deref() == vendor && b.host == host);
+        if !seen {
+            self.blocked.push(BlockedTracker { vendor: vendor.map(str::to_string), host });
+        }
+    }
+}
+
+/// Removes trackers from a sanitized body, counts remote images and, under
+/// the blocking policy, replaces each remote image with a placeholder.
 ///
-/// Inputs: the sanitizer's output and the remote-content policy. Returns the
-/// body without tracker `<img>` tags (and, when blocking, with a
-/// [`blocked_placeholder`] in place of every other remote image), and the
-/// counts.
-pub(crate) fn strip_trackers(body: &str, policy: RemoteContent) -> (String, RemoteImages) {
+/// Inputs: the sanitizer's output, the remote-content policy and the list of
+/// known trackers. Known-tracker `<img>` tags and tracking pixels are
+/// dropped; known-tracker `background` attributes are dropped; known-tracker
+/// URLs in `style` attributes and `<style>` blocks are made inert. Under the
+/// blocking policy every other remote image becomes a
+/// [`blocked_placeholder`]. Returns the new body and what was found.
+pub(crate) fn strip_trackers(body: &str, policy: RemoteContent, list: &TrackerList) -> (String, RemoteImages) {
     let lower = body.to_ascii_lowercase();
     let mut out = String::with_capacity(body.len());
     let mut found = RemoteImages::default();
@@ -40,9 +70,13 @@ pub(crate) fn strip_trackers(body: &str, policy: RemoteContent) -> (String, Remo
         let start = cursor + offset;
         out.push_str(&body[cursor..start]);
         if lower[start..].starts_with("<style") {
-            // Raw text: copy through the closing tag untouched.
-            let end = lower[start..].find("</style").map_or(body.len(), |i| start + i);
-            out.push_str(&body[start..end]);
+            // Raw text: copy the open tag, clean the CSS, stop at the closing tag.
+            let open_end = tag_end(body, start);
+            let end = lower[open_end..].find("</style").map_or(body.len(), |i| open_end + i);
+            out.push_str(&body[start..open_end]);
+            let (css, matches) = neutralize_css(&body[open_end..end], false, list);
+            matches.into_iter().for_each(|(vendor, url)| found.tracker(Some(vendor), &url));
+            out.push_str(&css);
             cursor = end;
             if cursor < body.len() {
                 out.push('<');
@@ -52,32 +86,77 @@ pub(crate) fn strip_trackers(body: &str, policy: RemoteContent) -> (String, Remo
         }
         let end = tag_end(body, start);
         let tag = &body[start..end];
-        if is_img_tag(&lower[start..end]) {
-            let attributes = attributes_of(tag);
-            let value = |name: &str| attributes.iter().find(|(n, _)| n == name).map(|(_, v)| v.as_str());
-            if value("src").is_some_and(is_remote_url) {
-                if is_tracker(value("width"), value("height"), value("style")) {
-                    found.trackers += 1;
+        let attributes = attributes_of(tag);
+        let value = |name: &str| attributes.iter().find(|a| a.name == name).map(|a| a.value.as_str());
+        if is_img_tag(&lower[start..end]) && value("src").is_some_and(is_remote_url) {
+            let src = value("src").unwrap_or_default();
+            if let Some(vendor) = list.vendor_for(src) {
+                found.tracker(Some(vendor), src);
+                cursor = end;
+                continue;
+            }
+            if is_tracker(value("width"), value("height"), value("style")) {
+                found.tracker(None, src);
+                cursor = end;
+                continue;
+            }
+            found.images += 1;
+            match policy {
+                RemoteContent::Block => {
+                    found.other_remote |= value("style").is_some_and(css_is_remote);
+                    out.push_str(&blocked_placeholder(src, value("alt"), value("width"), value("height")));
                     cursor = end;
                     continue;
                 }
-                found.images += 1;
-                match policy {
-                    RemoteContent::Block => {
-                        let src = value("src").unwrap_or_default();
-                        out.push_str(&blocked_placeholder(src, value("alt"), value("width"), value("height")));
-                        cursor = end;
-                        continue;
-                    }
-                    RemoteContent::Allow => {}
-                }
+                RemoteContent::Allow => {}
             }
         }
-        out.push_str(tag);
+        out.push_str(&clean_tag(tag, &attributes, list, &mut found));
         cursor = end;
     }
     out.push_str(&body[cursor..]);
     (out, found)
+}
+
+/// A start tag with its known-tracker references removed.
+///
+/// Inputs: the serialized tag, its attributes, the list, and the findings to
+/// update. A `background` attribute naming a known tracker is dropped and
+/// tracker URLs in the `style` attribute are made inert; each counts as one
+/// tracker. A remote `background` or remote CSS that remains sets
+/// [`RemoteImages::other_remote`]. Returns the tag text (unchanged when
+/// nothing matched).
+fn clean_tag(tag: &str, attributes: &[Attribute], list: &TrackerList, found: &mut RemoteImages) -> String {
+    let mut out = String::with_capacity(tag.len());
+    let mut cursor = 0;
+    for attribute in attributes {
+        match attribute.name.as_str() {
+            "background" if is_remote_url(&attribute.value) => {
+                if let Some(vendor) = list.vendor_for(&attribute.value) {
+                    found.tracker(Some(vendor), &attribute.value);
+                    out.push_str(&tag[cursor..attribute.span.0]);
+                    cursor = attribute.span.1;
+                } else {
+                    found.other_remote = true;
+                }
+            }
+            "style" => {
+                let (raw_start, raw_end) = attribute.raw_value;
+                let (css, matches) = neutralize_css(&tag[raw_start..raw_end], true, list);
+                found.other_remote |= css_is_remote(&css);
+                if !matches.is_empty() {
+                    matches.into_iter().for_each(|(vendor, url)| found.tracker(Some(vendor), &url));
+                    out.push_str(&tag[cursor..raw_start]);
+                    out.push_str(&css);
+                    cursor = raw_end;
+                }
+            }
+            // Attribute names are an open set: the others hold no remote reference.
+            _ => {}
+        }
+    }
+    out.push_str(&tag[cursor..]);
+    out
 }
 
 /// The folded "image" icon of the design, drawn inline; colours come from the
@@ -181,35 +260,60 @@ fn tag_end(body: &str, start: usize) -> usize {
     body.len()
 }
 
-/// The attributes of a serialized start tag: lowercase names and unescaped values.
+/// One attribute of a serialized start tag.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Attribute {
+    /// Lower-case name.
+    name: String,
+    /// Unescaped value; empty for an attribute without one.
+    value: String,
+    /// Byte range of the whole attribute in the tag, from the whitespace
+    /// before its name to the end of its value.
+    span: (usize, usize),
+    /// Byte range of the value as written (still escaped, without quotes).
+    raw_value: (usize, usize),
+}
+
+/// The attributes of a serialized start tag.
 ///
-/// Input: the whole tag, `<name a="b" c>`. Attributes without a value get an
-/// empty one.
-fn attributes_of(tag: &str) -> Vec<(String, String)> {
-    let inner = tag.trim_start_matches('<').trim_end_matches('>').trim_end_matches('/');
-    let mut rest = inner.split_once(|c: char| c.is_ascii_whitespace()).map_or("", |(_, r)| r);
+/// Input: the whole tag, `<name a="b" c>`. Returns each attribute with its
+/// lower-case name, unescaped value (empty when it has none) and positions.
+fn attributes_of(tag: &str) -> Vec<Attribute> {
+    let inner_end = tag.strip_suffix('>').map_or(tag.len(), str::len);
+    let inner_end = tag[..inner_end].strip_suffix('/').map_or(inner_end, str::len);
+    let mut pos = tag.find(|c: char| c.is_ascii_whitespace()).unwrap_or(inner_end).min(inner_end);
     let mut attributes = Vec::new();
     loop {
-        rest = rest.trim_start();
-        if rest.is_empty() {
+        let span_start = pos;
+        pos += tag[pos..inner_end].len() - tag[pos..inner_end].trim_start().len();
+        if pos >= inner_end {
             return attributes;
         }
+        let rest = &tag[pos..inner_end];
         let name_end = rest.find(|c: char| c == '=' || c.is_ascii_whitespace()).unwrap_or(rest.len());
         let name = rest[..name_end].to_ascii_lowercase();
-        rest = &rest[name_end..];
-        let mut value = String::new();
-        if let Some(after) = rest.strip_prefix("=\"") {
-            let close = after.find('"').unwrap_or(after.len());
-            value = unescape(&after[..close]);
-            rest = after.get(close + 1..).unwrap_or("");
-        } else if let Some(after) = rest.strip_prefix('=') {
-            let close = after.find(|c: char| c.is_ascii_whitespace()).unwrap_or(after.len());
-            value = unescape(&after[..close]);
-            rest = &after[close..];
+        pos += name_end;
+        let mut raw_value = (pos, pos);
+        if tag[pos..inner_end].starts_with("=\"") {
+            let value_start = pos + 2;
+            let close = tag[value_start..inner_end].find('"').map_or(inner_end, |i| value_start + i);
+            raw_value = (value_start, close);
+            pos = (close + 1).min(inner_end);
+        } else if tag[pos..inner_end].starts_with('=') {
+            let value_start = pos + 1;
+            let close = tag[value_start..inner_end]
+                .find(|c: char| c.is_ascii_whitespace())
+                .map_or(inner_end, |i| value_start + i);
+            raw_value = (value_start, close);
+            pos = close;
         }
-        if !name.is_empty() {
-            attributes.push((name, value));
+        if name.is_empty() {
+            // A stray `=` or quote: step over it so the scan always advances.
+            pos = (pos + 1).min(inner_end);
+            continue;
         }
+        let value = unescape(&tag[raw_value.0..raw_value.1]);
+        attributes.push(Attribute { name, value, span: (span_start, pos), raw_value });
     }
 }
 
@@ -270,12 +374,15 @@ mod tests {
 
     #[test]
     fn attributes_are_parsed_and_unescaped() {
-        let attributes = attributes_of("<img src=\"https://x/a?b=1&amp;c=2\" alt=\"a &gt; b\" hidden width=\"1\">");
-        assert_eq!(
-            attributes,
-            [("src", "https://x/a?b=1&c=2"), ("alt", "a > b"), ("hidden", ""), ("width", "1")]
-                .map(|(n, v)| (n.to_string(), v.to_string()))
-        );
+        let tag = "<img src=\"https://x/a?b=1&amp;c=2\" alt=\"a &gt; b\" hidden width=\"1\">";
+        let attributes = attributes_of(tag);
+        let pairs: Vec<(&str, &str)> = attributes.iter().map(|a| (a.name.as_str(), a.value.as_str())).collect();
+        assert_eq!(pairs, [("src", "https://x/a?b=1&c=2"), ("alt", "a > b"), ("hidden", ""), ("width", "1")]);
+        assert_eq!(&tag[attributes[1].span.0..attributes[1].span.1], " alt=\"a &gt; b\"");
+        assert_eq!(&tag[attributes[0].raw_value.0..attributes[0].raw_value.1], "https://x/a?b=1&amp;c=2");
+        assert_eq!(&tag[attributes[2].span.0..attributes[2].span.1], " hidden");
+        let closed = attributes_of("<br/>");
+        assert!(closed.is_empty(), "{closed:?}");
     }
 
     #[test]
@@ -292,7 +399,7 @@ mod tests {
     #[test]
     fn style_text_is_left_alone() {
         let body = "<style>/* <img src=\"https://t/p.gif\" width=\"1\"> */</style><p>x</p>";
-        let (out, found) = strip_trackers(body, RemoteContent::Block);
+        let (out, found) = strip_trackers(body, RemoteContent::Block, &TrackerList::default());
         assert_eq!(out, body);
         assert_eq!(found, RemoteImages::default());
     }

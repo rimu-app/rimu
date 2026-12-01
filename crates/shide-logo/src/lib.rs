@@ -9,7 +9,7 @@
 //! - [`domain`]: which domain to look up, and the organisational fallback.
 //! - [`providers`]: the personal mail providers.
 //! - [`bimi`], [`dns`]: BIMI records over a small DNS client.
-//! - [`http`]: one-hop HTTPS GETs with destination checks.
+//! - [`http`]: logo GETs over the shared HTTPS client (`shide-net`).
 //! - [`lookup`]: the lookup order and acceptance rules.
 //! - [`service`]: the cache policy and per-domain de-duplication.
 

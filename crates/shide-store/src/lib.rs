@@ -20,6 +20,7 @@ mod schema;
 mod sender_logos;
 mod senders;
 mod threading;
+mod tracker_list;
 mod types;
 
 pub use actions::{Action, ActionId, ActionKind};
@@ -32,6 +33,7 @@ pub use error::{Result, StoreError};
 pub use outbox::{NewOutgoing, OutboxId, OutboxItem, OutboxState};
 pub use sender_logos::{CachedLogo, LogoSource};
 pub use senders::SenderAddress;
+pub use tracker_list::{CachedTrackerList, TrackerListCheck};
 pub use types::{
     Account, AccountId, AuthKind, Flags, Ingested, Location, Mailbox, MailboxId, MailboxRole, MessageSummary,
     SyncCursor, ThreadId,

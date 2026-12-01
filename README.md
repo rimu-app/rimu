@@ -24,6 +24,8 @@ can read, search and triage mail but cannot compose yet.
 | `shide-render` | HTML sanitizer, content policy, Markdown to HTML | working |
 | `shide-sync` | IMAP sync, IDLE push for the inbox, replay of queued actions (flags, moves), SMTP sending from the outbox; OAuth to come | started |
 | `shide-logo` | Sender avatars: company logos from BIMI DNS records and favicons, cached in the store | working |
+| `shide-net` | The one-hop HTTPS GET with destination checks used by `shide-logo` and `shide-trackers` | working |
+| `shide-trackers` | Daily refresh of the known-tracker list: download, validate, store, swap in | working (no URL yet) |
 | `shide-core` | Facade: ingest, index, keyword and semantic search, actions, sending | working |
 | `shide-cli` | Headless `shide` binary: accounts, sync, search | working |
 | `shide-ffi` | Swift bindings (UniFFI) | working |
@@ -139,10 +141,33 @@ or anything about you; your own addresses are never looked up. Turning the
 switch off stops all lookups. Details in
 [architecture](docs/architecture.md#sender-logos).
 
+## Trackers and links
+
+Messages never load trackers: tracking pixels (remote images of 1 px or
+hidden) and anything on Shide's list of known email trackers (images, table
+backgrounds and CSS images) are removed from every message, also after "Load
+once" and for senders whose remote content always loads. The list is bundled
+with the app (`crates/shide-render/trackers/trackers.txt`, derived from
+[Trocker](https://github.com/trockerapp/trocker), Apache 2.0; see
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)). Links you open from a
+message lose known tracking parameters (`utm_*`, `fbclid`, `gclid`,
+`mc_eid` and the like) first; nothing else in the link changes and
+redirects are not followed.
+
+The app can keep the list current: once a day it fetches the list file from
+a fixed HTTPS URL (one GET with a generic user agent, no cookies, nothing
+about you or your mail). The URL is not set yet, so nothing is fetched. To
+turn it on, set `TRACKER_LIST_URL` in
+[`crates/shide-trackers/src/config.rs`](crates/shide-trackers/src/config.rs)
+to the raw HTTPS URL of `crates/shide-render/trackers/trackers.txt` in the
+published repository; for testing, `SHIDE_TRACKER_LIST_URL=https://...`
+overrides it. Details in [architecture](docs/architecture.md#tracker-list).
+
 ## Layout
 
 ```
 crates/      Rust workspace, one crate per responsibility
 apps/macos/  SwiftUI app (Swift package)
 docs/        brief and architecture
+scripts/     maintenance scripts (tracker list seeding)
 ```

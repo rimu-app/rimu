@@ -46,7 +46,9 @@ impl Core {
         let parsed = parse_message(&raw, &no_extract).ok_or(CoreError::NotAMessage)?;
         let document = match display_body(&raw).ok_or(CoreError::NotAMessage)? {
             DisplayBody::Html(html) => {
-                render_html(&html, &ContentPolicy { remote_content: RemoteContent::Block }).document
+                let (trackers, _) = self.tracker_lists().current();
+                render_html(&html, &ContentPolicy { remote_content: RemoteContent::Block, trackers: &trackers })
+                    .document
             }
             DisplayBody::Text(text) => render_plain_text(&text),
         };

@@ -68,6 +68,20 @@ public final class ShideMailService: MailService {
         try core.fetchSenderLogo(domain: domain, skipBimi: skipBimi)
     }
 
+    /// Forwards to `Shide.refreshTrackerList()`.
+    ///
+    /// - Returns: The outcome.
+    public func refreshTrackerList() -> TrackerListRefresh {
+        core.refreshTrackerList()
+    }
+
+    /// Forwards to `Shide.trackerListInfo()`.
+    ///
+    /// - Returns: The list in use.
+    public func trackerListInfo() throws -> TrackerListInfo {
+        try core.trackerListInfo()
+    }
+
     /// Forwards to `Shide.storeSenderLogo(domain:mime:bytes:)`.
     ///
     /// - Parameters:

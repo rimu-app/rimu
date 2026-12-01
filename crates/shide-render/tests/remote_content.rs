@@ -138,3 +138,65 @@ fn remote_css_counts_as_content_but_not_as_an_image() {
     assert_eq!((rendered.remote_images, rendered.trackers), (0, 0));
     assert!(rendered.has_remote_content);
 }
+
+#[test]
+fn known_trackers_are_removed_under_both_policies_and_named() {
+    // Mailchimp (also a 1 px pixel: counted once), SendGrid in CSS, beehiiv in
+    // a `background` attribute, Mailchimp again, then an ordinary image.
+    let html = "<p>Hi</p>\
+        <img src=\"https://us5.list-manage.com/track/open.php?u=1&amp;id=2\" width=\"1\" height=\"1\">\
+        <div style=\"background:url(&quot;https://u1.ct.sendgrid.net/wf/open?upn=x&quot;)\">a</div>\
+        <table background=\"https://link.mail.beehiiv.com/ss/o/abc\"><tr><td>b</td></tr></table>\
+        <img src=\"https://mandrillapp.com/track/open.php?u=3\" width=\"600\" height=\"200\">\
+        <style>p{background:url(https://substack.com/o/xyz)}</style>\
+        <img src=\"https://cdn.example/hero.png\" width=\"600\" height=\"200\">";
+    for rendered in [block(html), allow(html)] {
+        let body = common::body_lower(&rendered.document);
+        assert_eq!((rendered.remote_images, rendered.trackers), (1, 5), "{body}");
+        assert_eq!(rendered.tracker_names, ["Mailchimp", "SendGrid", "beehiiv", "Substack"]);
+        let blocked: Vec<(Option<&str>, &str)> =
+            rendered.blocked_trackers.iter().map(|b| (b.vendor.as_deref(), b.host.as_str())).collect();
+        assert_eq!(
+            blocked,
+            [
+                (Some("Mailchimp"), "us5.list-manage.com"),
+                (Some("SendGrid"), "u1.ct.sendgrid.net"),
+                (Some("beehiiv"), "link.mail.beehiiv.com"),
+                (Some("Mailchimp"), "mandrillapp.com"),
+                (Some("Substack"), "substack.com"),
+            ]
+        );
+        for host in ["list-manage", "sendgrid", "beehiiv", "mandrillapp", "substack.com"] {
+            assert!(!body.contains(host), "{host} is gone: {body}");
+        }
+        assert!(body.contains("data:,"), "CSS tracker URLs are made inert: {body}");
+        assert!(rendered.has_remote_content, "the hero image is still remote content");
+    }
+    assert!(allow(html).document.contains("https://cdn.example/hero.png"));
+}
+
+#[test]
+fn a_message_with_only_known_trackers_has_nothing_to_load() {
+    let rendered = allow(
+        "<p>Hi</p><img src=\"https://t.yesware.com/t/abc/open.png\" width=\"300\" height=\"50\">\
+         <table><tr><td background=\"https://pixel.watch/x\">x</td></tr></table>",
+    );
+    assert_eq!((rendered.remote_images, rendered.trackers), (0, 2), "{}", rendered.document);
+    assert_eq!(rendered.tracker_names, ["Yesware", "pixel.watch"]);
+    assert!(!rendered.has_remote_content);
+}
+
+#[test]
+fn pixel_trackers_have_no_name() {
+    let rendered = block(
+        "<img src=\"https://T.example/p.gif\" width=\"1\" height=\"1\">\
+         <img src=\"https://t.example/q.gif\" style=\"display:none\">\
+         <img src=\"https://u.example/r.gif\" height=\"0\">\
+         <img src=\"https://us5.list-manage.com/track/open.php?u=1\" width=\"1\">",
+    );
+    assert_eq!(rendered.trackers, 4, "every removed image counts");
+    assert_eq!(rendered.tracker_names, ["Mailchimp"]);
+    let blocked: Vec<(Option<&str>, &str)> =
+        rendered.blocked_trackers.iter().map(|b| (b.vendor.as_deref(), b.host.as_str())).collect();
+    assert_eq!(blocked, [(None, "t.example"), (None, "u.example"), (Some("Mailchimp"), "us5.list-manage.com")]);
+}

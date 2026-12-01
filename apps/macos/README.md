@@ -148,7 +148,13 @@ reach imap.example.com" for an unreachable server, named by the account's
 configured host from `accountServers`, looked up once per account; else the
 status line's words), new inbox mail from live updates, a dropped live
 connection or refused sign-in, archive and move to Trash with the time the
-call took, and "Signed in" after onboarding's sign-in check. An error row's
+call took, "Signed in" after onboarding's sign-in check, and tracker list
+updates ("Updated the tracker list" · "1,204 trackers · 0.4 s", or "Couldn't
+update the tracker list" with the reason as details; no account). The app
+asks the core to check the list at launch and then daily while the
+`privacy.updatesTrackerList` preference is on (the default; no UI yet). The
+core checks at most once a day and does nothing until a list URL is
+configured, so an unchanged list or an unconfigured build logs nothing. An error row's
 "Details" shows the account and host, then the raw server message, with "Fix" for a
 refused sign-in and "Copy details". "Copy log" copies what is shown as plain
 text; "Export log…" saves the whole log as a text file. The footer shows the
@@ -302,9 +308,14 @@ directory, never sync and never send mail.
 The core returns a sanitized HTML document with a Content-Security-Policy.
 The web view adds its own layers: JavaScript off, a non-persistent data store,
 a navigation delegate that allows only the app's own `loadHTMLString` and opens
-clicked `http`, `https` and `mailto` links in the default app, and a handler
+clicked `http`, `https` and `mailto` links in the default app (web links first
+lose known tracking parameters such as `utm_*`, `fbclid` and `mc_eid`, through
+the core's `cleanLink`; nothing else in the link changes), and a handler
 for `shide-cid:` URLs that serves inline images (`image/*` only) from the core.
-Trackers are always stripped by the core. Remote content stays blocked and a
+Trackers are always stripped by the core: tracking pixels and known trackers
+from the core's tracker list, also after "Load once" and for always-allowed
+senders. The rendering names them (`trackerNames`, `blockedTrackers`: vendor
+and host); the app does not show the names yet. Remote content stays blocked and a
 note under the From row says what was blocked ("Remote content blocked · 14
 images, 3 trackers") with "Load once" (this message, this session) and
 "Always for this sender" (a rule in the core, `setRemoteSender`). Once loaded

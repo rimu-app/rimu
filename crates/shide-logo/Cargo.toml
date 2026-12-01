@@ -9,8 +9,8 @@ license.workspace = true
 shide-store.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
-# One HTTPS GET per hop, same TLS set-up as the OAuth client in shide-sync. No cookies feature.
-ureq = { version = "3", default-features = false, features = ["rustls", "platform-verifier"] }
+# One HTTPS GET per hop, with destination checks.
+shide-net.workspace = true
 # Absolute and relative URLs (redirects), IDN host names to ASCII.
 url = "2.5"
 

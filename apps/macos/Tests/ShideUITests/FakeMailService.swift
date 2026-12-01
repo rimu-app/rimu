@@ -53,6 +53,8 @@ final class FakeMailService: MailService, @unchecked Sendable {
     private var foundLogos: [String: [Bool: SenderLogo]] = [:]
     /// `fetchSenderLogo` calls, in order.
     private var logoFetches: [(domain: String, skipBimi: Bool)] = []
+    /// What `refreshTrackerList` returns, in turn (the last one repeats).
+    private var trackerListRefreshes: [TrackerListRefresh] = []
     /// Configured servers by account id.
     private var servers: [Int64: ServerInfo] = [:]
     /// Sender aliases by account, in the order added.
@@ -568,7 +570,7 @@ final class FakeMailService: MailService, @unchecked Sendable {
             }
             return RenderedBody(
                 document: "<p>Body \(messageId)</p>", hasRemoteContent: remote.images > 0, remoteImages: remote.images,
-                trackers: remote.trackers, remote: state, sender: remote.sender,
+                trackers: remote.trackers, trackerNames: [], blockedTrackers: [], remote: state, sender: remote.sender,
                 needsLightPaper: lightPaperIDs.contains(messageId))
         }
     }
@@ -1595,6 +1597,35 @@ final class FakeMailService: MailService, @unchecked Sendable {
             logoFetches.append((domain, skipBimi))
             return foundLogos[domain]?[skipBimi]
         }
+    }
+
+    /// See `MailService.refreshTrackerList()`; records the call.
+    ///
+    /// - Returns: The next outcome scripted with `setTrackerListRefreshes`,
+    ///   repeating the last one; not configured when none is scripted.
+    func refreshTrackerList() -> TrackerListRefresh {
+        record("refreshTrackerList") {
+            trackerListRefreshes.count > 1
+                ? trackerListRefreshes.removeFirst() : (trackerListRefreshes.first ?? .notConfigured)
+        }
+    }
+
+    /// See `MailService.trackerListInfo()`.
+    ///
+    /// - Returns: A bundled list of 20 trackers, never checked.
+    func trackerListInfo() throws -> TrackerListInfo {
+        record("trackerListInfo") {
+            TrackerListInfo(
+                entries: 20, patterns: 79, revision: 2_026_120_100, source: .bundled, updatedAt: 1_796_083_200,
+                checkedAt: nil, lastFailure: nil)
+        }
+    }
+
+    /// Script what `refreshTrackerList()` returns, in turn.
+    ///
+    /// - Parameter outcomes: The outcomes; the last one repeats.
+    func setTrackerListRefreshes(_ outcomes: [TrackerListRefresh]) {
+        locked { trackerListRefreshes = outcomes }
     }
 
     /// See `MailService.storeSenderLogo(domain:mime:bytes:)`: caches it as fresh.

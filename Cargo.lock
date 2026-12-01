@@ -4211,6 +4211,7 @@ dependencies = [
  "shide-store",
  "tempfile",
  "thiserror 2.0.21",
+ "tracing",
 ]
 
 [[package]]
@@ -4245,8 +4246,11 @@ dependencies = [
  "shide-embed",
  "shide-logo",
  "shide-model",
+ "shide-net",
+ "shide-render",
  "shide-store",
  "shide-sync",
+ "shide-trackers",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
@@ -4258,11 +4262,11 @@ dependencies = [
 name = "shide-logo"
 version = "0.1.0"
 dependencies = [
+ "shide-net",
  "shide-store",
  "tempfile",
  "thiserror 2.0.21",
  "tracing",
- "ureq",
  "url",
 ]
 
@@ -4286,11 +4290,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "shide-net"
+version = "0.1.0"
+dependencies = [
+ "thiserror 2.0.21",
+ "ureq",
+ "url",
+]
+
+[[package]]
 name = "shide-render"
 version = "0.1.0"
 dependencies = [
  "ammonia",
  "pulldown-cmark",
+ "url",
 ]
 
 [[package]]
@@ -4342,6 +4356,18 @@ dependencies = [
  "tokio-rustls",
  "tracing",
  "ureq",
+]
+
+[[package]]
+name = "shide-trackers"
+version = "0.1.0"
+dependencies = [
+ "shide-net",
+ "shide-render",
+ "shide-store",
+ "tempfile",
+ "tracing",
+ "url",
 ]
 
 [[package]]

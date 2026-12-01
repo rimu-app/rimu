@@ -73,6 +73,8 @@ public final class AppModel {
     public let logos: SenderLogoStore
     /// What the Settings window shows.
     public let settings: SettingsModel
+    /// Privacy preferences (automatic tracker list updates).
+    public let privacy: PrivacySettings
     /// The senders whose remote content always loads (Settings › Remote content).
     public let remoteSenders: RemoteSendersModel
     /// The dock badge.
@@ -105,6 +107,8 @@ public final class AppModel {
     @ObservationIgnored var hintPeopleQuery: String?
     /// The pending people lookup.
     @ObservationIgnored var hintPeopleTask: Task<Void, Never>?
+    /// The launch-and-daily tracker list checks (`startTrackerListSchedule`).
+    @ObservationIgnored var trackerListTask: Task<Void, Never>?
     /// A short transient message (an action failed, undo came too late).
     public internal(set) var notice: String?
     /// A designed failure with a Retry (the Error toast), if one is shown.
@@ -201,6 +205,7 @@ public final class AppModel {
         self.appearance = appearance
         self.logos = SenderLogoStore(service: service, isEnabled: { appearance.showsSenderAvatars })
         self.settings = SettingsModel()
+        self.privacy = PrivacySettings(store: environment.preferences)
         self.remoteSenders = RemoteSendersModel(service: service)
         self.badge = BadgeController(dock: environment.dock)
         self.suggestionDebounce = suggestionDebounce
@@ -254,11 +259,13 @@ public final class AppModel {
         await refreshDrafts()
     }
 
-    /// Load the initial state, sync once, and sync again every five minutes.
+    /// Load the initial state, sync once, and sync again every five minutes;
+    /// check the tracker list in the background now and daily.
     public func start() async {
         await activity.load()
         await installObserver()
         await loadInitialState()
+        startTrackerListSchedule()
         await prepareLiveMail()
         // Queued mail and actions go out at once, even while a long first download runs.
         deliverAll()

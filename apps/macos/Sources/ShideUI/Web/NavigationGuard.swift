@@ -18,13 +18,29 @@ public final class NavigationGuard: NSObject, WKNavigationDelegate {
 
     /// Opens URLs outside the app; injected for tests.
     private let openExternally: @MainActor (URL) -> Void
+    /// Removes tracking parameters from a link before it opens; injected for tests.
+    private let cleanLink: @MainActor (URL) -> URL
 
     /// Create a guard.
     ///
-    /// - Parameter openExternally: Opens a URL in the default browser or mail
-    ///   app; defaults to `NSWorkspace.shared.open`.
-    public init(openExternally: @escaping @MainActor (URL) -> Void = { NSWorkspace.shared.open($0) }) {
+    /// - Parameters:
+    ///   - openExternally: Opens a URL in the default browser or mail app;
+    ///     defaults to `NSWorkspace.shared.open`.
+    ///   - cleanLink: Removes tracking parameters from a clicked link;
+    ///     defaults to the core's `LinkCleaner.clean`.
+    public init(
+        openExternally: @escaping @MainActor (URL) -> Void = { NSWorkspace.shared.open($0) },
+        cleanLink: @escaping @MainActor (URL) -> URL = { LinkCleaner.clean($0) }
+    ) {
+        self.cleanLink = cleanLink
         self.openExternally = openExternally
+    }
+
+    /// Open a clicked link outside the app, without its tracking parameters.
+    ///
+    /// - Parameter url: The link `NavigationPolicy` chose to open externally.
+    func openClickedLink(_ url: URL) {
+        openExternally(cleanLink(url))
     }
 
     /// Called when a document (with its images) finished loading.
@@ -87,7 +103,7 @@ public final class NavigationGuard: NSObject, WKNavigationDelegate {
             decisionHandler(.cancel)
         case .openExternally(let url):
             decisionHandler(.cancel)
-            openExternally(url)
+            openClickedLink(url)
         }
     }
 }

@@ -8,6 +8,15 @@ Pure, I/O-free rendering for the Shide core.
   mail (ammonia allow-list) and wraps it in a full document with a
   Content-Security-Policy `<meta>`. `RenderedHtml::has_remote_content` says
   whether the original referenced remote images or CSS, whatever the policy.
+  The policy carries the `TrackerList`; known trackers and tracking pixels are
+  removed under either policy and reported (`trackers`, `tracker_names`,
+  `blocked_trackers`).
+- `TrackerList::parse(text)` / `TrackerList::bundled()` read Shide's tracker
+  list format (`src/trackers/parse.rs` documents it; the bundled list is
+  `trackers/trackers.txt`, derived from Trocker, see `THIRD_PARTY_NOTICES.md`).
+  `SharedTrackerList` holds the list in use.
+- `clean_link(url) -> CleanedLink` removes known tracking query parameters
+  from a link the user opens.
 - `render_plain_text(text) -> String` escapes a plain body into a safe document.
 - `markdown_to_email(md) -> EmailBody { html, text }` renders outgoing Markdown
   (tables, strikethrough, task lists, footnotes). Raw HTML is escaped; links and
@@ -18,7 +27,9 @@ Pure, I/O-free rendering for the Shide core.
 ## Modules
 
 `sanitize` (ammonia config and attribute filter), `document` (wrapper, CSP,
-plain text), `remote` (remote-content scan), `markdown`, `url` (scheme helpers).
+plain text), `remote` (remote-content scan), `images` (trackers, image
+placeholders), `trackers` (list format, matching, CSS URLs, the shared list),
+`links` (link cleaning), `markdown`, `url` (scheme helpers).
 
 ## Security model
 

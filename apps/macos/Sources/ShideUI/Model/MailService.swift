@@ -513,6 +513,19 @@ public protocol MailService: AnyObject, Sendable {
     /// - Throws: `ShideError` when the store fails.
     func fetchSenderLogo(domain: String, skipBimi: Bool) throws -> SenderLogo?
 
+    /// Check the known-tracker list online and use a newer one (the core
+    /// checks at most once a day and does nothing without a configured URL).
+    /// Blocks for up to a few seconds; never call it on the main thread.
+    ///
+    /// - Returns: The outcome, for the Activity log.
+    func refreshTrackerList() -> TrackerListRefresh
+
+    /// Describe the known-tracker list in use, without any network.
+    ///
+    /// - Returns: Its size, revision, source, update time and last failure.
+    /// - Throws: `ShideError` when the store fails.
+    func trackerListInfo() throws -> TrackerListInfo
+
     /// Put a logo into the cache directly (snapshot runs seed logos from files).
     ///
     /// - Parameters:

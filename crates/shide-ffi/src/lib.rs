@@ -6,6 +6,7 @@
 
 mod error;
 mod logos;
+mod trackers;
 mod types;
 
 use std::collections::HashMap;
@@ -28,6 +29,9 @@ use tokio::sync::Notify;
 
 pub use error::ShideError;
 pub use logos::{sender_logo_domain, SenderLogo, SenderLogoSource, SenderLogoState};
+pub use trackers::{
+    clean_link, BlockedTracker, CleanedLink, TrackerListFailure, TrackerListInfo, TrackerListRefresh, TrackerListSource,
+};
 pub use types::{
     AccountInfo, AttachmentFile, AttachmentInfo, AuthMethod, CoreEvent, DeliverySummary, DraftEntry, DraftFile,
     DraftInfo, InlineImage, MailboxInfo, MailboxKind, MessageDetailsInfo, MessageRow, OutboxEntry, OutboxStatus,
@@ -147,6 +151,8 @@ pub struct Shide {
     runtime: tokio::runtime::Runtime,
     /// Sender logo lookups and their cache policy.
     logos: logos::SenderLogos,
+    /// Checks of the downloaded tracker list.
+    trackers: trackers::TrackerRefresher,
 }
 
 #[uniffi::export]
@@ -181,6 +187,7 @@ impl Shide {
             data_dir: dir.to_path_buf(),
             runtime,
             logos: logos::sender_logos(),
+            trackers: trackers::tracker_refresher(),
         }))
     }
 
@@ -524,7 +531,8 @@ impl Shide {
     ///
     /// Inputs: the message and whether the user asked to load its remote
     /// images this once. They also load when the sender is always allowed;
-    /// tracking pixels never do.
+    /// known trackers and tracking pixels never do. Returns the document
+    /// and what was found, including the removed trackers' vendors and hosts.
     pub fn render_message(&self, message_id: u64, allow_remote: bool) -> Result<RenderedBody> {
         Ok(self.core.render_message(message_id, allow_remote)?.into())
     }

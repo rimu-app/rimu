@@ -371,8 +371,14 @@ pub struct RenderedBody {
     pub has_remote_content: bool,
     /// Remote images that load once remote content is allowed.
     pub remote_images: u32,
-    /// Tracking pixels; removed from the document in every state.
+    /// Trackers removed from the document in every state: known trackers
+    /// from the list and tracking pixels.
     pub trackers: u32,
+    /// Vendors of the known trackers, unique, in order of first appearance.
+    pub tracker_names: Vec<String>,
+    /// Each distinct (vendor, host) among the removed trackers, in order of
+    /// first appearance; tracking pixels with no list match have no vendor.
+    pub blocked_trackers: Vec<crate::BlockedTracker>,
     /// Whether remote content was loaded for this rendering, and why.
     pub remote: RemoteLoading,
     /// The sender's address, lower-cased: the key of the "always" rule.
@@ -415,6 +421,8 @@ impl From<shide_core::RenderedMessage> for RenderedBody {
             has_remote_content: rendered.has_remote_content,
             remote_images: rendered.remote_images,
             trackers: rendered.trackers,
+            tracker_names: rendered.tracker_names,
+            blocked_trackers: rendered.blocked_trackers.into_iter().map(Into::into).collect(),
             remote: rendered.remote.into(),
             sender: rendered.sender.unwrap_or_default(),
             needs_light_paper: match rendered.dark_mode {
