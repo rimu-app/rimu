@@ -2,14 +2,20 @@ import Foundation
 import Observation
 
 /// The senders whose remote content always loads, for Settings › Remote
-/// content, read from the core (`remoteSenders`).
+/// content, read from the core (`remoteSenders`), with the pane's
+/// "Filter senders" text (rules in `SenderFilter`).
 @MainActor
 @Observable
 public final class RemoteSendersModel {
-    /// The senders' lower-cased addresses, sorted.
-    public private(set) var addresses: [String] = []
+    /// The senders' addresses, A to Z ignoring case (`SenderFilter.sorted`).
+    /// Settable inside the module for development snapshots' in-memory samples.
+    public internal(set) var addresses: [String] = []
     /// The sender whose removal failed, shown as a banner until a removal works.
     public internal(set) var removalFailure: String?
+    /// The "Filter senders" text; forgotten when the pane closes (`paneClosed()`).
+    public var filterText: String = ""
+    /// Bumped to give the filter field the keyboard (development snapshots).
+    public internal(set) var filterFocusToken: Int = 0
 
     /// The Danger banner for a failed removal: "Couldn't remove <address>",
     /// "Nothing was changed.", "Retry".
@@ -17,6 +23,16 @@ public final class RemoteSendersModel {
         removalFailure.map {
             BannerContent(kind: .danger, title: "Couldn't remove \($0)", detail: "Nothing was changed.", action: "Retry")
         }
+    }
+
+    /// The senders the list shows: those matching `filterText`, A to Z.
+    public var visibleAddresses: [String] {
+        SenderFilter.matches(addresses, query: filterText)
+    }
+
+    /// Whether the "Filter senders" field shows (more than 8 senders, or text typed).
+    public var showsFilterField: Bool {
+        SenderFilter.showsField(senderCount: addresses.count, query: filterText)
     }
 
     /// The mail core.
@@ -29,11 +45,22 @@ public final class RemoteSendersModel {
         self.service = service
     }
 
-    /// Read the list off the main thread; a failure keeps the old list.
+    /// Read the list off the main thread and sort it; a failure keeps the old
+    /// list. The filter text is kept.
     public func load() async {
         let service: MailService = self.service
         if let loaded = try? await Background.run({ try service.remoteSenders() }) {
-            addresses = loaded
+            addresses = SenderFilter.sorted(loaded)
         }
+    }
+
+    /// The pane closed: forget the filter text.
+    public func paneClosed() {
+        filterText = ""
+    }
+
+    /// Give the filter field the keyboard (development snapshots).
+    func focusFilter() {
+        filterFocusToken += 1
     }
 }

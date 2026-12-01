@@ -246,8 +246,15 @@ Notifications and Remote content.
   opens and after each check, in the Accounts pane's sync wording: "just
   now", "5 min ago", "3 h ago", "yesterday", "Nov 30"); after a failed check
   "Couldn't update · last updated <date>" in status/danger until the next
-  success, and with the toggle off always "Updated <date>". Then the senders whose remote content always loads (`remoteSenders`), each with
-  "Remove", or "No senders". Remove applies at once
+  success, and with the toggle off always "Updated <date>". Then the senders whose remote content always loads (`remoteSenders`), A to Z by
+  the whole address ignoring case, each with "Remove", or "No senders".
+  With more than 8 senders a "Filter senders" field sits over the list (the
+  main search field's look, `SearchFieldChrome`, without a keycap until
+  focused): it filters as you type by a case-insensitive substring of the
+  address, shows "No matches" when nothing matches, and stays while it has
+  text even if removals drop the list to 8 or fewer. Esc clears the text, a
+  second Esc leaves the field; the text is forgotten when the pane closes
+  (rules in `SenderFilter`). Remove applies at once
   (`setRemoteSender(…, always: false)`), renders that sender's open messages
   again and offers undo in the Settings window ("Removed <address>", Undo,
   `z` or `⌘Z`), which sets the rule again. If a removal fails, "Couldn't
@@ -258,6 +265,9 @@ opens Settings on a pane during a snapshot run; with
 `SHIDE_SNAPSHOT_REMOVE_DIALOG=1` it also opens the Remove dialog for the
 first account (nothing is removed). `SHIDE_SNAPSHOT_ALWAYS_SENDER=<address>`
 stores an always-load rule in the data directory first (use a copy).
+`SHIDE_SNAPSHOT_SENDERS=many` (or `filtering`, `no-matches`, `short`) shows
+the Figma sample senders and filter text in Remote content, in memory only
+(with `SHIDE_SNAPSHOT_SETTINGS="remote content"`).
 `SHIDE_SNAPSHOT_TRACKER_LIST=failed` marks the tracker list's last check
 failed, in memory, to photograph the danger caption.
 

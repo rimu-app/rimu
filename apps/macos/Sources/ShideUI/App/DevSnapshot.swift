@@ -25,6 +25,11 @@ import WebKit
 /// `SHIDE_SNAPSHOT_TABS_MENU=1` opens the All tabs menu after the keys.
 /// `SHIDE_SNAPSHOT_ALWAYS_SENDER=<address>` stores an always-load rule for
 /// that sender in the data directory first (use it on a copy only).
+/// `SHIDE_SNAPSHOT_SENDERS=many` (or `filtering`, `no-matches`, `short`)
+/// fills Settings › Remote content's "ALWAYS LOAD FOR" with the Figma
+/// sample senders and filter text, in memory only, after the keys (use it
+/// with `SHIDE_SNAPSHOT_SETTINGS="remote content"`; see
+/// `RemoteSendersSnapshotSample`).
 /// `SHIDE_SNAPSHOT_ACTIVITY=1` opens the Activity window after the keys;
 /// `SHIDE_SNAPSHOT_ACTIVITY_SAMPLE=all` (or `errors`, `running`, `idle`,
 /// `empty`) first fills the log, in memory only, with the Figma frame's
@@ -173,6 +178,10 @@ public enum DevSnapshot {
             }
             if let model {
                 TrackersSnapshotSample.apply(environment: environment, to: model)
+            }
+            if let model, let name = environment["SHIDE_SNAPSHOT_SENDERS"],
+               let state = RemoteSendersSnapshotSample.State(name: name) {
+                await RemoteSendersSnapshotSample.show(state, in: model.remoteSenders)
             }
             if let model, let sample = activitySample(environment: environment) {
                 ActivitySnapshotSample.apply(sample, to: model)

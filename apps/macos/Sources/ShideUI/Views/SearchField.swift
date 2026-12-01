@@ -50,33 +50,13 @@ struct SearchField: View {
                 .accessibilityLabel("Clear search")
             }
         }
-        .padding(.top, 6)
-        .padding(.bottom, 6)
-        .padding(.leading, 10)
-        .padding(.trailing, 8)
-        .frame(height: 32)
-        .frame(minWidth: 240, idealWidth: 560, maxWidth: 560)
-        .background(style.fill, in: RoundedRectangle(cornerRadius: SearchFieldStyle.cornerRadius, style: .continuous))
-        .overlay {
-            if let stroke = style.stroke {
-                RoundedRectangle(cornerRadius: SearchFieldStyle.cornerRadius, style: .continuous)
-                    .strokeBorder(stroke.color, lineWidth: stroke.width)
-            }
-        }
+        .searchFieldChrome(style, minWidth: 240, idealWidth: 560, maxWidth: 560)
         .overlay(alignment: .topLeading) {
             // The hint panel, 6 below the field, as wide as it.
             if model.showsSearchHints, let list = model.searchHints.list {
                 SearchHintPanelView(model: model, list: list)
                     .fixedSize(horizontal: false, vertical: true)
                     .offset(y: 32 + 6)
-            }
-        }
-        .overlay {
-            if let ring = style.ring {
-                RoundedRectangle(cornerRadius: SearchFieldStyle.ringCornerRadius, style: .continuous)
-                    .strokeBorder(ring.color, lineWidth: ring.width)
-                    .padding(-ring.width)
-                    .allowsHitTesting(false)
             }
         }
     }

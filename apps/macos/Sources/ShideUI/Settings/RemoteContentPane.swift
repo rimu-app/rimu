@@ -3,10 +3,13 @@ import SwiftUI
 /// The Remote content pane (Figma 121:9449): "Blocked by default. Trackers
 /// are always blocked." (Body, text/secondary), the row "Update the tracker
 /// list automatically" (`TrackerListRow`), "ALWAYS LOAD FOR", then the
-/// senders whose remote content always loads in a bordered list (radius 10,
-/// 1 pt border/subtle), each with "Remove"; "No senders" (Body,
-/// text/tertiary) when there are none. Remove applies at once and offers undo;
-/// a removal that fails shows the Danger banner under the title.
+/// senders whose remote content always loads, A to Z, in a bordered list
+/// (radius 10, 1 pt border/subtle), each with "Remove"; "No senders" (Body,
+/// text/tertiary) when there are none. Above 8 senders the "Filter senders"
+/// field sits 8 above the list (236:31912), which then shows the matches or
+/// "No matches" (236:32104); the text is forgotten when the pane closes.
+/// Remove applies at once and offers undo, keeping the filter; a removal
+/// that fails shows the Danger banner under the title.
 struct RemoteContentPane: View {
     /// The window model (removal and undo).
     let model: AppModel
@@ -31,71 +34,39 @@ struct RemoteContentPane: View {
                 .tracking(Typography.sectionTracking)
                 .foregroundStyle(Palette.textTertiary)
                 .frame(height: 14)
-            if senders.addresses.isEmpty {
+            if senders.addresses.isEmpty && !senders.showsFilterField {
                 Text("No senders")
                     .font(Typography.body)
                     .foregroundStyle(Palette.textTertiary)
                     .frame(height: 18)
             } else {
-                list
+                VStack(alignment: .leading, spacing: 8) {
+                    if senders.showsFilterField {
+                        SendersFilterField(senders: senders)
+                    }
+                    list
+                }
             }
         }
         .task { await senders.load() }
+        .onDisappear { senders.paneClosed() }
     }
 
-    /// The bordered list, rows divided by 1 pt border/subtle lines.
+    /// The bordered list of the matching senders, rows divided by 1 pt
+    /// border/subtle lines, or the "No matches" row.
     private var list: some View {
-        VStack(spacing: 0) {
-            ForEach(Array(senders.addresses.enumerated()), id: \.element) { index, address in
-                RemoteSenderRow(address: address, isLast: index == senders.addresses.count - 1) {
+        let visible: [String] = senders.visibleAddresses
+        return VStack(spacing: 0) {
+            if visible.isEmpty {
+                RemoteSenderNoMatchesRow()
+            }
+            ForEach(Array(visible.enumerated()), id: \.element) { index, address in
+                RemoteSenderRow(address: address, isLast: index == visible.count - 1) {
                     Task { await model.removeRemoteSender(address) }
                 }
             }
         }
         .frame(width: 616)
         .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Palette.borderSubtle, lineWidth: 1))
-    }
-}
-
-/// A sender row: padding 10/14/10/12, 10 apart; the address (Body,
-/// text/primary, filling) and "Remove" (Body Medium, text/accent); a 1 pt
-/// bottom border/subtle except on the last row.
-struct RemoteSenderRow: View {
-    /// The sender's address.
-    let address: String
-    /// Whether it is the last row (no divider).
-    let isLast: Bool
-    /// Removes the sender's rule.
-    let onRemove: () -> Void
-
-    /// The row.
-    var body: some View {
-        HStack(spacing: 10) {
-            Text(address)
-                .font(Typography.body)
-                .foregroundStyle(Palette.textPrimary)
-                .lineLimit(1)
-                .truncationMode(.middle)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .frame(height: 18)
-            Button(action: onRemove) {
-                Text("Remove")
-                    .font(Typography.bodyMedium)
-                    .foregroundStyle(Palette.textAccent)
-                    .frame(height: 18)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Remove \(address)")
-        }
-        .padding(.top, 10)
-        .padding(.trailing, 14)
-        .padding(.bottom, isLast ? 10 : 11)
-        .padding(.leading, 12)
-        .overlay(alignment: .bottom) {
-            if !isLast {
-                Rectangle().fill(Palette.borderSubtle).frame(height: 1)
-            }
-        }
     }
 }
