@@ -1,6 +1,6 @@
 //! Conversation lists: one row per thread instead of one per message.
 
-use rusqlite::params;
+use rusqlite::{params, OptionalExtension};
 
 use crate::db::Store;
 use crate::error::Result;
@@ -89,10 +89,14 @@ impl Store {
     ///
     /// Inputs: the scope, the number of conversations to skip and the number
     /// to return. Messages of one thread inside the scope collapse into one
-    /// row showing the newest. A reply or forward waiting in the outbox
-    /// (queued or failed) counts as the newest message of its conversation:
-    /// the row sorts by the time it was sent and shows that time and its
-    /// text, and its count includes it; read state is unchanged. Returns the rows.
+    /// row showing the newest. The user's own mail in the conversation also
+    /// counts when it is newer than everything in the scope: a reply or
+    /// forward waiting in the outbox (queued or failed), and delivered mail
+    /// in a Sent mailbox. The row then sorts by the time that mail was sent
+    /// and shows that time and its text, so answering keeps a conversation
+    /// on top; the row's message, mailbox and read state stay those of the
+    /// newest message in the scope, and the count includes a waiting one.
+    /// Returns the rows.
     pub fn list_conversations(&self, scope: Scope<'_>, offset: usize, limit: usize) -> Result<Vec<Conversation>> {
         let condition = scope.condition();
         self.read(|conn| {
@@ -115,37 +119,75 @@ impl Store {
                      FROM outbox o WHERE o.state IN ('queued', 'failed') AND o.thread_anchor IS NOT NULL),
                  outgoing AS (
                      SELECT thread_id, count(*) AS n, max(queued_at) AS sent_at FROM waiting
-                     WHERE thread_id IS NOT NULL GROUP BY thread_id)
+                     WHERE thread_id IS NOT NULL GROUP BY thread_id),
+                 -- Mail the user sent in these threads (it lives in a Sent mailbox).
+                 sent AS (
+                     SELECT t.thread_id, max(coalesce(t.date, 0)) AS sent_at
+                     FROM message t
+                     JOIN mailbox_message tm ON tm.message_id = t.id
+                     JOIN mailbox tb ON tb.id = tm.mailbox_id AND tb.role = 'sent'
+                     WHERE t.thread_id IN (SELECT thread_id FROM agg)
+                     GROUP BY t.thread_id)
                  SELECT {SUMMARY_COLUMNS}, agg.all_seen | agg.any_flagged, s.mailbox_id,
                         (SELECT count(*) FROM message t WHERE t.thread_id = agg.thread_id) + coalesce(og.n, 0),
                         og.sent_at,
                         (SELECT w.preview FROM waiting w WHERE w.thread_id = agg.thread_id
-                         ORDER BY w.queued_at DESC, w.id DESC LIMIT 1)
+                         ORDER BY w.queued_at DESC, w.id DESC LIMIT 1),
+                        st.sent_at
                  FROM agg
                  LEFT JOIN outgoing og ON og.thread_id = agg.thread_id
+                 LEFT JOIN sent st ON st.thread_id = agg.thread_id
                  JOIN scope s ON s.thread_id = agg.thread_id AND s.date = agg.newest
                  JOIN message m ON m.id = s.message_id
                  GROUP BY agg.thread_id
-                 ORDER BY max(agg.newest, coalesce(og.sent_at, 0)) DESC, agg.thread_id DESC
+                 ORDER BY max(agg.newest, coalesce(og.sent_at, 0), coalesce(st.sent_at, 0)) DESC, agg.thread_id DESC
                  LIMIT ?1 OFFSET ?2",
                 seen = Flags::SEEN.0,
                 flagged = Flags::FLAGGED.0,
             );
             let mut stmt = conn.prepare_cached(&sql)?;
-            let rows = stmt
+            // The text of the newest delivered mail of a thread; looked up only
+            // for the rows returned, and only when that mail is the newest.
+            let mut sent_text = conn.prepare_cached(
+                "SELECT t.preview FROM message t
+                 JOIN mailbox_message tm ON tm.message_id = t.id
+                 JOIN mailbox tb ON tb.id = tm.mailbox_id AND tb.role = 'sent'
+                 WHERE t.thread_id = ?1
+                 ORDER BY coalesce(t.date, 0) DESC, t.id DESC LIMIT 1",
+            )?;
+            let found = stmt
                 .query_map(params![limit as i64, offset as i64], |row| {
-                    let mut newest = summary_from_row(row)?;
-                    let sent_at: Option<i64> = row.get(11)?;
-                    let sent_text: Option<String> = row.get(12)?;
-                    if let (Some(at), Some(text)) = (sent_at, sent_text) {
-                        if at > 0 && at >= newest.date.unwrap_or(0) {
-                            newest.date = Some(at);
-                            newest.preview = text;
-                        }
-                    }
-                    Ok(Conversation { newest, mailbox: MailboxId(row.get(9)?), count: row.get(10)? })
+                    let newest = summary_from_row(row)?;
+                    let waiting: (Option<i64>, Option<String>) = (row.get(11)?, row.get(12)?);
+                    let delivered_at: Option<i64> = row.get(13)?;
+                    Ok((
+                        Conversation { newest, mailbox: MailboxId(row.get(9)?), count: row.get(10)? },
+                        waiting,
+                        delivered_at,
+                    ))
                 })?
                 .collect::<rusqlite::Result<Vec<_>>>()?;
+            let mut rows = Vec::with_capacity(found.len());
+            for (mut conversation, waiting, delivered_at) in found {
+                // The user's own newer mail in the thread takes over the row's
+                // time and text: delivered mail first, then mail still waiting
+                // (which wins a tie).
+                let newest = &mut conversation.newest;
+                if let Some(at) = delivered_at.filter(|at| *at > 0 && *at >= newest.date.unwrap_or(0)) {
+                    let text: Option<String> = sent_text.query_row([newest.thread.0], |row| row.get(0)).optional()?;
+                    if let Some(text) = text {
+                        newest.date = Some(at);
+                        newest.preview = text;
+                    }
+                }
+                if let (Some(at), Some(text)) = waiting {
+                    if at > 0 && at >= newest.date.unwrap_or(0) {
+                        newest.date = Some(at);
+                        newest.preview = text;
+                    }
+                }
+                rows.push(conversation);
+            }
             Ok(rows)
         })
     }

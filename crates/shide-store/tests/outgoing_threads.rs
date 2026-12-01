@@ -104,6 +104,41 @@ fn the_list_row_takes_the_waiting_reply_and_reverts_on_cancel() {
 }
 
 #[test]
+fn a_delivered_reply_keeps_its_conversation_on_top() {
+    let f = fixture();
+    let other = Location { mailbox: f.inbox, uid: 2, flags: Flags::SEEN, modseq: None };
+    f.store.ingest(&other, b"newer", &parsed("b@x", &[], 300, "Other")).unwrap();
+    let reply = f.queue(b"my reply", Some("a@x"), 500);
+    let waiting = f.store.list_conversations(Scope::Mailbox(f.inbox), 0, 10).unwrap();
+
+    let mine = parsed("r@me", &["a@x"], 500, "Yes, Friday works.");
+    f.store.file_sent_locally(f.account, reply, b"my reply", &mine).unwrap().unwrap();
+    f.store.mark_outgoing_sent(reply, true).unwrap();
+    let delivered = f.store.list_conversations(Scope::Mailbox(f.inbox), 0, 10).unwrap();
+    assert_eq!(delivered[0].newest.thread, f.thread, "stays on top by the sent time");
+    assert_eq!(delivered[0].newest.date, Some(500));
+    assert_eq!(delivered[0].newest.preview, "Yes, Friday works.");
+    assert_eq!(delivered[0].count, 2);
+    assert!(!delivered[0].newest.flags.contains(Flags::SEEN), "read state is the inbox message's");
+    assert_eq!(delivered[0].mailbox, f.inbox);
+    assert_eq!(delivered[0].newest.doc_id, waiting[0].newest.doc_id, "the row is still the inbox message");
+
+    // The server's copy changes nothing; a newer received message takes over again.
+    let copy = Location { mailbox: f.sent, uid: 9, flags: Flags::SEEN, modseq: None };
+    f.store.ingest(&copy, b"my reply", &mine).unwrap();
+    assert_eq!(f.store.list_conversations(Scope::Mailbox(f.inbox), 0, 10).unwrap(), delivered);
+    let answer = Location { mailbox: f.inbox, uid: 3, flags: Flags::default(), modseq: None };
+    f.store.ingest(&answer, b"anna again", &parsed("c@x", &["a@x", "r@me"], 700, "Great.")).unwrap();
+    let rows = f.store.list_conversations(Scope::Mailbox(f.inbox), 0, 10).unwrap();
+    assert_eq!((rows[0].newest.date, rows[0].newest.preview.as_str(), rows[0].count), (Some(700), "Great.", 3));
+
+    // Sent mail in a thread with nothing in the list's scope adds no row there.
+    let lone = Location { mailbox: f.sent, uid: 10, flags: Flags::SEEN, modseq: None };
+    f.store.ingest(&lone, b"new mail", &parsed("n@me", &[], 900, "Hello")).unwrap();
+    assert_eq!(f.store.list_conversations(Scope::Mailbox(f.inbox), 0, 10).unwrap().len(), 2);
+}
+
+#[test]
 fn delivered_mail_is_filed_locally_and_merges_with_the_same_bytes() {
     let f = fixture();
     let reply = f.queue(b"my reply", Some("a@x"), 500);
