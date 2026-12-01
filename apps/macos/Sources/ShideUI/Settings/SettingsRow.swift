@@ -1,7 +1,8 @@
 import SwiftUI
 
-/// A Figma settings row: title (Body) over a caption (Caption, tertiary),
-/// the toggle at right, padding 4, 16 apart.
+/// A Figma settings row: title (Body) over a caption (Caption, tertiary,
+/// or status/danger for a problem), the toggle at right, padding 4, 16 apart
+/// (10 in Remote content's tracker list row).
 struct SettingsRow: View {
     /// The title.
     let title: String
@@ -9,10 +10,14 @@ struct SettingsRow: View {
     let caption: String
     /// The value.
     @Binding var isOn: Bool
+    /// The caption's colour.
+    var captionColor: Color = Palette.textTertiary
+    /// The space between the text and the toggle.
+    var spacing: CGFloat = 16
 
     /// Title, caption and toggle.
     var body: some View {
-        HStack(spacing: 16) {
+        HStack(spacing: spacing) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
                     .font(Typography.body)
@@ -20,7 +25,7 @@ struct SettingsRow: View {
                 Text(caption)
                     .font(Typography.caption)
                     .tracking(Typography.captionTracking)
-                    .foregroundStyle(Palette.textTertiary)
+                    .foregroundStyle(captionColor)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             ShideToggle(isOn: $isOn, label: title)

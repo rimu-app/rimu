@@ -51,6 +51,13 @@ import WebKit
 /// (`<domain>.svg`, `.png`, `.ico`, …) in the data directory's logo cache
 /// before the first picture (use it on a copy only; see `LogoSnapshotSample`),
 /// so the list can show logos without the network.
+/// `SHIDE_SNAPSHOT_WINDOW_SIZE=1440x900` sizes the main window first;
+/// `SHIDE_SNAPSHOT_TRACKERS=1` opens the open message's trackers popover,
+/// `SHIDE_SNAPSHOT_LINK_HOVER=<url>` shows the link destination label for
+/// that address and `SHIDE_SNAPSHOT_TRACKER_LIST=failed` marks the tracker
+/// list's last check failed, in memory, after the keys (see
+/// `TrackersSnapshotSample`). `SHIDE_SNAPSHOT_ACTIVITY_SAMPLE=trackers` (or
+/// `tracker-details`) fills the log with the tracker list rows.
 @MainActor
 public enum DevSnapshot {
     /// Seconds to wait for launch, sync and rendering before each picture.
@@ -79,6 +86,8 @@ public enum DevSnapshot {
             if let logos = environment["SHIDE_SNAPSHOT_LOGOS"] {
                 await LogoSnapshotSample.seed(from: logos)
             }
+            try? await Task.sleep(for: .seconds(0.5))
+            TrackersSnapshotSample.sizeWindow(environment: environment)
             try? await Task.sleep(for: .seconds(settleSeconds))
             saveWindow(to: directory.appendingPathComponent("1-launch.png"))
             if let sender = environment["SHIDE_SNAPSHOT_ALWAYS_SENDER"], let service = model?.service {
@@ -135,6 +144,9 @@ public enum DevSnapshot {
             }
             if let model, let labels = environment["SHIDE_SNAPSHOT_LABELS"] {
                 await showSampleLabels(labels, in: model)
+            }
+            if let model {
+                TrackersSnapshotSample.apply(environment: environment, to: model)
             }
             if let model, let sample = activitySample(environment: environment) {
                 ActivitySnapshotSample.apply(sample, to: model)

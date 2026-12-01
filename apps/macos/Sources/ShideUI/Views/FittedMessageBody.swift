@@ -126,6 +126,8 @@ struct FittedMessageBody: View {
     let loader: CIDSchemeHandler.Loader
     /// Whether the body sits on the light paper card.
     let onPaper: Bool
+    /// Receives the link under the pointer or keyboard focus (`nil` for none).
+    var onLinkHover: (@MainActor (String?) -> Void)?
 
     /// The current layout.
     @State private var layout: BodyLayout
@@ -137,11 +139,16 @@ struct FittedMessageBody: View {
     ///   - messageID: The message.
     ///   - loader: Loads inline images.
     ///   - onPaper: Whether the body sits on the light paper card.
-    init(document: String, messageID: UInt64, loader: @escaping CIDSchemeHandler.Loader, onPaper: Bool = false) {
+    ///   - onLinkHover: Receives the hovered or focused link's address.
+    init(
+        document: String, messageID: UInt64, loader: @escaping CIDSchemeHandler.Loader, onPaper: Bool = false,
+        onLinkHover: (@MainActor (String?) -> Void)? = nil
+    ) {
         self.document = document
         self.messageID = messageID
         self.loader = loader
         self.onPaper = onPaper
+        self.onLinkHover = onLinkHover
         let cached: CGFloat? = BodyHeightCache.shared.height(
             for: BodyHeightCache.Key(messageID: messageID, document: document, onPaper: onPaper))
         _layout = State(initialValue: BodyLayout(cachedHeight: cached))
@@ -168,7 +175,8 @@ struct FittedMessageBody: View {
                             measured, for: BodyHeightCache.Key(messageID: messageID, document: document, onPaper: onPaper))
                     }
                 },
-                lightScheme: onPaper
+                lightScheme: onPaper,
+                onLinkHover: onLinkHover
             )
             .frame(maxWidth: .infinity)
             // At 1 pt while measuring the web view shows nothing, so it needs no hiding.

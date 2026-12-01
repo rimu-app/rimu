@@ -152,7 +152,8 @@ call took, "Signed in" after onboarding's sign-in check, and tracker list
 updates ("Updated the tracker list" · "1,204 trackers · 0.4 s", or "Couldn't
 update the tracker list" with the reason as details; no account). The app
 asks the core to check the list at launch and then daily while the
-`privacy.updatesTrackerList` preference is on (the default; no UI yet). The
+`privacy.updatesTrackerList` preference is on (the default; Settings ›
+Remote content). The
 core checks at most once a day and does nothing until a list URL is
 configured, so an unchanged list or an unconfigured build logs nothing. An error row's
 "Details" shows the account and host, then the raw server message, with "Fix" for a
@@ -165,7 +166,10 @@ subjects, correspondents' addresses, passwords or tokens (an error keeps the
 server's message as its detail). `SHIDE_SNAPSHOT_ACTIVITY=1` opens the window
 in a snapshot run; `SHIDE_SNAPSHOT_ACTIVITY_SAMPLE=all` (or `errors`,
 `running`, `idle`, `empty`) first fills the log, in memory only, with the
-Figma frame's example rows.
+Figma frame's example rows; `trackers` (or `tracker-details`, with the
+failure's details open) shows the two tracker list rows of Figma 201:24178.
+Rows that belong to no account (the tracker list) have no dot slot: the
+text follows the status icon.
 
 ### Notifications and the dock
 
@@ -235,7 +239,13 @@ Notifications and Remote content.
   for these switches. When macOS does not allow Shide's notifications, a
   banner says so with "Open" (System Settings).
 - Remote content: "Blocked by default. Trackers are always blocked.", then
-  the senders whose remote content always loads (`remoteSenders`), each with
+  "Update the tracker list automatically" (on by default, the
+  `privacy.updatesTrackerList` preference) with the caption "Updated
+  <date>" (the list's `updatedAt`, read with `trackerListInfo` when the pane
+  opens and after each check, in the Accounts pane's sync wording: "just
+  now", "5 min ago", "3 h ago", "yesterday", "Nov 30"); after a failed check
+  "Couldn't update · last updated <date>" in status/danger until the next
+  success, and with the toggle off always "Updated <date>". Then the senders whose remote content always loads (`remoteSenders`), each with
   "Remove", or "No senders". Remove applies at once
   (`setRemoteSender(…, always: false)`), renders that sender's open messages
   again and offers undo in the Settings window ("Removed <address>", Undo,
@@ -247,6 +257,8 @@ opens Settings on a pane during a snapshot run; with
 `SHIDE_SNAPSHOT_REMOVE_DIALOG=1` it also opens the Remove dialog for the
 first account (nothing is removed). `SHIDE_SNAPSHOT_ALWAYS_SENDER=<address>`
 stores an always-load rule in the data directory first (use a copy).
+`SHIDE_SNAPSHOT_TRACKER_LIST=failed` marks the tracker list's last check
+failed, in memory, to photograph the danger caption.
 
 `UNUserNotificationCenter` traps in a process without a bundle identifier,
 so under `swift run` notifications are off (a no-op poster); the dock badge
@@ -293,7 +305,7 @@ saved).
 | `Sources/ShideUI/Settings` | The Settings window: shell (pane sidebar, panel), Accounts, Shortcuts, Appearance and Notifications panes, settings rows |
 | `Sources/ShideUI/Onboarding` | The Add Account window: welcome screen, account and server form, checks box |
 | `Sources/ShideUI/Compose` | The compose window: title bar, fields with recipient chips and suggestions, Markdown editor (`NSTextView`, image paste, reference tokens), preview pane, attachment row, bottom bar, Zen view, compose key monitor, window handle |
-| `Sources/ShideUI/Web` | The message web view's security: `shide-cid` scheme handler, navigation policy and guard, locked-down configuration |
+| `Sources/ShideUI/Web` | The message web view's security: `shide-cid` scheme handler, navigation policy and guard, locked-down configuration, link cleaner, the isolated-world link hover script |
 | `Sources/ShideUI/Design` | Palette (every Figma colour variable, light and dark), avatar colours, typography, the icon set (`Icons/`), the zigzag unread mark, the aurora line, account dots, formatting |
 | `scripts/` | `icons.json` (the icon geometry read from Figma) and `gen_icons.py`, which writes `Design/Icons/Icon.swift` |
 | `Tests/ShideUITests` | View model, compose, sidebar and icon tests over `FakeMailService`; web view security tests (one loads a hostile document into a real `WKWebView`); password, ordering, keyboard tests |
@@ -314,14 +326,43 @@ the core's `cleanLink`; nothing else in the link changes), and a handler
 for `shide-cid:` URLs that serves inline images (`image/*` only) from the core.
 Trackers are always stripped by the core: tracking pixels and known trackers
 from the core's tracker list, also after "Load once" and for always-allowed
-senders. The rendering names them (`trackerNames`, `blockedTrackers`: vendor
-and host); the app does not show the names yet. Remote content stays blocked and a
+senders. Remote content stays blocked and a
 note under the From row says what was blocked ("Remote content blocked · 14
 images, 3 trackers") with "Load once" (this message, this session) and
 "Always for this sender" (a rule in the core, `setRemoteSender`). Once loaded
 the note offers "Always for this sender" and "Block again"; for an
 always-allowed sender it says "Always loaded for <address>" with "Stop". A
 message with only trackers shows the note without links.
+When the core names the trackers (`trackerNames`), the count moves into an
+accent link after the summary (Figma 201:24071): "Remote content blocked ·
+14 images ·" "3 trackers: Mailchimp, HubSpot +1" ("3 trackers blocked: …"
+once loaded or always loaded; "1 tracker: Mailchimp"); the count covers
+every tracker, at most two vendor names show, then "+N" for the other
+vendors; without names the plain form stays. The link opens the trackers
+popover (300 wide, 4 below the link): "TRACKERS BLOCKED", then each
+`blockedTrackers` pair, the vendor with its host, or the host alone for a
+tracker that is not on the list. Esc, a click outside it, another
+conversation or the link again close it (`ReaderModel.trackersPopover`).
+
+Hovering a link in a message (or giving it keyboard focus) shows, after
+0.3 s, its destination at the bottom-left of the reading pane or mail tab
+(Figma 201:24158): the address without its scheme, cut in the middle so the
+host and the end of the path stay (at most 480 wide), and, when `cleanLink`
+will remove tracking parameters, the cleaned address with "tracking
+removed". Only `http`/`https` links get a label; it hides when the pointer
+leaves the link or the body. WebKit has no public hover callback, so
+`LinkHoverScript` adds an app-owned user script in its own isolated content
+world, main frame only: it listens for pointer and focus events and posts
+only the link's absolute address (or an empty string) to one message
+handler registered in that world alone. The mail's own JavaScript stays off
+(`allowsContentJavaScript` does not cover user scripts), its
+Content-Security-Policy is unchanged, the page cannot see the script or
+its handler, and the app accepts only a bounded string from that world's
+main frame (tested in a real web view by `LinkHoverWebTests`). The compose
+preview installs no script.
+`SHIDE_SNAPSHOT_TRACKERS=1` opens the open message's trackers popover and
+`SHIDE_SNAPSHOT_LINK_HOVER=<url>` shows the label for that address after
+the keys; `SHIDE_SNAPSHOT_WINDOW_SIZE=1440x900` sizes the main window first.
 The compose preview uses the same locked-down web view; it has no message, so
 its `shide-cid:` requests are answered "not found".
 

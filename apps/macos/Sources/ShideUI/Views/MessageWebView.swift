@@ -13,6 +13,10 @@ import WebKit
 /// message). The height comes from `ContentHeight` (WebKit's PDF export), not
 /// from JavaScript. Fitted views pass scroll-wheel events up to the enclosing
 /// scroll view.
+///
+/// With `onLinkHover` set, the app's `LinkHoverScript` (an isolated-world
+/// user script; the page's own JavaScript stays off) reports the link under
+/// the pointer or keyboard focus, for the link destination label.
 struct MessageWebView: NSViewRepresentable {
     /// The sanitized HTML document from the core.
     let document: String
@@ -27,6 +31,10 @@ struct MessageWebView: NSViewRepresentable {
     /// app's appearance (a body on the paper card), so `prefers-color-scheme`
     /// resolves to light and blocked-image placeholders use light tokens.
     var lightScheme: Bool = false
+    /// Receives the address of the link under the pointer or keyboard focus
+    /// (`nil` when there is none); `nil` installs no hover reporting (the
+    /// compose preview).
+    var onLinkHover: (@MainActor (String?) -> Void)?
 
     /// Create the coordinator holding the scheme handler and navigation guard.
     ///
@@ -37,13 +45,19 @@ struct MessageWebView: NSViewRepresentable {
     }
 
     /// Create the web view with the locked-down configuration, pinned to the
-    /// light appearance when `lightScheme` is set.
+    /// light appearance when `lightScheme` is set, with the link hover script
+    /// when `onLinkHover` is set.
     ///
     /// - Parameter context: Carries the coordinator.
     /// - Returns: The web view.
     func makeNSView(context: Context) -> FittingWebView {
         let configuration: WKWebViewConfiguration =
             MessageWebViewConfiguration.make(schemeHandler: context.coordinator.schemeHandler)
+        if onLinkHover != nil {
+            let handler: LinkHoverMessageHandler = LinkHoverMessageHandler(onLinkHover: onLinkHover)
+            LinkHoverScript.install(into: configuration, handler: handler)
+            context.coordinator.linkHover = handler
+        }
         let webView: FittingWebView = FittingWebView(frame: .zero, configuration: configuration)
         webView.navigationDelegate = context.coordinator.navigationGuard
         webView.allowsBackForwardNavigationGestures = false
@@ -54,8 +68,8 @@ struct MessageWebView: NSViewRepresentable {
         return webView
     }
 
-    /// Pin the colour scheme (`lightScheme`), and load the document when it
-    /// or the message changed.
+    /// Pin the colour scheme (`lightScheme`), pass on the hover callback,
+    /// and load the document when it or the message changed.
     ///
     /// - Parameters:
     ///   - webView: The web view.
@@ -66,6 +80,7 @@ struct MessageWebView: NSViewRepresentable {
             webView.appearance = appearance
         }
         context.coordinator.onContentHeight = onContentHeight
+        context.coordinator.linkHover?.onLinkHover = onLinkHover
         webView.passesScrollToParent = onContentHeight != nil
         context.coordinator.load(document: document, messageID: messageID, into: webView)
     }
@@ -96,7 +111,8 @@ struct MessageWebView: NSViewRepresentable {
         webView.underPageBackgroundColor = .clear
     }
 
-    /// Stop loading and detach the delegate when the view goes away.
+    /// Stop loading, detach the delegate and remove the link hover handler
+    /// (telling it nothing is hovered any more) when the view goes away.
     ///
     /// - Parameters:
     ///   - webView: The web view.
@@ -105,6 +121,12 @@ struct MessageWebView: NSViewRepresentable {
         webView.stopLoading()
         webView.navigationDelegate = nil
         webView.onSizeChange = nil
+        if let linkHover = coordinator.linkHover {
+            LinkHoverScript.uninstall(from: webView.configuration.userContentController)
+            linkHover.onLinkHover?(nil)
+            linkHover.onLinkHover = nil
+            coordinator.linkHover = nil
+        }
     }
 
     /// A web view that reports width changes, can hand scrolling to its
@@ -159,6 +181,8 @@ struct MessageWebView: NSViewRepresentable {
         let navigationGuard: NavigationGuard
         /// Receives content heights.
         var onContentHeight: (@MainActor (CGFloat) -> Void)?
+        /// The link hover script's handler, when hover reporting is on.
+        var linkHover: LinkHoverMessageHandler?
         /// The message id and document last loaded.
         private var loaded: (messageID: UInt64?, document: String)?
         /// Whether the current document finished loading.

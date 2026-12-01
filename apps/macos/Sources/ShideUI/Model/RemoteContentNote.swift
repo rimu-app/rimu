@@ -33,6 +33,13 @@ public enum RemoteContentAction: CaseIterable, Equatable, Sendable {
 ///
 /// "Always for this sender" needs a known sender. Counts take the singular
 /// at one; a count of zero leaves its part out.
+///
+/// With vendor names (Figma 201:24071) the tracker count moves out of the
+/// summary, which then ends in " ·", into an accent link that opens the
+/// trackers popover: "3 trackers: Mailchimp, HubSpot +1" while blocked,
+/// "3 trackers blocked: …" once loaded. The count covers every tracker; at
+/// most two names show, then "+N" for the other vendors. Without names the
+/// plain form stays, with no link.
 public struct RemoteContentNote: Equatable, Sendable {
     /// The loading state.
     public let remote: RemoteLoading
@@ -44,6 +51,13 @@ public struct RemoteContentNote: Equatable, Sendable {
     public let trackers: UInt32
     /// The sender's lower-cased address, empty when unknown.
     public let sender: String
+    /// Vendors of the known trackers, distinct, in order of first appearance.
+    public let trackerNames: [String]
+    /// Each distinct (vendor, host) among the removed trackers, for the popover.
+    public let blockedTrackers: [BlockedTracker]
+
+    /// How many vendor names the link shows before "+N".
+    static let shownNames: Int = 2
 
     /// Create a note from its parts.
     ///
@@ -53,12 +67,19 @@ public struct RemoteContentNote: Equatable, Sendable {
     ///   - remoteImages: Remote images.
     ///   - trackers: Trackers stripped.
     ///   - sender: The sender's address.
-    public init(remote: RemoteLoading, hasRemoteContent: Bool, remoteImages: UInt32, trackers: UInt32, sender: String) {
+    ///   - trackerNames: The distinct vendors, in order of first appearance.
+    ///   - blockedTrackers: The distinct (vendor, host) pairs removed.
+    public init(
+        remote: RemoteLoading, hasRemoteContent: Bool, remoteImages: UInt32, trackers: UInt32, sender: String,
+        trackerNames: [String] = [], blockedTrackers: [BlockedTracker] = []
+    ) {
         self.remote = remote
         self.hasRemoteContent = hasRemoteContent
         self.remoteImages = remoteImages
         self.trackers = trackers
         self.sender = sender
+        self.trackerNames = trackerNames
+        self.blockedTrackers = blockedTrackers
     }
 
     /// Create the note of a rendered body.
@@ -67,7 +88,8 @@ public struct RemoteContentNote: Equatable, Sendable {
     public init(body: RenderedBody) {
         self.init(
             remote: body.remote, hasRemoteContent: body.hasRemoteContent, remoteImages: body.remoteImages,
-            trackers: body.trackers, sender: body.sender)
+            trackers: body.trackers, sender: body.sender, trackerNames: body.trackerNames,
+            blockedTrackers: body.blockedTrackers)
     }
 
     /// Whether the note shows: there is remote content, it is not blocked, or trackers were found.
@@ -100,18 +122,41 @@ public struct RemoteContentNote: Equatable, Sendable {
         }
     }
 
-    /// The summary line.
+    /// The summary line: followed by the trackers link when there is one
+    /// ("Remote content blocked · 14 images ·"), else the plain form with the
+    /// tracker count ("Remote content blocked · 14 images, 3 trackers").
     public var summary: String {
+        let named: Bool = trackersLink != nil
         switch remote {
         case .blocked:
-            let parts: [String] = [
-                Self.count(remoteImages, "image", "images"), Self.count(trackers, "tracker", "trackers"),
-            ].compactMap { $0 }
-            return parts.isEmpty ? "Remote content blocked" : "Remote content blocked · \(parts.joined(separator: ", "))"
+            let trackerPart: String? = named ? nil : Self.count(trackers, "tracker", "trackers")
+            let parts: [String] = [Self.count(remoteImages, "image", "images"), trackerPart].compactMap { $0 }
+            let base: String =
+                parts.isEmpty ? "Remote content blocked" : "Remote content blocked · \(parts.joined(separator: ", "))"
+            return named ? base + " ·" : base
         case .loadedOnce:
-            return "Loaded for this message" + trackersBlocked
+            return "Loaded for this message" + (named ? " ·" : trackersBlocked)
         case .alwaysForSender:
-            return "Always loaded for \(sender)" + trackersBlocked
+            return "Always loaded for \(sender)" + (named ? " ·" : trackersBlocked)
+        }
+    }
+
+    /// The trackers link after the summary: the count, then at most two
+    /// vendor names and "+N" ("3 trackers: Mailchimp, HubSpot +1"; "3
+    /// trackers blocked: …" once remote content loaded). `nil` without
+    /// vendor names or trackers: the summary then carries the count.
+    public var trackersLink: String? {
+        guard !trackerNames.isEmpty, let count = Self.count(trackers, "tracker", "trackers") else {
+            return nil
+        }
+        let shown: String = trackerNames.prefix(Self.shownNames).joined(separator: ", ")
+        let others: Int = trackerNames.count - Self.shownNames
+        let names: String = others > 0 ? "\(shown) +\(others)" : shown
+        switch remote {
+        case .blocked:
+            return "\(count): \(names)"
+        case .loadedOnce, .alwaysForSender:
+            return "\(count) blocked: \(names)"
         }
     }
 

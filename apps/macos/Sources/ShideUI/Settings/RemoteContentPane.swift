@@ -1,7 +1,8 @@
 import SwiftUI
 
 /// The Remote content pane (Figma 121:9449): "Blocked by default. Trackers
-/// are always blocked." (Body, text/secondary), "ALWAYS LOAD FOR", then the
+/// are always blocked." (Body, text/secondary), the row "Update the tracker
+/// list automatically" (`TrackerListRow`), "ALWAYS LOAD FOR", then the
 /// senders whose remote content always loads in a bordered list (radius 10,
 /// 1 pt border/subtle), each with "Remove"; "No senders" (Body,
 /// text/tertiary) when there are none. Remove applies at once and offers undo;
@@ -24,6 +25,7 @@ struct RemoteContentPane: View {
                 .font(Typography.body)
                 .foregroundStyle(Palette.textSecondary)
                 .frame(height: 18)
+            TrackerListRow(model: model, privacy: model.privacy)
             Text("ALWAYS LOAD FOR")
                 .font(Typography.section)
                 .tracking(Typography.sectionTracking)

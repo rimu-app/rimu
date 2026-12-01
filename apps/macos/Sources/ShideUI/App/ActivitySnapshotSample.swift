@@ -17,6 +17,10 @@ public enum ActivitySnapshotSample {
         case idle
         /// "Activity, empty": nothing running, no log.
         case empty
+        /// "4 · Activity log lines" (201:24178): a tracker list update and a failed one.
+        case trackers
+        /// The same, with the failure's details open.
+        case trackerDetails
 
         /// The state for an environment value ("1" means `all`).
         ///
@@ -33,6 +37,10 @@ public enum ActivitySnapshotSample {
                 self = .idle
             case "empty":
                 self = .empty
+            case "trackers":
+                self = .trackers
+            case "tracker-details":
+                self = .trackerDetails
             default:
                 // Deliberate fallback: anything else asks for no sample.
                 return nil
@@ -82,7 +90,30 @@ public enum ActivitySnapshotSample {
             log.showForSnapshot([])
             log.snapshotOperations = []
             log.filter = .all
+        case .trackers, .trackerDetails:
+            let rows: [ActivityEntry] = trackerEntries()
+            log.showForSnapshot(rows)
+            log.snapshotOperations = []
+            log.filter = .all
+            if state == .trackerDetails, let failure = rows.first(where: { $0.status == .error }) {
+                log.toggleDetails(failure.id)
+            }
         }
+    }
+
+    /// The tracker list frame's two rows, today at 09:30, made by the app's
+    /// own `ActivityEvents.trackerList`.
+    ///
+    /// - Returns: The update, then the failure.
+    static func trackerEntries() -> [ActivityEntry] {
+        let time: Date = Calendar.current.startOfDay(for: Date()).addingTimeInterval(9 * 3600 + 30 * 60)
+        return [
+            ActivityEvents.trackerList(
+                outcome: .updated(vendors: 1204, patterns: 3100, revision: 2_026_120_200), duration: .milliseconds(800),
+                now: time),
+            ActivityEvents.trackerList(
+                outcome: .failed(reason: "HTTP 503 from the tracker list server"), duration: .seconds(1), now: time),
+        ].compactMap { $0 }
     }
 
     /// The frame's eight rows, today at the frame's times.

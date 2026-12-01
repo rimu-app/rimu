@@ -96,6 +96,12 @@ public final class ReaderModel {
     /// The quick reply under the shown conversation, once one was opened
     /// (or a saved one restored); dropped when another conversation opens.
     public var quickReply: QuickReplyModel?
+    /// The message whose trackers popover is open (the note's trackers
+    /// link), if any; one at a time (see `ReaderModel+Trackers`).
+    public internal(set) var trackersPopover: UInt64?
+    /// The link under the pointer or keyboard focus in this reader's message
+    /// bodies, for the link destination label.
+    public let linkHover: LinkHoverModel = LinkHoverModel()
 
     /// The mail core.
     @ObservationIgnored private let service: MailService
@@ -172,6 +178,8 @@ public final class ReaderModel {
             dropQuickReply()
         }
         state = .loading(row)
+        trackersPopover = nil
+        linkHover.clear()
         focusedID = nil
         showsFocus = false
         expandedOnArrival = nil
@@ -463,6 +471,8 @@ public final class ReaderModel {
     public func clear() {
         dropQuickReply()
         state = .empty
+        trackersPopover = nil
+        linkHover.clear()
         focusedID = nil
         showsFocus = false
         expandedOnArrival = nil

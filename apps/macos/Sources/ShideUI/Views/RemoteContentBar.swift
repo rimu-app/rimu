@@ -4,12 +4,23 @@ import SwiftUI
 /// between the From row and the body: 40 high, bg/window, radius 8, padding
 /// 6/6/6/12, 4 apart, centred. A 14 pt icon (shield, or a check in
 /// status/success once always loaded), a 4 pt gap, the summary (Callout,
-/// text/secondary, filling), then the links as ghost buttons.
+/// text/secondary), the trackers link when vendors are known (Callout,
+/// text/accent; Figma 201:24071) with its popover 4 below it, flexible
+/// space, then the links as ghost buttons.
 struct RemoteContentBar: View {
     /// What the note says and offers.
     let note: RemoteContentNote
+    /// Whether the trackers popover is open.
+    var showsTrackers: Bool = false
+    /// Opens or closes the trackers popover (a click on the trackers link).
+    var onTrackers: () -> Void = {}
+    /// Closes the trackers popover (Esc, a click away).
+    var onCloseTrackers: @MainActor () -> Void = {}
     /// Called with the link the user chose.
     let onAction: (RemoteContentAction) -> Void
+
+    /// The trackers link's frame (global), for the popover's outside clicks.
+    @State private var linkFrame: CGRect = .zero
 
     /// The note.
     var body: some View {
@@ -22,8 +33,14 @@ struct RemoteContentBar: View {
                 .foregroundStyle(Palette.textSecondary)
                 .lineLimit(1)
                 .truncationMode(.middle)
-                .frame(maxWidth: .infinity, alignment: .leading)
                 .frame(height: 16)
+                // Whole before the trackers link and the flexible space take room; in a
+                // note too narrow for both, the link's names shorten first.
+                .layoutPriority(2)
+            if let link = note.trackersLink {
+                trackersLink(link)
+            }
+            Spacer(minLength: 0)
             ForEach(note.actions, id: \.self) { action in
                 RemoteContentLink(title: action.title) { onAction(action) }
             }
@@ -34,6 +51,34 @@ struct RemoteContentBar: View {
         .padding(.leading, 12)
         .frame(height: 40)
         .background(Palette.window, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+    }
+
+    /// The trackers link (Callout, text/accent) and, while open, its popover
+    /// 4 below it, left-aligned with it.
+    ///
+    /// - Parameter title: The link's text ("3 trackers: Mailchimp, HubSpot +1").
+    /// - Returns: The link.
+    private func trackersLink(_ title: String) -> some View {
+        Button(action: onTrackers) {
+            Text(title)
+                .font(Typography.callout)
+                .foregroundStyle(Palette.textAccent)
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .frame(height: 16)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) { linkFrame = $0 }
+        .overlay(alignment: .topLeading) {
+            if showsTrackers {
+                TrackersPopover(rows: TrackerRow.rows(of: note.blockedTrackers), anchor: linkFrame, onClose: onCloseTrackers)
+                    .fixedSize()
+                    .offset(y: linkFrame.height + 4)
+            }
+        }
+        .accessibilityLabel(title)
+        .layoutPriority(1)
     }
 }
 

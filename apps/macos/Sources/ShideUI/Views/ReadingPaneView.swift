@@ -32,11 +32,20 @@ struct ReadingPaneView: View {
     /// (a plain object, so its frequent updates never redraw the pane).
     @State private var focusTracker: FocusScrollTracker = FocusScrollTracker()
 
-    /// The state-dependent content on the surface colour.
+    /// The state-dependent content on the surface colour, with the link
+    /// destination label at its bottom-left (12 from the edges) while a link
+    /// in a message body is hovered or focused.
     var body: some View {
         content
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             .background(Palette.surface)
+            .overlay(alignment: .bottomLeading) {
+                if let destination = reader.linkHover.shown {
+                    LinkDestinationLabel(destination: destination)
+                        .padding(.leading, 12)
+                        .padding(.bottom, 12)
+                }
+            }
     }
 
     /// The pane for each reader state.
@@ -125,6 +134,8 @@ struct ReadingPaneView: View {
                             Rectangle().fill(Palette.borderSubtle).frame(height: 1)
                         }
                     }
+                    // An open trackers popover may reach over the messages below.
+                    .zIndex(reader.trackersPopover == message.id ? 1 : 0)
                 }
             }
         case .failed(let row, let reason):
@@ -472,16 +483,29 @@ struct ExpandedMessageView: View {
             case .loaded(let rendered):
                 let note: RemoteContentNote = RemoteContentNote(body: rendered)
                 if note.isShown {
-                    RemoteContentBar(note: note) { action in
+                    RemoteContentBar(
+                        note: note, showsTrackers: reader.trackersPopover == message.id,
+                        onTrackers: { reader.toggleTrackers(for: message.id) },
+                        onCloseTrackers: { reader.closeTrackers() }
+                    ) { action in
                         let id: UInt64 = message.id
                         Task { await model.remoteContent(action, messageID: id, in: reader) }
                     }
+                    // Above the body below it, which the open popover overlaps.
+                    .zIndex(1)
                 }
                 let onPaper: Bool = BodyPaper.usesPaper(
                     appearance: colorScheme == .dark ? .dark : .light, needsLightPaper: rendered.needsLightPaper)
                 FittedMessageBody(
-                    document: rendered.document, messageID: message.id, loader: reader.inlineImageLoader, onPaper: onPaper
+                    document: rendered.document, messageID: message.id, loader: reader.inlineImageLoader, onPaper: onPaper,
+                    onLinkHover: { [linkHover = reader.linkHover] href in linkHover.report(href) }
                 )
+                // The pointer leaving the body hides the label even if the page missed it.
+                .onHover { inside in
+                    if !inside {
+                        reader.linkHover.report(nil)
+                    }
+                }
                 // A new document (another message, remote content loaded) or a
                 // switch to or from paper starts a fresh layout.
                 .id(BodyHeightCache.Key(messageID: message.id, document: rendered.document, onPaper: onPaper))

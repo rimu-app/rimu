@@ -109,6 +109,9 @@ public final class AppModel {
     @ObservationIgnored var hintPeopleTask: Task<Void, Never>?
     /// The launch-and-daily tracker list checks (`startTrackerListSchedule`).
     @ObservationIgnored var trackerListTask: Task<Void, Never>?
+    /// The core's tracker list facts (Settings › Remote content), once read
+    /// (`loadTrackerListInfo`).
+    public internal(set) var trackerList: TrackerListInfo?
     /// A short transient message (an action failed, undo came too late).
     public internal(set) var notice: String?
     /// A designed failure with a Retry (the Error toast), if one is shown.

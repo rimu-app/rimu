@@ -1,8 +1,8 @@
 import Foundation
 import Observation
 
-/// Privacy preferences kept in the preference store. No UI yet: the
-/// Privacy pane is waiting for its design.
+/// Privacy preferences kept in the preference store. Shown in Settings ›
+/// Remote content ("Update the tracker list automatically").
 @MainActor
 @Observable
 public final class PrivacySettings {

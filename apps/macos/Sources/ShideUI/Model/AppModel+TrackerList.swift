@@ -4,13 +4,15 @@ import ShideCore
 /// Keeping the core's known-tracker list current: a check at launch and
 /// then once a day, while `PrivacySettings.updatesTrackerListAutomatically`
 /// is on. The core decides whether a check is due and does the network work;
-/// the app only schedules it and logs what changed.
+/// the app only schedules it, logs what changed and keeps the list's facts
+/// for Settings (`trackerList`).
 extension AppModel {
     /// Time between scheduled tracker list checks.
     static let trackerListInterval: Duration = .seconds(24 * 60 * 60)
 
-    /// Check the tracker list now, if automatic updates are on, and log a
-    /// new list or a failure in the Activity log.
+    /// Check the tracker list now, if automatic updates are on, log a new
+    /// list or a failure in the Activity log, and read the list's facts again
+    /// (Settings shows when it was updated and whether the check failed).
     ///
     /// - Returns: The core's outcome, or `nil` when updates are off.
     @discardableResult
@@ -27,7 +29,18 @@ extension AppModel {
         if let entry = ActivityEvents.trackerList(outcome: outcome, duration: clock.now - started, now: Date()) {
             activity.record(entry)
         }
+        await loadTrackerListInfo()
         return outcome
+    }
+
+    /// Read the tracker list's facts from the core (when it was updated,
+    /// whether the last check failed) for Settings › Remote content. A
+    /// failed read keeps what was known.
+    func loadTrackerListInfo() async {
+        let service: MailService = self.service
+        if let info = try? await Background.run({ try service.trackerListInfo() }) {
+            trackerList = info
+        }
     }
 
     /// Check the tracker list now and then every `interval`, replacing an
