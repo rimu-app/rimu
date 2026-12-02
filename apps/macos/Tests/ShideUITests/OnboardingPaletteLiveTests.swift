@@ -219,6 +219,24 @@ final class OnboardingPaletteLiveTests: XCTestCase {
         XCTAssertNil(model.push.statusText)
     }
 
+    /// A reconnect clears "Offline, retrying in N s" even when no mail changed.
+    func testReconnectWithoutNewMailClearsOffline() async {
+        let (_, _, model) = await makeSyncedApp()
+        await model.handle(.pushDisconnected(accountId: 1, error: "reset", retryIn: 5))
+        XCTAssertEqual(model.push.statusText, "Offline, retrying in 5 s")
+        await model.handle(.pushConnected(accountId: 1))
+        XCTAssertNil(model.push.statusText)
+        XCTAssertEqual(model.push.states[1], .live)
+    }
+
+    /// A connection report does not hide a refused sign-in.
+    func testConnectedKeepsSignInFailed() async {
+        let (_, _, model) = await makeSyncedApp()
+        await model.handle(.pushLoginFailed(accountId: 1, error: "refused"))
+        await model.handle(.pushConnected(accountId: 1))
+        XCTAssertEqual(model.push.statusText, "Sign-in failed")
+    }
+
     /// A refused password shows "Sign-in failed"; fixing it restarts push.
     func testLoginFailedAndPasswordFixRestartsPush() async throws {
         let (service, keychain, model) = await makeSyncedApp()

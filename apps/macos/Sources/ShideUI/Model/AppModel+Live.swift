@@ -30,7 +30,8 @@ extension AppModel {
     }
 
     /// React to a core event: record push state; on new or changed mail,
-    /// refresh the list, counts and open conversation in place.
+    /// refresh the list, counts and open conversation in place; on a
+    /// reconnect, continue a paused sync.
     ///
     /// - Parameter event: The event.
     public func handle(_ event: CoreEvent) async {
@@ -41,10 +42,9 @@ extension AppModel {
         case .mailChanged(let accountID, let newMessages):
             await refreshLive()
             await notifyNewMail(accountID: accountID, newMessages: newMessages)
-            if reconnected && sync.progress.hasPaused {
-                // The connection is back: continue the paused sync at once.
-                Task { await self.syncNow() }
-            }
+            resumePausedSync(ifReconnected: reconnected)
+        case .pushConnected:
+            resumePausedSync(ifReconnected: reconnected)
         case .syncProgress(let accountID, let mailbox, let done, let total):
             // Progress never notifies: a first sync of a big mailbox must stay silent.
             sync.progress.record(accountID: accountID, mailbox: mailbox, done: done, total: total)
@@ -54,15 +54,24 @@ extension AppModel {
         }
     }
 
+    /// Continue a paused sync at once when the live connection came back.
+    ///
+    /// - Parameter reconnected: Whether the event just handled was a reconnect.
+    private func resumePausedSync(ifReconnected reconnected: Bool) {
+        if reconnected && sync.progress.hasPaused {
+            Task { await self.syncNow() }
+        }
+    }
+
     /// Whether an event shows a dropped live connection working again.
     ///
     /// - Parameters:
     ///   - event: The event.
     ///   - states: The push states before recording it.
-    /// - Returns: `true` for mail news from an account that was disconnected.
+    /// - Returns: `true` for a new connection or mail news from an account that was disconnected.
     static func isReconnect(_ event: CoreEvent, states: [Int64: PushState]) -> Bool {
         switch event {
-        case .mailChanged(let accountID, _):
+        case .mailChanged(let accountID, _), .pushConnected(let accountID):
             if case .disconnected = states[accountID] {
                 return true
             }

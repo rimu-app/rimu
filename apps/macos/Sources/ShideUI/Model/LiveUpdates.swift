@@ -131,6 +131,12 @@ public final class PushCoordinator {
             if states[accountId] != nil {
                 states[accountId] = .live
             }
+        case .pushConnected(let accountId):
+            // Only an account that reported trouble has a state to clear; a
+            // refused sign-in stays until the password is fixed.
+            if case .disconnected = states[accountId] {
+                states[accountId] = .live
+            }
         case .pushDisconnected(let accountId, _, let retryIn):
             states[accountId] = .disconnected(retryIn: retryIn)
         case .pushLoginFailed(let accountId, _):

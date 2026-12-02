@@ -309,6 +309,7 @@ impl Shide {
         let (core, observer) = (self.core.clone(), self.observer.clone());
         let on_event = move |event: PushEvent| {
             let event = match event {
+                PushEvent::Connected => CoreEvent::PushConnected { account_id },
                 PushEvent::Synced(report) => {
                     if report.downloaded + report.linked + report.flag_changes + report.removed_copies == 0 {
                         return;

@@ -422,7 +422,8 @@ The core's events reach the app through a `CoreObserver` relay on the main
 actor. New or changed mail refreshes the list window, the sidebar counts and
 the open conversation in place (selection, scroll position and expanded
 messages stay). A dropped connection shows "Offline, retrying in N s" in the
-status line. On quit the app saves every open draft that changed (waiting at
+status line until the core reports the connection up again (with or without
+new mail). On quit the app saves every open draft that changed (waiting at
 most 3 s), stops live updates and detaches the observer.
 
 For layout checks without a person at the Mac, `SHIDE_SNAPSHOT_DIR=/tmp/shots

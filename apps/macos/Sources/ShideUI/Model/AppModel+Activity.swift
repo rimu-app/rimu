@@ -64,6 +64,9 @@ extension AppModel {
             activity.record(
                 ActivityEvents.pushSignInFailed(
                     accountID: accountID, accountName: accountName(accountID) ?? "", host: host, error: error, now: Date()))
+        case .pushConnected:
+            // A working connection is the normal state; only its loss is logged.
+            return
         case .syncProgress:
             // Progress shows in the RUNNING section; it is not a finished event.
             return

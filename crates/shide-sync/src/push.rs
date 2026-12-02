@@ -21,6 +21,9 @@ const MAX_RETRY: Duration = Duration::from_secs(300);
 /// What the push loop tells its owner.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PushEvent {
+    /// A connection is up and the inbox is current again. Sent once per
+    /// connection, before its first [`PushEvent::Synced`].
+    Connected,
     /// The inbox was synced; the report says what changed.
     Synced(SyncReport),
     /// The connection failed; the loop will retry after the given wait.
@@ -38,7 +41,10 @@ pub enum PushEvent {
 ///
 /// Inputs: the core, the account (with its IMAP server), where to get its
 /// credential (asked again on every reconnect), a
-/// callback for events and a stop signal (`stop.notify_one()`). Connection
+/// callback for events and a stop signal (`stop.notify_one()`). Every
+/// connection that gets as far as a first inbox sync is announced with
+/// [`PushEvent::Connected`], so an owner showing "disconnected" knows when
+/// that is over even if no mail changed. Connection
 /// failures are retried with a growing wait (5 seconds doubling up to 5
 /// minutes, reset after a successful sync); refused credentials end the loop,
 /// since retrying cannot help. Returns when stopped or when login fails.
@@ -60,7 +66,9 @@ pub async fn push_inbox(
             let credential = tokio::task::block_in_place(|| credentials.credential())?;
             let session = login_with(stream, account.login_name(), &credential).await?;
             let on_sync = |report: &SyncReport| {
-                connected.store(true, std::sync::atomic::Ordering::Relaxed);
+                if !connected.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                    on_event(PushEvent::Connected);
+                }
                 on_event(PushEvent::Synced(*report));
             };
             let session = watch_mailbox(&core, account.id, "INBOX", session, on_sync, &stop).await?;
