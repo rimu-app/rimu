@@ -194,6 +194,17 @@ final class FakeMailService: MailService, @unchecked Sendable {
     /// Markdown received by `previewMarkdown`, in order.
     private(set) var previewedMarkdown: [String] = []
 
+    /// Every message the system search feed knows, newest first.
+    private var systemSearchMessages: [SystemSearchMessage] = []
+    /// The ids the system search index took in.
+    private var systemSearchListedIDs: Set<UInt64> = []
+    /// The ids the system search index must drop.
+    private var systemSearchRemovedIDs: [UInt64] = []
+    /// The system search token.
+    private var systemSearchTokenValue: String?
+    /// The error the next `systemSearchBatch` throws (once).
+    private var systemSearchBatchError: Error?
+
     /// Bridge calls made on the main thread (should stay zero).
     private(set) var mainThreadCalls: Int = 0
     /// Names of the calls made, in order; guarded by `lock`.
@@ -2010,5 +2021,121 @@ final class FakeMailService: MailService, @unchecked Sendable {
         let start: Int = min(Int(offset), ids.count)
         let end: Int = min(start + Int(limit), ids.count)
         return Array(ids[start..<end])
+    }
+
+    // MARK: System search (Spotlight)
+
+    /// A message for the system search feed.
+    ///
+    /// - Parameter id: The message id.
+    /// - Returns: The message, with text that names the id.
+    static func systemSearchMessage(_ id: UInt64) -> SystemSearchMessage {
+        SystemSearchMessage(
+            id: id, threadId: Int64(id), account: "me@example.com", date: 1_700_000_000 - Int64(id),
+            subject: "Subject \(id)", from: [Person(name: "Sender \(id)", email: "sender\(id)@example.com")],
+            recipients: [Person(name: nil, email: "me@example.com")], preview: "Preview \(id)", text: "Body \(id)")
+    }
+
+    /// Set the messages the feed hands out, the token and what is already listed.
+    ///
+    /// - Parameters:
+    ///   - ids: Every message, newest first.
+    ///   - listed: The ones the index already has.
+    ///   - token: The stored token.
+    func setSystemSearch(ids: [UInt64], listed: Set<UInt64> = [], token: String? = nil) {
+        locked {
+            systemSearchMessages = ids.map(Self.systemSearchMessage)
+            systemSearchListedIDs = listed
+            systemSearchTokenValue = token
+        }
+    }
+
+    /// Note messages for removal from the index and take them out of the feed.
+    ///
+    /// - Parameter ids: The messages.
+    func removeFromSystemSearch(_ ids: [UInt64]) {
+        locked {
+            systemSearchRemovedIDs += ids
+            systemSearchListedIDs.subtract(ids)
+            systemSearchMessages.removeAll { ids.contains($0.id) }
+        }
+    }
+
+    /// Make the next `systemSearchBatch` throw.
+    ///
+    /// - Parameter error: The error.
+    func failNextSystemSearchBatch(_ error: Error) {
+        locked { systemSearchBatchError = error }
+    }
+
+    /// The ids the index took in, sorted.
+    var systemSearchListed: [UInt64] {
+        locked { systemSearchListedIDs.sorted() }
+    }
+
+    /// The ids still noted for removal.
+    var systemSearchPendingRemovals: [UInt64] {
+        locked { systemSearchRemovedIDs }
+    }
+
+    /// See `MailService.messageRow(messageId:)`.
+    ///
+    /// - Returns: The row naming its mailbox, or `nil` when unknown.
+    func messageRow(messageId: UInt64) throws -> MessageRow? {
+        record("messageRow") {
+            mailboxContaining(messageId).flatMap { row(id: messageId, in: $0) }
+        }
+    }
+
+    /// See `MailService.systemSearchToken()`.
+    ///
+    /// - Returns: The token.
+    func systemSearchToken() throws -> String? {
+        record("systemSearchToken") { systemSearchTokenValue }
+    }
+
+    /// See `MailService.resetSystemSearch(token:)`.
+    ///
+    /// - Parameter token: The new token.
+    func resetSystemSearch(token: String?) throws {
+        record("resetSystemSearch") {
+            systemSearchTokenValue = token
+            systemSearchListedIDs = []
+            systemSearchRemovedIDs = []
+        }
+    }
+
+    /// See `MailService.systemSearchBatch(limit:)`.
+    ///
+    /// - Returns: The first unlisted messages.
+    func systemSearchBatch(limit: UInt32) throws -> [SystemSearchMessage] {
+        try recordThrowing("systemSearchBatch") {
+            if let error = systemSearchBatchError {
+                systemSearchBatchError = nil
+                throw error
+            }
+            return Array(systemSearchMessages.filter { !systemSearchListedIDs.contains($0.id) }.prefix(Int(limit)))
+        }
+    }
+
+    /// See `MailService.markSystemSearchListed(messageIds:)`.
+    ///
+    /// - Parameter messageIds: The listed messages.
+    func markSystemSearchListed(messageIds: [UInt64]) throws {
+        record("markSystemSearchListed") { systemSearchListedIDs.formUnion(messageIds) }
+    }
+
+    /// See `MailService.systemSearchRemoved(limit:)`.
+    ///
+    /// - Returns: The first ids noted for removal.
+    func systemSearchRemoved(limit: UInt32) throws -> [UInt64] {
+        record("systemSearchRemoved") { Array(systemSearchRemovedIDs.prefix(Int(limit))) }
+    }
+
+    /// See `MailService.forgetSystemSearchRemoved(messageIds:)`.
+    ///
+    /// - Parameter messageIds: The dropped messages.
+    func forgetSystemSearchRemoved(messageIds: [UInt64]) throws {
+        record("forgetSystemSearchRemoved") { systemSearchRemovedIDs.removeAll { messageIds.contains($0) } }
     }
 }

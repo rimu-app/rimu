@@ -85,6 +85,8 @@ public struct SettingsView: View {
     @ViewBuilder
     private func pane(_ model: AppModel) -> some View {
         switch model.settings.pane {
+        case .general:
+            GeneralPane(model: model)
         case .accounts:
             AccountsPane(model: model)
         case .shortcuts:

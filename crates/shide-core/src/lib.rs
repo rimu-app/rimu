@@ -12,6 +12,7 @@ mod filters;
 mod outbox;
 mod read;
 mod reply;
+mod system_search;
 mod trackers;
 
 use std::path::Path;
@@ -33,6 +34,7 @@ pub use outbox::OutgoingView;
 pub use read::{DarkModeBody, MessageDetails, RemoteState, RenderedMessage};
 pub use shide_mime::OutgoingAttachment;
 pub use shide_mime::{AttachmentData, InlinePart};
+pub use system_search::SystemSearchDoc;
 
 /// Directory of the store inside the data directory.
 const STORE_DIR: &str = "store";

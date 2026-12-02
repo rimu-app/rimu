@@ -137,6 +137,7 @@ extension AppModel {
     /// counts, the loaded list window (rows keep their ids, so the selection
     /// and scroll position stay), the open conversation and those of the mail tabs.
     public func refreshLive() async {
+        spotlight.schedule()
         await sidebar.load()
         await list.reload()
         if let row = list.selectedRow {

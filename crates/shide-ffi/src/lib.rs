@@ -6,6 +6,7 @@
 
 mod error;
 mod logos;
+mod system_search;
 mod trackers;
 mod types;
 
@@ -29,6 +30,7 @@ use tokio::sync::Notify;
 
 pub use error::ShideError;
 pub use logos::{sender_logo_domain, SenderLogo, SenderLogoSource, SenderLogoState};
+pub use system_search::SystemSearchMessage;
 pub use trackers::{
     clean_link, BlockedTracker, CleanedLink, TrackerListFailure, TrackerListInfo, TrackerListRefresh, TrackerListSource,
 };

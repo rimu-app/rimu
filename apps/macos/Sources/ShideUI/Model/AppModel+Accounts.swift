@@ -137,7 +137,7 @@ extension AppModel {
     }
 
     /// Remove an account from this Mac: stop its live updates, delete its
-    /// local mail in the core, delete its secret from the Keychain, forget its
+    /// local mail in the core (and so in Spotlight), delete its secret from the Keychain, forget its
     /// preferences, close its mail tabs and reload the lists. The server is
     /// untouched. With no account left, the app shows its no-account state and
     /// opens onboarding.
@@ -155,6 +155,7 @@ extension AppModel {
         await push.stop(accountID)
         _ = try await Background.run { try service.removeAccount(accountId: accountID) }
         _ = try? await Background.run { try secrets.remove(for: email) }
+        spotlight.schedule()
         sync.forget(accountID)
         undo.forget(accountID: accountID)
         notificationSettings.forget(accountID)

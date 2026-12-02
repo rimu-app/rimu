@@ -1,4 +1,5 @@
 import AppKit
+import CoreSpotlight
 
 /// Makes the app a regular foreground app when started with `swift run`
 /// (no bundle), quits when its window closes, and lets open drafts save
@@ -8,6 +9,12 @@ public final class ShideAppDelegate: NSObject, NSApplicationDelegate {
     public static let quitTimeout: Duration = .seconds(3)
     /// Saves drafts and stops live updates before quitting; set once the core is open.
     @MainActor public static var prepareForQuit: (@MainActor () async -> Void)?
+    /// Opens a result picked in Spotlight, by its identifier; set once the core is open.
+    @MainActor public static var openSpotlightItem: (@MainActor (String) -> Void)? {
+        didSet { deliverPendingSpotlightItem() }
+    }
+    /// A result picked before the core was open (the pick launched the app).
+    @MainActor private static var pendingSpotlightItem: String?
     /// Whether a quit is already waiting for `prepareForQuit`.
     @MainActor private var isQuitting: Bool = false
     /// Whether `prepareForQuit` has finished, so the next quit goes through.
@@ -44,6 +51,48 @@ public final class ShideAppDelegate: NSObject, NSApplicationDelegate {
         NSApp.setActivationPolicy(.regular)
         NSApp.activate()
         Task { @MainActor in DevSnapshot.runIfRequested() }
+    }
+
+    /// A result picked in Spotlight: open its conversation (once the core is open).
+    ///
+    /// - Parameters:
+    ///   - application: The application.
+    ///   - userActivity: The activity; only Spotlight's "open this item" is handled.
+    ///   - restorationHandler: Unused.
+    /// - Returns: `true` when the activity was a picked Spotlight result.
+    public func application(
+        _ application: NSApplication,
+        continue userActivity: NSUserActivity,
+        restorationHandler: @escaping ([any NSUserActivityRestoring]) -> Void
+    ) -> Bool {
+        MainActor.assumeIsolated { Self.handle(userActivity) }
+    }
+
+    /// Route a picked Spotlight result to the app, or keep it until the core is open.
+    ///
+    /// - Parameter userActivity: The activity.
+    /// - Returns: `true` when it was a picked Spotlight result.
+    @MainActor
+    @discardableResult
+    public static func handle(_ userActivity: NSUserActivity) -> Bool {
+        guard userActivity.activityType == CSSearchableItemActionType,
+            let identifier = userActivity.userInfo?[CSSearchableItemActivityIdentifier] as? String
+        else {
+            return false
+        }
+        pendingSpotlightItem = identifier
+        deliverPendingSpotlightItem()
+        return true
+    }
+
+    /// Hand the kept Spotlight result to the app, if it is ready.
+    @MainActor
+    private static func deliverPendingSpotlightItem() {
+        guard let open = openSpotlightItem, let identifier = pendingSpotlightItem else {
+            return
+        }
+        pendingSpotlightItem = nil
+        open(identifier)
     }
 
     /// Remove the attachments written for Quick Look and Open this session.

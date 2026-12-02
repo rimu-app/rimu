@@ -3,6 +3,8 @@ import Observation
 
 /// A pane of the Settings window, in sidebar order.
 public enum SettingsPane: CaseIterable, Hashable, Sendable {
+    /// General: mail in Spotlight.
+    case general
     /// Accounts: the list and the selected account's details.
     case accounts
     /// Shortcuts: the key table.
@@ -17,6 +19,7 @@ public enum SettingsPane: CaseIterable, Hashable, Sendable {
     /// The sidebar label and pane title.
     public var title: String {
         switch self {
+        case .general: return "General"
         case .accounts: return "Accounts"
         case .shortcuts: return "Shortcuts"
         case .appearance: return "Appearance"
@@ -28,6 +31,7 @@ public enum SettingsPane: CaseIterable, Hashable, Sendable {
     /// The sidebar icon.
     public var icon: Icon {
         switch self {
+        case .general: return .settings
         case .accounts: return .mail
         case .shortcuts: return .keyboard
         case .appearance: return .sun

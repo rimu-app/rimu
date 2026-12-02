@@ -122,6 +122,8 @@ SQLite holds metadata only; bodies stay in the raw files.
   "Tracker list".
 - `message.indexed` and `message.embedded` mark what the search indexes have
   already taken in, so indexing resumes after a crash.
+- `message.system_search`, `system_search_removed` and `system_search`: the
+  books of the feed into the operating system's search. See "System search".
 - A message whose last copy was expunged is deleted only at the end of a sync
   pass (`purge_orphans`), so a move seen as "expunge here, appear there" never
   re-downloads or re-indexes.
@@ -168,6 +170,41 @@ write transaction returns a change set that becomes a UI change event.
   smallest: always one of the searched terms.
   Results return the (typed, used) pairs in query order; a quoted word is
   searched literally and never corrected.
+
+## System search
+
+Mail is also listed in the operating system's search: Spotlight on macOS
+(Core Spotlight). The core does not know the system's API. It keeps the
+books and hands out work; the app moves messages into the system's index.
+
+- What is listed: what a conversation shows. A message with a copy outside
+  Trash and Junk that is not a draft (`hidden_from_threads`). Per message:
+  subject, senders, `To` and `Cc` recipients, date, the account's address,
+  the list preview and the body as plain text (the parser's cap, 100,000
+  characters). Attachment text is not listed.
+- Books (`crates/shide-store/src/system_search.rs`): `message.system_search`
+  is 1 once the app reported the message as handed over. `system_search_removed`
+  holds ids the system must drop: a message deleted by `purge_orphans` (a
+  server deletion or a removed account) while it was listed, and a listed
+  message that became hidden (moved to Trash or Junk), which is noted and
+  unmarked by `withdraw_hidden_from_system_search`. A message restored from
+  Trash waits again on its own.
+- The feed across the bridge: `systemSearchBatch(limit)` returns the next
+  waiting messages, newest date first, read from their raw files (a message
+  whose file cannot be read is returned with the store's subject, sender and
+  preview, so the queue always drains); `markSystemSearchListed(ids)` after
+  the system took them (an id deleted meanwhile gets a removal note instead);
+  `systemSearchRemoved(limit)` and `forgetSystemSearchRemoved(ids)` for
+  removals. Every step can be repeated after a crash.
+- Token: the one-row table `system_search` holds a token the app also stores
+  inside the system's index (Core Spotlight's client state). When they
+  differ (the system's index was lost, the data directory was replaced or
+  wiped), the app empties the index and calls `resetSystemSearch(token)`,
+  which clears the books so everything is fed again. Switching the feature
+  off empties the index and resets with no token.
+- Opening a result: the system hands back the item's identifier,
+  `message/<id>`; `messageRow(id)` gives the row to open, or nothing for a
+  message that is gone.
 
 ## Sync
 

@@ -1,3 +1,4 @@
+import CoreSpotlight
 import SwiftUI
 
 /// The window's root: a progress state while the core opens, then the main window.
@@ -31,6 +32,10 @@ public struct RootView: View {
         .tint(Palette.accent)
         .task {
             await launcher.launch()
+        }
+        // A result picked in Spotlight reaches SwiftUI scenes first.
+        .onContinueUserActivity(CSSearchableItemActionType) { activity in
+            ShideAppDelegate.handle(activity)
         }
     }
 }

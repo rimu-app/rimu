@@ -559,4 +559,53 @@ public final class ShideMailService: MailService {
     public func inboxMessagesAfter(accountId: Int64, afterMessageId: UInt64, limit: UInt32) throws -> [MessageRow] {
         try core.inboxMessagesAfter(accountId: accountId, afterMessageId: afterMessageId, limit: limit)
     }
+
+    /// Forwards to `Shide.messageRow(messageId:)`.
+    ///
+    /// - Returns: The row, or `nil` when the message is gone.
+    public func messageRow(messageId: UInt64) throws -> MessageRow? {
+        try core.messageRow(messageId: messageId)
+    }
+
+    /// Forwards to `Shide.systemSearchToken()`.
+    ///
+    /// - Returns: The token, if any.
+    public func systemSearchToken() throws -> String? {
+        try core.systemSearchToken()
+    }
+
+    /// Forwards to `Shide.resetSystemSearch(token:)`.
+    ///
+    /// - Parameter token: The new token, or `nil` when the feed is off.
+    public func resetSystemSearch(token: String?) throws {
+        try core.resetSystemSearch(token: token)
+    }
+
+    /// Forwards to `Shide.systemSearchBatch(limit:)`.
+    ///
+    /// - Returns: The next messages to index.
+    public func systemSearchBatch(limit: UInt32) throws -> [SystemSearchMessage] {
+        try core.systemSearchBatch(limit: limit)
+    }
+
+    /// Forwards to `Shide.markSystemSearchListed(messageIds:)`.
+    ///
+    /// - Parameter messageIds: The indexed messages.
+    public func markSystemSearchListed(messageIds: [UInt64]) throws {
+        try core.markSystemSearchListed(messageIds: messageIds)
+    }
+
+    /// Forwards to `Shide.systemSearchRemoved(limit:)`.
+    ///
+    /// - Returns: The next ids to drop.
+    public func systemSearchRemoved(limit: UInt32) throws -> [UInt64] {
+        try core.systemSearchRemoved(limit: limit)
+    }
+
+    /// Forwards to `Shide.forgetSystemSearchRemoved(messageIds:)`.
+    ///
+    /// - Parameter messageIds: The dropped messages.
+    public func forgetSystemSearchRemoved(messageIds: [UInt64]) throws {
+        try core.forgetSystemSearchRemoved(messageIds: messageIds)
+    }
 }

@@ -206,9 +206,12 @@ they stopped.
 ### Settings
 
 Settings (`⌘,`, a 900x620 window after the Figma "Settings" frames) has a
-sidebar of panes: Accounts (selected first), Shortcuts, Appearance,
+sidebar of panes: General, Accounts (selected first), Shortcuts, Appearance,
 Notifications and Remote content.
 
+- General (Figma 241:36549; rows 36 high, 20 apart): "Show mail in
+  Spotlight" (on by default, the `general.showsMailInSpotlight` preference;
+  see Spotlight).
 - Accounts: one row per account (name, "<email> · Gmail · OAuth" /
   "· Gmail · app password" / "· IMAP · app password", and its sync status:
   "Sign-in expired" or "Sync failed" in red, else "Syncing…", "Offline",
@@ -275,6 +278,41 @@ failed, in memory, to photograph the danger caption.
 so under `swift run` notifications are off (a no-op poster); the dock badge
 works either way. The packaged app (bundle id `app.shide.mail`) gets the
 system notifications.
+
+### Spotlight
+
+Stored mail is listed in Spotlight (Core Spotlight, index `mail`, one item
+`message/<id>` per message, type e-mail message): subject, sender,
+recipients, date, account and the message text. Mail only in Trash or Junk
+and drafts are left out. Picking a result opens its conversation in a mail
+tab with that message expanded (the tab that already shows it comes
+forward); a result whose message is gone shows "That message is no longer
+in Shide.".
+
+`SpotlightCoordinator` runs a pass at launch and after every refresh (a
+sync, live mail, an action, an account removal): it drops what the core
+notes for removal, then feeds waiting mail newest first, 100 messages a
+batch, at utility priority. Existing mail is backfilled the same way after
+the first launch with this feature, in the background; a quit just pauses
+it. Entries follow the mail: moving a conversation to Trash or Junk,
+deleting it on the server or removing its account removes them, and undoing
+a move to Trash lists it again. Turning "Show mail in Spotlight" off
+(Settings › General) removes every entry at once; turning it on feeds
+everything again. The core side is "System search" in
+`docs/architecture.md`.
+
+Core Spotlight keys entries by bundle identifier, so they survive rebuilds
+and re-signing of the app (checked with ad-hoc signatures). The index also
+stores a token shared with the data directory: if the two differ (the
+Spotlight index was reset, the data directory wiped or replaced), the app
+empties its Spotlight entries and feeds everything again, so no entry
+points at a message from another store.
+
+Only the packaged app (it has a bundle identifier) on its own data
+directory feeds Spotlight. `swift run` never does, and neither does a run
+with `SHIDE_DATA` set (snapshot runs on copies), unless `SHIDE_SPOTLIGHT=1`
+is set too; that run then replaces the entries of whatever bundle it runs
+in.
 
 ### Themes
 
@@ -368,9 +406,9 @@ collapsed message from you in its place.
 | `Sources/shide_ffiFFI`, `Sources/ShideCore` | Generated UniFFI bindings (git-ignored; `./build-core.sh`) |
 | `Sources/Shide/ShideApp.swift` | The `@main` app: the main window (hidden title bar), one compose window per draft (`WindowGroup(for: UUID.self)`), menu commands |
 | `Sources/ShideUI/App` | Launch (open the core), root view, main window layout, key monitor, window reader, traffic-light placement, menu commands, app delegate, `DevSnapshot` |
-| `Sources/ShideUI/Model` | Themes: `ThemeToken` and `BuiltInThemeData` (generated), `ThemeColor`, `Theme` (+ `ColorSet`, `ThemeResolution`), `BuiltInThemes`, `ThemeFile`, `ThemeLibrary`, `ThemeStyle`, `AppModel+Themes`; `MailService` (the bridge behind a protocol) and `ShideMailService`; `@MainActor @Observable` models: `AppModel` (+ `AppModel+Compose`, `AppModel+Attachments`), `SidebarModel` (+ `AccountExpansionStore`), `MessageListModel`, `ReaderModel` (+ `RemoteContentNote`), `TabsModel` and `MailTab` (+ `AppModel+Tabs`), `UndoModel`, `SyncCoordinator`, `OutboxModel`, `ComposeCenter`, `ComposeModel` (+ `ComposeModel+Drafts`, `ComposeModel+Attachments`), `RecipientSuggester`, `OnboardingModel` (+ `OnboardingModel+Google`), `PaletteModel`, `PushCoordinator`, `SyncProgress`, `NewMailNotifier`, `NotificationSettings`, `BadgeController` (+ `AppModel+Live`, `AppModel+Palette`, `AppModel+Notifications`); `AppEnvironment`, `MailNotifications`, `CoreEventRelay`, `Deadline`, `ComposeDraft`, `InlineImages`, `SenderLogoStore`, `LogoDecoder`, `AvatarInitials`, `AddressList`, `RecipientTokens`, `AttachmentSession`, `AttachmentDragItem`, `RiskyFileTypes`, `SecretStore`, `SystemKeychain`, `DataDirectory`, `SyncStatus`, `MailCommand`, `KeyboardMap`, `MailboxOrdering` |
+| `Sources/ShideUI/Model` | Themes: `ThemeToken` and `BuiltInThemeData` (generated), `ThemeColor`, `Theme` (+ `ColorSet`, `ThemeResolution`), `BuiltInThemes`, `ThemeFile`, `ThemeLibrary`, `ThemeStyle`, `AppModel+Themes`; `MailService` (the bridge behind a protocol) and `ShideMailService`; `@MainActor @Observable` models: `AppModel` (+ `AppModel+Compose`, `AppModel+Attachments`), `SidebarModel` (+ `AccountExpansionStore`), `MessageListModel`, `ReaderModel` (+ `RemoteContentNote`), `TabsModel` and `MailTab` (+ `AppModel+Tabs`), `UndoModel`, `SyncCoordinator`, `OutboxModel`, `ComposeCenter`, `ComposeModel` (+ `ComposeModel+Drafts`, `ComposeModel+Attachments`), `RecipientSuggester`, `OnboardingModel` (+ `OnboardingModel+Google`), `PaletteModel`, `PushCoordinator`, `SyncProgress`, `NewMailNotifier`, `NotificationSettings`, `BadgeController` (+ `AppModel+Live`, `AppModel+Palette`, `AppModel+Notifications`); `AppEnvironment`, `MailNotifications`, `CoreEventRelay`, `Deadline`, `ComposeDraft`, `InlineImages`, `SenderLogoStore`, `LogoDecoder`, `GeneralSettings`, `SpotlightCoordinator` and `SystemSearchIndex` (+ `AppModel+Spotlight`; the Core Spotlight side is `App/SpotlightIndex`), `AvatarInitials`, `AddressList`, `RecipientTokens`, `AttachmentSession`, `AttachmentDragItem`, `RiskyFileTypes`, `SecretStore`, `SystemKeychain`, `DataDirectory`, `SyncStatus`, `MailCommand`, `KeyboardMap`, `MailboxOrdering` |
 | `Sources/ShideUI/Views` | Sidebar (account rows, items, section headers, status line), toolbar and search field, tab bar, message list and rows, sender avatars (`SenderAvatar`), reading pane, also used by mail tabs (thread header, From row, recipients, attachments, quick reply), undo bar, keycaps, icon buttons, empty states |
-| `Sources/ShideUI/Settings` | The Settings window: shell (pane sidebar, panel), Accounts, Shortcuts, Appearance and Notifications panes, settings rows |
+| `Sources/ShideUI/Settings` | The Settings window: shell (pane sidebar, panel), General, Accounts, Shortcuts, Appearance and Notifications panes, settings rows |
 | `Sources/ShideUI/Onboarding` | The Add Account window: welcome screen, account and server form, checks box |
 | `Sources/ShideUI/Compose` | The compose window: title bar, fields with recipient chips and suggestions, Markdown editor (`NSTextView`, image paste, reference tokens), preview pane, attachment row, bottom bar, Zen view, compose key monitor, window handle |
 | `Sources/ShideUI/Web` | The message web view's security: `shide-cid` scheme handler, navigation policy and guard, locked-down configuration, link cleaner, the isolated-world link hover script |

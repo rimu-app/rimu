@@ -238,20 +238,29 @@ impl Store {
 
     /// Delete every message that no longer has a copy in any mailbox.
     ///
-    /// Removes the rows, empty threads and the raw files. Returns the ids of
-    /// the deleted messages, which the caller must also remove from the
-    /// search indexes.
+    /// Removes the rows, empty threads and the raw files. A deleted message
+    /// that is in the system's search index gets a removal note (see
+    /// [`Store::system_search_removed`]). Returns the ids of the deleted
+    /// messages, which the caller must also remove from the search indexes.
     pub fn purge_orphans(&self) -> Result<Vec<DocId>> {
         let orphans: Vec<(i64, Vec<u8>, i64)> = self.write(|tx| {
             let mut stmt = tx.prepare(
                 "DELETE FROM message
                  WHERE NOT EXISTS (SELECT 1 FROM mailbox_message mm WHERE mm.message_id = message.id)
-                 RETURNING id, content_hash, account_id",
+                 RETURNING id, content_hash, account_id, system_search",
             )?;
-            let rows = stmt
-                .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
+            let deleted: Vec<(i64, Vec<u8>, i64, bool)> = stmt
+                .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)))?
                 .collect::<rusqlite::Result<Vec<_>>>()?;
             drop(stmt);
+            let mut note = tx.prepare("INSERT OR IGNORE INTO system_search_removed (message_id) VALUES (?1)")?;
+            for (id, _, _, listed) in &deleted {
+                if *listed {
+                    note.execute([id])?;
+                }
+            }
+            drop(note);
+            let rows = deleted.into_iter().map(|(id, hash, account, _)| (id, hash, account)).collect();
             tx.execute(
                 "DELETE FROM thread_ref WHERE thread_id IN
                      (SELECT id FROM thread WHERE NOT EXISTS (SELECT 1 FROM message m WHERE m.thread_id = thread.id))",

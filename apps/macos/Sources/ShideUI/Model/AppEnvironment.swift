@@ -17,6 +17,8 @@ public struct AppEnvironment {
     public let activateApp: @MainActor () -> Void
     /// Opens the Google sign-in page in the browser.
     public let urlOpener: UrlOpener
+    /// The system's search index (Spotlight); `nil` when this process leaves it alone.
+    public let systemSearch: SystemSearchIndex?
 
     /// The clock (new-mail notifications skip mail older than a day).
     public let now: @MainActor () -> Date
@@ -30,6 +32,7 @@ public struct AppEnvironment {
     ///   - isAppActive: Whether the app is frontmost.
     ///   - activateApp: Brings the app forward.
     ///   - urlOpener: Opens the Google sign-in page.
+    ///   - systemSearch: The system's search index, or `nil` for none.
     ///   - now: The clock.
     public init(
         preferences: PreferenceStore,
@@ -38,10 +41,12 @@ public struct AppEnvironment {
         isAppActive: @escaping @MainActor () -> Bool,
         activateApp: @escaping @MainActor () -> Void,
         urlOpener: UrlOpener = NoURLOpener(),
+        systemSearch: SystemSearchIndex? = nil,
         now: @escaping @MainActor () -> Date = { Date() }
     ) {
         self.now = now
         self.urlOpener = urlOpener
+        self.systemSearch = systemSearch
         self.preferences = preferences
         self.dock = dock
         self.notifications = notifications
@@ -49,7 +54,7 @@ public struct AppEnvironment {
         self.activateApp = activateApp
     }
 
-    /// Nothing real: preferences in memory, no dock, no notifications (tests).
+    /// Nothing real: preferences in memory, no dock, no notifications, no Spotlight (tests).
     public static func inert() -> AppEnvironment {
         AppEnvironment(
             preferences: MemoryPreferences(),
@@ -61,7 +66,8 @@ public struct AppEnvironment {
     }
 
     /// The app's: `UserDefaults`, the dock tile, system notifications when
-    /// the process has a bundle (else none), `NSApp` activation.
+    /// the process has a bundle (else none), `NSApp` activation, Spotlight
+    /// for the packaged app on its own data directory.
     public static func live() -> AppEnvironment {
         AppEnvironment(
             preferences: UserDefaults.standard,
@@ -69,7 +75,8 @@ public struct AppEnvironment {
             notifications: NotificationPosterFactory.make(),
             isAppActive: { NSApp.isActive },
             activateApp: { NSApp.activate() },
-            urlOpener: BrowserURLOpener()
+            urlOpener: BrowserURLOpener(),
+            systemSearch: SpotlightIndex.makeIfWanted()
         )
     }
 }

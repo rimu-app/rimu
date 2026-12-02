@@ -29,7 +29,7 @@ can read, search and triage mail but cannot compose yet.
 | `shide-core` | Facade: ingest, index, keyword and semantic search, actions, sending | working |
 | `shide-cli` | Headless `shide` binary: accounts, sync, search | working |
 | `shide-ffi` | Swift bindings (UniFFI) | working |
-| `apps/macos` | SwiftUI app: three panes, search, reading, shortcuts, undo, sync ([README](apps/macos/README.md)) | first version |
+| `apps/macos` | SwiftUI app: three panes, search, reading, shortcuts, undo, sync, mail in Spotlight ([README](apps/macos/README.md)) | first version |
 
 ## Getting started
 

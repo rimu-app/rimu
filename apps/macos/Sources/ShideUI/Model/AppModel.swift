@@ -77,6 +77,10 @@ public final class AppModel {
     public let settings: SettingsModel
     /// Privacy preferences (automatic tracker list updates).
     public let privacy: PrivacySettings
+    /// General preferences (mail in Spotlight).
+    public let general: GeneralSettings
+    /// Keeps Spotlight in step with the stored mail.
+    @ObservationIgnored public let spotlight: SpotlightCoordinator
     /// The senders whose remote content always loads (Settings › Remote content).
     public let remoteSenders: RemoteSendersModel
     /// The dock badge.
@@ -224,6 +228,9 @@ public final class AppModel {
         self.logos = SenderLogoStore(service: service, isEnabled: { appearance.showsSenderAvatars })
         self.settings = SettingsModel()
         self.privacy = PrivacySettings(store: environment.preferences)
+        let general: GeneralSettings = GeneralSettings(store: environment.preferences)
+        self.general = general
+        self.spotlight = SpotlightCoordinator(service: service, index: environment.systemSearch, settings: general)
         self.remoteSenders = RemoteSendersModel(service: service)
         self.badge = BadgeController(dock: environment.dock)
         self.suggestionDebounce = suggestionDebounce
@@ -285,6 +292,7 @@ public final class AppModel {
         await loadInitialState()
         startTrackerListSchedule()
         await prepareLiveMail()
+        spotlight.schedule()
         // Queued mail and actions go out at once, even while a long first download runs.
         deliverAll()
         sync.startSchedule(every: Self.syncInterval) { [weak self] in
@@ -986,6 +994,7 @@ public final class AppModel {
 
     /// Reload the sidebar counts and the visible list, keeping the selection.
     func refreshAfterChange() async {
+        spotlight.schedule()
         await sidebar.load()
         await list.reload()
         if let row = list.selectedRow {

@@ -65,6 +65,9 @@ public final class AppLauncher {
             ShideAppDelegate.prepareForQuit = { [weak model] in
                 _ = await model?.prepareForQuit(timeout: ShideAppDelegate.quitTimeout)
             }
+            ShideAppDelegate.openSpotlightItem = { [weak model] identifier in
+                Task { await model?.openSpotlightItem(identifier) }
+            }
             await model.start()
         } catch {
             state = .failed("Could not open \(directory.url.path): \(ErrorText.describe(error))")

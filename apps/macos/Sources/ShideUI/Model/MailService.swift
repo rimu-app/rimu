@@ -618,4 +618,52 @@ public protocol MailService: AnyObject, Sendable {
     /// - Returns: The servers, or `nil` when it has no IMAP server configured.
     /// - Throws: `ShideError` when the store fails.
     func accountServers(accountId: Int64) throws -> ServerInfo?
+
+    /// One message as a list row, to open it from outside a list (a result
+    /// picked in Spotlight).
+    ///
+    /// - Parameter messageId: The message.
+    /// - Returns: The row with the mailbox to act on, or `nil` when it is no longer stored.
+    /// - Throws: `ShideError` when the store fails.
+    func messageRow(messageId: UInt64) throws -> MessageRow?
+
+    /// The token of the system search index this store feeds (Spotlight).
+    ///
+    /// - Returns: The token, or `nil` when the store feeds no index.
+    /// - Throws: `ShideError` when the store fails.
+    func systemSearchToken() throws -> String?
+
+    /// Start the system search feed over after the index was emptied.
+    ///
+    /// - Parameter token: The token of the index fed from now on, or `nil` when the feed is off.
+    /// - Throws: `ShideError` when the store fails.
+    func resetSystemSearch(token: String?) throws
+
+    /// The next messages to hand to the system search index, newest first
+    /// (never mail only in Trash or Junk, nor drafts).
+    ///
+    /// - Parameter limit: The most messages to return.
+    /// - Returns: The messages; empty when nothing waits.
+    /// - Throws: `ShideError` when the store fails.
+    func systemSearchBatch(limit: UInt32) throws -> [SystemSearchMessage]
+
+    /// Record that the system search index took messages in.
+    ///
+    /// - Parameter messageIds: The ids of a batch from `systemSearchBatch`.
+    /// - Throws: `ShideError` when the store fails.
+    func markSystemSearchListed(messageIds: [UInt64]) throws
+
+    /// The next messages the system search index must drop: deleted mail,
+    /// mail of a removed account, mail now only in Trash, Junk or Drafts.
+    ///
+    /// - Parameter limit: The most ids to return.
+    /// - Returns: The ids; empty when the index is up to date.
+    /// - Throws: `ShideError` when the store fails.
+    func systemSearchRemoved(limit: UInt32) throws -> [UInt64]
+
+    /// Record that the system search index dropped messages.
+    ///
+    /// - Parameter messageIds: The ids returned by `systemSearchRemoved`.
+    /// - Throws: `ShideError` when the store fails.
+    func forgetSystemSearchRemoved(messageIds: [UInt64]) throws
 }

@@ -756,3 +756,42 @@ fn a_rendered_body_says_how_it_is_shown_in_dark_appearance() {
         DarkModeBody::FollowsApp
     );
 }
+
+#[test]
+fn system_search_feed_hands_out_visible_mail_and_follows_trash_and_deletion() {
+    let (_dir, core, inbox, ..) = fixture();
+    assert_eq!(core.system_search_token().unwrap(), None);
+    core.reset_system_search(Some("t1")).unwrap();
+    assert_eq!(core.system_search_token().unwrap().as_deref(), Some("t1"));
+
+    let docs = core.system_search_batch(10).unwrap();
+    let mut subjects: Vec<&str> = docs.iter().map(|d| d.subject.as_str()).collect();
+    subjects.sort_unstable();
+    assert_eq!(subjects, vec!["Invoice for November", "Lunch", "Old invoice"], "the Trash-only message is left out");
+    let invoice = docs.iter().find(|d| d.subject == "Invoice for November").unwrap();
+    assert_eq!(invoice.account, "me@example.com");
+    assert_eq!(invoice.from[0].email.as_deref(), Some("anna@example.com"));
+    assert_eq!(invoice.from[0].name.as_deref(), Some("Anna"));
+    assert_eq!(invoice.recipients[0].email.as_deref(), Some("me@example.com"));
+    assert!(invoice.text.contains("Please pay the invoice."));
+    assert!(invoice.date.is_some());
+
+    let ids: Vec<u64> = docs.iter().map(|d| d.doc_id).collect();
+    core.mark_system_search_listed(&ids).unwrap();
+    assert!(core.system_search_batch(10).unwrap().is_empty());
+    assert!(core.system_search_removed(10).unwrap().is_empty());
+
+    // Trashing withdraws the message; undoing the move queues it again.
+    let action = core.move_to_role(inbox, invoice.doc_id, MailboxRole::Trash, DEFAULT_UNDO_WINDOW).unwrap();
+    assert_eq!(core.system_search_removed(10).unwrap(), vec![invoice.doc_id]);
+    core.forget_system_search_removed(&[invoice.doc_id]).unwrap();
+    assert!(core.system_search_batch(10).unwrap().is_empty());
+    assert!(core.undo(action).unwrap());
+    assert_eq!(core.system_search_batch(10).unwrap().len(), 1);
+
+    // Deleting on the server leaves a removal note for a listed message.
+    let lunch = docs.iter().find(|d| d.subject == "Lunch").unwrap().doc_id;
+    core.store().remove_copy(inbox, 2).unwrap();
+    assert_eq!(core.purge_deleted().unwrap(), vec![lunch]);
+    assert_eq!(core.system_search_removed(10).unwrap(), vec![lunch]);
+}
