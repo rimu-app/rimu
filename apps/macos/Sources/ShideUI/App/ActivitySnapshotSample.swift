@@ -49,8 +49,8 @@ public enum ActivitySnapshotSample {
     }
 
     /// Fill the log for a state. The frame's Personal and Work accounts are
-    /// the first and second accounts (their dot colours match); OSS has no
-    /// account here, so its rows show no dot.
+    /// the first and second accounts (their icons match); OSS has no
+    /// account here, so its rows show no icon.
     ///
     /// - Parameters:
     ///   - state: The frame to reproduce.

@@ -5,7 +5,7 @@ import SwiftUI
 /// command palette's place and style: a 560 pt card (radius 12, bg/elevated,
 /// border/subtle, Popover shadow) over a bg/overlay scrim. An input row
 /// (icon/folder, "Move N conversations to…" in 17 pt, the esc keycap), the
-/// account's header (dot and name, Section style) over Palette rows for its
+/// account's header (icon and name, Section style) over Palette rows for its
 /// destinations, and a footer ("↑↓" move, "Enter" move here). Typing
 /// filters; Up/Down move, Enter or a click moves, Esc or a click outside closes.
 struct MovePickerView: View {
@@ -73,7 +73,7 @@ struct MovePickerView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     HStack(spacing: 6) {
-                        AccountDot(index: picker.accountIndex)
+                        AccountIconView(index: picker.accountIndex)
                         Text(picker.accountName.uppercased())
                             .font(Typography.section)
                             .tracking(Typography.sectionTracking)

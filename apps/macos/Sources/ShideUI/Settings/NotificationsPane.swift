@@ -3,7 +3,7 @@ import ShideCore
 import SwiftUI
 
 /// The Notifications pane (Figma 121:9338): "Message previews" and "Unread
-/// count in the dock", a divider, "ACCOUNTS", then one row per account (dot,
+/// count in the dock", a divider, "ACCOUNTS", then one row per account (icon,
 /// name, toggle). When the system does not allow Shide's notifications, an
 /// Info banner says so above the rows, with "Open" for System Settings.
 struct NotificationsPane: View {
@@ -61,12 +61,12 @@ struct NotificationsPane: View {
 }
 
 /// A plain toggle row (Figma Notifications rows): padding 4 vertically, 10
-/// apart; an optional account dot, the title (Body, text/primary, filling)
+/// apart; an optional account icon, the title (Body, text/primary, filling)
 /// and the toggle.
 struct ToggleRow: View {
     /// The title.
     let title: String
-    /// The account's position for its dot, if the row is an account.
+    /// The account's position for its icon, if the row is an account.
     var dotIndex: Int?
     /// The value.
     @Binding var isOn: Bool
@@ -75,7 +75,7 @@ struct ToggleRow: View {
     var body: some View {
         HStack(spacing: 10) {
             if let dotIndex {
-                AccountDot(index: dotIndex)
+                AccountIconView(index: dotIndex)
             }
             Text(title)
                 .font(Typography.body)

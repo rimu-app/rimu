@@ -72,7 +72,14 @@ public final class SidebarModel {
     /// The smart mailboxes, in sidebar order.
     public private(set) var smart: [SmartMailboxInfo] = []
     /// Accounts with their ordered mailboxes.
-    public private(set) var sections: [AccountSection] = []
+    public private(set) var sections: [AccountSection] = [] {
+        didSet {
+            let ids: [Int64] = sections.map(\.account.id)
+            if ids != oldValue.map(\.account.id) || icons.order != ids {
+                icons.sync(accounts: ids)
+            }
+        }
+    }
     /// The selected row.
     public private(set) var selection: SidebarSelection?
     /// True once the first load finished (successfully or not).
@@ -92,6 +99,8 @@ public final class SidebarModel {
     @ObservationIgnored var onLoaded: (@MainActor ([SmartMailboxInfo]) -> Void)?
     /// Where the expanded accounts are remembered.
     @ObservationIgnored private let expansion: AccountExpansionStore
+    /// Every account's icon; told the accounts in order after each load.
+    @ObservationIgnored private let icons: AccountIconStore
     /// Where the open lists and parent labels are remembered.
     @ObservationIgnored private let folderStore: SidebarFolderStore
     /// The load reading the store now, if any.
@@ -109,12 +118,15 @@ public final class SidebarModel {
     ///   - service: The mail core.
     ///   - expansion: Where expanded accounts are remembered (memory by default).
     ///   - folders: Where open lists and parent labels are remembered (memory by default).
+    ///   - icons: Every account's icon (the app's by default).
     public init(
         service: MailService,
         expansion: AccountExpansionStore = AccountExpansionStore(preferences: MemoryPreferences()),
-        folders: SidebarFolderStore = SidebarFolderStore(preferences: MemoryPreferences())
+        folders: SidebarFolderStore = SidebarFolderStore(preferences: MemoryPreferences()),
+        icons: AccountIconStore = .shared
     ) {
         self.service = service
+        self.icons = icons
         self.expansion = expansion
         self.folderStore = folders
         self.expandedAccounts = expansion.load()

@@ -2,14 +2,14 @@ import SwiftUI
 
 /// The Figma "Activity row" (137:225): 30 high, padding 6/12, 10 apart,
 /// radius 8. The time (Caption, text/tertiary, 52 wide), a 14 pt status
-/// icon, the account dot (none for an entry of no account), the text (Body, one line, truncating) and the
+/// icon, the account icon (none for an entry of no account), the text (Body, one line, truncating) and the
 /// result on the right (Caption, text/tertiary). An error's text is
 /// status/danger and its right-hand side is the "Details" link (text/accent),
 /// "Hide" while the details are open, when the row gets bg/hover.
 struct ActivityRowView: View {
     /// The entry.
     let entry: ActivityEntry
-    /// The account's sidebar position for its dot; `nil` leaves the slot empty.
+    /// The account's sidebar position for its icon; `nil` leaves the slot empty.
     let dotIndex: Int?
     /// Whether the details are open.
     let isExpanded: Bool
@@ -41,13 +41,13 @@ struct ActivityRowView: View {
         .background(isExpanded ? Palette.hover : Color.clear, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
     }
 
-    /// The account dot, an empty 16 pt slot for an account no longer there,
+    /// The account icon, an empty 16 pt slot for an account no longer there,
     /// or nothing for an entry that belongs to no account (tracker list
     /// updates, Figma 201:24178: the text follows the icon 10 after it).
     @ViewBuilder
     private var dot: some View {
         if let dotIndex {
-            AccountDot(index: dotIndex)
+            AccountIconView(index: dotIndex)
         } else if entry.accountID != nil {
             Color.clear.frame(width: 16, height: 16)
         }

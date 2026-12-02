@@ -97,13 +97,13 @@ struct AccountList: View {
     }
 }
 
-/// An account row: 53 high, padding 10/14/10/12, 10 apart; the account dot,
+/// An account row: 53 high, padding 10/14/10/12, 10 apart; the account icon,
 /// the name (Body Medium) over the subtitle (Caption, text/tertiary), and the
 /// status (Caption, text/tertiary, or status/danger). Selected: bg/selected.
 struct AccountRow: View {
     /// The account.
     let account: AccountInfo
-    /// Its sidebar position (the dot colour).
+    /// Its sidebar position (picks its icon).
     let index: Int
     /// The status, if any.
     let status: AccountStatus?
@@ -116,7 +116,7 @@ struct AccountRow: View {
     var body: some View {
         Button(action: onSelect) {
             HStack(spacing: 10) {
-                AccountDot(index: index)
+                AccountIconView(index: index)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(AccountText.name(of: account))
                         .font(Typography.bodyMedium)
@@ -148,7 +148,7 @@ struct AccountRow: View {
 }
 
 /// The selected account's details, 12 apart (Figma 16:1629, 147:14892): the
-/// name as a header, Display name and Email, the Addresses block, the signature, then Sign in again and
+/// name as a header, Display name and Email, the Icon picker, the Addresses block, the signature, then Sign in again and
 /// Remove account…. Notifications per account live in the Notifications pane.
 struct AccountDetails: View {
     /// The window model.
@@ -184,6 +184,7 @@ struct AccountDetails: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
+            AccountIconField(accountID: editor.accountID)
             if let account = model.sidebar.accounts.first(where: { $0.id == editor.accountID }) {
                 AddressesBlock(model: model, account: account)
             }

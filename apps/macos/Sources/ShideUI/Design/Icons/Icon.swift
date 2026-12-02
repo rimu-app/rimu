@@ -92,6 +92,30 @@ public enum Icon: String, CaseIterable, Sendable {
     case markdown = "markdown"
     /// `icon/arrow-left`.
     case arrowLeft = "arrow-left"
+    /// `icon/briefcase`.
+    case briefcase = "briefcase"
+    /// `icon/home`.
+    case home = "home"
+    /// `icon/building`.
+    case building = "building"
+    /// `icon/cap`.
+    case cap = "cap"
+    /// `icon/code`.
+    case code = "code"
+    /// `icon/book`.
+    case book = "book"
+    /// `icon/heart`.
+    case heart = "heart"
+    /// `icon/globe`.
+    case globe = "globe"
+    /// `icon/cart`.
+    case cart = "cart"
+    /// `icon/bank`.
+    case bank = "bank"
+    /// `icon/flag`.
+    case flag = "flag"
+    /// `icon/bolt`.
+    case bolt = "bolt"
 
     /// The icon's vectors in the 16x16 box: the optional tinted facet and the stroked lines.
     public var geometry: IconGeometry {
@@ -315,6 +339,66 @@ public enum Icon: String, CaseIterable, Sendable {
             return IconGeometry(
                 facet: nil,
                 lines: IconLayer(x: 2.5, y: 3, paths: ["M 5 0 L 0 5 M 0 5 L 5 10 M 0 5 L 11 5"])
+            )
+        case .briefcase:
+            return IconGeometry(
+                facet: IconLayer(x: 2, y: 5.5, paths: ["M 0 0 L 12 0 L 12 3.5 L 0 3.5 L 0 0 Z"]),
+                lines: IconLayer(x: 2, y: 3.5, paths: ["M 0 2 L 12 2 L 12 9.5 L 0 9.5 L 0 2 Z M 0 5.5 L 12 5.5", "M 4 2 L 4 0 L 8 0 L 8 2"])
+            )
+        case .home:
+            return IconGeometry(
+                facet: IconLayer(x: 2, y: 2.5, paths: ["M 0 5.5 L 6 0 L 12 5.5 L 0 5.5 Z"]),
+                lines: IconLayer(x: 2, y: 2.5, paths: ["M 4.75 11 L 4.75 7.5 L 7.25 7.5 L 7.25 11", "M 0 5.5 L 6 0 L 12 5.5 M 1.5 4.5 L 1.5 11 L 10.5 11 L 10.5 4.5"])
+            )
+        case .building:
+            return IconGeometry(
+                facet: IconLayer(x: 9.5, y: 6.5, paths: ["M 0 0 L 3 0 L 3 7 L 0 7 L 0 0 Z"]),
+                lines: IconLayer(x: 2, y: 2.5, paths: ["M 3.5 8.25 L 5.5 8.25", "M 1.5 11 L 1.5 0 L 7.5 0 L 7.5 11 M 7.5 4 L 10.5 4 L 10.5 11 M 0 11 L 12 11 M 3.5 2.75 L 5.5 2.75 M 3.5 5.5 L 5.5 5.5"])
+            )
+        case .cap:
+            return IconGeometry(
+                facet: IconLayer(x: 1.5, y: 3.5, paths: ["M 0 3 L 6.5 0 L 13 3 L 6.5 6 L 0 3 Z"]),
+                lines: IconLayer(x: 1.5, y: 3.5, paths: ["M 0 3 L 6.5 0 L 13 3 L 6.5 6 L 0 3 Z M 13 3 L 13 6.5", "M 3 4.5 L 3 7.5 L 6.5 9 L 10 7.5 L 10 4.5"])
+            )
+        case .code:
+            return IconGeometry(
+                facet: nil,
+                lines: IconLayer(x: 2, y: 3.5, paths: ["M 7 0 L 5 9", "M 3.5 1 L 0 4.5 L 3.5 8 M 8.5 1 L 12 4.5 L 8.5 8"])
+            )
+        case .book:
+            return IconGeometry(
+                facet: IconLayer(x: 8, y: 3, paths: ["M 0 1 L 1 0 L 5.5 0 L 5.5 9.5 L 1 9.5 L 0 10.5 L 0 1 Z"]),
+                lines: IconLayer(x: 2.5, y: 3, paths: ["M 0 0 L 4.5 0 L 5.5 1 L 6.5 0 L 11 0 L 11 9.5 L 6.5 9.5 L 5.5 10.5 L 4.5 9.5 L 0 9.5 L 0 0 Z M 5.5 1 L 5.5 10.5"])
+            )
+        case .heart:
+            return IconGeometry(
+                facet: IconLayer(x: 8, y: 2.5, paths: ["M 0 2 L 2 0 L 3.5 0 L 6 2.5 L 6 5 L 0 11 L 0 2 Z"]),
+                lines: IconLayer(x: 2, y: 2.5, paths: ["M 6 11 L 0 5 L 0 2.5 L 2.5 0 L 4 0 L 6 2 L 8 0 L 9.5 0 L 12 2.5 L 12 5 L 6 11 Z"])
+            )
+        case .globe:
+            return IconGeometry(
+                facet: IconLayer(x: 5.5, y: 2, paths: ["M 2.5 0 L 5 3.5 L 5 8.5 L 2.5 12 L 0 8.5 L 0 3.5 L 2.5 0 Z"]),
+                lines: IconLayer(x: 2, y: 2, paths: ["M 3.5 0 L 8.5 0 L 12 3.5 L 12 8.5 L 8.5 12 L 3.5 12 L 0 8.5 L 0 3.5 L 3.5 0 Z M 6 0 L 8.5 3.5 L 8.5 8.5 L 6 12 L 3.5 8.5 L 3.5 3.5 L 6 0 Z", "M 0 6 L 12 6"])
+            )
+        case .cart:
+            return IconGeometry(
+                facet: IconLayer(x: 4, y: 5, paths: ["M 0 0 L 10 0 L 8.5 5 L 1 5 L 0 0 Z"]),
+                lines: IconLayer(x: 1.5, y: 3, paths: ["M 3.75 9.25 L 5.25 9.25 L 5.25 10.75 L 3.75 10.75 L 3.75 9.25 Z M 9.25 9.25 L 10.75 9.25 L 10.75 10.75 L 9.25 10.75 L 9.25 9.25 Z", "M 0 0 L 2 0 L 3.5 7 L 11 7 L 12.5 2 L 2.5 2"])
+            )
+        case .bank:
+            return IconGeometry(
+                facet: IconLayer(x: 2, y: 2.5, paths: ["M 0 3.5 L 6 0 L 12 3.5 L 0 3.5 Z"]),
+                lines: IconLayer(x: 2, y: 2.5, paths: ["M 0 3.5 L 6 0 L 12 3.5 L 0 3.5 Z M 1 9 L 11 9", "M 2 3.5 L 2 9 M 6 3.5 L 6 9 M 10 3.5 L 10 9 M 0 11 L 12 11"])
+            )
+        case .flag:
+            return IconGeometry(
+                facet: IconLayer(x: 3.5, y: 3, paths: ["M 0 0 L 9 0 L 7 3 L 9 6 L 0 6 L 0 0 Z"]),
+                lines: IconLayer(x: 3.5, y: 2.5, paths: ["M 0 0.5 L 9 0.5 L 7 3.5 L 9 6.5 L 0 6.5", "M 0 11.5 L 0 0"])
+            )
+        case .bolt:
+            return IconGeometry(
+                facet: IconLayer(x: 3.5, y: 1.5, paths: ["M 5.5 0 L 0 7.5 L 4 7.5 L 5 5.5 L 5.5 0 Z"]),
+                lines: IconLayer(x: 3.5, y: 1.5, paths: ["M 5.5 0 L 0 7.5 L 4 7.5 L 3.5 13 L 9 5.5 L 5 5.5 L 5.5 0 Z"])
             )
         }
     }

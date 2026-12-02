@@ -128,7 +128,7 @@ extension AppModel {
         return operations
     }
 
-    /// The account's position in the sidebar, for its dot colour.
+    /// The account's position in the sidebar, for its icon.
     ///
     /// - Parameter accountID: The account.
     /// - Returns: The index, or `nil` for an account no longer there.

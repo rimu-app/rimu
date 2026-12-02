@@ -67,7 +67,7 @@ struct MessageRowView: View {
             isCursor
         }
     }
-    /// The account's position for its dot, or `nil` to hide the dot (one account).
+    /// The account's position for its icon, or `nil` to hide the icon (one account).
     let accountIndex: Int?
     /// Whether the snippet line shows (Settings › Appearance); off makes the row shorter.
     var showsSnippet: Bool = true
@@ -181,7 +181,7 @@ struct MessageRowView: View {
     }
 
     /// Sender (after the unread zigzag in a search result only), thread
-    /// count, disclosure chevron, attachment, star, account dot and time, 6 apart.
+    /// count, disclosure chevron, attachment, star, account icon and time, 6 apart.
     private var topLine: some View {
         HStack(spacing: 6) {
             if isSearchResult && !row.isRead {
@@ -217,7 +217,7 @@ struct MessageRowView: View {
                     .accessibilityLabel("Starred")
             }
             if let accountIndex {
-                AccountDot(index: accountIndex)
+                AccountIconView(index: accountIndex)
             }
             Text(MessageFormatting.listDate(row.date))
                 .font(Typography.caption)

@@ -2,7 +2,7 @@ import SwiftUI
 
 /// The Figma "Account row" (78:422): 28 high, radius 6, padding 0/8/0/2,
 /// 4 apart: a 12 pt disclosure chevron (right when collapsed, down when
-/// expanded), the 16 pt account dot, a 2 pt gap, the name (Body,
+/// expanded), the 16 pt account icon, a 2 pt gap, the name (Body,
 /// text/primary, filling) and the inbox's unread count (Caption,
 /// text/tertiary, hidden at zero). Clicking only expands or collapses it.
 struct SidebarAccountRow: View {
@@ -10,7 +10,7 @@ struct SidebarAccountRow: View {
     let title: String
     /// The unread count of the account's inbox; hidden at zero.
     let count: UInt32
-    /// The account's sidebar position (picks the dot colour).
+    /// The account's sidebar position (picks its icon).
     let index: Int
     /// Whether the account's mailboxes are shown.
     let isExpanded: Bool
@@ -28,7 +28,7 @@ struct SidebarAccountRow: View {
             HStack(spacing: 4) {
                 IconView(isExpanded ? .chevronDown : .chevronRight, size: 12)
                     .frame(width: 12, height: 12)
-                AccountDot(index: index)
+                AccountIconView(index: index)
                 Color.clear.frame(width: 2, height: 1)
                 Text(title)
                     .font(Typography.body)

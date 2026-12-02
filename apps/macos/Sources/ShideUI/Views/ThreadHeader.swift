@@ -2,7 +2,7 @@ import ShideCore
 import SwiftUI
 
 /// The Figma "Thread header": the subject (Title, tracking -0.2), a meta line
-/// (account dot, account, mailbox and "N messages") and the thread actions at right.
+/// (account icon, account, mailbox and "N messages") and the thread actions at right.
 struct ThreadHeader: View {
     /// The main window model.
     let model: AppModel
@@ -24,7 +24,7 @@ struct ThreadHeader: View {
                 if let meta {
                     HStack(spacing: 4) {
                         if let index = accountIndex {
-                            AccountDot(index: index)
+                            AccountIconView(index: index)
                         }
                         Text(meta)
                             .font(Typography.caption)
@@ -64,7 +64,7 @@ struct ThreadHeader: View {
         shown > 1 ? " · \(shown) messages" : ""
     }
 
-    /// The account's sidebar position for the dot.
+    /// The account's sidebar position for the icon.
     private var accountIndex: Int? {
         guard let mailboxID = row.mailboxId else {
             return nil

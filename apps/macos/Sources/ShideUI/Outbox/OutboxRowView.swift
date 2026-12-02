@@ -4,7 +4,7 @@ import SwiftUI
 /// A waiting message in the Outbox list, in the Figma "Message row" look
 /// (6:78; read state): 76 high, radius 8, padding 10/12, three lines 2
 /// apart. The top line "To: <first recipient>" (+N), a paperclip when it has
-/// attachments, the account dot and the time it was queued; the subject; the
+/// attachments, the account icon and the time it was queued; the subject; the
 /// status line in its colour. Selected: bg/selected and a 2 pt accent bar.
 struct OutboxRowView: View {
     /// The entry.
@@ -15,7 +15,7 @@ struct OutboxRowView: View {
     let phase: OutboxPhase
     /// Whether it is selected.
     let isSelected: Bool
-    /// The account's position for its dot, or `nil` to hide the dot (one account).
+    /// The account's position for its icon, or `nil` to hide the icon (one account).
     let accountIndex: Int?
 
     /// Whether the pointer is over the row.
@@ -36,7 +36,7 @@ struct OutboxRowView: View {
                         .accessibilityLabel("Has attachments")
                 }
                 if let accountIndex {
-                    AccountDot(index: accountIndex)
+                    AccountIconView(index: accountIndex)
                 }
                 Text(MessageFormatting.listDate(entry.queuedAt == 0 ? nil : entry.queuedAt))
                     .font(Typography.caption)

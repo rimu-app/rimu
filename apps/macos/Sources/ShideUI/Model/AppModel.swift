@@ -253,6 +253,7 @@ public final class AppModel {
         self.previewDebounce = previewDebounce
         self.compose = ComposeCenter()
         self.outbox = OutboxModel(service: service)
+        AccountIconStore.shared.use(preferences: environment.preferences)
         self.sidebar = SidebarModel(
             service: service, expansion: AccountExpansionStore(preferences: environment.preferences),
             folders: SidebarFolderStore(preferences: environment.preferences))

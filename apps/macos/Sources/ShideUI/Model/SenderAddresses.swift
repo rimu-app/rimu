@@ -77,7 +77,7 @@ public struct FromMenuItem: Equatable, Identifiable, Sendable {
 public struct FromMenuSection: Equatable, Identifiable, Sendable {
     /// The account.
     public let accountID: Int64
-    /// Its position in the sidebar (the dot colour).
+    /// Its position in the sidebar (picks its icon).
     public let index: Int
     /// Its name (the header).
     public let name: String
@@ -103,7 +103,7 @@ public struct FromMenu: Equatable, Sendable {
     /// Build the menu.
     ///
     /// - Parameters:
-    ///   - accounts: The accounts, in sidebar order (their positions pick the dot colours).
+    ///   - accounts: The accounts, in sidebar order (their positions pick the icons).
     ///   - currentAccount: The draft's account.
     ///   - currentEmail: The address it sends from now.
     public init(accounts: [AccountInfo], currentAccount: Int64, currentEmail: String) {

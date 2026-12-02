@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// The compose From menu (Figma 147:14688): a 400 pt popover under the From
-/// line, left-aligned with the account dot; radius 10, bg/elevated, a 1 pt
+/// line, left-aligned with the account icon; radius 10, bg/elevated, a 1 pt
 /// border/subtle, the Popover shadow, padding 6. Each account has a header
 /// (its dot and name in Section style, text/tertiary, padding 8/0/4/10, 6
 /// apart) over one row per address (padding 7/10/7/12, 8 apart, radius 8):
@@ -34,7 +34,7 @@ struct FromMenuView: View {
         VStack(alignment: .leading, spacing: 0) {
             ForEach(menu.sections) { section in
                 HStack(spacing: 6) {
-                    AccountDot(index: section.index)
+                    AccountIconView(index: section.index)
                     Text(section.name.uppercased())
                         .font(Typography.section)
                         .tracking(Typography.sectionTracking)

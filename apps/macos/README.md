@@ -214,7 +214,7 @@ Notifications and Remote content.
 
 - General (Figma 241:36549; rows 36 high, 20 apart, the label left and the
   control right): "New mail from", a pop-up of the accounts in sidebar order
-  (dot and name; the `general.newMailAccount` preference, the first account
+  (icon and name; the `general.newMailAccount` preference, the first account
   until one is chosen and again when the chosen one is removed; shown only
   with two or more accounts): the account `c` writes from in a view that
   spans accounts (All inboxes, the other smart mailboxes, search), while in
@@ -430,7 +430,7 @@ collapsed message from you in its place.
 | `Sources/ShideUI/Onboarding` | The Add Account window: welcome screen, account and server form, checks box |
 | `Sources/ShideUI/Compose` | The compose window: title bar, fields with recipient chips and suggestions, Markdown editor (`NSTextView`, image paste, reference tokens), preview pane, attachment row, bottom bar, Zen view, compose key monitor, window handle |
 | `Sources/ShideUI/Web` | The message web view's security: `shide-cid` scheme handler, navigation policy and guard, locked-down configuration, link cleaner, the isolated-world link hover script |
-| `Sources/ShideUI/Design` | Palette (every Figma colour variable, resolved from `ActiveTheme`), avatar colours, typography, the icon set (`Icons/`), the zigzag unread mark, the aurora line, account dots, formatting |
+| `Sources/ShideUI/Design` | Palette (every Figma colour variable, resolved from `ActiveTheme`), avatar colours, typography, the icon set (`Icons/`), the zigzag unread mark, the aurora line, account icons, formatting |
 | `scripts/` | `icons.json` (the icon geometry read from Figma) and `gen_icons.py`, which writes `Design/Icons/Icon.swift` |
 | `Tests/ShideUITests` | View model, compose, sidebar and icon tests over `FakeMailService`; web view security tests (one loads a hostile document into a real `WKWebView`); password, ordering, keyboard tests |
 | `Tests/ShideCoreTests` | Bridge smoke test against a temporary data directory |
@@ -502,10 +502,31 @@ read every `icon/*` component on the Components page with the Figma plugin API
 "v1"/"unused" sets) into `scripts/icons.json`, then run
 `python3 scripts/gen_icons.py scripts/icons.json > Sources/ShideUI/Design/Icons/Icon.swift`.
 
+### Account icons
+
+Every account has a line icon (Figma "Account icon": the icon at 14 pt in a
+16 pt box, lines text/secondary), drawn wherever the account is named: the
+sidebar's account rows, message rows in lists that span accounts, the
+thread's location line, Activity rows, the From line of compose and quick
+reply and its menu, the Move picker, the Outbox, "New mail from" and the
+account rows in Settings. An account's colour is not shown anywhere, and
+the sidebar status row has no account icon. The sixteen icons, in the
+picker's order, are mail, user, briefcase, home, building, cap, code, book,
+heart, globe, cart, bank, flag, bolt, star and key (`AccountIcons.choices`).
+An account without an icon gets the first one no other account uses (mail
+when all are used); on the first run that gives the existing accounts their
+icons in sidebar order. Settings > Accounts has the "Icon" field between the
+Display name and Email row and Addresses (Figma 16:1629, "Icon field"): one
+row of 28 pt cells; a click chooses and saves at once, and with the keyboard
+on the row the left and right arrows move the choice. The icons are kept in
+`UserDefaults` (`accounts.icons`, account id to icon name) by
+`AccountIconStore`, one shared instance that every `AccountIconView` reads,
+so a choice repaints every window.
+
 ### Sidebar
 
 The top group holds the unified smart mailboxes. Under "Accounts" each
-account is a disclosure row (chevron, colour dot, name, inbox unread count);
+account is a disclosure row (chevron, account icon, name, inbox unread count);
 clicking it only expands or collapses it. Accounts start collapsed and the
 expanded ones are remembered in `UserDefaults` (`sidebar.expandedAccounts`).
 An expanded account lists its Inbox, Starred, Drafts, Sent, Archive ("All
@@ -981,7 +1002,7 @@ Esc or `Cmd+W` closes a compose window, keeping the draft.
 An "Outbox" row under Sent in the sidebar counts the messages waiting to be
 sent (queued or refused, all accounts); it shows while any wait or while it
 is selected. The list has one row per message, newest first: "To: <first
-recipient>" (+N), the subject, the account dot, the time it was queued, a
+recipient>" (+N), the subject, the account icon, the time it was queued, a
 paperclip with attachments, and its state: "Sending…" while its account's
 delivery pass runs, "Queued · not tried yet", "Waiting for connection · tried
 N times" while offline (with the "You are offline" banner), or "Failed ·

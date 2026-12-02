@@ -3,7 +3,7 @@ import SwiftUI
 
 /// The Figma compose "Fields": padding 20 at the sides; rows 8 pt top and
 /// bottom with a bottom hairline, a 56 pt tertiary label and 10 pt gap.
-/// From (account dot, "Name <address>", chevron), To (recipient chips and
+/// From (account icon, "Name <address>", chevron), To (recipient chips and
 /// the text being typed, with Cc and Bcc toggles at right), optional Cc and
 /// Bcc rows, Subject.
 struct ComposeFields: View {
@@ -38,7 +38,7 @@ struct ComposeFields: View {
         .padding(.horizontal, 20)
     }
 
-    /// From: the account's dot, "Name <address>" (the sending address with
+    /// From: the account's icon, "Name <address>" (the sending address with
     /// its own display name) and a chevron; clicking opens the From menu.
     /// With only one address in all there is no chevron and no menu.
     private var fromRow: some View {
@@ -51,8 +51,8 @@ struct ComposeFields: View {
                 }
             } label: {
                 HStack(spacing: 10) {
-                    if let index = model.accounts.firstIndex(where: { $0.id == model.draft.accountID }) {
-                        AccountDot(index: index)
+                    if model.accounts.contains(where: { $0.id == model.draft.accountID }) {
+                        AccountIconView(accountID: model.draft.accountID)
                     }
                     Text(model.currentFrom.map(SenderAddresses.fromText) ?? "Choose an account")
                         .font(Typography.body)

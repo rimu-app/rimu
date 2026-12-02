@@ -53,7 +53,7 @@ struct ComposeWindow: View {
         .overlay(alignment: .topLeading) {
             if let menu = model.fromMenu, !model.isZen {
                 // A click outside closes the menu; the menu sits under the
-                // From line (52 title + 35 row + 1), aligned with the account dot.
+                // From line (52 title + 35 row + 1), aligned with the account icon.
                 ZStack(alignment: .topLeading) {
                     Color.clear
                         .contentShape(Rectangle())

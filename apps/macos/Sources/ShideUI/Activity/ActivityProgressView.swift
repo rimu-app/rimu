@@ -2,13 +2,13 @@ import SwiftUI
 
 /// The Figma "Activity progress" (137:226): bg/surface, a 1 pt border/subtle
 /// outline, radius 8, padding 10/12/12/12, 8 apart, 60 high. The top line:
-/// the account dot, the account (Body Medium), the task (Body,
+/// the account icon, the account (Body Medium), the task (Body,
 /// text/secondary, filling) and the counts (Caption, text/tertiary); below a
 /// 4 pt bg/inset track (radius 2) filled with accent/default for the share done.
 struct ActivityProgressView: View {
     /// The operation.
     let operation: ActivityOperation
-    /// The account's sidebar position for its dot.
+    /// The account's sidebar position for its icon.
     let dotIndex: Int?
 
     /// The card.
@@ -16,7 +16,7 @@ struct ActivityProgressView: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
                 if let dotIndex {
-                    AccountDot(index: dotIndex)
+                    AccountIconView(index: dotIndex)
                 } else {
                     Color.clear.frame(width: 16, height: 16)
                 }

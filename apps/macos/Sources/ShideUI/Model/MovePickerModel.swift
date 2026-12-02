@@ -11,7 +11,7 @@ public final class MovePickerModel {
     public let rows: [MessageRow]
     /// The account's name (the header).
     public let accountName: String
-    /// The account's sidebar position (its dot).
+    /// The account's sidebar position (picks its icon).
     public let accountIndex: Int
     /// Every destination, in order.
     public let destinations: [MoveDestination]

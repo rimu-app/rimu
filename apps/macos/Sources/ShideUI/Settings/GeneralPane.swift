@@ -147,12 +147,12 @@ struct GeneralRow<Control: View>: View {
 
 /// A pop-up button (Figma 243:32540): 30 high with its 1 pt border/strong,
 /// radius 6, bg/surface (bg/selected while its menu is open), padding 10
-/// left and 8 right inside the border, 6 apart: an optional account dot, the
+/// left and 8 right inside the border, 6 apart: an optional account icon, the
 /// value (Body, text/primary) and a 12 pt chevron-down.
 struct PopUpButton: View {
     /// The current value's label.
     let title: String
-    /// The account's position for its dot, if the value is an account.
+    /// The account's position for its icon, if the value is an account.
     let dotIndex: Int?
     /// Whether its menu is open.
     let isOpen: Bool
@@ -164,7 +164,7 @@ struct PopUpButton: View {
         Button(action: action) {
             HStack(spacing: 6) {
                 if let dotIndex {
-                    AccountDot(index: dotIndex)
+                    AccountIconView(index: dotIndex)
                 }
                 Text(title)
                     .font(Typography.body)
@@ -189,7 +189,7 @@ struct PopUpButton: View {
 
 /// A pop-up menu (Figma 243:32589): 180 wide, bg/elevated, a 1 pt
 /// border/subtle, radius 8, the Popover shadow, padding 4 inside the border;
-/// rows 28 high, radius 5, padding 5/8, 6 apart: an optional account dot,
+/// rows 28 high, radius 5, padding 5/8, 6 apart: an optional account icon,
 /// the label (Body, text/primary) and a 14 pt check on the current value;
 /// bg/hover on the highlighted row.
 struct PopUpMenu: View {
@@ -214,7 +214,7 @@ struct PopUpMenu: View {
                 } label: {
                     HStack(spacing: 6) {
                         if let dotIndex = row.dotIndex {
-                            AccountDot(index: dotIndex)
+                            AccountIconView(index: dotIndex)
                         }
                         Text(row.title)
                             .font(Typography.body)

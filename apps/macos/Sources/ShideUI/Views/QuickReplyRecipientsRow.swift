@@ -159,7 +159,7 @@ struct QuickReplyRecipientsRow: View {
 }
 
 /// The From control at the right end of the recipients row's first line:
-/// "From" (Callout, text/tertiary), the account dot, the sending address
+/// "From" (Callout, text/tertiary), the account icon, the sending address
 /// (Body, truncating in the middle when the row is narrow) and a chevron,
 /// 8 apart. With more than one address it opens the compose From menu (400
 /// wide) under it, right-aligned with the box's right edge, 4 below.
@@ -188,8 +188,8 @@ struct QuickReplyFromControl: View {
                 }
             } label: {
                 HStack(spacing: 8) {
-                    if let index = compose.accounts.firstIndex(where: { $0.id == compose.draft.accountID }) {
-                        AccountDot(index: index)
+                    if compose.accounts.contains(where: { $0.id == compose.draft.accountID }) {
+                        AccountIconView(accountID: compose.draft.accountID)
                     }
                     Text(compose.currentFrom?.email ?? "")
                         .font(Typography.body)

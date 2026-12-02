@@ -5,7 +5,7 @@ import ShideCore
 public struct GeneralMenuRow: Equatable, Sendable {
     /// The label.
     public let title: String
-    /// The account's position for its dot; `nil` for a row without one.
+    /// The account's position for its icon; `nil` for a row without one.
     public let dotIndex: Int?
     /// Whether it is the current value (it carries the check).
     public let isCurrent: Bool
