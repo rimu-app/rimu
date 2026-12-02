@@ -167,4 +167,69 @@ final class ThreadNavigationTests: XCTestCase {
         XCTAssertFalse(model.reader.showsFocus)
         XCTAssertEqual(model.reader.replyTargetID, 1)
     }
+
+    /// Shift+P jumps to the first message, opening the folded row on the way;
+    /// Shift+N jumps back to the last and folds what the jump expanded.
+    func testJumpToFirstAndLast() async {
+        let (_, model) = await makeApp(6)
+        let reader: ReaderModel = model.reader
+        XCTAssertEqual(reader.foldedIDs, [6, 5, 4, 3])
+
+        await model.perform(.firstInThread)
+        XCTAssertEqual(reader.focusedID, 6)
+        XCTAssertTrue(reader.foldedIDs.isEmpty)
+        XCTAssertEqual(expanded(reader), [6, 1])
+        XCTAssertTrue(reader.showsFocus)
+        XCTAssertEqual(reader.replyTargetID, 6)
+
+        await model.perform(.lastInThread)
+        XCTAssertEqual(reader.focusedID, 1)
+        XCTAssertEqual(expanded(reader), [1], "the message the jump expanded folds back")
+    }
+
+    /// From the middle of a thread the jumps leave like n/p do: a message
+    /// they expanded folds back.
+    func testJumpFromTheMiddle() async {
+        let (_, model) = await makeApp(4)
+        let reader: ReaderModel = model.reader
+        await model.perform(.previousInThread)
+        await model.perform(.previousInThread)
+        XCTAssertEqual(reader.focusedID, 3)
+        await model.perform(.lastInThread)
+        XCTAssertEqual(reader.focusedID, 1)
+        XCTAssertEqual(expanded(reader), [1])
+        await model.perform(.previousInThread)
+        await model.perform(.firstInThread)
+        XCTAssertEqual(reader.focusedID, 4)
+        XCTAssertEqual(expanded(reader), [4, 1])
+    }
+
+    /// A jump to the end the focus is already on does nothing.
+    func testJumpAtTheEnds() async {
+        let (_, model) = await makeApp(3)
+        let reader: ReaderModel = model.reader
+        await model.perform(.lastInThread)
+        XCTAssertEqual(reader.focusedID, 1)
+        XCTAssertFalse(reader.showsFocus, "nothing happened")
+        await model.perform(.firstInThread)
+        await model.perform(.firstInThread)
+        XCTAssertEqual(reader.focusedID, 3)
+        XCTAssertEqual(expanded(reader), [3, 1])
+    }
+
+    /// A message a jump expands is marked read.
+    func testJumpMarksRead() async {
+        let (service, model) = await makeApp(3)
+        _ = try? service.setRead(mailboxId: 10, messageId: 3, read: false)
+        model.reader.setRead([3], read: false)
+        await model.perform(.firstInThread)
+        XCTAssertEqual(service.message(3)?.isRead, true)
+    }
+
+    /// Shift+N and Shift+P are the jump keys.
+    func testJumpKeys() {
+        XCTAssertEqual(KeyboardMap.command(characters: "N", hasCommandLikeModifier: false), .lastInThread)
+        XCTAssertEqual(KeyboardMap.command(characters: "P", hasCommandLikeModifier: false), .firstInThread)
+        XCTAssertNil(KeyboardMap.command(characters: "N", hasCommandLikeModifier: true))
+    }
 }

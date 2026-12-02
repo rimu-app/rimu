@@ -507,6 +507,12 @@ public final class AppModel {
         case .previousInThread:
             let shown: ReaderModel = activeReader
             await markExpandedRead(await shown.focus(by: -1), in: shown)
+        case .lastInThread:
+            let shown: ReaderModel = activeReader
+            await markExpandedRead(await shown.focus(end: .last), in: shown)
+        case .firstInThread:
+            let shown: ReaderModel = activeReader
+            await markExpandedRead(await shown.focus(end: .first), in: shown)
         case .focusSearch:
             focusRequest = .search
             searchFocusToken += 1
@@ -565,9 +571,9 @@ public final class AppModel {
         case .archive, .trash, .toggleStar, .markUnread, .markRead:
             return true
         case .next, .previous, .focusSearch, .clearSearch, .undo, .sync, .compose, .reply, .replyAll, .forward,
-            .nextInThread, .previousInThread, .openCommandPalette, .addAccount, .openInNewTab, .closeTab,
-            .openConversation, .goToInbox, .showActivity, .toggleSelection, .extendSelectionDown, .extendSelectionUp,
-            .selectAll, .move:
+            .nextInThread, .previousInThread, .lastInThread, .firstInThread, .openCommandPalette, .addAccount,
+            .openInNewTab, .closeTab, .openConversation, .goToInbox, .showActivity, .toggleSelection,
+            .extendSelectionDown, .extendSelectionUp, .selectAll, .move:
             return false
         }
     }
@@ -613,7 +619,7 @@ public final class AppModel {
             return actionRow == nil ? "Open a message first" : nil
         case .forward:
             return actionRow == nil ? "Open a message first" : nil
-        case .nextInThread, .previousInThread:
+        case .nextInThread, .previousInThread, .lastInThread, .firstInThread:
             return activeReader.state.messages.count > 1 ? nil : "Open a conversation with several messages"
         case .openCommandPalette:
             return palette.isOpen ? "The palette is open" : nil

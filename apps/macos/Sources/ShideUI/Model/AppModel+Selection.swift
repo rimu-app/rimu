@@ -278,7 +278,8 @@ extension AppModel {
         case .move:
             openMovePicker(for: rows)
         case .next, .previous, .focusSearch, .clearSearch, .undo, .sync, .compose, .reply, .replyAll, .forward,
-            .nextInThread, .previousInThread, .openCommandPalette, .addAccount, .openInNewTab, .closeTab, .openConversation,
+            .nextInThread, .previousInThread, .lastInThread, .firstInThread, .openCommandPalette, .addAccount,
+            .openInNewTab, .closeTab, .openConversation,
             .goToInbox, .showActivity, .toggleSelection, .extendSelectionDown, .extendSelectionUp, .selectAll:
             return false
         }

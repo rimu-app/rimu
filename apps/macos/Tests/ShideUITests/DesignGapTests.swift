@@ -200,7 +200,8 @@ final class DesignGapTests: XCTestCase {
         XCTAssertEqual(
             groups.flatMap(\.rows).map(\.label),
             [
-                "Next / previous conversation", "Expand / collapse conversation", "Next / previous message", "Open conversation",
+                "Next / previous conversation", "Expand / collapse conversation", "Next / previous message",
+                "Last / first message", "Open conversation",
                 "Open in a new tab", "Switch tab", "Close tab", "Go to Inbox", "Search", "From search to results",
                 "Command palette",
                 "Archive", "Delete", "Reply / reply all / forward", "Compose", "Star", "Select", "Extend selection",
@@ -208,14 +209,15 @@ final class DesignGapTests: XCTestCase {
                 "Send", "Preview", "Zen mode",
             ])
         XCTAssertEqual(groups[0].rows[0].keys, ["j", "k", "↓", "↑"])
-        XCTAssertEqual(groups[0].rows[3].keys, ["o"])
-        XCTAssertEqual(groups[0].rows[4].keys, ["⇧ O", "⌘ Enter"], "⌘ Enter opens a selected search result in a tab")
+        XCTAssertEqual(groups[0].rows[4].keys, ["o"])
+        XCTAssertEqual(groups[0].rows[5].keys, ["⇧ O", "⌘ Enter"], "⌘ Enter opens a selected search result in a tab")
         XCTAssertTrue(KeyCommandMonitor.opensResultInTab(characters: "\r", modifiers: [.command]))
         XCTAssertTrue(KeyCommandMonitor.opensResultInTab(characters: "\u{3}", modifiers: [.command, .numericPad, .function]), "keypad Enter")
         XCTAssertFalse(KeyCommandMonitor.opensResultInTab(characters: "\r", modifiers: []), "Enter keeps its behaviour")
         XCTAssertFalse(KeyCommandMonitor.opensResultInTab(characters: "\r", modifiers: [.command, .shift]))
-        XCTAssertEqual(groups[0].rows[5].keys, ["⌘1–9"])
-        XCTAssertEqual(groups[0].rows[7].keys, ["g", "i"])
+        XCTAssertEqual(groups[0].rows[6].keys, ["⌘1–9"])
+        XCTAssertEqual(groups[0].rows[8].keys, ["g", "i"])
+        XCTAssertEqual(groups[0].rows[3].keys, ["⇧ N", "⇧ P"])
         XCTAssertEqual(groups[1].rows.last?.keys, ["z", "⌘Z"])
         XCTAssertEqual(
             groups[1].rows.dropFirst(5).dropLast().map(\.keys),

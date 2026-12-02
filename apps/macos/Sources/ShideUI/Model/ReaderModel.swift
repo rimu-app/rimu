@@ -29,6 +29,14 @@ public struct ThreadMessage: Equatable, Identifiable, Sendable {
     public var id: UInt64 { message.id }
 }
 
+/// An end of a thread, for the jumps `Shift+P` and `Shift+N`.
+public enum ThreadEnd: Equatable, Sendable {
+    /// The oldest message.
+    case first
+    /// The newest message.
+    case last
+}
+
 /// What the reading pane shows.
 public enum ReaderState: Equatable, Sendable {
     /// No message selected.
@@ -307,7 +315,36 @@ public final class ReaderModel {
             return []
         }
         let current: Int = messages.firstIndex { $0.id == focusedID } ?? (messages.count - 1)
-        let target: Int = min(max(current + delta, 0), messages.count - 1)
+        return await focus(index: min(max(current + delta, 0), messages.count - 1))
+    }
+
+    /// Jump the focus to the first or last message of the thread
+    /// (`Shift+P`/`Shift+N`); when it is already there nothing happens.
+    /// Leaving and arriving work as for `n`/`p` (see `focus(by:)`).
+    ///
+    /// - Parameter end: The end to jump to.
+    /// - Returns: The message if it was newly expanded (to be marked read).
+    @discardableResult
+    public func focus(end: ThreadEnd) async -> [MessageRow] {
+        let count: Int = state.messages.count
+        guard count > 0 else {
+            return []
+        }
+        switch end {
+        case .first: return await focus(index: 0)
+        case .last: return await focus(index: count - 1)
+        }
+    }
+
+    /// Move the focus to the message at an index of the thread, as `n`/`p`
+    /// do: the message left collapses again if they expanded it, the one
+    /// arrived on expands (opening the "Older messages" row when it is folded).
+    ///
+    /// - Parameter target: The index in `state.messages` (oldest first); must be valid.
+    /// - Returns: The message if it was newly expanded (to be marked read).
+    private func focus(index target: Int) async -> [MessageRow] {
+        let messages: [ThreadMessage] = state.messages
+        let current: Int = messages.firstIndex { $0.id == focusedID } ?? (messages.count - 1)
         guard target != current || focusedID == nil else {
             return []
         }

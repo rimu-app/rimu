@@ -701,6 +701,9 @@ still for 2 s) it is brought back the same way (`FocusScroll`). It
 collapses again when `n`/`p` leave it, so `p` then `n` restores the view; a
 message that was already expanded (or that a click expanded) stays expanded.
 `p` onto the "Older messages" row opens it and focuses its last message.
+`Shift+N` and `Shift+P` jump the focus to the last and the first message the
+same way (expanding, scrolling, collapsing on leaving; `Shift+P` opens the
+"Older messages" row).
 After the first `n`/`p` the focused message shows a 2 pt accent bar on its
 left edge. Only messages that get expanded are marked read; the list row
 reads as read once all of them are. Each expanded message has its own reply
@@ -1004,6 +1007,7 @@ Edit take its row away there, Retry updates it.
 | `j` / `k` | Next / previous row, through the messages of expanded conversations (also Up / Down in the list) |
 | Right / Left | Expand / collapse the selected conversation (from a message row: collapse and select the conversation) |
 | `n` / `p` | Next / previous message in the conversation |
+| `Shift+N` / `Shift+P` | Last / first message in the conversation |
 | `o` | Open the selected conversation (the first row when none is selected) |
 | `g` then `i` | Go to All inboxes (the second key within a second) |
 | `Shift+O` | Open the selected conversation in a new tab |

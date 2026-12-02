@@ -62,6 +62,9 @@ public enum ShortcutTable {
             ShortcutRow(
                 label: "Next / previous message", keys: ["n", "p"],
                 checks: [.plain(characters: "n", command: .nextInThread), .plain(characters: "p", command: .previousInThread)]),
+            ShortcutRow(
+                label: "Last / first message", keys: ["⇧ N", "⇧ P"],
+                checks: [.plain(characters: "N", command: .lastInThread), .plain(characters: "P", command: .firstInThread)]),
             ShortcutRow(label: "Open conversation", keys: ["o"], checks: [.plain(characters: "o", command: .openConversation)]),
             ShortcutRow(
                 label: "Open in a new tab", keys: ["⇧ O", "⌘ Enter"],

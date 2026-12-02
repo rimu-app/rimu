@@ -35,6 +35,8 @@ extension MailCommand {
         case .forward: return "Forward"
         case .nextInThread: return "Next Message in Conversation"
         case .previousInThread: return "Previous Message in Conversation"
+        case .lastInThread: return "Last Message in Conversation"
+        case .firstInThread: return "First Message in Conversation"
         case .openCommandPalette: return "Command Palette"
         case .addAccount: return "Add Account…"
         case .openInNewTab: return "Open in New Tab"
@@ -67,6 +69,8 @@ extension MailCommand {
         case .forward: return .forward
         case .nextInThread: return .chevronDown
         case .previousInThread: return .chevronRight
+        case .lastInThread: return .chevronDown
+        case .firstInThread: return .chevronRight
         case .openCommandPalette: return .command
         case .addAccount: return .user
         case .openInNewTab: return .mail
@@ -84,8 +88,8 @@ extension MailCommand {
         switch self {
         case .archive, .trash, .toggleStar, .markUnread, .markRead, .reply, .replyAll, .forward, .undo:
             return .message
-        case .next, .previous, .nextInThread, .previousInThread, .focusSearch, .clearSearch, .sync, .openInNewTab,
-            .closeTab, .openConversation, .goToInbox:
+        case .next, .previous, .nextInThread, .previousInThread, .lastInThread, .firstInThread, .focusSearch,
+            .clearSearch, .sync, .openInNewTab, .closeTab, .openConversation, .goToInbox:
             return .navigation
         case .compose:
             return .writing
@@ -113,8 +117,8 @@ extension MailCommand {
         // being typed, so Select All keeps working in text fields.
         case .selectAll: return nil
         case .next, .previous, .archive, .trash, .toggleStar, .markUnread, .markRead, .focusSearch, .clearSearch,
-            .reply, .replyAll, .forward, .nextInThread, .previousInThread, .addAccount, .openInNewTab,
-            .closeTab, .openConversation, .goToInbox:
+            .reply, .replyAll, .forward, .nextInThread, .previousInThread, .lastInThread, .firstInThread,
+            .addAccount, .openInNewTab, .closeTab, .openConversation, .goToInbox:
             return nil
         }
     }

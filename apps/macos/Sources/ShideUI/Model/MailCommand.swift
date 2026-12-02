@@ -39,6 +39,10 @@ public enum MailCommand: CaseIterable, Equatable, Sendable {
     case nextInThread
     /// Open the previous message of the conversation (`p`).
     case previousInThread
+    /// Jump to the last message of the conversation (`Shift+N`).
+    case lastInThread
+    /// Jump to the first message of the conversation (`Shift+P`).
+    case firstInThread
     /// Open the command palette (`Cmd+K`).
     case openCommandPalette
     /// Add an account (onboarding).
@@ -84,6 +88,8 @@ public enum MailCommand: CaseIterable, Equatable, Sendable {
         case .forward: return "F"
         case .nextInThread: return "N"
         case .previousInThread: return "P"
+        case .lastInThread: return "⇧N"
+        case .firstInThread: return "⇧P"
         case .openCommandPalette: return "⌘K"
         case .addAccount: return ""
         case .openInNewTab: return "⇧O"

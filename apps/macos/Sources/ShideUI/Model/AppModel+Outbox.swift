@@ -73,7 +73,7 @@ extension AppModel {
             }
             return true
         case .archive, .toggleStar, .markUnread, .markRead, .reply, .replyAll, .forward, .nextInThread,
-            .previousInThread, .openInNewTab, .openConversation, .toggleSelection, .extendSelectionDown, .extendSelectionUp,
+            .previousInThread, .lastInThread, .firstInThread, .openInNewTab, .openConversation, .toggleSelection, .extendSelectionDown, .extendSelectionUp,
             .selectAll, .move:
             return true
         case .focusSearch, .clearSearch, .undo, .sync, .compose, .openCommandPalette, .addAccount, .closeTab, .goToInbox,

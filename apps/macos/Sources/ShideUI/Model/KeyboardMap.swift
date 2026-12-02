@@ -30,6 +30,8 @@ public enum KeyboardMap {
         case "f": return .forward
         case "n": return .nextInThread
         case "p": return .previousInThread
+        case "N": return .lastInThread
+        case "P": return .firstInThread
         case "O": return .openInNewTab
         case "x": return .toggleSelection
         case "J": return .extendSelectionDown
