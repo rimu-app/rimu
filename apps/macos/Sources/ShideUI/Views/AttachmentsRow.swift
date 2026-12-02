@@ -72,6 +72,9 @@ struct AttachmentActions {
 ///
 /// Clicking a chip shows it in Quick Look; the context menu offers Open and
 /// Save As…. Types that can run code offer only Save As, and say why.
+/// Dragging a chip out copies the file to Finder or another app
+/// (`AttachmentDragSource`); the button under the layer serves the keyboard
+/// and accessibility.
 struct AttachmentsRow: View {
     /// The attachments.
     let attachments: [AttachmentInfo]
@@ -111,6 +114,18 @@ struct AttachmentsRow: View {
                 label
             }
             .buttonStyle(.plain)
+            .overlay {
+                AttachmentDragSource(
+                    model: actions.model,
+                    item: AttachmentDragItem(source: actions.source, index: index, filename: attachment.filename, mime: attachment.mime)
+                ) {
+                    if saveOnly {
+                        actions.saveAs(index, name: name)
+                    } else {
+                        actions.preview(index)
+                    }
+                }
+            }
             .contextMenu {
                 if !saveOnly {
                     Button("Quick Look") { actions.preview(index) }
@@ -118,7 +133,7 @@ struct AttachmentsRow: View {
                 }
                 Button("Save As…") { actions.saveAs(index, name: name) }
             }
-            .help(saveOnly ? "\(name): \(RiskyFileTypes.explanation)" : "\(name): click for Quick Look; right-click to open or save")
+            .help(saveOnly ? "\(name): \(RiskyFileTypes.explanation)" : "\(name): click for Quick Look; drag to copy; right-click to open or save")
             .accessibilityLabel(saveOnly ? "\(name), save only" : name)
         } else {
             label

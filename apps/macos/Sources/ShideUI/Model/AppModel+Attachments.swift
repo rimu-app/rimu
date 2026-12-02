@@ -17,7 +17,7 @@ public enum AttachmentSource: Equatable, Sendable {
     case outgoing(Int64)
 }
 
-/// Received attachments: Quick Look, Open and Save As. Nothing opens by itself.
+/// Received attachments: Quick Look, Open, Save As and dragging out. Nothing opens by itself.
 extension AppModel {
     /// Whether an attachment may only be saved (it can run code when opened).
     ///
@@ -113,17 +113,22 @@ extension AppModel {
     ///   - messageID: The message.
     ///   - index: The attachment's position.
     ///   - destination: The file the save panel returned.
-    public func saveAttachment(messageID: UInt64, index: Int, to destination: URL) async {
+    /// - Returns: Whether the file was written (a notice says why not).
+    @discardableResult
+    public func saveAttachment(messageID: UInt64, index: Int, to destination: URL) async -> Bool {
         await saveAttachment(from: .message(messageID), index: index, to: destination)
     }
 
-    /// Save an attachment of a message or of the Outbox where the user chose.
+    /// Save an attachment of a message or of the Outbox where the user chose
+    /// (a save panel, or the place a dragged attachment was dropped).
     ///
     /// - Parameters:
     ///   - source: Where it comes from.
     ///   - index: The attachment's position.
-    ///   - destination: The file the save panel returned.
-    public func saveAttachment(from source: AttachmentSource, index: Int, to destination: URL) async {
+    ///   - destination: The file to write.
+    /// - Returns: Whether the file was written (a notice says why not).
+    @discardableResult
+    public func saveAttachment(from source: AttachmentSource, index: Int, to destination: URL) async -> Bool {
         do {
             let file: AttachmentFile = try await fetchAttachment(from: source, index: index)
             let data: Data = file.data
@@ -131,8 +136,29 @@ extension AppModel {
                 try data.write(to: destination, options: [.atomic])
                 AttachmentSession.markQuarantined(destination)
             }
+            return true
         } catch {
             notice = "Could not save the attachment: \(ErrorText.describe(error))"
+            return false
+        }
+    }
+
+    /// Write an attachment to the session directory without showing or opening
+    /// it, for apps that read a dragged file instead of asking for a promise.
+    ///
+    /// - Parameters:
+    ///   - source: Where it comes from.
+    ///   - index: The attachment's position.
+    /// - Returns: The written file, or `nil` when it could not be read or written.
+    public func stageAttachment(from source: AttachmentSource, index: Int) async -> URL? {
+        do {
+            let file: AttachmentFile = try await fetchAttachment(from: source, index: index)
+            let session: AttachmentSession = attachmentSession
+            let data: Data = file.data
+            let name: String = file.filename.isEmpty ? "Untitled" : file.filename
+            return try await Background.run { try session.write(data, filename: name) }
+        } catch {
+            return nil
         }
     }
 }
