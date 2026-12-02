@@ -429,7 +429,8 @@ For layout checks without a person at the Mac, `SHIDE_SNAPSHOT_DIR=/tmp/shots
 SHIDE_SNAPSHOT_KEYS=jc swift run Shide` photographs the window, types the keys
 (`j` opens the first message, `c` opens compose; `↓`/`↑` type the arrow keys
 and `⌘` holds Command for the next key, as in `⌘2`), photographs every window
-again and quits. `SHIDE_SNAPSHOT_SETTLE=1` shortens the wait after the keys
+again (each with its child windows, such as the recipient suggestions, drawn
+in place) and quits. `SHIDE_SNAPSHOT_SETTLE=1` shortens the wait after the keys
 (seconds; 6 by default), for example to catch the undo bar.
 `SHIDE_SNAPSHOT_APPEARANCE=dark` (or `light`) forces the appearance. `SHIDE_SNAPSHOT_SIGNATURE=<text>` sets every account's signature in the data
 directory first (use a copy). `SHIDE_SNAPSHOT_UNREAD=1` marks
@@ -440,7 +441,8 @@ the list's first conversation unread in the data directory before the keys
 `SHIDE_SNAPSHOT_QUICK_REPLY=<state>` puts the open conversation's quick reply
 into a Figma "Quick reply · states" state after the keys: `no-recipients`,
 `save-failed`, `discard`, `mode-menu`, `markers`, `markers-compose`,
-`adding` (types `SHIDE_SNAPSHOT_TYPED`, default `sa`), `cc-wrap`,
+`adding` (types `SHIDE_SNAPSHOT_TYPED`, default `sa`), `adding-compose`
+(the same in a new compose window's To), `cc-wrap`,
 `from-menu`, `saved-forward` or `attachments` (use a data copy: drafts are
 saved).
 `SHIDE_SNAPSHOT_OUTGOING=undo` (or `sending`, `waiting`, `failed`,
@@ -947,8 +949,16 @@ image, Markdown and Discard draft (trash) icons, then "Preview ⌘ P",
 "Zen ⌘ ." and "Send ⌘ Enter". Preview is a toggle, off in a new window: on,
 the source and the preview take equal halves; off, the source fills the
 width. Typing in an address field suggests people (80 ms after
-typing, from `suggestRecipients`); arrows move, Return or Tab accept (a plain
-address followed by ", "), Esc hides the list. `⌘.` toggles Zen mode (only
+typing, from `suggestRecipients`) in the same "Recipient suggestions" popover
+as the quick reply's: up to six rows directly under the text being typed,
+left-aligned, 4 below; arrows move, Return, Tab or a click accept (a plain
+address followed by ", "), Esc hides the list. The popover is a child window
+of its own (`RecipientSuggestionsPanelController`, placed by
+`PopoverPlacement`), so neither a small compose window nor the reading pane
+cuts it off: it opens below the input, above it only when the screen has no
+room below, stays on the screen, and scrolls when even that room is short. It
+never takes the keyboard and follows its input when the window moves or
+resizes or the pane scrolls. `⌘.` toggles Zen mode (only
 the subject and text in a 640 pt column, SF Pro 18 on a 30 pt line, and a
 faint footer); `⌘P` toggles the preview.
 

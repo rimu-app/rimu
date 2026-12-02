@@ -3,7 +3,9 @@ import SwiftUI
 
 /// The address input that replaces the recipients row's "+" (Figma 173:22424):
 /// no border or fill, Body text, the accent caret, at least 120 wide; the
-/// "Recipient suggestions" popover directly under it, left-aligned, 4 below.
+/// "Recipient suggestions" popover directly under it, left-aligned, 4 below
+/// (in a child window, so the reading pane does not cut it off; a click in
+/// it is not a click away).
 /// Return or a comma make a chip (`QuickReplyModel.handleAddressKey`,
 /// `ComposeModel.typeAddress`); Tab makes one and moves on to the body; Esc
 /// or a click away closes it.
@@ -12,10 +14,6 @@ struct QuickReplyAddressInput: View {
     let quick: QuickReplyModel
     /// The field it types into.
     let field: AddressField
-    /// The input's frame (global), where a click is not "away".
-    @State private var inputFrame: CGRect = .zero
-    /// The popover's frame (global).
-    @State private var popoverFrame: CGRect = .zero
     /// Closes the input on a click away.
     @State private var clicks: OutsideClickMonitor = OutsideClickMonitor()
     /// Bumped to give the input the keyboard (on appearing and on request).
@@ -37,24 +35,19 @@ struct QuickReplyAddressInput: View {
             .frame(width: Self.width(for: compose.typing(in: field)), height: 18)
             .background(TextFieldFocuser(token: focusToken))
             .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) { frame in
-                inputFrame = frame
-                clicks.insideFrames = [frame, popoverFrame]
+                clicks.insideFrames = [frame]
             }
-            .overlay(alignment: .topLeading) {
-                if compose.suggester.field == field, compose.suggester.isShowing {
-                    RecipientSuggestionsView(suggester: compose.suggester) { index in
-                        compose.suggester.highlight(index)
-                        compose.acceptSuggestion()
-                        quick.openAddressInput(field)
-                    }
-                    .fixedSize()
-                    .offset(y: inputFrame.height + 4)
-                    .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) { frame in
-                        popoverFrame = frame
-                        clicks.insideFrames = [inputFrame, frame]
-                    }
+            .background(
+                RecipientSuggestionsAnchor(
+                    suggester: compose.suggester,
+                    isShowing: compose.suggester.field == field && compose.suggester.isShowing,
+                    rowCount: compose.suggester.suggestions.count
+                ) { index in
+                    compose.suggester.highlight(index)
+                    compose.acceptSuggestion()
+                    quick.openAddressInput(field)
                 }
-            }
+            )
             .background(WindowReader { clicks.window = $0 })
             .onAppear {
                 clicks.start { [quick] in quick.closeAddressInput() }

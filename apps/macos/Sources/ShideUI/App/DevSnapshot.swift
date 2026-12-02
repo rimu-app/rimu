@@ -282,28 +282,28 @@ public enum DevSnapshot {
         }
     }
 
-    /// Save a picture of the main window's content.
+    /// The visible windows that are not another window's child (a child, such
+    /// as the recipient suggestions panel, is drawn into its parent's picture).
+    private static var topLevelWindows: [NSWindow] {
+        NSApp.windows.filter { $0.isVisible && $0.parent == nil }
+    }
+
+    /// Save a picture of the main window's content (with its child windows).
     ///
     /// - Parameter url: Where to write the PNG.
     private static func saveWindow(to url: URL) {
-        guard let view: NSView = NSApp.windows.first(where: { $0.isVisible })?.contentView?.superview,
-            let bitmap: NSBitmapImageRep = view.bitmapImageRepForCachingDisplay(in: view.bounds)
+        guard let window: NSWindow = topLevelWindows.first, let bitmap: NSBitmapImageRep = WindowPicture.bitmap(of: window)
         else { return }
-        view.cacheDisplay(in: view.bounds, to: bitmap)
         try? bitmap.representation(using: .png, properties: [:])?.write(to: url)
     }
 
     /// Save every other visible window (for example a compose window opened
-    /// with `c` in the keys) as `4-window-<n>.png`.
+    /// with `c` in the keys) as `4-window-<n>.png`, each with its child windows.
     ///
     /// - Parameter directory: Where to write the PNGs.
     private static func saveOtherWindows(to directory: URL) {
-        let windows: [NSWindow] = NSApp.windows.filter(\.isVisible).dropFirst().map { $0 }
-        for (index, window) in windows.enumerated() {
-            guard let view: NSView = window.contentView?.superview,
-                let bitmap: NSBitmapImageRep = view.bitmapImageRepForCachingDisplay(in: view.bounds)
-            else { continue }
-            view.cacheDisplay(in: view.bounds, to: bitmap)
+        for (index, window) in topLevelWindows.dropFirst().enumerated() {
+            guard let bitmap: NSBitmapImageRep = WindowPicture.bitmap(of: window) else { continue }
             try? bitmap.representation(using: .png, properties: [:])?.write(
                 to: directory.appendingPathComponent("4-window-\(index + 1).png"))
         }

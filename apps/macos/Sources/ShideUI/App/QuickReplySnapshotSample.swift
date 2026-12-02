@@ -22,6 +22,8 @@ enum QuickReplySnapshotSample {
         case markersCompose = "markers-compose"
         /// A reply with the address input open after "+", "sa" typed (suggestions from the store).
         case adding
+        /// A new compose window with the same text typed in To (suggestions from the store).
+        case addingCompose = "adding-compose"
         /// A reply with five more To recipients, wrapping, and the "Cc" link.
         case ccWrap = "cc-wrap"
         /// A reply with its From menu open.
@@ -72,6 +74,9 @@ enum QuickReplySnapshotSample {
             await model.openQuickReply(.reply)
             model.activeReader.quickReply?.openAddressInput(.to)
             model.activeReader.quickReply?.compose.typeAddress(ProcessInfo.processInfo.environment["SHIDE_SNAPSHOT_TYPED"] ?? "sa", in: .to)
+        case .addingCompose:
+            model.composeNew()
+            model.compose.models.values.first?.setTyping(ProcessInfo.processInfo.environment["SHIDE_SNAPSHOT_TYPED"] ?? "sa", in: .to)
         case .ccWrap:
             await model.openQuickReply(.reply)
             for address: String in ["mira@chen.example", "anna@petrova.studio", "olga@ivanova.example", "andrew@lin.example", "a.koval@work.example"] {

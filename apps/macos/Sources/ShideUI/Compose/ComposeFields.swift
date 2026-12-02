@@ -17,14 +17,11 @@ struct ComposeFields: View {
         VStack(spacing: 0) {
             fromRow
             RecipientRow(model: model, field: .to, label: "To", focus: focus)
-                .zIndex(model.suggester.field == .to ? 1 : 0)
             if model.showsCc {
                 RecipientRow(model: model, field: .cc, label: "Cc", focus: focus)
-                    .zIndex(model.suggester.field == .cc ? 1 : 0)
             }
             if model.showsBcc {
                 RecipientRow(model: model, field: .bcc, label: "Bcc", focus: focus)
-                    .zIndex(model.suggester.field == .bcc ? 1 : 0)
             }
             ComposeRow(label: "Subject", verticalPadding: 8) {
                 TextField("", text: subjectBinding)
@@ -105,7 +102,9 @@ struct ComposeRow<Content: View>: View {
 }
 
 /// An address row: chips for finished recipients, a plain field for the one
-/// being typed, the suggestion list under it, and (on To) the Cc and Bcc toggles.
+/// being typed, the "Recipient suggestions" popover under that field (in a
+/// child window, so a small window does not cut it off), and (on To) the Cc
+/// and Bcc toggles.
 struct RecipientRow: View {
     /// The draft.
     let model: ComposeModel
@@ -116,7 +115,7 @@ struct RecipientRow: View {
     /// The window's field focus.
     var focus: FocusState<ComposeFieldFocus?>.Binding
 
-    /// Label, chips, input, toggles; the suggestion list hangs below.
+    /// Label, chips, input, toggles; the suggestions hang under the input.
     var body: some View {
         ComposeRow(label: label, verticalPadding: 8) {
             ChipFlow(spacing: 6) {
@@ -132,20 +131,20 @@ struct RecipientRow: View {
                     .frame(minWidth: 120)
                     .focused(focus, equals: ComposeFieldFocus(field))
                     .onSubmit { _ = model.acceptSuggestion() }
+                    .background(
+                        RecipientSuggestionsAnchor(
+                            suggester: model.suggester,
+                            isShowing: model.suggester.field == field && model.suggester.isShowing,
+                            rowCount: model.suggester.suggestions.count
+                        ) { index in
+                            model.suggester.highlight(index)
+                            _ = model.acceptSuggestion()
+                        }
+                    )
                     .accessibilityLabel(label)
             }
             if field == .to {
                 toggles
-            }
-        }
-        .overlay(alignment: .bottomLeading) {
-            if model.suggester.field == field && model.suggester.isShowing {
-                SuggestionList(suggester: model.suggester) { index in
-                    model.suggester.highlight(index)
-                    _ = model.acceptSuggestion()
-                }
-                .offset(x: 66, y: 4)
-                .alignmentGuide(.bottom) { $0[.top] }
             }
         }
         .overlay(alignment: .bottomTrailing) {
@@ -225,59 +224,6 @@ struct RecipientChipView: View {
         .background(Palette.inset, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         .onHover { hovering = $0 }
         .help(chip.entry)
-    }
-}
-
-/// The recipient suggestions, styled like the Figma "Palette row" (radius 8,
-/// padding 8/12, gap 10, bg/selected for the highlighted row) in an elevated card.
-struct SuggestionList: View {
-    /// The suggestions.
-    let suggester: RecipientSuggester
-    /// Accepts the suggestion at a position.
-    let onPick: (Int) -> Void
-
-    /// The rows.
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            ForEach(Array(suggester.suggestions.enumerated()), id: \.offset) { index, person in
-                Button {
-                    onPick(index)
-                } label: {
-                    HStack(spacing: 10) {
-                        IconView(.user, color: Palette.textTertiary)
-                        Text(PeopleLine.name(of: person))
-                            .font(Typography.body)
-                            .foregroundStyle(Palette.textPrimary)
-                            .lineLimit(1)
-                        if person.name?.isEmpty == false {
-                            Text(person.email)
-                                .font(Typography.caption)
-                                .tracking(Typography.captionTracking)
-                                .foregroundStyle(Palette.textTertiary)
-                                .lineLimit(1)
-                        }
-                        Spacer(minLength: 0)
-                    }
-                    .padding(.vertical, 8)
-                    .padding(.horizontal, 12)
-                    .background(
-                        index == suggester.highlighted ? Palette.selected : Color.clear,
-                        in: RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    )
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .onHover { inside in
-                    if inside { suggester.highlight(index) }
-                }
-                .accessibilityAddTraits(index == suggester.highlighted ? [.isSelected] : [])
-            }
-        }
-        .padding(4)
-        .frame(width: 360, alignment: .leading)
-        .background(Palette.elevated, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Palette.borderSubtle, lineWidth: 1))
-        .shadow(color: .black.opacity(0.12), radius: 12, y: 6)
     }
 }
 
