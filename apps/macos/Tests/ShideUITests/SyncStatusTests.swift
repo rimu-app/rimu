@@ -101,4 +101,20 @@ final class StatusLineTextTests: XCTestCase {
         XCTAssertNil(StatusLine.separatePushStatus(push: nil, sync: "Up to date", signInShown: false))
         XCTAssertEqual(StatusLine.separatePushStatus(push: "Offline, retrying in 5 s", sync: "Up to date · 10:00", signInShown: false), "Offline, retrying in 5 s")
     }
+
+    /// One-line rows have a line icon for every state and no coloured dot:
+    /// a check when up to date, refresh for any progress, cloud-off offline.
+    @MainActor
+    func testOneLineRowIcons() {
+        XCTAssertEqual(StatusLine.icon(for: .idle(lastSynced: Date())), .check)
+        XCTAssertEqual(StatusLine.icon(for: .idle(lastSynced: nil)), .refresh, "not synced yet: the first round is about to run")
+        XCTAssertEqual(StatusLine.icon(for: .syncing), .refresh)
+        XCTAssertEqual(StatusLine.icon(for: .failed(.offline)), .cloudOff)
+        XCTAssertEqual(StatusLine.icon(for: .failed(.signIn)), .alert)
+        XCTAssertEqual(StatusLine.icon(for: .failed(.missingSecret(email: "me@example.com"))), .alert)
+        XCTAssertEqual(StatusLine.icon(for: .failed(.other(message: "disk full"))), .alert)
+        XCTAssertEqual(StatusLine.pushIcon(for: "Offline, retrying in 5 s"), .cloudOff)
+        XCTAssertEqual(StatusLine.pushIcon(for: PushCoordinator.signInFailedText), .alert)
+        XCTAssertEqual(StatusLine.statusIconSize, 14)
+    }
 }

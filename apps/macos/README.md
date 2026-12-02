@@ -510,7 +510,11 @@ sidebar's account rows, message rows in lists that span accounts, the
 thread's location line, Activity rows, the From line of compose and quick
 reply and its menu, the Move picker, the Outbox, "New mail from" and the
 account rows in Settings. An account's colour is not shown anywhere, and
-the sidebar status row has no account icon. The sixteen icons, in the
+the sidebar status row has no account icon. The status row has line
+icons of its own instead of coloured dots (14 pt, text/secondary): a check
+when up to date, refresh while syncing and before the first sync, cloud-off
+when offline, the alert for other failures; only the alert of an account
+problem (two lines, with "Fix") is in status/danger. The sixteen icons, in the
 picker's order, are mail, user, briefcase, home, building, cap, code, book,
 heart, globe, cart, bank, flag, bolt, star and key (`AccountIcons.choices`).
 An account without an icon gets the first one no other account uses (mail

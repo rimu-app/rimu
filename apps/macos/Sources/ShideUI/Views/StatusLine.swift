@@ -1,14 +1,16 @@
 import SwiftUI
 
 /// The bottom of the sidebar: the aurora line, then the Figma "Sync status"
-/// row (26 high, padding 6/8, a 6 pt dot, gap 6, Caption text), a quiet live
+/// row (26 high, padding 6/8, a 14 pt line icon in text/secondary for the
+/// state, gap 6, Caption text; no coloured dots), a quiet live
 /// update line when the connection dropped. Waiting mail lives in the
 /// Outbox (its sidebar row), not here; offline the sync row reads
 /// "Offline · N waiting to send". A refused sign-in replaces the sync row with the
 /// Figma "Sidebar status line" (States board): a status naming an account is
 /// always two lines (41 high), the account's name and under it its state
 /// ("Sign-in expired"), with the alert icon in status/danger and a "Fix" link; one
-/// problem, one row. Statuses without an account stay one line.
+/// problem, one row. Statuses without an account stay one line. The alert of an account
+/// problem is the only coloured indicator.
 /// The sync or sign-in row opens Activity (Figma "Activity · entry points"):
 /// under the pointer and while pressed it gets bg/hover (radius 6) and
 /// text/secondary text; the sign-in row's "Fix" keeps its own action.
@@ -33,11 +35,11 @@ struct StatusLine: View {
             if let signInAccount, let onFixSignIn {
                 opensActivity(signInRow(account: signInAccount, fix: onFixSignIn))
             } else {
-                opensActivity(row(dot: dotColor, text: statusText ?? status.text, color: Palette.textTertiary))
+                opensActivity(row(icon: Self.icon(for: status), text: statusText ?? status.text, color: Palette.textTertiary))
                     .help(statusText ?? status.text)
             }
             if let pushStatus = separatePushStatus {
-                row(dot: Palette.warning, text: pushStatus, color: Palette.textTertiary)
+                row(icon: Self.pushIcon(for: pushStatus), text: pushStatus, color: Palette.textTertiary)
             }
         }
         .accessibilityElement(children: .combine)
@@ -115,8 +117,7 @@ struct StatusLine: View {
     }
 
     /// A row naming an account, always two lines (Figma "Sync status, account
-    /// problem", 41 high): the alert icon (14 pt, lines only, in place of the
-    /// dot) level with the top of the name, the
+    /// problem", 41 high): the alert icon (14 pt, lines only) level with the top of the name, the
     /// account's name (Caption, text/secondary, one line, cut at the end),
     /// 1 below it the state (Caption, text/tertiary), and "Fix" (Caption
     /// Medium, text/accent) at the right, centred vertically; 6 apart.
@@ -156,18 +157,18 @@ struct StatusLine: View {
         .help(Self.accountRowLabel(account: account, state: state))
     }
 
-    /// One status row.
+    /// One one-line status row (Figma "Sidebar status line", 26 high): the
+    /// state's icon at 14 pt with text/secondary lines (no status colour),
+    /// centred vertically, 6 before the text.
     ///
     /// - Parameters:
-    ///   - dot: The dot colour.
+    ///   - icon: The state's icon.
     ///   - text: The text.
     ///   - color: The text colour.
     /// - Returns: The row.
-    private func row(dot: Color, text: String, color: Color) -> some View {
+    private func row(icon: Icon, text: String, color: Color) -> some View {
         HStack(spacing: 6) {
-            Circle()
-                .fill(dot)
-                .frame(width: 6, height: 6)
+            IconView(icon, size: Self.statusIconSize, color: Palette.textSecondary)
             StatusRowText(text: text, color: color)
                 .lineLimit(1)
                 .truncationMode(.tail)
@@ -178,21 +179,38 @@ struct StatusLine: View {
         .frame(height: 26)
     }
 
-    /// status/success when idle, accent while syncing, warning or danger after a failure.
-    private var dotColor: Color {
+    /// The size of a one-line row's icon.
+    static let statusIconSize: CGFloat = 14
+
+    /// The icon of a one-line sync row: a check when up to date, refresh
+    /// (not spinning) while syncing and before the first round, cloud-off
+    /// when offline, the alert for the other failures.
+    ///
+    /// - Parameter status: The sync status.
+    /// - Returns: The icon.
+    static func icon(for status: SyncStatus) -> Icon {
         switch status {
-        case .idle:
-            return Palette.success
+        case .idle(let lastSynced):
+            return lastSynced == nil ? .refresh : .check
         case .syncing:
-            return Palette.accent
+            return .refresh
         case .failed(let failure):
             switch failure {
             case .offline:
-                return Palette.warning
+                return .cloudOff
             case .signIn, .missingSecret, .other:
-                return Palette.danger
+                return .alert
             }
         }
+    }
+
+    /// The icon of the live-update row: the alert for a refused sign-in,
+    /// cloud-off for its other text ("Offline, retrying in N s").
+    ///
+    /// - Parameter text: The live-update text.
+    /// - Returns: The icon.
+    static func pushIcon(for text: String) -> Icon {
+        text == PushCoordinator.signInFailedText ? .alert : .cloudOff
     }
 }
 
