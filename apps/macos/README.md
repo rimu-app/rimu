@@ -93,8 +93,10 @@ updates start. The password is cleared from the form as soon as an attempt
 ends and is never put in a message or log. Google sign-in accounts always use Gmail's servers
 (`googleServers`), so Google Workspace addresses on their own domain work too.
 When the server later refuses a
-saved sign-in (sync or live updates), the status line shows one line, a red
-dot with "<Account> · sign-in expired" and "Fix", which reopens the Google
+saved sign-in (sync or live updates), the status line shows one row of two
+lines (a status naming an account is always two lines; the others stay one):
+a red alert icon, the account's name (cut at the end when long), under it
+"Sign-in expired", and "Fix" at the right, which reopens the Google
 step (Google accounts) or the password form for that account (its user name
 prefilled and editable); success replaces the Keychain item and restarts sync and
 live updates.

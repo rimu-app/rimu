@@ -5,8 +5,10 @@ import SwiftUI
 /// update line when the connection dropped. Waiting mail lives in the
 /// Outbox (its sidebar row), not here; offline the sync row reads
 /// "Offline · N waiting to send". A refused sign-in replaces the sync row with the
-/// Figma "Sidebar status line" (States board): a status/danger dot,
-/// "<Account> · sign-in expired" and a "Fix" link; one problem, one line.
+/// Figma "Sidebar status line" (States board): a status naming an account is
+/// always two lines (41 high), the account's name and under it its state
+/// ("Sign-in expired"), with the alert icon in status/danger and a "Fix" link; one
+/// problem, one row. Statuses without an account stay one line.
 /// The sync or sign-in row opens Activity (Figma "Activity · entry points"):
 /// under the pointer and while pressed it gets bg/hover (radius 6) and
 /// text/secondary text; the sign-in row's "Fix" keeps its own action.
@@ -80,30 +82,66 @@ struct StatusLine: View {
         return push
     }
 
-    /// "<Account> · sign-in expired".
+    /// The state line under the account's name when its sign-in was refused.
+    static let signInState: String = "Sign-in expired"
+    /// The height of one Caption line (Figma line height 14).
+    static let captionLineHeight: CGFloat = 14
+    /// The size of the alert icon in a row naming an account.
+    static let accountIconSize: CGFloat = 14
+    /// The gap between the account's name and its state.
+    static let accountLineGap: CGFloat = 1
+    /// The height of a row naming an account: padding 6, two lines 1 apart, padding 6.
+    static let accountRowHeight: CGFloat = 6 + captionLineHeight * 2 + accountLineGap + 6
+
+    /// What the two-line account row says as one phrase, for the tooltip
+    /// (the name may be cut) and for VoiceOver.
     ///
-    /// - Parameter account: The account's name.
-    /// - Returns: The text.
-    static func signInText(account: String) -> String {
-        "\(account) · sign-in expired"
+    /// - Parameters:
+    ///   - account: The account's name.
+    ///   - state: The state line ("Sign-in expired").
+    /// - Returns: "<Account>, <State>".
+    static func accountRowLabel(account: String, state: String) -> String {
+        "\(account), \(state)"
     }
 
-    /// The sign-in line: a 6 pt status/danger dot, the text (Caption,
-    /// text/tertiary, filling) and "Fix" (Caption Medium, text/accent), 6 apart.
+    /// The sign-in row, after the Figma "Sync status, account problem".
     ///
     /// - Parameters:
     ///   - account: The account's name.
     ///   - fix: Starts signing in again.
     /// - Returns: The row.
     private func signInRow(account: String, fix: @escaping () -> Void) -> some View {
-        HStack(spacing: 6) {
-            Circle()
-                .fill(Palette.danger)
-                .frame(width: 6, height: 6)
-            StatusRowText(text: Self.signInText(account: account), color: Palette.textTertiary)
-                .lineLimit(1)
-                .truncationMode(.tail)
-                .frame(maxWidth: .infinity, alignment: .leading)
+        accountRow(color: Palette.danger, account: account, state: Self.signInState, fix: fix)
+    }
+
+    /// A row naming an account, always two lines (Figma "Sync status, account
+    /// problem", 41 high): the alert icon (14 pt, lines only, in place of the
+    /// dot) level with the top of the name, the
+    /// account's name (Caption, text/secondary, one line, cut at the end),
+    /// 1 below it the state (Caption, text/tertiary), and "Fix" (Caption
+    /// Medium, text/accent) at the right, centred vertically; 6 apart.
+    ///
+    /// - Parameters:
+    ///   - color: The icon's colour.
+    ///   - account: The account's name.
+    ///   - state: The account's state, capitalised, without the name.
+    ///   - fix: Starts fixing the problem.
+    /// - Returns: The row.
+    private func accountRow(color: Color, account: String, state: String, fix: @escaping () -> Void) -> some View {
+        HStack(alignment: .center, spacing: 6) {
+            IconView(.alert, size: Self.accountIconSize, color: color)
+                .frame(maxHeight: .infinity, alignment: .top)
+            VStack(alignment: .leading, spacing: Self.accountLineGap) {
+                StatusRowText(text: account, color: Palette.textSecondary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .frame(height: Self.captionLineHeight)
+                StatusRowText(text: state, color: Palette.textTertiary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .frame(height: Self.captionLineHeight)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
             Button(action: fix) {
                 Text("Fix")
                     .font(Typography.captionMedium)
@@ -114,7 +152,8 @@ struct StatusLine: View {
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 6)
-        .frame(height: 26)
+        .frame(height: Self.accountRowHeight)
+        .help(Self.accountRowLabel(account: account, state: state))
     }
 
     /// One status row.

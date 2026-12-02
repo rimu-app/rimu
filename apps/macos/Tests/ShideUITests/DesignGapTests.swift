@@ -242,10 +242,14 @@ final class DesignGapTests: XCTestCase {
 
     // MARK: Status line
 
-    /// A refused sign-in is one line naming the account; the live-update
+    /// A refused sign-in is one row of two lines, the account's name and
+    /// then "Sign-in expired" with no name in front; the live-update
     /// "Sign-in failed" line is then not repeated.
     func testStatusLineSignIn() {
-        XCTAssertEqual(StatusLine.signInText(account: "Shide OSS"), "Shide OSS · sign-in expired")
+        XCTAssertEqual(StatusLine.signInState, "Sign-in expired")
+        XCTAssertEqual(StatusLine.accountRowHeight, 41, "padding 6 + two 14 pt lines 1 apart + padding 6")
+        XCTAssertEqual(StatusLine.accountIconSize, 14, "the alert icon replaces the 6 pt dot")
+        XCTAssertEqual(StatusLine.accountRowLabel(account: "Shide OSS", state: StatusLine.signInState), "Shide OSS, Sign-in expired")
         XCTAssertNil(StatusLine.separatePushStatus(push: "Sign-in failed", sync: "Synced", signInShown: true))
         XCTAssertEqual(StatusLine.separatePushStatus(push: "Offline, retrying in 5 s", sync: "Synced", signInShown: true), "Offline, retrying in 5 s")
         XCTAssertEqual(StatusLine.separatePushStatus(push: "Sign-in failed", sync: "Synced", signInShown: false), "Sign-in failed")
