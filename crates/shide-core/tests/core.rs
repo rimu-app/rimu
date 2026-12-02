@@ -246,6 +246,32 @@ fn semantic_search_finds_what_keywords_miss_and_respects_folders() {
     assert!(!subjects(&core, query).contains(&"Trip".to_string()));
 }
 
+/// Background embedding runs in steps that report the backlog; without
+/// semantic search a step does nothing.
+#[test]
+fn embedding_steps_report_what_is_left() {
+    use shide_embed::{Embedder, HashEmbedder};
+    let dir = tempfile::tempdir().unwrap();
+    let embedder: Box<dyn Embedder> = Box::new(HashEmbedder::new(64));
+    let core = Core::open_with_embedder(dir.path(), embedder).unwrap();
+    let account = core.store().add_account("me@example.com", "Me").unwrap();
+    let inbox = core.store().upsert_mailbox(account, "INBOX", Some(MailboxRole::Inbox)).unwrap();
+    for uid in 1..=3 {
+        let body = format!("note number {uid}");
+        core.ingest(&at(inbox, uid, Flags::default()), &raw(&format!("{uid}@x"), "a@x.io", "Note", &body)).unwrap();
+    }
+    assert_eq!(core.embed_step(2).unwrap(), shide_core::EmbedStep { embedded: 0, remaining: 0, indexed: 0 });
+    while core.index_pending(10).unwrap() > 0 {}
+
+    assert_eq!(core.embed_step(2).unwrap(), shide_core::EmbedStep { embedded: 2, remaining: 1, indexed: 3 });
+    assert_eq!(core.embed_step(2).unwrap(), shide_core::EmbedStep { embedded: 1, remaining: 0, indexed: 3 });
+    assert_eq!(core.embed_step(2).unwrap(), shide_core::EmbedStep { embedded: 0, remaining: 0, indexed: 3 });
+
+    drop(core);
+    let plain = Core::open(dir.path()).unwrap();
+    assert_eq!(plain.embed_step(2).unwrap(), shide_core::EmbedStep { embedded: 0, remaining: 0, indexed: 0 });
+}
+
 #[test]
 fn messages_render_as_safe_documents() {
     let (_dir, core, inbox, ..) = fixture();

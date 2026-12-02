@@ -21,6 +21,10 @@ public enum ActivitySnapshotSample {
         case trackers
         /// The same, with the failure's details open.
         case trackerDetails
+        /// Indexing for search by meaning: its RUNNING card and its log rows.
+        case meaning
+        /// The same, with the card waiting on battery.
+        case meaningPaused
 
         /// The state for an environment value ("1" means `all`).
         ///
@@ -41,6 +45,10 @@ public enum ActivitySnapshotSample {
                 self = .trackers
             case "tracker-details":
                 self = .trackerDetails
+            case "meaning":
+                self = .meaning
+            case "meaning-paused":
+                self = .meaningPaused
             default:
                 // Deliberate fallback: anything else asks for no sample.
                 return nil
@@ -98,6 +106,15 @@ public enum ActivitySnapshotSample {
             if state == .trackerDetails, let failure = rows.first(where: { $0.status == .error }) {
                 log.toggleDetails(failure.id)
             }
+        case .meaning, .meaningPaused:
+            let time: Date = Calendar.current.startOfDay(for: Date()).addingTimeInterval(9 * 3600 + 30 * 60)
+            log.showForSnapshot([
+                ActivityEvents.meaningIndexed(messages: 9_870, now: time),
+                ActivityEvents.meaningFailed(reason: "could not load the embedding model", now: time.addingTimeInterval(-60)),
+            ])
+            let hold: PowerHold? = state == .meaningPaused ? .battery : nil
+            log.snapshotOperations = [MeaningProgress(done: 12_480, total: 235_104, hold: hold).operation]
+            log.filter = .all
         }
     }
 

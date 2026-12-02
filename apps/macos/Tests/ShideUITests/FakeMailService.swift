@@ -61,6 +61,14 @@ final class FakeMailService: MailService, @unchecked Sendable {
     private var logoFetches: [(domain: String, skipBimi: Bool)] = []
     /// What `refreshTrackerList` returns, in turn (the last one repeats).
     private var trackerListRefreshes: [TrackerListRefresh] = []
+    /// Messages waiting to be indexed for meaning, and messages in the index.
+    private var meaningBacklog: (remaining: UInt64, indexed: UInt64) = (0, 0)
+    /// Whether `embedStep` indexes nothing, as when a search goes first.
+    private var embedYields: Bool = false
+    /// The error `embedStep` throws, if set.
+    private var embedError: Error?
+    /// The `maxMessages` of each `embedStep` call, in order.
+    private var embedStepSizes: [UInt32] = []
     /// Configured servers by account id.
     private var servers: [Int64: ServerInfo] = [:]
     /// Sender aliases by account, in the order added.
@@ -1730,6 +1738,57 @@ final class FakeMailService: MailService, @unchecked Sendable {
             trackerListRefreshes.count > 1
                 ? trackerListRefreshes.removeFirst() : (trackerListRefreshes.first ?? .notConfigured)
         }
+    }
+
+    /// See `MailService.embedStep(maxMessages:)`: takes up to `maxMessages`
+    /// off the scripted backlog, nothing while yielding is scripted.
+    ///
+    /// - Parameter maxMessages: The most messages to index.
+    /// - Returns: What was indexed and what is left.
+    /// - Throws: The error set with `setEmbedError`.
+    func embedStep(maxMessages: UInt32) throws -> EmbedProgress {
+        try recordThrowing("embedStep") {
+            embedStepSizes.append(maxMessages)
+            if let embedError {
+                throw embedError
+            }
+            let embedded: UInt64 = embedYields ? 0 : min(UInt64(maxMessages), meaningBacklog.remaining)
+            meaningBacklog.remaining -= embedded
+            return EmbedProgress(embedded: embedded, remaining: meaningBacklog.remaining, indexed: meaningBacklog.indexed)
+        }
+    }
+
+    /// Script the backlog `embedStep` works through.
+    ///
+    /// - Parameters:
+    ///   - remaining: Messages waiting to be indexed for meaning.
+    ///   - indexed: Messages in the search index.
+    func setMeaningBacklog(remaining: UInt64, indexed: UInt64) {
+        locked { meaningBacklog = (remaining, indexed) }
+    }
+
+    /// Make `embedStep` index nothing (a search goes first), or work again.
+    ///
+    /// - Parameter yields: Whether steps index nothing.
+    func setEmbedYields(_ yields: Bool) {
+        locked { embedYields = yields }
+    }
+
+    /// Make `embedStep` throw, or succeed again.
+    ///
+    /// - Parameter error: The error, or `nil`.
+    func setEmbedError(_ error: Error?) {
+        locked { embedError = error }
+    }
+
+    /// The `maxMessages` of each `embedStep` call so far.
+    var embedSteps: [UInt32] {
+        locked { embedStepSizes }
+    }
+
+    /// Messages still waiting in the scripted backlog.
+    var meaningRemaining: UInt64 {
+        locked { meaningBacklog.remaining }
     }
 
     /// See `MailService.trackerListInfo()`.

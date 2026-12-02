@@ -4,12 +4,17 @@ import Foundation
 public enum Background {
     /// Run blocking work on a global queue and wait for it without blocking the caller's actor.
     ///
-    /// - Parameter work: The blocking work, typically one `MailService` call.
+    /// - Parameters:
+    ///   - qos: The priority of the queue (user-initiated unless given; long
+    ///     background work passes `.utility`).
+    ///   - work: The blocking work, typically one `MailService` call.
     /// - Returns: What `work` returned.
     /// - Throws: What `work` threw.
-    public static func run<T: Sendable>(_ work: @escaping @Sendable () throws -> T) async throws -> T {
+    public static func run<T: Sendable>(
+        qos: DispatchQoS.QoSClass = .userInitiated, _ work: @escaping @Sendable () throws -> T
+    ) async throws -> T {
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<T, Error>) in
-            DispatchQueue.global(qos: .userInitiated).async {
+            DispatchQueue.global(qos: qos).async {
                 continuation.resume(with: Result { try work() })
             }
         }

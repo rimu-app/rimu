@@ -36,7 +36,8 @@ swift run Shide
 The app opens the data directory `~/Library/Application Support/Shide`, the
 same one the `shide` CLI uses. Set `SHIDE_DATA` to use another directory. Only
 one process can open a data directory at a time, so quit `shide watch` first.
-If `<data dir>/models` exists, semantic search is turned on.
+If `<data dir>/models` exists, semantic search is turned on (see
+[Search by meaning](#search-by-meaning)).
 
 Add accounts in the app (File › Add Account…, or the window that opens
 when there is none) or with the CLI. The app syncs every account that has a
@@ -131,6 +132,35 @@ the banner says "Paused · will continue" with the counts kept; the next sync
 continues where it stopped. Imported mail never notifies: after a first or
 large sync the account's notification mark moves to the latest stored message.
 
+### Search by meaning
+
+With semantic search on, the app indexes mail for "Similar in meaning" by
+itself, in the background: the embedding model (multilingual-e5-small,
+local) reads each message's subject and about the first 700 characters,
+newest mail first. Nothing has to be started and nothing leaves the Mac.
+
+- The work is paced by `AppModel+MeaningIndex`: `embedStep` (16 messages,
+  under a second) is called again and again on a utility-priority thread,
+  and the model runs on that thread on one core. On an M1 Max that is about
+  20 messages a second, so a mailbox of 235,000 messages takes a bit over
+  three hours of one core.
+- It waits while the Mac is on battery, in Low Power Mode, or hot
+  (`SystemPowerConditions`), and checks again every 30 seconds.
+- Each step is saved, so quitting loses nothing and the next launch
+  continues. When the backlog is done the app looks for new mail to index
+  once a minute.
+- Searches go first: a step stops after the message it is on when a search
+  starts, and results found so far are used right away, so "Similar in
+  meaning" fills in as the index grows.
+- The model is loaded only when it is needed: by the first step that has
+  work, or by a search once the mailbox has vectors. A mailbox without
+  vectors is searched by words only, without loading the model.
+- Activity shows an "Indexing meaning" card under RUNNING ("12,480 indexed ·
+  222,624 remaining", or "Paused on battery · 222,624 remaining"), logs
+  "Indexed meaning" · "235,104 messages" when a pass of 100 messages or more
+  is done, and "Couldn't index meaning" with the reason when a step fails
+  (it is tried again after ten minutes).
+
 ### Activity
 
 Window › Show Activity (`⌥⌘0`, from any window; it comes to the front when
@@ -171,8 +201,11 @@ in a snapshot run; `SHIDE_SNAPSHOT_ACTIVITY_SAMPLE=all` (or `errors`,
 `running`, `idle`, `empty`) first fills the log, in memory only, with the
 Figma frame's example rows; `trackers` (or `tracker-details`, with the
 failure's details open) shows the two tracker list rows of Figma 201:24178.
-Rows that belong to no account (the tracker list) have no dot slot: the
-text follows the status icon.
+Rows that belong to no account (the tracker list, indexing meaning) have
+no dot slot: the text follows the status icon. RUNNING also shows
+"Indexing meaning" while mail waits to be indexed for search by meaning
+(see [Search by meaning](#search-by-meaning)); the sample `meaning` (or
+`meaning-paused`) shows its card and log rows.
 
 ### Notifications and the dock
 

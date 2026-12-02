@@ -5,6 +5,8 @@ import SwiftUI
 /// the account icon, the account (Body Medium), the task (Body,
 /// text/secondary, filling) and the counts (Caption, text/tertiary); below a
 /// 4 pt bg/inset track (radius 2) filled with accent/default for the share done.
+/// An operation without an account (indexing meaning) has no icon slot and
+/// no name: its task leads the line in the name's style.
 struct ActivityProgressView: View {
     /// The operation.
     let operation: ActivityOperation
@@ -15,20 +17,28 @@ struct ActivityProgressView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
-                if let dotIndex {
-                    AccountIconView(index: dotIndex)
+                if let accountName = operation.accountName {
+                    if let dotIndex {
+                        AccountIconView(index: dotIndex)
+                    } else {
+                        Color.clear.frame(width: 16, height: 16)
+                    }
+                    Text(accountName)
+                        .font(Typography.bodyMedium)
+                        .foregroundStyle(Palette.textPrimary)
+                        .lineLimit(1)
+                    Text(operation.task.title)
+                        .font(Typography.body)
+                        .foregroundStyle(Palette.textSecondary)
+                        .lineLimit(1)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 } else {
-                    Color.clear.frame(width: 16, height: 16)
+                    Text(operation.task.title)
+                        .font(Typography.bodyMedium)
+                        .foregroundStyle(Palette.textPrimary)
+                        .lineLimit(1)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                Text(operation.accountName)
-                    .font(Typography.bodyMedium)
-                    .foregroundStyle(Palette.textPrimary)
-                    .lineLimit(1)
-                Text(operation.task.title)
-                    .font(Typography.body)
-                    .foregroundStyle(Palette.textSecondary)
-                    .lineLimit(1)
-                    .frame(maxWidth: .infinity, alignment: .leading)
                 Text(operation.counts())
                     .font(Typography.caption)
                     .tracking(Typography.captionTracking)

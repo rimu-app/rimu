@@ -45,6 +45,8 @@ public final class ActivityLog {
     public private(set) var expanded: Set<UUID> = []
     /// Indexing of the account being synced, while sampled.
     public internal(set) var indexing: IndexingProgress?
+    /// Indexing for search by meaning, while messages wait for it.
+    public internal(set) var meaning: MeaningProgress?
     /// The store's statistics for the footer, once read.
     public internal(set) var storage: StorageStats?
     /// Development snapshots only: operations shown instead of the real ones.

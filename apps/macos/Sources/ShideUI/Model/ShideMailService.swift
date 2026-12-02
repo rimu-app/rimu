@@ -75,6 +75,14 @@ public final class ShideMailService: MailService {
         core.refreshTrackerList()
     }
 
+    /// Forwards to `Shide.embedStep(maxMessages:)`.
+    ///
+    /// - Parameter maxMessages: The most messages to index.
+    /// - Returns: What was indexed and what is left.
+    public func embedStep(maxMessages: UInt32) throws -> EmbedProgress {
+        try core.embedStep(maxMessages: maxMessages)
+    }
+
     /// Forwards to `Shide.trackerListInfo()`.
     ///
     /// - Returns: The list in use.

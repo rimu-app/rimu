@@ -87,6 +87,8 @@ public enum ActivityTask: CaseIterable, Equatable, Sendable {
     case downloading
     /// Adding messages to the search index.
     case indexing
+    /// Indexing messages for search by meaning (embedding them).
+    case meaning
 
     /// The task text, in the download banner's wording.
     public var title: String {
@@ -95,6 +97,8 @@ public enum ActivityTask: CaseIterable, Equatable, Sendable {
             return "Downloading messages"
         case .indexing:
             return "Indexing"
+        case .meaning:
+            return "Indexing meaning"
         }
     }
 
@@ -103,7 +107,7 @@ public enum ActivityTask: CaseIterable, Equatable, Sendable {
         switch self {
         case .downloading:
             return "downloaded"
-        case .indexing:
+        case .indexing, .meaning:
             return "indexed"
         }
     }
@@ -111,36 +115,42 @@ public enum ActivityTask: CaseIterable, Equatable, Sendable {
 
 /// One operation in the RUNNING section (Figma "Activity progress").
 public struct ActivityOperation: Equatable, Identifiable, Sendable {
-    /// The account.
-    public let accountID: Int64
-    /// The account's name.
-    public let accountName: String
+    /// The account, or `nil` for work that belongs to none (indexing meaning).
+    public let accountID: Int64?
+    /// The account's name, or `nil` without an account.
+    public let accountName: String?
     /// What it does.
     public let task: ActivityTask
     /// Items done.
     public let done: UInt64
     /// Items in all (done plus remaining).
     public let total: UInt64
+    /// Why the operation waits ("Paused on battery"), or `nil` while it runs.
+    public let hold: String?
 
     /// Create an operation.
     ///
     /// - Parameters:
-    ///   - accountID: The account.
+    ///   - accountID: The account, if it belongs to one.
     ///   - accountName: Its name.
     ///   - task: What it does.
     ///   - done: Items done.
     ///   - total: Items in all.
-    public init(accountID: Int64, accountName: String, task: ActivityTask, done: UInt64, total: UInt64) {
+    ///   - hold: Why it waits, if it does.
+    public init(
+        accountID: Int64?, accountName: String?, task: ActivityTask, done: UInt64, total: UInt64, hold: String? = nil
+    ) {
         self.accountID = accountID
         self.accountName = accountName
         self.task = task
         self.done = done
         self.total = total
+        self.hold = hold
     }
 
-    /// Identifies the row: the account and the task.
+    /// Identifies the row: the account (if any) and the task.
     public var id: String {
-        "\(accountID).\(task)"
+        "\(accountID.map(String.init) ?? "-").\(task)"
     }
 
     /// The share done, 0…1, for the track's fill.
@@ -148,12 +158,16 @@ public struct ActivityOperation: Equatable, Identifiable, Sendable {
         total == 0 ? 0 : min(1, Double(done) / Double(total))
     }
 
-    /// "18,204 downloaded · 194,676 remaining".
+    /// "18,204 downloaded · 194,676 remaining"; a waiting operation says why
+    /// in place of the done count ("Paused on battery · 194,676 remaining").
     ///
     /// - Parameter locale: The locale for the digit grouping.
     /// - Returns: The counts.
     public func counts(locale: Locale = .current) -> String {
         let remaining: UInt64 = total > done ? total - done : 0
+        if let hold {
+            return "\(hold) · \(ActivityFormat.count(remaining, locale: locale)) remaining"
+        }
         return "\(ActivityFormat.count(done, locale: locale)) \(task.doneWord) · "
             + "\(ActivityFormat.count(remaining, locale: locale)) remaining"
     }

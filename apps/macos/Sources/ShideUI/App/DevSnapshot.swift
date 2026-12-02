@@ -70,7 +70,8 @@ import WebKit
 /// that address and `SHIDE_SNAPSHOT_TRACKER_LIST=failed` marks the tracker
 /// list's last check failed, in memory, after the keys (see
 /// `TrackersSnapshotSample`). `SHIDE_SNAPSHOT_ACTIVITY_SAMPLE=trackers` (or
-/// `tracker-details`) fills the log with the tracker list rows.
+/// `tracker-details`) fills the log with the tracker list rows; `meaning`
+/// (or `meaning-paused`) shows indexing for search by meaning.
 /// `SHIDE_SNAPSHOT_SEARCH_SAMPLE=<typed>:<used>[,…]` marks the last third
 /// of the shown search results as found by meaning alone and shows those
 /// corrected words, in memory, after the keys (see `SearchSnapshotSample`);

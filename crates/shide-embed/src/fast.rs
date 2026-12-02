@@ -7,9 +7,12 @@ use anyhow::{anyhow, Context};
 use fastembed::{AutoDevicePolicy, EmbeddingModel, TextEmbedding, TextInitOptions};
 
 use crate::embedder::{l2_normalize, Embedder};
+use crate::lazy::LazyEmbedder;
 
 /// Embedding dimension of multilingual-e5-small.
 const E5_SMALL_DIM: usize = 384;
+/// Model id stored with the vectors made by [`FastEmbedder`].
+const E5_SMALL_ID: &str = "fastembed:intfloat/multilingual-e5-small";
 
 /// Tunables for [`FastEmbedder`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -41,6 +44,23 @@ pub struct FastEmbedder {
 }
 
 impl FastEmbedder {
+    /// The model id every `FastEmbedder` reports, known without loading the model.
+    pub const MODEL_ID: &'static str = E5_SMALL_ID;
+    /// The dimension every `FastEmbedder` reports, known without loading the model.
+    pub const DIM: usize = E5_SMALL_DIM;
+
+    /// An embedder that loads the model (downloading it on first use) only
+    /// when text is first embedded.
+    ///
+    /// Inputs: the model cache directory and the options. Returns the lazy
+    /// wrapper; opening it costs nothing.
+    pub fn lazy(cache_dir: &Path, opts: FastEmbedOptions) -> LazyEmbedder {
+        let cache_dir = cache_dir.to_path_buf();
+        LazyEmbedder::new(Self::MODEL_ID, Self::DIM, move || {
+            Ok(Box::new(Self::with_options(&cache_dir, opts)?) as Box<dyn Embedder>)
+        })
+    }
+
     /// Load (downloading on first use) the model into `cache_dir` with default options.
     ///
     /// Returns the embedder or an error if download or session creation fails.
@@ -107,6 +127,6 @@ impl Embedder for FastEmbedder {
 
     /// `fastembed:intfloat/multilingual-e5-small`.
     fn model_id(&self) -> &str {
-        "fastembed:intfloat/multilingual-e5-small"
+        E5_SMALL_ID
     }
 }

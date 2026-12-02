@@ -13,10 +13,10 @@ mod types;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use shide_core::{Core, Draft, OutgoingAttachment, DEFAULT_UNDO_WINDOW};
-use shide_embed::FastEmbedder;
+use shide_embed::{FastEmbedOptions, FastEmbedder};
 use shide_model::Address;
 use shide_store::{
     AccountId, ActionId, DraftAttachment, DraftContent, DraftId, Flags, MailboxId, MailboxRole, OutboxId, Scope,
@@ -36,8 +36,8 @@ pub use trackers::{
 };
 pub use types::{
     AccountInfo, AttachmentFile, AttachmentInfo, AuthMethod, CoreEvent, DeliverySummary, DraftEntry, DraftFile,
-    DraftInfo, InlineImage, MailboxInfo, MailboxKind, MessageCounts, MessageDetailsInfo, MessageRow, OutboxEntry,
-    OutboxStatus, OutgoingMessage, Person, RenderedBody, SearchCorrection, SearchResults, SearchSort,
+    DraftInfo, EmbedProgress, InlineImage, MailboxInfo, MailboxKind, MessageCounts, MessageDetailsInfo, MessageRow,
+    OutboxEntry, OutboxStatus, OutgoingMessage, Person, RenderedBody, SearchCorrection, SearchResults, SearchSort,
     SenderAddressInfo, ServerInfo, SmartMailbox, SmartMailboxInfo, SnippetPart, StorageStats, SyncSummary,
 };
 
@@ -60,6 +60,18 @@ const SMART_MAILBOXES: [SmartMailbox; 7] = [
     SmartMailbox::Spam,
     SmartMailbox::Trash,
 ];
+
+/// How the app runs the embedding model: one text at a time on the calling
+/// thread, with no thread pool of its own.
+///
+/// Background embedding then uses at most one core at the priority of the
+/// thread that asked (the app calls from a low-priority one), and a search
+/// waits for one message at most before its query is embedded. On an M1 Max
+/// this embeds about 20 messages a second; all cores would do about 120 but
+/// keep every core busy for the whole first pass.
+fn embedding_options() -> FastEmbedOptions {
+    FastEmbedOptions { batch_size: 1, threads: Some(1), ..FastEmbedOptions::default() }
+}
 
 /// The mailbox roles a smart mailbox gathers.
 ///
@@ -168,8 +180,9 @@ impl Shide {
     pub fn open(data_dir: String, semantic: bool) -> Result<Arc<Self>> {
         let dir = Path::new(&data_dir);
         let core = if semantic {
-            let embedder = FastEmbedder::new(&dir.join(MODELS_DIR))
-                .map_err(|e| ShideError::Storage { message: format!("could not load the embedding model: {e:#}") })?;
+            // The model is loaded when text is first embedded: by a search
+            // once the mailbox has vectors, or by background embedding.
+            let embedder = FastEmbedder::lazy(&dir.join(MODELS_DIR), embedding_options());
             Core::open_with_embedder(dir, Box::new(embedder))?
         } else {
             Core::open(dir)?
@@ -1010,12 +1023,21 @@ impl Shide {
         })
     }
 
-    /// Embed indexed mail for semantic search for up to `seconds`.
+    /// Embed a few of the newest indexed messages that have no vectors yet,
+    /// for search by meaning.
     ///
-    /// Returns the number of messages embedded; zero when nothing is left or
-    /// semantic search is off.
-    pub fn embed(&self, seconds: u32) -> Result<u64> {
-        Ok(self.core.embed_pending(Some(Instant::now() + Duration::from_secs(u64::from(seconds))))?)
+    /// Input: the most messages to embed in this call. Call it repeatedly
+    /// from a low-priority background thread, never the main thread: the
+    /// first call that has work loads the embedding model (downloading it
+    /// the first time), and each message takes about 50 ms of one core. The
+    /// model runs on the calling thread, so the thread's priority is the
+    /// work's priority. Vectors are saved before the call returns, so the
+    /// work continues where it stopped after a restart, and a search that
+    /// starts meanwhile goes first. Returns what was embedded and what is
+    /// left; all zeros when semantic search is off.
+    pub fn embed_step(&self, max_messages: u32) -> Result<EmbedProgress> {
+        let step = self.core.embed_step(max_messages as usize)?;
+        Ok(EmbedProgress { embedded: step.embedded, remaining: step.remaining, indexed: step.indexed })
     }
 }
 
@@ -1191,6 +1213,64 @@ fn draft_info(draft: shide_core::Draft) -> DraftInfo {
 mod tests {
     use super::*;
     use shide_store::Location;
+
+    /// The real embedding model, end to end: opening does not load it, a
+    /// search without vectors does not either, background steps embed the
+    /// mail, and a search then finds a message by meaning alone.
+    ///
+    /// Needs the downloaded model: run with `SHIDE_TEST_MODELS=<a data
+    /// directory's models folder> cargo test -p shide-ffi --release
+    /// real_model -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn real_model_embeds_in_steps_and_finds_by_meaning() {
+        let models = std::env::var("SHIDE_TEST_MODELS").expect("set SHIDE_TEST_MODELS to a models directory");
+        let dir = tempfile::tempdir().unwrap();
+        std::os::unix::fs::symlink(&models, dir.path().join(MODELS_DIR)).unwrap();
+        let opened = std::time::Instant::now();
+        let shide = Shide::open(dir.path().to_string_lossy().into_owned(), true).unwrap();
+        println!("opened in {:?}", opened.elapsed());
+        let store = shide.core.store();
+        let account = store.add_account("me@example.com", "Me").unwrap();
+        let inbox = store.upsert_mailbox(account, "INBOX", Some(MailboxRole::Inbox)).unwrap();
+        let mut bodies: Vec<(String, String)> = (0..39)
+            .map(|i| (format!("Weekly report {i}"), format!("The sales figures for week {i} are attached. Regards.")))
+            .collect();
+        bodies.push((
+            "Your trip".into(),
+            "Your flight from Amsterdam to Tbilisi departs on Tuesday at 07:45. Check in online.".into(),
+        ));
+        for (uid, (subject, body)) in bodies.iter().enumerate() {
+            let raw = format!("Message-ID: <{uid}@x>\r\nFrom: a@example.com\r\nSubject: {subject}\r\n\r\n{body}\r\n");
+            let location = Location { mailbox: inbox, uid: uid as u32 + 1, flags: Flags::default(), modseq: None };
+            shide.core.ingest(&location, raw.as_bytes()).unwrap();
+        }
+        while shide.core.index_pending(100).unwrap() > 0 {}
+
+        let query = "plane ticket booking";
+        let searched = std::time::Instant::now();
+        let before = shide.search(query.into(), 0, 10).unwrap();
+        println!("search without vectors: {:?}, {} rows", searched.elapsed(), before.rows.len());
+        assert!(before.rows.is_empty(), "no keyword matches and no vectors yet");
+
+        assert_eq!(shide.embed_step(0).unwrap(), EmbedProgress { embedded: 0, remaining: 40, indexed: 40 });
+        let started = std::time::Instant::now();
+        let first = shide.embed_step(16).unwrap();
+        println!("first step (loads the model): {:?}", started.elapsed());
+        assert_eq!(first, EmbedProgress { embedded: 16, remaining: 24, indexed: 40 });
+        let started = std::time::Instant::now();
+        let mut left = first.remaining;
+        while left > 0 {
+            left = shide.embed_step(16).unwrap().remaining;
+        }
+        println!("24 more messages: {:?}", started.elapsed());
+
+        let searched = std::time::Instant::now();
+        let after = shide.search(query.into(), 0, 10).unwrap();
+        println!("search with vectors: {:?}", searched.elapsed());
+        assert_eq!(after.rows.first().map(|row| row.subject.as_str()), Some("Your trip"));
+        assert!(after.rows[0].meaning_only);
+    }
 
     #[test]
     fn rows_bodies_actions_and_outbox_cross_the_bridge() {

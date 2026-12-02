@@ -19,6 +19,8 @@ public struct AppEnvironment {
     public let urlOpener: UrlOpener
     /// The system's search index (Spotlight); `nil` when this process leaves it alone.
     public let systemSearch: SystemSearchIndex?
+    /// Whether heavy background work (indexing for search by meaning) should wait.
+    public let power: PowerConditions
 
     /// The clock (new-mail notifications skip mail older than a day).
     public let now: @MainActor () -> Date
@@ -33,6 +35,7 @@ public struct AppEnvironment {
     ///   - activateApp: Brings the app forward.
     ///   - urlOpener: Opens the Google sign-in page.
     ///   - systemSearch: The system's search index, or `nil` for none.
+    ///   - power: Whether heavy background work should wait (never, unless given).
     ///   - now: The clock.
     public init(
         preferences: PreferenceStore,
@@ -42,11 +45,13 @@ public struct AppEnvironment {
         activateApp: @escaping @MainActor () -> Void,
         urlOpener: UrlOpener = NoURLOpener(),
         systemSearch: SystemSearchIndex? = nil,
+        power: PowerConditions = NoPowerHold(),
         now: @escaping @MainActor () -> Date = { Date() }
     ) {
         self.now = now
         self.urlOpener = urlOpener
         self.systemSearch = systemSearch
+        self.power = power
         self.preferences = preferences
         self.dock = dock
         self.notifications = notifications
@@ -67,7 +72,7 @@ public struct AppEnvironment {
 
     /// The app's: `UserDefaults`, the dock tile, system notifications when
     /// the process has a bundle (else none), `NSApp` activation, Spotlight
-    /// for the packaged app on its own data directory.
+    /// for the packaged app on its own data directory, the Mac's power state.
     public static func live() -> AppEnvironment {
         AppEnvironment(
             preferences: UserDefaults.standard,
@@ -76,7 +81,8 @@ public struct AppEnvironment {
             isAppActive: { NSApp.isActive },
             activateApp: { NSApp.activate() },
             urlOpener: BrowserURLOpener(),
-            systemSearch: SpotlightIndex.makeIfWanted()
+            systemSearch: SpotlightIndex.makeIfWanted(),
+            power: SystemPowerConditions()
         )
     }
 }

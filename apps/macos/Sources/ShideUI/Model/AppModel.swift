@@ -117,6 +117,10 @@ public final class AppModel {
     @ObservationIgnored var hintPeopleTask: Task<Void, Never>?
     /// The launch-and-daily tracker list checks (`startTrackerListSchedule`).
     @ObservationIgnored var trackerListTask: Task<Void, Never>?
+    /// The background indexing for search by meaning (`startMeaningIndexing`).
+    @ObservationIgnored var meaningTask: Task<Void, Never>?
+    /// Messages indexed for meaning since the backlog was last empty.
+    @ObservationIgnored var meaningPassCount: UInt64 = 0
     /// The core's tracker list facts (Settings › Remote content), once read
     /// (`loadTrackerListInfo`).
     public internal(set) var trackerList: TrackerListInfo?
@@ -296,12 +300,14 @@ public final class AppModel {
     }
 
     /// Load the initial state, sync once, and sync again every five minutes;
-    /// check the tracker list in the background now and daily.
+    /// check the tracker list in the background now and daily, and index
+    /// mail for search by meaning in the background.
     public func start() async {
         await activity.load()
         await installObserver()
         await loadInitialState()
         startTrackerListSchedule()
+        startMeaningIndexing()
         await prepareLiveMail()
         spotlight.schedule()
         // Queued mail and actions go out at once, even while a long first download runs.

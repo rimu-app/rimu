@@ -34,8 +34,11 @@ for hit in res.hits { hit.doc_id; hit.score; hit.snippet; /* Vec<Fragment> */ }
 // Mode (Hybrid / Lexical / Semantic) and sort (Relevance / Date):
 index.search_with(&q, allow.as_ref(), None, &SearchOptions::default())?;
 
-// Background embedding, newest first, interruptible:
+// Background embedding, newest first, interruptible (holds the store for the whole pass):
 shide_search::embed_missing(&index, &embedder, &mut vectors, &progress, &cancel, deadline)?;
+// Or a few messages at a time beside searches: the store (a Mutex) is locked only briefly,
+// the step stops when `search_waiting()` says so, and the vectors are flushed before it returns.
+let step = shide_search::embed_step(&index, &embedder, &vectors, 16, &search_waiting)?;
 ```
 
 A query without text returns matching (or all allowed) messages newest first,

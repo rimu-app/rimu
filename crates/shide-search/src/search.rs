@@ -335,6 +335,9 @@ impl SearchIndex {
 
         // Semantic retrieval.
         let mut semantic_hits: Vec<Retrieved> = Vec::new();
+        // Without vectors there is nothing to compare the query with, so it is
+        // not embedded (which would load the model for nothing).
+        let semantic = semantic.filter(|(_, store)| !store.is_empty());
         if let (Some(sem), true, true) = (semantic, opts.mode != SearchMode::Lexical, pq.has_text()) {
             semantic_hits = self.semantic_candidates(&searcher, sem, pq, &accounts, allow)?;
             if opts.sort == SortOrder::Relevance {

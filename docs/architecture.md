@@ -173,7 +173,22 @@ a mistake in the triggers; it is not part of a sync.
   an allow-list. Moving or flagging a million messages never re-indexes.
 - Indexing runs as mail downloads: sync writes the raw file and rows, then
   queues the message. Keyword indexing is immediate, embedding runs
-  newest-first at low priority.
+  newest-first at low priority: `Core::embed_step` embeds a few messages
+  (subject plus about the first 700 characters) and flushes the vector
+  store, so the pass can stop at any step and continues after a restart.
+  The macOS app drives it in the background (`AppModel+MeaningIndex`): one
+  step of 16 messages at a time on a utility-priority thread, with the
+  model run on that thread on one core (about 20 messages a second on an
+  M1 Max, against about 120 with every core busy), paused on battery, in
+  Low Power Mode and under thermal pressure. The vector store is locked
+  only to list what is missing and to write a step's vectors, and the model
+  takes one message at a time; a search raises a flag that ends the step
+  after the message it is on, so a search waits about 50 ms at most. A
+  message without text gets a zero vector, which marks it done and never
+  matches.
+- The embedding model is loaded on first use (`LazyEmbedder`), not when
+  the core opens. A search over a store without vectors does not embed
+  its query, so it never loads the model.
 - Query language, expansion weights, RRF and snippets follow the earlier search tool the code was ported from.
 - Ranking by relevance has two strict groups: keyword hits (anything the
   keyword query matches, including typo expansions, also when found by

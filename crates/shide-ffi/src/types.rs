@@ -703,6 +703,17 @@ pub struct StorageStats {
     pub bytes: u64,
 }
 
+/// What one step of background embedding (for search by meaning) did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+pub struct EmbedProgress {
+    /// Messages embedded by this step.
+    pub embedded: u64,
+    /// Indexed messages still waiting to be embedded.
+    pub remaining: u64,
+    /// Messages in the search index, embedded or not.
+    pub indexed: u64,
+}
+
 /// What one sync round did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
 pub struct SyncSummary {

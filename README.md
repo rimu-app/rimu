@@ -107,7 +107,9 @@ Semantic search is off by default in the CLI. `--semantic` (or
 `SHIDE_SEMANTIC=1`) switches it on; the first use downloads the embedding
 model, about 470 MB, into the data directory. `shide --semantic embed` then
 embeds the mail already indexed, newest first, and searches run with
-`--semantic` mix in matches by meaning.
+`--semantic` mix in matches by meaning. The macOS app does the same on its
+own in the background (see its
+[README](apps/macos/README.md#search-by-meaning)).
 
 By relevance, every message that matches the words (typo-corrected words
 and messages found both ways included) comes before every message found by

@@ -6,6 +6,9 @@ Local semantic embeddings and an on-disk vector store.
   `passage: ` / `query: ` prefixes, CPU only by default) and `HashEmbedder` (deterministic, for tests).
   `FastEmbedder::with_options(cache_dir, FastEmbedOptions { batch_size, threads, max_length, auto_accelerator })`.
   Model id: `fastembed:intfloat/multilingual-e5-small`.
+- `LazyEmbedder::new(model_id, dim, loader)` announces an embedder and loads it on first use (a failed load
+  is retried by the next call); `FastEmbedder::lazy(cache_dir, options)` is that for the ONNX model, so a
+  process that never embeds anything never loads it.
 - `chunks_for_message(subject, body, attachment_names, chunk_chars, max_chunks)`.
 - `VectorStore`: append-only log `vectors.seg`, int8 vectors with per-vector scale, all in RAM, rayon brute force.
 
@@ -23,6 +26,8 @@ keeps replay-as-source-of-truth simple (1M x 384 is about 390 MB).
 - Search top-10 over 1M x 384: ~4.4 ms median (3.8-5.0 ms). Open/replay of 1M vectors: ~1 s.
 - Embedding, 512 mixed EN/RU ~400-char passages, batch 32, CPU: ~52 passages/sec.
   (With ONNX auto accelerator = CoreML: ~8/sec, so it is off by default. Batch 8: 38/s, 128: 31/s.)
+- Same passages, measured 2026-12: all cores ~120/sec; `threads: Some(1)` ~20/sec at any batch size (1 to 32),
+  `threads: Some(2)` ~38/sec. The app embeds in the background with one thread and batch 1.
 
 ## Tests
 

@@ -16,15 +16,15 @@ mod system_search;
 mod trackers;
 
 use std::path::Path;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 use std::time::Instant;
 
 use shide_embed::{Embedder, VectorStore};
 use shide_extract::{extract_text, Limits};
 use shide_model::DocId;
-use shide_search::{embed_missing, parse_query_at, Fragment, SearchIndex, SearchOptions};
-pub use shide_search::{DayClock, SortOrder};
+use shide_search::{embed_step, parse_query_at, Fragment, SearchIndex, SearchOptions};
+pub use shide_search::{DayClock, EmbedStep, SortOrder};
 use shide_store::{AddressSuggestion, Ingested, Location, MessageSummary, Store};
 
 pub use actions::DEFAULT_UNDO_WINDOW;
@@ -42,6 +42,8 @@ const STORE_DIR: &str = "store";
 const INDEX_DIR: &str = "index";
 /// Directory of the vector store inside the data directory.
 const VECTORS_DIR: &str = "vectors";
+/// Messages per step of [`Core::embed_pending`].
+const EMBED_PENDING_STEP: usize = 32;
 
 /// One search result, ready for a list row.
 #[derive(Debug, Clone, PartialEq)]
@@ -88,6 +90,27 @@ struct SemanticIndex {
     /// Vectors by message id; locked for the short time a search or a batch
     /// of new vectors needs it.
     vectors: Mutex<VectorStore>,
+    /// Searches running or waiting right now; background embedding stops
+    /// between messages while this is not zero.
+    searches: AtomicUsize,
+}
+
+/// Counts a search in [`SemanticIndex::searches`] for as long as it lives.
+struct SearchInFlight<'a>(&'a AtomicUsize);
+
+impl<'a> SearchInFlight<'a> {
+    /// Count one more search. Input: the counter. Returns the guard.
+    fn begin(counter: &'a AtomicUsize) -> Self {
+        counter.fetch_add(1, Ordering::SeqCst);
+        Self(counter)
+    }
+}
+
+impl Drop for SearchInFlight<'_> {
+    /// The search is over: count it out.
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
 }
 
 impl Core {
@@ -144,7 +167,7 @@ impl Core {
         let mut core = Self::open(dir)?;
         let vectors = VectorStore::open(&dir.join(VECTORS_DIR), embedder.model_id(), embedder.dim())
             .map_err(CoreError::Search)?;
-        core.semantic = Some(SemanticIndex { embedder, vectors: Mutex::new(vectors) });
+        core.semantic = Some(SemanticIndex { embedder, vectors: Mutex::new(vectors), searches: AtomicUsize::new(0) });
         Ok(core)
     }
 
@@ -155,10 +178,32 @@ impl Core {
     /// already in the keyword index are considered. Returns the number of
     /// messages embedded; zero when semantic search is off or nothing is left.
     pub fn embed_pending(&self, deadline: Option<Instant>) -> Result<u64> {
-        let Some(semantic) = &self.semantic else { return Ok(0) };
-        let mut vectors = semantic.vectors.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        let cancel = AtomicBool::new(false);
-        embed_missing(&self.index, semantic.embedder.as_ref(), &mut vectors, &|_, _| {}, &cancel, deadline)
+        let mut total = 0;
+        loop {
+            let step = self.embed_step(EMBED_PENDING_STEP)?;
+            total += step.embedded;
+            if step.remaining == 0 || deadline.is_some_and(|d| Instant::now() >= d) {
+                return Ok(total);
+            }
+            if step.embedded == 0 {
+                // A search is running; let it finish before the next step.
+                std::thread::yield_now();
+            }
+        }
+    }
+
+    /// Embed a few of the newest indexed messages that have no vectors yet.
+    ///
+    /// Input: the most messages to embed in this call. Made to be called
+    /// again and again from a low-priority background loop: the vectors are
+    /// saved before it returns, so the work continues where it stopped after
+    /// a restart, and a search that starts meanwhile goes first (the step
+    /// stops after the message it is on). Returns what was embedded and what
+    /// is left; all zeros when semantic search is off.
+    pub fn embed_step(&self, max_messages: usize) -> Result<EmbedStep> {
+        let Some(semantic) = &self.semantic else { return Ok(EmbedStep::default()) };
+        let search_waiting = || semantic.searches.load(Ordering::SeqCst) > 0;
+        embed_step(&self.index, semantic.embedder.as_ref(), &semantic.vectors, max_messages, &search_waiting)
             .map_err(CoreError::Search)
     }
 
@@ -277,6 +322,8 @@ impl Core {
     ) -> Result<SearchPage> {
         let parsed = parse_query_at(query, clock);
         let allow = filters::allow_list(&self.store, &parsed.state_filters)?;
+        // Announce the search first, so background embedding gets out of the way.
+        let _in_flight = self.semantic.as_ref().map(|s| SearchInFlight::begin(&s.searches));
         let vectors =
             self.semantic.as_ref().map(|s| (s, s.vectors.lock().unwrap_or_else(|poisoned| poisoned.into_inner())));
         let semantic = vectors.as_ref().map(|(s, guard)| (s.embedder.as_ref(), &**guard));

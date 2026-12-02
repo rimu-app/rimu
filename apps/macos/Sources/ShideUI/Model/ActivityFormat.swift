@@ -212,7 +212,8 @@ public enum ActivityFormat {
                 lines.append("Nothing running")
             }
             for operation in operations {
-                lines.append("\(operation.accountName)  \(operation.task.title)  \(operation.counts(locale: locale))")
+                let parts: [String?] = [operation.accountName, operation.task.title, operation.counts(locale: locale)]
+                lines.append(parts.compactMap { $0 }.joined(separator: "  "))
             }
             blocks.append(lines.map { "\($0)\n" }.joined())
         }

@@ -549,6 +549,19 @@ public protocol MailService: AnyObject, Sendable {
     /// - Returns: The outcome, for the Activity log.
     func refreshTrackerList() -> TrackerListRefresh
 
+    /// Index a few of the newest messages for search by meaning (embed them)
+    /// and save the result. Call it repeatedly from a low-priority thread,
+    /// never the main thread: the model runs on the calling thread, each
+    /// message takes about 50 ms of one core, and the first call with work
+    /// loads the model (downloading it the first time). A search that starts
+    /// meanwhile goes first: the step then returns early.
+    ///
+    /// - Parameter maxMessages: The most messages to index; zero only counts.
+    /// - Returns: What was indexed and what is left (all zero when search by
+    ///   meaning is off).
+    /// - Throws: `ShideError` when the model cannot be loaded or the store fails.
+    func embedStep(maxMessages: UInt32) throws -> EmbedProgress
+
     /// Describe the known-tracker list in use, without any network.
     ///
     /// - Returns: Its size, revision, source, update time and last failure.

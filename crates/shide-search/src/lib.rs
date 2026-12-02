@@ -27,7 +27,7 @@ pub use correct::Correction;
 pub use index::SearchIndex;
 pub use query::{parse_query, parse_query_at, DayClock, Flag, ParsedQuery, StateFilter};
 pub use search::{Hit, MatchKind, SearchMode, SearchOptions, SearchResults, Semantic, SortOrder};
-pub use semantic::embed_missing;
+pub use semantic::{embed_missing, embed_step, EmbedStep};
 pub use snippet::Fragment;
 /// Re-exported so dependents use the same Tantivy version.
 pub use tantivy;
