@@ -25,6 +25,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0017_tracker_list.sql"),
     include_str!("../migrations/0018_outbox_thread.sql"),
     include_str!("../migrations/0019_system_search.sql"),
+    include_str!("../migrations/0020_sidebar_counts.sql"),
 ];
 
 /// Bring the database up to the newest schema version.
@@ -62,6 +63,51 @@ mod tests {
             .query_row("SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'message'", [], |r| r.get(0))
             .unwrap();
         assert_eq!(tables, 1);
+    }
+
+    /// Migration 20 fills the sidebar's counters from the copies stored
+    /// before it, and a recount afterwards finds nothing to repair.
+    #[test]
+    fn sidebar_counts_are_filled_from_existing_copies() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        for script in &MIGRATIONS[..19] {
+            conn.execute_batch(script).unwrap();
+        }
+        conn.pragma_update(None, "user_version", 19).unwrap();
+        conn.execute_batch(
+            "INSERT INTO account (id, email) VALUES (1, 'me@example.com');
+             INSERT INTO mailbox (id, account_id, name, role) VALUES
+                 (1, 1, 'INBOX', 'inbox'), (2, 1, 'All', 'all'), (3, 1, 'Trash', 'trash'), (4, 1, 'Label', NULL);
+             INSERT INTO thread (id, account_id) VALUES (1, 1);
+             INSERT INTO message (id, account_id, content_hash, message_id, thread_id, size) VALUES
+                 (1, 1, x'01', 'a@x', 1, 1), (2, 1, x'02', 'b@x', 1, 1), (3, 1, x'03', 'c@x', 1, 1);
+             INSERT INTO mailbox_message (mailbox_id, uid, message_id, flags) VALUES
+                 (1, 1, 1, 2), (2, 1, 1, 3), (4, 1, 1, 0), (2, 2, 2, 1), (3, 1, 3, 2);",
+        )
+        .unwrap();
+        assert_eq!(migrate(&mut conn).unwrap(), MIGRATIONS.len() as u32);
+        let counts = |sql: &str| -> Vec<(String, u32, u32)> {
+            let mut stmt = conn.prepare(sql).unwrap();
+            let rows = stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?))).unwrap();
+            rows.collect::<rusqlite::Result<Vec<_>>>().unwrap()
+        };
+        let kind = |name: &str, total: u32, unread: u32| (name.to_string(), total, unread);
+        assert_eq!(
+            counts("SELECT kind, total, unread FROM smart_count ORDER BY kind"),
+            vec![
+                kind("archive", 2, 0),
+                kind("drafts", 0, 0),
+                kind("flagged", 1, 1),
+                kind("inbox", 1, 1),
+                kind("junk", 0, 0),
+                kind("sent", 0, 0),
+                kind("trash", 1, 1),
+            ]
+        );
+        assert_eq!(
+            counts("SELECT CAST(mailbox_id AS TEXT), total, unread FROM mailbox_count ORDER BY mailbox_id"),
+            vec![kind("1", 1, 1), kind("2", 2, 0), kind("3", 1, 1), kind("4", 1, 1)]
+        );
     }
 
     #[test]

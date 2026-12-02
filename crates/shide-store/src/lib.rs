@@ -9,6 +9,7 @@ mod actions;
 mod addresses;
 mod blobs;
 mod conversations;
+mod counts;
 mod db;
 mod drafts;
 mod error;

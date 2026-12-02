@@ -164,14 +164,27 @@ impl Store {
 
     /// Total and unread message counts for the mailboxes with given roles.
     ///
-    /// Input: the roles. Returns `(total, unread)`, counting each message once.
+    /// Input: the roles. Returns `(total, unread)`, counting each message
+    /// once. Read from a counter when the roles are those of a counted kind
+    /// (every smart mailbox is); any other set of roles is counted from the
+    /// copies, which scans them all.
     pub fn role_counts(&self, roles: &[MailboxRole]) -> Result<(u32, u32)> {
+        if let Some(counts) = self.read(|conn| crate::counts::role_counter(conn, roles))? {
+            return Ok(counts);
+        }
         let role_list = roles.iter().map(|r| format!("'{}'", r.as_str())).collect::<Vec<_>>().join(",");
         self.count_where(&format!("b.role IN ({role_list})"))
     }
 
     /// Total and unread counts of the messages listed by [`Store::list_flagged`].
+    ///
+    /// Input: the flags. Returns `(total, unread)`, read from a counter for
+    /// the flagged (starred) messages; other flags are counted from the
+    /// copies, which scans them all.
     pub fn flagged_counts(&self, flags: Flags) -> Result<(u32, u32)> {
+        if let Some(counts) = self.read(|conn| crate::counts::flag_counter(conn, flags))? {
+            return Ok(counts);
+        }
         self.count_where(&format!(
             "mm.flags & {0} = {0} AND (b.role IS NULL OR b.role NOT IN ('trash', 'junk'))",
             flags.0
@@ -297,15 +310,9 @@ impl Store {
 
     /// Message counts of a mailbox, for the sidebar.
     ///
-    /// Input: the mailbox. Returns `(total, unread)`.
+    /// Input: the mailbox. Returns `(total, unread)`, read from its counter.
     pub fn mailbox_counts(&self, mailbox: MailboxId) -> Result<(u32, u32)> {
-        self.read(|conn| {
-            Ok(conn.query_row(
-                "SELECT count(*), coalesce(sum(flags & ?2 = 0), 0) FROM mailbox_message WHERE mailbox_id = ?1",
-                params![mailbox.0, Flags::SEEN.0],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )?)
-        })
+        self.read(|conn| crate::counts::mailbox_counter(conn, mailbox))
     }
 
     /// The set of messages that have a copy in `mailbox`.

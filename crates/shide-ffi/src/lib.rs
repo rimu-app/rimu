@@ -180,6 +180,7 @@ impl Shide {
             .build()
             .map_err(|e| ShideError::Storage { message: format!("could not start the network runtime: {e}") })?;
         let core = Arc::new(core);
+        recount_in_background(Arc::clone(&core));
         compress_in_background(Arc::clone(&core));
         Ok(Arc::new(Self {
             core,
@@ -1116,6 +1117,25 @@ fn directory_size(dir: &Path) -> u64 {
 
 /// Files converted per step of the background compression pass.
 const COMPRESSION_BATCH: usize = 50;
+
+/// Check the sidebar's counters against the stored mail once, on a
+/// background thread, and repair them where they differ.
+///
+/// Input: the core. The counters follow the mail by themselves; this launch
+/// check is the safety net (see `Store::recount_counts`). A repair or a
+/// failure is logged; the counters stay usable either way.
+fn recount_in_background(core: Arc<Core>) {
+    let spawned = std::thread::Builder::new().name("shide-recount".to_string()).spawn(move || {
+        match core.store().recount_counts() {
+            Ok(0) => {}
+            Ok(fixed) => tracing::warn!("sidebar counters were off: repaired {fixed} rows"),
+            Err(error) => tracing::warn!("checking the sidebar counters failed: {error}"),
+        }
+    });
+    if let Err(error) = spawned {
+        tracing::warn!("could not start checking the sidebar counters: {error}");
+    }
+}
 
 /// Compress raw message files stored before compression, on a background thread.
 ///

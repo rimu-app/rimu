@@ -131,6 +131,36 @@ SQLite holds metadata only; bodies stay in the raw files.
 One writer thread owns the write connection; readers use a small pool. Every
 write transaction returns a change set that becomes a UI change event.
 
+### Sidebar counts
+
+The sidebar's numbers are counters, not counts made on demand: counting
+scanned every copy for each smart mailbox, and the sidebar refreshes on every
+change during a sync. Migration 0020 adds the tables and the triggers that
+keep them in step with `mailbox_message` inside the same transaction as each
+change, so no code that writes copies has to remember them.
+
+- `mailbox_count`: copies and unread copies per mailbox.
+- `smart_rule`: which copies a counted kind gathers (a role, or "flagged
+  outside Trash and Junk"). The kinds are the seven smart mailboxes.
+- `smart_member`: per message and kind, how many of its copies belong and how
+  many of those are unread. This is what counts a message once however many
+  copies it has (a starred Gmail message in Inbox and All Mail) and makes it
+  unread when any of them is.
+- `smart_count`: messages and unread messages per kind, kept by triggers on
+  `smart_member`.
+
+`role_counts`, `flagged_counts` and `mailbox_counts` read these; a set of
+roles or flags without a counter still falls back to scanning the copies.
+`recursive_triggers` is on for every connection so that a copy replaced with
+`INSERT OR REPLACE` fires its delete trigger. A mailbox's copies are removed
+by a trigger before the mailbox row goes, while its role can still be read;
+a changed role re-derives the kinds of the messages in that mailbox.
+
+`Store::recount_counts` works everything out again from the copies and
+repairs only the rows that differ. The app runs it once at launch on a
+background thread (about a second for 370,000 copies) as a safety net against
+a mistake in the triggers; it is not part of a sync.
+
 ## Search
 
 - A Tantivy document is written once per message and never rewritten. It holds

@@ -101,6 +101,10 @@ impl Store {
 /// Input: a freshly opened connection. Returns an error if a pragma fails.
 fn configure(conn: &Connection) -> Result<()> {
     conn.pragma_update(None, "foreign_keys", true)?;
+    // The sidebar's counters follow the copies through triggers (see
+    // counts.rs). With this on, a row replaced by INSERT OR REPLACE fires
+    // its delete trigger too; without it the replaced copy would stay counted.
+    conn.pragma_update(None, "recursive_triggers", true)?;
     conn.busy_timeout(std::time::Duration::from_secs(5))?;
     Ok(())
 }
