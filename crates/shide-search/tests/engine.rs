@@ -382,3 +382,30 @@ fn near_equal_matches_prefer_the_newer_message() {
         assert_eq!(ids, vec![30, 10, 11, 20], "{mode:?}");
     }
 }
+
+/// The searched terms are reported per place: a plain word everywhere with
+/// its typo correction and stems, an operator's word only where it looked.
+#[test]
+fn highlight_terms_follow_the_field_searched() {
+    use shide_search::HighlightScope;
+    let fx = Fixture::new();
+    fx.add(&[
+        msg(1, "Anna Lee <anna@example.com>", "Invoices for October", OCT_14_2024, "The invoice is attached, Anna."),
+        msg(2, "Bob <bob@example.com>", "Lunch", OCT_14_2024 + DAY, "Anna sent the annual report."),
+    ]);
+    let found = fx.index.search(&parse_query("invoce from:anna \"annual report\""), None, None, 10, 0).unwrap();
+    let body = found.highlight.terms(HighlightScope::Body);
+    assert!(body.contains(&"invoice".to_string()) && body.contains(&"invoices".to_string()), "{body:?}");
+    assert!(body.contains(&"annual report".to_string()), "{body:?}");
+    assert!(!body.contains(&"anna".to_string()), "{body:?}");
+    let sender = found.highlight.terms(HighlightScope::Sender);
+    assert!(sender.contains(&"anna".to_string()) && sender.contains(&"invoice".to_string()), "{sender:?}");
+
+    // `from:` words are not highlighted in the body excerpt.
+    let by_sender = fx.index.search(&parse_query("from:anna"), None, None, 10, 0).unwrap();
+    assert!(by_sender.hits.iter().all(|hit| hit.snippet.iter().all(|f| !f.hl)));
+    assert!(by_sender.highlight.terms(HighlightScope::Subject).is_empty());
+    for scope in HighlightScope::ALL {
+        let _ = by_sender.highlight.highlighter(scope);
+    }
+}

@@ -215,6 +215,22 @@ a mistake in the triggers; it is not part of a sync.
   smallest: always one of the searched terms.
   Results return the (typed, used) pairs in query order; a quoted word is
   searched literally and never corrected.
+- Highlighting: the query builder records every index term it searches
+  (`HighlightTerms` in `shide-search/src/build.rs`: the typed word, its
+  stems, completions and typo corrections; a quoted phrase also as a whole)
+  with the field it was searched in. A term is highlighted only where it was
+  looked for (`HighlightScope`: a plain word everywhere, `from:` words in
+  the sender, `subject:` words in the subject, `attachment:`/`filename:`
+  words in attachment names; recipients nowhere). `Highlighter` matches
+  text against those exact terms, cutting words as the index analyzer does,
+  so a match is always a whole word as written ("invoice" lights up
+  "Invoices"). A search returns the lists per place (`SearchHighlight`);
+  `mark_text` cuts app-drawn text (subject, sender, preview, file name) into
+  matched and unmatched pieces, and `Core::render_message_marked` wraps the
+  matches of a body in `<mark class="shide-match">` (`shide-render`'s
+  `matches` module works on the sanitized HTML's text nodes only, never in
+  tags, attributes, `<style>` or character references; a word split across
+  tags is not matched). A meaning-only hit's excerpt is not highlighted.
 
 ## System search
 

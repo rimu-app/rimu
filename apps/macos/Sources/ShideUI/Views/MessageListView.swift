@@ -106,6 +106,7 @@ struct MessageListView: View {
                                 avatar: avatar(of: row),
                                 logos: model.logos
                             )
+                            .environment(\.searchHighlight, row.meaningOnly ? nil : model.list.searchHighlight)
                             .id(row.id)
                             .onTapGesture {
                                 focus.wrappedValue = .list

@@ -152,8 +152,7 @@ struct MessageRowView: View {
         VStack(alignment: .leading, spacing: 2) {
             topLine
             // Sender leads: the subject is Body, text/primary when unread, text/secondary when read.
-            Text(MessageFormatting.subject(of: row))
-                .font(Typography.body)
+            MatchedText(text: MessageFormatting.subject(of: row), place: row.subject.isEmpty ? nil : .subject, font: Typography.body)
                 .foregroundStyle(row.isRead && !isSearchResult ? Palette.textSecondary : Palette.textPrimary)
                 .lineLimit(1)
                 .frame(height: 18)
@@ -161,6 +160,15 @@ struct MessageRowView: View {
                 excerpt
             }
         }
+    }
+
+    /// Whether the row shows a real sender (a name or an address), not the
+    /// "(no sender)" placeholder, which a search never matches.
+    ///
+    /// - Parameter row: The message.
+    /// - Returns: `true` with a name or an address.
+    static func hasSender(_ row: MessageRow) -> Bool {
+        row.fromName?.isEmpty == false || row.fromEmail?.isEmpty == false
     }
 
     /// The row height: 76 with the snippet line; without it, the padding and
@@ -187,8 +195,9 @@ struct MessageRowView: View {
             if isSearchResult && !row.isRead {
                 ZigzagMark()
             }
-            Text(MessageFormatting.sender(of: row))
-                .font(row.isRead || isSearchResult ? Typography.headline : Typography.headlineBold)
+            MatchedText(
+                text: MessageFormatting.sender(of: row), place: Self.hasSender(row) ? .sender : nil,
+                font: row.isRead || isSearchResult ? Typography.headline : Typography.headlineBold)
                 .foregroundStyle(Palette.textPrimary)
                 .lineLimit(1)
                 .frame(height: 18)

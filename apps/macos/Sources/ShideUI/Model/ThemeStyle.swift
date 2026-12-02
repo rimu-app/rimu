@@ -2,7 +2,7 @@ import Foundation
 
 /// The style prelude that themes the core's documents: a `<style>` defining
 /// the CSS custom properties the core's base stylesheet reads (plain-text and
-/// Markdown text, blocked-image placeholders), inserted right before the
+/// Markdown text, blocked-image placeholders, the background of a search match), inserted right before the
 /// document's `</head>`, after the core's CSP and base style. HTML mail's own
 /// colours are untouched (the core only themes text in documents without
 /// colours of their own). Inline styles are already allowed by the core's
@@ -17,6 +17,7 @@ public enum ThemeStyle {
         ("--shide-bg-inset", .bgInset),
         ("--shide-border-strong", .borderStrong),
         ("--shide-icon-facet", .iconFacet),
+        ("--shide-highlight-match", .highlightMatch),
     ]
 
     /// The prelude for a body: the theme's light set, and its dark set under

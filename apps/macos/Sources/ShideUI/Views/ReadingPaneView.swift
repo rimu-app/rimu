@@ -41,6 +41,7 @@ struct ReadingPaneView: View {
         content
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             .background(Palette.surface)
+            .environment(\.searchHighlight, reader.highlight)
             .overlay(alignment: .bottomLeading) {
                 if let destination = reader.linkHover.shown {
                     LinkDestinationLabel(destination: destination)
@@ -424,6 +425,12 @@ struct CollapsedMessageRow: View {
     /// Expands it.
     let onExpand: () -> Void
 
+    /// Whether the message is the user's own (its sender reads "You", which
+    /// a search never matches).
+    private var isOwn: Bool {
+        message.fromEmail.map { ownAddresses.contains($0.lowercased()) } ?? false
+    }
+
     /// The one-line row.
     var body: some View {
         Button(action: onExpand) {
@@ -436,16 +443,17 @@ struct CollapsedMessageRow: View {
                     style: coloredAvatar
                         ? .colored
                         : .plain(MessageFromRow.initials(of: MessageFormatting.sender(of: message, ownAddresses: ownAddresses))))
-                Text(MessageFormatting.sender(of: message, ownAddresses: ownAddresses))
-                    .font(Typography.bodyMedium)
+                MatchedText(
+                    text: MessageFormatting.sender(of: message, ownAddresses: ownAddresses),
+                    place: isOwn || !MessageRowView.hasSender(message) ? nil : .sender, font: Typography.bodyMedium
+                )
                     .foregroundStyle(Palette.textPrimary)
                     .lineLimit(1)
                     .fixedSize()
                 if !message.isRead {
                     ZigzagMark()
                 }
-                Text(message.preview)
-                    .font(Typography.body)
+                MatchedText(text: message.preview, place: .body, font: Typography.body)
                     .foregroundStyle(Palette.textTertiary)
                     .lineLimit(1)
                     .frame(maxWidth: .infinity, alignment: .leading)

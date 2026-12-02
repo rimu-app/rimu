@@ -248,7 +248,7 @@ fn is_img_tag(lower_tag: &str) -> bool {
 ///
 /// A `>` inside a double-quoted attribute value does not close the tag.
 /// Returns the end of `body` for an unterminated tag.
-fn tag_end(body: &str, start: usize) -> usize {
+pub(crate) fn tag_end(body: &str, start: usize) -> usize {
     let mut quoted = false;
     for (i, c) in body[start..].char_indices() {
         match c {

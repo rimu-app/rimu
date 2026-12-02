@@ -8,6 +8,7 @@ use ammonia::Builder;
 
 use crate::document::{csp_for, wrap_document, BodyText};
 use crate::images::strip_trackers;
+use crate::matches::{mark_body, MatchFinder};
 use crate::remote::{srcset_is_remote, style_blocks_remote};
 use crate::scheme::{color_support, ColorSupport};
 use crate::trackers::TrackerList;
@@ -109,9 +110,23 @@ const TABLE_ATTRS: &[(&str, &[&str])] = &[
 /// original (trackers aside), the counts of remote images and trackers, and
 /// the vendors and hosts of the removed trackers.
 pub fn render_html(html: &str, policy: &ContentPolicy<'_>) -> RenderedHtml {
+    render_html_marked(html, policy, None)
+}
+
+/// [`render_html`] with search matches marked.
+///
+/// Inputs: as [`render_html`], plus the finder that says which parts of a
+/// piece of the body's text matched the search (`None` marks nothing). Each
+/// match is wrapped in `<mark class="shide-match">`; nothing else differs.
+/// Returns the rendered document and what was found.
+pub fn render_html_marked(html: &str, policy: &ContentPolicy<'_>, matches: Option<&MatchFinder<'_>>) -> RenderedHtml {
     let other_remote = Arc::new(AtomicBool::new(false));
     let sanitized = build_sanitizer(Arc::clone(&other_remote)).clean(html).to_string();
     let (body, found) = strip_trackers(&sanitized, policy.remote_content, policy.trackers);
+    let body = match matches {
+        Some(find) => mark_body(&body, find),
+        None => body,
+    };
     let has_remote_content =
         found.images > 0 || found.other_remote || other_remote.load(Ordering::Relaxed) || style_blocks_remote(&body);
     let mut tracker_names: Vec<String> = Vec::new();

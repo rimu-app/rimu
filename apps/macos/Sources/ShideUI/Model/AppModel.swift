@@ -348,6 +348,7 @@ public final class AppModel {
         selectionBeforeSearch = nil
         sidebar.select(selection)
         reader.clear()
+        await endTabHighlights()
         await list.show(sidebar.source(for: selection))
     }
 
@@ -429,6 +430,9 @@ public final class AppModel {
     /// - Parameter text: The query.
     func applySearch(_ text: String) async {
         let query: String = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if case .search(let shown, _) = list.source, shown != query {
+            await endTabHighlights()
+        }
         if query.isEmpty {
             // The chosen order lasts until the field is cleared.
             searchSort = .relevance
@@ -696,7 +700,8 @@ public final class AppModel {
         }
         // A search result is one message: open its whole conversation with that message expanded.
         let hit: UInt64? = list.showsConversations ? nil : row.id
-        let expanded: [MessageRow] = await reader.show(row, conversation: true, expanding: child ?? hit)
+        let expanded: [MessageRow] = await reader.show(
+            row, conversation: true, expanding: child ?? hit, highlight: searchHighlight(for: row))
         if markRead {
             await markExpandedRead(expanded)
         }

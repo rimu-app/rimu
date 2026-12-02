@@ -13,7 +13,9 @@ use tantivy::query::{BooleanQuery, Occur, Query, TermSetQuery};
 use tantivy::schema::{Field, Value};
 use tantivy::{DocAddress, Order, Searcher, TantivyDocument, Term};
 
-use crate::build::{build_lexical, combine, exclusion_clauses, filter_clauses, BuildOptions};
+use crate::build::{
+    build_lexical, combine, exclusion_clauses, filter_clauses, BuildOptions, HighlightScope, HighlightTerms,
+};
 use crate::correct::{corrections, Correction};
 use crate::expand::Expander;
 use crate::index::SearchIndex;
@@ -133,8 +135,21 @@ pub struct SearchResults {
     /// Typed words that matched nothing and the indexed word searched
     /// instead, in query order. Empty without query text or in semantic mode.
     pub corrections: Vec<Correction>,
+    /// The index terms the keyword query searched for (typed words with
+    /// their stems, completions and typo corrections), per place they are
+    /// highlighted in. Empty when the query has no indexable text.
+    pub highlight: HighlightTerms,
     /// Wall time of the search.
     pub took_ms: u64,
+}
+
+/// The highlighters a hit's excerpt is built with.
+#[derive(Debug, Clone)]
+struct SnippetHighlighters {
+    /// Words searched in the body.
+    body: Highlighter,
+    /// Words searched in attachment text.
+    attachment: Highlighter,
 }
 
 /// One candidate during fusion.
@@ -309,9 +324,16 @@ impl SearchIndex {
         let mut lexical_ran = false;
         let expander = Expander::new(&searcher);
         let built = build_lexical(&self.fields, pq, &accounts, build_opts, &expander);
-        let highlighter = match &built {
-            Some((_, terms)) => Highlighter::from_terms(terms.clone()),
-            None => Highlighter::new(&pq.free_text(), true),
+        let highlight = built.as_ref().map(|(_, terms)| terms.clone()).unwrap_or_default();
+        let highlighters = match &built {
+            Some((_, terms)) => SnippetHighlighters {
+                body: terms.highlighter(HighlightScope::Body),
+                attachment: terms.highlighter(HighlightScope::Attachment),
+            },
+            None => {
+                let typed = Highlighter::new(&pq.free_text(), true);
+                SnippetHighlighters { body: typed.clone(), attachment: typed }
+            }
         };
         if opts.mode != SearchMode::Semantic || !pq.has_text() {
             if let Some((q, _)) = &built {
@@ -428,9 +450,15 @@ impl SearchIndex {
             .into_iter()
             .skip(opts.offset)
             .take(opts.limit)
-            .map(|(id, c)| self.make_hit(&searcher, id, &c, &highlighter))
+            .map(|(id, c)| self.make_hit(&searcher, id, &c, &highlighters))
             .collect::<Result<Vec<_>>>()?;
-        Ok(SearchResults { total, hits, corrections: corrected, took_ms: started.elapsed().as_millis() as u64 })
+        Ok(SearchResults {
+            total,
+            hits,
+            corrections: corrected,
+            highlight,
+            took_ms: started.elapsed().as_millis() as u64,
+        })
     }
 
     /// Top `k` allowed documents for `q`: by score, or by date in the given
@@ -532,17 +560,21 @@ impl SearchIndex {
     ///
     /// Returns the hit with a snippet from the body, else the attachment
     /// text, else the start of the body.
-    fn make_hit(&self, searcher: &Searcher, id: DocId, c: &Candidate, hl: &Highlighter) -> Result<Hit> {
+    fn make_hit(&self, searcher: &Searcher, id: DocId, c: &Candidate, hl: &SnippetHighlighters) -> Result<Hit> {
         let f = &self.fields;
         let doc: TantivyDocument = searcher.doc(c.addr)?;
         let get = |field| doc.get_first(field).and_then(|v| v.as_str()).unwrap_or_default().to_string();
         let body = get(f.body);
-        let snippet = if hl.is_empty() {
-            None
-        } else {
-            hl.snippet(&body, SNIPPET_WIDTH).or_else(|| hl.snippet(&get(f.att_text), SNIPPET_WIDTH))
-        }
-        .unwrap_or_else(|| leading_excerpt(&body, SNIPPET_WIDTH));
+        let from_body = if hl.body.is_empty() { None } else { hl.body.snippet(&body, SNIPPET_WIDTH) };
+        let snippet = from_body
+            .or_else(|| {
+                if hl.attachment.is_empty() {
+                    None
+                } else {
+                    hl.attachment.snippet(&get(f.att_text), SNIPPET_WIDTH)
+                }
+            })
+            .unwrap_or_else(|| leading_excerpt(&body, SNIPPET_WIDTH));
         let date = Some(c.date).filter(|&d| d != 0);
         Ok(Hit { doc_id: id, score: c.score, date, snippet, matched: c.matched.clone() })
     }

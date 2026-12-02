@@ -120,7 +120,25 @@ extension AppModel {
         let tab: MailTab = MailTab(row: row, service: service)
         tabs.append(tab)
         let hit: UInt64? = list.showsConversations ? nil : row.id
-        await markExpandedRead(await tab.load(row, expanding: hit), in: tab.reader)
+        await markExpandedRead(await tab.load(row, expanding: hit, highlight: searchHighlight(for: row)), in: tab.reader)
+    }
+
+    /// The words to highlight in a conversation opened from a list row: the
+    /// shown search's, unless the row was found by meaning alone (it matched
+    /// no word) or the list is not a search.
+    ///
+    /// - Parameter row: The list row being opened.
+    /// - Returns: The words, or `nil` for no highlight.
+    func searchHighlight(for row: MessageRow) -> SearchHighlight? {
+        list.isSearch && !row.meaningOnly ? list.searchHighlight : nil
+    }
+
+    /// The search has ended or changed: mail tabs opened from it drop its
+    /// highlights (the mailbox tab's reader is closed by the same step).
+    func endTabHighlights() async {
+        for tab in tabs.tabs {
+            await tab.reader.endHighlight()
+        }
     }
 
     /// Cmd+1…9 and Cmd+W from the main window.

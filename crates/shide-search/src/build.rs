@@ -20,6 +20,7 @@ use tantivy::Term;
 use crate::expand::Expander;
 use crate::query::{Clause, Filters, ParsedQuery, TextField, TextTerm};
 use crate::schema::{tokens, Fields};
+use crate::snippet::Highlighter;
 
 /// Fields and boosts for exact matches of a [`TextField`].
 ///
@@ -92,9 +93,129 @@ pub struct BuildOptions {
     pub prefix_last: bool,
 }
 
-/// Expanded terms collected while building, mapped to the index of the
-/// query word they came from (used for highlighting).
-pub type HighlightTerms = HashMap<String, usize>;
+/// A place where matched words are shown highlighted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum HighlightScope {
+    /// The subject line.
+    Subject,
+    /// The sender's name and address.
+    Sender,
+    /// The message body.
+    Body,
+    /// Text extracted from attachments.
+    Attachment,
+    /// Attachment file names.
+    AttachmentName,
+}
+
+impl HighlightScope {
+    /// Every scope, for iteration in tests and callers.
+    pub const ALL: [HighlightScope; 5] = [
+        HighlightScope::Subject,
+        HighlightScope::Sender,
+        HighlightScope::Body,
+        HighlightScope::Attachment,
+        HighlightScope::AttachmentName,
+    ];
+}
+
+/// Whether a term searched in `field` is highlighted in `scope`.
+///
+/// A plain word is searched everywhere, so it is highlighted everywhere; an
+/// operator's word only where the operator looked (`from:anna` marks the
+/// sender, never the body). Recipients are not shown highlighted anywhere. Returns true when the scope shows the term.
+fn shows_in(field: TextField, scope: HighlightScope) -> bool {
+    match field {
+        TextField::Any => true,
+        TextField::Subject => scope == HighlightScope::Subject,
+        TextField::Body => scope == HighlightScope::Body,
+        TextField::From => scope == HighlightScope::Sender,
+        TextField::Attachment => matches!(scope, HighlightScope::Attachment | HighlightScope::AttachmentName),
+        TextField::Filename => scope == HighlightScope::AttachmentName,
+        TextField::To | TextField::Cc => false,
+    }
+}
+
+/// The concrete index terms a query searched for (each typed word with its
+/// stems, completions and typo corrections), kept per targeted field so each
+/// is highlighted only where it was looked for.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct HighlightTerms {
+    /// Number of query words recorded so far (the next word's index).
+    words: usize,
+    /// Per targeted field: analyzed term → index of the query word it came from.
+    by_field: HashMap<TextField, HashMap<String, usize>>,
+    /// Quoted phrases of two or more words, as analyzed words, with the field searched.
+    phrases: Vec<(TextField, Vec<String>)>,
+}
+
+impl HighlightTerms {
+    /// Create an empty set.
+    ///
+    /// Returns a set with no terms.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Reserve the index of the next query word.
+    ///
+    /// Returns the index to pass to [`HighlightTerms::record`].
+    fn next_word(&mut self) -> usize {
+        self.words += 1;
+        self.words - 1
+    }
+
+    /// Record that `term` was searched in `field` for query word `word`; a
+    /// term already recorded for the field keeps its first word.
+    fn record(&mut self, field: TextField, term: String, word: usize) {
+        self.by_field.entry(field).or_default().entry(term).or_insert(word);
+    }
+
+    /// The terms highlighted in `scope`.
+    ///
+    /// Returns each analyzed term with the index of the query word it came
+    /// from (the lowest one when several words expand to the same term).
+    pub fn for_scope(&self, scope: HighlightScope) -> HashMap<String, usize> {
+        let mut out: HashMap<String, usize> = HashMap::new();
+        for (field, terms) in &self.by_field {
+            if !shows_in(*field, scope) {
+                continue;
+            }
+            for (term, &word) in terms {
+                let slot = out.entry(term.clone()).or_insert(word);
+                *slot = (*slot).min(word);
+            }
+        }
+        out
+    }
+
+    /// The quoted phrases highlighted as a whole in `scope`.
+    ///
+    /// Returns each phrase as its analyzed words, in query order.
+    pub fn phrases_for_scope(&self, scope: HighlightScope) -> Vec<Vec<String>> {
+        self.phrases.iter().filter(|(field, _)| shows_in(*field, scope)).map(|(_, toks)| toks.clone()).collect()
+    }
+
+    /// The highlighter for `scope`: its terms, and its phrases joined into one mark.
+    ///
+    /// Returns a highlighter that matches nothing when the scope has no terms.
+    pub fn highlighter(&self, scope: HighlightScope) -> Highlighter {
+        Highlighter::from_terms(self.for_scope(scope)).with_phrases(self.phrases_for_scope(scope))
+    }
+
+    /// The terms highlighted in `scope`, as a list that
+    /// [`Highlighter::from_term_list`] reads back.
+    ///
+    /// Returns the analyzed terms in lexicographic order, a phrase as its
+    /// words joined by single spaces.
+    pub fn terms(&self, scope: HighlightScope) -> Vec<String> {
+        let mut out: Vec<String> = self.for_scope(scope).into_keys().collect();
+        out.extend(self.phrases_for_scope(scope).into_iter().map(|toks| toks.join(" ")));
+        out.sort();
+        out.dedup();
+        out
+    }
+}
 
 /// Build the query for one token (a single analyzed word).
 ///
@@ -110,14 +231,14 @@ fn token_query(
     expander: &Expander<'_>,
     hl: &mut HighlightTerms,
 ) -> Box<dyn Query> {
-    let word_idx = hl.values().copied().max().map_or(0, |m| m + 1);
+    let word_idx = hl.next_word();
     let mut alternatives: Vec<Box<dyn Query>> = Vec::new();
     for exp in expander.expand(&fuzzy_fields(f, field), token, is_prefix) {
         for (fld, boost) in exact_fields(f, field) {
             let tq = TermQuery::new(Term::from_field_text(fld, &exp.term), IndexRecordOption::WithFreqs);
             alternatives.push(Box::new(BoostQuery::new(Box::new(tq), boost * exp.weight)));
         }
-        hl.entry(exp.term).or_insert(word_idx);
+        hl.record(field, exp.term, word_idx);
     }
     // Score a word by its best (field, term) match, plus a little for the
     // others, so a variant appearing in many fields cannot outweigh an exact
@@ -172,19 +293,14 @@ fn term_query(
         return None;
     }
     if term.phrase && toks.len() > 1 {
-        let base = hl.values().copied().max().map_or(0, |m| m + 1);
-        for (i, t) in toks.iter().enumerate() {
-            hl.entry(t.clone()).or_insert(base + i);
-        }
+        record_exact(hl, term.field, &toks);
+        hl.phrases.push((term.field, toks.clone()));
         return Some(phrase_query(f, term.field, &toks));
     }
     let expander = match expander {
         Some(e) if !term.phrase => e,
         _ => {
-            let base = hl.values().copied().max().map_or(0, |m| m + 1);
-            for (i, t) in toks.iter().enumerate() {
-                hl.entry(t.clone()).or_insert(base + i);
-            }
+            record_exact(hl, term.field, &toks);
             return Some(exact_words(f, term.field, &toks));
         }
     };
@@ -195,6 +311,15 @@ fn term_query(
         .map(|(i, t)| (Occur::Must, token_query(f, term.field, t, is_last && i + 1 == n, expander, hl)))
         .collect();
     Some(Box::new(BooleanQuery::new(must)))
+}
+
+/// Record words searched exactly as typed in `field` (a phrase, a quoted
+/// word), one query word per token.
+fn record_exact(hl: &mut HighlightTerms, field: TextField, toks: &[String]) {
+    for t in toks {
+        let word = hl.next_word();
+        hl.record(field, t.clone(), word);
+    }
 }
 
 /// All `toks` must occur exactly in one of the field's fields.

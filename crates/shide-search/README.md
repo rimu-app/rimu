@@ -30,6 +30,9 @@ let q = parse_query("from:anna invoice in:inbox -is:read");
 let allow: Option<DocSet> = store.resolve(&q.state_filters); // caller's job
 let res = index.search(&q, allow.as_ref(), Some((&embedder, &vectors)), 50, 0)?;
 for hit in res.hits { hit.doc_id; hit.score; hit.snippet; /* Vec<Fragment> */ }
+// The terms searched, per place they are highlighted in, and a matcher for them.
+let words = res.highlight.terms(HighlightScope::Subject);
+let pieces = res.highlight.highlighter(HighlightScope::Subject).mark("Invoices for November");
 
 // Mode (Hybrid / Lexical / Semantic) and sort (Relevance / Date):
 index.search_with(&q, allow.as_ref(), None, &SearchOptions::default())?;

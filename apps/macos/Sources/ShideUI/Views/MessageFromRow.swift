@@ -19,8 +19,9 @@ struct MessageFromRow: View {
             avatar
             VStack(alignment: .leading, spacing: 1) {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text(MessageFormatting.sender(of: row))
-                        .font(Typography.headline)
+                    MatchedText(
+                        text: MessageFormatting.sender(of: row), place: MessageRowView.hasSender(row) ? .sender : nil,
+                        font: Typography.headline)
                         .foregroundStyle(Palette.textPrimary)
                     if let email = row.fromEmail, row.fromName?.isEmpty == false {
                         Text(email)

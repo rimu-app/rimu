@@ -590,8 +590,31 @@ final class FakeMailService: MailService, @unchecked Sendable {
                     return hit
                 }
             }
-            return SearchResults(total: UInt64(ids.count), rows: rows, corrections: searchCorrections[query] ?? [])
+            return SearchResults(
+                total: UInt64(ids.count), rows: rows, corrections: searchCorrections[query] ?? [],
+                highlight: Self.highlight(for: query))
         }
+    }
+
+    /// The highlight words the fake search reports: the query's plain words,
+    /// lower-cased, in every place (operators such as `in:all` are left out).
+    ///
+    /// - Parameter query: The query.
+    /// - Returns: The words per place.
+    static func highlight(for query: String) -> SearchHighlight {
+        let words: [String] = query.lowercased().split(separator: " ").map(String.init).filter { !$0.contains(":") }
+        return SearchHighlight(subject: words, sender: words, body: words, attachmentNames: words)
+    }
+
+    /// `renderMessageHighlighted` calls, in order.
+    private(set) var highlightedRenders: [(id: UInt64, terms: [String])] = []
+
+    /// See `MailService.renderMessageHighlighted(messageId:allowRemote:terms:)`:
+    /// the plain rendering, with the call kept in `highlightedRenders`.
+    func renderMessageHighlighted(messageId: UInt64, allowRemote: Bool, terms: [String]) throws -> RenderedBody {
+        let body: RenderedBody = try renderMessage(messageId: messageId, allowRemote: allowRemote)
+        locked { highlightedRenders.append((messageId, terms)) }
+        return body
     }
 
     /// See `MailService.renderMessage(messageId:allowRemote:)`.

@@ -54,6 +54,9 @@ public final class MessageListModel {
     /// Search only: the words the core corrected for these results
     /// (typed, used), in query order; empty otherwise.
     public private(set) var searchCorrections: [SearchCorrection] = []
+    /// The words the shown search matched, per place they are highlighted
+    /// in; `nil` outside a search.
+    public private(set) var searchHighlight: SearchHighlight?
     /// The last load error, shown above the list.
     public private(set) var loadError: String?
 
@@ -259,6 +262,7 @@ public final class MessageListModel {
         reachedEnd = false
         searchTotal = nil
         searchCorrections = []
+        searchHighlight = nil
         loadError = nil
         isLoading = false
         await loadMore()
@@ -287,6 +291,7 @@ public final class MessageListModel {
             }
             if offset == 0 {
                 searchCorrections = page.corrections
+                searchHighlight = page.highlight
             }
         } catch {
             guard generation == self.generation else {
@@ -329,6 +334,7 @@ public final class MessageListModel {
                 searchTotal = total
             }
             searchCorrections = page.corrections
+            searchHighlight = page.highlight
             loadError = nil
             if let selectedID, !rows.contains(where: { $0.id == selectedID }) {
                 selection = nil
@@ -452,6 +458,8 @@ public final class MessageListModel {
         let total: UInt64?
         /// Corrected words, for searches.
         var corrections: [SearchCorrection] = []
+        /// The matched words, for searches.
+        var highlight: SearchHighlight?
     }
 
     /// Fetch one window of a source off the main thread.
@@ -484,7 +492,7 @@ public final class MessageListModel {
             return try await Background.run {
                 let results: SearchResults = try service.searchSorted(
                     query: query, sort: sort.core, utcOffsetSeconds: zone, offset: offset, limit: limit)
-                return Page(rows: results.rows, total: results.total, corrections: results.corrections)
+                return Page(rows: results.rows, total: results.total, corrections: results.corrections, highlight: results.highlight)
             }
         }
     }

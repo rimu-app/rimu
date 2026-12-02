@@ -23,7 +23,9 @@ use std::time::Instant;
 use shide_embed::{Embedder, VectorStore};
 use shide_extract::{extract_text, Limits};
 use shide_model::DocId;
-use shide_search::{embed_step, parse_query_at, Fragment, SearchIndex, SearchOptions};
+use shide_search::{
+    embed_step, parse_query_at, Fragment, HighlightScope, HighlightTerms, Highlighter, SearchIndex, SearchOptions,
+};
 pub use shide_search::{DayClock, EmbedStep, SortOrder};
 use shide_store::{AddressSuggestion, Ingested, Location, MessageSummary, Store};
 
@@ -52,7 +54,8 @@ pub struct SearchRow {
     pub summary: MessageSummary,
     /// Relevance score; higher is better.
     pub score: f32,
-    /// Highlighted excerpt as text fragments.
+    /// Highlighted excerpt as text fragments; nothing is highlighted in a
+    /// result found by meaning alone.
     pub snippet: Vec<Fragment>,
     /// True when only the semantic retriever found the message, not any keyword
     /// (typo-corrected words count as keywords).
@@ -69,6 +72,53 @@ pub struct SearchPage {
     /// Typed words that matched nothing and the indexed word searched
     /// instead, in query order.
     pub corrections: Vec<shide_search::Correction>,
+    /// The words to show highlighted while these results are browsed.
+    pub highlight: SearchHighlight,
+}
+
+/// The words a search matched, per place they are shown highlighted in.
+///
+/// Each list holds the index terms the keyword query searched for there: the
+/// typed words with their stems, completions and typo corrections; a quoted
+/// phrase is one entry, its words joined by spaces. A plain word is in every
+/// list, an operator's word only where it looked (`from:anna` is in `sender`
+/// alone). Pass a list to [`mark_text`] or [`Core::render_message_marked`].
+/// Results found by meaning alone are not highlighted.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SearchHighlight {
+    /// Words highlighted in subjects.
+    pub subject: Vec<String>,
+    /// Words highlighted in sender names and addresses.
+    pub sender: Vec<String>,
+    /// Words highlighted in message bodies and body previews.
+    pub body: Vec<String>,
+    /// Words highlighted in attachment file names.
+    pub attachment_names: Vec<String>,
+}
+
+impl From<&HighlightTerms> for SearchHighlight {
+    /// Read the per-place lists out of a search's terms.
+    fn from(terms: &HighlightTerms) -> Self {
+        Self {
+            subject: terms.terms(HighlightScope::Subject),
+            sender: terms.terms(HighlightScope::Sender),
+            body: terms.terms(HighlightScope::Body),
+            attachment_names: terms.terms(HighlightScope::AttachmentName),
+        }
+    }
+}
+
+/// Cut `text` into matched and unmatched pieces for display.
+///
+/// Inputs: the text as shown and one of the [`SearchHighlight`] lists. The
+/// text is cut into words as the index cuts them and a word is matched
+/// whole, whatever its case or accents. Returns the pieces in order, the
+/// text unchanged when joined; an empty list when nothing matches.
+pub fn mark_text(text: &str, terms: &[String]) -> Vec<Fragment> {
+    if terms.is_empty() {
+        return Vec::new();
+    }
+    Highlighter::from_term_list(terms).mark(text)
 }
 
 /// The core: local store plus search index.
@@ -338,9 +388,24 @@ impl Core {
             let meaning_only = hit.is_meaning_only();
             // `summaries` keeps the hit order and skips ids deleted since indexing.
             if let Some(summary) = summaries.next_if(|s| s.doc_id == hit.doc_id) {
-                rows.push(SearchRow { summary, score: hit.score, meaning_only, snippet: hit.snippet });
+                let snippet = if meaning_only { without_highlight(hit.snippet) } else { hit.snippet };
+                rows.push(SearchRow { summary, score: hit.score, meaning_only, snippet });
             }
         }
-        Ok(SearchPage { total: results.total, rows, corrections: results.corrections })
+        let highlight = SearchHighlight::from(&results.highlight);
+        Ok(SearchPage { total: results.total, rows, corrections: results.corrections, highlight })
+    }
+}
+
+/// The same excerpt with nothing highlighted (a result found by meaning
+/// alone did not match the words, so a stray word in it is not marked).
+///
+/// Returns the excerpt as one plain piece, or empty when it was empty.
+fn without_highlight(snippet: Vec<Fragment>) -> Vec<Fragment> {
+    let text: String = snippet.into_iter().map(|f| f.text).collect();
+    if text.is_empty() {
+        Vec::new()
+    } else {
+        vec![Fragment { text, hl: false }]
     }
 }

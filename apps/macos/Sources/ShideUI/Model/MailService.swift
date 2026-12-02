@@ -55,6 +55,16 @@ public protocol MailService: AnyObject, Sendable {
     /// - Throws: `ShideError.NotFound` when the message is gone.
     func renderMessage(messageId: UInt64, allowRemote: Bool) throws -> RenderedBody
 
+    /// Render a message body with the words a search matched marked in it.
+    ///
+    /// - Parameters:
+    ///   - messageId: The message.
+    ///   - allowRemote: Whether remote content loads for this rendering ("load once").
+    ///   - terms: The words to mark (`SearchHighlight.body`); empty marks nothing.
+    /// - Returns: As `renderMessage`, each matched word inside `<mark class="shide-match">`.
+    /// - Throws: `ShideError.NotFound` when the message is gone.
+    func renderMessageHighlighted(messageId: UInt64, allowRemote: Bool, terms: [String]) throws -> RenderedBody
+
     /// Always load, or stop always loading, remote content from a sender.
     ///
     /// - Parameters:

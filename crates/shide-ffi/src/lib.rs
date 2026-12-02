@@ -113,6 +113,18 @@ pub trait CoreObserver: Send + Sync {
     fn on_event(&self, event: CoreEvent);
 }
 
+/// Cut a text the app draws into matched and unmatched pieces.
+///
+/// Inputs: the text as shown (a subject, a sender name, a preview, a file
+/// name) and the matching list of the search's [`SearchHighlight`]. A word is
+/// matched whole, whatever its case or accents. Returns the pieces in order,
+/// the text unchanged when joined; empty when nothing matches, so the caller
+/// draws the plain text.
+#[uniffi::export]
+pub fn highlight_text(text: String, terms: Vec<String>) -> Vec<SnippetPart> {
+    shide_core::mark_text(&text, &terms).into_iter().map(|f| SnippetPart { text: f.text, highlighted: f.hl }).collect()
+}
+
 /// Guess the servers for an e-mail address, for the user to confirm.
 ///
 /// Known providers (Gmail, Fastmail, iCloud, Outlook, Yahoo, Yandex, Mail.ru)
@@ -545,7 +557,7 @@ impl Shide {
         }
         let corrections =
             page.corrections.into_iter().map(|c| SearchCorrection { typed: c.typed, used: c.used }).collect();
-        Ok(SearchResults { total: page.total as u64, rows, corrections })
+        Ok(SearchResults { total: page.total as u64, rows, corrections, highlight: page.highlight.into() })
     }
 
     /// Render a message body as a safe HTML document.
@@ -556,6 +568,24 @@ impl Shide {
     /// and what was found, including the removed trackers' vendors and hosts.
     pub fn render_message(&self, message_id: u64, allow_remote: bool) -> Result<RenderedBody> {
         Ok(self.core.render_message(message_id, allow_remote)?.into())
+    }
+
+    /// [`Shide::render_message`] with the words a search matched marked in
+    /// the body.
+    ///
+    /// Inputs: as [`Shide::render_message`], plus the words to mark
+    /// ([`SearchHighlight::body`] of the search being browsed; empty marks
+    /// nothing). Each matched word is wrapped whole in
+    /// `<mark class="shide-match">`, drawn by the document's base style with
+    /// the `--shide-highlight-match` background. Returns the document and
+    /// what was found.
+    pub fn render_message_highlighted(
+        &self,
+        message_id: u64,
+        allow_remote: bool,
+        terms: Vec<String>,
+    ) -> Result<RenderedBody> {
+        Ok(self.core.render_message_marked(message_id, allow_remote, &terms)?.into())
     }
 
     /// How many messages are stored and how many still wait for the search
@@ -1270,6 +1300,39 @@ mod tests {
         println!("search with vectors: {:?}", searched.elapsed());
         assert_eq!(after.rows.first().map(|row| row.subject.as_str()), Some("Your trip"));
         assert!(after.rows[0].meaning_only);
+    }
+
+    #[test]
+    fn highlight_words_and_marked_bodies_cross_the_bridge() {
+        let dir = tempfile::tempdir().unwrap();
+        let shide = Shide::open(dir.path().to_string_lossy().into_owned(), false).unwrap();
+        let store = shide.core.store();
+        let account = store.add_account("me@example.com", "Me").unwrap();
+        let inbox = store.upsert_mailbox(account, "INBOX", Some(MailboxRole::Inbox)).unwrap();
+        let raw = b"Message-ID: <1@x>\r\nFrom: Anna <anna@example.com>\r\nSubject: Invoices\r\n\r\nPlease pay the invoice.\r\n";
+        shide.core.ingest(&Location { mailbox: inbox, uid: 1, flags: Flags::default(), modseq: None }, raw).unwrap();
+        while shide.core.index_pending(10).unwrap() > 0 {}
+
+        let found = shide.search("invoce from:anna".into(), 0, 10).unwrap();
+        assert!(found.highlight.subject.contains(&"invoices".to_string()));
+        assert!(found.highlight.sender.contains(&"anna".to_string()));
+        assert!(!found.highlight.body.contains(&"anna".to_string()));
+        let parts = highlight_text("Re: Invoices".into(), found.highlight.subject.clone());
+        assert_eq!(
+            parts,
+            vec![
+                SnippetPart { text: "Re: ".into(), highlighted: false },
+                SnippetPart { text: "Invoices".into(), highlighted: true },
+            ]
+        );
+        assert!(highlight_text("Lunch".into(), found.highlight.subject.clone()).is_empty());
+        let id = found.rows[0].id;
+        let body = shide.render_message_highlighted(id, false, found.highlight.body).unwrap();
+        assert!(body.document.contains("the <mark class=\"shide-match\">invoice</mark>."), "{}", body.document);
+        assert_eq!(
+            shide.render_message_highlighted(id, false, Vec::new()).unwrap(),
+            shide.render_message(id, false).unwrap()
+        );
     }
 
     #[test]

@@ -15,8 +15,7 @@ struct ThreadHeader: View {
     var body: some View {
         HStack(alignment: .top, spacing: 16) {
             VStack(alignment: .leading, spacing: 6) {
-                Text(MessageFormatting.subject(of: row))
-                    .font(Typography.title)
+                MatchedText(text: MessageFormatting.subject(of: row), place: row.subject.isEmpty ? nil : .subject, font: Typography.title)
                     .tracking(Typography.titleTracking)
                     .foregroundStyle(Palette.textPrimary)
                     .lineLimit(3)

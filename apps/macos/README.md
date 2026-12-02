@@ -620,6 +620,23 @@ Mac's time zone (`searchSorted` gets its UTC offset). The model is
 `SearchHints`/`SearchHintPanel` (pure, tested); the caret comes from the
 field editor through `SearchCaretBridge`.
 
+While results are browsed, the words the search matched are highlighted
+(Figma "02 · Search results", light 10:352, dark 22:3010). The core says
+which words (`SearchResults.highlight`: the typed words with their stems,
+completions and typo corrections, per place; `from:anna` lights up the
+sender only), so a mistyped `invoce` lights up "Invoices" whole. Text the
+app draws shows a match in text/accent Semibold, no background
+(`MatchedText`, `MatchText`): the row's sender, subject and snippet, and in
+the conversation opened from a result its subject, sender names, collapsed
+messages' previews and attachment names. In a message body a match keeps
+its colour and weight and gets the highlight/match background (the core
+wraps it in `<mark class="shide-match">`; `ThemeStyle` passes the token as
+`--shide-highlight-match`, the light value on the paper card). A result
+found by meaning alone is not highlighted, in its row or when opened. The
+highlight lasts while the search does, in the reading pane and in a tab
+opened from a result (`ReaderModel.highlight`); clearing or changing the
+search renders such a tab again without it.
+
 Search results show a filter bar under the toolbar with the "Sort:" chip on
 the right (Figma "Search results, sort menu"); its menu offers Relevance,
 Newest first and Oldest first (Up/Down, Return or a click, Esc or a click

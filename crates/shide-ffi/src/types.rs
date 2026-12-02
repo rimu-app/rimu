@@ -364,6 +364,35 @@ pub struct SearchResults {
     pub rows: Vec<MessageRow>,
     /// Words typed that matched nothing and the indexed word searched instead, in query order.
     pub corrections: Vec<SearchCorrection>,
+    /// The words to show highlighted while these results are browsed.
+    pub highlight: SearchHighlight,
+}
+
+/// The words a search matched, per place they are shown highlighted in.
+///
+/// Each list holds the index terms the search looked for there: the typed
+/// words with their stems, completions and typo corrections; a quoted phrase
+/// is one entry. A plain word is in every list, an operator's word only where
+/// it looked (`from:anna` is in `sender` alone). Pass a list to
+/// [`crate::highlight_text`] or `render_message_highlighted`. Rows with
+/// `meaning_only` are not highlighted.
+#[derive(Debug, Clone, Default, PartialEq, Eq, uniffi::Record)]
+pub struct SearchHighlight {
+    /// Words highlighted in subjects.
+    pub subject: Vec<String>,
+    /// Words highlighted in sender names and addresses.
+    pub sender: Vec<String>,
+    /// Words highlighted in message bodies and body previews.
+    pub body: Vec<String>,
+    /// Words highlighted in attachment file names.
+    pub attachment_names: Vec<String>,
+}
+
+impl From<shide_core::SearchHighlight> for SearchHighlight {
+    /// Convert the core's lists.
+    fn from(h: shide_core::SearchHighlight) -> Self {
+        Self { subject: h.subject, sender: h.sender, body: h.body, attachment_names: h.attachment_names }
+    }
 }
 
 /// A typed word that matched nothing and the indexed word searched instead.

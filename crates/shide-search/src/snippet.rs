@@ -4,7 +4,9 @@
 //! would show no highlight. This module re-implements matching on plain text.
 
 use std::collections::HashMap;
+use std::ops::Range;
 
+use tantivy::tokenizer::{SimpleTokenizer, TokenStream, Tokenizer};
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::build::{fuzzy_distance, stem};
@@ -39,6 +41,8 @@ pub struct Highlighter {
     terms: Vec<HlTerm>,
     /// Concrete expanded terms (from the lexical query) → query word index.
     exact: HashMap<String, usize>,
+    /// Phrases (analyzed words) whose consecutive occurrence is one match.
+    phrases: Vec<Vec<String>>,
 }
 
 impl Highlighter {
@@ -65,7 +69,7 @@ impl Highlighter {
                 HlTerm { distance: fuzzy_distance(chars) as usize, token, prefixes }
             })
             .collect();
-        Self { terms, exact: HashMap::new() }
+        Self { terms, exact: HashMap::new(), phrases: Vec::new() }
     }
 
     /// Highlight exactly the given analyzed terms (the expansions the lexical
@@ -73,7 +77,36 @@ impl Highlighter {
     ///
     /// Returns a highlighter that matches only those exact terms.
     pub fn from_terms(terms: HashMap<String, usize>) -> Self {
-        Self { terms: Vec::new(), exact: terms }
+        Self { terms: Vec::new(), exact: terms, phrases: Vec::new() }
+    }
+
+    /// Also treat each of `phrases` (analyzed words, two or more) as one
+    /// match where its words follow each other, so [`Highlighter::ranges`]
+    /// returns the phrase as a single range, the gaps included.
+    ///
+    /// Returns the highlighter with the phrases added.
+    pub fn with_phrases(mut self, phrases: Vec<Vec<String>>) -> Self {
+        self.phrases.extend(phrases.into_iter().filter(|p| p.len() > 1));
+        self
+    }
+
+    /// Rebuild a highlighter from the list [`crate::HighlightTerms::terms`]
+    /// gave out: one analyzed term per entry, a phrase as words joined by spaces.
+    ///
+    /// Returns the highlighter; an empty list matches nothing.
+    pub fn from_term_list(terms: &[String]) -> Self {
+        let mut exact: HashMap<String, usize> = HashMap::new();
+        let mut phrases = Vec::new();
+        for (i, entry) in terms.iter().enumerate() {
+            let words: Vec<String> = entry.split_whitespace().map(str::to_string).collect();
+            for word in &words {
+                exact.entry(word.clone()).or_insert(i);
+            }
+            if words.len() > 1 {
+                phrases.push(words);
+            }
+        }
+        Self::from_terms(exact).with_phrases(phrases)
     }
 
     /// Whether there is nothing to highlight.
@@ -99,6 +132,82 @@ impl Highlighter {
                     && w.chars().count().abs_diff(t.token.chars().count()) <= t.distance
                     && strsim::damerau_levenshtein(w, &t.token) <= t.distance)
         })
+    }
+
+    /// Find the matched words of `text`, cut into words the way the index
+    /// cuts them (so `anna.lee@example.com` is four words, as searched).
+    ///
+    /// Returns the byte ranges of the matches, in order, never overlapping,
+    /// each on character boundaries. Empty when nothing matches.
+    pub fn ranges(&self, text: &str) -> Vec<Range<usize>> {
+        if self.is_empty() {
+            return Vec::new();
+        }
+        let mut analyzer = SimpleTokenizer::default();
+        let mut stream = analyzer.token_stream(text);
+        // Every word: its range, its analyzed form, whether it matches.
+        let mut words: Vec<(Range<usize>, String, bool)> = Vec::new();
+        while stream.advance() {
+            let token = stream.token();
+            let range = token.offset_from..token.offset_to;
+            let Some(word) = text.get(range.clone()) else { continue };
+            let folded = tokens(word).into_iter().next().unwrap_or_default();
+            words.push((range, folded, self.matches(word).is_some()));
+        }
+        // A phrase occurrence joins its words into one range.
+        let mut joined_to: Vec<Option<usize>> = vec![None; words.len()];
+        for phrase in &self.phrases {
+            let n = phrase.len();
+            let mut i = 0;
+            while i + n <= words.len() {
+                if words[i..i + n].iter().map(|w| &w.1).eq(phrase.iter()) {
+                    let end = joined_to[i].unwrap_or(i).max(i + n - 1);
+                    joined_to[i] = Some(end);
+                    i += n;
+                } else {
+                    i += 1;
+                }
+            }
+        }
+        let mut out: Vec<Range<usize>> = Vec::new();
+        let mut i = 0;
+        while i < words.len() {
+            if let Some(last) = joined_to[i] {
+                out.push(words[i].0.start..words[last].0.end);
+                i = last + 1;
+            } else {
+                if words[i].2 {
+                    out.push(words[i].0.clone());
+                }
+                i += 1;
+            }
+        }
+        out
+    }
+
+    /// Cut the whole of `text` into matched and unmatched pieces, verbatim
+    /// (nothing collapsed or shortened, unlike [`Highlighter::snippet`]).
+    ///
+    /// Returns the pieces in order, or an empty list when nothing matches, so
+    /// the caller shows the plain text.
+    pub fn mark(&self, text: &str) -> Vec<Fragment> {
+        let ranges = self.ranges(text);
+        if ranges.is_empty() {
+            return Vec::new();
+        }
+        let mut frags = Vec::with_capacity(ranges.len() * 2 + 1);
+        let mut cursor = 0;
+        for range in ranges {
+            if range.start > cursor {
+                frags.push(Fragment { text: text[cursor..range.start].to_string(), hl: false });
+            }
+            frags.push(Fragment { text: text[range.clone()].to_string(), hl: true });
+            cursor = range.end;
+        }
+        if cursor < text.len() {
+            frags.push(Fragment { text: text[cursor..].to_string(), hl: false });
+        }
+        frags
     }
 
     /// Build an excerpt of about `width` characters around the densest cluster
@@ -306,6 +415,36 @@ mod tests {
         let h = Highlighter::from_terms(HashMap::from([("invoice".to_string(), 0), ("invoices".to_string(), 0)]));
         let s = render(&h.snippet("Invoices and invocation", 100).unwrap());
         assert_eq!(s, "[Invoices] and invocation");
+    }
+
+    /// Whole-text marking cuts words as the index does and keeps the text verbatim.
+    #[test]
+    fn mark_keeps_text_and_cuts_words_like_the_index() {
+        let h = Highlighter::from_terms(HashMap::from([("anna".to_string(), 0), ("resume".to_string(), 1)]));
+        let text = "Anna  Lee <anna.lee@example.com>: Résumé, annam";
+        let frags = h.mark(text);
+        assert_eq!(frags.iter().map(|f| f.text.as_str()).collect::<String>(), text);
+        assert_eq!(render(&frags), "[Anna]  Lee <[anna].lee@example.com>: [Résumé], annam");
+        assert_eq!(h.ranges(text), vec![0..4, 11..15, 34..42]);
+    }
+
+    /// A phrase is one mark across its words; the term list round-trips.
+    #[test]
+    fn phrase_is_one_range_and_term_list_round_trips() {
+        let h = Highlighter::from_term_list(&["annual report".to_string(), "invoice".to_string()]);
+        assert_eq!(
+            render(&h.mark("The Annual  Report, an invoice and a report")),
+            "The [Annual  Report], an [invoice] and a [report]"
+        );
+    }
+
+    /// No match, or nothing to look for, gives no pieces.
+    #[test]
+    fn mark_is_empty_without_a_match() {
+        let h = Highlighter::from_terms(HashMap::from([("invoice".to_string(), 0)]));
+        assert!(h.mark("Lunch on Friday").is_empty());
+        assert!(Highlighter::default().mark("invoice").is_empty());
+        assert!(h.mark("").is_empty());
     }
 
     /// Cuts land on character boundaries in Cyrillic text.

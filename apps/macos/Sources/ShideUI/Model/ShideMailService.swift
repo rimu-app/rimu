@@ -155,6 +155,13 @@ public final class ShideMailService: MailService {
         try core.renderMessage(messageId: messageId, allowRemote: allowRemote)
     }
 
+    /// Forwards to `Shide.renderMessageHighlighted(messageId:allowRemote:terms:)`.
+    ///
+    /// - Returns: The document with the matched words marked.
+    public func renderMessageHighlighted(messageId: UInt64, allowRemote: Bool, terms: [String]) throws -> RenderedBody {
+        try core.renderMessageHighlighted(messageId: messageId, allowRemote: allowRemote, terms: terms)
+    }
+
     /// Forwards to `Shide.setRemoteSender(address:always:)`.
     ///
     /// - Parameters:

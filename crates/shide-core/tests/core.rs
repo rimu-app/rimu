@@ -821,3 +821,36 @@ fn system_search_feed_hands_out_visible_mail_and_follows_trash_and_deletion() {
     assert_eq!(core.purge_deleted().unwrap(), vec![lunch]);
     assert_eq!(core.system_search_removed(10).unwrap(), vec![lunch]);
 }
+
+#[test]
+fn search_says_which_words_to_highlight_and_bodies_mark_them() {
+    let (_dir, core, inbox, ..) = fixture();
+    let html_mail = b"Message-ID: <hl@x>\r\nFrom: Vera <vera@example.com>\r\nSubject: Paid invoices\r\n\
+Content-Type: text/html; charset=utf-8\r\n\r\n\
+<p title=\"invoice\">Both <b>Invoices</b> are paid &amp; the invoice-copy is <a href=\"https://example.com/invoice\">here</a>.</p>\r\n";
+    let mail = core.ingest(&at(inbox, 60, Flags::default()), html_mail).unwrap();
+    while core.index_pending(10).unwrap() > 0 {}
+
+    // A mistyped word highlights the words actually found, whole.
+    let page = core.search("invoce", 10, 0).unwrap();
+    assert!(page.highlight.body.contains(&"invoices".to_string()), "{:?}", page.highlight.body);
+    let pieces = shide_core::mark_text("Paid invoices", &page.highlight.subject);
+    assert_eq!(pieces.iter().filter(|f| f.hl).map(|f| f.text.as_str()).collect::<Vec<_>>(), vec!["invoices"]);
+    assert!(shide_core::mark_text("Lunch", &page.highlight.subject).is_empty());
+
+    let marked = core.render_message_marked(mail.doc_id, false, &page.highlight.body).unwrap().document;
+    assert!(marked.contains("<b><mark class=\"shide-match\">Invoices</mark></b>"), "{marked}");
+    assert!(marked.contains("the <mark class=\"shide-match\">invoice</mark>-copy"), "{marked}");
+    assert!(
+        marked.contains("title=\"invoice\"") && marked.contains("href=\"https://example.com/invoice\""),
+        "{marked}"
+    );
+    let plain = core.render_message(mail.doc_id, false).unwrap().document;
+    assert!(!plain.contains("<mark"));
+    assert_eq!(core.render_message_marked(mail.doc_id, false, &[]).unwrap().document, plain);
+
+    // An operator's word is highlighted only where the operator looked.
+    let by_sender = core.search("from:vera", 10, 0).unwrap();
+    assert_eq!(by_sender.highlight.sender, vec!["vera".to_string()]);
+    assert!(by_sender.highlight.body.is_empty() && by_sender.highlight.subject.is_empty());
+}

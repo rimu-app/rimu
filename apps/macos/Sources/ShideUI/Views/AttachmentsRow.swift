@@ -155,8 +155,9 @@ struct AttachmentChip: View {
                 .padding(6)
                 .background(Palette.inset, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
             VStack(alignment: .leading, spacing: 0) {
-                Text(attachment.filename.isEmpty ? "Untitled" : attachment.filename)
-                    .font(Typography.bodyMedium)
+                MatchedText(
+                    text: attachment.filename.isEmpty ? "Untitled" : attachment.filename,
+                    place: attachment.filename.isEmpty ? nil : .attachmentName, font: Typography.bodyMedium)
                     .foregroundStyle(Palette.textPrimary)
                     .lineLimit(1)
                     .frame(height: 18)

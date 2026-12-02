@@ -7,6 +7,7 @@
 //! forms targets, fonts, media and connections. The `Allow` policy lists both
 //! `https:` and `http:` for images; the message is not upgraded.
 
+use crate::matches::{mark_plain_text, MatchFinder};
 use crate::sanitize::RemoteContent;
 
 /// Base stylesheet of every rendered document.
@@ -20,7 +21,10 @@ use crate::sanitize::RemoteContent;
 /// appearances). Each of those colours reads a `--shide-*` custom property
 /// (`border-strong`, `bg-inset`, `text-tertiary`, `icon-facet`,
 /// `text-secondary`) with today's value as fallback, and `.shide-text` reads
-/// `--shide-text-primary`; the app may define them in a `<style>` it inserts
+/// `--shide-text-primary`. A search match (`mark.shide-match`) gets the
+/// design's highlight/match background (`--shide-highlight-match`), 2px past
+/// the word on each side, radius 3, and keeps the text's own colour and
+/// weight. The app may define the properties in a `<style>` it inserts
 /// before `</head>`.
 pub const BASE_STYLE: &str = "\
 :root{color-scheme:light dark}\
@@ -42,7 +46,9 @@ text-overflow:ellipsis;white-space:nowrap}\
 .shide-blocked .f{fill:var(--shide-icon-facet,#bbdae9)}\
 .shide-blocked .l{fill:none;stroke:var(--shide-text-secondary,#4d6071);stroke-width:1.25}\
 .shide-text{color:var(--shide-text-primary,CanvasText)}\
+mark.shide-match{background:var(--shide-highlight-match,#c5ecdd);color:inherit;padding:0 2px;border-radius:3px}\
 @media (prefers-color-scheme:dark){\
+mark.shide-match{background:var(--shide-highlight-match,#1e4a42)}\
 .shide-blocked{border-color:var(--shide-border-strong,#34424f);background:var(--shide-bg-inset,#1c2631);\
 color:var(--shide-text-tertiary,#627587)}\
 .shide-blocked .f{fill:var(--shide-icon-facet,#24485d)}\
@@ -113,10 +119,21 @@ pub(crate) fn escape_html(text: &str) -> String {
 /// The text is escaped and shown with `white-space: pre-wrap` under the Block
 /// CSP. Bare URLs stay text. Input: the decoded body. Output: the document.
 pub fn render_plain_text(text: &str) -> String {
-    let body = format!(
-        "<div class=\"shide-plain\" style=\"white-space: pre-wrap; overflow-wrap: anywhere;\">{}</div>",
-        escape_html(text)
-    );
+    render_plain_text_marked(text, None)
+}
+
+/// [`render_plain_text`] with search matches marked.
+///
+/// Inputs: the decoded body and the finder that says which parts of it
+/// matched the search (`None` marks nothing). Each match is wrapped in
+/// `<mark class="shide-match">`. Output: the document.
+pub fn render_plain_text_marked(text: &str, matches: Option<&MatchFinder<'_>>) -> String {
+    let escaped = match matches {
+        Some(find) => mark_plain_text(text, find),
+        None => escape_html(text),
+    };
+    let body =
+        format!("<div class=\"shide-plain\" style=\"white-space: pre-wrap; overflow-wrap: anywhere;\">{escaped}</div>");
     wrap_document(&body, CSP_BLOCK, BodyText::Themed)
 }
 
@@ -153,6 +170,21 @@ mod tests {
             assert!(block.contains(&format!("{needle}{fallback})")), "{needle}{fallback}");
         }
         assert!(BASE_STYLE.contains(".shide-text{color:var(--shide-text-primary,CanvasText)}"));
+    }
+
+    #[test]
+    fn plain_text_matches_are_marked_and_styled() {
+        let find = |text: &str| text.match_indices("q").map(|(i, _)| i..i + 1).collect::<Vec<_>>();
+        let doc = render_plain_text_marked("a <q> & q", Some(&find));
+        assert!(doc.contains(
+            "a &lt;<mark class=\"shide-match\">q</mark>&gt; &amp; <mark class=\"shide-match\">q</mark></div>"
+        ));
+        assert_eq!(render_plain_text_marked("a <q>", None), render_plain_text("a <q>"));
+        let (base, dark) = BASE_STYLE.split_once("@media (prefers-color-scheme:dark){").expect("dark block");
+        assert!(base.contains(
+            "mark.shide-match{background:var(--shide-highlight-match,#c5ecdd);color:inherit;padding:0 2px;border-radius:3px}"
+        ));
+        assert!(dark.contains("mark.shide-match{background:var(--shide-highlight-match,#1e4a42)}"));
     }
 
     #[test]

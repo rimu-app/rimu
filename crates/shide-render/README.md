@@ -18,6 +18,12 @@ Pure, I/O-free rendering for the Shide core.
 - `clean_link(url) -> CleanedLink` removes known tracking query parameters
   from a link the user opens.
 - `render_plain_text(text) -> String` escapes a plain body into a safe document.
+- `render_html_marked(html, &policy, Some(&finder))` and
+  `render_plain_text_marked(text, Some(&finder))` do the same and wrap search
+  matches in `<mark class="shide-match">`. The `MatchFinder` is the caller's:
+  given a piece of plain text it returns the byte ranges that matched, so the
+  renderer knows nothing about how words are searched. Only text is marked,
+  never tags, attributes, `<style>` or character references.
 - `markdown_to_email(md) -> EmailBody { html, text }` renders outgoing Markdown
   (tables, strikethrough, task lists, footnotes). Raw HTML is escaped; links and
   images with unsafe schemes get an empty target. `text` is the source with
@@ -31,7 +37,9 @@ Plain text, Markdown previews and HTML that sets no colours get
 The app may insert a `<style>` defining custom properties right before
 `</head>`: `--shide-text-primary` (body text, fallback `CanvasText`) and, for
 blocked-image placeholders, `--shide-border-strong`, `--shide-bg-inset`,
-`--shide-text-tertiary`, `--shide-icon-facet`, `--shide-text-secondary`. Every
+`--shide-text-tertiary`, `--shide-icon-facet`, `--shide-text-secondary`; and
+`--shide-highlight-match`, the background of a search match
+(`mark.shide-match`: padding 0 2px, radius 3, the text's own colour). Every
 use has today's colour as fallback, so without the `<style>` nothing changes.
 The CSP is untouched.
 
@@ -40,7 +48,7 @@ The CSP is untouched.
 `sanitize` (ammonia config and attribute filter), `document` (wrapper, CSP,
 plain text), `remote` (remote-content scan), `images` (trackers, image
 placeholders), `trackers` (list format, matching, CSS URLs, the shared list),
-`links` (link cleaning), `markdown`, `url` (scheme helpers).
+`links` (link cleaning), `matches` (search match marks), `markdown`, `url` (scheme helpers).
 
 ## Security model
 

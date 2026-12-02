@@ -122,6 +122,12 @@ typed word that matches nothing is searched as its closest indexed word
 each such (typed, used) pair. A quoted word (`"invoce"`) is searched
 literally, never corrected.
 
+A search also reports the words it actually looked for (each typed word
+with its stems, completions and typo corrections), per place they are
+shown: subject, sender, body, attachment names. The app highlights them in
+the result rows and in the conversation opened from a result; a result
+found by meaning alone is not highlighted.
+
 Only one `shide` process can use a data directory at a time.
 
 Data lives in `~/Library/Application Support/Shide` (macOS) or

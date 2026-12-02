@@ -5,7 +5,11 @@ use shide_mime::{
 };
 use shide_model::{Address, DocId, ParsedAttachment};
 use shide_render::markdown_preview;
-use shide_render::{render_html, render_plain_text, BlockedTracker, ColorSupport, ContentPolicy, RemoteContent};
+use shide_render::{
+    render_html_marked, render_plain_text_marked, BlockedTracker, ColorSupport, ContentPolicy, MatchFinder,
+    RemoteContent,
+};
+use shide_search::Highlighter;
 use shide_store::{MailboxId, MailboxRole};
 
 use crate::error::{CoreError, Result};
@@ -153,6 +157,21 @@ impl Core {
     /// what was found, or [`CoreError::NotAMessage`] if the stored bytes have
     /// no displayable body.
     pub fn render_message(&self, doc_id: DocId, load_once: bool) -> Result<RenderedMessage> {
+        self.render_message_marked(doc_id, load_once, &[])
+    }
+
+    /// [`Core::render_message`] with the words a search matched marked in
+    /// the body.
+    ///
+    /// Inputs: as [`Core::render_message`], plus the words to mark
+    /// ([`crate::SearchHighlight::body`]; an empty list marks nothing). Each
+    /// matched word is wrapped whole in `<mark class="shide-match">`, which
+    /// the document's base style draws as a background. Returns the document
+    /// and what was found.
+    pub fn render_message_marked(&self, doc_id: DocId, load_once: bool, terms: &[String]) -> Result<RenderedMessage> {
+        let highlighter = Highlighter::from_term_list(terms);
+        let find = |text: &str| highlighter.ranges(text);
+        let matches: Option<&MatchFinder<'_>> = if highlighter.is_empty() { None } else { Some(&find) };
         let raw = self.store().raw_message(doc_id)?;
         match display_body(&raw).ok_or(CoreError::NotAMessage)? {
             DisplayBody::Html(html) => {
@@ -176,7 +195,8 @@ impl Core {
                     RemoteState::LoadedOnce | RemoteState::AlwaysForSender => RemoteContent::Allow,
                 };
                 let (trackers, _) = self.tracker_lists().current();
-                let rendered = render_html(&html, &ContentPolicy { remote_content, trackers: &trackers });
+                let rendered =
+                    render_html_marked(&html, &ContentPolicy { remote_content, trackers: &trackers }, matches);
                 Ok(RenderedMessage {
                     document: rendered.document,
                     has_remote_content: rendered.has_remote_content,
@@ -193,7 +213,7 @@ impl Core {
                 })
             }
             DisplayBody::Text(text) => Ok(RenderedMessage {
-                document: render_plain_text(&text),
+                document: render_plain_text_marked(&text, matches),
                 has_remote_content: false,
                 remote_images: 0,
                 trackers: 0,

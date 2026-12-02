@@ -99,6 +99,11 @@ public final class ReaderModel {
     public private(set) var foldedIDs: [UInt64] = []
     /// Messages the user loaded remote content for once ("Load once"), this session only.
     public private(set) var remoteAllowed: Set<UInt64> = []
+    /// The words of the search the conversation was opened from: marked in
+    /// its bodies and picked out in its subject, senders, previews and
+    /// attachment names. `nil` when it was not opened from a search, was
+    /// found by meaning alone, or the search has ended.
+    public private(set) var highlight: SearchHighlight?
     /// Whether the shown row stands for a conversation.
     @ObservationIgnored private var showsConversation: Bool = false
     /// The quick reply under the shown conversation, once one was opened
@@ -191,12 +196,17 @@ public final class ReaderModel {
     ///   - conversation: Whether to show the row's conversation.
     ///   - target: A message of the conversation to expand (a search hit
     ///     opened with its conversation); `nil` for the default choice.
+    ///   - highlight: The words of the search the row was opened from, to
+    ///     show highlighted; `nil` for none.
     /// - Returns: The messages expanded (to be marked read).
     @discardableResult
-    public func show(_ row: MessageRow, conversation: Bool, expanding target: UInt64? = nil) async -> [MessageRow] {
+    public func show(
+        _ row: MessageRow, conversation: Bool, expanding target: UInt64? = nil, highlight: SearchHighlight? = nil
+    ) async -> [MessageRow] {
         if quickReply?.threadID != row.threadId {
             dropQuickReply()
         }
+        self.highlight = highlight
         state = .loading(row)
         trackersPopover = nil
         linkHover.clear()
@@ -583,6 +593,7 @@ public final class ReaderModel {
     public func clear() {
         dropQuickReply()
         state = .empty
+        highlight = nil
         outgoing = []
         trackersPopover = nil
         linkHover.clear()
@@ -590,6 +601,24 @@ public final class ReaderModel {
         showsFocus = false
         expandedOnArrival = nil
         foldedIDs = []
+    }
+
+    /// The search the conversation was opened from has ended (cleared or
+    /// replaced): drop its highlights, rendering again the bodies that had
+    /// words marked. Does nothing without highlights.
+    public func endHighlight() async {
+        guard let ended = highlight else {
+            return
+        }
+        highlight = nil
+        guard !ended.body.isEmpty else {
+            return
+        }
+        for message in state.messages {
+            if case .loaded = message.body {
+                await render(message.id, withDetails: false)
+            }
+        }
     }
 
     /// Change one message of the shown thread.
@@ -616,10 +645,14 @@ public final class ReaderModel {
         let service: MailService = self.service
         let allowRemote: Bool = remoteAllowed.contains(id)
         let shownRow: UInt64? = state.row?.id
+        let terms: [String] = highlight?.body ?? []
         update(id) { $0.body = .loading }
         do {
             let (body, details): (RenderedBody, MessageDetailsInfo?) = try await Background.run {
-                let body: RenderedBody = try service.renderMessage(messageId: id, allowRemote: allowRemote)
+                let body: RenderedBody =
+                    terms.isEmpty
+                    ? try service.renderMessage(messageId: id, allowRemote: allowRemote)
+                    : try service.renderMessageHighlighted(messageId: id, allowRemote: allowRemote, terms: terms)
                 let details: MessageDetailsInfo? = withDetails ? try? service.messageDetails(messageId: id) : nil
                 return (body, details)
             }
