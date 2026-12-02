@@ -36,9 +36,9 @@ pub use trackers::{
 };
 pub use types::{
     AccountInfo, AttachmentFile, AttachmentInfo, AuthMethod, CoreEvent, DeliverySummary, DraftEntry, DraftFile,
-    DraftInfo, InlineImage, MailboxInfo, MailboxKind, MessageDetailsInfo, MessageRow, OutboxEntry, OutboxStatus,
-    OutgoingMessage, Person, RenderedBody, SearchCorrection, SearchResults, SearchSort, SenderAddressInfo, ServerInfo,
-    SmartMailbox, SmartMailboxInfo, SnippetPart, StorageStats, SyncSummary,
+    DraftInfo, InlineImage, MailboxInfo, MailboxKind, MessageCounts, MessageDetailsInfo, MessageRow, OutboxEntry,
+    OutboxStatus, OutgoingMessage, Person, RenderedBody, SearchCorrection, SearchResults, SearchSort,
+    SenderAddressInfo, ServerInfo, SmartMailbox, SmartMailboxInfo, SnippetPart, StorageStats, SyncSummary,
 };
 
 uniffi::setup_scaffolding!();
@@ -542,6 +542,15 @@ impl Shide {
     /// and what was found, including the removed trackers' vendors and hosts.
     pub fn render_message(&self, message_id: u64, allow_remote: bool) -> Result<RenderedBody> {
         Ok(self.core.render_message(message_id, allow_remote)?.into())
+    }
+
+    /// How many messages are stored and how many still wait for the search
+    /// index. Unlike [`Shide::storage_stats`] it reads no directories, so it
+    /// is cheap enough to call every few seconds during a sync. Returns the
+    /// counts or a storage error.
+    pub fn message_counts(&self) -> Result<MessageCounts> {
+        let (messages, unindexed) = self.core.store().message_counts()?;
+        Ok(MessageCounts { messages, unindexed })
     }
 
     /// How much mail is kept on this device: message counts and the size on

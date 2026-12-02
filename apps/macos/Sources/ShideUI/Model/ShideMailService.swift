@@ -546,6 +546,13 @@ public final class ShideMailService: MailService {
         try core.storageStats()
     }
 
+    /// Forwards to `Shide.messageCounts()`.
+    ///
+    /// - Returns: The counts.
+    public func messageCounts() throws -> MessageCounts {
+        try core.messageCounts()
+    }
+
     /// Forwards to `Shide.latestMessageId()`.
     ///
     /// - Returns: The highest stored message id.

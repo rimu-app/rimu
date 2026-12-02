@@ -508,6 +508,13 @@ public protocol MailService: AnyObject, Sendable {
     /// - Throws: `ShideError` when the store fails.
     func storageStats() throws -> StorageStats
 
+    /// How many messages are stored and how many still wait for the search
+    /// index. Reads no directories, so it is cheap during a sync.
+    ///
+    /// - Returns: The counts.
+    /// - Throws: `ShideError` when the store fails.
+    func messageCounts() throws -> MessageCounts
+
     /// The domain a sender's logo is looked up under, or `nil` when the
     /// sender gets initials only (a personal mail provider such as Gmail, or
     /// an address without a usable domain). Pure; no network.

@@ -682,6 +682,15 @@ pub enum SearchSort {
     OldestFirst,
 }
 
+/// How many messages are kept on this device, without their size on disk.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+pub struct MessageCounts {
+    /// Messages stored.
+    pub messages: u64,
+    /// Stored messages still waiting for the search index.
+    pub unindexed: u64,
+}
+
 /// How much mail is kept on this device.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
 pub struct StorageStats {

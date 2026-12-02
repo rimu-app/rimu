@@ -94,6 +94,10 @@ public final class SidebarModel {
     @ObservationIgnored private let expansion: AccountExpansionStore
     /// Where the open lists and parent labels are remembered.
     @ObservationIgnored private let folderStore: SidebarFolderStore
+    /// The load reading the store now, if any.
+    @ObservationIgnored private var runningLoad: Task<Void, Never>?
+    /// The one load waiting for `runningLoad` to end, shared by everyone who asked meanwhile.
+    @ObservationIgnored private var queuedLoad: Task<Void, Never>?
     /// Development snapshots only: sample folders shown instead of an account's own.
     @ObservationIgnored private var snapshotFolders: [Int64: [MailboxInfo]] = [:]
     /// Development snapshots only: sample sender addresses shown instead of an account's own.
@@ -405,8 +409,44 @@ public final class SidebarModel {
 
     /// Load (or reload) smart mailboxes, accounts, mailboxes and counts off the main thread.
     ///
-    /// Keeps the previous content when loading fails.
+    /// Only one load reads the store at a time, because the counts are costly
+    /// on a large store: a load asked for while one runs waits for a single
+    /// following load, shared with everyone else who asked meanwhile. Either
+    /// way the content on return was read after the call. Keeps the previous
+    /// content when loading fails.
     public func load() async {
+        if let queuedLoad {
+            await queuedLoad.value
+            return
+        }
+        guard let running = runningLoad else {
+            await runLoad()
+            return
+        }
+        let queued: Task<Void, Never> = Task { @MainActor [weak self] in
+            await running.value
+            self?.queuedLoad = nil
+            await self?.runLoad()
+        }
+        queuedLoad = queued
+        await queued.value
+    }
+
+    /// Run one load as the running load and wait for it.
+    private func runLoad() async {
+        let task: Task<Void, Never> = Task { @MainActor [weak self] in
+            await self?.readStore()
+        }
+        runningLoad = task
+        await task.value
+        if runningLoad == task {
+            runningLoad = nil
+        }
+    }
+
+    /// Read smart mailboxes, accounts, mailboxes and counts off the main
+    /// thread and show them; keeps the previous content when reading fails.
+    private func readStore() async {
         let service: MailService = self.service
         do {
             let (smart, loaded): ([SmartMailboxInfo], [AccountSection]) = try await Background.run {

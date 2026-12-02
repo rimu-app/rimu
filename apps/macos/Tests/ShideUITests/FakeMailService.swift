@@ -1677,6 +1677,13 @@ final class FakeMailService: MailService, @unchecked Sendable {
         record("storageStats") { stats }
     }
 
+    /// See `MailService.messageCounts()`.
+    ///
+    /// - Returns: The counts of the scripted statistics.
+    func messageCounts() throws -> MessageCounts {
+        record("messageCounts") { MessageCounts(messages: stats.messages, unindexed: stats.unindexed) }
+    }
+
     /// See `MailService.logoDomain(email:)`: the lower-cased domain, `nil`
     /// for gmail.com (a personal provider) and for addresses without one.
     ///

@@ -27,6 +27,15 @@ final class ActivityWiringTests: XCTestCase {
         return (service, model)
     }
 
+    /// Wait until a condition holds (the fake's syncs run on other threads).
+    ///
+    /// - Parameter condition: The condition.
+    private func waitUntil(_ condition: @MainActor () -> Bool) async {
+        for _ in 0..<400 where !condition() {
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+    }
+
     /// ⌥⌘0 is a menu key equivalent, so it works from any window.
     func testShortcut() {
         XCTAssertEqual(MailCommand.showActivity.menuShortcut, KeyboardShortcut("0", modifiers: [.option, .command]))
@@ -152,6 +161,27 @@ final class ActivityWiringTests: XCTestCase {
         await model.sampleActivity(wasSyncing: true)
         XCTAssertEqual(model.activity.storage?.messages, 5, "read again after a round")
         XCTAssertNil(model.activity.indexing)
+    }
+
+    /// During a sync a sample reads only the message counts: the size on
+    /// disk, which walks the data directory, is not measured again.
+    func testSampleDuringSyncDoesNotMeasureDisk() async {
+        let (service, model) = await makeApp()
+        service.setStorageStats(StorageStats(messages: 10, unindexed: 0, bytes: 77))
+        await model.refreshStorageStats()
+        service.holdSync(for: 1)
+        let round: Task<Void, Never> = Task { await model.syncNow() }
+        await waitUntil { service.runningSyncs(of: 1) == 1 }
+        let walks: Int = service.calls.filter { $0 == "storageStats" }.count
+        let before: Int = service.mainThreadCalls
+        service.setStorageStats(StorageStats(messages: 12, unindexed: 2, bytes: 99))
+        await model.sampleActivity(wasSyncing: true)
+        XCTAssertEqual(service.calls.filter { $0 == "storageStats" }.count, walks)
+        XCTAssertEqual(service.mainThreadCalls, before)
+        XCTAssertEqual(model.activity.indexing?.remaining, 2)
+        XCTAssertEqual(model.activity.storage, StorageStats(messages: 12, unindexed: 2, bytes: 77), "the size is kept")
+        service.releaseSync(for: 1)
+        await round.value
     }
 
     /// The RUNNING section lists downloads from sync progress; accounts give their dot colour.

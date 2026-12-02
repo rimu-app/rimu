@@ -40,6 +40,33 @@ final class SidebarAndIconTests: XCTestCase {
         return model
     }
 
+    /// Loads asked for while one runs share a single following load, so the
+    /// counts are never read several times at once.
+    func testOverlappingLoadsAreCoalesced() async {
+        let service: FakeMailService = makeService()
+        let model: AppModel = await makeModel(service)
+        let before: Int = service.calls.filter { $0 == "smartMailboxes" }.count
+        let loads: [Task<Void, Never>] = (0..<5).map { _ in Task { @MainActor in await model.sidebar.load() } }
+        for load in loads {
+            await load.value
+        }
+        let after: Int = service.calls.filter { $0 == "smartMailboxes" }.count
+        XCTAssertEqual(after - before, 2, "the running load, then one more for everyone who asked meanwhile")
+        XCTAssertEqual(service.mainThreadCalls, 0)
+    }
+
+    /// A load asked for while one runs returns content read after the request.
+    func testLoadDuringALoadSeesLaterChanges() async {
+        let service: FakeMailService = makeService()
+        let model: AppModel = await makeModel(service)
+        let first: Task<Void, Never> = Task { @MainActor in await model.sidebar.load() }
+        await Task.yield()
+        service.addMailbox(id: 21, accountID: 2, name: "Later", kind: .folder)
+        await model.sidebar.load()
+        await first.value
+        XCTAssertNotNil(model.sidebar.mailbox(id: 21))
+    }
+
     /// Smart mailboxes come first, in order, and All inboxes is selected on launch.
     func testSmartMailboxesFirstAndSelectedByDefault() async {
         let model: AppModel = await makeModel(makeService())

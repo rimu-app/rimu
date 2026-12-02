@@ -166,7 +166,10 @@ extension AppModel {
     }
 
     /// One sample: during a sync, the unindexed count for the account being
-    /// synced; when a round has just ended, the footer's statistics.
+    /// synced; when a round has just ended, the footer's statistics. A sample
+    /// during a sync reads only the message counts (`messageCounts`) and
+    /// keeps the size on disk, which is measured again when the round ends:
+    /// measuring it walks every file of the store.
     ///
     /// - Parameter wasSyncing: Whether a round ran at the previous sample.
     func sampleActivity(wasSyncing: Bool) async {
@@ -180,15 +183,17 @@ extension AppModel {
             return
         }
         let service: MailService = self.service
-        guard let stats = try? await Background.run({ try service.storageStats() }) else {
+        guard let counts = try? await Background.run({ try service.messageCounts() }) else {
             return
         }
-        activity.storage = stats
+        if let storage = activity.storage {
+            activity.storage = StorageStats(messages: counts.messages, unindexed: counts.unindexed, bytes: storage.bytes)
+        }
         var indexing: IndexingProgress = IndexingProgress(accountID: accountID, accountName: accountName(accountID) ?? "")
         if let current = activity.indexing, current.accountID == accountID {
             indexing = current
         }
-        indexing.record(unindexed: stats.unindexed)
+        indexing.record(unindexed: counts.unindexed)
         activity.indexing = indexing
     }
 }

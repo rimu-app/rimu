@@ -160,7 +160,8 @@ configured, so an unchanged list or an unconfigured build logs nothing. An error
 refused sign-in and "Copy details". "Copy log" copies what is shown as plain
 text; "Export log…" saves the whole log as a text file. The footer shows the
 store's message count and size (`storageStats`, read when the window opens
-and after each sync round). The log is kept as JSON Lines in
+and after each sync round; during a round the samples read only
+`messageCounts`, because measuring the size walks every file of the store). The log is kept as JSON Lines in
 `<data dir>/activity.log` for seven days; it holds no message bodies,
 subjects, correspondents' addresses, passwords or tokens (an error keeps the
 server's message as its detail). `SHIDE_SNAPSHOT_ACTIVITY=1` opens the window
