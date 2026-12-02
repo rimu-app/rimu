@@ -127,6 +127,11 @@ public final class ComposeModel: Identifiable {
     @ObservationIgnored public private(set) var previewTask: Task<Void, Never>?
     /// Called on the main actor after the core queued the message.
     @ObservationIgnored var onSent: (@MainActor (ComposeModel, Int64) -> Void)?
+    /// The undo-send delay in seconds, read when a message is sent (the
+    /// app's preference; 0 sends at once).
+    @ObservationIgnored var undoSendSeconds: @MainActor () -> Int = { GeneralSettings.defaultUndoSendSeconds }
+    /// The undo-send delay the last sent message was queued with.
+    @ObservationIgnored public private(set) var sentUndoSeconds: Int = GeneralSettings.defaultUndoSendSeconds
     /// Called after the saved draft was created, updated or deleted.
     @ObservationIgnored var onDraftsChanged: (@MainActor () -> Void)?
     /// Called after a save failed (`saveError` holds why).
@@ -647,8 +652,13 @@ public final class ComposeModel: Identifiable {
         let info: DraftInfo = record
         let service: MailService = self.service
         let savedID: Int64? = savedDraftID
+        // Read now: a change of the preference applies to the next send only.
+        let undoSeconds: Int = max(0, undoSendSeconds())
         do {
-            let outboxID: Int64 = try await Background.run { try service.send(draft: info, savedDraftId: savedID) }
+            let outboxID: Int64 = try await Background.run {
+                try service.send(draft: info, savedDraftId: savedID, undoSeconds: UInt32(undoSeconds))
+            }
+            sentUndoSeconds = undoSeconds
             // The core deleted the saved draft once the message was queued.
             savedDraftID = nil
             lastSavedAt = nil

@@ -226,11 +226,11 @@ public final class ShideMailService: MailService {
         core.previewMarkdown(markdown: markdown)
     }
 
-    /// Forwards to `Shide.send(draft:savedDraftId:)`.
+    /// Forwards to `Shide.send(draft:savedDraftId:undoSeconds:)`.
     ///
     /// - Returns: The outbox id.
-    public func send(draft: DraftInfo, savedDraftId: Int64?) throws -> Int64 {
-        try core.send(draft: draft, savedDraftId: savedDraftId)
+    public func send(draft: DraftInfo, savedDraftId: Int64?, undoSeconds: UInt32) throws -> Int64 {
+        try core.send(draft: draft, savedDraftId: savedDraftId, undoSeconds: undoSeconds)
     }
 
     /// Forwards to `Shide.cancelSend(outboxId:)`.

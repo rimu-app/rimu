@@ -812,10 +812,12 @@ impl Shide {
 
     /// Queue a message for sending. Returns the outbox id for [`Shide::cancel_send`].
     ///
-    /// Inputs: the draft and, if it was saved, its draft id; the saved draft
-    /// is deleted once the message is queued. If the send is undone with
+    /// Inputs: the draft, its draft id if it was saved, and how many seconds
+    /// the message waits in the outbox before it may be sent (the undo-send
+    /// delay; 0 sends at the next delivery). The saved draft is deleted once
+    /// the message is queued. If the send is undone with
     /// [`Shide::cancel_send`], save the draft again.
-    pub fn send(&self, draft: DraftInfo, saved_draft_id: Option<i64>) -> Result<i64> {
+    pub fn send(&self, draft: DraftInfo, saved_draft_id: Option<i64>, undo_seconds: u32) -> Result<i64> {
         let addresses =
             |list: Vec<String>| list.into_iter().map(|email| Address { name: None, email: Some(email) }).collect();
         let forward_of = match (draft.forward_of, saved_draft_id) {
@@ -844,7 +846,7 @@ impl Shide {
                 })
                 .collect(),
         };
-        let outbox_id = self.core.send(&draft, DEFAULT_UNDO_WINDOW)?.0;
+        let outbox_id = self.core.send(&draft, Duration::from_secs(u64::from(undo_seconds)))?.0;
         if let Some(id) = saved_draft_id {
             self.core.store().delete_draft(DraftId(id))?;
         }
@@ -1251,10 +1253,19 @@ mod tests {
         assert_eq!(shide.save_draft(Some(saved), draft.clone()).unwrap(), saved);
         assert_eq!(shide.drafts().unwrap()[0].subject, "Hi");
         assert_eq!(shide.load_draft(saved).unwrap(), draft);
-        let queued = shide.send(draft, Some(saved)).unwrap();
+        let queued = shide.send(draft.clone(), Some(saved), 5).unwrap();
         assert!(shide.drafts().unwrap().is_empty(), "sending consumes the saved draft");
         assert_eq!(shide.outbox(account.0).unwrap()[0].status, OutboxStatus::Queued);
         assert!(shide.cancel_send(queued).unwrap());
+
+        // The undo-send delay is the caller's: 30 seconds, or none at all.
+        let before = unix_now();
+        let slow = shide.send(draft.clone(), None, 30).unwrap();
+        let waits = shide.outbox(account.0).unwrap()[0].not_before - before;
+        assert!((30..=31).contains(&waits), "{waits}");
+        assert!(shide.cancel_send(slow).unwrap());
+        shide.send(draft, None, 0).unwrap();
+        assert!(shide.outbox(account.0).unwrap()[0].not_before <= unix_now(), "no delay: due at once");
     }
 
     #[test]

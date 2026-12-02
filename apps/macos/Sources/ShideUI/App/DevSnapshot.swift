@@ -16,6 +16,8 @@ import WebKit
 /// `notifications`) opens Settings on that pane before the keys, so it is
 /// saved with the other windows; `SHIDE_SNAPSHOT_REMOVE_DIALOG=1` then opens
 /// the Remove dialog for the first account (it removes nothing).
+/// `SHIDE_SNAPSHOT_GENERAL_MENU=account` (or `undo`) opens that pop-up menu
+/// of the General pane (with `SHIDE_SNAPSHOT_SETTINGS=general`).
 /// `SHIDE_SNAPSHOT_SIGNATURE=<text>` sets every account's signature in the
 /// data directory first (use it on a copy only), to show the quick reply's
 /// "Signature added on send".
@@ -128,6 +130,16 @@ public enum DevSnapshot {
                 model?.settings.select(pane)
                 if environment["SHIDE_SNAPSHOT_REMOVE_DIALOG"] == "1", let first = model?.sidebar.accounts.first {
                     model?.settings.askToRemove(first.id)
+                }
+                switch environment["SHIDE_SNAPSHOT_GENERAL_MENU"] {
+                case "account":
+                    model?.toggleGeneralMenu(.newMailAccount)
+                    model?.settings.highlightGeneralMenuRow(1)
+                case "undo":
+                    model?.toggleGeneralMenu(.undoSend)
+                default:
+                    // Any other value, or none: no menu is opened.
+                    break
                 }
                 openSettings()
                 try? await Task.sleep(for: .seconds(2))

@@ -2,10 +2,28 @@ import Foundation
 import Observation
 
 /// General preferences kept in the preference store. Shown in Settings ›
-/// General ("Show mail in Spotlight").
+/// General ("New mail from", "Undo send", "Show mail in Spotlight").
 @MainActor
 @Observable
 public final class GeneralSettings {
+    /// The undo-send delays on offer, in seconds; 0 is "Off".
+    public nonisolated static let undoSendChoices: [Int] = [0, 5, 10, 20, 30]
+    /// The undo-send delay when none was chosen.
+    public nonisolated static let defaultUndoSendSeconds: Int = 5
+
+    /// The account new messages are written from in a view that spans
+    /// accounts, if one was chosen (the first account otherwise, and when
+    /// the chosen one is gone).
+    public var newMailAccountID: Int64? {
+        didSet { store.set(newMailAccountID.map { NSNumber(value: $0) }, forKey: Keys.newMailAccount) }
+    }
+
+    /// How long a sent message waits before it goes out and can be taken
+    /// back, in seconds; 0 sends at once. Applies to the next send.
+    public var undoSendSeconds: Int {
+        didSet { store.set(undoSendSeconds, forKey: Keys.undoSendSeconds) }
+    }
+
     /// Whether mail is listed in Spotlight. On by default.
     public var showsMailInSpotlight: Bool {
         didSet { store.set(showsMailInSpotlight, forKey: Keys.showsMailInSpotlight) }
@@ -16,15 +34,32 @@ public final class GeneralSettings {
 
     /// The preference keys.
     enum Keys {
+        /// The account for new messages.
+        static let newMailAccount: String = "general.newMailAccount"
+        /// The undo-send delay in seconds.
+        static let undoSendSeconds: String = "general.undoSendSeconds"
         /// Whether mail is listed in Spotlight.
         static let showsMailInSpotlight: String = "general.showsMailInSpotlight"
     }
 
-    /// Read the preferences (mail in Spotlight on when unset).
+    /// Read the preferences (no chosen account, 5 seconds of undo send and
+    /// mail in Spotlight when unset; a stored delay that is not on offer
+    /// counts as unset).
     ///
     /// - Parameter store: Where they live.
     public init(store: PreferenceStore) {
         self.store = store
+        self.newMailAccountID = (store.object(forKey: Keys.newMailAccount) as? NSNumber)?.int64Value
+        let seconds: Int? = (store.object(forKey: Keys.undoSendSeconds) as? NSNumber)?.intValue
+        self.undoSendSeconds = seconds.flatMap { Self.undoSendChoices.contains($0) ? $0 : nil } ?? Self.defaultUndoSendSeconds
         self.showsMailInSpotlight = store.object(forKey: Keys.showsMailInSpotlight) as? Bool ?? true
+    }
+
+    /// The label of an undo-send delay: "Off", "5 seconds".
+    ///
+    /// - Parameter seconds: The delay.
+    /// - Returns: The label.
+    public nonisolated static func undoSendTitle(_ seconds: Int) -> String {
+        seconds == 0 ? "Off" : "\(seconds) seconds"
     }
 }

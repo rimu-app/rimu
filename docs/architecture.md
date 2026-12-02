@@ -220,7 +220,9 @@ books and hands out work; the app moves messages into the system's index.
   All Mail alone would save the folder walks too; not done yet.
 - Threads come from `X-GM-THRID` when present, otherwise from
   `References` / `In-Reply-To` (own code).
-- Sending goes through the outbox with a short undo delay, then SMTP (always
+- Sending goes through the outbox with an undo delay chosen by the caller
+  (`send(draft, savedDraftId, undoSeconds)` across the bridge; the app's
+  "Undo send" setting, 0 for none), then SMTP (always
   encrypted: implicit TLS on 465, mandatory STARTTLS otherwise), then an
   append to Sent unless the server does that itself (Gmail). A 5xx reply
   parks the message as failed; a 4xx reply or a broken connection retries.

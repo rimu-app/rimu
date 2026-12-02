@@ -22,8 +22,17 @@ public enum DeliveryOutcome: Equatable, Sendable {
 @MainActor
 @Observable
 public final class DeliveryCoordinator {
-    /// Wait after a send before delivering: the undo-send window plus a margin.
-    public static let sendDelay: Duration = UndoModel.defaultWindow + .milliseconds(500)
+    /// Wait after a send with the default undo-send delay before delivering.
+    public static let sendDelay: Duration = sendDelay(undoSeconds: GeneralSettings.defaultUndoSendSeconds)
+
+    /// Wait after a send before delivering: its undo-send delay plus a
+    /// margin, or nothing when undo send is off.
+    ///
+    /// - Parameter undoSeconds: The delay the message was queued with.
+    /// - Returns: The wait.
+    public static func sendDelay(undoSeconds: Int) -> Duration {
+        undoSeconds > 0 ? .seconds(undoSeconds) + .milliseconds(500) : .zero
+    }
     /// Wait after an action before delivering (after its undo window).
     public static let actionDelay: Duration = .seconds(6)
 

@@ -3,7 +3,7 @@ import Observation
 
 /// A pane of the Settings window, in sidebar order.
 public enum SettingsPane: CaseIterable, Hashable, Sendable {
-    /// General: mail in Spotlight.
+    /// General: the account for new mail, undo send, mail in Spotlight.
     case general
     /// Accounts: the list and the selected account's details.
     case accounts
@@ -51,6 +51,22 @@ public enum SettingsPane: CaseIterable, Hashable, Sendable {
     }
 }
 
+/// A pop-up menu of the General pane.
+public enum GeneralMenu: Hashable, Sendable {
+    /// "New mail from": the accounts.
+    case newMailAccount
+    /// "Undo send": Off and the delays.
+    case undoSend
+}
+
+/// An open General pop-up menu.
+public struct GeneralMenuState: Equatable, Sendable {
+    /// Which menu.
+    public let menu: GeneralMenu
+    /// The highlighted row (arrows, pointer).
+    public var highlighted: Int
+}
+
 /// A removal that failed: the Danger banner at the top of Accounts.
 public struct RemovalFailure: Equatable, Sendable {
     /// The account.
@@ -92,6 +108,8 @@ public final class SettingsModel {
     public private(set) var removalFailure: RemovalFailure?
     /// The Add address dialog's fields, while it is open.
     public var addressForm: AddAddressForm?
+    /// The open pop-up menu of the General pane, if any.
+    public private(set) var generalMenu: GeneralMenuState?
 
     /// Create the model (Accounts selected).
     public init() {}
@@ -101,6 +119,40 @@ public final class SettingsModel {
     /// - Parameter pane: The pane.
     public func select(_ pane: SettingsPane) {
         self.pane = pane
+        generalMenu = nil
+    }
+
+    /// Open a General pop-up menu with a row highlighted (replacing an open one).
+    ///
+    /// - Parameters:
+    ///   - menu: Which menu.
+    ///   - highlighted: The highlighted row, normally the current value's.
+    public func openGeneralMenu(_ menu: GeneralMenu, highlighted: Int) {
+        generalMenu = GeneralMenuState(menu: menu, highlighted: highlighted)
+    }
+
+    /// Close the open General pop-up menu (Esc, a click outside, a choice).
+    public func closeGeneralMenu() {
+        generalMenu = nil
+    }
+
+    /// Highlight a row of the open menu (the pointer is over it).
+    ///
+    /// - Parameter index: The row.
+    public func highlightGeneralMenuRow(_ index: Int) {
+        generalMenu?.highlighted = index
+    }
+
+    /// Move the highlight of the open menu with the arrow keys, stopping at the ends.
+    ///
+    /// - Parameters:
+    ///   - delta: +1 for down, -1 for up.
+    ///   - count: How many rows the menu has.
+    public func moveGeneralMenuHighlight(by delta: Int, count: Int) {
+        guard let menu = generalMenu, count > 0 else {
+            return
+        }
+        generalMenu?.highlighted = min(max(menu.highlighted + delta, 0), count - 1)
     }
 
     /// Select an account in the Accounts pane.

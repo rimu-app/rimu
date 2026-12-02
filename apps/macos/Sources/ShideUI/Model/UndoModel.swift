@@ -94,16 +94,18 @@ public struct UndoHistory: Equatable, Sendable {
         public let offer: UndoOffer
         /// When it was recorded.
         public let time: Date
+        /// For a send: how long it can be cancelled, in seconds.
+        public let sendWindow: TimeInterval
     }
 
     /// The entries, newest first.
     public private(set) var entries: [Entry] = []
-    /// How long a send can be cancelled, in seconds.
+    /// How long a send can be cancelled, in seconds, unless its entry says otherwise.
     let sendWindow: TimeInterval
 
     /// Create an empty history.
     ///
-    /// - Parameter sendWindow: How long a send can be cancelled, in seconds.
+    /// - Parameter sendWindow: How long a send can be cancelled by default, in seconds.
     public init(sendWindow: TimeInterval = 5) {
         self.sendWindow = sendWindow
     }
@@ -113,8 +115,10 @@ public struct UndoHistory: Equatable, Sendable {
     /// - Parameters:
     ///   - offer: The action.
     ///   - time: When it happened.
-    public mutating func push(_ offer: UndoOffer, at time: Date) {
-        entries.insert(Entry(offer: offer, time: time), at: 0)
+    ///   - sendWindow: For a send, how long it can be cancelled, in seconds
+    ///     (the undo-send delay it was queued with); `nil` uses the default.
+    public mutating func push(_ offer: UndoOffer, at time: Date, sendWindow: TimeInterval? = nil) {
+        entries.insert(Entry(offer: offer, time: time, sendWindow: sendWindow ?? self.sendWindow), at: 0)
         if entries.count > Self.capacity {
             entries.removeLast(entries.count - Self.capacity)
         }
@@ -126,7 +130,7 @@ public struct UndoHistory: Equatable, Sendable {
     /// - Parameter now: The current time.
     /// - Returns: The action, or `nil` when nothing can be undone.
     public func newest(now: Date) -> UndoOffer? {
-        entries.first { !Self.isExpired($0, now: now, window: sendWindow) }?.offer
+        entries.first { !Self.isExpired($0, now: now) }?.offer
     }
 
     /// Remove and return the newest undoable action; expired sends in front of it are dropped.
@@ -145,8 +149,7 @@ public struct UndoHistory: Equatable, Sendable {
     ///
     /// - Parameter now: The current time.
     public mutating func dropExpired(now: Date) {
-        let window: TimeInterval = sendWindow
-        entries.removeAll { Self.isExpired($0, now: now, window: window) }
+        entries.removeAll { Self.isExpired($0, now: now) }
     }
 
     /// Remove one action (undone from the bar).
@@ -168,10 +171,9 @@ public struct UndoHistory: Equatable, Sendable {
     /// - Parameters:
     ///   - entry: The entry.
     ///   - now: The current time.
-    ///   - window: How long a send can be cancelled, in seconds.
     /// - Returns: `true` for an expired send.
-    private static func isExpired(_ entry: Entry, now: Date, window: TimeInterval) -> Bool {
-        entry.offer.isSend && now.timeIntervalSince(entry.time) >= window
+    private static func isExpired(_ entry: Entry, now: Date) -> Bool {
+        entry.offer.isSend && now.timeIntervalSince(entry.time) >= entry.sendWindow
     }
 }
 
@@ -233,13 +235,16 @@ public final class UndoModel {
 
     /// Show a new offer, replacing any earlier one, and start its timer.
     ///
-    /// - Parameter offer: The offer.
-    public func present(_ offer: UndoOffer) {
+    /// - Parameters:
+    ///   - offer: The offer.
+    ///   - lifetime: How long this offer stays and, for a send, how long it
+    ///     can be cancelled (its undo-send delay); `nil` uses the model's window.
+    public func present(_ offer: UndoOffer, lifetime: Duration? = nil) {
         expiryTask?.cancel()
-        history.push(offer, at: now())
+        history.push(offer, at: now(), sendWindow: lifetime.map(Self.seconds))
         self.offer = offer
         onPresent?()
-        let window: Duration = self.window
+        let window: Duration = lifetime ?? self.window
         let sleep: @Sendable (Duration) async throws -> Void = self.sleep
         expiryTask = Task { @MainActor [weak self] in
             do {

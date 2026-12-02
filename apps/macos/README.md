@@ -210,9 +210,24 @@ Settings (`⌘,`, a 900x620 window after the Figma "Settings" frames) has a
 sidebar of panes: General, Accounts (selected first), Shortcuts, Appearance,
 Notifications and Remote content.
 
-- General (Figma 241:36549; rows 36 high, 20 apart): "Show mail in
-  Spotlight" (on by default, the `general.showsMailInSpotlight` preference;
-  see Spotlight).
+- General (Figma 241:36549; rows 36 high, 20 apart, the label left and the
+  control right): "New mail from", a pop-up of the accounts in sidebar order
+  (dot and name; the `general.newMailAccount` preference, the first account
+  until one is chosen and again when the chosen one is removed; shown only
+  with two or more accounts): the account `c` writes from in a view that
+  spans accounts (All inboxes, the other smart mailboxes, search), while in
+  one account's mailbox or mail tab that account still wins. "Undo send", a
+  pop-up of Off, 5, 10, 20 and 30 seconds (`general.undoSendSeconds`, 5 by
+  default): how long a sent message waits in the outbox and can be taken
+  back; it applies to the next send, a message already waiting keeps its
+  own delay. "Show mail in Spotlight" (on by default, the
+  `general.showsMailInSpotlight` preference; see Spotlight). A pop-up
+  button (30 high, radius 6, bg/surface, border/strong, bg/selected while
+  open) opens its menu under the row, right edges aligned (Figma 243:32560,
+  243:32604: 180 wide, rows 28 high, a check on the current value): arrows
+  move, Return or a click chooses, Esc, a click outside or on the button
+  closes. `SHIDE_SNAPSHOT_GENERAL_MENU=account` (or `undo`) opens one in a
+  snapshot run.
 - Accounts: one row per account (name, "<email> · Gmail · OAuth" /
   "· Gmail · app password" / "· IMAP · app password", and its sync status:
   "Sign-in expired" or "Sync failed" in red, else "Syncing…", "Offline",
@@ -808,8 +823,10 @@ run, kept in memory only. `z`, `Cmd+Z` (Edit › Undo, "Undo <action>") and the
 palette's Undo take back its newest action with no time limit, one per press,
 restoring the list and selection as the undo bar does; the core undoes even
 changes that already reached the server. The undo bar still shows only the
-latest action for five seconds, and its Undo removes that action from the
-history. A send can only be cancelled within its five seconds; after that it
+latest action for five seconds (a send: for its undo-send delay), and its
+Undo removes that action from the history. A send can only be cancelled
+within its undo-send delay (Settings › General, five seconds by default;
+with "Off" a send is never offered for undo); after that it
 leaves the history and the next press undoes the action before it. An undo
 the core refuses shows the failure notice and leaves the history. Removing an
 account drops its actions. There is no redo.
@@ -871,8 +888,9 @@ address followed by ", "), Esc hides the list. `⌘.` toggles Zen mode (only
 the subject and text in a 640 pt column, SF Pro 18 on a 30 pt line, and a
 faint footer); `⌘P` toggles the preview.
 
-`c` opens a new message from the account of the mailbox you are in (or the
-first account), starting with the account's signature after a blank line and a
+`c` opens a new message from the account of the mailbox you are in (or, in
+a view that spans accounts, the "New mail from" account of Settings ›
+General), starting with the account's signature after a blank line and a
 `-- ` line. Replies and forwards start in the quick reply (above); in a
 compose window (`⌘O` from it) a reply is the core's reply draft (recipients,
 `Re:` subject, the quoted original) with the cursor above the quote and the
@@ -930,10 +948,11 @@ of yours. The choice is saved with the draft. Mail from any of your addresses
 reads "You" and never notifies.
 
 `Cmd+Return` queues the message and closes the window (a saved draft is
-deleted by the core once queued); the undo bar shows "Sending…" for five
-seconds and `Cmd+Z` takes it back, saves the draft again and reopens it.
-Five and a half seconds after sending (once the undo window has passed) the
-app delivers that account's queued mail (`deliver`: short connections, no
+deleted by the core once queued); the undo bar shows "Sending…" for the
+undo-send delay (Settings › General: five seconds by default) and `Cmd+Z`
+takes it back, saves the draft again and reopens it. Half a second after
+that delay has passed (at once with "Off", which shows no undo bar) the app
+delivers that account's queued mail (`deliver`: short connections, no
 sync, safe while a long download runs). Archive, trash, star and read
 changes are applied on the server the same way about six seconds after the
 last one (one pass for many quick actions). Each sync tick also delivers for

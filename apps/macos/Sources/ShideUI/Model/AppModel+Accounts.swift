@@ -156,6 +156,10 @@ extension AppModel {
         _ = try await Background.run { try service.removeAccount(accountId: accountID) }
         _ = try? await Background.run { try secrets.remove(for: email) }
         spotlight.schedule()
+        if general.newMailAccountID == accountID {
+            // "New mail from" falls back to the first remaining account.
+            general.newMailAccountID = nil
+        }
         sync.forget(accountID)
         undo.forget(accountID: accountID)
         notificationSettings.forget(accountID)

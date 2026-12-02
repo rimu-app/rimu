@@ -77,7 +77,7 @@ public final class AppModel {
     public let settings: SettingsModel
     /// Privacy preferences (automatic tracker list updates).
     public let privacy: PrivacySettings
-    /// General preferences (mail in Spotlight).
+    /// General preferences (the account for new mail, undo send, mail in Spotlight).
     public let general: GeneralSettings
     /// Keeps Spotlight in step with the stored mail.
     @ObservationIgnored public let spotlight: SpotlightCoordinator
@@ -150,6 +150,16 @@ public final class AppModel {
     @ObservationIgnored private var selectionBeforeSearch: SidebarSelection?
     /// Wait after a send before the sync that sends it.
     @ObservationIgnored let sendSyncDelay: Duration
+
+    /// How long after a send its follow-up (dropping the sent draft's model,
+    /// reading the Outbox again) waits: `sendSyncDelay` is the wait for the
+    /// default undo-send delay, and a longer or shorter delay shifts it.
+    ///
+    /// - Parameter undoSeconds: The delay the message was queued with.
+    /// - Returns: The wait, never negative.
+    func sendFollowUpDelay(undoSeconds: Int) -> Duration {
+        max(.zero, sendSyncDelay + .seconds(undoSeconds - GeneralSettings.defaultUndoSendSeconds))
+    }
     /// Debounce of compose previews (tests set it to zero).
     @ObservationIgnored let previewDebounce: Duration
     /// Debounce of recipient suggestions.

@@ -196,7 +196,8 @@ final class SenderAddressTests: XCTestCase {
         return (service, model)
     }
 
-    /// New mail uses the default of the account in view; in the unified view the first account.
+    /// New mail uses the default of the account in view; in the unified view the
+    /// "New mail from" account, which is the first account unless one was chosen.
     func testDefaultFromForNewMail() async throws {
         let (_, model) = try await makeApp()
         model.composeNew()

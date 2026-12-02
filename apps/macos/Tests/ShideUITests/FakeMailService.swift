@@ -202,6 +202,8 @@ final class FakeMailService: MailService, @unchecked Sendable {
     private var systemSearchRemovedIDs: [UInt64] = []
     /// The system search token.
     private var systemSearchTokenValue: String?
+    /// The undo-send delay of each `send`, in order.
+    private var sentUndoSecondsLog: [UInt32] = []
     /// The error the next `systemSearchBatch` throws (once).
     private var systemSearchBatchError: Error?
 
@@ -1122,14 +1124,15 @@ final class FakeMailService: MailService, @unchecked Sendable {
         }
     }
 
-    /// See `MailService.send(draft:savedDraftId:)`; fake, never sends. Deletes the saved draft.
+    /// See `MailService.send(draft:savedDraftId:undoSeconds:)`; fake, never sends. Deletes the saved draft.
     ///
     /// - Returns: A new outbox id.
-    func send(draft: DraftInfo, savedDraftId: Int64?) throws -> Int64 {
+    func send(draft: DraftInfo, savedDraftId: Int64?, undoSeconds: UInt32) throws -> Int64 {
         try recordThrowing("send") {
             if let sendError {
                 throw sendError
             }
+            sentUndoSecondsLog.append(undoSeconds)
             sentDrafts.append(draft)
             sentSavedDraftIDs.append(savedDraftId)
             if let savedDraftId {
@@ -2028,6 +2031,11 @@ final class FakeMailService: MailService, @unchecked Sendable {
         let start: Int = min(Int(offset), ids.count)
         let end: Int = min(start + Int(limit), ids.count)
         return Array(ids[start..<end])
+    }
+
+    /// The undo-send delay each `send` was queued with, in order.
+    var sentUndoSeconds: [UInt32] {
+        locked { sentUndoSecondsLog }
     }
 
     // MARK: System search (Spotlight)

@@ -155,12 +155,15 @@ extension AppModel {
     ///   - accountID: Its account.
     func sendCancelledAgain(draftID: Int64, accountID: Int64) async {
         let service: MailService = self.service
+        let undoSeconds: Int = general.undoSendSeconds
         do {
             let outboxID: Int64 = try await Background.run {
                 let draft: DraftInfo = try service.loadDraft(draftId: draftID)
-                return try service.send(draft: draft, savedDraftId: draftID)
+                return try service.send(draft: draft, savedDraftId: draftID, undoSeconds: UInt32(undoSeconds))
             }
-            delivery.schedule(.send(outboxID: outboxID, accountID: accountID), after: DeliveryCoordinator.sendDelay)
+            delivery.schedule(
+                .send(outboxID: outboxID, accountID: accountID),
+                after: DeliveryCoordinator.sendDelay(undoSeconds: undoSeconds))
             await outbox.refresh()
             await refreshLive()
         } catch {

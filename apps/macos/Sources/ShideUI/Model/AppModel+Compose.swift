@@ -4,7 +4,9 @@ import ShideCore
 /// Compose, reply and send with undo: the main window model's side of writing mail.
 extension AppModel {
     /// The account new messages are sent from: the one owning the shown mail
-    /// tab's conversation, else the shown mailbox, else the open message's, else the first.
+    /// tab's conversation, else the shown mailbox's; in a view that spans
+    /// accounts (smart mailboxes, search) the "New mail from" account
+    /// (Settings › General), which is the first account unless one was chosen.
     var composeAccount: AccountInfo? {
         if let mailboxID = tabs.active?.reader.state.row?.mailboxId, let account = sidebar.account(owning: mailboxID) {
             return account
@@ -12,8 +14,7 @@ extension AppModel {
         if let accountID = listAccountID, let account = sidebar.accounts.first(where: { $0.id == accountID }) {
             return account
         }
-        // A unified view (smart mailboxes, search): the first account.
-        return sidebar.accounts.first
+        return newMailAccount
     }
 
     /// Open a compose window for a new message, starting with the account's signature.
@@ -125,6 +126,7 @@ extension AppModel {
         model.onDraftsChanged = { [weak self] in
             Task { await self?.refreshDrafts() }
         }
+        model.undoSendSeconds = { [weak self] in self?.general.undoSendSeconds ?? GeneralSettings.defaultUndoSendSeconds }
         model.onSent = { [weak self] model, outboxID in
             // A quick reply has no window: register it so an undone send finds it.
             self?.compose.track(model)
@@ -134,23 +136,31 @@ extension AppModel {
         return model
     }
 
-    /// After the core queued a message: offer undo, show it in the outbox,
-    /// its conversation (an "Outgoing message" row) and the list at once
-    /// (`showQueuedMessage`), and deliver that account's mail once the undo
-    /// window has passed (`DeliveryCoordinator`, which does not wait for a sync round).
+    /// After the core queued a message: offer undo for as long as its
+    /// undo-send delay (no offer when undo send is off), show it in the
+    /// outbox, its conversation (an "Outgoing message" row) and the list at
+    /// once (`showQueuedMessage`), and deliver that account's mail once the
+    /// delay has passed (`DeliveryCoordinator`, which does not wait for a
+    /// sync round; at once when undo send is off).
     ///
     /// - Parameters:
     ///   - model: The sent draft (its window closes itself).
     ///   - outboxID: The outbox id for `cancelSend`.
     func handleSent(_ model: ComposeModel, outboxID: Int64) {
-        undo.present(
-            UndoOffer(kind: .send(outboxID: outboxID, draftID: model.id), label: "Sending…", accountID: model.draft.accountID))
+        let undoSeconds: Int = model.sentUndoSeconds
+        if undoSeconds > 0 {
+            undo.present(
+                UndoOffer(
+                    kind: .send(outboxID: outboxID, draftID: model.id), label: "Sending…", accountID: model.draft.accountID),
+                lifetime: .seconds(undoSeconds))
+        }
         delivery.schedule(
-            .send(outboxID: outboxID, accountID: model.draft.accountID), after: DeliveryCoordinator.sendDelay)
+            .send(outboxID: outboxID, accountID: model.draft.accountID),
+            after: DeliveryCoordinator.sendDelay(undoSeconds: undoSeconds))
         queuedRefreshTask = Task { @MainActor [weak self] in
             await self?.showQueuedMessage()
         }
-        let delay: Duration = sendSyncDelay
+        let delay: Duration = sendFollowUpDelay(undoSeconds: undoSeconds)
         let draftID: UUID = model.id
         sendFollowUpTask = Task { @MainActor [weak self] in
             do {

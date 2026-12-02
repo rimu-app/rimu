@@ -153,9 +153,10 @@ public protocol MailService: AnyObject, Sendable {
     /// - Parameters:
     ///   - draft: The message.
     ///   - savedDraftId: Its saved draft, deleted once queued; `nil` if never saved.
+    ///   - undoSeconds: How long it waits in the outbox before it may be sent (0: at once).
     /// - Returns: The outbox id for `cancelSend(outboxId:)`.
     /// - Throws: `ShideError.Invalid` for a draft the core refuses, others on failure.
-    func send(draft: DraftInfo, savedDraftId: Int64?) throws -> Int64
+    func send(draft: DraftInfo, savedDraftId: Int64?, undoSeconds: UInt32) throws -> Int64
 
     /// Take a message back out of the outbox.
     ///

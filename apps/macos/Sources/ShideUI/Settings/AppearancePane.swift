@@ -3,7 +3,7 @@ import UniformTypeIdentifiers
 
 /// The Appearance pane (Figma 16:1856, with themes 205:25198): the import
 /// failure banner when there is one, Mode, the Theme picker, a divider, then
-/// the list options and the density note, 20 apart like every panel child.
+/// the list options, 20 apart like every panel child.
 /// Dropping a .json file on the pane imports it; leaving the pane clears the
 /// failure banner. The dock badge lives in the Notifications pane.
 struct AppearancePane: View {
@@ -37,8 +37,6 @@ struct AppearancePane: View {
             SettingsRow(
                 title: "Sender avatars", caption: "Initials or the sender's logo in the list",
                 isOn: $appearance.showsSenderAvatars)
-            SettingsNote(title: "Density", caption: "Comfortable and compact arrive with themes")
-                .opacity(0.5)
         }
         .onDrop(of: [.fileURL], isTargeted: nil, perform: drop)
         .onDisappear { model.themes.clearImportFailure() }
@@ -123,28 +121,5 @@ struct ModeSegmentStyle: ButtonStyle {
             return Palette.surface
         }
         return pressed ? Palette.hover : Color.clear
-    }
-}
-
-/// A settings row without a control (Density): title over caption, padding 4.
-struct SettingsNote: View {
-    /// The title.
-    let title: String
-    /// The caption.
-    let caption: String
-
-    /// Title and caption.
-    var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(title)
-                .font(Typography.body)
-                .foregroundStyle(Palette.textPrimary)
-            Text(caption)
-                .font(Typography.caption)
-                .tracking(Typography.captionTracking)
-                .foregroundStyle(Palette.textTertiary)
-        }
-        .padding(.vertical, 4)
-        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
