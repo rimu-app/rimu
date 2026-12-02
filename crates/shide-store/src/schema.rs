@@ -26,6 +26,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0018_outbox_thread.sql"),
     include_str!("../migrations/0019_system_search.sql"),
     include_str!("../migrations/0020_sidebar_counts.sql"),
+    include_str!("../migrations/0021_clean_previews.sql"),
 ];
 
 /// Bring the database up to the newest schema version.
@@ -63,6 +64,37 @@ mod tests {
             .query_row("SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'message'", [], |r| r.get(0))
             .unwrap();
         assert_eq!(tables, 1);
+    }
+
+    /// Migration 21 strips invisible padding from previews stored before it
+    /// and leaves other previews as they were.
+    #[test]
+    fn stored_previews_lose_their_padding() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        for script in &MIGRATIONS[..20] {
+            conn.execute_batch(script).unwrap();
+        }
+        conn.pragma_update(None, "user_version", 20).unwrap();
+        conn.execute("INSERT INTO account (id, email) VALUES (1, 'me@example.com')", []).unwrap();
+        conn.execute("INSERT INTO thread (id, account_id) VALUES (1, 1)", []).unwrap();
+        let previews =
+            ["&zwnj; &zwnj; &zwnj; &zwnj;", "Alert \u{200C} \u{200C} \u{34F}\u{200C} Dear customer", "Tom &amp; Jerry"];
+        for (id, preview) in previews.iter().enumerate() {
+            conn.execute(
+                "INSERT INTO message (id, account_id, content_hash, message_id, thread_id, size, preview, system_search)
+                 VALUES (?1, 1, ?2, ?3, 1, 1, ?4, 1)",
+                rusqlite::params![id as i64 + 1, vec![id as u8], format!("{id}@x"), preview],
+            )
+            .unwrap();
+        }
+        assert_eq!(migrate(&mut conn).unwrap(), MIGRATIONS.len() as u32);
+        let mut stmt = conn.prepare("SELECT preview, system_search FROM message ORDER BY id").unwrap();
+        let rows: Vec<(String, u32)> =
+            stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?))).unwrap().map(|row| row.unwrap()).collect();
+        assert_eq!(
+            rows,
+            vec![(String::new(), 0), ("Alert Dear customer".to_string(), 0), ("Tom &amp; Jerry".to_string(), 1)]
+        );
     }
 
     /// Migration 20 fills the sidebar's counters from the copies stored

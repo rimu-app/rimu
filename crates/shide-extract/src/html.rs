@@ -143,6 +143,12 @@ fn entity_char(body: &str) -> Option<char> {
         "quot" => '"',
         "apos" => '\'',
         "nbsp" | "ensp" | "emsp" | "thinsp" => ' ',
+        // Invisible characters; newsletters pad their preheader with them.
+        "zwnj" => '\u{200C}',
+        "zwj" => '\u{200D}',
+        "lrm" => '\u{200E}',
+        "rlm" => '\u{200F}',
+        "shy" => '\u{AD}',
         "copy" => '©',
         "reg" => '®',
         "trade" => '™',
@@ -170,6 +176,11 @@ mod tests {
     #[test]
     fn entities() {
         assert_eq!(decode_entities("a &amp; b &foo; &#65;&#x42; & c"), "a & b &foo; AB & c");
+    }
+
+    #[test]
+    fn invisible_entities_decode_to_their_characters() {
+        assert_eq!(decode_entities("a&zwnj;b&zwj;&shy;&lrm;&rlm;"), "a\u{200C}b\u{200D}\u{AD}\u{200E}\u{200F}");
     }
 
     #[test]
