@@ -70,6 +70,28 @@ final class QuickReplyRecipientsTests: XCTestCase {
         XCTAssertEqual(RecipientSuggestionsView.row(for: Person(name: "Anna Petrova", email: "a@p.s")).person?.name, "Anna Petrova")
     }
 
+    /// Tab finishes the address, closes the input and moves the keyboard to
+    /// the body, where Return is the text's own (a new line).
+    func testTabMovesToTheBodyWhereReturnIsANewLine() async throws {
+        let (model, quick) = try await openReply(QuickReplyFixtures.makeService())
+        quick.openAddressInput(.to)
+        quick.compose.typeAddress("anna@example.org", in: .to)
+        let before: Int = quick.bodyFocusRequests
+
+        XCTAssertTrue(model.handleQuickReplyKey(.compose(.tab)))
+        XCTAssertEqual(quick.compose.chips(in: .to).map(\.label), ["sender1@example.com", "anna@example.org"])
+        XCTAssertNil(quick.addressInput, "the input closes")
+        XCTAssertEqual(quick.bodyFocusRequests, before + 1, "the body takes the keyboard")
+        XCTAssertFalse(model.handleQuickReplyKey(.compose(.accept)), "Return goes on to the text")
+        XCTAssertFalse(model.handleQuickReplyKey(.compose(.tab)), "Tab in the body is the text's own")
+
+        quick.openAddressInput(.to)
+        XCTAssertTrue(model.handleQuickReplyKey(.compose(.tab)), "an empty input moves on too")
+        XCTAssertNil(quick.addressInput)
+        XCTAssertEqual(quick.bodyFocusRequests, before + 2)
+        XCTAssertFalse(model.handleQuickReplyKey(.compose(.accept)))
+    }
+
     /// Backspace in the empty input removes the last chip; with text it edits the text.
     func testBackspaceRemovesTheLastChip() async throws {
         let (model, quick) = try await openReply(QuickReplyFixtures.makeService())

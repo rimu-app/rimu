@@ -35,6 +35,9 @@ public final class QuickReplyModel {
     public private(set) var addressInput: AddressField?
     /// Bumped whenever the address input should take the keyboard.
     public private(set) var addressFocusRequests: Int = 0
+    /// Bumped whenever the body should take the keyboard without the box
+    /// being reopened (Tab out of the address input); the caret stays.
+    public private(set) var bodyFocusRequests: Int = 0
     /// The mode menu, while it is open.
     public private(set) var modeMenu: QuickReplyModeMenu?
     /// Bumped whenever the address input should take the keyboard (a send
@@ -199,11 +202,12 @@ public final class QuickReplyModel {
         addressInput = nil
     }
 
-    /// A key while the address input has the keyboard: Return and Tab turn
-    /// the selected suggestion or a valid address into a chip (otherwise
-    /// nothing happens), Backspace in an empty input removes the last chip,
-    /// Esc closes the suggestions, then the input; Up and Down move in the
-    /// suggestions.
+    /// A key while the address input has the keyboard: Return turns the
+    /// selected suggestion or a valid address into a chip (otherwise nothing
+    /// happens) and the input stays; Tab does the same, then closes the
+    /// input and moves the keyboard to the body (where Return is a new
+    /// line); Backspace in an empty input removes the last chip, Esc closes
+    /// the suggestions, then the input; Up and Down move in the suggestions.
     ///
     /// - Parameter key: The key.
     /// - Returns: `true` when the input used it; `false` when no input is open
@@ -217,7 +221,10 @@ public final class QuickReplyModel {
             compose.commitTyping(in: field)
             return true
         case .compose(.tab):
-            return compose.commitTyping(in: field)
+            compose.commitTyping(in: field)
+            closeAddressInput()
+            bodyFocusRequests += 1
+            return true
         case .compose(.escape):
             if compose.suggester.isShowing {
                 compose.suggester.dismiss()

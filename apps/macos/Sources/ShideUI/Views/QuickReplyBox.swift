@@ -67,6 +67,7 @@ struct QuickReplyBox: View {
         return MarkdownEditor(
             text: quick.userText,
             focusAtStart: quick.mode != .forward,
+            focusToken: quick.bodyFocusRequests,
             font: QuickReplyBox.bodyFont,
             lineHeight: QuickReplyBox.bodyLineHeight,
             insertion: compose.pendingInsertion,

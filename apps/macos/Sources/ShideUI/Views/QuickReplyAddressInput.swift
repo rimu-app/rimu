@@ -4,8 +4,9 @@ import SwiftUI
 /// The address input that replaces the recipients row's "+" (Figma 173:22424):
 /// no border or fill, Body text, the accent caret, at least 120 wide; the
 /// "Recipient suggestions" popover directly under it, left-aligned, 4 below.
-/// Return, Tab or a comma make a chip (`QuickReplyModel.handleAddressKey`,
-/// `ComposeModel.typeAddress`); Esc or a click away closes it.
+/// Return or a comma make a chip (`QuickReplyModel.handleAddressKey`,
+/// `ComposeModel.typeAddress`); Tab makes one and moves on to the body; Esc
+/// or a click away closes it.
 struct QuickReplyAddressInput: View {
     /// The quick reply.
     let quick: QuickReplyModel

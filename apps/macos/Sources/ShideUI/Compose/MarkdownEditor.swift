@@ -20,6 +20,9 @@ struct MarkdownEditor: NSViewRepresentable {
     let text: String
     /// Whether to take the keyboard with the cursor at the start when shown.
     let focusAtStart: Bool
+    /// Take the keyboard each time this value changes (the cursor stays
+    /// where it is).
+    var focusToken: Int = 0
     /// The font (JetBrains Mono 12.5 in the source pane, SF Pro 18 in Zen).
     var font: NSFont = Typography.markdownEditorFont()
     /// The fixed line height (20 in the source pane, 30 in Zen).
@@ -47,7 +50,9 @@ struct MarkdownEditor: NSViewRepresentable {
     /// - Parameter context: Unused.
     /// - Returns: The coordinator.
     func makeCoordinator() -> Coordinator {
-        Coordinator(onChange: onChange)
+        let coordinator: Coordinator = Coordinator(onChange: onChange)
+        coordinator.focusToken = focusToken
+        return coordinator
     }
 
     /// Create the scrolling text view.
@@ -124,6 +129,16 @@ struct MarkdownEditor: NSViewRepresentable {
             Self.styleTokens(in: textView)
         }
         context.coordinator.styledTheme = theme
+        if context.coordinator.focusToken != focusToken {
+            context.coordinator.focusToken = focusToken
+            // After the current update, when the view tree is settled.
+            DispatchQueue.main.async { [weak textView] in
+                guard let textView else {
+                    return
+                }
+                textView.window?.makeFirstResponder(textView)
+            }
+        }
         if let insertion, !context.coordinator.isInserting {
             context.coordinator.isInserting = true
             let handled: (@MainActor () -> Void)? = onInsertionHandled
@@ -349,6 +364,8 @@ struct MarkdownEditor: NSViewRepresentable {
         var isInserting: Bool = false
         /// The theme the text was last coloured with.
         var styledTheme: Theme?
+        /// The focus token already acted on.
+        var focusToken: Int = 0
 
         /// Create a coordinator.
         ///

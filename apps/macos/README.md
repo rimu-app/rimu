@@ -805,7 +805,8 @@ takes the core's recipients and subject for that mode); then To and Cc chips
 wrap onto further lines. "+" turns into an address input with the people
 suggestions under it (up to six, the first selected); Return, Tab or a comma
 make the selected suggestion or a valid typed address a chip (an invalid
-address stays typed), Backspace in the empty input removes the last chip,
+address stays typed); Tab then closes the input and moves the keyboard to the
+text, where Return is a new line. Backspace in the empty input removes the last chip,
 Esc or a click away closes the input (keeping a valid typed address). Without
 Cc a "Cc" link follows the "+" and opens a Cc input. From opens the compose
 From menu (aliases included) under it, at the box's right edge. Then the
@@ -1056,7 +1057,7 @@ Edit take its row away there, Retry updates it.
 | `r` / `a` | Reply / reply all (quick reply) |
 | `f` | Forward (quick reply) |
 | `⌘O` / `Cmd+Return` / Esc | In the quick reply: full editor / send / close and keep the draft |
-| Return, Tab, `,` / Backspace / Esc | In the quick reply's address input: add the chip / remove the last chip (empty input) / close the input |
+| Return, `,` / Tab / Backspace / Esc | In the quick reply's address input: add the chip / add the chip and move to the text / remove the last chip (empty input) / close the input |
 | `Cmd+Return` | Send (in compose) |
 | `Cmd+.` / `Cmd+P` | Zen mode / preview (in compose) |
 | `z` / `Cmd+Z` | Undo the last action; press again to step further back (the last 20 actions of this run) |
