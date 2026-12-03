@@ -5,8 +5,8 @@ xcuserdata/
 # macOS app: build output and generated UniFFI bindings (see apps/macos/build-core.sh)
 /apps/macos/.build
 /apps/macos/Generated
-/apps/macos/Sources/shide_ffiFFI
-/apps/macos/Sources/ShideCore/shide_ffi.swift
+/apps/macos/Sources/kitte_ffiFFI
+/apps/macos/Sources/KitteCore/kitte_ffi.swift
 
 /apps/macos/build
 

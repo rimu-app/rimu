@@ -1,10 +1,10 @@
-# Shide for macOS
+# Kitte for macOS
 
 The native macOS app: a thin SwiftUI layer over the Rust core. It shows a
 three-pane main window (sidebar, message list, reading pane) with a search
 field on top, Gmail keyboard shortcuts and mail tabs, and opens a separate
 window for each message being written. Everything it knows about mail comes
-through the UniFFI bridge in `crates/shide-ffi`; the app never touches SQLite,
+through the UniFFI bridge in `crates/kitte-ffi`; the app never touches SQLite,
 mail files or sockets itself.
 
 Requires macOS 14 and the Swift 5.10+ toolchain (Xcode 15.3 or newer).
@@ -30,12 +30,12 @@ swift test
 ```
 
 ```bash
-swift run Shide
+swift run Kitte
 ```
 
-The app opens the data directory `~/Library/Application Support/Shide`, the
-same one the `shide` CLI uses. Set `SHIDE_DATA` to use another directory. Only
-one process can open a data directory at a time, so quit `shide watch` first.
+The app opens the data directory `~/Library/Application Support/Kitte`, the
+same one the `kitte` CLI uses. Set `KITTE_DATA` to use another directory. Only
+one process can open a data directory at a time, so quit `kitte watch` first.
 If `<data dir>/models` exists, semantic search is turned on (see
 [Search by meaning](#search-by-meaning)).
 
@@ -60,7 +60,7 @@ own round ends. The status line reads "Syncing" while any account syncs; once
 all are idle it shows the first failed account's problem, else the latest
 sync time. With several large downloads the list's banner follows the account
 whose mailbox is shown, else the first; Activity shows one card per account. It reads the account's secret (a password, or for Google accounts a
-refresh token) from the Keychain (service `app.shide.mail`, account = the
+refresh token) from the Keychain (service `app.kitte.mail`, account = the
 e-mail address) or, for development, from `<data dir>/dev-secrets/<email>`.
 It never logs or shows the secret.
 
@@ -205,8 +205,8 @@ and after each sync round; during a round the samples read only
 `messageCounts`, because measuring the size walks every file of the store). The log is kept as JSON Lines in
 `<data dir>/activity.log` for seven days; it holds no message bodies,
 subjects, correspondents' addresses, passwords or tokens (an error keeps the
-server's message as its detail). `SHIDE_SNAPSHOT_ACTIVITY=1` opens the window
-in a snapshot run; `SHIDE_SNAPSHOT_ACTIVITY_SAMPLE=all` (or `errors`,
+server's message as its detail). `KITTE_SNAPSHOT_ACTIVITY=1` opens the window
+in a snapshot run; `KITTE_SNAPSHOT_ACTIVITY_SAMPLE=all` (or `errors`,
 `running`, `idle`, `empty`) first fills the log, in memory only, with the
 Figma frame's example rows; `trackers` (or `tracker-details`, with the
 failure's details open) shows the two tracker list rows of Figma 201:24178.
@@ -270,7 +270,7 @@ Notifications and Remote content.
   open) opens its menu under the row, right edges aligned (Figma 243:32560,
   243:32604: 180 wide, rows 28 high, a check on the current value): arrows
   move, Return or a click chooses, Esc, a click outside or on the button
-  closes. `SHIDE_SNAPSHOT_GENERAL_MENU=account` (or `undo`) opens one in a
+  closes. `KITTE_SNAPSHOT_GENERAL_MENU=account` (or `undo`) opens one in a
   snapshot run.
 - Accounts: one row per account (name, "<email> · Gmail · OAuth" /
   "· Gmail · app password" / "· IMAP · app password", and its sync status:
@@ -294,13 +294,13 @@ Notifications and Remote content.
   arrow keys, Right/Left, Arrow Down from search, the tab keys, the menu
   shortcuts and the compose keys).
 - Appearance: Mode (System, Light, Dark; applies at once and at launch,
-  unless `SHIDE_SNAPSHOT_APPEARANCE` forces one), then Theme (see Themes),
+  unless `KITTE_SNAPSHOT_APPEARANCE` forces one), then Theme (see Themes),
   "Show snippets in the list"
   (off: rows without the snippet line) and "Group by day" (off: no day
   headers) and "Sender avatars" (on by default; see Sender avatars).
 - Notifications: "Message previews" (off: "New message from <sender>"
   only), "Unread count in the dock", and on/off per account: the only place
-  for these switches. When macOS does not allow Shide's notifications, a
+  for these switches. When macOS does not allow Kitte's notifications, a
   banner says so with "Open" (System Settings).
 - Remote content: "Blocked by default. Trackers are always blocked.", then
   "Update the tracker list automatically" (on by default, the
@@ -323,20 +323,20 @@ Notifications and Remote content.
   `z` or `⌘Z`), which sets the rule again. If a removal fails, "Couldn't
   remove <address>" (Nothing was changed., Retry) shows under the title.
 
-All preferences are kept in `UserDefaults`. `SHIDE_SNAPSHOT_SETTINGS=<pane>`
+All preferences are kept in `UserDefaults`. `KITTE_SNAPSHOT_SETTINGS=<pane>`
 opens Settings on a pane during a snapshot run; with
-`SHIDE_SNAPSHOT_REMOVE_DIALOG=1` it also opens the Remove dialog for the
-first account (nothing is removed). `SHIDE_SNAPSHOT_ALWAYS_SENDER=<address>`
+`KITTE_SNAPSHOT_REMOVE_DIALOG=1` it also opens the Remove dialog for the
+first account (nothing is removed). `KITTE_SNAPSHOT_ALWAYS_SENDER=<address>`
 stores an always-load rule in the data directory first (use a copy).
-`SHIDE_SNAPSHOT_SENDERS=many` (or `filtering`, `no-matches`, `short`) shows
+`KITTE_SNAPSHOT_SENDERS=many` (or `filtering`, `no-matches`, `short`) shows
 the Figma sample senders and filter text in Remote content, in memory only
-(with `SHIDE_SNAPSHOT_SETTINGS="remote content"`).
-`SHIDE_SNAPSHOT_TRACKER_LIST=failed` marks the tracker list's last check
+(with `KITTE_SNAPSHOT_SETTINGS="remote content"`).
+`KITTE_SNAPSHOT_TRACKER_LIST=failed` marks the tracker list's last check
 failed, in memory, to photograph the danger caption.
 
 `UNUserNotificationCenter` traps in a process without a bundle identifier,
 so under `swift run` notifications are off (a no-op poster); the dock badge
-works either way. The packaged app (bundle id `app.shide.mail`) gets the
+works either way. The packaged app (bundle id `app.kitte.mail`) gets the
 system notifications.
 
 ### Spotlight
@@ -347,7 +347,7 @@ recipients, date, account and the message text. Mail only in Trash or Junk
 and drafts are left out. Picking a result opens its conversation in a mail
 tab with that message expanded (the tab that already shows it comes
 forward); a result whose message is gone shows "That message is no longer
-in Shide.".
+in Kitte.".
 
 `SpotlightCoordinator` runs a pass at launch and after every refresh (a
 sync, live mail, an action, an account removal): it drops what the core
@@ -370,14 +370,14 @@ points at a message from another store.
 
 Only the packaged app (it has a bundle identifier) on its own data
 directory feeds Spotlight. `swift run` never does, and neither does a run
-with `SHIDE_DATA` set (snapshot runs on copies), unless `SHIDE_SPOTLIGHT=1`
+with `KITTE_DATA` set (snapshot runs on copies), unless `KITTE_SPOTLIGHT=1`
 is set too; that run then replaces the entries of whatever bundle it runs
 in.
 
 ### Themes
 
 A theme is a named pair of colour sets, light and dark, over the Figma
-"Shide color" tokens; Mode picks the set. Built in: Arctic (default),
+"Kitte color" tokens; Mode picks the set. Built in: Arctic (default),
 Solarized, Catppuccin (Latte / Mocha) and Monokai. Settings › Appearance
 shows a card per theme drawn in its own colours for the current mode (a
 click applies it at once), imported themes after the built-ins in import
@@ -386,12 +386,12 @@ selected one switches to Arctic, Undo restores theme and selection), the
 dashed "Import…" card (an open panel for .json; dropping a .json on the pane
 does the same; a success selects the new theme) and "Export this theme"
 (a save panel for "<name>.json"). A refused file shows "Couldn't read
-<file>" with "It isn't a Shide theme file." (too large, not UTF-8 JSON, not
-an object, no `"shide_theme": 1`, no 1 to 40 character name, `light`/`dark`
+<file>" with "It isn't a Kitte theme file." (too large, not UTF-8 JSON, not
+an object, no `"kitte_theme": 1`, no 1 to 40 character name, `light`/`dark`
 not an object) or "It is missing colours." (neither `light` nor `dark`, or a
 token with an invalid colour); it clears on the next successful import or
 when the pane is left. Imported files are copied byte for byte into
-`<data dir>/themes/` (`SHIDE_DATA` applies); the selection is the
+`<data dir>/themes/` (`KITTE_DATA` applies); the selection is the
 `appearance.colorTheme` preference and falls back to Arctic when its theme
 is gone. The file format is in the [main README](../../README.md#themes).
 
@@ -419,9 +419,9 @@ set (the Figma paper frame binds its content to Arctic Light); the card
 itself is the same white in every theme, and it applies whenever the active
 set is a dark one.
 
-`SHIDE_SNAPSHOT_THEME=<name>` selects a theme for a snapshot run (in memory),
-`SHIDE_SNAPSHOT_THEME_IMPORT=<file.json>` imports a file first (it is copied
-into the data directory: use a copy) and `SHIDE_SNAPSHOT_THEME_FAILED=<file>`
+`KITTE_SNAPSHOT_THEME=<name>` selects a theme for a snapshot run (in memory),
+`KITTE_SNAPSHOT_THEME_IMPORT=<file.json>` imports a file first (it is copied
+into the data directory: use a copy) and `KITTE_SNAPSHOT_THEME_FAILED=<file>`
 shows the import-failed banner (`missing:<file>` for the missing-colours
 detail).
 
@@ -435,51 +435,51 @@ status line until the core reports the connection up again (with or without
 new mail). On quit the app saves every open draft that changed (waiting at
 most 3 s), stops live updates and detaches the observer.
 
-For layout checks without a person at the Mac, `SHIDE_SNAPSHOT_DIR=/tmp/shots
-SHIDE_SNAPSHOT_KEYS=jc swift run Shide` photographs the window, types the keys
+For layout checks without a person at the Mac, `KITTE_SNAPSHOT_DIR=/tmp/shots
+KITTE_SNAPSHOT_KEYS=jc swift run Kitte` photographs the window, types the keys
 (`j` opens the first message, `c` opens compose; `↓`/`↑` type the arrow keys
 and `⌘` holds Command for the next key, as in `⌘2`), photographs every window
 again (each with its child windows, such as the recipient suggestions, drawn
 in place), saves every web view on its own as `5-web-<n>.png` (web views are
-missing from the window pictures) and quits. `SHIDE_SNAPSHOT_SETTLE=1` shortens the wait after the keys
+missing from the window pictures) and quits. `KITTE_SNAPSHOT_SETTLE=1` shortens the wait after the keys
 (seconds; 6 by default), for example to catch the undo bar.
-`SHIDE_SNAPSHOT_APPEARANCE=dark` (or `light`) forces the appearance. `SHIDE_SNAPSHOT_SIGNATURE=<text>` sets every account's signature in the data
-directory first (use a copy). `SHIDE_SNAPSHOT_UNREAD=1` marks
+`KITTE_SNAPSHOT_APPEARANCE=dark` (or `light`) forces the appearance. `KITTE_SNAPSHOT_SIGNATURE=<text>` sets every account's signature in the data
+directory first (use a copy). `KITTE_SNAPSHOT_UNREAD=1` marks
 the list's first conversation unread in the data directory before the keys
 (use a copy), to photograph a long thread with every message expanded. To photograph the empty states without touching your mail, point
-`SHIDE_DATA` at an empty temporary directory.
-`SHIDE_SNAPSHOT_LOGOS=<directory>` seeds sender logos (see Sender avatars).
-`SHIDE_SNAPSHOT_QUICK_REPLY=<state>` puts the open conversation's quick reply
+`KITTE_DATA` at an empty temporary directory.
+`KITTE_SNAPSHOT_LOGOS=<directory>` seeds sender logos (see Sender avatars).
+`KITTE_SNAPSHOT_QUICK_REPLY=<state>` puts the open conversation's quick reply
 into a Figma "Quick reply · states" state after the keys: `no-recipients`,
 `save-failed`, `discard`, `mode-menu`, `markers`, `markers-compose`,
-`adding` (types `SHIDE_SNAPSHOT_TYPED`, default `sa`), `adding-compose`
+`adding` (types `KITTE_SNAPSHOT_TYPED`, default `sa`), `adding-compose`
 (the same in a new compose window's To), `cc-wrap`,
 `from-menu`, `saved-forward` or `attachments` (use a data copy: drafts are
 saved).
-`SHIDE_SNAPSHOT_OUTGOING=undo` (or `sending`, `waiting`, `failed`,
+`KITTE_SNAPSHOT_OUTGOING=undo` (or `sending`, `waiting`, `failed`,
 `delivered`) shows a reply to the open conversation as its "Outgoing message"
 row in that state after the keys, in memory only and without the network:
 `undo` also shows the undo bar ("Sending in N s" counts from 5 at the
-picture, with `SHIDE_SNAPSHOT_SETTLE` taken into account), `delivered` a
+picture, with `KITTE_SNAPSHOT_SETTLE` taken into account), `delivered` a
 collapsed message from you in its place.
 
 ## Layout
 
 | Path | What |
 | --- | --- |
-| `Sources/shide_ffiFFI`, `Sources/ShideCore` | Generated UniFFI bindings (git-ignored; `./build-core.sh`) |
-| `Sources/Shide/ShideApp.swift` | The `@main` app: the main window (hidden title bar), one compose window per draft (`WindowGroup(for: UUID.self)`), menu commands |
-| `Sources/ShideUI/App` | Launch (open the core), root view, main window layout, key monitor, window reader, traffic-light placement, menu commands, app delegate, `DevSnapshot` |
-| `Sources/ShideUI/Model` | Themes: `ThemeToken` and `BuiltInThemeData` (generated), `ThemeColor`, `Theme` (+ `ColorSet`, `ThemeResolution`), `BuiltInThemes`, `ThemeFile`, `ThemeLibrary`, `ThemeStyle`, `AppModel+Themes`; `MailService` (the bridge behind a protocol) and `ShideMailService`; `@MainActor @Observable` models: `AppModel` (+ `AppModel+Compose`, `AppModel+Attachments`), `SidebarModel` (+ `AccountExpansionStore`), `MessageListModel`, `ReaderModel` (+ `RemoteContentNote`), `TabsModel` and `MailTab` (+ `AppModel+Tabs`), `UndoModel`, `SyncCoordinator`, `OutboxModel`, `ComposeCenter`, `ComposeModel` (+ `ComposeModel+Drafts`, `ComposeModel+Attachments`), `RecipientSuggester`, `OnboardingModel` (+ `OnboardingModel+Google`), `PaletteModel`, `PushCoordinator`, `SyncProgress`, `NewMailNotifier`, `NotificationSettings`, `BadgeController` (+ `AppModel+Live`, `AppModel+Palette`, `AppModel+Notifications`); `AppEnvironment`, `MailNotifications`, `CoreEventRelay`, `Deadline`, `ComposeDraft`, `InlineImages`, `QuotedInlineImages`, `ForwardedCaption`, `OutgoingBody`, `SenderLogoStore`, `LogoDecoder`, `GeneralSettings`, `SpotlightCoordinator` and `SystemSearchIndex` (+ `AppModel+Spotlight`; the Core Spotlight side is `App/SpotlightIndex`), `AvatarInitials`, `AddressList`, `RecipientTokens`, `AttachmentSession`, `AttachmentDragItem`, `RiskyFileTypes`, `SecretStore`, `SystemKeychain`, `DataDirectory`, `SyncStatus`, `MailCommand`, `KeyboardMap`, `MailboxOrdering` |
-| `Sources/ShideUI/Views` | Sidebar (account rows, items, section headers, status line), toolbar and search field, tab bar, message list and rows, sender avatars (`SenderAvatar`), reading pane, also used by mail tabs (thread header, From row, recipients, attachments, quick reply), undo bar, keycaps, icon buttons, empty states |
-| `Sources/ShideUI/Settings` | The Settings window: shell (pane sidebar, panel), General, Accounts, Shortcuts, Appearance and Notifications panes, settings rows |
-| `Sources/ShideUI/Onboarding` | The Add Account window: welcome screen, account and server form, checks box |
-| `Sources/ShideUI/Compose` | The compose window: title bar, fields with recipient chips and suggestions, Markdown editor (`NSTextView`, image paste, reference tokens), preview pane, attachment row, bottom bar, Zen view, compose key monitor, window handle |
-| `Sources/ShideUI/Web` | The message web view's security: `shide-cid` scheme handler, navigation policy and guard, locked-down configuration, link cleaner, the isolated-world link hover script |
-| `Sources/ShideUI/Design` | Palette (every Figma colour variable, resolved from `ActiveTheme`), avatar colours, typography, the icon set (`Icons/`), the zigzag unread mark, the aurora line, account icons, formatting |
+| `Sources/kitte_ffiFFI`, `Sources/KitteCore` | Generated UniFFI bindings (git-ignored; `./build-core.sh`) |
+| `Sources/Kitte/KitteApp.swift` | The `@main` app: the main window (hidden title bar), one compose window per draft (`WindowGroup(for: UUID.self)`), menu commands |
+| `Sources/KitteUI/App` | Launch (open the core), root view, main window layout, key monitor, window reader, traffic-light placement, menu commands, app delegate, `DevSnapshot` |
+| `Sources/KitteUI/Model` | Themes: `ThemeToken` and `BuiltInThemeData` (generated), `ThemeColor`, `Theme` (+ `ColorSet`, `ThemeResolution`), `BuiltInThemes`, `ThemeFile`, `ThemeLibrary`, `ThemeStyle`, `AppModel+Themes`; `MailService` (the bridge behind a protocol) and `KitteMailService`; `@MainActor @Observable` models: `AppModel` (+ `AppModel+Compose`, `AppModel+Attachments`), `SidebarModel` (+ `AccountExpansionStore`), `MessageListModel`, `ReaderModel` (+ `RemoteContentNote`), `TabsModel` and `MailTab` (+ `AppModel+Tabs`), `UndoModel`, `SyncCoordinator`, `OutboxModel`, `ComposeCenter`, `ComposeModel` (+ `ComposeModel+Drafts`, `ComposeModel+Attachments`), `RecipientSuggester`, `OnboardingModel` (+ `OnboardingModel+Google`), `PaletteModel`, `PushCoordinator`, `SyncProgress`, `NewMailNotifier`, `NotificationSettings`, `BadgeController` (+ `AppModel+Live`, `AppModel+Palette`, `AppModel+Notifications`); `AppEnvironment`, `MailNotifications`, `CoreEventRelay`, `Deadline`, `ComposeDraft`, `InlineImages`, `QuotedInlineImages`, `ForwardedCaption`, `OutgoingBody`, `SenderLogoStore`, `LogoDecoder`, `GeneralSettings`, `SpotlightCoordinator` and `SystemSearchIndex` (+ `AppModel+Spotlight`; the Core Spotlight side is `App/SpotlightIndex`), `AvatarInitials`, `AddressList`, `RecipientTokens`, `AttachmentSession`, `AttachmentDragItem`, `RiskyFileTypes`, `SecretStore`, `SystemKeychain`, `DataDirectory`, `SyncStatus`, `MailCommand`, `KeyboardMap`, `MailboxOrdering` |
+| `Sources/KitteUI/Views` | Sidebar (account rows, items, section headers, status line), toolbar and search field, tab bar, message list and rows, sender avatars (`SenderAvatar`), reading pane, also used by mail tabs (thread header, From row, recipients, attachments, quick reply), undo bar, keycaps, icon buttons, empty states |
+| `Sources/KitteUI/Settings` | The Settings window: shell (pane sidebar, panel), General, Accounts, Shortcuts, Appearance and Notifications panes, settings rows |
+| `Sources/KitteUI/Onboarding` | The Add Account window: welcome screen, account and server form, checks box |
+| `Sources/KitteUI/Compose` | The compose window: title bar, fields with recipient chips and suggestions, Markdown editor (`NSTextView`, image paste, reference tokens), preview pane, attachment row, bottom bar, Zen view, compose key monitor, window handle |
+| `Sources/KitteUI/Web` | The message web view's security: `kitte-cid` scheme handler, navigation policy and guard, locked-down configuration, link cleaner, the isolated-world link hover script |
+| `Sources/KitteUI/Design` | Palette (every Figma colour variable, resolved from `ActiveTheme`), avatar colours, typography, the icon set (`Icons/`), the zigzag unread mark, the aurora line, account icons, formatting |
 | `scripts/` | `icons.json` (the icon geometry read from Figma) and `gen_icons.py`, which writes `Design/Icons/Icon.swift` |
-| `Tests/ShideUITests` | View model, compose, sidebar and icon tests over `FakeMailService`; web view security tests (one loads a hostile document into a real `WKWebView`); password, ordering, keyboard tests |
-| `Tests/ShideCoreTests` | Bridge smoke test against a temporary data directory |
+| `Tests/KitteUITests` | View model, compose, sidebar and icon tests over `FakeMailService`; web view security tests (one loads a hostile document into a real `WKWebView`); password, ordering, keyboard tests |
+| `Tests/KitteCoreTests` | Bridge smoke test against a temporary data directory |
 
 Every bridge call blocks, so models run them through `Background.run`, off the
 main thread. Tests use the fake service only: they never open the real data
@@ -493,7 +493,7 @@ a navigation delegate that allows only the app's own `loadHTMLString` and opens
 clicked `http`, `https` and `mailto` links in the default app (web links first
 lose known tracking parameters such as `utm_*`, `fbclid` and `mc_eid`, through
 the core's `cleanLink`; nothing else in the link changes), and a handler
-for `shide-cid:` URLs that serves inline images (`image/*` only) from the core.
+for `kitte-cid:` URLs that serves inline images (`image/*` only) from the core.
 Trackers are always stripped by the core: tracking pixels and known trackers
 from the core's tracker list, also after "Load once" and for always-allowed
 senders. Remote content stays blocked and a
@@ -530,23 +530,23 @@ Content-Security-Policy is unchanged, the page cannot see the script or
 its handler, and the app accepts only a bounded string from that world's
 main frame (tested in a real web view by `LinkHoverWebTests`). The compose
 preview installs no script.
-`SHIDE_SNAPSHOT_TRACKERS=1` opens the open message's trackers popover and
-`SHIDE_SNAPSHOT_LINK_HOVER=<url>` shows the label for that address after
-the keys; `SHIDE_SNAPSHOT_WINDOW_SIZE=1440x900` sizes the main window first.
+`KITTE_SNAPSHOT_TRACKERS=1` opens the open message's trackers popover and
+`KITTE_SNAPSHOT_LINK_HOVER=<url>` shows the label for that address after
+the keys; `KITTE_SNAPSHOT_WINDOW_SIZE=1440x900` sizes the main window first.
 The compose preview uses the same locked-down web view; it has no message, so
-its `shide-cid:` requests are answered "not found".
+its `kitte-cid:` requests are answered "not found".
 
 ### Design
 
 The views follow the Figma file (page "Screens",
-"Main window" frame; components on "Components"). Colours are the "Shide
+"Main window" frame; components on "Components"). Colours are the "Kitte
 color" variables in `Palette`, resolved from the active theme (see Themes), text styles are in `Typography`, and the icons
 are the `icon/<name>` components: each has an optional facet (filled with
 icon/facet) and lines (stroked 1.25, mitred, butt caps). To refresh the icons,
 read every `icon/*` component on the Components page with the Figma plugin API
 (child vectors' `name`, `x`, `y` and `vectorPaths[].data`, skipping the
 "v1"/"unused" sets) into `scripts/icons.json`, then run
-`python3 scripts/gen_icons.py scripts/icons.json > Sources/ShideUI/Design/Icons/Icon.swift`.
+`python3 scripts/gen_icons.py scripts/icons.json > Sources/KitteUI/Design/Icons/Icon.swift`.
 
 ### Account icons
 
@@ -595,7 +595,7 @@ with no unread count. Hiding the selected label
 keeps it selected. The open lists and parents are remembered per account in
 `UserDefaults` (`sidebar.expandedFolderLists`, `sidebar.expandedLabels`).
 Choosing a mailbox shows it; the toolbar reads "Work · Invoices".
-`SHIDE_SNAPSHOT_LABELS=collapsed` (or `open`, `parent-collapsed`, `virtual`)
+`KITTE_SNAPSHOT_LABELS=collapsed` (or `open`, `parent-collapsed`, `virtual`)
 shows the Figma sample labels in memory for a snapshot.
 
 ### Search field
@@ -641,8 +641,8 @@ app draws shows a match in text/accent Semibold, no background
 the conversation opened from a result its subject, sender names, collapsed
 messages' previews and attachment names. In a message body a match keeps
 its colour and weight and gets the highlight/match background (the core
-wraps it in `<mark class="shide-match">`; `ThemeStyle` passes the token as
-`--shide-highlight-match`, the light value on the paper card). A result
+wraps it in `<mark class="kitte-match">`; `ThemeStyle` passes the token as
+`--kitte-highlight-match`, the light value on the paper card). A result
 found by meaning alone is not highlighted, in its row or when opened. The
 highlight lasts while the search does, in the reading pane and in a tab
 opened from a result (`ReaderModel.highlight`); clearing or changing the
@@ -652,7 +652,7 @@ Search results show a filter bar under the toolbar with the "Sort:" chip on
 the right (Figma "Search results, sort menu"); its menu offers Relevance,
 Newest first and Oldest first (Up/Down, Return or a click, Esc or a click
 outside to close). The order is kept while you refine the query and goes
-back to Relevance when the field is cleared. `SHIDE_SNAPSHOT_SORT_MENU=1`
+back to Relevance when the field is cleared. `KITTE_SNAPSHOT_SORT_MENU=1`
 opens the menu in a snapshot run.
 
 The filter bar's chips (Figma "Filter chip", states board "Search · chips,
@@ -683,9 +683,9 @@ first keep the date headings with both kinds mixed. Under the results, in
 every order, the key hints stay fixed: "↑↓ select", "Enter open", "⌘ Enter
 open in tab", "esc clear" (hidden with no results). `⌘ Enter` on a selected
 result opens it in a tab, like `Shift+O`.
-`SHIDE_SNAPSHOT_SEARCH_SAMPLE=<typed>:<used>[,…]` marks the last third of
+`KITTE_SNAPSHOT_SEARCH_SAMPLE=<typed>:<used>[,…]` marks the last third of
 the results meaning-only and shows those corrections in a snapshot run (an
-empty value keeps the core's corrections); `SHIDE_SNAPSHOT_SEARCH_SORT=newest`
+empty value keeps the core's corrections); `KITTE_SNAPSHOT_SEARCH_SORT=newest`
 shows them newest first.
 
 ### Tabs
@@ -846,7 +846,7 @@ keeps the largest size of an icon file). A BIMI SVG that `NSImage` cannot
 draw is replaced by the favicon (`fetchSenderLogo(skipBimi: true)`), else
 initials. Small favicons are drawn at 18 pt like any logo.
 
-`SHIDE_SNAPSHOT_LOGOS=<directory>` seeds the core's logo cache from files
+`KITTE_SNAPSHOT_LOGOS=<directory>` seeds the core's logo cache from files
 named after their domain (`github.com.png`, `linear.app.svg`, `.ico`,
 `.gif`, `.jpg`, `.webp`) before the first picture, so a snapshot run without
 network shows logos (use a data copy: they are written into the store).
@@ -1020,7 +1020,7 @@ has the caption "Forwarded message · <sender> · <date>" (`ForwardedCaption`;
 an unknown part is left out) with "Remove" at the right, then the original as
 the core renders it (`MailService.renderQuoted`, kept in
 `ComposeModel.quotedRendering` and rendered again when the quoted HTML
-changes) in a message web view whose `shide-cid:` images come from the
+changes) in a message web view whose `kitte-cid:` images come from the
 draft. In a dark colour set a light-only original is on the paper card
 (`BodyPaperCard`, caption and link in the light colours); otherwise the card
 is bg/surface with a 1 pt border/subtle stroke. The editor keeps at least
@@ -1057,7 +1057,7 @@ attached; a dropped file never becomes its path in the text. While files
 are dragged over the editor it shows "Drop to add". In Zen the same
 highlight covers the whole window, inset 24. The reference is drawn as a token
 (tinted background) but stays plain Markdown. The preview shows inline
-images (its `shide-cid:` handler serves only this draft's images; the app
+images (its `kitte-cid:` handler serves only this draft's images; the app
 rewrites the preview's `cid:` sources, which the core leaves as they are).
 Removing an inline image removes its references; deleting the reference
 leaves the file as a plain attachment. Above 20 MB in total the bar warns;
@@ -1129,10 +1129,10 @@ entry. `j`
 and `k` move, `#` cancels, archive and the other mail keys do nothing there.
 The list follows every delivery pass, send, undo, retry, edit, cancel and the
 regular tick. The sidebar's status line shows sync status only; offline it
-reads "Offline · N waiting to send". `SHIDE_SNAPSHOT_OUTBOX=normal` (or
+reads "Offline · N waiting to send". `KITTE_SNAPSHOT_OUTBOX=normal` (or
 `offline`, `empty`, `forward`: the selected message is a forward with a
 light-only HTML original) shows the Figma sample messages in memory;
-`SHIDE_SNAPSHOT_COMPOSE_FORWARD=1` opens a compose window with the sample
+`KITTE_SNAPSHOT_COMPOSE_FORWARD=1` opens a compose window with the sample
 forward and its "Forwarded original" card (`ForwardSnapshotSample`). A waiting
 reply or forward also shows in its conversation (see Reading); Cancel and
 Edit take its row away there, Retry updates it.

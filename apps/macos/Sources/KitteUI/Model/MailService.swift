@@ -1,0 +1,721 @@
+import Foundation
+import KitteCore
+
+/// Everything the UI asks of the mail core.
+///
+/// The real implementation (`KitteMailService`) forwards to the Rust bridge;
+/// tests use a fake. Every method may block (disk, index, network), so callers
+/// must run them off the main thread, normally through `Background.run`.
+/// The records (`MessageRow`, `MailboxInfo` and so on) are the bridge's own
+/// plain value types.
+public protocol MailService: AnyObject, Sendable {
+    /// All accounts, in creation order.
+    ///
+    /// - Returns: The accounts.
+    /// - Throws: `KitteError` when the store fails.
+    func accounts() throws -> [AccountInfo]
+
+    /// The mailboxes of one account with their counts, in the core's order.
+    ///
+    /// - Parameter accountId: The account.
+    /// - Returns: The mailboxes; the UI orders them with `MailboxOrdering`.
+    /// - Throws: `KitteError` when the store fails.
+    func mailboxes(accountId: Int64) throws -> [MailboxInfo]
+
+    /// One window of a mailbox, newest first.
+    ///
+    /// - Parameters:
+    ///   - mailboxId: The mailbox.
+    ///   - offset: Rows to skip.
+    ///   - limit: Rows to return at most.
+    /// - Returns: The rows of the window; fewer than `limit` at the end.
+    /// - Throws: `KitteError` when the store fails.
+    func messages(mailboxId: Int64, offset: UInt32, limit: UInt32) throws -> [MessageRow]
+
+    /// One window of search results, best first.
+    ///
+    /// - Parameters:
+    ///   - query: Text in Kitte's query language (relative dates such as
+    ///     `after:today` or `before:7d` resolve in the given time zone).
+    ///   - sort: Relevance, or by date either way.
+    ///   - utcOffsetSeconds: The user's offset from UTC (east positive).
+    ///   - offset: Rows to skip.
+    ///   - limit: Rows to return at most.
+    /// - Returns: The total hit count and the rows of the window.
+    /// - Throws: `KitteError.Invalid` for a malformed query, others on failure.
+    func searchSorted(query: String, sort: SearchSort, utcOffsetSeconds: Int32, offset: UInt32, limit: UInt32) throws -> SearchResults
+
+    /// Render a message body as a sanitized HTML document.
+    ///
+    /// - Parameters:
+    ///   - messageId: The message.
+    ///   - allowRemote: Whether remote content loads for this rendering ("load once").
+    /// - Returns: The document, its remote content and tracker counts, the
+    ///   loading state (always-for-sender wins over `allowRemote`) and the sender.
+    /// - Throws: `KitteError.NotFound` when the message is gone.
+    func renderMessage(messageId: UInt64, allowRemote: Bool) throws -> RenderedBody
+
+    /// Render a message body with the words a search matched marked in it.
+    ///
+    /// - Parameters:
+    ///   - messageId: The message.
+    ///   - allowRemote: Whether remote content loads for this rendering ("load once").
+    ///   - terms: The words to mark (`SearchHighlight.body`); empty marks nothing.
+    /// - Returns: As `renderMessage`, each matched word inside `<mark class="kitte-match">`.
+    /// - Throws: `KitteError.NotFound` when the message is gone.
+    func renderMessageHighlighted(messageId: UInt64, allowRemote: Bool, terms: [String]) throws -> RenderedBody
+
+    /// Always load, or stop always loading, remote content from a sender.
+    ///
+    /// - Parameters:
+    ///   - address: The sender's address, as `RenderedBody.sender` gives it.
+    ///   - always: Whether its remote content always loads.
+    /// - Throws: `KitteError` when the rule cannot be stored.
+    func setRemoteSender(address: String, always: Bool) throws
+
+    /// Fetch an inline image referenced by a `kitte-cid:` URL.
+    ///
+    /// - Parameters:
+    ///   - messageId: The message the image belongs to.
+    ///   - contentId: The decoded content id.
+    /// - Returns: The image, or `nil` when the message has no such part.
+    /// - Throws: `KitteError` when the message cannot be read.
+    func inlineImage(messageId: UInt64, contentId: String) throws -> InlineImage?
+
+    /// Mark a message read or unread.
+    ///
+    /// - Parameters:
+    ///   - mailboxId: The mailbox the message is viewed in.
+    ///   - messageId: The message.
+    ///   - read: The wanted state.
+    /// - Returns: The undoable action id, or `nil` when nothing changed.
+    /// - Throws: `KitteError` on failure.
+    func setRead(mailboxId: Int64, messageId: UInt64, read: Bool) throws -> Int64?
+
+    /// Star or unstar a message.
+    ///
+    /// - Parameters:
+    ///   - mailboxId: The mailbox the message is viewed in.
+    ///   - messageId: The message.
+    ///   - starred: The wanted state.
+    /// - Returns: The undoable action id, or `nil` when nothing changed.
+    /// - Throws: `KitteError` on failure.
+    func setStarred(mailboxId: Int64, messageId: UInt64, starred: Bool) throws -> Int64?
+
+    /// Archive a message.
+    ///
+    /// - Parameters:
+    ///   - mailboxId: The mailbox the message is viewed in.
+    ///   - messageId: The message.
+    /// - Returns: The undoable action id.
+    /// - Throws: `KitteError` on failure, for example when there is no archive.
+    func archive(mailboxId: Int64, messageId: UInt64) throws -> Int64
+
+    /// Move a message to Trash.
+    ///
+    /// - Parameters:
+    ///   - mailboxId: The mailbox the message is viewed in.
+    ///   - messageId: The message.
+    /// - Returns: The undoable action id.
+    /// - Throws: `KitteError` on failure.
+    func trash(mailboxId: Int64, messageId: UInt64) throws -> Int64
+
+    /// Undo an action that has not reached the server yet.
+    ///
+    /// - Parameter actionId: An id returned by one of the action methods.
+    /// - Returns: `true` when undone, `false` when it was already sent.
+    /// - Throws: `KitteError` on failure.
+    func undo(actionId: Int64) throws -> Bool
+
+    /// Run one blocking sync round for an account.
+    ///
+    /// - Parameters:
+    ///   - accountId: The account.
+    ///   - secret: What the Keychain holds for it (password, or Google refresh token); never stored by the core.
+    /// - Returns: What the round did.
+    /// - Throws: `KitteError.Login` (also for a revoked Google token), `KitteError.Network` and others.
+    func sync(accountId: Int64, secret: String) throws -> SyncSummary
+
+    /// Header details of a message: people, attachments, the mailbox to act on.
+    ///
+    /// - Parameter messageId: The message.
+    /// - Returns: The details.
+    /// - Throws: `KitteError.NotFound` when the message is gone.
+    func messageDetails(messageId: UInt64) throws -> MessageDetailsInfo
+
+    /// Prepare a reply draft: recipients, `Re:` subject and the quoted original.
+    ///
+    /// - Parameters:
+    ///   - messageId: The message replied to.
+    ///   - replyAll: Whether to include the other recipients.
+    /// - Returns: The draft, its body starting with two blank lines above the quote.
+    /// - Throws: `KitteError.NotFound` when the message is gone.
+    func replyDraft(messageId: UInt64, replyAll: Bool) throws -> DraftInfo
+
+    /// Render Markdown as a complete, CSP-wrapped HTML document for the live preview.
+    ///
+    /// - Parameter markdown: The draft body.
+    /// - Returns: The document.
+    func previewMarkdown(markdown: String) -> String
+
+    /// Queue a message for sending; the next sync after the undo window sends it.
+    ///
+    /// - Parameters:
+    ///   - draft: The message.
+    ///   - savedDraftId: Its saved draft, deleted once queued; `nil` if never saved.
+    ///   - undoSeconds: How long it waits in the outbox before it may be sent (0: at once).
+    /// - Returns: The outbox id for `cancelSend(outboxId:)`.
+    /// - Throws: `KitteError.Invalid` for a draft the core refuses, others on failure.
+    func send(draft: DraftInfo, savedDraftId: Int64?, undoSeconds: UInt32) throws -> Int64
+
+    /// Take a message back out of the outbox.
+    ///
+    /// - Parameter outboxId: The id `send(draft:)` returned.
+    /// - Returns: `true` when cancelled, `false` when it was already sent.
+    /// - Throws: `KitteError` on failure.
+    func cancelSend(outboxId: Int64) throws -> Bool
+
+    /// The outbox of an account, oldest first.
+    ///
+    /// - Parameter accountId: The account.
+    /// - Returns: The entries.
+    /// - Throws: `KitteError` when the store fails.
+    func outbox(accountId: Int64) throws -> [OutboxEntry]
+
+    /// Queued and failed messages of all accounts, newest first (the Outbox).
+    ///
+    /// - Returns: The entries.
+    /// - Throws: `KitteError` when the store fails.
+    func waitingOutbox() throws -> [OutboxEntry]
+
+    /// A waiting message as it will be sent: its sanitised document,
+    /// recipients and attachments.
+    ///
+    /// - Parameter outboxId: The message.
+    /// - Returns: The message, or `nil` when it is gone.
+    /// - Throws: `KitteError` when the store fails.
+    func outgoingMessage(outboxId: Int64) throws -> OutgoingMessage?
+
+    /// An inline image of a waiting message.
+    ///
+    /// - Parameters:
+    ///   - outboxId: The message.
+    ///   - contentId: The image's content id.
+    /// - Returns: The image, if any.
+    /// - Throws: `KitteError` when the store fails.
+    func outgoingInlineImage(outboxId: Int64, contentId: String) throws -> InlineImage?
+
+    /// An attachment of a waiting message.
+    ///
+    /// - Parameters:
+    ///   - outboxId: The message.
+    ///   - index: The attachment's position.
+    /// - Returns: The file, if any.
+    /// - Throws: `KitteError` when the store fails.
+    func outgoingAttachment(outboxId: Int64, index: UInt32) throws -> AttachmentFile?
+
+    /// Make a waiting message due at once (clearing a permanent failure).
+    ///
+    /// - Parameter outboxId: The message.
+    /// - Returns: Whether it was still waiting.
+    /// - Throws: `KitteError` when the store fails.
+    func retrySend(outboxId: Int64) throws -> Bool
+
+    /// The replies and forwards of a conversation still waiting to go out
+    /// (queued or failed), oldest first, for its "Outgoing message" rows.
+    /// Messages the server accepted are not listed: they are in `threadMessages`.
+    ///
+    /// - Parameter threadId: The thread id from a row.
+    /// - Returns: The waiting entries, oldest first.
+    /// - Throws: `KitteError` when the store fails.
+    func threadOutgoing(threadId: Int64) throws -> [OutboxEntry]
+
+    /// The conversation a waiting outgoing message belongs to.
+    ///
+    /// - Parameter outboxId: The message.
+    /// - Returns: The thread id, or `nil` for mail that starts a conversation or an entry that is gone.
+    /// - Throws: `KitteError` when the store fails.
+    func outgoingThread(outboxId: Int64) throws -> Int64?
+
+    /// Take a waiting message out of the queue as a saved draft with everything it had.
+    ///
+    /// - Parameter outboxId: The message.
+    /// - Returns: The saved draft's id, or `nil` when it was already sent or cancelled.
+    /// - Throws: `KitteError` when the store fails.
+    func outgoingToDraft(outboxId: Int64) throws -> Int64?
+
+    /// The unified smart mailboxes (All inboxes, Starred, Drafts, Sent, Archive,
+    /// Spam, Trash) with counts across accounts, in sidebar order.
+    ///
+    /// - Returns: The smart mailboxes.
+    /// - Throws: `KitteError` when the store fails.
+    func smartMailboxes() throws -> [SmartMailboxInfo]
+
+    /// One window of a smart mailbox, newest first; each row names its mailbox.
+    ///
+    /// - Parameters:
+    ///   - kind: The smart mailbox.
+    ///   - offset: Rows to skip.
+    ///   - limit: Rows to return at most.
+    /// - Returns: The rows of the window.
+    /// - Throws: `KitteError` when the store fails.
+    func smartMessages(kind: SmartMailbox, offset: UInt32, limit: UInt32) throws -> [MessageRow]
+
+    /// Fetch one attachment of a message, to preview, open or save it.
+    ///
+    /// - Parameters:
+    ///   - messageId: The message.
+    ///   - index: The attachment's position in `MessageDetailsInfo.attachments`.
+    /// - Returns: The file, or `nil` when there is none at that position.
+    /// - Throws: `KitteError` when the message cannot be read.
+    func attachment(messageId: UInt64, index: UInt32) throws -> AttachmentFile?
+
+    /// Suggest recipients for text typed in an address field, people written
+    /// to often and recently first.
+    ///
+    /// - Parameters:
+    ///   - typed: The text typed so far.
+    ///   - limit: The maximum number of suggestions.
+    /// - Returns: The suggestions.
+    /// - Throws: `KitteError` when the store fails.
+    func suggestRecipients(typed: String, limit: UInt32) throws -> [Person]
+
+    /// One window of a mailbox's conversations, newest first: one row per thread.
+    ///
+    /// - Parameters:
+    ///   - mailboxId: The mailbox.
+    ///   - offset: Rows to skip.
+    ///   - limit: Rows to return at most.
+    /// - Returns: The rows; `threadCount` is the thread's messages in the mailbox.
+    /// - Throws: `KitteError` when the store fails.
+    func mailboxConversations(mailboxId: Int64, offset: UInt32, limit: UInt32) throws -> [MessageRow]
+
+    /// One window of a smart mailbox's conversations, newest first.
+    ///
+    /// - Parameters:
+    ///   - kind: The smart mailbox.
+    ///   - offset: Rows to skip.
+    ///   - limit: Rows to return at most.
+    /// - Returns: The rows.
+    /// - Throws: `KitteError` when the store fails.
+    func smartConversations(kind: SmartMailbox, offset: UInt32, limit: UInt32) throws -> [MessageRow]
+
+    /// The messages of a conversation, oldest first, each naming its mailbox.
+    ///
+    /// Messages only in Trash or Junk, and drafts, are left out unless they
+    /// share a mailbox with the opened message.
+    ///
+    /// - Parameters:
+    ///   - threadId: The thread id from a row.
+    ///   - openedMessage: The id of the row the conversation is opened from, if any.
+    /// - Returns: The messages.
+    /// - Throws: `KitteError` when the store fails.
+    func threadMessages(threadId: Int64, openedMessage: UInt64?) throws -> [MessageRow]
+
+    /// Archive a conversation as seen in a mailbox.
+    ///
+    /// - Parameters:
+    ///   - mailboxId: The mailbox.
+    ///   - threadId: The thread.
+    /// - Returns: One action id per message moved, for `undoAll(actionIds:)`.
+    /// - Throws: `KitteError` on failure.
+    func archiveThread(mailboxId: Int64, threadId: Int64) throws -> [Int64]
+
+    /// Move a whole conversation as seen in a mailbox to another mailbox of
+    /// the same account.
+    ///
+    /// - Parameters:
+    ///   - mailboxId: The mailbox it is seen in.
+    ///   - threadId: The conversation.
+    ///   - destinationId: The mailbox to move it to.
+    /// - Returns: One action id per message moved (empty when already there), for `undoAll`.
+    /// - Throws: `KitteError` for mailboxes of different accounts.
+    func moveThreadTo(mailboxId: Int64, threadId: Int64, destinationId: Int64) throws -> [Int64]
+
+    /// Move a conversation as seen in a mailbox to Trash.
+    ///
+    /// - Parameters:
+    ///   - mailboxId: The mailbox.
+    ///   - threadId: The thread.
+    /// - Returns: One action id per message moved.
+    /// - Throws: `KitteError` on failure.
+    func trashThread(mailboxId: Int64, threadId: Int64) throws -> [Int64]
+
+    /// Mark a conversation as seen in a mailbox read or unread.
+    ///
+    /// - Parameters:
+    ///   - mailboxId: The mailbox.
+    ///   - threadId: The thread.
+    ///   - read: The wanted state.
+    /// - Returns: The ids of the actions that changed something.
+    /// - Throws: `KitteError` on failure.
+    func setThreadRead(mailboxId: Int64, threadId: Int64, read: Bool) throws -> [Int64]
+
+    /// Undo several actions, newest first.
+    ///
+    /// - Parameter actionIds: The actions.
+    /// - Returns: `true` only if every one could still be undone.
+    /// - Throws: `KitteError` on failure.
+    func undoAll(actionIds: [Int64]) throws -> Bool
+
+    /// Save a draft locally.
+    ///
+    /// - Parameters:
+    ///   - draftId: The id from an earlier save of the same draft, or `nil`.
+    ///   - draft: The draft.
+    /// - Returns: The draft id.
+    /// - Throws: `KitteError` on failure.
+    func saveDraft(draftId: Int64?, draft: DraftInfo) throws -> Int64
+
+    /// Saved drafts, most recently edited first.
+    ///
+    /// - Returns: The entries.
+    /// - Throws: `KitteError` on failure.
+    func drafts() throws -> [DraftEntry]
+
+    /// Load a saved draft.
+    ///
+    /// - Parameter draftId: The draft.
+    /// - Returns: The draft with its files.
+    /// - Throws: `KitteError.NotFound` when it is gone.
+    func loadDraft(draftId: Int64) throws -> DraftInfo
+
+    /// Link a saved forward draft to the message it was started from, so
+    /// `drafts()` reports it with `forwardOf` and `forwardThreadId`; the link
+    /// survives later saves. `nil` clears it.
+    ///
+    /// - Parameters:
+    ///   - draftId: The saved draft.
+    ///   - messageId: The forwarded message, or `nil`.
+    /// - Throws: `KitteError` when the draft does not exist.
+    func setDraftForwardOf(draftId: Int64, messageId: UInt64?) throws
+
+    /// Delete a saved draft.
+    ///
+    /// - Parameter draftId: The draft.
+    /// - Returns: Whether it existed.
+    /// - Throws: `KitteError` on failure.
+    func deleteDraft(draftId: Int64) throws -> Bool
+
+    /// Guess the servers for an address (known providers, else `imap.`/`smtp.` + domain).
+    ///
+    /// - Parameter email: The address.
+    /// - Returns: The guessed servers.
+    func guessServers(email: String) -> ServerInfo
+
+    /// Gmail's servers, for every account that signs in with Google
+    /// (gmail.com and Google Workspace domains alike).
+    ///
+    /// - Returns: The servers.
+    func googleServers() -> ServerInfo
+
+    /// Check that servers accept a user name and secret; stores nothing.
+    ///
+    /// - Parameters:
+    ///   - servers: The servers.
+    ///   - username: The name to sign in with (usually the address).
+    ///   - secret: The password, or for Google the refresh token.
+    ///   - auth: How the account signs in.
+    /// - Throws: `KitteError.Login` for refused credentials, `.Network` when unreachable.
+    func checkLogin(servers: ServerInfo, username: String, secret: String, auth: AuthMethod) throws
+
+    /// Add an account, or update an existing one's name, servers and sign-in method.
+    ///
+    /// - Parameters:
+    ///   - email: The address.
+    ///   - username: The name to sign in with; empty or the address when the address is the user name.
+    ///   - displayName: The name.
+    ///   - servers: The servers.
+    ///   - auth: How it signs in (decides what the Keychain holds).
+    /// - Returns: The account id.
+    /// - Throws: `KitteError` on failure.
+    func addAccount(email: String, username: String, displayName: String, servers: ServerInfo, auth: AuthMethod) throws -> Int64
+
+    /// A forward draft of a message: no recipients, a "Fwd:" subject, two
+    /// empty typing lines as its Markdown, the original apart from it in
+    /// `quoted` (HTML with a "Forwarded message" header and its plain-text
+    /// counterpart) and the original's attachments (inline images the
+    /// quoted HTML references keep their content ids).
+    ///
+    /// - Parameter messageId: The message.
+    /// - Returns: The draft.
+    /// - Throws: `KitteError.NotFound` when the message is gone.
+    func forwardDraft(messageId: UInt64) throws -> DraftInfo
+
+    /// Render a draft's quoted original for display.
+    ///
+    /// - Parameters:
+    ///   - html: The quoted HTML fragment (`QuotedOriginal.html`).
+    ///   - forwardOf: The forwarded message; remote content stays blocked
+    ///     unless its sender is in the "always load" list.
+    /// - Returns: A complete safe HTML document (inline images as
+    ///   `kitte-cid:` sources) and whether it needs the light paper card.
+    /// - Throws: `KitteError` on failure.
+    func renderQuoted(html: String, forwardOf: UInt64?) throws -> QuotedDocument
+
+    /// The senders whose remote content always loads.
+    ///
+    /// - Returns: Lower-cased addresses, sorted.
+    /// - Throws: `KitteError` when the store fails.
+    func remoteSenders() throws -> [String]
+
+    /// Change an account's display name and signature.
+    ///
+    /// - Parameters:
+    ///   - accountId: The account.
+    ///   - displayName: The new display name (may be empty).
+    ///   - signature: The new signature in Markdown (may be empty).
+    /// - Throws: `KitteError` when the account is unknown or the store fails.
+    func updateAccount(accountId: Int64, displayName: String, signature: String) throws
+
+    /// Remove an account from this Mac: its live connection stops and its
+    /// local mail, drafts and outbox are deleted; the server is untouched.
+    ///
+    /// - Parameter accountId: The account.
+    /// - Returns: How many messages were deleted.
+    /// - Throws: `KitteError` when the account is unknown or the store fails.
+    func removeAccount(accountId: Int64) throws -> UInt64
+
+    /// Set or clear who is told about background changes (called on a background thread).
+    ///
+    /// - Parameter observer: The observer, or `nil`.
+    func setObserver(observer: CoreObserver?)
+
+    /// Keep an account's inbox live over IMAP IDLE; returns at once.
+    ///
+    /// - Parameters:
+    ///   - accountId: The account.
+    ///   - secret: What the Keychain holds for it.
+    /// - Throws: `KitteError.NotFound` for an unknown account.
+    func startPush(accountId: Int64, secret: String) throws
+
+    /// Whether "Sign in with Google" can be offered (a Google OAuth client is configured).
+    ///
+    /// - Returns: `true` when available.
+    func googleSignInAvailable() -> Bool
+
+    /// Sign in with Google in the user's browser; blocks (up to five minutes).
+    ///
+    /// - Parameters:
+    ///   - loginHint: The address to pre-fill on Google's page.
+    ///   - opener: Opens the sign-in URL in the default browser (called on a background thread).
+    /// - Returns: The refresh token, to be stored in the Keychain.
+    /// - Throws: `.Invalid` when not configured, `.Login` when cancelled or refused, `.Network` on connection problems.
+    func signInWithGoogle(loginHint: String, opener: UrlOpener) throws -> String
+
+    /// Stop an account's live connection, if running.
+    ///
+    /// - Parameter accountId: The account.
+    func stopPush(accountId: Int64)
+
+    /// Make an account's live connection check for mail now: one waiting to
+    /// reconnect tries at once, a live one syncs the inbox again. Returns at
+    /// once; the outcome arrives as the usual events.
+    ///
+    /// - Parameter accountId: The account.
+    /// - Returns: `false` when no live connection runs for the account.
+    func refreshPush(accountId: Int64) -> Bool
+
+    /// The highest message id stored so far (0 when empty); ids follow storage
+    /// order, so it marks "seen up to here" for notifications.
+    ///
+    /// - Returns: The id.
+    /// - Throws: `KitteError` when the store fails.
+    func latestMessageId() throws -> UInt64
+
+    /// An account's inbox messages stored after a mark, most recently stored first.
+    ///
+    /// - Parameters:
+    ///   - accountId: The account.
+    ///   - afterMessageId: The mark.
+    ///   - limit: The most rows.
+    /// - Returns: The rows, each naming its mailbox.
+    /// - Throws: `KitteError` when the store fails.
+    func inboxMessagesAfter(accountId: Int64, afterMessageId: UInt64, limit: UInt32) throws -> [MessageRow]
+
+    /// How much mail is kept on this Mac: message counts and the size on disk
+    /// of the store and the search index. Walks the data directory.
+    ///
+    /// - Returns: The statistics.
+    /// - Throws: `KitteError` when the store fails.
+    func storageStats() throws -> StorageStats
+
+    /// How many messages are stored and how many still wait for the search
+    /// index. Reads no directories, so it is cheap during a sync.
+    ///
+    /// - Returns: The counts.
+    /// - Throws: `KitteError` when the store fails.
+    func messageCounts() throws -> MessageCounts
+
+    /// The domain a sender's logo is looked up under, or `nil` when the
+    /// sender gets initials only (a personal mail provider such as Gmail, or
+    /// an address without a usable domain). Pure; no network.
+    ///
+    /// - Parameter email: The sender's address.
+    /// - Returns: The lower-cased lookup domain, or `nil`.
+    func logoDomain(email: String) -> String?
+
+    /// The cached logo of a domain, without any network (fast).
+    ///
+    /// - Parameter domain: A domain from `logoDomain(email:)`.
+    /// - Returns: The cached logo, if any, and whether a lookup is due.
+    /// - Throws: `KitteError` when the store fails.
+    func senderLogo(domain: String) throws -> SenderLogoState
+
+    /// Look a domain's logo up on the network (BIMI, then the favicon) and
+    /// cache the answer. Blocks for up to a few seconds; never call it on the
+    /// main thread. Concurrent calls for one domain share one lookup.
+    ///
+    /// - Parameters:
+    ///   - domain: A domain from `logoDomain(email:)`.
+    ///   - skipBimi: Skip BIMI (its SVG could not be drawn) and take the favicon.
+    /// - Returns: The logo, or `nil` when there is none or the network is down.
+    /// - Throws: `KitteError` when the store fails.
+    func fetchSenderLogo(domain: String, skipBimi: Bool) throws -> SenderLogo?
+
+    /// Check the known-tracker list online and use a newer one (the core
+    /// checks at most once a day and does nothing without a configured URL).
+    /// Blocks for up to a few seconds; never call it on the main thread.
+    ///
+    /// - Returns: The outcome, for the Activity log.
+    func refreshTrackerList() -> TrackerListRefresh
+
+    /// Index a few of the newest messages for search by meaning (embed them)
+    /// and save the result. Call it repeatedly from a low-priority thread,
+    /// never the main thread: the model runs on the calling thread, each
+    /// message takes about 50 ms of one core, and the first call with work
+    /// loads the model (downloading it the first time). A search that starts
+    /// meanwhile goes first: the step then returns early.
+    ///
+    /// - Parameter maxMessages: The most messages to index; zero only counts.
+    /// - Returns: What was indexed and what is left (all zero when search by
+    ///   meaning is off).
+    /// - Throws: `KitteError` when the model cannot be loaded or the store fails.
+    func embedStep(maxMessages: UInt32) throws -> EmbedProgress
+
+    /// Describe the known-tracker list in use, without any network.
+    ///
+    /// - Returns: Its size, revision, source, update time and last failure.
+    /// - Throws: `KitteError` when the store fails.
+    func trackerListInfo() throws -> TrackerListInfo
+
+    /// Put a logo into the cache directly (snapshot runs seed logos from files).
+    ///
+    /// - Parameters:
+    ///   - domain: The domain.
+    ///   - mime: The image type, `image/*`.
+    ///   - bytes: The image, at most 512 KB.
+    /// - Throws: `KitteError.Invalid` for another type or a larger image.
+    func storeSenderLogo(domain: String, mime: String, bytes: Data) throws
+
+    /// The conversations of several mailboxes together, newest first: one row
+    /// per thread across them, each naming its own mailbox (a parent label).
+    ///
+    /// - Parameters:
+    ///   - mailboxIds: The mailboxes; empty gives no rows.
+    ///   - offset: Rows to skip.
+    ///   - limit: Rows to return at most.
+    /// - Returns: The rows of the window.
+    /// - Throws: `KitteError` when the store fails.
+    func mailboxesConversations(mailboxIds: [Int64], offset: UInt32, limit: UInt32) throws -> [MessageRow]
+
+    /// Send an account's due mail and apply its due actions now, on short
+    /// connections, without syncing; safe while a round of the account runs.
+    ///
+    /// - Parameters:
+    ///   - accountId: The account.
+    ///   - secret: Its password or refresh token.
+    /// - Returns: What was sent and applied.
+    /// - Throws: `KitteError.Login` / `.Network` like a sync.
+    func deliver(accountId: Int64, secret: String) throws -> DeliverySummary
+
+    /// Add an address the account can send from, or rename an existing alias.
+    ///
+    /// - Parameters:
+    ///   - accountId: The account.
+    ///   - email: The address.
+    ///   - displayName: Its display name.
+    /// - Returns: `false` when it is the account's own address.
+    /// - Throws: `KitteError` when the store fails.
+    func addSenderAddress(accountId: Int64, email: String, displayName: String) throws -> Bool
+
+    /// Remove an alias of an account.
+    ///
+    /// - Parameters:
+    ///   - accountId: The account.
+    ///   - email: The alias.
+    /// - Returns: Whether it was removed.
+    /// - Throws: `KitteError` when the store fails.
+    func removeSenderAddress(accountId: Int64, email: String) throws -> Bool
+
+    /// Make one of an account's addresses its default.
+    ///
+    /// - Parameters:
+    ///   - accountId: The account.
+    ///   - email: The address.
+    /// - Throws: `KitteError` when it is not one of the account's addresses.
+    func setDefaultSender(accountId: Int64, email: String) throws
+
+    /// The saved draft to open for a message in a Drafts mailbox (a draft
+    /// from another mail client is turned into a saved draft first).
+    ///
+    /// - Parameter messageId: The message.
+    /// - Returns: The draft id for `loadDraft`, or `nil` when it is not a draft.
+    /// - Throws: `KitteError` when the store fails.
+    func draftForMessage(messageId: UInt64) throws -> Int64?
+
+    /// The servers configured for an account, for display (an error naming its host).
+    ///
+    /// - Parameter accountId: The account.
+    /// - Returns: The servers, or `nil` when it has no IMAP server configured.
+    /// - Throws: `KitteError` when the store fails.
+    func accountServers(accountId: Int64) throws -> ServerInfo?
+
+    /// One message as a list row, to open it from outside a list (a result
+    /// picked in Spotlight).
+    ///
+    /// - Parameter messageId: The message.
+    /// - Returns: The row with the mailbox to act on, or `nil` when it is no longer stored.
+    /// - Throws: `KitteError` when the store fails.
+    func messageRow(messageId: UInt64) throws -> MessageRow?
+
+    /// The token of the system search index this store feeds (Spotlight).
+    ///
+    /// - Returns: The token, or `nil` when the store feeds no index.
+    /// - Throws: `KitteError` when the store fails.
+    func systemSearchToken() throws -> String?
+
+    /// Start the system search feed over after the index was emptied.
+    ///
+    /// - Parameter token: The token of the index fed from now on, or `nil` when the feed is off.
+    /// - Throws: `KitteError` when the store fails.
+    func resetSystemSearch(token: String?) throws
+
+    /// The next messages to hand to the system search index, newest first
+    /// (never mail only in Trash or Junk, nor drafts).
+    ///
+    /// - Parameter limit: The most messages to return.
+    /// - Returns: The messages; empty when nothing waits.
+    /// - Throws: `KitteError` when the store fails.
+    func systemSearchBatch(limit: UInt32) throws -> [SystemSearchMessage]
+
+    /// Record that the system search index took messages in.
+    ///
+    /// - Parameter messageIds: The ids of a batch from `systemSearchBatch`.
+    /// - Throws: `KitteError` when the store fails.
+    func markSystemSearchListed(messageIds: [UInt64]) throws
+
+    /// The next messages the system search index must drop: deleted mail,
+    /// mail of a removed account, mail now only in Trash, Junk or Drafts.
+    ///
+    /// - Parameter limit: The most ids to return.
+    /// - Returns: The ids; empty when the index is up to date.
+    /// - Throws: `KitteError` when the store fails.
+    func systemSearchRemoved(limit: UInt32) throws -> [UInt64]
+
+    /// Record that the system search index dropped messages.
+    ///
+    /// - Parameter messageIds: The ids returned by `systemSearchRemoved`.
+    /// - Throws: `KitteError` when the store fails.
+    func forgetSystemSearchRemoved(messageIds: [UInt64]) throws
+}

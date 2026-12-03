@@ -9,35 +9,35 @@ let coreLibraryDirectory = "../../target/release"
 let strictSettings: [SwiftSetting] = [.enableUpcomingFeature("StrictConcurrency")]
 
 let package = Package(
-    name: "Shide",
+    name: "Kitte",
     platforms: [.macOS(.v14)],
     products: [
-        .executable(name: "Shide", targets: ["Shide"]),
-        .library(name: "ShideCore", targets: ["ShideCore"]),
-        .library(name: "ShideUI", targets: ["ShideUI"]),
+        .executable(name: "Kitte", targets: ["Kitte"]),
+        .library(name: "KitteCore", targets: ["KitteCore"]),
+        .library(name: "KitteUI", targets: ["KitteUI"]),
     ],
     targets: [
         // C module with the UniFFI scaffolding header (generated).
-        .target(name: "shide_ffiFFI", path: "Sources/shide_ffiFFI"),
+        .target(name: "kitte_ffiFFI", path: "Sources/kitte_ffiFFI"),
         // Generated Swift bindings plus thin Swift conveniences over them.
         .target(
-            name: "ShideCore",
-            dependencies: ["shide_ffiFFI"],
-            path: "Sources/ShideCore",
+            name: "KitteCore",
+            dependencies: ["kitte_ffiFFI"],
+            path: "Sources/KitteCore",
             linkerSettings: [
                 .unsafeFlags(["-L", coreLibraryDirectory, "-Xlinker", "-rpath", "-Xlinker", coreLibraryDirectory]),
-                .linkedLibrary("shide_ffi"),
+                .linkedLibrary("kitte_ffi"),
             ]
         ),
         // Models, views and the web view wrapper of the app; importable by tests.
-        .target(name: "ShideUI", dependencies: ["ShideCore"], path: "Sources/ShideUI", swiftSettings: strictSettings),
+        .target(name: "KitteUI", dependencies: ["KitteCore"], path: "Sources/KitteUI", swiftSettings: strictSettings),
         // The SwiftUI app entry point; kept tiny.
-        .executableTarget(name: "Shide", dependencies: ["ShideUI"], path: "Sources/Shide", swiftSettings: strictSettings),
-        .testTarget(name: "ShideCoreTests", dependencies: ["ShideCore"], path: "Tests/ShideCoreTests"),
+        .executableTarget(name: "Kitte", dependencies: ["KitteUI"], path: "Sources/Kitte", swiftSettings: strictSettings),
+        .testTarget(name: "KitteCoreTests", dependencies: ["KitteCore"], path: "Tests/KitteCoreTests"),
         .testTarget(
-            name: "ShideUITests",
-            dependencies: ["ShideUI", "ShideCore"],
-            path: "Tests/ShideUITests",
+            name: "KitteUITests",
+            dependencies: ["KitteUI", "KitteCore"],
+            path: "Tests/KitteUITests",
             swiftSettings: strictSettings
         ),
     ]

@@ -1,0 +1,19 @@
+[package]
+name = "kitte-search"
+description = "Tantivy keyword index, query language and hybrid search for Kitte"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+kitte-model.workspace = true
+kitte-embed.workspace = true
+anyhow.workspace = true
+tracing.workspace = true
+tantivy = { version = "0.27", features = ["zstd-compression"] }
+rust-stemmers = "1"
+strsim = "0.11"
+unicode-segmentation = "1"
+
+[dev-dependencies]
+tempfile.workspace = true

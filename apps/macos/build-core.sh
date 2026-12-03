@@ -7,23 +7,23 @@ here="$(cd "$(dirname "$0")" && pwd)"
 root="$(cd "$here/../.." && pwd)"
 cd "$root"
 
-cargo build --release -p shide-ffi
+cargo build --release -p kitte-ffi
 
 generated="$here/Generated"
 rm -rf "$generated"
 mkdir -p "$generated"
-cargo run --release -p shide-ffi --bin uniffi-bindgen -- generate \
-    --library "$root/target/release/libshide_ffi.dylib" \
+cargo run --release -p kitte-ffi --bin uniffi-bindgen -- generate \
+    --library "$root/target/release/libkitte_ffi.dylib" \
     --language swift \
     --out-dir "$generated"
 
 # Lay the files out as SwiftPM expects: a C module for the scaffolding header
-# and the Swift source inside the ShideCore target.
-ffi="$here/Sources/shide_ffiFFI"
-mkdir -p "$ffi/include" "$here/Sources/ShideCore"
+# and the Swift source inside the KitteCore target.
+ffi="$here/Sources/kitte_ffiFFI"
+mkdir -p "$ffi/include" "$here/Sources/KitteCore"
 cp "$generated"/*.h "$ffi/include/"
 cp "$generated"/*.modulemap "$ffi/include/module.modulemap"
 printf "// SwiftPM needs one source file in a C target; the symbols come from the Rust library.\n" > "$ffi/shim.c"
-cp "$generated"/*.swift "$here/Sources/ShideCore/"
+cp "$generated"/*.swift "$here/Sources/KitteCore/"
 rm -rf "$generated"
 echo "Core built and bindings generated."

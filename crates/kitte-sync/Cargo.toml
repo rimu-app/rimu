@@ -1,0 +1,30 @@
+[package]
+name = "kitte-sync"
+description = "Kitte's mail sync: IMAP download into the local store"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+kitte-core.workspace = true
+kitte-store.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+tokio.workspace = true
+async-imap = { version = "0.12", default-features = false, features = ["runtime-tokio"] }
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+rustls = { version = "0.23", default-features = false, features = ["std", "ring", "tls12"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
+rustls-platform-verifier = "0.7"
+mail-send = { version = "0.7", default-features = false, features = ["ring", "tls12"] }
+# OAuth sign-in: PKCE needs random bytes and SHA-256; the token endpoint needs one HTTPS POST.
+ring = "0.17"
+base64 = "0.22"
+ureq = { version = "3", default-features = false, features = ["rustls", "platform-verifier"] }
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+kitte-model.workspace = true
+tokio = { workspace = true, features = ["test-util"] }

@@ -1,7 +1,7 @@
-"""Generate Sources/ShideUI/Design/Icons/Icon.swift from scripts/icons.json.
+"""Generate Sources/KitteUI/Design/Icons/Icon.swift from scripts/icons.json.
 
 icons.json is the read-only dump of the Figma icon components (see README).
-Usage: python3 scripts/gen_icons.py scripts/icons.json > Sources/ShideUI/Design/Icons/Icon.swift
+Usage: python3 scripts/gen_icons.py scripts/icons.json > Sources/KitteUI/Design/Icons/Icon.swift
 """
 import json, re, sys
 icons = json.load(open(sys.argv[1]))
@@ -18,7 +18,7 @@ def case(n):
 out = ['// Generated from the Figma file, page "Components",',
        '// components named `icon/<name>` (Facet and Lines vectors). Do not edit by hand;',
        '// regenerate with the `use_figma` read described in apps/macos/README.md.',
-       '', '/// Shide\'s icon set: 16x16 folded-paper icons from the Figma "Components" page.',
+       '', '/// Kitte\'s icon set: 16x16 folded-paper icons from the Figma "Components" page.',
        'public enum Icon: String, CaseIterable, Sendable {']
 for i in icons:
     out.append('    /// `icon/%s`.' % i['n'])

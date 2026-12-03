@@ -1,0 +1,675 @@
+import Foundation
+import Observation
+import KitteCore
+
+/// The rendering state of one message body.
+public enum BodyState: Equatable, Sendable {
+    /// Not rendered (collapsed and never opened).
+    case notLoaded
+    /// Being rendered.
+    case loading
+    /// Rendered.
+    case loaded(RenderedBody)
+    /// Rendering failed, with a short reason.
+    case failed(String)
+}
+
+/// One message of the open conversation.
+public struct ThreadMessage: Equatable, Identifiable, Sendable {
+    /// The message.
+    public var message: MessageRow
+    /// Whether it is expanded (body shown) or a one-line row.
+    public var isExpanded: Bool
+    /// Its body.
+    public var body: BodyState
+    /// Its header details, once loaded.
+    public var details: MessageDetailsInfo?
+
+    /// The message id.
+    public var id: UInt64 { message.id }
+}
+
+/// An end of a thread, for the jumps `Shift+P` and `Shift+N`.
+public enum ThreadEnd: Equatable, Sendable {
+    /// The oldest message.
+    case first
+    /// The newest message.
+    case last
+}
+
+/// What the reading pane shows.
+public enum ReaderState: Equatable, Sendable {
+    /// No message selected.
+    case empty
+    /// The conversation is being loaded; the list row is shown meanwhile.
+    case loading(MessageRow)
+    /// The conversation (or a single message), oldest first, for a list row.
+    case thread(MessageRow, [ThreadMessage])
+    /// Loading failed, with a short reason.
+    case failed(MessageRow, String)
+
+    /// The list row shown, if any.
+    public var row: MessageRow? {
+        switch self {
+        case .empty:
+            return nil
+        case .loading(let row), .thread(let row, _), .failed(let row, _):
+            return row
+        }
+    }
+
+    /// The messages, oldest first; empty unless a thread is shown.
+    public var messages: [ThreadMessage] {
+        switch self {
+        case .thread(_, let messages):
+            return messages
+        case .empty, .loading, .failed:
+            return []
+        }
+    }
+}
+
+/// The open conversation: which messages are expanded, their rendered bodies
+/// and details, and which may load remote content.
+///
+/// Opening shows earlier messages collapsed and expands one: the first unread
+/// message if any is unread, else the newest. Expanding renders lazily. Each
+/// call that expands messages returns them, so the caller can mark exactly
+/// those read.
+@MainActor
+@Observable
+public final class ReaderModel {
+    /// What the pane shows.
+    public private(set) var state: ReaderState = .empty
+    /// The thread's focused message: where `n`/`p` move from (and, once they
+    /// were used, where replies go). Opening focuses the first message the
+    /// opening rules expand.
+    public private(set) var focusedID: UInt64?
+    /// Whether `n`/`p` moved the focus in this thread: the focused message
+    /// then shows its accent bar and replies go to it.
+    public private(set) var showsFocus: Bool = false
+    /// Bumped each time `n`/`p` moves the focus, so the view scrolls the
+    /// focused message's header into view.
+    public private(set) var focusMoves: Int = 0
+    /// The focused message when `n`/`p` expanded it on arrival: leaving it
+    /// with `n`/`p` collapses it again.
+    @ObservationIgnored private var expandedOnArrival: UInt64?
+    /// Earlier messages folded into the "Older messages" row, oldest first;
+    /// empty once unfolded (until the conversation opens again).
+    public private(set) var foldedIDs: [UInt64] = []
+    /// Messages the user loaded remote content for once ("Load once"), this session only.
+    public private(set) var remoteAllowed: Set<UInt64> = []
+    /// The words of the search the conversation was opened from: marked in
+    /// its bodies and picked out in its subject, senders, previews and
+    /// attachment names. `nil` when it was not opened from a search, was
+    /// found by meaning alone, or the search has ended.
+    public private(set) var highlight: SearchHighlight?
+    /// Whether the shown row stands for a conversation.
+    @ObservationIgnored private var showsConversation: Bool = false
+    /// The quick reply under the shown conversation, once one was opened
+    /// (or a saved one restored); dropped when another conversation opens.
+    public var quickReply: QuickReplyModel?
+    /// The message whose trackers popover is open (the note's trackers
+    /// link), if any; one at a time (see `ReaderModel+Trackers`).
+    public internal(set) var trackersPopover: UInt64?
+    /// The link under the pointer or keyboard focus in this reader's message
+    /// bodies, for the link destination label.
+    public let linkHover: LinkHoverModel = LinkHoverModel()
+    /// The shown conversation's replies and forwards still waiting to go out
+    /// (queued or failed), oldest first: its "Outgoing message" rows, the
+    /// last rows of the thread card. Empty unless a conversation is shown.
+    public private(set) var outgoing: [OutboxEntry] = []
+    /// Development snapshots only: the sample outgoing rows stay (reloads keep them).
+    @ObservationIgnored private var pinnedOutgoing: Bool = false
+
+    /// The mail core.
+    @ObservationIgnored private let service: MailService
+
+    /// Create a model.
+    ///
+    /// - Parameter service: The mail core.
+    public init(service: MailService) {
+        self.service = service
+    }
+
+    /// Loads inline images for the web view's `kitte-cid:` handler, off the main thread.
+    public var inlineImageLoader: CIDSchemeHandler.Loader {
+        let service: MailService = self.service
+        return { messageID, contentID in
+            // A message view always has a message; without one there is nothing to serve.
+            guard let messageID else {
+                return nil
+            }
+            return try await Background.run { try service.inlineImage(messageId: messageID, contentId: contentID) }
+        }
+    }
+
+    /// The messages on screen, oldest first: all but the folded ones.
+    public var visibleMessages: [ThreadMessage] {
+        guard !foldedIDs.isEmpty else {
+            return state.messages
+        }
+        let folded: Set<UInt64> = Set(foldedIDs)
+        return state.messages.filter { !folded.contains($0.id) }
+    }
+
+    /// The folded messages, oldest first (for the "Older messages" row).
+    public var foldedMessages: [MessageRow] {
+        let folded: Set<UInt64> = Set(foldedIDs)
+        return state.messages.filter { folded.contains($0.id) }.map(\.message)
+    }
+
+    /// Show the folded messages as collapsed rows, in place (a click on the
+    /// "Older messages" row). They fold again the next time the conversation opens.
+    public func unfold() {
+        foldedIDs = []
+    }
+
+    /// Messages the thread header counts: the conversation's messages plus
+    /// its outgoing rows ("N messages").
+    public var messageCount: Int {
+        state.messages.count + outgoing.count
+    }
+
+    /// Header details of the focused message, once loaded.
+    public var details: MessageDetailsInfo? {
+        state.messages.first { $0.id == focusedID }?.details
+    }
+
+    /// The message replies go to: the focused one once `n`/`p` were used,
+    /// else the newest expanded message.
+    public var replyTargetID: UInt64? {
+        if showsFocus, let focusedID {
+            return focusedID
+        }
+        return state.messages.last { $0.isExpanded }?.id ?? state.row?.id
+    }
+
+    /// Open a list row: load its conversation (when `conversation` and it has
+    /// more than one message, or a message to expand is given), then fold,
+    /// collapse and expand its messages by `ThreadFolding`: the given message,
+    /// else every unread one, else the newest expands; long runs of earlier
+    /// read messages fold. Focus goes to the first expanded message.
+    ///
+    /// - Parameters:
+    ///   - row: The list row.
+    ///   - conversation: Whether to show the row's conversation.
+    ///   - target: A message of the conversation to expand (a search hit
+    ///     opened with its conversation); `nil` for the default choice.
+    ///   - highlight: The words of the search the row was opened from, to
+    ///     show highlighted; `nil` for none.
+    /// - Returns: The messages expanded (to be marked read).
+    @discardableResult
+    public func show(
+        _ row: MessageRow, conversation: Bool, expanding target: UInt64? = nil, highlight: SearchHighlight? = nil
+    ) async -> [MessageRow] {
+        if quickReply?.threadID != row.threadId {
+            dropQuickReply()
+        }
+        self.highlight = highlight
+        state = .loading(row)
+        trackersPopover = nil
+        linkHover.clear()
+        focusedID = nil
+        showsFocus = false
+        expandedOnArrival = nil
+        showsConversation = conversation
+        if !pinnedOutgoing {
+            outgoing = []
+        }
+        var messages: [MessageRow] = [row]
+        var waiting: [OutboxEntry] = []
+        if conversation {
+            let service: MailService = self.service
+            let threadID: Int64 = row.threadId
+            let loadsThread: Bool = row.threadCount > 1 || target != nil
+            let openedID: UInt64 = row.id
+            let (loaded, outgoingLoaded): ([MessageRow]?, [OutboxEntry]) = await Background.value {
+                let loaded: [MessageRow]? =
+                    loadsThread ? try? service.threadMessages(threadId: threadID, openedMessage: openedID) : nil
+                return (loaded, (try? service.threadOutgoing(threadId: threadID)) ?? [])
+            }
+            if let loaded, !loaded.isEmpty {
+                messages = loaded
+            }
+            waiting = outgoingLoaded
+            guard state.row?.id == row.id else {
+                return []
+            }
+        }
+        if !pinnedOutgoing {
+            outgoing = waiting
+        }
+        let plan: ThreadFoldPlan = ThreadFolding.plan(
+            messages.map { ThreadFolding.Item(id: $0.id, isRead: $0.isRead) }, opened: target)
+        foldedIDs = plan.folded
+        state = .thread(row, messages.map { ThreadMessage(message: $0, isExpanded: false, body: .notLoaded) })
+        var newlyExpanded: [MessageRow] = []
+        for id in plan.expanded {
+            guard state.row?.id == row.id else {
+                return newlyExpanded
+            }
+            newlyExpanded += await open(id, focusing: false)
+        }
+        focusedID = plan.expanded.first
+        return newlyExpanded
+    }
+
+    /// Expand a message (a click on its row) and focus it. It then counts as
+    /// expanded by the user: `n`/`p` leaving it keep it expanded.
+    ///
+    /// - Parameter id: The message.
+    /// - Returns: The message if it was newly expanded, else nothing.
+    @discardableResult
+    public func expand(_ id: UInt64) async -> [MessageRow] {
+        expandedOnArrival = nil
+        return await open(id, focusing: true)
+    }
+
+    /// Expand a message, rendering it if needed.
+    ///
+    /// - Parameters:
+    ///   - id: The message.
+    ///   - focusing: Whether the focus moves to it.
+    /// - Returns: The message if it was newly expanded, else nothing.
+    private func open(_ id: UInt64, focusing: Bool) async -> [MessageRow] {
+        guard let index = state.messages.firstIndex(where: { $0.id == id }) else {
+            return []
+        }
+        if focusing {
+            focusedID = id
+        }
+        let wasExpanded: Bool = state.messages[index].isExpanded
+        update(id) { $0.isExpanded = true }
+        if case .notLoaded = state.messages[index].body {
+            await render(id, withDetails: true)
+        }
+        return wasExpanded ? [] : state.messages.filter { $0.id == id }.map(\.message)
+    }
+
+    /// Expand a collapsed message, or collapse an expanded one (a click on its header).
+    ///
+    /// - Parameter id: The message.
+    /// - Returns: The message if it was newly expanded.
+    @discardableResult
+    public func toggle(_ id: UInt64) async -> [MessageRow] {
+        guard let message = state.messages.first(where: { $0.id == id }) else {
+            return []
+        }
+        if message.isExpanded {
+            if expandedOnArrival == id {
+                expandedOnArrival = nil
+            }
+            update(id) { $0.isExpanded = false }
+            if focusedID == id {
+                focusedID = state.messages.last { $0.isExpanded }?.id
+            }
+            return []
+        }
+        return await expand(id)
+    }
+
+    /// Move the focus to the next or previous message of the thread (`n`/`p`);
+    /// at the ends nothing happens. Leaving puts the message back as it was
+    /// before `n`/`p` arrived: one they expanded collapses again. Arriving
+    /// expands a collapsed message (and remembers that); a folded one first
+    /// opens the "Older messages" row. After the first move the focused
+    /// message shows its bar and replies go to it.
+    ///
+    /// - Parameter delta: Steps; positive moves to newer messages.
+    /// - Returns: The message if it was newly expanded (to be marked read).
+    @discardableResult
+    public func focus(by delta: Int) async -> [MessageRow] {
+        let messages: [ThreadMessage] = state.messages
+        guard !messages.isEmpty else {
+            return []
+        }
+        let current: Int = messages.firstIndex { $0.id == focusedID } ?? (messages.count - 1)
+        return await focus(index: min(max(current + delta, 0), messages.count - 1))
+    }
+
+    /// Jump the focus to the first or last message of the thread
+    /// (`Shift+P`/`Shift+N`); when it is already there nothing happens.
+    /// Leaving and arriving work as for `n`/`p` (see `focus(by:)`).
+    ///
+    /// - Parameter end: The end to jump to.
+    /// - Returns: The message if it was newly expanded (to be marked read).
+    @discardableResult
+    public func focus(end: ThreadEnd) async -> [MessageRow] {
+        let count: Int = state.messages.count
+        guard count > 0 else {
+            return []
+        }
+        switch end {
+        case .first: return await focus(index: 0)
+        case .last: return await focus(index: count - 1)
+        }
+    }
+
+    /// Move the focus to the message at an index of the thread, as `n`/`p`
+    /// do: the message left collapses again if they expanded it, the one
+    /// arrived on expands (opening the "Older messages" row when it is folded).
+    ///
+    /// - Parameter target: The index in `state.messages` (oldest first); must be valid.
+    /// - Returns: The message if it was newly expanded (to be marked read).
+    private func focus(index target: Int) async -> [MessageRow] {
+        let messages: [ThreadMessage] = state.messages
+        let current: Int = messages.firstIndex { $0.id == focusedID } ?? (messages.count - 1)
+        guard target != current || focusedID == nil else {
+            return []
+        }
+        if let left = focusedID, left == expandedOnArrival {
+            update(left) { $0.isExpanded = false }
+        }
+        let arriving: ThreadMessage = messages[target]
+        if foldedIDs.contains(arriving.id) {
+            unfold()
+        }
+        let wasExpanded: Bool = state.messages.first { $0.id == arriving.id }?.isExpanded ?? false
+        expandedOnArrival = wasExpanded ? nil : arriving.id
+        showsFocus = true
+        focusMoves += 1
+        return await open(arriving.id, focusing: true)
+    }
+
+    /// Carry out a link of a message's remote content note, then render the
+    /// message again: Load once allows remote content for this message only,
+    /// Block again takes that back, Always for this sender and Stop set or
+    /// clear the sender's rule in the core (other shown messages from the same
+    /// sender are rendered again too, and Stop also blocks this one).
+    ///
+    /// - Parameters:
+    ///   - action: The link.
+    ///   - id: The message.
+    /// - Throws: `KitteError` when the sender's rule cannot be stored; nothing changes then.
+    public func perform(_ action: RemoteContentAction, on id: UInt64) async throws {
+        switch action {
+        case .loadOnce:
+            remoteAllowed.insert(id)
+            await render(id, withDetails: false)
+        case .blockAgain:
+            remoteAllowed.remove(id)
+            await render(id, withDetails: false)
+        case .alwaysForSender:
+            try await setSenderRule(for: id, always: true)
+        case .stop:
+            remoteAllowed.remove(id)
+            try await setSenderRule(for: id, always: false)
+        }
+    }
+
+    /// Store a sender's remote content rule and render that sender's shown messages again.
+    ///
+    /// - Parameters:
+    ///   - id: The message whose sender it is.
+    ///   - always: Whether the sender's remote content always loads.
+    /// - Throws: `KitteError` from the core; also when the message has no known sender.
+    private func setSenderRule(for id: UInt64, always: Bool) async throws {
+        guard let sender = renderedSender(of: id), !sender.isEmpty else {
+            throw KitteError.Invalid(message: "The sender of this message is unknown.")
+        }
+        let service: MailService = self.service
+        try await Background.run { try service.setRemoteSender(address: sender, always: always) }
+        await senderRuleChanged(sender, always: always)
+    }
+
+    /// Render again the shown messages from a sender whose remote content
+    /// rule changed (here, or in Settings › Remote content). When the rule
+    /// was removed, a "load once" of those messages is forgotten too.
+    ///
+    /// - Parameters:
+    ///   - sender: The sender's lower-cased address.
+    ///   - always: Whether the sender's remote content now always loads.
+    public func senderRuleChanged(_ sender: String, always: Bool) async {
+        let affected: [UInt64] = state.messages.filter { renderedSender(of: $0.id) == sender }.map(\.id)
+        for message in affected {
+            if !always {
+                remoteAllowed.remove(message)
+            }
+            await render(message, withDetails: false)
+        }
+    }
+
+    /// The sender address of a rendered message, as the core reported it.
+    ///
+    /// - Parameter id: The message.
+    /// - Returns: The address, or `nil` when the message is not rendered.
+    private func renderedSender(of id: UInt64) -> String? {
+        guard case .loaded(let body) = state.messages.first(where: { $0.id == id })?.body else {
+            return nil
+        }
+        return body.sender
+    }
+
+    /// Reload the shown conversation after a background change, keeping what
+    /// is expanded, rendered and focused: known messages take fresh flags,
+    /// new ones are added collapsed, removed ones disappear.
+    ///
+    /// What was folded stays folded (and what the user unfolded stays
+    /// unfolded); a newly arrived unread message expands.
+    ///
+    /// The thread's outgoing rows are read with it: a delivered message
+    /// leaves them as it arrives among the messages (collapsed, being read),
+    /// in the same update. Development snapshots keep their sample state.
+    ///
+    /// - Parameter row: The fresh list row (it may now stand for more messages).
+    /// - Returns: The newly arrived messages it expanded (to be marked read).
+    @discardableResult
+    public func reloadThread(row: MessageRow) async -> [MessageRow] {
+        guard !pinnedOutgoing, case .thread(let current, let old) = state, current.threadId == row.threadId else {
+            return []
+        }
+        var fresh: [MessageRow] = [row]
+        var waiting: [OutboxEntry] = []
+        if showsConversation {
+            let service: MailService = self.service
+            let threadID: Int64 = row.threadId
+            let openedID: UInt64 = row.id
+            let (loaded, outgoingLoaded): ([MessageRow]?, [OutboxEntry]) = await Background.value {
+                (
+                    try? service.threadMessages(threadId: threadID, openedMessage: openedID),
+                    (try? service.threadOutgoing(threadId: threadID)) ?? []
+                )
+            }
+            guard let loaded, !loaded.isEmpty else {
+                return []
+            }
+            fresh = loaded
+            waiting = outgoingLoaded
+        } else if let same = old.first?.message, same.id == row.id {
+            fresh = [row]
+        }
+        guard case .thread(let now, let latest) = state, now.threadId == row.threadId else {
+            return []
+        }
+        let known: [UInt64: ThreadMessage] = Dictionary(uniqueKeysWithValues: latest.map { ($0.id, $0) })
+        let arrivedUnread: [UInt64] = fresh.filter { known[$0.id] == nil && !$0.isRead }.map(\.id)
+        let merged: [ThreadMessage] = fresh.map { message in
+            guard var existing = known[message.id] else {
+                return ThreadMessage(message: message, isExpanded: false, body: .notLoaded)
+            }
+            existing.message = message
+            return existing
+        }
+        if let focusedID, !merged.contains(where: { $0.id == focusedID }) {
+            self.focusedID = merged.last { $0.isExpanded }?.id
+            expandedOnArrival = nil
+        }
+        let present: Set<UInt64> = Set(merged.map(\.id))
+        foldedIDs = foldedIDs.filter(present.contains)
+        // One update for both, so a delivered message replaces its outgoing
+        // row in the same frame (no flash, no height jump).
+        state = .thread(row, merged)
+        if !pinnedOutgoing {
+            outgoing = waiting
+        }
+        var expanded: [MessageRow] = []
+        for id in arrivedUnread {
+            // The focus stays where it is.
+            expanded += await open(id, focusing: false)
+        }
+        return expanded
+    }
+
+    /// Read the shown conversation's outgoing rows again (the regular tick,
+    /// after a retry), leaving its messages as they are.
+    public func reloadOutgoing() async {
+        guard !pinnedOutgoing, showsConversation, case .thread(let row, _) = state else {
+            return
+        }
+        let service: MailService = self.service
+        let threadID: Int64 = row.threadId
+        guard let loaded = try? await Background.run({ try service.threadOutgoing(threadId: threadID) }),
+            state.row?.threadId == threadID
+        else {
+            return
+        }
+        if loaded != outgoing {
+            outgoing = loaded
+        }
+    }
+
+    /// Development snapshots only: show these outgoing rows (and append these
+    /// messages collapsed, for the delivered state); later reloads keep them.
+    ///
+    /// - Parameters:
+    ///   - entries: The outgoing rows.
+    ///   - delivered: Messages to add as collapsed rows after the thread's own.
+    func showOutgoingForSnapshot(_ entries: [OutboxEntry], delivered: [MessageRow] = []) {
+        pinnedOutgoing = true
+        outgoing = entries
+        if case .thread(let row, let messages) = state, !delivered.isEmpty {
+            state = .thread(row, messages + delivered.map { ThreadMessage(message: $0, isExpanded: false, body: .notLoaded) })
+        }
+    }
+
+    /// Record that messages were marked read (or unread).
+    ///
+    /// - Parameters:
+    ///   - ids: The messages.
+    ///   - read: The new state.
+    public func setRead(_ ids: [UInt64], read: Bool) {
+        for id in ids {
+            update(id) { $0.message.isRead = read }
+        }
+    }
+
+    /// Whether every message of the shown conversation is read.
+    public var allRead: Bool {
+        state.messages.allSatisfy(\.message.isRead)
+    }
+
+    /// Update the list row (flags) shown without re-rendering; the matching
+    /// message takes the row's star.
+    ///
+    /// - Parameter row: The fresh list row; ignored when another row is shown.
+    public func refresh(_ row: MessageRow) {
+        switch state {
+        case .empty:
+            return
+        case .loading(let current):
+            if current.id == row.id { state = .loading(row) }
+        case .thread(let current, var messages):
+            guard current.id == row.id else { return }
+            if let index = messages.firstIndex(where: { $0.id == row.id }) {
+                messages[index].message.isStarred = row.isStarred
+            }
+            state = .thread(row, messages)
+        case .failed(let current, let reason):
+            if current.id == row.id { state = .failed(row, reason) }
+        }
+    }
+
+    /// Forget the quick reply, saving its draft first when it is worth keeping.
+    public func dropQuickReply() {
+        guard let old = quickReply else {
+            return
+        }
+        quickReply = nil
+        Task { await old.compose.windowDidClose() }
+    }
+
+    /// Show nothing.
+    public func clear() {
+        dropQuickReply()
+        state = .empty
+        highlight = nil
+        outgoing = []
+        trackersPopover = nil
+        linkHover.clear()
+        focusedID = nil
+        showsFocus = false
+        expandedOnArrival = nil
+        foldedIDs = []
+    }
+
+    /// The search the conversation was opened from has ended (cleared or
+    /// replaced): drop its highlights, rendering again the bodies that had
+    /// words marked. Does nothing without highlights.
+    public func endHighlight() async {
+        guard let ended = highlight else {
+            return
+        }
+        highlight = nil
+        guard !ended.body.isEmpty else {
+            return
+        }
+        for message in state.messages {
+            if case .loaded = message.body {
+                await render(message.id, withDetails: false)
+            }
+        }
+    }
+
+    /// Change one message of the shown thread.
+    ///
+    /// - Parameters:
+    ///   - id: The message.
+    ///   - change: The change.
+    private func update(_ id: UInt64, _ change: (inout ThreadMessage) -> Void) {
+        guard case .thread(let row, var messages) = state, let index = messages.firstIndex(where: { $0.id == id }) else {
+            return
+        }
+        change(&messages[index])
+        state = .thread(row, messages)
+    }
+
+    /// Render a message (and load its details) off the main thread and publish
+    /// the result if the same conversation is still shown. A details failure
+    /// does not fail the body.
+    ///
+    /// - Parameters:
+    ///   - id: The message.
+    ///   - withDetails: Whether to load the header details too.
+    private func render(_ id: UInt64, withDetails: Bool) async {
+        let service: MailService = self.service
+        let allowRemote: Bool = remoteAllowed.contains(id)
+        let shownRow: UInt64? = state.row?.id
+        let terms: [String] = highlight?.body ?? []
+        update(id) { $0.body = .loading }
+        do {
+            let (body, details): (RenderedBody, MessageDetailsInfo?) = try await Background.run {
+                let body: RenderedBody =
+                    terms.isEmpty
+                    ? try service.renderMessage(messageId: id, allowRemote: allowRemote)
+                    : try service.renderMessageHighlighted(messageId: id, allowRemote: allowRemote, terms: terms)
+                let details: MessageDetailsInfo? = withDetails ? try? service.messageDetails(messageId: id) : nil
+                return (body, details)
+            }
+            guard state.row?.id == shownRow else {
+                return
+            }
+            update(id) { message in
+                message.body = .loaded(body)
+                if withDetails {
+                    message.details = details
+                }
+            }
+        } catch {
+            guard state.row?.id == shownRow else {
+                return
+            }
+            update(id) { $0.body = .failed(ErrorText.describe(error)) }
+        }
+    }
+}

@@ -1,4 +1,4 @@
-# Shide
+# Kitte
 
 A fast, quiet, keyboard-first mail client for large mailboxes. macOS first,
 Linux next. All mail is kept in a local store, so search and navigation never
@@ -15,20 +15,20 @@ can read, search and triage mail but cannot compose yet.
 
 | Crate | What | State |
 | --- | --- | --- |
-| `shide-model` | Shared plain types (`IndexDoc`, `ParsedMessage`, `DocSet`) | working |
-| `shide-mime` | Raw mail to `ParsedMessage` (`mail-parser`) | working |
-| `shide-store` | SQLite metadata, raw message files, threading | working |
-| `shide-extract` | Attachment text: PDF, OOXML, ODF, RTF, HTML | working |
-| `shide-embed` | Embedding model and vector store | working |
-| `shide-search` | Tantivy index, query language, hybrid ranking | working |
-| `shide-render` | HTML sanitizer, content policy, Markdown to HTML | working |
-| `shide-sync` | IMAP sync, IDLE push for the inbox, replay of queued actions (flags, moves), SMTP sending from the outbox; OAuth to come | started |
-| `shide-logo` | Sender avatars: company logos from BIMI DNS records and favicons, cached in the store | working |
-| `shide-net` | The one-hop HTTPS GET with destination checks used by `shide-logo` and `shide-trackers` | working |
-| `shide-trackers` | Daily refresh of the known-tracker list: download, validate, store, swap in | working (no URL yet) |
-| `shide-core` | Facade: ingest, index, keyword and semantic search, actions, sending | working |
-| `shide-cli` | Headless `shide` binary: accounts, sync, search | working |
-| `shide-ffi` | Swift bindings (UniFFI) | working |
+| `kitte-model` | Shared plain types (`IndexDoc`, `ParsedMessage`, `DocSet`) | working |
+| `kitte-mime` | Raw mail to `ParsedMessage` (`mail-parser`) | working |
+| `kitte-store` | SQLite metadata, raw message files, threading | working |
+| `kitte-extract` | Attachment text: PDF, OOXML, ODF, RTF, HTML | working |
+| `kitte-embed` | Embedding model and vector store | working |
+| `kitte-search` | Tantivy index, query language, hybrid ranking | working |
+| `kitte-render` | HTML sanitizer, content policy, Markdown to HTML | working |
+| `kitte-sync` | IMAP sync, IDLE push for the inbox, replay of queued actions (flags, moves), SMTP sending from the outbox; OAuth to come | started |
+| `kitte-logo` | Sender avatars: company logos from BIMI DNS records and favicons, cached in the store | working |
+| `kitte-net` | The one-hop HTTPS GET with destination checks used by `kitte-logo` and `kitte-trackers` | working |
+| `kitte-trackers` | Daily refresh of the known-tracker list: download, validate, store, swap in | working (no URL yet) |
+| `kitte-core` | Facade: ingest, index, keyword and semantic search, actions, sending | working |
+| `kitte-cli` | Headless `kitte` binary: accounts, sync, search | working |
+| `kitte-ffi` | Swift bindings (UniFFI) | working |
 | `apps/macos` | SwiftUI app: three panes, search, reading, shortcuts, undo, sync, mail in Spotlight ([README](apps/macos/README.md)) | first version |
 
 ## Getting started
@@ -43,7 +43,7 @@ cargo test --workspace
 cargo clippy --workspace --all-targets -- -D warnings
 ```
 
-The first build downloads ONNX Runtime for `shide-embed`. The embedding model
+The first build downloads ONNX Runtime for `kitte-embed`. The embedding model
 itself (multilingual-e5-small, about 470 MB) is downloaded on first use, not
 by the tests.
 
@@ -54,49 +54,49 @@ Downloading opens mailboxes read-only; only the `mark`, `move` and `send`
 commands change anything on the server.
 
 ```bash
-cargo build --release -p shide-cli
+cargo build --release -p kitte-cli
 ```
 
 ```bash
-./target/release/shide account add you@gmail.com --host imap.gmail.com
+./target/release/kitte account add you@gmail.com --host imap.gmail.com
 ```
 
 The command asks for the password (for Gmail, an app password) without
-echoing it and saves it in the system keychain; Shide never writes it to its
+echoing it and saves it in the system keychain; Kitte never writes it to its
 own files. Then:
 
 ```bash
-./target/release/shide sync
+./target/release/kitte sync
 ```
 
 ```bash
-./target/release/shide search 'invoce is:unread'
+./target/release/kitte search 'invoce is:unread'
 ```
 
-`shide search` prints a message id in the first column. Use it to act on mail;
+`kitte search` prints a message id in the first column. Use it to act on mail;
 the change shows locally at once and goes to the server on the next sync:
 
 ```bash
-./target/release/shide mark read 7
+./target/release/kitte mark read 7
 ```
 
 ```bash
-./target/release/shide move 7 archive
+./target/release/kitte move 7 archive
 ```
 
 Write mail in Markdown; it is queued in the outbox and delivered by the next
 sync, as HTML with the Markdown source as the plain-text part:
 
 ```bash
-./target/release/shide send --to someone@example.com --subject "Hello" --body "Hi **there**."
+./target/release/kitte send --to someone@example.com --subject "Hello" --body "Hi **there**."
 ```
 
 Add files with `--attach report.pdf`, and images shown inside the text with
 `--inline chart.png` plus `![Chart](cid:chart.png)` in the body. A signature
-set with `shide account signature you@gmail.com "Best, You"` is appended
-unless `--no-signature` is given. `shide outbox` lists what is waiting or was refused.
+set with `kitte account signature you@gmail.com "Best, You"` is appended
+unless `--no-signature` is given. `kitte outbox` lists what is waiting or was refused.
 
-`shide watch` syncs, then stays connected and fetches new inbox mail as it
+`kitte watch` syncs, then stays connected and fetches new inbox mail as it
 arrives (IMAP IDLE) until Ctrl-C.
 
 Where the keychain cannot prompt (a remote shell), add `--password-file` to
@@ -104,8 +104,8 @@ Where the keychain cannot prompt (a remote shell), add `--password-file` to
 `dev-secrets/` in the data directory. This is for development only.
 
 Semantic search is off by default in the CLI. `--semantic` (or
-`SHIDE_SEMANTIC=1`) switches it on; the first use downloads the embedding
-model, about 470 MB, into the data directory. `shide --semantic embed` then
+`KITTE_SEMANTIC=1`) switches it on; the first use downloads the embedding
+model, about 470 MB, into the data directory. `kitte --semantic embed` then
 embeds the mail already indexed, newest first, and searches run with
 `--semantic` mix in matches by meaning. The macOS app does the same on its
 own in the background (see its
@@ -128,11 +128,11 @@ shown: subject, sender, body, attachment names. The app highlights them in
 the result rows and in the conversation opened from a result; a result
 found by meaning alone is not highlighted.
 
-Only one `shide` process can use a data directory at a time.
+Only one `kitte` process can use a data directory at a time.
 
-Data lives in `~/Library/Application Support/Shide` (macOS) or
-`~/.local/share/shide`; override with `--data` or `SHIDE_DATA`. Set
-`SHIDE_LOG=debug` for logs.
+Data lives in `~/Library/Application Support/Kitte` (macOS) or
+`~/.local/share/kitte`; override with `--data` or `KITTE_DATA`. Set
+`KITTE_LOG=debug` for logs.
 
 ## Building the app
 
@@ -140,11 +140,11 @@ Data lives in `~/Library/Application Support/Shide` (macOS) or
 cd apps/macos && ./package.sh
 ```
 
-This builds `apps/macos/build/Shide.app` with the Rust core embedded and an
+This builds `apps/macos/build/Kitte.app` with the Rust core embedded and an
 ad-hoc signature, which runs on this Mac. For a build other people can open,
-set `SHIDE_SIGN_IDENTITY` to a "Developer ID Application" certificate and
-`SHIDE_NOTARY_PROFILE` to a stored `notarytool` profile; see the comments in
-[package.sh](apps/macos/package.sh). During development `swift run Shide`
+set `KITTE_SIGN_IDENTITY` to a "Developer ID Application" certificate and
+`KITTE_NOTARY_PROFILE` to a stored `notarytool` profile; see the comments in
+[package.sh](apps/macos/package.sh). During development `swift run Kitte`
 works too, without notifications (they need the bundle).
 
 ## Sender avatars and privacy
@@ -174,7 +174,7 @@ A theme file is UTF-8 JSON, at most 64 KB:
 
 ```json
 {
-  "shide_theme": 1,
+  "kitte_theme": 1,
   "name": "Rosé Pine",
   "author": "optional",
   "light": { "bg/window": "#FAF4ED", "text/primary": "#575279", "accent/default": "#286983" },
@@ -182,11 +182,11 @@ A theme file is UTF-8 JSON, at most 64 KB:
 }
 ```
 
-- `shide_theme` must be 1; `name` is required, 1 to 40 characters. A name
+- `kitte_theme` must be 1; `name` is required, 1 to 40 characters. A name
   that matches an imported theme replaces it; a built-in name gets " 2".
 - `light` and `dark` map token names to `#RRGGBB` or `#RRGGBBAA`. At least
   one must be present; if only one is, it is used for both modes.
-- Tokens are the Figma "Shide color" variables except `traffic/*`:
+- Tokens are the Figma "Kitte color" variables except `traffic/*`:
   `bg/window`, `bg/sidebar`, `bg/surface`, `bg/elevated`, `bg/hover`,
   `bg/selected`, `bg/selected-accent`, `bg/inset`, `bg/overlay`,
   `text/primary`, `text/secondary`, `text/tertiary`, `text/on-accent`,
@@ -205,10 +205,10 @@ theme.
 ## Trackers and links
 
 Messages never load trackers: tracking pixels (remote images of 1 px or
-hidden) and anything on Shide's list of known email trackers (images, table
+hidden) and anything on Kitte's list of known email trackers (images, table
 backgrounds and CSS images) are removed from every message, also after "Load
 once" and for senders whose remote content always loads. The list is bundled
-with the app (`crates/shide-render/trackers/trackers.txt`, derived from
+with the app (`crates/kitte-render/trackers/trackers.txt`, derived from
 [Trocker](https://github.com/trockerapp/trocker), Apache 2.0; see
 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)). Links you open from a
 message lose known tracking parameters (`utm_*`, `fbclid`, `gclid`,
@@ -219,9 +219,9 @@ The app can keep the list current: once a day it fetches the list file from
 a fixed HTTPS URL (one GET with a generic user agent, no cookies, nothing
 about you or your mail). The URL is not set yet, so nothing is fetched. To
 turn it on, set `TRACKER_LIST_URL` in
-[`crates/shide-trackers/src/config.rs`](crates/shide-trackers/src/config.rs)
-to the raw HTTPS URL of `crates/shide-render/trackers/trackers.txt` in the
-published repository; for testing, `SHIDE_TRACKER_LIST_URL=https://...`
+[`crates/kitte-trackers/src/config.rs`](crates/kitte-trackers/src/config.rs)
+to the raw HTTPS URL of `crates/kitte-render/trackers/trackers.txt` in the
+published repository; for testing, `KITTE_TRACKER_LIST_URL=https://...`
 overrides it. Details in [architecture](docs/architecture.md#tracker-list).
 
 ## Layout

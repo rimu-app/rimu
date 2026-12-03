@@ -1,11 +1,11 @@
-# Shide: product brief
+# Kitte: product brief
 
 Nov 28, 2026 · Gleb Vodovozov
 
 
 ## Vision
 
-Shide is a fast, quiet, keyboard-first mail client for people with large mailboxes, shipping on macOS first and Linux second. It keeps all mail in a local database, so search and navigation never wait on the network.
+Kitte is a fast, quiet, keyboard-first mail client for people with large mailboxes, shipping on macOS first and Linux second. It keeps all mail in a local database, so search and navigation never wait on the network.
 
 Principles:
 
@@ -40,7 +40,7 @@ v1 covers the eight asks; the Later column lists what is planned but not needed 
 | 7 | Markdown | Write in Markdown with live preview; send as HTML plus plain text; paste images inline | Templates, snippets |
 | 8 | Shortcuts | Gmail shortcut set by default (`j`/`k`, `e`, `r`, `a`, `c`, `/`, `g i`, `#`); command palette (Cmd+K) | Custom keymaps; Vim and Apple Mail presets |
 
-Search: a Tantivy index for keywords, merged with a local embedding model by reciprocal-rank fusion, with incremental updates. Shide owns the store, so the index updates as mail syncs and needs no file scanning.
+Search: a Tantivy index for keywords, merged with a local embedding model by reciprocal-rank fusion, with incremental updates. Kitte owns the store, so the index updates as mail syncs and needs no file scanning.
 
 ## Everyday essentials
 

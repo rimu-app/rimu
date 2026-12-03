@@ -1,0 +1,18 @@
+[package]
+name = "kitte-logo"
+description = "Kitte's sender avatars: company logos from BIMI and favicons, cached in the store"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+kitte-store.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+# One HTTPS GET per hop, with destination checks.
+kitte-net.workspace = true
+# Absolute and relative URLs (redirects), IDN host names to ASCII.
+url = "2.5"
+
+[dev-dependencies]
+tempfile.workspace = true

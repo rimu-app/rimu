@@ -9,18 +9,18 @@ license = "MIT"
 rust-version = "1.85"
 
 [workspace.dependencies]
-shide-model = { path = "crates/shide-model" }
-shide-store = { path = "crates/shide-store" }
-shide-mime = { path = "crates/shide-mime" }
-shide-extract = { path = "crates/shide-extract" }
-shide-embed = { path = "crates/shide-embed" }
-shide-search = { path = "crates/shide-search" }
-shide-render = { path = "crates/shide-render" }
-shide-core = { path = "crates/shide-core" }
-shide-sync = { path = "crates/shide-sync" }
-shide-logo = { path = "crates/shide-logo" }
-shide-net = { path = "crates/shide-net" }
-shide-trackers = { path = "crates/shide-trackers" }
+kitte-model = { path = "crates/kitte-model" }
+kitte-store = { path = "crates/kitte-store" }
+kitte-mime = { path = "crates/kitte-mime" }
+kitte-extract = { path = "crates/kitte-extract" }
+kitte-embed = { path = "crates/kitte-embed" }
+kitte-search = { path = "crates/kitte-search" }
+kitte-render = { path = "crates/kitte-render" }
+kitte-core = { path = "crates/kitte-core" }
+kitte-sync = { path = "crates/kitte-sync" }
+kitte-logo = { path = "crates/kitte-logo" }
+kitte-net = { path = "crates/kitte-net" }
+kitte-trackers = { path = "crates/kitte-trackers" }
 tokio = { version = "1", features = ["rt-multi-thread", "net", "macros", "io-util", "time", "sync"] }
 anyhow = "1"
 thiserror = "2"

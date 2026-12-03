@@ -1,0 +1,14 @@
+[package]
+name = "kitte-mime"
+description = "Parse raw mail into Kitte's message model"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+kitte-model.workspace = true
+kitte-extract.workspace = true
+blake3.workspace = true
+mail-parser = "1"
+mail-builder = { version = "2", default-features = false }
+memchr = "2"

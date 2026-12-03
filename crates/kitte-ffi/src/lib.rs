@@ -1,0 +1,1568 @@
+//! Swift bindings for the Kitte core.
+//!
+//! One object, [`Kitte`], wraps the core. Every method blocks, so the app
+//! calls them off the main thread. The UI never sees SQLite, files or
+//! sockets: it asks for rows and bodies, issues actions, and triggers sync.
+
+mod error;
+mod logos;
+mod system_search;
+mod trackers;
+mod types;
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use kitte_core::{Core, Draft, OutgoingAttachment, DEFAULT_UNDO_WINDOW};
+use kitte_embed::{FastEmbedOptions, FastEmbedder};
+use kitte_model::Address;
+use kitte_store::{
+    AccountId, ActionId, DraftAttachment, DraftContent, DraftId, Flags, MailboxId, MailboxRole, OutboxId, Scope,
+    ThreadId,
+};
+use kitte_sync::{
+    Credential, CredentialSource, ImapServer, OAuthClient, OAuthCredentials, OAuthProvider, PushEvent, ServerSettings,
+    SmtpServer,
+};
+use tokio::sync::Notify;
+
+pub use error::KitteError;
+pub use logos::{sender_logo_domain, SenderLogo, SenderLogoSource, SenderLogoState};
+pub use system_search::SystemSearchMessage;
+pub use trackers::{
+    clean_link, BlockedTracker, CleanedLink, TrackerListFailure, TrackerListInfo, TrackerListRefresh, TrackerListSource,
+};
+pub use types::{
+    AccountInfo, AttachmentFile, AttachmentInfo, AuthMethod, CoreEvent, DeliverySummary, DraftEntry, DraftFile,
+    DraftInfo, EmbedProgress, InlineImage, MailboxInfo, MailboxKind, MessageCounts, MessageDetailsInfo, MessageRow,
+    OutboxEntry, OutboxStatus, OutgoingMessage, Person, QuotedDocument, RenderedBody, SearchCorrection, SearchResults,
+    SearchSort, SenderAddressInfo, ServerInfo, SmartMailbox, SmartMailboxInfo, SnippetPart, StorageStats, SyncSummary,
+};
+
+uniffi::setup_scaffolding!();
+
+/// Directory of downloaded embedding models inside the data directory.
+const MODELS_DIR: &str = "models";
+/// The directories under the data directory that hold mail and its indexes.
+const MAIL_DIRS: [&str; 3] = ["store", "index", "vectors"];
+/// Messages indexed per batch.
+const INDEX_BATCH: usize = 500;
+
+/// The smart mailboxes in sidebar order.
+const SMART_MAILBOXES: [SmartMailbox; 7] = [
+    SmartMailbox::AllInboxes,
+    SmartMailbox::Starred,
+    SmartMailbox::Drafts,
+    SmartMailbox::Sent,
+    SmartMailbox::Archive,
+    SmartMailbox::Spam,
+    SmartMailbox::Trash,
+];
+
+/// How the app runs the embedding model: one text at a time on the calling
+/// thread, with no thread pool of its own.
+///
+/// Background embedding then uses at most one core at the priority of the
+/// thread that asked (the app calls from a low-priority one), and a search
+/// waits for one message at most before its query is embedded. On an M1 Max
+/// this embeds about 20 messages a second; all cores would do about 120 but
+/// keep every core busy for the whole first pass.
+fn embedding_options() -> FastEmbedOptions {
+    FastEmbedOptions { batch_size: 1, threads: Some(1), ..FastEmbedOptions::default() }
+}
+
+/// The mailbox roles a smart mailbox gathers.
+///
+/// Input: the smart mailbox. Returns its roles, or `None` for Starred, which
+/// is defined by a flag instead.
+fn smart_roles(kind: SmartMailbox) -> Option<&'static [MailboxRole]> {
+    match kind {
+        SmartMailbox::AllInboxes => Some(&[MailboxRole::Inbox]),
+        SmartMailbox::Starred => None,
+        SmartMailbox::Drafts => Some(&[MailboxRole::Drafts]),
+        SmartMailbox::Sent => Some(&[MailboxRole::Sent]),
+        SmartMailbox::Archive => Some(&[MailboxRole::Archive, MailboxRole::All]),
+        SmartMailbox::Spam => Some(&[MailboxRole::Junk]),
+        SmartMailbox::Trash => Some(&[MailboxRole::Trash]),
+    }
+}
+
+/// The current time as Unix seconds (zero if the clock is before 1970).
+fn unix_now() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)
+}
+
+/// The error for Google sign-in without a configured client.
+fn not_configured() -> KitteError {
+    KitteError::Invalid { message: "Sign in with Google is not set up in this build of Kitte.".to_string() }
+}
+
+/// Opens a URL in the user's default browser. Called on a background thread.
+#[uniffi::export(callback_interface)]
+pub trait UrlOpener: Send + Sync {
+    /// Open `url` in the default browser.
+    fn open_url(&self, url: String);
+}
+
+/// Receives background changes from the core. Called on a background thread.
+#[uniffi::export(callback_interface)]
+pub trait CoreObserver: Send + Sync {
+    /// Something changed; see [`CoreEvent`].
+    fn on_event(&self, event: CoreEvent);
+}
+
+/// Cut a text the app draws into matched and unmatched pieces.
+///
+/// Inputs: the text as shown (a subject, a sender name, a preview, a file
+/// name) and the matching list of the search's [`SearchHighlight`]. A word is
+/// matched whole, whatever its case or accents. Returns the pieces in order,
+/// the text unchanged when joined; empty when nothing matches, so the caller
+/// draws the plain text.
+#[uniffi::export]
+pub fn highlight_text(text: String, terms: Vec<String>) -> Vec<SnippetPart> {
+    kitte_core::mark_text(&text, &terms).into_iter().map(|f| SnippetPart { text: f.text, highlighted: f.hl }).collect()
+}
+
+/// Guess the servers for an e-mail address, for the user to confirm.
+///
+/// Known providers (Gmail, Fastmail, iCloud, Outlook, Yahoo, Yandex, Mail.ru)
+/// get their published hosts; other domains get `imap.<domain>` and
+/// `smtp.<domain>`.
+#[uniffi::export]
+pub fn guess_servers(email: String) -> ServerInfo {
+    server_info(kitte_sync::guess_servers(&email))
+}
+
+/// The servers of an account that signs in with Google: Gmail's hosts,
+/// whatever the address's domain (Google Workspace accounts included).
+#[uniffi::export]
+pub fn google_servers() -> ServerInfo {
+    server_info(kitte_sync::google_servers())
+}
+
+/// Convert server settings for the bridge.
+fn server_info(settings: kitte_sync::ServerSettings) -> ServerInfo {
+    ServerInfo {
+        imap_host: settings.imap.host,
+        imap_port: settings.imap.port,
+        smtp_host: settings.smtp.host,
+        smtp_port: settings.smtp.port,
+    }
+}
+
+/// How a running live-update task is told what to do.
+#[derive(Clone)]
+struct PushSignals {
+    /// Ends the task.
+    stop: Arc<Notify>,
+    /// Makes it check for mail now: reconnect at once, or sync the inbox again.
+    refresh: Arc<Notify>,
+}
+
+/// Lock a mutex, recovering the data if another thread panicked while holding it.
+fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// Result alias for bridge methods.
+type Result<T> = std::result::Result<T, KitteError>;
+
+/// The Kitte core, as the app sees it.
+#[derive(uniffi::Object)]
+pub struct Kitte {
+    /// The core, shared with the live-update tasks.
+    core: Arc<Core>,
+    /// Who to tell about background changes.
+    observer: Arc<Mutex<Option<Arc<dyn CoreObserver>>>>,
+    /// Signals of the running live-update tasks, by account id.
+    pushes: Mutex<HashMap<i64, PushSignals>>,
+    /// Access-token sources for Google accounts, by refresh token (memory only).
+    google_tokens: Mutex<HashMap<String, Arc<dyn CredentialSource>>>,
+    /// The data directory, for diagnostics.
+    data_dir: PathBuf,
+    /// Runtime that drives network work during [`Kitte::sync`].
+    runtime: tokio::runtime::Runtime,
+    /// Sender logo lookups and their cache policy.
+    logos: logos::SenderLogos,
+    /// Checks of the downloaded tracker list.
+    trackers: trackers::TrackerRefresher,
+}
+
+#[uniffi::export]
+impl Kitte {
+    /// Open the core in a data directory, creating it as needed.
+    ///
+    /// Inputs: the directory and whether to load the embedding model for
+    /// semantic search (slower to open; downloads the model on first use).
+    /// Returns the core or a storage error.
+    #[uniffi::constructor]
+    pub fn open(data_dir: String, semantic: bool) -> Result<Arc<Self>> {
+        let dir = Path::new(&data_dir);
+        let core = if semantic {
+            // The model is loaded when text is first embedded: by a search
+            // once the mailbox has vectors, or by background embedding.
+            let embedder = FastEmbedder::lazy(&dir.join(MODELS_DIR), embedding_options());
+            Core::open_with_embedder(dir, Box::new(embedder))?
+        } else {
+            Core::open(dir)?
+        };
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .map_err(|e| KitteError::Storage { message: format!("could not start the network runtime: {e}") })?;
+        let core = Arc::new(core);
+        recount_in_background(Arc::clone(&core));
+        compress_in_background(Arc::clone(&core));
+        Ok(Arc::new(Self {
+            core,
+            observer: Arc::new(Mutex::new(None)),
+            pushes: Mutex::new(HashMap::new()),
+            google_tokens: Mutex::new(HashMap::new()),
+            data_dir: dir.to_path_buf(),
+            runtime,
+            logos: logos::sender_logos(),
+            trackers: trackers::tracker_refresher(),
+        }))
+    }
+
+    /// The data directory this core was opened with.
+    pub fn data_dir(&self) -> String {
+        self.data_dir.to_string_lossy().into_owned()
+    }
+
+    /// Add an account, or update the name and servers of an existing one.
+    ///
+    /// Inputs: the e-mail address, the user name to sign in with (empty or
+    /// equal to the address when the address is the user name), the display
+    /// name, the servers and how the account signs in. No secret is stored here:
+    /// the app keeps the password or refresh token in the Keychain. Returns
+    /// the account id.
+    pub fn add_account(
+        &self,
+        email: String,
+        username: String,
+        display_name: String,
+        servers: ServerInfo,
+        auth: AuthMethod,
+    ) -> Result<i64> {
+        let store = self.core.store();
+        let id = store.add_account(email.trim(), display_name.trim())?;
+        store.set_username(id, Some(&username))?;
+        store.set_account_auth(id, auth.into())?;
+        store.set_imap_server(id, servers.imap_host.trim(), servers.imap_port)?;
+        store.set_smtp_server(id, servers.smtp_host.trim(), servers.smtp_port)?;
+        Ok(id.0)
+    }
+
+    /// Check that servers accept a user name and its secret (a password, or
+    /// for Google a refresh token from [`Kitte::sign_in_with_google`]),
+    /// without storing anything.
+    ///
+    /// Logs in to IMAP and SMTP and out again. Returns a `Login` error for
+    /// refused credentials and a `Network` error when a server cannot be reached.
+    pub fn check_login(&self, servers: ServerInfo, username: String, secret: String, auth: AuthMethod) -> Result<()> {
+        let settings = ServerSettings {
+            imap: ImapServer { host: servers.imap_host.trim().to_string(), port: servers.imap_port },
+            smtp: SmtpServer { host: servers.smtp_host.trim().to_string(), port: servers.smtp_port },
+        };
+        // For Google the secret is a refresh token: trade it for an access token first.
+        let credential = self.credential_source(auth, secret)?.credential()?;
+        Ok(self.runtime.block_on(kitte_sync::check_login(&settings, username.trim(), &credential))?)
+    }
+
+    /// Whether "Sign in with Google" can be offered: a Google OAuth client is configured.
+    pub fn google_sign_in_available(&self) -> bool {
+        self.google_client().is_some()
+    }
+
+    /// Sign in with Google in the user's browser.
+    ///
+    /// Inputs: the address to pre-fill on Google's page and an object that
+    /// opens a URL in the default browser. Blocks until the user finishes
+    /// (up to five minutes). The user types their password only on Google's
+    /// page; Kitte receives a refresh token, which the app must store in the
+    /// Keychain and pass as the secret to [`Kitte::check_login`],
+    /// [`Kitte::sync`] and [`Kitte::start_push`]. Returns an `Invalid` error
+    /// when no Google client is configured and a `Login` error when the user
+    /// cancels or Google refuses.
+    pub fn sign_in_with_google(&self, login_hint: String, opener: Box<dyn UrlOpener>) -> Result<String> {
+        let client = self.google_client().ok_or_else(not_configured)?;
+        let provider = OAuthProvider::google();
+        let tokens = self.runtime.block_on(kitte_sync::sign_in(&provider, &client, login_hint.trim(), |url| {
+            opener.open_url(url.to_string())
+        }))?;
+        Ok(tokens.refresh_token)
+    }
+
+    /// Set or clear who is told about background changes.
+    pub fn set_observer(&self, observer: Option<Box<dyn CoreObserver>>) {
+        *lock(&self.observer) = observer.map(Arc::from);
+    }
+
+    /// Keep an account's inbox live: new mail arrives within seconds (IMAP
+    /// IDLE) and is announced to the observer as [`CoreEvent::MailChanged`].
+    ///
+    /// Inputs: the account and its password. Returns at once; the connection
+    /// runs in the background and reconnects by itself. Starting it again for
+    /// the same account replaces the running one.
+    pub fn start_push(&self, account_id: i64, secret: String) -> Result<()> {
+        let account = self.core.store().account(AccountId(account_id))?;
+        let credentials = self.credential_source(account.auth.into(), secret)?;
+        let signals = PushSignals { stop: Arc::new(Notify::new()), refresh: Arc::new(Notify::new()) };
+        if let Some(previous) = lock(&self.pushes).insert(account_id, signals.clone()) {
+            previous.stop.notify_one();
+        }
+        let (core, observer) = (self.core.clone(), self.observer.clone());
+        let on_event = move |event: PushEvent| {
+            let event = match event {
+                PushEvent::Connected => CoreEvent::PushConnected { account_id },
+                PushEvent::Synced(report) => {
+                    if report.downloaded + report.linked + report.flag_changes + report.removed_copies == 0 {
+                        return;
+                    }
+                    // Make the new mail searchable before announcing it.
+                    while matches!(tokio::task::block_in_place(|| core.index_pending(INDEX_BATCH)), Ok(n) if n > 0) {}
+                    CoreEvent::MailChanged { account_id, new_messages: report.new_messages as u32 }
+                }
+                PushEvent::Disconnected { error, retry_in } => {
+                    CoreEvent::PushDisconnected { account_id, error, retry_in }
+                }
+                PushEvent::LoginFailed(error) => CoreEvent::PushLoginFailed { account_id, error },
+            };
+            let target = lock(&observer).clone();
+            if let Some(target) = target {
+                target.on_event(event);
+            }
+        };
+        self.runtime.spawn(kitte_sync::push_inbox(
+            self.core.clone(),
+            account,
+            credentials,
+            on_event,
+            signals.refresh,
+            signals.stop,
+        ));
+        Ok(())
+    }
+
+    /// Stop the live connection of an account, if one is running.
+    pub fn stop_push(&self, account_id: i64) {
+        if let Some(signals) = lock(&self.pushes).remove(&account_id) {
+            signals.stop.notify_one();
+        }
+    }
+
+    /// Make an account's live connection check for mail now ("Receive Mail").
+    ///
+    /// Input: the account. A connection waiting to reconnect tries at once
+    /// (and its waits start over at 5 seconds); a live one syncs the inbox
+    /// again without waiting for the server. Returns at once; the outcome
+    /// arrives as the usual events. Returns `false` when no live connection
+    /// runs for the account (never started, stopped, or ended by a refused
+    /// sign-in).
+    pub fn refresh_push(&self, account_id: i64) -> bool {
+        match lock(&self.pushes).get(&account_id) {
+            Some(signals) => {
+                signals.refresh.notify_one();
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// All accounts, in creation order.
+    pub fn accounts(&self) -> Result<Vec<AccountInfo>> {
+        let store = self.core.store();
+        let mut accounts = Vec::new();
+        for account in store.accounts()? {
+            let addresses = store.sender_addresses(account.id)?.into_iter().map(SenderAddressInfo::from).collect();
+            accounts.push(AccountInfo { addresses, ..AccountInfo::from(account) });
+        }
+        Ok(accounts)
+    }
+
+    /// Change an account's display name and signature.
+    ///
+    /// Inputs: the account, the name shown in the app and on sent mail, and
+    /// the signature in Markdown (either may be empty).
+    pub fn update_account(&self, account_id: i64, display_name: String, signature: String) -> Result<()> {
+        let store = self.core.store();
+        store.set_display_name(AccountId(account_id), display_name.trim())?;
+        store.set_signature(AccountId(account_id), &signature)?;
+        Ok(())
+    }
+
+    /// Remove an account from this device.
+    ///
+    /// Input: the account. Stops its live connection and deletes its local
+    /// mail, drafts and queued work; nothing changes on the server. The
+    /// caller removes the account's secret from the Keychain. Returns how
+    /// many messages were deleted locally.
+    pub fn remove_account(&self, account_id: i64) -> Result<u64> {
+        self.stop_push(account_id);
+        Ok(self.core.remove_account(AccountId(account_id))? as u64)
+    }
+
+    /// The servers configured for an account, for display (for example in
+    /// an error that names the host).
+    ///
+    /// Input: the account. Returns `None` when it has no IMAP server
+    /// configured; a missing SMTP server falls back to the IMAP host.
+    pub fn account_servers(&self, account_id: i64) -> Result<Option<ServerInfo>> {
+        let account = self.core.store().account(AccountId(account_id))?;
+        Ok(account.imap.map(|(imap_host, imap_port)| {
+            let (smtp_host, smtp_port) = account.smtp.unwrap_or_else(|| (imap_host.clone(), 465));
+            ServerInfo { imap_host, imap_port, smtp_host, smtp_port }
+        }))
+    }
+
+    /// Add an address (alias) the account can send from, or change the
+    /// display name of one it already has.
+    ///
+    /// Inputs: the account, the address and the name shown to recipients.
+    /// Returns false when the address is the account's own.
+    pub fn add_sender_address(&self, account_id: i64, email: String, display_name: String) -> Result<bool> {
+        Ok(self.core.store().add_sender_address(AccountId(account_id), &email, &display_name)?)
+    }
+
+    /// Remove an alias. The account's own address cannot be removed; if the
+    /// alias was the default, the account's own address becomes the default.
+    ///
+    /// Inputs: the account and the address. Returns whether an alias was removed.
+    pub fn remove_sender_address(&self, account_id: i64, email: String) -> Result<bool> {
+        Ok(self.core.store().remove_sender_address(AccountId(account_id), &email)?)
+    }
+
+    /// Choose the address new mail of an account is sent from.
+    ///
+    /// Inputs: the account and one of its sender addresses.
+    pub fn set_default_sender(&self, account_id: i64, email: String) -> Result<()> {
+        Ok(self.core.store().set_default_sender(AccountId(account_id), &email)?)
+    }
+
+    /// The mailboxes of an account with their counts, by name.
+    pub fn mailboxes(&self, account_id: i64) -> Result<Vec<MailboxInfo>> {
+        let store = self.core.store();
+        let mut out = Vec::new();
+        for mailbox in store.mailboxes(AccountId(account_id))? {
+            let (total, unread) = store.mailbox_counts(mailbox.id)?;
+            out.push(MailboxInfo::new(mailbox, total, unread));
+        }
+        Ok(out)
+    }
+
+    /// The smart mailboxes with their counts, in sidebar order.
+    pub fn smart_mailboxes(&self) -> Result<Vec<SmartMailboxInfo>> {
+        let store = self.core.store();
+        let mut out = Vec::new();
+        for kind in SMART_MAILBOXES {
+            let (total, unread) = match smart_roles(kind) {
+                Some(roles) => store.role_counts(roles)?,
+                None => store.flagged_counts(Flags::FLAGGED)?,
+            };
+            out.push(SmartMailboxInfo { kind, total, unread });
+        }
+        Ok(out)
+    }
+
+    /// One window of a smart mailbox's messages, newest first.
+    ///
+    /// Inputs: the smart mailbox, the number of rows to skip and the number
+    /// to return. Each row names the real mailbox to act on.
+    pub fn smart_messages(&self, kind: SmartMailbox, offset: u32, limit: u32) -> Result<Vec<MessageRow>> {
+        let store = self.core.store();
+        let rows = match smart_roles(kind) {
+            Some(roles) => store.list_roles(roles, offset as usize, limit as usize)?,
+            None => store.list_flagged(Flags::FLAGGED, offset as usize, limit as usize)?,
+        };
+        Ok(rows
+            .into_iter()
+            .map(|(row, mailbox)| MessageRow { mailbox_id: Some(mailbox.0), ..MessageRow::from(row) })
+            .collect())
+    }
+
+    /// One window of a mailbox's conversations, newest first: one row per
+    /// thread, showing its newest message and how many messages it stands for.
+    ///
+    /// Inputs: the mailbox, the number of rows to skip and the number to return.
+    pub fn mailbox_conversations(&self, mailbox_id: i64, offset: u32, limit: u32) -> Result<Vec<MessageRow>> {
+        self.conversations(Scope::Mailbox(MailboxId(mailbox_id)), offset, limit)
+    }
+
+    /// One window of the conversations of several mailboxes together, newest
+    /// first (a parent label that stands for the labels under it). A thread
+    /// with messages in more than one of them is one row.
+    ///
+    /// Inputs: the mailboxes, the number of rows to skip and the number to return.
+    pub fn mailboxes_conversations(&self, mailbox_ids: Vec<i64>, offset: u32, limit: u32) -> Result<Vec<MessageRow>> {
+        let ids: Vec<MailboxId> = mailbox_ids.into_iter().map(MailboxId).collect();
+        self.conversations(Scope::Mailboxes(&ids), offset, limit)
+    }
+
+    /// One window of a smart mailbox's conversations, newest first.
+    ///
+    /// Inputs: the smart mailbox, the number of rows to skip and the number to return.
+    pub fn smart_conversations(&self, kind: SmartMailbox, offset: u32, limit: u32) -> Result<Vec<MessageRow>> {
+        match smart_roles(kind) {
+            Some(roles) => self.conversations(Scope::Roles(roles), offset, limit),
+            None => self.conversations(Scope::Flagged(Flags::FLAGGED), offset, limit),
+        }
+    }
+
+    /// The messages of a conversation, oldest first.
+    ///
+    /// Inputs: the thread id from a row and that row's message id (the
+    /// message the conversation is opened from), if known. Messages in Trash
+    /// or Junk only, and drafts, are left out unless they share a mailbox
+    /// with the opened message. Each message names the mailbox to act on.
+    pub fn thread_messages(&self, thread_id: i64, opened_message: Option<u64>) -> Result<Vec<MessageRow>> {
+        let mut rows = Vec::new();
+        for message in self.core.store().thread_messages(ThreadId(thread_id), opened_message)? {
+            let mailbox_id = self.core.default_mailbox(message.doc_id)?.map(|m| m.0);
+            rows.push(MessageRow { mailbox_id, ..MessageRow::from(message) });
+        }
+        Ok(rows)
+    }
+
+    /// The highest message id stored so far; zero when the store is empty.
+    ///
+    /// Use it as the "seen up to here" mark for new-mail notifications:
+    /// whatever is stored later has a higher id, whatever its date.
+    pub fn latest_message_id(&self) -> Result<u64> {
+        Ok(self.core.store().latest_message_id()?)
+    }
+
+    /// Inbox messages of an account stored after a mark, most recently stored first.
+    ///
+    /// Inputs: the account, a mark from [`Kitte::latest_message_id`] and the
+    /// maximum number of rows. This is exactly the mail that arrived since
+    /// the mark was taken, for notifications.
+    pub fn inbox_messages_after(&self, account_id: i64, after_message_id: u64, limit: u32) -> Result<Vec<MessageRow>> {
+        let rows = self.core.store().inbox_messages_after(AccountId(account_id), after_message_id, limit as usize)?;
+        Ok(rows
+            .into_iter()
+            .map(|(row, mailbox)| MessageRow { mailbox_id: Some(mailbox.0), ..MessageRow::from(row) })
+            .collect())
+    }
+
+    /// One window of a mailbox's messages, newest first.
+    ///
+    /// Inputs: the mailbox, the number of rows to skip and the number to return.
+    pub fn messages(&self, mailbox_id: i64, offset: u32, limit: u32) -> Result<Vec<MessageRow>> {
+        let rows = self.core.store().list_mailbox(MailboxId(mailbox_id), offset as usize, limit as usize)?;
+        Ok(rows.into_iter().map(|row| MessageRow { mailbox_id: Some(mailbox_id), ..MessageRow::from(row) }).collect())
+    }
+
+    /// Search mail with Kitte's query language.
+    ///
+    /// Inputs: the query, the number of rows to skip and the number to return.
+    pub fn search(&self, query: String, offset: u32, limit: u32) -> Result<SearchResults> {
+        self.search_sorted(query, SearchSort::Relevance, 0, offset, limit)
+    }
+
+    /// Search with a chosen order.
+    ///
+    /// Inputs: the query, the order, the user's offset from UTC in seconds
+    /// (east positive; it decides what `after:today`, `before:yesterday` and
+    /// `after:7d` mean), the number of rows to skip and the number to return.
+    /// With a date order the result is one flat list that includes the
+    /// matches by meaning.
+    pub fn search_sorted(
+        &self,
+        query: String,
+        sort: SearchSort,
+        utc_offset_seconds: i32,
+        offset: u32,
+        limit: u32,
+    ) -> Result<SearchResults> {
+        let order = match sort {
+            SearchSort::Relevance => kitte_core::SortOrder::Relevance,
+            SearchSort::NewestFirst => kitte_core::SortOrder::Date,
+            SearchSort::OldestFirst => kitte_core::SortOrder::DateAscending,
+        };
+        let clock = kitte_core::DayClock { now: unix_now(), utc_offset: utc_offset_seconds };
+        let page = self.core.search_sorted(&query, order, clock, limit as usize, offset as usize)?;
+        let mut rows = Vec::with_capacity(page.rows.len());
+        for hit in page.rows {
+            let mailbox_id = self.core.default_mailbox(hit.summary.doc_id)?.map(|m| m.0);
+            rows.push(MessageRow { mailbox_id, ..MessageRow::from(hit) });
+        }
+        let corrections =
+            page.corrections.into_iter().map(|c| SearchCorrection { typed: c.typed, used: c.used }).collect();
+        Ok(SearchResults { total: page.total as u64, rows, corrections, highlight: page.highlight.into() })
+    }
+
+    /// Render a message body as a safe HTML document.
+    ///
+    /// Inputs: the message and whether the user asked to load its remote
+    /// images this once. They also load when the sender is always allowed;
+    /// known trackers and tracking pixels never do. Returns the document
+    /// and what was found, including the removed trackers' vendors and hosts.
+    pub fn render_message(&self, message_id: u64, allow_remote: bool) -> Result<RenderedBody> {
+        Ok(self.core.render_message(message_id, allow_remote)?.into())
+    }
+
+    /// [`Kitte::render_message`] with the words a search matched marked in
+    /// the body.
+    ///
+    /// Inputs: as [`Kitte::render_message`], plus the words to mark
+    /// ([`SearchHighlight::body`] of the search being browsed; empty marks
+    /// nothing). Each matched word is wrapped whole in
+    /// `<mark class="kitte-match">`, drawn by the document's base style with
+    /// the `--kitte-highlight-match` background. Returns the document and
+    /// what was found.
+    pub fn render_message_highlighted(
+        &self,
+        message_id: u64,
+        allow_remote: bool,
+        terms: Vec<String>,
+    ) -> Result<RenderedBody> {
+        Ok(self.core.render_message_marked(message_id, allow_remote, &terms)?.into())
+    }
+
+    /// How many messages are stored and how many still wait for the search
+    /// index. Unlike [`Kitte::storage_stats`] it reads no directories, so it
+    /// is cheap enough to call every few seconds during a sync. Returns the
+    /// counts or a storage error.
+    pub fn message_counts(&self) -> Result<MessageCounts> {
+        let (messages, unindexed) = self.core.store().message_counts()?;
+        Ok(MessageCounts { messages, unindexed })
+    }
+
+    /// How much mail is kept on this device: message counts and the size on
+    /// disk of the store and the search indexes, without the embedding model
+    /// and without the cached sender logos (which share the store's database
+    /// file; their image bytes are subtracted). Walks those directories, so
+    /// call it off the main thread. Returns the statistics or a storage error.
+    pub fn storage_stats(&self) -> Result<StorageStats> {
+        let (messages, unindexed) = self.core.store().message_counts()?;
+        // The mail itself: the store, the keyword index and the vectors. The
+        // downloaded embedding model is not mail and is left out.
+        let on_disk: u64 = MAIL_DIRS.iter().map(|name| directory_size(&self.data_dir.join(name))).sum();
+        let bytes = on_disk.saturating_sub(self.core.store().sender_logo_bytes()?);
+        Ok(StorageStats { messages, unindexed, bytes })
+    }
+
+    /// The senders whose remote content always loads, by address.
+    pub fn remote_senders(&self) -> Result<Vec<String>> {
+        Ok(self.core.store().remote_senders()?)
+    }
+
+    /// Always load remote content from a sender, or stop doing so.
+    ///
+    /// Inputs: the sender's address ([`RenderedBody::sender`]) and whether its
+    /// remote content should always load.
+    pub fn set_remote_sender(&self, address: String, always: bool) -> Result<()> {
+        Ok(self.core.set_remote_sender(&address, always)?)
+    }
+
+    /// Header details of a message: people, attachments, mailbox to act on.
+    pub fn message_details(&self, message_id: u64) -> Result<MessageDetailsInfo> {
+        Ok(self.core.message_details(message_id)?.into())
+    }
+
+    /// Fetch one attachment of a message, to open or save it.
+    ///
+    /// Inputs: the message and the attachment's position in
+    /// [`MessageDetailsInfo::attachments`]. Returns `None` when there is no
+    /// attachment at that position.
+    pub fn attachment(&self, message_id: u64, index: u32) -> Result<Option<AttachmentFile>> {
+        Ok(self.core.attachment(message_id, index as usize)?.map(|file| AttachmentFile {
+            filename: file.filename,
+            mime: file.mime,
+            data: file.data,
+        }))
+    }
+
+    /// Suggest recipients for the text typed in an address field.
+    ///
+    /// Inputs: the typed text and the maximum number of suggestions. People
+    /// written to often and recently come first.
+    pub fn suggest_recipients(&self, typed: String, limit: u32) -> Result<Vec<Person>> {
+        let suggestions = self.core.suggest_recipients(&typed, limit as usize)?;
+        Ok(suggestions.into_iter().map(|s| Person { name: s.name, email: s.email }).collect())
+    }
+
+    /// Prepare a reply: recipients, `Re:` subject and the quoted original.
+    ///
+    /// Inputs: the message and whether to reply to everyone. Returns a draft
+    /// to edit and pass to [`Kitte::send`].
+    pub fn reply_draft(&self, message_id: u64, reply_all: bool) -> Result<DraftInfo> {
+        Ok(draft_info(self.core.reply_draft(message_id, reply_all)?))
+    }
+
+    /// Prepare a forward of a message: no recipients, a `Fwd:` subject, two
+    /// empty lines of Markdown to type in, and the original as the draft's
+    /// quoted part ([`DraftInfo::quoted`]): a "Forwarded message" block and
+    /// the message as it is shown, HTML kept as HTML. Its regular attachments
+    /// and the inline images its HTML shows are attached again.
+    pub fn forward_draft(&self, message_id: u64) -> Result<DraftInfo> {
+        Ok(draft_info(self.core.forward_draft(message_id)?))
+    }
+
+    /// Render a draft's quoted original as a safe HTML document, to show it
+    /// while the draft is written.
+    ///
+    /// Inputs: the quoted HTML ([`QuotedOriginal::html`]) and the message
+    /// the draft forwards, if known. Inline images get the `kitte-cid:`
+    /// scheme; the app serves them from the draft's inline attachments.
+    /// Remote content is blocked unless that message's sender is always
+    /// allowed; trackers never load. The "Forwarded message" header block is
+    /// left out of the document. Returns the document, whether it needs the
+    /// light paper card in dark appearance, and the header's sender and date.
+    pub fn render_quoted(&self, html: String, forward_of: Option<u64>) -> Result<QuotedDocument> {
+        Ok(self.core.render_quoted(&html, forward_of)?.into())
+    }
+
+    /// Render a Markdown draft as a safe HTML document for the live preview.
+    pub fn preview_markdown(&self, markdown: String) -> String {
+        self.core.preview_markdown(&markdown)
+    }
+
+    /// Fetch an inline image for a `kitte-cid:` URL.
+    ///
+    /// Inputs: the message and the content id. Returns `None` if the message
+    /// has no such part.
+    pub fn inline_image(&self, message_id: u64, content_id: String) -> Result<Option<InlineImage>> {
+        Ok(self
+            .core
+            .inline_image(message_id, &content_id)?
+            .map(|part| InlineImage { mime: part.mime, data: part.data }))
+    }
+
+    /// Mark a message read or unread.
+    ///
+    /// Inputs: the mailbox being viewed, the message and the wanted state.
+    /// Returns the action id for [`Kitte::undo`], or `None` if nothing changed.
+    pub fn set_read(&self, mailbox_id: i64, message_id: u64, read: bool) -> Result<Option<i64>> {
+        self.flag(mailbox_id, message_id, Flags::SEEN, read)
+    }
+
+    /// Star or unstar a message.
+    ///
+    /// Inputs and return value as for [`Kitte::set_read`].
+    pub fn set_starred(&self, mailbox_id: i64, message_id: u64, starred: bool) -> Result<Option<i64>> {
+        self.flag(mailbox_id, message_id, Flags::FLAGGED, starred)
+    }
+
+    /// Archive a message. Returns the action id for [`Kitte::undo`].
+    pub fn archive(&self, mailbox_id: i64, message_id: u64) -> Result<i64> {
+        self.move_to(mailbox_id, message_id, MailboxRole::Archive)
+    }
+
+    /// Move a message to Trash. Returns the action id for [`Kitte::undo`].
+    pub fn trash(&self, mailbox_id: i64, message_id: u64) -> Result<i64> {
+        self.move_to(mailbox_id, message_id, MailboxRole::Trash)
+    }
+
+    /// Archive a whole conversation as seen in a mailbox.
+    ///
+    /// Returns one action id per message moved; undo them with [`Kitte::undo_all`].
+    pub fn archive_thread(&self, mailbox_id: i64, thread_id: i64) -> Result<Vec<i64>> {
+        self.move_thread(mailbox_id, thread_id, MailboxRole::Archive)
+    }
+
+    /// Move a whole conversation as seen in a mailbox to Trash.
+    ///
+    /// Returns one action id per message moved; undo them with [`Kitte::undo_all`].
+    pub fn trash_thread(&self, mailbox_id: i64, thread_id: i64) -> Result<Vec<i64>> {
+        self.move_thread(mailbox_id, thread_id, MailboxRole::Trash)
+    }
+
+    /// Move a whole conversation to another mailbox of the same account.
+    ///
+    /// Inputs: the mailbox being viewed, the thread and the destination
+    /// mailbox. Returns the action ids for [`Kitte::undo_all`]; empty when
+    /// the conversation is already there.
+    pub fn move_thread_to(&self, mailbox_id: i64, thread_id: i64, destination_id: i64) -> Result<Vec<i64>> {
+        let actions = self.core.move_thread_to(
+            MailboxId(mailbox_id),
+            ThreadId(thread_id),
+            MailboxId(destination_id),
+            DEFAULT_UNDO_WINDOW,
+        )?;
+        Ok(actions.into_iter().map(|a| a.0).collect())
+    }
+
+    /// Mark a whole conversation as seen in a mailbox read or unread.
+    ///
+    /// Returns the ids of the actions that changed something.
+    pub fn set_thread_read(&self, mailbox_id: i64, thread_id: i64, read: bool) -> Result<Vec<i64>> {
+        let none = Flags::default();
+        let (add, remove) = if read { (Flags::SEEN, none) } else { (none, Flags::SEEN) };
+        let actions =
+            self.core.set_thread_flags(MailboxId(mailbox_id), ThreadId(thread_id), add, remove, DEFAULT_UNDO_WINDOW)?;
+        Ok(actions.into_iter().map(|a| a.0).collect())
+    }
+
+    /// Undo several actions, newest first.
+    ///
+    /// Returns true only if every one of them could still be undone.
+    pub fn undo_all(&self, action_ids: Vec<i64>) -> Result<bool> {
+        let mut all = true;
+        for id in action_ids.into_iter().rev() {
+            all &= self.core.undo(ActionId(id))?;
+        }
+        Ok(all)
+    }
+
+    /// Undo an action that has not been sent to the server yet.
+    ///
+    /// Returns true when it was undone, false when it was already sent.
+    pub fn undo(&self, action_id: i64) -> Result<bool> {
+        Ok(self.core.undo(ActionId(action_id))?)
+    }
+
+    /// Save a draft so it survives closing the window or the app.
+    ///
+    /// Inputs: the id returned by an earlier save of the same draft (or
+    /// `None` the first time) and the draft. Returns the draft id.
+    pub fn save_draft(&self, draft_id: Option<i64>, draft: DraftInfo) -> Result<i64> {
+        let content = DraftContent {
+            account: AccountId(draft.account_id),
+            from: draft.from_address,
+            to: draft.to,
+            cc: draft.cc,
+            bcc: draft.bcc,
+            subject: draft.subject,
+            markdown: draft.markdown,
+            in_reply_to: draft.in_reply_to,
+            quoted: draft.quoted.map(Into::into),
+            attachments: draft
+                .attachments
+                .into_iter()
+                .map(|f| DraftAttachment { filename: f.filename, mime: f.mime, inline_cid: f.inline_cid, data: f.data })
+                .collect(),
+        };
+        Ok(self.core.store().save_draft(draft_id.map(DraftId), &content, unix_now())?.0)
+    }
+
+    /// Saved drafts, most recently edited first.
+    pub fn drafts(&self) -> Result<Vec<DraftEntry>> {
+        let drafts = self.core.store().drafts()?;
+        Ok(drafts
+            .into_iter()
+            .map(|d| DraftEntry {
+                id: d.id.0,
+                account_id: d.account.0,
+                to: d.to,
+                subject: d.subject,
+                preview: d.preview,
+                updated_at: d.updated_at,
+                in_reply_to: d.in_reply_to,
+                reply_thread_id: d.reply_thread,
+                forward_of: d.forward_of,
+                forward_thread_id: d.forward_thread,
+            })
+            .collect())
+    }
+
+    /// The saved draft to open for a message that sits in a Drafts mailbox.
+    ///
+    /// Input: the message (a row of a list or thread). A draft written in
+    /// Kitte gives its saved draft; a draft written in another mail client
+    /// is first turned into a saved draft (its text becomes the Markdown
+    /// body). Returns the draft id for [`Kitte::load_draft`], or `None` when
+    /// the message is not a draft.
+    pub fn draft_for_message(&self, message_id: u64) -> Result<Option<i64>> {
+        Ok(self.core.edit_draft_message(message_id)?.map(|id| id.0))
+    }
+
+    /// Load a saved draft to continue editing it.
+    pub fn load_draft(&self, draft_id: i64) -> Result<DraftInfo> {
+        let d = self.core.store().draft(DraftId(draft_id))?;
+        Ok(DraftInfo {
+            account_id: d.account.0,
+            from_address: d.from,
+            to: d.to,
+            cc: d.cc,
+            bcc: d.bcc,
+            subject: d.subject,
+            markdown: d.markdown,
+            in_reply_to: d.in_reply_to,
+            forward_of: self.saved_forward_of(draft_id)?,
+            attachments: d
+                .attachments
+                .into_iter()
+                .map(|a| DraftFile { filename: a.filename, mime: a.mime, data: a.data, inline_cid: a.inline_cid })
+                .collect(),
+            quoted: d.quoted.map(Into::into),
+        })
+    }
+
+    /// Link a saved forward draft to the message it was started from, so it
+    /// is found again on that conversation; `None` clears the link.
+    ///
+    /// Inputs: the draft id and the message id. Fails when the draft does
+    /// not exist.
+    pub fn set_draft_forward_of(&self, draft_id: i64, message_id: Option<u64>) -> Result<()> {
+        Ok(self.core.store().set_draft_forward_of(DraftId(draft_id), message_id)?)
+    }
+
+    /// Delete a saved draft. Returns true if it existed.
+    pub fn delete_draft(&self, draft_id: i64) -> Result<bool> {
+        Ok(self.core.store().delete_draft(DraftId(draft_id))?)
+    }
+
+    /// Queue a message for sending. Returns the outbox id for [`Kitte::cancel_send`].
+    ///
+    /// Inputs: the draft, its draft id if it was saved, and how many seconds
+    /// the message waits in the outbox before it may be sent (the undo-send
+    /// delay; 0 sends at the next delivery). The saved draft is deleted once
+    /// the message is queued. If the send is undone with
+    /// [`Kitte::cancel_send`], save the draft again.
+    pub fn send(&self, draft: DraftInfo, saved_draft_id: Option<i64>, undo_seconds: u32) -> Result<i64> {
+        let addresses =
+            |list: Vec<String>| list.into_iter().map(|email| Address { name: None, email: Some(email) }).collect();
+        let forward_of = match (draft.forward_of, saved_draft_id) {
+            (Some(source), _) => Some(source),
+            (None, Some(id)) => self.saved_forward_of(id)?,
+            (None, None) => None,
+        };
+        let draft = Draft {
+            account: AccountId(draft.account_id),
+            from: draft.from_address,
+            to: addresses(draft.to),
+            cc: addresses(draft.cc),
+            bcc: addresses(draft.bcc),
+            subject: draft.subject,
+            markdown: draft.markdown,
+            in_reply_to: draft.in_reply_to,
+            forward_of,
+            quoted: draft.quoted.map(Into::into),
+            attachments: draft
+                .attachments
+                .into_iter()
+                .map(|f| OutgoingAttachment {
+                    filename: f.filename,
+                    mime: f.mime,
+                    data: f.data,
+                    inline_cid: f.inline_cid,
+                })
+                .collect(),
+        };
+        let outbox_id = self.core.send(&draft, Duration::from_secs(u64::from(undo_seconds)))?.0;
+        if let Some(id) = saved_draft_id {
+            self.core.store().delete_draft(DraftId(id))?;
+        }
+        Ok(outbox_id)
+    }
+
+    /// Take a message back out of the outbox. Returns false if it was already sent.
+    pub fn cancel_send(&self, outbox_id: i64) -> Result<bool> {
+        Ok(self.core.cancel_send(OutboxId(outbox_id))?)
+    }
+
+    /// Everything still waiting to go out, across accounts, newest first:
+    /// queued and failed messages.
+    pub fn waiting_outbox(&self) -> Result<Vec<OutboxEntry>> {
+        Ok(self.core.store().waiting_outgoing()?.into_iter().map(OutboxEntry::from).collect())
+    }
+
+    /// The replies and forwards of a conversation still waiting to go out
+    /// (queued or failed), oldest first, for its "Outgoing message" rows.
+    ///
+    /// Input: the thread id from a row. Messages the server has accepted are
+    /// not listed: they are in [`Kitte::thread_messages`] (filed in Sent locally).
+    pub fn thread_outgoing(&self, thread_id: i64) -> Result<Vec<OutboxEntry>> {
+        let items = self.core.store().outgoing_in_thread(ThreadId(thread_id))?;
+        Ok(items.into_iter().map(OutboxEntry::from).collect())
+    }
+
+    /// The conversation a waiting outgoing message belongs to.
+    ///
+    /// Input: the outbox id. Returns the thread id, or `None` for mail that
+    /// starts a conversation or an entry that is gone.
+    pub fn outgoing_thread(&self, outbox_id: i64) -> Result<Option<i64>> {
+        Ok(self.core.store().outgoing_thread(OutboxId(outbox_id))?.map(|t| t.0))
+    }
+
+    /// A waiting outgoing message as it will be sent, for the Outbox reading
+    /// pane. Returns `None` when it is gone (sent or cancelled).
+    pub fn outgoing_message(&self, outbox_id: i64) -> Result<Option<OutgoingMessage>> {
+        Ok(self.core.outgoing_view(OutboxId(outbox_id))?.map(|view| OutgoingMessage {
+            quoted_needs_light_paper: view.quoted.as_ref().is_some_and(|quoted| match quoted.dark_mode {
+                kitte_core::DarkModeBody::FollowsApp => false,
+                kitte_core::DarkModeBody::LightPaper => true,
+            }),
+            quoted_sender: view.quoted.as_ref().map(|quoted| quoted.sender.clone()).unwrap_or_default(),
+            quoted_date: view.quoted.as_ref().and_then(|quoted| quoted.date),
+            quoted_document: view.quoted.map(|quoted| quoted.document),
+            document: view.document,
+            to: view.to.into_iter().map(Person::from).collect(),
+            cc: view.cc.into_iter().map(Person::from).collect(),
+            bcc: view.bcc,
+            attachments: view
+                .attachments
+                .into_iter()
+                .map(|a| AttachmentInfo { filename: a.filename.unwrap_or_default(), mime: a.mime, size: a.size })
+                .collect(),
+        }))
+    }
+
+    /// An inline image of a waiting outgoing message, for the web view.
+    pub fn outgoing_inline_image(&self, outbox_id: i64, content_id: String) -> Result<Option<InlineImage>> {
+        Ok(self
+            .core
+            .outgoing_inline_image(OutboxId(outbox_id), &content_id)?
+            .map(|part| InlineImage { mime: part.mime, data: part.data }))
+    }
+
+    /// One regular attachment of a waiting outgoing message, to open or save.
+    pub fn outgoing_attachment(&self, outbox_id: i64, index: u32) -> Result<Option<AttachmentFile>> {
+        Ok(self.core.outgoing_attachment(OutboxId(outbox_id), index as usize)?.map(|file| AttachmentFile {
+            filename: file.filename,
+            mime: file.mime,
+            data: file.data,
+        }))
+    }
+
+    /// Make a waiting message due at once and clear a permanent failure, so
+    /// the next [`Kitte::deliver`] tries it again (the Outbox "Retry").
+    /// Returns false when it is no longer waiting.
+    pub fn retry_send(&self, outbox_id: i64) -> Result<bool> {
+        Ok(self.core.store().retry_outgoing(OutboxId(outbox_id))?)
+    }
+
+    /// Take a waiting message out of the outbox and turn it back into a saved
+    /// draft (the Outbox "Edit", and "Cancel", which moves it to Drafts).
+    /// Returns the draft id for [`Kitte::load_draft`], or `None` when the
+    /// message has already been sent or cancelled.
+    pub fn outgoing_to_draft(&self, outbox_id: i64) -> Result<Option<i64>> {
+        Ok(self.core.outgoing_to_draft(OutboxId(outbox_id))?.map(|id| id.0))
+    }
+
+    /// The outbox of an account, oldest first.
+    pub fn outbox(&self, account_id: i64) -> Result<Vec<OutboxEntry>> {
+        Ok(self.core.store().outbox(AccountId(account_id))?.into_iter().map(OutboxEntry::from).collect())
+    }
+
+    /// Run one sync round for an account: send due mail, replay queued
+    /// actions, download changes, and index what arrived. While it runs, the
+    /// observer receives [`CoreEvent::SyncProgress`] after every batch.
+    ///
+    /// Inputs: the account and its secret from the Keychain: the password, or
+    /// for a Google account the refresh token (the core never stores either). Blocks until the round is done.
+    pub fn sync(&self, account_id: i64, secret: String) -> Result<SyncSummary> {
+        let account = self.core.store().account(AccountId(account_id))?;
+        let credentials = self.credential_source(account.auth.into(), secret)?;
+        // Index each batch as it lands and tell the app, so mail shows up and
+        // is searchable while a long first sync is still running.
+        let indexed_during = std::sync::atomic::AtomicUsize::new(0);
+        let on_progress = |progress: &kitte_sync::SyncProgress| {
+            while let Ok(n) = tokio::task::block_in_place(|| self.core.index_pending(INDEX_BATCH)) {
+                if n == 0 {
+                    break;
+                }
+                indexed_during.fetch_add(n, std::sync::atomic::Ordering::Relaxed);
+            }
+            let target = lock(&self.observer).clone();
+            if let Some(target) = target {
+                target.on_event(CoreEvent::SyncProgress {
+                    account_id,
+                    mailbox: progress.mailbox.clone(),
+                    done: progress.done,
+                    total: progress.total,
+                });
+            }
+        };
+        let report = self.runtime.block_on(kitte_sync::run_account_with(
+            &self.core,
+            &account,
+            credentials.as_ref(),
+            &on_progress,
+        ))?;
+        let mut indexed = indexed_during.load(std::sync::atomic::Ordering::Relaxed);
+        loop {
+            let n = self.core.index_pending(INDEX_BATCH)?;
+            if n == 0 {
+                break;
+            }
+            indexed += n;
+        }
+        Ok(SyncSummary {
+            sent: report.sent.sent as u32,
+            send_failures: report.sent.failed as u32,
+            new_messages: report.sync.new_messages as u32,
+            actions_applied: report.sync.actions_applied as u32,
+            actions_rejected: report.sync.actions_rejected as u32,
+            indexed: indexed as u32,
+        })
+    }
+
+    /// Send an account's due mail and apply its due actions (archive,
+    /// trash, flags) on the server now, without syncing any mailbox.
+    ///
+    /// A sync round does both only when it starts, so during a long round
+    /// the app calls this to keep sending and archiving prompt: a few
+    /// seconds after a message or an action is queued (their undo delay) and
+    /// on its regular schedule. It is safe to call while a round of the same
+    /// account is running. Inputs: the account and its secret. Blocks on the
+    /// network; call it off the main thread. Returns what was done.
+    pub fn deliver(&self, account_id: i64, secret: String) -> Result<DeliverySummary> {
+        let account = self.core.store().account(AccountId(account_id))?;
+        let credentials = self.credential_source(account.auth.into(), secret)?;
+        let report = self.runtime.block_on(kitte_sync::deliver_account(&self.core, &account, credentials.as_ref()))?;
+        Ok(DeliverySummary {
+            sent: report.sent.sent as u32,
+            send_failures: report.sent.failed as u32,
+            actions_applied: report.actions.applied as u32,
+            actions_rejected: report.actions.rejected as u32,
+        })
+    }
+
+    /// Embed a few of the newest indexed messages that have no vectors yet,
+    /// for search by meaning.
+    ///
+    /// Input: the most messages to embed in this call. Call it repeatedly
+    /// from a low-priority background thread, never the main thread: the
+    /// first call that has work loads the embedding model (downloading it
+    /// the first time), and each message takes about 50 ms of one core. The
+    /// model runs on the calling thread, so the thread's priority is the
+    /// work's priority. Vectors are saved before the call returns, so the
+    /// work continues where it stopped after a restart, and a search that
+    /// starts meanwhile goes first. Returns what was embedded and what is
+    /// left; all zeros when semantic search is off.
+    pub fn embed_step(&self, max_messages: u32) -> Result<EmbedProgress> {
+        let step = self.core.embed_step(max_messages as usize)?;
+        Ok(EmbedProgress { embedded: step.embedded, remaining: step.remaining, indexed: step.indexed })
+    }
+}
+
+impl Kitte {
+    /// The message a saved draft forwards, if it is a forward started from one.
+    ///
+    /// Input: the draft id. Returns the message id, or `None` (also for an unknown draft).
+    fn saved_forward_of(&self, draft_id: i64) -> Result<Option<u64>> {
+        let drafts = self.core.store().drafts()?;
+        Ok(drafts.into_iter().find(|d| d.id == DraftId(draft_id)).and_then(|d| d.forward_of))
+    }
+
+    /// List conversations in a scope as rows.
+    ///
+    /// Inputs: the scope, the offset and the limit. Returns one row per thread.
+    fn conversations(&self, scope: Scope<'_>, offset: u32, limit: u32) -> Result<Vec<MessageRow>> {
+        let rows = self.core.store().list_conversations(scope, offset as usize, limit as usize)?;
+        Ok(rows
+            .into_iter()
+            .map(|c| MessageRow { mailbox_id: Some(c.mailbox.0), thread_count: c.count, ..MessageRow::from(c.newest) })
+            .collect())
+    }
+
+    /// Move a conversation's messages in a mailbox to the mailbox with a role.
+    ///
+    /// Inputs: the mailbox, the thread and the role. Returns the action ids.
+    fn move_thread(&self, mailbox_id: i64, thread_id: i64, role: MailboxRole) -> Result<Vec<i64>> {
+        let actions =
+            self.core.move_thread_to_role(MailboxId(mailbox_id), ThreadId(thread_id), role, DEFAULT_UNDO_WINDOW)?;
+        Ok(actions.into_iter().map(|a| a.0).collect())
+    }
+
+    /// The Google OAuth client, if one is configured (see [`OAuthClient::google`]).
+    fn google_client(&self) -> Option<OAuthClient> {
+        OAuthClient::google(&self.data_dir)
+    }
+
+    /// Where connections for an account get their credential.
+    ///
+    /// Inputs: how the account signs in and its secret from the Keychain (a
+    /// password, or a Google refresh token). Returns a fixed password, or a
+    /// source that trades the refresh token for access tokens and caches
+    /// them; an `Invalid` error when Google sign-in is not configured.
+    fn credential_source(&self, auth: AuthMethod, secret: String) -> Result<Arc<dyn CredentialSource>> {
+        match auth {
+            AuthMethod::Password => Ok(Arc::new(Credential::Password(secret))),
+            AuthMethod::Google => {
+                let client = self.google_client().ok_or_else(not_configured)?;
+                let mut cache = lock(&self.google_tokens);
+                // One cached source per refresh token, so access tokens are reused across calls.
+                if let Some(source) = cache.get(&secret) {
+                    return Ok(source.clone());
+                }
+                let source: Arc<dyn CredentialSource> =
+                    Arc::new(OAuthCredentials::new(OAuthProvider::google(), client, secret.clone()));
+                cache.clear();
+                cache.insert(secret, source.clone());
+                Ok(source)
+            }
+        }
+    }
+
+    /// Set or clear one flag on a message.
+    ///
+    /// Inputs: the mailbox, the message, the flag and whether to set it.
+    /// Returns the action id, or `None` if nothing changed.
+    fn flag(&self, mailbox_id: i64, message_id: u64, flag: Flags, on: bool) -> Result<Option<i64>> {
+        let none = Flags::default();
+        let (add, remove) = if on { (flag, none) } else { (none, flag) };
+        let action = self.core.set_flags(MailboxId(mailbox_id), message_id, add, remove, DEFAULT_UNDO_WINDOW)?;
+        Ok(action.map(|id| id.0))
+    }
+
+    /// Move a message to the mailbox with a role.
+    ///
+    /// Inputs: the mailbox, the message and the role. Returns the action id.
+    fn move_to(&self, mailbox_id: i64, message_id: u64, role: MailboxRole) -> Result<i64> {
+        Ok(self.core.move_to_role(MailboxId(mailbox_id), message_id, role, DEFAULT_UNDO_WINDOW)?.0)
+    }
+}
+
+/// The total size of the files under a directory, in bytes.
+///
+/// Input: the directory. Entries that cannot be read (for example a file
+/// deleted meanwhile) count as zero; symbolic links are not followed.
+fn directory_size(dir: &Path) -> u64 {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return 0;
+    };
+    entries
+        .flatten()
+        .map(|entry| match entry.file_type() {
+            Ok(kind) if kind.is_dir() => directory_size(&entry.path()),
+            Ok(kind) if kind.is_file() => entry.metadata().map_or(0, |meta| meta.len()),
+            Ok(_) | Err(_) => 0,
+        })
+        .sum()
+}
+
+/// Files converted per step of the background compression pass.
+const COMPRESSION_BATCH: usize = 50;
+
+/// Check the sidebar's counters against the stored mail once, on a
+/// background thread, and repair them where they differ.
+///
+/// Input: the core. The counters follow the mail by themselves; this launch
+/// check is the safety net (see `Store::recount_counts`). A repair or a
+/// failure is logged; the counters stay usable either way.
+fn recount_in_background(core: Arc<Core>) {
+    let spawned = std::thread::Builder::new().name("kitte-recount".to_string()).spawn(move || {
+        match core.store().recount_counts() {
+            Ok(0) => {}
+            Ok(fixed) => tracing::warn!("sidebar counters were off: repaired {fixed} rows"),
+            Err(error) => tracing::warn!("checking the sidebar counters failed: {error}"),
+        }
+    });
+    if let Err(error) = spawned {
+        tracing::warn!("could not start checking the sidebar counters: {error}");
+    }
+}
+
+/// Compress raw message files stored before compression, on a background thread.
+///
+/// Input: the core. Works through the store in small batches with a short
+/// pause between them, so reading mail and syncing are not held up, and
+/// stops when nothing plain is left or on the first error (the next launch
+/// continues; every file is readable in either form meanwhile).
+fn compress_in_background(core: Arc<Core>) {
+    let spawned = std::thread::Builder::new().name("kitte-compress".to_string()).spawn(move || loop {
+        match core.store().compress_stored_messages(COMPRESSION_BATCH) {
+            Ok(pass) if pass.more => std::thread::sleep(Duration::from_millis(20)),
+            Ok(_) => return,
+            Err(error) => {
+                tracing::warn!("compressing stored messages stopped: {error}");
+                return;
+            }
+        }
+    });
+    if let Err(error) = spawned {
+        tracing::warn!("could not start compressing stored messages: {error}");
+    }
+}
+
+/// Convert a core draft for the bridge.
+///
+/// Input: the draft. Addresses without an e-mail part are dropped.
+fn draft_info(draft: kitte_core::Draft) -> DraftInfo {
+    let emails = |list: Vec<Address>| list.into_iter().filter_map(|a| a.email).collect();
+    DraftInfo {
+        account_id: draft.account.0,
+        from_address: draft.from,
+        to: emails(draft.to),
+        cc: emails(draft.cc),
+        bcc: emails(draft.bcc),
+        subject: draft.subject,
+        markdown: draft.markdown,
+        in_reply_to: draft.in_reply_to,
+        forward_of: draft.forward_of,
+        attachments: draft
+            .attachments
+            .into_iter()
+            .map(|file| DraftFile {
+                filename: file.filename,
+                mime: file.mime,
+                data: file.data,
+                inline_cid: file.inline_cid,
+            })
+            .collect(),
+        quoted: draft.quoted.map(Into::into),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use kitte_store::Location;
+
+    /// The real embedding model, end to end: opening does not load it, a
+    /// search without vectors does not either, background steps embed the
+    /// mail, and a search then finds a message by meaning alone.
+    ///
+    /// Needs the downloaded model: run with `KITTE_TEST_MODELS=<a data
+    /// directory's models folder> cargo test -p kitte-ffi --release
+    /// real_model -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn real_model_embeds_in_steps_and_finds_by_meaning() {
+        let models = std::env::var("KITTE_TEST_MODELS").expect("set KITTE_TEST_MODELS to a models directory");
+        let dir = tempfile::tempdir().unwrap();
+        std::os::unix::fs::symlink(&models, dir.path().join(MODELS_DIR)).unwrap();
+        let opened = std::time::Instant::now();
+        let kitte = Kitte::open(dir.path().to_string_lossy().into_owned(), true).unwrap();
+        println!("opened in {:?}", opened.elapsed());
+        let store = kitte.core.store();
+        let account = store.add_account("me@example.com", "Me").unwrap();
+        let inbox = store.upsert_mailbox(account, "INBOX", Some(MailboxRole::Inbox)).unwrap();
+        let mut bodies: Vec<(String, String)> = (0..39)
+            .map(|i| (format!("Weekly report {i}"), format!("The sales figures for week {i} are attached. Regards.")))
+            .collect();
+        bodies.push((
+            "Your trip".into(),
+            "Your flight from Amsterdam to Tbilisi departs on Tuesday at 07:45. Check in online.".into(),
+        ));
+        for (uid, (subject, body)) in bodies.iter().enumerate() {
+            let raw = format!("Message-ID: <{uid}@x>\r\nFrom: a@example.com\r\nSubject: {subject}\r\n\r\n{body}\r\n");
+            let location = Location { mailbox: inbox, uid: uid as u32 + 1, flags: Flags::default(), modseq: None };
+            kitte.core.ingest(&location, raw.as_bytes()).unwrap();
+        }
+        while kitte.core.index_pending(100).unwrap() > 0 {}
+
+        let query = "plane ticket booking";
+        let searched = std::time::Instant::now();
+        let before = kitte.search(query.into(), 0, 10).unwrap();
+        println!("search without vectors: {:?}, {} rows", searched.elapsed(), before.rows.len());
+        assert!(before.rows.is_empty(), "no keyword matches and no vectors yet");
+
+        assert_eq!(kitte.embed_step(0).unwrap(), EmbedProgress { embedded: 0, remaining: 40, indexed: 40 });
+        let started = std::time::Instant::now();
+        let first = kitte.embed_step(16).unwrap();
+        println!("first step (loads the model): {:?}", started.elapsed());
+        assert_eq!(first, EmbedProgress { embedded: 16, remaining: 24, indexed: 40 });
+        let started = std::time::Instant::now();
+        let mut left = first.remaining;
+        while left > 0 {
+            left = kitte.embed_step(16).unwrap().remaining;
+        }
+        println!("24 more messages: {:?}", started.elapsed());
+
+        let searched = std::time::Instant::now();
+        let after = kitte.search(query.into(), 0, 10).unwrap();
+        println!("search with vectors: {:?}", searched.elapsed());
+        assert_eq!(after.rows.first().map(|row| row.subject.as_str()), Some("Your trip"));
+        assert!(after.rows[0].meaning_only);
+    }
+
+    #[test]
+    fn highlight_words_and_marked_bodies_cross_the_bridge() {
+        let dir = tempfile::tempdir().unwrap();
+        let kitte = Kitte::open(dir.path().to_string_lossy().into_owned(), false).unwrap();
+        let store = kitte.core.store();
+        let account = store.add_account("me@example.com", "Me").unwrap();
+        let inbox = store.upsert_mailbox(account, "INBOX", Some(MailboxRole::Inbox)).unwrap();
+        let raw = b"Message-ID: <1@x>\r\nFrom: Anna <anna@example.com>\r\nSubject: Invoices\r\n\r\nPlease pay the invoice.\r\n";
+        kitte.core.ingest(&Location { mailbox: inbox, uid: 1, flags: Flags::default(), modseq: None }, raw).unwrap();
+        while kitte.core.index_pending(10).unwrap() > 0 {}
+
+        let found = kitte.search("invoce from:anna".into(), 0, 10).unwrap();
+        assert!(found.highlight.subject.contains(&"invoices".to_string()));
+        assert!(found.highlight.sender.contains(&"anna".to_string()));
+        assert!(!found.highlight.body.contains(&"anna".to_string()));
+        let parts = highlight_text("Re: Invoices".into(), found.highlight.subject.clone());
+        assert_eq!(
+            parts,
+            vec![
+                SnippetPart { text: "Re: ".into(), highlighted: false },
+                SnippetPart { text: "Invoices".into(), highlighted: true },
+            ]
+        );
+        assert!(highlight_text("Lunch".into(), found.highlight.subject.clone()).is_empty());
+        let id = found.rows[0].id;
+        let body = kitte.render_message_highlighted(id, false, found.highlight.body).unwrap();
+        assert!(body.document.contains("the <mark class=\"kitte-match\">invoice</mark>."), "{}", body.document);
+        assert_eq!(
+            kitte.render_message_highlighted(id, false, Vec::new()).unwrap(),
+            kitte.render_message(id, false).unwrap()
+        );
+    }
+
+    #[test]
+    fn rows_bodies_actions_and_outbox_cross_the_bridge() {
+        let dir = tempfile::tempdir().unwrap();
+        let kitte = Kitte::open(dir.path().to_string_lossy().into_owned(), false).unwrap();
+        let store = kitte.core.store();
+        let account = store.add_account("me@example.com", "Me").unwrap();
+        let inbox = store.upsert_mailbox(account, "INBOX", Some(MailboxRole::Inbox)).unwrap();
+        store.upsert_mailbox(account, "Archive", Some(MailboxRole::Archive)).unwrap();
+        let raw = b"Message-ID: <1@x>\r\nFrom: Anna <anna@example.com>\r\nSubject: Invoice\r\n\r\nPlease pay.\r\n";
+        kitte.core.ingest(&Location { mailbox: inbox, uid: 1, flags: Flags::default(), modseq: None }, raw).unwrap();
+        while kitte.core.index_pending(10).unwrap() > 0 {}
+
+        let accounts = kitte.accounts().unwrap();
+        assert_eq!(kitte.account_servers(accounts[0].id).unwrap(), None, "no server configured yet");
+        assert!(kitte.account_servers(999).is_err());
+        assert_eq!((accounts.len(), accounts[0].email.as_str(), accounts[0].can_sync), (1, "me@example.com", false));
+        let boxes = kitte.mailboxes(account.0).unwrap();
+        let inbox_info = boxes.iter().find(|m| m.kind == MailboxKind::Inbox).unwrap();
+        assert_eq!((inbox_info.total, inbox_info.unread), (1, 1));
+
+        let smart = kitte.smart_mailboxes().unwrap();
+        assert_eq!((smart.len(), smart[0].kind, smart[0].total, smart[0].unread), (7, SmartMailbox::AllInboxes, 1, 1));
+        assert_eq!(kitte.smart_messages(SmartMailbox::AllInboxes, 0, 10).unwrap()[0].mailbox_id, Some(inbox.0));
+        assert!(kitte.smart_messages(SmartMailbox::Starred, 0, 10).unwrap().is_empty());
+        let conversations = kitte.mailbox_conversations(inbox.0, 0, 10).unwrap();
+        assert_eq!(
+            (conversations.len(), conversations[0].thread_count, conversations[0].mailbox_id),
+            (1, 1, Some(inbox.0))
+        );
+        assert_eq!(kitte.smart_conversations(SmartMailbox::AllInboxes, 0, 10).unwrap().len(), 1);
+        assert_eq!(kitte.thread_messages(conversations[0].thread_id, None).unwrap()[0].subject, "Invoice");
+        let rows = kitte.messages(inbox.0, 0, 10).unwrap();
+        assert_eq!(
+            (rows[0].subject.as_str(), rows[0].is_read, rows[0].from_name.as_deref()),
+            ("Invoice", false, Some("Anna"))
+        );
+        let found = kitte.search("invoce".into(), 0, 10).unwrap();
+        assert_eq!(found.total, 1);
+        assert_eq!((found.rows[0].mailbox_id, rows[0].mailbox_id), (Some(inbox.0), Some(inbox.0)));
+        let details = kitte.message_details(rows[0].id).unwrap();
+        assert_eq!((details.from[0].email.as_str(), details.mailbox_id), ("anna@example.com", Some(inbox.0)));
+        assert_eq!(kitte.attachment(rows[0].id, 0).unwrap(), None);
+        let suggested = kitte.suggest_recipients("ann".into(), 5).unwrap();
+        assert_eq!((suggested.len(), suggested[0].email.as_str()), (1, "anna@example.com"));
+        let reply = kitte.reply_draft(rows[0].id, false).unwrap();
+        assert_eq!(
+            (reply.to, reply.subject.as_str(), reply.in_reply_to),
+            (vec!["anna@example.com".to_string()], "Re: Invoice", Some(rows[0].id))
+        );
+        assert!(kitte.preview_markdown("*x*".into()).contains("<em>x</em>"));
+        assert!(found.rows[0].snippet.iter().any(|part| part.highlighted) || !found.rows[0].subject.is_empty());
+        assert!(kitte.render_message(rows[0].id, false).unwrap().document.contains("Please pay."));
+        assert_eq!(kitte.inline_image(rows[0].id, "nope".into()).unwrap(), None);
+
+        let read = kitte.set_read(inbox.0, rows[0].id, true).unwrap().unwrap();
+        assert!(kitte.messages(inbox.0, 0, 10).unwrap()[0].is_read);
+        assert!(kitte.undo(read).unwrap());
+        kitte.archive(inbox.0, rows[0].id).unwrap();
+        assert!(kitte.messages(inbox.0, 0, 10).unwrap().is_empty());
+
+        let draft = DraftInfo {
+            account_id: account.0,
+            from_address: None,
+            to: vec!["bob@example.com".into()],
+            cc: Vec::new(),
+            bcc: Vec::new(),
+            subject: "Hi".into(),
+            markdown: "Hello".into(),
+            in_reply_to: None,
+            forward_of: None,
+            attachments: vec![DraftFile {
+                filename: "a.txt".into(),
+                mime: "text/plain".into(),
+                data: b"hi".to_vec(),
+                inline_cid: None,
+            }],
+            quoted: None,
+        };
+        let saved = kitte.save_draft(None, draft.clone()).unwrap();
+        assert_eq!(kitte.save_draft(Some(saved), draft.clone()).unwrap(), saved);
+        assert_eq!(kitte.drafts().unwrap()[0].subject, "Hi");
+        assert_eq!(kitte.load_draft(saved).unwrap(), draft);
+        let queued = kitte.send(draft.clone(), Some(saved), 5).unwrap();
+        assert!(kitte.drafts().unwrap().is_empty(), "sending consumes the saved draft");
+        assert_eq!(kitte.outbox(account.0).unwrap()[0].status, OutboxStatus::Queued);
+        assert!(kitte.cancel_send(queued).unwrap());
+
+        // The undo-send delay is the caller's: 30 seconds, or none at all.
+        let before = unix_now();
+        let slow = kitte.send(draft.clone(), None, 30).unwrap();
+        let waits = kitte.outbox(account.0).unwrap()[0].not_before - before;
+        assert!((30..=31).contains(&waits), "{waits}");
+        assert!(kitte.cancel_send(slow).unwrap());
+        kitte.send(draft, None, 0).unwrap();
+        assert!(kitte.outbox(account.0).unwrap()[0].not_before <= unix_now(), "no delay: due at once");
+    }
+
+    #[test]
+    fn accounts_are_added_with_guessed_servers_and_push_reports_failures() {
+        struct Collect(std::sync::mpsc::Sender<CoreEvent>);
+        impl CoreObserver for Collect {
+            fn on_event(&self, event: CoreEvent) {
+                let _ = self.0.send(event);
+            }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let kitte = Kitte::open(dir.path().to_string_lossy().into_owned(), false).unwrap();
+        let guess = guess_servers("me@gmail.com".into());
+        assert_eq!((guess.imap_host.as_str(), guess.smtp_port), ("imap.gmail.com", 465));
+
+        // A closed local port stands in for an unreachable server.
+        let unreachable =
+            ServerInfo { imap_host: "127.0.0.1".into(), imap_port: 1, smtp_host: "127.0.0.1".into(), smtp_port: 1 };
+        let id = kitte
+            .add_account(
+                " me@example.com ".into(),
+                " login-name ".into(),
+                "Me".into(),
+                unreachable.clone(),
+                AuthMethod::Password,
+            )
+            .unwrap();
+        assert_eq!(kitte.accounts().unwrap()[0].email, "me@example.com");
+        assert_eq!(kitte.accounts().unwrap()[0].username, "login-name", "the user name is kept, trimmed");
+        assert!(kitte.accounts().unwrap()[0].can_sync);
+        assert!(matches!(
+            kitte.check_login(unreachable.clone(), "me@example.com".into(), "pw".into(), AuthMethod::Password),
+            Err(KitteError::Network { .. })
+        ));
+
+        assert_eq!(kitte.accounts().unwrap()[0].auth, AuthMethod::Password);
+        // Without a configured client, Google sign-in is unavailable and says so.
+        if !kitte.google_sign_in_available() {
+            let refused = kitte.check_login(unreachable, "me@example.com".into(), "refresh".into(), AuthMethod::Google);
+            assert!(matches!(refused, Err(KitteError::Invalid { .. })), "{refused:?}");
+        }
+
+        let (events, seen) = std::sync::mpsc::channel();
+        kitte.set_observer(Some(Box::new(Collect(events))));
+        kitte.start_push(id, "pw".into()).unwrap();
+        let event = seen.recv_timeout(Duration::from_secs(10)).unwrap();
+        assert!(
+            matches!(event, CoreEvent::PushDisconnected { account_id, retry_in: 5, .. } if account_id == id),
+            "{event:?}"
+        );
+        // Asked to check now, the waiting connection tries again at once.
+        let asked = std::time::Instant::now();
+        assert!(kitte.refresh_push(id));
+        let event = seen.recv_timeout(Duration::from_secs(10)).unwrap();
+        assert!(
+            matches!(event, CoreEvent::PushDisconnected { account_id, retry_in: 5, .. } if account_id == id),
+            "{event:?}"
+        );
+        assert!(asked.elapsed() < Duration::from_secs(3), "retried only after {:?}", asked.elapsed());
+        kitte.stop_push(id);
+        kitte.stop_push(id);
+        assert!(!kitte.refresh_push(id), "nothing runs after the stop");
+        assert!(matches!(kitte.start_push(999, "pw".into()), Err(KitteError::NotFound { .. })));
+    }
+
+    #[test]
+    fn errors_are_grouped_for_the_ui() {
+        let dir = tempfile::tempdir().unwrap();
+        let kitte = Kitte::open(dir.path().to_string_lossy().into_owned(), false).unwrap();
+        assert!(matches!(kitte.render_message(99, false), Err(KitteError::NotFound { .. })));
+        assert!(matches!(kitte.sync(99, "x".into()), Err(KitteError::NotFound { .. })));
+        assert!(matches!(kitte.archive(1, 1), Err(KitteError::NotFound { .. })));
+    }
+}

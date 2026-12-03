@@ -1,0 +1,105 @@
+//! Keeping an inbox live: IDLE with reconnects.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use kitte_core::Core;
+use kitte_store::Account;
+use tokio::sync::Notify;
+
+use crate::connect::{connect_tls, login_with, ImapServer};
+use crate::credential::CredentialSource;
+use crate::error::{Result, SyncError};
+use crate::sync::SyncReport;
+use crate::watch::watch_mailbox;
+
+/// First wait before reconnecting after a failure.
+const FIRST_RETRY: Duration = Duration::from_secs(5);
+/// Longest wait between reconnect attempts.
+const MAX_RETRY: Duration = Duration::from_secs(300);
+
+/// What the push loop tells its owner.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PushEvent {
+    /// A connection is up and the inbox is current again. Sent once per
+    /// connection, before its first [`PushEvent::Synced`].
+    Connected,
+    /// The inbox was synced; the report says what changed.
+    Synced(SyncReport),
+    /// The connection failed; the loop will retry after the given wait.
+    Disconnected {
+        /// Why it failed.
+        error: String,
+        /// Seconds until the next attempt.
+        retry_in: u64,
+    },
+    /// The server refused the credentials; the loop has stopped.
+    LoginFailed(String),
+}
+
+/// Watch an account's inbox until told to stop, reconnecting as needed.
+///
+/// Inputs: the core, the account (with its IMAP server), where to get its
+/// credential (asked again on every reconnect), a
+/// callback for events, a check-now signal (`refresh.notify_one()`) and a
+/// stop signal (`stop.notify_one()`). Checking now cuts a wait before
+/// reconnecting short (the attempt starts at once and the wait starts over
+/// at 5 seconds) and makes a live connection sync the inbox again. Every
+/// connection that gets as far as a first inbox sync is announced with
+/// [`PushEvent::Connected`], so an owner showing "disconnected" knows when
+/// that is over even if no mail changed. Connection
+/// failures are retried with a growing wait (5 seconds doubling up to 5
+/// minutes, reset after a successful sync); refused credentials end the loop,
+/// since retrying cannot help. Returns when stopped or when login fails.
+pub async fn push_inbox(
+    core: Arc<Core>,
+    account: Account,
+    credentials: Arc<dyn CredentialSource>,
+    on_event: impl Fn(PushEvent) + Send + Sync,
+    refresh: Arc<Notify>,
+    stop: Arc<Notify>,
+) {
+    let mut wait = FIRST_RETRY;
+    loop {
+        let connected = std::sync::atomic::AtomicBool::new(false);
+        let attempt = async {
+            let (host, port) =
+                account.imap.clone().ok_or_else(|| SyncError::Protocol("no IMAP server configured".into()))?;
+            let stream = connect_tls(&ImapServer { host, port }).await?;
+            // A fresh credential for every connection: OAuth tokens expire.
+            let credential = tokio::task::block_in_place(|| credentials.credential())?;
+            let session = login_with(stream, account.login_name(), &credential).await?;
+            let on_sync = |report: &SyncReport| {
+                if !connected.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                    on_event(PushEvent::Connected);
+                }
+                on_event(PushEvent::Synced(*report));
+            };
+            let session = watch_mailbox(&core, account.id, "INBOX", session, on_sync, &refresh, &stop).await?;
+            let mut session = session;
+            // A failed LOGOUT loses nothing.
+            let _ = session.logout().await;
+            Result::Ok(())
+        };
+        match attempt.await {
+            // `watch_mailbox` only returns normally when it was stopped.
+            Ok(()) => return,
+            Err(SyncError::Login(reason)) => {
+                on_event(PushEvent::LoginFailed(reason));
+                return;
+            }
+            Err(e) => {
+                if connected.load(std::sync::atomic::Ordering::Relaxed) {
+                    wait = FIRST_RETRY;
+                }
+                on_event(PushEvent::Disconnected { error: e.to_string(), retry_in: wait.as_secs() });
+                tokio::select! {
+                    _ = tokio::time::sleep(wait) => wait = (wait * 2).min(MAX_RETRY),
+                    // Asked to try now: the waits start over.
+                    _ = refresh.notified() => wait = FIRST_RETRY,
+                    _ = stop.notified() => return,
+                }
+            }
+        }
+    }
+}

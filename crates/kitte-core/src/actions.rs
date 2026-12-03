@@ -1,0 +1,164 @@
+//! User actions on mail: flags and moves, applied locally and queued for the server.
+
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use kitte_model::DocId;
+use kitte_store::{ActionId, Flags, MailboxId, MailboxRole, ThreadId};
+
+use crate::error::{CoreError, Result};
+use crate::Core;
+
+/// How long an action waits before it is sent, so it can still be undone.
+pub const DEFAULT_UNDO_WINDOW: Duration = Duration::from_secs(5);
+
+impl Core {
+    /// Add and remove flags on a message, e.g. mark it read or star it.
+    ///
+    /// Inputs: the mailbox the user is looking at, the message, the flags to
+    /// add and to remove, and how long the change stays undoable before it is
+    /// sent. The list updates at once. Returns the action id for
+    /// [`Core::undo`], or `None` when nothing changed.
+    pub fn set_flags(
+        &self,
+        mailbox: MailboxId,
+        doc_id: DocId,
+        add: Flags,
+        remove: Flags,
+        undo_window: Duration,
+    ) -> Result<Option<ActionId>> {
+        Ok(self.store().enqueue_set_flags(mailbox, doc_id, add, remove, unix_now(), undo_window.as_secs() as i64)?)
+    }
+
+    /// Move a message to another mailbox of the same account.
+    ///
+    /// Inputs: the mailbox the message is in, the message, the destination
+    /// and the undo window. Returns the action id for [`Core::undo`].
+    pub fn move_to(
+        &self,
+        mailbox: MailboxId,
+        doc_id: DocId,
+        dest: MailboxId,
+        undo_window: Duration,
+    ) -> Result<ActionId> {
+        Ok(self.store().enqueue_move(mailbox, doc_id, dest, unix_now(), undo_window.as_secs() as i64)?)
+    }
+
+    /// Move a message to the mailbox with a special role: archive it, delete
+    /// it (to Trash) or mark it as spam.
+    ///
+    /// Inputs: the mailbox the message is in, the message, the role and the
+    /// undo window. On Gmail, which has no archive folder, archiving moves to
+    /// All Mail. Returns the action id, or [`CoreError::NoSuchRole`] when the
+    /// account has no such mailbox.
+    pub fn move_to_role(
+        &self,
+        mailbox: MailboxId,
+        doc_id: DocId,
+        role: MailboxRole,
+        undo_window: Duration,
+    ) -> Result<ActionId> {
+        let account = self.store().mailbox(mailbox)?.account;
+        let boxes = self.store().mailboxes(account)?;
+        let with_role = |wanted: MailboxRole| boxes.iter().find(|m| m.role == Some(wanted)).map(|m| m.id);
+        let dest = match role {
+            MailboxRole::Archive => with_role(MailboxRole::Archive).or_else(|| with_role(MailboxRole::All)),
+            MailboxRole::Inbox
+            | MailboxRole::Sent
+            | MailboxRole::Drafts
+            | MailboxRole::Trash
+            | MailboxRole::Junk
+            | MailboxRole::All => with_role(role),
+        };
+        self.move_to(mailbox, doc_id, dest.ok_or(CoreError::NoSuchRole(role.as_str()))?, undo_window)
+    }
+
+    /// Move every message of a conversation that sits in a mailbox to the
+    /// mailbox with a special role: archive or delete the whole conversation.
+    ///
+    /// Inputs: the mailbox being viewed, the thread, the role and the undo
+    /// window. Returns one action id per message moved (empty if the thread
+    /// has no message there), all undoable with [`Core::undo`].
+    pub fn move_thread_to_role(
+        &self,
+        mailbox: MailboxId,
+        thread: ThreadId,
+        role: MailboxRole,
+        undo_window: Duration,
+    ) -> Result<Vec<ActionId>> {
+        let mut actions = Vec::new();
+        for doc_id in self.store().thread_members_in(mailbox, thread)? {
+            actions.push(self.move_to_role(mailbox, doc_id, role, undo_window)?);
+        }
+        Ok(actions)
+    }
+
+    /// Move every message of a conversation that sits in a mailbox to
+    /// another mailbox of the same account (the "Move" picker).
+    ///
+    /// Inputs: the mailbox being viewed, the thread, the destination and the
+    /// undo window. Moving to the mailbox the messages are already in does
+    /// nothing. Returns one action id per message moved, all undoable with
+    /// [`Core::undo`], or an error when the two mailboxes belong to
+    /// different accounts.
+    pub fn move_thread_to(
+        &self,
+        mailbox: MailboxId,
+        thread: ThreadId,
+        dest: MailboxId,
+        undo_window: Duration,
+    ) -> Result<Vec<ActionId>> {
+        if mailbox == dest {
+            return Ok(Vec::new());
+        }
+        if self.store().mailbox(mailbox)?.account != self.store().mailbox(dest)?.account {
+            return Err(CoreError::DifferentAccounts);
+        }
+        let mut actions = Vec::new();
+        for doc_id in self.store().thread_members_in(mailbox, thread)? {
+            actions.push(self.move_to(mailbox, doc_id, dest, undo_window)?);
+        }
+        Ok(actions)
+    }
+
+    /// Add and remove flags on every message of a conversation in a mailbox.
+    ///
+    /// Inputs: the mailbox being viewed, the thread, the flags to add and to
+    /// remove and the undo window. Returns the ids of the actions that
+    /// changed something.
+    pub fn set_thread_flags(
+        &self,
+        mailbox: MailboxId,
+        thread: ThreadId,
+        add: Flags,
+        remove: Flags,
+        undo_window: Duration,
+    ) -> Result<Vec<ActionId>> {
+        let mut actions = Vec::new();
+        for doc_id in self.store().thread_members_in(mailbox, thread)? {
+            actions.extend(self.set_flags(mailbox, doc_id, add, remove, undo_window)?);
+        }
+        Ok(actions)
+    }
+
+    /// Undo an action.
+    ///
+    /// Input: the action id. An action still waiting in the queue is simply
+    /// taken back. One the server has already applied is undone by queueing
+    /// its opposite (unstar, mark unread again, move back), which shows
+    /// locally at once. Returns true when it was undone either way, false
+    /// when that is no longer possible (undone before, older than a day, or
+    /// a move whose new location has not been synced yet).
+    pub fn undo(&self, action: ActionId) -> Result<bool> {
+        if self.store().undo_action(action)? {
+            return Ok(true);
+        }
+        Ok(self.store().reverse_action(action, unix_now())?.is_some())
+    }
+}
+
+/// The current time as Unix seconds.
+///
+/// Returns zero if the system clock is set before 1970.
+pub(crate) fn unix_now() -> i64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)
+}

@@ -2450,6 +2450,198 @@ dependencies = [
 ]
 
 [[package]]
+name = "kitte-cli"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "keyring",
+ "kitte-core",
+ "kitte-embed",
+ "kitte-model",
+ "kitte-store",
+ "kitte-sync",
+ "rpassword",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
+name = "kitte-core"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "kitte-embed",
+ "kitte-extract",
+ "kitte-mime",
+ "kitte-model",
+ "kitte-render",
+ "kitte-search",
+ "kitte-store",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tracing",
+]
+
+[[package]]
+name = "kitte-embed"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "blake3",
+ "fastembed",
+ "kitte-model",
+ "rayon",
+ "tempfile",
+]
+
+[[package]]
+name = "kitte-extract"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "encoding_rs",
+ "kitte-model",
+ "pdf-extract",
+ "quick-xml",
+ "zip",
+]
+
+[[package]]
+name = "kitte-ffi"
+version = "0.1.0"
+dependencies = [
+ "kitte-core",
+ "kitte-embed",
+ "kitte-logo",
+ "kitte-model",
+ "kitte-net",
+ "kitte-render",
+ "kitte-store",
+ "kitte-sync",
+ "kitte-trackers",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "uniffi",
+]
+
+[[package]]
+name = "kitte-logo"
+version = "0.1.0"
+dependencies = [
+ "kitte-net",
+ "kitte-store",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tracing",
+ "url",
+]
+
+[[package]]
+name = "kitte-mime"
+version = "0.1.0"
+dependencies = [
+ "blake3",
+ "kitte-extract",
+ "kitte-model",
+ "mail-builder",
+ "mail-parser",
+ "memchr",
+]
+
+[[package]]
+name = "kitte-model"
+version = "0.1.0"
+dependencies = [
+ "serde",
+]
+
+[[package]]
+name = "kitte-net"
+version = "0.1.0"
+dependencies = [
+ "thiserror 2.0.21",
+ "ureq",
+ "url",
+]
+
+[[package]]
+name = "kitte-render"
+version = "0.1.0"
+dependencies = [
+ "ammonia",
+ "pulldown-cmark",
+ "url",
+]
+
+[[package]]
+name = "kitte-search"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "kitte-embed",
+ "kitte-model",
+ "rust-stemmers",
+ "strsim",
+ "tantivy",
+ "tempfile",
+ "tracing",
+ "unicode-segmentation",
+]
+
+[[package]]
+name = "kitte-store"
+version = "0.1.0"
+dependencies = [
+ "blake3",
+ "kitte-model",
+ "rusqlite",
+ "tempfile",
+ "thiserror 2.0.21",
+ "zstd",
+]
+
+[[package]]
+name = "kitte-sync"
+version = "0.1.0"
+dependencies = [
+ "async-imap",
+ "base64 0.22.1",
+ "futures-util",
+ "kitte-core",
+ "kitte-model",
+ "kitte-store",
+ "mail-send",
+ "ring",
+ "rustls",
+ "rustls-platform-verifier",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-rustls",
+ "tracing",
+ "ureq",
+]
+
+[[package]]
+name = "kitte-trackers"
+version = "0.1.0"
+dependencies = [
+ "kitte-net",
+ "kitte-render",
+ "kitte-store",
+ "tempfile",
+ "tracing",
+ "url",
+]
+
+[[package]]
 name = "lazy_static"
 version = "1.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4176,198 +4368,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f40ca3c46823713e0d4209592e8d6e826aa57e928f09752619fc696c499637f6"
 dependencies = [
  "lazy_static",
-]
-
-[[package]]
-name = "shide-cli"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "clap",
- "keyring",
- "rpassword",
- "shide-core",
- "shide-embed",
- "shide-model",
- "shide-store",
- "shide-sync",
- "tempfile",
- "tokio",
- "tracing",
- "tracing-subscriber",
-]
-
-[[package]]
-name = "shide-core"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "shide-embed",
- "shide-extract",
- "shide-mime",
- "shide-model",
- "shide-render",
- "shide-search",
- "shide-store",
- "tempfile",
- "thiserror 2.0.21",
- "tracing",
-]
-
-[[package]]
-name = "shide-embed"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "blake3",
- "fastembed",
- "rayon",
- "shide-model",
- "tempfile",
-]
-
-[[package]]
-name = "shide-extract"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "encoding_rs",
- "pdf-extract",
- "quick-xml",
- "shide-model",
- "zip",
-]
-
-[[package]]
-name = "shide-ffi"
-version = "0.1.0"
-dependencies = [
- "shide-core",
- "shide-embed",
- "shide-logo",
- "shide-model",
- "shide-net",
- "shide-render",
- "shide-store",
- "shide-sync",
- "shide-trackers",
- "tempfile",
- "thiserror 2.0.21",
- "tokio",
- "tracing",
- "uniffi",
-]
-
-[[package]]
-name = "shide-logo"
-version = "0.1.0"
-dependencies = [
- "shide-net",
- "shide-store",
- "tempfile",
- "thiserror 2.0.21",
- "tracing",
- "url",
-]
-
-[[package]]
-name = "shide-mime"
-version = "0.1.0"
-dependencies = [
- "blake3",
- "mail-builder",
- "mail-parser",
- "memchr",
- "shide-extract",
- "shide-model",
-]
-
-[[package]]
-name = "shide-model"
-version = "0.1.0"
-dependencies = [
- "serde",
-]
-
-[[package]]
-name = "shide-net"
-version = "0.1.0"
-dependencies = [
- "thiserror 2.0.21",
- "ureq",
- "url",
-]
-
-[[package]]
-name = "shide-render"
-version = "0.1.0"
-dependencies = [
- "ammonia",
- "pulldown-cmark",
- "url",
-]
-
-[[package]]
-name = "shide-search"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "rust-stemmers",
- "shide-embed",
- "shide-model",
- "strsim",
- "tantivy",
- "tempfile",
- "tracing",
- "unicode-segmentation",
-]
-
-[[package]]
-name = "shide-store"
-version = "0.1.0"
-dependencies = [
- "blake3",
- "rusqlite",
- "shide-model",
- "tempfile",
- "thiserror 2.0.21",
- "zstd",
-]
-
-[[package]]
-name = "shide-sync"
-version = "0.1.0"
-dependencies = [
- "async-imap",
- "base64 0.22.1",
- "futures-util",
- "mail-send",
- "ring",
- "rustls",
- "rustls-platform-verifier",
- "serde",
- "serde_json",
- "shide-core",
- "shide-model",
- "shide-store",
- "tempfile",
- "thiserror 2.0.21",
- "tokio",
- "tokio-rustls",
- "tracing",
- "ureq",
-]
-
-[[package]]
-name = "shide-trackers"
-version = "0.1.0"
-dependencies = [
- "shide-net",
- "shide-render",
- "shide-store",
- "tempfile",
- "tracing",
- "url",
 ]
 
 [[package]]

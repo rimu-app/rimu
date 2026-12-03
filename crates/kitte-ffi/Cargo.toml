@@ -1,0 +1,31 @@
+[package]
+name = "kitte-ffi"
+description = "Swift (UniFFI) bindings for the Kitte core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+crate-type = ["lib", "staticlib", "cdylib"]
+
+[[bin]]
+name = "uniffi-bindgen"
+path = "src/bin/uniffi-bindgen.rs"
+
+[dependencies]
+tracing.workspace = true
+kitte-core.workspace = true
+kitte-store.workspace = true
+kitte-sync.workspace = true
+kitte-logo.workspace = true
+kitte-net.workspace = true
+kitte-render.workspace = true
+kitte-trackers.workspace = true
+kitte-model.workspace = true
+kitte-embed.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+uniffi = { version = "0.33", features = ["cli"] }
+
+[dev-dependencies]
+tempfile.workspace = true

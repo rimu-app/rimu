@@ -1,4 +1,4 @@
-# Shide: architecture and library choices
+# Kitte: architecture and library choices
 
 Nov 28, 2026. Companion to the [product brief](brief.md). This file records
 what the code is built from and why. Update it when a choice changes.
@@ -7,13 +7,13 @@ what the code is built from and why. Update it when a choice changes.
 
 1. Take a library when the problem is a protocol or a format with a long tail
    of real-world quirks (IMAP, MIME, HTML parsing, TLS, SQLite, ONNX).
-2. Write it ourselves when the job is small and specific to Shide (threading,
+2. Write it ourselves when the job is small and specific to Kitte (threading,
    the query language, the vector store, migrations, OAuth PKCE, HTML to
    text). A few hundred tested lines beat a framework.
 3. One library per job, one async runtime (Tokio), one TLS stack (rustls).
 4. Heavy dependencies sit behind a trait in their own crate, so they can be
-   swapped or switched off (`shide-embed`, `shide-extract`).
-5. Search code is ported from an earlier mail search tool by the same author (MIT), not rewritten. It is copied in, because Shide owns its
+   swapped or switched off (`kitte-embed`, `kitte-extract`).
+5. Search code is ported from an earlier mail search tool by the same author (MIT), not rewritten. It is copied in, because Kitte owns its
    store and does not need the mbox scanning half.
 
 ## Shape
@@ -21,24 +21,24 @@ what the code is built from and why. Update it when a choice changes.
 ```
 apps/macos (SwiftUI, WKWebView)          later: apps/linux (Rust-native UI)
         |  commands down, change events up
-shide-ffi        UniFFI bindings (the only crate Swift sees)
-shide-core       facade: commands, queries, change events, wiring
-   |-- shide-sync     IMAP sync, SMTP send, OAuth, offline action queue
-   |-- shide-store    SQLite metadata + raw message files
-   |-- shide-mime     parse raw mail, build outgoing mail, threading keys
-   |-- shide-search   Tantivy index, query language, hybrid ranking
-   |-- shide-embed    embedding model + vector store
-   |-- shide-extract  attachment text (PDF, OOXML, ODF, RTF, HTML)
-   |-- shide-render   HTML sanitizer, content policy, Markdown to HTML
-   |-- shide-logo     sender avatars: BIMI and favicon lookup, cached
-   |-- shide-trackers daily refresh of the known-tracker list
-   |-- shide-net      one-hop HTTPS GET with destination checks (logos, tracker list)
-shide-model      plain shared types, no I/O
-shide-cli        headless `shide` binary: add account, sync, search (dev tool)
+kitte-ffi        UniFFI bindings (the only crate Swift sees)
+kitte-core       facade: commands, queries, change events, wiring
+   |-- kitte-sync     IMAP sync, SMTP send, OAuth, offline action queue
+   |-- kitte-store    SQLite metadata + raw message files
+   |-- kitte-mime     parse raw mail, build outgoing mail, threading keys
+   |-- kitte-search   Tantivy index, query language, hybrid ranking
+   |-- kitte-embed    embedding model + vector store
+   |-- kitte-extract  attachment text (PDF, OOXML, ODF, RTF, HTML)
+   |-- kitte-render   HTML sanitizer, content policy, Markdown to HTML
+   |-- kitte-logo     sender avatars: BIMI and favicon lookup, cached
+   |-- kitte-trackers daily refresh of the known-tracker list
+   |-- kitte-net      one-hop HTTPS GET with destination checks (logos, tracker list)
+kitte-model      plain shared types, no I/O
+kitte-cli        headless `kitte` binary: add account, sync, search (dev tool)
 ```
 
 The UI never opens a socket, the database, or a message file. It calls
-`shide-core` through `shide-ffi` and redraws on change events.
+`kitte-core` through `kitte-ffi` and redraws on change events.
 
 ## Choices
 
@@ -46,14 +46,14 @@ The UI never opens a socket, the database, or a message file. It calls
 | --- | --- | --- | --- |
 | Async runtime | `tokio` | Every mail crate below supports it. | async-std (unmaintained) |
 | TLS | `rustls` via `tokio-rustls`, `rustls-platform-verifier`, `ring` provider | No OpenSSL build; certificates are checked against the macOS / Linux system trust store. | native-tls |
-| IMAP | `async-imap` 0.12 (`runtime-tokio`) | Maintained by Delta Chat and used in production against Gmail, Outlook, Dovecot and odd servers. Has IDLE, CONDSTORE select, MOVE, XOAUTH2, `MODSEQ`, Gmail `X-GM-MSGID` / `X-GM-THRID` / `X-GM-LABELS`. Its parser (`imap-proto`) already understands `VANISHED`, and the session exposes raw commands, so QRESYNC is a small addition in `shide-sync`. | `imap-codec` / `imap-next`: the cleanest design, but stable 1.0 marks CONDSTORE/QRESYNC "unfinished" and has no Gmail extensions, and `imap-next` depends on a 2.0 alpha. Revisit when 2.0 ships. `imap` (jonhoo): blocking, last stable release is old. |
+| IMAP | `async-imap` 0.12 (`runtime-tokio`) | Maintained by Delta Chat and used in production against Gmail, Outlook, Dovecot and odd servers. Has IDLE, CONDSTORE select, MOVE, XOAUTH2, `MODSEQ`, Gmail `X-GM-MSGID` / `X-GM-THRID` / `X-GM-LABELS`. Its parser (`imap-proto`) already understands `VANISHED`, and the session exposes raw commands, so QRESYNC is a small addition in `kitte-sync`. | `imap-codec` / `imap-next`: the cleanest design, but stable 1.0 marks CONDSTORE/QRESYNC "unfinished" and has no Gmail extensions, and `imap-next` depends on a 2.0 alpha. Revisit when 2.0 ships. `imap` (jonhoo): blocking, last stable release is old. |
 | SMTP | `mail-send` 0.7 (no DKIM, no MD5 auth features) | About 2k lines, Tokio + rustls, PLAIN / LOGIN / XOAUTH2 / OAUTHBEARER. Same family as the parser and builder. | `lettre`: larger, brings its own message builder and transports we do not need. |
 | MIME parsing | `mail-parser` 1.0 | Zero-copy, no dependencies, handles broken mail and 40+ charsets. Already proven on 33 GB of mail in the earlier search tool. | `mailparse`, `eml-codec` |
 | MIME building | `mail-builder` 2.0 | Tiny; multipart/alternative with inline images and attachments is all compose needs. | lettre's builder |
 | Metadata DB | `rusqlite` 0.43, bundled SQLite, WAL | Synchronous SQLite on one writer thread plus a few readers is the fastest and simplest fit for a local app. Migrations are numbered SQL files applied by `PRAGMA user_version` (own code, ~50 lines). | `sqlx` (async overhead, compile-time DB), ORMs, migration frameworks |
 | Raw messages | Own content-addressed files | `messages/ab/cd/<blake3>.eml.zst`: the raw message compressed with zstd level 3 (measured 1.7x on a real mailbox, about 1 GB/s to read), named by the hash of the raw bytes, written to a temp file and renamed. Plain `.eml` files from before compression are still read and are converted in the background at launch. A message in several folders is stored once. | Maildir (no dedup, flag-in-filename renames), blobs in SQLite (bloats the DB) |
 | Keyword search | `tantivy` 0.27 + `rust-stemmers` | Ported from the earlier search tool: typo, prefix and stem expansion, operators, snippets. | SQLite FTS5: no typo tolerance, weaker ranking |
-| Semantic search | `fastembed` 7 (ONNX Runtime) with multilingual-e5-small, behind the `Embedder` trait | Ported from the earlier search tool. Runs locally, covers English and Russian, 384 dims. It is the heaviest dependency, so it is isolated in `shide-embed` and can be compiled out. | candle (slower on CPU today), Apple NLEmbedding (macOS only, vectors would differ per platform) |
+| Semantic search | `fastembed` 7 (ONNX Runtime) with multilingual-e5-small, behind the `Embedder` trait | Ported from the earlier search tool. Runs locally, covers English and Russian, 384 dims. It is the heaviest dependency, so it is isolated in `kitte-embed` and can be compiled out. | candle (slower on CPU today), Apple NLEmbedding (macOS only, vectors would differ per platform) |
 | Vector store | Own int8 append-only log, brute-force scan (ported) | 1M messages is about 390 MB in RAM and scans in tens of milliseconds. Crash-safe, no index to rebuild. | `usearch` / HNSW, `sqlite-vec`: add when measurements ask for it |
 | Ranking | Reciprocal-rank fusion of keyword and semantic lists (ported) | Needs no score calibration. | Learned rankers |
 | Attachment text | `zip`, `quick-xml`, `pdf-extract` (ported `ts-extract`) | Small, pure Rust, panic-isolated. | Tika, Pandoc |
@@ -63,8 +63,8 @@ The UI never opens a socket, the database, or a message file. It calls
 | HTML to text | Own | 170 lines, only feeds the index and snippets. | `html2text` |
 | Secrets | `keyring` 4, `v1` API (Keychain on macOS, Secret Service on Linux) | One API for both platforms. Only the CLI links it today; the core takes the password as an argument, so the app can use the platform keychain directly. | Storing secrets in the database |
 | OAuth2 | Own PKCE + loopback redirect, HTTP via `ureq` 3 | Two requests (code exchange, refresh) for two providers. | `oauth2` crate + `reqwest` (large tree for two POSTs) |
-| Tracker list | Own line-based format, matched by host suffix and path prefix in `shide-render`; seeded from Trocker (Apache 2.0) | Diff-friendly, parsed in ~150 lines with hard limits, no pattern language read from downloaded data. | Regex lists (a regex engine over untrusted patterns), Disconnect / Tracker Radar / AdGuard and other lists without a clear licence compatible with MIT bundling |
-| Sender logos | Own DNS TXT client over UDP (`shide-logo`), HTTPS via `ureq` 3 (shared with the tracker list in `shide-net`) | One question type (TXT) and one HTTPS GET per hop; about 250 tested lines of DNS beat a resolver framework, and `ureq` is already used for OAuth. | `hickory-resolver` (large async tree for one TXT query), `reqwest` (large tree, follows redirects itself) |
+| Tracker list | Own line-based format, matched by host suffix and path prefix in `kitte-render`; seeded from Trocker (Apache 2.0) | Diff-friendly, parsed in ~150 lines with hard limits, no pattern language read from downloaded data. | Regex lists (a regex engine over untrusted patterns), Disconnect / Tracker Radar / AdGuard and other lists without a clear licence compatible with MIT bundling |
+| Sender logos | Own DNS TXT client over UDP (`kitte-logo`), HTTPS via `ureq` 3 (shared with the tracker list in `kitte-net`) | One question type (TXT) and one HTTPS GET per hop; about 250 tested lines of DNS beat a resolver framework, and `ureq` is already used for OAuth. | `hickory-resolver` (large async tree for one TXT query), `reqwest` (large tree, follows redirects itself) |
 | Hashing | `blake3` | Content addresses and document ids. | sha2 |
 | Errors, logs | `thiserror` in libraries, `anyhow` only in the CLI; `tracing` | Typed errors cross the FFI as Swift enums. | |
 
@@ -207,7 +207,7 @@ a mistake in the triggers; it is not part of a sync.
   independent of the offset, so pages are stable across the group boundary.
   Date orders stay one mixed list; every hit carries `meaning_only`. The
   total is the keyword count plus the meaning-only candidates.
-- Corrections (`shide-search/src/correct.rs`, `Expander::correction`): a
+- Corrections (`kitte-search/src/correct.rs`, `Expander::correction`): a
   plain, unquoted one-token word is corrected when its exact term has no
   postings, no same-stem variant is indexed, it is not the prefix of an
   indexed term while being typed, and it has 4+ characters. "Used" is the
@@ -218,7 +218,7 @@ a mistake in the triggers; it is not part of a sync.
   Results return the (typed, used) pairs in query order; a quoted word is
   searched literally and never corrected.
 - Highlighting: the query builder records every index term it searches
-  (`HighlightTerms` in `shide-search/src/build.rs`: the typed word, its
+  (`HighlightTerms` in `kitte-search/src/build.rs`: the typed word, its
   stems, completions and typo corrections; a quoted phrase also as a whole)
   with the field it was searched in. A term is highlighted only where it was
   looked for (`HighlightScope`: a plain word everywhere, `from:` words in
@@ -229,7 +229,7 @@ a mistake in the triggers; it is not part of a sync.
   "Invoices"). A search returns the lists per place (`SearchHighlight`);
   `mark_text` cuts app-drawn text (subject, sender, preview, file name) into
   matched and unmatched pieces, and `Core::render_message_marked` wraps the
-  matches of a body in `<mark class="shide-match">` (`shide-render`'s
+  matches of a body in `<mark class="kitte-match">` (`kitte-render`'s
   `matches` module works on the sanitized HTML's text nodes only, never in
   tags, attributes, `<style>` or character references; a word split across
   tags is not matched). A meaning-only hit's excerpt is not highlighted.
@@ -245,7 +245,7 @@ books and hands out work; the app moves messages into the system's index.
   subject, senders, `To` and `Cc` recipients, date, the account's address,
   the list preview and the body as plain text (the parser's cap, 100,000
   characters). Attachment text is not listed.
-- Books (`crates/shide-store/src/system_search.rs`): `message.system_search`
+- Books (`crates/kitte-store/src/system_search.rs`): `message.system_search`
   is 1 once the app reported the message as handed over. `system_search_removed`
   holds ids the system must drop: a message deleted by `purge_orphans` (a
   server deletion or a removed account) while it was listed, and a listed
@@ -302,26 +302,26 @@ A reply quotes its original as Markdown. A forward does not: an HTML message
 would lose its layout on the way through Markdown, so the original travels
 apart from the text the user types.
 
-- The pair: `QuotedOriginal { html, text }` (`shide-model`), an optional
+- The pair: `QuotedOriginal { html, text }` (`kitte-model`), an optional
   field of the core's `Draft`, the store's `DraftContent` and the bridge's
   `DraftInfo`. Only `forward_draft` sets it.
-- `forward_draft` (`shide-core/src/reply.rs`, `quoted.rs`): the Markdown is
+- `forward_draft` (`kitte-core/src/reply.rs`, `quoted.rs`): the Markdown is
   two empty lines to type in. `html` is a "Forwarded message" header block
-  (From, Date, Subject, To, escaped), the comment `<!--shide-original-->`,
+  (From, Date, Subject, To, escaped), the comment `<!--kitte-original-->`,
   then the original as it is displayed: its HTML through
-  `sanitize_for_sending` (`shide-render`), or its plain text escaped in a
+  `sanitize_for_sending` (`kitte-render`), or its plain text escaped in a
   `white-space: pre-wrap` block. `text` is the same header as plain lines and
   the message's plain text.
 - `sanitize_for_sending` is the display sanitizer in another mode: the same
   allow-list, known trackers and tracking pixels removed, other remote
   images left as they are (no placeholders), and `cid:` image sources kept
-  as `cid:` (normalised and percent-encoded like the `shide-cid:` ones)
+  as `cid:` (normalised and percent-encoded like the `kitte-cid:` ones)
   instead of rewritten. It returns the content ids it saw; each such inline
   part of the original is attached to the draft again as an inline image.
   Regular attachments are attached again as before.
 - Sending (`outgoing_message`, so the outbox copy and the copy kept in the
   server's Drafts mailbox agree): the HTML part is the Markdown rendered,
-  the comment `<!--shide-quoted-->`, then `html`; the plain-text part is the
+  the comment `<!--kitte-quoted-->`, then `html`; the plain-text part is the
   Markdown as written, a blank line, then `text`. The message keeps the
   usual shape (multipart/alternative inside related and mixed as needed).
   Markdown escapes raw HTML and the sanitizer drops comments, so neither
@@ -339,7 +339,7 @@ apart from the text the user types.
   `quotedNeedsLightPaper`, `quotedSender`, `quotedDate`). While a draft is
   written, `render_quoted(html, forward_of)` (bridged as `renderQuoted`)
   renders the pair's HTML with the display sanitizer, so `cid:` becomes
-  `shide-cid:` and the app serves the images from the draft's inline
+  `kitte-cid:` and the app serves the images from the draft's inline
   attachments; remote content is blocked unless the forwarded message's
   sender has an "always" rule. Both say whether the original needs the
   light paper card in dark appearance.
@@ -354,7 +354,7 @@ scripts and tracking:
    schemes, keeps layout tags, `style` attributes and `<style>` blocks, and
    rewrites `cid:` images to a local scheme served by the core.
 2. The core wraps the result in a document with a Content-Security-Policy:
-   `default-src 'none'; style-src 'unsafe-inline'; img-src data: shide-cid:`.
+   `default-src 'none'; style-src 'unsafe-inline'; img-src data: kitte-cid:`.
    "Load remote content" re-renders with `https:` added to `img-src`. CSS
    `url()` and `@import` are covered by the same policy, so the sanitizer does
    not need to parse CSS.
@@ -363,10 +363,10 @@ scripts and tracking:
 4. A `WKContentRuleList` blocks all network loads unless the message is allowed.
 
 Theming: plain text, Markdown previews and HTML with no colours of its own
-(`ColorSupport::Unstyled`) get `<body class="shide-text">`; other HTML keeps a
+(`ColorSupport::Unstyled`) get `<body class="kitte-text">`; other HTML keeps a
 bare `<body>` and does not follow the app theme. The app may insert a `<style>`
-defining `--shide-text-primary`, `--shide-border-strong`, `--shide-bg-inset`,
-`--shide-text-tertiary`, `--shide-icon-facet` and `--shide-text-secondary`
+defining `--kitte-text-primary`, `--kitte-border-strong`, `--kitte-bg-inset`,
+`--kitte-text-tertiary`, `--kitte-icon-facet` and `--kitte-text-secondary`
 right before `</head>`; every use falls back to the built-in colour, so
 without it the document looks exactly as before.
 
@@ -397,18 +397,18 @@ having no vendor. A tracker that is on no list and declares a normal size
 still counts as an image.
 
 While remote content is blocked, the same pass replaces every other remote
-`<img>` with a placeholder box (`.shide-blocked` in the base stylesheet): the
+`<img>` with a placeholder box (`.kitte-blocked` in the base stylesheet): the
 declared pixel size when both dimensions are declared, otherwise full width
 and 48 px, captioned `<file name> · blocked from <host>`. WebKitGTK honours the same CSP on Linux.
 
 ## Tracker list
 
-Known email trackers come from a list in Shide's own format, read by
-`crates/shide-render/src/trackers/parse.rs` (which documents it):
+Known email trackers come from a list in Kitte's own format, read by
+`crates/kitte-render/src/trackers/parse.rs` (which documents it):
 
 ```text
 # comments
-shide-tracker-list 1
+kitte-tracker-list 1
 revision 2026120100
 updated 2026-12-01
 
@@ -433,13 +433,13 @@ match mandrillapp.com/track/open contains id=
   pattern language (regex, globs) is read from the list, so a downloaded
   list cannot make matching slow. IP-literal hosts never match.
 
-The bundled list (`crates/shide-render/trackers/trackers.txt`, compiled in
+The bundled list (`crates/kitte-render/trackers/trackers.txt`, compiled in
 with `include_str!`) is converted from Trocker's open-tracker list
 (<https://github.com/trockerapp/trocker>, Apache License 2.0; attribution in
 `THIRD_PARTY_NOTICES.md` and the list's header) by
 `scripts/trackers/seed_from_trocker.py`, which reads Trocker's file as text
 and never runs it: 20 vendors, 79 patterns. Only open trackers (images) are
-taken; Trocker's click-tracker list is not used, because Shide never unwraps
+taken; Trocker's click-tracker list is not used, because Kitte never unwraps
 redirects. Trocker's vendor codes are replaced by display names; two codes
 whose vendor is unknown are named by their host.
 
@@ -451,15 +451,15 @@ app update, is ignored.
 
 ### Refresh
 
-`shide-trackers` checks the list online, at most once a day (the app asks at
+`kitte-trackers` checks the list online, at most once a day (the app asks at
 launch and daily while its "update automatically" preference is on, the
 default). The URL is the single constant `TRACKER_LIST_URL` in
-`crates/shide-trackers/src/config.rs`, `None` until the repository is
+`crates/kitte-trackers/src/config.rs`, `None` until the repository is
 public; then it is the raw URL of `trackers.txt` in the repository. The
-environment variable `SHIDE_TRACKER_LIST_URL` overrides it for testing.
+environment variable `KITTE_TRACKER_LIST_URL` overrides it for testing.
 Without a URL a refresh does nothing and reports "not configured".
 
-- What leaves the machine: one HTTPS GET of that URL through `shide-net`
+- What leaves the machine: one HTTPS GET of that URL through `kitte-net`
   (the logo client's rules: `https:` only, default port, host names only,
   every resolved address public, 5 s, a generic user agent, no cookies,
   `Referer`, credentials or proxy), conditional (`If-None-Match`,
@@ -483,7 +483,7 @@ Without a URL a refresh does nothing and reports "not configured".
 ## Link cleaning
 
 Before the app opens a link clicked in a message, `clean_link`
-(`crates/shide-render/src/links.rs`, bridged as `cleanLink`) removes known
+(`crates/kitte-render/src/links.rs`, bridged as `cleanLink`) removes known
 tracking query parameters: names (percent-decoded, ASCII case ignored) on
 the fixed list there (`fbclid`, `gclid`, `dclid`, `msclkid`, `mc_eid`,
 `mc_cid`, `_hsenc`, `_hsmi`, `mkt_tok`, `igshid`, `yclid`, `vero_id`,
@@ -497,7 +497,7 @@ downloadable list, so a list update cannot change where links go.
 ## Sender logos
 
 A sender at a company domain is shown with that company's logo; people get
-initials. `crates/shide-logo` does the lookup, the store caches it, and the
+initials. `crates/kitte-logo` does the lookup, the store caches it, and the
 bridge exposes `sender_logo_domain`, `sender_logo` (cache only),
 `fetch_sender_logo` and `store_sender_logo` (seeding for development and
 snapshots).
@@ -510,7 +510,7 @@ snapshots).
 - What is looked up: only the domain of the sender's address, never the
   address. Personal mail providers (Gmail, iCloud, Outlook, Yahoo, Proton,
   GMX, Yandex, Mail.ru and others, listed once in
-  `crates/shide-logo/src/providers.rs`) are never looked up, nor IP literals
+  `crates/kitte-logo/src/providers.rs`) are never looked up, nor IP literals
   or invalid names. International names are converted to ASCII first.
 - Order: the sender's domain is first reduced to its organisational domain
   (the last two labels, or three under a country suffix like `co.uk`; not
@@ -551,7 +551,7 @@ snapshots).
 
 ## Bridge
 
-- One UniFFI object, `Shide`, wraps the core (`crates/shide-ffi`). Every
+- One UniFFI object, `Kitte`, wraps the core (`crates/kitte-ffi`). Every
   method blocks, so the app calls them off the main thread; network work runs
   on a Tokio runtime owned by the object during `sync`.
 - Lists are read by window (offset, count), so the UI can virtualise a
@@ -561,7 +561,7 @@ snapshots).
   leaves out messages that were thrown away or never sent: those whose every
   copy is in Trash or Junk, and drafts. A draft has a copy in a Drafts
   mailbox or a copy flagged `\Draft` (on Gmail it is also in All Mail), or is
-  a `shide-draft-` message with no copies left. Other mail programs save each
+  a `kitte-draft-` message with no copies left. Other mail programs save each
   version of a draft as its own message and move the old ones to Trash, which
   otherwise shows as a run of identical replies. Such a message is included
   when it shares a Trash, Junk or Drafts mailbox with the message the
@@ -588,9 +588,9 @@ snapshots).
 
 ## Build order
 
-1. `shide-model`, `shide-store`, `shide-mime`: ingest a raw message and read it back.
-2. `shide-search`, `shide-embed`, `shide-extract`: ported and wired to the store.
-3. `shide-render`: sanitizer, content policy, Markdown.
-4. `shide-sync`: IMAP download, then actions and SMTP.
-5. `shide-core`, `shide-cli`: sync and search a real account headless.
-6. `shide-ffi` and the SwiftUI app.
+1. `kitte-model`, `kitte-store`, `kitte-mime`: ingest a raw message and read it back.
+2. `kitte-search`, `kitte-embed`, `kitte-extract`: ported and wired to the store.
+3. `kitte-render`: sanitizer, content policy, Markdown.
+4. `kitte-sync`: IMAP download, then actions and SMTP.
+5. `kitte-core`, `kitte-cli`: sync and search a real account headless.
+6. `kitte-ffi` and the SwiftUI app.
