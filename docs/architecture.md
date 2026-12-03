@@ -75,6 +75,15 @@ sync layer is written against a `Backend` trait so they can be added later.
 
 SQLite holds metadata only; bodies stay in the raw files.
 
+The app was called Shide until 2026-12-03. `kitte_core::legacy` renames a
+default data directory still under that name before anything opens it (the
+app and the CLI both go through it), and the store renames `shide.db` to
+`kitte.db` with its write-ahead log. Three stored spellings keep the old
+name on purpose: synthetic message ids (`shide-<hash>@synthetic`, generated
+unchanged so stored mail keeps its ids), draft `Message-ID`s starting
+`shide-draft-`, and the `<!--shide-quoted-->` / `<!--shide-original-->`
+markers; the last two are read in both spellings and written in the new one.
+
 - `account`, `mailbox` (name, role, UIDVALIDITY, HIGHESTMODSEQ, sync cursor).
 - `message`: one row per unique message (content hash, Message-ID, thread,
   date, from, subject, preview, size, has-attachment). Row ids are dense

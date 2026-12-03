@@ -134,6 +134,15 @@ Data lives in `~/Library/Application Support/Kitte` (macOS) or
 `~/.local/share/kitte`; override with `--data` or `KITTE_DATA`. Set
 `KITTE_LOG=debug` for logs.
 
+The app was called Shide until 2026-12-03. A data directory still under
+that name (`Application Support/Shide`, `~/.local/share/shide`) is renamed
+the first time `kitte` or the app runs without an explicit directory, and
+`store/shide.db` becomes `store/kitte.db`. If both directories hold data
+neither is touched and Kitte's is used. `SHIDE_DATA` is still read when
+`KITTE_DATA` is not set, and a password found only under the old Keychain
+service `app.shide.mail` is copied to `app.kitte.mail` when it is first
+read. Details: `apps/macos/README.md`, "Coming from Shide".
+
 ## Building the app
 
 ```bash
@@ -182,7 +191,7 @@ A theme file is UTF-8 JSON, at most 64 KB:
 }
 ```
 
-- `kitte_theme` must be 1; `name` is required, 1 to 40 characters. A name
+- `kitte_theme` must be 1 (files written for Shide say `shide_theme`; they are still read); `name` is required, 1 to 40 characters. A name
   that matches an imported theme replaces it; a built-in name gets " 2".
 - `light` and `dark` map token names to `#RRGGBB` or `#RRGGBBAA`. At least
   one must be present; if only one is, it is used for both modes.

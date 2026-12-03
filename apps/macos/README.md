@@ -64,6 +64,35 @@ refresh token) from the Keychain (service `app.kitte.mail`, account = the
 e-mail address) or, for development, from `<data dir>/dev-secrets/<email>`.
 It never logs or shows the secret.
 
+### Coming from Shide
+
+The app was called Shide (bundle identifier `app.shide.mail`) until
+2026-12-03. The first launch as Kitte takes over what Shide kept; each step
+runs once, can be repeated safely, and is logged (`log show --predicate
+'subsystem == "app.kitte.mail" AND category == "migration"'`). The code is
+`LegacyMigration`, `LegacySpotlightCleanup` and, shared with the CLI,
+`kitte_core::legacy`.
+
+| What | How |
+| --- | --- |
+| Data directory | `Application Support/Shide` is renamed to `Application Support/Kitte` (one rename, nothing is copied) when Kitte's is absent or empty. If both hold data neither is touched and Kitte's is used. If the rename fails, the old directory is used where it is. While Shide itself is still running the launch stops with "Shide is still open. Quit it, then open Kitte again." A directory given with `KITTE_DATA` (or the old `SHIDE_DATA`) is used as it is. |
+| Database | `store/shide.db` is renamed to `store/kitte.db` together with its `-wal` file when the store opens. |
+| Sign-ins | Every Keychain item of service `app.shide.mail` is copied to `app.kitte.mail`; the old items stay. macOS may ask once per item whether Kitte may read it. A refused item is skipped; it is looked up in the old service again when that account next needs it. Removing an account deletes both items. |
+| Settings | The defaults of `app.shide.mail` are copied into Kitte's before the first window opens (window positions included). Keys Kitte already has are kept; the old file stays. |
+| Spotlight | Kitte's own index starts empty and is filled in the background. The entries made as Shide can only be deleted by a process signed with the identifier `app.shide.mail`, so `package.sh` puts such a tool in the bundle (`Contents/Helpers/kitte-legacy-spotlight`) and the app runs it once. |
+| Notifications | Permission belongs to the bundle identifier: macOS asks again. |
+
+Not carried over, because Shide never created them: saved window state of
+AppKit, WebKit website data, caches and HTTP storage under the old bundle
+identifier.
+
+Still read in their old spelling, written in the new one: draft
+`Message-ID`s starting `shide-draft-`, the `<!--shide-quoted-->` and
+`<!--shide-original-->` markers in saved drafts and outbox messages, and
+`"shide_theme": 1` in theme files. Messages without a `Message-ID` keep
+getting ids of the form `shide-<hash>@synthetic`, because those ids are
+stored and thread the mail already there.
+
 ### Adding an account
 
 The "Add Account" window follows the Figma "Onboarding" frames: a welcome
@@ -468,6 +497,7 @@ collapsed message from you in its place.
 | Path | What |
 | --- | --- |
 | `Sources/kitte_ffiFFI`, `Sources/KitteCore` | Generated UniFFI bindings (git-ignored; `./build-core.sh`) |
+| `Sources/KitteLegacySpotlight` | The tool that removes the Spotlight entries made as Shide (see [Coming from Shide](#coming-from-shide)) |
 | `Sources/Kitte/KitteApp.swift` | The `@main` app: the main window (hidden title bar), one compose window per draft (`WindowGroup(for: UUID.self)`), menu commands |
 | `Sources/KitteUI/App` | Launch (open the core), root view, main window layout, key monitor, window reader, traffic-light placement, menu commands, app delegate, `DevSnapshot` |
 | `Sources/KitteUI/Model` | Themes: `ThemeToken` and `BuiltInThemeData` (generated), `ThemeColor`, `Theme` (+ `ColorSet`, `ThemeResolution`), `BuiltInThemes`, `ThemeFile`, `ThemeLibrary`, `ThemeStyle`, `AppModel+Themes`; `MailService` (the bridge behind a protocol) and `KitteMailService`; `@MainActor @Observable` models: `AppModel` (+ `AppModel+Compose`, `AppModel+Attachments`), `SidebarModel` (+ `AccountExpansionStore`), `MessageListModel`, `ReaderModel` (+ `RemoteContentNote`), `TabsModel` and `MailTab` (+ `AppModel+Tabs`), `UndoModel`, `SyncCoordinator`, `OutboxModel`, `ComposeCenter`, `ComposeModel` (+ `ComposeModel+Drafts`, `ComposeModel+Attachments`), `RecipientSuggester`, `OnboardingModel` (+ `OnboardingModel+Google`), `PaletteModel`, `PushCoordinator`, `SyncProgress`, `NewMailNotifier`, `NotificationSettings`, `BadgeController` (+ `AppModel+Live`, `AppModel+Palette`, `AppModel+Notifications`); `AppEnvironment`, `MailNotifications`, `CoreEventRelay`, `Deadline`, `ComposeDraft`, `InlineImages`, `QuotedInlineImages`, `ForwardedCaption`, `OutgoingBody`, `SenderLogoStore`, `LogoDecoder`, `GeneralSettings`, `SpotlightCoordinator` and `SystemSearchIndex` (+ `AppModel+Spotlight`; the Core Spotlight side is `App/SpotlightIndex`), `AvatarInitials`, `AddressList`, `RecipientTokens`, `AttachmentSession`, `AttachmentDragItem`, `RiskyFileTypes`, `SecretStore`, `SystemKeychain`, `DataDirectory`, `SyncStatus`, `MailCommand`, `KeyboardMap`, `MailboxOrdering` |

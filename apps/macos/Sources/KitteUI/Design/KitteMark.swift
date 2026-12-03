@@ -2,6 +2,9 @@ import SwiftUI
 
 /// The Kitte mark: a strip folded three times, reading as an S (Figma
 /// component "Kitte mark", 48 pt box). The middle fold is shaded (45% opacity).
+///
+/// The drawing dates from when the app was called Shide (the folded paper
+/// strip, the S); it has not been redrawn for the new name yet.
 public struct KitteMark: View {
     /// Edge length in points.
     let size: CGFloat
