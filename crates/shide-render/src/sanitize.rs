@@ -2,7 +2,7 @@
 
 use std::borrow::Cow;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use ammonia::Builder;
 
@@ -12,7 +12,7 @@ use crate::matches::{mark_body, MatchFinder};
 use crate::remote::{srcset_is_remote, style_blocks_remote};
 use crate::scheme::{color_support, ColorSupport};
 use crate::trackers::TrackerList;
-use crate::url::{cid_to_local, is_cid_url, is_data_image, is_remote_url, scheme_of};
+use crate::url::{cid_for_sending, cid_to_local, is_cid_url, is_data_image, is_remote_url, scheme_of};
 
 /// Whether remote content (images from the network) may load.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -121,7 +121,7 @@ pub fn render_html(html: &str, policy: &ContentPolicy<'_>) -> RenderedHtml {
 /// Returns the rendered document and what was found.
 pub fn render_html_marked(html: &str, policy: &ContentPolicy<'_>, matches: Option<&MatchFinder<'_>>) -> RenderedHtml {
     let other_remote = Arc::new(AtomicBool::new(false));
-    let sanitized = build_sanitizer(Arc::clone(&other_remote)).clean(html).to_string();
+    let sanitized = build_sanitizer(Arc::clone(&other_remote), CidImages::Local).clean(html).to_string();
     let (body, found) = strip_trackers(&sanitized, policy.remote_content, policy.trackers);
     let body = match matches {
         Some(find) => mark_body(&body, find),
@@ -151,9 +151,48 @@ pub fn render_html_marked(html: &str, policy: &ContentPolicy<'_>, matches: Optio
     }
 }
 
+/// HTML made safe to send on inside another message.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SendableHtml {
+    /// The sanitized fragment (no document wrapper, no CSP).
+    pub html: String,
+    /// The content ids of the inline images it refers to as `cid:`, decoded,
+    /// once each, in order of first appearance.
+    pub content_ids: Vec<String>,
+}
+
+/// Sanitizes received HTML so it can be sent on unchanged in look (a forward).
+///
+/// Inputs: the raw HTML and the known-tracker list. The allow-list is the
+/// one [`render_html`] uses (scripts, forms, embeds, event handlers and
+/// unsafe URL schemes go; layout, `style` attributes and `<style>` blocks
+/// stay). Known trackers and tracking pixels are removed; every other remote
+/// image stays as it is, with no placeholder. `cid:` image sources stay
+/// `cid:` (normalised and percent-encoded like the `shide-cid:` ones), so the
+/// recipient's mail program resolves them against the inline parts sent
+/// along. Returns the fragment and the content ids it refers to.
+pub fn sanitize_for_sending(html: &str, trackers: &TrackerList) -> SendableHtml {
+    let content_ids = Arc::new(Mutex::new(Vec::new()));
+    let sanitized = build_sanitizer(Arc::new(AtomicBool::new(false)), CidImages::Keep(Arc::clone(&content_ids)))
+        .clean(html)
+        .to_string();
+    let (html, _) = strip_trackers(&sanitized, RemoteContent::Allow, trackers);
+    let content_ids = content_ids.lock().map(|ids| ids.clone()).unwrap_or_default();
+    SendableHtml { html, content_ids }
+}
+
+/// What the sanitizer does with `cid:` image sources.
+#[derive(Debug, Clone)]
+enum CidImages {
+    /// For display: rewrite to the app's `shide-cid:` scheme.
+    Local,
+    /// For sending: keep `cid:` and note each content id in the list.
+    Keep(Arc<Mutex<Vec<String>>>),
+}
+
 /// Builds the ammonia sanitizer; `remote` is set when a remote reference other
-/// than an image source is seen.
-fn build_sanitizer(remote: Arc<AtomicBool>) -> Builder<'static> {
+/// than an image source is seen, and `cids` says how `cid:` images are written.
+fn build_sanitizer(remote: Arc<AtomicBool>, cids: CidImages) -> Builder<'static> {
     let mut b = Builder::default();
     b.add_tags(EXTRA_TAGS.iter().copied());
     // Keep <style> text; drop <title> text so it does not leak into the body.
@@ -164,19 +203,25 @@ fn build_sanitizer(remote: Arc<AtomicBool>) -> Builder<'static> {
         b.add_tag_attributes(*tag, attrs.iter().copied());
     }
     b.url_schemes(["http", "https", "mailto", "data", "cid", "shide-cid"].into_iter().collect());
-    b.attribute_filter(move |element, attribute, value| filter_attribute(element, attribute, value, &remote));
+    b.attribute_filter(move |element, attribute, value| filter_attribute(element, attribute, value, &remote, &cids));
     b
 }
 
 /// Per-attribute policy applied to every attribute before the allow-list.
 ///
 /// Records remote references that are dropped here (`srcset`, `poster`,
-/// protocol-relative sources) in `remote`, rewrites `cid:` sources and
-/// enforces URL schemes for the attributes ammonia does not scheme-check
+/// protocol-relative sources) in `remote`, rewrites `cid:` sources as `cids`
+/// says and enforces URL schemes for the attributes ammonia does not scheme-check
 /// itself. Kept `style` and `background` values are checked later, by
 /// `strip_trackers`, once known trackers are out of them.
 /// Returns the (possibly rewritten) value, or `None` to drop the attribute.
-fn filter_attribute<'a>(element: &str, attribute: &str, value: &'a str, remote: &AtomicBool) -> Option<Cow<'a, str>> {
+fn filter_attribute<'a>(
+    element: &str,
+    attribute: &str,
+    value: &'a str,
+    remote: &AtomicBool,
+    cids: &CidImages,
+) -> Option<Cow<'a, str>> {
     let flag = |is_remote: bool| {
         if is_remote {
             remote.store(true, Ordering::Relaxed);
@@ -196,13 +241,13 @@ fn filter_attribute<'a>(element: &str, attribute: &str, value: &'a str, remote: 
         // Remote image sources are counted afterwards, by `strip_trackers`,
         // which can tell an image from a tracking pixel.
         "src" if element == "img" => {
-            let kept = filter_image_source(value);
+            let kept = filter_image_source(value, cids);
             // A protocol-relative source is dropped here, so it is reported here.
             flag(kept.is_none() && is_remote_url(value));
             kept
         }
         "background" => {
-            let kept = filter_image_source(value);
+            let kept = filter_image_source(value, cids);
             flag(kept.is_none() && is_remote_url(value));
             kept
         }
@@ -216,11 +261,23 @@ fn filter_attribute<'a>(element: &str, attribute: &str, value: &'a str, remote: 
 
 /// Keeps an image source only if it is relative-free and safe.
 ///
-/// `cid:` is rewritten to `shide-cid:`, `http(s)` and `data:image/*` are kept,
-/// anything else (including protocol-relative and `javascript:`) is dropped.
-fn filter_image_source(value: &str) -> Option<Cow<'_, str>> {
+/// `cid:` is rewritten to `shide-cid:` for display or normalised and noted
+/// for sending (`cids`), `http(s)` and `data:image/*` are kept, anything else
+/// (including protocol-relative and `javascript:`) is dropped.
+fn filter_image_source<'a>(value: &'a str, cids: &CidImages) -> Option<Cow<'a, str>> {
     if is_cid_url(value) {
-        return Some(Cow::Owned(cid_to_local(value)));
+        return Some(Cow::Owned(match cids {
+            CidImages::Local => cid_to_local(value),
+            CidImages::Keep(seen) => {
+                let (url, id) = cid_for_sending(value);
+                if let Ok(mut seen) = seen.lock() {
+                    if !seen.contains(&id) {
+                        seen.push(id);
+                    }
+                }
+                url
+            }
+        }));
     }
     match scheme_of(value).as_deref() {
         Some("http") | Some("https") => Some(Cow::Borrowed(value)),

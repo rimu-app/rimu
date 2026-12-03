@@ -2,11 +2,14 @@ import Foundation
 import ShideCore
 
 /// Development snapshots only: the Figma "13 · Outbox" sample messages
-/// (149:14967, offline 149:15400, empty 149:16071), shown in memory.
+/// (149:14967, offline 149:15400, empty 149:16071, a forward with an HTML
+/// original 173:22655), shown in memory.
 @MainActor
 enum OutboxSnapshotSample {
     /// Show a state: "normal" (sending, failed, queued; the failed one
-    /// selected), "offline" (two waiting; the first selected) or "empty".
+    /// selected), "offline" (two waiting; the first selected), "empty" or
+    /// "forward" (as "normal", the selected message being a forward whose
+    /// HTML original is light-only: on the paper card in a dark appearance).
     ///
     /// - Parameters:
     ///   - state: The state's name.
@@ -44,6 +47,16 @@ enum OutboxSnapshotSample {
                 to: [tomas], cc: [], bcc: [], attachments: []),
             -3: OutgoingMessage(document: "<p>Either trail works for me.</p>", to: [mira], cc: [], bcc: [], attachments: []),
         ]
+        let forwarded: OutgoingMessage = OutgoingMessage(
+            document: "<p>Hi Mira,</p><p>Forwarding the winter roast offer.</p><p>Gleb</p>",
+            to: [tomas], cc: [], bcc: [], attachments: [],
+            quotedDocument: """
+                <div style="font: 600 17px -apple-system; color: #15212C">The winter roast is here</div>
+                <div style="font: 14px/22px -apple-system; color: #4D6071; margin-top: 10px">Dark chocolate, dried cherry and \
+                a little smoke. We roast it for six weeks each winter, then it is gone until next year.</div>
+                """,
+            quotedNeedsLightPaper: true, quotedSender: ForwardSnapshotSample.sender,
+            quotedDate: ForwardSnapshotSample.date)
         let summaries: [Int64: OutgoingSummary] = bodies.mapValues {
             OutgoingSummary(people: $0.to, bcc: $0.bcc, attachments: $0.attachments)
         }
@@ -57,6 +70,20 @@ enum OutboxSnapshotSample {
         case "empty":
             model.outbox.snapshot = (phases: [:], offline: false, messages: [:])
             model.outbox.showForSnapshot([], summaries: [:], selected: nil)
+        case "forward":
+            let failed: OutboxPhase = OutboxPresentation.phase(
+                entry(-2, work, roadmap, tomas, at(10, 2), attempts: 3, status: .failed, error: refusal, last: at(10, 2)),
+                now: at(10, 5), offline: false, passRunning: false, host: nil)
+            model.outbox.snapshot = (
+                phases: [-1: .sending, -2: failed, -3: .queued], offline: false,
+                messages: bodies.merging([-2: forwarded]) { _, new in new })
+            model.outbox.showForSnapshot(
+                [
+                    entry(-1, work, invoice, anna, at(10, 4)),
+                    entry(-2, work, roadmap, tomas, at(10, 2), attempts: 3, status: .failed, error: refusal, last: at(10, 2)),
+                    entry(-3, personal, hike, mira, at(9, 58)),
+                ],
+                summaries: summaries, selected: -2)
         default:
             let failed: OutboxPhase = OutboxPresentation.phase(
                 entry(-2, work, roadmap, tomas, at(10, 2), attempts: 3, status: .failed, error: refusal, last: at(10, 2)),

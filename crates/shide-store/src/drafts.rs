@@ -1,7 +1,7 @@
 //! Drafts being written, saved so nothing is lost when a window closes.
 
 use rusqlite::{params, OptionalExtension, Transaction};
-use shide_model::DocId;
+use shide_model::{DocId, QuotedOriginal};
 
 use crate::blobs::ContentHash;
 use crate::db::Store;
@@ -44,6 +44,8 @@ pub struct DraftContent {
     pub markdown: String,
     /// The message being replied to, if any.
     pub in_reply_to: Option<DocId>,
+    /// The original a forward carries apart from the Markdown, if any.
+    pub quoted: Option<QuotedOriginal>,
     /// Attached files, in order.
     pub attachments: Vec<DraftAttachment>,
 }
@@ -59,7 +61,8 @@ pub struct DraftSummary {
     pub to: Vec<String>,
     /// Subject.
     pub subject: String,
-    /// Start of the body, whitespace collapsed.
+    /// Start of the body, whitespace collapsed: the Markdown, then the
+    /// quoted original's text.
     pub preview: String,
     /// When the draft was last saved, Unix seconds.
     pub updated_at: i64,
@@ -80,6 +83,10 @@ pub(crate) const MESSAGE_ID_PREFIX: &str = "shide-draft-";
 
 /// Characters of the body kept in a draft's list preview.
 const PREVIEW_CHARS: usize = 200;
+
+/// Characters of a quoted original's text read for the list preview: enough
+/// to fill it after whitespace is collapsed, without reading a long message.
+const QUOTED_PREVIEW_CHARS: i64 = 1_000;
 
 impl Store {
     /// Save a draft, creating it or replacing its content.
@@ -145,7 +152,15 @@ impl Store {
                     (draft, Vec::new())
                 }
             };
-            tx.execute("UPDATE draft SET from_address = ?2 WHERE id = ?1", params![draft.0, content.from])?;
+            tx.execute(
+                "UPDATE draft SET from_address = ?2, quoted_html = ?3, quoted_text = ?4 WHERE id = ?1",
+                params![
+                    draft.0,
+                    content.from,
+                    content.quoted.as_ref().map(|quoted| quoted.html.as_str()),
+                    content.quoted.as_ref().map(|quoted| quoted.text.as_str())
+                ],
+            )?;
             let mut insert = tx.prepare_cached(
                 "INSERT INTO draft_attachment (draft_id, ord, filename, mime, inline_cid, content_hash)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
@@ -275,10 +290,19 @@ impl Store {
         let (mut content, parts) = self.read(|conn| {
             let content = conn
                 .query_row(
-                    "SELECT account_id, to_list, cc_list, bcc_list, subject, markdown, in_reply_to, from_address
+                    "SELECT account_id, to_list, cc_list, bcc_list, subject, markdown, in_reply_to, from_address,
+                            quoted_html, quoted_text
                      FROM draft WHERE id = ?1",
                     [id.0],
                     |row| {
+                        // A quoted original is stored as both columns or neither.
+                        let quoted = match (row.get::<_, Option<String>>(8)?, row.get::<_, Option<String>>(9)?) {
+                            (None, None) => None,
+                            (html, text) => Some(QuotedOriginal {
+                                html: html.unwrap_or_default(),
+                                text: text.unwrap_or_default(),
+                            }),
+                        };
                         Ok(DraftContent {
                             account: AccountId(row.get(0)?),
                             from: row.get(7)?,
@@ -288,6 +312,7 @@ impl Store {
                             subject: row.get(4)?,
                             markdown: row.get(5)?,
                             in_reply_to: row.get::<_, Option<i64>>(6)?.map(|d| d as DocId),
+                            quoted,
                             attachments: Vec::new(),
                         })
                     },
@@ -315,14 +340,15 @@ impl Store {
     pub fn drafts(&self) -> Result<Vec<DraftSummary>> {
         self.read(|conn| {
             let mut stmt = conn.prepare_cached(
-                "SELECT d.id, d.account_id, d.to_list, d.subject, d.markdown, d.updated_at, d.in_reply_to, m.thread_id,
-                            d.forward_of, f.thread_id
+                "SELECT d.id, d.account_id, d.to_list, d.subject,
+                            d.markdown || ' ' || substr(coalesce(d.quoted_text, ''), 1, ?1),
+                            d.updated_at, d.in_reply_to, m.thread_id, d.forward_of, f.thread_id
                      FROM draft d LEFT JOIN message m ON m.id = d.in_reply_to
                                   LEFT JOIN message f ON f.id = d.forward_of
                      ORDER BY d.updated_at DESC, d.id DESC",
             )?;
             let rows = stmt
-                .query_map([], |row| {
+                .query_map([QUOTED_PREVIEW_CHARS], |row| {
                     let markdown: String = row.get(4)?;
                     Ok(DraftSummary {
                         id: DraftId(row.get(0)?),

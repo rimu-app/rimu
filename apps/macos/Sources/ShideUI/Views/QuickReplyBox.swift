@@ -30,7 +30,7 @@ struct QuickReplyBox: View {
             }
             QuickReplyRecipientsRow(model: model, quick: quick)
             bodyEditor
-            if !quick.compose.draft.attachments.isEmpty {
+            if !quick.compose.draft.listedAttachments.isEmpty {
                 QuickReplyAttachmentsRow(quick: quick)
             }
             QuickReplyActionsRow(model: model, quick: quick)

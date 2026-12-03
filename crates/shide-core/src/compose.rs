@@ -5,12 +5,13 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use shide_mime::{
     build_message, envelope_recipients, new_message_id, no_extract, parse_message, OutgoingAttachment, OutgoingMessage,
 };
-use shide_model::{Address, DocId};
+use shide_model::{Address, DocId, QuotedOriginal};
 use shide_render::markdown_to_email;
 use shide_store::{AccountId, DraftId, NewOutgoing, OutboxId};
 
 use crate::actions::unix_now;
 use crate::error::{CoreError, Result};
+use crate::quoted::{join_html, join_text};
 use crate::Core;
 
 /// A message the user has written.
@@ -37,8 +38,12 @@ pub struct Draft {
     /// The message this one forwards, if any; puts it in that conversation
     /// while it waits in the outbox (no headers are set).
     pub forward_of: Option<DocId>,
+    /// The original a forward carries apart from the Markdown, if any; it
+    /// is sent after the Markdown, unchanged.
+    pub quoted: Option<QuotedOriginal>,
     /// Files to send along. An inline image has an `inline_cid` and is
-    /// referred to in the Markdown as `![alt](cid:<id>)`.
+    /// referred to as `cid:<id>`: in the Markdown as `![alt](cid:<id>)`, or
+    /// from the quoted original's HTML.
     pub attachments: Vec<OutgoingAttachment>,
 }
 
@@ -46,7 +51,8 @@ impl Core {
     /// Put a draft in the outbox.
     ///
     /// Inputs: the draft and the undo-send delay. The Markdown becomes the
-    /// HTML part and, as written, the plain-text part. `From` and the
+    /// HTML part and, as written, the plain-text part; a quoted original
+    /// follows it in both, as it is. `From` and the
     /// envelope sender are the draft's chosen address of the account with
     /// that address's display name (the account's default when none is
     /// chosen). A reply gets
@@ -87,8 +93,10 @@ impl Core {
     /// Build the message for a draft.
     ///
     /// Inputs: the draft and the Message-ID to give it. The Markdown becomes
-    /// the HTML part and, as written, the plain-text part; a reply gets its
-    /// threading headers from the original. Returns the message, dated now.
+    /// the HTML part and, as written, the plain-text part. A quoted original
+    /// follows it: in the HTML part after a marker comment, in the plain-text
+    /// part after a blank line. A reply gets its threading headers from the
+    /// original. Returns the message, dated now.
     fn outgoing_message(&self, draft: &Draft, message_id: String) -> Result<OutgoingMessage> {
         let sender = self.store().sender_for(draft.account, draft.from.as_deref())?;
         let (in_reply_to, references) = match draft.in_reply_to {
@@ -102,6 +110,10 @@ impl Core {
             None => (None, Vec::new()),
         };
         let body = markdown_to_email(&draft.markdown);
+        let (text, html) = match &draft.quoted {
+            Some(quoted) => (join_text(&body.text, &quoted.text), join_html(&body.html, &quoted.html)),
+            None => (body.text, body.html),
+        };
         Ok(OutgoingMessage {
             message_id,
             date: unix_now(),
@@ -113,8 +125,8 @@ impl Core {
             cc: draft.cc.clone(),
             bcc: draft.bcc.clone(),
             subject: draft.subject.clone(),
-            text: body.text,
-            html: Some(body.html),
+            text,
+            html: Some(html),
             in_reply_to,
             references,
             attachments: draft.attachments.clone(),
@@ -144,6 +156,7 @@ impl Core {
             markdown: content.markdown,
             in_reply_to: content.in_reply_to.filter(|_| reply_exists),
             forward_of: None,
+            quoted: content.quoted,
             attachments: content
                 .attachments
                 .into_iter()

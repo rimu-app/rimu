@@ -1,11 +1,12 @@
 //! Starting a reply or a forward: who it goes to, its subject and the
-//! original's text.
+//! original (quoted in Markdown for a reply, carried along whole for a forward).
 
-use shide_mime::{attachment_data, inline_part, no_extract, parse_message, OutgoingAttachment};
+use shide_mime::{attachment_data, display_body, inline_part, no_extract, parse_message, OutgoingAttachment};
 use shide_model::{Address, DocId};
 
 use crate::compose::Draft;
 use crate::error::{CoreError, Result};
+use crate::quoted::forwarded_original;
 use crate::Core;
 
 /// Lines of the original quoted in a reply at most; longer mail is cut with a note.
@@ -53,6 +54,7 @@ impl Core {
             markdown: format!("\n\n{}", quote(&author, &details.body_text)),
             in_reply_to: Some(doc_id),
             forward_of: None,
+            quoted: None,
             attachments: Vec::new(),
         })
     }
@@ -106,6 +108,7 @@ impl Core {
             subject: parsed.subject.clone(),
             markdown: parsed.body_text.replace("\r\n", "\n"),
             in_reply_to: None,
+            quoted: None,
             attachments,
         };
         let answers = parsed.in_reply_to.first().or(parsed.references.last()).map(String::as_str);
@@ -125,14 +128,15 @@ impl Core {
     /// Prepare a forward of a message.
     ///
     /// Input: the message. The draft has no recipients, the subject with one
-    /// `Fwd: ` prefix, and a body that starts with two empty lines followed
-    /// by a "Forwarded message" block (sender, date, subject, recipients)
-    /// and the original text, unquoted. The original's regular attachments
-    /// are attached again, and so are the inline images its text refers to
-    /// as `cid:` Markdown images; inline images that only the HTML part
-    /// shows are not carried over. A forward
-    /// starts its own conversation. Returns the draft, ready to edit and pass
-    /// to [`Core::send`].
+    /// `Fwd: ` prefix, and a Markdown body of two empty lines to type in.
+    /// The original travels apart from the Markdown, as the draft's quoted
+    /// original: a "Forwarded message" block (sender, date, subject,
+    /// recipients) followed by the original as it is shown: its HTML made
+    /// safe to send (known trackers and tracking pixels removed, inline
+    /// images still `cid:`), or its plain text. The original's regular
+    /// attachments are attached again, and so is every inline image its HTML
+    /// refers to. A forward starts its own conversation. Returns the draft,
+    /// ready to edit and pass to [`Core::send`].
     pub fn forward_draft(&self, doc_id: DocId) -> Result<Draft> {
         let account_id = self.store().message_account(doc_id)?;
         let raw = self.store().raw_message(doc_id)?;
@@ -147,12 +151,19 @@ impl Core {
                 inline_cid: None,
             })
             .collect();
-        // Images the text itself refers to (`![alt](cid:<id>)`, as mail
-        // written in Markdown has them) travel as inline images again.
-        for content_id in cid_references(&parsed.body_text) {
+        let (trackers, _) = self.tracker_lists().current();
+        let original = forwarded_original(&parsed, display_body(&raw), &trackers);
+        // Images the original shows inside its text travel as inline images again.
+        for content_id in original.content_ids {
             if let Some(part) = inline_part(&raw, &content_id) {
+                let filename = parsed
+                    .attachments
+                    .iter()
+                    .find(|attachment| attachment.content_id.as_deref() == Some(content_id.as_str()))
+                    .and_then(|attachment| attachment.filename.clone())
+                    .unwrap_or_else(|| content_id.clone());
                 attachments.push(OutgoingAttachment {
-                    filename: content_id.clone(),
+                    filename,
                     mime: part.mime,
                     data: part.data,
                     inline_cid: Some(content_id),
@@ -167,12 +178,10 @@ impl Core {
             cc: Vec::new(),
             bcc: Vec::new(),
             subject: forward_subject(&parsed.subject),
-            markdown: format!(
-                "\n\n{}",
-                forwarded_block(&parsed.from, parsed.date, &parsed.subject, &parsed.to, &parsed.body_text)
-            ),
+            markdown: "\n\n".to_string(),
             in_reply_to: None,
             forward_of: Some(doc_id),
+            quoted: Some(original.quoted),
             attachments,
         })
     }
@@ -191,23 +200,6 @@ fn addressed_to<'a>(mine: &[String], recipients: impl Iterator<Item = &'a Addres
         .find(|email| mine.contains(email))
 }
 
-/// The content ids of the Markdown images in a text: every `](cid:<id>)`,
-/// once each, in order of appearance.
-fn cid_references(text: &str) -> Vec<String> {
-    let mut ids: Vec<String> = Vec::new();
-    let mut rest = text;
-    while let Some(start) = rest.find("](cid:") {
-        rest = &rest[start + 6..];
-        let end = rest.find(')').unwrap_or(rest.len());
-        let id = rest[..end].trim().to_string();
-        if !id.is_empty() && !ids.contains(&id) {
-            ids.push(id);
-        }
-        rest = &rest[end..];
-    }
-    ids
-}
-
 /// The subject of a forward.
 ///
 /// Input: the original subject. Returns it with exactly one `Fwd: ` prefix
@@ -220,48 +212,6 @@ fn forward_subject(subject: &str) -> String {
     } else {
         format!("Fwd: {trimmed}")
     }
-}
-
-/// The "Forwarded message" block of a forward, in Markdown.
-///
-/// Inputs: the original's senders, date (Unix seconds), subject, `To`
-/// recipients and plain text. Header lines end in a Markdown hard break so
-/// they stay on separate lines; empty headers are left out. Returns the
-/// block followed by the text.
-fn forwarded_block(from: &[Address], date: Option<i64>, subject: &str, to: &[Address], body: &str) -> String {
-    let people = |list: &[Address]| list.iter().map(Address::display).collect::<Vec<_>>().join(", ");
-    let mut lines = vec!["---------- Forwarded message ----------".to_string()];
-    if !from.is_empty() {
-        lines.push(format!("From: {}", people(from)));
-    }
-    if let Some(date) = date {
-        lines.push(format!("Date: {}", utc_date(date)));
-    }
-    lines.push(format!("Subject: {}", subject.trim()));
-    if !to.is_empty() {
-        lines.push(format!("To: {}", people(to)));
-    }
-    format!("{}\n\n{}\n", lines.join("  \n"), body.trim())
-}
-
-/// A Unix time as `16 Nov 2026 10:00 UTC`.
-///
-/// Input: seconds since the epoch. Uses the proleptic Gregorian calendar.
-fn utc_date(seconds: i64) -> String {
-    const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-    let days = seconds.div_euclid(86_400);
-    let of_day = seconds.rem_euclid(86_400);
-    // Civil date from a day count (Howard Hinnant's algorithm).
-    let z = days + 719_468;
-    let era = z.div_euclid(146_097);
-    let day_of_era = z.rem_euclid(146_097);
-    let year_of_era = (day_of_era - day_of_era / 1_460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
-    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
-    let shifted_month = (5 * day_of_year + 2) / 153;
-    let day = day_of_year - (153 * shifted_month + 2) / 5 + 1;
-    let month = if shifted_month < 10 { shifted_month + 3 } else { shifted_month - 9 };
-    let year = year_of_era + era * 400 + i64::from(month <= 2);
-    format!("{day} {} {year} {:02}:{:02} UTC", MONTHS[(month - 1) as usize], of_day / 3_600, of_day % 3_600 / 60)
 }
 
 /// Remove repeated addresses, and addresses already in another list.
@@ -317,24 +267,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn forwards_get_one_prefix_and_a_header_block() {
+    fn forwards_get_one_prefix() {
         assert_eq!(forward_subject("Lunch"), "Fwd: Lunch");
         assert_eq!(forward_subject(" FW: Lunch"), "FW: Lunch");
         assert_eq!(forward_subject("fwd: Lunch"), "fwd: Lunch");
-        assert_eq!(
-            cid_references("a ![x](cid:one.png) b ![y](cid:two) ![x](cid:one.png) [l](https://x)"),
-            ["one.png", "two"]
-        );
-        assert_eq!(utc_date(1_794_823_200), "16 Nov 2026 10:00 UTC");
-        assert_eq!(utc_date(0), "1 Jan 1970 00:00 UTC");
-        assert_eq!(utc_date(951_782_399), "28 Feb 2000 23:59 UTC");
-        assert_eq!(utc_date(951_782_400), "29 Feb 2000 00:00 UTC");
-        let anna = Address { name: Some("Anna".into()), email: Some("a@x.io".into()) };
-        let block = forwarded_block(std::slice::from_ref(&anna), Some(0), " Lunch ", &[], "Pizza?\n");
-        assert_eq!(
-            block,
-            "---------- Forwarded message ----------  \nFrom: Anna <a@x.io>  \nDate: 1 Jan 1970 00:00 UTC  \nSubject: Lunch\n\nPizza?\n"
-        );
     }
 
     #[test]

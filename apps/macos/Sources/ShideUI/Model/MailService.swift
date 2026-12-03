@@ -431,14 +431,27 @@ public protocol MailService: AnyObject, Sendable {
     /// - Throws: `ShideError` on failure.
     func addAccount(email: String, username: String, displayName: String, servers: ServerInfo, auth: AuthMethod) throws -> Int64
 
-    /// A forward draft of a message: no recipients, a "Fwd:" subject, a
-    /// "Forwarded message" block with the original text, and the original's
-    /// regular attachments.
+    /// A forward draft of a message: no recipients, a "Fwd:" subject, two
+    /// empty typing lines as its Markdown, the original apart from it in
+    /// `quoted` (HTML with a "Forwarded message" header and its plain-text
+    /// counterpart) and the original's attachments (inline images the
+    /// quoted HTML references keep their content ids).
     ///
     /// - Parameter messageId: The message.
     /// - Returns: The draft.
     /// - Throws: `ShideError.NotFound` when the message is gone.
     func forwardDraft(messageId: UInt64) throws -> DraftInfo
+
+    /// Render a draft's quoted original for display.
+    ///
+    /// - Parameters:
+    ///   - html: The quoted HTML fragment (`QuotedOriginal.html`).
+    ///   - forwardOf: The forwarded message; remote content stays blocked
+    ///     unless its sender is in the "always load" list.
+    /// - Returns: A complete safe HTML document (inline images as
+    ///   `shide-cid:` sources) and whether it needs the light paper card.
+    /// - Throws: `ShideError` on failure.
+    func renderQuoted(html: String, forwardOf: UInt64?) throws -> QuotedDocument
 
     /// The senders whose remote content always loads.
     ///

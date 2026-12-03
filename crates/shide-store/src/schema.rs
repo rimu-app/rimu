@@ -27,6 +27,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0019_system_search.sql"),
     include_str!("../migrations/0020_sidebar_counts.sql"),
     include_str!("../migrations/0021_clean_previews.sql"),
+    include_str!("../migrations/0022_draft_quoted.sql"),
 ];
 
 /// Bring the database up to the newest schema version.

@@ -598,6 +598,7 @@ fn queue_mail(core: &Core, account: Option<&str>, mail: NewMail) -> anyhow::Resu
         markdown,
         in_reply_to: mail.reply_to,
         forward_of: None,
+        quoted: None,
         attachments: mail.attachments,
     };
     core.send(&draft, Duration::ZERO)?;
@@ -626,6 +627,7 @@ fn draft(core: &Core, to: Vec<String>, subject: String, body: String, discard: O
         subject,
         markdown: body,
         in_reply_to: None,
+        quoted: None,
         attachments: Vec::new(),
     };
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_secs() as i64;

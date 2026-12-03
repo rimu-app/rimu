@@ -5,7 +5,12 @@ import SwiftUI
 /// normal pane padding (24 top, 40 at the sides), 14 apart: the subject
 /// (Title), the "Send status" strip, the meta line (Caption, text/tertiary),
 /// the message as it will be sent (its sanitised document) and its
-/// attachments. No reply buttons. "No message selected" without a selection.
+/// attachments. A forward with an HTML original (Figma "Outbox, forward with
+/// HTML original — Dark", 173:22655) shows the user's own text on the pane
+/// and the original under it with its caption (`ForwardedOriginalCard`), on
+/// the paper card when `OutgoingBody` says so;
+/// an empty own text takes no space. No reply buttons. "No message
+/// selected" without a selection.
 struct OutboxReadingPane: View {
     /// The main window model.
     let model: AppModel
@@ -13,6 +18,8 @@ struct OutboxReadingPane: View {
     @State private var message: OutgoingMessage?
     /// Which message `message` belongs to.
     @State private var loadedID: Int64?
+    /// The appearance the pane is drawn in (decides the paper card).
+    @Environment(\.colorScheme) private var colorScheme: ColorScheme
 
     /// The pane.
     var body: some View {
@@ -35,9 +42,29 @@ struct OutboxReadingPane: View {
                             .lineLimit(1)
                             .frame(height: 14)
                         if let message, loadedID == entry.id {
-                            FittedMessageBody(
-                                document: message.document, messageID: Self.bodyKey(entry.id),
-                                loader: model.outgoingImageLoader(entry.id))
+                            let parts: OutgoingBody = OutgoingBody(
+                                message: message,
+                                activeSet: ActiveTheme.shared.theme.set(for: colorScheme == .dark ? .dark : .light))
+                            if let note = parts.note {
+                                FittedMessageBody(
+                                    document: note, messageID: Self.bodyKey(entry.id),
+                                    loader: model.outgoingImageLoader(entry.id))
+                            }
+                            if let quoted = parts.quoted {
+                                ForwardedOriginalCard(
+                                    caption: parts.caption, style: ForwardedOriginalStyle.outbox(onPaper: parts.quotedOnPaper)
+                                ) {
+                                    FittedMessageBody(
+                                        document: quoted, messageID: Self.bodyKey(entry.id),
+                                        loader: model.outgoingImageLoader(entry.id), onPaper: parts.quotedOnPaper,
+                                        drawsCard: false
+                                    )
+                                    // A switch to or from paper starts a fresh layout.
+                                    .id(
+                                        BodyHeightCache.Key(
+                                            messageID: Self.bodyKey(entry.id), document: quoted, onPaper: parts.quotedOnPaper))
+                                }
+                            }
                             if !message.attachments.isEmpty {
                                 AttachmentsRow(
                                     attachments: message.attachments,

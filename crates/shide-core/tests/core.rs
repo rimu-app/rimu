@@ -164,6 +164,7 @@ fn a_reply_is_queued_as_markdown_plus_html_with_threading_headers() {
         markdown: "Yes, **pizza**.".into(),
         in_reply_to: Some(original.doc_id),
         forward_of: None,
+        quoted: None,
         attachments: Vec::new(),
     };
     let id = core.send(&draft, DEFAULT_UNDO_WINDOW).unwrap();
@@ -199,6 +200,7 @@ fn an_inline_image_is_referenced_from_the_html_and_carried_in_the_message() {
         markdown: "Look:\n\n![Sales](cid:chart1)".into(),
         in_reply_to: None,
         forward_of: None,
+        quoted: None,
         attachments: vec![OutgoingAttachment {
             filename: "chart.png".into(),
             mime: "image/png".into(),
@@ -489,35 +491,25 @@ Date: Mon, 16 Nov 2026 10:00:00 +0000\r\nMIME-Version: 1.0\r\nContent-Type: mult
     let forward = core.forward_draft(doc).unwrap();
     assert!(forward.to.is_empty() && forward.cc.is_empty() && forward.in_reply_to.is_none());
     assert_eq!(forward.subject, "Fwd: Plan");
-    assert!(forward
-        .markdown
-        .starts_with("\n\n---------- Forwarded message ----------  \nFrom: Anna <anna@example.com>"));
-    assert!(forward
-        .markdown
-        .contains("Date: 16 Nov 2026 10:00 UTC  \nSubject: Plan  \nTo: me@example.com\n\nSee the notes."));
+    assert_eq!(forward.markdown, "\n\n", "only the lines to type in");
+    let quoted = forward.quoted.clone().expect("a forward carries its original");
+    assert_eq!(
+        quoted.text,
+        "---------- Forwarded message ----------\nFrom: Anna <anna@example.com>\nDate: 16 Nov 2026 10:00 UTC\n\
+         Subject: Plan\nTo: me@example.com\n\nSee the notes.\n"
+    );
+    assert_eq!(
+        quoted.html,
+        "<div>---------- Forwarded message ----------<br>From: Anna &lt;anna@example.com&gt;<br>\
+         Date: 16 Nov 2026 10:00 UTC<br>Subject: Plan<br>To: me@example.com</div><br>\n<!--shide-original-->\n\
+         <div style=\"white-space:pre-wrap\">See the notes.</div>"
+    );
     assert_eq!(forward.attachments.len(), 1);
     assert_eq!(
         (forward.attachments[0].filename.as_str(), forward.attachments[0].inline_cid.clone()),
         ("notes.txt", None)
     );
     assert!(String::from_utf8_lossy(&forward.attachments[0].data).contains("line one"));
-}
-
-#[test]
-fn forwarding_carries_inline_images_the_text_refers_to() {
-    let (_dir, core, inbox, ..) = fixture();
-    let mail = b"Message-ID: <fi@x>\r\nFrom: anna@example.com\r\nSubject: Chart\r\nMIME-Version: 1.0\r\n\
-Content-Type: multipart/related; boundary=\"b\"\r\n\r\n\
---b\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nLook: ![chart](cid:chart.png)\r\n\
---b\r\nContent-Type: image/png\r\nContent-ID: <chart.png>\r\nContent-Disposition: inline\r\n\
-Content-Transfer-Encoding: base64\r\n\r\niVBORw0KGgo=\r\n\
---b--\r\n";
-    let doc = core.ingest(&at(inbox, 71, Flags::default()), mail).unwrap().doc_id;
-    let forward = core.forward_draft(doc).unwrap();
-    assert!(forward.markdown.contains("![chart](cid:chart.png)"), "{}", forward.markdown);
-    let inline: Vec<_> = forward.attachments.iter().filter(|a| a.inline_cid.is_some()).collect();
-    assert_eq!(inline.len(), 1, "{:?}", forward.attachments.iter().map(|a| &a.filename).collect::<Vec<_>>());
-    assert_eq!((inline[0].inline_cid.as_deref(), inline[0].mime.as_str()), (Some("chart.png"), "image/png"));
 }
 
 #[test]
@@ -563,6 +555,7 @@ fn mail_is_sent_from_the_chosen_alias_and_replies_answer_from_the_address_writte
         markdown: "Hello.".into(),
         in_reply_to: None,
         forward_of: None,
+        quoted: None,
         attachments: Vec::new(),
     };
     let id = core.send(&draft, DEFAULT_UNDO_WINDOW).unwrap();
@@ -608,6 +601,7 @@ fn a_waiting_message_can_be_viewed_retried_and_taken_back_as_a_draft() {
         markdown: "Yes, **pizza**.\nSee ![chart](cid:c1).".into(),
         in_reply_to: Some(original.doc_id),
         forward_of: None,
+        quoted: None,
         attachments: vec![
             OutgoingAttachment {
                 filename: "menu.txt".into(),
@@ -732,6 +726,7 @@ fn a_saved_reply_draft_names_the_thread_it_belongs_to() {
         subject: "Re: Lunch".into(),
         markdown: "On my way.".into(),
         in_reply_to: Some(lunch.doc_id),
+        quoted: None,
         attachments: Vec::new(),
     };
     let fresh = shide_store::DraftContent { in_reply_to: None, subject: "New".into(), ..reply.clone() };

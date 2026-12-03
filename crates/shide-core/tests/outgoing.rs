@@ -46,6 +46,7 @@ fn draft(account: AccountId, text: &str) -> Draft {
         markdown: text.into(),
         in_reply_to: None,
         forward_of: None,
+        quoted: None,
         attachments: Vec::new(),
     }
 }

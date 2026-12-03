@@ -126,8 +126,14 @@ struct FittedMessageBody: View {
     let loader: CIDSchemeHandler.Loader
     /// Whether the body sits on the light paper card.
     let onPaper: Bool
+    /// Whether this view draws the paper card itself; `false` when the
+    /// caller draws it around more than the body (`ForwardedOriginalCard`).
+    let drawsCard: Bool
     /// Receives the link under the pointer or keyboard focus (`nil` for none).
     var onLinkHover: (@MainActor (String?) -> Void)?
+    /// Receives the body's height: the one known from an earlier visit when
+    /// the view appears, then each measured one.
+    var onHeight: (@MainActor (CGFloat) -> Void)?
 
     /// The current layout.
     @State private var layout: BodyLayout
@@ -139,16 +145,21 @@ struct FittedMessageBody: View {
     ///   - messageID: The message.
     ///   - loader: Loads inline images.
     ///   - onPaper: Whether the body sits on the light paper card.
+    ///   - drawsCard: Whether this view draws that card itself.
     ///   - onLinkHover: Receives the hovered or focused link's address.
+    ///   - onHeight: Receives the body's height once known.
     init(
         document: String, messageID: UInt64, loader: @escaping CIDSchemeHandler.Loader, onPaper: Bool = false,
-        onLinkHover: (@MainActor (String?) -> Void)? = nil
+        drawsCard: Bool = true, onLinkHover: (@MainActor (String?) -> Void)? = nil,
+        onHeight: (@MainActor (CGFloat) -> Void)? = nil
     ) {
         self.document = document
         self.messageID = messageID
         self.loader = loader
         self.onPaper = onPaper
+        self.drawsCard = drawsCard
         self.onLinkHover = onLinkHover
+        self.onHeight = onHeight
         let cached: CGFloat? = BodyHeightCache.shared.height(
             for: BodyHeightCache.Key(messageID: messageID, document: document, onPaper: onPaper))
         _layout = State(initialValue: BodyLayout(cachedHeight: cached))
@@ -157,8 +168,13 @@ struct FittedMessageBody: View {
     /// The web view inside its reserved space (on the paper card when
     /// `onPaper`); it takes its height once measured.
     var body: some View {
-        BodyPaperCard(isOn: onPaper) {
+        BodyPaperCard(isOn: onPaper && drawsCard) {
             fitted
+        }
+        .onAppear {
+            if layout.isReady || layout.shownHeight != BodyLayout.placeholderHeight {
+                onHeight?(layout.shownHeight)
+            }
         }
     }
 
@@ -173,6 +189,7 @@ struct FittedMessageBody: View {
                     if let measured: CGFloat = layout.report(height) {
                         BodyHeightCache.shared.store(
                             measured, for: BodyHeightCache.Key(messageID: messageID, document: document, onPaper: onPaper))
+                        onHeight?(measured)
                     }
                 },
                 lightScheme: onPaper,

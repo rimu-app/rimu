@@ -6,9 +6,11 @@
 
 mod docset;
 mod message;
+mod quoted;
 
 pub use docset::DocSet;
 pub use message::{ParsedAttachment, ParsedMessage};
+pub use quoted::QuotedOriginal;
 
 use serde::{Deserialize, Serialize};
 

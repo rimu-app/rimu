@@ -45,7 +45,9 @@ public struct IncomingFile: Sendable {
 /// a file that would take the total above 25 MB is refused with a message.
 /// An inline image is a file with a content id; its text reference is
 /// `![name](cid:<id>)`. Removing the image removes its references; deleting
-/// the reference text leaves the file as a normal attachment.
+/// the reference text leaves the file as a normal attachment. The inline
+/// images of a quoted original (`ComposeDraft.quoted`) are not listed in the
+/// attachment rows and leave with it (`removeQuotedOriginal()`).
 extension ComposeModel {
     /// Total size above which the bar warns.
     public static let warnBytes: Int = 20 * 1024 * 1024
@@ -149,6 +151,20 @@ extension ComposeModel {
             updated.markdown = InlineImages.removingReferences(to: cid, in: updated.markdown)
         }
         draft = updated
+        refreshSizeNotice()
+    }
+
+    /// Drop the quoted original from the draft (the forwarded message kept
+    /// as HTML): the draft then sends only its own text, and the inline
+    /// images that only the original showed leave with it. Images the
+    /// Markdown still references and plain attachments stay. Nothing
+    /// happens when the draft has no quoted original.
+    public func removeQuotedOriginal() {
+        guard draft.quoted != nil else {
+            return
+        }
+        draft = draft.removingQuoted()
+        quotedRendering = nil
         refreshSizeNotice()
     }
 

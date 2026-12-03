@@ -256,8 +256,10 @@ public final class QuickReplyModel {
     }
 
     /// Answer in another mode or another message: recipients, subject and
-    /// the original come from the core's new draft; the user's text, the
-    /// sending address and the user's own attachments stay.
+    /// the original come from the core's new draft (a forward's quoted HTML
+    /// original and its inline images with it; a reply has none, so
+    /// switching from Forward drops them); the user's text, the sending
+    /// address and the user's own attachments stay.
     ///
     /// - Parameters:
     ///   - info: The core's reply or forward draft.
@@ -279,6 +281,7 @@ public final class QuickReplyModel {
         draft.subject = fresh.subject
         draft.inReplyTo = fresh.inReplyTo
         draft.forwardOf = fresh.forwardOf
+        draft.quoted = fresh.quoted
         draft.attachments = fresh.attachments + own
         draft.markdown = QuickReplyText.join(user: userText, tail: tail)
         compose.draft = draft

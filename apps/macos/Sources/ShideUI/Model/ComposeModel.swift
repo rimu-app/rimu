@@ -90,6 +90,10 @@ public final class ComposeModel: Identifiable {
     public private(set) var fromMenu: FromMenu?
     /// The last rendered preview document.
     public private(set) var previewDocument: String?
+    /// The draft's quoted original rendered for the "Forwarded original"
+    /// card (`renderQuoted()`), with the HTML it was rendered from; `nil`
+    /// before the first render and without a quoted original.
+    public internal(set) var quotedRendering: QuotedRendering?
     /// Where the window stands.
     public private(set) var phase: ComposePhase = .editing
     /// Why the last send failed, shown in the window.

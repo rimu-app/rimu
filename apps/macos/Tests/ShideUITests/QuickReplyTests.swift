@@ -140,11 +140,13 @@ final class QuickReplyTests: XCTestCase {
         XCTAssertEqual(quick.compose.draft.to, "")
         XCTAssertEqual(quick.compose.draft.cc, "")
         XCTAssertEqual(quick.compose.draft.subject, "Fwd: Subject 1")
-        XCTAssertTrue(quick.compose.draft.markdown.hasPrefix("Hi\n\n-- \nGleb\n\n---------- Forwarded message"))
+        XCTAssertEqual(quick.compose.draft.markdown, "Hi\n\n-- \nGleb", "a forward's tail is the signature only")
+        XCTAssertEqual(quick.compose.draft.quoted?.html, "<div>Forwarded message</div><p>Body 1</p>")
 
         await model.setQuickReplyMode(.reply)
         XCTAssertEqual(quick.compose.chips(in: .to).map(\.label), ["sender1@example.com"])
         XCTAssertEqual(quick.userText, "Hi")
+        XCTAssertNil(quick.compose.draft.quoted, "a reply quotes in its Markdown")
     }
 
     /// Recipients are chips: typing an address and a comma adds one, the x removes it.

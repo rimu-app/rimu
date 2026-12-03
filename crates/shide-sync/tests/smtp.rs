@@ -32,6 +32,7 @@ fn draft(account: AccountId, to: &str, subject: &str) -> Draft {
         markdown: "Hello **there**.".to_string(),
         in_reply_to: None,
         forward_of: None,
+        quoted: None,
         attachments: Vec::new(),
     }
 }

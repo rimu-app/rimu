@@ -203,6 +203,15 @@ final class FakeMailService: MailService, @unchecked Sendable {
     private var updateError: Error?
     /// Markdown received by `previewMarkdown`, in order.
     private(set) var previewedMarkdown: [String] = []
+    /// The HTML and forwarded message received by `renderQuoted`, in order.
+    private(set) var renderedQuoted: [(html: String, forwardOf: UInt64?)] = []
+    /// Inline images of messages' HTML bodies, which a forward's quoted original references.
+    private var forwardInlineImages: [UInt64: [DraftFile]] = [:]
+    /// Whether quoted originals are light-only HTML (`needsLightPaper` of
+    /// `renderQuoted` and `quotedNeedsLightPaper` of `outgoingMessage`).
+    private var quotedNeedsLightPaper: Bool = false
+    /// The delay of each `renderQuoted`, in seconds.
+    private var renderQuotedDelay: TimeInterval = 0
 
     /// Every message the system search feed knows, newest first.
     private var systemSearchMessages: [SystemSearchMessage] = []
@@ -364,6 +373,45 @@ final class FakeMailService: MailService, @unchecked Sendable {
     /// - Parameter error: The error, or `nil` to succeed again.
     func failForward(with error: Error?) {
         locked { forwardError = error }
+    }
+
+    /// Give a message's HTML body an inline image: its forward's quoted
+    /// HTML then references it and the forward draft carries the file.
+    ///
+    /// - Parameters:
+    ///   - messageID: The message.
+    ///   - cid: The image's content id.
+    ///   - filename: Its file name.
+    func addForwardInlineImage(messageID: UInt64, cid: String, filename: String = "inline.png") {
+        locked {
+            forwardInlineImages[messageID, default: []].append(
+                DraftFile(filename: filename, mime: "image/png", data: Data([1, 2, 3]), inlineCid: cid))
+        }
+    }
+
+    /// Mark quoted originals as light-only HTML (or not).
+    ///
+    /// - Parameter needed: Whether they need the light paper card.
+    func setQuotedNeedsLightPaper(_ needed: Bool) {
+        locked { quotedNeedsLightPaper = needed }
+    }
+
+    /// Make `renderQuoted` slow.
+    ///
+    /// - Parameter seconds: The delay of each call.
+    func setRenderQuotedDelay(_ seconds: TimeInterval) {
+        locked { renderQuotedDelay = seconds }
+    }
+
+    /// The `cid:` reference the core writes for a content id: every byte
+    /// outside `A-Za-z0-9-._~` percent-encoded.
+    ///
+    /// - Parameter cid: The content id.
+    /// - Returns: `cid:` and the encoded id.
+    static func cidReference(_ cid: String) -> String {
+        let unreserved: CharacterSet = CharacterSet(
+            charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
+        return "cid:" + (cid.addingPercentEncoding(withAllowedCharacters: unreserved) ?? cid)
     }
 
     /// Make `removeAccount` throw.
@@ -810,7 +858,12 @@ final class FakeMailService: MailService, @unchecked Sendable {
             let people: [Person] = outgoingPeople[outboxId] ?? draft.to.map { Person(name: nil, email: $0) }
             return OutgoingMessage(
                 document: "<p>\(draft.markdown)</p>", to: people, cc: [], bcc: draft.bcc,
-                attachments: draft.attachments.map { AttachmentInfo(filename: $0.filename, mime: $0.mime, size: UInt64($0.data.count)) })
+                attachments: draft.attachments.filter { $0.inlineCid == nil }
+                    .map { AttachmentInfo(filename: $0.filename, mime: $0.mime, size: UInt64($0.data.count)) },
+                quotedDocument: draft.quoted.map { "<html><body>\($0.html)</body></html>" },
+                quotedNeedsLightPaper: draft.quoted != nil && quotedNeedsLightPaper,
+                quotedSender: draft.forwardOf.flatMap { messagesByID[$0] }.map { MessageFormatting.sender(of: $0) } ?? "",
+                quotedDate: draft.forwardOf.flatMap { messagesByID[$0] }?.date)
         }
     }
 
@@ -1115,7 +1168,10 @@ final class FakeMailService: MailService, @unchecked Sendable {
 
     /// See `MailService.forwardDraft(messageId:)`.
     ///
-    /// - Returns: A forward: no recipients, "Fwd:" subject, the forwarded block, the attachments, `forwardOf` the message.
+    /// - Returns: A forward: no recipients, "Fwd:" subject, two empty lines
+    ///   as Markdown, the original in `quoted` (with an `<img>` per inline
+    ///   image added by `addForwardInlineImage`), the attachments and those
+    ///   images, `forwardOf` the message.
     func forwardDraft(messageId: UInt64) throws -> DraftInfo {
         try recordThrowing("forwardDraft") {
             if let forwardError {
@@ -1124,19 +1180,45 @@ final class FakeMailService: MailService, @unchecked Sendable {
             guard let row = messagesByID[messageId] else {
                 throw ShideError.NotFound(message: "no message \(messageId)")
             }
+            let inline: [DraftFile] = forwardInlineImages[messageId] ?? []
+            let images: String = inline.compactMap(\.inlineCid)
+                .map { "<img src=\"\(Self.cidReference($0))\">" }.joined()
             return DraftInfo(
             accountId: accountList.first?.id ?? 1, fromAddress: nil,
                 to: [],
                 cc: [],
                 bcc: [],
                 subject: "Fwd: \(row.subject)",
-                markdown: "\n\n---------- Forwarded message ----------\nBody \(messageId)",
+                markdown: "\n\n",
                 inReplyTo: nil,
                 forwardOf: messageId,
                 attachments: (attachmentFiles[messageId] ?? []).map {
                     DraftFile(filename: $0.filename, mime: $0.mime, data: $0.data, inlineCid: nil)
-                }
+                } + inline,
+                quoted: QuotedOriginal(
+                    html: "<div>Forwarded message</div><p>Body \(messageId)</p>\(images)",
+                    text: "---------- Forwarded message ----------\nBody \(messageId)")
             )
+        }
+    }
+
+    /// See `MailService.renderQuoted(html:forwardOf:)`.
+    ///
+    /// - Returns: A tiny document wrapping the HTML, `cid:` sources as
+    ///   `shide-cid:`; the sender ("Sender N") and date of a known message `forwardOf`.
+    func renderQuoted(html: String, forwardOf: UInt64?) throws -> QuotedDocument {
+        let delay: TimeInterval = locked { renderQuotedDelay }
+        if delay > 0 {
+            Thread.sleep(forTimeInterval: delay)
+        }
+        return record("renderQuoted") {
+            renderedQuoted.append((html, forwardOf))
+            let row: MessageRow? = forwardOf.flatMap { messagesByID[$0] }
+            return QuotedDocument(
+                document: "<html><body>\(html.replacingOccurrences(of: "\"cid:", with: "\"shide-cid:"))</body></html>",
+                needsLightPaper: quotedNeedsLightPaper,
+                sender: row.map { MessageFormatting.sender(of: $0) } ?? "",
+                date: row?.date)
         }
     }
 

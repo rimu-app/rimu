@@ -13,6 +13,7 @@ fn content(account: shide_store::AccountId, subject: &str) -> DraftContent {
         subject: subject.into(),
         markdown: "Hello,\n\n![chart](cid:c1)\n".into(),
         in_reply_to: None,
+        quoted: None,
         attachments: vec![DraftAttachment {
             filename: "chart.png".into(),
             mime: "image/png".into(),
@@ -26,6 +27,30 @@ fn content(account: shide_store::AccountId, subject: &str) -> DraftContent {
 fn files(dir: &std::path::Path) -> usize {
     std::fs::read_dir(dir)
         .map_or(0, |entries| entries.map(|e| e.unwrap().path()).map(|p| if p.is_dir() { files(&p) } else { 1 }).sum())
+}
+
+#[test]
+fn a_quoted_original_is_saved_loaded_replaced_and_cleared() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path()).unwrap();
+    let account = store.add_account("me@example.com", "Me").unwrap();
+    let quoted = shide_model::QuotedOriginal {
+        html: "<div>Forwarded</div><table><tr><td>Hi</td></tr></table>".into(),
+        text: "---------- Forwarded message ----------\nFrom: Anna\n\nHi\n".into(),
+    };
+    let forward = DraftContent { markdown: "\n\n".into(), quoted: Some(quoted.clone()), ..content(account, "Fwd: Hi") };
+    let id = store.save_draft(None, &forward, 100).unwrap();
+    assert_eq!(store.draft(id).unwrap().quoted, Some(quoted));
+    // The list preview falls through to the original's text when nothing is typed.
+    assert_eq!(store.drafts().unwrap()[0].preview, "---------- Forwarded message ---------- From: Anna Hi");
+
+    let empty = shide_model::QuotedOriginal { html: String::new(), text: String::new() };
+    store.save_draft(Some(id), &DraftContent { quoted: Some(empty.clone()), ..forward.clone() }, 200).unwrap();
+    assert_eq!(store.draft(id).unwrap().quoted, Some(empty), "an empty original is still an original");
+
+    store.save_draft(Some(id), &DraftContent { quoted: None, ..forward }, 300).unwrap();
+    assert_eq!(store.draft(id).unwrap().quoted, None);
+    assert_eq!(store.drafts().unwrap()[0].preview, "");
 }
 
 #[test]

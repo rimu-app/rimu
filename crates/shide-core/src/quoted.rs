@@ -1,0 +1,428 @@
+//! The original a forward carries along: building it from a stored message,
+//! joining it to the user's text when the draft is sent, finding it again in
+//! a message taken back from the outbox, and rendering it for display.
+
+use shide_mime::{no_extract, parse_message, DisplayBody};
+use shide_model::{Address, DocId, ParsedMessage, QuotedOriginal};
+use shide_render::{
+    escape_html, markdown_to_email, render_html, sanitize_for_sending, ColorSupport, ContentPolicy, RemoteContent,
+    TrackerList,
+};
+
+use crate::error::Result;
+use crate::read::DarkModeBody;
+use crate::Core;
+
+/// The comment between the user's text and the quoted original in the HTML
+/// part of a sent message. Nothing the user writes can produce it (Markdown
+/// escapes raw HTML) and a quoted original cannot contain it (the sanitizer
+/// drops comments), so the first occurrence is the boundary.
+pub(crate) const QUOTED_MARKER: &str = "<!--shide-quoted-->";
+
+/// The comment between the "Forwarded message" header block and the original
+/// itself in a quoted fragment. What is sent has both; where the app shows
+/// the original it draws the header itself and renders only what follows.
+pub(crate) const ORIGINAL_MARKER: &str = "<!--shide-original-->";
+
+/// What separates the user's text from the quoted original in the plain-text part.
+const TEXT_SEPARATOR: &str = "\n\n";
+
+/// The first line of a forwarded original, in both parts.
+const FORWARD_LINE: &str = "---------- Forwarded message ----------";
+
+/// A quoted original rendered for display.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct QuotedDocument {
+    /// A complete, safe HTML document, with `cid:` images rewritten to the
+    /// `shide-cid:` scheme.
+    pub document: String,
+    /// How the document is shown when the app is dark.
+    pub dark_mode: DarkModeBody,
+    /// Who sent the forwarded message: the first sender's display name, or
+    /// address when it has no name. Empty when the fragment does not say.
+    pub sender: String,
+    /// When the forwarded message was sent, Unix seconds, if the fragment says.
+    pub date: Option<i64>,
+}
+
+/// A forwarded original and the inline images it needs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ForwardedOriginal {
+    /// Both parts, each starting with the "Forwarded message" header block.
+    pub quoted: QuotedOriginal,
+    /// Content ids of the inline images the HTML refers to as `cid:`.
+    pub content_ids: Vec<String>,
+}
+
+/// Build the quoted original of a forward.
+///
+/// Inputs: the parsed original, the body to show for it (`None` when it has
+/// none) and the known-tracker list. An HTML body is sanitized for sending
+/// (trackers removed, `cid:` images kept); a plain-text body is escaped into
+/// a `white-space: pre-wrap` block. Returns both parts and the content ids
+/// of the inline images to send along.
+pub(crate) fn forwarded_original(
+    parsed: &ParsedMessage,
+    body: Option<DisplayBody>,
+    trackers: &TrackerList,
+) -> ForwardedOriginal {
+    let lines = header_lines(&parsed.from, parsed.date, &parsed.subject, &parsed.to);
+    let (body_html, content_ids) = match body {
+        Some(DisplayBody::Html(html)) => {
+            let sendable = sanitize_for_sending(&html, trackers);
+            (sendable.html, sendable.content_ids)
+        }
+        Some(DisplayBody::Text(text)) => {
+            (format!("<div style=\"white-space:pre-wrap\">{}</div>", escape_html(text.trim())), Vec::new())
+        }
+        None => (String::new(), Vec::new()),
+    };
+    let header_html = lines.iter().map(|line| escape_html(line)).collect::<Vec<_>>().join("<br>");
+    ForwardedOriginal {
+        quoted: QuotedOriginal {
+            html: format!("<div>{header_html}</div><br>\n{ORIGINAL_MARKER}\n{body_html}"),
+            text: format!("{}\n\n{}\n", lines.join("\n"), parsed.body_text.trim()),
+        },
+        content_ids,
+    }
+}
+
+/// The lines of the "Forwarded message" header block.
+///
+/// Inputs: the original's senders, date (Unix seconds), subject and `To`
+/// recipients; empty headers are left out. Returns the lines as plain text.
+fn header_lines(from: &[Address], date: Option<i64>, subject: &str, to: &[Address]) -> Vec<String> {
+    let people = |list: &[Address]| list.iter().map(Address::display).collect::<Vec<_>>().join(", ");
+    let mut lines = vec![FORWARD_LINE.to_string()];
+    if !from.is_empty() {
+        lines.push(format!("From: {}", people(from)));
+    }
+    if let Some(date) = date {
+        lines.push(format!("Date: {}", utc_date(date)));
+    }
+    lines.push(format!("Subject: {}", subject.trim()));
+    if !to.is_empty() {
+        lines.push(format!("To: {}", people(to)));
+    }
+    lines
+}
+
+/// A Unix time as `16 Nov 2026 10:00 UTC`.
+///
+/// Input: seconds since the epoch. Uses the proleptic Gregorian calendar.
+fn utc_date(seconds: i64) -> String {
+    const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    let days = seconds.div_euclid(86_400);
+    let of_day = seconds.rem_euclid(86_400);
+    // Civil date from a day count (Howard Hinnant's algorithm).
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let day_of_era = z.rem_euclid(146_097);
+    let year_of_era = (day_of_era - day_of_era / 1_460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
+    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    let shifted_month = (5 * day_of_year + 2) / 153;
+    let day = day_of_year - (153 * shifted_month + 2) / 5 + 1;
+    let month = if shifted_month < 10 { shifted_month + 3 } else { shifted_month - 9 };
+    let year = year_of_era + era * 400 + i64::from(month <= 2);
+    format!("{day} {} {year} {:02}:{:02} UTC", MONTHS[(month - 1) as usize], of_day / 3_600, of_day % 3_600 / 60)
+}
+
+/// Read a date written by [`utc_date`] back.
+///
+/// Input: text such as `16 Nov 2026 10:00 UTC`. Returns the Unix seconds, or
+/// `None` for anything else.
+fn parse_utc_date(text: &str) -> Option<i64> {
+    const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    let mut words = text.split_whitespace();
+    let day: i64 = words.next()?.parse().ok()?;
+    let month_name = words.next()?;
+    let month = MONTHS.iter().position(|name| *name == month_name)? as i64 + 1;
+    let year: i64 = words.next()?.parse().ok()?;
+    let (hours, minutes) = words.next()?.split_once(':')?;
+    let (hours, minutes): (i64, i64) = (hours.parse().ok()?, minutes.parse().ok()?);
+    if words.next() != Some("UTC") || words.next().is_some() {
+        return None;
+    }
+    if !(1..=31).contains(&day) || !(0..24).contains(&hours) || !(0..60).contains(&minutes) {
+        return None;
+    }
+    // Day count from a civil date (Howard Hinnant's algorithm).
+    let shifted_year = if month <= 2 { year - 1 } else { year };
+    let era = shifted_year.div_euclid(400);
+    let year_of_era = shifted_year.rem_euclid(400);
+    let day_of_year = (153 * (if month > 2 { month - 3 } else { month + 9 }) + 2) / 5 + day - 1;
+    let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
+    let days = era * 146_097 + day_of_era - 719_468;
+    Some(days * 86_400 + hours * 3_600 + minutes * 60)
+}
+
+/// Cut a quoted fragment into its header block and the original.
+///
+/// Input: the quoted HTML. Returns the "Forwarded message" block (empty
+/// when the fragment has no [`ORIGINAL_MARKER`]) and what follows it.
+fn split_header(quoted_html: &str) -> (&str, &str) {
+    match quoted_html.split_once(ORIGINAL_MARKER) {
+        Some((header, original)) => (header, original),
+        None => ("", quoted_html),
+    }
+}
+
+/// Who and when, read from a "Forwarded message" header block.
+///
+/// Input: the block as [`forwarded_original`] writes it (escaped lines
+/// joined by `<br>` in one `<div>`). Returns the first sender's display
+/// name (the address when it has none; empty when there is no `From` line)
+/// and the date, if the block has one.
+fn header_caption(header_html: &str) -> (String, Option<i64>) {
+    let inner = header_html.trim().trim_start_matches("<div>");
+    let inner = inner.split("</div>").next().unwrap_or_default();
+    let mut sender = String::new();
+    let mut date = None;
+    for line in inner.split("<br>").map(unescape_html) {
+        if let Some(from) = line.strip_prefix("From: ") {
+            let first = from.split_once(" <").map_or(from, |(name, _)| name);
+            sender = first.split(", ").next().unwrap_or_default().trim().to_string();
+        } else if let Some(written) = line.strip_prefix("Date: ") {
+            date = parse_utc_date(written);
+        }
+    }
+    (sender, date)
+}
+
+/// Undo [`escape_html`].
+///
+/// Input: escaped text. Returns it with the five character references
+/// `escape_html` writes turned back into their characters.
+fn unescape_html(text: &str) -> String {
+    text.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&#39;", "'").replace("&amp;", "&")
+}
+
+/// The HTML part of a message with a quoted original.
+///
+/// Inputs: the user's text rendered as HTML and the quoted fragment. Returns
+/// the text, the marker and the fragment, in that order.
+pub(crate) fn join_html(note_html: &str, quoted_html: &str) -> String {
+    format!("{note_html}{QUOTED_MARKER}\n{quoted_html}")
+}
+
+/// The plain-text part of a message with a quoted original.
+///
+/// Inputs: the user's Markdown as written and the quoted text. Returns the
+/// Markdown, a blank line and the quoted text.
+pub(crate) fn join_text(markdown: &str, quoted_text: &str) -> String {
+    format!("{markdown}{TEXT_SEPARATOR}{quoted_text}")
+}
+
+/// Split the HTML part of a message at the quoted-original marker.
+///
+/// Input: the HTML part. Returns the user's part and, when the marker is
+/// there, the quoted fragment after it.
+pub(crate) fn split_html(html: &str) -> (&str, Option<&str>) {
+    match html.split_once(QUOTED_MARKER) {
+        Some((note, quoted)) => {
+            (note, Some(quoted.strip_prefix("\r\n").or(quoted.strip_prefix('\n')).unwrap_or(quoted)))
+        }
+        None => (html, None),
+    }
+}
+
+/// Split a message this app sent back into the Markdown the user wrote and
+/// the quoted original.
+///
+/// Inputs: the HTML part (`None` for a text-only message) and the plain-text
+/// part, both with `\n` line endings. Without the marker in the HTML the
+/// whole text is the Markdown. With it, the text is cut before the quoted
+/// text's first line: of every place that line follows a blank line, the one
+/// whose text before it renders to exactly the HTML before the marker, else
+/// the first; when the line is not found, the whole text stays the Markdown
+/// and the quoted text is empty. Returns the Markdown and the quoted
+/// original, if any.
+pub(crate) fn split_sent(html: Option<&str>, text: &str) -> (String, Option<QuotedOriginal>) {
+    let Some((note_html, Some(quoted_html))) = html.map(split_html) else {
+        return (text.to_string(), None);
+    };
+    let boundary = format!("{TEXT_SEPARATOR}{FORWARD_LINE}");
+    let cuts: Vec<usize> = text.match_indices(&boundary).map(|(at, _)| at).collect();
+    let exact = cuts.iter().find(|&&at| markdown_to_email(&text[..at]).html.trim() == note_html.trim());
+    let (markdown, quoted_text) = match exact.or(cuts.first()) {
+        Some(&at) => (&text[..at], &text[at + TEXT_SEPARATOR.len()..]),
+        None => (text, ""),
+    };
+    (markdown.to_string(), Some(QuotedOriginal { html: quoted_html.to_string(), text: quoted_text.to_string() }))
+}
+
+impl Core {
+    /// Render a draft's quoted original for display.
+    ///
+    /// Inputs: the quoted HTML fragment and the message the draft forwards,
+    /// if known. The original goes through the same sanitizer as received
+    /// mail, so `cid:` images become `shide-cid:` ones (served by the app
+    /// from the draft's inline images); its "Forwarded message" header block
+    /// is left out of the document and reported as sender and date instead,
+    /// for the app to draw. Remote content is blocked unless the
+    /// forwarded message's sender is always allowed (see
+    /// [`Core::set_remote_sender`]); a forwarded message that is gone counts
+    /// as unknown. Returns the document and how to show it in dark appearance.
+    pub fn render_quoted(&self, html: &str, forward_of: Option<DocId>) -> Result<QuotedDocument> {
+        let sender = forward_of
+            .and_then(|doc_id| self.store().raw_message(doc_id).ok())
+            .and_then(|raw| parse_message(&raw, &no_extract))
+            .and_then(|parsed| parsed.from.into_iter().find_map(|address| address.email))
+            .map(|email| email.trim().to_lowercase())
+            .filter(|email| !email.is_empty());
+        let always = match &sender {
+            Some(email) => self.store().is_remote_sender(email)?,
+            None => false,
+        };
+        let remote_content = if always { RemoteContent::Allow } else { RemoteContent::Block };
+        let (trackers, _) = self.tracker_lists().current();
+        Ok(quoted_document(html, &ContentPolicy { remote_content, trackers: &trackers }))
+    }
+}
+
+/// Render a quoted HTML fragment as a document.
+///
+/// Inputs: the fragment and the content policy. The header block is not
+/// part of the document. Returns the document, how to show it in dark
+/// appearance, and the header's sender and date.
+pub(crate) fn quoted_document(html: &str, policy: &ContentPolicy<'_>) -> QuotedDocument {
+    let (header, original) = split_header(html);
+    let (sender, date) = header_caption(header);
+    let rendered = render_html(original, policy);
+    QuotedDocument {
+        sender,
+        date,
+        document: rendered.document,
+        dark_mode: match rendered.color_support {
+            ColorSupport::DeclaresDark | ColorSupport::Unstyled => DarkModeBody::FollowsApp,
+            ColorSupport::LightOnly => DarkModeBody::LightPaper,
+        },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A parsed message from Anna with the given text.
+    fn parsed(body_text: &str) -> ParsedMessage {
+        ParsedMessage {
+            from: vec![Address { name: Some("Anna <b>".into()), email: Some("a@x.io".into()) }],
+            date: Some(0),
+            subject: " Lunch & more ".into(),
+            body_text: body_text.into(),
+            ..ParsedMessage::default()
+        }
+    }
+
+    #[test]
+    fn written_dates_read_back() {
+        for seconds in [0, 951_782_340, 951_782_400, 1_794_823_200, -86_400, 4_102_444_800] {
+            assert_eq!(parse_utc_date(&utc_date(seconds)), Some(seconds), "{}", utc_date(seconds));
+        }
+        for bad in ["", "16 Nov 2026", "16 Nov 2026 10:00", "32 Nov 2026 10:00 UTC", "16 Nev 2026 10:00 UTC", "x"] {
+            assert_eq!(parse_utc_date(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn the_header_block_gives_the_sender_and_date_and_stays_out_of_the_document() {
+        let original = forwarded_original(
+            &parsed("Pizza?"),
+            Some(DisplayBody::Html("<p>Pizza?</p>".into())),
+            &TrackerList::bundled(),
+        );
+        let trackers = TrackerList::bundled();
+        let policy = ContentPolicy { remote_content: RemoteContent::Block, trackers: &trackers };
+        let shown = quoted_document(&original.quoted.html, &policy);
+        // The name ends where the address starts, so this odd name is cut at its own " <".
+        assert_eq!((shown.sender.as_str(), shown.date), ("Anna", Some(0)));
+        assert!(shown.document.contains("<p>Pizza?</p>") && !shown.document.contains("Forwarded message"));
+
+        // A sender without a name is shown by address; a fragment without a header has neither.
+        assert_eq!(
+            header_caption("<div>x<br>From: a@x.io, Bob &lt;b@x.io&gt;</div><br>"),
+            ("a@x.io".to_string(), None)
+        );
+        let bare = quoted_document("<p>Body</p>", &policy);
+        assert_eq!((bare.sender.as_str(), bare.date), ("", None));
+        assert!(bare.document.contains("<p>Body</p>"));
+    }
+
+    #[test]
+    fn dates_are_written_in_utc() {
+        assert_eq!(utc_date(1_794_823_200), "16 Nov 2026 10:00 UTC");
+        assert_eq!(utc_date(0), "1 Jan 1970 00:00 UTC");
+        assert_eq!(utc_date(951_782_399), "28 Feb 2000 23:59 UTC");
+        assert_eq!(utc_date(951_782_400), "29 Feb 2000 00:00 UTC");
+    }
+
+    #[test]
+    fn a_plain_text_original_is_escaped_under_an_escaped_header() {
+        let original = forwarded_original(
+            &parsed("Pizza <now>?\n"),
+            Some(DisplayBody::Text("Pizza <now>?\n".into())),
+            &TrackerList::bundled(),
+        );
+        assert_eq!(
+            original.quoted.text,
+            "---------- Forwarded message ----------\nFrom: Anna <b> <a@x.io>\nDate: 1 Jan 1970 00:00 UTC\nSubject: Lunch & more\n\nPizza <now>?\n"
+        );
+        assert_eq!(
+            original.quoted.html,
+            "<div>---------- Forwarded message ----------<br>From: Anna &lt;b&gt; &lt;a@x.io&gt;<br>\
+             Date: 1 Jan 1970 00:00 UTC<br>Subject: Lunch &amp; more</div><br>\n<!--shide-original-->\n\
+             <div style=\"white-space:pre-wrap\">Pizza &lt;now&gt;?</div>"
+        );
+        assert!(original.content_ids.is_empty());
+    }
+
+    #[test]
+    fn an_html_original_keeps_its_markup_and_names_its_inline_images() {
+        let html = "<table bgcolor=\"#fff\"><tr><td><img src=\"cid:logo@x\"><script>x()</script>Hi</td></tr></table>";
+        let original = forwarded_original(&parsed("Hi"), Some(DisplayBody::Html(html.into())), &TrackerList::bundled());
+        assert!(original.quoted.html.ends_with(
+            "<table bgcolor=\"#fff\"><tbody><tr><td><img src=\"cid:logo%40x\">Hi</td></tr></tbody></table>"
+        ));
+        assert_eq!(original.content_ids, ["logo@x"]);
+        assert!(original.quoted.text.ends_with("\n\nHi\n"));
+    }
+
+    #[test]
+    fn sent_parts_split_back_into_the_note_and_the_original() {
+        let quoted = QuotedOriginal {
+            html: "<div>---------- Forwarded message ----------</div><p>Body</p>".into(),
+            text: "---------- Forwarded message ----------\nFrom: Anna\n\nBody\n".into(),
+        };
+        for markdown in ["\n\n", "See below.", "Hi\n\n-- \nGleb\n", ""] {
+            let html = join_html(&markdown_to_email(markdown).html, &quoted.html);
+            let text = join_text(markdown, &quoted.text);
+            assert_eq!(split_sent(Some(&html), &text), (markdown.to_string(), Some(quoted.clone())), "{markdown:?}");
+        }
+    }
+
+    #[test]
+    fn a_note_that_quotes_the_forward_line_is_not_cut_short() {
+        let quoted = QuotedOriginal { html: "<p>Body</p>".into(), text: format!("{FORWARD_LINE}\n\nBody\n") };
+        let markdown = format!("Earlier I got this:\n\n{FORWARD_LINE}\n\nand now this one.");
+        let html = join_html(&markdown_to_email(&markdown).html, &quoted.html);
+        let text = join_text(&markdown, &quoted.text);
+        assert_eq!(split_sent(Some(&html), &text), (markdown, Some(quoted)));
+    }
+
+    #[test]
+    fn a_message_without_the_marker_is_all_markdown() {
+        assert_eq!(split_sent(Some("<p>Hi</p>"), "Hi"), ("Hi".to_string(), None));
+        assert_eq!(split_sent(None, "Hi"), ("Hi".to_string(), None));
+        assert_eq!(split_html("<p>Hi</p>"), ("<p>Hi</p>", None));
+    }
+
+    #[test]
+    fn a_text_part_without_the_forward_line_stays_whole() {
+        let html = join_html("<p>Hi</p>\n", "<p>Body</p>");
+        assert_eq!(
+            split_sent(Some(&html), "Hi"),
+            ("Hi".to_string(), Some(QuotedOriginal { html: "<p>Body</p>".into(), text: String::new() }))
+        );
+    }
+}

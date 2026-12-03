@@ -99,7 +99,9 @@ pub(crate) fn wrap_document(body: &str, csp: &str, text: BodyText) -> String {
 }
 
 /// Escapes `&`, `<`, `>`, `"` and `'` for use in HTML text or attributes.
-pub(crate) fn escape_html(text: &str) -> String {
+///
+/// Input: any text. Returns it with those five characters as character references.
+pub fn escape_html(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for c in text.chars() {
         match c {

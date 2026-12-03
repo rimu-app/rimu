@@ -550,6 +550,7 @@ async fn drafts_are_mirrored_to_the_server_as_one_current_copy() {
         subject: subject.into(),
         markdown: body.into(),
         in_reply_to: None,
+        quoted: None,
         attachments: Vec::new(),
     };
     let id = core.store().save_draft(None, &draft("Plan", "first version"), 100).unwrap();

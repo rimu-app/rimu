@@ -62,6 +62,18 @@ pub(crate) fn cid_to_local(value: &str) -> String {
     format!("{CID_SCHEME}:{}", percent_encode(&id))
 }
 
+/// Normalises a `cid:` reference for a message that is sent on.
+///
+/// The id is percent-decoded and encoded again exactly as [`cid_to_local`]
+/// does, but the scheme stays `cid:`, so the recipient's mail program finds
+/// the inline part. Input must satisfy [`is_cid_url`]. Returns the URL and
+/// the decoded content id (invalid UTF-8 replaced), which names the part.
+pub(crate) fn cid_for_sending(value: &str) -> (String, String) {
+    let cleaned = normalize(value);
+    let id = percent_decode(&cleaned[4..]);
+    (format!("cid:{}", percent_encode(&id)), String::from_utf8_lossy(&id).into_owned())
+}
+
 /// Percent-decodes `input`; malformed escapes are kept literally.
 fn percent_decode(input: &str) -> Vec<u8> {
     let bytes = input.as_bytes();
@@ -115,6 +127,12 @@ mod tests {
         assert_eq!(cid_to_local("CID:a%40b.c"), "shide-cid:a%40b.c");
         assert_eq!(cid_to_local("cid:x y"), "shide-cid:x%20y");
         assert_eq!(cid_to_local("cid:%"), "shide-cid:%25");
+    }
+
+    #[test]
+    fn cid_for_sending_keeps_the_scheme_and_names_the_part() {
+        assert_eq!(cid_for_sending("CID:a%40b.c"), ("cid:a%40b.c".to_string(), "a@b.c".to_string()));
+        assert_eq!(cid_for_sending(" cid:x y\n"), ("cid:x%20y".to_string(), "x y".to_string()));
     }
 
     #[test]

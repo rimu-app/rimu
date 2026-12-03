@@ -510,8 +510,72 @@ pub struct DraftInfo {
     #[uniffi(default = None)]
     pub forward_of: Option<u64>,
     /// Files to send along. An inline image has `inline_cid` set and is
-    /// referred to from the Markdown as an image with the URL `cid:<id>`.
+    /// referred to as `cid:<id>`: from the Markdown as an image with that
+    /// URL, or from the quoted original's HTML.
     pub attachments: Vec<DraftFile>,
+    /// The original a forward carries apart from the Markdown; it is sent
+    /// after the Markdown, unchanged. `None` for other drafts.
+    #[uniffi(default = None)]
+    pub quoted: Option<QuotedOriginal>,
+}
+
+/// The original message a forward draft carries along unchanged.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct QuotedOriginal {
+    /// HTML fragment that follows the user's text in the HTML part: a
+    /// "Forwarded message" header block, then the original, already safe to
+    /// send. Inline images are referred to as `src="cid:<id>"` with the id
+    /// percent-encoded (every byte outside `A-Za-z0-9-._~`).
+    pub html: String,
+    /// The same content as plain text, for the plain-text part.
+    pub text: String,
+}
+
+impl From<shide_model::QuotedOriginal> for QuotedOriginal {
+    /// Convert the core's pair.
+    fn from(quoted: shide_model::QuotedOriginal) -> Self {
+        Self { html: quoted.html, text: quoted.text }
+    }
+}
+
+impl From<QuotedOriginal> for shide_model::QuotedOriginal {
+    /// Convert the bridge's pair.
+    fn from(quoted: QuotedOriginal) -> Self {
+        Self { html: quoted.html, text: quoted.text }
+    }
+}
+
+/// A draft's quoted original rendered for display.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct QuotedDocument {
+    /// A complete, sanitized HTML document; inline images use the
+    /// `shide-cid:` scheme.
+    pub document: String,
+    /// True when, in dark appearance, the document must be drawn with the
+    /// light colour scheme on a light "paper" card (see
+    /// [`RenderedBody::needs_light_paper`]).
+    pub needs_light_paper: bool,
+    /// Who sent the forwarded message (display name, or address without
+    /// one); empty when unknown. The document leaves the "Forwarded
+    /// message" header block out, so the app draws this itself.
+    pub sender: String,
+    /// When the forwarded message was sent, Unix seconds, if known.
+    pub date: Option<i64>,
+}
+
+impl From<shide_core::QuotedDocument> for QuotedDocument {
+    /// Convert the core's rendering.
+    fn from(quoted: shide_core::QuotedDocument) -> Self {
+        Self {
+            sender: quoted.sender,
+            date: quoted.date,
+            document: quoted.document,
+            needs_light_paper: match quoted.dark_mode {
+                shide_core::DarkModeBody::FollowsApp => false,
+                shide_core::DarkModeBody::LightPaper => true,
+            },
+        }
+    }
 }
 
 /// A file attached to a draft.
@@ -622,7 +686,8 @@ impl From<OutboxItem> for OutboxEntry {
 /// A waiting outgoing message as the recipient will get it.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct OutgoingMessage {
-    /// The body as a complete, sanitized HTML document.
+    /// The body as a complete, sanitized HTML document. For a forward this
+    /// is the user's own text only; the original is in `quoted_document`.
     pub document: String,
     /// `To` recipients, with names.
     pub to: Vec<Person>,
@@ -632,6 +697,22 @@ pub struct OutgoingMessage {
     pub bcc: Vec<String>,
     /// Regular attachments (inline images are part of the body).
     pub attachments: Vec<AttachmentInfo>,
+    /// The quoted original of a forward as a complete, sanitized HTML
+    /// document, shown under the body, without its "Forwarded message"
+    /// header block; `None` for other mail.
+    #[uniffi(default = None)]
+    pub quoted_document: Option<String>,
+    /// True when, in dark appearance, `quoted_document` must be drawn with
+    /// the light colour scheme on a light "paper" card.
+    #[uniffi(default = false)]
+    pub quoted_needs_light_paper: bool,
+    /// Who sent the forwarded message (display name, or address without
+    /// one); empty when unknown or when there is no quoted original.
+    #[uniffi(default = "")]
+    pub quoted_sender: String,
+    /// When the forwarded message was sent, Unix seconds, if known.
+    #[uniffi(default = None)]
+    pub quoted_date: Option<i64>,
 }
 
 /// The servers of an account.

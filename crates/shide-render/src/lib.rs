@@ -2,6 +2,7 @@
 //!
 //! * [`render_html`] sanitizes incoming HTML mail into a CSP-wrapped document.
 //! * [`render_plain_text`] wraps a plain-text body safely.
+//! * [`sanitize_for_sending`] makes received HTML safe to send on (a forward).
 //! * [`render_html_marked`] and [`render_plain_text_marked`] also mark search matches.
 //! * [`markdown_to_email`] and [`markdown_preview`] render outgoing Markdown.
 //! * [`TrackerList`] holds known email trackers ([`trackers`]).
@@ -18,11 +19,16 @@ mod scheme;
 pub mod trackers;
 mod url;
 
-pub use document::{csp_for, render_plain_text, render_plain_text_marked, BASE_STYLE, CSP_ALLOW, CSP_BLOCK};
+pub use document::{
+    csp_for, escape_html, render_plain_text, render_plain_text_marked, BASE_STYLE, CSP_ALLOW, CSP_BLOCK,
+};
 pub use links::{clean_link, CleanedLink, TRACKING_PARAMETERS, TRACKING_PARAMETER_PREFIXES};
 pub use markdown::{markdown_preview, markdown_to_email, EmailBody};
 pub use matches::MatchFinder;
-pub use sanitize::{render_html, render_html_marked, BlockedTracker, ContentPolicy, RemoteContent, RenderedHtml};
+pub use sanitize::{
+    render_html, render_html_marked, sanitize_for_sending, BlockedTracker, ContentPolicy, RemoteContent, RenderedHtml,
+    SendableHtml,
+};
 pub use scheme::ColorSupport;
 pub use trackers::{ListError, ListSource, SharedTrackerList, TrackerList};
 pub use url::CID_SCHEME;

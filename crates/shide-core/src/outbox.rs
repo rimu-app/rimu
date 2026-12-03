@@ -9,14 +9,19 @@ use shide_store::{DraftAttachment, DraftContent, DraftId, OutboxId};
 
 use crate::actions::unix_now;
 use crate::error::{CoreError, Result};
+use crate::quoted::{quoted_document, split_html, split_sent, QuotedDocument};
 use crate::Core;
 
 /// An outgoing message as the recipient will get it, for the Outbox reading pane.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OutgoingView {
     /// The body as a complete, safe HTML document (the same rendering as
-    /// received mail, remote content blocked).
+    /// received mail, remote content blocked). For a message with a quoted
+    /// original (a forward) this is the user's own text only.
     pub document: String,
+    /// The quoted original of a forward, rendered the same way; `None` for
+    /// other mail.
+    pub quoted: Option<QuotedDocument>,
     /// `To` recipients.
     pub to: Vec<Address>,
     /// `Cc` recipients.
@@ -44,18 +49,20 @@ impl Core {
         };
         let raw = self.store().outgoing_raw(id)?;
         let parsed = parse_message(&raw, &no_extract).ok_or(CoreError::NotAMessage)?;
-        let document = match display_body(&raw).ok_or(CoreError::NotAMessage)? {
+        let (document, quoted) = match display_body(&raw).ok_or(CoreError::NotAMessage)? {
             DisplayBody::Html(html) => {
                 let (trackers, _) = self.tracker_lists().current();
-                render_html(&html, &ContentPolicy { remote_content: RemoteContent::Block, trackers: &trackers })
-                    .document
+                let policy = ContentPolicy { remote_content: RemoteContent::Block, trackers: &trackers };
+                let (note, original) = split_html(&html);
+                (render_html(note, &policy).document, original.map(|original| quoted_document(original, &policy)))
             }
-            DisplayBody::Text(text) => render_plain_text(&text),
+            DisplayBody::Text(text) => (render_plain_text(&text), None),
         };
         let named: Vec<String> = emails(&parsed.to).into_iter().chain(emails(&parsed.cc)).collect();
         let bcc = item.rcpt_to.iter().filter(|rcpt| !named.contains(&rcpt.trim().to_lowercase())).cloned().collect();
         Ok(Some(OutgoingView {
             document,
+            quoted,
             to: parsed.to,
             cc: parsed.cc,
             bcc,
@@ -90,7 +97,8 @@ impl Core {
     ///
     /// Input: the outbox id. The draft gets the message's sender address,
     /// recipients (Bcc from the envelope), subject, the Markdown it was
-    /// written in (kept as the plain-text part), its attachments and inline
+    /// written in (kept as the plain-text part), the quoted original of a
+    /// forward (cut from both parts again), its attachments and inline
     /// images, and the message it answered when that one is stored. Returns
     /// the draft's id, or `None` when the message is no longer waiting
     /// (already sent or cancelled), in which case nothing is changed.
@@ -126,6 +134,13 @@ impl Core {
                 regular += 1;
             }
         }
+        // The text part is the Markdown as written, with mail line endings; a
+        // forward's original follows it in both parts.
+        let html = match display_body(&raw) {
+            Some(DisplayBody::Html(html)) => Some(html.replace("\r\n", "\n")),
+            Some(DisplayBody::Text(_)) | None => None,
+        };
+        let (markdown, quoted) = split_sent(html.as_deref(), &parsed.body_text.replace("\r\n", "\n"));
         let content = DraftContent {
             account: item.account,
             from: Some(item.mail_from.clone()),
@@ -133,9 +148,9 @@ impl Core {
             cc: parsed.cc.iter().filter_map(|address| address.email.clone()).collect(),
             bcc: item.rcpt_to.iter().filter(|rcpt| !named.contains(&rcpt.trim().to_lowercase())).cloned().collect(),
             subject: parsed.subject.clone(),
-            // The text part is the Markdown as written, with mail line endings.
-            markdown: parsed.body_text.replace("\r\n", "\n"),
+            markdown,
             in_reply_to: None,
+            quoted,
             attachments,
         };
         let answers = parsed.in_reply_to.first().map(String::as_str);

@@ -42,6 +42,17 @@ public final class ShideMailService: MailService {
         try core.forwardDraft(messageId: messageId)
     }
 
+    /// Forwards to `Shide.renderQuoted(html:forwardOf:)`.
+    ///
+    /// - Parameters:
+    ///   - html: The quoted HTML fragment.
+    ///   - forwardOf: The forwarded message, if known.
+    /// - Returns: The document to show.
+    /// - Throws: `ShideError` on failure.
+    public func renderQuoted(html: String, forwardOf: UInt64?) throws -> QuotedDocument {
+        try core.renderQuoted(html: html, forwardOf: forwardOf)
+    }
+
     /// Forwards to the core's `senderLogoDomain(email:)`.
     ///
     /// - Parameter email: The sender's address.

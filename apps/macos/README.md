@@ -440,7 +440,8 @@ SHIDE_SNAPSHOT_KEYS=jc swift run Shide` photographs the window, types the keys
 (`j` opens the first message, `c` opens compose; `↓`/`↑` type the arrow keys
 and `⌘` holds Command for the next key, as in `⌘2`), photographs every window
 again (each with its child windows, such as the recipient suggestions, drawn
-in place) and quits. `SHIDE_SNAPSHOT_SETTLE=1` shortens the wait after the keys
+in place), saves every web view on its own as `5-web-<n>.png` (web views are
+missing from the window pictures) and quits. `SHIDE_SNAPSHOT_SETTLE=1` shortens the wait after the keys
 (seconds; 6 by default), for example to catch the undo bar.
 `SHIDE_SNAPSHOT_APPEARANCE=dark` (or `light`) forces the appearance. `SHIDE_SNAPSHOT_SIGNATURE=<text>` sets every account's signature in the data
 directory first (use a copy). `SHIDE_SNAPSHOT_UNREAD=1` marks
@@ -469,7 +470,7 @@ collapsed message from you in its place.
 | `Sources/shide_ffiFFI`, `Sources/ShideCore` | Generated UniFFI bindings (git-ignored; `./build-core.sh`) |
 | `Sources/Shide/ShideApp.swift` | The `@main` app: the main window (hidden title bar), one compose window per draft (`WindowGroup(for: UUID.self)`), menu commands |
 | `Sources/ShideUI/App` | Launch (open the core), root view, main window layout, key monitor, window reader, traffic-light placement, menu commands, app delegate, `DevSnapshot` |
-| `Sources/ShideUI/Model` | Themes: `ThemeToken` and `BuiltInThemeData` (generated), `ThemeColor`, `Theme` (+ `ColorSet`, `ThemeResolution`), `BuiltInThemes`, `ThemeFile`, `ThemeLibrary`, `ThemeStyle`, `AppModel+Themes`; `MailService` (the bridge behind a protocol) and `ShideMailService`; `@MainActor @Observable` models: `AppModel` (+ `AppModel+Compose`, `AppModel+Attachments`), `SidebarModel` (+ `AccountExpansionStore`), `MessageListModel`, `ReaderModel` (+ `RemoteContentNote`), `TabsModel` and `MailTab` (+ `AppModel+Tabs`), `UndoModel`, `SyncCoordinator`, `OutboxModel`, `ComposeCenter`, `ComposeModel` (+ `ComposeModel+Drafts`, `ComposeModel+Attachments`), `RecipientSuggester`, `OnboardingModel` (+ `OnboardingModel+Google`), `PaletteModel`, `PushCoordinator`, `SyncProgress`, `NewMailNotifier`, `NotificationSettings`, `BadgeController` (+ `AppModel+Live`, `AppModel+Palette`, `AppModel+Notifications`); `AppEnvironment`, `MailNotifications`, `CoreEventRelay`, `Deadline`, `ComposeDraft`, `InlineImages`, `SenderLogoStore`, `LogoDecoder`, `GeneralSettings`, `SpotlightCoordinator` and `SystemSearchIndex` (+ `AppModel+Spotlight`; the Core Spotlight side is `App/SpotlightIndex`), `AvatarInitials`, `AddressList`, `RecipientTokens`, `AttachmentSession`, `AttachmentDragItem`, `RiskyFileTypes`, `SecretStore`, `SystemKeychain`, `DataDirectory`, `SyncStatus`, `MailCommand`, `KeyboardMap`, `MailboxOrdering` |
+| `Sources/ShideUI/Model` | Themes: `ThemeToken` and `BuiltInThemeData` (generated), `ThemeColor`, `Theme` (+ `ColorSet`, `ThemeResolution`), `BuiltInThemes`, `ThemeFile`, `ThemeLibrary`, `ThemeStyle`, `AppModel+Themes`; `MailService` (the bridge behind a protocol) and `ShideMailService`; `@MainActor @Observable` models: `AppModel` (+ `AppModel+Compose`, `AppModel+Attachments`), `SidebarModel` (+ `AccountExpansionStore`), `MessageListModel`, `ReaderModel` (+ `RemoteContentNote`), `TabsModel` and `MailTab` (+ `AppModel+Tabs`), `UndoModel`, `SyncCoordinator`, `OutboxModel`, `ComposeCenter`, `ComposeModel` (+ `ComposeModel+Drafts`, `ComposeModel+Attachments`), `RecipientSuggester`, `OnboardingModel` (+ `OnboardingModel+Google`), `PaletteModel`, `PushCoordinator`, `SyncProgress`, `NewMailNotifier`, `NotificationSettings`, `BadgeController` (+ `AppModel+Live`, `AppModel+Palette`, `AppModel+Notifications`); `AppEnvironment`, `MailNotifications`, `CoreEventRelay`, `Deadline`, `ComposeDraft`, `InlineImages`, `QuotedInlineImages`, `ForwardedCaption`, `OutgoingBody`, `SenderLogoStore`, `LogoDecoder`, `GeneralSettings`, `SpotlightCoordinator` and `SystemSearchIndex` (+ `AppModel+Spotlight`; the Core Spotlight side is `App/SpotlightIndex`), `AvatarInitials`, `AddressList`, `RecipientTokens`, `AttachmentSession`, `AttachmentDragItem`, `RiskyFileTypes`, `SecretStore`, `SystemKeychain`, `DataDirectory`, `SyncStatus`, `MailCommand`, `KeyboardMap`, `MailboxOrdering` |
 | `Sources/ShideUI/Views` | Sidebar (account rows, items, section headers, status line), toolbar and search field, tab bar, message list and rows, sender avatars (`SenderAvatar`), reading pane, also used by mail tabs (thread header, From row, recipients, attachments, quick reply), undo bar, keycaps, icon buttons, empty states |
 | `Sources/ShideUI/Settings` | The Settings window: shell (pane sidebar, panel), General, Accounts, Shortcuts, Appearance and Notifications panes, settings rows |
 | `Sources/ShideUI/Onboarding` | The Add Account window: welcome screen, account and server form, checks box |
@@ -897,7 +898,11 @@ or `r` reopens it in that mode with recipients, From, text and attachments.
 The mode is not stored: a reply draft is a reply all when everyone the core's
 reply all adds is among its recipients (`QuickReplyText.savedReplyMode`).
 `⌘O` moves the very draft into a compose window. In a forward the cursor
-starts in To. Without an open conversation `r`, `a` and `f` still open a
+starts in To. A forward's original is not in the box (the forwarded message
+is on screen above it): switching to Forward takes the core's quoted original
+and its inline images (no chips), switching back to Reply or Reply all drops
+them, and a saved quick forward comes back with the pair it was saved with;
+its generated tail is the signature only. Without an open conversation `r`, `a` and `f` still open a
 compose window (a forward started there is not linked).
 
 In the quick reply, the compose window and Zen, Markdown marker characters
@@ -996,9 +1001,32 @@ General), starting with the account's signature after a blank line and a
 compose window (`⌘O` from it) a reply is the core's reply draft (recipients,
 `Re:` subject, the quoted original) with the cursor above the quote and the
 signature above the quote. A forward is the core's forward draft
-(`forwardDraft`: no recipients, `Fwd:` subject, a "Forwarded message" block
-with the original text, the original's attachments in the attachment row)
-with the cursor in To. If it cannot start, a toast says "Couldn't start
+(`forwardDraft`: no recipients, `Fwd:` subject, two empty typing lines as
+its Markdown, the original's attachments in the attachment row) with the
+cursor in To. The forwarded original is not part of the Markdown: the draft
+carries it apart as `ComposeDraft.quoted` (`QuotedOriginal`: the HTML sent
+after the user's text, with a "Forwarded message" header, and its plain-text
+counterpart), so an HTML message is forwarded as HTML. It is saved, restored
+and sent with the draft, and the signature follows the user's text. The
+original's inline images are attachments that the quoted HTML references
+(`"cid:<percent-encoded id>"`, matched as whole attribute values by
+`QuotedInlineImages`): they keep their content ids when saved and sent and
+have no chip in the attachment row. The compose window shows the original
+in a "Forwarded original" card (Figma "Compose, forward with HTML original",
+light and dark) at the bottom of the Markdown source pane, 12 under the
+editor and 16 above the pane's edge, also with Preview on; Zen does not show
+it. The card (radius 8, padding 20/24, rows 10 apart; `ForwardedOriginalCard`)
+has the caption "Forwarded message · <sender> · <date>" (`ForwardedCaption`;
+an unknown part is left out) with "Remove" at the right, then the original as
+the core renders it (`MailService.renderQuoted`, kept in
+`ComposeModel.quotedRendering` and rendered again when the quoted HTML
+changes) in a message web view whose `shide-cid:` images come from the
+draft. In a dark colour set a light-only original is on the paper card
+(`BodyPaperCard`, caption and link in the light colours); otherwise the card
+is bg/surface with a 1 pt border/subtle stroke. The editor keeps at least
+half of the space; a taller original scrolls inside the card. "Remove"
+(`ComposeModel.removeQuotedOriginal()`) drops the original together with the
+images only it showed. Replies quote in the Markdown as before. If it cannot start, a toast says "Couldn't start
 forwarding" with Retry; likewise "Couldn't save the rule" when "Always for
 this sender" or "Stop" fails (the note keeps its state). These toasts stay
 until Retry works or another toast replaces them. Address fields take comma-separated addresses (`anna@x.org` or
@@ -1087,12 +1115,25 @@ failed reads as failed until it is retried). The reading pane shows the
 subject, a status strip with Retry (try now and deliver at once), Edit (back
 into compose; it leaves the queue) and Cancel (back to Drafts, with the undo
 bar "Moved to Drafts", whose Undo sends it again), the recipients, account
-and attempts, and the message as it will be sent with its attachments. `j`
+and attempts, and the message as it will be sent with its attachments. A
+forward with an HTML original (`OutgoingMessage.quotedDocument`; Figma
+"Outbox, forward with HTML original — Dark") shows the user's own text
+straight on the pane and the original 14 below it, in a second web view
+under the caption "Forwarded message · <sender> · <date>" (`quotedSender`,
+`quotedDate`); when the active colour set is a dark one and the original is
+light-only (`quotedNeedsLightPaper`) caption and original sit on the paper
+card, the own text never does (`OutgoingBody`, `BodyPaper`,
+`ForwardedOriginalCard`). An own text with nothing to draw
+takes no space. Both web views get their inline images from the outbox
+entry. `j`
 and `k` move, `#` cancels, archive and the other mail keys do nothing there.
 The list follows every delivery pass, send, undo, retry, edit, cancel and the
 regular tick. The sidebar's status line shows sync status only; offline it
 reads "Offline · N waiting to send". `SHIDE_SNAPSHOT_OUTBOX=normal` (or
-`offline`, `empty`) shows the Figma sample messages in memory. A waiting
+`offline`, `empty`, `forward`: the selected message is a forward with a
+light-only HTML original) shows the Figma sample messages in memory;
+`SHIDE_SNAPSHOT_COMPOSE_FORWARD=1` opens a compose window with the sample
+forward and its "Forwarded original" card (`ForwardSnapshotSample`). A waiting
 reply or forward also shows in its conversation (see Reading); Cancel and
 Edit take its row away there, Retry updates it.
 
@@ -1146,10 +1187,9 @@ changes keep it. A row whose mailbox the core does not know cannot be changed.
 Sign-in with Microsoft (OAuth);
 first-sync progress counts (the bridge reports none, so the banner is
 indeterminate); the inline-image thumbnail in the Markdown source and the
-collapsed-quote chip; Zen's hover header and full-screen presentation; a
-quoted or forwarded HTML original on the paper card in the Outbox and the
-compose preview (the core quotes originals as text, so there is no HTML
-original to show); drafts
+collapsed-quote chip; Zen's hover header and full-screen presentation; the
+forwarded HTML original in the compose preview pane and in Zen, and a
+reply's quoted original as HTML (replies still quote as text); drafts
 on the server; saved searches; a full
 outbox view; expanding an "Outgoing message" row in its conversation (no
 Figma frame draws it yet). Seams:

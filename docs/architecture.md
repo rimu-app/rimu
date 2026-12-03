@@ -108,7 +108,9 @@ SQLite holds metadata only; bodies stay in the raw files.
   is then dropped, so it is shown once. Mail that starts a conversation has
   no anchor and shows only in the Outbox until delivered.
 - `draft` and `draft_attachment`: drafts being written, saved locally as the
-  user types, with attachment bytes in the same content-addressed files.
+  user types, with attachment bytes in the same content-addressed files. A
+  forward also keeps its original apart from the Markdown (`quoted_html`,
+  `quoted_text`, migration 0022; see "Forwarding").
   Uploading them to the server's Drafts mailbox is not built yet.
 - `address`: people seen in mail, with how often the user wrote to them and
   heard from them and when last. Recipient suggestions rank by those counts
@@ -293,6 +295,55 @@ books and hands out work; the app moves messages into the system's index.
   parks the message as failed; a 4xx reply or a broken connection retries.
 - Every network step has a time limit (30 s to connect and log in, 60 s per
   command, 5 min per transfer). A timeout drops the connection.
+
+## Forwarding
+
+A reply quotes its original as Markdown. A forward does not: an HTML message
+would lose its layout on the way through Markdown, so the original travels
+apart from the text the user types.
+
+- The pair: `QuotedOriginal { html, text }` (`shide-model`), an optional
+  field of the core's `Draft`, the store's `DraftContent` and the bridge's
+  `DraftInfo`. Only `forward_draft` sets it.
+- `forward_draft` (`shide-core/src/reply.rs`, `quoted.rs`): the Markdown is
+  two empty lines to type in. `html` is a "Forwarded message" header block
+  (From, Date, Subject, To, escaped), the comment `<!--shide-original-->`,
+  then the original as it is displayed: its HTML through
+  `sanitize_for_sending` (`shide-render`), or its plain text escaped in a
+  `white-space: pre-wrap` block. `text` is the same header as plain lines and
+  the message's plain text.
+- `sanitize_for_sending` is the display sanitizer in another mode: the same
+  allow-list, known trackers and tracking pixels removed, other remote
+  images left as they are (no placeholders), and `cid:` image sources kept
+  as `cid:` (normalised and percent-encoded like the `shide-cid:` ones)
+  instead of rewritten. It returns the content ids it saw; each such inline
+  part of the original is attached to the draft again as an inline image.
+  Regular attachments are attached again as before.
+- Sending (`outgoing_message`, so the outbox copy and the copy kept in the
+  server's Drafts mailbox agree): the HTML part is the Markdown rendered,
+  the comment `<!--shide-quoted-->`, then `html`; the plain-text part is the
+  Markdown as written, a blank line, then `text`. The message keeps the
+  usual shape (multipart/alternative inside related and mixed as needed).
+  Markdown escapes raw HTML and the sanitizer drops comments, so neither
+  side of a marker can contain it.
+- Taking a message back from the outbox (`outgoing_to_draft`, `split_sent`):
+  the HTML part is cut at the first marker; the plain-text part is cut
+  before the "Forwarded message" line whose preceding text renders to
+  exactly the HTML before the marker (the first such line otherwise). A
+  message without the marker is all Markdown, as before.
+- Showing it. The app draws the header itself ("Forwarded message · sender ·
+  date"), so the documents for display leave the header block out and
+  report its sender and date instead (read back from the block). In the
+  Outbox, `OutgoingView.document` is the user's text only and `quoted` the
+  original as its own document (bridged as `quotedDocument`,
+  `quotedNeedsLightPaper`, `quotedSender`, `quotedDate`). While a draft is
+  written, `render_quoted(html, forward_of)` (bridged as `renderQuoted`)
+  renders the pair's HTML with the display sanitizer, so `cid:` becomes
+  `shide-cid:` and the app serves the images from the draft's inline
+  attachments; remote content is blocked unless the forwarded message's
+  sender has an "always" rule. Both say whether the original needs the
+  light paper card in dark appearance.
+- The drafts list preview is the Markdown followed by the start of `text`.
 
 ## Rendering
 
@@ -520,7 +571,8 @@ snapshots).
   mailboxes and from search. Whole-conversation actions return several action
   ids that are undone together.
 - Message bodies cross the bridge as complete, sanitized HTML documents;
-  inline images and attachments are fetched by id on demand.
+  inline images and attachments are fetched by id on demand. A forward's
+  original crosses as its own document (see "Forwarding").
 - Errors are grouped by what the UI should do: not found, sign-in failed,
   network, invalid request, storage.
 - Not built yet: change events from the core. The app re-queries the visible

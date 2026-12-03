@@ -152,14 +152,18 @@ final class ComposeTests: XCTestCase {
 
         let info: DraftInfo = DraftInfo(
             accountId: 1, fromAddress: nil, to: ["anna@example.com"], cc: [], bcc: [], subject: "Fwd: Plan",
-            markdown: "\n\n---------- Forwarded message ----------\nSee the notes.\n", inReplyTo: nil, attachments: [])
+            markdown: "\n\n", inReplyTo: nil, attachments: [],
+            quoted: QuotedOriginal(html: "<p>See the notes.</p>", text: "See the notes."))
         let draft: ComposeDraft = ComposeDraft.answering(info, signature: " Gleb ")
-        XCTAssertEqual(draft.markdown, "\n\n-- \nGleb\n\n---------- Forwarded message ----------\nSee the notes.\n")
+        XCTAssertEqual(draft.markdown, "\n\n-- \nGleb", "a forward's Markdown is the typing space and the signature")
+        XCTAssertEqual(draft.quoted, info.quoted, "the original travels apart from the Markdown")
+        XCTAssertEqual(ComposeDraft.answering(info, signature: "").markdown, "\n\n")
         XCTAssertEqual(draft.subject, "Fwd: Plan")
     }
 
     /// Forward opens the core's forward draft in the quick-reply box: no
-    /// recipients, the "Fwd:" subject, the original's attachments, the cursor in To.
+    /// recipients, the "Fwd:" subject, the original as the quoted pair, the
+    /// original's attachments, the cursor in To.
     func testForwardOpensTheForwardDraft() async throws {
         let service: FakeMailService = makeService()
         service.setAttachments([AttachmentFile(filename: "notes.txt", mime: "text/plain", data: Data("hi".utf8))], for: 1)
@@ -172,7 +176,11 @@ final class ComposeTests: XCTestCase {
         let forward: ComposeModel = try quickDraft(model)
         XCTAssertEqual(forward.draft.to, "")
         XCTAssertEqual(forward.draft.subject, "Fwd: Subject 1")
-        XCTAssertTrue(forward.draft.markdown.contains("Forwarded message"))
+        XCTAssertFalse(forward.draft.markdown.contains("Forwarded message"), "the original is not flattened into the Markdown")
+        XCTAssertEqual(
+            forward.draft.quoted,
+            QuotedOriginal(
+                html: "<div>Forwarded message</div><p>Body 1</p>", text: "---------- Forwarded message ----------\nBody 1"))
         XCTAssertEqual(forward.draft.attachments.map(\.filename), ["notes.txt"])
         XCTAssertEqual(forward.initialFocus, .to)
         XCTAssertNil(model.notice)

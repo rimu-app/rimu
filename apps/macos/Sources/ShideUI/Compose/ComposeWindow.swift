@@ -41,7 +41,7 @@ struct ComposeWindow: View {
                 ComposeFields(model: model, focus: $focus)
                     .zIndex(1)
                 editorSplit
-                if !model.draft.attachments.isEmpty {
+                if !model.draft.listedAttachments.isEmpty {
                     ComposeAttachmentsRow(model: model)
                 }
                 Rectangle().fill(Palette.borderSubtle).frame(height: 1)
@@ -121,10 +121,36 @@ struct ComposeWindow: View {
 
     /// The Markdown source pane and, when Preview is on, the preview pane:
     /// two equal halves, the source with a 1 pt right border/subtle. Off, the
-    /// source fills the width.
+    /// source fills the width. A draft with a quoted original has the
+    /// "Forwarded original" card under the text in the source pane (12
+    /// below the editor, 16 above the pane's bottom edge); the editor keeps
+    /// at least half of the space.
     private var editorSplit: some View {
-        HStack(spacing: 0) {
-            ComposePane(title: "MARKDOWN", background: Palette.surface) {
+        GeometryReader { geometry in
+            editorPanes(height: geometry.size.height)
+        }
+        .frame(maxHeight: .infinity)
+        // Render the quoted original for the card, again whenever it changes.
+        .task(id: model.draft.quoted?.html) {
+            await model.renderQuoted()
+        }
+        .overlay {
+            if isFileDragOver {
+                ComposeDropHighlight()
+                    .padding(8)
+                    .allowsHitTesting(false)
+            }
+        }
+    }
+
+    /// The source pane and, when Preview is on, the preview pane.
+    ///
+    /// - Parameter height: The panes' height.
+    /// - Returns: The panes side by side.
+    private func editorPanes(height: CGFloat) -> some View {
+        let hasOriginal: Bool = model.draft.quoted != nil
+        return HStack(spacing: 0) {
+            ComposePane(title: "MARKDOWN", background: Palette.surface, bottomPadding: hasOriginal ? 16 : 0) {
                 MarkdownEditor(
                     text: model.draft.markdown,
                     focusAtStart: model.initialFocus == .body,
@@ -138,6 +164,9 @@ struct ComposeWindow: View {
                 ) {
                     model.setMarkdown($0)
                 }
+                if hasOriginal {
+                    ComposeForwardedOriginal(model: model, maxHeight: ComposeForwardedOriginal.maxHeight(inPane: height))
+                }
             }
             .overlay(alignment: .trailing) {
                 if model.showsPreview {
@@ -148,14 +177,6 @@ struct ComposeWindow: View {
                 ComposePane(title: "PREVIEW", background: Palette.window) {
                     MessageWebView(document: model.previewDocument ?? "", messageID: nil, loader: previewImageLoader)
                 }
-            }
-        }
-        .frame(maxHeight: .infinity)
-        .overlay {
-            if isFileDragOver {
-                ComposeDropHighlight()
-                    .padding(8)
-                    .allowsHitTesting(false)
             }
         }
     }
@@ -185,13 +206,15 @@ struct ComposeWindow: View {
     }
 }
 
-/// A compose pane: padding 20 top and 24 at the sides, a Section-style
-/// uppercase header, 12 pt gap, then the content.
+/// A compose pane: padding 20 top and 24 at the sides (and `bottomPadding`
+/// below), a Section-style uppercase header, then the content's views, 12 apart.
 struct ComposePane<Content: View>: View {
     /// The header ("MARKDOWN", "PREVIEW").
     let title: String
     /// The pane background.
     let background: Color
+    /// The padding under the content.
+    var bottomPadding: CGFloat = 0
     /// The content.
     @ViewBuilder let content: () -> Content
 
@@ -207,6 +230,7 @@ struct ComposePane<Content: View>: View {
         }
         .padding(.top, 20)
         .padding(.horizontal, 24)
+        .padding(.bottom, bottomPadding)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(background)
     }

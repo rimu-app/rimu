@@ -44,8 +44,11 @@ import WebKit
 /// account (else the first) in Settings › Accounts (use it with
 /// `SHIDE_SNAPSHOT_SETTINGS=accounts`); `dialog` also opens Add address
 /// (`dialog-empty` with nothing typed, so Add is disabled).
-/// `SHIDE_SNAPSHOT_OUTBOX=normal` (or `offline`, `empty`) shows the Outbox
+/// `SHIDE_SNAPSHOT_OUTBOX=normal` (or `offline`, `empty`, `forward`) shows the Outbox
 /// with the Figma sample messages, in memory only.
+/// `SHIDE_SNAPSHOT_COMPOSE_FORWARD=1` opens a compose window with the Figma
+/// forward of an HTML message (its "Forwarded original" card; see
+/// `ForwardSnapshotSample`); nothing is saved or sent.
 /// `SHIDE_SNAPSHOT_LABELS=collapsed` (or `open`, `parent-collapsed`) shows the
 /// Figma "Account folders" sample labels (Clients, Clients/Acme, Invoices,
 /// Receipts) under the second account (else the first), in memory only, with
@@ -158,6 +161,10 @@ public enum DevSnapshot {
             if let model, let state = environment["SHIDE_SNAPSHOT_OUTBOX"] {
                 await OutboxSnapshotSample.show(state, in: model)
             }
+            if let model, environment["SHIDE_SNAPSHOT_COMPOSE_FORWARD"] == "1" {
+                await ForwardSnapshotSample.openCompose(in: model)
+                try? await Task.sleep(for: .seconds(1))
+            }
             if let model, environment["SHIDE_SNAPSHOT_FROM_MENU"] == "1" {
                 SenderAddressSnapshotSample.openFromMenu(in: model)
                 try? await Task.sleep(for: .seconds(1))
@@ -207,6 +214,7 @@ public enum DevSnapshot {
             try? await Task.sleep(for: .seconds(Double(environment["SHIDE_SNAPSHOT_SETTLE"] ?? "") ?? settleSeconds))
             saveWindow(to: directory.appendingPathComponent("2-after-keys.png"))
             await saveWebView(to: directory.appendingPathComponent("3-message-body.png"))
+            await saveOtherWebViews(to: directory)
             saveOtherWindows(to: directory)
             // Quit from the run loop, not from inside this task: the delegate saves
             // drafts asynchronously before quitting, and those main-actor jobs cannot
@@ -322,6 +330,32 @@ public enum DevSnapshot {
             return
         }
         try? bitmap.representation(using: .png, properties: [:])?.write(to: url)
+    }
+
+    /// Save every web view of every visible window as `5-web-<n>.png`, in
+    /// window and view order (for example the forwarded original under an
+    /// Outbox message's own text, or the one in a compose window's card):
+    /// web views draw out of process and are missing from the window pictures.
+    ///
+    /// - Parameter directory: Where to write the PNGs.
+    private static func saveOtherWebViews(to directory: URL) async {
+        let webViews: [WKWebView] = NSApp.windows.filter(\.isVisible).compactMap(\.contentView).flatMap(webViews(in:))
+        for (index, webView) in webViews.enumerated() {
+            let image: NSImage? = try? await webView.takeSnapshot(configuration: nil)
+            guard let tiff: Data = image?.tiffRepresentation, let bitmap: NSBitmapImageRep = NSBitmapImageRep(data: tiff)
+            else { continue }
+            try? bitmap.representation(using: .png, properties: [:])?.write(
+                to: directory.appendingPathComponent("5-web-\(index + 1).png"))
+        }
+    }
+
+    /// Every web view below a view, in view order.
+    ///
+    /// - Parameter view: The root to search.
+    /// - Returns: The web views.
+    private static func webViews(in view: NSView) -> [WKWebView] {
+        if let webView: WKWebView = view as? WKWebView { return [webView] }
+        return view.subviews.flatMap(webViews(in:))
     }
 
     /// Find the first web view below a view.

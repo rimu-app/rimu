@@ -1,0 +1,65 @@
+import Foundation
+
+/// The caption at the top of a "Forwarded original" card (Figma 277:37646,
+/// 173:22852): "Forwarded message · <sender> · <date>", for example
+/// "Forwarded message · Northside Roasters · Nov 30, 07:30". A part that is
+/// not known is left out together with its separator.
+public enum ForwardedCaption {
+    /// The caption's first part.
+    public static let lead: String = "Forwarded message"
+    /// The "Remove" link's title in the compose window's card.
+    public static let removeTitle: String = "Remove"
+
+    /// The caption for a forwarded message.
+    ///
+    /// - Parameters:
+    ///   - sender: The sender's display name or address; empty when unknown.
+    ///   - date: The message's date as Unix seconds; `nil` when unknown.
+    /// - Returns: The caption.
+    public static func text(sender: String, date: Int64?) -> String {
+        let name: String = sender.trimmingCharacters(in: .whitespacesAndNewlines)
+        return [lead, name, MessageFormatting.dayAndTime(date)].filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+}
+
+/// How a "Forwarded original" card is drawn.
+public enum ForwardedOriginalStyle: Equatable, Sendable, CaseIterable {
+    /// The light paper card (`BodyPaperCard`): the active colour set is a
+    /// dark one and the original is light-only. Its caption, link and
+    /// content use the light colours.
+    case paper
+    /// A bg/surface card with a 1 pt inside border/subtle stroke (the
+    /// compose window's card off paper).
+    case bordered
+    /// No card: the caption and the original straight on the pane (the
+    /// Outbox off paper).
+    case plain
+
+    /// The compose window's card style.
+    ///
+    /// - Parameters:
+    ///   - activeSet: The colour set the window is drawn with.
+    ///   - needsLightPaper: The core's verdict that the original is light-only.
+    /// - Returns: `.paper` for light-only HTML in a dark set, else `.bordered`.
+    public static func compose(activeSet: ColorSet, needsLightPaper: Bool) -> ForwardedOriginalStyle {
+        BodyPaper.usesPaper(activeSet: activeSet, needsLightPaper: needsLightPaper) ? .paper : .bordered
+    }
+
+    /// The Outbox pane's style.
+    ///
+    /// - Parameter onPaper: Whether the original sits on the paper card (`OutgoingBody.quotedOnPaper`).
+    /// - Returns: `.paper` or `.plain`.
+    public static func outbox(onPaper: Bool) -> ForwardedOriginalStyle {
+        onPaper ? .paper : .plain
+    }
+
+    /// Whether the original renders with the light colour scheme.
+    public var isPaper: Bool {
+        switch self {
+        case .paper:
+            return true
+        case .bordered, .plain:
+            return false
+        }
+    }
+}

@@ -6,6 +6,8 @@ import ShideCore
 /// Address fields are kept as typed (comma-separated) and parsed with
 /// `AddressList` when sending. Attachments travel with the draft; an image
 /// shown inside the text has a content id referenced as `![name](cid:<id>)`.
+/// A forward of an HTML message carries the original apart from the Markdown
+/// (`quoted`); its inline images are attachments the quoted HTML references.
 public struct ComposeDraft: Equatable, Sendable {
     /// The sending account.
     public var accountID: Int64
@@ -28,6 +30,9 @@ public struct ComposeDraft: Equatable, Sendable {
     public var attachments: [ComposeAttachment] = []
     /// The address to send from; `nil` sends from the account's default address.
     public var fromAddress: String?
+    /// The forwarded original kept as HTML (with its plain-text counterpart),
+    /// sent after the Markdown; `nil` when the draft quotes nothing that way.
+    public var quoted: QuotedOriginal?
 
     /// Create a draft.
     ///
@@ -73,6 +78,7 @@ public struct ComposeDraft: Equatable, Sendable {
         forwardOf = info.forwardOf
         attachments = info.attachments.map(ComposeAttachment.init(file:))
         fromAddress = info.fromAddress
+        quoted = info.quoted
     }
 
     /// A new, empty message from an account, starting with its signature.
@@ -138,8 +144,45 @@ public struct ComposeDraft: Equatable, Sendable {
             markdown: markdown,
             inReplyTo: inReplyTo,
             forwardOf: forwardOf,
-            attachments: attachments.map { $0.file(referencedIn: markdown) }
+            attachments: attachments.map { $0.file(referencedIn: markdown, quotedHTML: quoted?.html) },
+            quoted: quoted
         )
+    }
+
+    /// Whether an attachment is an image shown inside the message: its
+    /// content id is referenced by the Markdown or by the quoted original.
+    ///
+    /// - Parameter attachment: One of the draft's attachments.
+    /// - Returns: `true` when shown inline.
+    public func showsInline(_ attachment: ComposeAttachment) -> Bool {
+        attachment.isShownInline(in: markdown) || attachment.isShown(inQuoted: quoted?.html)
+    }
+
+    /// The attachments the attachment rows list: all but the images that
+    /// only the quoted original shows (they belong to the original, not to
+    /// the files the user attached). An image the Markdown references too is listed.
+    public var listedAttachments: [ComposeAttachment] {
+        attachments.filter { !isOnlyInQuoted($0) }
+    }
+
+    /// The draft without its quoted original: `quoted` is `nil` and the
+    /// inline images only the quoted HTML referenced are gone (ones the
+    /// Markdown still references, and plain attachments, stay).
+    ///
+    /// - Returns: The draft to continue with.
+    public func removingQuoted() -> ComposeDraft {
+        var draft: ComposeDraft = self
+        draft.attachments = listedAttachments
+        draft.quoted = nil
+        return draft
+    }
+
+    /// Whether an attachment is shown by the quoted original and not by the Markdown.
+    ///
+    /// - Parameter attachment: One of the draft's attachments.
+    /// - Returns: `true` when only the quoted HTML references it.
+    private func isOnlyInQuoted(_ attachment: ComposeAttachment) -> Bool {
+        attachment.isShown(inQuoted: quoted?.html) && !attachment.isShownInline(in: markdown)
     }
 
     /// Total size of the attachments in bytes.
@@ -195,12 +238,28 @@ public struct ComposeAttachment: Equatable, Identifiable, Sendable {
         return InlineImages.references(in: markdown).contains(inlineCid)
     }
 
-    /// The core's record; the content id is kept only while the text references it.
+    /// Whether the quoted original shows this image (it has a content id
+    /// that the quoted HTML references; see `QuotedInlineImages`).
     ///
-    /// - Parameter markdown: The draft body.
+    /// - Parameter html: The draft's quoted HTML; `nil` when it has none.
+    /// - Returns: `true` when shown inside the quoted original.
+    public func isShown(inQuoted html: String?) -> Bool {
+        guard let inlineCid, let html else {
+            return false
+        }
+        return QuotedInlineImages.references(inlineCid, in: html)
+    }
+
+    /// The core's record; the content id is kept only while the text or the
+    /// quoted original references it.
+    ///
+    /// - Parameters:
+    ///   - markdown: The draft body.
+    ///   - html: The draft's quoted HTML; `nil` when it has none.
     /// - Returns: The file for `DraftInfo.attachments`.
-    public func file(referencedIn markdown: String) -> DraftFile {
-        DraftFile(filename: filename, mime: mime, data: data, inlineCid: isShownInline(in: markdown) ? inlineCid : nil)
+    public func file(referencedIn markdown: String, quotedHTML html: String? = nil) -> DraftFile {
+        let inline: Bool = isShownInline(in: markdown) || isShown(inQuoted: html)
+        return DraftFile(filename: filename, mime: mime, data: data, inlineCid: inline ? inlineCid : nil)
     }
 }
 

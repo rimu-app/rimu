@@ -77,6 +77,19 @@ public enum MessageFormatting {
         return Date(timeIntervalSince1970: TimeInterval(unixSeconds)).formatted(date: .abbreviated, time: .shortened)
     }
 
+    /// A day and time for a caption: "Nov 30, 07:30" (the abbreviated month
+    /// and day, then the time as the system shows short times).
+    ///
+    /// - Parameter unixSeconds: The date as Unix seconds, if any.
+    /// - Returns: The text, empty without a date.
+    public static func dayAndTime(_ unixSeconds: Int64?) -> String {
+        guard let unixSeconds else {
+            return ""
+        }
+        let date: Date = Date(timeIntervalSince1970: TimeInterval(unixSeconds))
+        return "\(date.formatted(.dateTime.month(.abbreviated).day())), \(date.formatted(date: .omitted, time: .shortened))"
+    }
+
     /// The list group a message falls in: "Today", "Yesterday", else month and
     /// year ("November 2026"); "No date" without a date.
     ///

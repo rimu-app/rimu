@@ -37,8 +37,8 @@ pub use trackers::{
 pub use types::{
     AccountInfo, AttachmentFile, AttachmentInfo, AuthMethod, CoreEvent, DeliverySummary, DraftEntry, DraftFile,
     DraftInfo, EmbedProgress, InlineImage, MailboxInfo, MailboxKind, MessageCounts, MessageDetailsInfo, MessageRow,
-    OutboxEntry, OutboxStatus, OutgoingMessage, Person, RenderedBody, SearchCorrection, SearchResults, SearchSort,
-    SenderAddressInfo, ServerInfo, SmartMailbox, SmartMailboxInfo, SnippetPart, StorageStats, SyncSummary,
+    OutboxEntry, OutboxStatus, OutgoingMessage, Person, QuotedDocument, RenderedBody, SearchCorrection, SearchResults,
+    SearchSort, SenderAddressInfo, ServerInfo, SmartMailbox, SmartMailboxInfo, SnippetPart, StorageStats, SyncSummary,
 };
 
 uniffi::setup_scaffolding!();
@@ -694,11 +694,27 @@ impl Shide {
         Ok(draft_info(self.core.reply_draft(message_id, reply_all)?))
     }
 
-    /// Prepare a forward of a message: no recipients, a `Fwd:` subject, the
-    /// original's text under a "Forwarded message" block, and its regular
-    /// attachments attached again.
+    /// Prepare a forward of a message: no recipients, a `Fwd:` subject, two
+    /// empty lines of Markdown to type in, and the original as the draft's
+    /// quoted part ([`DraftInfo::quoted`]): a "Forwarded message" block and
+    /// the message as it is shown, HTML kept as HTML. Its regular attachments
+    /// and the inline images its HTML shows are attached again.
     pub fn forward_draft(&self, message_id: u64) -> Result<DraftInfo> {
         Ok(draft_info(self.core.forward_draft(message_id)?))
+    }
+
+    /// Render a draft's quoted original as a safe HTML document, to show it
+    /// while the draft is written.
+    ///
+    /// Inputs: the quoted HTML ([`QuotedOriginal::html`]) and the message
+    /// the draft forwards, if known. Inline images get the `shide-cid:`
+    /// scheme; the app serves them from the draft's inline attachments.
+    /// Remote content is blocked unless that message's sender is always
+    /// allowed; trackers never load. The "Forwarded message" header block is
+    /// left out of the document. Returns the document, whether it needs the
+    /// light paper card in dark appearance, and the header's sender and date.
+    pub fn render_quoted(&self, html: String, forward_of: Option<u64>) -> Result<QuotedDocument> {
+        Ok(self.core.render_quoted(&html, forward_of)?.into())
     }
 
     /// Render a Markdown draft as a safe HTML document for the live preview.
@@ -814,6 +830,7 @@ impl Shide {
             subject: draft.subject,
             markdown: draft.markdown,
             in_reply_to: draft.in_reply_to,
+            quoted: draft.quoted.map(Into::into),
             attachments: draft
                 .attachments
                 .into_iter()
@@ -872,6 +889,7 @@ impl Shide {
                 .into_iter()
                 .map(|a| DraftFile { filename: a.filename, mime: a.mime, data: a.data, inline_cid: a.inline_cid })
                 .collect(),
+            quoted: d.quoted.map(Into::into),
         })
     }
 
@@ -914,6 +932,7 @@ impl Shide {
             markdown: draft.markdown,
             in_reply_to: draft.in_reply_to,
             forward_of,
+            quoted: draft.quoted.map(Into::into),
             attachments: draft
                 .attachments
                 .into_iter()
@@ -965,6 +984,13 @@ impl Shide {
     /// pane. Returns `None` when it is gone (sent or cancelled).
     pub fn outgoing_message(&self, outbox_id: i64) -> Result<Option<OutgoingMessage>> {
         Ok(self.core.outgoing_view(OutboxId(outbox_id))?.map(|view| OutgoingMessage {
+            quoted_needs_light_paper: view.quoted.as_ref().is_some_and(|quoted| match quoted.dark_mode {
+                shide_core::DarkModeBody::FollowsApp => false,
+                shide_core::DarkModeBody::LightPaper => true,
+            }),
+            quoted_sender: view.quoted.as_ref().map(|quoted| quoted.sender.clone()).unwrap_or_default(),
+            quoted_date: view.quoted.as_ref().and_then(|quoted| quoted.date),
+            quoted_document: view.quoted.map(|quoted| quoted.document),
             document: view.document,
             to: view.to.into_iter().map(Person::from).collect(),
             cc: view.cc.into_iter().map(Person::from).collect(),
@@ -1271,6 +1297,7 @@ fn draft_info(draft: shide_core::Draft) -> DraftInfo {
                 inline_cid: file.inline_cid,
             })
             .collect(),
+        quoted: draft.quoted.map(Into::into),
     }
 }
 
@@ -1446,6 +1473,7 @@ mod tests {
                 data: b"hi".to_vec(),
                 inline_cid: None,
             }],
+            quoted: None,
         };
         let saved = shide.save_draft(None, draft.clone()).unwrap();
         assert_eq!(shide.save_draft(Some(saved), draft.clone()).unwrap(), saved);

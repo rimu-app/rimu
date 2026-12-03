@@ -5,6 +5,7 @@ import UniformTypeIdentifiers
 /// The Figma compose "Attachments" row: a top hairline, padding 10/20, chips
 /// 8 apart (the reading-pane chip look) with a remove button. Inline images
 /// say "shown in the text"; once their reference is gone they say "attached".
+/// Images shown by the quoted original have no chip (`listedAttachments`).
 struct ComposeAttachmentsRow: View {
     /// The draft.
     let model: ComposeModel
@@ -13,7 +14,7 @@ struct ComposeAttachmentsRow: View {
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
-                ForEach(model.draft.attachments) { attachment in
+                ForEach(model.draft.listedAttachments) { attachment in
                     ComposeAttachmentChip(model: model, attachment: attachment)
                 }
             }
