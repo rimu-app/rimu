@@ -78,8 +78,10 @@ SQLite holds metadata only; bodies stay in the raw files.
 The app was called Shide until 2026-12-03. `kitte_core::legacy` renames a
 default data directory still under that name before anything opens it (the
 app and the CLI both go through it), and the store renames `shide.db` to
-`kitte.db` with its write-ahead log. Three stored spellings keep the old
-name on purpose: synthetic message ids (`shide-<hash>@synthetic`, generated
+`kitte.db` with its write-ahead log. Four stored spellings keep the old
+name on purpose: the search analyzer's name (`shide`, part of every index's
+stored schema; a different name would make each index rebuild from
+nothing), synthetic message ids (`shide-<hash>@synthetic`, generated
 unchanged so stored mail keeps its ids), draft `Message-ID`s starting
 `shide-draft-`, and the `<!--shide-quoted-->` / `<!--shide-original-->`
 markers; the last two are read in both spellings and written in the new one.

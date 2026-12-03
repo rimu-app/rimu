@@ -12,7 +12,11 @@ use tantivy::tokenizer::{AsciiFoldingFilter, LowerCaser, RemoveLongFilter, Simpl
 use tantivy::{Index, TantivyDocument};
 
 /// Name of the analyzer used by every text field.
-pub const ANALYZER: &str = "kitte";
+///
+/// The name is the app's former one and must stay: it is written into the
+/// schema of every index on disk, and an index whose stored schema differs
+/// from the current one is wiped and rebuilt (see `SearchIndex::open`).
+pub const ANALYZER: &str = "shide";
 
 /// Name of the `doc_id` field (also used by fast-field collectors).
 pub const DOC_ID_FIELD: &str = "doc_id";
@@ -200,6 +204,27 @@ pub fn to_tantivy(f: &Fields, doc: &IndexDoc) -> TantivyDocument {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The analyzer's name is stored in every index. Renaming it would make
+    /// every existing index look outdated and be rebuilt from nothing, as
+    /// the rename from Shide to Kitte briefly did.
+    #[test]
+    fn the_stored_analyzer_name_is_unchanged() {
+        assert_eq!(ANALYZER, "shide");
+        let (schema, _) = build_schema();
+        let names: Vec<String> = schema
+            .fields()
+            .filter_map(|(_, entry)| match entry.field_type() {
+                tantivy::schema::FieldType::Str(options) => {
+                    options.get_indexing_options().map(|indexing| indexing.tokenizer().to_string())
+                }
+                _ => None,
+            })
+            .filter(|name| name != "raw")
+            .collect();
+        assert!(!names.is_empty());
+        assert!(names.iter().all(|name| name == "shide"), "{names:?}");
+    }
 
     /// The analyzer lower-cases, folds diacritics and splits on punctuation.
     #[test]
