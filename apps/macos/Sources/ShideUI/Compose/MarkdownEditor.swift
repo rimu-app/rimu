@@ -1,9 +1,9 @@
 import AppKit
 import SwiftUI
 
-/// The Markdown body editor: a plain-text `NSTextView` (JetBrains Mono 12.5
-/// on a 20 pt line, as in Figma), with smart quotes and dashes off so
-/// Markdown stays as typed.
+/// The Markdown body editor: a plain-text `NSTextView` (the shared message
+/// editor style, `Typography.messageEditorFont`), with smart quotes and
+/// dashes off so Markdown stays as typed.
 ///
 /// An `NSTextView` (not `TextEditor`) so the cursor can start at the very top
 /// of a reply, above the quote, so pasted images can become inline images,
@@ -23,10 +23,10 @@ struct MarkdownEditor: NSViewRepresentable {
     /// Take the keyboard each time this value changes (the cursor stays
     /// where it is).
     var focusToken: Int = 0
-    /// The font (JetBrains Mono 12.5 in the source pane, SF Pro 18 in Zen).
-    var font: NSFont = Typography.markdownEditorFont()
-    /// The fixed line height (20 in the source pane, 30 in Zen).
-    var lineHeight: CGFloat = 20
+    /// The font (the shared message editor font; SF Pro 18 in Zen).
+    var font: NSFont = Typography.messageEditorFont()
+    /// The fixed line height (the shared message editor line height; 30 in Zen).
+    var lineHeight: CGFloat = Typography.messageEditorLineHeight
     /// Markdown to insert at the cursor (from the image button), if any.
     var insertion: String?
     /// Called after `insertion` was inserted.

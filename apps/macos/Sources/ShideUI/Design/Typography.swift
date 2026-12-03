@@ -36,8 +36,25 @@ public enum Typography {
 }
 
 extension Typography {
-    /// The Markdown source font: JetBrains Mono 12.5 (Figma) when installed,
-    /// else the system monospaced font at the same size.
+    /// The message body editor's font: SF Pro 14, the Reading text style.
+    ///
+    /// The one place that sets how a message being written looks: the quick
+    /// reply, the compose window's Markdown pane and the signature editor all
+    /// read it (with `messageEditorLineHeight`), so they cannot drift apart.
+    /// Zen is the one exception, with its own larger `zenEditorFont`.
+    ///
+    /// - Returns: The font.
+    @MainActor
+    public static func messageEditorFont() -> NSFont {
+        .systemFont(ofSize: 14)
+    }
+
+    /// The message body editor's fixed line height, for `messageEditorFont`.
+    public static let messageEditorLineHeight: CGFloat = 22
+
+    /// The Mono text style: JetBrains Mono 12.5 (Figma) when installed,
+    /// else the system monospaced font at the same size. For code chips and
+    /// raw error text, not for the message editors (see `messageEditorFont`).
     ///
     /// - Returns: The font.
     @MainActor

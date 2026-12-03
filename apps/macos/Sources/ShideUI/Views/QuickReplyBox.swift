@@ -61,15 +61,13 @@ struct QuickReplyBox: View {
     }
 
     /// The body (padding 12/14, from 84 up to half the pane): the user's part
-    /// of the Markdown in the Reading style (14 on a 22 pt line).
+    /// of the Markdown in the shared message editor style.
     private var bodyEditor: some View {
         let compose: ComposeModel = quick.compose
         return MarkdownEditor(
             text: quick.userText,
             focusAtStart: quick.mode != .forward,
             focusToken: quick.bodyFocusRequests,
-            font: QuickReplyBox.bodyFont,
-            lineHeight: QuickReplyBox.bodyLineHeight,
             insertion: compose.pendingInsertion,
             onInsertionHandled: { compose.insertionHandled() },
             onPasteImage: { image in compose.addInlineImage(image) },
@@ -91,11 +89,6 @@ struct QuickReplyBox: View {
         .frame(height: QuickReplyLayout.bodyHeight(textHeight: textHeight, paneHeight: paneHeight))
     }
 
-    /// The body font: the Reading text style.
-    static let bodyFont: NSFont = NSFont.systemFont(ofSize: 14)
-    /// The body's line height.
-    static let bodyLineHeight: CGFloat = 22
-
     /// The laid-out height of the body text at a width.
     ///
     /// - Parameters:
@@ -107,13 +100,13 @@ struct QuickReplyBox: View {
             return 0
         }
         let paragraph: NSMutableParagraphStyle = NSMutableParagraphStyle()
-        paragraph.minimumLineHeight = bodyLineHeight
-        paragraph.maximumLineHeight = bodyLineHeight
+        paragraph.minimumLineHeight = Typography.messageEditorLineHeight
+        paragraph.maximumLineHeight = Typography.messageEditorLineHeight
         let measured: String = text.hasSuffix("\n") || text.isEmpty ? text + " " : text
         let rect: CGRect = (measured as NSString).boundingRect(
             with: CGSize(width: width, height: .greatestFiniteMagnitude),
             options: [.usesLineFragmentOrigin],
-            attributes: [.font: bodyFont, .paragraphStyle: paragraph])
+            attributes: [.font: Typography.messageEditorFont(), .paragraphStyle: paragraph])
         return ceil(rect.height)
     }
 }
