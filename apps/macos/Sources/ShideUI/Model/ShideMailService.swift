@@ -433,6 +433,11 @@ public final class ShideMailService: MailService {
         core.stopPush(accountId: accountId)
     }
 
+    /// Forwards to `Shide.refreshPush(accountId:)`.
+    public func refreshPush(accountId: Int64) -> Bool {
+        core.refreshPush(accountId: accountId)
+    }
+
     /// Forwards to `Shide.mailboxesConversations(mailboxIds:offset:limit:)`.
     ///
     /// - Parameters:

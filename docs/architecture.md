@@ -271,6 +271,10 @@ books and hands out work; the app moves messages into the system's index.
 
 - Per account: one supervisor task, one IDLE connection on the inbox, one
   worker connection for everything else.
+- A dropped IDLE connection reconnects after a growing wait (5 seconds
+  doubling up to 5 minutes). "Receive Mail" (`refresh_push`) cuts the wait
+  short and starts it over at 5 seconds; on a live connection it leaves IDLE
+  and syncs the inbox again, which also finds a connection that died quietly.
 - First sync is newest-first across all folders, so recent mail is searchable
   within seconds. Full bodies are fetched with `BODY.PEEK[]`.
 - Resync uses QRESYNC when the server has it, CONDSTORE (`CHANGEDSINCE`) plus a

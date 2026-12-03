@@ -122,6 +122,22 @@ public final class PushCoordinator {
         }
     }
 
+    /// Make every running live connection check for mail now ("Receive
+    /// Mail"), off the main thread: one waiting to reconnect tries at once,
+    /// a live one syncs its inbox again. The states follow from the events.
+    public func checkNow() async {
+        let service: MailService = self.service
+        let ids: [Int64] = running.sorted()
+        guard !ids.isEmpty else {
+            return
+        }
+        _ = try? await Background.run {
+            for id in ids {
+                _ = service.refreshPush(accountId: id)
+            }
+        }
+    }
+
     /// Record an event from the core.
     ///
     /// - Parameter event: The event.

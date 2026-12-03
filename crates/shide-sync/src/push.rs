@@ -41,7 +41,10 @@ pub enum PushEvent {
 ///
 /// Inputs: the core, the account (with its IMAP server), where to get its
 /// credential (asked again on every reconnect), a
-/// callback for events and a stop signal (`stop.notify_one()`). Every
+/// callback for events, a check-now signal (`refresh.notify_one()`) and a
+/// stop signal (`stop.notify_one()`). Checking now cuts a wait before
+/// reconnecting short (the attempt starts at once and the wait starts over
+/// at 5 seconds) and makes a live connection sync the inbox again. Every
 /// connection that gets as far as a first inbox sync is announced with
 /// [`PushEvent::Connected`], so an owner showing "disconnected" knows when
 /// that is over even if no mail changed. Connection
@@ -53,6 +56,7 @@ pub async fn push_inbox(
     account: Account,
     credentials: Arc<dyn CredentialSource>,
     on_event: impl Fn(PushEvent) + Send + Sync,
+    refresh: Arc<Notify>,
     stop: Arc<Notify>,
 ) {
     let mut wait = FIRST_RETRY;
@@ -71,7 +75,7 @@ pub async fn push_inbox(
                 }
                 on_event(PushEvent::Synced(*report));
             };
-            let session = watch_mailbox(&core, account.id, "INBOX", session, on_sync, &stop).await?;
+            let session = watch_mailbox(&core, account.id, "INBOX", session, on_sync, &refresh, &stop).await?;
             let mut session = session;
             // A failed LOGOUT loses nothing.
             let _ = session.logout().await;
@@ -90,10 +94,11 @@ pub async fn push_inbox(
                 }
                 on_event(PushEvent::Disconnected { error: e.to_string(), retry_in: wait.as_secs() });
                 tokio::select! {
-                    _ = tokio::time::sleep(wait) => {}
+                    _ = tokio::time::sleep(wait) => wait = (wait * 2).min(MAX_RETRY),
+                    // Asked to try now: the waits start over.
+                    _ = refresh.notified() => wait = FIRST_RETRY,
                     _ = stop.notified() => return,
                 }
-                wait = (wait * 2).min(MAX_RETRY);
             }
         }
     }

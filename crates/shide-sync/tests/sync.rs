@@ -206,7 +206,9 @@ async fn watching_the_inbox_picks_up_new_mail_pushed_by_the_server() {
 
     let (reports, mut seen) = tokio::sync::mpsc::unbounded_channel();
     let stop = tokio::sync::Notify::new();
-    let watch = watch_mailbox(&core, account, "INBOX", session, |report| reports.send(*report).unwrap(), &stop);
+    let refresh = tokio::sync::Notify::new();
+    let watch =
+        watch_mailbox(&core, account, "INBOX", session, |report| reports.send(*report).unwrap(), &refresh, &stop);
     let driver = async {
         // The watch syncs once on start...
         assert_eq!(seen.recv().await.unwrap().downloaded, 2);
@@ -214,6 +216,11 @@ async fn watching_the_inbox_picks_up_new_mail_pushed_by_the_server() {
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
         state.lock().unwrap().get_mut("INBOX").unwrap().messages.insert(3, message("", raw("9@x", "Pushed", "Hi.")));
         fake_imap::NEW_MAIL.notify_waiters();
+        assert_eq!(seen.recv().await.unwrap().downloaded, 1);
+        // Mail the server did not announce is found when a check is asked for.
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        state.lock().unwrap().get_mut("INBOX").unwrap().messages.insert(4, message("", raw("10@x", "Asked", "Hi.")));
+        refresh.notify_one();
         assert_eq!(seen.recv().await.unwrap().downloaded, 1);
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
         stop.notify_one();
@@ -467,7 +474,7 @@ async fn gmail_label_copies_are_linked_instead_of_downloaded_again() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn push_reconnects_after_a_dropped_connection_and_stops_on_request() {
+async fn push_reconnects_after_a_dropped_connection_retries_at_once_when_asked_and_stops_on_request() {
     use shide_sync::{push_inbox, PushEvent};
     // The push loop needs TLS to a real host, so point it at a closed local
     // port: every attempt fails fast, which exercises the retry path.
@@ -476,17 +483,25 @@ async fn push_reconnects_after_a_dropped_connection_and_stops_on_request() {
     let account = core.store().account(account).unwrap();
     let core = Arc::new(core);
     let stop = Arc::new(tokio::sync::Notify::new());
+    let refresh = Arc::new(tokio::sync::Notify::new());
     let (events, mut seen) = tokio::sync::mpsc::unbounded_channel();
     let task = tokio::spawn(push_inbox(
         core,
         account,
         Arc::new(shide_sync::Credential::Password(PASSWORD.into())),
         move |e| events.send(e).unwrap(),
+        refresh.clone(),
         stop.clone(),
     ));
 
     let first = tokio::time::timeout(std::time::Duration::from_secs(10), seen.recv()).await.unwrap().unwrap();
     assert!(matches!(first, PushEvent::Disconnected { retry_in: 5, .. }), "{first:?}");
+    // Asking to check now cuts the 5 second wait short, and the waits start over at 5.
+    let asked = std::time::Instant::now();
+    refresh.notify_one();
+    let second = tokio::time::timeout(std::time::Duration::from_secs(10), seen.recv()).await.unwrap().unwrap();
+    assert!(matches!(second, PushEvent::Disconnected { retry_in: 5, .. }), "{second:?}");
+    assert!(asked.elapsed() < std::time::Duration::from_secs(3), "retried only after {:?}", asked.elapsed());
     stop.notify_one();
     tokio::time::timeout(std::time::Duration::from_secs(10), task).await.expect("push did not stop").unwrap();
 }

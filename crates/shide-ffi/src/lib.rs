@@ -152,6 +152,15 @@ fn server_info(settings: shide_sync::ServerSettings) -> ServerInfo {
     }
 }
 
+/// How a running live-update task is told what to do.
+#[derive(Clone)]
+struct PushSignals {
+    /// Ends the task.
+    stop: Arc<Notify>,
+    /// Makes it check for mail now: reconnect at once, or sync the inbox again.
+    refresh: Arc<Notify>,
+}
+
 /// Lock a mutex, recovering the data if another thread panicked while holding it.
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -167,8 +176,8 @@ pub struct Shide {
     core: Arc<Core>,
     /// Who to tell about background changes.
     observer: Arc<Mutex<Option<Arc<dyn CoreObserver>>>>,
-    /// Stop signals of the running live-update tasks, by account id.
-    pushes: Mutex<HashMap<i64, Arc<Notify>>>,
+    /// Signals of the running live-update tasks, by account id.
+    pushes: Mutex<HashMap<i64, PushSignals>>,
     /// Access-token sources for Google accounts, by refresh token (memory only).
     google_tokens: Mutex<HashMap<String, Arc<dyn CredentialSource>>>,
     /// The data directory, for diagnostics.
@@ -302,9 +311,9 @@ impl Shide {
     pub fn start_push(&self, account_id: i64, secret: String) -> Result<()> {
         let account = self.core.store().account(AccountId(account_id))?;
         let credentials = self.credential_source(account.auth.into(), secret)?;
-        let stop = Arc::new(Notify::new());
-        if let Some(previous) = lock(&self.pushes).insert(account_id, stop.clone()) {
-            previous.notify_one();
+        let signals = PushSignals { stop: Arc::new(Notify::new()), refresh: Arc::new(Notify::new()) };
+        if let Some(previous) = lock(&self.pushes).insert(account_id, signals.clone()) {
+            previous.stop.notify_one();
         }
         let (core, observer) = (self.core.clone(), self.observer.clone());
         let on_event = move |event: PushEvent| {
@@ -328,14 +337,39 @@ impl Shide {
                 target.on_event(event);
             }
         };
-        self.runtime.spawn(shide_sync::push_inbox(self.core.clone(), account, credentials, on_event, stop));
+        self.runtime.spawn(shide_sync::push_inbox(
+            self.core.clone(),
+            account,
+            credentials,
+            on_event,
+            signals.refresh,
+            signals.stop,
+        ));
         Ok(())
     }
 
     /// Stop the live connection of an account, if one is running.
     pub fn stop_push(&self, account_id: i64) {
-        if let Some(stop) = lock(&self.pushes).remove(&account_id) {
-            stop.notify_one();
+        if let Some(signals) = lock(&self.pushes).remove(&account_id) {
+            signals.stop.notify_one();
+        }
+    }
+
+    /// Make an account's live connection check for mail now ("Receive Mail").
+    ///
+    /// Input: the account. A connection waiting to reconnect tries at once
+    /// (and its waits start over at 5 seconds); a live one syncs the inbox
+    /// again without waiting for the server. Returns at once; the outcome
+    /// arrives as the usual events. Returns `false` when no live connection
+    /// runs for the account (never started, stopped, or ended by a refused
+    /// sign-in).
+    pub fn refresh_push(&self, account_id: i64) -> bool {
+        match lock(&self.pushes).get(&account_id) {
+            Some(signals) => {
+                signals.refresh.notify_one();
+                true
+            }
+            None => false,
         }
     }
 
@@ -1480,8 +1514,18 @@ mod tests {
             matches!(event, CoreEvent::PushDisconnected { account_id, retry_in: 5, .. } if account_id == id),
             "{event:?}"
         );
+        // Asked to check now, the waiting connection tries again at once.
+        let asked = std::time::Instant::now();
+        assert!(shide.refresh_push(id));
+        let event = seen.recv_timeout(Duration::from_secs(10)).unwrap();
+        assert!(
+            matches!(event, CoreEvent::PushDisconnected { account_id, retry_in: 5, .. } if account_id == id),
+            "{event:?}"
+        );
+        assert!(asked.elapsed() < Duration::from_secs(3), "retried only after {:?}", asked.elapsed());
         shide.stop_push(id);
         shide.stop_push(id);
+        assert!(!shide.refresh_push(id), "nothing runs after the stop");
         assert!(matches!(shide.start_push(999, "pw".into()), Err(ShideError::NotFound { .. })));
     }
 

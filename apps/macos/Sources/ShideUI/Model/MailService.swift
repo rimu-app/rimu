@@ -495,6 +495,14 @@ public protocol MailService: AnyObject, Sendable {
     /// - Parameter accountId: The account.
     func stopPush(accountId: Int64)
 
+    /// Make an account's live connection check for mail now: one waiting to
+    /// reconnect tries at once, a live one syncs the inbox again. Returns at
+    /// once; the outcome arrives as the usual events.
+    ///
+    /// - Parameter accountId: The account.
+    /// - Returns: `false` when no live connection runs for the account.
+    func refreshPush(accountId: Int64) -> Bool
+
     /// The highest message id stored so far (0 when empty); ids follow storage
     /// order, so it marks "seen up to here" for notifications.
     ///

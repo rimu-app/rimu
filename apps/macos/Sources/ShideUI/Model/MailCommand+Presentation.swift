@@ -28,7 +28,7 @@ extension MailCommand {
         case .focusSearch: return "Search"
         case .clearSearch: return "Clear Search"
         case .undo: return "Undo"
-        case .sync: return "Sync Now"
+        case .sync: return "Receive Mail"
         case .compose: return "New Message"
         case .reply: return "Reply"
         case .replyAll: return "Reply All"

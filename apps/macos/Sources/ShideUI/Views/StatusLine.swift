@@ -14,6 +14,9 @@ import SwiftUI
 /// The sync or sign-in row opens Activity (Figma "Activity · entry points"):
 /// under the pointer and while pressed it gets bg/hover (radius 6) and
 /// text/secondary text; the sign-in row's "Fix" keeps its own action.
+/// While offline one row offers "Retry" (Figma "Receive mail · entry
+/// points": Caption Medium, text/accent, at the right), which receives mail
+/// now: the sync row when it says offline, else the live-update row.
 struct StatusLine: View {
     /// The sync status.
     let status: SyncStatus
@@ -27,6 +30,8 @@ struct StatusLine: View {
     var onFixSignIn: (() -> Void)?
     /// Opens the Activity window.
     var onOpenActivity: (() -> Void)?
+    /// Receives mail now (reconnects at once); offered as "Retry" while offline.
+    var onRetry: (() -> Void)?
 
     /// Aurora line, sync or sign-in row and live-update row.
     var body: some View {
@@ -35,11 +40,17 @@ struct StatusLine: View {
             if let signInAccount, let onFixSignIn {
                 opensActivity(signInRow(account: signInAccount, fix: onFixSignIn))
             } else {
-                opensActivity(row(icon: Self.icon(for: status), text: statusText ?? status.text, color: Palette.textTertiary))
-                    .help(statusText ?? status.text)
+                opensActivity(
+                    row(
+                        icon: Self.icon(for: status), text: statusText ?? status.text, color: Palette.textTertiary,
+                        retry: retryRow == .sync ? onRetry : nil)
+                )
+                .help(statusText ?? status.text)
             }
             if let pushStatus = separatePushStatus {
-                row(icon: Self.pushIcon(for: pushStatus), text: pushStatus, color: Palette.textTertiary)
+                row(
+                    icon: Self.pushIcon(for: pushStatus), text: pushStatus, color: Palette.textTertiary,
+                    retry: retryRow == .push ? onRetry : nil)
             }
         }
         .accessibilityElement(children: .combine)
@@ -82,6 +93,42 @@ struct StatusLine: View {
             return nil
         }
         return push
+    }
+
+    /// The row that offers "Retry" now, if any.
+    private var retryRow: RetryRow? {
+        guard onRetry != nil else {
+            return nil
+        }
+        return Self.retryRow(
+            status: status, separatePush: separatePushStatus, signInShown: signInAccount != nil && onFixSignIn != nil)
+    }
+
+    /// A row that can offer "Retry".
+    enum RetryRow: Equatable {
+        /// The sync row.
+        case sync
+        /// The live-update row.
+        case push
+    }
+
+    /// Decide which row offers "Retry": only offline rows do (waiting does
+    /// not fix a refused sign-in), and only one row at a time, the sync row
+    /// first. The sign-in row replaces the sync row and has "Fix" instead.
+    ///
+    /// - Parameters:
+    ///   - status: The sync status shown.
+    ///   - separatePush: The live-update row's text, if that row is shown.
+    ///   - signInShown: Whether the sign-in row replaces the sync row.
+    /// - Returns: The row, or `nil` when nothing is offline.
+    static func retryRow(status: SyncStatus, separatePush: String?, signInShown: Bool) -> RetryRow? {
+        if !signInShown, case .failed(.offline) = status {
+            return .sync
+        }
+        if let separatePush, separatePush != PushCoordinator.signInFailedText {
+            return .push
+        }
+        return nil
     }
 
     /// The state line under the account's name when its sign-in was refused.
@@ -159,20 +206,32 @@ struct StatusLine: View {
 
     /// One one-line status row (Figma "Sidebar status line", 26 high): the
     /// state's icon at 14 pt with text/secondary lines (no status colour),
-    /// centred vertically, 6 before the text.
+    /// centred vertically, 6 before the text; while offline "Retry" (Caption
+    /// Medium, text/accent) at the right, 6 after the text.
     ///
     /// - Parameters:
     ///   - icon: The state's icon.
     ///   - text: The text.
     ///   - color: The text colour.
+    ///   - retry: Receives mail now; `nil` for a row without "Retry".
     /// - Returns: The row.
-    private func row(icon: Icon, text: String, color: Color) -> some View {
+    private func row(icon: Icon, text: String, color: Color, retry: (() -> Void)? = nil) -> some View {
         HStack(spacing: 6) {
             IconView(icon, size: Self.statusIconSize, color: Palette.textSecondary)
             StatusRowText(text: text, color: color)
                 .lineLimit(1)
                 .truncationMode(.tail)
             Spacer(minLength: 0)
+            if let retry {
+                Button(action: retry) {
+                    Text("Retry")
+                        .font(Typography.captionMedium)
+                        .tracking(Typography.captionTracking)
+                        .foregroundStyle(Palette.textAccent)
+                }
+                .buttonStyle(.plain)
+                .help("Receive mail now (⌘R)")
+            }
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 6)

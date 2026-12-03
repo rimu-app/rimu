@@ -459,7 +459,9 @@ async fn watch(core: &Core, data_dir: &Path, email: Option<&str>) -> anyhow::Res
             Err(e) => eprintln!("indexing failed: {e:#}"),
         }
     };
-    let watching = watch_mailbox(core, account.id, "INBOX", session, on_sync, &stop);
+    // Nothing asks the CLI to check early; the signal is never raised.
+    let refresh = tokio::sync::Notify::new();
+    let watching = watch_mailbox(core, account.id, "INBOX", session, on_sync, &refresh, &stop);
     let interrupt = async {
         // If Ctrl-C cannot be observed, keep watching until the process is killed.
         if tokio::signal::ctrl_c().await.is_ok() {

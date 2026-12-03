@@ -335,6 +335,17 @@ public final class AppModel {
         }
     }
 
+    /// "Receive Mail" (`⌘R`, the toolbar button, "Retry" in the status
+    /// line): every live connection checks now (one waiting to reconnect
+    /// tries at once instead of after up to five minutes, a live one syncs
+    /// its inbox again), waiting mail of accounts mid-round goes out, and a
+    /// round starts for every idle account.
+    public func receiveMail() async {
+        await push.checkNow()
+        deliverForSyncingAccounts()
+        await syncNow()
+    }
+
     // MARK: Navigation
 
     /// Show a sidebar row in the mailbox tab: clears the search, loads the
@@ -532,7 +543,7 @@ public final class AppModel {
         case .undo:
             await undoLast()
         case .sync:
-            await syncNow()
+            await receiveMail()
         case .compose:
             composeNew()
         case .reply:
@@ -620,10 +631,8 @@ public final class AppModel {
         case .undo:
             return undo.newest == nil ? "Nothing to undo" : nil
         case .sync:
-            if sync.isSyncing {
-                return "Already syncing"
-            }
-            return sidebar.accounts.contains(where: \.canSync) ? nil : "No account to sync"
+            // Also while a round runs: the live connections are still asked to check now.
+            return sidebar.accounts.contains(where: \.canSync) ? nil : "No account to receive mail for"
         case .compose:
             return sidebar.accounts.isEmpty ? "Add an account first" : nil
         case .reply, .replyAll:

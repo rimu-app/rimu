@@ -25,7 +25,7 @@ public enum MailCommand: CaseIterable, Equatable, Sendable {
     case clearSearch
     /// Undo the last action (`Cmd+Z`).
     case undo
-    /// Sync all accounts now (`Cmd+R`).
+    /// Receive mail for all accounts now: reconnect at once and sync (`Cmd+R`).
     case sync
     /// Write a new message (`c`).
     case compose

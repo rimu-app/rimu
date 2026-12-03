@@ -377,6 +377,28 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(service.mainThreadCalls, 0)
     }
 
+    /// "Receive Mail" (the old "Sync Now") starts a round and asks the live
+    /// connection to check now; it stays available whenever an account can sync.
+    func testReceiveMailSyncsAndAsksTheLiveConnectionToCheckNow() async {
+        let service: FakeMailService = makeService()
+        let model: AppModel = AppModel(
+            service: service,
+            secrets: SecretStore(dataDirectory: FileManager.default.temporaryDirectory, keychain: { _, _ in "secret" }),
+            searchDebounce: .zero
+        )
+        await model.loadInitialState()
+        await model.prepareLiveMail()
+        XCTAssertEqual(MailCommand.sync.title, "Receive Mail")
+        XCTAssertTrue(model.canPerform(.sync))
+        let syncsBefore: Int = service.calls.filter { $0 == "sync" }.count
+
+        await model.perform(.sync)
+
+        XCTAssertEqual(service.refreshedPushes, [1])
+        XCTAssertEqual(service.calls.filter { $0 == "sync" }.count, syncsBefore + 1)
+        XCTAssertEqual(service.mainThreadCalls, 0)
+    }
+
     /// Without accounts nothing is selected and the list is empty.
     func testNoAccounts() async {
         let model: AppModel = await makeModel(FakeMailService())

@@ -155,6 +155,8 @@ final class FakeMailService: MailService, @unchecked Sendable {
     static let signInURL: String = "https://accounts.google.com/o/oauth2/v2/auth?client_id=fake&login_hint=x"
     /// Accounts with a running push.
     private(set) var pushing: Set<Int64> = []
+    /// Accounts passed to `refreshPush`, in order.
+    private(set) var refreshedPushes: [Int64] = []
     /// Passwords received by `checkLogin` and `startPush`, to prove they were passed through.
     private(set) var receivedPasswords: [String] = []
     /// Outbox ids passed to `cancelSend`.
@@ -1924,6 +1926,14 @@ final class FakeMailService: MailService, @unchecked Sendable {
     /// See `MailService.stopPush(accountId:)`.
     func stopPush(accountId: Int64) {
         record("stopPush") { _ = pushing.remove(accountId) }
+    }
+
+    /// See `MailService.refreshPush(accountId:)`.
+    func refreshPush(accountId: Int64) -> Bool {
+        record("refreshPush") {
+            refreshedPushes.append(accountId)
+            return pushing.contains(accountId)
+        }
     }
 
     // MARK: Helpers

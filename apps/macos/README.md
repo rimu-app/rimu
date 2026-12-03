@@ -42,7 +42,16 @@ If `<data dir>/models` exists, semantic search is turned on (see
 Add accounts in the app (File › Add Account…, or the window that opens
 when there is none) or with the CLI. The app syncs every account that has a
 server on launch, on `Cmd+R` and every five minutes, and keeps each inbox
-live over IMAP IDLE (the five-minute sync stays as the safety net). Accounts
+live over IMAP IDLE (the five-minute sync stays as the safety net). A dropped
+live connection reconnects after a growing wait (5 seconds doubling up to 5
+minutes; the status line reads "Offline, retrying in N s"). "Receive Mail"
+(`Cmd+R`, Mailbox › Receive Mail, the palette, the toolbar button left of
+New Message, or "Retry" on the offline row of the status line; Figma
+"Receive mail · entry points") cuts that wait short: every live connection
+checks now (one waiting to reconnect tries at once and its waits start over
+at 5 seconds; a live one leaves IDLE and syncs its inbox again), waiting mail
+goes out and a round starts for every idle account. It is available whenever
+an account can sync, also while a round runs. Accounts
 sync independently and at the same time: a start skips only the accounts
 already mid-round (an account never runs two rounds at once), so a long first
 download of one account never holds back another, and each account's
@@ -1122,7 +1131,7 @@ Edit take its row away there, Retry updates it.
 | `Cmd+Return` | Send (in compose) |
 | `Cmd+.` / `Cmd+P` | Zen mode / preview (in compose) |
 | `z` / `Cmd+Z` | Undo the last action; press again to step further back (the last 20 actions of this run) |
-| `Cmd+R` | Sync now |
+| `Cmd+R` | Receive mail: reconnect at once and sync every account |
 | `Cmd+K` | Command palette |
 | `Option+Cmd+0` | Activity window |
 

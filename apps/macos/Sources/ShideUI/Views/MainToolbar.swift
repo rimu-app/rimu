@@ -2,7 +2,8 @@ import SwiftUI
 
 /// The Figma "Toolbar" over the list and reading pane: 52 high, bg/window,
 /// a bottom hairline, the title (Headline: the mailbox, or the mail tab's subject) at left, the search field in
-/// the middle and the compose button at right.
+/// the middle and, at right, the palette keycap, Receive mail (Figma
+/// "Receive mail · entry points") and the compose button.
 struct MainToolbar: View {
     /// The main window model.
     let model: AppModel
@@ -40,6 +41,10 @@ struct MainToolbar: View {
                 .buttonStyle(.plain)
                 .help("Command palette (⌘K)")
                 .accessibilityLabel("Command palette")
+                IconButton(icon: .refresh, title: "Receive Mail", tooltip: "Receive mail (⌘R)") {
+                    Task { await model.perform(.sync) }
+                }
+                .disabled(!model.canPerform(.sync))
                 IconButton(icon: .compose, title: "New Message", tooltip: "New message (C)") {
                     Task { await model.perform(.compose) }
                 }

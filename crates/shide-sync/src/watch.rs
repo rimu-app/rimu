@@ -21,9 +21,11 @@ const IDLE_REFRESH: Duration = Duration::from_secs(9 * 60);
 ///
 /// Inputs: the core, the account, the mailbox's server name (normally
 /// `INBOX`), an authenticated session, a callback invoked after every sync of
-/// the mailbox, and a stop signal (`stop.notify_one()` ends the watch). The
+/// the mailbox, a check-now signal (`refresh.notify_one()` leaves IDLE and
+/// syncs at once) and a stop signal (`stop.notify_one()` ends the watch). The
 /// mailbox is synced once immediately and again whenever the server reports a
-/// change or the IDLE is renewed. Messages that vanish from the mailbox are
+/// change, the IDLE is renewed or a check is asked for. A check asked for
+/// while the mailbox is syncing runs right after that sync. Messages that vanish from the mailbox are
 /// only unlinked here; a full [`crate::sync_account`] pass deletes them.
 /// Returns the session for reuse, or the first error.
 pub async fn watch_mailbox<S: ImapStream>(
@@ -32,6 +34,7 @@ pub async fn watch_mailbox<S: ImapStream>(
     mailbox_name: &str,
     mut session: Session<S>,
     mut on_sync: impl FnMut(&SyncReport),
+    refresh: &Notify,
     stop: &Notify,
 ) -> Result<Session<S>> {
     let role = classify(mailbox_name, &[]).role;
@@ -53,6 +56,13 @@ pub async fn watch_mailbox<S: ImapStream>(
                 response = &mut wait => {
                     // New data, a timeout and an interrupt all lead to the same next step: sync again.
                     response?;
+                    false
+                }
+                _ = refresh.notified() => {
+                    // Asked to check now: end the IDLE and sync again. A
+                    // connection that died quietly fails here and reconnects.
+                    drop(interrupt);
+                    wait.await?;
                     false
                 }
                 _ = stop.notified() => {

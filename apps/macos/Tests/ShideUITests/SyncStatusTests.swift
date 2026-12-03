@@ -39,6 +39,48 @@ final class SyncStatusTests: XCTestCase {
         XCTAssertFalse(SyncStatus.syncing.isFailure)
     }
 
+    /// "Retry" is offered by one offline row: the sync row first, else the
+    /// live-update row; never for a sign-in problem or when all is well.
+    func testRetryIsOfferedByOneOfflineRow() {
+        let retrying: String = "Offline, retrying in 40 s"
+        XCTAssertEqual(StatusLine.retryRow(status: .failed(.offline), separatePush: retrying, signInShown: false), .sync)
+        XCTAssertEqual(StatusLine.retryRow(status: .failed(.offline), separatePush: nil, signInShown: false), .sync)
+        XCTAssertEqual(StatusLine.retryRow(status: .idle(lastSynced: Date()), separatePush: retrying, signInShown: false), .push)
+        XCTAssertEqual(StatusLine.retryRow(status: .syncing, separatePush: retrying, signInShown: false), .push)
+        XCTAssertEqual(StatusLine.retryRow(status: .failed(.offline), separatePush: retrying, signInShown: true), .push)
+        XCTAssertNil(StatusLine.retryRow(status: .idle(lastSynced: Date()), separatePush: nil, signInShown: false))
+        XCTAssertNil(StatusLine.retryRow(status: .failed(.signIn), separatePush: nil, signInShown: false))
+        XCTAssertNil(
+            StatusLine.retryRow(
+                status: .idle(lastSynced: nil), separatePush: PushCoordinator.signInFailedText, signInShown: false))
+    }
+
+    /// "Receive Mail" asks every running live connection to check now, and
+    /// none when nothing runs.
+    func testCheckNowAsksEveryRunningLiveConnection() async throws {
+        let service: FakeMailService = FakeMailService()
+        service.addAccount(id: 1, email: "me@example.com")
+        service.addAccount(id: 2, email: "work@example.com")
+        let push: PushCoordinator = PushCoordinator(
+            service: service,
+            secrets: SecretStore(dataDirectory: FileManager.default.temporaryDirectory, keychain: { _, _ in "pw" })
+        )
+
+        await push.checkNow()
+        XCTAssertTrue(service.refreshedPushes.isEmpty)
+
+        for account in try service.accounts() {
+            await push.start(account)
+        }
+        push.record(.pushDisconnected(accountId: 2, error: "timeout", retryIn: 300))
+        XCTAssertEqual(push.statusText, "Offline, retrying in 300 s")
+        let setUpCalls: Int = service.mainThreadCalls
+        await push.checkNow()
+
+        XCTAssertEqual(service.refreshedPushes, [1, 2])
+        XCTAssertEqual(service.mainThreadCalls, setUpCalls, "the check stays off the main thread")
+    }
+
     /// A network error from the core becomes "Offline, will retry".
     func testCoordinatorReportsOffline() async {
         let service: FakeMailService = FakeMailService()
