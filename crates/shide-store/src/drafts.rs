@@ -74,6 +74,10 @@ pub struct DraftSummary {
     pub forward_thread: Option<i64>,
 }
 
+/// Start of the `Message-ID` given to every draft written here. A sent
+/// message gets a fresh `Message-ID`, so this marks drafts only.
+pub(crate) const MESSAGE_ID_PREFIX: &str = "shide-draft-";
+
 /// Characters of the body kept in a draft's list preview.
 const PREVIEW_CHARS: usize = 200;
 
@@ -136,7 +140,7 @@ impl Store {
                         tx.query_row("SELECT email FROM account WHERE id = ?1", [content.account.0], |row| row.get(0))?;
                     let domain = email.rsplit_once('@').map_or("localhost", |(_, domain)| domain);
                     let seed = format!("{}:{}:{}:{}", content.account.0, draft.0, now, std::process::id());
-                    let message_id = format!("shide-draft-{}@{domain}", &blake3::hash(seed.as_bytes()).to_hex()[..24]);
+                    let message_id = format!("{MESSAGE_ID_PREFIX}{}@{domain}", &blake3::hash(seed.as_bytes()).to_hex()[..24]);
                     tx.execute("UPDATE draft SET message_id = ?2 WHERE id = ?1", params![draft.0, message_id])?;
                     (draft, Vec::new())
                 }

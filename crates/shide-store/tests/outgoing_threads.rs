@@ -212,6 +212,12 @@ fn discarded_copies_and_drafts_stay_out_of_the_conversation() {
     let draft = put(drafts, 1, "draft@me", 220);
     let location = Location { mailbox: all, uid: 5, flags: Flags::SEEN, modseq: None };
     f.store.ingest(&location, b"draft@me", &parsed("draft@me", &["a@x"], 220, "Hi, apologies for the delay")).unwrap();
+    // On Gmail the received message is in All Mail too: sharing that mailbox must not show the draft.
+    let location = Location { mailbox: all, uid: 4, flags: Flags::SEEN, modseq: None };
+    f.store.ingest(&location, b"anna's mail", &parsed("a@x", &[], 100, "Shall we?")).unwrap();
+    // A draft that was sent: its copy in Drafts is gone, the one in All Mail (flagged \Draft) is not yet.
+    let location = Location { mailbox: all, uid: 6, flags: Flags::SEEN.with(Flags::DRAFT), modseq: None };
+    f.store.ingest(&location, b"gone@me", &parsed("gone@me", &["a@x"], 225, "Hi, apologies for the delay")).unwrap();
     // The reply that was really sent.
     let sent = put(f.sent, 3, "sent@me", 230);
 
@@ -224,6 +230,8 @@ fn discarded_copies_and_drafts_stay_out_of_the_conversation() {
     let rows = f.store.list_conversations(Scope::Mailbox(f.inbox), 0, 10).unwrap();
     assert_eq!(rows[0].count, 2);
     assert_eq!(rows[0].newest.date, Some(230), "the sent reply still leads the row");
+    let in_all = f.store.list_conversations(Scope::Mailbox(all), 0, 10).unwrap();
+    assert_eq!(in_all[0].count, 2, "drafts in All Mail are not counted");
 
     // From Trash: the discarded versions are shown, with the kept messages.
     assert_eq!(ids(Some(old[1])), vec![first, old[0], old[1], old[2], sent]);
@@ -232,4 +240,9 @@ fn discarded_copies_and_drafts_stay_out_of_the_conversation() {
     // From Junk and from Drafts: that message and the kept ones.
     assert_eq!(ids(Some(spam)), vec![first, spam, sent]);
     assert_eq!(ids(Some(draft)), vec![first, draft, sent]);
+
+    // A draft written here whose server copy was just removed (it waits to be purged) stays out too.
+    put(drafts, 2, "shide-draft-0123@example.com", 226);
+    f.store.remove_copy(drafts, 2).unwrap();
+    assert_eq!(ids(Some(first)), vec![first, sent]);
 }

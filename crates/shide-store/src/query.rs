@@ -66,14 +66,15 @@ impl Store {
     ///
     /// Inputs: the thread id and the message the conversation was opened
     /// from, if any. Messages that were thrown away or never sent are left
-    /// out: those whose every copy is in Trash or Junk, and those with a
-    /// copy in a Drafts mailbox (other mail programs save each version of a
-    /// draft as a message of its own and move the old ones to Trash, which
-    /// would otherwise show as a row of identical replies). Such a message
-    /// is still included when it shares a mailbox with the opened message,
-    /// so a conversation opened from Trash, Junk or Drafts shows what was
-    /// clicked and its neighbours there. Returns one summary per unique
-    /// message, with the flags of any one of its copies.
+    /// out: those whose every copy is in Trash or Junk, and drafts (other
+    /// mail programs save each version of a draft as a message of its own
+    /// and move the old ones to Trash, which would otherwise show as a row
+    /// of identical replies; see [`hidden_from_threads`]). Such a message is
+    /// still included when it shares a Trash, Junk or Drafts mailbox with
+    /// the opened message, so a conversation opened from one of those shows
+    /// what was clicked and its neighbours there. Sharing any other mailbox
+    /// does not count: on Gmail every message is also in All Mail. Returns
+    /// one summary per unique message, with the flags of any one of its copies.
     pub fn thread_messages(&self, thread: ThreadId, opened: Option<DocId>) -> Result<Vec<MessageSummary>> {
         self.read(|conn| {
             let sql = format!(
@@ -82,8 +83,11 @@ impl Store {
                  FROM message m
                  WHERE m.thread_id = ?1
                    AND (NOT ({hidden})
-                        OR EXISTS (SELECT 1 FROM mailbox_message a JOIN mailbox_message o ON o.mailbox_id = a.mailbox_id
-                                   WHERE a.message_id = m.id AND o.message_id = ?2))
+                        OR EXISTS (SELECT 1 FROM mailbox_message a
+                                   JOIN mailbox_message o ON o.mailbox_id = a.mailbox_id
+                                   JOIN mailbox ab ON ab.id = a.mailbox_id
+                                   WHERE a.message_id = m.id AND o.message_id = ?2
+                                     AND ab.role IN ('trash', 'junk', 'drafts')))
                  ORDER BY m.date, m.id",
                 hidden = hidden_from_threads("m"),
             );
@@ -425,19 +429,27 @@ impl Store {
 }
 
 /// SQL condition that is true for a message left out of its conversation:
-/// it has a copy in a Drafts mailbox, or it has copies and all of them are in
-/// Trash or Junk. A message with no copies at all is not hidden.
+/// it is a draft, or it has copies and all of them are in Trash or Junk. A
+/// draft is a message with a copy in a Drafts mailbox or a copy flagged
+/// `\Draft` (on Gmail the draft is also in All Mail, and that copy can
+/// outlive the one in Drafts for a while after the draft was sent), or a
+/// draft uploaded from here whose copies are all gone and which waits to be
+/// purged. Any other message with no copies at all is not hidden.
 ///
 /// Input: the alias of the `message` table in the surrounding query.
 /// Returns the condition text.
 pub(crate) fn hidden_from_threads(alias: &str) -> String {
     format!(
         "(EXISTS (SELECT 1 FROM mailbox_message hm JOIN mailbox hb ON hb.id = hm.mailbox_id
-                  WHERE hm.message_id = {alias}.id AND hb.role = 'drafts')
+                  WHERE hm.message_id = {alias}.id AND (hb.role = 'drafts' OR hm.flags & {draft} != 0))
+          OR ({alias}.message_id LIKE '{prefix}%'
+              AND NOT EXISTS (SELECT 1 FROM mailbox_message hm WHERE hm.message_id = {alias}.id))
           OR (EXISTS (SELECT 1 FROM mailbox_message hm WHERE hm.message_id = {alias}.id)
               AND NOT EXISTS (SELECT 1 FROM mailbox_message hm JOIN mailbox hb ON hb.id = hm.mailbox_id
                               WHERE hm.message_id = {alias}.id
-                                AND (hb.role IS NULL OR hb.role NOT IN ('trash', 'junk')))))"
+                                AND (hb.role IS NULL OR hb.role NOT IN ('trash', 'junk')))))",
+        draft = Flags::DRAFT.0,
+        prefix = crate::drafts::MESSAGE_ID_PREFIX,
     )
 }
 

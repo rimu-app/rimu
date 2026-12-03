@@ -103,7 +103,8 @@ struct ReadingPaneView: View {
                         } else {
                             CollapsedMessageRow(
                                 message: message.message, ownAddresses: model.ownAddresses,
-                                coloredAvatar: model.appearance.showsSenderAvatars
+                                coloredAvatar: model.appearance.showsSenderAvatars,
+                                isDraft: model.isDraft(message.message)
                             ) {
                                 let id: UInt64 = message.id
                                 Task { await model.expandMessage(id) }
@@ -413,7 +414,8 @@ struct FocusHeaderKey: PreferenceKey {
 
 /// The Figma "Collapsed message": padding 10/16, 10 apart; a 24 pt initials
 /// avatar, the sender (Body Medium), the preview (Body, text/tertiary, filling)
-/// and the date (Caption). Clicking expands it.
+/// and the date (Caption). A draft reads "Draft" (text/accent) in place of the
+/// sender, as in the list. Clicking expands it (a draft reopens in compose).
 struct CollapsedMessageRow: View {
     /// The message.
     let message: MessageRow
@@ -422,8 +424,15 @@ struct CollapsedMessageRow: View {
     /// Whether the avatar has the sender's colour (sender avatars on; the
     /// 24 pt avatar shows initials only, no logo: the frame shows none at 24).
     var coloredAvatar: Bool = false
+    /// Whether the message is a draft that was never sent.
+    var isDraft: Bool = false
     /// Expands it.
     let onExpand: () -> Void
+
+    /// The sender position's text: "Draft", or the sender ("You" for the user).
+    private var senderLabel: String {
+        isDraft ? "Draft" : MessageFormatting.sender(of: message, ownAddresses: ownAddresses)
+    }
 
     /// Whether the message is the user's own (its sender reads "You", which
     /// a search never matches).
@@ -444,10 +453,11 @@ struct CollapsedMessageRow: View {
                         ? .colored
                         : .plain(MessageFromRow.initials(of: MessageFormatting.sender(of: message, ownAddresses: ownAddresses))))
                 MatchedText(
-                    text: MessageFormatting.sender(of: message, ownAddresses: ownAddresses),
-                    place: isOwn || !MessageRowView.hasSender(message) ? nil : .sender, font: Typography.bodyMedium
+                    text: senderLabel,
+                    place: isDraft || isOwn || !MessageRowView.hasSender(message) ? nil : .sender,
+                    font: Typography.bodyMedium
                 )
-                    .foregroundStyle(Palette.textPrimary)
+                    .foregroundStyle(isDraft ? Palette.textAccent : Palette.textPrimary)
                     .lineLimit(1)
                     .fixedSize()
                 if !message.isRead {
@@ -467,8 +477,8 @@ struct CollapsedMessageRow: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help("Show this message")
-        .accessibilityLabel("\(MessageFormatting.sender(of: message, ownAddresses: ownAddresses)), \(message.preview)")
+        .help(isDraft ? "Continue writing this draft" : "Show this message")
+        .accessibilityLabel("\(senderLabel), \(message.preview)")
     }
 }
 

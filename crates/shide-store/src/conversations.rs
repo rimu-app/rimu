@@ -154,7 +154,8 @@ impl Store {
                 "SELECT count(*) FROM message t WHERE t.thread_id = ?1
                    AND (NOT ({hidden})
                         OR EXISTS (SELECT 1 FROM mailbox_message mm JOIN mailbox b ON b.id = mm.mailbox_id
-                                   WHERE mm.message_id = t.id AND ({condition})))",
+                                   WHERE mm.message_id = t.id AND ({condition})
+                                     AND b.role IN ('trash', 'junk', 'drafts')))",
                 hidden = hidden_from_threads("t"),
             ))?;
             let mut stmt = conn.prepare_cached(&sql)?;
