@@ -111,7 +111,16 @@ SQLite holds metadata only; bodies stay in the raw files.
   user types, with attachment bytes in the same content-addressed files. A
   forward also keeps its original apart from the Markdown (`quoted_html`,
   `quoted_text`, migration 0022; see "Forwarding").
-  Uploading them to the server's Drafts mailbox is not built yet.
+  A draft is saved only once it differs from what its window or quick
+  reply started with (`ComposeModel.isUntouched`; for a quick reply the
+  start follows its mode and message, so switching those alone saves
+  nothing). A saved reply or forward that is back to that start (nothing
+  typed, same recipients, From and subject, no file added) is deleted when
+  its window or box closes (`isEmptiedAnswer`); a new message is kept.
+  Saved drafts are mirrored to the server's Drafts mailbox at each sync
+  (`kitte-sync/src/drafts.rs`): a changed draft (`dirty`) is appended under
+  its stable Message-ID and older copies are removed; a sent, discarded or
+  deleted draft leaves a `draft_tombstone` and its copy is removed.
 - `address`: people seen in mail, with how often the user wrote to them and
   heard from them and when last. Recipient suggestions rank by those counts
   (sent weighs four times received), halved every 180 days of silence.

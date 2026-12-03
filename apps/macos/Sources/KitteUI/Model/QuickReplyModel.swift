@@ -274,7 +274,33 @@ public final class QuickReplyModel {
         let fresh: ComposeDraft = Self.committingRecipients(ComposeDraft(info: info))
         let own: [ComposeAttachment] = compose.draft.attachments.filter { !coreAttachmentIDs.contains($0.id) }
         coreAttachmentIDs = Set(fresh.attachments.map(\.id))
-        var draft: ComposeDraft = compose.draft
+        // What a new box for this mode and message starts with: switching
+        // alone leaves the reply untouched, so it is not saved as a draft.
+        let start: ComposeDraft = compose.initialDraft
+        let startSignature: String = compose.accounts.first { $0.id == start.accountID }?.signature ?? ""
+        compose.initialDraft = Self.answering(
+            fresh, from: start, attachments: fresh.attachments,
+            markdown: QuickReplyText.tail(original: original, signature: startSignature))
+        compose.draft = Self.answering(
+            fresh, from: compose.draft, attachments: fresh.attachments + own,
+            markdown: QuickReplyText.join(user: userText, tail: tail))
+    }
+
+    /// A draft switched to another mode or message: what the core's draft
+    /// decides (recipients, subject, the message answered or forwarded, the
+    /// quoted original) replaces the draft's own; the sending account and
+    /// address stay.
+    ///
+    /// - Parameters:
+    ///   - fresh: The core's draft for the new mode and message.
+    ///   - draft: The draft to switch.
+    ///   - attachments: Its attachments afterwards.
+    ///   - markdown: Its Markdown afterwards.
+    /// - Returns: The switched draft.
+    private static func answering(
+        _ fresh: ComposeDraft, from draft: ComposeDraft, attachments: [ComposeAttachment], markdown: String
+    ) -> ComposeDraft {
+        var draft: ComposeDraft = draft
         draft.to = fresh.to
         draft.cc = fresh.cc
         draft.bcc = fresh.bcc
@@ -282,9 +308,9 @@ public final class QuickReplyModel {
         draft.inReplyTo = fresh.inReplyTo
         draft.forwardOf = fresh.forwardOf
         draft.quoted = fresh.quoted
-        draft.attachments = fresh.attachments + own
-        draft.markdown = QuickReplyText.join(user: userText, tail: tail)
-        compose.draft = draft
+        draft.attachments = attachments
+        draft.markdown = markdown
+        return draft
     }
 
     /// Remove an attachment; an inline image's references leave the box's text too.

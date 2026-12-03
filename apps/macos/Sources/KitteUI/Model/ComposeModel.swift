@@ -74,7 +74,9 @@ public final class ComposeModel: Identifiable {
     /// Where the cursor starts.
     public let initialFocus: ComposeFocus
     /// The draft as the window opened, to tell whether anything was typed.
-    public let initialDraft: ComposeDraft
+    /// A quick reply replaces it when its mode or message changes
+    /// (`QuickReplyModel.retarget`): it is then what a new box would start with.
+    public internal(set) var initialDraft: ComposeDraft
 
     /// The draft being written; every change schedules an autosave.
     public internal(set) var draft: ComposeDraft {

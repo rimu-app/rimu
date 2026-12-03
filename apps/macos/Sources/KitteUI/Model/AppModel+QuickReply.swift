@@ -363,7 +363,7 @@ extension AppModel {
     static func savedStart(_ fresh: DraftInfo, signature: String, saved: ComposeDraft) -> ComposeDraft {
         let answering: ComposeDraft = ComposeDraft.answering(fresh, signature: signature)
         var start: ComposeDraft = QuickReplyModel.committingRecipients(ComposeDraft(info: answering.info()))
-        let files: ([ComposeAttachment]) -> [AttachmentFile] = { attachments in
+        let files: ([ComposeAttachment]) -> [DraftFile] = { attachments in
             attachments.map { $0.file(referencedIn: saved.markdown, quotedHTML: saved.quoted?.html) }
         }
         if files(start.attachments) == files(saved.attachments) {
