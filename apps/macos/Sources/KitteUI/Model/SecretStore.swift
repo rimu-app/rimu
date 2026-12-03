@@ -6,7 +6,9 @@ import Foundation
 /// Keychain item.
 ///
 /// Reading: first the Keychain generic password with service `app.kitte.mail`
-/// and the e-mail address as account; then the development file
+/// and the e-mail address as account; then the same item under the service
+/// the app used while it was called Shide (`app.shide.mail`), which is copied
+/// to the current service when found and left in place; then the development file
 /// `<dataDir>/dev-secrets/<email>` with trailing newlines trimmed. Writing:
 /// only the Keychain. Secrets are never logged or shown.
 public struct SecretStore: Sendable {
@@ -19,6 +21,9 @@ public struct SecretStore: Sendable {
 
     /// The Keychain service name shared with the `kitte` CLI.
     public static let keychainService: String = "app.kitte.mail"
+    /// The service name from when the app was called Shide. Read as a
+    /// fallback, never written.
+    public static let legacyKeychainService: String = "app.shide.mail"
     /// The development secrets directory inside the data directory.
     public static let devSecretsDirectory: String = "dev-secrets"
 
@@ -61,13 +66,16 @@ public struct SecretStore: Sendable {
         try writer(Self.keychainService, email, secret)
     }
 
-    /// Delete an account's secret from the Keychain (a removed account).
+    /// Delete an account's secret from the Keychain (a removed account),
+    /// under the current service and the one from before the rename.
     /// Blocks; call off the main thread. The development file is left alone.
     ///
     /// - Parameter email: The account's e-mail address.
     /// - Throws: The Keychain's error; a missing item is not one.
     public func remove(for email: String) throws {
         try remover(Self.keychainService, email)
+        // Also the copy from before the rename, or the next lookup would bring it back.
+        try remover(Self.legacyKeychainService, email)
     }
 
     /// The secret for an account (password or refresh token). May block on
@@ -78,6 +86,12 @@ public struct SecretStore: Sendable {
     public func secret(for email: String) -> String? {
         if let stored = keychain(Self.keychainService, email), !stored.isEmpty {
             return stored
+        }
+        if let legacy = keychain(Self.legacyKeychainService, email), !legacy.isEmpty {
+            // Stored while the app was called Shide: keep a copy under the
+            // current service, so the old item is asked for only once.
+            try? writer(Self.keychainService, email, legacy)
+            return legacy
         }
         return devFileSecret(for: email)
     }

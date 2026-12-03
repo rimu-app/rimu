@@ -35,14 +35,21 @@ fi
 
 ./build-core.sh
 swift build -c release --product Kitte
+swift build -c release --product kitte-legacy-spotlight
 bin_dir="$(swift build -c release --show-bin-path)"
 
 app="$here/build/Kitte.app"
 rm -rf "$app"
-mkdir -p "$app/Contents/MacOS" "$app/Contents/Frameworks" "$app/Contents/Resources"
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Frameworks" "$app/Contents/Resources" "$app/Contents/Helpers"
 
 cp "$bin_dir/Kitte" "$app/Contents/MacOS/Kitte"
 cp "$root/target/release/libkitte_ffi.dylib" "$app/Contents/Frameworks/libkitte_ffi.dylib"
+# Removes the Spotlight entries the app made while it was called Shide. Spotlight
+# lets only the identity that indexed them delete them, and that identity is the
+# code-signing identifier, so this tool is signed as app.shide.mail below.
+legacy_tool="$app/Contents/Helpers/kitte-legacy-spotlight"
+legacy_identifier="app.shide.mail"
+cp "$bin_dir/kitte-legacy-spotlight" "$legacy_tool"
 # SwiftPM resource bundles, if any target has resources.
 for bundle in "$bin_dir"/*.bundle; do
     [ -e "$bundle" ] && cp -R "$bundle" "$app/Contents/Resources/"
@@ -72,9 +79,11 @@ rm -rf "$iconset"
 # Sign inside out. An ad-hoc signature ("-") runs on this Mac only.
 if [ "$identity" = "-" ]; then
     codesign --force --sign - "$app/Contents/Frameworks/libkitte_ffi.dylib"
+    codesign --force --sign - --identifier "$legacy_identifier" "$legacy_tool"
     codesign --force --sign - --entitlements Packaging/Kitte.entitlements "$app"
 else
     codesign --force --timestamp --options runtime --sign "$identity" "$app/Contents/Frameworks/libkitte_ffi.dylib"
+    codesign --force --timestamp --options runtime --sign "$identity" --identifier "$legacy_identifier" "$legacy_tool"
     codesign --force --timestamp --options runtime --sign "$identity" --entitlements Packaging/Kitte.entitlements "$app"
 fi
 codesign --verify --deep --strict "$app"

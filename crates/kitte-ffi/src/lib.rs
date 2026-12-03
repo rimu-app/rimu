@@ -125,6 +125,50 @@ pub fn highlight_text(text: String, terms: Vec<String>) -> Vec<SnippetPart> {
     kitte_core::mark_text(&text, &terms).into_iter().map(|f| SnippetPart { text: f.text, highlighted: f.hl }).collect()
 }
 
+/// What became of the data directory kept under the app's former name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum DataDirectoryAdoption {
+    /// There was none; the current directory is used.
+    NothingToAdopt,
+    /// It was renamed to the current directory.
+    Moved,
+    /// Both directories hold data; the current one is used and the former
+    /// one was left alone.
+    BothExist,
+    /// It could not be renamed and is used where it is.
+    MoveFailed,
+}
+
+/// The data directory to open, from [`adopt_legacy_data_directory`].
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct AdoptedDataDirectory {
+    /// The directory to open.
+    pub directory: String,
+    /// What was found and done.
+    pub adoption: DataDirectoryAdoption,
+    /// Why the move failed; empty otherwise.
+    pub detail: String,
+}
+
+/// Pick the default data directory, moving the one from when the app was
+/// called Shide into place if the current one is absent or empty.
+///
+/// Inputs: the directory under the current name and the one under the former
+/// name. The `kitte` CLI resolves its default the same way. Returns the
+/// directory to open and what happened; never fails and never deletes data.
+#[uniffi::export]
+pub fn adopt_legacy_data_directory(current: String, legacy: String) -> AdoptedDataDirectory {
+    use kitte_core::legacy::Adoption;
+    let adopted = kitte_core::legacy::adopt_legacy_directory(Path::new(&current), Path::new(&legacy));
+    let (adoption, detail) = match adopted.adoption {
+        Adoption::NothingToAdopt => (DataDirectoryAdoption::NothingToAdopt, String::new()),
+        Adoption::Moved => (DataDirectoryAdoption::Moved, String::new()),
+        Adoption::BothExist => (DataDirectoryAdoption::BothExist, String::new()),
+        Adoption::MoveFailed(reason) => (DataDirectoryAdoption::MoveFailed, reason),
+    };
+    AdoptedDataDirectory { directory: adopted.dir.to_string_lossy().into_owned(), adoption, detail }
+}
+
 /// Guess the servers for an e-mail address, for the user to confirm.
 ///
 /// Known providers (Gmail, Fastmail, iCloud, Outlook, Yahoo, Yandex, Mail.ru)

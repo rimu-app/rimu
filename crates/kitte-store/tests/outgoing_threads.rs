@@ -245,4 +245,8 @@ fn discarded_copies_and_drafts_stay_out_of_the_conversation() {
     put(drafts, 2, "kitte-draft-0123@example.com", 226);
     f.store.remove_copy(drafts, 2).unwrap();
     assert_eq!(ids(Some(first)), vec![first, sent]);
+    // So does one written while the app was called Shide: its Message-ID keeps the old prefix.
+    put(drafts, 3, "shide-draft-4567@example.com", 227);
+    f.store.remove_copy(drafts, 3).unwrap();
+    assert_eq!(ids(Some(first)), vec![first, sent]);
 }

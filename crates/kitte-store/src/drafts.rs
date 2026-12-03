@@ -81,6 +81,11 @@ pub struct DraftSummary {
 /// message gets a fresh `Message-ID`, so this marks drafts only.
 pub(crate) const MESSAGE_ID_PREFIX: &str = "kitte-draft-";
 
+/// The same marker from when the app was called Shide. Drafts written then
+/// are still in the database and on the servers, so they are recognised by
+/// either prefix; new drafts get [`MESSAGE_ID_PREFIX`].
+pub(crate) const LEGACY_MESSAGE_ID_PREFIX: &str = "shide-draft-";
+
 /// Characters of the body kept in a draft's list preview.
 const PREVIEW_CHARS: usize = 200;
 

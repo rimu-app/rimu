@@ -59,7 +59,7 @@ public final class SpotlightIndex: SystemSearchIndex, @unchecked Sendable {
         guard bundleIdentifier != nil else {
             return false
         }
-        let usesOtherData: Bool = !(environment[DataDirectory.environmentKey] ?? "").isEmpty
+        let usesOtherData: Bool = DataDirectory.override(in: environment) != nil
         return !usesOtherData || environment[environmentKey] == "1"
     }
 

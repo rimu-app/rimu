@@ -18,6 +18,11 @@ use keyring::Entry;
 /// Keychain service name for Kitte's account passwords.
 pub const SERVICE: &str = "app.kitte.mail";
 
+/// The service name used while the app was called Shide. A password found
+/// only there is copied to [`SERVICE`] when it is first read; the old item
+/// is left in place.
+pub const LEGACY_SERVICE: &str = "app.shide.mail";
+
 /// Save the password of an account.
 ///
 /// Inputs: the account's e-mail address and the password. Returns an error if
@@ -81,9 +86,37 @@ pub fn load_password(data_dir: &Path, email: &str) -> anyhow::Result<String> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
         Err(e) => return Err(e).with_context(|| format!("could not read {}", path.display())),
     }
-    Entry::new(SERVICE, email)
-        .and_then(|entry| entry.get_password())
+    let current = |email: &str| Entry::new(SERVICE, email).and_then(|entry| entry.get_password()).ok();
+    let legacy = |email: &str| Entry::new(LEGACY_SERVICE, email).and_then(|entry| entry.get_password()).ok();
+    let store = |email: &str, password: &str| {
+        if let Err(e) = store_password(email, password) {
+            tracing::warn!(error = %e, "could not copy the password to the keychain service under the new name");
+        }
+    };
+    keychain_password(email, &current, &legacy, &store)
         .with_context(|| format!("no password for {email} in the keychain; run `kitte account add {email}` first"))
+}
+
+/// Find a password in the keychain, under the current service name or the
+/// former one.
+///
+/// Inputs: the account's e-mail address; lookups under the current and the
+/// former service name; and a writer for the current one. A password found
+/// only under the former name is written through to the current one (a
+/// failed write is the writer's to report) and the old item is not touched.
+/// Returns the password, or `None` when neither has it.
+fn keychain_password(
+    email: &str,
+    current: &dyn Fn(&str) -> Option<String>,
+    legacy: &dyn Fn(&str) -> Option<String>,
+    store: &dyn Fn(&str, &str),
+) -> Option<String> {
+    if let Some(password) = current(email) {
+        return Some(password);
+    }
+    let password = legacy(email)?;
+    store(email, &password);
+    Some(password)
 }
 
 #[cfg(test)]
@@ -102,6 +135,23 @@ mod tests {
             assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
             assert_eq!(std::fs::metadata(path.parent().unwrap()).unwrap().permissions().mode() & 0o777, 0o700);
         }
+    }
+
+    #[test]
+    fn a_password_under_the_former_service_is_found_and_copied_once() {
+        use std::cell::RefCell;
+        let new_items: RefCell<Vec<(String, String)>> = RefCell::new(Vec::new());
+        let current = |email: &str| new_items.borrow().iter().find(|(e, _)| e == email).map(|(_, p)| p.clone());
+        let legacy = |email: &str| (email == "me@example.com").then(|| "old-secret".to_string());
+        let writes = RefCell::new(0);
+        let store = |email: &str, password: &str| {
+            *writes.borrow_mut() += 1;
+            new_items.borrow_mut().push((email.to_string(), password.to_string()));
+        };
+        assert_eq!(keychain_password("me@example.com", &current, &legacy, &store).as_deref(), Some("old-secret"));
+        assert_eq!(keychain_password("me@example.com", &current, &legacy, &store).as_deref(), Some("old-secret"));
+        assert_eq!(*writes.borrow(), 1, "the second read finds the copy");
+        assert_eq!(keychain_password("other@example.com", &current, &legacy, &store), None);
     }
 
     #[test]

@@ -24,6 +24,25 @@ pub(crate) const QUOTED_MARKER: &str = "<!--kitte-quoted-->";
 /// the original it draws the header itself and renders only what follows.
 pub(crate) const ORIGINAL_MARKER: &str = "<!--kitte-original-->";
 
+/// [`QUOTED_MARKER`] as written while the app was called Shide. Messages in
+/// the outbox and sent mail taken back for editing may still carry it, so
+/// it is read; only the current marker is written.
+const LEGACY_QUOTED_MARKER: &str = "<!--shide-quoted-->";
+
+/// [`ORIGINAL_MARKER`] as written while the app was called Shide; saved
+/// forward drafts may still carry it. Read, never written.
+const LEGACY_ORIGINAL_MARKER: &str = "<!--shide-original-->";
+
+/// Cut a text at a marker in its current or its former spelling, whichever
+/// comes first.
+///
+/// Inputs: the text and the two spellings. Returns what precedes and what
+/// follows the marker, or `None` when the text has neither.
+fn split_at_marker<'a>(text: &'a str, current: &str, legacy: &str) -> Option<(&'a str, &'a str)> {
+    let found = [current, legacy].into_iter().filter_map(|m| text.find(m).map(|at| (at, m.len()))).min();
+    found.map(|(at, len)| (&text[..at], &text[at + len..]))
+}
+
 /// What separates the user's text from the quoted original in the plain-text part.
 const TEXT_SEPARATOR: &str = "\n\n";
 
@@ -161,7 +180,7 @@ fn parse_utc_date(text: &str) -> Option<i64> {
 /// Input: the quoted HTML. Returns the "Forwarded message" block (empty
 /// when the fragment has no [`ORIGINAL_MARKER`]) and what follows it.
 fn split_header(quoted_html: &str) -> (&str, &str) {
-    match quoted_html.split_once(ORIGINAL_MARKER) {
+    match split_at_marker(quoted_html, ORIGINAL_MARKER, LEGACY_ORIGINAL_MARKER) {
         Some((header, original)) => (header, original),
         None => ("", quoted_html),
     }
@@ -218,7 +237,7 @@ pub(crate) fn join_text(markdown: &str, quoted_text: &str) -> String {
 /// Input: the HTML part. Returns the user's part and, when the marker is
 /// there, the quoted fragment after it.
 pub(crate) fn split_html(html: &str) -> (&str, Option<&str>) {
-    match html.split_once(QUOTED_MARKER) {
+    match split_at_marker(html, QUOTED_MARKER, LEGACY_QUOTED_MARKER) {
         Some((note, quoted)) => {
             (note, Some(quoted.strip_prefix("\r\n").or(quoted.strip_prefix('\n')).unwrap_or(quoted)))
         }
@@ -415,6 +434,24 @@ mod tests {
         assert_eq!(split_sent(Some("<p>Hi</p>"), "Hi"), ("Hi".to_string(), None));
         assert_eq!(split_sent(None, "Hi"), ("Hi".to_string(), None));
         assert_eq!(split_html("<p>Hi</p>"), ("<p>Hi</p>", None));
+    }
+
+    /// Drafts and outbox messages saved while the app was called Shide carry
+    /// the markers in their old spelling and are cut at them all the same.
+    #[test]
+    fn markers_written_before_the_rename_are_still_found() {
+        let old = "<p>FYI</p>\n<!--shide-quoted-->\n<div>From: Anna</div><br>\n<!--shide-original-->\n<p>Body</p>";
+        let (note, quoted) = split_html(old);
+        assert_eq!(note, "<p>FYI</p>\n");
+        let quoted = quoted.expect("the old marker is a boundary");
+        assert_eq!(split_header(quoted), ("<div>From: Anna</div><br>\n", "\n<p>Body</p>"));
+        // What is written today uses the new spelling only.
+        let new = join_html("<p>FYI</p>\n", "<p>Body</p>");
+        assert!(new.contains("<!--kitte-quoted-->") && !new.contains("shide"));
+        assert_eq!(split_html(&new), ("<p>FYI</p>\n", Some("<p>Body</p>")));
+        // The first marker wins whichever spelling it has.
+        let both = "a<!--kitte-quoted-->b<!--shide-quoted-->c";
+        assert_eq!(split_html(both), ("a", Some("b<!--shide-quoted-->c")));
     }
 
     #[test]

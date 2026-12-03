@@ -279,7 +279,7 @@ iVBORw0KGgo=\r\n\
     fn synthesizes_a_stable_message_id() {
         let a = parse_message(b"Subject: hi\r\n\r\nbody\r\n", &no_extract).unwrap();
         let b = parse_message(b"Subject: hi\r\n\r\nbody\r\n", &no_extract).unwrap();
-        assert!(a.message_id.starts_with("kitte-"));
+        assert!(a.message_id.starts_with("shide-"), "the stored prefix from before the rename is kept");
         assert_eq!(a.message_id, b.message_id);
     }
 

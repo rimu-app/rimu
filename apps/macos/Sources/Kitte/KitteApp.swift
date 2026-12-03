@@ -9,6 +9,12 @@ struct KitteApp: App {
     /// Opens the core and owns the window model.
     @State private var launcher: AppLauncher = AppLauncher()
 
+    /// Bring the settings over from the app's former name before any window
+    /// is made, so window positions are restored on the first launch too.
+    init() {
+        LegacyMigration.adoptSettingsIfNeeded()
+    }
+
     /// The single main window and its menu commands.
     var body: some Scene {
         Window("Kitte", id: "main") {

@@ -442,7 +442,7 @@ pub(crate) fn hidden_from_threads(alias: &str) -> String {
     format!(
         "(EXISTS (SELECT 1 FROM mailbox_message hm JOIN mailbox hb ON hb.id = hm.mailbox_id
                   WHERE hm.message_id = {alias}.id AND (hb.role = 'drafts' OR hm.flags & {draft} != 0))
-          OR ({alias}.message_id LIKE '{prefix}%'
+          OR (({alias}.message_id LIKE '{prefix}%' OR {alias}.message_id LIKE '{legacy_prefix}%')
               AND NOT EXISTS (SELECT 1 FROM mailbox_message hm WHERE hm.message_id = {alias}.id))
           OR (EXISTS (SELECT 1 FROM mailbox_message hm WHERE hm.message_id = {alias}.id)
               AND NOT EXISTS (SELECT 1 FROM mailbox_message hm JOIN mailbox hb ON hb.id = hm.mailbox_id
@@ -450,6 +450,7 @@ pub(crate) fn hidden_from_threads(alias: &str) -> String {
                                 AND (hb.role IS NULL OR hb.role NOT IN ('trash', 'junk')))))",
         draft = Flags::DRAFT.0,
         prefix = crate::drafts::MESSAGE_ID_PREFIX,
+        legacy_prefix = crate::drafts::LEGACY_MESSAGE_ID_PREFIX,
     )
 }
 

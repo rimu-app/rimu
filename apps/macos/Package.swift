@@ -13,6 +13,7 @@ let package = Package(
     platforms: [.macOS(.v14)],
     products: [
         .executable(name: "Kitte", targets: ["Kitte"]),
+        .executable(name: "kitte-legacy-spotlight", targets: ["kitte-legacy-spotlight"]),
         .library(name: "KitteCore", targets: ["KitteCore"]),
         .library(name: "KitteUI", targets: ["KitteUI"]),
     ],
@@ -33,6 +34,9 @@ let package = Package(
         .target(name: "KitteUI", dependencies: ["KitteCore"], path: "Sources/KitteUI", swiftSettings: strictSettings),
         // The SwiftUI app entry point; kept tiny.
         .executableTarget(name: "Kitte", dependencies: ["KitteUI"], path: "Sources/Kitte", swiftSettings: strictSettings),
+        // Removes the Spotlight entries of the app's former identity; see package.sh.
+        .executableTarget(
+            name: "kitte-legacy-spotlight", path: "Sources/KitteLegacySpotlight", swiftSettings: strictSettings),
         .testTarget(name: "KitteCoreTests", dependencies: ["KitteCore"], path: "Tests/KitteCoreTests"),
         .testTarget(
             name: "KitteUITests",

@@ -40,7 +40,20 @@ public final class AppLauncher {
             return
         }
         hasLaunched = true
+        // First launch after the rename from Shide: the data directory and
+        // the Keychain items move over before anything is opened.
+        guard !LegacyMigration.isBlockedByRunningLegacyApp() else {
+            state = .failed(LegacyMigration.legacyAppRunningMessage)
+            return
+        }
         let directory: DataDirectory = DataDirectory.resolve()
+        if SpotlightIndex.wants(
+            environment: ProcessInfo.processInfo.environment, bundleIdentifier: Bundle.main.bundleIdentifier)
+        {
+            // Only the packaged app on its own data: development runs leave the Keychain and Spotlight alone.
+            _ = try? await Background.run { LegacyMigration.adoptKeychainItemsIfNeeded(preferences: UserDefaults.standard) }
+            LegacySpotlightCleanup.runIfNeeded(preferences: UserDefaults.standard)
+        }
         let semantic: Bool = directory.wantsSemanticSearch()
         do {
             let service: KitteMailService = try await Background.run {

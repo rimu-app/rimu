@@ -9,6 +9,7 @@ mod actions;
 mod compose;
 mod error;
 mod filters;
+pub mod legacy;
 mod outbox;
 mod quoted;
 mod read;

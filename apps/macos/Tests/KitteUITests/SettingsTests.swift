@@ -105,7 +105,8 @@ final class SettingsTests: XCTestCase {
         XCTAssertEqual(rig.service.removedAccounts, [1])
         XCTAssertTrue(rig.service.calls.contains("stopPush"))
         XCTAssertFalse(rig.model.push.running.contains(1))
-        XCTAssertEqual(rig.keychain.removed, ["me@example.com"])
+        // Once under the current Keychain service, once under the one from before the rename.
+        XCTAssertEqual(rig.keychain.removed, ["me@example.com", "me@example.com"])
         XCTAssertEqual(rig.model.sidebar.accounts.map(\.id), [2])
         XCTAssertFalse(rig.model.sidebar.isExpanded(1))
         XCTAssertTrue(rig.model.notificationSettings.notifies(1), "its mute is forgotten")

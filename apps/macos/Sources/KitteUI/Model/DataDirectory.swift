@@ -17,22 +17,46 @@ public struct DataDirectory: Equatable, Sendable {
         self.url = url
     }
 
-    /// Resolve the data directory: `KITTE_DATA` when set and non-empty,
-    /// otherwise `<Application Support>/Kitte`.
+    /// The directory named by the environment: `KITTE_DATA`, or the former
+    /// `SHIDE_DATA` when that is not set.
+    ///
+    /// - Parameter environment: The process environment.
+    /// - Returns: The value, or `nil` when neither is set and non-empty.
+    public static func override(in environment: [String: String]) -> String? {
+        for key in [environmentKey, LegacyMigration.legacyDataEnvironmentKey] {
+            if let value = environment[key], !value.isEmpty {
+                return value
+            }
+        }
+        return nil
+    }
+
+    /// Resolve the data directory: `KITTE_DATA` (or the former `SHIDE_DATA`)
+    /// when set and non-empty, otherwise `<Application Support>/Kitte`.
+    ///
+    /// The default directory takes over the one the app kept while it was
+    /// called Shide (`<Application Support>/Shide`): when Kitte's is absent or
+    /// empty the old one is renamed, so this must run before the store opens.
+    /// A directory named by the environment is used as it is.
     ///
     /// - Parameters:
     ///   - environment: The process environment.
     ///   - applicationSupport: The user's Application Support directory.
+    ///   - adopt: Moves the old directory into place and returns the one to open.
     /// - Returns: The resolved directory.
     public static func resolve(
         environment: [String: String] = ProcessInfo.processInfo.environment,
-        applicationSupport: URL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        applicationSupport: URL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0],
+        adopt: (_ current: URL, _ legacy: URL) -> URL = LegacyMigration.adoptDataDirectory
     ) -> DataDirectory {
-        if let override = environment[environmentKey], !override.isEmpty {
+        if let override = override(in: environment) {
             let expanded: String = (override as NSString).expandingTildeInPath
             return DataDirectory(url: URL(fileURLWithPath: expanded, isDirectory: true))
         }
-        return DataDirectory(url: applicationSupport.appendingPathComponent("Kitte", isDirectory: true))
+        let current: URL = applicationSupport.appendingPathComponent("Kitte", isDirectory: true)
+        let legacy: URL = applicationSupport.appendingPathComponent(
+            LegacyMigration.legacyDirectoryName, isDirectory: true)
+        return DataDirectory(url: adopt(current, legacy))
     }
 
     /// Whether to open the core with semantic search: true when `<dataDir>/models` exists.
