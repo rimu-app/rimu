@@ -504,12 +504,14 @@ snapshots).
   with its newest message and a count. Search results are per message.
 - A conversation (`Store::thread_messages`, and the count on its list row)
   leaves out messages that were thrown away or never sent: those whose every
-  copy is in Trash or Junk, and those with a copy in a Drafts mailbox. Other
-  mail programs save each version of a draft as its own message and move the
-  old ones to Trash, which otherwise shows as a run of identical replies.
-  Such a message is included when it shares a mailbox with the message the
-  conversation is opened from, so Trash, Junk and Drafts still open what was
-  clicked.
+  copy is in Trash or Junk, and drafts. A draft has a copy in a Drafts
+  mailbox or a copy flagged `\Draft` (on Gmail it is also in All Mail), or is
+  a `shide-draft-` message with no copies left. Other mail programs save each
+  version of a draft as its own message and move the old ones to Trash, which
+  otherwise shows as a run of identical replies. Such a message is included
+  when it shares a Trash, Junk or Drafts mailbox with the message the
+  conversation is opened from, so those still open what was clicked. Any
+  other shared mailbox does not count: on Gmail everything is in All Mail.
 - Every row names the mailbox to act on, so actions work from unified
   mailboxes and from search. Whole-conversation actions return several action
   ids that are undone together.
