@@ -227,8 +227,8 @@ struct ReadingPaneView: View {
                 }
                 keepFocusInView(proxy)
             }
-            .onChange(of: reader.quickReply?.focusRequests) { _, requests in
-                guard requests != nil else {
+            .onChange(of: Self.quickReplyOpenings(reader.quickReply)) { _, openings in
+                guard openings != nil else {
                     return
                 }
                 // The box opened: scroll so all of it is visible, and keep it
@@ -316,6 +316,21 @@ struct ReadingPaneView: View {
             pendingAnchor = anchorOffset / viewportHeight
         }
         reader.unfold()
+    }
+
+    /// How many times an open quick reply asked for the keyboard; `nil` while
+    /// there is none or it is closed. A change to a number is the box opening
+    /// (`r`, `a`, `f`, a click on the idle field), the only time the pane
+    /// scrolls down to it: a saved draft restored into the closed idle row
+    /// when a conversation opens must leave the pane where it is.
+    ///
+    /// - Parameter quick: The reader's quick reply.
+    /// - Returns: The count, or `nil`.
+    static func quickReplyOpenings(_ quick: QuickReplyModel?) -> Int? {
+        guard let quick, quick.isOpen else {
+            return nil
+        }
+        return quick.focusRequests
     }
 
     /// The corner radius of the conversation card.
