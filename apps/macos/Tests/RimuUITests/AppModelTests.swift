@@ -104,10 +104,44 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(service.mainThreadCalls, 0)
     }
 
+    /// With unread mail above, archive opens the row above (mail is read
+    /// from the bottom up); it stops at the top and then moves down.
+    func testArchiveStepsUpWhileUnreadMailRemainsAbove() async {
+        let model: AppModel = await makeModel(makeService())
+        await model.open(3)
+
+        await model.perform(.archive)
+        XCTAssertEqual(model.list.selectedID, 2, "rows 1 and 2 are unread: up")
+
+        await model.perform(.archive)
+        XCTAssertEqual(model.list.selectedID, 1)
+
+        await model.perform(.archive)
+        XCTAssertEqual(model.list.rows.map(\.id), [4, 5])
+        XCTAssertEqual(model.list.selectedID, 4, "nothing above: the next row")
+    }
+
+    /// Unread mail below does not change the direction: the next row opens.
+    func testArchiveOpensTheNextRowWhenEverythingAboveIsRead() async {
+        let service: FakeMailService = FakeMailService()
+        service.addAccount(id: 1, email: "me@example.com")
+        service.addMailbox(id: inbox, accountID: 1, name: "INBOX", kind: .inbox)
+        service.addMailbox(id: archive, accountID: 1, name: "Archive", kind: .archive)
+        service.addMessages([1, 2], to: inbox, read: true)
+        service.addMessages([3, 4, 5], to: inbox)
+        let model: AppModel = await makeModel(service)
+        await model.open(3)
+
+        await model.perform(.archive)
+
+        XCTAssertEqual(model.list.selectedID, 4)
+    }
+
     /// Archive removes the row, opens the next, offers undo; undo restores the row.
     func testArchiveRemovesRowAndUndoRestoresIt() async {
         let service: FakeMailService = makeService()
         let model: AppModel = await makeModel(service)
+        await model.open(1)
         await model.open(2)
 
         await model.perform(.archive)

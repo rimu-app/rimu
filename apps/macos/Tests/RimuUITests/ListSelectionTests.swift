@@ -64,11 +64,23 @@ final class ListSelectionTests: XCTestCase {
         XCTAssertNil(selection.anchor)
     }
 
-    /// After removing rows the cursor goes to the row after the last removed one.
+    /// With nothing unread above, the cursor goes to the row after the last removed one.
     func testCursorAfterRemoval() {
-        XCTAssertEqual(ListSelection.cursorAfterRemoving([2, 4], from: rows), 5)
-        XCTAssertEqual(ListSelection.cursorAfterRemoving([5, 6], from: rows), 4, "nothing after: the row before")
-        XCTAssertNil(ListSelection.cursorAfterRemoving(Set(rows), from: rows))
+        XCTAssertEqual(ListSelection.cursorAfterRemoving([2, 4], from: rows, unread: []), 5)
+        XCTAssertEqual(ListSelection.cursorAfterRemoving([5, 6], from: rows, unread: []), 4, "nothing after: the row before")
+        XCTAssertNil(ListSelection.cursorAfterRemoving(Set(rows), from: rows, unread: []))
+        XCTAssertEqual(ListSelection.cursorAfterRemoving([3], from: rows, unread: [5, 6]), 4, "unread mail below does not pull the cursor up")
+        XCTAssertEqual(ListSelection.cursorAfterRemoving([2, 4], from: rows, unread: [3]), 5, "unread between the removed rows is not above them")
+    }
+
+    /// While an unread row remains above, the cursor steps up to the row just
+    /// above the removed ones (mail is read from the bottom up).
+    func testCursorStepsUpWhileUnreadRemainsAbove() {
+        XCTAssertEqual(ListSelection.cursorAfterRemoving([4], from: rows, unread: [3]), 3)
+        XCTAssertEqual(ListSelection.cursorAfterRemoving([4], from: rows, unread: [1]), 3, "one step up, not a jump to the unread row")
+        XCTAssertEqual(ListSelection.cursorAfterRemoving([3, 5], from: rows, unread: [1, 6]), 2, "above the topmost removed row")
+        XCTAssertEqual(ListSelection.cursorAfterRemoving([1], from: rows, unread: [1, 2]), 2, "the top row has nothing above")
+        XCTAssertEqual(ListSelection.cursorAfterRemoving([4], from: rows, unread: [4]), 5, "the removed row itself does not count")
     }
 
     // MARK: Wording

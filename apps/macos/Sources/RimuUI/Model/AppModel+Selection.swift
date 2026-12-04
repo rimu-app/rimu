@@ -128,7 +128,8 @@ extension AppModel {
     /// mailbox, collecting every action id into one undo; what succeeded
     /// stays done and undoable when another fails (the failure shows the
     /// usual "<Command> failed: …" notice). Archive, Delete and Move clear
-    /// the selection and put the cursor on the row after the last removed one.
+    /// the selection and put the cursor on the row above the removed ones
+    /// while unread mail remains above, else on the row after the last one.
     ///
     /// - Parameters:
     ///   - action: The action.
@@ -183,7 +184,7 @@ extension AppModel {
         logBulk(action, rows: done, accounts: accountIDs, duration: ContinuousClock.now - started)
         if action.removesRows {
             let before: [UInt64] = list.rows.map(\.id)
-            let next: UInt64? = ListSelection.cursorAfterRemoving(Set(done.map(\.id)), from: before)
+            let next: UInt64? = ListSelection.cursorAfterRemoving(Set(done.map(\.id)), from: before, unread: list.unreadIDs)
             list.multi.clear()
             for row in done {
                 list.remove(row.id)

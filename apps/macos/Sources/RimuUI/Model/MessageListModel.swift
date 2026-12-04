@@ -395,27 +395,32 @@ public final class MessageListModel {
         visible.neighbour(of: selection, by: delta)
     }
 
-    /// Remove a row (after archive or trash) and pick the row that took its place.
+    /// Remove a row (after archive or trash) and pick the row to open next.
     ///
     /// - Parameter id: The message id.
-    /// - Returns: The id that should be opened next: the following row, else the
-    ///   previous one; `nil` when the list became empty or the row was not selected.
+    /// - Returns: The id that should be opened next (see
+    ///   `ListSelection.cursorAfterRemoving`): the row above while unread mail
+    ///   remains above, else the following row, else the previous one; `nil`
+    ///   when the list became empty or the row was not selected.
     @discardableResult
     public func remove(_ id: UInt64) -> UInt64? {
         guard let index = rows.firstIndex(where: { $0.id == id }) else {
             return nil
         }
         let wasSelected: Bool = selectedID == id
+        let next: UInt64? = ListSelection.cursorAfterRemoving([id], from: rows.map(\.id), unread: unreadIDs)
         rows.remove(at: index)
         multi.prune(rows.map(\.id))
         guard wasSelected else {
             return nil
         }
         selection = nil
-        guard !rows.isEmpty else {
-            return nil
-        }
-        return rows[min(index, rows.count - 1)].id
+        return next
+    }
+
+    /// The loaded rows that are unread.
+    public var unreadIDs: Set<UInt64> {
+        Set(rows.lazy.filter { !$0.isRead }.map(\.id))
     }
 
     /// Change one loaded row in place.

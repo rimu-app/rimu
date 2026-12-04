@@ -113,21 +113,29 @@ public struct ListSelection: Equatable, Sendable {
         }
     }
 
-    /// Where the cursor goes after rows were removed: the row after the last
-    /// removed one, else the row before the first, else none.
+    /// Where the cursor goes after rows were removed. Mail is read from the
+    /// bottom of the list up, so while an unread row remains above the removed
+    /// ones the cursor steps up to the row just above them; otherwise it goes
+    /// to the row after the last removed one, else the row before the first,
+    /// else none.
     ///
     /// - Parameters:
     ///   - removed: The removed rows.
     ///   - rows: The list's rows before the removal, in order.
+    ///   - unread: The rows that are unread.
     /// - Returns: The new cursor row.
-    public static func cursorAfterRemoving(_ removed: Set<UInt64>, from rows: [UInt64]) -> UInt64? {
-        guard let last = rows.lastIndex(where: removed.contains) else {
+    public static func cursorAfterRemoving(_ removed: Set<UInt64>, from rows: [UInt64], unread: Set<UInt64>) -> UInt64? {
+        guard let first = rows.firstIndex(where: removed.contains), let last = rows.lastIndex(where: removed.contains) else {
             return nil
+        }
+        let above: ArraySlice<UInt64> = rows[..<first]
+        if above.contains(where: unread.contains), let up = above.last {
+            return up
         }
         if let after = rows[(last + 1)...].first(where: { !removed.contains($0) }) {
             return after
         }
-        return rows[..<last].last { !removed.contains($0) }
+        return above.last
     }
 
     /// The rows between two rows, inclusive, in list order.

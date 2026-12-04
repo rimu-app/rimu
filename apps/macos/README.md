@@ -804,7 +804,8 @@ conversations to Trash", "Moved 3 conversations to Invoices", "Marked 3 as
 read", "Starred 3", singular forms for one); delivery is scheduled once per
 account. A partial failure keeps what succeeded (undoable) and shows the
 "<Command> failed: …" notice. After archive, delete or move the selection
-clears and the cursor goes to the row after the last removed one.
+clears and the cursor goes to the row above the removed ones while unread
+mail remains above them, else to the row after the last removed one.
 
 `v` opens the Move picker (also for the single cursor conversation, "Move 1
 conversation to…"): a 560 pt card in the palette's place with the account
@@ -1236,7 +1237,9 @@ Opening a conversation marks the messages it expands as read. Single-key shortcu
 window and are off while a text field or the compose editor has focus. Actions
 go through the mailbox each row names (also in All inboxes and search
 results); archive and trash remove the row from the list, star and read
-changes keep it. A row whose mailbox the core does not know cannot be changed.
+changes keep it. Mail is read from the bottom of the list up: after archive or
+trash the row above opens while any row above is unread, otherwise the row
+below (the row above when it was the last). A row whose mailbox the core does not know cannot be changed.
 
 ## Not built yet
 
