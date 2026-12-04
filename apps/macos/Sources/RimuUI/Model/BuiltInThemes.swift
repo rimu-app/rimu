@@ -16,9 +16,12 @@ public enum BuiltInThemes {
         "Catppuccin", BuiltInThemeData.catppuccinLight, BuiltInThemeData.catppuccinDark)
     /// Monokai (Monokai Light / Monokai Dark).
     public static let monokai: Theme = make("Monokai", BuiltInThemeData.monokaiLight, BuiltInThemeData.monokaiDark)
+    /// Mono (Mono Light / Mono Dark): greys only, with status colours kept. Its
+    /// colours are not Figma modes (`scripts/themes/theme-tokens-local.json`).
+    public static let mono: Theme = make("Mono", BuiltInThemeData.monoLight, BuiltInThemeData.monoDark)
 
     /// Every built-in theme, in picker order.
-    public static let all: [Theme] = [arctic, rimu, solarized, catppuccin, monokai]
+    public static let all: [Theme] = [arctic, rimu, solarized, catppuccin, monokai, mono]
 
     /// The built-in theme with a name, ignoring case.
     ///

@@ -39,7 +39,7 @@ final class ThemeFileTests: XCTestCase {
 
     /// The generated built-ins match the Figma sanity values and have every token but traffic/*.
     func testBuiltInsFromFigma() {
-        XCTAssertEqual(BuiltInThemes.all.map(\.name), ["Arctic", "Rimu", "Solarized", "Catppuccin", "Monokai"])
+        XCTAssertEqual(BuiltInThemes.all.map(\.name), ["Arctic", "Rimu", "Solarized", "Catppuccin", "Monokai", "Mono"])
         XCTAssertEqual(BuiltInThemes.arctic.light[.bgWindow].hex, "#F3F6F9")
         XCTAssertEqual(BuiltInThemes.arctic.light[.accentDefault].hex, "#1F7AA3")
         XCTAssertEqual(BuiltInThemes.catppuccin.dark[.textOnAccent].hex, "#1E1E2E")

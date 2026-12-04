@@ -428,8 +428,9 @@ in.
 
 A theme is a named pair of colour sets, light and dark, over the Figma
 "Rimu color" tokens; Mode picks the set. Built in: Arctic (default),
-Rimu (the app icon's greens), Solarized, Catppuccin (Latte / Mocha) and
-Monokai. Settings › Appearance
+Rimu (the app icon's greens), Solarized, Catppuccin (Latte / Mocha),
+Monokai and Mono (greys only; warnings, errors and the star keep their
+colour, and every avatar is the same grey). Settings › Appearance
 shows a card per theme drawn in its own colours for the current mode (a
 click applies it at once), imported themes after the built-ins in import
 order with an x that removes them ("Removed <name>" / Undo; removing the
@@ -458,7 +459,9 @@ both modes and forces that set's appearance. The traffic lights and HTML
 mail never follow the theme. The built-in colours are generated:
 `scripts/themes/figma-theme-tokens.js` (read-only, through the Figma plugin
 API) dumps the variables to `scripts/themes/theme-tokens.json`, and
-`python3 scripts/themes/gen_themes.py` writes `Model/ThemeToken.swift` and
+`python3 scripts/themes/gen_themes.py` (which also reads the hand-kept
+`scripts/themes/theme-tokens-local.json`: Mono is not a Figma mode, the
+collection is limited to 10) writes `Model/ThemeToken.swift` and
 `Model/BuiltInThemeData.swift`.
 
 Plain text, Markdown mail, the compose preview and the blocked-image

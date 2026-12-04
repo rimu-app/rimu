@@ -42,7 +42,7 @@ final class ThemeLibraryTests: XCTestCase {
         XCTAssertEqual(theme?.name, "Rosé Pine")
         XCTAssertNil(library.importFailure)
         XCTAssertEqual(library.active.name, "Rosé Pine")
-        XCTAssertEqual(library.themes.map(\.name), ["Arctic", "Rimu", "Solarized", "Catppuccin", "Monokai", "Rosé Pine"])
+        XCTAssertEqual(library.themes.map(\.name), ["Arctic", "Rimu", "Solarized", "Catppuccin", "Monokai", "Mono", "Rosé Pine"])
         let stored: [URL] = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
         XCTAssertEqual(stored.count, 1)
         XCTAssertEqual(try Data(contentsOf: stored[0]), bytes)
@@ -56,7 +56,7 @@ final class ThemeLibraryTests: XCTestCase {
         library.importTheme(data: Data("x".utf8), fileName: "b.json")
         XCTAssertEqual(library.importFailure?.banner.detail, "It isn't a Rimu theme file.")
         XCTAssertEqual(library.active.name, "Arctic")
-        XCTAssertEqual(library.themes.count, 5)
+        XCTAssertEqual(library.themes.count, 6)
         library.clearImportFailure()
         XCTAssertNil(library.importFailure)
     }
