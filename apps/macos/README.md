@@ -76,6 +76,11 @@ including the clear and tinted appearances) and `Rimu.icns` (what older
 systems show); `Info.plist` names them with `CFBundleIconName` and
 `CFBundleIconFile`. A `swift run` build has no bundle and so no icon.
 
+The mark inside the app (`RimuMark`, on the welcome screen and in the empty
+reading pane; Figma component "Rimu mark") is the same crown without the
+tile, filled with the accent colour so it follows the theme. Its outline is
+the path of `Crown.svg`; a test keeps the two identical.
+
 ### Coming from Kitte or Shide
 
 The app was called Shide (bundle identifier `app.shide.mail`) until
