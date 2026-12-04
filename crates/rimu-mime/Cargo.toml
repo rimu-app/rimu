@@ -1,0 +1,14 @@
+[package]
+name = "rimu-mime"
+description = "Parse raw mail into Rimu's message model"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+rimu-model.workspace = true
+rimu-extract.workspace = true
+blake3.workspace = true
+mail-parser = "1"
+mail-builder = { version = "2", default-features = false }
+memchr = "2"

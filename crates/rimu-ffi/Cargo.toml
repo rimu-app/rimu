@@ -1,0 +1,31 @@
+[package]
+name = "rimu-ffi"
+description = "Swift (UniFFI) bindings for the Rimu core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+crate-type = ["lib", "staticlib", "cdylib"]
+
+[[bin]]
+name = "uniffi-bindgen"
+path = "src/bin/uniffi-bindgen.rs"
+
+[dependencies]
+tracing.workspace = true
+rimu-core.workspace = true
+rimu-store.workspace = true
+rimu-sync.workspace = true
+rimu-logo.workspace = true
+rimu-net.workspace = true
+rimu-render.workspace = true
+rimu-trackers.workspace = true
+rimu-model.workspace = true
+rimu-embed.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+uniffi = { version = "0.33", features = ["cli"] }
+
+[dev-dependencies]
+tempfile.workspace = true

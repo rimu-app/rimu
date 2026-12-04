@@ -1,0 +1,303 @@
+import AppKit
+import SwiftUI
+import WebKit
+
+/// Shows a rendered message document in a locked-down `WKWebView`.
+///
+/// JavaScript is off, storage is non-persistent, every navigation other than
+/// the app's own `loadHTMLString` is cancelled (clicked web and mail links open
+/// in the system), and `rimu-cid:` images come from the core.
+///
+/// With `onContentHeight` set, the view reports the document's height so the
+/// caller can size it to its content (the reading pane's card hugs the
+/// message). The height comes from `ContentHeight` (WebKit's PDF export), not
+/// from JavaScript. Fitted views pass scroll-wheel events up to the enclosing
+/// scroll view.
+///
+/// With `onLinkHover` set, the app's `LinkHoverScript` (an isolated-world
+/// user script; the page's own JavaScript stays off) reports the link under
+/// the pointer or keyboard focus, for the link destination label.
+struct MessageWebView: NSViewRepresentable {
+    /// The sanitized HTML document from the core.
+    let document: String
+    /// The message the document belongs to (for inline images); `nil` for a
+    /// compose preview, whose `rimu-cid:` requests are answered "not found".
+    let messageID: UInt64?
+    /// Loads inline images off the main thread.
+    let loader: CIDSchemeHandler.Loader
+    /// Receives the content height; `nil` for a view that scrolls by itself.
+    var onContentHeight: (@MainActor (CGFloat) -> Void)?
+    /// Whether the page renders with the light colour scheme whatever the
+    /// app's appearance (a body on the paper card), so `prefers-color-scheme`
+    /// resolves to light and blocked-image placeholders use light tokens.
+    var lightScheme: Bool = false
+    /// The active theme, read when the view is built so the parent re-renders
+    /// on a theme change; its colours reach the page through `ThemeStyle`.
+    var theme: Theme = ActiveTheme.shared.theme
+    /// Receives the address of the link under the pointer or keyboard focus
+    /// (`nil` when there is none); `nil` installs no hover reporting (the
+    /// compose preview).
+    var onLinkHover: (@MainActor (String?) -> Void)?
+
+    /// Create the coordinator holding the scheme handler and navigation guard.
+    ///
+    /// - Parameter context: Unused.
+    /// - Returns: The coordinator.
+    func makeCoordinator() -> Coordinator {
+        Coordinator(schemeHandler: CIDSchemeHandler(loader: loader), navigationGuard: NavigationGuard())
+    }
+
+    /// Create the web view with the locked-down configuration, pinned to the
+    /// light appearance when `lightScheme` is set, with the link hover script
+    /// when `onLinkHover` is set.
+    ///
+    /// - Parameter context: Carries the coordinator.
+    /// - Returns: The web view.
+    func makeNSView(context: Context) -> FittingWebView {
+        let configuration: WKWebViewConfiguration =
+            MessageWebViewConfiguration.make(schemeHandler: context.coordinator.schemeHandler)
+        if onLinkHover != nil {
+            let handler: LinkHoverMessageHandler = LinkHoverMessageHandler(onLinkHover: onLinkHover)
+            LinkHoverScript.install(into: configuration, handler: handler)
+            context.coordinator.linkHover = handler
+        }
+        let webView: FittingWebView = FittingWebView(frame: .zero, configuration: configuration)
+        webView.navigationDelegate = context.coordinator.navigationGuard
+        webView.allowsBackForwardNavigationGestures = false
+        webView.allowsLinkPreview = false
+        Self.makeTransparent(webView)
+        webView.appearance = Self.schemeAppearance(lightScheme: lightScheme)
+        context.coordinator.attach(webView)
+        return webView
+    }
+
+    /// Pin the colour scheme (`lightScheme`), pass on the hover callback,
+    /// and load the document, with the theme's style prelude, when it, the
+    /// theme or the message changed.
+    ///
+    /// - Parameters:
+    ///   - webView: The web view.
+    ///   - context: Carries the coordinator.
+    func updateNSView(_ webView: FittingWebView, context: Context) {
+        let appearance: NSAppearance? = Self.schemeAppearance(lightScheme: lightScheme)
+        if webView.appearance?.name != appearance?.name {
+            webView.appearance = appearance
+        }
+        context.coordinator.onContentHeight = onContentHeight
+        context.coordinator.linkHover?.onLinkHover = onLinkHover
+        webView.passesScrollToParent = onContentHeight != nil
+        let themed: String = ThemeStyle.inject(ThemeStyle.style(for: theme, onPaper: lightScheme), into: document)
+        context.coordinator.load(document: themed, messageID: messageID, into: webView)
+    }
+
+    /// The appearance the web view is pinned to.
+    ///
+    /// - Parameter lightScheme: Whether the page must render light.
+    /// - Returns: Aqua for a light page, else `nil` to follow the window.
+    static func schemeAppearance(lightScheme: Bool) -> NSAppearance? {
+        lightScheme ? NSAppearance(named: .aqua) : nil
+    }
+
+    /// Stop the web view painting its own background, so mail without its own
+    /// colours sits on the card's colour in both appearances (the core's
+    /// stylesheet makes `html` and `body` transparent and sets
+    /// `color-scheme: light dark`, so un-styled text follows the appearance;
+    /// mail that sets its own background keeps it).
+    ///
+    /// Uses WebKit's `drawsBackground` key, guarded so a WebKit without it
+    /// simply keeps its default background.
+    ///
+    /// - Parameter webView: The web view.
+    static func makeTransparent(_ webView: WKWebView) {
+        // WebKit implements the `drawsBackground` key through `_setDrawsBackground:`.
+        if webView.responds(to: NSSelectorFromString("_setDrawsBackground:")) {
+            webView.setValue(false, forKey: "drawsBackground")
+        }
+        webView.underPageBackgroundColor = .clear
+    }
+
+    /// Stop loading, detach the delegate and remove the link hover handler
+    /// (telling it nothing is hovered any more) when the view goes away.
+    ///
+    /// - Parameters:
+    ///   - webView: The web view.
+    ///   - coordinator: The coordinator.
+    static func dismantleNSView(_ webView: FittingWebView, coordinator: Coordinator) {
+        webView.stopLoading()
+        webView.navigationDelegate = nil
+        webView.onSizeChange = nil
+        if let linkHover = coordinator.linkHover {
+            LinkHoverScript.uninstall(from: webView.configuration.userContentController)
+            linkHover.onLinkHover?(nil)
+            linkHover.onLinkHover = nil
+            coordinator.linkHover = nil
+        }
+    }
+
+    /// A web view that reports width changes, can hand scrolling to its
+    /// parent, and is never a drop target: a message or preview is not
+    /// something to drop on, and in compose a file dropped on the preview
+    /// must reach the window, which attaches it.
+    final class FittingWebView: WKWebView {
+        /// Take no drags: WebKit's own registration is ignored.
+        ///
+        /// - Parameter newTypes: The types WebKit asks for.
+        override func registerForDraggedTypes(_ newTypes: [NSPasteboard.PasteboardType]) {}
+
+        /// Called after every size change, with whether the width changed.
+        var onSizeChange: (@MainActor (_ widthChanged: Bool) -> Void)?
+        /// Whether scroll-wheel events go to the enclosing scroll view.
+        var passesScrollToParent: Bool = false
+
+        /// Report size changes.
+        ///
+        /// - Parameter newSize: The new size.
+        override func setFrameSize(_ newSize: NSSize) {
+            let widthChanged: Bool = abs(newSize.width - frame.width) > 0.5
+            super.setFrameSize(newSize)
+            onSizeChange?(widthChanged)
+        }
+
+        /// Scroll the enclosing scroll view when fitted, else scroll the page.
+        ///
+        /// - Parameter event: The scroll event.
+        override func scrollWheel(with event: NSEvent) {
+            if passesScrollToParent, let next = nextResponder {
+                next.scrollWheel(with: event)
+            } else {
+                super.scrollWheel(with: event)
+            }
+        }
+    }
+
+    /// Keeps the handler, the guard, what was last loaded and the measuring state.
+    ///
+    /// Measuring: WebKit's export never reports less than the view's height,
+    /// so before each measurement the view is collapsed to 1 pt (by reporting
+    /// 1), and the measurement runs once the collapse is laid out.
+    @MainActor
+    final class Coordinator {
+        /// The view height while measuring.
+        static let collapsedHeight: CGFloat = 1
+
+        /// Serves `rimu-cid:` images.
+        let schemeHandler: CIDSchemeHandler
+        /// Applies the navigation policy.
+        let navigationGuard: NavigationGuard
+        /// Receives content heights.
+        var onContentHeight: (@MainActor (CGFloat) -> Void)?
+        /// The link hover script's handler, when hover reporting is on.
+        var linkHover: LinkHoverMessageHandler?
+        /// The message id and document last loaded.
+        private var loaded: (messageID: UInt64?, document: String)?
+        /// Whether the current document finished loading.
+        private var finished: Bool = false
+        /// Whether a measurement is due.
+        private var needsMeasure: Bool = false
+        /// The debounced re-measure after width changes.
+        private var widthTask: Task<Void, Never>?
+        /// The web view.
+        private weak var webView: FittingWebView?
+
+        /// Create a coordinator.
+        ///
+        /// - Parameters:
+        ///   - schemeHandler: The inline image handler.
+        ///   - navigationGuard: The navigation delegate.
+        init(schemeHandler: CIDSchemeHandler, navigationGuard: NavigationGuard) {
+            self.schemeHandler = schemeHandler
+            self.navigationGuard = navigationGuard
+        }
+
+        /// Wire the web view's callbacks to this coordinator.
+        ///
+        /// - Parameter webView: The web view.
+        func attach(_ webView: FittingWebView) {
+            self.webView = webView
+            navigationGuard.onFinish = { [weak self] _ in
+                self?.finished = true
+                self?.measureIfReady()
+            }
+            webView.onSizeChange = { [weak self] widthChanged in
+                if widthChanged {
+                    self?.widthChanged()
+                } else {
+                    self?.measureIfReady()
+                }
+            }
+        }
+
+        /// Load a document unless it is already shown.
+        ///
+        /// - Parameters:
+        ///   - document: The HTML document.
+        ///   - messageID: Its message.
+        ///   - webView: The web view to load into.
+        func load(document: String, messageID: UInt64?, into webView: WKWebView) {
+            if let loaded, loaded.messageID == messageID, loaded.document == document {
+                return
+            }
+            loaded = (messageID, document)
+            finished = false
+            schemeHandler.messageID = messageID
+            navigationGuard.expectInitialLoad()
+            requestMeasurement()
+            webView.loadHTMLString(document, baseURL: nil)
+        }
+
+        /// After the width settles, collapse and measure again.
+        private func widthChanged() {
+            guard onContentHeight != nil else {
+                return
+            }
+            if needsMeasure {
+                measureIfReady()
+                return
+            }
+            widthTask?.cancel()
+            widthTask = Task { @MainActor [weak self] in
+                do {
+                    try await Task.sleep(for: .milliseconds(200))
+                } catch {
+                    return
+                }
+                self?.requestMeasurement()
+            }
+        }
+
+        /// Ask the caller to collapse the view, then measure once that is laid out.
+        private func requestMeasurement() {
+            guard let onContentHeight else {
+                return
+            }
+            needsMeasure = true
+            // Reported asynchronously: this can run during a SwiftUI view update.
+            Task { @MainActor [weak self] in
+                onContentHeight(Coordinator.collapsedHeight)
+                self?.measureIfReady()
+            }
+        }
+
+        /// Measure when the document finished loading and the view is collapsed.
+        private func measureIfReady() {
+            guard needsMeasure, finished, let webView, let onContentHeight,
+                webView.frame.height <= Coordinator.collapsedHeight + 0.5
+            else {
+                return
+            }
+            needsMeasure = false
+            let document: String? = loaded?.document
+            Task { @MainActor [weak self, weak webView] in
+                guard let webView else {
+                    return
+                }
+                let height: CGFloat? = await ContentHeight.measure(webView)
+                guard let self, self.loaded?.document == document, !self.needsMeasure else {
+                    return
+                }
+                // A failed export falls back to a comfortable height.
+                onContentHeight(height ?? 480)
+            }
+        }
+    }
+}

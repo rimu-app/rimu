@@ -1,0 +1,49 @@
+import RimuCore
+import SwiftUI
+
+/// The thread actions at the right of the thread header: archive, trash,
+/// star and mark unread, as 28 pt icon buttons 2 apart.
+///
+/// The actions go through the row's own mailbox; when the core knows none,
+/// the buttons are disabled and their tooltip says why.
+struct MessageActionsBar: View {
+    /// The main window model.
+    let model: AppModel
+    /// The open message.
+    let row: MessageRow
+
+    /// The icon buttons.
+    var body: some View {
+        HStack(spacing: 2) {
+            button(.archive, title: "Archive", icon: .archive)
+            button(.trash, title: "Move to Trash", icon: .trash)
+            button(
+                .toggleStar,
+                title: row.isStarred ? "Unstar" : "Star",
+                icon: .star,
+                color: row.isStarred ? Palette.warning : Palette.textSecondary
+            )
+            button(.markUnread, title: "Mark Unread", icon: .mail)
+        }
+    }
+
+    /// One icon button for a command.
+    ///
+    /// - Parameters:
+    ///   - command: The command it performs.
+    ///   - title: The accessible title.
+    ///   - icon: The icon.
+    ///   - color: The icon's line colour.
+    /// - Returns: The button with its tooltip.
+    private func button(_ command: MailCommand, title: String, icon: Icon, color: Color = Palette.textSecondary)
+        -> some View
+    {
+        let tooltip: String = row.mailboxId == nil
+            ? AppModel.noMailboxForActions
+            : "\(title) (\(command.shortcutLabel))"
+        return IconButton(icon: icon, title: title, tooltip: tooltip, color: color) {
+            Task { await model.perform(command) }
+        }
+        .disabled(!model.canPerform(command))
+    }
+}

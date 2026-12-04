@@ -1,0 +1,1043 @@
+import AppKit
+import Foundation
+import Observation
+import RimuCore
+
+/// A request from the model to move keyboard focus; the view carries it out.
+public enum FocusRequest: Equatable, Sendable {
+    /// Put the cursor in the search field.
+    case search
+    /// Leave the search field and return focus to the message list.
+    case list
+}
+
+/// The main window's state and the actions on it.
+///
+/// Owns the sidebar, list, reader, undo and sync models and coordinates them:
+/// selecting a mailbox loads its rows, opening a row renders it and marks it
+/// read, actions update the rows and offer undo. Every bridge call runs off
+/// the main thread through `Background.run`.
+@MainActor
+@Observable
+public final class AppModel {
+    /// Debounce between typing and searching.
+    public static let defaultSearchDebounce: Duration = .milliseconds(120)
+    /// Time between scheduled sync rounds.
+    public static let syncInterval: Duration = .seconds(300)
+    /// Tooltip and notice for a message the core has no mailbox for (actions need one).
+    public static let noMailboxForActions: String = "This message has no mailbox to act on."
+    /// Why list commands do nothing in a mail tab.
+    public static let notInMailTab: String = "Not in a mail tab"
+    /// Wait after a send before syncing, so the core's undo window has passed.
+    public static let defaultSendSyncDelay: Duration = .seconds(6)
+
+    /// Accounts and mailboxes.
+    public let sidebar: SidebarModel
+    /// The message list.
+    public let list: MessageListModel
+    /// The mailbox tab's reading pane.
+    public let reader: ReaderModel
+    /// The mail tabs and which tab is shown.
+    public let tabs: TabsModel
+    /// The undo offer.
+    public let undo: UndoModel
+    /// Sync rounds and the status line.
+    public let sync: SyncCoordinator
+    /// Open compose drafts and their window requests.
+    public let compose: ComposeCenter
+    /// The outbox summary.
+    public let outbox: OutboxModel
+    /// Live inbox updates per account.
+    public let push: PushCoordinator
+    /// Sending queued mail and applying queued actions between sync rounds.
+    public let delivery: DeliveryCoordinator
+    /// The command palette.
+    public let palette: PaletteModel
+    /// The account being added or fixed, while the onboarding window is open.
+    public internal(set) var onboarding: OnboardingModel?
+    /// The Move picker, while it is open.
+    public internal(set) var movePicker: MovePickerModel?
+    /// Bumped each time the Activity window should open or come to the front.
+    public internal(set) var activityWindowRequest: Int = 0
+    /// The Activity log.
+    public let activity: ActivityLog
+    /// Set when the view should open the onboarding window; cleared by `onboardingWindowOpened()`.
+    public internal(set) var wantsOnboardingWindow: Bool = false
+    /// The first sync of a newly added account, for the banner and the "ready" state.
+    public internal(set) var firstSync: FirstSyncState?
+    /// Notification and dock preferences.
+    public let notificationSettings: NotificationSettings
+    /// Mode and list options.
+    public let appearance: AppearanceSettings
+    /// The colour themes and the selected one.
+    public let themes: ThemeLibrary
+    /// Company logos for sender avatars (memory cache over the core's).
+    public let logos: SenderLogoStore
+    /// What the Settings window shows.
+    public let settings: SettingsModel
+    /// Privacy preferences (automatic tracker list updates).
+    public let privacy: PrivacySettings
+    /// General preferences (the account for new mail, undo send, mail in Spotlight).
+    public let general: GeneralSettings
+    /// Keeps Spotlight in step with the stored mail.
+    @ObservationIgnored public let spotlight: SpotlightCoordinator
+    /// The senders whose remote content always loads (Settings › Remote content).
+    public let remoteSenders: RemoteSendersModel
+    /// The dock badge.
+    @ObservationIgnored public let badge: BadgeController
+    /// New-mail notifications.
+    @ObservationIgnored public let notifier: NewMailNotifier
+    /// The system pieces (dock, notifications, activation).
+    @ObservationIgnored let environment: AppEnvironment
+
+    /// The search field's text.
+    public internal(set) var searchText: String = ""
+    /// The caret in the search field (a UTF-16 offset), as the field editor reports it.
+    public internal(set) var searchCaret: Int = 0
+    /// The selection's length in the search field (0: just a caret).
+    public internal(set) var searchSelectionLength: Int = 0
+    /// Whether the search field has the keyboard (as AppKit reports it).
+    public internal(set) var searchFieldFocused: Bool = false
+    /// The search hint panel under the field.
+    public internal(set) var searchHints: SearchHintPanel = SearchHintPanel()
+    /// A caret the search field should move to (with a token so equal
+    /// carets are applied again); set after a hint was chosen.
+    public internal(set) var searchCaretRequest: SearchCaretRequest?
+    /// The order of search results; back to relevance when the field is cleared.
+    public internal(set) var searchSort: SearchResultsSort = .relevance
+    /// Whether the Sort menu is open, and its highlighted row.
+    public internal(set) var sortMenu: SortMenuState?
+    /// Reads the field editor's caret while the search field is edited (set by the view).
+    @ObservationIgnored public var searchCaretReader: (@MainActor () -> Int?)?
+    /// People suggested for the `from:`/`to:`/`cc:` value being typed.
+    @ObservationIgnored var hintPeople: [Person] = []
+    /// The value `hintPeople` were fetched for.
+    @ObservationIgnored var hintPeopleQuery: String?
+    /// The pending people lookup.
+    @ObservationIgnored var hintPeopleTask: Task<Void, Never>?
+    /// The launch-and-daily tracker list checks (`startTrackerListSchedule`).
+    @ObservationIgnored var trackerListTask: Task<Void, Never>?
+    /// The background indexing for search by meaning (`startMeaningIndexing`).
+    @ObservationIgnored var meaningTask: Task<Void, Never>?
+    /// Messages indexed for meaning since the backlog was last empty.
+    @ObservationIgnored var meaningPassCount: UInt64 = 0
+    /// The core's tracker list facts (Settings › Remote content), once read
+    /// (`loadTrackerListInfo`).
+    public internal(set) var trackerList: TrackerListInfo?
+    /// A short transient message (an action failed, undo came too late).
+    public internal(set) var notice: String?
+    /// A designed failure with a Retry (the Error toast), if one is shown.
+    public internal(set) var errorToast: ErrorToast?
+    /// What the error toast's Retry repeats.
+    @ObservationIgnored var errorRetry: (@MainActor () async -> Void)?
+    /// Locally saved drafts, most recently edited first (listed under Drafts).
+    public internal(set) var drafts: [DraftEntry] = []
+    /// The attachment file Quick Look shows; `nil` when the panel is closed.
+    public var quickLookURL: URL?
+    /// A pending focus move for the view; cleared by `focusRequestHandled()`.
+    public internal(set) var focusRequest: FocusRequest?
+    /// Bumped each time the search field should take the keyboard; the field
+    /// focuses itself through AppKit when it changes.
+    public private(set) var searchFocusToken: Int = 0
+
+    /// The mail core.
+    @ObservationIgnored let service: MailService
+    /// Password lookup and storage.
+    @ObservationIgnored let secrets: SecretStore
+    /// Relays the core's background events; kept alive while installed.
+    @ObservationIgnored var eventRelay: CoreEventRelay?
+    /// Debounce before a typed query runs.
+    @ObservationIgnored private let searchDebounce: Duration
+    /// The pending debounced search; exposed so tests can await it.
+    @ObservationIgnored public private(set) var searchTask: Task<Void, Never>?
+    /// The sidebar row to return to when the search is cleared.
+    @ObservationIgnored private var selectionBeforeSearch: SidebarSelection?
+    /// Wait after a send before the sync that sends it.
+    @ObservationIgnored let sendSyncDelay: Duration
+
+    /// How long after a send its follow-up (dropping the sent draft's model,
+    /// reading the Outbox again) waits: `sendSyncDelay` is the wait for the
+    /// default undo-send delay, and a longer or shorter delay shifts it.
+    ///
+    /// - Parameter undoSeconds: The delay the message was queued with.
+    /// - Returns: The wait, never negative.
+    func sendFollowUpDelay(undoSeconds: Int) -> Duration {
+        max(.zero, sendSyncDelay + .seconds(undoSeconds - GeneralSettings.defaultUndoSendSeconds))
+    }
+    /// Debounce of compose previews (tests set it to zero).
+    @ObservationIgnored let previewDebounce: Duration
+    /// Debounce of recipient suggestions.
+    @ObservationIgnored let suggestionDebounce: Duration
+    /// Delay between the last compose edit and the autosave.
+    @ObservationIgnored let autosaveDelay: Duration
+    /// Least time between list refreshes driven by sync progress.
+    @ObservationIgnored let progressRefreshInterval: Duration
+    /// When sync progress last refreshed the list.
+    @ObservationIgnored var lastProgressRefresh: ContinuousClock.Instant?
+    /// The trailing refresh scheduled by sync progress; exposed so tests can await it.
+    @ObservationIgnored public internal(set) var pendingProgressRefresh: Task<Void, Never>?
+    /// Where attachments are written for Quick Look and Open.
+    @ObservationIgnored let attachmentSession: AttachmentSession
+    /// Opens a file with its default app (injected for tests).
+    @ObservationIgnored let openFile: @MainActor (URL) -> Void
+    /// The pending post-send sync; exposed so tests can await it.
+    @ObservationIgnored public internal(set) var sendFollowUpTask: Task<Void, Never>?
+    /// The refresh that shows a just-queued message in its conversation and
+    /// the list (`showQueuedMessage`); exposed so tests can await it.
+    @ObservationIgnored public internal(set) var queuedRefreshTask: Task<Void, Never>?
+    /// Each account's configured servers for Activity's error wording,
+    /// looked up once (a `nil` value: none configured); see `activityServers(for:)`.
+    @ObservationIgnored var activityServerCache: [Int64: ServerInfo?] = [:]
+
+    /// Create the model.
+    ///
+    /// - Parameters:
+    ///   - service: The mail core.
+    ///   - secrets: Password lookup for sync.
+    ///   - pageSize: Rows per list window.
+    ///   - searchDebounce: Delay between typing and searching.
+    ///   - undo: The undo model (tests inject a fast clock).
+    ///   - sendSyncDelay: Wait after a send before syncing it out.
+    ///   - previewDebounce: Debounce of compose previews.
+    ///   - suggestionDebounce: Debounce of recipient suggestions.
+    ///   - autosaveDelay: Delay between the last compose edit and the autosave.
+    ///   - attachmentSession: Where attachments are written for Quick Look and Open.
+    ///   - openFile: Opens a file with its default app.
+    ///   - progressRefreshInterval: Least time between refreshes driven by sync progress.
+    ///   - environment: Preferences, dock and notifications (inert unless the app passes `.live()`).
+    ///   - activityStorage: Where the Activity log is kept (memory unless the app passes a file).
+    ///   - themesFolder: Where imported themes are copied (`<data>/themes`); `nil` uses a fresh temporary folder.
+    ///   - deliverySleep: How delivery timers wait (tests drive it by hand).
+    public init(
+        service: MailService,
+        secrets: SecretStore,
+        pageSize: UInt32 = MessageListModel.defaultPageSize,
+        searchDebounce: Duration = AppModel.defaultSearchDebounce,
+        undo: UndoModel = UndoModel(),
+        sendSyncDelay: Duration = AppModel.defaultSendSyncDelay,
+        previewDebounce: Duration = ComposeModel.defaultPreviewDebounce,
+        suggestionDebounce: Duration = RecipientSuggester.defaultDebounce,
+        autosaveDelay: Duration = ComposeModel.defaultAutosaveDelay,
+        attachmentSession: AttachmentSession = .shared,
+        openFile: @escaping @MainActor (URL) -> Void = { NSWorkspace.shared.open($0) },
+        progressRefreshInterval: Duration = .seconds(1),
+        environment: AppEnvironment = .inert(),
+        activityStorage: ActivityLogStorage = MemoryActivityLogStorage(),
+        themesFolder: URL? = nil,
+        deliverySleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
+    ) {
+        self.delivery = DeliveryCoordinator(service: service, secrets: secrets, sleep: deliverySleep)
+        self.activity = ActivityLog(storage: activityStorage)
+        self.progressRefreshInterval = progressRefreshInterval
+        self.environment = environment
+        self.notificationSettings = NotificationSettings(store: environment.preferences)
+        let appearance: AppearanceSettings = AppearanceSettings(store: environment.preferences)
+        self.appearance = appearance
+        // Without a folder (tests), imports go to a fresh temporary folder, never the data directory.
+        self.themes = ThemeLibrary(
+            folder: themesFolder
+                ?? FileManager.default.temporaryDirectory.appendingPathComponent(
+                    "rimu-themes-\(UUID().uuidString)", isDirectory: true),
+            store: environment.preferences)
+        self.logos = SenderLogoStore(service: service, isEnabled: { appearance.showsSenderAvatars })
+        self.settings = SettingsModel()
+        self.privacy = PrivacySettings(store: environment.preferences)
+        let general: GeneralSettings = GeneralSettings(store: environment.preferences)
+        self.general = general
+        self.spotlight = SpotlightCoordinator(service: service, index: environment.systemSearch, settings: general)
+        self.remoteSenders = RemoteSendersModel(service: service)
+        self.badge = BadgeController(dock: environment.dock)
+        self.suggestionDebounce = suggestionDebounce
+        self.autosaveDelay = autosaveDelay
+        self.attachmentSession = attachmentSession
+        self.openFile = openFile
+        self.service = service
+        self.searchDebounce = searchDebounce
+        self.sendSyncDelay = sendSyncDelay
+        self.previewDebounce = previewDebounce
+        self.compose = ComposeCenter()
+        self.outbox = OutboxModel(service: service)
+        AccountIconStore.shared.use(preferences: environment.preferences)
+        self.sidebar = SidebarModel(
+            service: service, expansion: AccountExpansionStore(preferences: environment.preferences),
+            folders: SidebarFolderStore(preferences: environment.preferences))
+        self.list = MessageListModel(service: service, pageSize: pageSize)
+        self.reader = ReaderModel(service: service)
+        self.tabs = TabsModel()
+        self.undo = undo
+        self.sync = SyncCoordinator(service: service, secrets: secrets)
+        self.push = PushCoordinator(service: service, secrets: secrets)
+        self.palette = PaletteModel()
+        self.secrets = secrets
+        self.notifier = NewMailNotifier(
+            service: service, settings: notificationSettings, poster: environment.notifications, now: environment.now)
+        sidebar.onLoaded = { [weak self] smart in self?.refreshBadge(smart: smart) }
+        sync.onAccountSynced = { [weak self] report in await self?.accountSynced(report) }
+        delivery.account = { [weak self] id in self?.sidebar.accounts.first { $0.id == id } }
+        delivery.onDelivered = { [weak self] id, outcome, duration in
+            await self?.delivered(id, outcome: outcome, duration: duration)
+        }
+        // One toast at a time: a new undo offer replaces an error toast.
+        undo.onPresent = { [weak self] in self?.clearErrorToast() }
+        environment.notifications.setResponseHandler { [weak self] action, target in
+            guard let self else {
+                return
+            }
+            Task { await self.handleNotification(action, target: target) }
+        }
+    }
+
+    // MARK: Lifecycle
+
+    /// Load the sidebar and the default selection (All inboxes).
+    public func loadInitialState() async {
+        await sidebar.load()
+        if let selection = sidebar.defaultSelection {
+            await select(selection)
+        }
+        await outbox.refresh()
+        await refreshDrafts()
+    }
+
+    /// Load the initial state, sync once, and sync again every five minutes;
+    /// check the tracker list in the background now and daily, and index
+    /// mail for search by meaning in the background.
+    public func start() async {
+        await activity.load()
+        await installObserver()
+        await loadInitialState()
+        startTrackerListSchedule()
+        startMeaningIndexing()
+        await prepareLiveMail()
+        spotlight.schedule()
+        // Queued mail and actions go out at once, even while a long first download runs.
+        deliverAll()
+        sync.startSchedule(every: Self.syncInterval) { [weak self] in
+            self?.deliverForSyncingAccounts()
+            await self?.outbox.refresh()
+            await self?.reloadOutgoingRows()
+            await self?.syncNow()
+        }
+        await syncNow()
+    }
+
+    /// Start a round for every idle account and wait for the rounds started
+    /// here; each account's refreshes, notification mark, outbox and live
+    /// updates follow as soon as its own round ends (`accountSynced`), so a
+    /// long download never holds back another account.
+    public func syncNow() async {
+        guard await sync.syncAll(accounts: sidebar.accounts) else {
+            return
+        }
+        if !sync.isSyncing {
+            pendingProgressRefresh?.cancel()
+            pendingProgressRefresh = nil
+        }
+    }
+
+    /// "Receive Mail" (`⌘R`, the toolbar button, "Retry" in the status
+    /// line): every live connection checks now (one waiting to reconnect
+    /// tries at once instead of after up to five minutes, a live one syncs
+    /// its inbox again), waiting mail of accounts mid-round goes out, and a
+    /// round starts for every idle account.
+    public func receiveMail() async {
+        await push.checkNow()
+        deliverForSyncingAccounts()
+        await syncNow()
+    }
+
+    // MARK: Navigation
+
+    /// Show a sidebar row in the mailbox tab: clears the search, loads the
+    /// first window and closes the reader.
+    ///
+    /// - Parameter selection: The row (smart mailbox, account inbox or folder).
+    public func select(_ selection: SidebarSelection) async {
+        tabs.selectMailbox()
+        searchTask?.cancel()
+        searchText = ""
+        selectionBeforeSearch = nil
+        sidebar.select(selection)
+        reader.clear()
+        await endTabHighlights()
+        await list.show(sidebar.source(for: selection))
+    }
+
+    /// Show one mailbox (a folder, or any mailbox by id).
+    ///
+    /// - Parameter id: The mailbox.
+    public func selectMailbox(_ id: Int64) async {
+        await select(.mailbox(id: id))
+    }
+
+    /// Open a message: select it, render it and mark it read (in a mailbox).
+    ///
+    /// - Parameter id: The message, or `nil` to close the reader.
+    public func open(_ id: UInt64?) async {
+        await show(id, markRead: true)
+    }
+
+    /// Called when a row scrolled into view; loads the next window near the end.
+    ///
+    /// - Parameter id: The visible row.
+    public func rowAppeared(_ id: UInt64) async {
+        await list.loadMoreIfNeeded(near: id)
+    }
+
+    // MARK: Search
+
+    /// Update the search text and run the search after the debounce.
+    ///
+    /// Empty text returns to the mailbox shown before the search.
+    ///
+    /// - Parameters:
+    ///   - text: The field's new text.
+    ///   - caret: The caret after the change when the app made it (a chosen
+    ///     hint); `nil` reads it from the field editor.
+    public func updateSearch(_ text: String, caret: Int? = nil) {
+        guard text != searchText else {
+            return
+        }
+        searchText = text
+        // A change of text replaces any selection: the caret is plain again.
+        searchSelectionLength = 0
+        if let caret {
+            searchCaret = caret
+        }
+        refreshSearchHints(textChanged: true, readsCaret: caret == nil)
+        searchTask?.cancel()
+        let debounce: Duration = searchDebounce
+        searchTask = Task { @MainActor [weak self] in
+            do {
+                try await Task.sleep(for: debounce)
+            } catch {
+                return
+            }
+            await self?.applySearch(text)
+        }
+    }
+
+    /// Leave the search field for the results (Arrow Down in the field): open
+    /// the first result and ask for list focus, keeping the query and the
+    /// results. Does nothing unless search results are shown.
+    public func moveFromSearchToResults() async {
+        guard list.isSearch, let first = list.rows.first else {
+            return
+        }
+        await open(first.id)
+        focusRequest = .list
+    }
+
+    /// Clear the search immediately and return to the mailbox.
+    public func clearSearch() async {
+        searchTask?.cancel()
+        searchText = ""
+        await applySearch("")
+        focusRequest = .list
+    }
+
+    /// Show results for a query, or the mailbox again for an empty one.
+    ///
+    /// - Parameter text: The query.
+    func applySearch(_ text: String) async {
+        let query: String = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if case .search(let shown, _) = list.source, shown != query {
+            await endTabHighlights()
+        }
+        if query.isEmpty {
+            // The chosen order lasts until the field is cleared.
+            searchSort = .relevance
+            sortMenu = nil
+            guard list.isSearch else {
+                return
+            }
+            let selection: SidebarSelection? = selectionBeforeSearch ?? sidebar.defaultSelection
+            selectionBeforeSearch = nil
+            if let selection {
+                await select(selection)
+            } else {
+                reader.clear()
+                await list.show(.none)
+            }
+            return
+        }
+        tabs.selectMailbox()
+        if !list.isSearch {
+            selectionBeforeSearch = sidebar.selection
+        }
+        sidebar.select(nil)
+        reader.clear()
+        await list.show(.search(query: query, sort: searchSort))
+    }
+
+    // MARK: Commands
+
+    /// Carry out a command.
+    ///
+    /// - Parameter command: The command.
+    public func perform(_ command: MailCommand) async {
+        if list.source == .outbox, await performInOutbox(command) {
+            return
+        }
+        if command == .clearSearch, !list.multi.isEmpty {
+            // Esc clears the selection first; the cursor row stays.
+            clearSelection()
+            return
+        }
+        if let targets = bulkTargets, await performBulk(command, on: targets) {
+            return
+        }
+        if Self.actsThroughMailbox(command), let row = actionRow, row.mailboxId == nil {
+            notice = Self.noMailboxForActions
+            return
+        }
+        switch command {
+        case .next:
+            guard tabs.active == nil else { return }
+            clearSelection()
+            await step(by: 1)
+        case .previous:
+            guard tabs.active == nil else { return }
+            clearSelection()
+            await step(by: -1)
+        case .archive:
+            await move(
+                .archive, label: "Archived", failure: MailCommand.archive.title,
+                message: { service, mailbox, message in try service.archive(mailboxId: mailbox, messageId: message) },
+                thread: { service, mailbox, thread in try service.archiveThread(mailboxId: mailbox, threadId: thread) }
+            )
+        case .trash:
+            await move(
+                .trash, label: "Moved to Trash", failure: MailCommand.trash.title,
+                message: { service, mailbox, message in try service.trash(mailboxId: mailbox, messageId: message) },
+                thread: { service, mailbox, thread in try service.trashThread(mailboxId: mailbox, threadId: thread) }
+            )
+        case .toggleStar:
+            guard let row = actionRow else { return }
+            let starred: Bool = !row.isStarred
+            await setFlag(label: starred ? "Starred" : "Unstarred", failure: starred ? "Star" : "Unstar", change: { $0.isStarred = starred }) {
+                service, mailbox, message in
+                try service.setStarred(mailboxId: mailbox, messageId: message, starred: starred)
+            }
+        case .markUnread:
+            await setRead(false)
+        case .markRead:
+            await setRead(true)
+        case .nextInThread:
+            let shown: ReaderModel = activeReader
+            await markExpandedRead(await shown.focus(by: 1), in: shown)
+        case .previousInThread:
+            let shown: ReaderModel = activeReader
+            await markExpandedRead(await shown.focus(by: -1), in: shown)
+        case .lastInThread:
+            let shown: ReaderModel = activeReader
+            await markExpandedRead(await shown.focus(end: .last), in: shown)
+        case .firstInThread:
+            let shown: ReaderModel = activeReader
+            await markExpandedRead(await shown.focus(end: .first), in: shown)
+        case .focusSearch:
+            focusRequest = .search
+            searchFocusToken += 1
+        case .clearSearch:
+            await clearSearch()
+        case .undo:
+            await undoLast()
+        case .sync:
+            await receiveMail()
+        case .compose:
+            composeNew()
+        case .reply:
+            await reply(all: false)
+        case .replyAll:
+            await reply(all: true)
+        case .forward:
+            await forward()
+        case .openCommandPalette:
+            openPalette()
+        case .addAccount:
+            beginOnboarding()
+        case .openInNewTab:
+            guard tabs.active == nil, let id = list.selectedID else { return }
+            await openInNewTab(id)
+        case .closeTab:
+            tabs.closeActive()
+        case .openConversation:
+            await openSelectedConversation()
+        case .goToInbox:
+            await goToInbox()
+        case .showActivity:
+            activityWindowRequest += 1
+        case .toggleSelection:
+            if let cursor = list.selectedID {
+                await toggleSelection(cursor)
+            }
+        case .extendSelectionDown:
+            await extendSelection(by: 1)
+        case .extendSelectionUp:
+            await extendSelection(by: -1)
+        case .selectAll:
+            await selectAllConversations()
+        case .move:
+            if let row = actionRow, tabs.active == nil {
+                openMovePicker(for: [row])
+            }
+        }
+    }
+
+    /// Whether a command changes the open message through its mailbox.
+    ///
+    /// - Parameter command: The command.
+    /// - Returns: `true` for archive, trash and flag changes.
+    static func actsThroughMailbox(_ command: MailCommand) -> Bool {
+        switch command {
+        case .archive, .trash, .toggleStar, .markUnread, .markRead:
+            return true
+        case .next, .previous, .focusSearch, .clearSearch, .undo, .sync, .compose, .reply, .replyAll, .forward,
+            .nextInThread, .previousInThread, .lastInThread, .firstInThread, .openCommandPalette, .addAccount,
+            .openInNewTab, .closeTab, .openConversation, .goToInbox, .showActivity, .toggleSelection,
+            .extendSelectionDown, .extendSelectionUp, .selectAll, .move:
+            return false
+        }
+    }
+
+    /// Whether a command can run now (for menus and buttons).
+    ///
+    /// - Parameter command: The command.
+    /// - Returns: `true` when it would do something.
+    public func canPerform(_ command: MailCommand) -> Bool {
+        unavailableReason(command) == nil
+    }
+
+    /// Why a command cannot run now, shown in the palette and tooltips.
+    ///
+    /// - Parameter command: The command.
+    /// - Returns: The reason, or `nil` when it can run.
+    public func unavailableReason(_ command: MailCommand) -> String? {
+        switch command {
+        case .archive, .trash, .toggleStar, .markUnread, .markRead:
+            guard let row = actionRow else {
+                return "Open a message first"
+            }
+            return row.mailboxId == nil ? Self.noMailboxForActions : nil
+        case .next, .previous:
+            if tabs.active != nil {
+                return Self.notInMailTab
+            }
+            return list.rows.isEmpty ? "The list is empty" : nil
+        case .focusSearch:
+            return nil
+        case .clearSearch:
+            return !searchText.isEmpty || list.isSearch ? nil : "No search to clear"
+        case .undo:
+            return undo.newest == nil ? "Nothing to undo" : nil
+        case .sync:
+            // Also while a round runs: the live connections are still asked to check now.
+            return sidebar.accounts.contains(where: \.canSync) ? nil : "No account to receive mail for"
+        case .compose:
+            return sidebar.accounts.isEmpty ? "Add an account first" : nil
+        case .reply, .replyAll:
+            return actionRow == nil ? "Open a message first" : nil
+        case .forward:
+            return actionRow == nil ? "Open a message first" : nil
+        case .nextInThread, .previousInThread, .lastInThread, .firstInThread:
+            return activeReader.state.messages.count > 1 ? nil : "Open a conversation with several messages"
+        case .openCommandPalette:
+            return palette.isOpen ? "The palette is open" : nil
+        case .addAccount:
+            return onboarding != nil ? "Already adding an account" : nil
+        case .openInNewTab:
+            if tabs.active != nil {
+                return Self.notInMailTab
+            }
+            return list.selectedRow == nil ? "Open a message first" : nil
+        case .closeTab:
+            return tabs.active == nil ? "No mail tab open" : nil
+        case .openConversation:
+            if tabs.active != nil {
+                return Self.notInMailTab
+            }
+            return list.rows.isEmpty ? "The list is empty" : nil
+        case .goToInbox:
+            return sidebar.accounts.isEmpty ? "Add an account first" : nil
+        case .showActivity:
+            return nil
+        case .toggleSelection, .extendSelectionDown, .extendSelectionUp, .selectAll:
+            return selectionAllowed ? nil : "Not in this list"
+        case .move:
+            return actionRow == nil ? "Open a message first" : nil
+        }
+    }
+
+    /// Tell the model the view has applied `focusRequest`.
+    public func focusRequestHandled() {
+        focusRequest = nil
+    }
+
+    /// Hide the notice.
+    public func dismissNotice() {
+        notice = nil
+    }
+
+    // MARK: Private
+
+    /// Select a list row and open it in the reader: its conversation, with
+    /// the default message expanded in mailbox lists and the found message
+    /// expanded for a search result.
+    ///
+    /// Mark-read rule: only messages the reader expands are marked read (the
+    /// first unread one when opening, later any message expanded by a click or
+    /// `n`/`p`); the row reads as read once every message of the thread is.
+    ///
+    /// - Parameters:
+    ///   - id: The row, or `nil` to close the reader.
+    ///   - markRead: Whether to mark the expanded messages read.
+    ///   - child: A message of the row's conversation to select (a child row)
+    ///     and expand instead of the default choice; `nil` selects the row itself.
+    func show(_ id: UInt64?, markRead: Bool, child: UInt64? = nil) async {
+        if let id, let child {
+            list.selectChild(row: id, message: child)
+        } else {
+            list.select(id)
+        }
+        guard let id, let row = list.selectedRow else {
+            reader.clear()
+            return
+        }
+        notice = nil
+        if firstSync?.isDone == true {
+            firstSync = nil
+        }
+        // A search result is one message: open its whole conversation with that message expanded.
+        let hit: UInt64? = list.showsConversations ? nil : row.id
+        let expanded: [MessageRow] = await reader.show(
+            row, conversation: true, expanding: child ?? hit, highlight: searchHighlight(for: row))
+        if markRead {
+            await markExpandedRead(expanded)
+        }
+        await list.loadMoreIfNeeded(near: id)
+    }
+
+    /// Expand a message of the conversation on screen (a click on a collapsed
+    /// row, in the mailbox tab or a mail tab) and mark it read.
+    ///
+    /// - Parameter id: The message.
+    public func expandMessage(_ id: UInt64) async {
+        if await reopenIfDraft(id) {
+            return
+        }
+        let shown: ReaderModel = activeReader
+        await markExpandedRead(await shown.expand(id), in: shown)
+    }
+
+    /// Expand or collapse a message of the conversation on screen (a click on its header).
+    ///
+    /// - Parameter id: The message.
+    public func toggleMessage(_ id: UInt64) async {
+        if await reopenIfDraft(id) {
+            return
+        }
+        let shown: ReaderModel = activeReader
+        await markExpandedRead(await shown.toggle(id), in: shown)
+    }
+
+    /// Mark newly expanded unread messages read, without undo offers, and
+    /// update the list row: directly for the mailbox tab's reader, by
+    /// reloading the list for a mail tab's.
+    ///
+    /// - Parameters:
+    ///   - messages: The messages the reader expanded.
+    ///   - shown: The reader that expanded them; the mailbox tab's when `nil`.
+    func markExpandedRead(_ messages: [MessageRow], in shown: ReaderModel? = nil) async {
+        let unread: [MessageRow] = messages.filter { !$0.isRead && $0.mailboxId != nil }
+        guard !unread.isEmpty else {
+            return
+        }
+        let target: ReaderModel = shown ?? reader
+        let isMailboxReader: Bool = target === reader
+        let service: MailService = self.service
+        let targets: [(Int64, UInt64)] = unread.compactMap { row in row.mailboxId.map { ($0, row.id) } }
+        let ids: [UInt64] = unread.map(\.id)
+        target.setRead(ids, read: true)
+        list.setChildrenRead(ids, read: true)
+        if isMailboxReader {
+            updateRowReadState()
+        }
+        do {
+            try await Background.run {
+                for (mailbox, message) in targets {
+                    _ = try service.setRead(mailboxId: mailbox, messageId: message, read: true)
+                }
+            }
+            await sidebar.load()
+            if !isMailboxReader {
+                await list.reload()
+            }
+        } catch {
+            target.setRead(ids, read: false)
+            list.setChildrenRead(ids, read: false)
+            if isMailboxReader {
+                updateRowReadState()
+            }
+            notice = "Could not mark as read: \(ErrorText.describe(error))"
+        }
+    }
+
+    /// The selected row reads as read when every message the reader holds is read.
+    private func updateRowReadState() {
+        guard let id = list.selectedID, reader.state.row?.id == id else {
+            return
+        }
+        let allRead: Bool = reader.allRead
+        list.update(id) { $0.isRead = allRead }
+    }
+
+    /// Move the selection by `delta` visible rows (through the children of
+    /// expanded conversations) and open the new row.
+    ///
+    /// - Parameter delta: Steps; positive moves down.
+    private func step(by delta: Int) async {
+        guard let target = list.neighbour(by: delta), target != list.selection else {
+            return
+        }
+        switch target {
+        case .conversation(let id):
+            await open(id)
+        case .child(let row, let message):
+            await openChild(row: row, message: message)
+        }
+    }
+
+    /// Run a move action (archive, trash) on the selected row, through the
+    /// row's own mailbox: the whole conversation in mailbox lists (one undo
+    /// for all its messages), the single message in search results. The row
+    /// leaves the list and the next row opens.
+    ///
+    /// The move is logged in Activity with the time the call took.
+    ///
+    /// - Parameters:
+    ///   - kind: Archive or trash, for the Activity log.
+    ///   - label: The undo bar label.
+    ///   - failure: The action named as a command, for "<failure> failed: …".
+    ///   - message: The per-message bridge call (service, mailbox, message) to an action id.
+    ///   - thread: The per-thread bridge call (service, mailbox, thread) to action ids.
+    private func move(
+        _ kind: ActivityMove,
+        label: String,
+        failure: String,
+        message: @escaping @Sendable (MailService, Int64, UInt64) throws -> Int64,
+        thread: @escaping @Sendable (MailService, Int64, Int64) throws -> [Int64]
+    ) async {
+        guard let row = actionRow, let mailbox = row.mailboxId else {
+            return
+        }
+        let service: MailService = self.service
+        let id: UInt64 = row.id
+        let threadID: Int64 = row.threadId
+        let wholeThread: Bool = actsOnWholeThread
+        let tab: MailTab? = tabs.active
+        let accountID: Int64? = sidebar.account(owning: mailbox)?.id
+        let started: ContinuousClock.Instant = ContinuousClock.now
+        do {
+            let actions: UndoOffer.Actions = try await Background.run {
+                wholeThread
+                    ? .group(try thread(service, mailbox, threadID))
+                    : .single(try message(service, mailbox, id))
+            }
+            logMove(kind, conversation: wholeThread, mailboxID: mailbox, duration: ContinuousClock.now - started)
+            if let tab {
+                // A mail tab's message is gone from its mailbox: close the tab
+                // and refresh the mailbox tab, whose list may show it.
+                tabs.close(tab)
+                offerUndo(UndoOffer(kind: .move(actions, messageID: tab.rowID), label: label, accountID: accountID))
+                await refreshAfterChange()
+                return
+            }
+            let next: UInt64? = list.remove(id)
+            offerUndo(UndoOffer(kind: .move(actions, messageID: id), label: label, accountID: accountID))
+            await show(next, markRead: true)
+            await sidebar.load()
+        } catch {
+            notice = "\(failure) failed: \(ErrorText.describe(error))"
+        }
+    }
+
+    /// Star or unstar the selected row's newest message.
+    ///
+    /// - Parameters:
+    ///   - label: The undo bar label.
+    ///   - failure: The action named as a command ("Star"), for "<failure> failed: …".
+    ///   - change: The local change to the row.
+    ///   - action: The bridge call; returns the action id or `nil` when nothing changed.
+    private func setFlag(
+        label: String,
+        failure: String,
+        change: @escaping (inout MessageRow) -> Void,
+        action: @escaping @Sendable (MailService, Int64, UInt64) throws -> Int64?
+    ) async {
+        guard let row = actionRow, let mailbox = row.mailboxId else {
+            return
+        }
+        let service: MailService = self.service
+        let id: UInt64 = row.id
+        do {
+            let actionID: Int64? = try await Background.run { try action(service, mailbox, id) }
+            if let tab = tabs.active {
+                var updated: MessageRow = row
+                change(&updated)
+                tab.reader.refresh(updated)
+            }
+            list.update(id, change)
+            if let updated = list.selectedRow {
+                reader.refresh(updated)
+            }
+            if let actionID {
+                offerUndo(
+                    UndoOffer(
+                        kind: .flag(.single(actionID), messageID: id), label: label,
+                        accountID: sidebar.account(owning: mailbox)?.id))
+            }
+            await sidebar.load()
+        } catch {
+            notice = "\(failure) failed: \(ErrorText.describe(error))"
+        }
+    }
+
+    /// Mark the selected row read or unread: the whole conversation in mailbox
+    /// lists (`setThreadRead`, one undo), the single message in search results.
+    ///
+    /// - Parameter read: The wanted state.
+    private func setRead(_ read: Bool) async {
+        guard let row = actionRow, let mailbox = row.mailboxId else {
+            return
+        }
+        let service: MailService = self.service
+        let id: UInt64 = row.id
+        let threadID: Int64 = row.threadId
+        let wholeThread: Bool = actsOnWholeThread
+        let tab: MailTab? = tabs.active
+        let accountID: Int64? = sidebar.account(owning: mailbox)?.id
+        let label: String = read ? "Marked read" : "Marked unread"
+        let failure: String = read ? MailCommand.markRead.title : MailCommand.markUnread.title
+        do {
+            let actions: UndoOffer.Actions? = try await Background.run {
+                if wholeThread {
+                    let ids: [Int64] = try service.setThreadRead(mailboxId: mailbox, threadId: threadID, read: read)
+                    return ids.isEmpty ? nil : .group(ids)
+                }
+                return try service.setRead(mailboxId: mailbox, messageId: id, read: read).map { .single($0) }
+            }
+            if let tab {
+                tab.reader.setRead(tab.reader.state.messages.map(\.id), read: read)
+                if let actions {
+                    offerUndo(UndoOffer(kind: .flag(actions, messageID: tab.rowID), label: label, accountID: accountID))
+                }
+                await refreshAfterChange()
+                return
+            }
+            list.update(id) { $0.isRead = read }
+            list.setChildrenRead(wholeThread ? list.children(of: id).map(\.id) : [id], read: read)
+            if reader.state.row?.id == id {
+                reader.setRead(reader.state.messages.map(\.id), read: read)
+            }
+            if let actions {
+                offerUndo(UndoOffer(kind: .flag(actions, messageID: id), label: label, accountID: accountID))
+            }
+            await sidebar.load()
+        } catch {
+            notice = "\(failure) failed: \(ErrorText.describe(error))"
+        }
+    }
+
+    /// Undo the newest action of the history (`z`, `⌘Z`, Edit › Undo, the
+    /// palette), with no time limit; each call steps one action further back.
+    private func undoLast() async {
+        guard let offer = undo.takeNewest() else {
+            return
+        }
+        await takeBack(offer)
+    }
+
+    /// Undo the action on the undo bar (its Undo button, or `z` in Settings
+    /// while the bar shows); it leaves the history too.
+    public func undoFromBar() async {
+        guard let offer = undo.take() else {
+            return
+        }
+        await takeBack(offer)
+    }
+
+    /// Take back one action: a move or flag through the core's action queue
+    /// (then reload and reselect the message), a send by cancelling it, a
+    /// removed sender rule by setting it again. A refusal shows the failure
+    /// notice; the action is gone from the history either way.
+    ///
+    /// - Parameter offer: The action.
+    private func takeBack(_ offer: UndoOffer) async {
+        switch offer.kind {
+        case .move(let actions, let messageID):
+            await undoAction(actions, messageID: messageID, reselect: true)
+        case .flag(let actions, let messageID):
+            await undoAction(actions, messageID: messageID, reselect: false)
+        case .send(let outboxID, let draftID):
+            await undoSend(outboxID: outboxID, draftID: draftID)
+        case .remoteSender(let address):
+            await restoreRemoteSender(address)
+        case .senderAddress(let accountID, let email, let displayName, let wasDefault):
+            await restoreSenderAddress(email, displayName: displayName, wasDefault: wasDefault, account: accountID)
+        case .outgoingCancelled(let draftID, let accountID):
+            await sendCancelledAgain(draftID: draftID, accountID: accountID)
+        case .draftDiscarded(let draftID):
+            await restoreDiscardedDraft(draftID)
+        case .themeRemoved(let removed):
+            restoreTheme(removed)
+        }
+    }
+
+    /// Undo queued moves or flag changes: one with `undo`, a conversation's
+    /// with a single `undoAll`.
+    ///
+    /// - Parameters:
+    ///   - actions: The core's actions.
+    ///   - messageID: The row it changed.
+    ///   - reselect: Whether to open the row again (it came back to the list).
+    private func undoAction(_ actions: UndoOffer.Actions, messageID: UInt64, reselect: Bool) async {
+        let service: MailService = self.service
+        do {
+            let undone: Bool = try await Background.run {
+                switch actions {
+                case .single(let id):
+                    return try service.undo(actionId: id)
+                case .group(let ids):
+                    return try service.undoAll(actionIds: ids)
+                }
+            }
+            guard undone else {
+                notice = "Too late to undo: the change already reached the server."
+                return
+            }
+            await refreshAfterChange()
+            guard list.rows.contains(where: { $0.id == messageID }) else {
+                return
+            }
+            if reselect {
+                await show(messageID, markRead: false)
+            } else if list.selectedID == messageID, let row = list.selectedRow {
+                reader.refresh(row)
+            }
+        } catch {
+            notice = "Undo failed: \(ErrorText.describe(error))"
+        }
+    }
+
+    /// Reload the sidebar counts and the visible list, keeping the selection.
+    func refreshAfterChange() async {
+        spotlight.schedule()
+        await sidebar.load()
+        await list.reload()
+        if let row = list.selectedRow {
+            reader.refresh(row)
+        } else if reader.state.row != nil {
+            reader.clear()
+        }
+    }
+}

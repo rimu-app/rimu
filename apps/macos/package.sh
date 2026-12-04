@@ -1,21 +1,21 @@
 #!/bin/sh
-# Build Kitte.app: release build, bundle layout, embedded Rust core, icon,
+# Build Rimu.app: release build, bundle layout, embedded Rust core, icon,
 # code signature, and optionally notarization.
 #
-#   ./package.sh                      ad-hoc signed app in ./build/Kitte.app (runs on this Mac)
-#   KITTE_SIGN_IDENTITY="Developer ID Application: Name (TEAMID)" ./package.sh
+#   ./package.sh                      ad-hoc signed app in ./build/Rimu.app (runs on this Mac)
+#   RIMU_SIGN_IDENTITY="Developer ID Application: Name (TEAMID)" ./package.sh
 #                                     signed with the hardened runtime, ready to notarize
-#   KITTE_NOTARY_PROFILE=profile ...  also notarize and staple; the profile is one stored
+#   RIMU_NOTARY_PROFILE=profile ...  also notarize and staple; the profile is one stored
 #                                     with `xcrun notarytool store-credentials profile`
 #
-# Requires Xcode command line tools and the Rust toolchain.
+# Requires Xcode (its actool compiles the icon) and the Rust toolchain.
 set -eu
 
 here="$(cd "$(dirname "$0")" && pwd)"
 root="$(cd "$here/../.." && pwd)"
 cd "$here"
 
-identity="${KITTE_SIGN_IDENTITY:--}"
+identity="${RIMU_SIGN_IDENTITY:--}"
 version="$(sed -n 's/^version = "\(.*\)"/\1/p' "$root/Cargo.toml" | head -1)"
 build_number="$(git -C "$root" rev-list --count HEAD 2>/dev/null || echo 1)"
 
@@ -26,30 +26,32 @@ build_number="$(git -C "$root" rev-list --count HEAD 2>/dev/null || echo 1)"
 # looks for google-oauth-client.json in the data directory at run time.
 oauth_file="$here/Packaging/google-oauth-client.local.json"
 if [ -f "$oauth_file" ]; then
-    KITTE_GOOGLE_CLIENT_ID="$(/usr/bin/python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["installed"]["client_id"])' "$oauth_file")"
-    KITTE_GOOGLE_CLIENT_SECRET="$(/usr/bin/python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["installed"]["client_secret"])' "$oauth_file")"
-    export KITTE_GOOGLE_CLIENT_ID KITTE_GOOGLE_CLIENT_SECRET
+    RIMU_GOOGLE_CLIENT_ID="$(/usr/bin/python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["installed"]["client_id"])' "$oauth_file")"
+    RIMU_GOOGLE_CLIENT_SECRET="$(/usr/bin/python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["installed"]["client_secret"])' "$oauth_file")"
+    export RIMU_GOOGLE_CLIENT_ID RIMU_GOOGLE_CLIENT_SECRET
     # The values are read with option_env!, which cargo does not track: rebuild the crate that holds them.
-    touch "$root/crates/kitte-sync/src/oauth.rs"
+    touch "$root/crates/rimu-sync/src/oauth.rs"
 fi
 
 ./build-core.sh
-swift build -c release --product Kitte
-swift build -c release --product kitte-legacy-spotlight
+swift build -c release --product Rimu
+swift build -c release --product rimu-legacy-spotlight
 bin_dir="$(swift build -c release --show-bin-path)"
 
-app="$here/build/Kitte.app"
+app="$here/build/Rimu.app"
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Frameworks" "$app/Contents/Resources" "$app/Contents/Helpers"
 
-cp "$bin_dir/Kitte" "$app/Contents/MacOS/Kitte"
-cp "$root/target/release/libkitte_ffi.dylib" "$app/Contents/Frameworks/libkitte_ffi.dylib"
-# Removes the Spotlight entries the app made while it was called Shide. Spotlight
-# lets only the identity that indexed them delete them, and that identity is the
-# code-signing identifier, so this tool is signed as app.shide.mail below.
-legacy_tool="$app/Contents/Helpers/kitte-legacy-spotlight"
-legacy_identifier="app.shide.mail"
-cp "$bin_dir/kitte-legacy-spotlight" "$legacy_tool"
+cp "$bin_dir/Rimu" "$app/Contents/MacOS/Rimu"
+cp "$root/target/release/librimu_ffi.dylib" "$app/Contents/Frameworks/librimu_ffi.dylib"
+# Removes the Spotlight entries the app made while it was called Kitte and Shide.
+# Spotlight lets only the identity that indexed them delete them, and that
+# identity is the code-signing identifier, so one copy of the tool per former
+# name is signed with that name's identifier below (app.kitte.mail, app.shide.mail).
+legacy_names="kitte shide"
+for legacy_name in $legacy_names; do
+    cp "$bin_dir/rimu-legacy-spotlight" "$app/Contents/Helpers/rimu-legacy-spotlight-$legacy_name"
+done
 # SwiftPM resource bundles, if any target has resources.
 for bundle in "$bin_dir"/*.bundle; do
     [ -e "$bundle" ] && cp -R "$bundle" "$app/Contents/Resources/"
@@ -57,46 +59,61 @@ done
 sed -e "s/__VERSION__/$version/" -e "s/__BUILD__/$build_number/" Packaging/Info.plist > "$app/Contents/Info.plist"
 
 # Point the executable at the embedded core instead of the build directory.
-old_name="$(otool -D "$app/Contents/Frameworks/libkitte_ffi.dylib" | tail -1)"
-install_name_tool -id "@rpath/libkitte_ffi.dylib" "$app/Contents/Frameworks/libkitte_ffi.dylib"
-install_name_tool -change "$old_name" "@rpath/libkitte_ffi.dylib" "$app/Contents/MacOS/Kitte"
+old_name="$(otool -D "$app/Contents/Frameworks/librimu_ffi.dylib" | tail -1)"
+install_name_tool -id "@rpath/librimu_ffi.dylib" "$app/Contents/Frameworks/librimu_ffi.dylib"
+install_name_tool -change "$old_name" "@rpath/librimu_ffi.dylib" "$app/Contents/MacOS/Rimu"
 # Drop the development rpaths and add the bundle's Frameworks directory.
-otool -l "$app/Contents/MacOS/Kitte" | awk '/LC_RPATH/ {getline; getline; print $2}' | while read -r rpath; do
+otool -l "$app/Contents/MacOS/Rimu" | awk '/LC_RPATH/ {getline; getline; print $2}' | while read -r rpath; do
     case "$rpath" in
         /usr/lib/swift | @loader_path*) ;;
-        *) install_name_tool -delete_rpath "$rpath" "$app/Contents/MacOS/Kitte" ;;
+        *) install_name_tool -delete_rpath "$rpath" "$app/Contents/MacOS/Rimu" ;;
     esac
 done
-install_name_tool -add_rpath "@executable_path/../Frameworks" "$app/Contents/MacOS/Kitte"
+install_name_tool -add_rpath "@executable_path/../Frameworks" "$app/Contents/MacOS/Rimu"
 
-# Icon, drawn from the Figma component's geometry.
-iconset="$here/build/AppIcon.iconset"
-rm -rf "$iconset"
-swift scripts/make-icon.swift "$iconset"
-iconutil -c icns "$iconset" -o "$app/Contents/Resources/AppIcon.icns"
-rm -rf "$iconset"
+# Icon: Packaging/Rimu.icon is an Icon Composer document (the layered icon of
+# macOS 26 and later, with its dark, clear and tinted looks). actool compiles
+# it into Assets.car, plus Rimu.icns for older systems; Info.plist names both
+# (CFBundleIconName, CFBundleIconFile). actool comes with Xcode, not with the
+# command line tools alone.
+icon_info="$here/build/icon-info.plist"
+xcrun actool Packaging/Rimu.icon --compile "$app/Contents/Resources" --app-icon Rimu \
+    --platform macosx --target-device mac --minimum-deployment-target 14.0 \
+    --output-partial-info-plist "$icon_info" --errors --warnings > /dev/null
+rm -f "$icon_info"
+for icon_file in Assets.car Rimu.icns; do
+    if [ ! -s "$app/Contents/Resources/$icon_file" ]; then
+        echo "actool did not produce $icon_file from Packaging/Rimu.icon." >&2
+        exit 1
+    fi
+done
 
 # Sign inside out. An ad-hoc signature ("-") runs on this Mac only.
 if [ "$identity" = "-" ]; then
-    codesign --force --sign - "$app/Contents/Frameworks/libkitte_ffi.dylib"
-    codesign --force --sign - --identifier "$legacy_identifier" "$legacy_tool"
-    codesign --force --sign - --entitlements Packaging/Kitte.entitlements "$app"
+    codesign --force --sign - "$app/Contents/Frameworks/librimu_ffi.dylib"
+    for legacy_name in $legacy_names; do
+        codesign --force --sign - --identifier "app.$legacy_name.mail" "$app/Contents/Helpers/rimu-legacy-spotlight-$legacy_name"
+    done
+    codesign --force --sign - --entitlements Packaging/Rimu.entitlements "$app"
 else
-    codesign --force --timestamp --options runtime --sign "$identity" "$app/Contents/Frameworks/libkitte_ffi.dylib"
-    codesign --force --timestamp --options runtime --sign "$identity" --identifier "$legacy_identifier" "$legacy_tool"
-    codesign --force --timestamp --options runtime --sign "$identity" --entitlements Packaging/Kitte.entitlements "$app"
+    codesign --force --timestamp --options runtime --sign "$identity" "$app/Contents/Frameworks/librimu_ffi.dylib"
+    for legacy_name in $legacy_names; do
+        codesign --force --timestamp --options runtime --sign "$identity" --identifier "app.$legacy_name.mail" \
+            "$app/Contents/Helpers/rimu-legacy-spotlight-$legacy_name"
+    done
+    codesign --force --timestamp --options runtime --sign "$identity" --entitlements Packaging/Rimu.entitlements "$app"
 fi
 codesign --verify --deep --strict "$app"
 
-if [ -n "${KITTE_NOTARY_PROFILE:-}" ]; then
+if [ -n "${RIMU_NOTARY_PROFILE:-}" ]; then
     if [ "$identity" = "-" ]; then
-        echo "Notarization needs KITTE_SIGN_IDENTITY set to a Developer ID Application certificate." >&2
+        echo "Notarization needs RIMU_SIGN_IDENTITY set to a Developer ID Application certificate." >&2
         exit 1
     fi
-    zip="$here/build/Kitte.zip"
+    zip="$here/build/Rimu.zip"
     rm -f "$zip"
     ditto -c -k --keepParent "$app" "$zip"
-    xcrun notarytool submit "$zip" --keychain-profile "$KITTE_NOTARY_PROFILE" --wait
+    xcrun notarytool submit "$zip" --keychain-profile "$RIMU_NOTARY_PROFILE" --wait
     xcrun stapler staple "$app"
     rm -f "$zip"
 fi

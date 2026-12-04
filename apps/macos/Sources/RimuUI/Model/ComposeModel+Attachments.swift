@@ -1,0 +1,213 @@
+import Foundation
+import RimuCore
+import UniformTypeIdentifiers
+
+/// One file to add to a draft.
+public struct IncomingFile: Sendable {
+    /// The file name.
+    public let filename: String
+    /// The MIME type.
+    public let mime: String
+    /// The bytes.
+    public let data: Data
+
+    /// Create an incoming file.
+    ///
+    /// - Parameters:
+    ///   - filename: The file name.
+    ///   - mime: The MIME type.
+    ///   - data: The bytes.
+    public init(filename: String, mime: String, data: Data) {
+        self.filename = filename
+        self.mime = mime
+        self.data = data
+    }
+
+    /// Read a file from disk (blocking; call off the main thread).
+    ///
+    /// - Parameter url: The file.
+    /// - Returns: The file with a MIME type from its extension.
+    /// - Throws: Reading errors.
+    public static func read(_ url: URL) throws -> IncomingFile {
+        let data: Data = try Data(contentsOf: url)
+        let type: UTType? = UTType(filenameExtension: url.pathExtension)
+        return IncomingFile(
+            filename: url.lastPathComponent,
+            mime: type?.preferredMIMEType ?? "application/octet-stream",
+            data: data
+        )
+    }
+}
+
+/// Attachments and inline images in compose.
+///
+/// Size guard: above 20 MB in total the bar warns (many servers refuse more);
+/// a file that would take the total above 25 MB is refused with a message.
+/// An inline image is a file with a content id; its text reference is
+/// `![name](cid:<id>)`. Removing the image removes its references; deleting
+/// the reference text leaves the file as a normal attachment. The inline
+/// images of a quoted original (`ComposeDraft.quoted`) are not listed in the
+/// attachment rows and leave with it (`removeQuotedOriginal()`).
+extension ComposeModel {
+    /// Total size above which the bar warns.
+    public static let warnBytes: Int = 20 * 1024 * 1024
+    /// Total size above which files are refused.
+    public static let maxBytes: Int = 25 * 1024 * 1024
+
+    /// Add files as plain attachments.
+    ///
+    /// - Parameter files: The files.
+    /// - Returns: `true` when added; `false` when refused by the size guard.
+    @discardableResult
+    public func attach(_ files: [IncomingFile]) -> Bool {
+        guard admit(files) else {
+            return false
+        }
+        draft.attachments += files.map { ComposeAttachment(filename: $0.filename, mime: $0.mime, data: $0.data) }
+        return true
+    }
+
+    /// Read files off the main thread and attach them.
+    ///
+    /// - Parameter urls: The files (from the open panel or a drop).
+    public func attach(urls: [URL]) async {
+        do {
+            let files: [IncomingFile] = try await Background.run { try urls.map(IncomingFile.read) }
+            attach(files)
+        } catch {
+            attachmentNotice = "Could not read the file: \(error.localizedDescription)"
+        }
+    }
+
+    /// Add an image to show inside the text.
+    ///
+    /// - Parameter image: The image file.
+    /// - Returns: The Markdown reference to insert, or `nil` when refused.
+    public func addInlineImage(_ image: IncomingFile) -> String? {
+        guard admit([image]) else {
+            return nil
+        }
+        let cid: String = InlineImages.newContentID()
+        draft.attachments.append(ComposeAttachment(filename: image.filename, mime: image.mime, data: image.data, inlineCid: cid))
+        return InlineImages.reference(name: (image.filename as NSString).deletingPathExtension, cid: cid)
+    }
+
+    /// Add an image and ask the editor to insert its reference at the cursor
+    /// (the image button; paste inserts directly).
+    ///
+    /// - Parameter image: The image file.
+    public func insertInlineImage(_ image: IncomingFile) {
+        if let reference = addInlineImage(image) {
+            pendingInsertion = reference
+        }
+    }
+
+    /// Read image files off the main thread and insert them inline.
+    ///
+    /// - Parameter urls: The images.
+    public func insertInlineImages(urls: [URL]) async {
+        do {
+            let files: [IncomingFile] = try await Background.run { try urls.map(IncomingFile.read) }
+            let references: [String] = files.compactMap(addInlineImage)
+            if !references.isEmpty {
+                pendingInsertion = references.joined(separator: "\n")
+            }
+        } catch {
+            attachmentNotice = "Could not read the image: \(error.localizedDescription)"
+        }
+    }
+
+    /// Files dropped on the editor: images become inline images whose
+    /// references the editor inserts at the cursor (placed at the drop
+    /// position), the other files attachments.
+    ///
+    /// - Parameters:
+    ///   - inline: The image files.
+    ///   - attach: The other files.
+    public func drop(inline: [URL], attach urls: [URL]) async {
+        if !inline.isEmpty {
+            await insertInlineImages(urls: inline)
+        }
+        if !urls.isEmpty {
+            await attach(urls: urls)
+        }
+    }
+
+    /// The editor inserted `pendingInsertion`.
+    public func insertionHandled() {
+        pendingInsertion = nil
+    }
+
+    /// Remove an attachment; an inline image also loses its references in the text.
+    ///
+    /// - Parameter id: The attachment.
+    public func removeAttachment(_ id: UUID) {
+        guard let index = draft.attachments.firstIndex(where: { $0.id == id }) else {
+            return
+        }
+        var updated: ComposeDraft = draft
+        let removed: ComposeAttachment = updated.attachments.remove(at: index)
+        if let cid = removed.inlineCid {
+            updated.markdown = InlineImages.removingReferences(to: cid, in: updated.markdown)
+        }
+        draft = updated
+        refreshSizeNotice()
+    }
+
+    /// Drop the quoted original from the draft (the forwarded message kept
+    /// as HTML): the draft then sends only its own text, and the inline
+    /// images that only the original showed leave with it. Images the
+    /// Markdown still references and plain attachments stay. Nothing
+    /// happens when the draft has no quoted original.
+    public func removeQuotedOriginal() {
+        guard draft.quoted != nil else {
+            return
+        }
+        draft = draft.removingQuoted()
+        quotedRendering = nil
+        refreshSizeNotice()
+    }
+
+    /// The image for a `rimu-cid:` request from the preview: only this
+    /// draft's inline images are served.
+    ///
+    /// - Parameter cid: The content id.
+    /// - Returns: The image, or `nil` when the draft has none with that id.
+    public func inlineImage(cid: String) -> InlineImage? {
+        guard let attachment = draft.attachments.first(where: { $0.inlineCid == cid }),
+            attachment.mime.lowercased().hasPrefix("image/")
+        else {
+            return nil
+        }
+        return InlineImage(mime: attachment.mime, data: attachment.data)
+    }
+
+    /// Whether files fit the size guard; sets the notice either way.
+    ///
+    /// - Parameter files: The files to add.
+    /// - Returns: `true` when they may be added.
+    private func admit(_ files: [IncomingFile]) -> Bool {
+        let total: Int = draft.attachmentBytes + files.reduce(0) { $0 + $1.data.count }
+        guard total <= Self.maxBytes else {
+            attachmentNotice = "Too large: attachments would total \(AttachmentFormatting.size(UInt64(total))); the limit is 25 MB."
+            return false
+        }
+        attachmentNotice = Self.sizeWarning(total: total)
+        return true
+    }
+
+    /// Update the notice after a removal.
+    private func refreshSizeNotice() {
+        attachmentNotice = Self.sizeWarning(total: draft.attachmentBytes)
+    }
+
+    /// The warning for a total size, if above 20 MB.
+    ///
+    /// - Parameter total: Bytes.
+    /// - Returns: The warning or `nil`.
+    static func sizeWarning(total: Int) -> String? {
+        total > warnBytes
+            ? "Large message: \(AttachmentFormatting.size(UInt64(total))). Some servers refuse more than 20 MB."
+            : nil
+    }
+}

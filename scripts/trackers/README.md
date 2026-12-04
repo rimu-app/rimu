@@ -1,6 +1,6 @@
 # Tracker list seeding
 
-`crates/kitte-render/trackers/trackers.txt` is generated from Trocker's
+`crates/rimu-render/trackers/trackers.txt` is generated from Trocker's
 open-tracker list (Apache License 2.0, see `THIRD_PARTY_NOTICES.md`) by
 `seed_from_trocker.py`. The script only reads the downloaded file as text; it
 never runs it.
@@ -18,7 +18,7 @@ and otherwise rewrites the list with a larger revision and today's date and
 updates the pinned commit in `THIRD_PARTY_NOTICES.md` and below. When the
 entries are unchanged it writes nothing. `--check` only reports what would
 change (exit status 1 when something would); `--commit <id>` uses a given
-commit. Afterwards run `cargo test -p kitte-render` and review `git diff`.
+commit. Afterwards run `cargo test -p rimu-render` and review `git diff`.
 
 ## By hand
 
@@ -35,7 +35,7 @@ shasum -a 256 tracker-data.js   # 79168d5a68cc3e0eaafc16593be2221682d58a27417679
 ```bash
 python3 -I scripts/trackers/seed_from_trocker.py --source /tmp/trocker/tracker-data.js \
   --commit 079679ccc46a3fd8b4dc2c6db624d3131e4a6853 --revision 2026120100 --updated 2026-12-01 \
-  > crates/kitte-render/trackers/trackers.txt
+  > crates/rimu-render/trackers/trackers.txt
 ```
 
 The command prints the vendor and pattern counts (20 and 79 for this commit).
@@ -44,7 +44,7 @@ To move to a newer Trocker commit: re-read its `LICENSE` first, update the
 commit in the two commands, `THIRD_PARTY_NOTICES.md` and here, give the list
 a larger `--revision` (`YYYYMMDDNN`) and today's `--updated`, and add a
 display name to `DISPLAY_NAMES` for any new vendor code (the script stops on
-an unknown one). Then run `cargo test -p kitte-render`: the bundled list must
+an unknown one). Then run `cargo test -p rimu-render`: the bundled list must
 parse.
 
 A hand-made entry belongs in the script, not in the generated file, so the

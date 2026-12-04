@@ -1,0 +1,2330 @@
+import Foundation
+import RimuCore
+import RimuUI
+
+/// An in-memory `MailService` for view model tests.
+///
+/// Mailboxes hold ordered message ids; actions return ids that `undo` can
+/// revert. Every call records whether it ran on the main thread, so tests can
+/// check that the models keep the bridge off it. It never touches disk or network.
+final class FakeMailService: MailService, @unchecked Sendable {
+    /// Guards all mutable state.
+    private let lock: NSLock = NSLock()
+
+    /// The accounts.
+    private var accountList: [AccountInfo] = []
+    /// Mailboxes by account.
+    private var mailboxList: [Int64: [MailboxInfo]] = [:]
+    /// Ordered message ids by mailbox.
+    private var contents: [Int64: [UInt64]] = [:]
+    /// All messages by id.
+    private var messagesByID: [UInt64: MessageRow] = [:]
+    /// Undo closures by action id.
+    private var undoActions: [Int64: () -> Void] = [:]
+    /// The next action id.
+    private var nextActionID: Int64 = 1
+    /// Search hits by exact query.
+    private var searchHits: [String: [UInt64]] = [:]
+    /// Hits found by meaning alone, by query.
+    private var meaningOnlyHits: [String: Set<UInt64>] = [:]
+    /// The corrected words a query reports.
+    private var searchCorrections: [String: [SearchCorrection]] = [:]
+    /// Errors to throw from `sync`, by account id (once).
+    private var syncErrors: [Int64: Error] = [:]
+    /// Scripted progress for the next sync, by account id.
+    private var syncScripts: [Int64: [SyncStep]] = [:]
+    /// Seconds between scripted progress steps.
+    private var syncStepDelay: TimeInterval = 0.01
+    /// Header details by message id (defaults are made up when absent).
+    private var detailsByID: [UInt64: MessageDetailsInfo] = [:]
+    /// The error `send` throws, if set.
+    private var sendError: Error?
+    /// The outbox, all accounts.
+    private var outboxEntries: [(account: Int64, entry: OutboxEntry)] = []
+    /// The drafts behind outbox entries, by outbox id.
+    private var outboxDrafts: [Int64: DraftInfo] = [:]
+    /// Threads set for outbox entries by `setOutgoingThread`, by outbox id.
+    private var outgoingThreads: [Int64: Int64] = [:]
+    /// Recipients with names, by outbox id.
+    private var outgoingPeople: [Int64: [Person]] = [:]
+    /// When the fake queues messages (Unix seconds).
+    var outboxClock: Int64 = 1_700_000_000
+    /// The next outbox id.
+    private var nextOutboxID: Int64 = 100
+    /// What `storageStats` returns.
+    private var stats: StorageStats = StorageStats(messages: 0, unindexed: 0, bytes: 0)
+    /// Cached logos `senderLogo` answers, by domain (absent: none cached, lookup due).
+    private var cachedLogos: [String: SenderLogoState] = [:]
+    /// What `fetchSenderLogo` finds, by domain and whether BIMI was skipped.
+    private var foundLogos: [String: [Bool: SenderLogo]] = [:]
+    /// `fetchSenderLogo` calls, in order.
+    private var logoFetches: [(domain: String, skipBimi: Bool)] = []
+    /// What `refreshTrackerList` returns, in turn (the last one repeats).
+    private var trackerListRefreshes: [TrackerListRefresh] = []
+    /// Messages waiting to be indexed for meaning, and messages in the index.
+    private var meaningBacklog: (remaining: UInt64, indexed: UInt64) = (0, 0)
+    /// Whether `embedStep` indexes nothing, as when a search goes first.
+    private var embedYields: Bool = false
+    /// The error `embedStep` throws, if set.
+    private var embedError: Error?
+    /// The `maxMessages` of each `embedStep` call, in order.
+    private var embedStepSizes: [UInt32] = []
+    /// Configured servers by account id.
+    private var servers: [Int64: ServerInfo] = [:]
+    /// Sender aliases by account, in the order added.
+    private var aliases: [Int64: [SenderAddressInfo]] = [:]
+    /// Each account's default sender address, when not its own.
+    private var defaultSenders: [Int64: String] = [:]
+    /// The error message actions (archive, trash, star, read) throw, if set.
+    private var actionError: Error?
+    /// Saved drafts `draftForMessage` answers, by message id.
+    private var draftsForMessages: [UInt64: Int64] = [:]
+    /// Messages passed to `draftForMessage`, in order.
+    private(set) var draftRequests: [UInt64] = []
+    /// Accounts passed to `deliver`, in order.
+    private(set) var deliverCalls: [Int64] = []
+    /// Scripted delivery counts, by account id (once).
+    private var deliverSummaries: [Int64: DeliverySummary] = [:]
+    /// Scripted delivery errors, by account id (once).
+    private var deliverErrors: [Int64: Error] = [:]
+    /// Gates holding deliveries open, by account id.
+    private var deliverGates: [Int64: DispatchSemaphore] = [:]
+    /// Deliveries running now, by account id.
+    private var deliveriesRunning: [Int64: Int] = [:]
+    /// The most deliveries that ran at once, by account id.
+    private var maxConcurrentDeliveries: [Int64: Int] = [:]
+    /// Gates holding syncs open, by account id.
+    private var syncGates: [Int64: DispatchSemaphore] = [:]
+    /// Syncs running now, by account id.
+    private var syncsRunning: [Int64: Int] = [:]
+    /// The most syncs that ran at once, by account id.
+    private var maxConcurrentSyncs: [Int64: Int] = [:]
+    /// Summaries for the next sync, by account id (once).
+    private var syncSummaries: [Int64: SyncSummary] = [:]
+
+    /// Attachment files by message id, in detail order.
+    private var attachmentFiles: [UInt64: [AttachmentFile]] = [:]
+    /// The address book for `suggestRecipients`.
+    private var addressBook: [Person] = []
+
+    /// Queries received by `suggestRecipients`, in order.
+    private(set) var suggestionQueries: [String] = []
+    /// Drafts received by `send`, in order.
+    private(set) var sentDrafts: [DraftInfo] = []
+    /// The saved draft ids passed to `send`, in order.
+    private(set) var sentSavedDraftIDs: [Int64?] = []
+    /// Mailbox id lists passed to `mailboxesConversations`, in order.
+    private(set) var mailboxesCalls: [[Int64]] = []
+    /// Action id lists passed to `undoAll`, in order.
+    private(set) var undoAllCalls: [[Int64]] = []
+    /// Saved drafts by id.
+    private var savedDrafts: [Int64: (draft: DraftInfo, updatedAt: Int64)] = [:]
+    /// The next draft id.
+    private var nextDraftID: Int64 = 500
+    /// Forward links set with `setDraftForwardOf`, by draft id.
+    private var forwardLinks: [Int64: UInt64] = [:]
+    /// The error `saveDraft` throws, if set.
+    private var saveError: Error?
+    /// A clock for draft timestamps, advanced on every save.
+    private var draftClock: Int64 = 1_700_000_000
+    /// How long `saveDraft` blocks (to test the quit bound).
+    var saveDelay: TimeInterval = 0
+    /// The error `checkLogin` throws, if set.
+    private var loginError: Error?
+    /// The installed observer.
+    private(set) var observer: CoreObserver?
+    /// Whether Google sign-in is configured.
+    private var googleAvailable: Bool = false
+    /// Scripted Google sign-in results, in order.
+    private var signInResults: [Result<String, Error>] = []
+    /// Seconds a Google sign-in blocks.
+    private var signInDelay: TimeInterval = 0
+    /// Login hints received by `signInWithGoogle`.
+    private(set) var signInHints: [String] = []
+    /// Servers received by `checkLogin`, in order.
+    private(set) var checkedServers: [ServerInfo] = []
+    /// User names received by `checkLogin`, in order.
+    private(set) var checkedUsernames: [String] = []
+    /// User names received by `addAccount`, in order.
+    private(set) var addedUsernames: [String] = []
+    /// Servers received by `addAccount`, in order.
+    private(set) var addedServers: [ServerInfo] = []
+    /// Sign-in methods received by `checkLogin`.
+    private(set) var checkedAuth: [AuthMethod] = []
+    /// The URL the fake sign-in opens.
+    static let signInURL: String = "https://accounts.google.com/o/oauth2/v2/auth?client_id=fake&login_hint=x"
+    /// Accounts with a running push.
+    private(set) var pushing: Set<Int64> = []
+    /// Accounts passed to `refreshPush`, in order.
+    private(set) var refreshedPushes: [Int64] = []
+    /// Passwords received by `checkLogin` and `startPush`, to prove they were passed through.
+    private(set) var receivedPasswords: [String] = []
+    /// Outbox ids passed to `cancelSend`.
+    private(set) var cancelledSends: [Int64] = []
+    /// Remote content of messages, by id (none when absent).
+    private var remoteByID: [UInt64: (images: UInt32, trackers: UInt32, sender: String)] = [:]
+    /// Messages whose HTML declares no dark support (rendered with `needsLightPaper`).
+    private var lightPaperIDs: Set<UInt64> = []
+    /// Senders whose remote content always loads.
+    private var alwaysSenders: Set<String> = []
+    /// One `searchSorted` call's query, order and time zone.
+    struct SearchOrder: Equatable {
+        /// The query.
+        let query: String
+        /// The order asked for.
+        let sort: SearchSort
+        /// The time-zone offset passed.
+        let utcOffsetSeconds: Int32
+    }
+
+    /// `searchSorted` calls, in order; read under `lock` through `searchOrderLog`.
+    private var searchOrders: [SearchOrder] = []
+
+    /// The `searchSorted` calls so far.
+    var searchOrderLog: [SearchOrder] {
+        locked { searchOrders }
+    }
+
+    /// `renderMessage` calls, in order.
+    private(set) var renderRequests: [(id: UInt64, allowRemote: Bool)] = []
+    /// `setRemoteSender` calls, in order.
+    private(set) var remoteSenderCalls: [(address: String, always: Bool)] = []
+    /// `updateAccount` calls, in order.
+    private(set) var accountUpdates: [(id: Int64, displayName: String, signature: String)] = []
+    /// Accounts removed with `removeAccount`, in order.
+    private(set) var removedAccounts: [Int64] = []
+    /// The error `setRemoteSender` throws, if set.
+    private var remoteSenderError: Error?
+    /// The error `forwardDraft` throws, if set.
+    private var forwardError: Error?
+    /// The error `removeAccount` throws, if set.
+    private var removeError: Error?
+    /// The error `updateAccount` throws, if set.
+    private var updateError: Error?
+    /// Markdown received by `previewMarkdown`, in order.
+    private(set) var previewedMarkdown: [String] = []
+    /// The HTML and forwarded message received by `renderQuoted`, in order.
+    private(set) var renderedQuoted: [(html: String, forwardOf: UInt64?)] = []
+    /// Inline images of messages' HTML bodies, which a forward's quoted original references.
+    private var forwardInlineImages: [UInt64: [DraftFile]] = [:]
+    /// Whether quoted originals are light-only HTML (`needsLightPaper` of
+    /// `renderQuoted` and `quotedNeedsLightPaper` of `outgoingMessage`).
+    private var quotedNeedsLightPaper: Bool = false
+    /// The delay of each `renderQuoted`, in seconds.
+    private var renderQuotedDelay: TimeInterval = 0
+
+    /// Every message the system search feed knows, newest first.
+    private var systemSearchMessages: [SystemSearchMessage] = []
+    /// The ids the system search index took in.
+    private var systemSearchListedIDs: Set<UInt64> = []
+    /// The ids the system search index must drop.
+    private var systemSearchRemovedIDs: [UInt64] = []
+    /// The system search token.
+    private var systemSearchTokenValue: String?
+    /// The undo-send delay of each `send`, in order.
+    private var sentUndoSecondsLog: [UInt32] = []
+    /// The error the next `systemSearchBatch` throws (once).
+    private var systemSearchBatchError: Error?
+
+    /// Bridge calls made on the main thread (should stay zero).
+    private(set) var mainThreadCalls: Int = 0
+    /// Names of the calls made, in order; guarded by `lock`.
+    private var callLog: [String] = []
+    /// Names of the calls made, in order. Read under the lock, because
+    /// background work may still be recording calls while a test looks.
+    var calls: [String] {
+        lock.lock()
+        defer { lock.unlock() }
+        return callLog
+    }
+    /// Passwords received by `sync`, by account id (tests check the lookup path).
+    private(set) var syncPasswords: [Int64: String] = [:]
+
+    // MARK: Setup
+
+    /// Add an account.
+    ///
+    /// - Parameters:
+    ///   - id: Account id.
+    ///   - email: Address.
+    ///   - canSync: Whether it has a server.
+    ///   - displayName: The display name.
+    ///   - signature: The signature in Markdown.
+    ///   - auth: How it signs in.
+    ///   - usesLabels: Whether its folders are Gmail labels.
+    ///   - username: The login name (the address by default).
+    func addAccount(
+        id: Int64, email: String, canSync: Bool = true, displayName: String = "", signature: String = "",
+        auth: AuthMethod = .password, usesLabels: Bool = false, username: String? = nil
+    ) {
+        locked {
+            accountList.append(
+                AccountInfo(
+                    id: id, email: email, username: username ?? email, displayName: displayName, signature: signature,
+                    canSync: canSync, auth: auth, usesLabels: usesLabels, addresses: []))
+        }
+    }
+
+    /// Add a mailbox.
+    ///
+    /// - Parameters:
+    ///   - id: Mailbox id.
+    ///   - accountID: Owning account.
+    ///   - name: Server name.
+    ///   - kind: Special purpose.
+    func addMailbox(id: Int64, accountID: Int64, name: String, kind: MailboxKind) {
+        locked {
+            mailboxList[accountID, default: []]
+                .append(MailboxInfo(id: id, accountId: accountID, name: name, kind: kind, total: 0, unread: 0))
+            contents[id] = []
+        }
+    }
+
+    /// Add messages to a mailbox (appended, so newest first means add newest first).
+    ///
+    /// - Parameters:
+    ///   - ids: Message ids.
+    ///   - mailboxID: The mailbox.
+    ///   - read: Whether they start read.
+    func addMessages(_ ids: [UInt64], to mailboxID: Int64, read: Bool = false) {
+        locked {
+            for id in ids {
+                messagesByID[id] = Self.row(id: id, read: read)
+                contents[mailboxID, default: []].append(id)
+            }
+        }
+    }
+
+    /// Give a message remote content: images that can load, trackers the core strips, and its sender.
+    ///
+    /// - Parameters:
+    ///   - images: Remote images.
+    ///   - trackers: Trackers.
+    ///   - sender: The sender's lower-cased address ("" when unknown).
+    ///   - id: The message.
+    func setRemote(images: UInt32, trackers: UInt32, sender: String, for id: UInt64) {
+        locked { remoteByID[id] = (images, trackers, sender) }
+    }
+
+    /// Mark a message as light-only HTML: its rendering then has `needsLightPaper` set.
+    ///
+    /// - Parameter id: The message.
+    func setNeedsLightPaper(for id: UInt64) {
+        locked { _ = lightPaperIDs.insert(id) }
+    }
+
+    /// Make a query return these message ids.
+    ///
+    /// - Parameters:
+    ///   - query: The exact query.
+    ///   - ids: The hits, best first.
+    func setSearchHits(_ query: String, _ ids: [UInt64]) {
+        locked { searchHits[query] = ids }
+    }
+
+    /// Make a query report some hits as found by meaning alone and some
+    /// corrected words, as the core does.
+    ///
+    /// - Parameters:
+    ///   - query: The exact query.
+    ///   - meaningOnly: The hits found by meaning alone.
+    ///   - corrections: The (typed, used) pairs, in query order.
+    func setSearchDetails(_ query: String, meaningOnly: Set<UInt64> = [], corrections: [SearchCorrection] = []) {
+        locked {
+            meaningOnlyHits[query] = meaningOnly
+            searchCorrections[query] = corrections
+        }
+    }
+
+    /// Set the header details of a message.
+    ///
+    /// - Parameters:
+    ///   - details: The details.
+    ///   - id: The message.
+    func setDetails(_ details: MessageDetailsInfo, for id: UInt64) {
+        locked { detailsByID[id] = details }
+    }
+
+    /// Set a message's attachment files (their positions match the details).
+    ///
+    /// - Parameters:
+    ///   - files: The files.
+    ///   - id: The message.
+    func setAttachments(_ files: [AttachmentFile], for id: UInt64) {
+        locked { attachmentFiles[id] = files }
+    }
+
+    /// Set the people `suggestRecipients` searches, best first.
+    ///
+    /// - Parameter people: The address book.
+    func setAddressBook(_ people: [Person]) {
+        locked { addressBook = people }
+    }
+
+    /// Make `setRemoteSender` throw.
+    ///
+    /// - Parameter error: The error, or `nil` to succeed again.
+    func failRemoteSender(with error: Error?) {
+        locked { remoteSenderError = error }
+    }
+
+    /// Make `forwardDraft` throw.
+    ///
+    /// - Parameter error: The error, or `nil` to succeed again.
+    func failForward(with error: Error?) {
+        locked { forwardError = error }
+    }
+
+    /// Give a message's HTML body an inline image: its forward's quoted
+    /// HTML then references it and the forward draft carries the file.
+    ///
+    /// - Parameters:
+    ///   - messageID: The message.
+    ///   - cid: The image's content id.
+    ///   - filename: Its file name.
+    func addForwardInlineImage(messageID: UInt64, cid: String, filename: String = "inline.png") {
+        locked {
+            forwardInlineImages[messageID, default: []].append(
+                DraftFile(filename: filename, mime: "image/png", data: Data([1, 2, 3]), inlineCid: cid))
+        }
+    }
+
+    /// Mark quoted originals as light-only HTML (or not).
+    ///
+    /// - Parameter needed: Whether they need the light paper card.
+    func setQuotedNeedsLightPaper(_ needed: Bool) {
+        locked { quotedNeedsLightPaper = needed }
+    }
+
+    /// Make `renderQuoted` slow.
+    ///
+    /// - Parameter seconds: The delay of each call.
+    func setRenderQuotedDelay(_ seconds: TimeInterval) {
+        locked { renderQuotedDelay = seconds }
+    }
+
+    /// The `cid:` reference the core writes for a content id: every byte
+    /// outside `A-Za-z0-9-._~` percent-encoded.
+    ///
+    /// - Parameter cid: The content id.
+    /// - Returns: `cid:` and the encoded id.
+    static func cidReference(_ cid: String) -> String {
+        let unreserved: CharacterSet = CharacterSet(
+            charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
+        return "cid:" + (cid.addingPercentEncoding(withAllowedCharacters: unreserved) ?? cid)
+    }
+
+    /// Make `removeAccount` throw.
+    ///
+    /// - Parameter error: The error, or `nil` to succeed again.
+    func failRemove(with error: Error?) {
+        locked { removeError = error }
+    }
+
+    /// Make `updateAccount` throw.
+    ///
+    /// - Parameter error: The error, or `nil` to succeed again.
+    func failUpdate(with error: Error?) {
+        locked { updateError = error }
+    }
+
+    /// Make `send` throw.
+    ///
+    /// - Parameter error: The error, or `nil` to succeed again.
+    func failSend(with error: Error?) {
+        locked { sendError = error }
+    }
+
+    /// Make `sync` throw for an account.
+    ///
+    /// - Parameters:
+    ///   - error: The error.
+    ///   - accountID: The account.
+    func failSync(with error: Error, for accountID: Int64) {
+        locked { syncErrors[accountID] = error }
+    }
+
+    /// The current state of a message.
+    ///
+    /// - Parameter id: The message.
+    /// - Returns: Its row, if it exists.
+    func message(_ id: UInt64) -> MessageRow? {
+        locked { messagesByID[id] }
+    }
+
+    /// The message ids in a mailbox.
+    ///
+    /// - Parameter mailboxID: The mailbox.
+    /// - Returns: The ids, in order.
+    func ids(in mailboxID: Int64) -> [UInt64] {
+        locked { contents[mailboxID] ?? [] }
+    }
+
+    /// A test row.
+    ///
+    /// - Parameters:
+    ///   - id: Message id.
+    ///   - read: Read state.
+    /// - Returns: The row.
+    static func row(id: UInt64, read: Bool) -> MessageRow {
+        MessageRow(
+            id: id,
+            threadId: Int64(id),
+            date: 1_700_000_000 - Int64(id),
+            subject: "Subject \(id)",
+            fromName: "Sender \(id)",
+            fromEmail: "sender\(id)@example.com",
+            preview: "Preview \(id)",
+            hasAttachments: false,
+            isRead: read,
+            isStarred: false,
+            snippet: [],
+            mailboxId: nil,
+            threadCount: 1,
+            meaningOnly: false
+        )
+    }
+
+    // MARK: MailService
+
+    /// See `MailService.accounts()`.
+    ///
+    /// - Returns: The accounts.
+    func accounts() throws -> [AccountInfo] {
+        record("accounts") {
+            accountList.map { account in
+                var filled: AccountInfo = account
+                filled.addresses = senderAddresses(of: account)
+                return filled
+            }
+        }
+    }
+
+    /// An account's sender addresses: its own first, then aliases; one default. Caller holds the lock.
+    ///
+    /// - Parameter account: The account.
+    /// - Returns: The addresses.
+    private func senderAddresses(of account: AccountInfo) -> [SenderAddressInfo] {
+        let main: SenderAddressInfo = SenderAddressInfo(
+            email: account.email, displayName: account.displayName, isMain: true, isDefault: false)
+        let all: [SenderAddressInfo] = [main] + (aliases[account.id] ?? [])
+        let chosen: String = defaultSenders[account.id] ?? account.email
+        return all.map { address in
+            var marked: SenderAddressInfo = address
+            marked.isDefault = address.email.caseInsensitiveCompare(chosen) == .orderedSame
+            return marked
+        }
+    }
+
+    /// See `MailService.addSenderAddress(accountId:email:displayName:)`.
+    ///
+    /// - Returns: `false` for the account's own address.
+    func addSenderAddress(accountId: Int64, email: String, displayName: String) throws -> Bool {
+        record("addSenderAddress") {
+            guard let account = accountList.first(where: { $0.id == accountId }),
+                account.email.caseInsensitiveCompare(email) != .orderedSame
+            else {
+                return false
+            }
+            var list: [SenderAddressInfo] = aliases[accountId] ?? []
+            let alias: SenderAddressInfo = SenderAddressInfo(email: email, displayName: displayName, isMain: false, isDefault: false)
+            if let index = list.firstIndex(where: { $0.email.caseInsensitiveCompare(email) == .orderedSame }) {
+                list[index] = alias
+            } else {
+                list.append(alias)
+            }
+            aliases[accountId] = list
+            return true
+        }
+    }
+
+    /// See `MailService.removeSenderAddress(accountId:email:)`.
+    ///
+    /// - Returns: Whether an alias was removed.
+    func removeSenderAddress(accountId: Int64, email: String) throws -> Bool {
+        record("removeSenderAddress") {
+            let before: Int = aliases[accountId]?.count ?? 0
+            aliases[accountId]?.removeAll { $0.email.caseInsensitiveCompare(email) == .orderedSame }
+            if defaultSenders[accountId]?.caseInsensitiveCompare(email) == .orderedSame {
+                defaultSenders[accountId] = nil
+            }
+            return (aliases[accountId]?.count ?? 0) < before
+        }
+    }
+
+    /// See `MailService.setDefaultSender(accountId:email:)`.
+    func setDefaultSender(accountId: Int64, email: String) throws {
+        record("setDefaultSender") { defaultSenders[accountId] = email }
+    }
+
+    /// See `MailService.updateAccount(accountId:displayName:signature:)`.
+    func updateAccount(accountId: Int64, displayName: String, signature: String) throws {
+        try recordThrowing("updateAccount") {
+            if let updateError {
+                throw updateError
+            }
+            guard let index = accountList.firstIndex(where: { $0.id == accountId }) else {
+                throw RimuError.NotFound(message: "no account \(accountId)")
+            }
+            accountList[index].displayName = displayName
+            accountList[index].signature = signature
+            accountUpdates.append((accountId, displayName, signature))
+        }
+    }
+
+    /// See `MailService.removeAccount(accountId:)`.
+    ///
+    /// - Returns: The messages deleted (those in the account's mailboxes).
+    func removeAccount(accountId: Int64) throws -> UInt64 {
+        try recordThrowing("removeAccount") {
+            if let removeError {
+                throw removeError
+            }
+            guard accountList.contains(where: { $0.id == accountId }) else {
+                throw RimuError.NotFound(message: "no account \(accountId)")
+            }
+            let boxes: [Int64] = (mailboxList[accountId] ?? []).map(\.id)
+            let ids: [UInt64] = boxes.flatMap { contents[$0] ?? [] }
+            for box in boxes {
+                contents[box] = nil
+            }
+            for id in ids {
+                messagesByID[id] = nil
+            }
+            mailboxList[accountId] = nil
+            accountList.removeAll { $0.id == accountId }
+            pushing.remove(accountId)
+            removedAccounts.append(accountId)
+            return UInt64(ids.count)
+        }
+    }
+
+    /// See `MailService.mailboxes(accountId:)`.
+    ///
+    /// - Returns: Mailboxes with live counts.
+    func mailboxes(accountId: Int64) throws -> [MailboxInfo] {
+        record("mailboxes") {
+            (mailboxList[accountId] ?? []).map { mailbox in
+                var counted: MailboxInfo = mailbox
+                let ids: [UInt64] = contents[mailbox.id] ?? []
+                counted.total = UInt32(ids.count)
+                counted.unread = UInt32(ids.filter { messagesByID[$0]?.isRead == false }.count)
+                return counted
+            }
+        }
+    }
+
+    /// See `MailService.messages(mailboxId:offset:limit:)`.
+    ///
+    /// - Returns: One window.
+    func messages(mailboxId: Int64, offset: UInt32, limit: UInt32) throws -> [MessageRow] {
+        record("messages") {
+            let ids: [UInt64] = contents[mailboxId] ?? []
+            return Self.window(ids, offset: offset, limit: limit).compactMap { row(id: $0, in: mailboxId) }
+        }
+    }
+
+    /// See `MailService.searchSorted(query:sort:utcOffsetSeconds:offset:limit:)`;
+    /// the sort and offset of each call are kept in `searchOrders`.
+    ///
+    /// - Returns: One window of hits (in the stored order whatever the sort), with the flags and corrections of `setSearchDetails`.
+    func searchSorted(query: String, sort: SearchSort, utcOffsetSeconds: Int32, offset: UInt32, limit: UInt32) throws -> SearchResults {
+        record("search") {
+            searchOrders.append(SearchOrder(query: query, sort: sort, utcOffsetSeconds: utcOffsetSeconds))
+            let ids: [UInt64] = searchHits[query] ?? []
+            let rows: [MessageRow] = Self.window(ids, offset: offset, limit: limit).compactMap { id in
+                row(id: id, in: mailboxContaining(id)).map { row in
+                    var hit: MessageRow = row
+                    hit.snippet = [SnippetPart(text: "about ", highlighted: false), SnippetPart(text: query, highlighted: true)]
+                    hit.meaningOnly = meaningOnlyHits[query]?.contains(id) ?? false
+                    return hit
+                }
+            }
+            return SearchResults(
+                total: UInt64(ids.count), rows: rows, corrections: searchCorrections[query] ?? [],
+                highlight: Self.highlight(for: query))
+        }
+    }
+
+    /// The highlight words the fake search reports: the query's plain words,
+    /// lower-cased, in every place (operators such as `in:all` are left out).
+    ///
+    /// - Parameter query: The query.
+    /// - Returns: The words per place.
+    static func highlight(for query: String) -> SearchHighlight {
+        let words: [String] = query.lowercased().split(separator: " ").map(String.init).filter { !$0.contains(":") }
+        return SearchHighlight(subject: words, sender: words, body: words, attachmentNames: words)
+    }
+
+    /// `renderMessageHighlighted` calls, in order.
+    private(set) var highlightedRenders: [(id: UInt64, terms: [String])] = []
+
+    /// See `MailService.renderMessageHighlighted(messageId:allowRemote:terms:)`:
+    /// the plain rendering, with the call kept in `highlightedRenders`.
+    func renderMessageHighlighted(messageId: UInt64, allowRemote: Bool, terms: [String]) throws -> RenderedBody {
+        let body: RenderedBody = try renderMessage(messageId: messageId, allowRemote: allowRemote)
+        locked { highlightedRenders.append((messageId, terms)) }
+        return body
+    }
+
+    /// See `MailService.renderMessage(messageId:allowRemote:)`.
+    ///
+    /// - Returns: A tiny document with the message's remote content counts; an
+    ///   always-rule for the sender wins over `allowRemote`, as in the core.
+    func renderMessage(messageId: UInt64, allowRemote: Bool) throws -> RenderedBody {
+        try recordThrowing("renderMessage") {
+            guard messagesByID[messageId] != nil else {
+                throw RimuError.NotFound(message: "no message \(messageId)")
+            }
+            renderRequests.append((messageId, allowRemote))
+            let remote = remoteByID[messageId] ?? (images: 0, trackers: 0, sender: "")
+            let state: RemoteLoading
+            if !remote.sender.isEmpty && alwaysSenders.contains(remote.sender) {
+                state = .alwaysForSender
+            } else {
+                state = allowRemote ? .loadedOnce : .blocked
+            }
+            return RenderedBody(
+                document: "<p>Body \(messageId)</p>", hasRemoteContent: remote.images > 0, remoteImages: remote.images,
+                trackers: remote.trackers, trackerNames: [], blockedTrackers: [], remote: state, sender: remote.sender,
+                needsLightPaper: lightPaperIDs.contains(messageId))
+        }
+    }
+
+    /// See `MailService.setRemoteSender(address:always:)`.
+    func setRemoteSender(address: String, always: Bool) throws {
+        try recordThrowing("setRemoteSender") {
+            if let remoteSenderError {
+                throw remoteSenderError
+            }
+            remoteSenderCalls.append((address, always))
+            if always {
+                alwaysSenders.insert(address)
+            } else {
+                alwaysSenders.remove(address)
+            }
+        }
+    }
+
+    /// See `MailService.inlineImage(messageId:contentId:)`.
+    ///
+    /// - Returns: Always `nil`.
+    func inlineImage(messageId: UInt64, contentId: String) throws -> InlineImage? {
+        record("inlineImage") { nil }
+    }
+
+    /// See `MailService.setRead(mailboxId:messageId:read:)`.
+    ///
+    /// - Returns: An action id or `nil`.
+    func setRead(mailboxId: Int64, messageId: UInt64, read: Bool) throws -> Int64? {
+        record("setRead") { changeFlag(messageId) { $0.isRead = read } read: { $0.isRead } }
+    }
+
+    /// See `MailService.setStarred(mailboxId:messageId:starred:)`.
+    ///
+    /// - Returns: An action id or `nil`.
+    func setStarred(mailboxId: Int64, messageId: UInt64, starred: Bool) throws -> Int64? {
+        if let error = locked({ actionError }) {
+            throw error
+        }
+        return record("setStarred") { changeFlag(messageId) { $0.isStarred = starred } read: { $0.isStarred } }
+    }
+
+    /// See `MailService.archive(mailboxId:messageId:)`.
+    ///
+    /// - Returns: An action id.
+    func archive(mailboxId: Int64, messageId: UInt64) throws -> Int64 {
+        try recordThrowing("archive") { try moveOut(mailboxId: mailboxId, messageId: messageId) }
+    }
+
+    /// See `MailService.trash(mailboxId:messageId:)`.
+    ///
+    /// - Returns: An action id.
+    func trash(mailboxId: Int64, messageId: UInt64) throws -> Int64 {
+        try recordThrowing("trash") { try moveOut(mailboxId: mailboxId, messageId: messageId) }
+    }
+
+    /// See `MailService.undo(actionId:)`.
+    ///
+    /// - Returns: Whether it was undone.
+    func undo(actionId: Int64) throws -> Bool {
+        record("undo") {
+            guard let revert = undoActions.removeValue(forKey: actionId) else {
+                return false
+            }
+            revert()
+            return true
+        }
+    }
+
+    /// See `MailService.sync(accountId:password:)`; fake, never networked.
+    ///
+    /// Plays the account's scripted progress first (outside the lock, so other
+    /// calls such as search run meanwhile): each step stores its messages at
+    /// the top of the inbox, tells the observer and waits `syncStepDelay`.
+    /// Then it throws the scripted error, if any.
+    ///
+    /// - Returns: An empty summary.
+    func sync(accountId: Int64, secret password: String) throws -> SyncSummary {
+        let (steps, delay, inbox): ([SyncStep], TimeInterval, Int64?) = locked {
+            callLog.append("sync")
+            if Thread.isMainThread {
+                mainThreadCalls += 1
+            }
+            syncPasswords[accountId] = password
+            let steps: [SyncStep] = syncScripts.removeValue(forKey: accountId) ?? []
+            let inbox: Int64? = mailboxList[accountId]?.first { $0.kind == .inbox }?.id
+            return (steps, syncStepDelay, inbox)
+        }
+        let gate: DispatchSemaphore? = locked {
+            syncsRunning[accountId, default: 0] += 1
+            maxConcurrentSyncs[accountId] = max(maxConcurrentSyncs[accountId] ?? 0, syncsRunning[accountId] ?? 0)
+            return syncGates[accountId]
+        }
+        defer { locked { syncsRunning[accountId, default: 1] -= 1 } }
+        if let gate {
+            gate.wait()
+        }
+        for step in steps {
+            if let inbox, !step.newMessages.isEmpty {
+                receive(step.newMessages, in: inbox)
+            }
+            let observer: CoreObserver? = locked { self.observer }
+            observer?.onEvent(
+                event: .syncProgress(accountId: accountId, mailbox: step.mailbox, done: step.done, total: step.total))
+            Thread.sleep(forTimeInterval: delay)
+        }
+        return try locked {
+            if let error = syncErrors.removeValue(forKey: accountId) {
+                throw error
+            }
+            return syncSummaries.removeValue(forKey: accountId)
+                ?? SyncSummary(sent: 0, sendFailures: 0, newMessages: 0, actionsApplied: 0, actionsRejected: 0, indexed: 0)
+        }
+    }
+
+    /// Put a message in the outbox as it stands after attempts (tests of the Outbox).
+    ///
+    /// - Parameters:
+    ///   - id: The outbox id.
+    ///   - accountID: The account.
+    ///   - subject: The subject.
+    ///   - to: The recipients (name, address).
+    ///   - status: Queued, sent or failed.
+    ///   - error: The last failure text.
+    ///   - attempts: Failed attempts so far.
+    ///   - queuedAt: When it was queued (Unix seconds).
+    ///   - lastAttempt: When the last attempt failed.
+    ///   - attachments: Attachment names.
+    func addOutboxEntry(
+        id: Int64, accountID: Int64, subject: String, to: [Person], status: OutboxStatus = .queued, error: String? = nil,
+        attempts: UInt32 = 0, queuedAt: Int64 = 1_700_000_000, lastAttempt: Int64? = nil, attachments: [String] = []
+    ) {
+        locked {
+            let entry: OutboxEntry = OutboxEntry(
+                id: id, accountId: accountID, fromAddress: "", subject: subject, recipients: to.map(\.email), status: status,
+                error: error, attempts: attempts, queuedAt: queuedAt, notBefore: queuedAt, lastAttempt: lastAttempt)
+            outboxEntries.append((accountID, entry))
+            outboxDrafts[id] = DraftInfo(
+                accountId: accountID, fromAddress: nil, to: to.map(\.email), cc: [], bcc: [], subject: subject,
+                markdown: "Body of \(subject)", inReplyTo: nil,
+                attachments: attachments.map { DraftFile(filename: $0, mime: "application/pdf", data: Data([1]), inlineCid: nil) })
+            outgoingPeople[id] = to
+        }
+    }
+
+    /// See `MailService.waitingOutbox()`.
+    ///
+    /// - Returns: Queued and failed messages of all accounts, newest first.
+    func waitingOutbox() throws -> [OutboxEntry] {
+        record("waitingOutbox") {
+            outboxEntries.map(\.entry).filter { entry in
+                switch entry.status {
+                case .queued, .failed: return true
+                case .sent: return false
+                }
+            }.sorted { ($0.queuedAt, $0.id) > ($1.queuedAt, $1.id) }
+        }
+    }
+
+    /// See `MailService.outgoingMessage(outboxId:)`.
+    ///
+    /// - Returns: The message, or `nil` when gone.
+    func outgoingMessage(outboxId: Int64) throws -> OutgoingMessage? {
+        record("outgoingMessage") {
+            guard let draft = outboxDrafts[outboxId], outboxEntries.contains(where: { $0.entry.id == outboxId }) else {
+                return nil
+            }
+            let people: [Person] = outgoingPeople[outboxId] ?? draft.to.map { Person(name: nil, email: $0) }
+            return OutgoingMessage(
+                document: "<p>\(draft.markdown)</p>", to: people, cc: [], bcc: draft.bcc,
+                attachments: draft.attachments.filter { $0.inlineCid == nil }
+                    .map { AttachmentInfo(filename: $0.filename, mime: $0.mime, size: UInt64($0.data.count)) },
+                quotedDocument: draft.quoted.map { "<html><body>\($0.html)</body></html>" },
+                quotedNeedsLightPaper: draft.quoted != nil && quotedNeedsLightPaper,
+                quotedSender: draft.forwardOf.flatMap { messagesByID[$0] }.map { MessageFormatting.sender(of: $0) } ?? "",
+                quotedDate: draft.forwardOf.flatMap { messagesByID[$0] }?.date)
+        }
+    }
+
+    /// See `MailService.outgoingInlineImage(outboxId:contentId:)`.
+    ///
+    /// - Returns: `nil` (the fake has no inline images).
+    func outgoingInlineImage(outboxId: Int64, contentId: String) throws -> InlineImage? {
+        record("outgoingInlineImage") { nil }
+    }
+
+    /// See `MailService.outgoingAttachment(outboxId:index:)`.
+    ///
+    /// - Returns: The attachment, if any.
+    func outgoingAttachment(outboxId: Int64, index: UInt32) throws -> AttachmentFile? {
+        record("outgoingAttachment") {
+            let files: [DraftFile] = outboxDrafts[outboxId]?.attachments ?? []
+            guard files.indices.contains(Int(index)) else {
+                return nil
+            }
+            let file: DraftFile = files[Int(index)]
+            return AttachmentFile(filename: file.filename, mime: file.mime, data: file.data)
+        }
+    }
+
+    /// See `MailService.retrySend(outboxId:)`: makes it queued and due.
+    ///
+    /// - Returns: Whether it was waiting.
+    func retrySend(outboxId: Int64) throws -> Bool {
+        record("retrySend") {
+            guard let index = outboxEntries.firstIndex(where: { $0.entry.id == outboxId }) else {
+                return false
+            }
+            outboxEntries[index].entry.status = .queued
+            outboxEntries[index].entry.notBefore = 0
+            return true
+        }
+    }
+
+    /// See `MailService.threadOutgoing(threadId:)`: the queued and failed
+    /// entries whose draft answers (`inReplyTo`) or forwards (`forwardOf`) a
+    /// message of the thread, or that `setOutgoingThread` put there, oldest first.
+    ///
+    /// - Parameter threadId: The thread.
+    /// - Returns: The waiting entries.
+    func threadOutgoing(threadId: Int64) throws -> [OutboxEntry] {
+        record("threadOutgoing") {
+            outboxEntries.map(\.entry).filter { entry in
+                switch entry.status {
+                case .queued, .failed: return outgoingThreadLocked(entry.id) == threadId
+                case .sent: return false
+                }
+            }.sorted { ($0.queuedAt, $0.id) < ($1.queuedAt, $1.id) }
+        }
+    }
+
+    /// See `MailService.outgoingThread(outboxId:)`.
+    ///
+    /// - Parameter outboxId: The entry.
+    /// - Returns: Its thread, or `nil`.
+    func outgoingThread(outboxId: Int64) throws -> Int64? {
+        record("outgoingThread") { outgoingThreadLocked(outboxId) }
+    }
+
+    /// The thread of an outbox entry (call with the lock held).
+    ///
+    /// - Parameter id: The entry.
+    /// - Returns: The explicit thread, else the thread of the message its draft answers or forwards.
+    private func outgoingThreadLocked(_ id: Int64) -> Int64? {
+        guard outboxEntries.contains(where: { $0.entry.id == id }) else {
+            return nil
+        }
+        if let explicit = outgoingThreads[id] {
+            return explicit
+        }
+        let draft: DraftInfo? = outboxDrafts[id]
+        return (draft?.inReplyTo ?? draft?.forwardOf).flatMap { messagesByID[$0]?.threadId }
+    }
+
+    /// Put an outbox entry in a thread (tests of the outgoing rows).
+    ///
+    /// - Parameters:
+    ///   - outboxID: The entry.
+    ///   - threadID: The thread.
+    func setOutgoingThread(_ outboxID: Int64, threadID: Int64) {
+        locked { outgoingThreads[outboxID] = threadID }
+    }
+
+    /// Change an outbox entry in place (tests of the outgoing rows' states).
+    ///
+    /// - Parameters:
+    ///   - id: The entry.
+    ///   - change: The change.
+    func updateOutboxEntry(_ id: Int64, _ change: (inout OutboxEntry) -> Void) {
+        locked {
+            if let index = outboxEntries.firstIndex(where: { $0.entry.id == id }) {
+                change(&outboxEntries[index].entry)
+            }
+        }
+    }
+
+    /// See `MailService.outgoingToDraft(outboxId:)`: takes it out of the
+    /// queue and saves it as a draft.
+    ///
+    /// - Returns: The saved draft id, or `nil` when it is gone.
+    func outgoingToDraft(outboxId: Int64) throws -> Int64? {
+        record("outgoingToDraft") {
+            guard let index = outboxEntries.firstIndex(where: { $0.entry.id == outboxId }), let draft = outboxDrafts[outboxId] else {
+                return nil
+            }
+            outboxEntries.remove(at: index)
+            nextDraftID += 1
+            savedDrafts[nextDraftID] = (draft, draftClock)
+            return nextDraftID
+        }
+    }
+
+    /// See `MailService.deliver(accountId:secret:)`: records the call, marks
+    /// the account's queued outbox entries sent and reports them (plus any
+    /// scripted counts), throws a scripted error, and can be held open.
+    ///
+    /// - Returns: The summary.
+    func deliver(accountId: Int64, secret: String) throws -> DeliverySummary {
+        let gate: DispatchSemaphore? = locked {
+            deliverCalls.append(accountId)
+            deliveriesRunning[accountId, default: 0] += 1
+            maxConcurrentDeliveries[accountId] = max(maxConcurrentDeliveries[accountId] ?? 0, deliveriesRunning[accountId] ?? 0)
+            return deliverGates[accountId]
+        }
+        defer { locked { deliveriesRunning[accountId, default: 1] -= 1 } }
+        gate?.wait()
+        return try locked {
+            if let error = deliverErrors.removeValue(forKey: accountId) {
+                throw error
+            }
+            var sent: UInt32 = 0
+            for index in outboxEntries.indices where outboxEntries[index].account == accountId {
+                if case .queued = outboxEntries[index].entry.status {
+                    outboxEntries[index].entry.status = .sent
+                    sent += 1
+                }
+            }
+            outboxEntries.removeAll { entry in
+                if case .sent = entry.entry.status { return true }
+                return false
+            }
+            let scripted: DeliverySummary? = deliverSummaries.removeValue(forKey: accountId)
+            return DeliverySummary(
+                sent: sent + (scripted?.sent ?? 0), sendFailures: scripted?.sendFailures ?? 0,
+                actionsApplied: scripted?.actionsApplied ?? 0, actionsRejected: scripted?.actionsRejected ?? 0)
+        }
+    }
+
+    /// Script the next delivery of an account.
+    ///
+    /// - Parameters:
+    ///   - summary: Counts added to what the fake sends.
+    ///   - accountID: The account.
+    func setDeliverySummary(_ summary: DeliverySummary, for accountID: Int64) {
+        locked { deliverSummaries[accountID] = summary }
+    }
+
+    /// Make the next delivery of an account throw.
+    ///
+    /// - Parameters:
+    ///   - error: The error.
+    ///   - accountID: The account.
+    func failDelivery(with error: Error, for accountID: Int64) {
+        locked { deliverErrors[accountID] = error }
+    }
+
+    /// Hold the next deliveries of an account open until `releaseDelivery`.
+    ///
+    /// - Parameter accountID: The account.
+    func holdDelivery(for accountID: Int64) {
+        locked { deliverGates[accountID] = DispatchSemaphore(value: 0) }
+    }
+
+    /// Let a held delivery of an account finish.
+    ///
+    /// - Parameter accountID: The account.
+    func releaseDelivery(for accountID: Int64) {
+        let gate: DispatchSemaphore? = locked { deliverGates.removeValue(forKey: accountID) }
+        gate?.signal()
+    }
+
+    /// Deliveries of an account running now.
+    ///
+    /// - Parameter accountID: The account.
+    /// - Returns: The count.
+    func runningDeliveries(of accountID: Int64) -> Int {
+        locked { deliveriesRunning[accountID] ?? 0 }
+    }
+
+    /// The most deliveries of an account that ever ran at once.
+    ///
+    /// - Parameter accountID: The account.
+    /// - Returns: The count.
+    func mostConcurrentDeliveries(of accountID: Int64) -> Int {
+        locked { maxConcurrentDeliveries[accountID] ?? 0 }
+    }
+
+    /// Hold the next syncs of an account open (blocked off the main thread)
+    /// until `releaseSync` (a long first download).
+    ///
+    /// - Parameter accountID: The account.
+    func holdSync(for accountID: Int64) {
+        locked { syncGates[accountID] = DispatchSemaphore(value: 0) }
+    }
+
+    /// Let a held sync of an account finish; later syncs run freely.
+    ///
+    /// - Parameter accountID: The account.
+    func releaseSync(for accountID: Int64) {
+        let gate: DispatchSemaphore? = locked { syncGates.removeValue(forKey: accountID) }
+        gate?.signal()
+    }
+
+    /// How many syncs of an account are running now.
+    ///
+    /// - Parameter accountID: The account.
+    /// - Returns: The count.
+    func runningSyncs(of accountID: Int64) -> Int {
+        locked { syncsRunning[accountID] ?? 0 }
+    }
+
+    /// The most syncs of an account that ever ran at once.
+    ///
+    /// - Parameter accountID: The account.
+    /// - Returns: The count.
+    func mostConcurrentSyncs(of accountID: Int64) -> Int {
+        locked { maxConcurrentSyncs[accountID] ?? 0 }
+    }
+
+    /// One scripted progress step of a fake sync.
+    struct SyncStep: Sendable {
+        /// The mailbox reported.
+        let mailbox: String
+        /// Messages stored so far.
+        let done: UInt64
+        /// Messages on the server.
+        let total: UInt64
+        /// Messages that arrive in the inbox with this step, newest first.
+        var newMessages: [UInt64] = []
+    }
+
+    /// Script the next sync of an account.
+    ///
+    /// - Parameters:
+    ///   - steps: Progress steps, in order.
+    ///   - accountID: The account.
+    ///   - delay: Seconds to wait after each step.
+    func scriptSync(_ steps: [SyncStep], for accountID: Int64, delay: TimeInterval = 0.01) {
+        locked {
+            syncScripts[accountID] = steps
+            syncStepDelay = delay
+        }
+    }
+
+    /// See `MailService.messageDetails(messageId:)`.
+    ///
+    /// - Returns: The set details, or details made from the row.
+    func messageDetails(messageId: UInt64) throws -> MessageDetailsInfo {
+        try recordThrowing("messageDetails") {
+            if let details = detailsByID[messageId] {
+                return details
+            }
+            guard let row = messagesByID[messageId] else {
+                throw RimuError.NotFound(message: "no message \(messageId)")
+            }
+            return MessageDetailsInfo(
+                from: [Person(name: row.fromName, email: row.fromEmail ?? "")],
+                to: [Person(name: "Me", email: "me@example.com")],
+                cc: [],
+                subject: row.subject,
+                attachments: [],
+                mailboxId: mailboxContaining(messageId)
+            )
+        }
+    }
+
+    /// See `MailService.replyDraft(messageId:replyAll:)`.
+    ///
+    /// - Returns: A reply to the sender (and the cc'd people for reply all).
+    func replyDraft(messageId: UInt64, replyAll: Bool) throws -> DraftInfo {
+        try recordThrowing("replyDraft") {
+            guard let row = messagesByID[messageId] else {
+                throw RimuError.NotFound(message: "no message \(messageId)")
+            }
+            let cc: [String] = replyAll ? (detailsByID[messageId]?.cc.map(\.email) ?? ["carl@example.com"]) : []
+            return DraftInfo(
+            accountId: accountList.first?.id ?? 1, fromAddress: nil,
+                to: [row.fromEmail ?? ""],
+                cc: cc,
+                bcc: [],
+                subject: "Re: \(row.subject)",
+                markdown: "\n\n> quoted \(messageId)",
+                inReplyTo: messageId,
+                attachments: []
+            )
+        }
+    }
+
+    /// See `MailService.forwardDraft(messageId:)`.
+    ///
+    /// - Returns: A forward: no recipients, "Fwd:" subject, two empty lines
+    ///   as Markdown, the original in `quoted` (with an `<img>` per inline
+    ///   image added by `addForwardInlineImage`), the attachments and those
+    ///   images, `forwardOf` the message.
+    func forwardDraft(messageId: UInt64) throws -> DraftInfo {
+        try recordThrowing("forwardDraft") {
+            if let forwardError {
+                throw forwardError
+            }
+            guard let row = messagesByID[messageId] else {
+                throw RimuError.NotFound(message: "no message \(messageId)")
+            }
+            let inline: [DraftFile] = forwardInlineImages[messageId] ?? []
+            let images: String = inline.compactMap(\.inlineCid)
+                .map { "<img src=\"\(Self.cidReference($0))\">" }.joined()
+            return DraftInfo(
+            accountId: accountList.first?.id ?? 1, fromAddress: nil,
+                to: [],
+                cc: [],
+                bcc: [],
+                subject: "Fwd: \(row.subject)",
+                markdown: "\n\n",
+                inReplyTo: nil,
+                forwardOf: messageId,
+                attachments: (attachmentFiles[messageId] ?? []).map {
+                    DraftFile(filename: $0.filename, mime: $0.mime, data: $0.data, inlineCid: nil)
+                } + inline,
+                quoted: QuotedOriginal(
+                    html: "<div>Forwarded message</div><p>Body \(messageId)</p>\(images)",
+                    text: "---------- Forwarded message ----------\nBody \(messageId)")
+            )
+        }
+    }
+
+    /// See `MailService.renderQuoted(html:forwardOf:)`.
+    ///
+    /// - Returns: A tiny document wrapping the HTML, `cid:` sources as
+    ///   `rimu-cid:`; the sender ("Sender N") and date of a known message `forwardOf`.
+    func renderQuoted(html: String, forwardOf: UInt64?) throws -> QuotedDocument {
+        let delay: TimeInterval = locked { renderQuotedDelay }
+        if delay > 0 {
+            Thread.sleep(forTimeInterval: delay)
+        }
+        return record("renderQuoted") {
+            renderedQuoted.append((html, forwardOf))
+            let row: MessageRow? = forwardOf.flatMap { messagesByID[$0] }
+            return QuotedDocument(
+                document: "<html><body>\(html.replacingOccurrences(of: "\"cid:", with: "\"rimu-cid:"))</body></html>",
+                needsLightPaper: quotedNeedsLightPaper,
+                sender: row.map { MessageFormatting.sender(of: $0) } ?? "",
+                date: row?.date)
+        }
+    }
+
+    /// See `MailService.remoteSenders()`.
+    ///
+    /// - Returns: The always-allowed senders, sorted.
+    func remoteSenders() throws -> [String] {
+        record("remoteSenders") { alwaysSenders.sorted() }
+    }
+
+    /// See `MailService.previewMarkdown(markdown:)`.
+    ///
+    /// - Returns: A tiny document wrapping the Markdown.
+    func previewMarkdown(markdown: String) -> String {
+        record("previewMarkdown") {
+            previewedMarkdown.append(markdown)
+            return "<p>\(markdown)</p>"
+        }
+    }
+
+    /// See `MailService.send(draft:savedDraftId:undoSeconds:)`; fake, never sends. Deletes the saved draft.
+    ///
+    /// - Returns: A new outbox id.
+    func send(draft: DraftInfo, savedDraftId: Int64?, undoSeconds: UInt32) throws -> Int64 {
+        try recordThrowing("send") {
+            if let sendError {
+                throw sendError
+            }
+            sentUndoSecondsLog.append(undoSeconds)
+            sentDrafts.append(draft)
+            sentSavedDraftIDs.append(savedDraftId)
+            if let savedDraftId {
+                savedDrafts[savedDraftId] = nil
+            }
+            let id: Int64 = nextOutboxID
+            nextOutboxID += 1
+            let entry: OutboxEntry = OutboxEntry(
+                id: id, accountId: draft.accountId, fromAddress: draft.fromAddress ?? "", subject: draft.subject,
+                recipients: draft.to + draft.cc + draft.bcc, status: .queued, error: nil, attempts: 0,
+                queuedAt: outboxClock, notBefore: outboxClock + 5, lastAttempt: nil,
+                preview: draft.markdown.split(separator: "\n").first.map(String.init) ?? "")
+            outboxEntries.append((draft.accountId, entry))
+            outboxDrafts[id] = draft
+            return id
+        }
+    }
+
+    /// See `MailService.cancelSend(outboxId:)`.
+    ///
+    /// - Returns: Whether the entry was still queued.
+    func cancelSend(outboxId: Int64) throws -> Bool {
+        record("cancelSend") {
+            cancelledSends.append(outboxId)
+            let before: Int = outboxEntries.count
+            outboxEntries.removeAll { $0.entry.id == outboxId }
+            return outboxEntries.count < before
+        }
+    }
+
+    /// See `MailService.outbox(accountId:)`.
+    ///
+    /// - Returns: The account's entries.
+    func outbox(accountId: Int64) throws -> [OutboxEntry] {
+        record("outbox") { outboxEntries.filter { $0.account == accountId }.map(\.entry) }
+    }
+
+    /// See `MailService.smartMailboxes()`.
+    ///
+    /// - Returns: All seven smart mailboxes with counts from the fake's mailboxes.
+    func smartMailboxes() throws -> [SmartMailboxInfo] {
+        record("smartMailboxes") {
+            let kinds: [SmartMailbox] = [.allInboxes, .starred, .drafts, .sent, .archive, .spam, .trash]
+            return kinds.map { kind in
+                let ids: [UInt64] = smartIDs(kind)
+                let unread: Int = ids.filter { messagesByID[$0]?.isRead == false }.count
+                return SmartMailboxInfo(kind: kind, total: UInt32(ids.count), unread: UInt32(unread))
+            }
+        }
+    }
+
+    /// See `MailService.smartMessages(kind:offset:limit:)`.
+    ///
+    /// - Returns: One window of the smart mailbox, each row naming its mailbox.
+    func smartMessages(kind: SmartMailbox, offset: UInt32, limit: UInt32) throws -> [MessageRow] {
+        record("smartMessages") {
+            Self.window(smartIDs(kind), offset: offset, limit: limit).compactMap { row(id: $0, in: mailboxContaining($0)) }
+        }
+    }
+
+    /// See `MailService.attachment(messageId:index:)`.
+    ///
+    /// - Returns: The file at that position, or `nil`.
+    func attachment(messageId: UInt64, index: UInt32) throws -> AttachmentFile? {
+        record("attachment") {
+            let files: [AttachmentFile] = attachmentFiles[messageId] ?? []
+            return files.indices.contains(Int(index)) ? files[Int(index)] : nil
+        }
+    }
+
+    /// See `MailService.suggestRecipients(typed:limit:)`.
+    ///
+    /// - Returns: Address-book people whose name or address contains the text.
+    func suggestRecipients(typed: String, limit: UInt32) throws -> [Person] {
+        record("suggestRecipients") {
+            suggestionQueries.append(typed)
+            let needle: String = typed.lowercased()
+            let hits: [Person] = addressBook.filter {
+                $0.email.lowercased().contains(needle) || ($0.name?.lowercased().contains(needle) ?? false)
+            }
+            return Array(hits.prefix(Int(limit)))
+        }
+    }
+
+    /// See `MailService.mailboxConversations(mailboxId:offset:limit:)`.
+    ///
+    /// - Returns: One row per thread (its newest message in the mailbox).
+    func mailboxConversations(mailboxId: Int64, offset: UInt32, limit: UInt32) throws -> [MessageRow] {
+        record("mailboxConversations") {
+            let rows: [MessageRow] = conversationRows(contents[mailboxId] ?? [], mailbox: { _ in mailboxId })
+            return Self.window(rows, offset: offset, limit: limit)
+        }
+    }
+
+    /// See `MailService.mailboxesConversations(mailboxIds:offset:limit:)`.
+    ///
+    /// - Returns: One row per thread across the mailboxes, newest first, each naming its mailbox.
+    func mailboxesConversations(mailboxIds: [Int64], offset: UInt32, limit: UInt32) throws -> [MessageRow] {
+        record("mailboxesConversations") {
+            mailboxesCalls.append(mailboxIds)
+            var owner: [UInt64: Int64] = [:]
+            for mailbox in mailboxIds {
+                for id in contents[mailbox] ?? [] where owner[id] == nil {
+                    owner[id] = mailbox
+                }
+            }
+            let ids: [UInt64] = owner.keys.sorted { (messagesByID[$0]?.date ?? 0, $0) > (messagesByID[$1]?.date ?? 0, $1) }
+            let rows: [MessageRow] = conversationRows(ids, mailbox: { owner[$0] })
+            return Self.window(rows, offset: offset, limit: limit)
+        }
+    }
+
+    /// See `MailService.smartConversations(kind:offset:limit:)`.
+    ///
+    /// - Returns: One row per thread of the smart mailbox.
+    func smartConversations(kind: SmartMailbox, offset: UInt32, limit: UInt32) throws -> [MessageRow] {
+        record("smartConversations") {
+            let rows: [MessageRow] = conversationRows(smartIDs(kind), mailbox: { self.mailboxContaining($0) })
+            return Self.window(rows, offset: offset, limit: limit)
+        }
+    }
+
+    /// See `MailService.threadMessages(threadId:openedMessage:)`. The fake
+    /// has no Trash or Drafts rule: it returns every message of the thread.
+    ///
+    /// - Returns: The thread's messages, oldest first, each naming its mailbox.
+    func threadMessages(threadId: Int64, openedMessage: UInt64?) throws -> [MessageRow] {
+        record("threadMessages") {
+            messagesByID.values
+                .filter { $0.threadId == threadId && mailboxContaining($0.id) != nil }
+                .sorted { ($0.date ?? 0, $0.id) < ($1.date ?? 0, $1.id) }
+                .compactMap { row(id: $0.id, in: mailboxContaining($0.id)) }
+        }
+    }
+
+    /// See `MailService.archiveThread(mailboxId:threadId:)`.
+    ///
+    /// - Returns: One action id per message moved.
+    func archiveThread(mailboxId: Int64, threadId: Int64) throws -> [Int64] {
+        try recordThrowing("archiveThread") {
+            if let actionError {
+                throw actionError
+            }
+            return try moveThread(mailboxId: mailboxId, threadId: threadId)
+        }
+    }
+
+    /// See `MailService.moveThreadTo(mailboxId:threadId:destinationId:)`:
+    /// moves the thread's messages from one mailbox to the other (same
+    /// account only); undo moves them back.
+    ///
+    /// - Returns: One action id per message moved.
+    func moveThreadTo(mailboxId: Int64, threadId: Int64, destinationId: Int64) throws -> [Int64] {
+        try recordThrowing("moveThreadTo") {
+            let account: (Int64) -> Int64? = { id in
+                self.mailboxList.first { $0.value.contains { $0.id == id } }?.key
+            }
+            guard account(mailboxId) == account(destinationId) else {
+                throw RimuError.Invalid(message: "mailboxes of different accounts")
+            }
+            guard mailboxId != destinationId else {
+                return []
+            }
+            return threadIDs(in: mailboxId, threadId: threadId).map { messageID in
+                let index: Int = contents[mailboxId]?.firstIndex(of: messageID) ?? 0
+                contents[mailboxId]?.remove(at: index)
+                contents[destinationId, default: []].insert(messageID, at: 0)
+                let actionID: Int64 = nextActionID
+                nextActionID += 1
+                undoActions[actionID] = { [unowned self] in
+                    contents[destinationId]?.removeAll { $0 == messageID }
+                    let count: Int = contents[mailboxId]?.count ?? 0
+                    contents[mailboxId]?.insert(messageID, at: min(index, count))
+                }
+                return actionID
+            }
+        }
+    }
+
+    /// See `MailService.trashThread(mailboxId:threadId:)`.
+    ///
+    /// - Returns: One action id per message moved.
+    func trashThread(mailboxId: Int64, threadId: Int64) throws -> [Int64] {
+        try recordThrowing("trashThread") {
+            if let actionError {
+                throw actionError
+            }
+            return try moveThread(mailboxId: mailboxId, threadId: threadId)
+        }
+    }
+
+    /// See `MailService.setThreadRead(mailboxId:threadId:read:)`.
+    ///
+    /// - Returns: The ids of actions that changed something.
+    func setThreadRead(mailboxId: Int64, threadId: Int64, read: Bool) throws -> [Int64] {
+        if let error = locked({ actionError }) {
+            throw error
+        }
+        return record("setThreadRead") {
+            threadIDs(in: mailboxId, threadId: threadId).compactMap { id in
+                changeFlag(id) { $0.isRead = read } read: { $0.isRead }
+            }
+        }
+    }
+
+    /// See `MailService.undoAll(actionIds:)`.
+    ///
+    /// - Returns: Whether every action was undone.
+    func undoAll(actionIds: [Int64]) throws -> Bool {
+        record("undoAll") {
+            undoAllCalls.append(actionIds)
+            var all: Bool = true
+            for id in actionIds.reversed() {
+                if let revert = undoActions.removeValue(forKey: id) {
+                    revert()
+                } else {
+                    all = false
+                }
+            }
+            return all
+        }
+    }
+
+    /// See `MailService.saveDraft(draftId:draft:)`.
+    ///
+    /// - Returns: The draft id (a new one the first time).
+    func saveDraft(draftId: Int64?, draft: DraftInfo) throws -> Int64 {
+        let delay: TimeInterval = locked { saveDelay }
+        if delay > 0 {
+            Thread.sleep(forTimeInterval: delay)
+        }
+        return try recordThrowing("saveDraft") {
+            if let saveError {
+                throw saveError
+            }
+            let id: Int64 = draftId ?? { nextDraftID += 1; return nextDraftID }()
+            draftClock += 60
+            savedDrafts[id] = (draft, draftClock)
+            return id
+        }
+    }
+
+    /// See `MailService.drafts()`.
+    ///
+    /// - Returns: Saved drafts, most recently edited first.
+    func drafts() throws -> [DraftEntry] {
+        record("drafts") {
+            savedDrafts
+                .sorted { $0.value.updatedAt > $1.value.updatedAt }
+                .map { id, saved in
+                    DraftEntry(
+                        id: id,
+                        accountId: saved.draft.accountId,
+                        to: saved.draft.to,
+                        subject: saved.draft.subject,
+                        preview: String(saved.draft.markdown.prefix(40)),
+                        updatedAt: saved.updatedAt,
+                        inReplyTo: saved.draft.inReplyTo,
+                        // Unlocked lookup: `record` already holds the lock.
+                        replyThreadId: saved.draft.inReplyTo.flatMap { messagesByID[$0]?.threadId },
+                        forwardOf: forwardLinks[id],
+                        forwardThreadId: forwardLinks[id].flatMap { messagesByID[$0]?.threadId }
+                    )
+                }
+        }
+    }
+
+    /// Make archive, trash, star and read changes throw (or succeed again with `nil`).
+    ///
+    /// - Parameter error: The error.
+    func failActions(with error: Error?) {
+        locked { actionError = error }
+    }
+
+    /// See `MailService.draftForMessage(messageId:)`.
+    ///
+    /// - Returns: The draft set with `setDraft(_:for:)`, else `nil`.
+    func draftForMessage(messageId: UInt64) throws -> Int64? {
+        record("draftForMessage") {
+            draftRequests.append(messageId)
+            return draftsForMessages[messageId]
+        }
+    }
+
+    /// Make `draftForMessage` answer a saved draft for a message.
+    ///
+    /// - Parameters:
+    ///   - draftID: The saved draft.
+    ///   - messageID: The message.
+    func setDraft(_ draftID: Int64, for messageID: UInt64) {
+        locked { draftsForMessages[messageID] = draftID }
+    }
+
+    /// See `MailService.loadDraft(draftId:)`.
+    ///
+    /// - Returns: The saved draft.
+    func loadDraft(draftId: Int64) throws -> DraftInfo {
+        try recordThrowing("loadDraft") {
+            guard let saved = savedDrafts[draftId] else {
+                throw RimuError.NotFound(message: "no draft \(draftId)")
+            }
+            return saved.draft
+        }
+    }
+
+    /// See `MailService.setDraftForwardOf(draftId:messageId:)`: the link
+    /// survives later saves, as in the core.
+    ///
+    /// - Parameters:
+    ///   - draftId: The saved draft.
+    ///   - messageId: The forwarded message, or `nil` to clear the link.
+    /// - Throws: `RimuError.NotFound` when the draft does not exist.
+    func setDraftForwardOf(draftId: Int64, messageId: UInt64?) throws {
+        try recordThrowing("setDraftForwardOf") {
+            guard savedDrafts[draftId] != nil else {
+                throw RimuError.NotFound(message: "no draft \(draftId)")
+            }
+            forwardLinks[draftId] = messageId
+        }
+    }
+
+    /// Make `saveDraft` throw (or succeed again with `nil`).
+    ///
+    /// - Parameter error: The error.
+    func failSave(with error: Error?) {
+        locked { saveError = error }
+    }
+
+    /// The forward link of a saved draft, for assertions.
+    ///
+    /// - Parameter id: The draft id.
+    /// - Returns: The forwarded message, or `nil`.
+    func forwardLink(of id: Int64) -> UInt64? {
+        locked { forwardLinks[id] }
+    }
+
+    /// See `MailService.deleteDraft(draftId:)`.
+    ///
+    /// - Returns: Whether it existed.
+    func deleteDraft(draftId: Int64) throws -> Bool {
+        record("deleteDraft") {
+            forwardLinks[draftId] = nil
+            return savedDrafts.removeValue(forKey: draftId) != nil
+        }
+    }
+
+    /// A saved draft, for assertions.
+    ///
+    /// - Parameter id: The draft id.
+    /// - Returns: The draft, or `nil`.
+    func savedDraft(_ id: Int64) -> DraftInfo? {
+        locked { savedDrafts[id]?.draft }
+    }
+
+    /// The number of saved drafts.
+    var savedDraftCount: Int {
+        locked { savedDrafts.count }
+    }
+
+    /// Add new messages at the top of a mailbox (newest first), as arriving mail.
+    ///
+    /// - Parameters:
+    ///   - ids: Message ids, newest first.
+    ///   - mailboxID: The mailbox.
+    ///   - read: Whether they are read.
+    ///   - from: The sender's address, if not the default.
+    func receive(_ ids: [UInt64], in mailboxID: Int64, read: Bool = false, from: String? = nil) {
+        locked {
+            for id in ids.reversed() {
+                var row: MessageRow = Self.row(id: id, read: read)
+                if let from {
+                    row.fromEmail = from
+                    row.fromName = nil
+                }
+                messagesByID[id] = row
+                contents[mailboxID, default: []].insert(id, at: 0)
+            }
+        }
+    }
+
+    /// Change a stored message in place (its date, sender, preview…).
+    ///
+    /// - Parameters:
+    ///   - id: The message.
+    ///   - change: The change.
+    func updateMessage(_ id: UInt64, _ change: (inout MessageRow) -> Void) {
+        locked {
+            if var row = messagesByID[id] {
+                change(&row)
+                messagesByID[id] = row
+            }
+        }
+    }
+
+    /// Put messages in one conversation.
+    ///
+    /// - Parameters:
+    ///   - ids: The messages.
+    ///   - threadId: The thread.
+    func setThread(_ ids: [UInt64], threadId: Int64) {
+        locked {
+            for id in ids {
+                messagesByID[id]?.threadId = threadId
+            }
+        }
+    }
+
+    /// Record an outside step (the test's Keychain writer) in `calls`.
+    ///
+    /// - Parameter name: The step.
+    func note(_ name: String) {
+        locked { callLog.append(name) }
+    }
+
+    /// Make `checkLogin` throw.
+    ///
+    /// - Parameter error: The error, or `nil` to accept.
+    func failLogin(with error: Error?) {
+        locked { loginError = error }
+    }
+
+    /// Gmail's servers, as `googleServers()` returns them.
+    static let googleServerInfo: ServerInfo = ServerInfo(
+        imapHost: "imap.gmail.com", imapPort: 993, smtpHost: "smtp.gmail.com", smtpPort: 465)
+
+    /// See `MailService.googleServers()`.
+    ///
+    /// - Returns: Gmail's servers.
+    func googleServers() -> ServerInfo {
+        record("googleServers") { Self.googleServerInfo }
+    }
+
+    /// See `MailService.guessServers(email:)`.
+    ///
+    /// - Returns: `imap.`/`smtp.` + the domain, Gmail's for gmail.com.
+    func guessServers(email: String) -> ServerInfo {
+        record("guessServers") {
+            let domain: String = email.split(separator: "@").last.map(String.init) ?? ""
+            if domain == "gmail.com" {
+                return ServerInfo(imapHost: "imap.gmail.com", imapPort: 993, smtpHost: "smtp.gmail.com", smtpPort: 465)
+            }
+            return ServerInfo(imapHost: "imap.\(domain)", imapPort: 993, smtpHost: "smtp.\(domain)", smtpPort: 465)
+        }
+    }
+
+    /// See `MailService.checkLogin(servers:email:secret:auth:)`; fake, no network.
+    func checkLogin(servers: ServerInfo, username: String, secret: String, auth: AuthMethod) throws {
+        try recordThrowing("checkLogin") {
+            checkedUsernames.append(username)
+            checkedServers.append(servers)
+            receivedPasswords.append(secret)
+            checkedAuth.append(auth)
+            if let loginError {
+                throw loginError
+            }
+        }
+    }
+
+    /// See `MailService.addAccount(email:username:displayName:servers:auth:)`.
+    ///
+    /// - Returns: The new or existing account id.
+    func addAccount(email: String, username: String, displayName: String, servers: ServerInfo, auth: AuthMethod) throws -> Int64 {
+        record("addAccount") {
+            addedServers.append(servers)
+            addedUsernames.append(username)
+            let login: String = username.isEmpty ? email : username
+            if let existing = accountList.firstIndex(where: { $0.email == email }) {
+                accountList[existing].displayName = displayName
+                accountList[existing].auth = auth
+                accountList[existing].username = login
+                return accountList[existing].id
+            }
+            let id: Int64 = (accountList.map(\.id).max() ?? 0) + 1
+            accountList.append(
+                AccountInfo(
+                    id: id, email: email, username: login, displayName: displayName, signature: "", canSync: true,
+                    auth: auth, usesLabels: email.hasSuffix("@gmail.com"), addresses: []))
+            return id
+        }
+    }
+
+    /// See `MailService.setObserver(observer:)`.
+    func setObserver(observer: CoreObserver?) {
+        record("setObserver") { self.observer = observer }
+    }
+
+    /// See `MailService.startPush(accountId:secret:)`; fake, no network.
+    func startPush(accountId: Int64, secret: String) throws {
+        record("startPush") {
+            receivedPasswords.append(secret)
+            pushing.insert(accountId)
+        }
+    }
+
+    /// See `MailService.googleSignInAvailable()`.
+    ///
+    /// - Returns: `googleAvailable`.
+    func googleSignInAvailable() -> Bool {
+        record("googleSignInAvailable") { googleAvailable }
+    }
+
+    /// See `MailService.signInWithGoogle(loginHint:opener:)`; fake, no browser.
+    ///
+    /// Opens `signInURL` through the opener, waits `signInDelay` (outside the
+    /// lock) and returns or throws the next scripted result.
+    ///
+    /// - Returns: The scripted refresh token.
+    func signInWithGoogle(loginHint: String, opener: UrlOpener) throws -> String {
+        let delay: TimeInterval = locked {
+            callLog.append("signInWithGoogle")
+            if Thread.isMainThread {
+                mainThreadCalls += 1
+            }
+            signInHints.append(loginHint)
+            return signInDelay
+        }
+        opener.openUrl(url: Self.signInURL)
+        Thread.sleep(forTimeInterval: delay)
+        return try locked {
+            guard !signInResults.isEmpty else {
+                throw RimuError.Login(message: "no scripted result")
+            }
+            return try signInResults.removeFirst().get()
+        }
+    }
+
+    /// Script Google sign-in.
+    ///
+    /// - Parameters:
+    ///   - results: Results in order (a token or an error).
+    ///   - delay: Seconds each sign-in blocks.
+    ///   - available: Whether sign-in is configured.
+    func scriptGoogle(_ results: [Result<String, Error>], delay: TimeInterval = 0, available: Bool = true) {
+        locked {
+            signInResults = results
+            signInDelay = delay
+            googleAvailable = available
+        }
+    }
+
+    /// See `MailService.storageStats()`.
+    ///
+    /// - Returns: The scripted statistics (all zero unless set).
+    func storageStats() throws -> StorageStats {
+        record("storageStats") { stats }
+    }
+
+    /// See `MailService.messageCounts()`.
+    ///
+    /// - Returns: The counts of the scripted statistics.
+    func messageCounts() throws -> MessageCounts {
+        record("messageCounts") { MessageCounts(messages: stats.messages, unindexed: stats.unindexed) }
+    }
+
+    /// See `MailService.logoDomain(email:)`: the lower-cased domain, `nil`
+    /// for gmail.com (a personal provider) and for addresses without one.
+    ///
+    /// - Parameter email: The address.
+    /// - Returns: The domain, or `nil`.
+    func logoDomain(email: String) -> String? {
+        guard let at = email.lastIndex(of: "@") else {
+            return nil
+        }
+        let domain: String = String(email[email.index(after: at)...]).lowercased()
+        return domain.isEmpty || domain == "gmail.com" ? nil : domain
+    }
+
+    /// See `MailService.senderLogo(domain:)`.
+    ///
+    /// - Parameter domain: The domain.
+    /// - Returns: What `setCachedLogo` set, else nothing cached and a lookup due.
+    func senderLogo(domain: String) throws -> SenderLogoState {
+        record("senderLogo") { cachedLogos[domain] ?? SenderLogoState(logo: nil, needsFetch: true) }
+    }
+
+    /// See `MailService.fetchSenderLogo(domain:skipBimi:)`; records the call.
+    ///
+    /// - Parameters:
+    ///   - domain: The domain.
+    ///   - skipBimi: Whether BIMI is skipped.
+    /// - Returns: What `setFoundLogo` set for that pair, else `nil`.
+    func fetchSenderLogo(domain: String, skipBimi: Bool) throws -> SenderLogo? {
+        record("fetchSenderLogo") {
+            logoFetches.append((domain, skipBimi))
+            return foundLogos[domain]?[skipBimi]
+        }
+    }
+
+    /// See `MailService.refreshTrackerList()`; records the call.
+    ///
+    /// - Returns: The next outcome scripted with `setTrackerListRefreshes`,
+    ///   repeating the last one; not configured when none is scripted.
+    func refreshTrackerList() -> TrackerListRefresh {
+        record("refreshTrackerList") {
+            trackerListRefreshes.count > 1
+                ? trackerListRefreshes.removeFirst() : (trackerListRefreshes.first ?? .notConfigured)
+        }
+    }
+
+    /// See `MailService.embedStep(maxMessages:)`: takes up to `maxMessages`
+    /// off the scripted backlog, nothing while yielding is scripted.
+    ///
+    /// - Parameter maxMessages: The most messages to index.
+    /// - Returns: What was indexed and what is left.
+    /// - Throws: The error set with `setEmbedError`.
+    func embedStep(maxMessages: UInt32) throws -> EmbedProgress {
+        try recordThrowing("embedStep") {
+            embedStepSizes.append(maxMessages)
+            if let embedError {
+                throw embedError
+            }
+            let embedded: UInt64 = embedYields ? 0 : min(UInt64(maxMessages), meaningBacklog.remaining)
+            meaningBacklog.remaining -= embedded
+            return EmbedProgress(embedded: embedded, remaining: meaningBacklog.remaining, indexed: meaningBacklog.indexed)
+        }
+    }
+
+    /// Script the backlog `embedStep` works through.
+    ///
+    /// - Parameters:
+    ///   - remaining: Messages waiting to be indexed for meaning.
+    ///   - indexed: Messages in the search index.
+    func setMeaningBacklog(remaining: UInt64, indexed: UInt64) {
+        locked { meaningBacklog = (remaining, indexed) }
+    }
+
+    /// Make `embedStep` index nothing (a search goes first), or work again.
+    ///
+    /// - Parameter yields: Whether steps index nothing.
+    func setEmbedYields(_ yields: Bool) {
+        locked { embedYields = yields }
+    }
+
+    /// Make `embedStep` throw, or succeed again.
+    ///
+    /// - Parameter error: The error, or `nil`.
+    func setEmbedError(_ error: Error?) {
+        locked { embedError = error }
+    }
+
+    /// The `maxMessages` of each `embedStep` call so far.
+    var embedSteps: [UInt32] {
+        locked { embedStepSizes }
+    }
+
+    /// Messages still waiting in the scripted backlog.
+    var meaningRemaining: UInt64 {
+        locked { meaningBacklog.remaining }
+    }
+
+    /// See `MailService.trackerListInfo()`.
+    ///
+    /// - Returns: A bundled list of 20 trackers, never checked.
+    func trackerListInfo() throws -> TrackerListInfo {
+        record("trackerListInfo") {
+            TrackerListInfo(
+                entries: 20, patterns: 79, revision: 2_026_120_100, source: .bundled, updatedAt: 1_796_083_200,
+                checkedAt: nil, lastFailure: nil)
+        }
+    }
+
+    /// Script what `refreshTrackerList()` returns, in turn.
+    ///
+    /// - Parameter outcomes: The outcomes; the last one repeats.
+    func setTrackerListRefreshes(_ outcomes: [TrackerListRefresh]) {
+        locked { trackerListRefreshes = outcomes }
+    }
+
+    /// See `MailService.storeSenderLogo(domain:mime:bytes:)`: caches it as fresh.
+    ///
+    /// - Parameters:
+    ///   - domain: The domain.
+    ///   - mime: The image type.
+    ///   - bytes: The image.
+    func storeSenderLogo(domain: String, mime: String, bytes: Data) throws {
+        record("storeSenderLogo") {
+            let source: SenderLogoSource = mime == "image/svg+xml" ? .bimi : .favicon
+            cachedLogos[domain] = SenderLogoState(
+                logo: SenderLogo(domain: domain, mime: mime, bytes: bytes, source: source), needsFetch: false)
+        }
+    }
+
+    /// Script what `senderLogo(domain:)` answers for a domain.
+    ///
+    /// - Parameters:
+    ///   - state: The cached state.
+    ///   - domain: The domain.
+    func setCachedLogo(_ state: SenderLogoState, for domain: String) {
+        locked { cachedLogos[domain] = state }
+    }
+
+    /// Script what a network lookup finds for a domain.
+    ///
+    /// - Parameters:
+    ///   - logo: The logo, or `nil` for none.
+    ///   - domain: The domain.
+    ///   - skipBimi: For lookups with or without BIMI.
+    func setFoundLogo(_ logo: SenderLogo?, for domain: String, skipBimi: Bool = false) {
+        locked { foundLogos[domain, default: [:]][skipBimi] = logo }
+    }
+
+    /// The `fetchSenderLogo` calls so far.
+    var senderLogoFetches: [(domain: String, skipBimi: Bool)] {
+        locked { logoFetches }
+    }
+
+    /// See `MailService.accountServers(accountId:)`.
+    ///
+    /// - Parameter accountId: The account.
+    /// - Returns: The servers set with `setAccountServers`, else `nil`.
+    func accountServers(accountId: Int64) throws -> ServerInfo? {
+        record("accountServers") { servers[accountId] }
+    }
+
+    /// Set the servers `accountServers` returns for an account.
+    ///
+    /// - Parameters:
+    ///   - info: The servers.
+    ///   - accountID: The account.
+    func setAccountServers(_ info: ServerInfo, for accountID: Int64) {
+        locked { servers[accountID] = info }
+    }
+
+    /// Set what `storageStats` returns.
+    ///
+    /// - Parameter stats: The statistics.
+    func setStorageStats(_ stats: StorageStats) {
+        locked { self.stats = stats }
+    }
+
+    /// Set the summary the next `sync` of an account returns.
+    ///
+    /// - Parameters:
+    ///   - summary: The summary.
+    ///   - accountID: The account.
+    func setSyncSummary(_ summary: SyncSummary, for accountID: Int64) {
+        locked { syncSummaries[accountID] = summary }
+    }
+
+    /// See `MailService.latestMessageId()`.
+    ///
+    /// - Returns: The highest id stored (ids are given in storage order by the tests).
+    func latestMessageId() throws -> UInt64 {
+        record("latestMessageId") { messagesByID.keys.max() ?? 0 }
+    }
+
+    /// See `MailService.inboxMessagesAfter(accountId:afterMessageId:limit:)`.
+    ///
+    /// - Returns: The account's inbox rows with a higher id, highest first.
+    func inboxMessagesAfter(accountId: Int64, afterMessageId: UInt64, limit: UInt32) throws -> [MessageRow] {
+        record("inboxMessagesAfter") {
+            let inboxes: [Int64] = (mailboxList[accountId] ?? []).filter { $0.kind == .inbox }.map(\.id)
+            let ids: [UInt64] = inboxes.flatMap { contents[$0] ?? [] }.filter { $0 > afterMessageId }.sorted(by: >)
+            return ids.prefix(Int(limit)).compactMap { id in row(id: id, in: mailboxContaining(id)) }
+        }
+    }
+
+    /// See `MailService.stopPush(accountId:)`.
+    func stopPush(accountId: Int64) {
+        record("stopPush") { _ = pushing.remove(accountId) }
+    }
+
+    /// See `MailService.refreshPush(accountId:)`.
+    func refreshPush(accountId: Int64) -> Bool {
+        record("refreshPush") {
+            refreshedPushes.append(accountId)
+            return pushing.contains(accountId)
+        }
+    }
+
+    // MARK: Helpers
+
+    /// One row per thread, in list order: the first (newest) message of each
+    /// thread, with the thread's count, any-unread and any-starred. Caller holds the lock.
+    ///
+    /// - Parameters:
+    ///   - ids: Message ids in list order.
+    ///   - mailbox: The mailbox each row names.
+    /// - Returns: The rows.
+    private func conversationRows(_ ids: [UInt64], mailbox: (UInt64) -> Int64?) -> [MessageRow] {
+        var order: [Int64] = []
+        var groups: [Int64: [MessageRow]] = [:]
+        for id in ids {
+            guard let message = messagesByID[id] else { continue }
+            if groups[message.threadId] == nil {
+                order.append(message.threadId)
+            }
+            groups[message.threadId, default: []].append(message)
+        }
+        return order.compactMap { thread in
+            guard let members = groups[thread], var head = members.first else { return nil }
+            head.mailboxId = mailbox(head.id)
+            head.threadCount = UInt32(members.count)
+            head.isRead = members.allSatisfy(\.isRead)
+            head.isStarred = members.contains(where: \.isStarred)
+            return head
+        }
+    }
+
+    /// The messages of a thread in a mailbox. Caller holds the lock.
+    ///
+    /// - Parameters:
+    ///   - mailboxId: The mailbox.
+    ///   - threadId: The thread.
+    /// - Returns: The message ids.
+    private func threadIDs(in mailboxId: Int64, threadId: Int64) -> [UInt64] {
+        (contents[mailboxId] ?? []).filter { messagesByID[$0]?.threadId == threadId }
+    }
+
+    /// Move a thread's messages out of a mailbox. Caller holds the lock.
+    ///
+    /// - Parameters:
+    ///   - mailboxId: The mailbox.
+    ///   - threadId: The thread.
+    /// - Returns: One action id per message.
+    /// - Throws: When a message is missing.
+    private func moveThread(mailboxId: Int64, threadId: Int64) throws -> [Int64] {
+        try threadIDs(in: mailboxId, threadId: threadId).map { try moveOut(mailboxId: mailboxId, messageId: $0) }
+    }
+
+    /// The message ids a smart mailbox gathers. Caller holds the lock.
+    ///
+    /// - Parameter kind: The smart mailbox.
+    /// - Returns: The ids, in mailbox order.
+    private func smartIDs(_ kind: SmartMailbox) -> [UInt64] {
+        let all: [MailboxInfo] = mailboxList.values.flatMap { $0 }.sorted { $0.id < $1.id }
+        func ids(_ kinds: Set<MailboxKind>) -> [UInt64] {
+            all.filter { kinds.contains($0.kind) }.flatMap { contents[$0.id] ?? [] }
+        }
+        switch kind {
+        case .allInboxes: return ids([.inbox])
+        case .starred: return all.flatMap { contents[$0.id] ?? [] }.filter { messagesByID[$0]?.isStarred == true }
+        case .drafts: return ids([.drafts])
+        case .sent: return ids([.sent])
+        case .archive: return ids([.archive, .all])
+        case .spam: return ids([.junk])
+        case .trash: return ids([.trash])
+        }
+    }
+
+    /// The first mailbox holding a message. Caller holds the lock.
+    ///
+    /// - Parameter id: The message.
+    /// - Returns: The mailbox id, or `nil`.
+    private func mailboxContaining(_ id: UInt64) -> Int64? {
+        contents.keys.sorted().first { contents[$0]?.contains(id) == true }
+    }
+
+    /// A message row naming its mailbox. Caller holds the lock.
+    ///
+    /// - Parameters:
+    ///   - id: The message.
+    ///   - mailbox: The mailbox to name.
+    /// - Returns: The row, or `nil` when unknown.
+    private func row(id: UInt64, in mailbox: Int64?) -> MessageRow? {
+        guard var row = messagesByID[id] else {
+            return nil
+        }
+        row.mailboxId = mailbox
+        return row
+    }
+
+    /// Run `body` under the lock.
+    ///
+    /// - Parameter body: The work.
+    /// - Returns: What `body` returned.
+    private func locked<T>(_ body: () throws -> T) rethrows -> T {
+        lock.lock()
+        defer { lock.unlock() }
+        return try body()
+    }
+
+    /// Record a call, then run it under the lock.
+    ///
+    /// - Parameters:
+    ///   - name: The call name.
+    ///   - body: The work.
+    /// - Returns: What `body` returned.
+    private func record<T>(_ name: String, _ body: () -> T) -> T {
+        locked {
+            callLog.append(name)
+            if Thread.isMainThread {
+                mainThreadCalls += 1
+            }
+            return body()
+        }
+    }
+
+    /// Record a throwing call, then run it under the lock.
+    ///
+    /// - Parameters:
+    ///   - name: The call name.
+    ///   - body: The work.
+    /// - Returns: What `body` returned.
+    /// - Throws: What `body` threw.
+    private func recordThrowing<T>(_ name: String, _ body: () throws -> T) throws -> T {
+        try locked {
+            callLog.append(name)
+            if Thread.isMainThread {
+                mainThreadCalls += 1
+            }
+            return try body()
+        }
+    }
+
+    /// Change a flag and register its undo. Caller holds the lock.
+    ///
+    /// - Parameters:
+    ///   - id: The message.
+    ///   - change: The change.
+    ///   - read: Reads the flag, to detect no-ops and to restore.
+    /// - Returns: The action id, or `nil` when nothing changed.
+    private func changeFlag(_ id: UInt64, _ change: (inout MessageRow) -> Void, read: (MessageRow) -> Bool) -> Int64? {
+        guard var row = messagesByID[id] else {
+            return nil
+        }
+        let before: MessageRow = row
+        change(&row)
+        guard read(row) != read(before) else {
+            return nil
+        }
+        messagesByID[id] = row
+        let actionID: Int64 = nextActionID
+        nextActionID += 1
+        undoActions[actionID] = { [unowned self] in messagesByID[id] = before }
+        return actionID
+    }
+
+    /// Take a message out of a mailbox and register its undo. Caller holds the lock.
+    ///
+    /// - Parameters:
+    ///   - mailboxId: The mailbox.
+    ///   - messageId: The message.
+    /// - Returns: The action id.
+    /// - Throws: `RimuError.NotFound` when the message is not there.
+    private func moveOut(mailboxId: Int64, messageId: UInt64) throws -> Int64 {
+        guard let index = contents[mailboxId]?.firstIndex(of: messageId) else {
+            throw RimuError.NotFound(message: "message \(messageId) not in mailbox \(mailboxId)")
+        }
+        contents[mailboxId]?.remove(at: index)
+        let actionID: Int64 = nextActionID
+        nextActionID += 1
+        undoActions[actionID] = { [unowned self] in contents[mailboxId]?.insert(messageId, at: index) }
+        return actionID
+    }
+
+    /// Slice a window out of an id list.
+    ///
+    /// - Parameters:
+    ///   - ids: All ids.
+    ///   - offset: Ids to skip.
+    ///   - limit: Ids to return at most.
+    /// - Returns: The window.
+    private static func window<T>(_ ids: [T], offset: UInt32, limit: UInt32) -> [T] {
+        let start: Int = min(Int(offset), ids.count)
+        let end: Int = min(start + Int(limit), ids.count)
+        return Array(ids[start..<end])
+    }
+
+    /// The undo-send delay each `send` was queued with, in order.
+    var sentUndoSeconds: [UInt32] {
+        locked { sentUndoSecondsLog }
+    }
+
+    // MARK: System search (Spotlight)
+
+    /// A message for the system search feed.
+    ///
+    /// - Parameter id: The message id.
+    /// - Returns: The message, with text that names the id.
+    static func systemSearchMessage(_ id: UInt64) -> SystemSearchMessage {
+        SystemSearchMessage(
+            id: id, threadId: Int64(id), account: "me@example.com", date: 1_700_000_000 - Int64(id),
+            subject: "Subject \(id)", from: [Person(name: "Sender \(id)", email: "sender\(id)@example.com")],
+            recipients: [Person(name: nil, email: "me@example.com")], preview: "Preview \(id)", text: "Body \(id)")
+    }
+
+    /// Set the messages the feed hands out, the token and what is already listed.
+    ///
+    /// - Parameters:
+    ///   - ids: Every message, newest first.
+    ///   - listed: The ones the index already has.
+    ///   - token: The stored token.
+    func setSystemSearch(ids: [UInt64], listed: Set<UInt64> = [], token: String? = nil) {
+        locked {
+            systemSearchMessages = ids.map(Self.systemSearchMessage)
+            systemSearchListedIDs = listed
+            systemSearchTokenValue = token
+        }
+    }
+
+    /// Note messages for removal from the index and take them out of the feed.
+    ///
+    /// - Parameter ids: The messages.
+    func removeFromSystemSearch(_ ids: [UInt64]) {
+        locked {
+            systemSearchRemovedIDs += ids
+            systemSearchListedIDs.subtract(ids)
+            systemSearchMessages.removeAll { ids.contains($0.id) }
+        }
+    }
+
+    /// Make the next `systemSearchBatch` throw.
+    ///
+    /// - Parameter error: The error.
+    func failNextSystemSearchBatch(_ error: Error) {
+        locked { systemSearchBatchError = error }
+    }
+
+    /// The ids the index took in, sorted.
+    var systemSearchListed: [UInt64] {
+        locked { systemSearchListedIDs.sorted() }
+    }
+
+    /// The ids still noted for removal.
+    var systemSearchPendingRemovals: [UInt64] {
+        locked { systemSearchRemovedIDs }
+    }
+
+    /// See `MailService.messageRow(messageId:)`.
+    ///
+    /// - Returns: The row naming its mailbox, or `nil` when unknown.
+    func messageRow(messageId: UInt64) throws -> MessageRow? {
+        record("messageRow") {
+            mailboxContaining(messageId).flatMap { row(id: messageId, in: $0) }
+        }
+    }
+
+    /// See `MailService.systemSearchToken()`.
+    ///
+    /// - Returns: The token.
+    func systemSearchToken() throws -> String? {
+        record("systemSearchToken") { systemSearchTokenValue }
+    }
+
+    /// See `MailService.resetSystemSearch(token:)`.
+    ///
+    /// - Parameter token: The new token.
+    func resetSystemSearch(token: String?) throws {
+        record("resetSystemSearch") {
+            systemSearchTokenValue = token
+            systemSearchListedIDs = []
+            systemSearchRemovedIDs = []
+        }
+    }
+
+    /// See `MailService.systemSearchBatch(limit:)`.
+    ///
+    /// - Returns: The first unlisted messages.
+    func systemSearchBatch(limit: UInt32) throws -> [SystemSearchMessage] {
+        try recordThrowing("systemSearchBatch") {
+            if let error = systemSearchBatchError {
+                systemSearchBatchError = nil
+                throw error
+            }
+            return Array(systemSearchMessages.filter { !systemSearchListedIDs.contains($0.id) }.prefix(Int(limit)))
+        }
+    }
+
+    /// See `MailService.markSystemSearchListed(messageIds:)`.
+    ///
+    /// - Parameter messageIds: The listed messages.
+    func markSystemSearchListed(messageIds: [UInt64]) throws {
+        record("markSystemSearchListed") { systemSearchListedIDs.formUnion(messageIds) }
+    }
+
+    /// See `MailService.systemSearchRemoved(limit:)`.
+    ///
+    /// - Returns: The first ids noted for removal.
+    func systemSearchRemoved(limit: UInt32) throws -> [UInt64] {
+        record("systemSearchRemoved") { Array(systemSearchRemovedIDs.prefix(Int(limit))) }
+    }
+
+    /// See `MailService.forgetSystemSearchRemoved(messageIds:)`.
+    ///
+    /// - Parameter messageIds: The dropped messages.
+    func forgetSystemSearchRemoved(messageIds: [UInt64]) throws {
+        record("forgetSystemSearchRemoved") { systemSearchRemovedIDs.removeAll { messageIds.contains($0) } }
+    }
+}

@@ -1,0 +1,851 @@
+//! End-to-end tests: ingest raw mail, index it, search it.
+
+use std::time::Duration;
+
+use rimu_core::{Core, CoreError, RemoteState, DEFAULT_UNDO_WINDOW};
+use rimu_store::{Flags, Location, MailboxId, MailboxRole};
+
+/// Build a small raw message.
+fn raw(id: &str, from: &str, subject: &str, body: &str) -> Vec<u8> {
+    format!(
+        "Message-ID: <{id}>\r\nFrom: {from}\r\nTo: me@example.com\r\nSubject: {subject}\r\n\
+         Date: Mon, 16 Nov 2026 10:00:00 +0000\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n{body}\r\n"
+    )
+    .into_bytes()
+}
+
+/// Build a location with the given flags.
+fn at(mailbox: MailboxId, uid: u32, flags: Flags) -> Location {
+    Location { mailbox, uid, flags, modseq: None }
+}
+
+/// A core with an inbox, an archive and a trash, holding four messages.
+fn fixture() -> (tempfile::TempDir, Core, MailboxId, MailboxId, MailboxId) {
+    let dir = tempfile::tempdir().unwrap();
+    let core = Core::open(dir.path()).unwrap();
+    let account = core.store().add_account("me@example.com", "Me").unwrap();
+    let inbox = core.store().upsert_mailbox(account, "INBOX", Some(MailboxRole::Inbox)).unwrap();
+    let archive = core.store().upsert_mailbox(account, "Archive", Some(MailboxRole::Archive)).unwrap();
+    let trash = core.store().upsert_mailbox(account, "Deleted Items", Some(MailboxRole::Trash)).unwrap();
+
+    let anna = "Anna <anna@example.com>";
+    core.ingest(&at(inbox, 1, Flags::default()), &raw("1@x", anna, "Invoice for November", "Please pay the invoice."))
+        .unwrap();
+    core.ingest(&at(archive, 1, Flags::SEEN), &raw("2@x", anna, "Old invoice", "The invoice from last year.")).unwrap();
+    core.ingest(&at(trash, 1, Flags::SEEN), &raw("3@x", "spam@example.com", "Invoice scam", "Fake invoice.")).unwrap();
+    core.ingest(&at(inbox, 2, Flags::SEEN.with(Flags::FLAGGED)), &raw("4@x", "bob@example.com", "Lunch", "Pizza?"))
+        .unwrap();
+    while core.index_pending(2).unwrap() > 0 {}
+    (dir, core, inbox, archive, trash)
+}
+
+/// Subjects of a search, in result order.
+fn subjects(core: &Core, query: &str) -> Vec<String> {
+    core.search(query, 10, 0).unwrap().rows.into_iter().map(|row| row.summary.subject).collect()
+}
+
+/// Subjects of a search, sorted, for order-independent comparison.
+fn subject_set(core: &Core, query: &str) -> Vec<String> {
+    let mut found = subjects(core, query);
+    found.sort();
+    found
+}
+
+#[test]
+fn search_finds_typos_and_hides_trash_by_default() {
+    let (_dir, core, ..) = fixture();
+    assert_eq!(subject_set(&core, "invoce"), vec!["Invoice for November", "Old invoice"]);
+    assert_eq!(subject_set(&core, "invoice in:all").len(), 3);
+    assert_eq!(subjects(&core, "invoice in:trash"), vec!["Invoice scam"]);
+    let page = core.search("invoice", 10, 0).unwrap();
+    assert_eq!(page.total, 2);
+    assert!(page.rows[0].snippet.iter().any(|f| f.hl), "snippet highlights the match");
+}
+
+#[test]
+fn folder_and_flag_filters_use_the_store() {
+    let (_dir, core, inbox, ..) = fixture();
+    assert_eq!(subjects(&core, "invoice in:inbox"), vec!["Invoice for November"]);
+    assert_eq!(subjects(&core, "invoice -in:inbox"), vec!["Old invoice"]);
+    assert_eq!(subjects(&core, "is:unread"), vec!["Invoice for November"]);
+    assert_eq!(subjects(&core, "is:starred"), vec!["Lunch"]);
+    assert_eq!(subject_set(&core, "is:read"), vec!["Lunch", "Old invoice"]);
+    assert_eq!(subjects(&core, "from:anna is:read"), vec!["Old invoice"]);
+
+    // Reading a message changes results without touching the index.
+    core.store().set_flags(inbox, 1, Flags::SEEN, None).unwrap();
+    assert!(subjects(&core, "is:unread").is_empty());
+}
+
+#[test]
+fn moved_mail_is_found_in_its_new_folder_and_deleted_mail_is_gone() {
+    let (_dir, core, inbox, archive, _) = fixture();
+    // Move message 1 from the inbox to the archive; delete message 4.
+    core.store().remove_copy(inbox, 1).unwrap();
+    core.ingest(
+        &at(archive, 2, Flags::SEEN),
+        &raw("1@x", "Anna <anna@example.com>", "Invoice for November", "Please pay the invoice."),
+    )
+    .unwrap();
+    core.store().remove_copy(inbox, 2).unwrap();
+    assert_eq!(core.purge_deleted().unwrap().len(), 1);
+    assert_eq!(core.index_pending(10).unwrap(), 0, "a move re-indexes nothing");
+
+    assert!(subjects(&core, "invoice in:inbox").is_empty());
+    assert_eq!(subject_set(&core, "invoice in:archive"), vec!["Invoice for November", "Old invoice"]);
+    assert!(subjects(&core, "pizza").is_empty());
+}
+
+#[test]
+fn a_lost_index_is_rebuilt_from_the_store() {
+    let (dir, core, ..) = fixture();
+    drop(core);
+    std::fs::remove_dir_all(dir.path().join("index")).unwrap();
+    let core = Core::open(dir.path()).unwrap();
+    assert!(subjects(&core, "invoice").is_empty());
+    assert_eq!(core.index_pending(100).unwrap(), 4);
+    assert_eq!(subject_set(&core, "invoice").len(), 2);
+}
+
+#[test]
+fn garbage_is_rejected() {
+    let (_dir, core, inbox, ..) = fixture();
+    assert!(matches!(core.ingest(&at(inbox, 9, Flags::default()), b""), Err(CoreError::NotAMessage)));
+}
+
+#[test]
+fn actions_update_lists_and_search_at_once_and_can_be_undone() {
+    let (_dir, core, inbox, archive, trash) = fixture();
+    let invoice = core
+        .store()
+        .list_mailbox(inbox, 0, 10)
+        .unwrap()
+        .into_iter()
+        .find(|m| m.subject.starts_with("Invoice"))
+        .unwrap();
+
+    let read =
+        core.set_flags(inbox, invoice.doc_id, Flags::SEEN, Flags::default(), DEFAULT_UNDO_WINDOW).unwrap().unwrap();
+    assert!(subjects(&core, "is:unread").is_empty());
+    assert!(core.undo(read).unwrap());
+    assert_eq!(subjects(&core, "is:unread"), vec!["Invoice for November"]);
+
+    let archived = core.move_to_role(inbox, invoice.doc_id, MailboxRole::Archive, Duration::ZERO).unwrap();
+    assert_eq!(subject_set(&core, "invoice in:archive").len(), 2);
+    assert!(subjects(&core, "invoice in:inbox").is_empty());
+    assert!(core.undo(archived).unwrap());
+    assert!(!core.undo(archived).unwrap());
+
+    core.move_to(inbox, invoice.doc_id, trash, Duration::ZERO).unwrap();
+    assert_eq!(subjects(&core, "invoice"), vec!["Old invoice"], "deleted mail leaves default search");
+    assert_eq!(core.store().list_mailbox(archive, 0, 10).unwrap().len(), 1);
+}
+
+#[test]
+fn a_missing_role_is_reported() {
+    let (_dir, core, inbox, ..) = fixture();
+    let err = core.move_to_role(inbox, 1, MailboxRole::Junk, Duration::ZERO);
+    assert!(matches!(err, Err(CoreError::NoSuchRole("junk"))), "{err:?}");
+}
+
+#[test]
+fn a_reply_is_queued_as_markdown_plus_html_with_threading_headers() {
+    use rimu_model::Address;
+    let (_dir, core, inbox, ..) = fixture();
+    let account = core.store().accounts().unwrap()[0].id;
+    let original = core.store().list_mailbox(inbox, 0, 10).unwrap().into_iter().find(|m| m.subject == "Lunch").unwrap();
+    let draft = rimu_core::Draft {
+        account,
+        from: None,
+        to: vec![Address { name: Some("Bob".into()), email: Some("bob@example.com".into()) }],
+        cc: Vec::new(),
+        bcc: vec![Address { name: None, email: Some("boss@example.com".into()) }],
+        subject: "Re: Lunch".into(),
+        markdown: "Yes, **pizza**.".into(),
+        in_reply_to: Some(original.doc_id),
+        forward_of: None,
+        quoted: None,
+        attachments: Vec::new(),
+    };
+    let id = core.send(&draft, DEFAULT_UNDO_WINDOW).unwrap();
+
+    let item = &core.store().outbox(account).unwrap()[0];
+    assert_eq!((item.id, item.mail_from.as_str()), (id, "me@example.com"));
+    assert_eq!(item.rcpt_to, vec!["bob@example.com", "boss@example.com"]);
+    let raw = String::from_utf8(core.store().outgoing_raw(id).unwrap()).unwrap();
+    assert!(raw.contains("In-Reply-To: <4@x>") && raw.contains("References: <4@x>"), "{raw}");
+    assert!(raw.contains("Yes, **pizza**.") && raw.contains("<strong>pizza</strong>"), "{raw}");
+    assert!(!raw.contains("boss@example.com"));
+
+    assert!(core.cancel_send(id).unwrap());
+    assert!(core.store().outbox(account).unwrap().is_empty());
+
+    let nobody = rimu_core::Draft { to: Vec::new(), bcc: Vec::new(), ..draft };
+    assert!(matches!(core.send(&nobody, DEFAULT_UNDO_WINDOW), Err(CoreError::NoRecipients)));
+}
+
+#[test]
+fn an_inline_image_is_referenced_from_the_html_and_carried_in_the_message() {
+    use rimu_core::OutgoingAttachment;
+    use rimu_model::Address;
+    let (_dir, core, ..) = fixture();
+    let account = core.store().accounts().unwrap()[0].id;
+    let draft = rimu_core::Draft {
+        account,
+        from: None,
+        to: vec![Address { name: None, email: Some("bob@example.com".into()) }],
+        cc: Vec::new(),
+        bcc: Vec::new(),
+        subject: "Chart".into(),
+        markdown: "Look:\n\n![Sales](cid:chart1)".into(),
+        in_reply_to: None,
+        forward_of: None,
+        quoted: None,
+        attachments: vec![OutgoingAttachment {
+            filename: "chart.png".into(),
+            mime: "image/png".into(),
+            data: vec![0x89, b'P', b'N', b'G'],
+            inline_cid: Some("chart1".into()),
+        }],
+    };
+    let id = core.send(&draft, Duration::ZERO).unwrap();
+    let raw = String::from_utf8_lossy(&core.store().outgoing_raw(id).unwrap()).into_owned();
+    assert!(raw.contains("multipart/related"), "{raw}");
+    assert!(raw.contains("src=\"cid:chart1\""), "the HTML part points at the image: {raw}");
+    assert!(raw.contains("![Sales](cid:chart1)"), "the text part keeps the Markdown: {raw}");
+    assert!(raw.contains("Content-ID: <chart1>"), "{raw}");
+}
+
+#[test]
+fn semantic_search_finds_what_keywords_miss_and_respects_folders() {
+    use rimu_embed::{Embedder, HashEmbedder};
+    let dir = tempfile::tempdir().unwrap();
+    let embedder: Box<dyn Embedder> = Box::new(HashEmbedder::new(64));
+    let core = Core::open_with_embedder(dir.path(), embedder).unwrap();
+    let account = core.store().add_account("me@example.com", "Me").unwrap();
+    let inbox = core.store().upsert_mailbox(account, "INBOX", Some(MailboxRole::Inbox)).unwrap();
+    let trash = core.store().upsert_mailbox(account, "Trash", Some(MailboxRole::Trash)).unwrap();
+    let body = "your itinerary for the flight to Oslo departs at noon";
+    core.ingest(&at(inbox, 1, Flags::default()), &raw("1@x", "a@x.io", "Trip", body)).unwrap();
+    core.ingest(&at(trash, 1, Flags::default()), &raw("2@x", "a@x.io", "Trip copy", &format!("{body} again"))).unwrap();
+    core.ingest(&at(inbox, 2, Flags::default()), &raw("3@x", "a@x.io", "Lunch", "pizza on friday")).unwrap();
+    while core.index_pending(10).unwrap() > 0 {}
+
+    // The hash embedder scores shared words, so a query sharing most words
+    // with the body ranks first even though the keyword query alone (all
+    // words required) would not match.
+    let query = "itinerary flight Oslo noon departs zzzunknownword";
+    assert!(subjects(&core, query).is_empty(), "no vectors yet, and keywords alone do not match");
+    assert_eq!(core.embed_pending(None).unwrap(), 3);
+    assert_eq!(core.embed_pending(None).unwrap(), 0);
+    assert_eq!(subjects(&core, query).first().map(String::as_str), Some("Trip"));
+    assert!(!subjects(&core, query).contains(&"Trip copy".to_string()), "Trash stays hidden from semantic hits");
+    assert!(subjects(&core, &format!("{query} in:trash")).contains(&"Trip copy".to_string()));
+
+    // Deleting a message removes its vector.
+    core.store().remove_copy(inbox, 1).unwrap();
+    assert_eq!(core.purge_deleted().unwrap().len(), 1);
+    assert!(!subjects(&core, query).contains(&"Trip".to_string()));
+}
+
+/// Background embedding runs in steps that report the backlog; without
+/// semantic search a step does nothing.
+#[test]
+fn embedding_steps_report_what_is_left() {
+    use rimu_embed::{Embedder, HashEmbedder};
+    let dir = tempfile::tempdir().unwrap();
+    let embedder: Box<dyn Embedder> = Box::new(HashEmbedder::new(64));
+    let core = Core::open_with_embedder(dir.path(), embedder).unwrap();
+    let account = core.store().add_account("me@example.com", "Me").unwrap();
+    let inbox = core.store().upsert_mailbox(account, "INBOX", Some(MailboxRole::Inbox)).unwrap();
+    for uid in 1..=3 {
+        let body = format!("note number {uid}");
+        core.ingest(&at(inbox, uid, Flags::default()), &raw(&format!("{uid}@x"), "a@x.io", "Note", &body)).unwrap();
+    }
+    assert_eq!(core.embed_step(2).unwrap(), rimu_core::EmbedStep { embedded: 0, remaining: 0, indexed: 0 });
+    while core.index_pending(10).unwrap() > 0 {}
+
+    assert_eq!(core.embed_step(2).unwrap(), rimu_core::EmbedStep { embedded: 2, remaining: 1, indexed: 3 });
+    assert_eq!(core.embed_step(2).unwrap(), rimu_core::EmbedStep { embedded: 1, remaining: 0, indexed: 3 });
+    assert_eq!(core.embed_step(2).unwrap(), rimu_core::EmbedStep { embedded: 0, remaining: 0, indexed: 3 });
+
+    drop(core);
+    let plain = Core::open(dir.path()).unwrap();
+    assert_eq!(plain.embed_step(2).unwrap(), rimu_core::EmbedStep { embedded: 0, remaining: 0, indexed: 0 });
+}
+
+#[test]
+fn messages_render_as_safe_documents() {
+    let (_dir, core, inbox, ..) = fixture();
+    let html_mail = b"Message-ID: <h@x>\r\nSubject: News\r\nContent-Type: text/html; charset=utf-8\r\n\r\n\
+<p onclick=\"evil()\">Hello<script>alert(1)</script> <img src=\"https://tracker.example/p.gif\"> <img src=\"cid:logo\"></p>\r\n";
+    let news = core.ingest(&at(inbox, 50, Flags::default()), html_mail).unwrap();
+
+    let blocked = core.render_message(news.doc_id, false).unwrap();
+    assert!(blocked.has_remote_content);
+    assert!(!blocked.document.contains("<script") && !blocked.document.contains("onclick"), "{}", blocked.document);
+    assert!(blocked.document.contains("rimu-cid:logo"));
+    assert!(blocked.document.contains("img-src data: rimu-cid:\""), "blocking policy: {}", blocked.document);
+    let allowed = core.render_message(news.doc_id, true).unwrap();
+    assert!(allowed.document.contains("https:"), "{}", allowed.document);
+    assert_eq!(blocked.remote, RemoteState::Blocked);
+    assert_eq!(allowed.remote, RemoteState::LoadedOnce);
+
+    let plain = core.store().list_mailbox(inbox, 0, 10).unwrap().into_iter().find(|m| m.subject == "Lunch").unwrap();
+    let text = core.render_message(plain.doc_id, false).unwrap();
+    assert!(text.document.contains("Pizza?") && !text.has_remote_content);
+    assert_eq!(core.inline_image(plain.doc_id, "logo").unwrap(), None);
+}
+
+#[test]
+fn replies_address_the_right_people_and_quote_the_original() {
+    let (_dir, core, inbox, archive, trash) = fixture();
+    let raw =
+        b"Message-ID: <r@x>\r\nFrom: Anna <anna@example.com>\r\nTo: Me <ME@example.com>, Bob <bob@example.com>\r\n\
+Cc: carol@example.com, anna@example.com\r\nSubject: Plan\r\n\r\nLine one\r\n\r\nLine two\r\n";
+    let msg = core.ingest(&at(inbox, 70, Flags::default()), raw).unwrap();
+
+    let single = core.reply_draft(msg.doc_id, false).unwrap();
+    assert_eq!(single.to.iter().map(|a| a.email.clone().unwrap()).collect::<Vec<_>>(), vec!["anna@example.com"]);
+    assert!(single.cc.is_empty());
+    assert_eq!((single.subject.as_str(), single.in_reply_to), ("Re: Plan", Some(msg.doc_id)));
+    assert!(
+        single.markdown.starts_with("\n\nAnna <anna@example.com> wrote:\n\n> Line one\n>\n> Line two\n"),
+        "{:?}",
+        single.markdown
+    );
+
+    let all = core.reply_draft(msg.doc_id, true).unwrap();
+    assert_eq!(
+        all.to.iter().map(|a| a.email.clone().unwrap()).collect::<Vec<_>>(),
+        vec!["anna@example.com", "bob@example.com"]
+    );
+    assert_eq!(
+        all.cc.iter().map(|a| a.email.clone().unwrap()).collect::<Vec<_>>(),
+        vec!["carol@example.com"],
+        "no self, no repeats"
+    );
+
+    let details = core.message_details(msg.doc_id).unwrap();
+    assert_eq!((details.to.len(), details.cc.len(), details.mailbox), (2, 2, Some(inbox)));
+    assert!(core.preview_markdown("**hi**").contains("<strong>hi</strong>"));
+
+    // Without an inbox copy the default mailbox falls back by rank.
+    let archived = core.store().list_mailbox(archive, 0, 10).unwrap()[0].doc_id;
+    assert_eq!(core.default_mailbox(archived).unwrap(), Some(archive));
+    let trashed = core.store().list_mailbox(trash, 0, 10).unwrap()[0].doc_id;
+    assert_eq!(core.default_mailbox(trashed).unwrap(), Some(trash));
+    assert_eq!(core.default_mailbox(9999).unwrap(), None);
+}
+
+#[test]
+fn thread_actions_cover_every_message_of_the_conversation_in_that_mailbox() {
+    let (_dir, core, inbox, archive, _) = fixture();
+    let first = core.ingest(&at(inbox, 80, Flags::default()), &raw("t1@x", "a@x.io", "Topic", "one")).unwrap();
+    let reply = b"Message-ID: <t2@x>\r\nIn-Reply-To: <t1@x>\r\nReferences: <t1@x>\r\nFrom: b@x.io\r\nSubject: Re: Topic\r\n\r\ntwo\r\n";
+    let second = core.ingest(&at(inbox, 81, Flags::default()), reply).unwrap();
+    assert_eq!(first.thread, second.thread);
+    while core.index_pending(10).unwrap() > 0 {}
+
+    let read = core.set_thread_flags(inbox, first.thread, Flags::SEEN, Flags::default(), Duration::ZERO).unwrap();
+    assert_eq!(read.len(), 2);
+    assert!(core
+        .set_thread_flags(inbox, first.thread, Flags::SEEN, Flags::default(), Duration::ZERO)
+        .unwrap()
+        .is_empty());
+
+    let moved = core.move_thread_to_role(inbox, first.thread, MailboxRole::Archive, Duration::ZERO).unwrap();
+    assert_eq!(moved.len(), 2);
+    assert!(core.store().thread_members_in(inbox, first.thread).unwrap().is_empty());
+    assert_eq!(subject_set(&core, "topic in:archive").len(), 2);
+    for action in moved {
+        assert!(core.undo(action).unwrap());
+    }
+    assert_eq!(core.store().thread_members_in(inbox, first.thread).unwrap().len(), 2);
+    assert!(core.store().list_mailbox(archive, 0, 10).unwrap().iter().all(|m| !m.subject.contains("Topic")));
+
+    // Moving to any folder of the account, undone as one.
+    let account = core.store().mailbox(inbox).unwrap().account;
+    let label = core.store().upsert_mailbox(account, "Clients/Acme", None).unwrap();
+    let moved = core.move_thread_to(inbox, first.thread, label, Duration::ZERO).unwrap();
+    assert_eq!(moved.len(), 2);
+    assert_eq!(
+        core.store().thread_members_in(label, first.thread).unwrap().len(),
+        0,
+        "placeholders until the server confirms"
+    );
+    assert!(core.store().thread_members_in(inbox, first.thread).unwrap().is_empty());
+    assert!(core.move_thread_to(inbox, first.thread, inbox, Duration::ZERO).unwrap().is_empty(), "already there");
+    for action in moved {
+        assert!(core.undo(action).unwrap());
+    }
+    assert_eq!(core.store().thread_members_in(inbox, first.thread).unwrap().len(), 2);
+    let other = core.store().add_account("other@example.com", "Other").unwrap();
+    let foreign = core.store().upsert_mailbox(other, "INBOX", Some(MailboxRole::Inbox)).unwrap();
+    assert!(matches!(
+        core.move_thread_to(inbox, first.thread, foreign, Duration::ZERO),
+        Err(CoreError::DifferentAccounts)
+    ));
+}
+
+#[test]
+fn remote_content_follows_the_sender_rule_and_trackers_never_load() {
+    let (_dir, core, inbox, ..) = fixture();
+    let mail = b"Message-ID: <r@x>\r\nFrom: Anna <Anna@Example.com>\r\nSubject: Chart\r\n\
+Content-Type: text/html; charset=utf-8\r\n\r\n\
+<p>Hi</p><img src=\"https://cdn.example/chart.png\"><img src=\"https://t.example/open.gif\" width=\"1\" height=\"1\">\r\n";
+    let doc = core.ingest(&at(inbox, 60, Flags::default()), mail).unwrap().doc_id;
+
+    let blocked = core.render_message(doc, false).unwrap();
+    assert_eq!(blocked.remote, RemoteState::Blocked);
+    assert_eq!((blocked.remote_images, blocked.trackers), (1, 1));
+    assert_eq!(blocked.sender.as_deref(), Some("anna@example.com"));
+    assert!(blocked.document.contains("img-src data: rimu-cid:\""));
+
+    core.set_remote_sender("ANNA@example.com", true).unwrap();
+    let always = core.render_message(doc, false).unwrap();
+    assert_eq!(always.remote, RemoteState::AlwaysForSender);
+    assert!(always.document.contains("img-src data: rimu-cid: https: http:"), "{}", always.document);
+    assert!(always.document.contains("cdn.example/chart.png"));
+    assert!(!always.document.contains("t.example"), "trackers stay out: {}", always.document);
+    assert_eq!(always.trackers, 1);
+
+    core.set_remote_sender("anna@example.com", false).unwrap();
+    assert_eq!(core.render_message(doc, false).unwrap().remote, RemoteState::Blocked);
+    assert_eq!(core.render_message(doc, true).unwrap().remote, RemoteState::LoadedOnce);
+}
+
+#[test]
+fn known_trackers_stay_out_when_remote_content_loads() {
+    let (_dir, core, inbox, ..) = fixture();
+    let mail = b"Message-ID: <k@x>\r\nFrom: News <news@shop.example>\r\nSubject: Sale\r\n\
+Content-Type: text/html; charset=utf-8\r\n\r\n\
+<p>Sale</p><img src=\"https://us5.list-manage.com/track/open.php?u=1\" width=\"600\" height=\"10\">\
+<img src=\"https://t.example/p.gif\" width=\"1\">\r\n";
+    let doc = core.ingest(&at(inbox, 61, Flags::default()), mail).unwrap().doc_id;
+    for load_once in [false, true] {
+        let rendered = core.render_message(doc, load_once).unwrap();
+        assert_eq!((rendered.remote_images, rendered.trackers), (0, 2));
+        assert_eq!(rendered.tracker_names, ["Mailchimp"]);
+        assert_eq!(rendered.blocked_trackers.len(), 2);
+        assert_eq!(rendered.blocked_trackers[1].vendor, None);
+        assert!(!rendered.document.contains("list-manage"), "{}", rendered.document);
+    }
+}
+
+#[test]
+fn a_stored_list_newer_than_the_bundled_one_is_used_after_reopening() {
+    let dir = tempfile::tempdir().unwrap();
+    let bundled = rimu_render::TrackerList::bundled();
+    {
+        let core = Core::open(dir.path()).unwrap();
+        assert_eq!(core.tracker_lists().current().1, rimu_render::ListSource::Bundled);
+        let newer = bundled.revision() + 1;
+        let body =
+            format!("rimu-tracker-list 1\nrevision {newer}\nupdated 2027-01-01\nvendor Acme\nmatch acme.example\n");
+        let list = rimu_store::CachedTrackerList { body, revision: newer, fetched_at: 5 };
+        core.store().store_tracker_list("https://lists.example/t.txt", &list, None, None).unwrap();
+    }
+    let core = Core::open(dir.path()).unwrap();
+    let (list, source) = core.tracker_lists().current();
+    assert_eq!((list.revision(), source), (bundled.revision() + 1, rimu_render::ListSource::Downloaded));
+    assert_eq!(list.vendor_for("https://x.acme.example/o.gif"), Some("Acme"));
+}
+
+#[test]
+fn removing_an_account_deletes_its_mail_and_search_entries() {
+    let (_dir, core, inbox, ..) = fixture();
+    let account = core.store().mailbox(inbox).unwrap().account;
+    let other = core.store().add_account("other@example.com", "Other").unwrap();
+    let other_inbox = core.store().upsert_mailbox(other, "INBOX", Some(MailboxRole::Inbox)).unwrap();
+    let kept = core
+        .ingest(
+            &at(other_inbox, 1, Flags::default()),
+            b"Message-ID: <keep@x>\r\nFrom: a@example.com\r\nSubject: Keepsake\r\n\r\nStays here.\r\n",
+        )
+        .unwrap();
+    while core.index_pending(50).unwrap() > 0 {}
+    assert!(!subjects(&core, "Pizza").is_empty());
+
+    core.store().set_display_name(account, "Renamed").unwrap();
+    assert_eq!(core.store().account(account).unwrap().display_name, "Renamed");
+
+    assert!(core.remove_account(account).unwrap() > 0);
+    assert!(core.store().account(account).is_err());
+    assert!(subjects(&core, "Pizza").is_empty());
+    assert_eq!(subjects(&core, "Keepsake"), vec!["Keepsake".to_string()]);
+    assert!(core.store().raw_message(kept.doc_id).is_ok());
+    assert!(core.remove_account(account).is_err());
+}
+
+#[test]
+fn forwarding_carries_the_text_and_the_attachments() {
+    let (_dir, core, inbox, ..) = fixture();
+    let mail = b"Message-ID: <f@x>\r\nFrom: Anna <anna@example.com>\r\nTo: me@example.com\r\nSubject: Plan\r\n\
+Date: Mon, 16 Nov 2026 10:00:00 +0000\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=\"b\"\r\n\r\n\
+--b\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nSee the notes.\r\n\
+--b\r\nContent-Type: text/plain; name=\"notes.txt\"\r\nContent-Disposition: attachment; filename=\"notes.txt\"\r\n\r\nline one\r\n\
+--b--\r\n";
+    let doc = core.ingest(&at(inbox, 70, Flags::default()), mail).unwrap().doc_id;
+
+    let forward = core.forward_draft(doc).unwrap();
+    assert!(forward.to.is_empty() && forward.cc.is_empty() && forward.in_reply_to.is_none());
+    assert_eq!(forward.subject, "Fwd: Plan");
+    assert_eq!(forward.markdown, "\n\n", "only the lines to type in");
+    let quoted = forward.quoted.clone().expect("a forward carries its original");
+    assert_eq!(
+        quoted.text,
+        "---------- Forwarded message ----------\nFrom: Anna <anna@example.com>\nDate: 16 Nov 2026 10:00 UTC\n\
+         Subject: Plan\nTo: me@example.com\n\nSee the notes.\n"
+    );
+    assert_eq!(
+        quoted.html,
+        "<div>---------- Forwarded message ----------<br>From: Anna &lt;anna@example.com&gt;<br>\
+         Date: 16 Nov 2026 10:00 UTC<br>Subject: Plan<br>To: me@example.com</div><br>\n<!--rimu-original-->\n\
+         <div style=\"white-space:pre-wrap\">See the notes.</div>"
+    );
+    assert_eq!(forward.attachments.len(), 1);
+    assert_eq!(
+        (forward.attachments[0].filename.as_str(), forward.attachments[0].inline_cid.clone()),
+        ("notes.txt", None)
+    );
+    assert!(String::from_utf8_lossy(&forward.attachments[0].data).contains("line one"));
+}
+
+#[test]
+fn a_draft_from_another_client_becomes_an_editable_local_draft() {
+    let (_dir, core, inbox, ..) = fixture();
+    let account = core.store().mailbox(inbox).unwrap().account;
+    let drafts = core.store().upsert_mailbox(account, "Drafts", Some(MailboxRole::Drafts)).unwrap();
+    let mail = b"Message-ID: <foreign-draft@x>\r\nFrom: me@example.com\r\nTo: anna@example.com\r\nCc: bob@example.com\r\n\
+In-Reply-To: <1@x>\r\nSubject: Re: Invoice for November\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nHalf written.\r\n";
+    let doc = core.ingest(&at(drafts, 1, Flags::SEEN), mail).unwrap().doc_id;
+    let answered =
+        core.store().list_mailbox(inbox, 0, 10).unwrap().into_iter().find(|m| m.subject == "Invoice for November");
+
+    let id = core.edit_draft_message(doc).unwrap().expect("a draft");
+    let draft = core.store().draft(id).unwrap();
+    assert_eq!((draft.to, draft.cc), (vec!["anna@example.com".to_string()], vec!["bob@example.com".to_string()]));
+    assert_eq!((draft.subject.as_str(), draft.markdown.trim()), ("Re: Invoice for November", "Half written."));
+    assert_eq!(draft.in_reply_to, answered.map(|m| m.doc_id), "it still answers the stored message");
+    assert_eq!(core.edit_draft_message(doc).unwrap(), Some(id), "asking again gives the same draft");
+    assert_eq!(core.store().drafts().unwrap().len(), 1);
+    assert!(core.store().drafts_to_upload(account).unwrap().is_empty(), "nothing to upload until it is edited");
+    let listed = core.store().list_conversations(rimu_store::Scope::Mailbox(drafts), 0, 10).unwrap();
+    assert!(listed.is_empty(), "the server copy is hidden behind the local draft");
+
+    let lunch = core.store().list_mailbox(inbox, 0, 10).unwrap().into_iter().find(|m| m.subject == "Lunch").unwrap();
+    assert_eq!(core.edit_draft_message(lunch.doc_id).unwrap(), None, "ordinary mail is not a draft");
+}
+
+#[test]
+fn mail_is_sent_from_the_chosen_alias_and_replies_answer_from_the_address_written_to() {
+    use rimu_model::Address;
+    let (_dir, core, inbox, ..) = fixture();
+    let account = core.store().accounts().unwrap()[0].id;
+    core.store().add_sender_address(account, "sales@example.com", "Sales team").unwrap();
+
+    let draft = rimu_core::Draft {
+        account,
+        from: Some("Sales@example.com".into()),
+        to: vec![Address { name: None, email: Some("bob@example.com".into()) }],
+        cc: Vec::new(),
+        bcc: Vec::new(),
+        subject: "Offer".into(),
+        markdown: "Hello.".into(),
+        in_reply_to: None,
+        forward_of: None,
+        quoted: None,
+        attachments: Vec::new(),
+    };
+    let id = core.send(&draft, DEFAULT_UNDO_WINDOW).unwrap();
+    assert_eq!(core.store().outbox(account).unwrap()[0].mail_from, "sales@example.com");
+    let raw = String::from_utf8(core.store().outgoing_raw(id).unwrap()).unwrap();
+    assert!(
+        raw.contains("From: \"Sales team\" <sales@example.com>")
+            || raw.contains("From: Sales team <sales@example.com>"),
+        "{raw}"
+    );
+
+    // Mail written to the alias is answered from the alias, and reply-all leaves both own addresses out.
+    let mail =
+        b"Message-ID: <al@x>\r\nFrom: Anna <anna@example.com>\r\nTo: Sales <sales@example.com>, bob@example.com\r\n\
+Cc: me@example.com\r\nSubject: Question\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nHow much?\r\n";
+    let doc = core.ingest(&at(inbox, 80, Flags::default()), mail).unwrap().doc_id;
+    let reply = core.reply_draft(doc, true).unwrap();
+    assert_eq!(reply.from.as_deref(), Some("sales@example.com"));
+    let people = |list: &[Address]| list.iter().filter_map(|a| a.email.clone()).collect::<Vec<_>>();
+    assert_eq!(people(&reply.to), ["anna@example.com", "bob@example.com"]);
+    assert!(reply.cc.is_empty(), "{:?}", reply.cc);
+    assert_eq!(core.forward_draft(doc).unwrap().from.as_deref(), Some("sales@example.com"));
+
+    // Mail that names none of the user's addresses uses the default.
+    let lunch = core.store().list_mailbox(inbox, 0, 20).unwrap().into_iter().find(|m| m.subject == "Lunch").unwrap();
+    assert_eq!(core.reply_draft(lunch.doc_id, false).unwrap().from, Some("me@example.com".to_string()));
+}
+
+#[test]
+fn a_waiting_message_can_be_viewed_retried_and_taken_back_as_a_draft() {
+    use rimu_core::OutgoingAttachment;
+    use rimu_model::Address;
+    let (_dir, core, inbox, ..) = fixture();
+    let account = core.store().accounts().unwrap()[0].id;
+    let original = core.store().list_mailbox(inbox, 0, 10).unwrap().into_iter().find(|m| m.subject == "Lunch").unwrap();
+    let draft = rimu_core::Draft {
+        account,
+        from: None,
+        to: vec![Address { name: Some("Bob".into()), email: Some("bob@example.com".into()) }],
+        cc: vec![Address { name: None, email: Some("carl@example.com".into()) }],
+        bcc: vec![Address { name: None, email: Some("boss@example.com".into()) }],
+        subject: "Re: Lunch".into(),
+        markdown: "Yes, **pizza**.\nSee ![chart](cid:c1).".into(),
+        in_reply_to: Some(original.doc_id),
+        forward_of: None,
+        quoted: None,
+        attachments: vec![
+            OutgoingAttachment {
+                filename: "menu.txt".into(),
+                mime: "text/plain".into(),
+                data: b"margherita".to_vec(),
+                inline_cid: None,
+            },
+            OutgoingAttachment {
+                filename: "c.png".into(),
+                mime: "image/png".into(),
+                data: vec![1, 2, 3],
+                inline_cid: Some("c1".into()),
+            },
+        ],
+    };
+    let id = core.send(&draft, DEFAULT_UNDO_WINDOW).unwrap();
+
+    let waiting = core.store().waiting_outgoing().unwrap();
+    assert_eq!(waiting.len(), 1);
+    assert!(
+        waiting[0].queued_at > 0 && waiting[0].not_before >= waiting[0].queued_at && waiting[0].last_attempt.is_none()
+    );
+
+    let view = core.outgoing_view(id).unwrap().unwrap();
+    assert!(
+        view.document.contains("<strong>pizza</strong>") && view.document.contains("rimu-cid:c1"),
+        "{}",
+        view.document
+    );
+    assert_eq!(view.to[0].name.as_deref(), Some("Bob"));
+    assert_eq!(view.bcc, ["boss@example.com"]);
+    assert_eq!(view.attachments.len(), 1, "inline images are not listed");
+    assert_eq!(core.outgoing_attachment(id, 0).unwrap().unwrap().data, b"margherita");
+    assert_eq!(core.outgoing_inline_image(id, "c1").unwrap().unwrap().data, vec![1, 2, 3]);
+
+    // A permanent failure is cleared by Retry and the message is due at once.
+    core.store().fail_outgoing(id, "550 mailbox unavailable", true).unwrap();
+    let failed = core.store().outgoing(id).unwrap().unwrap();
+    assert_eq!((failed.attempts, failed.last_error.as_deref()), (1, Some("550 mailbox unavailable")));
+    assert!(failed.last_attempt.is_some());
+    assert!(core.store().due_outgoing(account, i64::MAX / 2).unwrap().is_empty());
+    assert!(core.store().retry_outgoing(id).unwrap());
+    assert_eq!(core.store().due_outgoing(account, 1).unwrap().len(), 1);
+
+    // Edit / Cancel: back to a draft with everything it had.
+    let draft_id = core.outgoing_to_draft(id).unwrap().expect("still waiting");
+    assert!(core.store().waiting_outgoing().unwrap().is_empty());
+    let back = core.store().draft(draft_id).unwrap();
+    assert_eq!(
+        (back.to, back.cc, back.bcc),
+        (
+            vec!["bob@example.com".to_string()],
+            vec!["carl@example.com".to_string()],
+            vec!["boss@example.com".to_string()]
+        )
+    );
+    assert_eq!(back.subject, "Re: Lunch");
+    assert_eq!(back.markdown.trim(), "Yes, **pizza**.\nSee ![chart](cid:c1).");
+    assert_eq!(back.from.as_deref(), Some("me@example.com"));
+    assert_eq!(back.in_reply_to, Some(original.doc_id));
+    let mut files: Vec<(String, Option<String>)> =
+        back.attachments.iter().map(|a| (a.filename.clone(), a.inline_cid.clone())).collect();
+    files.sort();
+    // An inline image is sent without a file name, so it comes back named by its content id.
+    assert_eq!(files, [("c1".to_string(), Some("c1".to_string())), ("menu.txt".to_string(), None)]);
+
+    assert_eq!(core.outgoing_to_draft(id).unwrap(), None, "it is gone from the queue");
+    assert!(core.outgoing_view(id).unwrap().is_none());
+    assert!(!core.store().retry_outgoing(id).unwrap());
+}
+
+/// A search page carries the words it corrected and each row's meaning-only flag.
+#[test]
+fn a_search_page_carries_corrections_and_the_meaning_only_flag() {
+    let (_dir, core, ..) = fixture();
+    let page = core.search("invoce", 10, 0).unwrap();
+    assert!(!page.rows.is_empty());
+    assert!(page.rows.iter().all(|row| !row.meaning_only), "without semantic search every hit is a keyword hit");
+    assert_eq!(page.corrections, vec![rimu_search::Correction { typed: "invoce".into(), used: "invoice".into() }]);
+    assert!(core.search("invoice", 10, 0).unwrap().corrections.is_empty());
+}
+
+#[test]
+fn search_results_can_be_ordered_by_date_and_filtered_by_relative_days() {
+    use rimu_core::{DayClock, SortOrder};
+    let (_dir, core, inbox, ..) = fixture();
+    for (uid, id, date) in [
+        (90, "d1", "Sat, 28 Nov 2026 09:00:00 +0000"),
+        (91, "d2", "Sun, 29 Nov 2026 09:00:00 +0000"),
+        (92, "d3", "Mon, 30 Nov 2026 01:00:00 +0000"),
+    ] {
+        let mail = format!(
+            "Message-ID: <{id}@x>\r\nFrom: anna@example.com\r\nSubject: Report {id}\r\nDate: {date}\r\n\r\nQuarterly report.\r\n"
+        );
+        core.ingest(&at(inbox, uid, Flags::default()), mail.as_bytes()).unwrap();
+    }
+    while core.index_pending(10).unwrap() > 0 {}
+    // 2026-11-30 02:30 UTC, for a user in UTC+8 (their day started at 16:00 UTC on the 29th).
+    let clock = DayClock { now: 1_796_005_800, utc_offset: 8 * 3600 };
+    let subjects = |query: &str, sort: SortOrder| -> Vec<String> {
+        core.search_sorted(query, sort, clock, 10, 0).unwrap().rows.into_iter().map(|r| r.summary.subject).collect()
+    };
+    assert_eq!(subjects("quarterly", SortOrder::Date), ["Report d3", "Report d2", "Report d1"]);
+    assert_eq!(subjects("quarterly", SortOrder::DateAscending), ["Report d1", "Report d2", "Report d3"]);
+    assert_eq!(subjects("quarterly", SortOrder::Relevance).len(), 3);
+    assert_eq!(subjects("quarterly after:today", SortOrder::Date), ["Report d3"]);
+    assert_eq!(subjects("quarterly after:yesterday before:today", SortOrder::Date), ["Report d2"]);
+    assert_eq!(subjects("quarterly after:2d", SortOrder::DateAscending), ["Report d1", "Report d2", "Report d3"]);
+}
+
+#[test]
+fn a_saved_reply_draft_names_the_thread_it_belongs_to() {
+    let (_dir, core, inbox, ..) = fixture();
+    let account = core.store().accounts().unwrap()[0].id;
+    let lunch = core.store().list_mailbox(inbox, 0, 10).unwrap().into_iter().find(|m| m.subject == "Lunch").unwrap();
+    let reply = rimu_store::DraftContent {
+        account,
+        from: None,
+        to: vec!["bob@example.com".into()],
+        cc: Vec::new(),
+        bcc: Vec::new(),
+        subject: "Re: Lunch".into(),
+        markdown: "On my way.".into(),
+        in_reply_to: Some(lunch.doc_id),
+        quoted: None,
+        attachments: Vec::new(),
+    };
+    let fresh = rimu_store::DraftContent { in_reply_to: None, subject: "New".into(), ..reply.clone() };
+    core.store().save_draft(None, &reply, 100).unwrap();
+    core.store().save_draft(None, &fresh, 200).unwrap();
+
+    let drafts = core.store().drafts().unwrap();
+    assert_eq!(drafts.len(), 2);
+    let saved_reply = drafts.iter().find(|d| d.subject == "Re: Lunch").unwrap();
+    assert_eq!(saved_reply.in_reply_to, Some(lunch.doc_id));
+    assert_eq!(saved_reply.reply_thread, Some(lunch.thread.0));
+    let saved_new = drafts.iter().find(|d| d.subject == "New").unwrap();
+    assert_eq!((saved_new.in_reply_to, saved_new.reply_thread), (None, None));
+    assert_eq!((saved_new.forward_of, saved_new.forward_thread), (None, None));
+
+    // A forward started in the reading pane is linked to its conversation, and
+    // the link survives saving the draft again.
+    core.store().set_draft_forward_of(saved_new.id, Some(lunch.doc_id)).unwrap();
+    core.store().save_draft(Some(saved_new.id), &fresh, 300).unwrap();
+    let drafts = core.store().drafts().unwrap();
+    let forward = drafts.iter().find(|d| d.subject == "New").unwrap();
+    assert_eq!((forward.forward_of, forward.forward_thread), (Some(lunch.doc_id), Some(lunch.thread.0)));
+    assert_eq!(forward.in_reply_to, None);
+    core.store().set_draft_forward_of(forward.id, None).unwrap();
+    assert_eq!(core.store().drafts().unwrap().iter().find(|d| d.subject == "New").unwrap().forward_of, None);
+    assert!(core.store().set_draft_forward_of(rimu_store::DraftId(9_999), None).is_err());
+}
+
+#[test]
+fn a_rendered_body_says_how_it_is_shown_in_dark_appearance() {
+    use rimu_core::DarkModeBody;
+    let (_dir, core, inbox, ..) = fixture();
+    let mut uid = 100;
+    let mut render = |content_type: &str, body: &str| {
+        uid += 1;
+        let mail = format!("Message-ID: <dm{uid}@x>\r\nFrom: a@example.com\r\nSubject: S\r\nContent-Type: {content_type}; charset=utf-8\r\n\r\n{body}\r\n");
+        let doc = core.ingest(&at(inbox, uid, Flags::default()), mail.as_bytes()).unwrap().doc_id;
+        core.render_message(doc, false).unwrap().dark_mode
+    };
+    assert_eq!(render("text/plain", "Hello"), DarkModeBody::FollowsApp);
+    assert_eq!(render("text/html", "<p>Yes, <strong>pizza</strong>.</p>"), DarkModeBody::FollowsApp);
+    assert_eq!(
+        render("text/html", "<table bgcolor=\"#ffffff\"><tr><td style=\"color:#111\">News</td></tr></table>"),
+        DarkModeBody::LightPaper
+    );
+    assert_eq!(
+        render("text/html", "<html><head><meta name=\"color-scheme\" content=\"light dark\"></head><body><p style=\"color:#111\">x</p></body></html>"),
+        DarkModeBody::FollowsApp
+    );
+}
+
+#[test]
+fn system_search_feed_hands_out_visible_mail_and_follows_trash_and_deletion() {
+    let (_dir, core, inbox, ..) = fixture();
+    assert_eq!(core.system_search_token().unwrap(), None);
+    core.reset_system_search(Some("t1")).unwrap();
+    assert_eq!(core.system_search_token().unwrap().as_deref(), Some("t1"));
+
+    let docs = core.system_search_batch(10).unwrap();
+    let mut subjects: Vec<&str> = docs.iter().map(|d| d.subject.as_str()).collect();
+    subjects.sort_unstable();
+    assert_eq!(subjects, vec!["Invoice for November", "Lunch", "Old invoice"], "the Trash-only message is left out");
+    let invoice = docs.iter().find(|d| d.subject == "Invoice for November").unwrap();
+    assert_eq!(invoice.account, "me@example.com");
+    assert_eq!(invoice.from[0].email.as_deref(), Some("anna@example.com"));
+    assert_eq!(invoice.from[0].name.as_deref(), Some("Anna"));
+    assert_eq!(invoice.recipients[0].email.as_deref(), Some("me@example.com"));
+    assert!(invoice.text.contains("Please pay the invoice."));
+    assert!(invoice.date.is_some());
+
+    let ids: Vec<u64> = docs.iter().map(|d| d.doc_id).collect();
+    core.mark_system_search_listed(&ids).unwrap();
+    assert!(core.system_search_batch(10).unwrap().is_empty());
+    assert!(core.system_search_removed(10).unwrap().is_empty());
+
+    // Trashing withdraws the message; undoing the move queues it again.
+    let action = core.move_to_role(inbox, invoice.doc_id, MailboxRole::Trash, DEFAULT_UNDO_WINDOW).unwrap();
+    assert_eq!(core.system_search_removed(10).unwrap(), vec![invoice.doc_id]);
+    core.forget_system_search_removed(&[invoice.doc_id]).unwrap();
+    assert!(core.system_search_batch(10).unwrap().is_empty());
+    assert!(core.undo(action).unwrap());
+    assert_eq!(core.system_search_batch(10).unwrap().len(), 1);
+
+    // Deleting on the server leaves a removal note for a listed message.
+    let lunch = docs.iter().find(|d| d.subject == "Lunch").unwrap().doc_id;
+    core.store().remove_copy(inbox, 2).unwrap();
+    assert_eq!(core.purge_deleted().unwrap(), vec![lunch]);
+    assert_eq!(core.system_search_removed(10).unwrap(), vec![lunch]);
+}
+
+#[test]
+fn search_says_which_words_to_highlight_and_bodies_mark_them() {
+    let (_dir, core, inbox, ..) = fixture();
+    let html_mail = b"Message-ID: <hl@x>\r\nFrom: Vera <vera@example.com>\r\nSubject: Paid invoices\r\n\
+Content-Type: text/html; charset=utf-8\r\n\r\n\
+<p title=\"invoice\">Both <b>Invoices</b> are paid &amp; the invoice-copy is <a href=\"https://example.com/invoice\">here</a>.</p>\r\n";
+    let mail = core.ingest(&at(inbox, 60, Flags::default()), html_mail).unwrap();
+    while core.index_pending(10).unwrap() > 0 {}
+
+    // A mistyped word highlights the words actually found, whole.
+    let page = core.search("invoce", 10, 0).unwrap();
+    assert!(page.highlight.body.contains(&"invoices".to_string()), "{:?}", page.highlight.body);
+    let pieces = rimu_core::mark_text("Paid invoices", &page.highlight.subject);
+    assert_eq!(pieces.iter().filter(|f| f.hl).map(|f| f.text.as_str()).collect::<Vec<_>>(), vec!["invoices"]);
+    assert!(rimu_core::mark_text("Lunch", &page.highlight.subject).is_empty());
+
+    let marked = core.render_message_marked(mail.doc_id, false, &page.highlight.body).unwrap().document;
+    assert!(marked.contains("<b><mark class=\"rimu-match\">Invoices</mark></b>"), "{marked}");
+    assert!(marked.contains("the <mark class=\"rimu-match\">invoice</mark>-copy"), "{marked}");
+    assert!(
+        marked.contains("title=\"invoice\"") && marked.contains("href=\"https://example.com/invoice\""),
+        "{marked}"
+    );
+    let plain = core.render_message(mail.doc_id, false).unwrap().document;
+    assert!(!plain.contains("<mark"));
+    assert_eq!(core.render_message_marked(mail.doc_id, false, &[]).unwrap().document, plain);
+
+    // An operator's word is highlighted only where the operator looked.
+    let by_sender = core.search("from:vera", 10, 0).unwrap();
+    assert_eq!(by_sender.highlight.sender, vec!["vera".to_string()]);
+    assert!(by_sender.highlight.body.is_empty() && by_sender.highlight.subject.is_empty());
+}

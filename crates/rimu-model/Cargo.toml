@@ -1,0 +1,9 @@
+[package]
+name = "rimu-model"
+description = "Plain shared types for Rimu. No I/O."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+serde.workspace = true

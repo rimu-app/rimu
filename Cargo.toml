@@ -9,18 +9,18 @@ license = "MIT"
 rust-version = "1.85"
 
 [workspace.dependencies]
-kitte-model = { path = "crates/kitte-model" }
-kitte-store = { path = "crates/kitte-store" }
-kitte-mime = { path = "crates/kitte-mime" }
-kitte-extract = { path = "crates/kitte-extract" }
-kitte-embed = { path = "crates/kitte-embed" }
-kitte-search = { path = "crates/kitte-search" }
-kitte-render = { path = "crates/kitte-render" }
-kitte-core = { path = "crates/kitte-core" }
-kitte-sync = { path = "crates/kitte-sync" }
-kitte-logo = { path = "crates/kitte-logo" }
-kitte-net = { path = "crates/kitte-net" }
-kitte-trackers = { path = "crates/kitte-trackers" }
+rimu-model = { path = "crates/rimu-model" }
+rimu-store = { path = "crates/rimu-store" }
+rimu-mime = { path = "crates/rimu-mime" }
+rimu-extract = { path = "crates/rimu-extract" }
+rimu-embed = { path = "crates/rimu-embed" }
+rimu-search = { path = "crates/rimu-search" }
+rimu-render = { path = "crates/rimu-render" }
+rimu-core = { path = "crates/rimu-core" }
+rimu-sync = { path = "crates/rimu-sync" }
+rimu-logo = { path = "crates/rimu-logo" }
+rimu-net = { path = "crates/rimu-net" }
+rimu-trackers = { path = "crates/rimu-trackers" }
 tokio = { version = "1", features = ["rt-multi-thread", "net", "macros", "io-util", "time", "sync"] }
 anyhow = "1"
 thiserror = "2"

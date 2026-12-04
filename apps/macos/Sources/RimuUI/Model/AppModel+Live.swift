@@ -1,0 +1,269 @@
+import Foundation
+import RimuCore
+
+/// The first sync of a newly added account.
+public struct FirstSyncState: Equatable, Sendable {
+    /// The account.
+    public let accountID: Int64
+    /// Its name for "Downloading Work, newest first".
+    public let accountName: String
+    /// Whether the first sync round finished.
+    public var isDone: Bool
+}
+
+/// Live updates, onboarding and quitting: the main window model's side of
+/// background events.
+extension AppModel {
+    // MARK: Events
+
+    /// Install the core observer (off the main thread); events arrive on the main actor.
+    func installObserver() async {
+        let relay: CoreEventRelay = CoreEventRelay { [weak self] event in
+            guard let self else {
+                return
+            }
+            Task { await self.handle(event) }
+        }
+        eventRelay = relay
+        let service: MailService = self.service
+        _ = try? await Background.run { service.setObserver(observer: relay) }
+    }
+
+    /// React to a core event: record push state; on new or changed mail,
+    /// refresh the list, counts and open conversation in place; on a
+    /// reconnect, continue a paused sync.
+    ///
+    /// - Parameter event: The event.
+    public func handle(_ event: CoreEvent) async {
+        let reconnected: Bool = Self.isReconnect(event, states: push.states)
+        push.record(event)
+        await logEvent(event)
+        switch event {
+        case .mailChanged(let accountID, let newMessages):
+            await refreshLive()
+            await notifyNewMail(accountID: accountID, newMessages: newMessages)
+            resumePausedSync(ifReconnected: reconnected)
+        case .pushConnected:
+            resumePausedSync(ifReconnected: reconnected)
+        case .syncProgress(let accountID, let mailbox, let done, let total):
+            // Progress never notifies: a first sync of a big mailbox must stay silent.
+            sync.progress.record(accountID: accountID, mailbox: mailbox, done: done, total: total)
+            await throttledRefresh()
+        case .pushDisconnected, .pushLoginFailed:
+            return
+        }
+    }
+
+    /// Continue a paused sync at once when the live connection came back.
+    ///
+    /// - Parameter reconnected: Whether the event just handled was a reconnect.
+    private func resumePausedSync(ifReconnected reconnected: Bool) {
+        if reconnected && sync.progress.hasPaused {
+            Task { await self.syncNow() }
+        }
+    }
+
+    /// Whether an event shows a dropped live connection working again.
+    ///
+    /// - Parameters:
+    ///   - event: The event.
+    ///   - states: The push states before recording it.
+    /// - Returns: `true` for a new connection or mail news from an account that was disconnected.
+    static func isReconnect(_ event: CoreEvent, states: [Int64: PushState]) -> Bool {
+        switch event {
+        case .mailChanged(let accountID, _), .pushConnected(let accountID):
+            if case .disconnected = states[accountID] {
+                return true
+            }
+            return false
+        case .syncProgress, .pushDisconnected, .pushLoginFailed:
+            return false
+        }
+    }
+
+    /// Refresh in place at most once per `progressRefreshInterval`: the first
+    /// event refreshes at once, later ones within the interval schedule one
+    /// trailing refresh. The sync's end always refreshes (`syncNow`).
+    func throttledRefresh() async {
+        let now: ContinuousClock.Instant = ContinuousClock.now
+        if let last = lastProgressRefresh, now - last < progressRefreshInterval {
+            guard pendingProgressRefresh == nil else {
+                return
+            }
+            let wait: Duration = progressRefreshInterval - (now - last)
+            pendingProgressRefresh = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: wait)
+                guard let self else {
+                    return
+                }
+                self.pendingProgressRefresh = nil
+                self.lastProgressRefresh = ContinuousClock.now
+                await self.refreshLive()
+            }
+            return
+        }
+        lastProgressRefresh = now
+        await refreshLive()
+    }
+
+    /// After a first or large sync completes, move the account's notification
+    /// mark to the latest stored message, so only mail stored later notifies
+    /// (also for accounts that never had a mark).
+    func settleNotificationMarks() async {
+        for section in sidebar.sections {
+            await settleNotificationMark(section.id)
+        }
+    }
+
+    /// After an account's round: when it succeeded and was a first or large
+    /// sync (or the account has no mark yet), move its notification mark to
+    /// the latest stored message.
+    ///
+    /// - Parameter accountID: The account.
+    func settleNotificationMark(_ accountID: Int64) async {
+        guard sync.succeededAccounts.contains(accountID) else {
+            return
+        }
+        if sync.completedLargeSyncs.contains(accountID) || notificationSettings.lastNotified(accountID) == nil {
+            await notifier.markAllSeen(accountID: accountID)
+        }
+    }
+
+    /// Turn an account's notifications on or off; turning them on for an
+    /// account without a mark sets it to the latest stored message first.
+    ///
+    /// - Parameters:
+    ///   - on: The wanted state.
+    ///   - accountID: The account.
+    public func setNotifications(_ on: Bool, for accountID: Int64) async {
+        if on && notificationSettings.lastNotified(accountID) == nil {
+            await notifier.markAllSeen(accountID: accountID)
+        }
+        notificationSettings.setNotifies(on, for: accountID)
+    }
+
+    /// Refresh everything visible without losing the selection: sidebar
+    /// counts, the loaded list window (rows keep their ids, so the selection
+    /// and scroll position stay), the open conversation and those of the mail tabs.
+    public func refreshLive() async {
+        spotlight.schedule()
+        await sidebar.load()
+        await list.reload()
+        if let row = list.selectedRow {
+            await markExpandedRead(await reader.reloadThread(row: row), in: reader)
+        }
+        for tab in tabs.tabs {
+            if let row = tab.reader.state.row {
+                await markExpandedRead(await tab.reader.reloadThread(row: row), in: tab.reader)
+            }
+        }
+        await refreshDrafts()
+    }
+
+    // MARK: Onboarding
+
+    /// Open onboarding to add an account (or bring it forward if open).
+    public func beginOnboarding() {
+        if onboarding == nil {
+            let model: OnboardingModel = OnboardingModel(service: service, secrets: secrets, opener: environment.urlOpener)
+            model.onAdded = { [weak self] id in await self?.accountAdded(id, fixed: false) }
+            onboarding = model
+        }
+        wantsOnboardingWindow = true
+    }
+
+    /// Open onboarding to sign an account in again after its sign-in failed:
+    /// the Google step for a Google account, the password form otherwise.
+    ///
+    /// - Parameter accountID: The account.
+    public func beginSignInFix(for accountID: Int64) {
+        guard let account = sidebar.accounts.first(where: { $0.id == accountID }) else {
+            return
+        }
+        let model: OnboardingModel = OnboardingModel(fixing: account, service: service, secrets: secrets, opener: environment.urlOpener)
+        model.onAdded = { [weak self] id in await self?.accountAdded(id, fixed: true) }
+        onboarding = model
+        wantsOnboardingWindow = true
+    }
+
+    /// The view opened the onboarding window.
+    public func onboardingWindowOpened() {
+        wantsOnboardingWindow = false
+    }
+
+    /// The onboarding window closed; forget its model (and any password in
+    /// it), abandoning a Google sign-in still waiting for the browser.
+    public func onboardingClosed() {
+        onboarding?.cancelGoogleSignIn()
+        onboarding?.password = ""
+        onboarding = nil
+    }
+
+    /// After an account was added or its password fixed: load it, sync it
+    /// (the first-sync banner shows meanwhile; search works throughout), then
+    /// start (or restart) its live updates.
+    ///
+    /// - Parameters:
+    ///   - accountID: The account.
+    ///   - fixed: Whether this fixed a password (live updates restart) rather than adding.
+    func accountAdded(_ accountID: Int64, fixed: Bool) async {
+        await sidebar.load()
+        guard let account = sidebar.accounts.first(where: { $0.id == accountID }) else {
+            return
+        }
+        // A fixed account may have new servers: look them up again when needed.
+        activityServerCache[accountID] = nil
+        if let duration = onboarding?.checkDuration {
+            logSignedIn(accountID, duration: duration)
+        }
+        if notificationSettings.notifies(accountID) {
+            // The first account added: ask now (later ones find the answer remembered).
+            await notifier.requestAuthorizationIfNeeded()
+        }
+        // Live updates start before the (possibly long) first sync.
+        if fixed {
+            await push.start(account)
+        } else {
+            await push.startIfNeeded(account)
+        }
+        if !fixed {
+            let name: String = account.displayName.isEmpty ? account.email : account.displayName
+            firstSync = FirstSyncState(accountID: accountID, accountName: name, isDone: false)
+            if list.source == .none || sidebar.selection == nil, let selection = sidebar.defaultSelection {
+                await select(selection)
+            }
+        }
+        // Starts even while other accounts sync; its completion work runs in `accountSynced`.
+        _ = await sync.syncAll(accounts: [account], firstSync: fixed ? [] : [accountID])
+        if !fixed {
+            firstSync?.isDone = true
+        }
+    }
+
+    /// Hide the first-sync banner and "ready" state.
+    public func dismissFirstSync() {
+        firstSync = nil
+    }
+
+    // MARK: Quit
+
+    /// Before quitting: save every open draft worth keeping, waiting at most
+    /// `timeout`; then stop live updates and detach the observer.
+    ///
+    /// - Parameter timeout: The longest the quit may wait for saves.
+    /// - Returns: `true` when every save finished in time.
+    public func prepareForQuit(timeout: Duration) async -> Bool {
+        let drafts: [ComposeModel] = compose.models.values.filter(\.shouldSave)
+        let saving: Task<Void, Never> = Task { @MainActor in
+            for draft in drafts {
+                await draft.saveNow()
+            }
+        }
+        let finished: Bool = await Deadline.wait(for: saving, timeout: timeout)
+        await push.stopAll()
+        let service: MailService = self.service
+        _ = try? await Background.run { service.setObserver(observer: nil) }
+        eventRelay = nil
+        return finished
+    }
+}

@@ -1,0 +1,573 @@
+import RimuCore
+import SwiftUI
+
+/// The reading pane, after the Figma "Reading pane": bg/surface, padding 24
+/// top and 40 at the sides (200 in a mail tab, the same view over the tab's
+/// own reader); the thread header ("N messages" in its meta line),
+/// then the conversation in a card (radius 10, border/subtle): earlier
+/// messages as one-line rows, expanded ones with their From row, remote
+/// content note, body and attachments; replies and forwards still waiting
+/// to go out as "Outgoing message" rows at the end of the card (counted in
+/// "N messages"); then the quick reply. Each expanded
+/// body hugs its measured height and the pane scrolls as one document. Once
+/// `n`/`p` moved the focus, the focused message has a 2 pt accent bar on its
+/// left edge and its header is scrolled into view.
+struct ReadingPaneView: View {
+    /// The side padding of the mailbox tab's pane.
+    static let mailboxSidePadding: CGFloat = 40
+    /// The side padding of a mail tab's pane.
+    static let mailTabSidePadding: CGFloat = 200
+
+    /// The main window model.
+    let model: AppModel
+    /// The reader shown: the mailbox tab's or a mail tab's.
+    let reader: ReaderModel
+    /// The horizontal padding around the conversation.
+    var sidePadding: CGFloat = ReadingPaneView.mailboxSidePadding
+    /// The top of the first expanded message in the visible area.
+    @State private var anchorOffset: CGFloat = 0
+    /// The visible area's height.
+    @State private var viewportHeight: CGFloat = 0
+    /// Where to put the first expanded message after an unfold (a fraction of the visible height).
+    @State private var pendingAnchor: CGFloat?
+    /// Where the focused header is and whether `n`/`p` still keep it in view
+    /// (a plain object, so its frequent updates never redraw the pane).
+    @State private var focusTracker: FocusScrollTracker = FocusScrollTracker()
+
+    /// The state-dependent content on the surface colour, with the link
+    /// destination label at its bottom-left (12 from the edges) while a link
+    /// in a message body is hovered or focused.
+    var body: some View {
+        content
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .background(Palette.surface)
+            .environment(\.searchHighlight, reader.highlight)
+            .overlay(alignment: .bottomLeading) {
+                if let destination = reader.linkHover.shown {
+                    LinkDestinationLabel(destination: destination)
+                        .padding(.leading, 12)
+                        .padding(.bottom, 12)
+                }
+            }
+    }
+
+    /// The pane for each reader state.
+    @ViewBuilder
+    private var content: some View {
+        switch reader.state {
+        case .empty where model.firstSync?.isDone == true:
+            NewestMailReadyView()
+        case .empty:
+            EmptyStateView(
+                icon: .mail,
+                title: "No message selected",
+                message: model.list.rows.isEmpty ? nil : "Press J or K to move through the list."
+            )
+        case .loading(let row):
+            pane(row, count: max(1, Int(row.threadCount))) {
+                ProgressView()
+                    .controlSize(.small)
+                    .frame(maxWidth: .infinity, minHeight: 80)
+            }
+        case .thread(let row, let all):
+            let messages: [ThreadMessage] = reader.visibleMessages
+            let anchorID: UInt64? = messages.first { $0.isExpanded }?.id
+            let outgoing: [OutboxEntry] = reader.outgoing
+            pane(row, count: all.count + outgoing.count) {
+                if !reader.foldedIDs.isEmpty {
+                    OlderMessagesRow(
+                        summary: FoldedMessagesSummary(folded: reader.foldedMessages),
+                        coloredAvatars: model.appearance.showsSenderAvatars
+                    ) {
+                        unfold(keeping: anchorID)
+                    }
+                }
+                ForEach(Array(messages.enumerated()), id: \.element.id) { index, message in
+                    // One container per message: a `Group` would give the zero-height
+                    // anchor its own separator line (seen above the first message).
+                    VStack(alignment: .leading, spacing: 0) {
+                        if message.id == anchorID {
+                            // Where the first expanded message starts, to keep it in place on unfold.
+                            Color.clear.frame(height: 0)
+                                .id(Self.anchorScrollID)
+                                .background(GeometryReader { geometry in
+                                    Color.clear.preference(
+                                        key: AnchorOffsetKey.self, value: geometry.frame(in: .named(Self.viewportSpace)).minY)
+                                })
+                        }
+                        if message.isExpanded {
+                            ExpandedMessageView(model: model, reader: reader, message: message) {
+                                let id: UInt64 = message.id
+                                Task { await model.toggleMessage(id) }
+                            }
+                        } else {
+                            CollapsedMessageRow(
+                                message: message.message, ownAddresses: model.ownAddresses,
+                                coloredAvatar: model.appearance.showsSenderAvatars,
+                                isDraft: model.isDraft(message.message)
+                            ) {
+                                let id: UInt64 = message.id
+                                Task { await model.expandMessage(id) }
+                            }
+                        }
+                    }
+                    .background(alignment: .top) {
+                        // The header area n/p scroll into view on arrival; the focused
+                        // one reports where it is, for the scroll decision.
+                        Color.clear.frame(height: Self.headerScrollHeight)
+                            .id(Self.messageScrollID(message.id))
+                    }
+                    .background(GeometryReader { geometry in
+                        // The whole message's frame: the focused one reports it.
+                        let frame: CGRect = geometry.frame(in: .named(Self.viewportSpace))
+                        Color.clear.preference(
+                            key: FocusHeaderKey.self,
+                            value: reader.focusedID == message.id
+                                ? FocusHeaderFrame(id: message.id, top: frame.minY, height: frame.height)
+                                : nil)
+                    })
+                    .overlay(alignment: .leading) {
+                        // Figma 141:12637: a 2 pt accent/default bar on the focused message's
+                        // left edge, full height, once n/p were used in this thread.
+                        if reader.showsFocus && reader.focusedID == message.id {
+                            FocusBar(
+                                top: index == 0 && reader.foldedIDs.isEmpty ? Self.cardRadius : 0,
+                                bottom: index == messages.count - 1 && outgoing.isEmpty ? Self.cardRadius : 0)
+                        }
+                    }
+                    .overlay(alignment: .bottom) {
+                        if index < messages.count - 1 {
+                            Rectangle().fill(Palette.borderSubtle).frame(height: 1)
+                        }
+                    }
+                    // An open trackers popover may reach over the messages below.
+                    .zIndex(reader.trackersPopover == message.id ? 1 : 0)
+                }
+                // Replies and forwards still waiting to go out: the card's last rows.
+                ForEach(Array(outgoing.enumerated()), id: \.element.id) { index, entry in
+                    OutgoingMessageRow(
+                        entry: entry, sender: model.outgoingSender(entry),
+                        coloredAvatar: model.appearance.showsSenderAvatars, isLast: index == outgoing.count - 1,
+                        status: { date in model.outgoingStatus(entry, at: date) }
+                    ) { link in
+                        let id: Int64 = entry.id
+                        Task { await model.outgoingLink(link, for: id) }
+                    }
+                }
+            }
+        case .failed(let row, let reason):
+            pane(row, count: 1) {
+                EmptyStateView(icon: .alert, title: "This conversation could not be shown", message: reason)
+                    .frame(minHeight: 160)
+            }
+        }
+    }
+
+    /// The scrolling pane: header, the card around `content`, the quick reply.
+    ///
+    /// - Parameters:
+    ///   - row: The list row.
+    ///   - count: Messages in the conversation.
+    ///   - content: The card's rows.
+    /// - Returns: The pane.
+    private func pane<Content: View>(_ row: MessageRow, count: Int, @ViewBuilder content: () -> Content) -> some View {
+        let rows: Content = content()
+        return ScrollViewReader { proxy in
+            ScrollView(.vertical) {
+                VStack(alignment: .leading, spacing: 0) {
+                    ThreadHeader(model: model, row: row, messageCount: count)
+                    VStack(alignment: .leading, spacing: 0) {
+                        rows
+                    }
+                    // Not clipped: the web views inside must not sit under a clip
+                    // shape. The "Older messages" row rounds its own top corners.
+                    .overlay(
+                        RoundedRectangle(cornerRadius: Self.cardRadius, style: .continuous)
+                            .strokeBorder(Palette.borderSubtle, lineWidth: 1)
+                    )
+                    QuickReplyBar(model: model, reader: reader, paneHeight: viewportHeight)
+                        .padding(.top, 16)
+                        .id(Self.quickReplyScrollID)
+                }
+                .padding(.top, 24)
+                .padding(.horizontal, sidePadding)
+                .padding(.bottom, 24)
+                .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { height in
+                    focusTracker.contentHeight = height
+                    // A body loaded or was measured (scrolling never changes this height).
+                    if focusTracker.quickReplyOpening {
+                        keepQuickReplyInView(proxy)
+                    } else if focusTracker.pendingID != nil {
+                        keepFocusInView(proxy)
+                    }
+                }
+                // The very end of the content, below the bottom padding: what
+                // an open quick reply scrolls to, so all of it is visible.
+                Color.clear.frame(height: 0).id(Self.endScrollID)
+            }
+            .scrollIndicators(.automatic)
+            .coordinateSpace(name: Self.viewportSpace)
+            .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { height in
+                viewportHeight = height
+                focusTracker.viewportHeight = height
+            }
+            .onPreferenceChange(AnchorOffsetKey.self) { anchorOffset = $0 }
+            .onPreferenceChange(FocusHeaderKey.self) { frame in
+                let arrived: Bool = frame?.id != focusTracker.header?.id
+                focusTracker.header = frame
+                // The focused message's header was just laid out for the first time.
+                if arrived, let id = frame?.id, id == focusTracker.pendingID {
+                    keepFocusInView(proxy)
+                }
+            }
+            .onChange(of: reader.focusMoves) { _, _ in
+                focusTracker.pendingID = reader.focusedID
+                guard reader.focusedID != nil else {
+                    return
+                }
+                keepFocusInView(proxy)
+            }
+            .onChange(of: Self.quickReplyOpenings(reader.quickReply)) { _, openings in
+                guard openings != nil else {
+                    return
+                }
+                // The box opened: scroll so all of it is visible, and keep it
+                // so while it finishes laying out. This wins over keeping the
+                // focused message's header at the top.
+                focusTracker.pendingID = nil
+                focusTracker.quickReplyOpening = true
+                keepQuickReplyInView(proxy)
+            }
+            .onChange(of: pendingAnchor) { _, fraction in
+                guard let fraction else {
+                    return
+                }
+                pendingAnchor = nil
+                // After the inserted rows are laid out, put the expanded message back where it was.
+                DispatchQueue.main.async {
+                    proxy.scrollTo(Self.anchorScrollID, anchor: UnitPoint(x: 0, y: fraction))
+                }
+            }
+        }
+    }
+
+    /// After the current layout pass, scroll to the end of the content so an
+    /// open quick reply is visible down to its Send row, and stop following
+    /// once the layout has not changed for `focusSettleSeconds`.
+    ///
+    /// - Parameter proxy: The pane's scroll proxy.
+    private func keepQuickReplyInView(_ proxy: ScrollViewProxy) {
+        let tracker: FocusScrollTracker = focusTracker
+        tracker.quickReplyGeneration += 1
+        let generation: Int = tracker.quickReplyGeneration
+        DispatchQueue.main.async {
+            guard tracker.quickReplyOpening else {
+                return
+            }
+            proxy.scrollTo(Self.endScrollID, anchor: .bottom)
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.focusSettleSeconds) {
+            if generation == tracker.quickReplyGeneration {
+                tracker.quickReplyOpening = false
+            }
+        }
+    }
+
+    /// After the current layout pass, scroll so that as much as possible of
+    /// the pending focused message shows (`FocusScroll`: whole when it fits,
+    /// else from its top), and end the pending focus once the layout has not
+    /// changed for `focusSettleSeconds`.
+    ///
+    /// - Parameter proxy: The pane's scroll proxy.
+    private func keepFocusInView(_ proxy: ScrollViewProxy) {
+        let tracker: FocusScrollTracker = focusTracker
+        tracker.generation += 1
+        let generation: Int = tracker.generation
+        DispatchQueue.main.async {
+            guard let id = tracker.pendingID else {
+                return
+            }
+            // Not laid out yet: the header's first report runs this again.
+            if let header = tracker.header, header.id == id {
+                switch FocusScroll.action(
+                    viewportHeight: tracker.viewportHeight, messageTop: header.top, messageHeight: header.height,
+                    headerHeight: Self.headerScrollHeight)
+                {
+                case .none:
+                    break
+                case .alignTop(let anchorY):
+                    proxy.scrollTo(Self.messageScrollID(id), anchor: UnitPoint(x: 0, y: anchorY))
+                }
+            }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.focusSettleSeconds) {
+            if generation == tracker.generation {
+                tracker.pendingID = nil
+            }
+        }
+    }
+
+    /// Show the folded messages, keeping the first expanded message where it
+    /// is on screen (the rows appear above it).
+    ///
+    /// - Parameter anchorID: The first expanded message, if any.
+    private func unfold(keeping anchorID: UInt64?) {
+        if anchorID != nil, viewportHeight > 0 {
+            pendingAnchor = anchorOffset / viewportHeight
+        }
+        reader.unfold()
+    }
+
+    /// How many times an open quick reply asked for the keyboard; `nil` while
+    /// there is none or it is closed. A change to a number is the box opening
+    /// (`r`, `a`, `f`, a click on the idle field), the only time the pane
+    /// scrolls down to it: a saved draft restored into the closed idle row
+    /// when a conversation opens must leave the pane where it is.
+    ///
+    /// - Parameter quick: The reader's quick reply.
+    /// - Returns: The count, or `nil`.
+    static func quickReplyOpenings(_ quick: QuickReplyModel?) -> Int? {
+        guard let quick, quick.isOpen else {
+            return nil
+        }
+        return quick.focusRequests
+    }
+
+    /// The corner radius of the conversation card.
+    static let cardRadius: CGFloat = 10
+
+    /// The height of a message's top that `n`/`p` keep visible (its From row with padding).
+    static let headerScrollHeight: CGFloat = 56
+
+    /// How long the layout must stay unchanged after `n`/`p` before bodies
+    /// loading or growing stop pulling the focused header back into view.
+    static let focusSettleSeconds: Double = 2
+
+    /// The scroll id of a message's header area.
+    ///
+    /// - Parameter id: The message.
+    /// - Returns: The id.
+    static func messageScrollID(_ id: UInt64) -> String {
+        "reading-pane.message.\(id)"
+    }
+
+    /// The scroll id of the quick reply under the conversation.
+    static let quickReplyScrollID: String = "reading-pane.quick-reply"
+    /// Scroll id of the end of the pane's content (below the bottom padding).
+    static let endScrollID: String = "reading-pane.end"
+
+    /// The scroll id of the marker at the top of the first expanded message.
+    static let anchorScrollID: String = "reading-pane.anchor"
+    /// The coordinate space of the scroll view's visible area.
+    static let viewportSpace: String = "reading-pane.viewport"
+}
+
+/// The focused message's 2 pt accent/default bar on its left edge, full
+/// height; at the card's first or last message it follows the card's corner.
+struct FocusBar: View {
+    /// The card radius at the message's top-left corner (0 inside the card).
+    let top: CGFloat
+    /// The card radius at the message's bottom-left corner (0 inside the card).
+    let bottom: CGFloat
+
+    /// The bar.
+    var body: some View {
+        UnevenRoundedRectangle(
+            topLeadingRadius: top, bottomLeadingRadius: bottom, bottomTrailingRadius: 0, topTrailingRadius: 0,
+            style: .continuous
+        )
+        .fill(Palette.accent)
+        .mask(alignment: .leading) {
+            Rectangle().frame(width: 2)
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+
+/// The top of the first expanded message in the reading pane's visible area.
+struct AnchorOffsetKey: PreferenceKey {
+    /// No marker: zero.
+    static let defaultValue: CGFloat = 0
+
+    /// Keep the latest value.
+    ///
+    /// - Parameters:
+    ///   - value: The value so far.
+    ///   - nextValue: The next one.
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = nextValue()
+    }
+}
+
+/// Where the focused message lies in the reading pane's visible area.
+struct FocusHeaderFrame: Equatable {
+    /// The focused message.
+    let id: UInt64
+    /// The top of the message, in the visible area's coordinates.
+    let top: CGFloat
+    /// The whole message's height (header and body), as laid out so far.
+    let height: CGFloat
+}
+
+/// The focused message's header frame (only that message reports one).
+struct FocusHeaderKey: PreferenceKey {
+    /// No focused message laid out: `nil`.
+    static let defaultValue: FocusHeaderFrame? = nil
+
+    /// Keep the one reported value among the messages' `nil`s.
+    ///
+    /// - Parameters:
+    ///   - value: The value so far.
+    ///   - nextValue: The next one.
+    static func reduce(value: inout FocusHeaderFrame?, nextValue: () -> FocusHeaderFrame?) {
+        if let next: FocusHeaderFrame = nextValue() {
+            value = next
+        }
+    }
+}
+
+/// The Figma "Collapsed message": padding 10/16, 10 apart; a 24 pt initials
+/// avatar, the sender (Body Medium), the preview (Body, text/tertiary, filling)
+/// and the date (Caption). A draft reads "Draft" (text/accent) in place of the
+/// sender, as in the list. Clicking expands it (a draft reopens in compose).
+struct CollapsedMessageRow: View {
+    /// The message.
+    let message: MessageRow
+    /// The user's addresses, lower-cased (their messages read "You").
+    var ownAddresses: Set<String> = []
+    /// Whether the avatar has the sender's colour (sender avatars on; the
+    /// 24 pt avatar shows initials only, no logo: the frame shows none at 24).
+    var coloredAvatar: Bool = false
+    /// Whether the message is a draft that was never sent.
+    var isDraft: Bool = false
+    /// Expands it.
+    let onExpand: () -> Void
+
+    /// The sender position's text: "Draft", or the sender ("You" for the user).
+    private var senderLabel: String {
+        isDraft ? "Draft" : MessageFormatting.sender(of: message, ownAddresses: ownAddresses)
+    }
+
+    /// Whether the message is the user's own (its sender reads "You", which
+    /// a search never matches).
+    private var isOwn: Bool {
+        message.fromEmail.map { ownAddresses.contains($0.lowercased()) } ?? false
+    }
+
+    /// The one-line row.
+    var body: some View {
+        Button(action: onExpand) {
+            HStack(spacing: 10) {
+                SenderAvatar(
+                    sender: AvatarSender(
+                        name: message.fromName, email: message.fromEmail,
+                        isOwn: message.fromEmail.map { ownAddresses.contains($0.lowercased()) } ?? false),
+                    size: 24,
+                    style: coloredAvatar
+                        ? .colored
+                        : .plain(MessageFromRow.initials(of: MessageFormatting.sender(of: message, ownAddresses: ownAddresses))))
+                MatchedText(
+                    text: senderLabel,
+                    place: isDraft || isOwn || !MessageRowView.hasSender(message) ? nil : .sender,
+                    font: Typography.bodyMedium
+                )
+                    .foregroundStyle(isDraft ? Palette.textAccent : Palette.textPrimary)
+                    .lineLimit(1)
+                    .fixedSize()
+                if !message.isRead {
+                    ZigzagMark()
+                }
+                MatchedText(text: message.preview, place: .body, font: Typography.body)
+                    .foregroundStyle(Palette.textTertiary)
+                    .lineLimit(1)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Text(MessageFormatting.listDate(message.date))
+                    .font(Typography.caption)
+                    .tracking(Typography.captionTracking)
+                    .foregroundStyle(Palette.textTertiary)
+            }
+            .padding(.vertical, 10)
+            .padding(.horizontal, 16)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(isDraft ? "Continue writing this draft" : "Show this message")
+        .accessibilityLabel("\(senderLabel), \(message.preview)")
+    }
+}
+
+/// An expanded message of the conversation (Figma "Message (expanded)"):
+/// padding 16/16/20/16, 14 apart; the From row (clicking it collapses the
+/// message in a conversation), the remote content note, the fitted body (on
+/// the light paper card for light-only HTML in the dark appearance, see
+/// `BodyPaper`) and the attachments. Shown by the mailbox tab's reader and by mail tabs.
+struct ExpandedMessageView: View {
+    /// The main window model.
+    let model: AppModel
+    /// The reader showing the message (the mailbox tab's or a mail tab's).
+    let reader: ReaderModel
+    /// The message.
+    let message: ThreadMessage
+    /// Collapses the message (a click on its From row); `nil` where it cannot collapse.
+    var onCollapse: (() -> Void)?
+    /// The pane's appearance (light-only HTML goes on paper in the dark one).
+    @Environment(\.colorScheme) private var colorScheme: ColorScheme
+
+    /// The message's parts.
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            MessageFromRow(model: model, row: message.message, details: message.details)
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    onCollapse?()
+                }
+                .help(onCollapse != nil && reader.state.messages.count > 1 ? "Click to collapse" : "")
+            switch message.body {
+            case .notLoaded, .loading:
+                DelayedSpinner()
+                    .padding(.top, 24)
+                    .frame(maxWidth: .infinity, minHeight: 60, alignment: .top)
+            case .failed(let reason):
+                EmptyStateView(icon: .alert, title: "This message could not be shown", message: reason)
+                    .frame(minHeight: 120)
+            case .loaded(let rendered):
+                let note: RemoteContentNote = RemoteContentNote(body: rendered)
+                if note.isShown {
+                    RemoteContentBar(
+                        note: note, showsTrackers: reader.trackersPopover == message.id,
+                        onTrackers: { reader.toggleTrackers(for: message.id) },
+                        onCloseTrackers: { reader.closeTrackers() }
+                    ) { action in
+                        let id: UInt64 = message.id
+                        Task { await model.remoteContent(action, messageID: id, in: reader) }
+                    }
+                    // Above the body below it, which the open popover overlaps.
+                    .zIndex(1)
+                }
+                let onPaper: Bool = BodyPaper.usesPaper(
+                    activeSet: ActiveTheme.shared.theme.set(for: colorScheme == .dark ? .dark : .light),
+                    needsLightPaper: rendered.needsLightPaper)
+                FittedMessageBody(
+                    document: rendered.document, messageID: message.id, loader: reader.inlineImageLoader, onPaper: onPaper,
+                    onLinkHover: { [linkHover = reader.linkHover] href in linkHover.report(href) }
+                )
+                // The pointer leaving the body hides the label even if the page missed it.
+                .onHover { inside in
+                    if !inside {
+                        reader.linkHover.report(nil)
+                    }
+                }
+                // A new document (another message, remote content loaded) or a
+                // switch to or from paper starts a fresh layout.
+                .id(BodyHeightCache.Key(messageID: message.id, document: rendered.document, onPaper: onPaper))
+                if let attachments = message.details?.attachments, !attachments.isEmpty {
+                    AttachmentsRow(attachments: attachments, actions: AttachmentActions(model: model, messageID: message.id))
+                }
+            }
+        }
+        .padding(.top, 16)
+        .padding(.horizontal, 16)
+        .padding(.bottom, 20)
+    }
+}

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Refresh Kitte's bundled tracker list from Trocker's upstream list.
+"""Refresh Rimu's bundled tracker list from Trocker's upstream list.
 
 Run from the repository root:
 
@@ -16,11 +16,11 @@ What it does, in order:
    has no display name yet (add it to ``DISPLAY_NAMES`` there and run again).
 5. If the entries are unchanged, says so and writes nothing. Otherwise gives
    the list the next revision (``YYYYMMDDNN``, always larger than the current
-   one) and today's date, writes ``crates/kitte-render/trackers/trackers.txt``
+   one) and today's date, writes ``crates/rimu-render/trackers/trackers.txt``
    and replaces the pinned commit in ``THIRD_PARTY_NOTICES.md`` and this
    folder's ``README.md``.
 
-Afterwards run ``cargo test -p kitte-render`` (the bundled list must parse)
+Afterwards run ``cargo test -p rimu-render`` (the bundled list must parse)
 and review ``git diff`` before committing. ``--check`` reports what would
 change without writing. Only the Python standard library is used.
 """
@@ -42,7 +42,7 @@ import seed_from_trocker  # noqa: E402  (sibling module, found through the line 
 
 REPOSITORY = "trockerapp/trocker"
 ROOT = pathlib.Path(__file__).resolve().parents[2]
-LIST_PATH = ROOT / "crates" / "kitte-render" / "trackers" / "trackers.txt"
+LIST_PATH = ROOT / "crates" / "rimu-render" / "trackers" / "trackers.txt"
 PINNED_IN = [ROOT / "THIRD_PARTY_NOTICES.md", ROOT / "scripts" / "trackers" / "README.md"]
 MAX_BYTES = 2 * 1024 * 1024
 COMMIT_RE = re.compile(r"^[0-9a-f]{40}$")
@@ -56,7 +56,7 @@ def fetch(url: str) -> bytes:
     """
     if not url.startswith("https://"):
         raise ValueError(f"not an https URL: {url}")
-    request = urllib.request.Request(url, headers={"User-Agent": "kitte-tracker-list-tool"})
+    request = urllib.request.Request(url, headers={"User-Agent": "rimu-tracker-list-tool"})
     with urllib.request.urlopen(request, timeout=30) as response:  # noqa: S310 (https only, checked above)
         body = response.read(MAX_BYTES + 1)
     if len(body) > MAX_BYTES:
@@ -90,7 +90,7 @@ def is_apache_2(license_text: str) -> bool:
 def entries(list_text: str) -> list[str]:
     """The vendor and match lines of a list, without header and comments.
 
-    Input: a list in Kitte's format. Returns the lines that decide what is
+    Input: a list in Rimu's format. Returns the lines that decide what is
     blocked, in order.
     """
     return [line for line in list_text.splitlines() if line.startswith(("vendor ", "match "))]
@@ -136,7 +136,7 @@ def main(argv: list[str]) -> int:
         if not COMMIT_RE.match(commit):
             raise ValueError(f"not a commit id: {commit}")
         base = f"https://raw.githubusercontent.com/{REPOSITORY}/{commit}"
-        with tempfile.TemporaryDirectory(prefix="kitte-trocker-") as folder:
+        with tempfile.TemporaryDirectory(prefix="rimu-trocker-") as folder:
             license_path = pathlib.Path(folder) / "LICENSE"
             source_path = pathlib.Path(folder) / "tracker-data.js"
             license_path.write_bytes(fetch(f"{base}/LICENSE"))
@@ -175,7 +175,7 @@ def main(argv: list[str]) -> int:
         text = path.read_text(encoding="utf-8")
         if old_commit and old_commit in text:
             path.write_text(text.replace(old_commit, commit), encoding="utf-8")
-    print(f"Wrote {LIST_PATH.relative_to(ROOT)}. Now run: cargo test -p kitte-render, then review git diff.")
+    print(f"Wrote {LIST_PATH.relative_to(ROOT)}. Now run: cargo test -p rimu-render, then review git diff.")
     return 0
 
 

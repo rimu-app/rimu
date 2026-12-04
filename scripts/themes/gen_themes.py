@@ -2,10 +2,10 @@
 """Generate the macOS app's theme token list and built-in theme colours.
 
 Input: theme-tokens.json, the output of figma-theme-tokens.js run through the
-Figma plugin API (read-only) on the "Kitte color" variable collection:
+Figma plugin API (read-only) on the "Rimu color" variable collection:
 {"<Mode name> <mode id>": {"<token>": "#RRGGBB" or "#RRGGBBAA"}}.
 
-Output: two Swift files under apps/macos/Sources/KitteUI/Model:
+Output: two Swift files under apps/macos/Sources/RimuUI/Model:
 ThemeToken.swift (one case per token, traffic/* left out because the traffic
 lights never follow the theme) and BuiltInThemeData.swift (each built-in
 theme's light and dark colours).
@@ -23,7 +23,7 @@ from pathlib import Path
 
 ROOT: Path = Path(__file__).resolve().parents[2]
 SOURCE: Path = Path(__file__).resolve().parent / "theme-tokens.json"
-MODEL: Path = ROOT / "apps/macos/Sources/KitteUI/Model"
+MODEL: Path = ROOT / "apps/macos/Sources/RimuUI/Model"
 
 # Built-in theme name -> (Swift identifier, light mode prefix, dark mode prefix).
 THEMES: list[tuple[str, str, str, str]] = [
@@ -98,7 +98,7 @@ def token_file(tokens: list[str]) -> str:
     """
     lines: list[str] = [
         HEADER,
-        "/// A colour token of the Figma \"Kitte color\" collection: what a theme gives",
+        "/// A colour token of the Figma \"Rimu color\" collection: what a theme gives",
         "/// a colour for. The raw value is the Figma variable name, which is also the",
         "/// key in a theme file. traffic/* is not a token: the traffic lights never",
         "/// follow the theme.",

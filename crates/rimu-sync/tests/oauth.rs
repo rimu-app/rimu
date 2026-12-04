@@ -1,0 +1,170 @@
+//! OAuth sign-in and token refresh against local fake endpoints.
+
+mod fake_imap;
+
+use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+
+use rimu_sync::{
+    login_with, sign_in, Credential, CredentialSource, OAuthClient, OAuthCredentials, OAuthProvider, SyncError,
+};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpListener, TcpStream};
+
+/// A token endpoint that answers every POST with `reply` and records the bodies.
+async fn token_endpoint(status: u16, reply: &'static str) -> (String, Arc<Mutex<Vec<String>>>, Arc<AtomicUsize>) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://127.0.0.1:{}/token", listener.local_addr().unwrap().port());
+    let bodies = Arc::new(Mutex::new(Vec::new()));
+    let hits = Arc::new(AtomicUsize::new(0));
+    let (seen, count) = (bodies.clone(), hits.clone());
+    tokio::spawn(async move {
+        while let Ok((mut socket, _)) = listener.accept().await {
+            let mut buffer = vec![0u8; 8192];
+            let mut request = String::new();
+            // Read until the whole body (Content-Length) has arrived.
+            loop {
+                let n = socket.read(&mut buffer).await.unwrap_or(0);
+                if n == 0 {
+                    break;
+                }
+                request.push_str(&String::from_utf8_lossy(&buffer[..n]));
+                if let Some((head, body)) = request.split_once("\r\n\r\n") {
+                    let length = head
+                        .lines()
+                        .find_map(|l| {
+                            l.to_ascii_lowercase()
+                                .strip_prefix("content-length:")
+                                .map(|v| v.trim().parse::<usize>().unwrap())
+                        })
+                        .unwrap_or(0);
+                    if body.len() >= length {
+                        break;
+                    }
+                }
+            }
+            seen.lock().unwrap().push(request.split_once("\r\n\r\n").map(|(_, b)| b.to_string()).unwrap_or_default());
+            count.fetch_add(1, Ordering::SeqCst);
+            let response = format!(
+                "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}",
+                reply.len()
+            );
+            let _ = socket.write_all(response.as_bytes()).await;
+        }
+    });
+    (url, bodies, hits)
+}
+
+/// The value of a query or form parameter.
+fn param<'a>(text: &'a str, key: &str) -> &'a str {
+    text.split(['?', '&']).find_map(|pair| pair.strip_prefix(&format!("{key}="))).unwrap_or("")
+}
+
+/// Stand in for the browser: follow the redirect with a code, or with what `tamper` returns.
+fn browser(tamper: impl FnOnce(&str) -> String + Send + 'static) -> impl FnOnce(&str) {
+    move |url: &str| {
+        let redirect = param(url, "redirect_uri").replace("%3A", ":").replace("%2F", "/");
+        let query = tamper(param(url, "state"));
+        let address = redirect.trim_start_matches("http://").to_string();
+        tokio::spawn(async move {
+            let mut socket = TcpStream::connect(address).await.unwrap();
+            socket.write_all(format!("GET /?{query} HTTP/1.1\r\nHost: localhost\r\n\r\n").as_bytes()).await.unwrap();
+            let mut page = String::new();
+            let _ = socket.read_to_string(&mut page).await;
+        });
+    }
+}
+
+/// The test client.
+fn client() -> OAuthClient {
+    OAuthClient { client_id: "client-id".into(), client_secret: "client-secret".into() }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn sign_in_exchanges_the_code_with_the_pkce_verifier() {
+    let (token_url, bodies, _) =
+        token_endpoint(200, r#"{"access_token":"good-token","expires_in":3599,"refresh_token":"refresh-1"}"#).await;
+    let provider = OAuthProvider { auth_url: "https://example.test/auth".into(), token_url, scope: "mail".into() };
+    let challenge = Arc::new(Mutex::new(String::new()));
+    let seen = challenge.clone();
+    let open = move |url: &str| {
+        *seen.lock().unwrap() = param(url, "code_challenge").to_string();
+        browser(|state| format!("state={state}&code=the-code"))(url)
+    };
+    let tokens = sign_in(&provider, &client(), "me@example.com", open).await.unwrap();
+    assert_eq!(
+        (tokens.refresh_token.as_str(), tokens.access_token.as_str(), tokens.expires_in),
+        ("refresh-1", "good-token", 3599)
+    );
+    assert!(!format!("{tokens:?}").contains("refresh-1"));
+
+    let body = bodies.lock().unwrap()[0].clone();
+    assert_eq!(param(&body, "grant_type"), "authorization_code");
+    assert_eq!(param(&body, "code"), "the-code");
+    assert_eq!(param(&body, "client_secret"), "client-secret");
+    assert!(param(&body, "redirect_uri").starts_with("http%3A%2F%2F127.0.0.1%3A"));
+    // The verifier sent to the token endpoint hashes to the challenge sent to the browser.
+    let verifier = param(&body, "code_verifier");
+    assert!(verifier.len() >= 43);
+    assert!(!challenge.lock().unwrap().is_empty() && *challenge.lock().unwrap() != verifier);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_refused_consent_or_a_rejected_code_is_a_login_error() {
+    let (token_url, _, hits) =
+        token_endpoint(400, r#"{"error":"invalid_grant","error_description":"Bad Request"}"#).await;
+    let provider = OAuthProvider { auth_url: "https://example.test/auth".into(), token_url, scope: "mail".into() };
+
+    let denied = sign_in(&provider, &client(), "", browser(|state| format!("error=access_denied&state={state}"))).await;
+    assert!(matches!(&denied, Err(SyncError::Login(reason)) if reason.contains("access_denied")), "{denied:?}");
+    assert_eq!(hits.load(Ordering::SeqCst), 0, "no code, no exchange");
+
+    let rejected = sign_in(&provider, &client(), "", browser(|state| format!("state={state}&code=bad"))).await;
+    assert!(matches!(&rejected, Err(SyncError::Login(reason)) if reason.contains("invalid_grant")), "{rejected:?}");
+    assert!(!format!("{rejected:?}").contains("client-secret"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn access_tokens_are_cached_and_refreshed_from_the_refresh_token() {
+    let (token_url, bodies, hits) = token_endpoint(200, r#"{"access_token":"fresh-token","expires_in":3600}"#).await;
+    let provider = OAuthProvider { auth_url: String::new(), token_url, scope: String::new() };
+    let source = OAuthCredentials::new(provider.clone(), client(), "refresh-1".into());
+
+    let first = tokio::task::block_in_place(|| source.credential()).unwrap();
+    let second = tokio::task::block_in_place(|| source.credential()).unwrap();
+    assert_eq!(first, Credential::OAuthToken("fresh-token".into()));
+    assert_eq!(first, second);
+    assert_eq!(hits.load(Ordering::SeqCst), 1, "the second call used the cache");
+    let body = bodies.lock().unwrap()[0].clone();
+    assert_eq!((param(&body, "grant_type"), param(&body, "refresh_token")), ("refresh_token", "refresh-1"));
+
+    // A token known from sign-in is used without asking; an expired one is replaced.
+    let known = OAuthCredentials::new(provider.clone(), client(), "refresh-1".into())
+        .with_access_token("from-sign-in".into(), 3600);
+    assert_eq!(
+        tokio::task::block_in_place(|| known.credential()).unwrap(),
+        Credential::OAuthToken("from-sign-in".into())
+    );
+    let expired = OAuthCredentials::new(provider, client(), "refresh-1".into()).with_access_token("old".into(), 0);
+    assert_eq!(
+        tokio::task::block_in_place(|| expired.credential()).unwrap(),
+        Credential::OAuthToken("fresh-token".into())
+    );
+    assert_eq!(hits.load(Ordering::SeqCst), 2);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn imap_login_with_a_token_uses_xoauth2() {
+    let state = Arc::new(Mutex::new(BTreeMap::new()));
+    let addr = fake_imap::start(state, "unused").await;
+    let good = Credential::OAuthToken("good-token".into());
+    let stream = TcpStream::connect(addr).await.unwrap();
+    let mut session = login_with(stream, "me@example.com", &good).await.unwrap();
+    session.logout().await.unwrap();
+
+    let bad = Credential::OAuthToken("expired-token".into());
+    let stream = TcpStream::connect(addr).await.unwrap();
+    let err = login_with(stream, "me@example.com", &bad).await.err().unwrap();
+    assert!(matches!(err, SyncError::Login(_)), "{err:?}");
+}

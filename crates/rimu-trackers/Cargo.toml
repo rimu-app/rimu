@@ -1,0 +1,16 @@
+[package]
+name = "rimu-trackers"
+description = "Keeps Rimu's known-tracker list current: daily download, validation, storage and swap-in"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+rimu-net.workspace = true
+rimu-render.workspace = true
+rimu-store.workspace = true
+tracing.workspace = true
+url = "2.5"
+
+[dev-dependencies]
+tempfile.workspace = true

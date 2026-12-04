@@ -2450,198 +2450,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "kitte-cli"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "clap",
- "keyring",
- "kitte-core",
- "kitte-embed",
- "kitte-model",
- "kitte-store",
- "kitte-sync",
- "rpassword",
- "tempfile",
- "tokio",
- "tracing",
- "tracing-subscriber",
-]
-
-[[package]]
-name = "kitte-core"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "kitte-embed",
- "kitte-extract",
- "kitte-mime",
- "kitte-model",
- "kitte-render",
- "kitte-search",
- "kitte-store",
- "tempfile",
- "thiserror 2.0.21",
- "tracing",
-]
-
-[[package]]
-name = "kitte-embed"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "blake3",
- "fastembed",
- "kitte-model",
- "rayon",
- "tempfile",
-]
-
-[[package]]
-name = "kitte-extract"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "encoding_rs",
- "kitte-model",
- "pdf-extract",
- "quick-xml",
- "zip",
-]
-
-[[package]]
-name = "kitte-ffi"
-version = "0.1.0"
-dependencies = [
- "kitte-core",
- "kitte-embed",
- "kitte-logo",
- "kitte-model",
- "kitte-net",
- "kitte-render",
- "kitte-store",
- "kitte-sync",
- "kitte-trackers",
- "tempfile",
- "thiserror 2.0.21",
- "tokio",
- "tracing",
- "uniffi",
-]
-
-[[package]]
-name = "kitte-logo"
-version = "0.1.0"
-dependencies = [
- "kitte-net",
- "kitte-store",
- "tempfile",
- "thiserror 2.0.21",
- "tracing",
- "url",
-]
-
-[[package]]
-name = "kitte-mime"
-version = "0.1.0"
-dependencies = [
- "blake3",
- "kitte-extract",
- "kitte-model",
- "mail-builder",
- "mail-parser",
- "memchr",
-]
-
-[[package]]
-name = "kitte-model"
-version = "0.1.0"
-dependencies = [
- "serde",
-]
-
-[[package]]
-name = "kitte-net"
-version = "0.1.0"
-dependencies = [
- "thiserror 2.0.21",
- "ureq",
- "url",
-]
-
-[[package]]
-name = "kitte-render"
-version = "0.1.0"
-dependencies = [
- "ammonia",
- "pulldown-cmark",
- "url",
-]
-
-[[package]]
-name = "kitte-search"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "kitte-embed",
- "kitte-model",
- "rust-stemmers",
- "strsim",
- "tantivy",
- "tempfile",
- "tracing",
- "unicode-segmentation",
-]
-
-[[package]]
-name = "kitte-store"
-version = "0.1.0"
-dependencies = [
- "blake3",
- "kitte-model",
- "rusqlite",
- "tempfile",
- "thiserror 2.0.21",
- "zstd",
-]
-
-[[package]]
-name = "kitte-sync"
-version = "0.1.0"
-dependencies = [
- "async-imap",
- "base64 0.22.1",
- "futures-util",
- "kitte-core",
- "kitte-model",
- "kitte-store",
- "mail-send",
- "ring",
- "rustls",
- "rustls-platform-verifier",
- "serde",
- "serde_json",
- "tempfile",
- "thiserror 2.0.21",
- "tokio",
- "tokio-rustls",
- "tracing",
- "ureq",
-]
-
-[[package]]
-name = "kitte-trackers"
-version = "0.1.0"
-dependencies = [
- "kitte-net",
- "kitte-render",
- "kitte-store",
- "tempfile",
- "tracing",
- "url",
-]
-
-[[package]]
 name = "lazy_static"
 version = "1.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3956,6 +3764,198 @@ name = "rgb"
 version = "0.8.53"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "47b34b781b31e5d73e9fbc8689c70551fd1ade9a19e3e28cfec8580a79290cc4"
+
+[[package]]
+name = "rimu-cli"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "keyring",
+ "rimu-core",
+ "rimu-embed",
+ "rimu-model",
+ "rimu-store",
+ "rimu-sync",
+ "rpassword",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
+name = "rimu-core"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "rimu-embed",
+ "rimu-extract",
+ "rimu-mime",
+ "rimu-model",
+ "rimu-render",
+ "rimu-search",
+ "rimu-store",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tracing",
+]
+
+[[package]]
+name = "rimu-embed"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "blake3",
+ "fastembed",
+ "rayon",
+ "rimu-model",
+ "tempfile",
+]
+
+[[package]]
+name = "rimu-extract"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "encoding_rs",
+ "pdf-extract",
+ "quick-xml",
+ "rimu-model",
+ "zip",
+]
+
+[[package]]
+name = "rimu-ffi"
+version = "0.1.0"
+dependencies = [
+ "rimu-core",
+ "rimu-embed",
+ "rimu-logo",
+ "rimu-model",
+ "rimu-net",
+ "rimu-render",
+ "rimu-store",
+ "rimu-sync",
+ "rimu-trackers",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "uniffi",
+]
+
+[[package]]
+name = "rimu-logo"
+version = "0.1.0"
+dependencies = [
+ "rimu-net",
+ "rimu-store",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tracing",
+ "url",
+]
+
+[[package]]
+name = "rimu-mime"
+version = "0.1.0"
+dependencies = [
+ "blake3",
+ "mail-builder",
+ "mail-parser",
+ "memchr",
+ "rimu-extract",
+ "rimu-model",
+]
+
+[[package]]
+name = "rimu-model"
+version = "0.1.0"
+dependencies = [
+ "serde",
+]
+
+[[package]]
+name = "rimu-net"
+version = "0.1.0"
+dependencies = [
+ "thiserror 2.0.21",
+ "ureq",
+ "url",
+]
+
+[[package]]
+name = "rimu-render"
+version = "0.1.0"
+dependencies = [
+ "ammonia",
+ "pulldown-cmark",
+ "url",
+]
+
+[[package]]
+name = "rimu-search"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "rimu-embed",
+ "rimu-model",
+ "rust-stemmers",
+ "strsim",
+ "tantivy",
+ "tempfile",
+ "tracing",
+ "unicode-segmentation",
+]
+
+[[package]]
+name = "rimu-store"
+version = "0.1.0"
+dependencies = [
+ "blake3",
+ "rimu-model",
+ "rusqlite",
+ "tempfile",
+ "thiserror 2.0.21",
+ "zstd",
+]
+
+[[package]]
+name = "rimu-sync"
+version = "0.1.0"
+dependencies = [
+ "async-imap",
+ "base64 0.22.1",
+ "futures-util",
+ "mail-send",
+ "rimu-core",
+ "rimu-model",
+ "rimu-store",
+ "ring",
+ "rustls",
+ "rustls-platform-verifier",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-rustls",
+ "tracing",
+ "ureq",
+]
+
+[[package]]
+name = "rimu-trackers"
+version = "0.1.0"
+dependencies = [
+ "rimu-net",
+ "rimu-render",
+ "rimu-store",
+ "tempfile",
+ "tracing",
+ "url",
+]
 
 [[package]]
 name = "ring"

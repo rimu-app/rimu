@@ -1,0 +1,21 @@
+[package]
+name = "rimu-core"
+description = "Rimu's core facade: wires the store, parsing and search together"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+rimu-model.workspace = true
+rimu-store.workspace = true
+rimu-mime.workspace = true
+rimu-extract.workspace = true
+rimu-search.workspace = true
+rimu-embed.workspace = true
+rimu-render.workspace = true
+anyhow.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

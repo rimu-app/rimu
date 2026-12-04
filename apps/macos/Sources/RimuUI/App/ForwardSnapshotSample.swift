@@ -1,0 +1,88 @@
+import AppKit
+import Foundation
+import RimuCore
+
+/// Development snapshots only: the Figma "Compose, forward with HTML
+/// original" sample (light 277:37584, dark 277:37648), a forward of a
+/// styled, light-only HTML message with one inline image, shown in memory.
+/// Never used in normal runs; nothing is saved or sent.
+@MainActor
+enum ForwardSnapshotSample {
+    /// The forwarded message's sender.
+    static let sender: String = "Northside Roasters"
+
+    /// The forwarded message's date: November 30 of this year, 07:30 (Unix seconds).
+    static var date: Int64? {
+        let calendar: Calendar = Calendar.current
+        let year: Int = calendar.component(.year, from: Date())
+        return calendar.date(from: DateComponents(year: year, month: 11, day: 30, hour: 7, minute: 30))
+            .map { Int64($0.timeIntervalSince1970) }
+    }
+
+    /// The inline image's content id.
+    static let imageCID: String = "roast@northside.example"
+
+    /// The quoted original as the core would hand it over: the HTML sent
+    /// (with its "Forwarded message" header) and its plain-text counterpart.
+    static let quoted: QuotedOriginal = QuotedOriginal(
+        html: """
+            <div>---------- Forwarded message ----------<br>From: Northside Roasters &lt;hello@northside.example&gt;<br>\
+            Subject: The winter roast is here</div>
+            <div style="font: 600 17px -apple-system; color: #15212C">The winter roast is here</div>
+            <div style="font: 14px/22px -apple-system; color: #4D6071; margin-top: 10px">Dark chocolate, dried cherry and \
+            a little smoke. We roast it for six weeks each winter, then it is gone until next year.</div>
+            <img src="cid:roast%40northside.example" width="96" height="48" style="margin-top: 10px; border-radius: 6px">
+            """,
+        text: "---------- Forwarded message ----------\nThe winter roast is here\n")
+
+    /// The document the card shows: the original without the header block,
+    /// as the core's `renderQuoted` returns it.
+    static let document: String = """
+        <div style="font: 600 17px -apple-system; color: #15212C">The winter roast is here</div>
+        <div style="font: 14px/22px -apple-system; color: #4D6071; margin-top: 10px">Dark chocolate, dried cherry and \
+        a little smoke. We roast it for six weeks each winter, then it is gone until next year.</div>
+        <img src="rimu-cid:roast%40northside.example" width="96" height="48" style="margin-top: 10px; border-radius: 6px">
+        """
+
+    /// Open a compose window with the sample forward (To Anna Petrova, the
+    /// frame's subject and text, one PDF attached) and its original
+    /// rendered as light-only HTML, so the card is on paper in a dark appearance.
+    ///
+    /// - Parameter model: The window model.
+    static func openCompose(in model: AppModel) async {
+        let before: Set<UUID> = Set(model.compose.models.keys)
+        model.composeNew()
+        guard let compose = model.compose.models.first(where: { !before.contains($0.key) })?.value else {
+            return
+        }
+        var draft: ComposeDraft = compose.draft
+        draft.to = "Anna Petrova <anna@example.com>, "
+        draft.subject = "Fwd: The winter roast is here"
+        draft.markdown = "Hi Anna,\n\nForwarding the winter roast offer.\n\nGleb"
+        draft.quoted = quoted
+        draft.attachments = [
+            ComposeAttachment(filename: "winter-roast.pdf", mime: "application/pdf", data: Data(count: 188_416)),
+            ComposeAttachment(filename: "roast.png", mime: "image/png", data: swatch(), inlineCid: imageCID),
+        ]
+        compose.draft = draft
+        compose.quotedRendering = QuotedRendering(
+            html: quoted.html,
+            rendered: QuotedDocument(document: document, needsLightPaper: true, sender: sender, date: date))
+    }
+
+    /// A small roast-brown picture for the inline image.
+    ///
+    /// - Returns: PNG data (empty if it could not be drawn).
+    private static func swatch() -> Data {
+        let size: NSSize = NSSize(width: 96, height: 48)
+        let image: NSImage = NSImage(size: size, flipped: false) { rect in
+            NSColor(red: 0.36, green: 0.22, blue: 0.14, alpha: 1).setFill()
+            rect.fill()
+            return true
+        }
+        guard let tiff = image.tiffRepresentation, let bitmap = NSBitmapImageRep(data: tiff) else {
+            return Data()
+        }
+        return bitmap.representation(using: .png, properties: [:]) ?? Data()
+    }
+}

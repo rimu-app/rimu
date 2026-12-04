@@ -1,0 +1,16 @@
+[package]
+name = "rimu-store"
+description = "Rimu's local store: SQLite metadata plus raw message files"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+rimu-model.workspace = true
+blake3.workspace = true
+thiserror.workspace = true
+rusqlite = { version = "0.43", features = ["bundled"] }
+zstd = "0.14"
+
+[dev-dependencies]
+tempfile.workspace = true

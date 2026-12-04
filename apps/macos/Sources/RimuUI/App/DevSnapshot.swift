@@ -1,0 +1,430 @@
+import AppKit
+import RimuCore
+import WebKit
+
+/// Development aid: lets the app photograph its own window.
+///
+/// With `RIMU_SNAPSHOT_DIR` set, the app waits for the window to settle,
+/// saves a picture of it, types the keys in `RIMU_SNAPSHOT_KEYS` (for example
+/// `j` to open the first message), saves a second picture and one of the
+/// message web view, then quits. The app draws itself, so no screen-recording
+/// permission is involved. Used to check layout without a person at the Mac.
+/// `RIMU_SNAPSHOT_APPEARANCE=dark` (or `light`) forces the appearance first,
+/// so both modes can be photographed. In the keys, `↓`, `↑`, `→` and `←`
+/// type the arrow keys and `⌘` holds Command for the next key (`⌘2`, `⌘w`).
+/// `RIMU_SNAPSHOT_SETTINGS=accounts` (or `shortcuts`, `appearance`,
+/// `notifications`) opens Settings on that pane before the keys, so it is
+/// saved with the other windows; `RIMU_SNAPSHOT_REMOVE_DIALOG=1` then opens
+/// the Remove dialog for the first account (it removes nothing).
+/// `RIMU_SNAPSHOT_GENERAL_MENU=account` (or `undo`) opens that pop-up menu
+/// of the General pane (with `RIMU_SNAPSHOT_SETTINGS=general`).
+/// `RIMU_SNAPSHOT_SIGNATURE=<text>` sets every account's signature in the
+/// data directory first (use it on a copy only), to show the quick reply's
+/// "Signature added on send".
+/// `RIMU_SNAPSHOT_UNREAD=1` marks the list's first conversation unread in
+/// the data directory before the keys (use it on a copy only).
+/// `RIMU_SNAPSHOT_SORT_MENU=1` opens the search results' Sort menu after the keys.
+/// `RIMU_SNAPSHOT_TABS_MENU=1` opens the All tabs menu after the keys.
+/// `RIMU_SNAPSHOT_ALWAYS_SENDER=<address>` stores an always-load rule for
+/// that sender in the data directory first (use it on a copy only).
+/// `RIMU_SNAPSHOT_SENDERS=many` (or `filtering`, `no-matches`, `short`)
+/// fills Settings › Remote content's "ALWAYS LOAD FOR" with the Figma
+/// sample senders and filter text, in memory only, after the keys (use it
+/// with `RIMU_SNAPSHOT_SETTINGS="remote content"`; see
+/// `RemoteSendersSnapshotSample`).
+/// `RIMU_SNAPSHOT_ACTIVITY=1` opens the Activity window after the keys;
+/// `RIMU_SNAPSHOT_ACTIVITY_SAMPLE=all` (or `errors`, `running`, `idle`,
+/// `empty`) first fills the log, in memory only, with the Figma frame's
+/// example rows for that state.
+/// `RIMU_SNAPSHOT_ONBOARDING=other` opens Add Account on the "Other IMAP"
+/// form with the frame's sample address and name (nothing is connected).
+/// `RIMU_SNAPSHOT_FROM_MENU=1` opens a compose window with the Figma
+/// sample accounts and addresses (in memory) and its From menu open.
+/// `RIMU_SNAPSHOT_ADDRESSES=1` shows the sample addresses of the second
+/// account (else the first) in Settings › Accounts (use it with
+/// `RIMU_SNAPSHOT_SETTINGS=accounts`); `dialog` also opens Add address
+/// (`dialog-empty` with nothing typed, so Add is disabled).
+/// `RIMU_SNAPSHOT_OUTBOX=normal` (or `offline`, `empty`, `forward`) shows the Outbox
+/// with the Figma sample messages, in memory only.
+/// `RIMU_SNAPSHOT_COMPOSE_FORWARD=1` opens a compose window with the Figma
+/// forward of an HTML message (its "Forwarded original" card; see
+/// `ForwardSnapshotSample`); nothing is saved or sent.
+/// `RIMU_SNAPSHOT_LABELS=collapsed` (or `open`, `parent-collapsed`) shows the
+/// Figma "Account folders" sample labels (Clients, Clients/Acme, Invoices,
+/// Receipts) under the second account (else the first), in memory only, with
+/// the list closed, open with Clients open, or open with Clients closed;
+/// `virtual` adds "Alarm.com/[Notion]" and selects the "Alarm.com" parent,
+/// which is not a label of its own (its list is empty: the samples hold no mail).
+/// `RIMU_SNAPSHOT_QUICK_REPLY=<state>` puts the open conversation's quick
+/// reply into a Figma "Quick reply · states" state after the keys (see
+/// `QuickReplySnapshotSample.State`: `no-recipients`, `save-failed`, `discard`, …).
+/// `RIMU_SNAPSHOT_OUTGOING=undo` (or `sending`, `waiting`, `failed`,
+/// `delivered`) shows a reply to the open conversation as its "Outgoing
+/// message" row in that state after the keys, in memory only (`undo` also
+/// shows the undo bar; `delivered` a collapsed message from you instead; see
+/// `OutgoingSnapshotSample`).
+/// `RIMU_SNAPSHOT_LOGOS=<directory>` stores the logo files there
+/// (`<domain>.svg`, `.png`, `.ico`, …) in the data directory's logo cache
+/// before the first picture (use it on a copy only; see `LogoSnapshotSample`),
+/// so the list can show logos without the network.
+/// `RIMU_SNAPSHOT_WINDOW_SIZE=1440x900` sizes the main window first;
+/// `RIMU_SNAPSHOT_TRACKERS=1` opens the open message's trackers popover,
+/// `RIMU_SNAPSHOT_LINK_HOVER=<url>` shows the link destination label for
+/// that address and `RIMU_SNAPSHOT_TRACKER_LIST=failed` marks the tracker
+/// list's last check failed, in memory, after the keys (see
+/// `TrackersSnapshotSample`). `RIMU_SNAPSHOT_ACTIVITY_SAMPLE=trackers` (or
+/// `tracker-details`) fills the log with the tracker list rows; `meaning`
+/// (or `meaning-paused`) shows indexing for search by meaning.
+/// `RIMU_SNAPSHOT_SEARCH_SAMPLE=<typed>:<used>[,…]` marks the last third
+/// of the shown search results as found by meaning alone and shows those
+/// corrected words, in memory, after the keys (see `SearchSnapshotSample`);
+/// `RIMU_SNAPSHOT_SEARCH_SORT=newest` first shows the results newest first.
+/// `RIMU_SNAPSHOT_THEME=<name>`, `RIMU_SNAPSHOT_THEME_IMPORT=<file.json>`
+/// and `RIMU_SNAPSHOT_THEME_FAILED=<file>` pick, import and fail a theme
+/// (see `ThemeSnapshotSample.swift`).
+@MainActor
+public enum DevSnapshot {
+    /// Seconds to wait for launch, sync and rendering before each picture.
+    private static let settleSeconds: Double = 6
+    /// The window model, once the core is open (for the Settings hook).
+    public static weak var model: AppModel?
+
+    /// Whether a snapshot run forces the appearance (the saved theme then is not applied).
+    ///
+    /// - Parameter environment: The process environment.
+    /// - Returns: `true` when `RIMU_SNAPSHOT_APPEARANCE` is set.
+    public static func overridesAppearance(environment: [String: String] = ProcessInfo.processInfo.environment) -> Bool {
+        environment["RIMU_SNAPSHOT_APPEARANCE"] != nil
+    }
+
+    /// Start the snapshot run if the environment asks for one.
+    ///
+    /// - Parameter environment: The process environment.
+    public static func runIfRequested(environment: [String: String] = ProcessInfo.processInfo.environment) {
+        guard let path: String = environment["RIMU_SNAPSHOT_DIR"], !path.isEmpty else { return }
+        let directory: URL = URL(fileURLWithPath: path, isDirectory: true)
+        let keys: String = environment["RIMU_SNAPSHOT_KEYS"] ?? ""
+        NSApp.appearance = appearance(named: environment["RIMU_SNAPSHOT_APPEARANCE"])
+        Task { @MainActor in
+            try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            if let logos = environment["RIMU_SNAPSHOT_LOGOS"] {
+                await LogoSnapshotSample.seed(from: logos)
+            }
+            try? await Task.sleep(for: .seconds(0.5))
+            TrackersSnapshotSample.sizeWindow(environment: environment)
+            try? await Task.sleep(for: .seconds(settleSeconds))
+            saveWindow(to: directory.appendingPathComponent("1-launch.png"))
+            if let sender = environment["RIMU_SNAPSHOT_ALWAYS_SENDER"], let service = model?.service {
+                _ = try? await Background.run { try service.setRemoteSender(address: sender, always: true) }
+            }
+            if let model, let signature = environment["RIMU_SNAPSHOT_SIGNATURE"] {
+                for account: AccountInfo in model.sidebar.accounts {
+                    _ = await model.updateAccount(account.id, displayName: account.displayName, signature: signature)
+                }
+            }
+            if let model, environment["RIMU_SNAPSHOT_UNREAD"] == "1" {
+                await UnreadSnapshotSample.markFirstConversationUnread(in: model)
+                try? await Task.sleep(for: .seconds(1))
+            }
+            if let model, let addresses = environment["RIMU_SNAPSHOT_ADDRESSES"] {
+                SenderAddressSnapshotSample.showAddresses(
+                    in: model, dialog: addresses.hasPrefix("dialog"), empty: addresses == "dialog-empty")
+            }
+            if let name = environment["RIMU_SNAPSHOT_SETTINGS"], let pane = SettingsPane(snapshotName: name) {
+                model?.settings.select(pane)
+                if environment["RIMU_SNAPSHOT_REMOVE_DIALOG"] == "1", let first = model?.sidebar.accounts.first {
+                    model?.settings.askToRemove(first.id)
+                }
+                switch environment["RIMU_SNAPSHOT_GENERAL_MENU"] {
+                case "account":
+                    model?.toggleGeneralMenu(.newMailAccount)
+                    model?.settings.highlightGeneralMenuRow(1)
+                case "undo":
+                    model?.toggleGeneralMenu(.undoSend)
+                default:
+                    // Any other value, or none: no menu is opened.
+                    break
+                }
+                openSettings()
+                try? await Task.sleep(for: .seconds(2))
+            }
+            for press: KeyPress in keyPresses(from: keys) {
+                send(press)
+                try? await Task.sleep(for: .seconds(0.5))
+            }
+            if environment["RIMU_SNAPSHOT_TABS_MENU"] == "1" {
+                model?.tabs.openMenu()
+            }
+            if environment["RIMU_SNAPSHOT_SORT_MENU"] == "1" {
+                model?.toggleSortMenu()
+            }
+            if let model, let state = environment["RIMU_SNAPSHOT_OUTBOX"] {
+                await OutboxSnapshotSample.show(state, in: model)
+            }
+            if let model, environment["RIMU_SNAPSHOT_COMPOSE_FORWARD"] == "1" {
+                await ForwardSnapshotSample.openCompose(in: model)
+                try? await Task.sleep(for: .seconds(1))
+            }
+            if let model, environment["RIMU_SNAPSHOT_FROM_MENU"] == "1" {
+                SenderAddressSnapshotSample.openFromMenu(in: model)
+                try? await Task.sleep(for: .seconds(1))
+            }
+            if let model, environment["RIMU_SNAPSHOT_ONBOARDING"] == "other" {
+                model.beginOnboarding()
+                model.onboarding?.choose(.other)
+                model.onboarding?.name = "Gleb Vodovozov"
+                model.onboarding?.setEmail("gleb@example.org")
+                try? await Task.sleep(for: .seconds(1))
+            }
+            if let model, let name = environment["RIMU_SNAPSHOT_QUICK_REPLY"],
+                let state = QuickReplySnapshotSample.State(name: name)
+            {
+                await QuickReplySnapshotSample.show(state, in: model)
+            }
+            if let model, let name = environment["RIMU_SNAPSHOT_OUTGOING"],
+                let state = OutgoingSnapshotSample.State(name: name)
+            {
+                OutgoingSnapshotSample.show(
+                    state, in: model, settleSeconds: Double(environment["RIMU_SNAPSHOT_SETTLE"] ?? "") ?? settleSeconds)
+            }
+            if let model, let labels = environment["RIMU_SNAPSHOT_LABELS"] {
+                await showSampleLabels(labels, in: model)
+            }
+            if let model, environment["RIMU_SNAPSHOT_SEARCH_SORT"] == "newest" {
+                await model.chooseSort(.newestFirst)
+            }
+            if let model, let sample = environment["RIMU_SNAPSHOT_SEARCH_SAMPLE"] {
+                SearchSnapshotSample.apply(sample, to: model)
+            }
+            if let model {
+                TrackersSnapshotSample.apply(environment: environment, to: model)
+            }
+            if let model, let name = environment["RIMU_SNAPSHOT_SENDERS"],
+               let state = RemoteSendersSnapshotSample.State(name: name) {
+                await RemoteSendersSnapshotSample.show(state, in: model.remoteSenders)
+            }
+            if let model, let sample = activitySample(environment: environment) {
+                ActivitySnapshotSample.apply(sample, to: model)
+            }
+            if environment["RIMU_SNAPSHOT_ACTIVITY"] == "1" {
+                await model?.perform(.showActivity)
+            }
+            // `RIMU_SNAPSHOT_SETTLE` shortens the last wait, for example to catch
+            // the undo bar before its 5 s window closes.
+            try? await Task.sleep(for: .seconds(Double(environment["RIMU_SNAPSHOT_SETTLE"] ?? "") ?? settleSeconds))
+            saveWindow(to: directory.appendingPathComponent("2-after-keys.png"))
+            await saveWebView(to: directory.appendingPathComponent("3-message-body.png"))
+            await saveOtherWebViews(to: directory)
+            saveOtherWindows(to: directory)
+            // Quit from the run loop, not from inside this task: the delegate saves
+            // drafts asynchronously before quitting, and those main-actor jobs cannot
+            // run while a main-actor task is blocked inside `terminate`.
+            RunLoop.main.perform {
+                // The run loop runs this on the main thread.
+                MainActor.assumeIsolated { NSApp.terminate(nil) }
+            }
+        }
+    }
+
+    /// Show the Figma sample labels under an account (in memory only).
+    ///
+    /// - Parameters:
+    ///   - state: "collapsed", "open" or "parent-collapsed".
+    ///   - model: The window model.
+    private static func showSampleLabels(_ state: String, in model: AppModel) async {
+        let accounts: [AccountInfo] = model.sidebar.accounts
+        guard let account = accounts.dropFirst().first ?? accounts.first else {
+            return
+        }
+        var names: [(Int64, String)] = [(-1, "Clients"), (-2, "Clients/Acme"), (-3, "Invoices"), (-4, "Receipts")]
+        let virtual: Bool = state == "virtual"
+        if virtual {
+            names.append((-5, "Alarm.com/[Notion]"))
+        }
+        let folders: [MailboxInfo] = names.map { id, name in
+            MailboxInfo(id: id, accountId: account.id, name: name, kind: .folder, total: 0, unread: 0)
+        }
+        let parent: SidebarSelection = .labelGroup(accountID: account.id, path: "Alarm.com")
+        model.sidebar.showForSnapshot(
+            folders: folders, accountID: account.id, listOpen: state != "collapsed",
+            openLabels: state == "open" ? ["Clients"] : (virtual ? ["Alarm.com"] : []),
+            selection: virtual ? parent : .mailbox(id: -3))
+        if virtual {
+            await model.select(parent)
+        }
+    }
+
+    /// The sample state `RIMU_SNAPSHOT_ACTIVITY_SAMPLE` asks for, if any.
+    ///
+    /// - Parameter environment: The process environment.
+    /// - Returns: The state, or `nil` when unset or unknown.
+    public static func activitySample(
+        environment: [String: String] = ProcessInfo.processInfo.environment
+    ) -> ActivitySnapshotSample.State? {
+        environment["RIMU_SNAPSHOT_ACTIVITY_SAMPLE"].flatMap(ActivitySnapshotSample.State.init(name:))
+    }
+
+    /// Open the Settings window through the app menu's "Settings…" item (⌘,).
+    private static func openSettings() {
+        guard let appMenu: NSMenu = NSApp.mainMenu?.items.first?.submenu,
+            let index: Int = appMenu.items.firstIndex(where: { $0.keyEquivalent == "," })
+        else {
+            return
+        }
+        appMenu.performActionForItem(at: index)
+    }
+
+    /// The forced appearance for a name.
+    ///
+    /// - Parameter name: "dark", "light", or anything else for the system's.
+    /// - Returns: The appearance, or `nil` to follow the system.
+    static func appearance(named name: String?) -> NSAppearance? {
+        switch name?.lowercased() {
+        case "dark":
+            return NSAppearance(named: .darkAqua)
+        case "light":
+            return NSAppearance(named: .aqua)
+        default:
+            // Deliberate fallback: unset or unknown values follow the system.
+            return nil
+        }
+    }
+
+    /// The visible windows that are not another window's child (a child, such
+    /// as the recipient suggestions panel, is drawn into its parent's picture).
+    private static var topLevelWindows: [NSWindow] {
+        NSApp.windows.filter { $0.isVisible && $0.parent == nil }
+    }
+
+    /// Save a picture of the main window's content (with its child windows).
+    ///
+    /// - Parameter url: Where to write the PNG.
+    private static func saveWindow(to url: URL) {
+        guard let window: NSWindow = topLevelWindows.first, let bitmap: NSBitmapImageRep = WindowPicture.bitmap(of: window)
+        else { return }
+        try? bitmap.representation(using: .png, properties: [:])?.write(to: url)
+    }
+
+    /// Save every other visible window (for example a compose window opened
+    /// with `c` in the keys) as `4-window-<n>.png`, each with its child windows.
+    ///
+    /// - Parameter directory: Where to write the PNGs.
+    private static func saveOtherWindows(to directory: URL) {
+        for (index, window) in topLevelWindows.dropFirst().enumerated() {
+            guard let bitmap: NSBitmapImageRep = WindowPicture.bitmap(of: window) else { continue }
+            try? bitmap.representation(using: .png, properties: [:])?.write(
+                to: directory.appendingPathComponent("4-window-\(index + 1).png"))
+        }
+    }
+
+    /// Save a picture of the message web view, which draws out of process
+    /// and so is missing from the window picture.
+    ///
+    /// - Parameter url: Where to write the PNG.
+    private static func saveWebView(to url: URL) async {
+        guard let root: NSView = NSApp.windows.first(where: { $0.isVisible })?.contentView,
+            let webView: WKWebView = firstWebView(in: root)
+        else { return }
+        let image: NSImage? = try? await webView.takeSnapshot(configuration: nil)
+        guard let tiff: Data = image?.tiffRepresentation, let bitmap: NSBitmapImageRep = NSBitmapImageRep(data: tiff) else {
+            return
+        }
+        try? bitmap.representation(using: .png, properties: [:])?.write(to: url)
+    }
+
+    /// Save every web view of every visible window as `5-web-<n>.png`, in
+    /// window and view order (for example the forwarded original under an
+    /// Outbox message's own text, or the one in a compose window's card):
+    /// web views draw out of process and are missing from the window pictures.
+    ///
+    /// - Parameter directory: Where to write the PNGs.
+    private static func saveOtherWebViews(to directory: URL) async {
+        let webViews: [WKWebView] = NSApp.windows.filter(\.isVisible).compactMap(\.contentView).flatMap(webViews(in:))
+        for (index, webView) in webViews.enumerated() {
+            let image: NSImage? = try? await webView.takeSnapshot(configuration: nil)
+            guard let tiff: Data = image?.tiffRepresentation, let bitmap: NSBitmapImageRep = NSBitmapImageRep(data: tiff)
+            else { continue }
+            try? bitmap.representation(using: .png, properties: [:])?.write(
+                to: directory.appendingPathComponent("5-web-\(index + 1).png"))
+        }
+    }
+
+    /// Every web view below a view, in view order.
+    ///
+    /// - Parameter view: The root to search.
+    /// - Returns: The web views.
+    private static func webViews(in view: NSView) -> [WKWebView] {
+        if let webView: WKWebView = view as? WKWebView { return [webView] }
+        return view.subviews.flatMap(webViews(in:))
+    }
+
+    /// Find the first web view below a view.
+    ///
+    /// - Parameter view: The root to search.
+    /// - Returns: The web view, or `nil`.
+    private static func firstWebView(in view: NSView) -> WKWebView? {
+        if let webView: WKWebView = view as? WKWebView { return webView }
+        for child: NSView in view.subviews {
+            if let found: WKWebView = firstWebView(in: child) { return found }
+        }
+        return nil
+    }
+
+    /// One key press to type: its characters, modifiers and virtual key code.
+    struct KeyPress: Equatable {
+        /// The characters the key produces.
+        let characters: String
+        /// The modifier flags held.
+        let modifiers: NSEvent.ModifierFlags
+        /// The virtual key code (0 where the app does not look at it).
+        let keyCode: UInt16
+    }
+
+    /// Split the snapshot keys into presses: `↓`/`↑` are the arrow keys,
+    /// `⌘` holds Command for the following key, anything else is typed as is.
+    ///
+    /// - Parameter keys: The `RIMU_SNAPSHOT_KEYS` text.
+    /// - Returns: The presses in order.
+    static func keyPresses(from keys: String) -> [KeyPress] {
+        var presses: [KeyPress] = []
+        var command: Bool = false
+        for key: Character in keys {
+            switch key {
+            case "⌘":
+                command = true
+                continue
+            case "↓":
+                presses.append(KeyPress(characters: "\u{F701}", modifiers: [.function, .numericPad], keyCode: 125))
+            case "↑":
+                presses.append(KeyPress(characters: "\u{F700}", modifiers: [.function, .numericPad], keyCode: 126))
+            case "→":
+                presses.append(KeyPress(characters: "\u{F703}", modifiers: [.function, .numericPad], keyCode: 124))
+            case "←":
+                presses.append(KeyPress(characters: "\u{F702}", modifiers: [.function, .numericPad], keyCode: 123))
+            default:
+                // Deliberate fallback: every other character is typed as itself.
+                presses.append(KeyPress(characters: String(key), modifiers: command ? [.command] : [], keyCode: 0))
+            }
+            command = false
+        }
+        return presses
+    }
+
+    /// Deliver one key press to the key window (a compose window once `c`
+    /// opened one), else the main window, as if typed.
+    ///
+    /// - Parameter press: The key press.
+    private static func send(_ press: KeyPress) {
+        guard let window: NSWindow = NSApp.keyWindow ?? NSApp.windows.first(where: { $0.isVisible }) else { return }
+        for type: NSEvent.EventType in [.keyDown, .keyUp] {
+            if let event: NSEvent = NSEvent.keyEvent(
+                with: type, location: .zero, modifierFlags: press.modifiers, timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: window.windowNumber, context: nil, characters: press.characters,
+                charactersIgnoringModifiers: press.characters, isARepeat: false, keyCode: press.keyCode)
+            {
+                window.makeKeyAndOrderFront(nil)
+                NSApp.sendEvent(event)
+            }
+        }
+    }
+}

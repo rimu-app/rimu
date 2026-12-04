@@ -1,0 +1,27 @@
+[package]
+name = "rimu-cli"
+description = "Headless Rimu: add accounts, sync and search from a terminal"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "rimu"
+path = "src/main.rs"
+
+[dependencies]
+rimu-core.workspace = true
+rimu-store.workspace = true
+rimu-embed.workspace = true
+rimu-model.workspace = true
+rimu-sync.workspace = true
+anyhow.workspace = true
+tokio = { workspace = true, features = ["signal"] }
+tracing.workspace = true
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+clap = { version = "4", features = ["derive", "env"] }
+keyring = "4"
+rpassword = "7"
+
+[dev-dependencies]
+tempfile.workspace = true
