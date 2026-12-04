@@ -28,6 +28,7 @@ MODEL: Path = ROOT / "apps/macos/Sources/RimuUI/Model"
 # Built-in theme name -> (Swift identifier, light mode prefix, dark mode prefix).
 THEMES: list[tuple[str, str, str, str]] = [
     ("Arctic", "arctic", "Arctic Light", "Arctic Dark"),
+    ("Rimu", "rimu", "Rimu Light", "Rimu Dark"),
     ("Solarized", "solarized", "Solarized Light", "Solarized Dark"),
     ("Catppuccin", "catppuccin", "Catppuccin Latte", "Catppuccin Mocha"),
     ("Monokai", "monokai", "Monokai Light", "Monokai Dark"),

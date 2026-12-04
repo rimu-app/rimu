@@ -174,9 +174,9 @@ switch off stops all lookups. Details in
 
 ## Themes
 
-Settings › Appearance picks a colour theme (Arctic, the default; Solarized;
-Catppuccin; Monokai) and a Mode (System, Light, Dark) that chooses its light
-or dark set. Everything the app draws follows the theme, including plain-text
+Settings › Appearance picks a colour theme (Arctic, the default; Rimu, the
+greens of the app icon; Solarized; Catppuccin; Monokai) and a Mode (System,
+Light, Dark) that chooses its light or dark set. Everything the app draws follows the theme, including plain-text
 and Markdown mail; HTML mail and the window's traffic lights do not. Themes
 can be imported from a file (the "Import…" card, or a .json dropped on the
 pane; the file is copied into `<data dir>/themes/`) and the active theme

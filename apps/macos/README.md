@@ -428,7 +428,8 @@ in.
 
 A theme is a named pair of colour sets, light and dark, over the Figma
 "Rimu color" tokens; Mode picks the set. Built in: Arctic (default),
-Solarized, Catppuccin (Latte / Mocha) and Monokai. Settings › Appearance
+Rimu (the app icon's greens), Solarized, Catppuccin (Latte / Mocha) and
+Monokai. Settings › Appearance
 shows a card per theme drawn in its own colours for the current mode (a
 click applies it at once), imported themes after the built-ins in import
 order with an x that removes them ("Removed <name>" / Undo; removing the

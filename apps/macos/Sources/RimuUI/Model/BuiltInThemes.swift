@@ -6,6 +6,8 @@ public enum BuiltInThemes {
     /// Arctic (Figma modes Arctic Light / Arctic Dark): the default, and where
     /// a theme file's missing tokens come from.
     public static let arctic: Theme = make("Arctic", BuiltInThemeData.arcticLight, BuiltInThemeData.arcticDark)
+    /// Rimu (Rimu Light / Rimu Dark): the greens of the app icon.
+    public static let rimu: Theme = make("Rimu", BuiltInThemeData.rimuLight, BuiltInThemeData.rimuDark)
     /// Solarized (Solarized Light / Solarized Dark).
     public static let solarized: Theme = make(
         "Solarized", BuiltInThemeData.solarizedLight, BuiltInThemeData.solarizedDark)
@@ -16,7 +18,7 @@ public enum BuiltInThemes {
     public static let monokai: Theme = make("Monokai", BuiltInThemeData.monokaiLight, BuiltInThemeData.monokaiDark)
 
     /// Every built-in theme, in picker order.
-    public static let all: [Theme] = [arctic, solarized, catppuccin, monokai]
+    public static let all: [Theme] = [arctic, rimu, solarized, catppuccin, monokai]
 
     /// The built-in theme with a name, ignoring case.
     ///

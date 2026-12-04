@@ -1,7 +1,8 @@
 // Read-only: dump every COLOR variable of the "Rimu color" collection in every mode, as JSON
 // { "<mode name> <mode id>": { "<token>": "#RRGGBB" or "#RRGGBBAA" } }. Pass the whole text as `code` to use_figma.
-// Verified working on 2026-12-01: modes are Arctic Light 2:0, Arctic Dark 2:1, Solarized Light 204:0,
-// Solarized Dark 204:1, Catppuccin Latte 204:2, Catppuccin Mocha 204:3, Monokai Light 204:4, Monokai Dark 204:5;
+// Verified working on 2026-12-04: modes are Arctic Light 2:0, Arctic Dark 2:1, Solarized Light 204:0,
+// Solarized Dark 204:1, Catppuccin Latte 204:2, Catppuccin Mocha 204:3, Monokai Light 204:4, Monokai Dark 204:5,
+// Rimu Light 314:0, Rimu Dark 314:1;
 // 51 tokens per mode (bg/*, text/*, border/*, accent/*, highlight/match, status/*, account/*, traffic/*, aurora/*,
 // icon/facet, avatar/*-bg and -fg).
 const cols = await figma.variables.getLocalVariableCollectionsAsync();

@@ -61,7 +61,7 @@ final class ThemeFlowTests: XCTestCase {
         let bad: URL = scratch.appendingPathComponent("broken.json")
         try Data("{".utf8).write(to: bad)
         await model.importThemeWithPanel(panels(open: nil))
-        XCTAssertEqual(model.themes.themes.count, 4)
+        XCTAssertEqual(model.themes.themes.count, 5)
         await model.importThemeWithPanel(panels(open: bad))
         XCTAssertEqual(model.themes.importFailure?.banner.title, "Couldn't read broken.json")
         await model.importThemeWithPanel(panels(open: good))

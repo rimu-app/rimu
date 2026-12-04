@@ -6,7 +6,7 @@ import Foundation
 /// `RIMU_SNAPSHOT_THEME_IMPORT=<file.json>` imports that theme file through
 /// the normal import (it is copied into `<data>/themes`, so use a data copy)
 /// and selects it; `RIMU_SNAPSHOT_THEME=<name>` then selects a theme by name
-/// (`Solarized`, `Catppuccin`, `Monokai`, an imported name);
+/// (`Rimu`, `Solarized`, `Catppuccin`, `Monokai`, an imported name);
 /// `RIMU_SNAPSHOT_THEME_FAILED=<file name>` shows the import-failed banner
 /// "Couldn't read <file name>" / "It isn't a Rimu theme file." (`missing:`
 /// before the name gives "It is missing colours.").
