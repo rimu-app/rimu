@@ -414,7 +414,8 @@ acted on, per action how many it changed and how many moves were
 overridden), carried in `SyncReport::rules` for the activity log. It has run
 before the report is returned, so the notifier already sees the result. In a
 full pass what the rules queued is sent right after the Inbox; after an IDLE
-sync it waits for the next round or delivery pass.
+sync it waits for the next round or delivery pass, which the app starts as
+soon as it is told that a rule changed mail (see "Bridge").
 
 `Core::count_matching_in_inbox` counts the Inbox conversations a rule being
 edited would match, and `Core::apply_rule_to_inbox` runs one rule (switched
@@ -732,6 +733,31 @@ snapshots).
   original crosses as its own document (see "Forwarding").
 - Errors are grouped by what the UI should do: not found, sign-in failed,
   network, invalid request, storage.
+- Mail rules (`crates/rimu-ffi/src/rules.rs`) cross as plain records:
+  `RuleInfo` and `RuleDraftInfo` with `RuleConditionInfo` (field, test,
+  text) and `RuleActionInfo` (kind and an optional mailbox id). `Rimu` lists
+  them (`rules`), saves (`create_rule`, `update_rule`), deletes, switches
+  (`set_rule_enabled`), reorders, counts the Inbox conversations a draft
+  matches (`count_matching_in_inbox`) and runs one rule on the Inbox
+  (`apply_rule_to_inbox`). Saving and counting fail with `RuleError`, whose
+  `Invalid` case carries the store's `RuleProblem` (with the position of
+  the condition or action) so the app can branch on it. Every enum is
+  converted both ways with exhaustive matches, so a new kind in the store
+  does not compile until the bridge knows it.
+- What the rules did crosses as `RuleRun` per rule (id, name, matched,
+  acted, and why it was skipped): in `SyncSummary.rules` after a round, as
+  `CoreEvent::RulesRan` after a live (IDLE) sync, and as the result of
+  `apply_rule_to_inbox`. A skipped rule says what is missing
+  (`RuleSkipReason`: a label or a folder, with its name when one is still
+  known; "Archive", "Trash" or "Spam" when the account lacks that folder),
+  worked out from the rule's actions and the account's mailboxes when the
+  report crosses. A live sync is announced when mail was stored or changed
+  or when a rule matched: `MailChanged` (also when only a rule changed a
+  message, so lists are read again), then `RulesRan`; a sync that found
+  nothing and ran no rule is not announced. The IDLE path only queues what
+  the rules did, so on `RulesRan` with a rule that acted, and after
+  `apply_rule_to_inbox`, the app calls `deliver` for the account (its
+  delivery coordinator, the same one that sends the user's own actions).
 - Not built yet: change events from the core. The app re-queries the visible
   window after each action and sync.
 

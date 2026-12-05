@@ -6,6 +6,7 @@
 
 mod error;
 mod logos;
+mod rules;
 mod system_search;
 mod trackers;
 mod types;
@@ -30,6 +31,10 @@ use tokio::sync::Notify;
 
 pub use error::RimuError;
 pub use logos::{sender_logo_domain, SenderLogo, SenderLogoSource, SenderLogoState};
+pub use rules::{
+    rule_field_tests, RuleActionInfo, RuleActionKind, RuleConditionInfo, RuleDraftInfo, RuleError, RuleField, RuleInfo,
+    RuleMatchMode, RuleProblem, RuleRun, RuleSkipReason, RuleTest,
+};
 pub use system_search::SystemSearchMessage;
 pub use trackers::{
     clean_link, BlockedTracker, CleanedLink, TrackerListFailure, TrackerListInfo, TrackerListRefresh, TrackerListSource,
@@ -208,6 +213,25 @@ struct PushSignals {
     refresh: Arc<Notify>,
 }
 
+/// The events a live sync of an inbox is announced with.
+///
+/// Inputs: the account, the sync's report and what its rules did (see
+/// [`rules::rule_runs_for`]). Returns [`CoreEvent::MailChanged`] when mail
+/// was stored, linked, changed or removed, or when a rule changed a message
+/// (lists must be read again either way), then [`CoreEvent::RulesRan`] when
+/// a rule matched; nothing for a sync that found and did nothing.
+fn synced_events(account_id: i64, report: &rimu_sync::SyncReport, rules: Vec<RuleRun>) -> Vec<CoreEvent> {
+    let changed = report.downloaded + report.linked + report.flag_changes + report.removed_copies;
+    let mut events = Vec::new();
+    if changed > 0 || report.rules.applied() > 0 {
+        events.push(CoreEvent::MailChanged { account_id, new_messages: report.new_messages as u32 });
+    }
+    if !rules.is_empty() {
+        events.push(CoreEvent::RulesRan { account_id, rules });
+    }
+    events
+}
+
 /// Lock a mutex, recovering the data if another thread panicked while holding it.
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -362,7 +386,10 @@ impl Rimu {
     }
 
     /// Keep an account's inbox live: new mail arrives within seconds (IMAP
-    /// IDLE) and is announced to the observer as [`CoreEvent::MailChanged`].
+    /// IDLE) and is announced to the observer as [`CoreEvent::MailChanged`];
+    /// what the account's rules did with it follows as
+    /// [`CoreEvent::RulesRan`]. The rules' actions are only queued here:
+    /// the app calls [`Rimu::deliver`] to send them to the server.
     ///
     /// Inputs: the account and its password. Returns at once; the connection
     /// runs in the background and reconnects by itself. Starting it again for
@@ -376,24 +403,37 @@ impl Rimu {
         }
         let (core, observer) = (self.core.clone(), self.observer.clone());
         let on_event = move |event: PushEvent| {
-            let event = match event {
-                PushEvent::Connected => CoreEvent::PushConnected { account_id },
+            let events = match event {
+                PushEvent::Connected => vec![CoreEvent::PushConnected { account_id }],
                 PushEvent::Synced(report) => {
-                    if report.downloaded + report.linked + report.flag_changes + report.removed_copies == 0 {
-                        return;
+                    let rules = rules::rule_runs_for(&core, AccountId(account_id), &report.rules);
+                    let events = synced_events(account_id, &report, rules);
+                    let mail_changed = events.iter().any(|event| match event {
+                        CoreEvent::MailChanged { .. } => true,
+                        CoreEvent::SyncProgress { .. }
+                        | CoreEvent::PushConnected { .. }
+                        | CoreEvent::PushDisconnected { .. }
+                        | CoreEvent::PushLoginFailed { .. }
+                        | CoreEvent::RulesRan { .. } => false,
+                    });
+                    if mail_changed {
+                        // Make the new mail searchable before announcing it.
+                        while matches!(tokio::task::block_in_place(|| core.index_pending(INDEX_BATCH)), Ok(n) if n > 0)
+                        {
+                        }
                     }
-                    // Make the new mail searchable before announcing it.
-                    while matches!(tokio::task::block_in_place(|| core.index_pending(INDEX_BATCH)), Ok(n) if n > 0) {}
-                    CoreEvent::MailChanged { account_id, new_messages: report.new_messages as u32 }
+                    events
                 }
                 PushEvent::Disconnected { error, retry_in } => {
-                    CoreEvent::PushDisconnected { account_id, error, retry_in }
+                    vec![CoreEvent::PushDisconnected { account_id, error, retry_in }]
                 }
-                PushEvent::LoginFailed(error) => CoreEvent::PushLoginFailed { account_id, error },
+                PushEvent::LoginFailed(error) => vec![CoreEvent::PushLoginFailed { account_id, error }],
             };
             let target = lock(&observer).clone();
             if let Some(target) = target {
-                target.on_event(event);
+                for event in events {
+                    target.on_event(event);
+                }
             }
         };
         self.runtime.spawn(rimu_sync::push_inbox(
@@ -1183,7 +1223,9 @@ impl Rimu {
             }
             indexed += n;
         }
+        let rules = rules::rule_runs_for(&self.core, account.id, &report.sync.rules);
         Ok(SyncSummary {
+            rules,
             sent: report.sent.sent as u32,
             send_failures: report.sent.failed as u32,
             new_messages: report.sync.new_messages as u32,
@@ -1419,7 +1461,54 @@ fn draft_info(draft: rimu_core::Draft) -> DraftInfo {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rimu_store::Location;
+    use rimu_core::{ActionActivity, RuleActivity, RulesReport};
+    use rimu_store::{Location, RuleAction, RuleId};
+
+    /// A live sync is announced when mail changed or a rule matched, and a
+    /// run of the rules alone is not dropped.
+    #[test]
+    fn a_live_sync_with_only_rules_is_announced() {
+        /// A report of one rule that matched two messages and starred `acted` of them.
+        fn rules(acted: usize) -> RulesReport {
+            RulesReport {
+                checked: 2,
+                rules: vec![RuleActivity {
+                    rule: RuleId(4),
+                    name: "GitHub".into(),
+                    matched: 2,
+                    acted,
+                    actions: vec![ActionActivity { action: RuleAction::Star, applied: acted, overridden: 0 }],
+                    skipped: None,
+                }],
+            }
+        }
+        let run = |acted: u32| RuleRun { rule_id: 4, name: "GitHub".into(), matched: 2, acted, skipped: None };
+        let quiet = rimu_sync::SyncReport::default();
+        assert_eq!(synced_events(1, &quiet, Vec::new()), Vec::new());
+
+        let mail = rimu_sync::SyncReport { downloaded: 2, new_messages: 2, ..Default::default() };
+        assert_eq!(
+            synced_events(1, &mail, Vec::new()),
+            vec![CoreEvent::MailChanged { account_id: 1, new_messages: 2 }]
+        );
+
+        // Nothing was downloaded, but the rules ran on mail stored earlier.
+        let only_rules = rimu_sync::SyncReport { rules: rules(2), ..Default::default() };
+        assert_eq!(
+            synced_events(1, &only_rules, rules::rule_runs(&only_rules.rules, &[])),
+            vec![
+                CoreEvent::MailChanged { account_id: 1, new_messages: 0 },
+                CoreEvent::RulesRan { account_id: 1, rules: vec![run(2)] },
+            ]
+        );
+
+        // A rule that matched and changed nothing is reported without a list refresh.
+        let matched_only = rimu_sync::SyncReport { rules: rules(0), ..Default::default() };
+        assert_eq!(
+            synced_events(1, &matched_only, rules::rule_runs(&matched_only.rules, &[])),
+            vec![CoreEvent::RulesRan { account_id: 1, rules: vec![run(0)] }]
+        );
+    }
 
     /// Mailbox names reach the app readable, not in the server's modified UTF-7.
     #[test]

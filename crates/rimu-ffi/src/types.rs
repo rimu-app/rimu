@@ -1,5 +1,6 @@
 //! Plain records that cross the bridge to Swift.
 
+use crate::rules::RuleRun;
 use rimu_core::{MessageDetails, SearchRow};
 use rimu_model::Address;
 use rimu_store::{
@@ -840,6 +841,17 @@ pub enum CoreEvent {
         /// The server's reason.
         error: String,
     },
+    /// The account's rules matched new mail found by the live connection.
+    /// Sent after the [`CoreEvent::MailChanged`] of the same sync, or on its
+    /// own when the rules ran on mail an earlier sync stored. What the rules
+    /// changed shows locally already and is queued for the server: the app
+    /// delivers it with [`crate::Rimu::deliver`].
+    RulesRan {
+        /// The account.
+        account_id: i64,
+        /// What each rule that matched did, in running order.
+        rules: Vec<RuleRun>,
+    },
 }
 
 /// What one delivery pass did: see [`crate::Rimu::deliver`].
@@ -899,7 +911,7 @@ pub struct EmbedProgress {
 }
 
 /// What one sync round did.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct SyncSummary {
     /// Messages sent from the outbox.
     pub sent: u32,
@@ -913,4 +925,9 @@ pub struct SyncSummary {
     pub actions_rejected: u32,
     /// Messages added to the search index.
     pub indexed: u32,
+    /// What the account's rules did with the new mail in the Inbox: one
+    /// entry per rule that matched, in running order. Their actions went to
+    /// the server during the round.
+    #[uniffi(default = [])]
+    pub rules: Vec<RuleRun>,
 }
