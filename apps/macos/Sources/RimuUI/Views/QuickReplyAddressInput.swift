@@ -7,8 +7,8 @@ import SwiftUI
 /// (in a child window, so the reading pane does not cut it off; a click in
 /// it is not a click away).
 /// Return or a comma make a chip (`QuickReplyModel.handleAddressKey`,
-/// `ComposeModel.typeAddress`); Tab makes one and moves on to the body; Esc
-/// or a click away closes it.
+/// `ComposeModel.typeAddress`); Tab makes one and moves on to the body; a
+/// click away closes it; Esc closes the suggestions, else the whole box.
 struct QuickReplyAddressInput: View {
     /// The quick reply.
     let quick: QuickReplyModel

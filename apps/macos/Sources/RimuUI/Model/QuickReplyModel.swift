@@ -192,7 +192,7 @@ public final class QuickReplyModel {
         addressFocusRequests += 1
     }
 
-    /// Close the address input (Esc, a click away): a valid typed address
+    /// Close the address input (Tab, Esc, a click away): a valid typed address
     /// becomes a chip, the rest is dropped, and the "+" shows again.
     public func closeAddressInput() {
         guard let field = addressInput else {
@@ -207,11 +207,12 @@ public final class QuickReplyModel {
     /// happens) and the input stays; Tab does the same, then closes the
     /// input and moves the keyboard to the body (where Return is a new
     /// line); Backspace in an empty input removes the last chip, Esc closes
-    /// the suggestions, then the input; Up and Down move in the suggestions.
+    /// the suggestions when they show, otherwise the input, and then goes on
+    /// to close the box; Up and Down move in the suggestions.
     ///
     /// - Parameter key: The key.
     /// - Returns: `true` when the input used it; `false` when no input is open
-    ///   or the key goes on to the field.
+    ///   or the key goes on to the field or the box.
     public func handleAddressKey(_ key: QuickReplyKey) -> Bool {
         guard let field = addressInput else {
             return false
@@ -228,10 +229,11 @@ public final class QuickReplyModel {
         case .compose(.escape):
             if compose.suggester.isShowing {
                 compose.suggester.dismiss()
-            } else {
-                closeAddressInput()
+                return true
             }
-            return true
+            // The input closes and Esc goes on to close the box.
+            closeAddressInput()
+            return false
         case .deleteBackward:
             return compose.removeLastChip(in: field)
         case .compose(.up), .compose(.down), .compose(.send), .compose(.toggleZen), .compose(.togglePreview), .fullEditor:

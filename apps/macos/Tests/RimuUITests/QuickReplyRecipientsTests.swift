@@ -108,15 +108,16 @@ final class QuickReplyRecipientsTests: XCTestCase {
         XCTAssertNil(QuickReplyKey.from(keyCode: 51, characters: "\u{7F}", modifiers: [.option]))
     }
 
-    /// Esc closes the suggestions, then the input (keeping the box open);
-    /// closing keeps a valid typed address as a chip and drops the rest.
-    func testEscapeClosesTheInputNotTheBox() async throws {
+    /// Esc in the address input closes the whole box, as Esc in the text
+    /// does; closing the input keeps a valid typed address as a chip and
+    /// drops the rest.
+    func testEscapeInTheAddressInputClosesTheBox() async throws {
         let (model, quick) = try await openReply(QuickReplyFixtures.makeService())
         quick.openAddressInput(.to)
         quick.compose.typeAddress("half", in: .to)
         XCTAssertTrue(model.handleQuickReplyKey(.compose(.escape)))
         XCTAssertNil(quick.addressInput)
-        XCTAssertTrue(quick.isOpen, "the box stays open")
+        XCTAssertFalse(quick.isOpen, "the box closes")
         XCTAssertEqual(quick.compose.typing(in: .to), "", "an unfinished entry is dropped")
 
         quick.openAddressInput(.to)
