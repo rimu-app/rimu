@@ -220,7 +220,7 @@ public enum DevSnapshot {
                 await model?.perform(.showActivity)
             }
             MessageWindowSnapshotSample.apply(environment: environment, to: topLevelWindows.first)
-            RowMenuSnapshotSample.apply(environment: environment, to: topLevelWindows.first)
+            await RowMenuSnapshotSample.apply(environment: environment, to: topLevelWindows.first)
             // `RIMU_SNAPSHOT_SETTLE` shortens the last wait, for example to catch
             // the undo bar before its 5 s window closes.
             try? await Task.sleep(for: .seconds(Double(environment["RIMU_SNAPSHOT_SETTLE"] ?? "") ?? settleSeconds))

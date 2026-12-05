@@ -17,15 +17,17 @@ enum RowMenuSnapshotSample {
     /// Post a right-click on a list row of the main window, if
     /// `RIMU_SNAPSHOT_RIGHT_CLICK=<n>` asks for it (0 is the first row; the
     /// rows are taken to sit under one group header). The events go through
-    /// the application's queue, as a person's clicks do.
+    /// the application's queue, as a person's clicks do, after a short wait
+    /// so that rows another snapshot option has just shown are on screen.
     ///
     /// - Parameters:
     ///   - environment: The process environment.
     ///   - window: The main window.
-    static func apply(environment: [String: String], to window: NSWindow?) {
+    static func apply(environment: [String: String], to window: NSWindow?) async {
         guard let index = environment["RIMU_SNAPSHOT_RIGHT_CLICK"].flatMap(Int.init), index >= 0, let window else {
             return
         }
+        try? await Task.sleep(for: .milliseconds(500))
         let fromTop: CGFloat = firstRowTop + rowHeight * CGFloat(index) + rowHeight / 2
         let location: CGPoint = CGPoint(x: rowCentreX, y: window.frame.height - fromTop)
         for type in [NSEvent.EventType.rightMouseDown, .rightMouseUp] {
