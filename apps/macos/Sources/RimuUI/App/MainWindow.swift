@@ -93,6 +93,11 @@ public struct MainWindow: View {
             }
         }
         .overlay {
+            if let menu = model.rowMenu {
+                RowMenuView(model: model, menu: menu)
+            }
+        }
+        .overlay {
             if let picker = model.movePicker {
                 MovePickerView(model: model, picker: picker)
             }

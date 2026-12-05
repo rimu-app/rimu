@@ -914,6 +914,39 @@ On Gmail the thread header shows a chip per label after the meta line
 line names). `AppModel.loadLabels(for:)` reads them when a conversation
 opens and after every change.
 
+### Right-click menu
+
+A right-click (or Control-click) on a list row opens the app's own menu at
+the pointer (Figma "19 · Message list menu"; `RowMenu`, `AppModel+RowMenu`,
+`RowMenuView`). It is drawn by the app, not by AppKit, so it shows the
+single-key shortcuts as keycaps and follows the theme.
+
+- One conversation, a search result or a child row of an expanded
+  conversation: Reply, Reply All, Forward | Open in New Tab, Open in New
+  Window | Mark as Read or Mark as Unread, Star or Unstar | Archive, Move to
+  Trash, Move…, and Label… on Gmail accounts.
+- Several selected, when the click is inside the selection: Mark as Read or
+  Unread, Star or Unstar | Archive, Move to Trash, Move…, Label…, by the
+  Bulk actions' rules (Move… and Label… are disabled across accounts).
+- An Outbox row that is not going out yet: Cancel send, which moves the
+  message to Drafts as the pane's Cancel does. A row that reads "Sending…"
+  has no menu. Drafts have none either.
+
+The click does not open the row, mark it read or change the selection: a row
+outside the selection gets a 2 pt accent ring and the items act on it alone.
+On the open row the items run the keys' own commands; on any other row
+Archive, Move to Trash and the read and star items run as a bulk action over
+that one row (the open conversation stays), and Reply, Reply All and Forward
+open a compose window. On a child row those three answer that message and
+the rest acts on its conversation. Up/Down move, Return or a click chooses,
+Esc or a click outside closes; single-key shortcuts are off while it is open.
+
+SwiftUI has no right-click gesture besides the system context menu, so the
+list watches the window's mouse-downs (`RowRightClicks`): each row lays an
+invisible marker view behind it and a context click inside the list is
+matched against the markers' frames. `RIMU_SNAPSHOT_RIGHT_CLICK=<n>`
+right-clicks row n in a snapshot run.
+
 ### Reading
 
 Mailbox and smart-mailbox lists show conversations: one row per thread (its

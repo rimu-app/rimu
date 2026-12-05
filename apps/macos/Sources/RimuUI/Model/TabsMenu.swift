@@ -59,9 +59,9 @@ extension AppModel {
     }
 
     /// Whether the main window's single-key shortcuts are off: while the
-    /// command palette, the All tabs menu, the Move picker or the Sort menu
-    /// is open (they take the keys).
+    /// command palette, the All tabs menu, the Move picker, the Sort menu or
+    /// the list's right-click menu is open (they take the keys).
     public var suspendsWindowShortcuts: Bool {
-        palette.isOpen || tabs.isMenuOpen || movePicker != nil || sortMenu != nil
+        palette.isOpen || tabs.isMenuOpen || movePicker != nil || sortMenu != nil || rowMenu != nil
     }
 }

@@ -1,0 +1,276 @@
+import CoreGraphics
+import Foundation
+import RimuCore
+
+/// One item of the message list's right-click menu (Figma "19 · Message
+/// list menu" 337:41566).
+public enum RowMenuItem: CaseIterable, Equatable, Hashable, Sendable {
+    /// Reply to the row's message.
+    case reply
+    /// Reply to everyone on it.
+    case replyAll
+    /// Forward it.
+    case forward
+    /// Open the conversation in a new tab.
+    case openInNewTab
+    /// Open the conversation in a window of its own.
+    case openInWindow
+    /// Mark as read.
+    case markRead
+    /// Mark as unread.
+    case markUnread
+    /// Star.
+    case star
+    /// Unstar.
+    case unstar
+    /// Archive.
+    case archive
+    /// Move to Trash.
+    case trash
+    /// Open the Move picker.
+    case move
+    /// Open the Label picker (Gmail).
+    case label
+    /// Take a waiting message out of the Outbox, back to Drafts.
+    case cancelSend
+
+    /// The item's text.
+    public var title: String {
+        switch self {
+        case .reply: return MailCommand.reply.title
+        case .replyAll: return MailCommand.replyAll.title
+        case .forward: return MailCommand.forward.title
+        case .openInNewTab: return MailCommand.openInNewTab.title
+        case .openInWindow: return "Open in New Window"
+        case .markRead: return MailCommand.markRead.title
+        case .markUnread: return MailCommand.markUnread.title
+        case .star: return "Star"
+        case .unstar: return "Unstar"
+        case .archive: return MailCommand.archive.title
+        case .trash: return MailCommand.trash.title
+        case .move: return "Move…"
+        case .label: return "Label…"
+        case .cancelSend: return "Cancel send"
+        }
+    }
+
+    /// The keycap at the row's right end, for items that have a key.
+    public var key: String? {
+        switch self {
+        case .reply: return "R"
+        case .replyAll: return "A"
+        case .forward: return "F"
+        case .openInNewTab: return "⇧ O"
+        case .markRead: return "⇧ I"
+        case .markUnread: return "⇧ U"
+        case .star, .unstar: return "S"
+        case .archive: return "E"
+        case .trash: return "#"
+        case .move: return "V"
+        case .label: return "L"
+        case .openInWindow, .cancelSend: return nil
+        }
+    }
+}
+
+/// A line of the menu: an item, or the hairline between two groups.
+public enum RowMenuEntry: Equatable, Sendable {
+    /// An item; a disabled one is drawn at 45% and cannot be chosen.
+    case item(RowMenuItem, enabled: Bool)
+    /// The hairline between groups.
+    case separator
+}
+
+/// A list row that can be right-clicked.
+public enum RowMenuSubject: Hashable, Sendable {
+    /// A conversation row, or a search result.
+    case conversation(UInt64)
+    /// A child row of an expanded conversation.
+    case child(row: UInt64, message: UInt64)
+    /// An Outbox row.
+    case outgoing(Int64)
+}
+
+/// What the open menu acts on.
+public enum RowMenuTarget: Equatable, Sendable {
+    /// One conversation (or search result): the clicked row.
+    case conversation(UInt64)
+    /// One message of an expanded conversation: reply and forward answer
+    /// it, the rest acts on its conversation.
+    case child(row: UInt64, message: UInt64)
+    /// The selection, in list order: the click was inside it.
+    case selection([UInt64])
+    /// A waiting message of the Outbox.
+    case outgoing(Int64)
+}
+
+/// The open menu.
+public struct RowMenuState: Equatable, Sendable {
+    /// What it acts on.
+    public let target: RowMenuTarget
+    /// Its lines.
+    public let entries: [RowMenuEntry]
+    /// Where the click was, in the window's coordinates (top-left origin).
+    public let point: CGPoint
+    /// The highlighted line (the pointer's, or the arrow keys'), if any.
+    public var highlighted: Int?
+}
+
+/// The menu's lines, size, placement and key movement. Pure.
+public enum RowMenu {
+    /// The menu's width (Figma 228).
+    public static let width: CGFloat = 228
+    /// An item's height.
+    public static let rowHeight: CGFloat = 28
+    /// A separator's height: a 1 pt line with 4 above and below.
+    public static let separatorHeight: CGFloat = 9
+    /// The padding around the lines, border included.
+    public static let padding: CGFloat = 5
+    /// The least distance kept from the window's edges.
+    public static let margin: CGFloat = 8
+
+    /// The lines for one conversation: write, open, state, file.
+    ///
+    /// - Parameters:
+    ///   - isRead: Whether the row is read ("Mark as Unread"), else "Mark as Read".
+    ///   - isStarred: Whether it is starred ("Unstar"), else "Star".
+    ///   - usesLabels: Whether its account has labels (Gmail): adds "Label…".
+    /// - Returns: The lines.
+    public static func conversation(isRead: Bool, isStarred: Bool, usesLabels: Bool) -> [RowMenuEntry] {
+        var file: [RowMenuItem] = [.archive, .trash, .move]
+        if usesLabels {
+            file.append(.label)
+        }
+        let groups: [[RowMenuItem]] = [
+            [.reply, .replyAll, .forward],
+            [.openInNewTab, .openInWindow],
+            [isRead ? .markUnread : .markRead, isStarred ? .unstar : .star],
+            file,
+        ]
+        return joined(groups.map { $0.map { RowMenuEntry.item($0, enabled: true) } })
+    }
+
+    /// The lines for several selected conversations: state and file, by the
+    /// Bulk actions' rules (Move… and Label… need one account).
+    ///
+    /// - Parameters:
+    ///   - state: The selection's bulk state.
+    ///   - showsLabel: Whether any selected conversation's account has labels.
+    /// - Returns: The lines.
+    public static func selection(_ state: BulkActionsState, showsLabel: Bool) -> [RowMenuEntry] {
+        var file: [RowMenuEntry] = [
+            .item(.archive, enabled: true), .item(.trash, enabled: true), .item(.move, enabled: state.moveEnabled),
+        ]
+        if showsLabel {
+            file.append(.item(.label, enabled: state.moveEnabled))
+        }
+        let flags: [RowMenuEntry] = [
+            .item(state.allRead ? .markUnread : .markRead, enabled: true),
+            .item(state.allStarred ? .unstar : .star, enabled: true),
+        ]
+        return joined([flags, file])
+    }
+
+    /// The lines for a waiting Outbox message.
+    public static let outgoing: [RowMenuEntry] = [.item(.cancelSend, enabled: true)]
+
+    /// Whether an Outbox row has a menu: not while the message is going out.
+    ///
+    /// - Parameter phase: The message's phase.
+    /// - Returns: `false` for "Sending…".
+    public static func outgoingHasMenu(_ phase: OutboxPhase) -> Bool {
+        switch phase {
+        case .sending:
+            return false
+        case .queued, .waiting, .failed:
+            return true
+        }
+    }
+
+    /// Groups with a separator between each two.
+    ///
+    /// - Parameter groups: The groups.
+    /// - Returns: The lines.
+    private static func joined(_ groups: [[RowMenuEntry]]) -> [RowMenuEntry] {
+        Array(groups.joined(separator: [.separator]))
+    }
+
+    /// The menu card's size.
+    ///
+    /// - Parameter entries: Its lines.
+    /// - Returns: The size.
+    public static func size(of entries: [RowMenuEntry]) -> CGSize {
+        let height: CGFloat = entries.reduce(2 * padding) { sum, entry in
+            switch entry {
+            case .item:
+                return sum + rowHeight
+            case .separator:
+                return sum + separatorHeight
+            }
+        }
+        return CGSize(width: width, height: height)
+    }
+
+    /// Where the card's top-left corner goes: at the click, opening
+    /// leftwards or upwards where it would leave the window, and never
+    /// closer than the margin to the window's top or left edge.
+    ///
+    /// - Parameters:
+    ///   - click: The click, in the window's coordinates.
+    ///   - size: The card's size.
+    ///   - window: The window's size.
+    /// - Returns: The corner.
+    public static func origin(click: CGPoint, size: CGSize, in window: CGSize) -> CGPoint {
+        var origin: CGPoint = click
+        if origin.x + size.width > window.width - margin {
+            origin.x = click.x - size.width
+        }
+        if origin.y + size.height > window.height - margin {
+            origin.y = click.y - size.height
+        }
+        return CGPoint(x: max(origin.x, margin), y: max(origin.y, margin))
+    }
+
+    /// The open menu's card in the window, so a click on it is not taken
+    /// for a click on the row under it.
+    ///
+    /// - Parameters:
+    ///   - menu: The open menu.
+    ///   - window: The window's size.
+    /// - Returns: The card's frame, in the window's coordinates.
+    public static func frame(of menu: RowMenuState, in window: CGSize) -> CGRect {
+        let size: CGSize = size(of: menu.entries)
+        return CGRect(origin: origin(click: menu.point, size: size, in: window), size: size)
+    }
+
+    /// Whether a line can be chosen.
+    ///
+    /// - Parameter entry: The line.
+    /// - Returns: `true` for an enabled item.
+    static func canChoose(_ entry: RowMenuEntry) -> Bool {
+        switch entry {
+        case .item(_, let enabled):
+            return enabled
+        case .separator:
+            return false
+        }
+    }
+
+    /// The highlighted line after an arrow key: the next line that can be
+    /// chosen in that direction; from nothing, Down takes the first and Up
+    /// the last; at an end it stays.
+    ///
+    /// - Parameters:
+    ///   - current: The highlighted line, if any.
+    ///   - delta: +1 for Down, -1 for Up.
+    ///   - entries: The lines.
+    /// - Returns: The line to highlight, or `nil` when none can be chosen.
+    public static func highlight(after current: Int?, by delta: Int, in entries: [RowMenuEntry]) -> Int? {
+        let choosable: [Int] = entries.indices.filter { canChoose(entries[$0]) }
+        guard let current else {
+            return delta > 0 ? choosable.first : choosable.last
+        }
+        let next: Int? = delta > 0 ? choosable.first { $0 > current } : choosable.last { $0 < current }
+        return next ?? current
+    }
+}

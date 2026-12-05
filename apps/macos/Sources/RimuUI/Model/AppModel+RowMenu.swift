@@ -1,0 +1,262 @@
+import CoreGraphics
+import Foundation
+import RimuCore
+
+/// The message list's right-click menu: opening it for the clicked row (or
+/// the selection the click was in), its keys, and carrying out an item.
+extension AppModel {
+    // MARK: Opening
+
+    /// A right-click on a list row: open the menu there, or close the open
+    /// one when the row has none. The row is not opened and the cursor and
+    /// the selection stay as they are.
+    ///
+    /// - Parameters:
+    ///   - subject: The clicked row.
+    ///   - point: The click, in the window's coordinates (top-left origin).
+    public func openRowMenu(_ subject: RowMenuSubject, at point: CGPoint) {
+        guard tabs.active == nil, !palette.isOpen, !tabs.isMenuOpen, movePicker == nil, sortMenu == nil,
+            let (target, entries) = rowMenuContent(for: subject)
+        else {
+            rowMenu = nil
+            return
+        }
+        rowMenu = RowMenuState(target: target, entries: entries, point: point, highlighted: nil)
+    }
+
+    /// Close the menu without choosing (Esc, a click outside).
+    public func closeRowMenu() {
+        rowMenu = nil
+    }
+
+    /// The row the open menu is for, which the list marks with the accent
+    /// ring; `nil` for a selection (its rows are already marked).
+    public var rowMenuRing: RowMenuSubject? {
+        guard let target = rowMenu?.target else {
+            return nil
+        }
+        switch target {
+        case .conversation(let id):
+            return .conversation(id)
+        case .child(let row, let message):
+            return .child(row: row, message: message)
+        case .outgoing(let id):
+            return .outgoing(id)
+        case .selection:
+            return nil
+        }
+    }
+
+    /// What a right-click on a row acts on, and the menu's lines.
+    ///
+    /// - Parameter subject: The clicked row.
+    /// - Returns: The target and lines, or `nil` when the row has no menu: it
+    ///   is gone, a draft, or an Outbox message that is going out.
+    private func rowMenuContent(for subject: RowMenuSubject) -> (RowMenuTarget, [RowMenuEntry])? {
+        switch subject {
+        case .conversation(let id):
+            guard let row = list.rows.first(where: { $0.id == id }), !isDraft(row) else {
+                return nil
+            }
+            if list.multi.count >= 2, list.multi.contains(id) {
+                let selected: [MessageRow] = list.selectedRows
+                return (
+                    .selection(selected.map(\.id)),
+                    RowMenu.selection(bulkState, showsLabel: selected.contains(where: usesLabels))
+                )
+            }
+            return (.conversation(id), conversationEntries(row))
+        case .child(let rowID, let messageID):
+            guard let row = list.rows.first(where: { $0.id == rowID }),
+                let message = list.children(of: rowID).first(where: { $0.id == messageID }), !isDraft(message)
+            else {
+                return nil
+            }
+            return (.child(row: rowID, message: messageID), conversationEntries(row))
+        case .outgoing(let id):
+            guard list.source == .outbox, let entry = outbox.entries.first(where: { $0.id == id }),
+                RowMenu.outgoingHasMenu(outboxPhase(entry))
+            else {
+                return nil
+            }
+            return (.outgoing(id), RowMenu.outgoing)
+        }
+    }
+
+    /// The lines for one conversation row.
+    ///
+    /// - Parameter row: The row.
+    /// - Returns: The lines.
+    private func conversationEntries(_ row: MessageRow) -> [RowMenuEntry] {
+        RowMenu.conversation(isRead: row.isRead, isStarred: row.isStarred, usesLabels: usesLabels(row))
+    }
+
+    // MARK: Keys
+
+    /// The pointer moved over a line.
+    ///
+    /// - Parameter index: The line.
+    public func highlightRowMenu(_ index: Int) {
+        guard let menu = rowMenu, menu.entries.indices.contains(index), RowMenu.canChoose(menu.entries[index]) else {
+            return
+        }
+        rowMenu?.highlighted = index
+    }
+
+    /// Up or Down in the open menu.
+    ///
+    /// - Parameter delta: +1 for Down, -1 for Up.
+    public func moveRowMenuHighlight(by delta: Int) {
+        guard let menu = rowMenu else {
+            return
+        }
+        rowMenu?.highlighted = RowMenu.highlight(after: menu.highlighted, by: delta, in: menu.entries)
+    }
+
+    /// Return in the open menu: carry out the highlighted item, if any.
+    public func runHighlightedRowMenuItem() async {
+        guard let menu = rowMenu, let index = menu.highlighted, menu.entries.indices.contains(index) else {
+            return
+        }
+        switch menu.entries[index] {
+        case .item(let item, _):
+            await chooseRowMenu(item)
+        case .separator:
+            return
+        }
+    }
+
+    // MARK: Choosing
+
+    /// Carry out an item of the open menu and close it. A disabled item, or
+    /// one the menu does not show, does nothing.
+    ///
+    /// - Parameter item: The item.
+    public func chooseRowMenu(_ item: RowMenuItem) async {
+        guard let menu = rowMenu, menu.entries.contains(.item(item, enabled: true)) else {
+            return
+        }
+        rowMenu = nil
+        let target: RowMenuTarget = menu.target
+        switch item {
+        case .reply:
+            await answer(target, with: .reply)
+        case .replyAll:
+            await answer(target, with: .replyAll)
+        case .forward:
+            await answer(target, with: .forward)
+        case .openInNewTab:
+            if let row = rows(of: target).first {
+                await openInNewTab(row.id)
+            }
+        case .openInWindow:
+            if let row = rows(of: target).first {
+                await openInWindow(row.id)
+            }
+        case .markRead:
+            await act(.markRead, command: .markRead, on: target)
+        case .markUnread:
+            await act(.markUnread, command: .markUnread, on: target)
+        case .star:
+            await act(.star, command: .toggleStar, on: target)
+        case .unstar:
+            await act(.unstar, command: .toggleStar, on: target)
+        case .archive:
+            await act(.archive, command: .archive, on: target)
+        case .trash:
+            await act(.trash, command: .trash, on: target)
+        case .move:
+            openMovePicker(for: rows(of: target))
+        case .label:
+            await openLabelPicker(for: rows(of: target))
+        case .cancelSend:
+            switch target {
+            case .outgoing(let id):
+                await cancelOutgoing(id)
+            case .conversation, .child, .selection:
+                return
+            }
+        }
+    }
+
+    /// The conversations a target stands for, as they are listed now.
+    ///
+    /// - Parameter target: The menu's target.
+    /// - Returns: The rows still in the list (a child's is its conversation); none for the Outbox.
+    private func rows(of target: RowMenuTarget) -> [MessageRow] {
+        switch target {
+        case .conversation(let id), .child(let id, _):
+            return list.rows.filter { $0.id == id }
+        case .selection(let ids):
+            let wanted: Set<UInt64> = Set(ids)
+            return list.rows.filter { wanted.contains($0.id) }
+        case .outgoing:
+            return []
+        }
+    }
+
+    /// Whether a target is the conversation open in the reading pane, with
+    /// no other selection: its items then run the keys' own commands.
+    ///
+    /// - Parameter target: The menu's target.
+    /// - Returns: `true` for the open cursor row.
+    private func isOpenRow(_ target: RowMenuTarget) -> Bool {
+        switch target {
+        case .conversation(let id):
+            return bulkTargets == nil && list.selection == .conversation(id) && reader.state.row?.id == id
+        case .child, .selection, .outgoing:
+            return false
+        }
+    }
+
+    /// Reply, Reply All or Forward: on the open row as `r` / `a` / `f` do
+    /// (the quick reply); on any other row, or a child row's message, in a
+    /// compose window, without opening the row.
+    ///
+    /// - Parameters:
+    ///   - target: The menu's target.
+    ///   - command: `.reply`, `.replyAll` or `.forward`.
+    private func answer(_ target: RowMenuTarget, with command: MailCommand) async {
+        if isOpenRow(target) {
+            await perform(command)
+            return
+        }
+        let messageID: UInt64
+        switch target {
+        case .conversation(let id):
+            messageID = id
+        case .child(_, let message):
+            messageID = message
+        case .selection, .outgoing:
+            return
+        }
+        guard !rows(of: target).isEmpty else {
+            return
+        }
+        if command == .forward {
+            await forward(messageID)
+        } else {
+            await reply(to: messageID, all: command == .replyAll)
+        }
+    }
+
+    /// Archive, Move to Trash, a read or a star change: on the open row the
+    /// key's own command; on any other row or a selection the bulk action
+    /// over those rows (one row keeps the single wording, "Archived").
+    ///
+    /// - Parameters:
+    ///   - action: The bulk action.
+    ///   - command: The key's command.
+    ///   - target: The menu's target.
+    private func act(_ action: BulkAction, command: MailCommand, on target: RowMenuTarget) async {
+        if isOpenRow(target) {
+            await perform(command)
+            return
+        }
+        let rows: [MessageRow] = rows(of: target)
+        guard !rows.isEmpty else {
+            return
+        }
+        await runBulk(action, on: rows)
+    }
+}

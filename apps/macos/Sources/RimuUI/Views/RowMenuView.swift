@@ -1,0 +1,145 @@
+import SwiftUI
+
+/// The message list's right-click menu (Figma "Menu" in "Message list,
+/// menu" 337:41567), drawn over the main window: 228 wide, bg/elevated, a
+/// 1 pt border/subtle, radius 8, the Popover shadow, padding 4 inside the
+/// border; items 28 high, radius 5, padding 5/8, 6 apart: the title (Body,
+/// text/primary) and the key's keycap at the right; bg/hover on the
+/// highlighted item; a disabled item at 45%; groups parted by a 1 pt
+/// border/subtle line with 4 above and below and 8 at the sides. It opens
+/// at the click, leftwards or upwards where it would leave the window.
+/// Up/Down move, Return or a click chooses, Esc or a click outside closes.
+struct RowMenuView: View {
+    /// The main window model.
+    let model: AppModel
+    /// The open menu.
+    let menu: RowMenuState
+    /// Arrows, Return and Esc while the menu is open.
+    @State private var keys: PaletteKeyMonitor = PaletteKeyMonitor()
+
+    /// The click-outside area and the menu card.
+    var body: some View {
+        GeometryReader { proxy in
+            let frame: CGRect = proxy.frame(in: .global)
+            let origin: CGPoint = RowMenu.origin(
+                click: CGPoint(x: menu.point.x - frame.minX, y: menu.point.y - frame.minY),
+                size: RowMenu.size(of: menu.entries), in: frame.size)
+            ZStack(alignment: .topLeading) {
+                Color.clear
+                    .contentShape(Rectangle())
+                    .onTapGesture { model.closeRowMenu() }
+                card
+                    .offset(x: origin.x, y: origin.y)
+            }
+        }
+        .background(WindowReader { keys.window = $0 })
+        .onAppear { keys.start { key in handle(key) } }
+        .onDisappear { keys.stop() }
+    }
+
+    /// The menu card.
+    private var card: some View {
+        VStack(spacing: 0) {
+            ForEach(Array(menu.entries.enumerated()), id: \.offset) { index, entry in
+                switch entry {
+                case .item(let item, let enabled):
+                    row(item, enabled: enabled, index: index)
+                case .separator:
+                    Rectangle()
+                        .fill(Palette.borderSubtle)
+                        .frame(height: 1)
+                        .padding(.vertical, 4)
+                        .padding(.horizontal, 8)
+                        .accessibilityHidden(true)
+                }
+            }
+        }
+        .padding(RowMenu.padding)
+        .frame(width: RowMenu.width)
+        .background(Palette.elevated, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Palette.borderSubtle, lineWidth: 1))
+        // One layer, so the shadow falls around the card only.
+        .compositingGroup()
+        .popoverShadow()
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Menu")
+    }
+
+    /// One item.
+    ///
+    /// - Parameters:
+    ///   - item: The item.
+    ///   - enabled: Whether it can be chosen.
+    ///   - index: Its line in the menu.
+    /// - Returns: The row.
+    private func row(_ item: RowMenuItem, enabled: Bool, index: Int) -> some View {
+        Button {
+            Task { await model.chooseRowMenu(item) }
+        } label: {
+            HStack(spacing: 6) {
+                Text(item.title)
+                    .font(Typography.body)
+                    .foregroundStyle(Palette.textPrimary)
+                    .lineLimit(1)
+                    .frame(maxWidth: .infinity, minHeight: 18, alignment: .leading)
+                if let key = item.key {
+                    Keycap(text: key)
+                }
+            }
+            .padding(.horizontal, 8)
+            .frame(height: RowMenu.rowHeight)
+            .background(
+                menu.highlighted == index ? Palette.hover : Color.clear,
+                in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!enabled)
+        .opacity(enabled ? 1 : 0.45)
+        .onHover { inside in
+            if inside {
+                model.highlightRowMenu(index)
+            }
+        }
+        .accessibilityLabel(item.title)
+    }
+
+    /// Handle a menu key.
+    ///
+    /// - Parameter key: The key.
+    /// - Returns: `true`: the menu takes every one of these keys.
+    private func handle(_ key: PaletteKey) -> Bool {
+        switch key {
+        case .up:
+            model.moveRowMenuHighlight(by: -1)
+        case .down:
+            model.moveRowMenuHighlight(by: 1)
+        case .run:
+            Task { await model.runHighlightedRowMenuItem() }
+        case .close:
+            model.closeRowMenu()
+        }
+        return true
+    }
+}
+
+/// The 2 pt accent ring on the row the open menu is for (Figma "Menu target
+/// ring"): inside the row's bounds, with the row's radius 8.
+struct RowMenuRing: ViewModifier {
+    /// Whether the ring shows.
+    let isShown: Bool
+
+    /// The row, ringed while its menu is open.
+    ///
+    /// - Parameter content: The row.
+    /// - Returns: The row with the ring over it.
+    func body(content: Content) -> some View {
+        content.overlay {
+            if isShown {
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(Palette.accent, lineWidth: 2)
+                    .allowsHitTesting(false)
+            }
+        }
+    }
+}

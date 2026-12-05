@@ -10,6 +10,8 @@ struct MessageListView: View {
     let model: AppModel
     /// The window's focus, so clicking the list gives it the keyboard.
     var focus: FocusState<PaneFocus?>.Binding
+    /// Finds the row under a right-click, for the list's menu.
+    @State private var rightClicks: RowRightClicks = RowRightClicks()
 
     /// Rows, or the right empty or error state.
     var body: some View {
@@ -20,8 +22,25 @@ struct MessageListView: View {
             content
         }
         .background(Palette.window)
+        .background(RowRightClickArea(clicks: rightClicks))
         .overlay(alignment: .trailing) {
             Rectangle().fill(Palette.borderSubtle).frame(width: 1)
+        }
+        .onAppear(perform: watchRightClicks)
+    }
+
+    /// Open the list's menu for a right-clicked row; a right-click on the
+    /// open menu itself does nothing, and one anywhere else closes it.
+    private func watchRightClicks() {
+        let model: AppModel = self.model
+        rightClicks.onRow = { subject, point, window in
+            if let menu = model.rowMenu, RowMenu.frame(of: menu, in: window).contains(point) {
+                return
+            }
+            model.openRowMenu(subject, at: point)
+        }
+        rightClicks.onMiss = {
+            model.closeRowMenu()
         }
     }
 
@@ -39,7 +58,7 @@ struct MessageListView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if list.source == .outbox {
-            OutboxListView(model: model, focus: focus)
+            OutboxListView(model: model, focus: focus, rightClicks: rightClicks)
         } else if list.rows.isEmpty && !list.isLoading && list.loadError == nil && localDrafts.isEmpty
             && model.sync.progress.banner == nil
         {
@@ -107,6 +126,7 @@ struct MessageListView: View {
                                 logos: model.logos
                             )
                             .environment(\.searchHighlight, row.meaningOnly ? nil : model.list.searchHighlight)
+                            .rowMenu(.conversation(row.id), clicks: rightClicks, ringed: model.rowMenuRing == .conversation(row.id))
                             .id(row.id)
                             .onTapGesture {
                                 focus.wrappedValue = .list
@@ -176,6 +196,10 @@ struct MessageListView: View {
                 isDraft: message.mailboxId.flatMap { model.sidebar.mailbox(id: $0) }?.kind == .drafts,
                 isSelected: model.list.selection == .child(row: row.id, message: message.id),
                 ownAddresses: own
+            )
+            .rowMenu(
+                .child(row: row.id, message: message.id), clicks: rightClicks,
+                ringed: model.rowMenuRing == .child(row: row.id, message: message.id)
             )
             .id(ListItem.child(row: row.id, message: message.id))
             .onTapGesture {

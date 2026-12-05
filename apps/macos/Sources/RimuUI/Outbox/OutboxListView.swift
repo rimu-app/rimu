@@ -11,6 +11,8 @@ struct OutboxListView: View {
     let model: AppModel
     /// The window's focus, so clicking the list gives it the keyboard.
     var focus: FocusState<PaneFocus?>.Binding
+    /// Finds the row under a right-click, for the "Cancel send" menu.
+    let rightClicks: RowRightClicks
 
     /// The offline banner's text.
     static let offlineBanner: BannerContent = BannerContent(
@@ -37,6 +39,7 @@ struct OutboxListView: View {
                                 isSelected: model.outbox.selectedID == entry.id,
                                 accountIndex: model.sidebar.sections.count > 1 ? model.accountIndex(entry.accountId) : nil
                             )
+                            .rowMenu(.outgoing(entry.id), clicks: rightClicks, ringed: model.rowMenuRing == .outgoing(entry.id))
                             .id(entry.id)
                             .onTapGesture {
                                 focus.wrappedValue = .list

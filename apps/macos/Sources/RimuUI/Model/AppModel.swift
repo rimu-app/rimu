@@ -114,6 +114,8 @@ public final class AppModel {
     public internal(set) var searchSort: SearchResultsSort = .relevance
     /// Whether the Sort menu is open, and its highlighted row.
     public internal(set) var sortMenu: SortMenuState?
+    /// The message list's right-click menu, while it is open.
+    public internal(set) var rowMenu: RowMenuState?
     /// Reads the field editor's caret while the search field is edited (set by the view).
     @ObservationIgnored public var searchCaretReader: (@MainActor () -> Int?)?
     /// People suggested for the `from:`/`to:`/`cc:` value being typed.

@@ -210,8 +210,15 @@ extension AppModel {
         }
         if action.removesRows {
             let before: [UInt64] = list.rows.map(\.id)
-            let next: UInt64? = ListSelection.cursorAfterRemoving(Set(done.map(\.id)), from: before, unread: list.unreadIDs)
-            list.multi.clear()
+            let removed: Set<UInt64> = Set(done.map(\.id))
+            let next: UInt64? = ListSelection.cursorAfterRemoving(removed, from: before, unread: list.unreadIDs)
+            // Rows acted on from the right-click menu that are neither the
+            // selection nor the cursor row: the open conversation and the
+            // selection stay as they are.
+            let staysPut: Bool = Set(rows.map(\.id)) != list.multi.ids && !(list.selectedID.map(removed.contains) ?? false)
+            if !staysPut {
+                list.multi.clear()
+            }
             for row in done {
                 list.remove(row.id)
             }
@@ -221,7 +228,9 @@ extension AppModel {
                         kind: .move(.group(ids), messageID: done[0].id), label: label,
                         accountID: accountIDs.count == 1 ? accountIDs.first : nil))
             }
-            await show(next, markRead: true)
+            if !staysPut {
+                await show(next, markRead: true)
+            }
         } else {
             for row in done {
                 list.update(row.id) { changed in
