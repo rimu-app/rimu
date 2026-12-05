@@ -15,7 +15,7 @@ use crate::smtp::{connect_smtp_with, send_due, SendReport, SmtpServer};
 use crate::sync::{sync_account_with, unix_now, SyncProgress, SyncReport};
 
 /// What one round did.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct RunReport {
     /// Outbox results.
     pub sent: SendReport,

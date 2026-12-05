@@ -3,7 +3,7 @@
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use rimu_model::DocId;
-use rimu_store::{ActionId, Flags, MailboxId, MailboxRole, ThreadId};
+use rimu_store::{ActionId, Flags, Mailbox, MailboxId, MailboxRole, ThreadId};
 
 use crate::error::{CoreError, Result};
 use crate::Core;
@@ -58,17 +58,7 @@ impl Core {
         undo_window: Duration,
     ) -> Result<ActionId> {
         let account = self.store().mailbox(mailbox)?.account;
-        let boxes = self.store().mailboxes(account)?;
-        let with_role = |wanted: MailboxRole| boxes.iter().find(|m| m.role == Some(wanted)).map(|m| m.id);
-        let dest = match role {
-            MailboxRole::Archive => with_role(MailboxRole::Archive).or_else(|| with_role(MailboxRole::All)),
-            MailboxRole::Inbox
-            | MailboxRole::Sent
-            | MailboxRole::Drafts
-            | MailboxRole::Trash
-            | MailboxRole::Junk
-            | MailboxRole::All => with_role(role),
-        };
+        let dest = role_destination(&self.store().mailboxes(account)?, role);
         self.move_to(mailbox, doc_id, dest.ok_or(CoreError::NoSuchRole(role.as_str()))?, undo_window)
     }
 
@@ -212,6 +202,24 @@ impl Core {
             return Ok(true);
         }
         Ok(self.store().reverse_action(action, unix_now())?.is_some())
+    }
+}
+
+/// The mailbox a move "to a role" goes to.
+///
+/// Inputs: the mailboxes of one account and the role. Returns the mailbox
+/// with that role; for [`MailboxRole::Archive`] on an account without an
+/// archive folder (Gmail), All Mail. `None` when the account has neither.
+pub(crate) fn role_destination(boxes: &[Mailbox], role: MailboxRole) -> Option<MailboxId> {
+    let with_role = |wanted: MailboxRole| boxes.iter().find(|m| m.role == Some(wanted)).map(|m| m.id);
+    match role {
+        MailboxRole::Archive => with_role(MailboxRole::Archive).or_else(|| with_role(MailboxRole::All)),
+        MailboxRole::Inbox
+        | MailboxRole::Sent
+        | MailboxRole::Drafts
+        | MailboxRole::Trash
+        | MailboxRole::Junk
+        | MailboxRole::All => with_role(role),
     }
 }
 

@@ -82,7 +82,7 @@ pub async fn push_inbox(
                 if !connected.swap(true, std::sync::atomic::Ordering::Relaxed) {
                     on_event(PushEvent::Connected);
                 }
-                on_event(PushEvent::Synced(*report));
+                on_event(PushEvent::Synced(report.clone()));
             };
             let session = watch_mailbox(&core, account.id, "INBOX", session, on_sync, &refresh, &stop).await?;
             let mut session = session;

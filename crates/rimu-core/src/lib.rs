@@ -14,6 +14,7 @@ mod outbox;
 mod quoted;
 mod read;
 mod reply;
+mod rules;
 mod system_search;
 mod trackers;
 
@@ -29,7 +30,7 @@ use rimu_search::{
     embed_step, parse_query_at, Fragment, HighlightScope, HighlightTerms, Highlighter, SearchIndex, SearchOptions,
 };
 pub use rimu_search::{DayClock, EmbedStep, SortOrder};
-use rimu_store::{AddressSuggestion, Ingested, Location, MessageSummary, Store};
+use rimu_store::{AddressSuggestion, Arrival, Ingested, Location, MessageSummary, Store};
 
 pub use actions::DEFAULT_UNDO_WINDOW;
 pub use compose::Draft;
@@ -39,6 +40,7 @@ pub use quoted::QuotedDocument;
 pub use read::{DarkModeBody, MessageDetails, RemoteState, RenderedMessage};
 pub use rimu_mime::OutgoingAttachment;
 pub use rimu_mime::{AttachmentData, InlinePart};
+pub use rules::{ActionActivity, RuleActivity, RuleSkip, RulesReport};
 pub use system_search::SystemSearchDoc;
 
 /// Directory of the store inside the data directory.
@@ -271,10 +273,23 @@ impl Core {
     /// message is parsed and stored; indexing happens later in
     /// [`Core::index_pending`]. Returns the message id, its thread and
     /// whether it is new, or [`CoreError::NotAMessage`] for unparseable bytes.
+    /// Rules never run on a message recorded this way; sync uses
+    /// [`Core::ingest_as`].
     pub fn ingest(&self, location: &Location, raw: &[u8]) -> Result<Ingested> {
+        self.ingest_as(location, raw, Arrival::Existing)
+    }
+
+    /// Record one downloaded message, saying how sync came across it.
+    ///
+    /// Inputs: as [`Core::ingest`], plus whether the copy is new mail
+    /// ([`Arrival::New`]) or was already on the server when its mailbox was
+    /// first synced. New mail in the Inbox is marked, together with being
+    /// stored, as waiting for [`Core::run_pending_rules`]. Returns as
+    /// [`Core::ingest`].
+    pub fn ingest_as(&self, location: &Location, raw: &[u8], arrival: Arrival) -> Result<Ingested> {
         // Attachment text is only needed for the index, so skip extraction here.
         let parsed = rimu_mime::parse_message(raw, &rimu_mime::no_extract).ok_or(CoreError::NotAMessage)?;
-        Ok(self.store.ingest(location, raw, &parsed)?)
+        Ok(self.store.ingest_as(location, raw, &parsed, arrival)?)
     }
 
     /// Index up to `batch` messages that are waiting for the keyword index.

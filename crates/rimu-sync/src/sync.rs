@@ -9,8 +9,8 @@ use std::collections::{HashMap, HashSet};
 use async_imap::types::{Fetch, Flag};
 use async_imap::Session;
 use futures_util::TryStreamExt;
-use rimu_core::Core;
-use rimu_store::{AccountId, Flags, Location, MailboxId, MailboxRole, SyncCursor};
+use rimu_core::{Core, RulesReport};
+use rimu_store::{AccountId, Arrival, Flags, Location, Mailbox, MailboxId, MailboxRole, SyncCursor};
 
 use crate::actions::flush_actions;
 use crate::connect::ImapStream;
@@ -28,7 +28,7 @@ const FETCH_BATCH_BYTES: u64 = 16 * 1024 * 1024;
 const SIZE_CHUNK: usize = 1000;
 
 /// What one sync pass did.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct SyncReport {
     /// Mailboxes visited.
     pub mailboxes: usize,
@@ -57,13 +57,21 @@ pub struct SyncReport {
     /// Copies recorded without downloading, because the server proved they
     /// are a message already stored (Gmail labels).
     pub linked: usize,
+    /// What the account's mail rules did with the new mail in the Inbox:
+    /// per rule, how many messages it matched and acted on. The rules have
+    /// run by the time the report is returned, so a message a rule archived
+    /// or marked "don't notify" is no longer among
+    /// `Store::inbox_messages_after`.
+    pub rules: RulesReport,
 }
 
 /// Sync every mailbox of an account once.
 ///
 /// Inputs: the core to write into, the account the session belongs to and an
 /// authenticated session. Queued user actions that are due are sent first;
-/// the download itself opens mailboxes read-only. Messages that lost their last copy are deleted at the end
+/// the download itself opens mailboxes read-only. New mail in the Inbox goes
+/// through the account's rules (see [`sync_mailbox`]) and what they queued
+/// is sent before the other mailboxes are looked at. Messages that lost their last copy are deleted at the end
 /// of the pass, which lets a move between mailboxes keep the stored message.
 /// Returns a report of what changed.
 pub async fn sync_account<S: ImapStream>(
@@ -211,9 +219,23 @@ pub async fn sync_account_with<S: ImapStream>(
         done = blocking(|| core.store().account_message_count(account))?;
     }
     let mut tracker = Tracker::new(on_progress, done, total, !each_message_once);
+    // New mail stored up to here that this pass does not find in the Inbox
+    // (synced first) never was there: rules will not run on it later.
+    let stored_before = blocking(|| core.store().latest_message_id())?;
     for (_, mailbox, name) in selectable {
         let started = std::time::Instant::now();
+        let ran_before = report.rules.applied();
         sync_mailbox(core, mailbox, name, gmail, session, &mut report, &mut tracker).await?;
+        if role_of(mailbox) == Some(MailboxRole::Inbox) {
+            blocking(|| core.store().settle_fresh_arrivals(account, stored_before))?;
+            if report.rules.applied() > ran_before {
+                // What the rules queued goes up now, so the server (and the
+                // other mailboxes of this pass) see the labels and moves.
+                let flushed = flush_actions(core, account, session, unix_now()).await?;
+                report.actions_applied += flushed.applied;
+                report.actions_rejected += flushed.rejected;
+            }
+        }
         tracker.advance(name, 0);
         tracing::debug!(mailbox = name, elapsed = ?started.elapsed(), "mailbox synced");
         report.mailboxes += 1;
@@ -253,12 +275,15 @@ async fn file_sent_mail<S: ImapStream>(core: &Core, account: AccountId, session:
     Ok(copied)
 }
 
-/// Sync one mailbox: download new copies, drop vanished ones, refresh flags.
+/// Sync one mailbox: download new copies, drop vanished ones, refresh flags;
+/// for the Inbox, then run the account's rules on its new mail.
 ///
 /// Inputs: the core, the mailbox's store id and server name, whether the
 /// server is Gmail (see [`is_gmail`]), the session, the report to add to and
-/// the progress tracker. Returns an error on any server or store failure;
-/// work done before the failure is kept.
+/// the progress tracker. The rules step ([`Core::run_pending_rules`]) runs
+/// after every sync of the Inbox, also one that found nothing, so mail left
+/// waiting by a crash is picked up. Returns an error on any server or store
+/// failure; work done before the failure is kept.
 pub(crate) async fn sync_mailbox<S: ImapStream>(
     core: &Core,
     mailbox: MailboxId,
@@ -268,8 +293,51 @@ pub(crate) async fn sync_mailbox<S: ImapStream>(
     report: &mut SyncReport,
     tracker: &mut Tracker<'_>,
 ) -> Result<()> {
-    let status = within("opening a mailbox", timeout::COMMAND, session.examine(name)).await?;
     let stored = blocking(|| core.store().mailbox(mailbox))?;
+    download_mailbox(core, &stored, name, gmail, session, report, tracker).await?;
+    if stored.role == Some(MailboxRole::Inbox) {
+        report.rules.absorb(blocking(|| core.run_pending_rules(stored.account))?);
+    }
+    Ok(())
+}
+
+/// How a copy found by a sync of a mailbox is to be stored: as new mail, or
+/// as mail that was already there.
+///
+/// Inputs: the UIDVALIDITY saved by the mailbox's last completed sync and
+/// the one the server reports now. A mailbox has a saved UIDVALIDITY only
+/// once a sync of it ran to the end (the cursor is written last), so
+/// without one this is its first download, or one that was interrupted and
+/// goes on: everything it finds was there before. The same holds after the
+/// server renumbered the mailbox and it is downloaded again. Returns
+/// [`Arrival::New`] only for a mailbox synced before with the same
+/// UIDVALIDITY.
+fn arrival_for(stored_uidvalidity: Option<u32>, server_uidvalidity: Option<u32>) -> Arrival {
+    if stored_uidvalidity.is_some() && stored_uidvalidity == server_uidvalidity {
+        Arrival::New
+    } else {
+        Arrival::Existing
+    }
+}
+
+/// The download half of [`sync_mailbox`].
+///
+/// Inputs: as [`sync_mailbox`], with the mailbox's stored row in place of
+/// its id. Copies found by a later sync of a mailbox are stored as new mail
+/// ([`arrival_for`]), which is what marks Inbox mail for the rules. Returns
+/// an error on any server or store failure.
+async fn download_mailbox<S: ImapStream>(
+    core: &Core,
+    stored: &Mailbox,
+    name: &str,
+    gmail: bool,
+    session: &mut Session<S>,
+    report: &mut SyncReport,
+    tracker: &mut Tracker<'_>,
+) -> Result<()> {
+    let mailbox = stored.id;
+    let status = within("opening a mailbox", timeout::COMMAND, session.examine(name)).await?;
+    let arrival = arrival_for(stored.uidvalidity, status.uid_validity);
     if stored.uidvalidity.is_some() && stored.uidvalidity != status.uid_validity {
         // The server renumbered the mailbox: every stored UID is meaningless.
         tracing::info!(mailbox = name, "UIDVALIDITY changed, resyncing mailbox");
@@ -330,7 +398,7 @@ pub(crate) async fn sync_mailbox<S: ImapStream>(
                 let (Some(uid), Some(gmail_id)) = (fetch.uid, fetch.gmail_msg_id().copied()) else { continue };
                 if let Some(doc_id) = blocking(|| core.store().find_by_gmail_id(account, gmail_id))? {
                     let location = Location { mailbox, uid, flags: flags_of(fetch), modseq: fetch.modseq };
-                    blocking(|| core.store().link_copy(&location, doc_id))?;
+                    blocking(|| core.store().link_copy_as(&location, doc_id, arrival))?;
                     to_download.retain(|u| *u != uid);
                     report.linked += 1;
                     stored_in_batch += usize::from(tracker.counts_links);
@@ -353,7 +421,7 @@ pub(crate) async fn sync_mailbox<S: ImapStream>(
             // next sync.
             let (Some(uid), Some(raw)) = (fetch.uid, fetch.body()) else { continue };
             let location = Location { mailbox, uid, flags: flags_of(fetch), modseq: fetch.modseq };
-            match blocking(|| core.ingest(&location, raw)) {
+            match blocking(|| core.ingest_as(&location, raw, arrival)) {
                 Ok(ingested) => {
                     report.downloaded += 1;
                     stored_in_batch += 1;
@@ -493,6 +561,15 @@ fn blocking<T>(f: impl FnOnce() -> T) -> T {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_mailbox_synced_before_brings_new_mail() {
+        assert_eq!(arrival_for(None, Some(1)), Arrival::Existing, "first download, or one that was interrupted");
+        assert_eq!(arrival_for(Some(1), Some(1)), Arrival::New);
+        assert_eq!(arrival_for(Some(1), Some(2)), Arrival::Existing, "renumbered: downloaded again");
+        assert_eq!(arrival_for(Some(1), None), Arrival::Existing);
+        assert_eq!(arrival_for(None, None), Arrival::Existing);
+    }
 
     #[test]
     fn batches_are_capped_by_count_and_by_bytes() {

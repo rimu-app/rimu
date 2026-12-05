@@ -209,8 +209,15 @@ async fn watching_the_inbox_picks_up_new_mail_pushed_by_the_server() {
     let (reports, mut seen) = tokio::sync::mpsc::unbounded_channel();
     let stop = tokio::sync::Notify::new();
     let refresh = tokio::sync::Notify::new();
-    let watch =
-        watch_mailbox(&core, account, "INBOX", session, |report| reports.send(*report).unwrap(), &refresh, &stop);
+    let watch = watch_mailbox(
+        &core,
+        account,
+        "INBOX",
+        session,
+        |report| reports.send(report.clone()).unwrap(),
+        &refresh,
+        &stop,
+    );
     let driver = async {
         // The watch syncs once on start...
         assert_eq!(seen.recv().await.unwrap().downloaded, 2);
@@ -790,4 +797,195 @@ async fn a_mailbox_is_created_on_the_server_and_usable_at_once() {
     let report = sync(&core, account, addr).await;
     assert_eq!((report.actions_applied, report.actions_rejected), (1, 0), "{report:?}");
     assert_eq!(state.lock().unwrap()["&BCEERwQ1BEIEMA-"].messages.len(), 1);
+}
+
+/// Save a rule "subject contains `text`" with the given actions.
+fn rule_on_subject(core: &Core, account: AccountId, name: &str, text: &str, actions: Vec<rimu_store::RuleAction>) {
+    let draft = rimu_store::RuleDraft {
+        account,
+        name: name.into(),
+        enabled: true,
+        mode: rimu_store::MatchMode::All,
+        conditions: vec![rimu_store::RuleCondition {
+            field: rimu_store::RuleField::Subject,
+            test: rimu_store::RuleTest::Contains,
+            text: text.into(),
+        }],
+        actions,
+    };
+    core.create_rule(&draft).unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn rules_run_on_new_inbox_mail_but_not_on_what_the_first_sync_finds() {
+    use rimu_store::RuleAction;
+    let state = server_state();
+    let addr = fake_imap::start(state.clone(), PASSWORD).await;
+    let (_dir, core, account) = core();
+    // The account's mailboxes must exist before a rule can name one.
+    let archive = core.store().upsert_mailbox(account, "Archive", Some(MailboxRole::Archive)).unwrap();
+    core.store().upsert_mailbox(account, "INBOX", Some(MailboxRole::Inbox)).unwrap();
+    rule_on_subject(
+        &core,
+        account,
+        "Invoices",
+        "invoice",
+        vec![RuleAction::MarkRead, RuleAction::MoveTo(Some(archive))],
+    );
+    rule_on_subject(&core, account, "Quiet news", "news", vec![RuleAction::DontNotify]);
+
+    // The first sync finds an invoice in the Inbox that was there all along: left alone.
+    let first = sync(&core, account, addr).await;
+    assert_eq!((first.downloaded, first.rules.checked, first.rules.rules.len()), (3, 0, 0), "{first:?}");
+    assert_eq!(state.lock().unwrap()["INBOX"].messages.len(), 2);
+    let mark = core.store().latest_message_id().unwrap();
+
+    {
+        let mut boxes = state.lock().unwrap();
+        let inbox = boxes.get_mut("INBOX").unwrap();
+        inbox.messages.insert(3, message("", raw("4@x", "Invoice for December", "Please pay.")));
+        inbox.messages.insert(4, message("", raw("5@x", "Fresh news", "Hello again.")));
+        inbox.messages.insert(5, message("", raw("6@x", "Dinner", "Pasta?")));
+        // New mail outside the Inbox is not for the rules.
+        boxes
+            .get_mut("Archive")
+            .unwrap()
+            .messages
+            .insert(9, message("", raw("7@x", "Filed invoice", "By the server.")));
+    }
+    let report = sync(&core, account, addr).await;
+    assert_eq!((report.downloaded, report.new_messages), (4, 4), "{report:?}");
+    assert_eq!(report.rules.checked, 3);
+    let ran: Vec<(&str, usize, usize)> =
+        report.rules.rules.iter().map(|rule| (rule.name.as_str(), rule.matched, rule.acted)).collect();
+    assert_eq!(ran, [("Invoices", 1, 1), ("Quiet news", 1, 1)]);
+    // What the rule queued went to the server in the same pass.
+    assert_eq!((report.actions_applied, report.actions_rejected), (2, 0), "{report:?}");
+    {
+        let server = state.lock().unwrap();
+        assert_eq!(server["INBOX"].messages.keys().copied().collect::<Vec<_>>(), [1, 2, 4, 5]);
+        assert_eq!(server["Archive"].messages[&10].flags, "\\Seen", "moved after it was marked read");
+        assert_eq!(server["Archive"].messages[&9].flags, "");
+    }
+    assert_eq!(found(&core, "invoice in:inbox"), vec!["Invoice for November"]);
+    // The notifier asks for the Inbox mail stored since its mark: the archived and the quiet one are not in it.
+    let notify: Vec<String> =
+        core.store().inbox_messages_after(account, mark, 10).unwrap().into_iter().map(|(m, _)| m.subject).collect();
+    assert_eq!(notify, ["Dinner"]);
+
+    // Nothing is waiting: the next pass leaves everything as it is.
+    assert_eq!(sync(&core, account, addr).await, SyncReport { mailboxes: 3, ..Default::default() });
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn mail_left_waiting_for_the_rules_is_handled_by_the_next_inbox_sync() {
+    use rimu_store::{Arrival, Location, RuleAction};
+    let state = server_state();
+    let addr = fake_imap::start(state.clone(), PASSWORD).await;
+    let (_dir, core, account) = core();
+    sync(&core, account, addr).await;
+    let (inbox, _, _) = boxes(&core, account);
+    rule_on_subject(&core, account, "Star news", "news", vec![RuleAction::Star]);
+
+    // As if the app had quit right after storing the new message: it is in
+    // the store and marked, and the rules have not run.
+    let body = raw("4@x", "Fresh news", "Hello again.");
+    state.lock().unwrap().get_mut("INBOX").unwrap().messages.insert(3, message("", body.clone()));
+    let location = Location { mailbox: inbox, uid: 3, flags: Flags::default(), modseq: None };
+    core.ingest_as(&location, &body, Arrival::New).unwrap();
+
+    let report = sync(&core, account, addr).await;
+    assert_eq!(report.downloaded, 0, "{report:?}");
+    assert_eq!((report.rules.checked, report.rules.rules[0].acted), (1, 1), "{report:?}");
+    assert_eq!(report.actions_applied, 1);
+    assert_eq!(state.lock().unwrap()["INBOX"].messages[&3].flags, "\\Flagged");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn rules_run_on_mail_the_inbox_watch_brings_in() {
+    use rimu_store::RuleAction;
+    let state = server_state();
+    let addr = fake_imap::start(state.clone(), PASSWORD).await;
+    let (_dir, core, account) = core();
+    rule_on_subject(&core, account, "Read pushes", "pushed", vec![RuleAction::MarkRead]);
+    let stream = TcpStream::connect(addr).await.unwrap();
+    let session = login(stream, "me@example.com", PASSWORD).await.unwrap();
+
+    let (reports, mut seen) = tokio::sync::mpsc::unbounded_channel();
+    let stop = tokio::sync::Notify::new();
+    let refresh = tokio::sync::Notify::new();
+    let watch = watch_mailbox(
+        &core,
+        account,
+        "INBOX",
+        session,
+        |report| reports.send(report.clone()).unwrap(),
+        &refresh,
+        &stop,
+    );
+    let driver = async {
+        let first = seen.recv().await.unwrap();
+        assert_eq!((first.downloaded, first.rules.checked), (2, 0), "the first sync is not new mail");
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        state.lock().unwrap().get_mut("INBOX").unwrap().messages.insert(3, message("", raw("9@x", "Pushed", "Hi.")));
+        refresh.notify_one();
+        let pushed = seen.recv().await.unwrap();
+        assert_eq!((pushed.downloaded, pushed.rules.checked, pushed.rules.applied()), (1, 1, 1), "{pushed:?}");
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        stop.notify_one();
+    };
+    let (session, ()) = tokio::time::timeout(std::time::Duration::from_secs(10), async { tokio::join!(watch, driver) })
+        .await
+        .expect("watch did not finish in time");
+    session.unwrap().logout().await.unwrap();
+    let inbox = core.store().mailboxes(account).unwrap().into_iter().find(|m| m.name == "INBOX").unwrap().id;
+    let pushed = core.store().list_mailbox(inbox, 0, 10).unwrap().into_iter().find(|m| m.subject == "Pushed").unwrap();
+    assert_eq!(pushed.flags, Flags::SEEN, "read locally at once");
+    // The watch only downloads; the queued change goes up with the next round or delivery pass.
+    assert_eq!(core.store().due_actions(account, i64::MAX).unwrap().len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn gmail_mail_downloaded_from_all_mail_first_still_gets_its_rules_in_the_inbox() {
+    use rimu_store::RuleAction;
+    let mut boxes = BTreeMap::new();
+    for (name, attributes) in [("INBOX", ""), ("[Gmail]/All Mail", "\\All")] {
+        let mut mailbox = FakeMailbox { attributes: attributes.into(), uidvalidity: 1, ..Default::default() };
+        let old = FakeMessage { flags: String::new(), raw: raw("g1@x", "Old", "There before."), gmail_id: Some(1) };
+        mailbox.messages.insert(1, old);
+        boxes.insert(name.to_string(), mailbox);
+    }
+    let state: Mailboxes = Arc::new(Mutex::new(boxes));
+    let addr = fake_imap::start(state.clone(), PASSWORD).await;
+    let (_dir, core, account) = core();
+    sync(&core, account, addr).await;
+    rule_on_subject(&core, account, "Star", "raced", vec![RuleAction::Star]);
+
+    // A message arrives after a pass looked at the Inbox but before it
+    // reached All Mail: only All Mail shows it to that pass.
+    let raced = FakeMessage { flags: String::new(), raw: raw("g2@x", "Raced", "New."), gmail_id: Some(2) };
+    let filed = FakeMessage {
+        flags: String::new(),
+        raw: raw("g3@x", "Raced past", "Archived by a filter."),
+        gmail_id: Some(3),
+    };
+    {
+        let mut server = state.lock().unwrap();
+        let all = server.get_mut("[Gmail]/All Mail").unwrap();
+        all.messages.insert(2, raced.clone());
+        all.messages.insert(3, filed.clone());
+    }
+    let report = sync(&core, account, addr).await;
+    assert_eq!((report.new_messages, report.rules.checked), (2, 0), "{report:?}");
+
+    // The next pass finds the first one's Inbox copy and runs the rules on it once.
+    state.lock().unwrap().get_mut("INBOX").unwrap().messages.insert(2, raced);
+    let report = sync(&core, account, addr).await;
+    assert_eq!((report.linked, report.rules.checked, report.rules.applied()), (1, 1, 1), "{report:?}");
+
+    // The other one was not in the Inbox when that pass looked. Moved there
+    // by the user later, it is not new mail any more.
+    state.lock().unwrap().get_mut("INBOX").unwrap().messages.insert(3, filed);
+    let report = sync(&core, account, addr).await;
+    assert_eq!((report.linked, report.rules.checked), (1, 0), "{report:?}");
 }

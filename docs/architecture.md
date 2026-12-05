@@ -157,6 +157,11 @@ adds its name to the lists in `legacy.rs`, `db.rs`, `drafts.rs`,
   download time, `ETag` / `Last-Modified`), the URL and time of the last
   check, and the last failure (time, reason) until a check succeeds. See
   "Tracker list".
+- `rule`, `rule_condition` and `rule_action` (migration 0024): the mail
+  rules of each account, in running order, with their conditions and actions
+  as child rows whose kinds are stored by name. `message.rules_state` marks
+  the mail the rules still have to look at and `message.quiet` the mail a
+  rule said not to notify about. See "Rules".
 - `message.indexed` and `message.embedded` mark what the search indexes have
   already taken in, so indexing resumes after a crash.
 - `message.system_search`, `system_search_removed` and `system_search`: the
@@ -344,6 +349,79 @@ books and hands out work; the app moves messages into the system's index.
   parks the message as failed; a 4xx reply or a broken connection retries.
 - Every network step has a time limit (30 s to connect and log in, 60 s per
   command, 5 min per transfer). A timeout drops the connection.
+
+## Rules
+
+A rule belongs to one account: a name, a switch, a match mode (all
+conditions, or any), one or more conditions, one or more actions and a
+position. The types and their checks are in `rimu-store/src/rules.rs`; what
+runs them is `rimu-core/src/rules.rs` with `matcher` (does a message match),
+`apply` (carry the actions out) and `report` (what was done).
+
+- A condition is a field, a test and a text. Fields: From (the sender shown
+  in lists, name and address), To or Cc (every recipient), Subject, Body,
+  Attachment name, Has attachment. Tests: "contains" and "does not contain"
+  for every text field, also "is" (the whole address, ignoring case) for
+  the two address fields, and yes / no for Has attachment
+  (`RuleField::tests`). Matching is a substring test on Unicode-lowercased
+  text: no stemming, no typo tolerance, nothing from the search index.
+- Actions: add a label, skip the Inbox (archive, as the Archive command
+  does), move to a folder, mark read, star, move to Trash, mark as spam,
+  don't notify. All but the last go through the action queue with no undo
+  delay, so they show at once and reach the server like the user's own
+  actions; no IMAP command is special to rules. "Don't notify" only sets
+  `message.quiet`, and `Store::inbox_messages_after`, which the new-mail
+  notifier reads, leaves quiet messages out.
+- Every enabled rule of the account that matches a message runs, by
+  position. Flags, labels and the quiet mark of all of them are applied
+  first, to the Inbox copy; then the first move among them is made and later
+  moves are left out (counted as overridden in the report). A rule acts on
+  the message that matched, not on its conversation.
+- Kinds are stored by name, so new ones need no new layout. A stored name
+  this build does not know is `StoreError::Corrupt`: rules are never loaded
+  with a piece missing, and the rules step (and with it the sync pass)
+  fails with that error until the rule is fixed. A rule that cannot be
+  saved is refused with a `RuleProblem` (`RuleError::Invalid`).
+- A rule's label or folder is a foreign key that becomes NULL when the
+  mailbox is deleted. A rule with such an action, or one that needs an
+  Archive, Trash or Junk mailbox the account does not have, is skipped as a
+  whole when it matches and reported (`RuleSkip::MailboxMissing`); it never
+  runs with part of its actions.
+
+When they run: once per message, when it first reaches the Inbox through
+sync. `sync_mailbox` stores what it downloads with an `Arrival`: `Existing`
+while the mailbox has no saved UIDVALIDITY (the sync cursor is written only
+when a sync of the mailbox ran to the end, so this covers the first
+download and one that was interrupted and resumes) or was renumbered,
+`New` afterwards. The transaction that stores a new message found as `New`
+in the Inbox also sets `rules_state` to pending, so a crash before the rules
+ran only delays them. After every sync of the Inbox (the full pass and the
+IDLE watch alike, also when nothing was downloaded) `Core::run_pending_rules`
+handles what is pending, message by message, and each stops being pending
+once handled. Mail the first sync found, mail from before rules existed and
+mail the user moves back into the Inbox are never pending.
+
+On Gmail a new message can be downloaded from All Mail a moment before a
+sync sees its Inbox copy (it arrived while a pass was between the two). A
+new message stored outside the Inbox is therefore "fresh" (`rules_state` 1)
+and becomes pending if its Inbox copy turns up; a full pass settles the
+fresh messages that existed before it looked at the Inbox and were not
+there, so an old message moved into the Inbox later is not taken for new
+mail.
+
+The rules step returns a `RulesReport` (per rule: messages matched, messages
+acted on, per action how many it changed and how many moves were
+overridden), carried in `SyncReport::rules` for the activity log. It has run
+before the report is returned, so the notifier already sees the result. In a
+full pass what the rules queued is sent right after the Inbox; after an IDLE
+sync it waits for the next round or delivery pass.
+
+`Core::count_matching_in_inbox` counts the Inbox conversations a rule being
+edited would match, and `Core::apply_rule_to_inbox` runs one rule (switched
+on or not) on everything in the Inbox. Both read sender, subject and
+attachments from the store's rows and open a message's raw file only for a
+condition on the recipients or the body, and only when the other conditions
+have not already decided (`verdict_from_rows`).
 
 ## Signatures
 

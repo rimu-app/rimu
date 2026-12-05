@@ -29,6 +29,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0021_clean_previews.sql"),
     include_str!("../migrations/0022_draft_quoted.sql"),
     include_str!("../migrations/0023_signature_options.sql"),
+    include_str!("../migrations/0024_rules.sql"),
 ];
 
 /// Bring the database up to the newest schema version.

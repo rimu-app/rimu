@@ -9,6 +9,7 @@ use crate::blobs::ContentHash;
 use crate::db::Store;
 use crate::error::{Result, StoreError};
 use crate::outgoing_threads::{adopt_local_sent, drop_local_sent_copies};
+use crate::rule_queue::{note_arrival, Arrival};
 use crate::threading::assign_thread;
 use crate::types::{AccountId, Flags, Ingested, Location, MailboxId, ThreadId};
 
@@ -24,17 +25,38 @@ impl Store {
     /// A message filed locally after sending (see `outgoing_threads`) is
     /// taken over by its server copy: by the same bytes, or by the same
     /// Message-ID with other bytes, and its placeholder copy is dropped.
+    /// Rules never run on a message stored this way; sync uses
+    /// [`Store::ingest_as`].
     pub fn ingest(&self, location: &Location, raw: &[u8], parsed: &ParsedMessage) -> Result<Ingested> {
-        self.ingest_at(location.mailbox, i64::from(location.uid), location.flags, location.modseq, raw, parsed)
+        self.ingest_as(location, raw, parsed, Arrival::Existing)
+    }
+
+    /// Store one downloaded message, saying how sync came across it.
+    ///
+    /// Inputs: as [`Store::ingest`], plus whether the copy is new mail or
+    /// was already there when its mailbox was first synced. New mail is
+    /// marked for the rules step in the same transaction (see
+    /// `rule_queue`): pending when the copy is in the Inbox, and otherwise
+    /// remembered in case its Inbox copy follows. Returns as [`Store::ingest`].
+    pub fn ingest_as(
+        &self,
+        location: &Location,
+        raw: &[u8],
+        parsed: &ParsedMessage,
+        arrival: Arrival,
+    ) -> Result<Ingested> {
+        self.ingest_at(location.mailbox, i64::from(location.uid), location.flags, location.modseq, raw, parsed, arrival)
     }
 
     /// Store one message with a copy at any UID, a negative one being a
     /// local placeholder.
     ///
     /// Inputs: the mailbox, the UID, the copy's flags and MODSEQ, the raw
-    /// bytes and their parsed form. A positive UID (a server copy) adopts a
+    /// bytes, their parsed form and how the copy was come across (see
+    /// [`Store::ingest_as`]). A positive UID (a server copy) adopts a
     /// locally filed sent message with the same Message-ID and drops its
     /// placeholders. Returns the message id, its thread and whether it is new.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn ingest_at(
         &self,
         mailbox: MailboxId,
@@ -43,6 +65,7 @@ impl Store {
         modseq: Option<u64>,
         raw: &[u8],
         parsed: &ParsedMessage,
+        arrival: Arrival,
     ) -> Result<Ingested> {
         let hash = self.blobs.put(raw)?;
         let mut replaced: Option<Vec<u8>> = None;
@@ -124,6 +147,7 @@ impl Store {
             if uid > 0 {
                 drop_local_sent_copies(tx, message)?;
             }
+            note_arrival(tx, mailbox, message, is_new, arrival)?;
             Ok(Ingested { doc_id: message as DocId, thread, is_new })
         })?;
         if let Some(old) = replaced {
@@ -165,8 +189,20 @@ impl Store {
     /// Inputs: where the copy sits on the server and the stored message it is
     /// a copy of. Used when the server can prove two copies are the same
     /// message (Gmail labels). Returns [`StoreError::NotFound`] if the
-    /// message does not exist.
+    /// message does not exist. Rules never run on a message because of a
+    /// copy recorded this way; sync uses [`Store::link_copy_as`].
     pub fn link_copy(&self, location: &Location, doc_id: DocId) -> Result<()> {
+        self.link_copy_as(location, doc_id, Arrival::Existing)
+    }
+
+    /// Record another copy of a stored message, saying how sync came across it.
+    ///
+    /// Inputs: as [`Store::link_copy`], plus whether the copy is new mail or
+    /// was already there when its mailbox was first synced. A new copy in
+    /// the Inbox makes a message that was downloaded from another mailbox
+    /// moments ago pending for the rules step (see `rule_queue`). Returns
+    /// [`StoreError::NotFound`] if the message does not exist.
+    pub fn link_copy_as(&self, location: &Location, doc_id: DocId, arrival: Arrival) -> Result<()> {
         self.write(|tx| {
             let changed = tx.execute(
                 "INSERT INTO mailbox_message (mailbox_id, uid, message_id, flags, modseq, date)
@@ -185,7 +221,7 @@ impl Store {
             if changed == 0 {
                 return Err(StoreError::NotFound("message"));
             }
-            Ok(())
+            note_arrival(tx, location.mailbox, doc_id as i64, false, arrival)
         })
     }
 

@@ -82,7 +82,7 @@ impl Store {
             return Ok(None);
         };
         let uid = -(LOCAL_SENT_UID_BASE + id.0);
-        Ok(Some(self.ingest_at(sent.id, uid, Flags::SEEN, None, raw, parsed)?))
+        Ok(Some(self.ingest_at(sent.id, uid, Flags::SEEN, None, raw, parsed, crate::rule_queue::Arrival::Existing)?))
     }
 }
 

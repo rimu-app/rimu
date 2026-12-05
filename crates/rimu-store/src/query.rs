@@ -293,7 +293,10 @@ impl Store {
     ///
     /// Inputs: the account, the id mark from [`Store::latest_message_id`] and
     /// the maximum number of rows. Returns the summaries with the mailbox of
-    /// the inbox copy; this is what arrived since the mark was taken.
+    /// the inbox copy; this is what arrived since the mark was taken and
+    /// should be notified about: messages a rule marked "don't notify"
+    /// ([`Store::set_quiet`]) are left out, and so is mail a rule moved
+    /// out of the Inbox.
     pub fn inbox_messages_after(
         &self,
         account: AccountId,
@@ -306,7 +309,7 @@ impl Store {
                  FROM mailbox_message mm
                  JOIN mailbox b ON b.id = mm.mailbox_id
                  JOIN message m ON m.id = mm.message_id
-                 WHERE b.account_id = ?1 AND b.role = 'inbox' AND m.id > ?2
+                 WHERE b.account_id = ?1 AND b.role = 'inbox' AND m.id > ?2 AND m.quiet = 0
                  GROUP BY m.id
                  ORDER BY m.id DESC
                  LIMIT ?3"
