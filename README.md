@@ -22,7 +22,7 @@ can read, search and triage mail but cannot compose yet.
 | `rimu-embed` | Embedding model and vector store | working |
 | `rimu-search` | Tantivy index, query language, hybrid ranking | working |
 | `rimu-render` | HTML sanitizer, content policy, Markdown to HTML | working |
-| `rimu-sync` | IMAP sync, IDLE push for the inbox, replay of queued actions (flags, moves), SMTP sending from the outbox; OAuth to come | started |
+| `rimu-sync` | IMAP sync, IDLE push for the inbox, replay of queued actions (flags, moves, Gmail labels), creating folders, SMTP sending from the outbox; OAuth to come | started |
 | `rimu-logo` | Sender avatars: company logos from BIMI DNS records and favicons, cached in the store | working |
 | `rimu-net` | The one-hop HTTPS GET with destination checks used by `rimu-logo` and `rimu-trackers` | working |
 | `rimu-trackers` | Daily refresh of the known-tracker list: download, validate, store, swap in | working (no URL yet) |

@@ -37,6 +37,7 @@ public enum KeyboardMap {
         case "J": return .extendSelectionDown
         case "K": return .extendSelectionUp
         case "v": return .move
+        case "l": return .label
         case "o": return .openConversation
         case "z": return .undo
         case "/": return .focusSearch

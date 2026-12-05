@@ -9,6 +9,12 @@ public enum BulkAction: Equatable, Sendable {
     case trash
     /// Move to a folder or label (`v`).
     case move(folder: String)
+    /// Add a Gmail label, keeping the conversations where they are (`l`).
+    case addLabel(name: String)
+    /// Take a Gmail label off (`l` on a label every conversation has).
+    /// `leavesList` is set when the list shows that label, so the
+    /// conversations leave it.
+    case removeLabel(name: String, leavesList: Bool)
     /// Mark read (`⇧I`).
     case markRead
     /// Mark unread (`⇧U`).
@@ -32,6 +38,10 @@ public enum BulkAction: Equatable, Sendable {
             return plural ? "Moved \(count) conversations to Trash" : "Moved to Trash"
         case .move(let folder):
             return plural ? "Moved \(count) conversations to \(folder)" : "Moved to \(folder)"
+        case .addLabel(let name):
+            return plural ? "Added \(name) to \(count) conversations" : "Added \(name)"
+        case .removeLabel(let name, _):
+            return plural ? "Removed \(name) from \(count) conversations" : "Removed \(name)"
         case .markRead:
             return plural ? "Marked \(count) as read" : "Marked read"
         case .markUnread:
@@ -52,6 +62,8 @@ public enum BulkAction: Equatable, Sendable {
             return MailCommand.trash.title
         case .move:
             return MailCommand.move.title
+        case .addLabel, .removeLabel:
+            return MailCommand.label.title
         case .markRead:
             return MailCommand.markRead.title
         case .markUnread:
@@ -68,7 +80,9 @@ public enum BulkAction: Equatable, Sendable {
         switch self {
         case .archive, .trash, .move:
             return true
-        case .markRead, .markUnread, .star, .unstar:
+        case .removeLabel(_, let leavesList):
+            return leavesList
+        case .markRead, .markUnread, .star, .unstar, .addLabel:
             return false
         }
     }
@@ -144,6 +158,37 @@ public enum MovePicker {
     /// - Returns: The prompt.
     public static func prompt(count: Int) -> String {
         count == 1 ? "Move 1 conversation to…" : "Move \(count) conversations to…"
+    }
+
+    /// "Label N conversation(s)…".
+    ///
+    /// - Parameter count: The conversations.
+    /// - Returns: The prompt.
+    public static func labelPrompt(count: Int) -> String {
+        count == 1 ? "Label 1 conversation…" : "Label \(count) conversations…"
+    }
+
+    /// An account's labels in tree order ("Parent / Child"), for the Label
+    /// picker: every one is offered, the current one too (it can be taken off).
+    ///
+    /// - Parameter section: The account with its mailboxes.
+    /// - Returns: The labels, in order.
+    public static func labels(in section: AccountSection) -> [MoveDestination] {
+        folderRows(LabelTree.build(section.folders), parents: []).map { mailbox, title in
+            MoveDestination(mailboxID: mailbox.id, title: title, icon: section.icon(of: mailbox))
+        }
+    }
+
+    /// The name the picker offers to create: the typed text when nothing
+    /// matches it (Figma "Label picker, new label" 332:40815).
+    ///
+    /// - Parameters:
+    ///   - query: The typed text.
+    ///   - matches: How many destinations match it.
+    /// - Returns: The trimmed name, or `nil` when something matches or nothing is typed.
+    public static func nameToCreate(query: String, matches: Int) -> String? {
+        let name: String = query.trimmingCharacters(in: .whitespaces)
+        return matches == 0 && !name.isEmpty ? name : nil
     }
 
     /// An account's destinations: Inbox, its archive (Archive or All Mail),

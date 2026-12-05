@@ -12,6 +12,10 @@ struct CommandPaletteView: View {
     let model: AppModel
     /// Whether the query field has focus.
     @FocusState private var queryFocused: Bool
+    /// Bumped on appear to focus the query field through AppKit: with a
+    /// message open its web view holds the keyboard, and `@FocusState` alone
+    /// cannot take it away (see `TextFieldFocuser`).
+    @State private var focusToken: Int = 0
     /// Arrows, Return and Esc while the palette is open.
     @State private var keys: PaletteKeyMonitor = PaletteKeyMonitor()
 
@@ -27,6 +31,7 @@ struct CommandPaletteView: View {
         .background(WindowReader { keys.window = $0 })
         .onAppear {
             queryFocused = true
+            focusToken += 1
             keys.start { key in handle(key) }
         }
         .onDisappear { keys.stop() }
@@ -58,6 +63,7 @@ struct CommandPaletteView: View {
                 .tracking(Typography.titleTracking)
                 .foregroundStyle(Palette.textPrimary)
                 .focused($queryFocused)
+                .background(TextFieldFocuser(token: focusToken))
                 .accessibilityLabel("Command")
             if let context = model.palette.context {
                 Text(context)

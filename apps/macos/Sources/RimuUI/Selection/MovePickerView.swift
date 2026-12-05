@@ -1,13 +1,17 @@
 import AppKit
 import SwiftUI
 
-/// The Move picker (Figma "Several selected, move" 154:16495), in the
+/// The Move picker (Figma "Several selected, move" 154:16495) and the Label
+/// picker (Figma "Label picker" 332:40586: icon/tag, the account's labels
+/// only, a check on those every conversation has, "Enter" add or remove), in the
 /// command palette's place and style: a 560 pt card (radius 12, bg/elevated,
 /// border/subtle, Popover shadow) over a bg/overlay scrim. An input row
 /// (icon/folder, "Move N conversations to…" in 17 pt, the esc keycap), the
 /// account's header (icon and name, Section style) over Palette rows for its
 /// destinations, and a footer ("↑↓" move, "Enter" move here). Typing
 /// filters; Up/Down move, Enter or a click moves, Esc or a click outside closes.
+/// Text that matches nothing offers one row, icon/plus and Create “name”
+/// ("Enter" create; Figma "Label picker, new label" 332:40815).
 struct MovePickerView: View {
     /// The main window model.
     let model: AppModel
@@ -15,6 +19,10 @@ struct MovePickerView: View {
     @Bindable var picker: MovePickerModel
     /// Whether the query field has focus.
     @FocusState private var queryFocused: Bool
+    /// Bumped on appear to focus the query field through AppKit: with a
+    /// message open its web view holds the keyboard, and `@FocusState` alone
+    /// cannot take it away (see `TextFieldFocuser`).
+    @State private var focusToken: Int = 0
     /// Arrows, Return and Esc while the picker is open.
     @State private var keys: PaletteKeyMonitor = PaletteKeyMonitor()
 
@@ -30,6 +38,7 @@ struct MovePickerView: View {
         .background(WindowReader { keys.window = $0 })
         .onAppear {
             queryFocused = true
+            focusToken += 1
             keys.start { key in handle(key) }
         }
         .onDisappear { keys.stop() }
@@ -39,14 +48,15 @@ struct MovePickerView: View {
     private var card: some View {
         VStack(spacing: 0) {
             HStack(spacing: 10) {
-                IconView(.folder)
+                IconView(inputIcon)
                 TextField("", text: $picker.query, prompt: Text(picker.prompt).foregroundStyle(Palette.textTertiary))
                     .textFieldStyle(.plain)
                     .font(.system(size: 17))
                     .tracking(Typography.titleTracking)
                     .foregroundStyle(Palette.textPrimary)
                     .focused($queryFocused)
-                    .accessibilityLabel("Move to")
+                    .background(TextFieldFocuser(token: focusToken))
+                    .accessibilityLabel(inputLabel)
                 Keycap(text: "esc")
             }
             .padding(.top, 14)
@@ -64,6 +74,26 @@ struct MovePickerView: View {
         .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Palette.borderSubtle, lineWidth: 1))
         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         .popoverShadow()
+    }
+
+    /// The input row's icon: a folder for Move, a tag for Label.
+    private var inputIcon: Icon {
+        switch picker.purpose {
+        case .move:
+            return .folder
+        case .label:
+            return .tag
+        }
+    }
+
+    /// The query field's accessibility label.
+    private var inputLabel: String {
+        switch picker.purpose {
+        case .move:
+            return "Move to"
+        case .label:
+            return "Label"
+        }
     }
 
     /// The account header and the destinations (padding 6/8/8/8).
@@ -85,17 +115,26 @@ struct MovePickerView: View {
                     .padding(.leading, 12)
                     ForEach(Array(list.enumerated()), id: \.element.id) { index, destination in
                         Button {
-                            Task { await model.move(to: destination) }
+                            Task { await model.choose(.destination(destination)) }
                         } label: {
                             PaletteRowView(
                                 icon: destination.icon, title: destination.title,
-                                state: index == picker.highlighted ? .selected : .normal)
+                                state: index == picker.highlighted ? .selected : .normal,
+                                checked: picker.checked.contains(destination.mailboxID))
                         }
                         .buttonStyle(.plain)
                         .onHover { inside in
                             if inside { picker.highlight(index) }
                         }
                         .id(destination.id)
+                    }
+                    if let name = picker.createName {
+                        Button {
+                            Task { await model.choose(.create(name: name)) }
+                        } label: {
+                            PaletteRowView(icon: .plus, title: "Create “\(name)”", state: .selected)
+                        }
+                        .buttonStyle(.plain)
                     }
                 }
                 .padding(.top, 6)
@@ -116,7 +155,7 @@ struct MovePickerView: View {
     private var footer: some View {
         HStack(spacing: 14) {
             hint("↑↓", "move")
-            hint("Enter", "move here")
+            hint("Enter", picker.enterHint)
             Spacer(minLength: 0)
         }
         .padding(.vertical, 8)
@@ -154,8 +193,8 @@ struct MovePickerView: View {
         case .down:
             picker.move(by: 1)
         case .run:
-            if let destination = picker.selected {
-                Task { await model.move(to: destination) }
+            if let choice = picker.choice {
+                Task { await model.choose(choice) }
             }
         case .close:
             model.closeMovePicker()

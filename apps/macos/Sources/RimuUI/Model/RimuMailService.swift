@@ -493,6 +493,35 @@ public final class RimuMailService: MailService {
         try core.moveThreadTo(mailboxId: mailboxId, threadId: threadId, destinationId: destinationId)
     }
 
+    /// Forwards to `Rimu.threadLabels(threadId:)`.
+    ///
+    /// - Parameter threadId: The conversation.
+    /// - Returns: The labels' mailbox ids.
+    public func threadLabels(threadId: Int64) throws -> [Int64] {
+        try core.threadLabels(threadId: threadId)
+    }
+
+    /// Forwards to `Rimu.addThreadLabel(mailboxId:threadId:labelId:)`.
+    ///
+    /// - Returns: The action ids.
+    public func addThreadLabel(mailboxId: Int64, threadId: Int64, labelId: Int64) throws -> [Int64] {
+        try core.addThreadLabel(mailboxId: mailboxId, threadId: threadId, labelId: labelId)
+    }
+
+    /// Forwards to `Rimu.removeThreadLabel(threadId:labelId:)`.
+    ///
+    /// - Returns: The action ids.
+    public func removeThreadLabel(threadId: Int64, labelId: Int64) throws -> [Int64] {
+        try core.removeThreadLabel(threadId: threadId, labelId: labelId)
+    }
+
+    /// Forwards to `Rimu.createMailbox(accountId:secret:name:)`.
+    ///
+    /// - Returns: The new mailbox's id.
+    public func createMailbox(accountId: Int64, secret: String, name: String) throws -> Int64 {
+        try core.createMailbox(accountId: accountId, secret: secret, name: name)
+    }
+
     /// Forwards to `Rimu.waitingOutbox()`.
     ///
     /// - Returns: The entries.

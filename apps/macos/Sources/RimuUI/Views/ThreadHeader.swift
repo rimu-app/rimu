@@ -2,7 +2,8 @@ import RimuCore
 import SwiftUI
 
 /// The Figma "Thread header": the subject (Title, tracking -0.2), a meta line
-/// (account icon, account, mailbox and "N messages") and the thread actions at right.
+/// (account icon, account, mailbox and "N messages", then on Gmail a chip per
+/// other label: Figma "Reading view, labels" 332:41051) and the thread actions at right.
 struct ThreadHeader: View {
     /// The main window model.
     let model: AppModel
@@ -29,6 +30,9 @@ struct ThreadHeader: View {
                             .font(Typography.caption)
                             .tracking(Typography.captionTracking)
                             .foregroundStyle(Palette.textTertiary)
+                        ForEach(model.labelChips(for: row), id: \.self) { label in
+                            LabelChip(title: label)
+                        }
                     }
                     .frame(height: 16)
                 }
@@ -37,6 +41,17 @@ struct ThreadHeader: View {
             MessageActionsBar(model: model, row: row)
         }
         .padding(.bottom, 16)
+        .task(id: LabelsKey(threadID: row.threadId, revision: model.labelRevision)) {
+            await model.loadLabels(for: row)
+        }
+    }
+
+    /// When to load the conversation's labels again: another conversation, or labels changed.
+    private struct LabelsKey: Equatable {
+        /// The conversation.
+        let threadID: Int64
+        /// The model's label revision.
+        let revision: Int
     }
 
     /// "Account · Mailbox" for the row's mailbox, if known.

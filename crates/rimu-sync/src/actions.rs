@@ -61,17 +61,18 @@ pub async fn flush_actions<S: ImapStream>(
         return Ok(report);
     }
     let capabilities = within("asking for capabilities", timeout::COMMAND, session.capabilities()).await?;
-    let (can_move, has_uidplus) = (capabilities.has_str("MOVE"), capabilities.has_str("UIDPLUS"));
+    let server = Server {
+        can_move: capabilities.has_str("MOVE"),
+        has_uidplus: capabilities.has_str("UIDPLUS"),
+        is_gmail: capabilities.has_str("X-GM-EXT-1"),
+    };
     let mut selected: Option<MailboxId> = None;
 
     for action in actions {
         let started = std::time::Instant::now();
-        let outcome = within(
-            "sending a queued action",
-            timeout::COMMAND,
-            send(core, &action, session, &mut selected, can_move, has_uidplus),
-        )
-        .await;
+        let outcome =
+            within("sending a queued action", timeout::COMMAND, send(core, &action, session, &mut selected, server))
+                .await;
         tracing::debug!(action = action.id.0, kind = ?action.kind, elapsed = ?started.elapsed(), "action sent");
         match outcome {
             Ok(Sent::Applied(new_uid)) => {
@@ -93,10 +94,21 @@ pub async fn flush_actions<S: ImapStream>(
     Ok(report)
 }
 
+/// What the server can do, as far as sending actions cares.
+#[derive(Debug, Clone, Copy)]
+struct Server {
+    /// Has `MOVE` (RFC 6851).
+    can_move: bool,
+    /// Has `UIDPLUS` (RFC 4315): `UID EXPUNGE` and `COPYUID`.
+    has_uidplus: bool,
+    /// Is Gmail (`X-GM-EXT-1`), where mailboxes are labels.
+    is_gmail: bool,
+}
+
 /// Send one action.
 ///
 /// Inputs: the core, the action, the session, the mailbox currently selected
-/// read-write (updated here), and whether the server has MOVE and UIDPLUS.
+/// read-write (updated here), and what the server can do.
 /// Returns whether the server applied or refused it; other errors mean the
 /// connection is unusable.
 async fn send<S: ImapStream>(
@@ -104,8 +116,7 @@ async fn send<S: ImapStream>(
     action: &Action,
     session: &mut Session<S>,
     selected: &mut Option<MailboxId>,
-    can_move: bool,
-    has_uidplus: bool,
+    server: Server,
 ) -> Result<Sent> {
     if *selected != Some(action.mailbox) {
         let name = blocking(|| core.store().mailbox(action.mailbox))?.name;
@@ -131,7 +142,7 @@ async fn send<S: ImapStream>(
         }
         ActionKind::Move { dest } => {
             let dest_name = quote(&blocking(|| core.store().mailbox(dest))?.name);
-            if can_move {
+            if server.can_move {
                 return copy_command(session, format!("UID MOVE {uid} {dest_name}")).await;
             }
             // Without MOVE: copy, mark the original deleted, and expunge just
@@ -141,7 +152,7 @@ async fn send<S: ImapStream>(
                 if let Some(reason) = refusal(store(session, uid, "+FLAGS.SILENT (\\Deleted)").await)? {
                     return Ok(Sent::Rejected(reason));
                 }
-                if has_uidplus {
+                if server.has_uidplus {
                     let expunged = async { session.uid_expunge(uid.to_string()).await?.try_collect::<Vec<_>>().await };
                     if let Some(reason) = refusal(expunged.await.map(|_| ()))? {
                         return Ok(Sent::Rejected(reason));
@@ -150,6 +161,39 @@ async fn send<S: ImapStream>(
             }
             Ok(copied)
         }
+        ActionKind::AddLabel { label } => {
+            // On Gmail a copy into a label's mailbox gives the message that label.
+            let label_name = quote(&blocking(|| core.store().mailbox(label))?.name);
+            copy_command(session, format!("UID COPY {uid} {label_name}")).await
+        }
+        ActionKind::RemoveLabel => {
+            if !server.is_gmail {
+                return Ok(Sent::Rejected("only Gmail has labels to remove".into()));
+            }
+            // The copy acted on sits in the label's own mailbox; taking the
+            // label off removes it from there and leaves the message's other
+            // labels (and All Mail) alone. Marking it deleted instead could
+            // delete the message for good, depending on the account's settings.
+            let name = blocking(|| core.store().mailbox(action.mailbox))?.name;
+            let query = format!("-X-GM-LABELS ({})", gmail_label(&name));
+            match refusal(store(session, uid, &query).await)? {
+                Some(reason) => Ok(Sent::Rejected(reason)),
+                None => Ok(Sent::Applied(None)),
+            }
+        }
+    }
+}
+
+/// The `X-GM-LABELS` name of a Gmail mailbox.
+///
+/// Input: the mailbox name as the server lists it (modified UTF-7, which is
+/// also how Gmail writes labels). Returns `\Inbox` for the inbox and the
+/// quoted name for every other mailbox.
+fn gmail_label(mailbox: &str) -> String {
+    if mailbox.eq_ignore_ascii_case("INBOX") {
+        "\\Inbox".to_string()
+    } else {
+        quote(mailbox)
     }
 }
 

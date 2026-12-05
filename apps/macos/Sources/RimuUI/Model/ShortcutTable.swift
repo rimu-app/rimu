@@ -98,6 +98,7 @@ public enum ShortcutTable {
                 ]),
             ShortcutRow(label: "Select all", keys: ["⌘A"], checks: [.selectAll]),
             ShortcutRow(label: "Move", keys: ["v"], checks: [.plain(characters: "v", command: .move)]),
+            ShortcutRow(label: "Label", keys: ["l"], checks: [.plain(characters: "l", command: .label)]),
             ShortcutRow(
                 label: "Mark read / unread", keys: ["⇧ I", "⇧ U"],
                 checks: [.plain(characters: "I", command: .markRead), .plain(characters: "U", command: .markUnread)]),

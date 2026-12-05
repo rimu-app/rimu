@@ -57,8 +57,13 @@ public final class AppModel {
     public let palette: PaletteModel
     /// The account being added or fixed, while the onboarding window is open.
     public internal(set) var onboarding: OnboardingModel?
-    /// The Move picker, while it is open.
+    /// The Move or Label picker, while it is open.
     public internal(set) var movePicker: MovePickerModel?
+    /// The labels (mailbox ids) of the conversations shown, by thread, for
+    /// the thread header's chips (Gmail accounts).
+    public internal(set) var labelsByThread: [Int64: [Int64]] = [:]
+    /// Bumped whenever labels may have changed, so thread headers load them again.
+    public internal(set) var labelRevision: Int = 0
     /// Bumped each time the Activity window should open or come to the front.
     public internal(set) var activityWindowRequest: Int = 0
     /// The Activity log.
@@ -585,8 +590,12 @@ public final class AppModel {
         case .selectAll:
             await selectAllConversations()
         case .move:
-            if let row = actionRow, tabs.active == nil {
+            if let row = actionRow {
                 openMovePicker(for: [row])
+            }
+        case .label:
+            if let row = actionRow {
+                await openLabelPicker(for: [row])
             }
         }
     }
@@ -602,7 +611,7 @@ public final class AppModel {
         case .next, .previous, .focusSearch, .clearSearch, .undo, .sync, .compose, .reply, .replyAll, .forward,
             .nextInThread, .previousInThread, .lastInThread, .firstInThread, .openCommandPalette, .addAccount,
             .openInNewTab, .closeTab, .openConversation, .goToInbox, .showActivity, .toggleSelection,
-            .extendSelectionDown, .extendSelectionUp, .selectAll, .move:
+            .extendSelectionDown, .extendSelectionUp, .selectAll, .move, .label:
             return false
         }
     }
@@ -675,6 +684,11 @@ public final class AppModel {
             return selectionAllowed ? nil : "Not in this list"
         case .move:
             return actionRow == nil ? "Open a message first" : nil
+        case .label:
+            guard let row = actionRow else {
+                return "Open a message first"
+            }
+            return usesLabels(row) ? nil : "Gmail only"
         }
     }
 
@@ -1041,6 +1055,7 @@ public final class AppModel {
 
     /// Reload the sidebar counts and the visible list, keeping the selection.
     func refreshAfterChange() async {
+        labelRevision += 1
         spotlight.schedule()
         await sidebar.load()
         await list.reload()

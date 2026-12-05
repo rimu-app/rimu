@@ -160,6 +160,16 @@ extension AppModel {
                             return []
                         }
                         return try service.moveThreadTo(mailboxId: mailbox, threadId: threadID, destinationId: destination)
+                    case .addLabel:
+                        guard let destination else {
+                            return []
+                        }
+                        return try service.addThreadLabel(mailboxId: mailbox, threadId: threadID, labelId: destination)
+                    case .removeLabel:
+                        guard let destination else {
+                            return []
+                        }
+                        return try service.removeThreadLabel(threadId: threadID, labelId: destination)
                     case .markRead, .markUnread:
                         return try service.setThreadRead(mailboxId: mailbox, threadId: threadID, read: action == .markRead)
                     case .star, .unstar:
@@ -182,6 +192,22 @@ extension AppModel {
         let accountIDs: Set<Int64> = accounts(of: done)
         let label: String = action.label(count: done.count)
         logBulk(action, rows: done, accounts: accountIDs, duration: ContinuousClock.now - started)
+        if action.removesRows, let tab = tabs.active {
+            // A mail tab's conversation left its mailbox: close the tab and
+            // refresh the mailbox tab, whose list may show it.
+            tabs.close(tab)
+            if !ids.isEmpty {
+                undo.present(
+                    UndoOffer(
+                        kind: .move(.group(ids), messageID: tab.rowID), label: label,
+                        accountID: accountIDs.count == 1 ? accountIDs.first : nil))
+            }
+            for accountID in accountIDs {
+                delivery.schedule(.actions(accountID: accountID), after: DeliveryCoordinator.actionDelay)
+            }
+            await refreshAfterChange()
+            return
+        }
         if action.removesRows {
             let before: [UInt64] = list.rows.map(\.id)
             let next: UInt64? = ListSelection.cursorAfterRemoving(Set(done.map(\.id)), from: before, unread: list.unreadIDs)
@@ -208,11 +234,12 @@ extension AppModel {
                         changed.isStarred = true
                     case .unstar:
                         changed.isStarred = false
-                    case .archive, .trash, .move:
+                    case .archive, .trash, .move, .addLabel, .removeLabel:
                         break
                     }
                 }
             }
+            labelRevision += 1
             if let updated = list.selectedRow {
                 reader.refresh(updated)
             }
@@ -249,7 +276,7 @@ extension AppModel {
                         duration: duration, now: Date()))
                 return
             }
-        case .move, .markRead, .markUnread, .star, .unstar:
+        case .move, .markRead, .markUnread, .star, .unstar, .addLabel, .removeLabel:
             break
         }
         activity.record(
@@ -278,6 +305,8 @@ extension AppModel {
             await runBulk(rows.allSatisfy(\.isStarred) ? .unstar : .star, on: rows)
         case .move:
             openMovePicker(for: rows)
+        case .label:
+            await openLabelPicker(for: rows)
         case .next, .previous, .focusSearch, .clearSearch, .undo, .sync, .compose, .reply, .replyAll, .forward,
             .nextInThread, .previousInThread, .lastInThread, .firstInThread, .openCommandPalette, .addAccount,
             .openInNewTab, .closeTab, .openConversation,
@@ -303,7 +332,7 @@ extension AppModel {
         let section: AccountSection = sidebar.sections[index]
         let current: Set<Int64> = Set(rows.compactMap(\.mailboxId))
         movePicker = MovePickerModel(
-            rows: rows, accountName: section.name, accountIndex: index,
+            rows: rows, accountID: accountID, accountName: section.name, accountIndex: index,
             destinations: MovePicker.destinations(in: section, excluding: current))
     }
 
@@ -321,5 +350,165 @@ extension AppModel {
         }
         movePicker = nil
         await runBulk(.move(folder: destination.title), on: picker.rows, destination: destination.mailboxID)
+    }
+
+    // MARK: Label picker
+
+    /// Whether a row belongs to an account whose folders are labels (Gmail).
+    ///
+    /// - Parameter row: The row.
+    /// - Returns: `true` for a Gmail account's row.
+    func usesLabels(_ row: MessageRow) -> Bool {
+        row.mailboxId.flatMap { sidebar.account(owning: $0) }?.usesLabels ?? false
+    }
+
+    /// Open the Label picker for conversations of one Gmail account (`l`):
+    /// the account's labels, with a check on those every conversation
+    /// already has. Other accounts and mixed selections do nothing.
+    ///
+    /// - Parameter rows: The conversations.
+    public func openLabelPicker(for rows: [MessageRow]) async {
+        let accountIDs: Set<Int64> = accounts(of: rows)
+        guard !rows.isEmpty, accountIDs.count == 1, let accountID = accountIDs.first,
+            let index = sidebar.sections.firstIndex(where: { $0.id == accountID }),
+            sidebar.sections[index].account.usesLabels
+        else {
+            return
+        }
+        let section: AccountSection = sidebar.sections[index]
+        let service: MailService = self.service
+        let threadIDs: [Int64] = rows.map(\.threadId)
+        let checked: Set<Int64>
+        do {
+            checked = try await Background.run { () throws -> Set<Int64> in
+                var common: Set<Int64>?
+                for threadID in threadIDs {
+                    let labels: Set<Int64> = Set(try service.threadLabels(threadId: threadID))
+                    common = common.map { $0.intersection(labels) } ?? labels
+                }
+                return common ?? []
+            }
+        } catch {
+            notice = "\(MailCommand.label.title) failed: \(ErrorText.describe(error))"
+            return
+        }
+        movePicker = MovePickerModel(
+            purpose: .label, rows: rows, accountID: accountID, accountName: section.name, accountIndex: index,
+            destinations: MovePicker.labels(in: section), checked: checked)
+    }
+
+    /// Carry out what the open picker's Enter or click picked: move there,
+    /// add the label (or take it off when every conversation has it), or
+    /// create the folder or label first and then do the same with it.
+    ///
+    /// - Parameter choice: The row picked.
+    public func choose(_ choice: MovePickerModel.Choice) async {
+        guard let picker = movePicker else {
+            return
+        }
+        switch choice {
+        case .destination(let destination):
+            switch picker.purpose {
+            case .move:
+                await move(to: destination)
+            case .label:
+                movePicker = nil
+                await setLabel(destination, on: picker.rows, remove: picker.checked.contains(destination.mailboxID))
+            }
+        case .create(let name):
+            movePicker = nil
+            guard let mailboxID = await createMailbox(named: name, accountID: picker.accountID) else {
+                return
+            }
+            let created: MoveDestination = MoveDestination(mailboxID: mailboxID, title: name, icon: .folder)
+            switch picker.purpose {
+            case .move:
+                await runBulk(.move(folder: name), on: picker.rows, destination: mailboxID)
+            case .label:
+                await setLabel(created, on: picker.rows, remove: false)
+            }
+        }
+    }
+
+    /// Add a label to conversations or take it off, with one undo.
+    ///
+    /// - Parameters:
+    ///   - label: The label.
+    ///   - rows: The conversations.
+    ///   - remove: Whether to take it off.
+    private func setLabel(_ label: MoveDestination, on rows: [MessageRow], remove: Bool) async {
+        if remove {
+            // Conversations shown in the label's own list leave it.
+            let leavesList: Bool = rows.allSatisfy { $0.mailboxId == label.mailboxID }
+            await runBulk(.removeLabel(name: label.title, leavesList: leavesList), on: rows, destination: label.mailboxID)
+        } else {
+            await runBulk(.addLabel(name: label.title), on: rows, destination: label.mailboxID)
+        }
+    }
+
+    /// Create a folder or label on the account's server and show it in the sidebar.
+    ///
+    /// - Parameters:
+    ///   - name: The name as typed.
+    ///   - accountID: The account.
+    /// - Returns: The new mailbox's id, or `nil` after a failure (shown as a notice).
+    private func createMailbox(named name: String, accountID: Int64) async -> Int64? {
+        guard let email = sidebar.accounts.first(where: { $0.id == accountID })?.email else {
+            return nil
+        }
+        let service: MailService = self.service
+        let secrets: SecretStore = self.secrets
+        do {
+            let created: Int64? = try await Background.run { () throws -> Int64? in
+                guard let secret = secrets.secret(for: email) else {
+                    return nil
+                }
+                return try service.createMailbox(accountId: accountID, secret: secret, name: name)
+            }
+            guard let created else {
+                notice = "Create failed: no saved sign-in for \(email)"
+                return nil
+            }
+            await sidebar.load()
+            return created
+        } catch {
+            notice = "Create failed: \(ErrorText.describe(error))"
+            return nil
+        }
+    }
+
+    // MARK: Label chips
+
+    /// Load a conversation's labels for its thread header (Gmail accounts only).
+    ///
+    /// - Parameter row: The open row.
+    public func loadLabels(for row: MessageRow) async {
+        guard usesLabels(row) else {
+            return
+        }
+        let service: MailService = self.service
+        let threadID: Int64 = row.threadId
+        if let labels = try? await Background.run({ try service.threadLabels(threadId: threadID) }),
+            labelsByThread[threadID] != labels
+        {
+            labelsByThread[threadID] = labels
+        }
+    }
+
+    /// The label chips of a conversation's header (Figma "Reading view,
+    /// labels" 332:41051): its labels' titles in sidebar order, without the
+    /// mailbox the row is seen in (the meta line names that one).
+    ///
+    /// - Parameter row: The open row.
+    /// - Returns: The titles ("Invoices", "Clients / Acme"); empty for other accounts.
+    public func labelChips(for row: MessageRow) -> [String] {
+        guard let mailboxID = row.mailboxId, let account = sidebar.account(owning: mailboxID), account.usesLabels,
+            let section = sidebar.sections.first(where: { $0.id == account.id }),
+            let labels = labelsByThread[row.threadId]
+        else {
+            return []
+        }
+        let shown: Set<Int64> = Set(labels).subtracting([mailboxID])
+        return MovePicker.labels(in: section).filter { shown.contains($0.mailboxID) }.map(\.title)
     }
 }

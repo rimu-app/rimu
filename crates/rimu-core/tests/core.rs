@@ -389,6 +389,51 @@ fn thread_actions_cover_every_message_of_the_conversation_in_that_mailbox() {
 }
 
 #[test]
+fn a_conversation_takes_and_loses_labels_without_leaving_its_mailbox() {
+    let (_dir, core, inbox, ..) = fixture();
+    let first = core.ingest(&at(inbox, 80, Flags::default()), &raw("l1@x", "a@x.io", "Labels", "one")).unwrap();
+    let reply = b"Message-ID: <l2@x>\r\nIn-Reply-To: <l1@x>\r\nReferences: <l1@x>\r\nFrom: b@x.io\r\nSubject: Re: Labels\r\n\r\ntwo\r\n";
+    core.ingest(&at(inbox, 81, Flags::default()), reply).unwrap();
+    let account = core.store().mailbox(inbox).unwrap().account;
+    let label = core.store().upsert_mailbox(account, "Clients", None).unwrap();
+    assert!(core.thread_labels(first.thread).unwrap().is_empty());
+
+    let added = core.add_thread_label(inbox, first.thread, label, Duration::ZERO).unwrap();
+    assert_eq!(added.len(), 2);
+    assert_eq!(core.thread_labels(first.thread).unwrap(), vec![label], "shown before the server knows");
+    assert_eq!(core.store().thread_members_in(inbox, first.thread).unwrap().len(), 2, "still in the inbox");
+    assert!(core.add_thread_label(inbox, first.thread, label, Duration::ZERO).unwrap().is_empty(), "already labelled");
+    assert!(core.add_thread_label(inbox, first.thread, inbox, Duration::ZERO).unwrap().is_empty());
+
+    // Undone as one while it is still queued.
+    for action in added {
+        assert!(core.undo(action).unwrap());
+    }
+    assert!(core.thread_labels(first.thread).unwrap().is_empty());
+
+    // Once the server confirmed the label it can be taken off again, and that undone.
+    let added = core.add_thread_label(inbox, first.thread, label, Duration::ZERO).unwrap();
+    for (index, action) in added.into_iter().enumerate() {
+        core.store().complete_action(action, Some(10 + index as u32)).unwrap();
+    }
+    let removed = core.remove_thread_label(first.thread, label, Duration::ZERO).unwrap();
+    assert_eq!(removed.len(), 2);
+    assert!(core.thread_labels(first.thread).unwrap().is_empty());
+    assert_eq!(core.store().thread_members_in(inbox, first.thread).unwrap().len(), 2);
+    for action in removed {
+        assert!(core.undo(action).unwrap());
+    }
+    assert_eq!(core.thread_labels(first.thread).unwrap(), vec![label]);
+
+    let other = core.store().add_account("other@example.com", "Other").unwrap();
+    let foreign = core.store().upsert_mailbox(other, "Clients", None).unwrap();
+    assert!(matches!(
+        core.add_thread_label(inbox, first.thread, foreign, Duration::ZERO),
+        Err(CoreError::DifferentAccounts)
+    ));
+}
+
+#[test]
 fn remote_content_follows_the_sender_rule_and_trackers_never_load() {
     let (_dir, core, inbox, ..) = fixture();
     let mail = b"Message-ID: <r@x>\r\nFrom: Anna <Anna@Example.com>\r\nSubject: Chart\r\n\

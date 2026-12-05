@@ -845,6 +845,38 @@ impl Rimu {
         Ok(actions.into_iter().map(|a| a.0).collect())
     }
 
+    /// The labels of a conversation (Gmail): its mailboxes without a special role.
+    ///
+    /// Input: the thread. A label added a moment ago counts at once. Returns
+    /// the mailbox ids.
+    pub fn thread_labels(&self, thread_id: i64) -> Result<Vec<i64>> {
+        Ok(self.core.thread_labels(ThreadId(thread_id))?.into_iter().map(|m| m.0).collect())
+    }
+
+    /// Give a whole conversation another label (Gmail) without moving it.
+    ///
+    /// Inputs: the mailbox being viewed, the thread and the label's mailbox.
+    /// Returns the action ids for [`Rimu::undo_all`]; empty when every
+    /// message already has the label.
+    pub fn add_thread_label(&self, mailbox_id: i64, thread_id: i64, label_id: i64) -> Result<Vec<i64>> {
+        let actions = self.core.add_thread_label(
+            MailboxId(mailbox_id),
+            ThreadId(thread_id),
+            MailboxId(label_id),
+            DEFAULT_UNDO_WINDOW,
+        )?;
+        Ok(actions.into_iter().map(|a| a.0).collect())
+    }
+
+    /// Take a label off a whole conversation (Gmail); it keeps its other labels.
+    ///
+    /// Inputs: the thread and the label's mailbox. Returns the action ids
+    /// for [`Rimu::undo_all`].
+    pub fn remove_thread_label(&self, thread_id: i64, label_id: i64) -> Result<Vec<i64>> {
+        let actions = self.core.remove_thread_label(ThreadId(thread_id), MailboxId(label_id), DEFAULT_UNDO_WINDOW)?;
+        Ok(actions.into_iter().map(|a| a.0).collect())
+    }
+
     /// Mark a whole conversation as seen in a mailbox read or unread.
     ///
     /// Returns the ids of the actions that changed something.
@@ -1170,6 +1202,21 @@ impl Rimu {
             actions_applied: report.actions.applied as u32,
             actions_rejected: report.actions.rejected as u32,
         })
+    }
+
+    /// Create a folder (a label on Gmail) on an account's server.
+    ///
+    /// Inputs: the account, its secret and the name as typed; a name with
+    /// the server's separator in it ("Clients/Acme") makes a nested one.
+    /// Blocks on the network; call it off the main thread. Returns the new
+    /// mailbox's id, usable at once as a move destination or a label; an
+    /// empty name or one the server refuses is an error.
+    pub fn create_mailbox(&self, account_id: i64, secret: String, name: String) -> Result<i64> {
+        let account = self.core.store().account(AccountId(account_id))?;
+        let credentials = self.credential_source(account.auth.into(), secret)?;
+        let created =
+            self.runtime.block_on(rimu_sync::create_mailbox(&self.core, &account, credentials.as_ref(), &name))?;
+        Ok(created.0)
     }
 
     /// Embed a few of the newest indexed messages that have no vectors yet,

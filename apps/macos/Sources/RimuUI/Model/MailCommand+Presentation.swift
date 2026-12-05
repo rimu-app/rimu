@@ -48,6 +48,7 @@ extension MailCommand {
         case .extendSelectionDown, .extendSelectionUp: return "Extend selection"
         case .selectAll: return "Select all"
         case .move: return "Move"
+        case .label: return "Label"
         }
     }
 
@@ -80,6 +81,7 @@ extension MailCommand {
         case .showActivity: return .refresh
         case .toggleSelection, .extendSelectionDown, .extendSelectionUp, .selectAll: return .check
         case .move: return .folder
+        case .label: return .tag
         }
     }
 
@@ -95,7 +97,7 @@ extension MailCommand {
             return .writing
         case .openCommandPalette, .addAccount, .showActivity:
             return .app
-        case .toggleSelection, .extendSelectionDown, .extendSelectionUp, .selectAll, .move:
+        case .toggleSelection, .extendSelectionDown, .extendSelectionUp, .selectAll, .move, .label:
             return .selection
         }
     }
@@ -112,7 +114,7 @@ extension MailCommand {
         case .compose: return KeyboardShortcut("n", modifiers: .command)
         case .openCommandPalette: return KeyboardShortcut("k", modifiers: .command)
         case .showActivity: return KeyboardShortcut("0", modifiers: [.option, .command])
-        case .toggleSelection, .extendSelectionDown, .extendSelectionUp, .move: return nil
+        case .toggleSelection, .extendSelectionDown, .extendSelectionUp, .move, .label: return nil
         // ⌘A is taken by the main window's key monitor only while nothing is
         // being typed, so Select All keeps working in text fields.
         case .selectAll: return nil

@@ -332,6 +332,44 @@ public protocol MailService: AnyObject, Sendable {
     /// - Throws: `RimuError` for mailboxes of different accounts.
     func moveThreadTo(mailboxId: Int64, threadId: Int64, destinationId: Int64) throws -> [Int64]
 
+    /// The labels of a conversation (Gmail): the folders that hold any of
+    /// its messages. A label added a moment ago counts at once.
+    ///
+    /// - Parameter threadId: The conversation.
+    /// - Returns: The labels' mailbox ids.
+    /// - Throws: `RimuError` on failure.
+    func threadLabels(threadId: Int64) throws -> [Int64]
+
+    /// Give a whole conversation another label (Gmail) without moving it.
+    ///
+    /// - Parameters:
+    ///   - mailboxId: The mailbox it is seen in.
+    ///   - threadId: The conversation.
+    ///   - labelId: The label's mailbox.
+    /// - Returns: One action id per message labelled (empty when all had it), for `undoAll`.
+    /// - Throws: `RimuError` for mailboxes of different accounts.
+    func addThreadLabel(mailboxId: Int64, threadId: Int64, labelId: Int64) throws -> [Int64]
+
+    /// Take a label off a whole conversation (Gmail); it keeps its other labels.
+    ///
+    /// - Parameters:
+    ///   - threadId: The conversation.
+    ///   - labelId: The label's mailbox.
+    /// - Returns: One action id per message, for `undoAll`.
+    /// - Throws: `RimuError` on failure.
+    func removeThreadLabel(threadId: Int64, labelId: Int64) throws -> [Int64]
+
+    /// Create a folder (a label on Gmail) on the account's server; blocks on
+    /// the network.
+    ///
+    /// - Parameters:
+    ///   - accountId: The account.
+    ///   - secret: Its password or refresh token.
+    ///   - name: The name as typed ("Clients/Acme" nests it).
+    /// - Returns: The new mailbox's id, usable at once.
+    /// - Throws: `RimuError` when the server refuses the name or cannot be reached.
+    func createMailbox(accountId: Int64, secret: String, name: String) throws -> Int64
+
     /// Move a conversation as seen in a mailbox to Trash.
     ///
     /// - Parameters:

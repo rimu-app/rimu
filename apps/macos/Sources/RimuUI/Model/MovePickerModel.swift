@@ -2,19 +2,41 @@ import Foundation
 import Observation
 import RimuCore
 
-/// The open Move picker: what is being moved, the account's destinations,
-/// the typed filter and the highlighted row.
+/// The open Move or Label picker: what is being moved or labelled, the
+/// account's destinations, the typed filter and the highlighted row.
 @MainActor
 @Observable
 public final class MovePickerModel {
-    /// The conversations to move, in list order.
+    /// What choosing a row does.
+    public enum Purpose: Equatable, Sendable {
+        /// Move the conversations there (`v`).
+        case move
+        /// Add the label, or take it off when every conversation has it (`l`, Gmail).
+        case label
+    }
+
+    /// What Enter or a click picks.
+    public enum Choice: Equatable, Sendable {
+        /// An existing folder or label.
+        case destination(MoveDestination)
+        /// A new folder or label with this name (nothing matched the typed text).
+        case create(name: String)
+    }
+
+    /// What choosing a row does.
+    public let purpose: Purpose
+    /// The conversations to move or label, in list order.
     public let rows: [MessageRow]
+    /// The account.
+    public let accountID: Int64
     /// The account's name (the header).
     public let accountName: String
     /// The account's sidebar position (picks its icon).
     public let accountIndex: Int
     /// Every destination, in order.
     public let destinations: [MoveDestination]
+    /// The labels every conversation already has (their rows show a check).
+    public let checked: Set<Int64>
     /// The typed filter.
     public var query: String = "" {
         didSet {
@@ -29,20 +51,34 @@ public final class MovePickerModel {
     /// Open the picker.
     ///
     /// - Parameters:
-    ///   - rows: The conversations to move.
-    ///   - accountName: Their account's name.
+    ///   - purpose: Move or label.
+    ///   - rows: The conversations.
+    ///   - accountID: Their account.
+    ///   - accountName: Its name.
     ///   - accountIndex: Its sidebar position.
-    ///   - destinations: Where they can go.
-    public init(rows: [MessageRow], accountName: String, accountIndex: Int, destinations: [MoveDestination]) {
+    ///   - destinations: Where they can go, or the labels they can take.
+    ///   - checked: The labels every conversation already has.
+    public init(
+        purpose: Purpose = .move, rows: [MessageRow], accountID: Int64, accountName: String, accountIndex: Int,
+        destinations: [MoveDestination], checked: Set<Int64> = []
+    ) {
+        self.purpose = purpose
         self.rows = rows
+        self.accountID = accountID
         self.accountName = accountName
         self.accountIndex = accountIndex
         self.destinations = destinations
+        self.checked = checked
     }
 
-    /// "Move N conversations to…".
+    /// "Move N conversations to…" or "Label N conversations…".
     public var prompt: String {
-        MovePicker.prompt(count: rows.count)
+        switch purpose {
+        case .move:
+            return MovePicker.prompt(count: rows.count)
+        case .label:
+            return MovePicker.labelPrompt(count: rows.count)
+        }
     }
 
     /// The destinations matching the filter.
@@ -50,10 +86,46 @@ public final class MovePickerModel {
         MovePicker.filter(destinations, query: query)
     }
 
+    /// The name offered as "Create “name”": the typed text when nothing matches.
+    public var createName: String? {
+        MovePicker.nameToCreate(query: query, matches: results.count)
+    }
+
     /// The highlighted destination, if any.
     public var selected: MoveDestination? {
         let list: [MoveDestination] = results
         return list.indices.contains(highlighted) ? list[highlighted] : nil
+    }
+
+    /// What Enter picks: the highlighted destination, else the create row.
+    public var choice: Choice? {
+        if let selected {
+            return .destination(selected)
+        }
+        return createName.map { .create(name: $0) }
+    }
+
+    /// The footer's word for Enter: "move here", "add", "remove" (the
+    /// highlighted label is one every conversation has) or "create".
+    public var enterHint: String {
+        switch choice {
+        case .create:
+            return "create"
+        case .destination(let destination):
+            switch purpose {
+            case .move:
+                return "move here"
+            case .label:
+                return checked.contains(destination.mailboxID) ? "remove" : "add"
+            }
+        case nil:
+            switch purpose {
+            case .move:
+                return "move here"
+            case .label:
+                return "add"
+            }
+        }
     }
 
     /// Move the highlight (Up -1, Down +1), stopping at the ends.

@@ -85,6 +85,26 @@ impl Store {
         })
     }
 
+    /// The mailboxes without a special role that hold a copy of any message
+    /// of a thread: on Gmail, the conversation's labels.
+    ///
+    /// Input: the thread. Copies still waiting for the server (a label added
+    /// a moment ago) count, so the answer follows the user's actions at once.
+    /// Returns the mailbox ids, lowest first.
+    pub fn thread_labels(&self, thread: crate::types::ThreadId) -> Result<Vec<MailboxId>> {
+        self.read(|conn| {
+            let mut stmt = conn.prepare_cached(
+                "SELECT DISTINCT b.id FROM mailbox_message mm
+                 JOIN message m ON m.id = mm.message_id JOIN mailbox b ON b.id = mm.mailbox_id
+                 WHERE m.thread_id = ?1 AND b.role IS NULL ORDER BY b.id",
+            )?;
+            let rows = stmt
+                .query_map([thread.0], |row| row.get::<_, i64>(0).map(MailboxId))?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            Ok(rows)
+        })
+    }
+
     /// One window of a conversation list, newest conversation first.
     ///
     /// Inputs: the scope, the number of conversations to skip and the number

@@ -107,6 +107,10 @@ adds its name to the lists in `legacy.rs`, `db.rs`, `drafts.rs`,
   rolled back the same way. A moved message shows in its destination at once
   through a placeholder copy with a negative UID, replaced by the real UID
   from `COPYUID`. Sync leaves copies with a queued action alone.
+  On Gmail two more kinds work on labels: `add_label` keeps the copy acted on
+  and puts a placeholder in the label's mailbox; `remove_label` acts on the
+  copy in the label's mailbox and drops only that copy. Each is undone by the
+  other once sent.
 - `outbox`: mail waiting to be sent, with its undo-send delay. The raw
   message sits in the same content-addressed files. States: queued, sent
   (awaiting its copy in Sent), failed (refused by the server, kept for the
@@ -312,6 +316,15 @@ books and hands out work; the app moves messages into the system's index.
   downloaded the message's `X-GM-MSGID` is checked against the store, and a
   known message is only linked as another copy. Reading `X-GM-LABELS` from
   All Mail alone would save the folder walks too; not done yet.
+- Gmail labels: adding one is `UID COPY` into the label's mailbox (Gmail
+  gives the message the label and answers with `COPYUID`). Removing one is
+  `UID STORE -X-GM-LABELS` on the copy in the label's own mailbox, never
+  `\Deleted` plus expunge, which deletes the message for good under some
+  account settings. Servers without `X-GM-EXT-1` refuse a removal and it is
+  rolled back.
+- A new folder or label is `CREATE` over a short connection of its own
+  (`create_mailbox`), with the name written in modified UTF-7 (own code); the
+  store gets the mailbox at once so a move or label can follow.
 - Threads come from `X-GM-THRID` when present, otherwise from
   `References` / `In-Reply-To` (own code).
 - Sending goes through the outbox with an undo delay chosen by the caller

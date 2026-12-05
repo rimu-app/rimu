@@ -8,7 +8,9 @@ use std::sync::{Arc, Mutex};
 use fake_imap::{FakeMailbox, FakeMessage, Mailboxes};
 use rimu_core::Core;
 use rimu_store::{AccountId, Flags, MailboxId, MailboxRole};
-use rimu_sync::{login, sync_account, sync_account_with, watch_mailbox, SyncError, SyncProgress, SyncReport};
+use rimu_sync::{
+    create_mailbox_on, login, sync_account, sync_account_with, watch_mailbox, SyncError, SyncProgress, SyncReport,
+};
 use tokio::net::TcpStream;
 
 /// Password the fake server accepts.
@@ -696,4 +698,96 @@ async fn an_interrupted_first_sync_resumes_without_downloading_again() {
     let report = sync_account_with(&core, account, &mut session, &on_progress).await.unwrap();
     assert_eq!(report.downloaded, 71, "70 remaining inbox messages and the archive");
     assert_eq!(first_progress.into_inner().unwrap().unwrap().done, 100, "50 kept plus the next batch");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn gmail_labels_are_added_by_a_copy_and_removed_without_deleting() {
+    let mut boxes = BTreeMap::new();
+    for (name, attributes, uid) in
+        [("INBOX", "", Some(4)), ("[Gmail]/All Mail", "\\All", Some(90)), ("Clients", "", None)]
+    {
+        let mut mailbox = FakeMailbox { attributes: attributes.into(), uidvalidity: 1, ..Default::default() };
+        if let Some(uid) = uid {
+            let msg = FakeMessage {
+                flags: String::new(),
+                raw: raw("g1@x", "Labelled", "Same message."),
+                gmail_id: Some(1234567890123),
+            };
+            mailbox.messages.insert(uid, msg);
+        }
+        boxes.insert(name.to_string(), mailbox);
+    }
+    let state: Mailboxes = Arc::new(Mutex::new(boxes));
+    let addr = fake_imap::start(state.clone(), PASSWORD).await;
+    let (_dir, core, account) = core();
+    sync(&core, account, addr).await;
+    let all = core.store().mailboxes(account).unwrap();
+    let id = |name: &str| all.iter().find(|m| m.name == name).unwrap().id;
+    let (inbox, clients) = (id("INBOX"), id("Clients"));
+    let message = doc(&core, inbox, "Labelled");
+
+    core.store().enqueue_add_label(inbox, message, clients, 0, 0).unwrap().unwrap();
+    assert_eq!(core.store().list_mailbox(clients, 0, 10).unwrap().len(), 1, "labelled before any sync");
+    let report = sync(&core, account, addr).await;
+    assert_eq!((report.actions_applied, report.actions_rejected, report.downloaded), (1, 0, 0), "{report:?}");
+    {
+        let server = state.lock().unwrap();
+        assert_eq!(server["Clients"].messages.len(), 1);
+        assert!(server["INBOX"].messages.contains_key(&4), "still in the inbox");
+    }
+    assert_eq!(core.store().mailbox_copies(clients).unwrap().len(), 1);
+    assert_eq!(core.store().mailbox_copies(inbox).unwrap().len(), 1);
+
+    core.store().enqueue_remove_label(clients, message, 0, 0).unwrap();
+    let report = sync(&core, account, addr).await;
+    assert_eq!((report.actions_applied, report.actions_rejected), (1, 0), "{report:?}");
+    {
+        let server = state.lock().unwrap();
+        assert!(server["Clients"].messages.is_empty());
+        assert_eq!((server["INBOX"].messages.len(), server["[Gmail]/All Mail"].messages.len()), (1, 1));
+    }
+    assert!(core.store().list_mailbox(clients, 0, 10).unwrap().is_empty());
+    assert_eq!(found(&core, "labelled in:inbox"), vec!["Labelled"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn removing_a_label_is_refused_where_folders_are_not_labels() {
+    let state = server_state();
+    let addr = fake_imap::start(state.clone(), PASSWORD).await;
+    let (_dir, core, account) = core();
+    sync(&core, account, addr).await;
+    let (inbox, _, _) = boxes(&core, account);
+    let lunch = doc(&core, inbox, "Lunch");
+
+    core.store().enqueue_remove_label(inbox, lunch, 0, 0).unwrap();
+    let report = sync(&core, account, addr).await;
+    assert_eq!((report.actions_applied, report.actions_rejected), (0, 1), "{report:?}");
+    assert!(state.lock().unwrap()["INBOX"].messages.contains_key(&2), "nothing was deleted");
+    assert_eq!(found(&core, "lunch in:inbox"), vec!["Lunch"], "back where it was");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_mailbox_is_created_on_the_server_and_usable_at_once() {
+    let state = server_state();
+    let addr = fake_imap::start(state.clone(), PASSWORD).await;
+    let (_dir, core, account) = core();
+    sync(&core, account, addr).await;
+    let (inbox, _, _) = boxes(&core, account);
+    let lunch = doc(&core, inbox, "Lunch");
+
+    let stream = TcpStream::connect(addr).await.unwrap();
+    let mut session = login(stream, "me@example.com", PASSWORD).await.unwrap();
+    let taxes = create_mailbox_on(&core, account, &mut session, "  Счета ").await.unwrap();
+    assert!(state.lock().unwrap().contains_key("&BCEERwQ1BEIEMA-"), "created under its modified UTF-7 name");
+    assert_eq!(core.store().mailbox(taxes).unwrap().name, "&BCEERwQ1BEIEMA-");
+
+    // The server refuses a name that exists; an empty one never reaches it.
+    assert!(matches!(create_mailbox_on(&core, account, &mut session, "Archive").await, Err(SyncError::Imap(_))));
+    assert!(matches!(create_mailbox_on(&core, account, &mut session, "  ").await, Err(SyncError::Protocol(_))));
+    session.logout().await.unwrap();
+
+    core.store().enqueue_move(inbox, lunch, taxes, 0, 0).unwrap();
+    let report = sync(&core, account, addr).await;
+    assert_eq!((report.actions_applied, report.actions_rejected), (1, 0), "{report:?}");
+    assert_eq!(state.lock().unwrap()["&BCEERwQ1BEIEMA-"].messages.len(), 1);
 }

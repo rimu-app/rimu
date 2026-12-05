@@ -852,7 +852,7 @@ outside the tab bar) and queues the windows for the main window to open, as
 (`WindowKeyObserver`), commands act on its conversation: `e`, `#`, `s`,
 `Shift+U`/`Shift+I`, `n`/`p`, `r`/`a`/`f`, the quick reply, `z` and the menu's
 commands. Archive and trash close the window, with undo. The commands that
-drive the main window (`j`/`k`, `/`, `Cmd+K`, `v`, selection, `Shift+O`)
+drive the main window (`j`/`k`, `/`, `Cmd+K`, `v`, `l`, selection, `Shift+O`)
 do nothing there (`AppModel.runsInMessageWindow`), and `Cmd+W` closes the
 window. Live updates, remote content rules, outgoing rows and removing an
 account reach message windows as they reach mail tabs. A message window
@@ -886,7 +886,33 @@ conversation to…"): a 560 pt card in the palette's place with the account
 name, then Inbox, the archive, the labels ("Parent / Child"), Spam and Trash,
 without the rows' current mailbox, fuzzy-filtered as you type; Up/Down,
 Return to move, Esc to close. Across two accounts Move is shown at 40% and
-`v` does nothing. The bridge call is `moveThreadTo`.
+`v` does nothing. The bridge call is `moveThreadTo`. Both the picker's
+field and the command palette's take the keyboard through AppKit
+(`TextFieldFocuser`), because an open message's web view keeps it otherwise.
+
+`l` opens the Label picker on Gmail accounts (Figma "17 · Labels"): the same
+card with a tag icon, "Label N conversations…", the account's labels only,
+and a check on the labels every conversation already has. Return adds the
+highlighted label and the conversations stay where they are; on a checked
+label it takes the label off instead (the footer says "add" or "remove").
+The undo bar reads "Added Invoices" / "Removed Invoices" ("Added Invoices to
+3 conversations"). Taking a label off in that label's own list removes the
+rows from the list. Other accounts have no Label picker (the palette says
+"Gmail only"): a message lives in one folder there, so Move is the tool.
+Bridge calls: `threadLabels`, `addThreadLabel`, `removeThreadLabel`.
+
+In either picker, text that matches nothing offers one row, "Create “name”":
+Return creates the folder or label on the server (`createMailbox`, a short
+connection of its own; "Clients/Acme" nests it) and then moves or labels as
+usual. A refusal shows "Create failed: …".
+
+`v` and `l` also work in a mail tab, on the tab's conversation; a move closes
+the tab as archive does.
+
+On Gmail the thread header shows a chip per label after the meta line
+(`LabelChip`; not the mailbox the conversation is seen in, which the meta
+line names). `AppModel.loadLabels(for:)` reads them when a conversation
+opens and after every change.
 
 ### Reading
 
@@ -1286,6 +1312,7 @@ Edit take its row away there, Retry updates it.
 | `Shift+J` / `Shift+K` (Shift+Down / Up) | Extend or shrink the selection (also Shift-click for a range) |
 | `Cmd+A` | Select all conversations in the list |
 | `v` | Move to a mailbox of the same account |
+| `l` | Gmail: add a label, or take off one every selected conversation has |
 | `Cmd+1` … `Cmd+8` / `Cmd+9` | Show the mailbox tab or a mail tab / the last tab |
 | `Cmd+W` | Close the mail tab (on the mailbox tab: close the window) |
 | `e` | Archive |

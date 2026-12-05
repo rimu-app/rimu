@@ -4,7 +4,9 @@ import SwiftUI
 /// and the All tabs menu: padding 8/12, 10 apart, radius 8; a 16 pt icon
 /// (text/secondary, text/primary when selected), the title (Body,
 /// text/primary, one line, filling), an optional detail (Caption,
-/// text/tertiary) and the keycap. Selected: bg/selected; hovered: bg/hover.
+/// text/tertiary), the keycap and, when `checked` (the Label picker's
+/// assigned labels), icon/check in text/accent at the trailing edge.
+/// Selected: bg/selected; hovered: bg/hover.
 struct PaletteRowView: View {
     /// The row's look.
     enum State: Equatable {
@@ -26,6 +28,8 @@ struct PaletteRowView: View {
     var key: String?
     /// The look.
     var state: State = .normal
+    /// Whether the trailing check shows.
+    var checked: Bool = false
 
     /// The row.
     var body: some View {
@@ -47,6 +51,11 @@ struct PaletteRowView: View {
             }
             if let key {
                 Keycap(text: key)
+            }
+            if checked {
+                IconView(.check, color: Palette.textAccent)
+                    .frame(width: 16, height: 16)
+                    .accessibilityLabel("Assigned")
             }
         }
         .padding(.vertical, 8)

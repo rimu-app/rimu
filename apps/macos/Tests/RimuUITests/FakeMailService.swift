@@ -19,6 +19,10 @@ final class FakeMailService: MailService, @unchecked Sendable {
     private var contents: [Int64: [UInt64]] = [:]
     /// All messages by id.
     private var messagesByID: [UInt64: MessageRow] = [:]
+    /// Names passed to `createMailbox`, in order.
+    private(set) var createdMailboxes: [String] = []
+    /// When set, `createMailbox` throws it (the server refused the name).
+    var createMailboxError: RimuError?
     /// Undo closures by action id.
     private var undoActions: [Int64: () -> Void] = [:]
     /// The next action id.
@@ -1430,6 +1434,82 @@ final class FakeMailService: MailService, @unchecked Sendable {
                 }
                 return actionID
             }
+        }
+    }
+
+    /// See `MailService.threadLabels(threadId:)`: the folders holding any
+    /// message of the thread.
+    ///
+    /// - Returns: Their ids, lowest first.
+    func threadLabels(threadId: Int64) throws -> [Int64] {
+        try recordThrowing("threadLabels") {
+            mailboxList.values.joined()
+                .filter { $0.kind == .folder && !threadIDs(in: $0.id, threadId: threadId).isEmpty }
+                .map(\.id).sorted()
+        }
+    }
+
+    /// See `MailService.addThreadLabel(mailboxId:threadId:labelId:)`: the
+    /// thread's messages also appear in the label; undo takes them out.
+    ///
+    /// - Returns: One action id per message labelled.
+    func addThreadLabel(mailboxId: Int64, threadId: Int64, labelId: Int64) throws -> [Int64] {
+        try recordThrowing("addThreadLabel") {
+            if let actionError {
+                throw actionError
+            }
+            return threadIDs(in: mailboxId, threadId: threadId)
+                .filter { !(contents[labelId] ?? []).contains($0) }
+                .map { messageID in
+                    contents[labelId, default: []].insert(messageID, at: 0)
+                    let actionID: Int64 = nextActionID
+                    nextActionID += 1
+                    undoActions[actionID] = { [unowned self] in
+                        contents[labelId]?.removeAll { $0 == messageID }
+                    }
+                    return actionID
+                }
+        }
+    }
+
+    /// See `MailService.removeThreadLabel(threadId:labelId:)`: the thread's
+    /// messages leave the label only; undo puts them back.
+    ///
+    /// - Returns: One action id per message.
+    func removeThreadLabel(threadId: Int64, labelId: Int64) throws -> [Int64] {
+        try recordThrowing("removeThreadLabel") {
+            if let actionError {
+                throw actionError
+            }
+            return threadIDs(in: labelId, threadId: threadId).map { messageID in
+                let index: Int = contents[labelId]?.firstIndex(of: messageID) ?? 0
+                contents[labelId]?.remove(at: index)
+                let actionID: Int64 = nextActionID
+                nextActionID += 1
+                undoActions[actionID] = { [unowned self] in
+                    let count: Int = contents[labelId]?.count ?? 0
+                    contents[labelId]?.insert(messageID, at: min(index, count))
+                }
+                return actionID
+            }
+        }
+    }
+
+    /// See `MailService.createMailbox(accountId:secret:name:)`: adds a
+    /// folder with the next free id, or throws `createMailboxError`.
+    ///
+    /// - Returns: The new mailbox's id.
+    func createMailbox(accountId: Int64, secret: String, name: String) throws -> Int64 {
+        try recordThrowing("createMailbox") {
+            if let createMailboxError {
+                throw createMailboxError
+            }
+            let id: Int64 = (mailboxList.values.joined().map(\.id).max() ?? 0) + 1
+            mailboxList[accountId, default: []]
+                .append(MailboxInfo(id: id, accountId: accountId, name: name, kind: .folder, total: 0, unread: 0))
+            contents[id] = []
+            createdMailboxes.append(name)
+            return id
         }
     }
 

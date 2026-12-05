@@ -1,4 +1,4 @@
-//! User actions on mail: flags and moves, applied locally and queued for the server.
+//! User actions on mail: flags, moves and Gmail labels, applied locally and queued for the server.
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -116,6 +116,65 @@ impl Core {
         let mut actions = Vec::new();
         for doc_id in self.store().thread_members_in(mailbox, thread)? {
             actions.push(self.move_to(mailbox, doc_id, dest, undo_window)?);
+        }
+        Ok(actions)
+    }
+
+    /// The labels of a conversation (Gmail): the mailboxes without a special
+    /// role that hold any of its messages.
+    ///
+    /// Input: the thread. A label added a moment ago counts before the server
+    /// knows. Returns the mailbox ids, lowest first.
+    pub fn thread_labels(&self, thread: ThreadId) -> Result<Vec<MailboxId>> {
+        Ok(self.store().thread_labels(thread)?)
+    }
+
+    /// Give every message of a conversation that sits in a mailbox another
+    /// label (Gmail); the messages stay where they are.
+    ///
+    /// Inputs: the mailbox being viewed, the thread, the label's mailbox and
+    /// the undo window. Messages that already carry the label are skipped.
+    /// Returns one action id per message labelled, all undoable with
+    /// [`Core::undo`], or an error when the two mailboxes belong to
+    /// different accounts.
+    pub fn add_thread_label(
+        &self,
+        mailbox: MailboxId,
+        thread: ThreadId,
+        label: MailboxId,
+        undo_window: Duration,
+    ) -> Result<Vec<ActionId>> {
+        if mailbox == label {
+            return Ok(Vec::new());
+        }
+        if self.store().mailbox(mailbox)?.account != self.store().mailbox(label)?.account {
+            return Err(CoreError::DifferentAccounts);
+        }
+        let (now, delay) = (unix_now(), undo_window.as_secs() as i64);
+        let mut actions = Vec::new();
+        for doc_id in self.store().thread_members_in(mailbox, thread)? {
+            actions.extend(self.store().enqueue_add_label(mailbox, doc_id, label, now, delay)?);
+        }
+        Ok(actions)
+    }
+
+    /// Take a label off every message of a conversation (Gmail); the
+    /// messages keep their other labels.
+    ///
+    /// Inputs: the thread, the label's mailbox and the undo window. A label
+    /// the server has not confirmed yet is left alone (undo the labelling
+    /// instead). Returns one action id per message, all undoable with
+    /// [`Core::undo`].
+    pub fn remove_thread_label(
+        &self,
+        thread: ThreadId,
+        label: MailboxId,
+        undo_window: Duration,
+    ) -> Result<Vec<ActionId>> {
+        let (now, delay) = (unix_now(), undo_window.as_secs() as i64);
+        let mut actions = Vec::new();
+        for doc_id in self.store().thread_members_in(label, thread)? {
+            actions.push(self.store().enqueue_remove_label(label, doc_id, now, delay)?);
         }
         Ok(actions)
     }

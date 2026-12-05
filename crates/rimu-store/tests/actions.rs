@@ -149,3 +149,100 @@ fn a_sent_move_is_undone_by_moving_back_once_the_new_copy_is_known() {
     store.complete_action(again, None).unwrap();
     assert_eq!(store.reverse_action(again, 0).unwrap(), None);
 }
+
+#[test]
+fn adding_a_label_keeps_the_copy_and_shows_in_the_label_at_once() {
+    let (_dir, store, inbox, label) = fixture();
+    let account = store.accounts().unwrap()[0].id;
+    let id = store.enqueue_add_label(inbox, 1, label, 1000, 5).unwrap().unwrap();
+    assert_eq!(store.mailbox_copies(inbox).unwrap(), vec![(5, Flags::default())], "the message stays where it was");
+    assert_eq!(store.list_mailbox(label, 0, 10).unwrap()[0].subject, "Hi");
+    assert!(store.mailbox_copies(label).unwrap().is_empty(), "the placeholder is invisible to sync");
+    assert_eq!(store.enqueue_add_label(inbox, 1, label, 1000, 5).unwrap(), None, "already labelled");
+
+    assert!(store.due_actions(account, 1004).unwrap().is_empty());
+    let due = store.due_actions(account, 1005).unwrap();
+    assert_eq!((due[0].id, due[0].mailbox, due[0].uid), (id, inbox, 5));
+    assert_eq!(due[0].kind, ActionKind::AddLabel { label });
+
+    store.complete_action(id, Some(42)).unwrap();
+    assert_eq!(store.mailbox_copies(label).unwrap(), vec![(42, Flags::default())]);
+    assert_eq!(store.mailbox_copies(inbox).unwrap(), vec![(5, Flags::default())]);
+}
+
+#[test]
+fn undoing_or_rejecting_an_added_label_drops_the_placeholder() {
+    let (_dir, store, inbox, label) = fixture();
+    let id = store.enqueue_add_label(inbox, 1, label, 0, 0).unwrap().unwrap();
+    assert!(store.undo_action(id).unwrap());
+    assert!(store.list_mailbox(label, 0, 10).unwrap().is_empty());
+    assert_eq!(store.mailbox_copies(inbox).unwrap(), vec![(5, Flags::default())]);
+
+    let id = store.enqueue_add_label(inbox, 1, label, 0, 0).unwrap().unwrap();
+    store.reject_action(id).unwrap();
+    assert!(store.list_mailbox(label, 0, 10).unwrap().is_empty());
+
+    let id = store.enqueue_add_label(inbox, 1, label, 0, 0).unwrap().unwrap();
+    store.complete_action(id, None).unwrap();
+    assert!(store.list_mailbox(label, 0, 10).unwrap().is_empty(), "the next sync of the label finds it");
+}
+
+#[test]
+fn removing_a_label_drops_its_copy_and_can_be_undone() {
+    let (_dir, store, inbox, label) = fixture();
+    let account = store.accounts().unwrap()[0].id;
+    let added = store.enqueue_add_label(inbox, 1, label, 0, 0).unwrap().unwrap();
+    assert!(
+        matches!(store.enqueue_remove_label(label, 1, 0, 0), Err(StoreError::MovePending)),
+        "not before the server confirmed the label"
+    );
+    store.complete_action(added, Some(42)).unwrap();
+
+    let id = store.enqueue_remove_label(label, 1, 0, 0).unwrap();
+    assert!(store.list_mailbox(label, 0, 10).unwrap().is_empty());
+    assert_eq!(store.mailbox_copies(inbox).unwrap(), vec![(5, Flags::default())], "only the label goes");
+    let due = store.due_actions(account, 0).unwrap();
+    assert_eq!((due[0].id, due[0].mailbox, due[0].uid, due[0].kind), (id, label, 42, ActionKind::RemoveLabel));
+
+    assert!(store.undo_action(id).unwrap());
+    assert_eq!(store.mailbox_copies(label).unwrap(), vec![(42, Flags::default())]);
+
+    let id = store.enqueue_remove_label(label, 1, 0, 0).unwrap();
+    store.reject_action(id).unwrap();
+    assert_eq!(store.mailbox_copies(label).unwrap(), vec![(42, Flags::default())]);
+    assert!(matches!(store.enqueue_remove_label(inbox, 99, 0, 0), Err(StoreError::NotFound(_))));
+}
+
+#[test]
+fn sent_label_changes_are_undone_by_queueing_the_opposite() {
+    let (_dir, store, inbox, label) = fixture();
+    let account = store.accounts().unwrap()[0].id;
+    let added = store.enqueue_add_label(inbox, 1, label, 0, 0).unwrap().unwrap();
+    store.complete_action(added, Some(42)).unwrap();
+
+    let removal = store.reverse_action(added, 0).unwrap().unwrap();
+    assert!(store.list_mailbox(label, 0, 10).unwrap().is_empty(), "the label goes at once");
+    let due = store.due_actions(account, 0).unwrap();
+    assert_eq!((due[0].id, due[0].mailbox, due[0].uid, due[0].kind), (removal, label, 42, ActionKind::RemoveLabel));
+    store.complete_action(removal, None).unwrap();
+
+    // A sent removal is undone by labelling again from another copy of the message.
+    let again = store.reverse_action(removal, 0).unwrap().unwrap();
+    assert_eq!(store.list_mailbox(label, 0, 10).unwrap().len(), 1);
+    let due = store.due_actions(account, 0).unwrap();
+    assert_eq!((due[0].id, due[0].mailbox, due[0].uid, due[0].kind), (again, inbox, 5, ActionKind::AddLabel { label }));
+
+    // Without a known copy in the label there is nothing to remove yet.
+    store.complete_action(again, None).unwrap();
+    assert_eq!(store.reverse_action(again, 0).unwrap(), None);
+}
+
+#[test]
+fn bad_label_targets_are_refused() {
+    let (_dir, store, inbox, label) = fixture();
+    assert!(matches!(store.enqueue_add_label(inbox, 1, inbox, 0, 0), Err(StoreError::NotFound(_))));
+    assert!(matches!(store.enqueue_add_label(label, 1, inbox, 0, 0), Err(StoreError::NotFound(_))));
+    let other = store.add_account("other@example.com", "Other").unwrap();
+    let foreign = store.upsert_mailbox(other, "INBOX", None).unwrap();
+    assert!(matches!(store.enqueue_add_label(inbox, 1, foreign, 0, 0), Err(StoreError::NotFound(_))));
+}

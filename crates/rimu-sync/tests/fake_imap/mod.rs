@@ -2,7 +2,7 @@
 //!
 //! It understands exactly the commands the sync engine sends: LOGIN, LIST,
 //! EXAMINE, SELECT, CAPABILITY, UID SEARCH ALL, UID FETCH, UID STORE,
-//! UID MOVE, UID SEARCH HEADER, UID EXPUNGE, STATUS, APPEND, IDLE and LOGOUT. Mailbox contents live in a
+//! CREATE, UID MOVE, UID COPY, Gmail's UID STORE -X-GM-LABELS, UID SEARCH HEADER, UID EXPUNGE, STATUS, APPEND, IDLE and LOGOUT. Mailbox contents live in a
 //! shared [`Mailboxes`] map that tests change between sync passes.
 
 use std::collections::BTreeMap;
@@ -128,6 +128,55 @@ async fn serve(socket: TcpStream, mailboxes: Mailboxes, password: &'static str) 
             let extra = if gmail { " X-GM-EXT-1" } else { "" };
             out.extend(format!("* CAPABILITY IMAP4rev1 IDLE MOVE UIDPLUS{extra}\r\n").as_bytes());
             "OK CAPABILITY done".to_string()
+        } else if upper.starts_with("UID STORE ") && upper.contains(" -X-GM-LABELS ") {
+            // UID STORE <uid> -X-GM-LABELS ("Label"): Gmail only; the message
+            // leaves the label's mailbox and stays everywhere else.
+            let gmail =
+                mailboxes.lock().unwrap().values().any(|m| m.messages.values().any(|msg| msg.gmail_id.is_some()));
+            let mut parts = rest[10..].splitn(3, ' ');
+            let uid = parts.next().unwrap().parse::<u32>().unwrap();
+            let label = parts.nth(1).unwrap().trim_matches(|c| c == '(' || c == ')').trim_matches('"').to_string();
+            let label = if label == "\\Inbox" { "INBOX".to_string() } else { label };
+            let mut state = mailboxes.lock().unwrap();
+            let gmail_id = state[selected.as_ref().unwrap()].messages.get(&uid).and_then(|m| m.gmail_id);
+            match (gmail, gmail_id, state.get_mut(&label)) {
+                (false, _, _) => "BAD unknown data item X-GM-LABELS".to_string(),
+                (true, Some(id), Some(mailbox)) => {
+                    mailbox.messages.retain(|_, m| m.gmail_id != Some(id));
+                    "OK STORE done".to_string()
+                }
+                (true, _, _) => "NO no such message or label".to_string(),
+            }
+        } else if upper.starts_with("CREATE ") {
+            let name = rest[7..].trim().trim_matches('"').to_string();
+            let mut state = mailboxes.lock().unwrap();
+            match state.entry(name) {
+                std::collections::btree_map::Entry::Occupied(_) => "NO [ALREADYEXISTS] mailbox exists".to_string(),
+                std::collections::btree_map::Entry::Vacant(free) => {
+                    free.insert(FakeMailbox { uidvalidity: 1, ..Default::default() });
+                    "OK CREATE done".to_string()
+                }
+            }
+        } else if upper.starts_with("UID COPY ") {
+            let (uid, dest) = rest[9..].split_once(' ').unwrap();
+            let (uid, dest) = (uid.parse::<u32>().unwrap(), dest.trim_matches('"').to_string());
+            let mut state = mailboxes.lock().unwrap();
+            if !state.contains_key(&dest) {
+                "NO [TRYCREATE] no such destination".to_string()
+            } else {
+                match state[selected.as_ref().unwrap()].messages.get(&uid).cloned() {
+                    Some(message) => {
+                        let target = state.get_mut(&dest).unwrap();
+                        let new_uid = target.messages.keys().next_back().map_or(1, |last| last + 1);
+                        target.messages.insert(new_uid, message);
+                        out.extend(
+                            format!("* OK [COPYUID {} {uid} {new_uid}] copied\r\n", target.uidvalidity).as_bytes(),
+                        );
+                        "OK COPY done".to_string()
+                    }
+                    None => "NO no such message".to_string(),
+                }
+            }
         } else if upper.starts_with("UID STORE ") {
             // UID STORE <uid> +FLAGS.SILENT (\Seen \Flagged)
             let mut parts = rest[10..].splitn(3, ' ');

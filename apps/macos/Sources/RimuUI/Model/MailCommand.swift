@@ -67,6 +67,8 @@ public enum MailCommand: CaseIterable, Equatable, Sendable {
     case selectAll
     /// Move the selected conversations to another mailbox (`v`).
     case move
+    /// Add or remove a Gmail label on the selected conversations (`l`).
+    case label
 
     /// The shortcut as shown to the user.
     public var shortcutLabel: String {
@@ -102,6 +104,7 @@ public enum MailCommand: CaseIterable, Equatable, Sendable {
         case .extendSelectionUp: return "⇧K"
         case .selectAll: return "⌘A"
         case .move: return "V"
+        case .label: return "L"
         }
     }
 }

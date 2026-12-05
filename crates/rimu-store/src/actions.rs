@@ -12,6 +12,11 @@
 //! A moved message appears in the destination mailbox immediately as a
 //! placeholder copy with a negative UID (`-action id`), because the server
 //! has not assigned the real UID yet.
+//!
+//! On Gmail a mailbox is a label and one message can carry several. Adding a
+//! label keeps the copy acted on and puts a placeholder in the label's
+//! mailbox, like a move that leaves the source alone; removing a label drops
+//! the copy in the label's mailbox and nothing else.
 
 use std::collections::HashSet;
 
@@ -41,6 +46,15 @@ pub enum ActionKind {
         /// Destination mailbox.
         dest: MailboxId,
     },
+    /// Give the message another label (Gmail): the copy acted on stays and a
+    /// copy appears in the label's mailbox.
+    AddLabel {
+        /// The label's mailbox.
+        label: MailboxId,
+    },
+    /// Take a label off the message (Gmail): the copy acted on is the one in
+    /// the label's mailbox, and only that copy goes.
+    RemoveLabel,
 }
 
 /// One queued action.
@@ -152,6 +166,69 @@ impl Store {
         })
     }
 
+    /// Give a message another label now and queue the change for the server.
+    ///
+    /// Inputs: the mailbox the user is looking at, the message, the label's
+    /// mailbox (same account), the current time in Unix seconds and the undo
+    /// window in seconds. The copy stays where it is and a placeholder
+    /// appears in the label's mailbox. Returns the action id, `None` when
+    /// the message already has a copy there, or the same errors as
+    /// [`Store::enqueue_move`].
+    pub fn enqueue_add_label(
+        &self,
+        mailbox: MailboxId,
+        doc_id: DocId,
+        label: MailboxId,
+        now: i64,
+        delay: i64,
+    ) -> Result<Option<ActionId>> {
+        self.write(|tx| {
+            let copy = find_copy(tx, mailbox, doc_id)?;
+            let label_account: Option<i64> =
+                tx.query_row("SELECT account_id FROM mailbox WHERE id = ?1", [label.0], |row| row.get(0)).optional()?;
+            if label_account != Some(copy.account) || label == mailbox {
+                return Err(StoreError::NotFound("label mailbox"));
+            }
+            let labelled: bool = tx.query_row(
+                "SELECT EXISTS (SELECT 1 FROM mailbox_message WHERE mailbox_id = ?1 AND message_id = ?2)",
+                params![label.0, doc_id as i64],
+                |row| row.get(0),
+            )?;
+            if labelled {
+                return Ok(None);
+            }
+            tx.execute(
+                "INSERT INTO action (account_id, kind, mailbox_id, uid, message_id, prev_flags, dest_mailbox_id, not_before)
+                 VALUES (?1, 'add_label', ?2, ?3, ?4, ?5, ?6, ?7)",
+                params![copy.account, mailbox.0, copy.uid, doc_id as i64, copy.flags, label.0, now + delay],
+            )?;
+            let action = tx.last_insert_rowid();
+            insert_copy(tx, label, -action, doc_id, copy.flags)?;
+            Ok(Some(ActionId(action)))
+        })
+    }
+
+    /// Take a label off a message now and queue the change for the server.
+    ///
+    /// Inputs: the label's mailbox, the message, the current time in Unix
+    /// seconds and the undo window in seconds. The copy in the label's
+    /// mailbox goes at once; the message's other copies stay. Returns the
+    /// action id, [`StoreError::NotFound`] when the message has no copy
+    /// there, or [`StoreError::MovePending`] for a placeholder copy.
+    pub fn enqueue_remove_label(&self, label: MailboxId, doc_id: DocId, now: i64, delay: i64) -> Result<ActionId> {
+        self.write(|tx| {
+            let copy = find_copy(tx, label, doc_id)?;
+            tx.execute(
+                "INSERT INTO action (account_id, kind, mailbox_id, uid, message_id, prev_flags, not_before)
+                 VALUES (?1, 'remove_label', ?2, ?3, ?4, ?5, ?6)",
+                params![copy.account, label.0, copy.uid, doc_id as i64, copy.flags, now + delay],
+            )?;
+            let action = tx.last_insert_rowid();
+            tx.execute("DELETE FROM mailbox_message WHERE mailbox_id = ?1 AND uid = ?2", params![label.0, copy.uid])?;
+            Ok(ActionId(action))
+        })
+    }
+
     /// Undo an action that has not been sent yet.
     ///
     /// Input: the action id. The local rows go back to what they were before
@@ -196,8 +273,8 @@ impl Store {
 
     /// Record that the server accepted an action.
     ///
-    /// Inputs: the action id and, for a move, the UID the server gave the
-    /// copy in the destination, if it said. With a UID the placeholder
+    /// Inputs: the action id and, for a move or an added label, the UID the
+    /// server gave the copy in the destination, if it said. With a UID the placeholder
     /// becomes a real copy; without one the placeholder is dropped and the
     /// next sync of the destination finds the copy. Returns
     /// [`StoreError::NotFound`] for an unknown action.
@@ -205,8 +282,8 @@ impl Store {
         self.write(|tx| {
             let (action, _) = load_action(tx, id)?.ok_or(StoreError::NotFound("action"))?;
             match action.kind {
-                ActionKind::SetFlags { .. } => {}
-                ActionKind::Move { dest } => {
+                ActionKind::SetFlags { .. } | ActionKind::RemoveLabel => {}
+                ActionKind::Move { dest } | ActionKind::AddLabel { label: dest } => {
                     tx.execute(
                         "DELETE FROM mailbox_message WHERE mailbox_id = ?1 AND uid = ?2",
                         params![dest.0, -id.0],
@@ -236,8 +313,10 @@ impl Store {
     ///
     /// Inputs: the action id and the current time in Unix seconds. A flag
     /// change is reversed with the opposite flag change; a move is reversed
-    /// with a move back from the destination. The opposite action is applied
-    /// locally at once and sent on the next sync. Returns the id of the new
+    /// with a move back from the destination; an added label is removed
+    /// again and a removed label is added again from another copy of the
+    /// message. The opposite action is applied locally at once and sent on
+    /// the next sync. Returns the id of the new
     /// action, or `None` when the action is not a completed one, changed
     /// nothing that can be reversed, or its moved copy is not known yet (the
     /// destination has not been synced since).
@@ -263,6 +342,33 @@ impl Store {
                 Err(StoreError::NotFound(_) | StoreError::MovePending) => None,
                 Err(e) => return Err(e),
             },
+            ActionKind::AddLabel { label } => match self.enqueue_remove_label(label, action.doc_id, now, 0) {
+                Ok(opposite) => Some(opposite),
+                Err(StoreError::NotFound(_) | StoreError::MovePending) => None,
+                Err(e) => return Err(e),
+            },
+            ActionKind::RemoveLabel => {
+                let elsewhere: Option<i64> = self.read(|conn| {
+                    Ok(conn
+                        .query_row(
+                            "SELECT mailbox_id FROM mailbox_message
+                             WHERE message_id = ?1 AND uid > 0 AND mailbox_id != ?2 ORDER BY mailbox_id LIMIT 1",
+                            params![action.doc_id as i64, action.mailbox.0],
+                            |row| row.get(0),
+                        )
+                        .optional()?)
+                })?;
+                match elsewhere {
+                    Some(other) => {
+                        match self.enqueue_add_label(MailboxId(other), action.doc_id, action.mailbox, now, 0) {
+                            Ok(opposite) => opposite,
+                            Err(StoreError::NotFound(_) | StoreError::MovePending) => None,
+                            Err(e) => return Err(e),
+                        }
+                    }
+                    None => None,
+                }
+            }
         };
         if reversed.is_some() {
             self.write(|tx| Ok(tx.execute("DELETE FROM action WHERE id = ?1 AND state = 'done'", [id.0])?))?;
@@ -363,6 +469,15 @@ fn revert(tx: &Transaction<'_>, action: &Action, prev_flags: u32) -> Result<()> 
             )?;
             insert_copy(tx, action.mailbox, i64::from(action.uid), action.doc_id, prev_flags)?;
         }
+        ActionKind::AddLabel { label } => {
+            tx.execute(
+                "DELETE FROM mailbox_message WHERE mailbox_id = ?1 AND uid = ?2",
+                params![label.0, -action.id.0],
+            )?;
+        }
+        ActionKind::RemoveLabel => {
+            insert_copy(tx, action.mailbox, i64::from(action.uid), action.doc_id, prev_flags)?;
+        }
     }
     tx.execute("DELETE FROM action WHERE id = ?1", [action.id.0])?;
     Ok(())
@@ -378,6 +493,8 @@ fn action_from_row(row: &Row<'_>) -> rusqlite::Result<Result<Action>> {
     let kind = match (kind_name.as_str(), dest) {
         ("set_flags", _) => ActionKind::SetFlags { add: Flags(row.get(6)?), remove: Flags(row.get(7)?) },
         ("move", Some(dest)) => ActionKind::Move { dest: MailboxId(dest) },
+        ("add_label", Some(label)) => ActionKind::AddLabel { label: MailboxId(label) },
+        ("remove_label", _) => ActionKind::RemoveLabel,
         // Kind names are text in the database, an open domain: anything else is corruption.
         (other, _) => return Ok(Err(StoreError::Corrupt(format!("action kind {other:?}")))),
     };
