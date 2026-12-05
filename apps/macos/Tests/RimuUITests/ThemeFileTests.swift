@@ -45,7 +45,7 @@ final class ThemeFileTests: XCTestCase {
         XCTAssertEqual(BuiltInThemes.catppuccin.dark[.textOnAccent].hex, "#1E1E2E")
         XCTAssertEqual(BuiltInThemes.arctic.light[.bgOverlay].hex, "#0F1B2647")
         XCTAssertFalse(ThemeToken.allCases.contains { $0.rawValue.hasPrefix("traffic/") })
-        XCTAssertEqual(ThemeToken.allCases.count, 47)
+        XCTAssertEqual(ThemeToken.allCases.count, 48)
         for theme: Theme in BuiltInThemes.all {
             XCTAssertEqual(theme.light.colors.count, ThemeToken.allCases.count, theme.name)
             XCTAssertEqual(theme.dark.colors.count, ThemeToken.allCases.count, theme.name)

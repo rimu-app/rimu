@@ -51,6 +51,7 @@ enum BuiltInThemeData {
         .avatarVioletFg: ThemeColor(rgba: 0x6748B5FF),
         .avatarSlateBg: ThemeColor(rgba: 0xDFE5EBFF),
         .avatarSlateFg: ThemeColor(rgba: 0x4D6071FF),
+        .toggleKnobOn: ThemeColor(rgba: 0xFFFFFFFF),
     ]
     /// Arctic, Arctic Dark (Figma mode).
     static let arcticDark: [ThemeToken: ThemeColor] = [
@@ -101,6 +102,7 @@ enum BuiltInThemeData {
         .avatarVioletFg: ThemeColor(rgba: 0xC3B2F2FF),
         .avatarSlateBg: ThemeColor(rgba: 0x2A3541FF),
         .avatarSlateFg: ThemeColor(rgba: 0xB5C3D0FF),
+        .toggleKnobOn: ThemeColor(rgba: 0x121922FF),
     ]
     /// Rimu, Rimu Light (Figma mode).
     static let rimuLight: [ThemeToken: ThemeColor] = [
@@ -151,6 +153,7 @@ enum BuiltInThemeData {
         .avatarVioletFg: ThemeColor(rgba: 0x6748B5FF),
         .avatarSlateBg: ThemeColor(rgba: 0xE1E7DBFF),
         .avatarSlateFg: ThemeColor(rgba: 0x546440FF),
+        .toggleKnobOn: ThemeColor(rgba: 0xFFFFFFFF),
     ]
     /// Rimu, Rimu Dark (Figma mode).
     static let rimuDark: [ThemeToken: ThemeColor] = [
@@ -201,6 +204,7 @@ enum BuiltInThemeData {
         .avatarVioletFg: ThemeColor(rgba: 0xC3B2F2FF),
         .avatarSlateBg: ThemeColor(rgba: 0x303728FF),
         .avatarSlateFg: ThemeColor(rgba: 0xBCC4B4FF),
+        .toggleKnobOn: ThemeColor(rgba: 0x161A10FF),
     ]
     /// Solarized, Solarized Light (Figma mode).
     static let solarizedLight: [ThemeToken: ThemeColor] = [
@@ -251,6 +255,7 @@ enum BuiltInThemeData {
         .avatarVioletFg: ThemeColor(rgba: 0x4E5F9DFF),
         .avatarSlateBg: ThemeColor(rgba: 0xDCDBCDFF),
         .avatarSlateFg: ThemeColor(rgba: 0x405D66FF),
+        .toggleKnobOn: ThemeColor(rgba: 0xFFFFFFFF),
     ]
     /// Solarized, Solarized Dark (Figma mode).
     static let solarizedDark: [ThemeToken: ThemeColor] = [
@@ -301,6 +306,7 @@ enum BuiltInThemeData {
         .avatarVioletFg: ThemeColor(rgba: 0x898DD0FF),
         .avatarSlateBg: ThemeColor(rgba: 0x20474FFF),
         .avatarSlateFg: ThemeColor(rgba: 0xA9B4B4FF),
+        .toggleKnobOn: ThemeColor(rgba: 0x002B36FF),
     ]
     /// Catppuccin, Catppuccin Latte (Figma mode).
     static let catppuccinLight: [ThemeToken: ThemeColor] = [
@@ -351,6 +357,7 @@ enum BuiltInThemeData {
         .avatarVioletFg: ThemeColor(rgba: 0x6776D1FF),
         .avatarSlateBg: ThemeColor(rgba: 0xDBDDE3FF),
         .avatarSlateFg: ThemeColor(rgba: 0x62657DFF),
+        .toggleKnobOn: ThemeColor(rgba: 0xFFFFFFFF),
     ]
     /// Catppuccin, Catppuccin Mocha (Figma mode).
     static let catppuccinDark: [ThemeToken: ThemeColor] = [
@@ -401,6 +408,7 @@ enum BuiltInThemeData {
         .avatarVioletFg: ThemeColor(rgba: 0xC3CBFEFF),
         .avatarSlateBg: ThemeColor(rgba: 0x3D3F52FF),
         .avatarSlateFg: ThemeColor(rgba: 0xB8BDD3FF),
+        .toggleKnobOn: ThemeColor(rgba: 0x1E1E2EFF),
     ]
     /// Monokai, Monokai Light (Figma mode).
     static let monokaiLight: [ThemeToken: ThemeColor] = [
@@ -451,6 +459,7 @@ enum BuiltInThemeData {
         .avatarVioletFg: ThemeColor(rgba: 0x5B4892FF),
         .avatarSlateBg: ThemeColor(rgba: 0xE1DDDCFF),
         .avatarSlateFg: ThemeColor(rgba: 0x5B565AFF),
+        .toggleKnobOn: ThemeColor(rgba: 0xFFFFFFFF),
     ]
     /// Monokai, Monokai Dark (Figma mode).
     static let monokaiDark: [ThemeToken: ThemeColor] = [
@@ -501,6 +510,7 @@ enum BuiltInThemeData {
         .avatarVioletFg: ThemeColor(rgba: 0xBE9AFFFF),
         .avatarSlateBg: ThemeColor(rgba: 0x4D4E46FF),
         .avatarSlateFg: ThemeColor(rgba: 0xD9D9CEFF),
+        .toggleKnobOn: ThemeColor(rgba: 0x272822FF),
     ]
     /// Mono, Mono Light (theme-tokens-local.json).
     static let monoLight: [ThemeToken: ThemeColor] = [
@@ -551,6 +561,7 @@ enum BuiltInThemeData {
         .avatarVioletFg: ThemeColor(rgba: 0x4F4F4FFF),
         .avatarSlateBg: ThemeColor(rgba: 0xE4E4E4FF),
         .avatarSlateFg: ThemeColor(rgba: 0x4F4F4FFF),
+        .toggleKnobOn: ThemeColor(rgba: 0xFFFFFFFF),
     ]
     /// Mono, Mono Dark (theme-tokens-local.json).
     static let monoDark: [ThemeToken: ThemeColor] = [
@@ -601,5 +612,6 @@ enum BuiltInThemeData {
         .avatarVioletFg: ThemeColor(rgba: 0xC4C4C4FF),
         .avatarSlateBg: ThemeColor(rgba: 0x343434FF),
         .avatarSlateFg: ThemeColor(rgba: 0xC4C4C4FF),
+        .toggleKnobOn: ThemeColor(rgba: 0x181818FF),
     ]
 }

@@ -4,7 +4,7 @@
 // Solarized Dark 204:1, Catppuccin Latte 204:2, Catppuccin Mocha 204:3, Monokai Light 204:4, Monokai Dark 204:5,
 // Rimu Light 314:0, Rimu Dark 314:1;
 // 51 tokens per mode (bg/*, text/*, border/*, accent/*, highlight/match, status/*, account/*, traffic/*, aurora/*,
-// icon/facet, avatar/*-bg and -fg).
+// icon/facet, avatar/*-bg and -fg), plus toggle/knob-on since 2026-12-05.
 const cols = await figma.variables.getLocalVariableCollectionsAsync();
 const out = {};
 for (const c of cols) {

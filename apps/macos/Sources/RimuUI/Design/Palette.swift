@@ -138,6 +138,7 @@ public enum PaletteColor: CaseIterable, Sendable {
     case avatarCoralBackground, avatarCoralForeground, avatarPinkBackground, avatarPinkForeground
     case avatarVioletBackground, avatarVioletForeground, avatarSlateBackground, avatarSlateForeground
     case accountPersonal, accountWork, accountOSS
+    case toggleKnobOn
 
     /// The Figma token each Palette colour is drawn with: the one mapping table.
     public var token: ThemeToken {
@@ -189,6 +190,7 @@ public enum PaletteColor: CaseIterable, Sendable {
         case .accountPersonal: return .accountPersonal
         case .accountWork: return .accountWork
         case .accountOSS: return .accountOss
+        case .toggleKnobOn: return .toggleKnobOn
         }
     }
 }
