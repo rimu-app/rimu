@@ -17,7 +17,11 @@ import WebKit
 /// saved with the other windows; `RIMU_SNAPSHOT_REMOVE_DIALOG=1` then opens
 /// the Remove dialog for the first account (it removes nothing).
 /// `RIMU_SNAPSHOT_GENERAL_MENU=account` (or `undo`) opens that pop-up menu
-/// of the General pane (with `RIMU_SNAPSHOT_SETTINGS=general`).
+/// of the General pane (with `RIMU_SNAPSHOT_SETTINGS=general`); `signature`
+/// opens the signature's "In replies and forwards" menu of the selected
+/// account (with `RIMU_SNAPSHOT_SETTINGS=accounts`).
+/// `RIMU_SNAPSHOT_SETTINGS_SCROLL=bottom` scrolls the Settings pane to its
+/// end before the pictures.
 /// `RIMU_SNAPSHOT_SIGNATURE=<text>` sets every account's signature in the
 /// data directory first (use it on a copy only), to show the quick reply's
 /// "Signature added on send".
@@ -157,12 +161,21 @@ public enum DevSnapshot {
                     model?.settings.highlightGeneralMenuRow(1)
                 case "undo":
                     model?.toggleGeneralMenu(.undoSend)
+                case "signature":
+                    if let selected = model?.settings.selectedAccountID ?? model?.sidebar.accounts.first?.id {
+                        model?.toggleGeneralMenu(.signaturePosition(accountID: selected))
+                        model?.settings.highlightGeneralMenuRow(1)
+                    }
                 default:
                     // Any other value, or none: no menu is opened.
                     break
                 }
                 openSettings()
                 try? await Task.sleep(for: .seconds(2))
+                if environment["RIMU_SNAPSHOT_SETTINGS_SCROLL"] == "bottom" {
+                    scrollSettingsToBottom()
+                    try? await Task.sleep(for: .seconds(0.5))
+                }
             }
             for press: KeyPress in keyPresses(from: keys) {
                 send(press)
@@ -304,6 +317,37 @@ public enum DevSnapshot {
             return
         }
         appMenu.performActionForItem(at: index)
+    }
+
+    /// Scroll the open Settings pane to its end, so rows below the fold
+    /// (the signature options under a long account) are photographed.
+    private static func scrollSettingsToBottom() {
+        for window: NSWindow in topLevelWindows.dropFirst() {
+            guard let scroll: NSScrollView = tallestScrollView(in: window.contentView), let document = scroll.documentView
+            else { continue }
+            let bottom: CGFloat = max(document.frame.height - scroll.contentView.bounds.height, 0)
+            scroll.contentView.scroll(to: NSPoint(x: 0, y: document.isFlipped ? bottom : 0))
+            scroll.reflectScrolledClipView(scroll.contentView)
+        }
+    }
+
+    /// The tallest scroll view under a view (a pane's own, not a text editor's).
+    ///
+    /// - Parameter view: Where to look.
+    /// - Returns: The scroll view, or `nil` when there is none.
+    private static func tallestScrollView(in view: NSView?) -> NSScrollView? {
+        guard let view else {
+            return nil
+        }
+        var found: [NSScrollView] = []
+        var queue: [NSView] = [view]
+        while let next = queue.popLast() {
+            if let scroll = next as? NSScrollView {
+                found.append(scroll)
+            }
+            queue.append(contentsOf: next.subviews)
+        }
+        return found.max { $0.frame.height < $1.frame.height }
     }
 
     /// The forced appearance for a name.

@@ -95,6 +95,51 @@ extension AppModel {
         return true
     }
 
+    /// Store an account's signature choices, then reload the accounts so
+    /// new drafts follow them. A failure keeps the old choices and shows the
+    /// "Couldn't save the signature" banner in the account's details, whose
+    /// Retry stores the same choices again.
+    ///
+    /// - Parameters:
+    ///   - choices: A switch each for new mail, replies and forwards, and the
+    ///     place in a reply or forward.
+    ///   - accountID: The account.
+    /// - Returns: Whether the core stored them.
+    @discardableResult
+    public func setSignatureChoices(_ choices: SignatureChoices, for accountID: Int64) async -> Bool {
+        let service: MailService = self.service
+        do {
+            try await Background.run { try service.setSignatureOptions(accountId: accountID, options: choices) }
+        } catch {
+            settings.signatureChoicesFailure = SignatureChoicesFailure(accountID: accountID, choices: choices)
+            return false
+        }
+        settings.signatureChoicesFailure = nil
+        await sidebar.load()
+        return true
+    }
+
+    /// Change one of an account's signature choices (a switch, or the place).
+    ///
+    /// - Parameters:
+    ///   - accountID: The account; nothing happens when it is unknown.
+    ///   - change: Edits the account's current choices.
+    public func changeSignatureChoices(of accountID: Int64, _ change: (inout SignatureChoices) -> Void) async {
+        guard var choices = sidebar.accounts.first(where: { $0.id == accountID })?.signatureChoices else {
+            return
+        }
+        change(&choices)
+        await setSignatureChoices(choices, for: accountID)
+    }
+
+    /// Store the signature choices that failed again (the banner's Retry).
+    public func retrySignatureChoices() async {
+        guard let failure = settings.signatureChoicesFailure else {
+            return
+        }
+        await setSignatureChoices(failure.choices, for: failure.accountID)
+    }
+
     /// The status shown for an account in Settings, from the sync coordinator
     /// and live updates: a refused sign-in (either), a running round, no
     /// connection (the last round, or a dropped live connection), another

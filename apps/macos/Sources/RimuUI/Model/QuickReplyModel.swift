@@ -102,7 +102,7 @@ public final class QuickReplyModel {
 
     /// The generated text after the user's part, for the current account's signature.
     public var tail: String {
-        hasTail ? QuickReplyText.tail(original: original, signature: compose.account?.signature ?? "") : ""
+        hasTail ? QuickReplyText.tail(original: original, signature: compose.account?.draftSignature(for: mode.kind) ?? .none) : ""
     }
 
     /// Whether the box answers a message other than the newest (the context row shows).
@@ -110,9 +110,10 @@ public final class QuickReplyModel {
         targetID != newestID
     }
 
-    /// Whether "Signature added on send" shows: the sending account has a signature.
+    /// Whether "Signature added on send" shows: the sending account has a
+    /// signature and adds it to this kind of mail (a reply or a forward).
     public var showsSignatureNote: Bool {
-        !(compose.account?.signature ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        compose.account?.signs(mode.kind) ?? false
     }
 
     /// Whether the reply is still being written (not sending, sent or discarded).
@@ -279,7 +280,8 @@ public final class QuickReplyModel {
         // What a new box for this mode and message starts with: switching
         // alone leaves the reply untouched, so it is not saved as a draft.
         let start: ComposeDraft = compose.initialDraft
-        let startSignature: String = compose.accounts.first { $0.id == start.accountID }?.signature ?? ""
+        let startSignature: DraftSignature =
+            compose.accounts.first { $0.id == start.accountID }?.draftSignature(for: mode.kind) ?? .none
         compose.initialDraft = Self.answering(
             fresh, from: start, attachments: fresh.attachments,
             markdown: QuickReplyText.tail(original: original, signature: startSignature))

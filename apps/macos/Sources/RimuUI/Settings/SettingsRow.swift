@@ -1,5 +1,23 @@
 import SwiftUI
 
+/// Consecutive setting rows (Figma "Rows", in every Settings pane): a
+/// column with a small gap, 4 for the 36 and 42 pt rows and 14 for the
+/// 26 pt Notifications rows, so one-line rows repeat every 40. The pane's
+/// own 20 pt spacing stays around the group.
+struct SettingsRows<Content: View>: View {
+    /// The gap between rows.
+    var spacing: CGFloat = 4
+    /// The rows.
+    @ViewBuilder let content: () -> Content
+
+    /// The rows in a column.
+    var body: some View {
+        VStack(alignment: .leading, spacing: spacing) {
+            content()
+        }
+    }
+}
+
 /// A Figma settings row: title (Body) over a caption (Caption, tertiary,
 /// or status/danger for a problem), the toggle at right, padding 4, 16 apart
 /// (10 in Remote content's tracker list row).

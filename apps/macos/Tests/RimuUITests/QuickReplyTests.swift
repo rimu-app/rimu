@@ -199,7 +199,7 @@ final class QuickReplyTests: XCTestCase {
         try await waitUntil { !service.sentDrafts.isEmpty }
 
         let reply: DraftInfo = try service.replyDraft(messageId: 1, replyAll: false)
-        var expected: ComposeDraft = QuickReplyModel.committingRecipients(ComposeDraft.answering(reply, signature: "Gleb"))
+        var expected: ComposeDraft = QuickReplyModel.committingRecipients(ComposeDraft.answering(reply, signature: DraftSignature(text: "Gleb", position: .afterText)))
         expected.markdown = "Works for me." + expected.markdown
         XCTAssertEqual(service.sentDrafts.last, expected.info(), "the same message compose would send")
         try await waitUntil { !quick.isOpen }
@@ -268,7 +268,7 @@ final class QuickReplyTests: XCTestCase {
 
     /// The split between the box's text and the tail round-trips; an edited tail falls back to everything.
     func testTextSplit() {
-        let tail: String = QuickReplyText.tail(original: "\n\n> quoted", signature: "Gleb")
+        let tail: String = QuickReplyText.tail(original: "\n\n> quoted", signature: DraftSignature(text: "Gleb", position: .afterText))
         XCTAssertEqual(tail, "\n\n-- \nGleb\n\n> quoted")
         let full: String = QuickReplyText.join(user: "Hi", tail: tail)
         XCTAssertEqual(QuickReplyText.userPart(of: full, tail: tail), "Hi")

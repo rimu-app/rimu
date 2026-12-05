@@ -30,13 +30,16 @@ struct AppearancePane: View {
             }
             ThemePickerView(model: model, library: model.themes, panels: panels)
             SettingsDivider()
-            SettingsRow(
-                title: "Show snippets in the list", caption: "Two lines of preview under each subject",
-                isOn: $appearance.showsSnippets)
-            SettingsRow(title: "Group by day", caption: "Today, Yesterday, then dates", isOn: $appearance.groupsByDay)
-            SettingsRow(
-                title: "Sender avatars", caption: "Initials or the sender's logo in the list",
-                isOn: $appearance.showsSenderAvatars)
+            // Figma: the three rows are 4 apart.
+            SettingsRows {
+                SettingsRow(
+                    title: "Show snippets in the list", caption: "Two lines of preview under each subject",
+                    isOn: $appearance.showsSnippets)
+                SettingsRow(title: "Group by day", caption: "Today, Yesterday, then dates", isOn: $appearance.groupsByDay)
+                SettingsRow(
+                    title: "Sender avatars", caption: "Initials or the sender's logo in the list",
+                    isOn: $appearance.showsSenderAvatars)
+            }
         }
         .onDrop(of: [.fileURL], isTargeted: nil, perform: drop)
         .onDisappear { model.themes.clearImportFailure() }

@@ -7,7 +7,10 @@ use std::time::Duration;
 use rimu_core::{Core, Draft};
 use rimu_mime::{display_body, inline_part, no_extract, parse_message, DisplayBody};
 use rimu_model::Address;
-use rimu_store::{AccountId, DraftAttachment, DraftContent, Flags, Location, MailboxId, MailboxRole};
+use rimu_store::{
+    AccountId, DraftAttachment, DraftContent, Flags, Location, MailboxId, MailboxRole, SignatureOptions,
+    SignaturePlacement,
+};
 
 /// An HTML newsletter from Anna: a styled table, a script, an inline logo,
 /// a remote banner, a tracking pixel and a known tracker.
@@ -269,4 +272,92 @@ Content-Type: text/plain; charset=utf-8\r\n\r\nOne <b> & two.\r\n";
     assert_eq!(rendered.dark_mode, rimu_core::DarkModeBody::FollowsApp);
     assert_eq!((rendered.sender.as_str(), rendered.date), ("anna@example.com", None));
     assert!(rendered.document.contains("<body class=\"rimu-text\">"));
+}
+
+/// Choose "at the very end" for the account's signature "Best,\n**Me**".
+fn sign_at_the_end(core: &Core, account: AccountId, options: SignatureOptions) {
+    core.store().set_signature(account, "Best,\n**Me**\n").unwrap();
+    core.store().set_signature_options(account, &options).unwrap();
+}
+
+/// Every kind of mail signed, at the very end.
+const AT_END: SignatureOptions =
+    SignatureOptions { on_new: true, on_replies: true, on_forwards: true, placement: SignaturePlacement::AtEnd };
+
+#[test]
+fn a_signature_placed_at_the_very_end_follows_the_forwarded_original_in_both_parts() {
+    let (_dir, core, account, _inbox, doc) = fixture();
+    sign_at_the_end(&core, account, AT_END);
+    let draft = forward(&core, doc, "Have a look.");
+    let quoted = draft.quoted.clone().unwrap();
+    let id = core.send(&draft, Duration::from_secs(5)).unwrap();
+    let raw = core.store().outgoing_raw(id).unwrap();
+
+    let html = html_part(&raw);
+    let (note, rest) = html.split_once("<!--rimu-quoted-->\n").expect("the marker");
+    assert_eq!(note, "<p>Have a look.</p>\n");
+    let (original, signature) = rest.split_once("\n<!--rimu-signature-->\n").expect("the signature marker");
+    assert_eq!(original.trim_end(), quoted.html.trim_end());
+    assert_eq!(signature.trim_end(), "<p>--<br />\nBest,<br />\n<strong>Me</strong></p>", "{signature}");
+
+    let parsed = parse_message(&raw, &no_extract).unwrap();
+    assert_eq!(
+        parsed.body_text.replace("\r\n", "\n").trim_end(),
+        format!("Have a look.\n\n{}\n\n-- \nBest,\n**Me**", quoted.text.trim_end())
+    );
+}
+
+#[test]
+fn a_forward_signed_at_the_end_comes_back_from_the_outbox_without_the_signature() {
+    let (_dir, core, account, _inbox, doc) = fixture();
+    sign_at_the_end(&core, account, AT_END);
+    let draft = forward(&core, doc, "Have a look.");
+    let id = core.send(&draft, Duration::from_secs(60)).unwrap();
+    let first = html_part(&core.store().outgoing_raw(id).unwrap());
+    let saved = core.outgoing_to_draft(id).unwrap().expect("still waiting");
+    let content = core.store().draft(saved).unwrap();
+    assert_eq!(content.markdown, "Have a look.");
+    let (quoted, sent) = (content.quoted.expect("the original"), draft.quoted.clone().unwrap());
+    assert_eq!(quoted.html.trim_end(), sent.html.trim_end());
+    assert_eq!(quoted.text.trim_end(), sent.text.trim_end());
+
+    // Sent again, it is signed once.
+    let again = Draft { markdown: content.markdown, quoted: Some(quoted), ..draft.clone() };
+    let second = html_part(&core.store().outgoing_raw(core.send(&again, Duration::from_secs(60)).unwrap()).unwrap());
+    assert_eq!(first.trim_end(), second.trim_end());
+    assert_eq!(second.matches("<strong>Me</strong>").count(), 1);
+}
+
+#[test]
+fn nothing_is_added_after_the_original_unless_forwards_are_signed_at_the_end() {
+    let (_dir, core, account, _inbox, doc) = fixture();
+    let sent_html = |core: &Core, note: &str| {
+        let id = core.send(&forward(core, doc, note), Duration::from_secs(5)).unwrap();
+        html_part(&core.store().outgoing_raw(id).unwrap())
+    };
+    // The default: after the text, which is the editor's business.
+    core.store().set_signature(account, "Best,\n**Me**\n").unwrap();
+    assert!(!sent_html(&core, "FYI").contains("rimu-signature"));
+    // Forwards are not signed.
+    sign_at_the_end(&core, account, SignatureOptions { on_forwards: false, ..AT_END });
+    assert!(!sent_html(&core, "FYI").contains("rimu-signature"));
+    // The text already carries the signature (a draft written before the choice changed).
+    sign_at_the_end(&core, account, AT_END);
+    assert!(!sent_html(&core, "FYI\n\n-- \nBest,\n**Me**").contains("rimu-signature"));
+    assert!(sent_html(&core, "FYI").contains("rimu-signature"));
+    // No signature to add.
+    core.store().set_signature(account, " \n").unwrap();
+    assert!(!sent_html(&core, "FYI").contains("rimu-signature"));
+}
+
+#[test]
+fn the_outbox_shows_a_signature_at_the_end_under_the_original() {
+    let (_dir, core, account, _inbox, doc) = fixture();
+    sign_at_the_end(&core, account, AT_END);
+    let id = core.send(&forward(&core, doc, "FYI"), Duration::from_secs(60)).unwrap();
+    let view = core.outgoing_view(id).unwrap().expect("still waiting");
+    assert!(!view.document.contains("<strong>Me</strong>"), "the user's own text has no signature");
+    let quoted = view.quoted.expect("the original").document;
+    let (news, signature) = (quoted.find("Big <em>news</em>").unwrap(), quoted.find("<strong>Me</strong>").unwrap());
+    assert!(news < signature, "{quoted}");
 }

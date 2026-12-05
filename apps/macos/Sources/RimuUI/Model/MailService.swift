@@ -515,6 +515,15 @@ public protocol MailService: AnyObject, Sendable {
     /// - Throws: `RimuError` when the account is unknown or the store fails.
     func updateAccount(accountId: Int64, displayName: String, signature: String) throws
 
+    /// Choose which mail gets an account's signature and where it goes.
+    ///
+    /// - Parameters:
+    ///   - accountId: The account.
+    ///   - options: A switch each for new mail, replies and forwards, and the
+    ///     place in a reply or forward.
+    /// - Throws: `RimuError` when the account is unknown or the store fails.
+    func setSignatureOptions(accountId: Int64, options: SignatureChoices) throws
+
     /// Remove an account from this Mac: its live connection stops and its
     /// local mail, drafts and outbox are deleted; the server is untouched.
     ///

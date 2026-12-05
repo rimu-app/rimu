@@ -128,6 +128,15 @@ public final class RimuMailService: MailService {
         try core.updateAccount(accountId: accountId, displayName: displayName, signature: signature)
     }
 
+    /// Forwards to `Rimu.setSignatureOptions(accountId:options:)`.
+    ///
+    /// - Parameters:
+    ///   - accountId: The account.
+    ///   - options: Its signature choices.
+    public func setSignatureOptions(accountId: Int64, options: SignatureChoices) throws {
+        try core.setSignatureOptions(accountId: accountId, options: options)
+    }
+
     /// Forwards to `Rimu.removeAccount(accountId:)`.
     ///
     /// - Parameter accountId: The account.

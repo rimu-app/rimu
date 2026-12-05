@@ -40,6 +40,6 @@ pub use sender_logos::{CachedLogo, LogoSource};
 pub use senders::SenderAddress;
 pub use tracker_list::{CachedTrackerList, TrackerListCheck};
 pub use types::{
-    Account, AccountId, AuthKind, Flags, Ingested, Location, Mailbox, MailboxId, MailboxRole, MessageSummary,
-    SyncCursor, ThreadId,
+    Account, AccountId, AuthKind, Flags, Ingested, Location, MailKind, Mailbox, MailboxId, MailboxRole, MessageSummary,
+    SignatureOptions, SignaturePlacement, SyncCursor, ThreadId,
 };

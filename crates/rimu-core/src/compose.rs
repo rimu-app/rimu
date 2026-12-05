@@ -7,11 +7,11 @@ use rimu_mime::{
 };
 use rimu_model::{Address, DocId, QuotedOriginal};
 use rimu_render::markdown_to_email;
-use rimu_store::{AccountId, DraftId, NewOutgoing, OutboxId};
+use rimu_store::{AccountId, DraftId, MailKind, NewOutgoing, OutboxId, SignaturePlacement};
 
 use crate::actions::unix_now;
 use crate::error::{CoreError, Result};
-use crate::quoted::{join_html, join_text};
+use crate::quoted::{join_html, join_text, signature_block, with_signature_after};
 use crate::Core;
 
 /// A message the user has written.
@@ -95,7 +95,9 @@ impl Core {
     /// Inputs: the draft and the Message-ID to give it. The Markdown becomes
     /// the HTML part and, as written, the plain-text part. A quoted original
     /// follows it: in the HTML part after a marker comment, in the plain-text
-    /// part after a blank line. A reply gets its threading headers from the
+    /// part after a blank line; the account's signature follows the original
+    /// when it is placed at the very end (see
+    /// [`Core::signature_after_quoted`]). A reply gets its threading headers from the
     /// original. Returns the message, dated now.
     fn outgoing_message(&self, draft: &Draft, message_id: String) -> Result<OutgoingMessage> {
         let sender = self.store().sender_for(draft.account, draft.from.as_deref())?;
@@ -111,7 +113,13 @@ impl Core {
         };
         let body = markdown_to_email(&draft.markdown);
         let (text, html) = match &draft.quoted {
-            Some(quoted) => (join_text(&body.text, &quoted.text), join_html(&body.html, &quoted.html)),
+            Some(quoted) => {
+                let quoted = match self.signature_after_quoted(draft)? {
+                    Some(block) => with_signature_after(quoted, &block),
+                    None => quoted.clone(),
+                };
+                (join_text(&body.text, &quoted.text), join_html(&body.html, &quoted.html))
+            }
             None => (body.text, body.html),
         };
         Ok(OutgoingMessage {
@@ -131,6 +139,28 @@ impl Core {
             references,
             attachments: draft.attachments.clone(),
         })
+    }
+
+    /// The signature to put after a forward's quoted original.
+    ///
+    /// Input: a draft with a quoted original (a forward). The account's
+    /// signature goes there when the account signs forwards and places its
+    /// signature at the very end. Anywhere else the signature is part of the
+    /// Markdown, where the editor puts it; a draft whose Markdown already
+    /// carries the signature block (written before the choice changed) is
+    /// not signed twice. Returns the block to add, or `None`.
+    fn signature_after_quoted(&self, draft: &Draft) -> Result<Option<String>> {
+        let account = self.store().account(draft.account)?;
+        let options = account.signature_options;
+        let at_end = match options.placement {
+            SignaturePlacement::AfterText => false,
+            SignaturePlacement::AtEnd => true,
+        };
+        if !at_end || !options.signs(MailKind::Forward) {
+            return Ok(None);
+        }
+        Ok(signature_block(&account.signature)
+            .filter(|block| !draft.markdown.replace("\r\n", "\n").contains(block.as_str())))
     }
 
     /// Render a saved draft as the message to keep in the server's Drafts mailbox.

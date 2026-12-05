@@ -38,7 +38,8 @@ pub use types::{
     AccountInfo, AttachmentFile, AttachmentInfo, AuthMethod, CoreEvent, DeliverySummary, DraftEntry, DraftFile,
     DraftInfo, EmbedProgress, InlineImage, MailboxInfo, MailboxKind, MessageCounts, MessageDetailsInfo, MessageRow,
     OutboxEntry, OutboxStatus, OutgoingMessage, Person, QuotedDocument, RenderedBody, SearchCorrection, SearchResults,
-    SearchSort, SenderAddressInfo, ServerInfo, SmartMailbox, SmartMailboxInfo, SnippetPart, StorageStats, SyncSummary,
+    SearchSort, SenderAddressInfo, ServerInfo, SignatureChoices, SignaturePosition, SmartMailbox, SmartMailboxInfo,
+    SnippetPart, StorageStats, SyncSummary,
 };
 
 uniffi::setup_scaffolding!();
@@ -450,6 +451,15 @@ impl Rimu {
         let store = self.core.store();
         store.set_display_name(AccountId(account_id), display_name.trim())?;
         store.set_signature(AccountId(account_id), &signature)?;
+        Ok(())
+    }
+
+    /// Choose which mail gets an account's signature and where it goes.
+    ///
+    /// Inputs: the account and its choices (a switch each for new mail,
+    /// replies and forwards, and the place in a reply or forward).
+    pub fn set_signature_options(&self, account_id: i64, options: SignatureChoices) -> Result<()> {
+        self.core.store().set_signature_options(AccountId(account_id), &options.into())?;
         Ok(())
     }
 
@@ -1426,6 +1436,38 @@ mod tests {
         assert_eq!(names, vec!["INBOX", "R&D", "Счета/2026"]);
     }
 
+    /// An account's signature choices reach the app, start as "sign
+    /// everything, after the text", and are stored when the app sets them.
+    #[test]
+    fn signature_choices_cross_the_bridge_both_ways() {
+        /// The four choices of the first account, as the app reads them.
+        fn read(rimu: &Rimu) -> (bool, bool, bool, bool) {
+            let account = rimu.accounts().unwrap().remove(0);
+            (
+                account.signature_on_new,
+                account.signature_on_replies,
+                account.signature_on_forwards,
+                account.signature_at_end,
+            )
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let rimu = Rimu::open(dir.path().to_string_lossy().into_owned(), false).unwrap();
+        let account = rimu.core.store().add_account("me@example.com", "Me").unwrap();
+        assert_eq!(read(&rimu), (true, true, true, false));
+        for (position, at_end) in [(SignaturePosition::AtEnd, true), (SignaturePosition::AfterText, false)] {
+            let chosen = SignatureChoices { on_new: false, on_replies: true, on_forwards: false, position };
+            rimu.set_signature_options(account.0, chosen).unwrap();
+            assert_eq!(read(&rimu), (false, true, false, at_end));
+        }
+        let anything = SignatureChoices {
+            on_new: true,
+            on_replies: true,
+            on_forwards: true,
+            position: SignaturePosition::AfterText,
+        };
+        assert!(rimu.set_signature_options(account.0 + 1, anything).is_err());
+    }
+
     /// The real embedding model, end to end: opening does not load it, a
     /// search without vectors does not either, background steps embed the
     /// mail, and a search then finds a message by meaning alone.
@@ -1699,7 +1741,9 @@ mod tests {
         let cursor = SyncCursor { uidvalidity: Some(7), uidnext: Some(42), highestmodseq: Some(9001) };
         store.set_sync_cursor(inbox, cursor).unwrap();
         let raw = b"Message-ID: <1@x>\r\nFrom: Anna <anna@example.com>\r\nSubject: Invoice\r\n\r\nPlease pay.\r\n";
-        rimu.core.ingest(&Location { mailbox: inbox, uid: 41, flags: Flags::default(), modseq: Some(9001) }, raw).unwrap();
+        rimu.core
+            .ingest(&Location { mailbox: inbox, uid: 41, flags: Flags::default(), modseq: Some(9001) }, raw)
+            .unwrap();
         while rimu.core.index_pending(10).unwrap() > 0 {}
 
         let mailboxes_before = store.mailboxes(AccountId(id)).unwrap();
@@ -1715,7 +1759,10 @@ mod tests {
         assert_eq!(again, id, "the same account, not a new one");
         let accounts = rimu.accounts().unwrap();
         assert_eq!(accounts.len(), 2);
-        assert_eq!((accounts[0].id, accounts[0].auth, accounts[0].email.as_str()), (id, AuthMethod::Password, "me@gmail.com"));
+        assert_eq!(
+            (accounts[0].id, accounts[0].auth, accounts[0].email.as_str()),
+            (id, AuthMethod::Password, "me@gmail.com")
+        );
         assert!(accounts[0].uses_labels, "still a Gmail account");
         assert_eq!((accounts[1].id, accounts[1].auth), (other, AuthMethod::Google), "other accounts are untouched");
         assert_eq!(rimu.account_servers(id).unwrap(), Some(gmail));

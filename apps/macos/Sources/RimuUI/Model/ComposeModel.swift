@@ -565,25 +565,20 @@ public final class ComposeModel: Identifiable {
     }
 
     /// Switch the sending account; an untouched signature is swapped for the
-    /// new account's (at the end of a new message, above the original in a
-    /// reply or forward).
+    /// new account's, in the place the new account puts it (see
+    /// `ComposeDraft.swappingSignature`). Each account's own choices decide
+    /// whether this kind of mail is signed at all.
     ///
     /// - Parameter accountID: The new account.
     public func setAccount(_ accountID: Int64) {
         guard accountID != draft.accountID, let new = accounts.first(where: { $0.id == accountID }) else {
             return
         }
-        let oldBlock: String = ComposeDraft.signatureBlock(account?.signature ?? "")
-        let newBlock: String = ComposeDraft.signatureBlock(new.signature)
-        if !oldBlock.isEmpty, draft.markdown.hasPrefix(oldBlock + "\n\n") {
-            // A reply or forward: the untouched signature sits above the original.
-            let original: String = String(draft.markdown.dropFirst(oldBlock.count).drop(while: { $0.isNewline }))
-            setMarkdown(newBlock.isEmpty ? "\n\n" + original : ComposeDraft.withSignature(newBlock, above: original))
-        } else if draft.inReplyTo == nil, !oldBlock.isEmpty, draft.markdown.hasSuffix(oldBlock) {
-            setMarkdown(String(draft.markdown.dropLast(oldBlock.count)) + newBlock)
-        } else if draft.inReplyTo == nil, oldBlock.isEmpty, !newBlock.isEmpty {
-            setMarkdown(draft.markdown + newBlock)
-        }
+        let kind: DraftKind = draft.kind
+        setMarkdown(
+            ComposeDraft.swappingSignature(
+                in: draft.markdown, kind: kind, from: account?.draftSignature(for: kind) ?? .none,
+                to: new.draftSignature(for: kind)))
         draft.accountID = accountID
         // Another account sends from its own default until an address is chosen.
         draft.fromAddress = nil

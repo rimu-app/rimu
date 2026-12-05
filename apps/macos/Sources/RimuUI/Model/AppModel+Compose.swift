@@ -51,18 +51,21 @@ extension AppModel {
         let service: MailService = self.service
         do {
             let info: DraftInfo = try await Background.run { try service.replyDraft(messageId: id, replyAll: all) }
-            openCompose(ComposeDraft.answering(info, signature: signature(of: info.accountId)), focus: .body)
+            openCompose(ComposeDraft.answering(info, signature: signature(of: info.accountId, for: .reply)), focus: .body)
         } catch {
             notice = "Could not start the reply: \(ErrorText.describe(error))"
         }
     }
 
-    /// The signature of an account, for a reply or forward sent from it.
+    /// What to write for an account's signature in a reply or forward sent from it.
     ///
-    /// - Parameter accountID: The account.
-    /// - Returns: Its signature in Markdown; empty when it has none or is unknown.
-    func signature(of accountID: Int64) -> String {
-        sidebar.accounts.first { $0.id == accountID }?.signature ?? ""
+    /// - Parameters:
+    ///   - accountID: The account.
+    ///   - kind: The kind of mail (a reply or a forward).
+    /// - Returns: The signature to write and where; none when the account
+    ///   has no signature, does not sign that kind of mail, or is unknown.
+    func signature(of accountID: Int64, for kind: DraftKind) -> DraftSignature {
+        sidebar.accounts.first { $0.id == accountID }?.draftSignature(for: kind) ?? .none
     }
 
     /// Reload the saved drafts list off the main thread; keeps the old list on failure.
@@ -241,7 +244,7 @@ extension AppModel {
         let service: MailService = self.service
         do {
             let info: DraftInfo = try await Background.run { try service.forwardDraft(messageId: id) }
-            openCompose(ComposeDraft.answering(info, signature: signature(of: info.accountId)), focus: .to)
+            openCompose(ComposeDraft.answering(info, signature: signature(of: info.accountId, for: .forward)), focus: .to)
         } catch {
             showErrorToast(.forwardNotStarted) { [weak self] in await self?.forward(id) }
         }

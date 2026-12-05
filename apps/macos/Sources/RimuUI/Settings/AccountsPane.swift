@@ -38,6 +38,7 @@ struct AccountsPane: View {
         .onChange(of: model.settings.selectedAccountID) { _, id in
             makeEditor(for: id)
         }
+        .popUpMenuHost(model)
     }
 
     /// Start editing the selected account (the previous editor saves as its view goes).
@@ -148,8 +149,8 @@ struct AccountRow: View {
 }
 
 /// The selected account's details, 12 apart (Figma 16:1629, 147:14892): the
-/// name as a header, Display name and Email, the Icon picker, the Addresses block, the signature, then Sign in again and
-/// Remove account…. Notifications per account live in the Notifications pane.
+/// name as a header, Display name and Email, the Icon picker, the Addresses block, the signature and its options
+/// (`SignatureOptionRows`), then Sign in again and Remove account…. Notifications per account live in the Notifications pane.
 struct AccountDetails: View {
     /// The window model.
     let model: AppModel
@@ -169,6 +170,10 @@ struct AccountDetails: View {
             if let failure = editor.saveFailure {
                 StatusBanner(content: failure.banner) {
                     Task { await editor.retrySave() }
+                }
+            } else if model.settings.signatureChoicesFailure?.accountID == editor.accountID {
+                StatusBanner(content: SaveFailure.signature.banner) {
+                    Task { await model.retrySignatureChoices() }
                 }
             }
             HStack(alignment: .top, spacing: 16) {
@@ -196,6 +201,9 @@ struct AccountDetails: View {
                     .frame(height: 78)
                     .background(Palette.surface, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Palette.borderStrong, lineWidth: 1))
+            }
+            if let account = model.sidebar.accounts.first(where: { $0.id == editor.accountID }) {
+                SignatureOptionRows(model: model, accountID: account.id, choices: account.signatureChoices)
             }
             HStack(spacing: 8) {
                 RimuButton(title: "Sign in again", kind: .secondary) {
@@ -326,5 +334,52 @@ struct NoAccountsView: View {
         }
         .frame(maxWidth: .infinity)
         .frame(height: 522)
+    }
+}
+
+/// The signature's options under its editor (Figma 356:43451, 356:43685,
+/// 356:43808): General-style rows 4 apart. A switch each for "Add to new
+/// mail", "Add to replies" and "Add to forwards", then "In replies and
+/// forwards" with a pop-up ("After my text", "At the very end"), which is
+/// hidden while neither replies nor forwards are signed. Each change is
+/// stored at once.
+struct SignatureOptionRows: View {
+    /// The window model.
+    let model: AppModel
+    /// The account.
+    let accountID: Int64
+    /// Its stored choices.
+    let choices: SignatureChoices
+
+    /// The rows.
+    var body: some View {
+        SettingsRows {
+            ForEach(DraftKind.allCases, id: \.self) { kind in
+                GeneralRow(title: SignatureText.title(of: kind)) {
+                    RimuToggle(
+                        isOn: Binding(
+                            get: { choices.isOn(kind) },
+                            set: { value in
+                                let id: Int64 = accountID
+                                Task { await model.changeSignatureChoices(of: id) { $0.set(value, for: kind) } }
+                            }
+                        ), label: SignatureText.title(of: kind))
+                }
+            }
+            if choices.showsPosition {
+                GeneralRow(title: SignatureText.positionRow) {
+                    PopUpButton(
+                        title: SignatureText.title(of: choices.position), dotIndex: nil,
+                        isOpen: model.settings.generalMenu?.menu == menu
+                    ) { model.toggleGeneralMenu(menu) }
+                }
+                .popUpMenuAnchor(menu)
+            }
+        }
+    }
+
+    /// The place's pop-up menu for this account.
+    private var menu: GeneralMenu {
+        .signaturePosition(accountID: accountID)
     }
 }

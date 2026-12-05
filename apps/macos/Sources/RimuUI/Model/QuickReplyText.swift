@@ -2,6 +2,16 @@ import Foundation
 
 /// How a quick reply answers: the Figma "Quick reply" mode button's three modes.
 public enum QuickReplyMode: CaseIterable, Sendable {
+    /// The kind of mail the mode writes, for the account's signature choices.
+    public var kind: DraftKind {
+        switch self {
+        case .reply, .replyAll:
+            return .reply
+        case .forward:
+            return .forward
+        }
+    }
+
     /// Reply to the sender.
     case reply
     /// Reply to everyone.
@@ -50,10 +60,10 @@ public enum QuickReplyText {
     ///
     /// - Parameters:
     ///   - original: The core's reply or forward Markdown (empty lines, then the original).
-    ///   - signature: The sending account's signature; may be empty.
+    ///   - signature: What to write for the sending account's signature.
     /// - Returns: The text `ComposeDraft.answering` would start the draft with.
-    public static func tail(original: String, signature: String) -> String {
-        ComposeDraft.withSignature(ComposeDraft.signatureBlock(signature), above: original)
+    public static func tail(original: String, signature: DraftSignature) -> String {
+        ComposeDraft.placing(signature, in: original)
     }
 
     /// The full Markdown for the user's text and a tail.

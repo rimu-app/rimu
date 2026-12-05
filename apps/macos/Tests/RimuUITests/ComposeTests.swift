@@ -154,10 +154,10 @@ final class ComposeTests: XCTestCase {
             accountId: 1, fromAddress: nil, to: ["anna@example.com"], cc: [], bcc: [], subject: "Fwd: Plan",
             markdown: "\n\n", inReplyTo: nil, attachments: [],
             quoted: QuotedOriginal(html: "<p>See the notes.</p>", text: "See the notes."))
-        let draft: ComposeDraft = ComposeDraft.answering(info, signature: " Gleb ")
+        let draft: ComposeDraft = ComposeDraft.answering(info, signature: DraftSignature(text: " Gleb ", position: .afterText))
         XCTAssertEqual(draft.markdown, "\n\n-- \nGleb", "a forward's Markdown is the typing space and the signature")
         XCTAssertEqual(draft.quoted, info.quoted, "the original travels apart from the Markdown")
-        XCTAssertEqual(ComposeDraft.answering(info, signature: "").markdown, "\n\n")
+        XCTAssertEqual(ComposeDraft.answering(info, signature: DraftSignature(text: "", position: .afterText)).markdown, "\n\n")
         XCTAssertEqual(draft.subject, "Fwd: Plan")
     }
 

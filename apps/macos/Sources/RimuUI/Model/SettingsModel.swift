@@ -1,4 +1,5 @@
 import Foundation
+import RimuCore
 import Observation
 
 /// A pane of the Settings window, in sidebar order.
@@ -51,12 +52,24 @@ public enum SettingsPane: CaseIterable, Hashable, Sendable {
     }
 }
 
-/// A pop-up menu of the General pane.
+/// A pop-up menu of a Settings pane: General's two, and the signature's
+/// place in Accounts.
 public enum GeneralMenu: Hashable, Sendable {
     /// "New mail from": the accounts.
     case newMailAccount
     /// "Undo send": Off and the delays.
     case undoSend
+    /// "In replies and forwards": where an account's signature goes.
+    case signaturePosition(accountID: Int64)
+}
+
+/// A change of an account's signature choices that failed: the Danger
+/// banner in that account's details, until a change works.
+public struct SignatureChoicesFailure: Equatable, Sendable {
+    /// The account.
+    public let accountID: Int64
+    /// The choices that could not be stored (Retry stores them).
+    public let choices: SignatureChoices
 }
 
 /// An open General pop-up menu.
@@ -108,8 +121,10 @@ public final class SettingsModel {
     public private(set) var removalFailure: RemovalFailure?
     /// The Add address dialog's fields, while it is open.
     public var addressForm: AddAddressForm?
-    /// The open pop-up menu of the General pane, if any.
+    /// The open pop-up menu of the General or Accounts pane, if any.
     public private(set) var generalMenu: GeneralMenuState?
+    /// The last change of an account's signature choices that failed.
+    public var signatureChoicesFailure: SignatureChoicesFailure?
 
     /// Create the model (Accounts selected).
     public init() {}

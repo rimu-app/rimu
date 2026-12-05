@@ -94,7 +94,9 @@ sync, as HTML with the Markdown source as the plain-text part:
 Add files with `--attach report.pdf`, and images shown inside the text with
 `--inline chart.png` plus `![Chart](cid:chart.png)` in the body. A signature
 set with `rimu account signature you@gmail.com "Best, You"` is appended
-unless `--no-signature` is given. `rimu outbox` lists what is waiting or was refused.
+unless `--no-signature` is given or the account does not sign that kind of
+mail (new mail, or replies with `--reply-to`; the switches are in the app's
+Settings › Accounts). `rimu outbox` lists what is waiting or was refused.
 
 `rimu watch` syncs, then stays connected and fetches new inbox mail as it
 arrives (IMAP IDLE) until Ctrl-C.

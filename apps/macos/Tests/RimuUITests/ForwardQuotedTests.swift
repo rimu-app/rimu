@@ -193,10 +193,10 @@ final class ForwardQuotedTests: XCTestCase {
     /// A forward's tail without a signature is the two typing lines, and a
     /// saved draft still splits back on it.
     func testForwardTailWithoutSignature() {
-        let tail: String = QuickReplyText.tail(original: "\n\n", signature: "")
+        let tail: String = QuickReplyText.tail(original: "\n\n", signature: DraftSignature(text: "", position: .afterText))
         XCTAssertEqual(tail, "\n\n")
         XCTAssertEqual(QuickReplyText.userPart(of: QuickReplyText.join(user: "Hi", tail: tail), tail: tail), "Hi")
-        XCTAssertEqual(QuickReplyText.tail(original: "\n\n", signature: "Gleb"), "\n\n-- \nGleb")
+        XCTAssertEqual(QuickReplyText.tail(original: "\n\n", signature: DraftSignature(text: "Gleb", position: .afterText)), "\n\n-- \nGleb")
     }
 
     // MARK: Service

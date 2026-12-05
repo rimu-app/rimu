@@ -1,63 +1,46 @@
 import SwiftUI
 
-/// The General pane (Figma 241:36549): rows 36 high, 20 apart like every
-/// panel child. "New mail from" (a pop-up of the accounts; only with two or
-/// more), "Undo send" (a pop-up: Off, 5, 10, 20, 30 seconds) and "Show mail
-/// in Spotlight" (a toggle). An open pop-up's menu (Figma 243:32560,
-/// 243:32604) hangs under its row, right edges aligned.
+/// The General pane (Figma 241:36549): rows 36 high, 4 apart
+/// (`SettingsRows`). "New mail from" (a pop-up of the accounts; only with
+/// two or more), "Undo send" (a pop-up: Off, 5, 10, 20, 30 seconds) and
+/// "Show mail in Spotlight" (a toggle). An open pop-up's menu (Figma
+/// 243:32560, 243:32604) hangs under its row, right edges aligned
+/// (`PopUpMenuHost`).
 struct GeneralPane: View {
     /// The window model (the preferences, the accounts, the Spotlight feed).
     let model: AppModel
-    /// Arrows, Return and Esc while a menu is open.
-    @State private var keys: PaletteKeyMonitor = PaletteKeyMonitor()
 
     /// The pane, with the open menu over it.
     var body: some View {
         SettingsPanel(title: SettingsPane.general.title) {
-            if model.showsNewMailAccountRow, let account = model.newMailAccount {
-                GeneralRow(title: "New mail from") {
+            SettingsRows {
+                if model.showsNewMailAccountRow, let account = model.newMailAccount {
+                    GeneralRow(title: "New mail from") {
+                        PopUpButton(
+                            title: AccountText.name(of: account),
+                            dotIndex: model.sidebar.accounts.firstIndex { $0.id == account.id },
+                            isOpen: isOpen(.newMailAccount)
+                        ) { model.toggleGeneralMenu(.newMailAccount) }
+                    }
+                    .popUpMenuAnchor(.newMailAccount)
+                }
+                GeneralRow(title: "Undo send") {
                     PopUpButton(
-                        title: AccountText.name(of: account),
-                        dotIndex: model.sidebar.accounts.firstIndex { $0.id == account.id },
-                        isOpen: isOpen(.newMailAccount)
-                    ) { model.toggleGeneralMenu(.newMailAccount) }
+                        title: GeneralSettings.undoSendTitle(model.general.undoSendSeconds), dotIndex: nil,
+                        isOpen: isOpen(.undoSend)
+                    ) { model.toggleGeneralMenu(.undoSend) }
                 }
-                .anchorPreference(key: GeneralRowBounds.self, value: .bounds) { [.newMailAccount: $0] }
-            }
-            GeneralRow(title: "Undo send") {
-                PopUpButton(
-                    title: GeneralSettings.undoSendTitle(model.general.undoSendSeconds), dotIndex: nil,
-                    isOpen: isOpen(.undoSend)
-                ) { model.toggleGeneralMenu(.undoSend) }
-            }
-            .anchorPreference(key: GeneralRowBounds.self, value: .bounds) { [.undoSend: $0] }
-            GeneralRow(title: "Show mail in Spotlight") {
-                RimuToggle(
-                    isOn: Binding(
-                        get: { model.general.showsMailInSpotlight },
-                        set: { model.setShowsMailInSpotlight($0) }
-                    ), label: "Show mail in Spotlight")
-            }
-        }
-        .overlayPreferenceValue(GeneralRowBounds.self) { bounds in
-            GeometryReader { proxy in
-                if let state = model.settings.generalMenu, let anchor = bounds[state.menu] {
-                    menuLayer(state, row: proxy[anchor])
+                .popUpMenuAnchor(.undoSend)
+                GeneralRow(title: "Show mail in Spotlight") {
+                    RimuToggle(
+                        isOn: Binding(
+                            get: { model.general.showsMailInSpotlight },
+                            set: { model.setShowsMailInSpotlight($0) }
+                        ), label: "Show mail in Spotlight")
                 }
             }
         }
-        .background(WindowReader { keys.window = $0 })
-        .onChange(of: model.settings.generalMenu?.menu, initial: true) { _, menu in
-            if menu == nil {
-                keys.stop()
-            } else {
-                keys.start { key in handle(key) }
-            }
-        }
-        .onDisappear {
-            keys.stop()
-            model.settings.closeGeneralMenu()
-        }
+        .popUpMenuHost(model)
     }
 
     /// Whether a menu is the open one.
@@ -66,59 +49,6 @@ struct GeneralPane: View {
     /// - Returns: `true` while it is open.
     private func isOpen(_ menu: GeneralMenu) -> Bool {
         model.settings.generalMenu?.menu == menu
-    }
-
-    /// The click-outside area and the open menu under its row.
-    ///
-    /// - Parameters:
-    ///   - state: The open menu.
-    ///   - row: Its row's frame in the pane.
-    /// - Returns: The layer.
-    private func menuLayer(_ state: GeneralMenuState, row: CGRect) -> some View {
-        ZStack(alignment: .topLeading) {
-            Color.clear
-                .contentShape(Rectangle())
-                .onTapGesture { model.settings.closeGeneralMenu() }
-            PopUpMenu(
-                rows: model.generalMenuRows(state.menu), highlighted: state.highlighted,
-                onHover: { model.settings.highlightGeneralMenuRow($0) },
-                onChoose: { model.chooseGeneralMenuRow($0) }
-            )
-            .offset(x: row.maxX - PopUpMenu.width, y: row.maxY)
-        }
-    }
-
-    /// Handle a key while a menu is open.
-    ///
-    /// - Parameter key: The key.
-    /// - Returns: `true`: the menu takes every one of these keys.
-    private func handle(_ key: PaletteKey) -> Bool {
-        switch key {
-        case .up:
-            model.moveGeneralMenuHighlight(by: -1)
-        case .down:
-            model.moveGeneralMenuHighlight(by: 1)
-        case .run:
-            model.chooseHighlightedGeneralMenuRow()
-        case .close:
-            model.settings.closeGeneralMenu()
-        }
-        return true
-    }
-}
-
-/// The frames of the General rows that own a pop-up menu.
-struct GeneralRowBounds: PreferenceKey {
-    /// No rows.
-    static let defaultValue: [GeneralMenu: Anchor<CGRect>] = [:]
-
-    /// Collect the rows.
-    ///
-    /// - Parameters:
-    ///   - value: The rows so far.
-    ///   - nextValue: More rows.
-    static func reduce(value: inout [GeneralMenu: Anchor<CGRect>], nextValue: () -> [GeneralMenu: Anchor<CGRect>]) {
-        value.merge(nextValue()) { _, new in new }
     }
 }
 

@@ -4,7 +4,7 @@ import SwiftUI
 
 /// The Notifications pane (Figma 121:9338): "Message previews" and "Unread
 /// count in the dock", a divider, "ACCOUNTS", then one row per account (icon,
-/// name, toggle). When the system does not allow Rimu's notifications, an
+/// name, toggle); the rows of each group are 14 apart (`SettingsRows`). When the system does not allow Rimu's notifications, an
 /// Info banner says so above the rows, with "Open" for System Settings.
 struct NotificationsPane: View {
     /// The banner shown when notifications are off in System Settings.
@@ -28,33 +28,37 @@ struct NotificationsPane: View {
                     }
                 }
             }
-            ToggleRow(title: "Message previews", isOn: $settings.showsPreview)
-            ToggleRow(
-                title: "Unread count in the dock",
-                isOn: Binding(
-                    get: { settings.showsDockBadge },
-                    set: { value in
-                        settings.showsDockBadge = value
-                        model.refreshBadge()
-                    }
-                ))
+            SettingsRows(spacing: 14) {
+                ToggleRow(title: "Message previews", isOn: $settings.showsPreview)
+                ToggleRow(
+                    title: "Unread count in the dock",
+                    isOn: Binding(
+                        get: { settings.showsDockBadge },
+                        set: { value in
+                            settings.showsDockBadge = value
+                            model.refreshBadge()
+                        }
+                    ))
+            }
             SettingsDivider()
             Text("ACCOUNTS")
                 .font(Typography.section)
                 .tracking(Typography.sectionTracking)
                 .foregroundStyle(Palette.textTertiary)
                 .frame(height: 14)
-            ForEach(Array(model.sidebar.accounts.enumerated()), id: \.element.id) { index, account in
-                ToggleRow(
-                    title: AccountText.name(of: account),
-                    dotIndex: index,
-                    isOn: Binding(
-                        get: { settings.notifies(account.id) },
-                        set: { value in
-                            let id: Int64 = account.id
-                            Task { await model.setNotifications(value, for: id) }
-                        }
-                    ))
+            SettingsRows(spacing: 14) {
+                ForEach(Array(model.sidebar.accounts.enumerated()), id: \.element.id) { index, account in
+                    ToggleRow(
+                        title: AccountText.name(of: account),
+                        dotIndex: index,
+                        isOn: Binding(
+                            get: { settings.notifies(account.id) },
+                            set: { value in
+                                let id: Int64 = account.id
+                                Task { await model.setNotifications(value, for: id) }
+                            }
+                        ))
+                }
             }
         }
     }

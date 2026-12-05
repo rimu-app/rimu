@@ -94,6 +94,10 @@ adds its name to the lists in `legacy.rs`, `db.rs`, `drafts.rs`,
 `package.sh`.
 
 - `account`, `mailbox` (name, role, UIDVALIDITY, HIGHESTMODSEQ, sync cursor).
+  An account also keeps its signature and the choices for it
+  (`SignatureOptions`, migration 0023): a switch each for new mail, replies
+  and forwards, and the place in a reply or forward (after the user's text,
+  or at the very end); see "Signatures".
 - `message`: one row per unique message (content hash, Message-ID, thread,
   date, from, subject, preview, size, has-attachment). Row ids are dense
   integers and are the document ids used by both search indexes.
@@ -340,6 +344,31 @@ books and hands out work; the app moves messages into the system's index.
   parks the message as failed; a 4xx reply or a broken connection retries.
 - Every network step has a time limit (30 s to connect and log in, 60 s per
   command, 5 min per transfer). A timeout drops the connection.
+
+## Signatures
+
+One signature per account, in Markdown, with the account's choices
+(`SignatureOptions` in `rimu-store`, `SignatureChoices` on the bridge): which
+kinds of mail get it (`MailKind`: new, reply, forward; all three by default)
+and where it goes in a reply or forward (`SignaturePlacement`: `AfterText`,
+the default, or `AtEnd`).
+
+- The editor writes the signature into the draft's Markdown, as a block of a
+  blank line, the `-- ` line and the signature, so the user sees and can edit
+  it: at the end of a new message; in a reply between the typing space and
+  the quote, or after the quote when placed at the end; in a forward after
+  the user's text. The app does this (`AccountInfo.draftSignature(for:)`,
+  `ComposeDraft.placing`), since it owns the draft's text; the CLI's `send`
+  does the same for new mail and replies.
+- A forward signed at the very end is the one case the editor cannot write:
+  the forwarded original is not part of the Markdown (see "Forwarding"). The
+  core adds that signature when it builds the message
+  (`Core::signature_after_quoted`, `with_signature_after` in `quoted.rs`): in
+  the HTML part after the original and the comment `<!--rimu-signature-->`,
+  in the plain-text part after a blank line and the `-- ` line. A draft whose
+  Markdown already carries the signature block is not signed twice. Taking
+  such a message back from the outbox cuts the signature off again
+  (`split_sent`), so sending it again signs it once.
 
 ## Forwarding
 

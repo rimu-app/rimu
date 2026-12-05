@@ -96,3 +96,24 @@ fn smtp_settings_are_stored() {
     store.set_signature(account, "Best,\nMe").unwrap();
     assert_eq!(store.account(account).unwrap().signature, "Best,\nMe");
 }
+
+#[test]
+fn signature_options_start_as_sign_everything_after_the_text_and_are_stored() {
+    use rimu_store::{MailKind, SignatureOptions, SignaturePlacement};
+    let (_dir, store, account) = fixture();
+    let options = store.account(account).unwrap().signature_options;
+    assert_eq!(options, SignatureOptions::default());
+    assert_eq!(options.placement, SignaturePlacement::AfterText);
+    assert!(MailKind::ALL.into_iter().all(|kind| options.signs(kind)));
+
+    let chosen =
+        SignatureOptions { on_new: true, on_replies: false, on_forwards: true, placement: SignaturePlacement::AtEnd };
+    store.set_signature_options(account, &chosen).unwrap();
+    assert_eq!(store.account(account).unwrap().signature_options, chosen);
+    assert_eq!(store.accounts().unwrap()[0].signature_options, chosen);
+    let signed: Vec<bool> = MailKind::ALL.into_iter().map(|kind| chosen.signs(kind)).collect();
+    assert_eq!(signed, [true, false, true]);
+
+    let missing = rimu_store::AccountId(account.0 + 100);
+    assert!(matches!(store.set_signature_options(missing, &chosen), Err(StoreError::NotFound(_))));
+}

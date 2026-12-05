@@ -18,7 +18,7 @@ use clap::{Parser, Subcommand};
 use rimu_core::{Core, Draft, OutgoingAttachment};
 use rimu_embed::FastEmbedder;
 use rimu_model::Address;
-use rimu_store::{Account, AuthKind, DraftContent, DraftId, Flags, MailboxId, MailboxRole};
+use rimu_store::{Account, AuthKind, DraftContent, DraftId, Flags, MailKind, MailboxId, MailboxRole};
 use rimu_sync::{
     connect_smtp_with, connect_tls, login_with, send_due, sync_account, sync_account_with, watch_mailbox, Credential,
     CredentialSource, ImapServer, OAuthClient, OAuthCredentials, OAuthProvider, SmtpServer, SyncProgress, SyncReport,
@@ -574,8 +574,9 @@ struct NewMail {
 /// Put a message in the outbox.
 ///
 /// Inputs: the core, the sending account's address (first account when
-/// `None`) and the message. The account's signature, if it has one, is
-/// appended after the conventional `-- ` line. Returns an error if the
+/// `None`) and the message. The account's signature, if it has one and the
+/// account signs this kind of mail (new mail, or a reply with `reply_to`),
+/// is appended after the conventional `-- ` line. Returns an error if the
 /// account is unknown or the draft has no recipients.
 fn queue_mail(core: &Core, account: Option<&str>, mail: NewMail) -> anyhow::Result<()> {
     let account = pick_account(core, account)?;
@@ -583,7 +584,8 @@ fn queue_mail(core: &Core, account: Option<&str>, mail: NewMail) -> anyhow::Resu
         Some(body) => body,
         None => std::io::read_to_string(std::io::stdin()).context("could not read the body from standard input")?,
     };
-    if mail.signature && !account.signature.is_empty() {
+    let kind = if mail.reply_to.is_some() { MailKind::Reply } else { MailKind::New };
+    if mail.signature && account.signature_options.signs(kind) && !account.signature.is_empty() {
         markdown = format!("{}\n\n-- \n{}", markdown.trim_end(), account.signature);
     }
     let addresses =

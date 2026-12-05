@@ -2,7 +2,10 @@
 
 use rimu_core::{MessageDetails, SearchRow};
 use rimu_model::Address;
-use rimu_store::{Account, AuthKind, Flags, Mailbox, MailboxRole, MessageSummary, OutboxItem, OutboxState};
+use rimu_store::{
+    Account, AuthKind, Flags, Mailbox, MailboxRole, MessageSummary, OutboxItem, OutboxState, SignatureOptions,
+    SignaturePlacement,
+};
 
 /// An account, as shown in the sidebar and settings.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
@@ -17,6 +20,19 @@ pub struct AccountInfo {
     pub display_name: String,
     /// Signature in Markdown; may be empty.
     pub signature: String,
+    /// Whether new mail gets the signature.
+    #[uniffi(default = true)]
+    pub signature_on_new: bool,
+    /// Whether replies get the signature.
+    #[uniffi(default = true)]
+    pub signature_on_replies: bool,
+    /// Whether forwards get the signature.
+    #[uniffi(default = true)]
+    pub signature_on_forwards: bool,
+    /// Where the signature goes in a reply or forward: false right after
+    /// the user's text, true at the very end, after the quoted or forwarded mail.
+    #[uniffi(default = false)]
+    pub signature_at_end: bool,
     /// True when an IMAP server is configured.
     pub can_sync: bool,
     /// How the account signs in; decides what the Keychain holds for it.
@@ -97,6 +113,43 @@ impl From<AuthMethod> for AuthKind {
     }
 }
 
+/// Where an account's signature goes in a reply or forward.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum SignaturePosition {
+    /// Right after the user's text, above the quoted or forwarded mail.
+    AfterText,
+    /// At the very end, after the quoted or forwarded mail.
+    AtEnd,
+}
+
+/// An account's choices for its signature, as the app sets them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+pub struct SignatureChoices {
+    /// Whether new mail gets the signature.
+    pub on_new: bool,
+    /// Whether replies get it.
+    pub on_replies: bool,
+    /// Whether forwards get it.
+    pub on_forwards: bool,
+    /// Where it goes in a reply or forward.
+    pub position: SignaturePosition,
+}
+
+impl From<SignatureChoices> for SignatureOptions {
+    /// Convert to the store's choices.
+    fn from(choices: SignatureChoices) -> Self {
+        Self {
+            on_new: choices.on_new,
+            on_replies: choices.on_replies,
+            on_forwards: choices.on_forwards,
+            placement: match choices.position {
+                SignaturePosition::AfterText => SignaturePlacement::AfterText,
+                SignaturePosition::AtEnd => SignaturePlacement::AtEnd,
+            },
+        }
+    }
+}
+
 impl From<Account> for AccountInfo {
     /// Convert a store account.
     fn from(a: Account) -> Self {
@@ -106,6 +159,13 @@ impl From<Account> for AccountInfo {
             email: a.email,
             display_name: a.display_name,
             signature: a.signature,
+            signature_on_new: a.signature_options.on_new,
+            signature_on_replies: a.signature_options.on_replies,
+            signature_on_forwards: a.signature_options.on_forwards,
+            signature_at_end: match a.signature_options.placement {
+                SignaturePlacement::AfterText => false,
+                SignaturePlacement::AtEnd => true,
+            },
             // Filled in by `Rimu::accounts`, which reads them from the store.
             addresses: Vec::new(),
             can_sync: a.imap.is_some(),

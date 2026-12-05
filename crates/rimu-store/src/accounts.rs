@@ -4,7 +4,13 @@ use rusqlite::{params, OptionalExtension, Row};
 
 use crate::db::Store;
 use crate::error::{Result, StoreError};
-use crate::types::{Account, AccountId, AuthKind, Mailbox, MailboxId, MailboxRole, SyncCursor};
+use crate::types::{
+    Account, AccountId, AuthKind, Mailbox, MailboxId, MailboxRole, SignatureOptions, SignaturePlacement, SyncCursor,
+};
+
+/// Columns selected for an [`Account`], in the order [`account_from_row`] reads them.
+const ACCOUNT_COLUMNS: &str = "id, email, display_name, imap_host, imap_port, smtp_host, smtp_port, signature, auth, \
+     username, signature_on_new, signature_on_replies, signature_on_forwards, signature_at_end";
 
 /// Columns selected for a [`Mailbox`], in the order [`mailbox_from_row`] reads them.
 const MAILBOX_COLUMNS: &str = "id, account_id, name, role, uidvalidity, uidnext, highestmodseq";
@@ -30,9 +36,7 @@ impl Store {
     /// List all accounts in creation order.
     pub fn accounts(&self) -> Result<Vec<Account>> {
         self.read(|conn| {
-            let mut stmt = conn.prepare(
-                "SELECT id, email, display_name, imap_host, imap_port, smtp_host, smtp_port, signature, auth, username FROM account ORDER BY id",
-            )?;
+            let mut stmt = conn.prepare(&format!("SELECT {ACCOUNT_COLUMNS} FROM account ORDER BY id"))?;
             let rows = stmt.query_map([], account_from_row)?.collect::<rusqlite::Result<Vec<_>>>()?;
             Ok(rows)
         })
@@ -43,13 +47,9 @@ impl Store {
     /// Input: its id. Returns the account or [`StoreError::NotFound`].
     pub fn account(&self, id: AccountId) -> Result<Account> {
         self.read(|conn| {
-            conn.query_row(
-                "SELECT id, email, display_name, imap_host, imap_port, smtp_host, smtp_port, signature, auth, username FROM account WHERE id = ?1",
-                [id.0],
-                account_from_row,
-            )
-            .optional()?
-            .ok_or(StoreError::NotFound("account"))
+            conn.query_row(&format!("SELECT {ACCOUNT_COLUMNS} FROM account WHERE id = ?1"), [id.0], account_from_row)
+                .optional()?
+                .ok_or(StoreError::NotFound("account"))
         })
     }
 
@@ -95,6 +95,28 @@ impl Store {
         self.write(|tx| {
             let changed =
                 tx.execute("UPDATE account SET signature = ?2 WHERE id = ?1", params![account.0, signature])?;
+            if changed == 0 {
+                return Err(StoreError::NotFound("account"));
+            }
+            Ok(())
+        })
+    }
+
+    /// Set which mail gets an account's signature and where it goes.
+    ///
+    /// Inputs: the account and its choices. Returns
+    /// [`StoreError::NotFound`] if the account does not exist.
+    pub fn set_signature_options(&self, account: AccountId, options: &SignatureOptions) -> Result<()> {
+        let at_end = match options.placement {
+            SignaturePlacement::AfterText => false,
+            SignaturePlacement::AtEnd => true,
+        };
+        self.write(|tx| {
+            let changed = tx.execute(
+                "UPDATE account SET signature_on_new = ?2, signature_on_replies = ?3, signature_on_forwards = ?4,
+                 signature_at_end = ?5 WHERE id = ?1",
+                params![account.0, options.on_new, options.on_replies, options.on_forwards, at_end],
+            )?;
             if changed == 0 {
                 return Err(StoreError::NotFound("account"));
             }
@@ -295,8 +317,7 @@ impl Store {
     }
 }
 
-/// Build an [`Account`] from a row of id, email, display name, IMAP host and
-/// port, SMTP host and port, signature.
+/// Build an [`Account`] from a row selected with [`ACCOUNT_COLUMNS`].
 ///
 /// Input: the row. Returns the account.
 fn account_from_row(row: &Row<'_>) -> rusqlite::Result<Account> {
@@ -311,6 +332,12 @@ fn account_from_row(row: &Row<'_>) -> rusqlite::Result<Account> {
         imap: host.zip(port),
         smtp: smtp_host.zip(smtp_port),
         signature: row.get(7)?,
+        signature_options: SignatureOptions {
+            on_new: row.get(10)?,
+            on_replies: row.get(11)?,
+            on_forwards: row.get(12)?,
+            placement: if row.get::<_, bool>(13)? { SignaturePlacement::AtEnd } else { SignaturePlacement::AfterText },
+        },
         // An unknown kind (written by a newer build) falls back to password sign-in.
         auth: AuthKind::parse(&row.get::<_, String>(8)?).unwrap_or_default(),
         username: row.get(9)?,

@@ -30,7 +30,8 @@ extension AppModel {
     /// The rows of a General pop-up menu, in order.
     ///
     /// - Parameter menu: Which menu.
-    /// - Returns: The accounts in sidebar order, or Off and the delays.
+    /// - Returns: The accounts in sidebar order, Off and the delays, or the
+    ///   two places of a signature.
     public func generalMenuRows(_ menu: GeneralMenu) -> [GeneralMenuRow] {
         switch menu {
         case .newMailAccount:
@@ -43,6 +44,11 @@ extension AppModel {
                 GeneralMenuRow(
                     title: GeneralSettings.undoSendTitle(seconds), dotIndex: nil,
                     isCurrent: seconds == general.undoSendSeconds)
+            }
+        case .signaturePosition(let accountID):
+            let current: SignaturePosition? = sidebar.accounts.first { $0.id == accountID }?.signatureChoices.position
+            return SignatureText.positions.map { position in
+                GeneralMenuRow(title: SignatureText.title(of: position), dotIndex: nil, isCurrent: position == current)
             }
         }
     }
@@ -95,6 +101,11 @@ extension AppModel {
         case .undoSend:
             if GeneralSettings.undoSendChoices.indices.contains(index) {
                 general.undoSendSeconds = GeneralSettings.undoSendChoices[index]
+            }
+        case .signaturePosition(let accountID):
+            if SignatureText.positions.indices.contains(index) {
+                let position: SignaturePosition = SignatureText.positions[index]
+                Task { await changeSignatureChoices(of: accountID) { $0.position = position } }
             }
         }
         settings.closeGeneralMenu()

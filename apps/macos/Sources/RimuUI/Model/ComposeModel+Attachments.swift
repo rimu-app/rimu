@@ -157,13 +157,23 @@ extension ComposeModel {
     /// Drop the quoted original from the draft (the forwarded message kept
     /// as HTML): the draft then sends only its own text, and the inline
     /// images that only the original showed leave with it. Images the
-    /// Markdown still references and plain attachments stay. Nothing
-    /// happens when the draft has no quoted original.
+    /// Markdown still references and plain attachments stay. A signature
+    /// the account places at the very end would have been added after the
+    /// original when sending; with the original gone it is written at the
+    /// end of the text instead. Nothing happens when the draft has no quoted
+    /// original.
     public func removeQuotedOriginal() {
         guard draft.quoted != nil else {
             return
         }
-        draft = draft.removingQuoted()
+        var remaining: ComposeDraft = draft.removingQuoted()
+        if let account, account.signs(.forward), account.signatureAtEnd {
+            let block: String = ComposeDraft.signatureBlock(account.signature)
+            if !remaining.markdown.contains(block) {
+                remaining.markdown += block
+            }
+        }
+        draft = remaining
         quotedRendering = nil
         refreshSizeNotice()
     }

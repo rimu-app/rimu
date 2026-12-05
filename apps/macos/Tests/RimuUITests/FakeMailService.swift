@@ -203,6 +203,8 @@ final class FakeMailService: MailService, @unchecked Sendable {
     private(set) var remoteSenderCalls: [(address: String, always: Bool)] = []
     /// `updateAccount` calls, in order.
     private(set) var accountUpdates: [(id: Int64, displayName: String, signature: String)] = []
+    /// `setSignatureOptions` calls, in order.
+    private(set) var signatureOptionUpdates: [(id: Int64, options: SignatureChoices)] = []
     /// Accounts removed with `removeAccount`, in order.
     private(set) var removedAccounts: [Int64] = []
     /// The error `setRemoteSender` throws, if set.
@@ -265,14 +267,19 @@ final class FakeMailService: MailService, @unchecked Sendable {
     ///   - auth: How it signs in.
     ///   - usesLabels: Whether its folders are Gmail labels.
     ///   - username: The login name (the address by default).
+    ///   - signatureOptions: Its signature choices (by default every kind of
+    ///     mail is signed, right after the text).
     func addAccount(
         id: Int64, email: String, canSync: Bool = true, displayName: String = "", signature: String = "",
-        auth: AuthMethod = .password, usesLabels: Bool = false, username: String? = nil
+        auth: AuthMethod = .password, usesLabels: Bool = false, username: String? = nil,
+        signatureOptions: SignatureChoices = SignatureChoices(onNew: true, onReplies: true, onForwards: true, position: .afterText)
     ) {
         locked {
             accountList.append(
                 AccountInfo(
                     id: id, email: email, username: username ?? email, displayName: displayName, signature: signature,
+                    signatureOnNew: signatureOptions.onNew, signatureOnReplies: signatureOptions.onReplies,
+                    signatureOnForwards: signatureOptions.onForwards, signatureAtEnd: signatureOptions.position == .atEnd,
                     canSync: canSync, auth: auth, usesLabels: usesLabels, addresses: []))
         }
     }
@@ -590,6 +597,23 @@ final class FakeMailService: MailService, @unchecked Sendable {
             accountList[index].displayName = displayName
             accountList[index].signature = signature
             accountUpdates.append((accountId, displayName, signature))
+        }
+    }
+
+    /// See `MailService.setSignatureOptions(accountId:options:)`.
+    func setSignatureOptions(accountId: Int64, options: SignatureChoices) throws {
+        try recordThrowing("setSignatureOptions") {
+            if let updateError {
+                throw updateError
+            }
+            guard let index = accountList.firstIndex(where: { $0.id == accountId }) else {
+                throw RimuError.NotFound(message: "no account \(accountId)")
+            }
+            accountList[index].signatureOnNew = options.onNew
+            accountList[index].signatureOnReplies = options.onReplies
+            accountList[index].signatureOnForwards = options.onForwards
+            accountList[index].signatureAtEnd = options.position == .atEnd
+            signatureOptionUpdates.append((accountId, options))
         }
     }
 

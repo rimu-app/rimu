@@ -154,10 +154,71 @@ pub struct Account {
     pub smtp: Option<(String, u16)>,
     /// Signature in Markdown, offered when composing; empty for none.
     pub signature: String,
+    /// Which mail gets the signature, and where it goes.
+    pub signature_options: SignatureOptions,
     /// How the account signs in.
     pub auth: AuthKind,
     /// The name it signs in with when that differs from the address.
     pub username: Option<String>,
+}
+
+/// A kind of mail the user writes, as far as the signature is concerned.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MailKind {
+    /// A new message.
+    New,
+    /// A reply (to the sender or to everyone).
+    Reply,
+    /// A forward.
+    Forward,
+}
+
+impl MailKind {
+    /// Every kind.
+    pub const ALL: [MailKind; 3] = [MailKind::New, MailKind::Reply, MailKind::Forward];
+}
+
+/// Where the signature goes in a reply or forward.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SignaturePlacement {
+    /// Right after the user's text, above the quoted or forwarded mail.
+    #[default]
+    AfterText,
+    /// At the very end, after the quoted or forwarded mail.
+    AtEnd,
+}
+
+/// An account's choices for its signature.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SignatureOptions {
+    /// Whether new mail gets the signature.
+    pub on_new: bool,
+    /// Whether replies get it.
+    pub on_replies: bool,
+    /// Whether forwards get it.
+    pub on_forwards: bool,
+    /// Where it goes in a reply or forward.
+    pub placement: SignaturePlacement,
+}
+
+impl Default for SignatureOptions {
+    /// Every kind of mail is signed, right after the user's text.
+    fn default() -> Self {
+        Self { on_new: true, on_replies: true, on_forwards: true, placement: SignaturePlacement::AfterText }
+    }
+}
+
+impl SignatureOptions {
+    /// Whether a kind of mail gets the signature.
+    ///
+    /// Input: the kind. Returns the matching switch.
+    pub fn signs(&self, kind: MailKind) -> bool {
+        match kind {
+            MailKind::New => self.on_new,
+            MailKind::Reply => self.on_replies,
+            MailKind::Forward => self.on_forwards,
+        }
+    }
 }
 
 impl Account {

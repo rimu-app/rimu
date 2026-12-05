@@ -335,7 +335,11 @@ Settings (`⌘,`, a 900x620 window after the Figma "Settings" frames) has a
 sidebar of panes: General, Accounts (selected first), Shortcuts, Appearance,
 Notifications and Remote content.
 
-- General (Figma 241:36549; rows 36 high, 20 apart, the label left and the
+Consecutive setting rows of a pane sit in a `SettingsRows` group, 4 apart
+(14 for the 26 pt Notifications rows), so one-line rows repeat every 40; the
+pane's other parts (title, dividers, headers) stay 20 apart.
+
+- General (Figma 241:36549; rows 36 high, 4 apart, the label left and the
   control right): "New mail from", a pop-up of the accounts in sidebar order
   (icon and name; the `general.newMailAccount` preference, the first account
   until one is chosen and again when the chosen one is removed; shown only
@@ -351,8 +355,9 @@ Notifications and Remote content.
   open) opens its menu under the row, right edges aligned (Figma 243:32560,
   243:32604: 180 wide, rows 28 high, a check on the current value): arrows
   move, Return or a click chooses, Esc, a click outside or on the button
-  closes. `RIMU_SNAPSHOT_GENERAL_MENU=account` (or `undo`) opens one in a
-  snapshot run.
+  closes (`PopUpMenuHost`, shared with Accounts).
+  `RIMU_SNAPSHOT_GENERAL_MENU=account` (or `undo`) opens one in a snapshot
+  run.
 - Accounts: one row per account (name, "<email> · Gmail · OAuth" /
   "· Gmail · app password" / "· IMAP · app password", and its sync status:
   "Sign-in expired" or "Sync failed" in red, else "Syncing…", "Offline",
@@ -363,7 +368,17 @@ Notifications and Remote content.
   name saves on Return or when the field loses focus, its Signature 0.8 s
   after the last edit (`updateAccount`; the name then shows everywhere); a
   failed save shows "Couldn't save the display name" (or "… the signature")
-  with Retry, keeping the typed text. The address is read-only. "Sign in
+  with Retry, keeping the typed text. Under the signature (Figma 356:43451,
+  356:43685, 356:43808; `SignatureOptionRows`) are its options, rows like
+  General's: the switches "Add to new mail", "Add to replies" and "Add to
+  forwards" (all on at first), then "In replies and forwards" with a pop-up
+  of "After my text" (the default) and "At the very end"; that row is hidden
+  while neither replies nor forwards are signed. Each change is stored at
+  once (`setSignatureOptions`) and applies to drafts started afterwards; a
+  failed change keeps the old choice and shows "Couldn't save the signature"
+  with Retry. `RIMU_SNAPSHOT_GENERAL_MENU=signature` opens the pop-up and
+  `RIMU_SNAPSHOT_SETTINGS_SCROLL=bottom` scrolls the pane to these rows in a
+  snapshot run. The address is read-only. "Sign in
   again" opens the sign-in fix. "Remove account…" asks "Remove <Account>?" over the window
   (Esc or Cancel keep it; Return does nothing); Remove stops live updates,
   deletes the account's local mail in the core (`removeAccount`; the server
@@ -1120,7 +1135,8 @@ From menu (aliases included) under it, at the box's right edge. Then the
 Markdown body (14 on a 22 pt line, 84 pt up to half the pane); the
 attachments (wrapping, with remove); attach, image and discard (trash)
 buttons, "Signature added on send" when the sending account has a
-signature, "Full editor ⌘ O" and "Send ⌘ Enter". The box is a
+signature and adds it to this kind of mail (a reply or a forward; see
+Settings › Accounts), "Full editor ⌘ O" and "Send ⌘ Enter". The box is a
 `ComposeModel` (`QuickReplyModel`): the draft is the user's text followed by
 the tail compose would start a reply with (empty lines, signature, quote),
 so it saves, sends (undo bar "Sending…", delivery, Outbox) and undoes exactly
@@ -1241,17 +1257,24 @@ faint footer); `⌘P` toggles the preview.
 `c` opens a new message from the account of the mailbox you are in (or, in
 a view that spans accounts, the "New mail from" account of Settings ›
 General), starting with the account's signature after a blank line and a
-`-- ` line. Replies and forwards start in the quick reply (above); in a
+`-- ` line. Each account chooses in Settings › Accounts whether new mail,
+replies and forwards get its signature, and where it goes in a reply or
+forward: right after your text (the default) or at the very end
+(`AccountInfo.draftSignature(for:)`, `ComposeDraft.placing`). Replies and
+forwards start in the quick reply (above); in a
 compose window (`⌘O` from it) a reply is the core's reply draft (recipients,
 `Re:` subject, the quoted original) with the cursor above the quote and the
-signature above the quote. A forward is the core's forward draft
+signature above the quote, or under the quote when placed at the end. A forward is the core's forward draft
 (`forwardDraft`: no recipients, `Fwd:` subject, two empty typing lines as
 its Markdown, the original's attachments in the attachment row) with the
 cursor in To. The forwarded original is not part of the Markdown: the draft
 carries it apart as `ComposeDraft.quoted` (`QuotedOriginal`: the HTML sent
 after the user's text, with a "Forwarded message" header, and its plain-text
 counterpart), so an HTML message is forwarded as HTML. It is saved, restored
-and sent with the draft, and the signature follows the user's text. The
+and sent with the draft, and the signature follows the user's text; placed
+at the very end, it is not in the text at all: the core adds it after the
+original when the message is sent (removing the original from the draft
+writes it into the text instead). The
 original's inline images are attachments that the quoted HTML references
 (`"cid:<percent-encoded id>"`, matched as whole attribute values by
 `QuotedInlineImages`): they keep their content ids when saved and sent and
@@ -1314,7 +1337,9 @@ be removed). Each address has its own display name; signatures stay one per
 account. The compose From line shows the sending address; clicking it (with
 more than one address in all) opens the From menu, the draft's account first:
 Up/Down move, Return chooses, Esc closes. Choosing an address of another
-account switches the account and its signature. New mail starts from the
+account switches the account and its signature: an untouched signature is
+replaced by the new account's, in the place and for the kinds of mail the
+new account chose (`ComposeDraft.swappingSignature`). New mail starts from the
 default address of the account in view (the first account in unified views);
 a reply or forward from the address the original was sent to, when it is one
 of yours. The choice is saved with the draft. Mail from any of your addresses

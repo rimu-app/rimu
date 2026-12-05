@@ -43,7 +43,7 @@ extension AppModel {
             return
         }
         let draft: ComposeDraft = QuickReplyModel.committingRecipients(
-            ComposeDraft.answering(info, signature: signature(of: info.accountId)))
+            ComposeDraft.answering(info, signature: signature(of: info.accountId, for: newMode.kind)))
         let model: ComposeModel = makeComposeModel(draft, focus: Self.composeFocus(for: newMode))
         reader.quickReply = QuickReplyModel(
             compose: model, threadID: row.threadId, mode: newMode, targetID: target, newestID: newest,
@@ -335,7 +335,8 @@ extension AppModel {
             fresh = mode == .replyAll ? all : reply
         }
         let original: String? = fresh?.markdown
-        let tail: String = original.map { QuickReplyText.tail(original: $0, signature: signature(of: info.accountId)) } ?? ""
+        let tail: String =
+            original.map { QuickReplyText.tail(original: $0, signature: signature(of: info.accountId, for: mode.kind)) } ?? ""
         let user: String? = original == nil ? nil : QuickReplyText.userPart(of: info.markdown, tail: tail)
         let model: ComposeModel = makeComposeModel(
             QuickReplyModel.committingRecipients(ComposeDraft(info: info)), focus: .body, savedDraftID: draftID)
@@ -343,7 +344,8 @@ extension AppModel {
         if let fresh, user != nil {
             // Untouched means "as a new box would start", not "as it was saved":
             // a draft restored with nothing of the user's is deleted on close.
-            model.initialDraft = Self.savedStart(fresh, signature: signature(of: info.accountId), saved: model.draft)
+            model.initialDraft = Self.savedStart(
+                fresh, signature: signature(of: info.accountId, for: mode.kind), saved: model.draft)
         }
         return QuickReplyModel(
             compose: model, threadID: threadID, mode: mode, targetID: target, newestID: newest,
@@ -357,10 +359,10 @@ extension AppModel {
     ///
     /// - Parameters:
     ///   - fresh: The core's reply or forward draft for the saved mode and message.
-    ///   - signature: The sending account's signature.
+    ///   - signature: What to write for the sending account's signature.
     ///   - saved: The restored draft.
     /// - Returns: The starting draft.
-    static func savedStart(_ fresh: DraftInfo, signature: String, saved: ComposeDraft) -> ComposeDraft {
+    static func savedStart(_ fresh: DraftInfo, signature: DraftSignature, saved: ComposeDraft) -> ComposeDraft {
         let answering: ComposeDraft = ComposeDraft.answering(fresh, signature: signature)
         var start: ComposeDraft = QuickReplyModel.committingRecipients(ComposeDraft(info: answering.info()))
         let files: ([ComposeAttachment]) -> [DraftFile] = { attachments in

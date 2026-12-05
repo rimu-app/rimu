@@ -81,27 +81,30 @@ public struct ComposeDraft: Equatable, Sendable {
         quoted = info.quoted
     }
 
-    /// A new, empty message from an account, starting with its signature.
+    /// A new, empty message from an account, starting with its signature
+    /// when the account signs new mail.
     ///
     /// - Parameter account: The sending account.
     /// - Returns: The draft.
     public static func new(from account: AccountInfo) -> ComposeDraft {
-        ComposeDraft(accountID: account.id, markdown: signatureBlock(account.signature))
+        ComposeDraft(accountID: account.id, markdown: signatureBlock(account.draftSignature(for: .new).text))
     }
 
     /// A reply or forward prepared by the core, with the account's signature
-    /// placed above the quoted or forwarded text.
+    /// in its place.
     ///
     /// The core's text starts with two empty lines (where the user types)
-    /// followed by the original; the signature block goes between them.
+    /// followed by the original; the signature block goes between them, or
+    /// after the original when the account places it at the very end.
     ///
     /// - Parameters:
     ///   - info: The core's reply or forward draft.
-    ///   - signature: The sending account's signature in Markdown; may be empty.
+    ///   - signature: What to write for the sending account's signature
+    ///     (`AccountInfo.draftSignature(for:)`).
     /// - Returns: The draft to open.
-    public static func answering(_ info: DraftInfo, signature: String) -> ComposeDraft {
+    public static func answering(_ info: DraftInfo, signature: DraftSignature) -> ComposeDraft {
         var draft: ComposeDraft = ComposeDraft(info: info)
-        draft.markdown = withSignature(signatureBlock(signature), above: draft.markdown)
+        draft.markdown = placing(signature, in: draft.markdown)
         return draft
     }
 
