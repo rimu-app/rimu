@@ -246,3 +246,17 @@ fn bad_label_targets_are_refused() {
     let foreign = store.upsert_mailbox(other, "INBOX", None).unwrap();
     assert!(matches!(store.enqueue_add_label(inbox, 1, foreign, 0, 0), Err(StoreError::NotFound(_))));
 }
+
+#[test]
+fn a_copy_in_another_mailbox_is_found_all_mail_first() {
+    let (_dir, store, inbox, label) = fixture();
+    let account = store.accounts().unwrap()[0].id;
+    assert_eq!(store.copy_elsewhere(1, inbox).unwrap(), None, "only in the inbox");
+    assert_eq!(store.copy_elsewhere(1, label).unwrap(), Some((inbox, 5)));
+    let all = store.upsert_mailbox(account, "[Gmail]/All Mail", Some(MailboxRole::All)).unwrap();
+    store.link_copy(&Location { mailbox: all, uid: 90, flags: Flags::default(), modseq: None }, 1).unwrap();
+    assert_eq!(store.copy_elsewhere(1, label).unwrap(), Some((all, 90)), "All Mail before the inbox");
+    // A placeholder of a pending label is not a copy the server knows.
+    store.enqueue_add_label(inbox, 1, label, 0, 0).unwrap().unwrap();
+    assert_eq!(store.copy_elsewhere(1, all).unwrap(), Some((inbox, 5)));
+}

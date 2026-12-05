@@ -318,9 +318,10 @@ books and hands out work; the app moves messages into the system's index.
   All Mail alone would save the folder walks too; not done yet.
 - Gmail labels: adding one is `UID COPY` into the label's mailbox (Gmail
   gives the message the label and answers with `COPYUID`). Removing one is
-  `UID STORE -X-GM-LABELS` on the copy in the label's own mailbox, never
-  `\Deleted` plus expunge, which deletes the message for good under some
-  account settings. Servers without `X-GM-EXT-1` refuse a removal and it is
+  `UID STORE -X-GM-LABELS` on a copy of the message in another mailbox (All
+  Mail first): inside the label's own mailbox Gmail answers OK and changes
+  nothing, as checked against a real account. It is never `\Deleted` plus
+  expunge, which deletes the message for good under some account settings. Servers without `X-GM-EXT-1` refuse a removal and it is
   rolled back.
 - A new folder or label is `CREATE` over a short connection of its own
   (`create_mailbox`), with the name written in modified UTF-7 (own code); the

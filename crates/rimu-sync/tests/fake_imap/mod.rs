@@ -130,7 +130,9 @@ async fn serve(socket: TcpStream, mailboxes: Mailboxes, password: &'static str) 
             "OK CAPABILITY done".to_string()
         } else if upper.starts_with("UID STORE ") && upper.contains(" -X-GM-LABELS ") {
             // UID STORE <uid> -X-GM-LABELS ("Label"): Gmail only; the message
-            // leaves the label's mailbox and stays everywhere else.
+            // leaves the label's mailbox and stays everywhere else. As on
+            // Gmail, a mailbox's own label is not among the labels of the
+            // messages seen in it, so taking it off there changes nothing.
             let gmail =
                 mailboxes.lock().unwrap().values().any(|m| m.messages.values().any(|msg| msg.gmail_id.is_some()));
             let mut parts = rest[10..].splitn(3, ' ');
@@ -139,8 +141,10 @@ async fn serve(socket: TcpStream, mailboxes: Mailboxes, password: &'static str) 
             let label = if label == "\\Inbox" { "INBOX".to_string() } else { label };
             let mut state = mailboxes.lock().unwrap();
             let gmail_id = state[selected.as_ref().unwrap()].messages.get(&uid).and_then(|m| m.gmail_id);
+            let own = selected.as_deref() == Some(label.as_str());
             match (gmail, gmail_id, state.get_mut(&label)) {
                 (false, _, _) => "BAD unknown data item X-GM-LABELS".to_string(),
+                (true, Some(_), Some(_)) if own => "OK STORE done".to_string(),
                 (true, Some(id), Some(mailbox)) => {
                     mailbox.messages.retain(|_, m| m.gmail_id != Some(id));
                     "OK STORE done".to_string()

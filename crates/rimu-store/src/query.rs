@@ -240,6 +240,25 @@ impl Store {
         })
     }
 
+    /// A server-confirmed copy of a message outside one mailbox, All Mail first.
+    ///
+    /// Inputs: the message id and the mailbox to leave out. Gmail takes a
+    /// label off a message only through a copy in another mailbox. Returns
+    /// the mailbox and the UID there, or `None` when the message is nowhere else.
+    pub fn copy_elsewhere(&self, doc_id: DocId, not_in: MailboxId) -> Result<Option<(MailboxId, u32)>> {
+        self.read(|conn| {
+            Ok(conn
+                .query_row(
+                    "SELECT mm.mailbox_id, mm.uid FROM mailbox_message mm JOIN mailbox b ON b.id = mm.mailbox_id
+                     WHERE mm.message_id = ?1 AND mm.uid > 0 AND mm.mailbox_id != ?2
+                     ORDER BY b.role IS 'all' DESC, mm.mailbox_id LIMIT 1",
+                    params![doc_id as i64, not_in.0],
+                    |row| Ok((MailboxId(row.get(0)?), row.get(1)?)),
+                )
+                .optional()?)
+        })
+    }
+
     /// The mailboxes that hold a server-confirmed copy of a message.
     ///
     /// Input: the message id. Returns each mailbox id with its role, in no

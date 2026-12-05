@@ -118,15 +118,34 @@ async fn send<S: ImapStream>(
     selected: &mut Option<MailboxId>,
     server: Server,
 ) -> Result<Sent> {
-    if *selected != Some(action.mailbox) {
-        let name = blocking(|| core.store().mailbox(action.mailbox))?.name;
+    // The copy the command is sent for: the one acted on, except that Gmail
+    // takes a label off only through a copy in another mailbox (a mailbox's
+    // own label is not among the labels of the messages seen in it, so a
+    // STORE there answers OK and changes nothing).
+    let (mailbox, uid) = match action.kind {
+        ActionKind::SetFlags { .. } | ActionKind::Move { .. } | ActionKind::AddLabel { .. } => {
+            (action.mailbox, action.uid)
+        }
+        ActionKind::RemoveLabel => {
+            if !server.is_gmail {
+                return Ok(Sent::Rejected("only Gmail has labels to remove".into()));
+            }
+            match blocking(|| core.store().copy_elsewhere(action.doc_id, action.mailbox))? {
+                Some(copy) => copy,
+                None => {
+                    return Ok(Sent::Rejected("the message is in no other mailbox to reach its labels from".into()))
+                }
+            }
+        }
+    };
+    if *selected != Some(mailbox) {
+        let name = blocking(|| core.store().mailbox(mailbox))?.name;
         *selected = None;
         if let Some(reason) = refusal(session.select(&name).await.map(|_| ()))? {
             return Ok(Sent::Rejected(reason));
         }
-        *selected = Some(action.mailbox);
+        *selected = Some(mailbox);
     }
-    let uid = action.uid;
     match action.kind {
         ActionKind::SetFlags { add, remove } => {
             for (sign, flags) in [('+', add), ('-', remove)] {
@@ -167,13 +186,10 @@ async fn send<S: ImapStream>(
             copy_command(session, format!("UID COPY {uid} {label_name}")).await
         }
         ActionKind::RemoveLabel => {
-            if !server.is_gmail {
-                return Ok(Sent::Rejected("only Gmail has labels to remove".into()));
-            }
-            // The copy acted on sits in the label's own mailbox; taking the
-            // label off removes it from there and leaves the message's other
-            // labels (and All Mail) alone. Marking it deleted instead could
-            // delete the message for good, depending on the account's settings.
+            // Taking the label off removes the message from the label's
+            // mailbox and leaves its other labels (and All Mail) alone.
+            // Marking the copy there deleted instead could delete the message
+            // for good, depending on the account's settings.
             let name = blocking(|| core.store().mailbox(action.mailbox))?.name;
             let query = format!("-X-GM-LABELS ({})", gmail_label(&name));
             match refusal(store(session, uid, &query).await)? {
