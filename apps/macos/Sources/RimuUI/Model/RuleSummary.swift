@@ -112,10 +112,11 @@ public enum RuleText {
     /// The actions of the editor's action menu for an account, in order.
     ///
     /// - Parameter usesLabels: Whether the account has labels (Gmail).
-    /// - Returns: Add label and Skip Inbox first for Gmail, Move to folder first otherwise.
+    /// - Returns: Add label first for Gmail, Move to folder first otherwise;
+    ///   Skip Inbox (archiving) and the rest are the same for every account.
     public static func actionKinds(usesLabels: Bool) -> [RuleActionKind] {
-        let common: [RuleActionKind] = [.markRead, .star, .moveToTrash, .markSpam, .dontNotify]
-        return (usesLabels ? [.addLabel, .skipInbox] : [.moveTo]) + common
+        let common: [RuleActionKind] = [.skipInbox, .markRead, .star, .moveToTrash, .markSpam, .dontNotify]
+        return [usesLabels ? .addLabel : .moveTo] + common
     }
 
     /// The caption under "Apply to mail already in the Inbox".

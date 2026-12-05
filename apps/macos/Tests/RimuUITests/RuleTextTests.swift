@@ -112,7 +112,7 @@ final class RuleTextTests: XCTestCase {
             ["Add label", "Skip Inbox", "Mark as read", "Star", "Move to Trash", "Mark as spam", "Don't notify"])
         XCTAssertEqual(
             RuleText.actionKinds(usesLabels: false).map(RuleText.title(of:)),
-            ["Move to folder", "Mark as read", "Star", "Move to Trash", "Mark as spam", "Don't notify"])
+            ["Move to folder", "Skip Inbox", "Mark as read", "Star", "Move to Trash", "Mark as spam", "Don't notify"])
         XCTAssertEqual(
             (RuleText.actionKinds(usesLabels: true) + [.moveTo]).filter(RuleText.takesMailbox), [.addLabel, .moveTo])
     }

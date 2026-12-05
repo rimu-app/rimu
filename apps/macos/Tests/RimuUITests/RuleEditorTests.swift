@@ -218,7 +218,8 @@ final class RuleEditorTests: XCTestCase {
 
         editor.setAccount(2)
         XCTAssertEqual(editor.menuRows(.action(action)).first?.title, "Move to folder")
-        XCTAssertEqual(editor.menuRows(.action(action)).count, 6)
+        XCTAssertEqual(editor.menuRows(.action(action)).count, 7)
+        XCTAssertEqual(editor.menuRows(.action(action)).dropFirst().first?.title, "Skip Inbox")
         XCTAssertEqual(
             editor.menuRows(.mailbox(action)),
             [GeneralMenuRow(title: "Newsletters", dotIndex: nil, isCurrent: false, icon: .folder)])

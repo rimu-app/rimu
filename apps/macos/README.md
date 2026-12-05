@@ -469,7 +469,8 @@ one-line summary and a toggle; under the pointer it also shows "Edit" and
   "is" for From and To or Cc; yes and no for Has attachment (no text field
   then). Actions for a Gmail account (`usesLabels`): Add label, Skip Inbox,
   Mark as read, Star, Move to Trash, Mark as spam, Don't notify; for other
-  accounts Move to folder takes the place of the first two. The label or
+  accounts Move to folder takes the place of Add label (Skip Inbox moves
+  the mail to the account's Archive folder there). The label or
   folder pop-up lists the account's labels or folders in tree order with a
   tag or folder icon and scrolls after 12 rows. Changing the account clears
   the labels and folders chosen in the old one, and "Add label" becomes
