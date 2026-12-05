@@ -597,7 +597,12 @@ snapshots).
   mailboxes and from search. Whole-conversation actions return several action
   ids that are undone together.
 - Message bodies cross the bridge as complete, sanitized HTML documents;
-  inline images and attachments are fetched by id on demand. A forward's
+  inline images and attachments are fetched by id on demand. An inline image
+  is the part whose `Content-ID` is the referenced id (exactly, else
+  ignoring letter case), else the part whose `Content-Location` is; a part
+  not declared as an image whose bytes start with an image signature (PNG,
+  JPEG, GIF, WebP, BMP, TIFF, HEIC, AVIF) is served as that image, since
+  some senders declare inline images as `application/octet-stream`. A forward's
   original crosses as its own document (see "Forwarding").
 - Errors are grouped by what the UI should do: not found, sign-in failed,
   network, invalid request, storage.

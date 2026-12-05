@@ -17,6 +17,10 @@ import WebKit
 /// With `onLinkHover` set, the app's `LinkHoverScript` (an isolated-world
 /// user script; the page's own JavaScript stays off) reports the link under
 /// the pointer or keyboard focus, for the link destination label.
+///
+/// The context menu's "Open Image in New Window" and "Download Image" are
+/// carried out by `imageActions` (see `ImageMenuController`): the image opens
+/// in its default app or is saved to Downloads.
 struct MessageWebView: NSViewRepresentable {
     /// The sanitized HTML document from the core.
     let document: String
@@ -38,13 +42,27 @@ struct MessageWebView: NSViewRepresentable {
     /// (`nil` when there is none); `nil` installs no hover reporting (the
     /// compose preview).
     var onLinkHover: (@MainActor (String?) -> Void)?
+    /// Opens and saves images chosen from the context menu.
+    var imageActions: MessageImageActions = .live
 
-    /// Create the coordinator holding the scheme handler and navigation guard.
+    /// Create the coordinator holding the scheme handler, the navigation
+    /// guard and the image menu, whose choices go to `imageActions` with the
+    /// message then shown.
     ///
     /// - Parameter context: Unused.
     /// - Returns: The coordinator.
     func makeCoordinator() -> Coordinator {
-        Coordinator(schemeHandler: CIDSchemeHandler(loader: loader), navigationGuard: NavigationGuard())
+        let schemeHandler: CIDSchemeHandler = CIDSchemeHandler(loader: loader)
+        let imageMenu: ImageMenuController = ImageMenuController()
+        let loader: CIDSchemeHandler.Loader = self.loader
+        let actions: MessageImageActions = imageActions
+        imageMenu.onImage = { [weak schemeHandler] intent, url in
+            let messageID: UInt64? = schemeHandler?.messageID
+            Task { @MainActor in
+                await actions.perform(intent, url: url, messageID: messageID, loader: loader)
+            }
+        }
+        return Coordinator(schemeHandler: schemeHandler, navigationGuard: NavigationGuard(), imageMenu: imageMenu)
     }
 
     /// Create the web view with the locked-down configuration, pinned to the
@@ -63,6 +81,9 @@ struct MessageWebView: NSViewRepresentable {
         }
         let webView: FittingWebView = FittingWebView(frame: .zero, configuration: configuration)
         webView.navigationDelegate = context.coordinator.navigationGuard
+        let imageMenu: ImageMenuController = context.coordinator.imageMenu
+        webView.uiDelegate = imageMenu
+        webView.onWillOpenMenu = { [weak imageMenu] menu in imageMenu?.adapt(menu) }
         webView.allowsBackForwardNavigationGestures = false
         webView.allowsLinkPreview = false
         Self.makeTransparent(webView)
@@ -125,6 +146,8 @@ struct MessageWebView: NSViewRepresentable {
     static func dismantleNSView(_ webView: FittingWebView, coordinator: Coordinator) {
         webView.stopLoading()
         webView.navigationDelegate = nil
+        webView.uiDelegate = nil
+        webView.onWillOpenMenu = nil
         webView.onSizeChange = nil
         if let linkHover = coordinator.linkHover {
             LinkHoverScript.uninstall(from: webView.configuration.userContentController)
@@ -135,7 +158,7 @@ struct MessageWebView: NSViewRepresentable {
     }
 
     /// A web view that reports width changes, can hand scrolling to its
-    /// parent, and is never a drop target: a message or preview is not
+    /// parent, lets its context menu be adapted, and is never a drop target: a message or preview is not
     /// something to drop on, and in compose a file dropped on the preview
     /// must reach the window, which attaches it.
     final class FittingWebView: WKWebView {
@@ -148,6 +171,18 @@ struct MessageWebView: NSViewRepresentable {
         var onSizeChange: (@MainActor (_ widthChanged: Bool) -> Void)?
         /// Whether scroll-wheel events go to the enclosing scroll view.
         var passesScrollToParent: Bool = false
+        /// Called with the context menu before it shows, to change it in place.
+        var onWillOpenMenu: (@MainActor (NSMenu) -> Void)?
+
+        /// Let the menu be adapted before it shows (called by AppKit).
+        ///
+        /// - Parameters:
+        ///   - menu: WebKit's context menu.
+        ///   - event: The click that opens it.
+        override func willOpenMenu(_ menu: NSMenu, with event: NSEvent) {
+            super.willOpenMenu(menu, with: event)
+            onWillOpenMenu?(menu)
+        }
 
         /// Report size changes.
         ///
@@ -184,6 +219,8 @@ struct MessageWebView: NSViewRepresentable {
         let schemeHandler: CIDSchemeHandler
         /// Applies the navigation policy.
         let navigationGuard: NavigationGuard
+        /// Makes the context menu's image items work; also the UI delegate.
+        let imageMenu: ImageMenuController
         /// Receives content heights.
         var onContentHeight: (@MainActor (CGFloat) -> Void)?
         /// The link hover script's handler, when hover reporting is on.
@@ -204,9 +241,11 @@ struct MessageWebView: NSViewRepresentable {
         /// - Parameters:
         ///   - schemeHandler: The inline image handler.
         ///   - navigationGuard: The navigation delegate.
-        init(schemeHandler: CIDSchemeHandler, navigationGuard: NavigationGuard) {
+        ///   - imageMenu: The context menu controller and UI delegate.
+        init(schemeHandler: CIDSchemeHandler, navigationGuard: NavigationGuard, imageMenu: ImageMenuController) {
             self.schemeHandler = schemeHandler
             self.navigationGuard = navigationGuard
+            self.imageMenu = imageMenu
         }
 
         /// Wire the web view's callbacks to this coordinator.

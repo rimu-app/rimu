@@ -100,17 +100,66 @@ pub fn display_body(raw: &[u8]) -> Option<DisplayBody> {
     Some(DisplayBody::Text(text.join("\n")))
 }
 
-/// Find the part with a given `Content-ID`.
+/// Find the part an inline image reference (`cid:`) names.
 ///
-/// Inputs: the raw message and the content id, with or without angle
-/// brackets. Returns the part's type and bytes, or `None` if no part has that
-/// id.
+/// Inputs: the raw message and the content id from the reference, with or
+/// without angle brackets. The part is, in this order, the one whose
+/// `Content-ID` is exactly the id, the first whose `Content-ID` differs from
+/// it only in letter case (some senders and gateways change the case on one
+/// side), or the first whose `Content-Location` is the id (a few senders
+/// name the part that way and give it no `Content-ID`). Returns the part's
+/// type and bytes, or `None` if no part matches. The type is the declared
+/// one, except that a part declared as something other than an image whose
+/// bytes are an image is reported as that image (see [`sniff_image`]).
 pub fn inline_part(raw: &[u8], content_id: &str) -> Option<InlinePart> {
     let wanted = normalize_message_id(content_id);
     let msg = MessageParser::new().parse(raw)?;
-    let part =
-        msg.parts().find(|part| part.content_id().map(normalize_message_id).as_deref() == Some(wanted.as_str()))?;
-    Some(InlinePart { mime: mime_of(&part), data: part.decoded().into_owned() })
+    let id_of = |part: &mail_parser::MessagePart<'_>| part.content_id().map(normalize_message_id);
+    let part = msg
+        .parts()
+        .find(|part| id_of(part).as_deref() == Some(wanted.as_str()))
+        .or_else(|| msg.parts().find(|part| id_of(part).is_some_and(|id| id.eq_ignore_ascii_case(&wanted))))
+        .or_else(|| msg.parts().find(|part| part.content_location().map(str::trim) == Some(wanted.as_str())))?;
+    let data = part.decoded().into_owned();
+    let declared = mime_of(&part);
+    let mime = if declared.starts_with("image/") {
+        declared
+    } else {
+        sniff_image(&data).map_or(declared, str::to_string)
+    };
+    Some(InlinePart { mime, data })
+}
+
+/// Recognise an image by the signature at the start of its bytes.
+///
+/// Input: the decoded bytes of a part. Some mail programs send an inline
+/// image as `application/octet-stream`; the reader shows only images, so such
+/// a part needs its real type. Only raster formats with a fixed signature are
+/// recognised (PNG, JPEG, GIF, WebP, BMP, TIFF, HEIC and AVIF); text formats
+/// such as SVG are not guessed. Returns the MIME type, or `None` when the
+/// bytes start like none of them.
+pub(crate) fn sniff_image(data: &[u8]) -> Option<&'static str> {
+    if data.starts_with(b"\x89PNG\r\n\x1a\n") {
+        Some("image/png")
+    } else if data.starts_with(b"\xff\xd8\xff") {
+        Some("image/jpeg")
+    } else if data.starts_with(b"GIF87a") || data.starts_with(b"GIF89a") {
+        Some("image/gif")
+    } else if data.len() >= 12 && data.starts_with(b"RIFF") && &data[8..12] == b"WEBP" {
+        Some("image/webp")
+    } else if data.starts_with(b"II*\0") || data.starts_with(b"MM\0*") {
+        Some("image/tiff")
+    } else if data.len() >= 12 && &data[4..8] == b"ftyp" {
+        match &data[8..12] {
+            b"heic" | b"heix" | b"mif1" | b"msf1" => Some("image/heic"),
+            b"avif" | b"avis" => Some("image/avif"),
+            _ => None,
+        }
+    } else if data.len() >= 10 && data.starts_with(b"BM") && data[6..10] == [0, 0, 0, 0] {
+        Some("image/bmp")
+    } else {
+        None
+    }
 }
 
 #[cfg(test)]
@@ -192,5 +241,80 @@ mod tests {
         assert_eq!((part.mime.as_str(), part.data.as_slice()), ("image/png", &[1u8, 2, 3, 4][..]));
         assert_eq!(inline_part(&rich(), "pic1").unwrap().data, vec![1, 2, 3, 4]);
         assert_eq!(inline_part(&rich(), "other"), None);
+    }
+
+    /// A related message whose one inline part has the given headers and base64 body.
+    fn related(part_headers: &str, base64: &str) -> Vec<u8> {
+        format!(
+            "From: a@x\r\nSubject: s\r\nMIME-Version: 1.0\r\n\
+             Content-Type: multipart/related; boundary=\"b\"\r\n\r\n\
+             --b\r\nContent-Type: text/html\r\n\r\n<p>hi</p>\r\n\
+             --b\r\n{part_headers}Content-Transfer-Encoding: base64\r\n\r\n{base64}\r\n--b--\r\n"
+        )
+        .into_bytes()
+    }
+
+    /// A 1 px PNG, base64.
+    const PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+
+    #[test]
+    fn an_image_sent_as_a_generic_file_is_served_as_the_image_it_is() {
+        let raw = related(
+            "Content-Type: application/octet-stream; name=\"image001.png\"\r\nContent-ID: <image001.png@01DB>\r\n",
+            PNG,
+        );
+        assert_eq!(inline_part(&raw, "image001.png@01DB").unwrap().mime, "image/png");
+        // Bytes that are no image keep the declared type, whatever the name says.
+        let fake = related(
+            "Content-Type: application/octet-stream; name=\"image001.png\"\r\nContent-ID: <f@x>\r\n",
+            "PGh0bWw+",
+        );
+        assert_eq!(inline_part(&fake, "f@x").unwrap().mime, "application/octet-stream");
+    }
+
+    #[test]
+    fn image_bytes_are_recognised_by_their_signature() {
+        for (bytes, mime) in [
+            (&b"\x89PNG\r\n\x1a\n...."[..], Some("image/png")),
+            (&b"\xff\xd8\xff\xe0...."[..], Some("image/jpeg")),
+            (&b"GIF89a...."[..], Some("image/gif")),
+            (&b"GIF87a...."[..], Some("image/gif")),
+            (&b"RIFF\x10\0\0\0WEBPVP8 "[..], Some("image/webp")),
+            (&b"BM\x10\0\0\0\0\0\0\0"[..], Some("image/bmp")),
+            (&b"II*\0\x08\0\0\0"[..], Some("image/tiff")),
+            (&b"MM\0*\0\0\0\x08"[..], Some("image/tiff")),
+            (&b"\0\0\0\x18ftypheic\0\0\0\0"[..], Some("image/heic")),
+            (&b"\0\0\0\x1cftypavif\0\0\0\0"[..], Some("image/avif")),
+            (&b"<svg onload=x>"[..], None),
+            (&b"RIFF\x10\0\0\0WAVEfmt "[..], None),
+            (&b""[..], None),
+        ] {
+            assert_eq!(sniff_image(bytes), mime, "{bytes:?}");
+        }
+    }
+
+    #[test]
+    fn a_content_id_matches_whatever_its_letter_case() {
+        let raw = related("Content-Type: image/png\r\nContent-ID: <Image001.PNG@01DB>\r\n", PNG);
+        assert_eq!(inline_part(&raw, "image001.png@01db").unwrap().mime, "image/png");
+    }
+
+    #[test]
+    fn an_exact_content_id_wins_over_one_that_differs_in_case() {
+        let raw = format!(
+            "From: a@x\r\nMIME-Version: 1.0\r\nContent-Type: multipart/related; boundary=\"b\"\r\n\r\n\
+             --b\r\nContent-Type: text/html\r\n\r\n<p>hi</p>\r\n\
+             --b\r\nContent-Type: image/gif\r\nContent-ID: <A>\r\n\r\nGIF89a-upper\r\n\
+             --b\r\nContent-Type: image/gif\r\nContent-ID: <a>\r\n\r\nGIF89a-lower\r\n--b--\r\n"
+        );
+        assert!(inline_part(raw.as_bytes(), "a").unwrap().data.starts_with(b"GIF89a-lower"));
+        assert!(inline_part(raw.as_bytes(), "A").unwrap().data.starts_with(b"GIF89a-upper"));
+    }
+
+    #[test]
+    fn an_image_is_found_by_its_content_location_when_no_content_id_matches() {
+        let raw = related("Content-Type: image/png\r\nContent-Location: image001.png\r\n", PNG);
+        assert_eq!(inline_part(&raw, "image001.png").unwrap().mime, "image/png");
+        assert_eq!(inline_part(&raw, "image002.png"), None);
     }
 }

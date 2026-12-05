@@ -530,7 +530,7 @@ collapsed message from you in its place.
 | `Sources/RimuUI/Settings` | The Settings window: shell (pane sidebar, panel), General, Accounts, Shortcuts, Appearance and Notifications panes, settings rows |
 | `Sources/RimuUI/Onboarding` | The Add Account window: welcome screen, account and server form, checks box |
 | `Sources/RimuUI/Compose` | The compose window: title bar, fields with recipient chips and suggestions, Markdown editor (`NSTextView`, image paste, reference tokens), preview pane, attachment row, bottom bar, Zen view, compose key monitor, window handle |
-| `Sources/RimuUI/Web` | The message web view's security: `rimu-cid` scheme handler, navigation policy and guard, locked-down configuration, link cleaner, the isolated-world link hover script |
+| `Sources/RimuUI/Web` | The message web view's security: `rimu-cid` scheme handler, navigation policy and guard, locked-down configuration, link cleaner, the isolated-world link hover script, the image context menu (`ImageMenuController`, `MessageImageActions`) |
 | `Sources/RimuUI/Design` | Palette (every Figma colour variable, resolved from `ActiveTheme`), avatar colours, typography, the icon set (`Icons/`), the zigzag unread mark, the aurora line, account icons, formatting |
 | `Packaging/` | `Info.plist` and the entitlements of the packaged app, and `Rimu.icon`, the app icon (see [App icon](#app-icon)) |
 | `scripts/` | `icons.json` (the icon geometry read from Figma) and `gen_icons.py`, which writes `Design/Icons/Icon.swift` |
@@ -586,6 +586,21 @@ Content-Security-Policy is unchanged, the page cannot see the script or
 its handler, and the app accepts only a bounded string from that world's
 main frame (tested in a real web view by `LinkHoverWebTests`). The compose
 preview installs no script.
+
+The context menu is WebKit's own, adapted by `ImageMenuController` before it
+shows. On an image, "Open Image in New Window" opens the image in its
+default app (Preview) and "Download Image" saves it to Downloads under a
+name not yet taken (`original.png`, `original 2.png`; `image.png` for an
+inline image), after which the Dock's Downloads stack bounces. The bytes
+come from the message for an inline image, and over the network without
+cookies or cache for a remote one (only shown, and so only in the menu, when
+remote content is allowed); the file's extension comes from the image type,
+files are quarantined, and an SVG is saved but never opened. A failure plays
+the alert sound. WebKit does not say which image was clicked, so both items
+send its own open-image action and take the address it then passes to the
+UI delegate; no window is ever made. Items that cannot work in a message
+are removed: "Open Link in New Window" ("Open Link" opens the browser),
+"Download Linked File", Reload, Back and Forward.
 `RIMU_SNAPSHOT_TRACKERS=1` opens the open message's trackers popover and
 `RIMU_SNAPSHOT_LINK_HOVER=<url>` shows the label for that address after
 the keys; `RIMU_SNAPSHOT_WINDOW_SIZE=1440x900` sizes the main window first.
