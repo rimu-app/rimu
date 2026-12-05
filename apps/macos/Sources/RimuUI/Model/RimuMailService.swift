@@ -7,7 +7,7 @@ import RimuCore
 /// Callers keep these calls off the main thread.
 public final class RimuMailService: MailService {
     /// The bridge object; thread-safe on the Rust side.
-    private let core: Rimu
+    let core: Rimu
 
     /// Wrap an already opened core.
     ///

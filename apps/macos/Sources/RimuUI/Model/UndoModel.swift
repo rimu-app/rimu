@@ -35,6 +35,9 @@ public struct UndoOffer: Equatable, Sendable {
         /// An imported theme was removed (Settings › Appearance); undone by
         /// bringing its file back, and the selection when it was selected.
         case themeRemoved(RemovedTheme)
+        /// A mail rule was removed (Settings › Rules); undone by saving it
+        /// again with the same content at the same place.
+        case ruleRemoved(RemovedRule)
     }
 
     /// Distinguishes offers that look alike, so an old timer never hides a new offer.
@@ -64,7 +67,7 @@ public struct UndoOffer: Equatable, Sendable {
         switch kind {
         case .send:
             return true
-        case .move, .flag, .remoteSender, .senderAddress, .outgoingCancelled, .draftDiscarded, .themeRemoved:
+        case .move, .flag, .remoteSender, .senderAddress, .outgoingCancelled, .draftDiscarded, .themeRemoved, .ruleRemoved:
             return false
         }
     }
@@ -74,7 +77,7 @@ public struct UndoOffer: Equatable, Sendable {
         switch kind {
         case .move(_, let messageID), .flag(_, let messageID):
             return messageID
-        case .send, .remoteSender, .senderAddress, .outgoingCancelled, .draftDiscarded, .themeRemoved:
+        case .send, .remoteSender, .senderAddress, .outgoingCancelled, .draftDiscarded, .themeRemoved, .ruleRemoved:
             return nil
         }
     }
@@ -304,7 +307,7 @@ public final class UndoModel {
                     dismiss()
                 }
                 return draftID
-            case .send, .move, .flag, .remoteSender, .senderAddress, .outgoingCancelled, .draftDiscarded, .themeRemoved:
+            case .send, .move, .flag, .remoteSender, .senderAddress, .outgoingCancelled, .draftDiscarded, .themeRemoved, .ruleRemoved:
                 continue
             }
         }

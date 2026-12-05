@@ -5,7 +5,8 @@ import SwiftUI
 /// icon, the account icon (none for an entry of no account), the text (Body, one line, truncating) and the
 /// result on the right (Caption, text/tertiary). An error's text is
 /// status/danger and its right-hand side is the "Details" link (text/accent),
-/// "Hide" while the details are open, when the row gets bg/hover.
+/// "Hide" while the details are open, when the row gets bg/hover; an error
+/// with a short reason instead of details shows the reason there (text/accent).
 struct ActivityRowView: View {
     /// The entry.
     let entry: ActivityEntry
@@ -76,7 +77,9 @@ struct ActivityRowView: View {
         }
     }
 
-    /// The result, or for an error with details the "Details" / "Hide" link.
+    /// The result, or for an error with details the "Details" / "Hide" link;
+    /// an error without details shows its short reason in text/accent (a
+    /// rule's "Label Finance not found", Figma 370:45431).
     @ViewBuilder
     private var trailing: some View {
         switch entry.status {
@@ -86,6 +89,8 @@ struct ActivityRowView: View {
                     caption(isExpanded ? "Hide" : "Details", color: Palette.textAccent)
                 }
                 .buttonStyle(.plain)
+            } else if let result = entry.result {
+                caption(result, color: Palette.textAccent)
             }
         case .done, .running:
             if let result = entry.result {

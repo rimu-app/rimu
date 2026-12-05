@@ -332,8 +332,8 @@ they stopped.
 ### Settings
 
 Settings (`⌘,`, a 900x620 window after the Figma "Settings" frames) has a
-sidebar of panes: General, Accounts (selected first), Shortcuts, Appearance,
-Notifications and Remote content.
+sidebar of panes: General, Accounts (selected first), Rules, Shortcuts,
+Appearance, Notifications and Remote content.
 
 Consecutive setting rows of a pane sit in a `SettingsRows` group, 4 apart
 (14 for the 26 pt Notifications rows), so one-line rows repeat every 40; the
@@ -394,6 +394,8 @@ pane's other parts (title, dividers, headers) stay 20 apart.
   "Show snippets in the list"
   (off: rows without the snippet line) and "Group by day" (off: no day
   headers) and "Sender avatars" (on by default; see Sender avatars).
+- Rules (Figma "21 · Rules"; see [Rules](#rules) below): the mail rules of
+  every account in one list, and the rule editor.
 - Notifications: "Message previews" (off: "New message from <sender>"
   only), "Unread count in the dock", and on/off per account: the only place
   for these switches. When macOS does not allow Rimu's notifications, a
@@ -429,6 +431,92 @@ the Figma sample senders and filter text in Remote content, in memory only
 (with `RIMU_SNAPSHOT_SETTINGS="remote content"`).
 `RIMU_SNAPSHOT_TRACKER_LIST=failed` marks the tracker list's last check
 failed, in memory, to photograph the danger caption.
+
+### Rules
+
+Settings › Rules (Figma 366:44072; without rules 366:44248) reads "Run on
+new mail in the Inbox while Rimu is open." over one bordered list of every
+account's rules, by account in sidebar order and then in the order they run
+(`rules(accountId: nil)`, read when the pane opens). A row shows the
+account's icon, the rule's name (text/secondary while the rule is off), a
+one-line summary and a toggle; under the pointer it also shows "Edit" and
+"Remove". The last row is "Add rule". There is no reordering.
+
+- The summary (`RuleSummary`) is the conditions, " · ", the actions: "From
+  github.com · Label GitHub, skip Inbox". A condition reads "<Field> <text>"
+  for contains and is, "<Field> not <text>" for doesn't contain, "Has
+  attachment" or "No attachment"; they join with ", " when all must match
+  and " or " when any does, where neighbours on the same field with the
+  same positive test share the field ("Subject receipt or invoice"). Actions
+  join with ", ", the first capitalised: "Label <name>", "skip Inbox", "move
+  to <name>", "mark as read", "star", "move to Trash", "mark as spam",
+  "don't notify". Labels and folders are named as in the Move picker
+  ("Clients / Acme").
+- The toggle switches the rule at once (`setRuleEnabled`). "Remove" deletes
+  it at once and offers undo in the Settings window ("Removed <name>", Undo,
+  `z` or `⌘Z`); undo saves the rule again with the same content and puts it
+  back at its place (`createRule`, then `reorderRules`).
+- "Add rule", "Edit" and a double-click on a row open the rule editor
+  (Figma 367:44177, "Edit rule" 370:45151), a 520 pt dialog over the window:
+  Name, Account (the accounts as in General's "New mail from"), IF with
+  "All match" / "Any matches" and one row per condition (field, test, text,
+  remove), "Add condition", THEN with one row per action (action, its label
+  or folder, remove), "Add action", "Apply to mail already in the Inbox",
+  Cancel and Save. A new rule starts with no name, the "New mail from"
+  account (else the first), "All match", the condition "From contains" and
+  the action "Mark as read". Fields: From, To or Cc, Subject, Body,
+  Attachment name, Has attachment; tests: contains, doesn't contain, and
+  "is" for From and To or Cc; yes and no for Has attachment (no text field
+  then). Actions for a Gmail account (`usesLabels`): Add label, Skip Inbox,
+  Mark as read, Star, Move to Trash, Mark as spam, Don't notify; for other
+  accounts Move to folder takes the place of the first two. The label or
+  folder pop-up lists the account's labels or folders in tree order with a
+  tag or folder icon and scrolls after 12 rows. Changing the account clears
+  the labels and folders chosen in the old one, and "Add label" becomes
+  "Move to folder" (or back) when the kind of account changes. The only
+  condition and the only action have no remove button. Menus hang 4 under
+  their button (over it when there is no room below), follow the arrows and
+  Return, and close on Esc or a click outside. When the dialog is taller
+  than the window, its IF and THEN sections scroll.
+- Save is disabled until the name is not blank, every text condition has
+  text and every label or folder action has a value. Return saves when
+  enabled; Esc and Cancel close without saving. An edited rule keeps its
+  switch and its place; one moved to another account is saved as a new rule
+  of that account (after its other rules) and the old one is deleted. If
+  saving fails the editor stays open and the error toast "Couldn't save the
+  rule" (Retry) shows in the Settings window.
+- "Apply to mail already in the Inbox" is off whenever the editor opens.
+  Under it "<N> conversations" ("1 conversation") is what the conditions
+  match in the account's Inbox now (`countMatchingInInbox`, off the main
+  thread, 300 ms after the account, the mode or a condition last changed;
+  hidden while a condition is incomplete or the count is not known; the last
+  count stays while a new one is on its way). With the switch on, Save
+  stores the rule and then runs it on the Inbox in the background
+  (`applyRuleToInbox`), refreshes the lists, logs the result and delivers
+  what it queued.
+- Activity (Figma 370:45428): each rule that changed mail logs "Ran rule
+  <name>" · "3 messages" for its account, after a sync round
+  (`SyncSummary.rules`), after a live update (`CoreEvent.rulesRan`) and
+  after "apply to Inbox"; a rule skipped because its label or folder is
+  missing logs the error "Couldn't run rule <name>" with "Label <name> not
+  found" or "Folder <name> not found" on the right ("Label not found" when
+  it was deleted and the name is gone). After a live update or "apply to
+  Inbox" in which a rule acted, the app runs a delivery pass for the account
+  at once, since those only queue the rules' actions; a sync round sends
+  them itself.
+- The command palette, the row menu and the shortcuts have nothing for
+  rules.
+
+For snapshot runs with `RIMU_SNAPSHOT_SETTINGS=rules` (all in memory; the
+stored rules are only read): `RIMU_SNAPSHOT_RULE_HOVER=<n>` shows row n
+with its links; `RIMU_SNAPSHOT_RULE_EDITOR=new` opens the editor on a new
+rule, `sample` and `folder` fill it like the Figma frames 367:44177 and
+370:44963, `edit` or `edit:<n>` opens a stored rule;
+`RIMU_SNAPSHOT_RULE_COUNT=<n>` shows a count without counting;
+`RIMU_SNAPSHOT_RULE_MENU=<menu>[:<row>[:<highlighted>]]` opens the
+`account`, `mode`, `field`, `test`, `action` or `mailbox` menu;
+`RIMU_SNAPSHOT_RULE_TOAST=removed` (or `failed`) shows the undo or the
+error toast (see `RulesSnapshotSample`).
 
 `UNUserNotificationCenter` traps in a process without a bundle identifier,
 so under `swift run` notifications are off (a no-op poster); the dock badge

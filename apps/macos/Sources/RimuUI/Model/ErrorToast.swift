@@ -2,7 +2,8 @@ import Foundation
 
 /// An action that failed, shown in the Figma "Error toast" (component
 /// 133:200): the alert icon in status/danger, the message and "Retry". It
-/// stays until Retry works or another toast replaces it.
+/// stays until Retry works or another toast replaces it. It shows in the
+/// window its action was taken in (`showsInSettings`).
 public enum ErrorToast: Equatable, Sendable {
     /// "Always for this sender" or "Stop" could not be stored.
     case ruleNotSaved
@@ -10,11 +11,13 @@ public enum ErrorToast: Equatable, Sendable {
     case forwardNotStarted
     /// A quick reply's draft could not be saved.
     case draftNotSaved
+    /// A mail rule could not be saved (the rule editor in Settings › Rules).
+    case mailRuleNotSaved
 
     /// The message.
     public var message: String {
         switch self {
-        case .ruleNotSaved:
+        case .ruleNotSaved, .mailRuleNotSaved:
             return "Couldn't save the rule"
         case .forwardNotStarted:
             return "Couldn't start forwarding"
@@ -26,8 +29,19 @@ public enum ErrorToast: Equatable, Sendable {
     /// The action's label.
     public var action: String {
         switch self {
-        case .ruleNotSaved, .forwardNotStarted, .draftNotSaved:
+        case .ruleNotSaved, .forwardNotStarted, .draftNotSaved, .mailRuleNotSaved:
             return "Retry"
+        }
+    }
+
+    /// Whether the toast shows in the Settings window (where its action was
+    /// taken) rather than in the main window.
+    public var showsInSettings: Bool {
+        switch self {
+        case .mailRuleNotSaved:
+            return true
+        case .ruleNotSaved, .forwardNotStarted, .draftNotSaved:
+            return false
         }
     }
 }

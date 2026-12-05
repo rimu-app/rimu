@@ -22,6 +22,12 @@ import WebKit
 /// account (with `RIMU_SNAPSHOT_SETTINGS=accounts`).
 /// `RIMU_SNAPSHOT_SETTINGS_SCROLL=bottom` scrolls the Settings pane to its
 /// end before the pictures.
+/// With `RIMU_SNAPSHOT_SETTINGS=rules`, `RIMU_SNAPSHOT_RULE_HOVER=<n>`,
+/// `RIMU_SNAPSHOT_RULE_EDITOR=new` (or `sample`, `folder`, `edit`,
+/// `edit:<n>`), `RIMU_SNAPSHOT_RULE_COUNT=<n>`,
+/// `RIMU_SNAPSHOT_RULE_MENU=<menu>[:<row>[:<highlighted>]]` and
+/// `RIMU_SNAPSHOT_RULE_TOAST=removed` (or `failed`) show the Rules pane's
+/// states, in memory only (see `RulesSnapshotSample`).
 /// `RIMU_SNAPSHOT_SIGNATURE=<text>` sets every account's signature in the
 /// data directory first (use it on a copy only), to show the quick reply's
 /// "Signature added on send".
@@ -155,6 +161,9 @@ public enum DevSnapshot {
             }
             if let name = environment["RIMU_SNAPSHOT_SETTINGS"], let pane = SettingsPane(snapshotName: name) {
                 model?.settings.select(pane)
+                if let model, pane == .rules {
+                    await RulesSnapshotSample.apply(environment: environment, to: model)
+                }
                 if environment["RIMU_SNAPSHOT_REMOVE_DIALOG"] == "1", let first = model?.sidebar.accounts.first {
                     model?.settings.askToRemove(first.id)
                 }

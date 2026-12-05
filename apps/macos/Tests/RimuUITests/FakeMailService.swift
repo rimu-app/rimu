@@ -10,6 +10,8 @@ import RimuUI
 final class FakeMailService: MailService, @unchecked Sendable {
     /// Guards all mutable state.
     private let lock: NSLock = NSLock()
+    /// The mail rules (see `FakeMailService+Rules.swift`).
+    let ruleStore: FakeRuleStore = FakeRuleStore()
 
     /// The accounts.
     private var accountList: [AccountInfo] = []

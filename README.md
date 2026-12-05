@@ -13,8 +13,8 @@ wait on the network. MIT licensed.
 Early. The Rust core covers sync, search, actions and sending; the macOS app
 can read, search and triage mail but cannot compose yet. Mail rules (label,
 archive, move, mark or silence new Inbox mail that matches conditions) run
-in the core during sync; the app has no screen for them yet
-([architecture](docs/architecture.md#rules)).
+in the core during sync and are set up in the app's Settings (see
+[Rules](#rules)).
 
 | Crate | What | State |
 | --- | --- | --- |
@@ -220,6 +220,35 @@ A theme file is UTF-8 JSON, at most 64 KB:
 
 Export writes every token of each set, so the file imports back to the same
 theme.
+
+## Rules
+
+A rule files new mail for you: "when a message arriving in the Inbox
+matches these conditions, do these actions". Rules are made in Settings ›
+Rules, each for one account, and can be switched off without removing them.
+
+- Rules run only while Rimu is open, on mail as it arrives in the Inbox
+  (within seconds over the live connection, otherwise at the next sync).
+  Mail that arrived while Rimu was closed is handled when Rimu next syncs,
+  if it is still in the Inbox; mail already in the Inbox when a rule is made
+  is left alone unless you switch on "Apply to mail already in the Inbox"
+  when saving the rule.
+- Conditions look at From, To or Cc, Subject, Body, Attachment name
+  ("contains" or "doesn't contain" a text, ignoring case; From and To or Cc
+  can also be exactly an address with "is") or at whether the message has an
+  attachment. A rule needs all of its conditions to match, or any one.
+- Actions: add a label and skip the Inbox (Gmail), move to a folder (other
+  accounts), mark as read, star, move to Trash, mark as spam, and "don't
+  notify" (the message arrives without a notification). They are carried
+  out like your own actions, so they reach the server and other devices.
+- When several rules match a message, all of them run in the order of the
+  list; if more than one would move the message, the first one wins.
+- Window › Show Activity lists what the rules did ("Ran rule GitHub · 3
+  messages") and a rule that could not run because its label or folder is
+  gone.
+
+How rules are stored and run is in
+[docs/architecture.md](docs/architecture.md#rules).
 
 ## Trackers and links
 

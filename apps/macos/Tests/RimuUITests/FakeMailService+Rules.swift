@@ -1,0 +1,259 @@
+import Foundation
+import RimuCore
+import RimuUI
+
+/// The mail rules of the in-memory `MailService`: stored rules with the
+/// core's positions, scripted counts and runs, and a record of the calls.
+final class FakeRuleStore: @unchecked Sendable {
+    /// Guards all mutable state.
+    private let lock: NSLock = NSLock()
+    /// The stored rules.
+    private var stored: [RuleInfo] = []
+    /// The next rule id.
+    private var nextID: Int64 = 1
+    /// The error `createRule` and `updateRule` throw, if set.
+    private var saveError: Error?
+    /// What `countMatchingInInbox` returns.
+    private var count: UInt32 = 0
+    /// What `applyRuleToInbox` returns, by rule id.
+    private var runs: [Int64: [RuleRun]] = [:]
+    /// The error `applyRuleToInbox` throws, if set.
+    private var applyError: Error?
+    /// The drafts passed to `countMatchingInInbox`, in order.
+    private var counted: [RuleDraftInfo] = []
+    /// The rules passed to `applyRuleToInbox`, in order.
+    private var applied: [Int64] = []
+    /// How many calls ran on the main thread.
+    private var mainThread: Int = 0
+
+    /// Run work under the lock, noting a call made on the main thread.
+    ///
+    /// - Parameter body: The work.
+    /// - Returns: What it returned.
+    /// - Throws: What it threw.
+    private func call<T>(_ body: () throws -> T) rethrows -> T {
+        try lock.withLock {
+            if Thread.isMainThread {
+                mainThread += 1
+            }
+            return try body()
+        }
+    }
+
+    /// The stored rules, by account and position.
+    var all: [RuleInfo] {
+        lock.withLock { sorted(stored) }
+    }
+
+    /// The drafts counted so far.
+    var countedDrafts: [RuleDraftInfo] {
+        lock.withLock { counted }
+    }
+
+    /// The rules applied to the Inbox so far.
+    var appliedRules: [Int64] {
+        lock.withLock { applied }
+    }
+
+    /// How many calls ran on the main thread.
+    var mainThreadCalls: Int {
+        lock.withLock { mainThread }
+    }
+
+    /// Make saving a rule fail (or work again).
+    ///
+    /// - Parameter error: The error, or `nil`.
+    func failSave(with error: Error?) {
+        lock.withLock { saveError = error }
+    }
+
+    /// Make "apply to Inbox" fail (or work again).
+    ///
+    /// - Parameter error: The error, or `nil`.
+    func failApply(with error: Error?) {
+        lock.withLock { applyError = error }
+    }
+
+    /// Set what the count returns.
+    ///
+    /// - Parameter count: The conversations.
+    func setCount(_ count: UInt32) {
+        lock.withLock { self.count = count }
+    }
+
+    /// Set what applying a rule returns.
+    ///
+    /// - Parameters:
+    ///   - runs: The report.
+    ///   - ruleID: The rule.
+    func setRuns(_ runs: [RuleRun], for ruleID: Int64) {
+        lock.withLock { self.runs[ruleID] = runs }
+    }
+
+    /// Rules by account, then position.
+    ///
+    /// - Parameter rules: The rules.
+    /// - Returns: Them in the core's order.
+    private func sorted(_ rules: [RuleInfo]) -> [RuleInfo] {
+        rules.sorted { $0.accountId != $1.accountId ? $0.accountId < $1.accountId : $0.position < $1.position }
+    }
+
+    /// See `RulesService.rules(accountId:)`.
+    ///
+    /// - Returns: The rules in running order.
+    func rules(accountId: Int64?) -> [RuleInfo] {
+        call { sorted(stored.filter { accountId == nil || $0.accountId == accountId }) }
+    }
+
+    /// See `RulesService.createRule(draft:)`.
+    ///
+    /// - Returns: The new id.
+    func create(_ draft: RuleDraftInfo) throws -> Int64 {
+        try call {
+            if let saveError {
+                throw saveError
+            }
+            let id: Int64 = nextID
+            nextID += 1
+            let last: Int64 = stored.filter { $0.accountId == draft.accountId }.map(\.position).max() ?? 0
+            stored.append(
+                RuleInfo(
+                    id: id, accountId: draft.accountId, name: draft.name, enabled: draft.enabled, mode: draft.mode,
+                    position: last + 1, conditions: draft.conditions, actions: draft.actions))
+            return id
+        }
+    }
+
+    /// See `RulesService.updateRule(ruleId:draft:)`.
+    func update(_ ruleID: Int64, _ draft: RuleDraftInfo) throws {
+        try call {
+            if let saveError {
+                throw saveError
+            }
+            guard let index = stored.firstIndex(where: { $0.id == ruleID }) else {
+                throw RuleError.NotFound(message: "rule")
+            }
+            guard stored[index].accountId == draft.accountId else {
+                throw RuleError.Invalid(problem: .accountChanged, message: "a rule cannot be moved to another account")
+            }
+            stored[index].name = draft.name
+            stored[index].enabled = draft.enabled
+            stored[index].mode = draft.mode
+            stored[index].conditions = draft.conditions
+            stored[index].actions = draft.actions
+        }
+    }
+
+    /// See `RulesService.deleteRule(ruleId:)`.
+    ///
+    /// - Returns: Whether it existed.
+    func delete(_ ruleID: Int64) -> Bool {
+        call {
+            let before: Int = stored.count
+            stored.removeAll { $0.id == ruleID }
+            return stored.count < before
+        }
+    }
+
+    /// See `RulesService.setRuleEnabled(ruleId:enabled:)`.
+    func setEnabled(_ ruleID: Int64, _ enabled: Bool) throws {
+        try call {
+            guard let index = stored.firstIndex(where: { $0.id == ruleID }) else {
+                throw RimuError.NotFound(message: "rule")
+            }
+            stored[index].enabled = enabled
+        }
+    }
+
+    /// See `RulesService.reorderRules(accountId:order:)`.
+    func reorder(_ accountID: Int64, _ order: [Int64]) throws {
+        try call {
+            let current: [Int64] = sorted(stored.filter { $0.accountId == accountID }).map(\.id)
+            guard order.allSatisfy(current.contains) else {
+                throw RimuError.NotFound(message: "rule")
+            }
+            let wanted: [Int64] = order + current.filter { !order.contains($0) }
+            for (place, id) in wanted.enumerated() {
+                if let index = stored.firstIndex(where: { $0.id == id }) {
+                    stored[index].position = Int64(place + 1)
+                }
+            }
+        }
+    }
+
+    /// See `RulesService.countMatchingInInbox(draft:)`.
+    ///
+    /// - Returns: The scripted count.
+    func countMatching(_ draft: RuleDraftInfo) -> UInt32 {
+        call {
+            counted.append(draft)
+            return count
+        }
+    }
+
+    /// See `RulesService.applyRuleToInbox(ruleId:)`.
+    ///
+    /// - Returns: The scripted report.
+    func apply(_ ruleID: Int64) throws -> [RuleRun] {
+        try call {
+            if let applyError {
+                throw applyError
+            }
+            applied.append(ruleID)
+            return runs[ruleID] ?? []
+        }
+    }
+}
+
+/// The mail rules of the fake: each call goes to its `ruleStore`.
+extension FakeMailService {
+    /// See `RulesService.rules(accountId:)`.
+    ///
+    /// - Returns: The rules in running order.
+    func rules(accountId: Int64?) throws -> [RuleInfo] {
+        ruleStore.rules(accountId: accountId)
+    }
+
+    /// See `RulesService.createRule(draft:)`.
+    ///
+    /// - Returns: The new id.
+    func createRule(draft: RuleDraftInfo) throws -> Int64 {
+        try ruleStore.create(draft)
+    }
+
+    /// See `RulesService.updateRule(ruleId:draft:)`.
+    func updateRule(ruleId: Int64, draft: RuleDraftInfo) throws {
+        try ruleStore.update(ruleId, draft)
+    }
+
+    /// See `RulesService.deleteRule(ruleId:)`.
+    ///
+    /// - Returns: Whether it existed.
+    func deleteRule(ruleId: Int64) throws -> Bool {
+        ruleStore.delete(ruleId)
+    }
+
+    /// See `RulesService.setRuleEnabled(ruleId:enabled:)`.
+    func setRuleEnabled(ruleId: Int64, enabled: Bool) throws {
+        try ruleStore.setEnabled(ruleId, enabled)
+    }
+
+    /// See `RulesService.reorderRules(accountId:order:)`.
+    func reorderRules(accountId: Int64, order: [Int64]) throws {
+        try ruleStore.reorder(accountId, order)
+    }
+
+    /// See `RulesService.countMatchingInInbox(draft:)`.
+    ///
+    /// - Returns: The scripted count.
+    func countMatchingInInbox(draft: RuleDraftInfo) throws -> UInt32 {
+        ruleStore.countMatching(draft)
+    }
+
+    /// See `RulesService.applyRuleToInbox(ruleId:)`.
+    ///
+    /// - Returns: The scripted report.
+    func applyRuleToInbox(ruleId: Int64) throws -> [RuleRun] {
+        try ruleStore.apply(ruleId)
+    }
+}

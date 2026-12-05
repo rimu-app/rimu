@@ -213,6 +213,9 @@ extension AppModel {
             closeDetached(tab)
         }
         await sidebar.load()
+        // The account's rules went with it.
+        cancelRuleEditor()
+        await rules.load()
         settings.validate(accounts: sidebar.accounts.map(\.id))
         if sidebar.sections.isEmpty {
             sidebar.select(nil)

@@ -15,7 +15,8 @@ extension AppModel {
         sidebar.accounts.first { $0.id == accountID }.map(AccountText.name(of:))
     }
 
-    /// Log one account's sync call: sends, the sync, indexing, or the failure.
+    /// Log one account's sync call: sends, the sync, indexing, or the failure,
+    /// then what the account's rules did with the new mail.
     /// Refused sends take the outbox's error texts as their details.
     ///
     /// - Parameter report: What the call did.
@@ -40,6 +41,10 @@ extension AppModel {
             now: Date())
         for entry in entries {
             activity.record(entry)
+        }
+        if case .synced(let summary) = report.outcome {
+            // A round sends what its rules queued by itself; only the lines are left to write.
+            logRuleRuns(summary.rules, accountID: report.accountID)
         }
     }
 
@@ -69,6 +74,9 @@ extension AppModel {
             return
         case .syncProgress:
             // Progress shows in the RUNNING section; it is not a finished event.
+            return
+        case .rulesRan:
+            // Logged where the queued actions are delivered (`rulesRan(_:accountID:refreshes:)`).
             return
         }
     }

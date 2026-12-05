@@ -77,8 +77,11 @@ struct GeneralRow<Control: View>: View {
 
 /// A pop-up button (Figma 243:32540): 30 high with its 1 pt border/strong,
 /// radius 6, bg/surface (bg/selected while its menu is open), padding 10
-/// left and 8 right inside the border, 6 apart: an optional account icon, the
-/// value (Body, text/primary) and a 12 pt chevron-down.
+/// left and 8 right inside the border, 6 apart: an optional account icon or
+/// 14 pt icon, the value (Body, text/primary) and a 12 pt chevron-down. In
+/// the rule editor (Figma 367:44274) it can fill the width it is given, the
+/// value then filling the space before the chevron, and the Account field's
+/// is 32 high like the text field beside it.
 struct PopUpButton: View {
     /// The current value's label.
     let title: String
@@ -86,27 +89,38 @@ struct PopUpButton: View {
     let dotIndex: Int?
     /// Whether its menu is open.
     let isOpen: Bool
+    /// A 14 pt icon before the value (a rule's label or folder), if any.
+    var icon: Icon? = nil
+    /// Whether the button fills the width it is given (else it hugs its value).
+    var fillsWidth: Bool = false
+    /// The button's height.
+    var height: CGFloat = 30
     /// Opens or closes the menu.
     let action: () -> Void
 
-    /// Dot, value, chevron.
+    /// Dot or icon, value, chevron.
     var body: some View {
         Button(action: action) {
             HStack(spacing: 6) {
                 if let dotIndex {
                     AccountIconView(index: dotIndex)
                 }
+                if let icon {
+                    IconView(icon, size: 14, color: Palette.textSecondary)
+                        .frame(width: 14, height: 14)
+                }
                 Text(title)
                     .font(Typography.body)
                     .foregroundStyle(Palette.textPrimary)
                     .lineLimit(1)
+                    .frame(maxWidth: fillsWidth ? .infinity : nil, alignment: .leading)
                     .frame(height: 18)
                 IconView(.chevronDown, size: 12, color: Palette.textSecondary)
                     .frame(width: 12, height: 12)
             }
             .padding(.leading, 11)
             .padding(.trailing, 9)
-            .frame(height: 30)
+            .frame(height: height)
             .background(isOpen ? Palette.selected : Palette.surface, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Palette.borderStrong, lineWidth: 1))
             .contentShape(Rectangle())
@@ -119,24 +133,70 @@ struct PopUpButton: View {
 
 /// A pop-up menu (Figma 243:32589): 180 wide, bg/elevated, a 1 pt
 /// border/subtle, radius 8, the Popover shadow, padding 4 inside the border;
-/// rows 28 high, radius 5, padding 5/8, 6 apart: an optional account icon,
-/// the label (Body, text/primary) and a 14 pt check on the current value;
-/// bg/hover on the highlighted row.
+/// rows 28 high, radius 5, padding 5/8, 6 apart: an optional account icon
+/// or 14 pt icon, the label (Body, text/primary) and a 14 pt check on the
+/// current value; bg/hover on the highlighted row. The rule editor's menus
+/// (Figma 367:44483, 370:44928) have their own widths, and its list of
+/// labels or folders scrolls after `maxVisibleRows` rows.
 struct PopUpMenu: View {
-    /// The menu's width.
+    /// The usual width of a menu.
     static let width: CGFloat = 180
+    /// The height of a row.
+    static let rowHeight: CGFloat = 28
+    /// The padding around the rows, the 1 pt border included.
+    static let inset: CGFloat = 5
 
     /// The rows.
     let rows: [GeneralMenuRow]
     /// The highlighted row.
     let highlighted: Int
+    /// The menu's width.
+    var width: CGFloat = PopUpMenu.width
+    /// The most rows shown at once; more scroll. `nil` shows every row.
+    var maxVisibleRows: Int? = nil
     /// The pointer moved over a row.
     let onHover: (Int) -> Void
     /// A row was clicked.
     let onChoose: (Int) -> Void
 
+    /// The height of a menu.
+    ///
+    /// - Parameters:
+    ///   - rowCount: How many rows it has.
+    ///   - maxVisibleRows: The most rows shown at once, if limited.
+    /// - Returns: The card's height, border and padding included.
+    static func height(rowCount: Int, maxVisibleRows: Int?) -> CGFloat {
+        CGFloat(min(rowCount, maxVisibleRows ?? rowCount)) * rowHeight + 2 * inset
+    }
+
     /// The menu card.
     var body: some View {
+        Group {
+            if let maxVisibleRows, rows.count > maxVisibleRows {
+                ScrollViewReader { proxy in
+                    ScrollView(.vertical) {
+                        rowList
+                    }
+                    .frame(height: CGFloat(maxVisibleRows) * Self.rowHeight)
+                    .onChange(of: highlighted, initial: true) { _, index in
+                        proxy.scrollTo(index)
+                    }
+                }
+            } else {
+                rowList
+            }
+        }
+        .padding(Self.inset)
+        .frame(width: width)
+        .background(Palette.elevated, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Palette.borderSubtle, lineWidth: 1))
+        .compositingGroup()
+        .popoverShadow()
+        .accessibilityElement(children: .contain)
+    }
+
+    /// The rows in a column.
+    private var rowList: some View {
         VStack(spacing: 0) {
             ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
                 Button {
@@ -145,6 +205,10 @@ struct PopUpMenu: View {
                     HStack(spacing: 6) {
                         if let dotIndex = row.dotIndex {
                             AccountIconView(index: dotIndex)
+                        }
+                        if let icon = row.icon {
+                            IconView(icon, size: 14, color: Palette.textSecondary)
+                                .frame(width: 14, height: 14)
                         }
                         Text(row.title)
                             .font(Typography.body)
@@ -157,7 +221,7 @@ struct PopUpMenu: View {
                         }
                     }
                     .padding(.horizontal, 8)
-                    .frame(height: 28)
+                    .frame(height: Self.rowHeight)
                     .background(
                         index == highlighted ? Palette.hover : Color.clear,
                         in: RoundedRectangle(cornerRadius: 5, style: .continuous))
@@ -170,14 +234,8 @@ struct PopUpMenu: View {
                     }
                 }
                 .accessibilityAddTraits(row.isCurrent ? [.isSelected] : [])
+                .id(index)
             }
         }
-        .padding(5)
-        .frame(width: Self.width)
-        .background(Palette.elevated, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Palette.borderSubtle, lineWidth: 1))
-        .compositingGroup()
-        .popoverShadow()
-        .accessibilityElement(children: .contain)
     }
 }

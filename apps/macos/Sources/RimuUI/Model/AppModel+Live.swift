@@ -31,7 +31,8 @@ extension AppModel {
 
     /// React to a core event: record push state; on new or changed mail,
     /// refresh the list, counts and open conversation in place; on a
-    /// reconnect, continue a paused sync.
+    /// reconnect, continue a paused sync; after the rules ran on live mail,
+    /// log what they did and deliver what they queued.
     ///
     /// - Parameter event: The event.
     public func handle(_ event: CoreEvent) async {
@@ -49,6 +50,9 @@ extension AppModel {
             // Progress never notifies: a first sync of a big mailbox must stay silent.
             sync.progress.record(accountID: accountID, mailbox: mailbox, done: done, total: total)
             await throttledRefresh()
+        case .rulesRan(let accountID, let runs):
+            // The lists were read again for the `mailChanged` before it.
+            await rulesRan(runs, accountID: accountID, refreshes: false)
         case .pushDisconnected, .pushLoginFailed:
             return
         }
@@ -76,7 +80,7 @@ extension AppModel {
                 return true
             }
             return false
-        case .syncProgress, .pushDisconnected, .pushLoginFailed:
+        case .syncProgress, .pushDisconnected, .pushLoginFailed, .rulesRan:
             return false
         }
     }

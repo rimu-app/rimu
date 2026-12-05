@@ -90,6 +90,8 @@ public final class AppModel {
     @ObservationIgnored public let spotlight: SpotlightCoordinator
     /// The senders whose remote content always loads (Settings › Remote content).
     public let remoteSenders: RemoteSendersModel
+    /// The mail rules (Settings › Rules) and the open rule editor.
+    public let rules: RulesModel
     /// The dock badge.
     @ObservationIgnored public let badge: BadgeController
     /// New-mail notifications.
@@ -255,6 +257,7 @@ public final class AppModel {
         self.general = general
         self.spotlight = SpotlightCoordinator(service: service, index: environment.systemSearch, settings: general)
         self.remoteSenders = RemoteSendersModel(service: service)
+        self.rules = RulesModel(service: service)
         self.badge = BadgeController(dock: environment.dock)
         self.suggestionDebounce = suggestionDebounce
         self.autosaveDelay = autosaveDelay
@@ -1022,6 +1025,8 @@ public final class AppModel {
             await restoreDiscardedDraft(draftID)
         case .themeRemoved(let removed):
             restoreTheme(removed)
+        case .ruleRemoved(let removed):
+            await restoreRule(removed)
         }
     }
 

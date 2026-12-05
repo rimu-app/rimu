@@ -5,14 +5,15 @@ import SwiftUI
 /// border/subtle, the Popover shadow; the icon its offer has (see
 /// `UndoToastStyle`), the message (Body), "Undo" (Body Medium, text/accent)
 /// and the "z" keycap. A failed action shows the "Error toast" instead
-/// (main window). Both sit bottom centre, 28 from the bottom edge. A short
+/// (in the window the action was taken in). Both sit bottom centre, 28 from the bottom edge. A short
 /// notice uses the older bar.
 struct UndoBar: View {
     /// Which window shows the bar.
     enum Place {
         /// The main window: offers taken there, and notices.
         case mainWindow
-        /// The Settings window: offers taken there (a removed sender rule).
+        /// The Settings window: offers taken there (a removed sender rule or
+        /// mail rule) and a rule that could not be saved.
         case settings
     }
 
@@ -24,7 +25,7 @@ struct UndoBar: View {
     /// The undo offer if there is one for this window, else the notice (main window only).
     var body: some View {
         Group {
-            if place == .mainWindow, let failure = model.errorToast {
+            if let failure = model.errorToast, errorBelongsHere(failure) {
                 errorToast(failure)
             } else if let offer = model.undo.offer, belongsHere(offer) {
                 toast(offer)
@@ -59,6 +60,19 @@ struct UndoBar: View {
             return !UndoToastStyle.showsInSettings(offer)
         case .settings:
             return UndoToastStyle.showsInSettings(offer)
+        }
+    }
+
+    /// Whether an error toast shows in this window.
+    ///
+    /// - Parameter failure: What failed.
+    /// - Returns: `true` when the failed action was taken here.
+    private func errorBelongsHere(_ failure: ErrorToast) -> Bool {
+        switch place {
+        case .mainWindow:
+            return !failure.showsInSettings
+        case .settings:
+            return failure.showsInSettings
         }
     }
 

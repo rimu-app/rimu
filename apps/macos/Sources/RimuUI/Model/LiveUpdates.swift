@@ -158,7 +158,7 @@ public final class PushCoordinator {
         case .pushLoginFailed(let accountId, _):
             states[accountId] = .loginFailed
             running.remove(accountId)
-        case .syncProgress:
+        case .syncProgress, .rulesRan:
             return
         }
     }

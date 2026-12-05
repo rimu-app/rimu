@@ -1,0 +1,238 @@
+import Foundation
+import RimuCore
+
+/// Settings › Rules: the list, the rule editor, and what the rules did
+/// (Activity lines, delivering what they queued).
+extension AppModel {
+    // MARK: The list
+
+    /// The accounts as the rule editor needs them, in sidebar order: name,
+    /// kind, and labels or folders with their "Parent / Child" names.
+    var ruleEditorAccounts: [RuleEditorAccount] {
+        sidebar.sections.map { section in
+            RuleEditorAccount(
+                id: section.account.id, name: AccountText.name(of: section.account),
+                usesLabels: section.account.usesLabels, mailboxes: MovePicker.labels(in: section))
+        }
+    }
+
+    /// The rows of Settings › Rules: every account's rules, by account in
+    /// sidebar order, then by position, each with its summary line.
+    public var ruleRows: [RuleListRow] {
+        var names: [Int64: String] = [:]
+        for account in ruleEditorAccounts {
+            for mailbox in account.mailboxes {
+                names[mailbox.mailboxID] = mailbox.title
+            }
+        }
+        return rules.rows(accountOrder: sidebar.accounts.map(\.id)) { names[$0] }
+    }
+
+    /// Switch a rule on or off at once (its row's toggle). A failure shows
+    /// as a notice and the list is read again.
+    ///
+    /// - Parameters:
+    ///   - ruleID: The rule.
+    ///   - enabled: The new state.
+    public func setRuleEnabled(_ ruleID: Int64, enabled: Bool) async {
+        let service: MailService = self.service
+        if let index = rules.rules.firstIndex(where: { $0.id == ruleID }) {
+            // Shown at once; the list is read again below either way.
+            rules.rules[index].enabled = enabled
+        }
+        do {
+            try await Background.run { try service.setRuleEnabled(ruleId: ruleID, enabled: enabled) }
+        } catch {
+            notice = "Could not change the rule: \(ErrorText.describe(error))"
+        }
+        await rules.load()
+    }
+
+    /// Remove a rule at once (its row's "Remove") and offer undo with the
+    /// toast "Removed <name>". A failure shows as a notice.
+    ///
+    /// - Parameter ruleID: The rule.
+    public func removeRule(_ ruleID: Int64) async {
+        guard let rule = rules.rules.first(where: { $0.id == ruleID }) else {
+            return
+        }
+        let order: [Int64] = rules.rules.filter { $0.accountId == rule.accountId }
+            .sorted { $0.position < $1.position }
+            .map(\.id)
+        let service: MailService = self.service
+        do {
+            _ = try await Background.run { try service.deleteRule(ruleId: ruleID) }
+        } catch {
+            notice = "Could not remove the rule: \(ErrorText.describe(error))"
+            return
+        }
+        await rules.load()
+        undo.present(
+            UndoOffer(
+                kind: .ruleRemoved(RemovedRule(rule: rule, order: order)), label: RuleText.removed(rule.name),
+                accountID: rule.accountId))
+    }
+
+    /// Undo a removal: save the rule again with the same content and put it
+    /// back at its place among its account's rules. A failure shows as a notice.
+    ///
+    /// - Parameter removed: The removed rule.
+    func restoreRule(_ removed: RemovedRule) async {
+        let rule: RuleInfo = removed.rule
+        let draft: RuleDraftInfo = RuleDraftInfo(
+            accountId: rule.accountId, name: rule.name, enabled: rule.enabled, mode: rule.mode,
+            conditions: rule.conditions, actions: rule.actions)
+        let service: MailService = self.service
+        do {
+            try await Background.run {
+                let id: Int64 = try service.createRule(draft: draft)
+                // Rules added since keep their places after the ones named here.
+                let known: Set<Int64> = Set(try service.rules(accountId: rule.accountId).map(\.id))
+                let order: [Int64] = removed.order.map { $0 == rule.id ? id : $0 }.filter(known.contains)
+                try service.reorderRules(accountId: rule.accountId, order: order)
+            }
+        } catch {
+            notice = "Could not bring the rule back: \(ErrorText.describe(error))"
+        }
+        await rules.load()
+    }
+
+    // MARK: The editor
+
+    /// Counts the Inbox conversations a draft matches, off the main thread.
+    private var ruleCounter: @Sendable (RuleDraftInfo) async -> UInt32? {
+        let service: MailService = self.service
+        return { draft in try? await Background.run { try service.countMatchingInInbox(draft: draft) } }
+    }
+
+    /// Open the editor on a new rule ("Add rule"), for the account new mail
+    /// is written from. Does nothing without accounts.
+    public func beginAddRule() {
+        let accounts: [RuleEditorAccount] = ruleEditorAccounts
+        guard let accountID = newMailAccount?.id ?? accounts.first?.id else {
+            return
+        }
+        rules.editor?.stopCounting()
+        rules.editor = RuleEditorModel(accounts: accounts, accountID: accountID, counter: ruleCounter)
+    }
+
+    /// Open the editor on a stored rule ("Edit", a double-click on its row).
+    ///
+    /// - Parameter ruleID: The rule.
+    public func beginEditRule(_ ruleID: Int64) {
+        guard let rule = rules.rules.first(where: { $0.id == ruleID }) else {
+            return
+        }
+        rules.editor?.stopCounting()
+        rules.editor = RuleEditorModel(editing: rule, accounts: ruleEditorAccounts, counter: ruleCounter)
+    }
+
+    /// Close the editor without saving (Cancel, Esc).
+    public func cancelRuleEditor() {
+        rules.editor?.stopCounting()
+        rules.editor = nil
+    }
+
+    /// Save the editor's rule (Save, Return) and close the editor; with
+    /// "Apply to mail already in the Inbox" on, the saved rule then runs on
+    /// the Inbox in the background. A failure keeps the editor open and
+    /// shows the error toast "Couldn't save the rule", whose Retry saves again.
+    public func saveRuleEditor() async {
+        guard let editor = rules.editor, editor.canSave else {
+            return
+        }
+        let draft: RuleDraftInfo = editor.draft
+        let (ruleID, originalAccountID): (Int64?, Int64?) = (editor.ruleID, editor.originalAccountID)
+        let service: MailService = self.service
+        editor.isSaving = true
+        let saved: Int64
+        do {
+            saved = try await Background.run {
+                guard let ruleID else {
+                    return try service.createRule(draft: draft)
+                }
+                if originalAccountID == draft.accountId {
+                    try service.updateRule(ruleId: ruleID, draft: draft)
+                    return ruleID
+                }
+                // A rule cannot change accounts: it is saved as a new rule
+                // of the other account (after that account's rules) and the old one goes.
+                let created: Int64 = try service.createRule(draft: draft)
+                _ = try service.deleteRule(ruleId: ruleID)
+                return created
+            }
+        } catch {
+            editor.isSaving = false
+            showErrorToast(.mailRuleNotSaved) { [weak self] in
+                await self?.saveRuleEditor()
+            }
+            return
+        }
+        editor.isSaving = false
+        let applies: Bool = editor.appliesToInbox
+        editor.stopCounting()
+        if rules.editor === editor {
+            rules.editor = nil
+        }
+        await rules.load()
+        if applies {
+            Task { await self.applyRuleToInbox(saved, name: draft.name, accountID: draft.accountId) }
+        }
+    }
+
+    // MARK: Running
+
+    /// Run a rule on everything in its account's Inbox, off the main
+    /// thread; then show the result, log it in Activity and send what the
+    /// rule queued to the server.
+    ///
+    /// - Parameters:
+    ///   - ruleID: The rule.
+    ///   - name: Its name (for the log when the run fails).
+    ///   - accountID: Its account.
+    func applyRuleToInbox(_ ruleID: Int64, name: String, accountID: Int64) async {
+        let service: MailService = self.service
+        do {
+            let runs: [RuleRun] = try await Background.run { try service.applyRuleToInbox(ruleId: ruleID) }
+            await rulesRan(runs, accountID: accountID, refreshes: true)
+        } catch {
+            activity.record(
+                ActivityEvents.ruleRunFailed(
+                    name: name, message: ErrorText.describe(error), accountID: accountID,
+                    accountName: accountName(accountID) ?? "", now: Date()))
+        }
+    }
+
+    /// After an account's rules ran outside a sync round (a live update, or
+    /// "apply to mail already in the Inbox"): log what they did and, when a
+    /// rule changed mail, deliver the queued actions now, since nothing else
+    /// sends them before the next round.
+    ///
+    /// - Parameters:
+    ///   - runs: What each rule did.
+    ///   - accountID: The account.
+    ///   - refreshes: Whether to read the lists again first (a live update has done so already).
+    func rulesRan(_ runs: [RuleRun], accountID: Int64, refreshes: Bool) async {
+        let acted: Bool = runs.contains { $0.acted > 0 }
+        if refreshes && acted {
+            await refreshLive()
+        }
+        logRuleRuns(runs, accountID: accountID)
+        if acted {
+            delivery.deliver(accountID)
+        }
+    }
+
+    /// Write the Activity lines of a run of an account's rules.
+    ///
+    /// - Parameters:
+    ///   - runs: What each rule did.
+    ///   - accountID: The account.
+    func logRuleRuns(_ runs: [RuleRun], accountID: Int64) {
+        for entry in ActivityEvents.ruleRuns(
+            runs, accountID: accountID, accountName: accountName(accountID) ?? "", now: Date())
+        {
+            activity.record(entry)
+        }
+    }
+}

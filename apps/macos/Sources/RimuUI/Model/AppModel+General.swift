@@ -9,6 +9,8 @@ public struct GeneralMenuRow: Equatable, Sendable {
     public let dotIndex: Int?
     /// Whether it is the current value (it carries the check).
     public let isCurrent: Bool
+    /// A 14 pt icon before the label (a rule's label or folder); `nil` for a row without one.
+    public var icon: Icon? = nil
 }
 
 /// Settings › General: the account for new mail, the undo-send delay and

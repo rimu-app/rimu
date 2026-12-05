@@ -31,9 +31,6 @@ public struct SettingsView: View {
                     pane(model)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 }
-                .overlay(alignment: .bottom) {
-                    UndoBar(model: model, place: .settings)
-                }
                 .modifier(SettingsUndoKey(model: model))
                 .overlay {
                     if let form = model.settings.addressForm {
@@ -48,6 +45,15 @@ public struct SettingsView: View {
                             onRemove: { confirmRemoval(model) }
                         )
                     }
+                }
+                .overlay {
+                    if let editor = model.rules.editor {
+                        RuleEditorDialog(model: model, editor: editor)
+                    }
+                }
+                // Above the dialogs: a rule that could not be saved keeps its editor open.
+                .overlay(alignment: .bottom) {
+                    UndoBar(model: model, place: .settings)
                 }
             } else {
                 EmptyStateView(icon: .settings, title: "Settings are available once mail is open")
@@ -89,6 +95,8 @@ public struct SettingsView: View {
             GeneralPane(model: model)
         case .accounts:
             AccountsPane(model: model)
+        case .rules:
+            RulesPane(model: model, rules: model.rules)
         case .shortcuts:
             ShortcutsPane()
         case .appearance:
