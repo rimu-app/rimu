@@ -189,7 +189,8 @@ pub struct MailboxInfo {
     pub id: i64,
     /// Owning account.
     pub account_id: i64,
-    /// Full server-side name.
+    /// Full name as people read it: the server's name with its modified
+    /// UTF-7 decoded ("Счета/2026").
     pub name: String,
     /// Special purpose.
     pub kind: MailboxKind,
@@ -202,7 +203,14 @@ pub struct MailboxInfo {
 impl MailboxInfo {
     /// Combine a store mailbox with its counts.
     pub(crate) fn new(m: Mailbox, total: u32, unread: u32) -> Self {
-        Self { id: m.id.0, account_id: m.account.0, name: m.name, kind: MailboxKind::from_role(m.role), total, unread }
+        Self {
+            id: m.id.0,
+            account_id: m.account.0,
+            name: rimu_store::decode_mailbox_name(&m.name),
+            kind: MailboxKind::from_role(m.role),
+            total,
+            unread,
+        }
     }
 }
 

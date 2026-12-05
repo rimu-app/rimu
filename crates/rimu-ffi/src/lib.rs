@@ -1153,7 +1153,7 @@ impl Rimu {
             if let Some(target) = target {
                 target.on_event(CoreEvent::SyncProgress {
                     account_id,
-                    mailbox: progress.mailbox.clone(),
+                    mailbox: rimu_store::decode_mailbox_name(&progress.mailbox),
                     done: progress.done,
                     total: progress.total,
                 });
@@ -1410,6 +1410,21 @@ fn draft_info(draft: rimu_core::Draft) -> DraftInfo {
 mod tests {
     use super::*;
     use rimu_store::Location;
+
+    /// Mailbox names reach the app readable, not in the server's modified UTF-7.
+    #[test]
+    fn mailbox_names_are_decoded_for_the_app() {
+        let dir = tempfile::tempdir().unwrap();
+        let rimu = Rimu::open(dir.path().to_string_lossy().into_owned(), false).unwrap();
+        let store = rimu.core.store();
+        let account = store.add_account("me@example.com", "Me").unwrap();
+        store.upsert_mailbox(account, "INBOX", Some(MailboxRole::Inbox)).unwrap();
+        store.upsert_mailbox(account, "&BCEERwQ1BEIEMA-/2026", None).unwrap();
+        store.upsert_mailbox(account, "R&-D", None).unwrap();
+        let mut names: Vec<String> = rimu.mailboxes(account.0).unwrap().into_iter().map(|m| m.name).collect();
+        names.sort();
+        assert_eq!(names, vec!["INBOX", "R&D", "Счета/2026"]);
+    }
 
     /// The real embedding model, end to end: opening does not load it, a
     /// search without vectors does not either, background steps embed the

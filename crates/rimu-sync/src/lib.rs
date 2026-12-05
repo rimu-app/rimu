@@ -28,7 +28,7 @@ pub use credential::{with_credential, Credential, CredentialSource};
 pub use drafts::{sync_drafts, DraftsReport};
 pub use error::{Result, SyncError};
 pub use hosting::mail_hosted_by_google;
-pub use mailboxes::{create_mailbox, create_mailbox_on, encode_mailbox_name};
+pub use mailboxes::{create_mailbox, create_mailbox_on};
 pub use oauth::{sign_in, OAuthClient, OAuthCredentials, OAuthProvider, OAuthTokens};
 pub use push::{push_inbox, PushEvent};
 pub use run::{deliver_account, run_account, run_account_with, DeliveryReport, RunReport};

@@ -225,7 +225,8 @@ impl Store {
     ///
     /// Input: the text of an `in:` search filter. A mailbox matches when its
     /// role name equals the fragment or its name contains it, both ignoring
-    /// case. Returns the matching mailbox ids.
+    /// case. The name is tried as people read it ("Счета") and as the server
+    /// lists it (modified UTF-7). Returns the matching mailbox ids.
     pub fn mailboxes_matching(&self, fragment: &str) -> Result<Vec<MailboxId>> {
         let needle = fragment.to_lowercase();
         self.read(|conn| {
@@ -238,7 +239,9 @@ impl Store {
             Ok(rows
                 .into_iter()
                 .filter(|(_, name, role)| {
-                    role.as_deref() == Some(needle.as_str()) || name.to_lowercase().contains(&needle)
+                    role.as_deref() == Some(needle.as_str())
+                        || name.to_lowercase().contains(&needle)
+                        || crate::mailbox_name::decode_mailbox_name(name).to_lowercase().contains(&needle)
                 })
                 .map(|(id, _, _)| MailboxId(id))
                 .collect())

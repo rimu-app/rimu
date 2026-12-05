@@ -326,6 +326,10 @@ books and hands out work; the app moves messages into the system's index.
 - A new folder or label is `CREATE` over a short connection of its own
   (`create_mailbox`), with the name written in modified UTF-7 (own code); the
   store gets the mailbox at once so a move or label can follow.
+- Mailbox names stay in the store as the server lists them (modified UTF-7),
+  so commands send them back unchanged. The bridge decodes them for the app
+  ("Счета", not `&BCEERwQ1BEIEMA-`), and `in:` matches the decoded name as
+  well as the listed one (`rimu_store::decode_mailbox_name`).
 - Threads come from `X-GM-THRID` when present, otherwise from
   `References` / `In-Reply-To` (own code).
 - Sending goes through the outbox with an undo delay chosen by the caller

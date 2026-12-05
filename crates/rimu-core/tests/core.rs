@@ -389,6 +389,23 @@ fn thread_actions_cover_every_message_of_the_conversation_in_that_mailbox() {
 }
 
 #[test]
+fn in_finds_a_mailbox_by_its_readable_name() {
+    let (_dir, core, inbox, ..) = fixture();
+    let account = core.store().mailbox(inbox).unwrap().account;
+    // "Счета" and "R&D" as a server lists them.
+    let bills = core.store().upsert_mailbox(account, "&BCEERwQ1BEIEMA-", None).unwrap();
+    let research = core.store().upsert_mailbox(account, "R&-D", None).unwrap();
+    core.ingest(&at(bills, 1, Flags::default()), &raw("u1@x", "a@x.io", "Electricity", "bill")).unwrap();
+    core.ingest(&at(research, 1, Flags::default()), &raw("u2@x", "a@x.io", "Prototype", "notes")).unwrap();
+    while core.index_pending(10).unwrap() > 0 {}
+
+    assert_eq!(subjects(&core, "in:Счета"), vec!["Electricity"]);
+    assert_eq!(subjects(&core, "in:счет"), vec!["Electricity"], "a fragment, ignoring case");
+    assert_eq!(subjects(&core, "in:R&D"), vec!["Prototype"]);
+    assert_eq!(subjects(&core, "in:\"&BCEERwQ1BEIEMA-\""), vec!["Electricity"], "the wire name still works");
+}
+
+#[test]
 fn a_conversation_takes_and_loses_labels_without_leaving_its_mailbox() {
     let (_dir, core, inbox, ..) = fixture();
     let first = core.ingest(&at(inbox, 80, Flags::default()), &raw("l1@x", "a@x.io", "Labels", "one")).unwrap();
