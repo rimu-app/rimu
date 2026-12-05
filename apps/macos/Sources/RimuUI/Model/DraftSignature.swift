@@ -192,6 +192,10 @@ public enum SignatureText {
     /// The places a signature can go, in menu order.
     public static let positions: [SignaturePosition] = [.afterText, .atEnd]
 
+    /// The note where a signature will be added when the message is sent
+    /// (the quick reply's actions row; under a forward's original in compose).
+    public static let addedOnSend: String = "Signature added on send"
+
     /// The label of the "In replies and forwards" row.
     public static let positionRow: String = "In replies and forwards"
 
@@ -259,5 +263,21 @@ extension SignatureChoices {
     /// Whether the place matters: replies or forwards are signed.
     public var showsPosition: Bool {
         onReplies || onForwards
+    }
+}
+
+extension ComposeModel {
+    /// Whether the compose window shows "Signature added on send" under the
+    /// forwarded original (Figma 362:44009): the core will add the sending
+    /// account's signature after the original when the message is sent. That
+    /// is when the draft carries a quoted original, the account signs
+    /// forwards and places its signature at the very end, and the text does
+    /// not already hold the signature (the core does not sign twice).
+    public var showsSignatureNote: Bool {
+        guard draft.quoted != nil, let account, account.signs(.forward), account.signatureAtEnd else {
+            return false
+        }
+        let written: String = "-- \n" + account.signature.trimmingCharacters(in: .whitespacesAndNewlines)
+        return !draft.markdown.replacingOccurrences(of: "\r\n", with: "\n").contains(written)
     }
 }

@@ -124,7 +124,9 @@ struct ComposeWindow: View {
     /// source fills the width. A draft with a quoted original has the
     /// "Forwarded original" card under the text in the source pane (12
     /// below the editor, 16 above the pane's bottom edge); the editor keeps
-    /// at least half of the space.
+    /// at least half of the space. Under the card, 12 below it, "Signature
+    /// added on send" shows when the core will add the signature there
+    /// (`ComposeModel.showsSignatureNote`).
     private var editorSplit: some View {
         GeometryReader { geometry in
             editorPanes(height: geometry.size.height)
@@ -165,7 +167,12 @@ struct ComposeWindow: View {
                     model.setMarkdown($0)
                 }
                 if hasOriginal {
-                    ComposeForwardedOriginal(model: model, maxHeight: ComposeForwardedOriginal.maxHeight(inPane: height))
+                    ComposeForwardedOriginal(
+                        model: model,
+                        maxHeight: ComposeForwardedOriginal.maxHeight(inPane: height, withNote: model.showsSignatureNote))
+                    if model.showsSignatureNote {
+                        ComposeSignatureNote()
+                    }
                 }
             }
             .overlay(alignment: .trailing) {

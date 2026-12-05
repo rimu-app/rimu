@@ -1274,7 +1274,12 @@ counterpart), so an HTML message is forwarded as HTML. It is saved, restored
 and sent with the draft, and the signature follows the user's text; placed
 at the very end, it is not in the text at all: the core adds it after the
 original when the message is sent (removing the original from the draft
-writes it into the text instead). The
+writes it into the text instead). The compose window then shows "Signature
+added on send" 12 under the "Forwarded original" card (Figma 362:44009, dark
+362:44065; `ComposeSignatureNote`, `ComposeModel.showsSignatureNote`), as
+the quick reply does in its actions row;
+`RIMU_SNAPSHOT_COMPOSE_FORWARD=signed` shows it in a snapshot run (it sets
+the sending account's signature choices, so use a copy of the data). The
 original's inline images are attachments that the quoted HTML references
 (`"cid:<percent-encoded id>"`, matched as whole attribute values by
 `QuotedInlineImages`): they keep their content ids when saved and sent and

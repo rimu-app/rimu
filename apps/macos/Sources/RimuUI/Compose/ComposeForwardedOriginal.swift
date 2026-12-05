@@ -24,11 +24,15 @@ struct ComposeForwardedOriginal: View {
     /// The most height the card may take in a source pane: the editor
     /// keeps at least half of the space the two share.
     ///
-    /// - Parameter paneHeight: The Markdown source pane's height.
+    /// - Parameters:
+    ///   - paneHeight: The Markdown source pane's height.
+    ///   - withNote: Whether "Signature added on send" shows under the card.
     /// - Returns: The card's height limit.
-    static func maxHeight(inPane paneHeight: CGFloat) -> CGFloat {
-        // Pane padding 20 above and 16 below, the 14 pt header and two 12 pt gaps.
-        max(0, (paneHeight - 20 - 14 - 12 - 12 - 16) / 2)
+    static func maxHeight(inPane paneHeight: CGFloat, withNote: Bool = false) -> CGFloat {
+        // Pane padding 20 above and 16 below, the 14 pt header and two 12 pt
+        // gaps; the note is 14 high after another 12 pt gap.
+        let note: CGFloat = withNote ? ComposeSignatureNote.height + 12 : 0
+        return max(0, (paneHeight - 20 - 14 - 12 - 12 - 16 - note) / 2)
     }
 
     /// The card, once the original is rendered.
@@ -84,5 +88,25 @@ private struct ScrollingOriginal: View {
                 drawsCard: false, onHeight: { contentHeight = $0 })
         }
         .frame(height: min(contentHeight, maxHeight))
+    }
+}
+
+/// "Signature added on send" (Figma 362:44064, dark 362:44120): Caption,
+/// text/tertiary, 14 high. In the compose window it sits 12 under the
+/// "Forwarded original" card, where the core adds the signature of an
+/// account that signs forwards at the very end; the quick reply shows the
+/// same note in its actions row.
+struct ComposeSignatureNote: View {
+    /// The note's height.
+    static let height: CGFloat = 14
+
+    /// The note.
+    var body: some View {
+        Text(SignatureText.addedOnSend)
+            .font(Typography.caption)
+            .tracking(Typography.captionTracking)
+            .foregroundStyle(Palette.textTertiary)
+            .lineLimit(1)
+            .frame(height: Self.height)
     }
 }

@@ -48,9 +48,21 @@ enum ForwardSnapshotSample {
     /// frame's subject and text, one PDF attached) and its original
     /// rendered as light-only HTML, so the card is on paper in a dark appearance.
     ///
-    /// - Parameter model: The window model.
-    static func openCompose(in model: AppModel) async {
+    /// - Parameters:
+    ///   - model: The window model.
+    ///   - signedAtEnd: Whether to show the Figma "Compose, forward signed at
+    ///     the end" frame instead: the sending account is first set, in the
+    ///     data directory (use a copy), to sign forwards at the very end, and
+    ///     the text has no signature, so "Signature added on send" shows.
+    static func openCompose(in model: AppModel, signedAtEnd: Bool = false) async {
         let before: Set<UUID> = Set(model.compose.models.keys)
+        if signedAtEnd, let account = model.composeAccount {
+            _ = await model.updateAccount(account.id, displayName: account.displayName, signature: "Gleb")
+            await model.changeSignatureChoices(of: account.id) { choices in
+                choices.onForwards = true
+                choices.position = .atEnd
+            }
+        }
         model.composeNew()
         guard let compose = model.compose.models.first(where: { !before.contains($0.key) })?.value else {
             return
@@ -58,7 +70,7 @@ enum ForwardSnapshotSample {
         var draft: ComposeDraft = compose.draft
         draft.to = "Anna Petrova <anna@example.com>, "
         draft.subject = "Fwd: The winter roast is here"
-        draft.markdown = "Hi Anna,\n\nForwarding the winter roast offer.\n\nGleb"
+        draft.markdown = signedAtEnd ? "Hi Anna,\n\nForwarding the winter roast offer." : "Hi Anna,\n\nForwarding the winter roast offer.\n\nGleb"
         draft.quoted = quoted
         draft.attachments = [
             ComposeAttachment(filename: "winter-roast.pdf", mime: "application/pdf", data: Data(count: 188_416)),

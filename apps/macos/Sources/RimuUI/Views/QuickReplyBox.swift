@@ -170,10 +170,7 @@ struct QuickReplyActionsRow: View {
                 Task { await model.discardQuickReply() }
             }
             if quick.showsSignatureNote {
-                Text("Signature added on send")
-                    .font(Typography.caption)
-                    .tracking(Typography.captionTracking)
-                    .foregroundStyle(Palette.textTertiary)
+                ComposeSignatureNote()
                     .padding(.leading, 8)
             }
             Spacer(minLength: 0)

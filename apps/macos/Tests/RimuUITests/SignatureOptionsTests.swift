@@ -217,6 +217,43 @@ final class SignatureOptionsTests: XCTestCase {
         XCTAssertEqual(quick.compose.draft.markdown, "FYI\n\n\n\n-- \nGleb", "nothing left to remove")
     }
 
+    /// The compose window says "Signature added on send" under the forwarded
+    /// original only while the core will add the signature there: the account
+    /// signs forwards at the very end, the draft carries an original, and its
+    /// text does not already hold the signature.
+    func testComposeNotesASignatureAddedAfterTheOriginal() throws {
+        let forward: DraftInfo = DraftInfo(
+            accountId: 1, fromAddress: nil, to: ["anna@example.com"], cc: [], bcc: [], subject: "Fwd: Plan",
+            markdown: "\n\n", inReplyTo: nil, forwardOf: 5, attachments: [],
+            quoted: QuotedOriginal(html: "<p>See the notes.</p>", text: "See the notes."))
+        let compose: (SignatureChoices) throws -> ComposeModel = { choices in
+            let service: FakeMailService = FakeMailService()
+            service.addAccount(id: 1, email: "me@example.com", signature: "Gleb", signatureOptions: choices)
+            service.addAccount(id: 2, email: "two@example.com", signature: "")
+            let accounts: [AccountInfo] = try service.accounts()
+            return ComposeModel(
+                draft: ComposeDraft.answering(forward, signature: accounts[0].draftSignature(for: .forward)),
+                accounts: accounts, initialFocus: .to, service: service)
+        }
+        XCTAssertEqual(SignatureText.addedOnSend, "Signature added on send")
+        XCTAssertFalse(try compose(Self.standard).showsSignatureNote, "after the text: it is in the text")
+        XCTAssertFalse(try compose(choices { $0.position = .atEnd; $0.onForwards = false }).showsSignatureNote)
+
+        let signed: ComposeModel = try compose(choices { $0.position = .atEnd })
+        XCTAssertTrue(signed.showsSignatureNote)
+        XCTAssertEqual(ComposeForwardedOriginal.maxHeight(inPane: 478, withNote: true), 189, "the note takes 14 and a 12 pt gap")
+        signed.setMarkdown("FYI\n\n-- \nGleb")
+        XCTAssertFalse(signed.showsSignatureNote, "the text already carries it, so the core adds nothing")
+        signed.setMarkdown("FYI")
+        XCTAssertTrue(signed.showsSignatureNote)
+        signed.setAccount(2)
+        XCTAssertFalse(signed.showsSignatureNote, "the other account has no signature")
+        signed.setAccount(1)
+        signed.removeQuotedOriginal()
+        XCTAssertFalse(signed.showsSignatureNote, "without the original the signature is in the text")
+        XCTAssertEqual(signed.draft.markdown, "FYI\n\n-- \nGleb")
+    }
+
     // MARK: Settings
 
     /// The rows' wording, and when the place row shows.
