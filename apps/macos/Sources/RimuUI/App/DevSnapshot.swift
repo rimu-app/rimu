@@ -85,6 +85,9 @@ import WebKit
 /// of the shown search results as found by meaning alone and shows those
 /// corrected words, in memory, after the keys (see `SearchSnapshotSample`);
 /// `RIMU_SNAPSHOT_SEARCH_SORT=newest` first shows the results newest first.
+/// `RIMU_SNAPSHOT_DOUBLE_CLICK=1` double-clicks the first list row after
+/// the keys, which opens its conversation in a message window (see
+/// `MessageWindowSnapshotSample`).
 /// `RIMU_SNAPSHOT_THEME=<name>`, `RIMU_SNAPSHOT_THEME_IMPORT=<file.json>`
 /// and `RIMU_SNAPSHOT_THEME_FAILED=<file>` pick, import and fail a theme
 /// (see `ThemeSnapshotSample.swift`).
@@ -214,6 +217,7 @@ public enum DevSnapshot {
             if environment["RIMU_SNAPSHOT_ACTIVITY"] == "1" {
                 await model?.perform(.showActivity)
             }
+            MessageWindowSnapshotSample.apply(environment: environment, to: topLevelWindows.first)
             // `RIMU_SNAPSHOT_SETTLE` shortens the last wait, for example to catch
             // the undo bar before its 5 s window closes.
             try? await Task.sleep(for: .seconds(Double(environment["RIMU_SNAPSHOT_SETTLE"] ?? "") ?? settleSeconds))

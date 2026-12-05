@@ -4,19 +4,19 @@ import RimuCore
 /// Mail tabs: opening conversations in their own tabs, and what the active
 /// tab means for actions, replies, reading and titles.
 extension AppModel {
-    /// The row actions, replies and the palette act on: the shown mail tab's
-    /// row, else the selected list row.
+    /// The row actions, replies and the palette act on: the row of the message
+    /// window with the keyboard, else the shown mail tab's, else the selected list row.
     var actionRow: MessageRow? {
-        if let tab = tabs.active {
+        if let tab = detached {
             return tab.reader.state.row
         }
         return list.selectedRow
     }
 
     /// Whether archive, trash and read changes act on a whole conversation:
-    /// always in a mail tab (it shows one), else in conversation lists.
+    /// always in a mail tab or message window (they show one), else in conversation lists.
     var actsOnWholeThread: Bool {
-        tabs.active != nil || list.showsConversations
+        detached != nil || list.showsConversations
     }
 
     /// The account of the mailbox the list shows, if it shows one account's
@@ -33,9 +33,10 @@ extension AppModel {
         }
     }
 
-    /// The reader on screen: the shown mail tab's, else the mailbox tab's.
+    /// The reader commands act on: that of the message window with the
+    /// keyboard, else the shown mail tab's, else the mailbox tab's.
     public var activeReader: ReaderModel {
-        tabs.active?.reader ?? reader
+        detached?.reader ?? reader
     }
 
     /// The toolbar title: the subject in a mail tab, else the mailbox tab's title.
@@ -101,7 +102,7 @@ extension AppModel {
         return true
     }
 
-    /// Open a list row's conversation in a new mail tab (Shift+O, Cmd-click),
+    /// Open a list row's conversation in a new mail tab (Shift+O, Option-click),
     /// or show the tab that already shows that conversation. A conversation
     /// row expands as in the reading pane (the first unread, else the newest);
     /// a search hit opens its conversation with the hit expanded. Expanded
@@ -133,10 +134,11 @@ extension AppModel {
         list.isSearch && !row.meaningOnly ? list.searchHighlight : nil
     }
 
-    /// The search has ended or changed: mail tabs opened from it drop its
-    /// highlights (the mailbox tab's reader is closed by the same step).
+    /// The search has ended or changed: mail tabs and message windows opened
+    /// from it drop its highlights (the mailbox tab's reader is closed by the
+    /// same step).
     func endTabHighlights() async {
-        for tab in tabs.tabs {
+        for tab in conversationTabs {
             await tab.reader.endHighlight()
         }
     }

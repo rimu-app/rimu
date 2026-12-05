@@ -72,7 +72,7 @@ extension AppModel {
         try await Background.run { try service.setRemoteSender(address: address, always: always) }
         await remoteSenders.load()
         await reader.senderRuleChanged(address, always: always)
-        for tab in tabs.tabs {
+        for tab in conversationTabs {
             await tab.reader.senderRuleChanged(address, always: always)
         }
     }

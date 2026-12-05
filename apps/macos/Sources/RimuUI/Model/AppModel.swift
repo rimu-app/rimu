@@ -39,6 +39,8 @@ public final class AppModel {
     public let reader: ReaderModel
     /// The mail tabs and which tab is shown.
     public let tabs: TabsModel
+    /// Conversations open in windows of their own, and which has the keyboard.
+    public let messageWindows: MessageWindowCenter
     /// The undo offer.
     public let undo: UndoModel
     /// Sync rounds and the status line.
@@ -264,6 +266,7 @@ public final class AppModel {
         self.list = MessageListModel(service: service, pageSize: pageSize)
         self.reader = ReaderModel(service: service)
         self.tabs = TabsModel()
+        self.messageWindows = MessageWindowCenter()
         self.undo = undo
         self.sync = SyncCoordinator(service: service, secrets: secrets)
         self.push = PushCoordinator(service: service, secrets: secrets)
@@ -476,7 +479,11 @@ public final class AppModel {
     ///
     /// - Parameter command: The command.
     public func perform(_ command: MailCommand) async {
-        if list.source == .outbox, await performInOutbox(command) {
+        if messageWindows.focused != nil, !Self.runsInMessageWindow(command) {
+            // A message window has the keyboard: the main window's list, search and overlays stay put.
+            return
+        }
+        if messageWindows.focused == nil, list.source == .outbox, await performInOutbox(command) {
             return
         }
         if command == .clearSearch, !list.multi.isEmpty {
@@ -613,6 +620,9 @@ public final class AppModel {
     /// - Parameter command: The command.
     /// - Returns: The reason, or `nil` when it can run.
     public func unavailableReason(_ command: MailCommand) -> String? {
+        if messageWindows.focused != nil, !Self.runsInMessageWindow(command) {
+            return Self.notInMessageWindow
+        }
         switch command {
         case .archive, .trash, .toggleStar, .markUnread, .markRead:
             guard let row = actionRow else {
@@ -834,7 +844,7 @@ public final class AppModel {
         let id: UInt64 = row.id
         let threadID: Int64 = row.threadId
         let wholeThread: Bool = actsOnWholeThread
-        let tab: MailTab? = tabs.active
+        let tab: MailTab? = detached
         let accountID: Int64? = sidebar.account(owning: mailbox)?.id
         let started: ContinuousClock.Instant = ContinuousClock.now
         do {
@@ -845,9 +855,9 @@ public final class AppModel {
             }
             logMove(kind, conversation: wholeThread, mailboxID: mailbox, duration: ContinuousClock.now - started)
             if let tab {
-                // A mail tab's message is gone from its mailbox: close the tab
-                // and refresh the mailbox tab, whose list may show it.
-                tabs.close(tab)
+                // A mail tab's or message window's conversation is gone from its
+                // mailbox: close it and refresh the mailbox tab, whose list may show it.
+                closeDetached(tab)
                 offerUndo(UndoOffer(kind: .move(actions, messageID: tab.rowID), label: label, accountID: accountID))
                 await refreshAfterChange()
                 return
@@ -881,7 +891,7 @@ public final class AppModel {
         let id: UInt64 = row.id
         do {
             let actionID: Int64? = try await Background.run { try action(service, mailbox, id) }
-            if let tab = tabs.active {
+            if let tab = detached {
                 var updated: MessageRow = row
                 change(&updated)
                 tab.reader.refresh(updated)
@@ -914,7 +924,7 @@ public final class AppModel {
         let id: UInt64 = row.id
         let threadID: Int64 = row.threadId
         let wholeThread: Bool = actsOnWholeThread
-        let tab: MailTab? = tabs.active
+        let tab: MailTab? = detached
         let accountID: Int64? = sidebar.account(owning: mailbox)?.id
         let label: String = read ? "Marked read" : "Marked unread"
         let failure: String = read ? MailCommand.markRead.title : MailCommand.markUnread.title

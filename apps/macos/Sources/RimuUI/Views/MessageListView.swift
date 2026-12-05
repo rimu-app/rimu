@@ -111,15 +111,10 @@ struct MessageListView: View {
                             .onTapGesture {
                                 focus.wrappedValue = .list
                                 let id: UInt64 = row.id
-                                // ⌘-click toggles the row in the selection; ⇧-click selects a range.
-                                let flags: NSEvent.ModifierFlags = NSEvent.modifierFlags
-                                if flags.contains(.command) {
-                                    Task { await model.toggleSelection(id) }
-                                } else if flags.contains(.shift) {
-                                    Task { await model.selectRange(to: id) }
-                                } else {
-                                    Task { await model.activate(id) }
-                                }
+                                // ⌘-click toggles the row in the selection, ⇧-click selects a range,
+                                // ⌥-click opens a tab and the second click of a double-click a window.
+                                let click: RowClick.Action = Self.currentClick()
+                                Task { await model.rowClicked(id, click) }
                             }
                             .onAppear {
                                 Task { await model.rowAppeared(row.id) }
@@ -188,13 +183,18 @@ struct MessageListView: View {
                 let rowID: UInt64 = row.id
                 let messageID: UInt64 = message.id
                 // A child row cannot be multi-selected: ⌘-click selects its conversation.
-                if NSEvent.modifierFlags.contains(.command) {
-                    Task { await model.toggleSelection(rowID) }
-                } else {
-                    Task { await model.activateChild(row: rowID, message: messageID) }
-                }
+                let click: RowClick.Action = Self.currentClick()
+                Task { await model.childClicked(row: rowID, message: messageID, click) }
             }
         }
+    }
+
+    /// What the click being handled does, from the mouse event's click count
+    /// and the modifier keys held.
+    ///
+    /// - Returns: The row click action.
+    private static func currentClick() -> RowClick.Action {
+        RowClick.action(clickCount: NSApp.currentEvent?.clickCount ?? 1, modifiers: NSEvent.modifierFlags)
     }
 
     /// Saved local drafts, shown first when the Drafts smart mailbox is selected.

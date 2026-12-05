@@ -2,8 +2,8 @@ import RimuCore
 import SwiftUI
 
 /// The reading pane, after the Figma "Reading pane": bg/surface, padding 24
-/// top and 40 at the sides (200 in a mail tab, the same view over the tab's
-/// own reader); the thread header ("N messages" in its meta line),
+/// top and 40 at the sides (200 in a mail tab and 48 in a message window,
+/// the same view over their own readers); the thread header ("N messages" in its meta line),
 /// then the conversation in a card (radius 10, border/subtle): earlier
 /// messages as one-line rows, expanded ones with their From row, remote
 /// content note, body and attachments; replies and forwards still waiting
@@ -17,6 +17,8 @@ struct ReadingPaneView: View {
     static let mailboxSidePadding: CGFloat = 40
     /// The side padding of a mail tab's pane.
     static let mailTabSidePadding: CGFloat = 200
+    /// The side padding of a message window's pane.
+    static let messageWindowSidePadding: CGFloat = 48
 
     /// The main window model.
     let model: AppModel

@@ -1,7 +1,7 @@
 import RimuUI
 import SwiftUI
 
-/// The Rimu app: one main window over the Rust core.
+/// The Rimu app: one main window over the Rust core, plus its secondary windows.
 @main
 struct RimuApp: App {
     /// Makes `swift run` builds behave like a normal app.
@@ -15,7 +15,8 @@ struct RimuApp: App {
         LegacyMigration.adoptSettingsIfNeeded()
     }
 
-    /// The single main window and its menu commands.
+    /// The main window and its menu commands, then the onboarding, settings,
+    /// activity, compose and message windows.
     var body: some Scene {
         Window("Rimu", id: "main") {
             RootView(launcher: launcher)
@@ -45,5 +46,10 @@ struct RimuApp: App {
         }
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1040, height: 760)
+        WindowGroup("Message", id: MessageWindowRoot.sceneID, for: UUID.self) { $id in
+            MessageWindowRoot(launcher: launcher, id: id)
+        }
+        .windowStyle(.hiddenTitleBar)
+        .defaultSize(width: 904, height: 860)
     }
 }

@@ -99,7 +99,7 @@ extension AppModel {
     /// the cursor row alone; else `nil` (the single-row action applies).
     var bulkTargets: [MessageRow]? {
         let selected: [MessageRow] = list.selectedRows
-        guard !selected.isEmpty, tabs.active == nil else {
+        guard !selected.isEmpty, detached == nil else {
             return nil
         }
         if selected.count == 1 && selected[0].id == list.selectedID {

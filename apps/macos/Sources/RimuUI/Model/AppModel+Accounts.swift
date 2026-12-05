@@ -164,8 +164,8 @@ extension AppModel {
         undo.forget(accountID: accountID)
         notificationSettings.forget(accountID)
         sidebar.forgetExpansion(accountID)
-        for tab in tabs.tabs where tab.reader.state.row?.mailboxId.map(mailboxes.contains) == true {
-            tabs.close(tab)
+        for tab in conversationTabs where tab.reader.state.row?.mailboxId.map(mailboxes.contains) == true {
+            closeDetached(tab)
         }
         await sidebar.load()
         settings.validate(accounts: sidebar.accounts.map(\.id))

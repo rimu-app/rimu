@@ -244,7 +244,7 @@ extension AppModel {
     /// - Parameter composeID: The compose model's id.
     /// - Returns: The quick reply, or `nil` for a compose window's draft.
     func quickReply(composeID: UUID) -> QuickReplyModel? {
-        ([reader] + tabs.tabs.map(\.reader)).compactMap(\.quickReply).first { $0.compose.id == composeID }
+        ([reader] + conversationTabs.map(\.reader)).compactMap(\.quickReply).first { $0.compose.id == composeID }
     }
 
     /// Where a new quick reply's cursor starts.

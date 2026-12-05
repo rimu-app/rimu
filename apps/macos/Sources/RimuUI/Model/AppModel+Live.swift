@@ -152,7 +152,7 @@ extension AppModel {
         if let row = list.selectedRow {
             await markExpandedRead(await reader.reloadThread(row: row), in: reader)
         }
-        for tab in tabs.tabs {
+        for tab in conversationTabs {
             if let row = tab.reader.state.row {
                 await markExpandedRead(await tab.reader.reloadThread(row: row), in: tab.reader)
             }

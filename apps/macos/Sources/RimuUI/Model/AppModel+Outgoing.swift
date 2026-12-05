@@ -90,7 +90,7 @@ extension AppModel {
     /// mailbox tab's and the mail tabs'), leaving their messages as they are.
     func reloadOutgoingRows() async {
         await reader.reloadOutgoing()
-        for tab in tabs.tabs {
+        for tab in conversationTabs {
             await tab.reader.reloadOutgoing()
         }
     }

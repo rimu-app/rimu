@@ -3,12 +3,12 @@ import RimuCore
 
 /// Compose, reply and send with undo: the main window model's side of writing mail.
 extension AppModel {
-    /// The account new messages are sent from: the one owning the shown mail
-    /// tab's conversation, else the shown mailbox's; in a view that spans
+    /// The account new messages are sent from: the one owning the conversation
+    /// of the message window with the keyboard or of the shown mail tab, else the shown mailbox's; in a view that spans
     /// accounts (smart mailboxes, search) the "New mail from" account
     /// (Settings › General), which is the first account unless one was chosen.
     var composeAccount: AccountInfo? {
-        if let mailboxID = tabs.active?.reader.state.row?.mailboxId, let account = sidebar.account(owning: mailboxID) {
+        if let mailboxID = detached?.reader.state.row?.mailboxId, let account = sidebar.account(owning: mailboxID) {
             return account
         }
         if let accountID = listAccountID, let account = sidebar.accounts.first(where: { $0.id == accountID }) {

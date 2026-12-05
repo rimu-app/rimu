@@ -29,7 +29,7 @@ public struct MainWindow: View {
     @State private var trafficLights: TrafficLights = TrafficLights.mainWindow()
     /// The window showing this view, for handing keyboard focus back from text fields.
     @State private var hostWindow: NSWindow?
-    /// Opens compose windows.
+    /// Opens compose and message windows.
     @Environment(\.openWindow) private var openWindow: OpenWindowAction
 
     /// Create the window content.
@@ -125,6 +125,10 @@ public struct MainWindow: View {
             openPendingComposeWindows()
         }
         .onAppear(perform: openPendingComposeWindows)
+        .onChange(of: model.messageWindows.pendingOpen) { _, _ in
+            openPendingMessageWindows()
+        }
+        .onAppear(perform: openPendingMessageWindows)
         .onChange(of: model.activityWindowRequest) { _, _ in
             // Opens the Activity window, or brings it to the front.
             openWindow(id: ActivityWindow.sceneID)
@@ -178,6 +182,14 @@ public struct MainWindow: View {
     private func openPendingComposeWindows() {
         for id in model.compose.takePendingOpen() {
             openWindow(value: id)
+        }
+    }
+
+    /// Open the message windows the model asked for; one that is already
+    /// open comes to the front.
+    private func openPendingMessageWindows() {
+        for id in model.messageWindows.takePendingOpen() {
+            openWindow(id: MessageWindowRoot.sceneID, value: id)
         }
     }
 

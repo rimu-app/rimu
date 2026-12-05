@@ -3,7 +3,8 @@
 The native macOS app: a thin SwiftUI layer over the Rust core. It shows a
 three-pane main window (sidebar, message list, reading pane) with a search
 field on top, Gmail keyboard shortcuts and mail tabs, and opens a separate
-window for each message being written. Everything it knows about mail comes
+window for each message being written and for each conversation that is
+double-clicked. Everything it knows about mail comes
 through the UniFFI bridge in `crates/rimu-ffi`; the app never touches SQLite,
 mail files or sockets itself.
 
@@ -533,6 +534,8 @@ the list's first conversation unread in the data directory before the keys
 (use a copy), to photograph a long thread with every message expanded. To photograph the empty states without touching your mail, point
 `RIMU_DATA` at an empty temporary directory.
 `RIMU_SNAPSHOT_LOGOS=<directory>` seeds sender logos (see Sender avatars).
+`RIMU_SNAPSHOT_DOUBLE_CLICK=1` double-clicks the first list row after the
+keys, so its message window is photographed with the other windows.
 `RIMU_SNAPSHOT_QUICK_REPLY=<state>` puts the open conversation's quick reply
 into a Figma "Quick reply · states" state after the keys: `no-recipients`,
 `save-failed`, `discard`, `mode-menu`, `markers`, `markers-compose`,
@@ -554,8 +557,8 @@ collapsed message from you in its place.
 | `Sources/rimu_ffiFFI`, `Sources/RimuCore` | Generated UniFFI bindings (git-ignored; `./build-core.sh`) |
 | `Sources/RimuLegacySpotlight` | The tool that removes the Spotlight entries made as Kitte and Shide (see [Coming from Kitte or Shide](#coming-from-kitte-or-shide)) |
 | `Sources/Rimu/RimuApp.swift` | The `@main` app: the main window (hidden title bar), one compose window per draft (`WindowGroup(for: UUID.self)`), menu commands |
-| `Sources/RimuUI/App` | Launch (open the core), root view, main window layout, key monitor, window reader, traffic-light placement, menu commands, app delegate, `DevSnapshot` |
-| `Sources/RimuUI/Model` | Themes: `ThemeToken` and `BuiltInThemeData` (generated), `ThemeColor`, `Theme` (+ `ColorSet`, `ThemeResolution`), `BuiltInThemes`, `ThemeFile`, `ThemeLibrary`, `ThemeStyle`, `AppModel+Themes`; `MailService` (the bridge behind a protocol) and `RimuMailService`; `@MainActor @Observable` models: `AppModel` (+ `AppModel+Compose`, `AppModel+Attachments`), `SidebarModel` (+ `AccountExpansionStore`), `MessageListModel`, `ReaderModel` (+ `RemoteContentNote`), `TabsModel` and `MailTab` (+ `AppModel+Tabs`), `UndoModel`, `SyncCoordinator`, `OutboxModel`, `ComposeCenter`, `ComposeModel` (+ `ComposeModel+Drafts`, `ComposeModel+Attachments`), `RecipientSuggester`, `OnboardingModel` (+ `OnboardingModel+Google`), `PaletteModel`, `PushCoordinator`, `SyncProgress`, `NewMailNotifier`, `NotificationSettings`, `BadgeController` (+ `AppModel+Live`, `AppModel+Palette`, `AppModel+Notifications`); `AppEnvironment`, `MailNotifications`, `CoreEventRelay`, `Deadline`, `ComposeDraft`, `InlineImages`, `QuotedInlineImages`, `ForwardedCaption`, `OutgoingBody`, `SenderLogoStore`, `LogoDecoder`, `GeneralSettings`, `SpotlightCoordinator` and `SystemSearchIndex` (+ `AppModel+Spotlight`; the Core Spotlight side is `App/SpotlightIndex`), `AvatarInitials`, `AddressList`, `RecipientTokens`, `AttachmentSession`, `AttachmentDragItem`, `RiskyFileTypes`, `SecretStore`, `SystemKeychain`, `DataDirectory`, `SyncStatus`, `MailCommand`, `KeyboardMap`, `MailboxOrdering` |
+| `Sources/RimuUI/App` | Launch (open the core), root view, main window layout, message window (`MessageWindow`, `WindowKeyObserver`), key monitor, window reader, traffic-light placement, menu commands, app delegate, `DevSnapshot` |
+| `Sources/RimuUI/Model` | Themes: `ThemeToken` and `BuiltInThemeData` (generated), `ThemeColor`, `Theme` (+ `ColorSet`, `ThemeResolution`), `BuiltInThemes`, `ThemeFile`, `ThemeLibrary`, `ThemeStyle`, `AppModel+Themes`; `MailService` (the bridge behind a protocol) and `RimuMailService`; `@MainActor @Observable` models: `AppModel` (+ `AppModel+Compose`, `AppModel+Attachments`), `SidebarModel` (+ `AccountExpansionStore`), `MessageListModel`, `ReaderModel` (+ `RemoteContentNote`), `TabsModel` and `MailTab` (+ `AppModel+Tabs`), `MessageWindowCenter` (+ `AppModel+MessageWindows`), `RowClick`, `UndoModel`, `SyncCoordinator`, `OutboxModel`, `ComposeCenter`, `ComposeModel` (+ `ComposeModel+Drafts`, `ComposeModel+Attachments`), `RecipientSuggester`, `OnboardingModel` (+ `OnboardingModel+Google`), `PaletteModel`, `PushCoordinator`, `SyncProgress`, `NewMailNotifier`, `NotificationSettings`, `BadgeController` (+ `AppModel+Live`, `AppModel+Palette`, `AppModel+Notifications`); `AppEnvironment`, `MailNotifications`, `CoreEventRelay`, `Deadline`, `ComposeDraft`, `InlineImages`, `QuotedInlineImages`, `ForwardedCaption`, `OutgoingBody`, `SenderLogoStore`, `LogoDecoder`, `GeneralSettings`, `SpotlightCoordinator` and `SystemSearchIndex` (+ `AppModel+Spotlight`; the Core Spotlight side is `App/SpotlightIndex`), `AvatarInitials`, `AddressList`, `RecipientTokens`, `AttachmentSession`, `AttachmentDragItem`, `RiskyFileTypes`, `SecretStore`, `SystemKeychain`, `DataDirectory`, `SyncStatus`, `MailCommand`, `KeyboardMap`, `MailboxOrdering` |
 | `Sources/RimuUI/Views` | Sidebar (account rows, items, section headers, status line), toolbar and search field, tab bar, message list and rows, sender avatars (`SenderAvatar`), reading pane, also used by mail tabs (thread header, From row, recipients, attachments, quick reply), undo bar, keycaps, icon buttons, empty states |
 | `Sources/RimuUI/Settings` | The Settings window: shell (pane sidebar, panel), General, Accounts, Shortcuts, Appearance and Notifications panes, settings rows |
 | `Sources/RimuUI/Onboarding` | The Add Account window: welcome screen, account and server form, checks box |
@@ -792,8 +795,8 @@ shows them newest first.
 ### Tabs
 
 Tab 1 is always the mailbox (list and reading pane). `Shift+O` opens the
-selected conversation in a new tab (Cmd-click now selects, see Multiple
-selection); opening any row of a
+selected conversation in a new tab, and so does an Option-click on a row
+(Cmd-click selects, see Multiple selection); opening any row of a
 conversation that already has a tab shows that tab. A mail tab is the same
 reading pane over its own reader, without the list and with 200 pt at the
 sides: thread header, earlier messages collapsed, the first unread (or the
@@ -828,6 +831,32 @@ Commands on a selected child (archive, trash, star, read, `Shift+O`) act on
 its conversation as for the conversation row; `r` and `a` reply to the
 expanded message. Left collapses the conversation (from a child it selects the
 conversation row). Search results and local drafts stay single rows.
+
+### Message windows
+
+A double-click on a list row (a conversation, one of its message rows or a
+search hit) opens the conversation in a window of its own, after the Figma
+"Message window": 904 by 860 at first, a 52 pt title bar with the subject
+centred and the traffic lights placed as in a compose window, then the same
+reading pane a mail tab shows, over its own reader, with 48 pt at the sides.
+The first click of the double-click has already shown the row in the reading
+pane, so nothing waits for the second. Only an unmodified click counts:
+Cmd-, Shift- and Option-clicks keep their meaning however fast they come
+(`RowClick`). Double-clicking a conversation that already has a window
+brings that window forward; a conversation can have a tab and a window at
+once.
+
+`MessageWindowCenter` keeps the windows' conversations (each a `MailTab`
+outside the tab bar) and queues the windows for the main window to open, as
+`ComposeCenter` does for drafts. While a message window has the keyboard
+(`WindowKeyObserver`), commands act on its conversation: `e`, `#`, `s`,
+`Shift+U`/`Shift+I`, `n`/`p`, `r`/`a`/`f`, the quick reply, `z` and the menu's
+commands. Archive and trash close the window, with undo. The commands that
+drive the main window (`j`/`k`, `/`, `Cmd+K`, `v`, selection, `Shift+O`)
+do nothing there (`AppModel.runsInMessageWindow`), and `Cmd+W` closes the
+window. Live updates, remote content rules, outgoing rows and removing an
+account reach message windows as they reach mail tabs. A message window
+restored at launch closes itself, since its conversation is no longer open.
 
 ### Multiple selection
 
@@ -1249,7 +1278,8 @@ Edit take its row away there, Retry updates it.
 | `Shift+N` / `Shift+P` | Last / first message in the conversation |
 | `o` | Open the selected conversation (the first row when none is selected) |
 | `g` then `i` | Go to All inboxes (the second key within a second) |
-| `Shift+O` | Open the selected conversation in a new tab |
+| `Shift+O` / Option-click | Open the conversation in a new tab |
+| Double-click | Open the conversation in a window of its own |
 | `Cmd+Return` | On a selected search result: open it in a new tab |
 | `x` / `Cmd`-click | Select or deselect a conversation |
 | `Shift+J` / `Shift+K` (Shift+Down / Up) | Extend or shrink the selection (also Shift-click for a range) |
