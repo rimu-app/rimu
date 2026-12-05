@@ -180,6 +180,14 @@ extension AppModel {
         guard let account = sidebar.accounts.first(where: { $0.id == accountID }) else {
             return
         }
+        beginSignInFix(account: account)
+    }
+
+    /// Open onboarding to sign a given account in again (development
+    /// snapshots pass a sample account that is not in the sidebar).
+    ///
+    /// - Parameter account: The account.
+    func beginSignInFix(account: AccountInfo) {
         let model: OnboardingModel = OnboardingModel(fixing: account, service: service, secrets: secrets, opener: environment.urlOpener)
         model.onAdded = { [weak self] id in await self?.accountAdded(id, fixed: true) }
         onboarding = model

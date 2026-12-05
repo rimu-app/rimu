@@ -8,6 +8,8 @@ license.workspace = true
 [dependencies]
 rimu-core.workspace = true
 rimu-store.workspace = true
+# Its small DNS client: one MX question to recognise Google-hosted domains during account setup.
+rimu-logo.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 tokio.workspace = true

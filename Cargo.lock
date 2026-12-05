@@ -3930,6 +3930,7 @@ dependencies = [
  "futures-util",
  "mail-send",
  "rimu-core",
+ "rimu-logo",
  "rimu-model",
  "rimu-store",
  "ring",

@@ -409,6 +409,15 @@ public protocol MailService: AnyObject, Sendable {
     /// - Returns: The servers.
     func googleServers() -> ServerInfo
 
+    /// Whether an address's domain gets its mail through Google (its MX
+    /// records point at Google), so the account needs Gmail's servers and an
+    /// app password. gmail.com and googlemail.com need no lookup; a failed
+    /// or slow lookup counts as "no". Blocks (up to three seconds).
+    ///
+    /// - Parameter email: The address.
+    /// - Returns: `true` when the mail is Google's.
+    func mailHostedByGoogle(email: String) -> Bool
+
     /// Check that servers accept a user name and secret; stores nothing.
     ///
     /// - Parameters:

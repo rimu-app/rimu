@@ -37,7 +37,13 @@ import WebKit
 /// `empty`) first fills the log, in memory only, with the Figma frame's
 /// example rows for that state.
 /// `RIMU_SNAPSHOT_ONBOARDING=other` opens Add Account on the "Other IMAP"
-/// form with the frame's sample address and name (nothing is connected).
+/// form with the frame's sample address and name (nothing is connected);
+/// `gmail` on the Gmail form with its app-password guide, `gmail-refused`
+/// and `gmail-refused-app-password` with Google's refusal under it, and
+/// `google-fix` on "Sign in again" for a sample account that signs in with
+/// Google, `switch-app-password` on the form that switches it to an app password,
+/// `google-hosted` on the "Other IMAP" form with the notice for a domain
+/// whose mail is Google's (see `OnboardingSnapshotSample`).
 /// `RIMU_SNAPSHOT_FROM_MENU=1` opens a compose window with the Figma
 /// sample accounts and addresses (in memory) and its From menu open.
 /// `RIMU_SNAPSHOT_ADDRESSES=1` shows the sample addresses of the second
@@ -169,11 +175,10 @@ public enum DevSnapshot {
                 SenderAddressSnapshotSample.openFromMenu(in: model)
                 try? await Task.sleep(for: .seconds(1))
             }
-            if let model, environment["RIMU_SNAPSHOT_ONBOARDING"] == "other" {
-                model.beginOnboarding()
-                model.onboarding?.choose(.other)
-                model.onboarding?.name = "Gleb Vodovozov"
-                model.onboarding?.setEmail("gleb@example.org")
+            if let model, let name = environment["RIMU_SNAPSHOT_ONBOARDING"],
+                let state = OnboardingSnapshotSample.State(rawValue: name)
+            {
+                OnboardingSnapshotSample.show(state, in: model)
                 try? await Task.sleep(for: .seconds(1))
             }
             if let model, let name = environment["RIMU_SNAPSHOT_QUICK_REPLY"],

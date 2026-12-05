@@ -401,6 +401,13 @@ public final class RimuMailService: MailService {
         RimuCore.googleServers()
     }
 
+    /// Forwards to `Rimu.mailHostedByGoogle(email:)`.
+    ///
+    /// - Returns: Whether the domain's mail is Google's.
+    public func mailHostedByGoogle(email: String) -> Bool {
+        core.mailHostedByGoogle(email: email)
+    }
+
     /// Forwards to `Rimu.checkLogin(servers:username:secret:auth:)`.
     public func checkLogin(servers: ServerInfo, username: String, secret: String, auth: AuthMethod) throws {
         try core.checkLogin(servers: servers, username: username, secret: secret, auth: auth)

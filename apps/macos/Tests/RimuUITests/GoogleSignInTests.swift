@@ -4,9 +4,10 @@ import XCTest
 
 @testable import RimuUI
 
-/// "Sign in with Gmail" with Google sign-in: order, secrecy of the refresh
-/// token, cancelling, the fallback, error messages and the Fix… flow. All
-/// fakes: no browser, no Google, no Keychain.
+/// Google sign-in, reached only by signing in again to an account that
+/// signs in with Google ("Sign in with Gmail" is the app-password form):
+/// order, secrecy of the refresh token, cancelling, error messages and the
+/// Fix… flow. All fakes: no browser, no Google, no Keychain.
 @MainActor
 final class GoogleSignInTests: XCTestCase {
     /// The refresh token the fake Google returns.
@@ -52,16 +53,44 @@ final class GoogleSignInTests: XCTestCase {
         return Rig(service: service, keychain: keychain, opened: opened, model: model)
     }
 
-    /// Start onboarding and choose Gmail once availability is known.
+    /// A rig with one account that signs in with Google (id 1, an old token
+    /// in the Keychain) and a scripted Google.
+    ///
+    /// - Parameters:
+    ///   - email: The account's address.
+    ///   - results: What Google sign-in returns, in order.
+    ///   - delay: How long each sign-in blocks.
+    /// - Returns: The rig.
+    private func makeGoogleRig(
+        email: String = "gleb@gmail.com", _ results: [Result<String, Error>], delay: TimeInterval = 0
+    ) async -> Rig {
+        await makeRig { service, keychain in
+            service.addAccount(id: 1, email: email, auth: .google)
+            service.addMailbox(id: 10, accountID: 1, name: "INBOX", kind: .inbox)
+            try? keychain.write(service: SecretStore.keychainService, account: email, password: "old-token")
+            service.scriptGoogle(results, delay: delay)
+        }
+    }
+
+    /// Open "Sign in again" for the Google account: the Google step.
     ///
     /// - Parameter rig: The rig.
     /// - Returns: The onboarding model.
-    private func chooseGmail(_ rig: Rig) async throws -> OnboardingModel {
-        rig.model.beginOnboarding()
+    private func fixGoogle(_ rig: Rig) throws -> OnboardingModel {
+        rig.model.beginSignInFix(for: 1)
         let onboarding: OnboardingModel = try XCTUnwrap(rig.model.onboarding)
-        await onboarding.availabilityTask?.value
-        onboarding.choose(.gmail)
+        XCTAssertEqual(onboarding.step, .google)
         return onboarding
+    }
+
+    /// The core calls made since a point in the call log.
+    ///
+    /// - Parameters:
+    ///   - rig: The rig.
+    ///   - count: The length of the call log at that point.
+    /// - Returns: The later calls.
+    private func calls(_ rig: Rig, since count: Int) -> [String] {
+        Array(rig.service.calls.dropFirst(count))
     }
 
     /// Every user-visible string of the onboarding model, to check the token never appears.
@@ -77,20 +106,40 @@ final class GoogleSignInTests: XCTestCase {
         return texts
     }
 
-    /// The Gmail path runs sign-in → check → Keychain → addAccount(.google) → sync → push,
+    /// "Sign in with Gmail" is the app-password form even when this build can
+    /// sign in with Google; nothing says Google sign-in is missing.
+    func testGmailButtonOpensTheAppPasswordForm() async throws {
+        for available: Bool in [true, false] {
+            let rig: Rig = await makeRig { service, _ in service.scriptGoogle([], available: available) }
+            rig.model.beginOnboarding()
+            let onboarding: OnboardingModel = try XCTUnwrap(rig.model.onboarding)
+            await onboarding.availabilityTask?.value
+            XCTAssertEqual(onboarding.googleAvailable, available)
+
+            onboarding.choose(.gmail)
+
+            XCTAssertEqual(onboarding.step, .form)
+            XCTAssertTrue(onboarding.usesGmailGuide)
+            XCTAssertEqual(onboarding.title, "Gmail account")
+            XCTAssertTrue(onboarding.subtitle.contains("app password"))
+            XCTAssertFalse(onboarding.subtitle.contains("not available in this build"))
+            XCTAssertFalse(rig.service.calls.contains("signInWithGoogle"))
+        }
+    }
+
+    /// The Google path runs sign-in → check → Keychain → addAccount(.google) → push → sync,
     /// opens the URL the core supplies, and keeps no token.
-    func testGmailPathOrder() async throws {
-        let rig: Rig = await makeRig { service, _ in service.scriptGoogle([.success(token)]) }
-        let onboarding: OnboardingModel = try await chooseGmail(rig)
-        XCTAssertEqual(onboarding.step, .google)
-        onboarding.name = "Gleb"
-        onboarding.setEmail("gleb@gmail.com")
+    func testGooglePathOrder() async throws {
+        let rig: Rig = await makeGoogleRig([.success(token)])
+        let onboarding: OnboardingModel = try fixGoogle(rig)
+        XCTAssertEqual(onboarding.email, "gleb@gmail.com")
         XCTAssertNil(onboarding.googleBlocker)
+        let before: Int = rig.service.calls.count
 
         let id: Int64? = await onboarding.continueWithGoogle()
 
-        XCTAssertNotNil(id)
-        let steps: [String] = rig.service.calls.filter {
+        XCTAssertEqual(id, 1)
+        let steps: [String] = calls(rig, since: before).filter {
             ["signInWithGoogle", "checkLogin", "keychain", "addAccount", "startPush", "sync"].contains($0)
         }
         XCTAssertEqual(steps, ["signInWithGoogle", "checkLogin", "keychain", "addAccount", "startPush", "sync"])
@@ -100,7 +149,7 @@ final class GoogleSignInTests: XCTestCase {
         XCTAssertEqual(rig.keychain.read(service: SecretStore.keychainService, account: "gleb@gmail.com"), token)
         XCTAssertEqual(rig.model.sidebar.accounts.first?.auth, .google)
         XCTAssertEqual(rig.service.receivedPasswords.filter { $0 == token }.count, 2, "check and push got the token")
-        XCTAssertEqual(rig.service.syncPasswords[try XCTUnwrap(id)], token, "sync got the token")
+        XCTAssertEqual(rig.service.syncPasswords[1], token, "sync got the token")
         XCTAssertFalse(publishedText(onboarding).contains { $0.contains(token) })
         XCTAssertEqual(rig.service.mainThreadCalls, 0)
     }
@@ -108,16 +157,15 @@ final class GoogleSignInTests: XCTestCase {
     /// A Google Workspace address on its own domain gets Gmail's servers, not a
     /// guess from the domain (which would not resolve).
     func testWorkspaceDomainUsesGoogleServers() async throws {
-        let rig: Rig = await makeRig { service, _ in service.scriptGoogle([.success(token)]) }
-        let onboarding: OnboardingModel = try await chooseGmail(rig)
-        onboarding.name = "Someone"
-        onboarding.setEmail("someone@workspace.example")
+        let rig: Rig = await makeGoogleRig(email: "someone@workspace.example", [.success(token)])
+        let onboarding: OnboardingModel = try fixGoogle(rig)
         let guessesBefore: Int = rig.service.calls.filter { $0 == "guessServers" }.count
 
         let id: Int64? = await onboarding.continueWithGoogle()
 
         XCTAssertNotNil(id)
         XCTAssertEqual(rig.service.calls.filter { $0 == "guessServers" }.count, guessesBefore, "no guess for Google sign-in")
+        XCTAssertFalse(rig.service.calls.contains("mailHostedByGoogle"), "and no MX lookup")
         XCTAssertEqual(rig.service.checkedServers.last, FakeMailService.googleServerInfo)
         XCTAssertEqual(rig.service.addedServers.last, FakeMailService.googleServerInfo)
         XCTAssertEqual(rig.model.sidebar.accounts.first?.email, "someone@workspace.example")
@@ -125,10 +173,10 @@ final class GoogleSignInTests: XCTestCase {
 
     /// A failure after sign-in keeps no token and shows none.
     func testTokenNotKeptAfterFailure() async throws {
-        let rig: Rig = await makeRig { service, _ in service.scriptGoogle([.success(token)]) }
+        let rig: Rig = await makeGoogleRig([.success(token)])
         rig.service.failLogin(with: RimuError.Login(message: "refused \(token)"))
-        let onboarding: OnboardingModel = try await chooseGmail(rig)
-        onboarding.setEmail("gleb@gmail.com")
+        let onboarding: OnboardingModel = try fixGoogle(rig)
+        let before: Int = rig.service.calls.count
 
         await onboarding.continueWithGoogle()
 
@@ -137,15 +185,17 @@ final class GoogleSignInTests: XCTestCase {
         if case .failed(let error) = onboarding.phase {
             XCTAssertFalse(error.text.contains(token))
         }
-        XCTAssertFalse(rig.service.calls.contains("addAccount"))
-        XCTAssertNil(rig.keychain.read(service: SecretStore.keychainService, account: "gleb@gmail.com"))
+        XCTAssertFalse(calls(rig, since: before).contains("addAccount"))
+        XCTAssertEqual(
+            rig.keychain.read(service: SecretStore.keychainService, account: "gleb@gmail.com"), "old-token",
+            "the Keychain item is not replaced")
     }
 
     /// Cancelling abandons the wait; a late result is ignored and nothing is added.
     func testCancelIgnoresALateResult() async throws {
-        let rig: Rig = await makeRig { service, _ in service.scriptGoogle([.success(token)], delay: 0.3) }
-        let onboarding: OnboardingModel = try await chooseGmail(rig)
-        onboarding.setEmail("gleb@gmail.com")
+        let rig: Rig = await makeGoogleRig([.success(token)], delay: 0.3)
+        let onboarding: OnboardingModel = try fixGoogle(rig)
+        let before: Int = rig.service.calls.count
 
         let attempt: Task<Int64?, Never> = Task { await onboarding.continueWithGoogle() }
         try await Task.sleep(for: .milliseconds(80))
@@ -156,32 +206,20 @@ final class GoogleSignInTests: XCTestCase {
 
         XCTAssertNil(result)
         XCTAssertEqual(onboarding.phase, .editing)
-        XCTAssertFalse(rig.service.calls.contains("checkLogin"))
-        XCTAssertFalse(rig.service.calls.contains("addAccount"))
-        XCTAssertNil(rig.keychain.read(service: SecretStore.keychainService, account: "gleb@gmail.com"))
-    }
-
-    /// Without a Google client the Gmail button falls back to the app-password form, saying so.
-    func testUnavailableFallsBackToPasswordForm() async throws {
-        let rig: Rig = await makeRig { service, _ in service.scriptGoogle([], available: false) }
-        let onboarding: OnboardingModel = try await chooseGmail(rig)
-        XCTAssertEqual(onboarding.googleAvailable, false)
-        XCTAssertEqual(onboarding.step, .form)
-        XCTAssertTrue(onboarding.subtitle.contains("not available in this build"))
-        XCTAssertTrue(onboarding.subtitle.contains("app password"))
+        XCTAssertFalse(calls(rig, since: before).contains("checkLogin"))
+        XCTAssertFalse(calls(rig, since: before).contains("addAccount"))
+        XCTAssertEqual(rig.keychain.read(service: SecretStore.keychainService, account: "gleb@gmail.com"), "old-token")
     }
 
     /// Login, Network and Invalid from sign-in read differently.
     func testSignInErrorsAreDistinct() async throws {
-        let rig: Rig = await makeRig { service, _ in
-            service.scriptGoogle([
-                .failure(RimuError.Login(message: "cancelled")),
-                .failure(RimuError.Network(message: "timed out")),
-                .failure(RimuError.Invalid(message: "not configured")),
-            ])
-        }
-        let onboarding: OnboardingModel = try await chooseGmail(rig)
-        onboarding.setEmail("gleb@gmail.com")
+        let rig: Rig = await makeGoogleRig([
+            .failure(RimuError.Login(message: "cancelled")),
+            .failure(RimuError.Network(message: "timed out")),
+            .failure(RimuError.Invalid(message: "not configured")),
+        ])
+        let onboarding: OnboardingModel = try fixGoogle(rig)
+        let before: Int = rig.service.calls.count
         var texts: [String] = []
         let expected: [OnboardingError] = [.googleRefused("cancelled"), .network("timed out"), .googleUnavailable]
         for error in expected {
@@ -190,7 +228,7 @@ final class GoogleSignInTests: XCTestCase {
             texts.append(error.text)
         }
         XCTAssertEqual(Set(texts).count, 3)
-        XCTAssertFalse(rig.service.calls.contains("checkLogin"))
+        XCTAssertFalse(calls(rig, since: before).contains("checkLogin"))
     }
 
     /// Fix… for a Google account signs in again, replaces the Keychain item and restarts push;

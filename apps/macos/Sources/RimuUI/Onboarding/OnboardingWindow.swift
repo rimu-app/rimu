@@ -93,9 +93,7 @@ struct WelcomeView: View {
             }
             VStack(spacing: 8) {
                 RimuButton(title: "Sign in with Gmail", kind: .secondary, stretches: true) { model.choose(.gmail) }
-                    .help(model.googleAvailable == false
-                        ? "Sign in with Google is not available in this build; uses an app password"
-                        : "Sign in on Google's page in your browser")
+                    .help("Uses an app password; Rimu shows how to get one")
                 RimuButton(title: "Sign in with Outlook", kind: .secondary, stretches: true) { model.choose(.outlook) }
                     .help("Uses an app password; sign-in with Microsoft is not built yet")
                 RimuButton(title: "Other IMAP account…", kind: .ghost, stretches: true) { model.choose(.other) }
@@ -118,6 +116,10 @@ struct WelcomeView: View {
 
 /// The account and server form (Figma "Onboarding · Manual IMAP"): the
 /// title, two columns (Account; Servers), the checks box, Back and Connect.
+/// In the Gmail layout (Figma "Onboarding · Gmail app password") the second
+/// column is the guide to getting an app password instead of the servers.
+/// When another domain's mail turns out to be Google's, a notice takes the
+/// checks box's place while the form is being filled in.
 struct AccountFormView: View {
     /// The onboarding model.
     @Bindable var model: OnboardingModel
@@ -147,25 +149,37 @@ struct AccountFormView: View {
             }
             HStack(alignment: .top, spacing: 32) {
                 accountColumn
-                serversColumn
+                if model.usesGmailGuide {
+                    GmailGuideColumn(model: model)
+                } else {
+                    serversColumn
+                }
             }
-            OnboardingChecks(model: model)
+            if model.showsGoogleNotice {
+                GoogleHostedNotice(model: model)
+            } else {
+                OnboardingChecks(model: model)
+            }
             Spacer(minLength: 0)
             HStack(spacing: 8) {
                 if model.fixingAccountID == nil {
                     RimuButton(title: "Back", kind: .ghost) { model.back() }
+                        .disabled(model.isBusy)
+                } else if model.switchingToAppPassword {
+                    // Where Back sits when adding: the way back to the Google step.
+                    RimuButton(title: OnboardingModel.useGoogleSignInTitle, kind: .ghost) { model.useGoogleSignInInstead() }
                         .disabled(model.isBusy)
                 }
                 Spacer()
                 if model.isBusy {
                     ProgressView().controlSize(.small)
                 }
-                RimuButton(title: "Connect", shortcut: "Enter", kind: .primary) {
+                RimuButton(title: model.connectTitle, shortcut: "Enter", kind: .primary) {
                     Task { await model.connect() }
                 }
                 .keyboardShortcut(.defaultAction)
                 .disabled(model.connectBlocker != nil || model.isBusy)
-                .help(model.connectBlocker ?? "Check the login and add the account")
+                .help(model.connectBlocker ?? model.connectHelp)
             }
         }
         .padding(.top, 8)
@@ -181,16 +195,19 @@ struct AccountFormView: View {
     /// Name, address and password.
     private var accountColumn: some View {
         VStack(alignment: .leading, spacing: 12) {
-            columnHeader("Account")
+            OnboardingColumnHeader(title: "Account")
             OnboardingField(label: "Name") {
                 TextField("", text: $model.name, prompt: Text("Your name"))
             }
-            OnboardingField(label: "Email") {
-                TextField("", text: Binding(get: { model.email }, set: { model.setEmail($0) }), prompt: Text("you@example.org"))
-                    .focused($focused, equals: .email)
-                    .disabled(model.fixingAccountID != nil)
+            OnboardingField(label: model.usesGmailGuide ? "Gmail address" : "Email") {
+                TextField(
+                    "", text: Binding(get: { model.email }, set: { model.setEmail($0) }),
+                    prompt: Text(model.usesGmailGuide ? "you@gmail.com" : "you@example.org")
+                )
+                .focused($focused, equals: .email)
+                .disabled(model.fixingAccountID != nil)
             }
-            OnboardingField(label: "Password or app password") {
+            OnboardingField(label: model.passwordLabel) {
                 SecureField("", text: $model.password)
                     .lineLimit(1)
                     .focused($focused, equals: .password)
@@ -202,7 +219,7 @@ struct AccountFormView: View {
     /// IMAP and SMTP servers and the user name.
     private var serversColumn: some View {
         VStack(alignment: .leading, spacing: 12) {
-            columnHeader("Servers")
+            OnboardingColumnHeader(title: "Servers")
             OnboardingField(label: "IMAP server") {
                 serverRow(host: $model.imapHost, port: $model.imapPort, security: "TLS")
             }
@@ -235,17 +252,90 @@ struct AccountFormView: View {
             Text("· \(security)").foregroundStyle(Palette.textTertiary)
         }
     }
+}
 
-    /// A Section-style column header.
-    ///
-    /// - Parameter title: "Account" or "Servers".
-    /// - Returns: The header.
-    private func columnHeader(_ title: String) -> some View {
+/// A Section-style column header ("Account", "Servers", "Get an app password").
+struct OnboardingColumnHeader: View {
+    /// The header's text.
+    let title: String
+
+    /// Section type, text/tertiary, 14 high.
+    var body: some View {
         Text(title)
             .font(Typography.section)
             .tracking(Typography.sectionTracking)
             .foregroundStyle(Palette.textTertiary)
             .frame(height: 14)
+    }
+}
+
+/// The Gmail layout's second column (Figma "Onboarding · Gmail app
+/// password"): "Get an app password", three numbered steps, the buttons
+/// that open Google's pages, and the servers the form uses.
+struct GmailGuideColumn: View {
+    /// The onboarding model.
+    let model: OnboardingModel
+
+    /// 12 apart like the account column; the steps 8 apart. 216 high in
+    /// all, as in the frame: 14, steps 36 + 36 + 18, buttons 28, caption 32.
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            OnboardingColumnHeader(title: "Get an app password")
+            VStack(alignment: .leading, spacing: 8) {
+                ForEach(GmailSetup.steps.indices, id: \.self) { (index: Int) in
+                    HStack(alignment: .top, spacing: 8) {
+                        // Body is 13/18 in the design: 2 between lines and 1 above and below the 16 pt line.
+                        Text("\(index + 1).")
+                            .font(Typography.body)
+                            .foregroundStyle(Palette.textTertiary)
+                            .padding(.vertical, 1)
+                        Text(GmailSetup.steps[index])
+                            .font(Typography.body)
+                            .foregroundStyle(Palette.textPrimary)
+                            .lineSpacing(2)
+                            .padding(.vertical, 1)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            }
+            HStack(spacing: 8) {
+                RimuButton(title: "Open App passwords", kind: .secondary) { model.openAppPasswords() }
+                RimuButton(title: "2-Step Verification", kind: .ghost) { model.openTwoStepVerification() }
+            }
+            // Callout is 12/16 in the design: 1 between lines and half a point above and below the 15 pt line.
+            Text(GmailSetup.serversCaption)
+                .font(Typography.callout)
+                .foregroundStyle(Palette.textTertiary)
+                .lineSpacing(1)
+                .padding(.vertical, 0.5)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// The notice in the checks box's place when another domain's mail is
+/// Google's (radius 8, bg/window, padding 10/12): the key icon, the text
+/// and "How to get one", which switches the form to the Gmail layout.
+struct GoogleHostedNotice: View {
+    /// The onboarding model.
+    let model: OnboardingModel
+
+    /// Icon, text, then the button at the trailing edge.
+    var body: some View {
+        HStack(spacing: 8) {
+            IconView(.key, size: 14, color: Palette.textSecondary)
+            Text(GmailSetup.hostedNotice)
+                .font(Typography.callout)
+                .foregroundStyle(Palette.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer()
+            RimuButton(title: "How to get one", kind: .secondary) { model.showGmailGuide() }
+        }
+        .padding(.vertical, 10)
+        .padding(.horizontal, 12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Palette.window, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
     }
 }
 
@@ -351,8 +441,8 @@ struct OnboardingChecks: View {
     }
 }
 
-/// The Google step (after "Sign in with Gmail" when this build can sign in
-/// with Google): the address and name in the form's field style, then
+/// The Google step (signing in again to an account that signs in with
+/// Google): the address and name in the form's field style, then
 /// "Continue with Google", which opens Google's page in the browser. While
 /// waiting it says "Finish signing in in your browser…" with Cancel.
 struct GoogleSignInView: View {
@@ -388,6 +478,10 @@ struct GoogleSignInView: View {
             HStack(spacing: 8) {
                 if model.fixingAccountID == nil {
                     RimuButton(title: "Back", kind: .ghost) { model.back() }
+                } else if model.canSwitchToAppPassword {
+                    // Where Back sits when adding: the app-password form for this account.
+                    RimuButton(title: OnboardingModel.useAppPasswordTitle, kind: .ghost) { model.useAppPasswordInstead() }
+                        .disabled(model.isBusy)
                 }
                 Spacer()
                 if model.phase == .waitingForBrowser {

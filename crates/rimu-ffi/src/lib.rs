@@ -324,6 +324,18 @@ impl Rimu {
         self.google_client().is_some()
     }
 
+    /// Whether an address's domain gets its mail through Google (its MX
+    /// records point at Google), so the account needs Gmail's servers and an
+    /// app password.
+    ///
+    /// `gmail.com` and `googlemail.com` are true without a lookup. Any
+    /// failure (no network, no records, a malformed address) and a lookup
+    /// that takes longer than 3 seconds are false. Blocks for up to 3
+    /// seconds: call it off the main thread.
+    pub fn mail_hosted_by_google(&self, email: String) -> bool {
+        self.runtime.block_on(rimu_sync::mail_hosted_by_google(&email))
+    }
+
     /// Sign in with Google in the user's browser.
     ///
     /// Inputs: the address to pre-fill on Google's page and an object that
@@ -1601,6 +1613,69 @@ mod tests {
         rimu.stop_push(id);
         assert!(!rimu.refresh_push(id), "nothing runs after the stop");
         assert!(matches!(rimu.start_push(999, "pw".into()), Err(RimuError::NotFound { .. })));
+    }
+
+    /// Switching a Google sign-in account to an app password is `add_account`
+    /// again with the password method: the account keeps its id, servers,
+    /// mailboxes, sync cursors, mail and search index; only `auth` changes.
+    #[test]
+    fn changing_the_sign_in_method_keeps_the_account_and_its_mail() {
+        use rimu_store::SyncCursor;
+
+        let dir = tempfile::tempdir().unwrap();
+        let rimu = Rimu::open(dir.path().to_string_lossy().into_owned(), false).unwrap();
+        let gmail = google_servers();
+        let id = rimu
+            .add_account("me@gmail.com".into(), "me@gmail.com".into(), "Me".into(), gmail.clone(), AuthMethod::Google)
+            .unwrap();
+        let other = rimu
+            .add_account("else@example.org".into(), String::new(), "Else".into(), gmail.clone(), AuthMethod::Google)
+            .unwrap();
+        let store = rimu.core.store();
+        let inbox = store.upsert_mailbox(AccountId(id), "INBOX", Some(MailboxRole::Inbox)).unwrap();
+        store.upsert_mailbox(AccountId(id), "Work/Receipts", None).unwrap();
+        let cursor = SyncCursor { uidvalidity: Some(7), uidnext: Some(42), highestmodseq: Some(9001) };
+        store.set_sync_cursor(inbox, cursor).unwrap();
+        let raw = b"Message-ID: <1@x>\r\nFrom: Anna <anna@example.com>\r\nSubject: Invoice\r\n\r\nPlease pay.\r\n";
+        rimu.core.ingest(&Location { mailbox: inbox, uid: 41, flags: Flags::default(), modseq: Some(9001) }, raw).unwrap();
+        while rimu.core.index_pending(10).unwrap() > 0 {}
+
+        let mailboxes_before = store.mailboxes(AccountId(id)).unwrap();
+        let rows_before = rimu.messages(inbox.0, 0, 10).unwrap();
+        let counts_before = store.message_counts().unwrap();
+        assert_eq!(rimu.accounts().unwrap()[0].auth, AuthMethod::Google);
+        assert_eq!((rows_before.len(), rimu.search("invoice".into(), 0, 10).unwrap().total), (1, 1));
+
+        let again = rimu
+            .add_account("me@gmail.com".into(), "me@gmail.com".into(), "Me".into(), gmail.clone(), AuthMethod::Password)
+            .unwrap();
+
+        assert_eq!(again, id, "the same account, not a new one");
+        let accounts = rimu.accounts().unwrap();
+        assert_eq!(accounts.len(), 2);
+        assert_eq!((accounts[0].id, accounts[0].auth, accounts[0].email.as_str()), (id, AuthMethod::Password, "me@gmail.com"));
+        assert!(accounts[0].uses_labels, "still a Gmail account");
+        assert_eq!((accounts[1].id, accounts[1].auth), (other, AuthMethod::Google), "other accounts are untouched");
+        assert_eq!(rimu.account_servers(id).unwrap(), Some(gmail));
+        let mailboxes_after = store.mailboxes(AccountId(id)).unwrap();
+        assert_eq!(mailboxes_after.len(), 2);
+        for (before, after) in mailboxes_before.iter().zip(&mailboxes_after) {
+            assert_eq!((before.id, &before.name, before.role), (after.id, &after.name, after.role));
+            assert_eq!(
+                (before.uidvalidity, before.uidnext, before.highestmodseq),
+                (after.uidvalidity, after.uidnext, after.highestmodseq),
+                "sync cursors are kept, so nothing is downloaded again"
+            );
+        }
+        let kept = store.mailbox(inbox).unwrap();
+        assert_eq!((kept.uidvalidity, kept.uidnext, kept.highestmodseq), (Some(7), Some(42), Some(9001)));
+        let rows_after = rimu.messages(inbox.0, 0, 10).unwrap();
+        assert_eq!(
+            (rows_after.len(), rows_after[0].id, rows_after[0].subject.as_str()),
+            (1, rows_before[0].id, "Invoice")
+        );
+        assert_eq!(store.message_counts().unwrap(), counts_before);
+        assert_eq!(rimu.search("invoice".into(), 0, 10).unwrap().total, 1, "the search index still finds it");
     }
 
     #[test]

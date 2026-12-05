@@ -126,19 +126,49 @@ follows the address again; Google sign-in always uses the address).
 keyed by the address. Fields are one line: pasted line breaks and tabs are
 removed as they are set, a pasted password loses whitespace at both ends,
 ports keep digits only, and every value is trimmed when it is used.
-"Sign in with Gmail" asks for the address and name, then "Continue with
-Google" opens Google's page in the browser ("Finish signing in in your
-browser…", with Cancel); the user types the Google password only there. The
-core returns a refresh token, which the app treats exactly like a password:
-it is checked (`checkLogin` with `.google`), stored in the same Keychain
-item, the account is added with `auth: .google`, and sync and push pass it as
-the secret. It is never logged, shown or kept in the model after the attempt.
-Cancelling abandons the wait; the blocked call times out in the background
-and its result is ignored. When this build has no Google client
-(`googleSignInAvailable()` is false), the Gmail button falls back to the
-app-password form and says so. Outlook uses an app password (Microsoft
-sign-in is not built). A typed Gmail address in "Other IMAP account…" still
-works with an app password.
+"Sign in with Gmail" is an app-password form (Figma "Onboarding · Gmail app
+password"): name, Gmail address and app password on the left, and on the
+right, in place of the servers, a guide: three steps, "Open App passwords"
+and "2-Step Verification" (they open Google's pages in the browser), and the
+servers the form uses. It always connects to Gmail's servers
+(`googleServers`) with the address as the user name. An app password loses
+its spaces before it is sent to one of Google's IMAP hosts
+(`FormText.appPassword`: "abcd efgh ijkl mnop" and "abcdefghijklmnop" are the
+same one); passwords for other hosts keep their inner spaces. When Google
+refuses, the message says whether what was typed looked like an app password
+(16 letters) or like a normal Google password; the password itself is never
+kept. In the Outlook and "Other IMAP account…" forms, a valid address's
+domain is looked up (`mailHostedByGoogle`: its MX records, off the main
+thread, at most three seconds, after the address has rested for 0.4 s). When
+the mail turns out to be Google's (Google Workspace), unedited servers become
+Gmail's, the password field is labelled "App password", and a notice with
+"How to get one" shows in the checks box's place; the button switches to the
+Gmail form, keeping what was typed. Outlook uses an app password (Microsoft
+sign-in is not built).
+
+Browser sign-in with Google is kept for accounts that already use it:
+"Sign in again" for such an account asks for nothing but "Continue with
+Google", which opens Google's page in the browser ("Finish signing in in
+your browser…", with Cancel); the user types the Google password only there.
+The core returns a refresh token, which the app treats exactly like a
+password: it is checked (`checkLogin` with `.google`), stored in the same
+Keychain item, the account is kept with `auth: .google`, and sync and push
+pass it as the secret. It is never logged, shown or kept in the model after
+the attempt. Cancelling abandons the wait; the blocked call times out in the
+background and its result is ignored. "Sign in again" for a password account
+on one of Google's IMAP hosts shows the Gmail form.
+
+An account that signs in with Google can switch to an app password without
+downloading its mail again: its "Sign in again" screen has "Use an app
+password instead" at the bottom left, which opens the Gmail form titled
+"Switch to an app password" ("Use Google sign-in instead" goes back). Switch
+checks the app password against Gmail's servers, then replaces the refresh
+token in the Keychain item, then calls `addAccount` for the same address
+with `auth: .password`, which updates the existing account: its id, servers,
+mailboxes, sync cursors, mail and search index stay. A refused password
+changes nothing; if the account update fails after the Keychain write, the
+refresh token is put back. Live updates and sync then restart as after any
+fixed sign-in. Google's token is not revoked.
 
 Google sign-in needs a Google OAuth client (desktop app type). For
 development, put it in the data directory as `google-oauth-client.json`; the

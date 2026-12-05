@@ -4,10 +4,13 @@ import RimuCore
 
 /// Adding an account (or fixing its sign-in), after the Figma "Onboarding" frames.
 ///
-/// Steps: the welcome screen (Gmail, Outlook, other IMAP), then either the
-/// Google step (address and name, then "Continue with Google" in the
-/// browser) or the form with the account (name, address, password) beside
-/// the servers (guessed from the address until the user edits them).
+/// Steps: the welcome screen (Gmail, Outlook, other IMAP), then the form
+/// with the account (name, address, password) beside the servers (guessed
+/// from the address until the user edits them). Gmail's form shows a guide
+/// to getting an app password in place of the servers, which are always
+/// Gmail's there (`OnboardingModel+Gmail.swift`). The Google step (address
+/// and name, then "Continue with Google" in the browser) is reached only
+/// when fixing an account that signs in with Google.
 /// Both paths run, in order and off the main thread: `checkLogin`, the
 /// Keychain write, `addAccount` (with the sign-in method). Only then does the
 /// app sync and start live updates (`onAdded`). Google sign-in comes first
@@ -17,10 +20,8 @@ import RimuCore
 /// The password lives in `password` only while the form is being filled in,
 /// and a refresh token only in local variables of one attempt; both are
 /// cleared as soon as an attempt ends, successful or not, and are never put
-/// in an error message, logged or written anywhere but the Keychain. When
-/// this build has no Google client, the Gmail button falls back to the
-/// app-password form and says so. Microsoft sign-in is not built: Outlook
-/// uses an app password.
+/// in an error message, logged or written anywhere but the Keychain.
+/// Microsoft sign-in is not built: Outlook uses an app password.
 @MainActor
 @Observable
 public final class OnboardingModel {
@@ -61,9 +62,9 @@ public final class OnboardingModel {
     }
 
     /// Which screen shows.
-    public private(set) var step: Step
-    /// The chosen provider.
-    public private(set) var provider: Provider = .other
+    public internal(set) var step: Step
+    /// The chosen provider. `.gmail` on the form means the Gmail layout (the app-password guide).
+    public internal(set) var provider: Provider = .other
     /// The display name (one line: pasted line breaks are removed).
     public var name: String = "" {
         didSet {
@@ -120,8 +121,16 @@ public final class OnboardingModel {
     public internal(set) var phase: Phase = .editing
     /// The account whose sign-in is being fixed, if this is a fix rather than an addition.
     public let fixingAccountID: Int64?
+    /// How the account being fixed signs in today; `nil` when adding an account.
+    public let fixingAuth: AuthMethod?
+    /// Whether the form is switching an account that signs in with Google to
+    /// an app password (`OnboardingModel+Switch.swift`).
+    public internal(set) var switchingToAppPassword: Bool = false
     /// Whether this build can sign in with Google; `nil` until known.
     public private(set) var googleAvailable: Bool?
+    /// Whether the typed address's domain gets its mail through Google (its
+    /// MX records say so), although the form is not Gmail's.
+    public internal(set) var googleHosted: Bool = false
 
     /// The mail core.
     @ObservationIgnored private let service: MailService
@@ -135,7 +144,14 @@ public final class OnboardingModel {
     @ObservationIgnored public private(set) var guessTask: Task<Void, Never>?
     /// The pending availability check; exposed so tests can await it.
     @ObservationIgnored public private(set) var availabilityTask: Task<Void, Never>?
-    /// Opens the Google sign-in page in the browser.
+    /// The pending check of who hosts the address's mail; exposed so tests can await it.
+    @ObservationIgnored public internal(set) var hostingTask: Task<Void, Never>?
+    /// The domain `googleHosted` (or the pending check) is about.
+    @ObservationIgnored var hostingDomain: String?
+    /// How long an address must stay unchanged before its domain is looked
+    /// up, so half-typed domains are not; tests set it to zero.
+    @ObservationIgnored var hostingDelay: Duration = .milliseconds(400)
+    /// Opens the Google sign-in page and Google's app-password pages in the browser.
     @ObservationIgnored let opener: UrlOpener
     /// Identifies the running Google sign-in; a late result of a cancelled one is ignored.
     @ObservationIgnored var signInAttempt: UUID?
@@ -155,12 +171,14 @@ public final class OnboardingModel {
         self.secrets = secrets
         self.opener = opener
         self.fixingAccountID = nil
+        self.fixingAuth = nil
         self.step = .welcome
         checkGoogleAvailability()
     }
 
     /// Start fixing an account's sign-in, with its address fixed: the Google
-    /// step for a Google account, the password form otherwise.
+    /// step for a Google account, the password form otherwise (in the Gmail
+    /// layout once the account's IMAP server turns out to be Google's).
     ///
     /// - Parameters:
     ///   - account: The account.
@@ -172,6 +190,7 @@ public final class OnboardingModel {
         self.secrets = secrets
         self.opener = opener
         self.fixingAccountID = account.id
+        self.fixingAuth = account.auth
         self.name = account.displayName
         self.email = account.email
         let login: String = account.username.isEmpty ? account.email : account.username
@@ -184,23 +203,22 @@ public final class OnboardingModel {
         case .password:
             self.step = .form
         }
+        updateHosting(after: .zero)
         updateGuess()
         checkGoogleAvailability()
     }
 
     // MARK: Steps
 
-    /// Choose a provider and show the form (servers guessed from the address).
+    /// Choose a provider and show its form (servers guessed from the
+    /// address). Gmail gets the app-password form too, whether or not this
+    /// build can sign in with Google.
     ///
     /// - Parameter provider: The provider.
     public func choose(_ provider: Provider) {
         self.provider = provider
-        switch provider {
-        case .gmail:
-            step = googleAvailable == true ? .google : .form
-        case .outlook, .other:
-            step = .form
-        }
+        step = .form
+        updateHosting(after: .zero)
         updateGuess()
     }
 
@@ -239,6 +257,7 @@ public final class OnboardingModel {
         if case .failed = phase {
             phase = .editing
         }
+        updateHosting(after: hostingDelay)
         updateGuess()
     }
 
@@ -262,6 +281,9 @@ public final class OnboardingModel {
 
     /// The text under the title: what was filled in and the provider's note.
     public var subtitle: String {
+        if switchingToAppPassword {
+            return Self.switchSubtitle
+        }
         let domain: String = email.split(separator: "@").last.map(String.init) ?? ""
         switch provider {
         case .gmail:
@@ -271,11 +293,17 @@ public final class OnboardingModel {
                     ? "You sign in on Google's page in your browser; Rimu never sees your Google password."
                     : "Google needs you to sign in again. You sign in on Google's page in your browser."
             case .welcome, .form:
-                return "Sign in with Google is not available in this build. Gmail needs an app password (Google Account › Security › App passwords)."
+                return GmailSetup.subtitle
             }
         case .outlook:
+            if filledGoogleServers {
+                return "\(domain) gets its mail through Google, so we filled in Gmail’s servers. Check the rest."
+            }
             return "Use an app password if your account allows it. Sign-in with Microsoft is not built yet."
         case .other:
+            if filledGoogleServers {
+                return "\(domain) gets its mail through Google, so we filled in Gmail’s servers. Check the rest."
+            }
             if fixingAccountID != nil {
                 return "The server refused the saved password. Enter it again."
             }
@@ -287,6 +315,9 @@ public final class OnboardingModel {
 
     /// The title of the form.
     public var title: String {
+        if switchingToAppPassword {
+            return Self.switchTitle
+        }
         if fixingAccountID != nil {
             return "Sign in again"
         }
@@ -306,7 +337,11 @@ public final class OnboardingModel {
             return "Enter your e-mail address."
         }
         if FormText.used(password).isEmpty {
-            return "Enter the password."
+            return usesGmailGuide ? "Enter the app password." : "Enter the password."
+        }
+        if usesGmailGuide {
+            // The Gmail layout has no server fields: it always uses Gmail's servers.
+            return nil
         }
         if imapHost.trimmingCharacters(in: .whitespaces).isEmpty || smtpHost.trimmingCharacters(in: .whitespaces).isEmpty {
             return "Enter the IMAP and SMTP servers."
@@ -331,22 +366,38 @@ public final class OnboardingModel {
 
     /// Check the login, store the password in the Keychain, add the account,
     /// then hand over to `onAdded` (first sync, live updates). Stops at the
-    /// first failure; the password is cleared either way.
+    /// first failure; the password is cleared either way. The Gmail layout
+    /// connects to Gmail's servers (`googleServers`), whatever the form's
+    /// hidden server fields hold.
     ///
     /// - Returns: The account id on success.
     @discardableResult
     public func connect() async -> Int64? {
-        guard !isBusy, connectBlocker == nil, let servers = servers else {
+        guard !isBusy, connectBlocker == nil else {
             return nil
+        }
+        guard usesGmailGuide else {
+            guard let typed = servers else {
+                return nil
+            }
+            let secret: String = password
+            password = ""
+            return await finish(secret: secret, auth: .password, servers: typed)
         }
         let secret: String = password
         password = ""
-        return await finish(secret: secret, auth: .password, servers: servers)
+        let service: MailService = self.service
+        // Busy from here on, so a second Connect cannot start during the hop.
+        phase = .checking
+        let gmail: ServerInfo = await Background.value { service.googleServers() }
+        return await finish(secret: secret, auth: .password, servers: gmail)
     }
 
     /// Check the login, store the secret in the Keychain, add the account with
     /// its sign-in method, then hand over to `onAdded`. The secret exists only
-    /// in this call; it never reaches an error message.
+    /// in this call; it never reaches an error message. A password for one
+    /// of Google's IMAP hosts is sent as an app password: without its spaces
+    /// when it has that shape (`FormText.appPassword`).
     ///
     /// - Parameters:
     ///   - secret: The password or refresh token.
@@ -356,14 +407,26 @@ public final class OnboardingModel {
     func finish(secret rawSecret: String, auth: AuthMethod, servers: ServerInfo) async -> Int64? {
         let address: String = FormText.used(email)
         let displayName: String = FormText.used(name)
-        let secret: String = FormText.used(rawSecret)
-        // Google always signs in with the address; otherwise the user name, or the address when it is blank.
+        // Google (sign-in or the Gmail layout) always signs in with the address;
+        // otherwise the user name, or the address when it is blank.
         let login: String
+        let secret: String
+        // For a password sent to a Google host: whether it had an app password's shape. Never the secret itself.
+        let appPasswordShape: Bool?
         switch auth {
         case .google:
             login = address
+            secret = FormText.used(rawSecret)
+            appPasswordShape = nil
         case .password:
-            login = FormText.used(username).isEmpty ? address : FormText.used(username)
+            login = usesGmailGuide || FormText.used(username).isEmpty ? address : FormText.used(username)
+            if GmailSetup.isGoogleHost(servers.imapHost) {
+                secret = FormText.appPassword(rawSecret)
+                appPasswordShape = FormText.looksLikeAppPassword(rawSecret)
+            } else {
+                secret = FormText.used(rawSecret)
+                appPasswordShape = nil
+            }
         }
         let service: MailService = self.service
         let secrets: SecretStore = self.secrets
@@ -373,13 +436,20 @@ public final class OnboardingModel {
             try await Background.run { try service.checkLogin(servers: servers, username: login, secret: secret, auth: auth) }
             checkDuration = ContinuousClock.now - started
         } catch {
-            phase = .failed(OnboardingError.classify(error, auth: auth))
+            phase = .failed(OnboardingError.classify(error, auth: auth, appPasswordShape: appPasswordShape))
             return nil
         }
         phase = .adding
+        // A switch replaces a working secret: remember it, to put it back if the account cannot be updated.
+        let switching: Bool = switchingToAppPassword
+        let replaced: String?
         do {
             // The Keychain key stays the address, so secrets saved before keep working.
-            try await Background.run { try secrets.store(secret, for: address) }
+            replaced = try await Background.run {
+                let previous: String? = switching ? secrets.secret(for: address) : nil
+                try secrets.store(secret, for: address)
+                return previous
+            }
         } catch {
             phase = .failed(.keychain(error.localizedDescription))
             return nil
@@ -391,7 +461,10 @@ public final class OnboardingModel {
                     email: address, username: login, displayName: displayName, servers: servers, auth: auth)
             }
         } catch {
-            phase = .failed(OnboardingError.classify(error, auth: auth))
+            if switching {
+                await restoreSecret(replaced, for: address)
+            }
+            phase = .failed(OnboardingError.classify(error, auth: auth, appPasswordShape: appPasswordShape))
             return nil
         }
         phase = .added(accountID: accountID)
@@ -414,7 +487,9 @@ public final class OnboardingModel {
 
     /// Guess the servers for the address off the main thread, unless the user
     /// edited them. Not on the Google sign-in step: Google accounts always use
-    /// Gmail's servers (`googleServers`), whatever their domain.
+    /// Gmail's servers (`googleServers`), whatever their domain. A guess is
+    /// dropped when the domain's mail turned out to be Google's meanwhile
+    /// (`googleHosted`): Gmail's servers are filled in then.
     private func updateGuess() {
         guard !serversEdited, step != .google else {
             return
@@ -427,16 +502,24 @@ public final class OnboardingModel {
         let service: MailService = self.service
         guessTask = Task { @MainActor [weak self] in
             guard let guess = try? await Background.run({ service.guessServers(email: address) }),
-                !Task.isCancelled, let self, !self.serversEdited
+                !Task.isCancelled, let self, !self.serversEdited, !self.googleHosted
             else {
                 return
             }
-            self.imapHost = guess.imapHost
-            self.imapPort = String(guess.imapPort)
-            self.smtpHost = guess.smtpHost
-            self.smtpPort = String(guess.smtpPort)
-            self.serversEdited = false
+            self.fill(guess)
         }
+    }
+
+    /// Put servers the app found into the form; they stay "not edited", so
+    /// a later guess may replace them.
+    ///
+    /// - Parameter found: The servers.
+    func fill(_ found: ServerInfo) {
+        imapHost = found.imapHost
+        imapPort = String(found.imapPort)
+        smtpHost = found.smtpHost
+        smtpPort = String(found.smtpPort)
+        serversEdited = false
     }
 
     /// The address used for the guess: the typed one, or a provider sample
@@ -460,6 +543,10 @@ public final class OnboardingModel {
 public enum OnboardingError: Equatable, Sendable {
     /// The server refused the address or password.
     case login(String)
+    /// One of Google's hosts refused a password. The flag says whether what
+    /// was sent had an app password's shape (16 letters); the secret itself
+    /// is never kept.
+    case googlePassword(looksLikeAppPassword: Bool)
     /// Google sign-in was cancelled or refused, or Google no longer accepts the sign-in.
     case googleRefused(String)
     /// This build has no Google client configured.
@@ -476,14 +563,19 @@ public enum OnboardingError: Equatable, Sendable {
     /// - Parameters:
     ///   - error: The error.
     ///   - auth: The sign-in method of the attempt (Google errors read differently).
+    ///   - appPasswordShape: For a password sent to one of Google's hosts,
+    ///     whether it had an app password's shape; `nil` for any other host.
     /// - Returns: The group.
-    static func classify(_ error: Error, auth: AuthMethod = .password) -> OnboardingError {
+    static func classify(_ error: Error, auth: AuthMethod = .password, appPasswordShape: Bool? = nil) -> OnboardingError {
         guard let rimuError = error as? RimuError else {
             // Deliberate fallback: errors that are not the core's own.
             return .other(error.localizedDescription)
         }
         switch (rimuError, auth) {
         case (.Login(let message), .password):
+            if let appPasswordShape {
+                return .googlePassword(looksLikeAppPassword: appPasswordShape)
+            }
             return .login(message)
         case (.Login(let message), .google):
             return .googleRefused(message)
@@ -500,7 +592,13 @@ public enum OnboardingError: Equatable, Sendable {
     public var text: String {
         switch self {
         case .login:
-            return "The server refused the address or password. Check them (Gmail needs an app password)."
+            return "The server refused the address or password. Check them."
+        case .googlePassword(looksLikeAppPassword: false):
+            return "Google refused this password. Gmail accepts only an app password here, not your normal Google password. "
+                + "Create one with Open App passwords and paste it."
+        case .googlePassword(looksLikeAppPassword: true):
+            return "Google refused this app password. Check the address and that all 16 letters were copied, "
+                + "or create a new one: app passwords stop working when the Google password changes."
         case .googleRefused:
             return "Google sign-in did not complete: it was cancelled, or Google refused it. Try again."
         case .googleUnavailable:

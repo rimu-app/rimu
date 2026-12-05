@@ -131,10 +131,16 @@ final class FakeMailService: MailService, @unchecked Sendable {
     var saveDelay: TimeInterval = 0
     /// The error `checkLogin` throws, if set.
     private var loginError: Error?
+    /// The error `addAccount` throws, if set.
+    private var addAccountError: Error?
     /// The installed observer.
     private(set) var observer: CoreObserver?
     /// Whether Google sign-in is configured.
     private var googleAvailable: Bool = false
+    /// The domains whose mail `mailHostedByGoogle` says is Google's.
+    private var googleDomains: Set<String> = []
+    /// The addresses `mailHostedByGoogle` was asked about.
+    private var hostingLookups: [String] = []
     /// Scripted Google sign-in results, in order.
     private var signInResults: [Result<String, Error>] = []
     /// Seconds a Google sign-in blocks.
@@ -1669,6 +1675,13 @@ final class FakeMailService: MailService, @unchecked Sendable {
         locked { loginError = error }
     }
 
+    /// Make `addAccount` throw, changing nothing.
+    ///
+    /// - Parameter error: The error, or `nil` to accept.
+    func failAddAccount(with error: Error?) {
+        locked { addAccountError = error }
+    }
+
     /// Gmail's servers, as `googleServers()` returns them.
     static let googleServerInfo: ServerInfo = ServerInfo(
         imapHost: "imap.gmail.com", imapPort: 993, smtpHost: "smtp.gmail.com", smtpPort: 465)
@@ -1678,6 +1691,29 @@ final class FakeMailService: MailService, @unchecked Sendable {
     /// - Returns: Gmail's servers.
     func googleServers() -> ServerInfo {
         record("googleServers") { Self.googleServerInfo }
+    }
+
+    /// See `MailService.mailHostedByGoogle(email:)`; fake, no lookup.
+    ///
+    /// - Returns: Whether the address's domain is in `googleHostedDomains`.
+    func mailHostedByGoogle(email: String) -> Bool {
+        record("mailHostedByGoogle") {
+            hostingLookups.append(email)
+            let domain: String = email.split(separator: "@").last.map { $0.lowercased() } ?? ""
+            return googleDomains.contains(domain)
+        }
+    }
+
+    /// Set the domains whose mail `mailHostedByGoogle` says is Google's.
+    ///
+    /// - Parameter domains: The domains, lower case.
+    func setGoogleHostedDomains(_ domains: Set<String>) {
+        locked { googleDomains = domains }
+    }
+
+    /// The addresses `mailHostedByGoogle` was asked about, in order.
+    var hostingLookupAddresses: [String] {
+        locked { hostingLookups }
     }
 
     /// See `MailService.guessServers(email:)`.
@@ -1710,7 +1746,10 @@ final class FakeMailService: MailService, @unchecked Sendable {
     ///
     /// - Returns: The new or existing account id.
     func addAccount(email: String, username: String, displayName: String, servers: ServerInfo, auth: AuthMethod) throws -> Int64 {
-        record("addAccount") {
+        try recordThrowing("addAccount") {
+            if let addAccountError {
+                throw addAccountError
+            }
             addedServers.append(servers)
             addedUsernames.append(username)
             let login: String = username.isEmpty ? email : username
