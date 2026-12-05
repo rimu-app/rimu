@@ -8,7 +8,7 @@ use crate::addresses::record_addresses;
 use crate::blobs::ContentHash;
 use crate::db::Store;
 use crate::error::{Result, StoreError};
-use crate::outgoing_threads::{adopt_local_sent, drop_local_sent_copies};
+use crate::outgoing_threads::{adopt_local_sent, drop_local_sent_copies, only_filed_after_sending};
 use crate::rule_queue::{note_arrival, Arrival};
 use crate::threading::assign_thread;
 use crate::types::{AccountId, Flags, Ingested, Location, MailboxId, ThreadId};
@@ -136,6 +136,10 @@ impl Store {
                 }
             };
 
+            // A message known so far only as the copy filed after sending is
+            // seen on the server for the first time now: for the rules it
+            // arrives like a new one (mail sent to oneself reaches the Inbox).
+            let first_server_copy = uid > 0 && !is_new && only_filed_after_sending(tx, message)?;
             tx.execute(
                 "INSERT INTO mailbox_message (mailbox_id, uid, message_id, flags, modseq, date)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6)
@@ -147,7 +151,7 @@ impl Store {
             if uid > 0 {
                 drop_local_sent_copies(tx, message)?;
             }
-            note_arrival(tx, mailbox, message, is_new, arrival)?;
+            note_arrival(tx, mailbox, message, is_new || first_server_copy, arrival)?;
             Ok(Ingested { doc_id: message as DocId, thread, is_new })
         })?;
         if let Some(old) = replaced {

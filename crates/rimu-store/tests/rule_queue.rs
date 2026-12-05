@@ -181,3 +181,35 @@ fn quiet_messages_are_left_out_of_what_notifications_read() {
         store.inbox_messages_after(account, mark, 10).unwrap().into_iter().map(|(m, _)| m.subject).collect();
     assert_eq!(notified, ["Loud"]);
 }
+
+#[test]
+fn mail_sent_to_oneself_waits_for_the_rules_when_its_inbox_copy_arrives() {
+    // The server's copy has the same bytes as the one filed after sending, or
+    // other bytes under the same Message-ID (Gmail's own copy).
+    for server_bytes in [&b"note"[..], &b"note as the server stores it"[..]] {
+        let (_dir, store, account, inbox, _) = fixture();
+        store.upsert_mailbox(account, "Sent", Some(MailboxRole::Sent)).unwrap();
+        let note = parsed("note@x", "Note to self");
+        store.file_sent_locally(account, rimu_store::OutboxId(1), b"note", &note).unwrap().unwrap();
+        assert!(pending(&store, account).is_empty(), "filing it locally queues nothing");
+
+        let stored = store.ingest_as(&at(inbox, 1), server_bytes, &note, Arrival::New).unwrap();
+        assert!(!stored.is_new, "the server copy takes over the filed message");
+        assert_eq!(pending(&store, account), vec!["Note to self"]);
+    }
+}
+
+#[test]
+fn sent_mail_whose_server_copy_is_only_in_sent_does_not_wait_for_the_rules() {
+    let (_dir, store, account, inbox, _) = fixture();
+    let sent = store.upsert_mailbox(account, "Sent", Some(MailboxRole::Sent)).unwrap();
+    let mail = parsed("out@x", "To someone else");
+    store.file_sent_locally(account, rimu_store::OutboxId(1), b"out", &mail).unwrap().unwrap();
+    store.ingest_as(&at(sent, 5), b"out", &mail, Arrival::New).unwrap();
+    assert!(pending(&store, account).is_empty());
+
+    // Old mail of one's own that later turns up in the Inbox is not new mail.
+    store.settle_fresh_arrivals(account, 1_000).unwrap();
+    store.link_copy_as(&at(inbox, 9), 1, Arrival::New).unwrap();
+    assert!(pending(&store, account).is_empty());
+}

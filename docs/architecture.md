@@ -409,6 +409,12 @@ fresh messages that existed before it looked at the Inbox and were not
 there, so an old message moved into the Inbox later is not taken for new
 mail.
 
+Mail sent to oneself is stored before the server shows it: the copy filed
+after sending. The first server copy of such a message counts as its
+arrival (`only_filed_after_sending`), so a note to self that reaches the
+Inbox goes through the rules like any other mail, as checked against a real
+Gmail account.
+
 The rules step returns a `RulesReport` (per rule: messages matched, messages
 acted on, per action how many it changed and how many moves were
 overridden), carried in `SyncReport::rules` for the activity log. It has run

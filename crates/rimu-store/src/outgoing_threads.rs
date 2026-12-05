@@ -86,6 +86,20 @@ impl Store {
     }
 }
 
+/// Whether a message is known only as the copy filed after sending it.
+///
+/// Inputs: the transaction and the message. Returns true when the message
+/// has a placeholder copy from [`Store::file_sent_locally`] and no copy the
+/// server has shown yet, so a server copy stored next is the first one.
+pub(crate) fn only_filed_after_sending(tx: &Transaction<'_>, message: i64) -> Result<bool> {
+    let (filed, on_server): (i64, i64) = tx.query_row(
+        "SELECT COALESCE(SUM(uid <= ?2), 0), COALESCE(SUM(uid > 0), 0) FROM mailbox_message WHERE message_id = ?1",
+        params![message, -LOCAL_SENT_UID_BASE],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
+    Ok(filed > 0 && on_server == 0)
+}
+
 /// Find a message filed locally after sending that a server copy with other
 /// bytes but the same Message-ID stands for, and give it the new bytes.
 ///
