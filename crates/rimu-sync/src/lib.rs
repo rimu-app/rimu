@@ -22,7 +22,7 @@ mod watch;
 
 pub use actions::{flush_actions, FlushReport};
 pub use connect::{connect_tls, login, login_with, ImapServer, ImapStream};
-pub use credential::{Credential, CredentialSource};
+pub use credential::{with_credential, Credential, CredentialSource};
 pub use drafts::{sync_drafts, DraftsReport};
 pub use error::{Result, SyncError};
 pub use oauth::{sign_in, OAuthClient, OAuthCredentials, OAuthProvider, OAuthTokens};

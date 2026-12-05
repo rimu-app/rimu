@@ -8,7 +8,7 @@ use rimu_store::Account;
 use tokio::sync::Notify;
 
 use crate::connect::{connect_tls, login_with, ImapServer};
-use crate::credential::CredentialSource;
+use crate::credential::{with_credential, CredentialSource};
 use crate::error::{Result, SyncError};
 use crate::sync::SyncReport;
 use crate::watch::watch_mailbox;
@@ -50,7 +50,8 @@ pub enum PushEvent {
 /// that is over even if no mail changed. Connection
 /// failures are retried with a growing wait (5 seconds doubling up to 5
 /// minutes, reset after a successful sync); refused credentials end the loop,
-/// since retrying cannot help. Returns when stopped or when login fails.
+/// since retrying cannot help (a refused OAuth access token is first replaced
+/// by a fresh one, see [`with_credential`]). Returns when stopped or when login fails.
 pub async fn push_inbox(
     core: Arc<Core>,
     account: Account,
@@ -65,10 +66,18 @@ pub async fn push_inbox(
         let attempt = async {
             let (host, port) =
                 account.imap.clone().ok_or_else(|| SyncError::Protocol("no IMAP server configured".into()))?;
-            let stream = connect_tls(&ImapServer { host, port }).await?;
+            let server = ImapServer { host, port };
             // A fresh credential for every connection: OAuth tokens expire.
-            let credential = tokio::task::block_in_place(|| credentials.credential())?;
-            let session = login_with(stream, account.login_name(), &credential).await?;
+            // One the server refuses is replaced and the login tried once more.
+            let session = with_credential(credentials.as_ref(), |credential| {
+                let server = &server;
+                let account = &account;
+                async move {
+                    let stream = connect_tls(server).await?;
+                    login_with(stream, account.login_name(), &credential).await
+                }
+            })
+            .await?;
             let on_sync = |report: &SyncReport| {
                 if !connected.swap(true, std::sync::atomic::Ordering::Relaxed) {
                     on_event(PushEvent::Connected);

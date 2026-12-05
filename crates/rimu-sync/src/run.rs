@@ -9,7 +9,7 @@ use rimu_store::{Account, AccountId};
 
 use crate::actions::{flush_actions, FlushReport};
 use crate::connect::{connect_tls, login_with, ImapServer};
-use crate::credential::{Credential, CredentialSource};
+use crate::credential::{with_credential, Credential, CredentialSource};
 use crate::error::{Result, SyncError};
 use crate::smtp::{connect_smtp_with, send_due, SendReport, SmtpServer};
 use crate::sync::{sync_account_with, unix_now, SyncProgress, SyncReport};
@@ -74,21 +74,28 @@ async fn send_outgoing(core: &Core, account: &Account, credential: &Credential) 
 /// goes first. IMAP is contacted only when actions are due. Inputs: the
 /// core, the account and its credential source. Returns what was done; an
 /// error from sending still lets nothing else be lost (everything stays
-/// queued).
+/// queued). An OAuth access token a server refuses is replaced and the round
+/// run once more ([`with_credential`]).
 pub async fn deliver_account(
     core: &Core,
     account: &Account,
     credentials: &dyn CredentialSource,
 ) -> Result<DeliveryReport> {
+    with_credential(credentials, |credential| async move { deliver_once(core, account, &credential).await }).await
+}
+
+/// One attempt of [`deliver_account`] with a given credential.
+///
+/// Inputs: the core, the account and the credential. Returns what was done.
+async fn deliver_once(core: &Core, account: &Account, credential: &Credential) -> Result<DeliveryReport> {
     let mut report = DeliveryReport::default();
-    let credential = tokio::task::block_in_place(|| credentials.credential())?;
-    report.sent = send_outgoing(core, account, &credential).await?;
+    report.sent = send_outgoing(core, account, credential).await?;
     let due = tokio::task::block_in_place(|| core.store().due_actions(account.id, unix_now()))?;
     if !due.is_empty() {
         let (host, port) =
             account.imap.clone().ok_or_else(|| SyncError::Protocol("no IMAP server configured".into()))?;
         let stream = connect_tls(&ImapServer { host, port }).await?;
-        let mut session = login_with(stream, account.login_name(), &credential).await?;
+        let mut session = login_with(stream, account.login_name(), credential).await?;
         report.actions = flush_actions(core, account.id, &mut session, unix_now()).await?;
         // A failed LOGOUT loses nothing: the actions are already applied.
         let _ = session.logout().await;
@@ -110,20 +117,34 @@ pub async fn run_account(core: &Core, account: &Account, password: &str) -> Resu
 ///
 /// Inputs: as for [`run_account`], with a credential source in place of the
 /// password (so an OAuth token can be refreshed first), plus a callback called after every batch
-/// of downloaded messages; see [`crate::sync_account_with`].
+/// of downloaded messages; see [`crate::sync_account_with`]. An OAuth access
+/// token a server refuses is replaced and the round run once more
+/// ([`with_credential`]).
 pub async fn run_account_with(
     core: &Core,
     account: &Account,
     credentials: &dyn CredentialSource,
     on_progress: &(dyn Fn(&SyncProgress) + Send + Sync),
 ) -> Result<RunReport> {
+    with_credential(credentials, |credential| async move { run_once(core, account, &credential, on_progress).await })
+        .await
+}
+
+/// One attempt of [`run_account_with`] with a given credential.
+///
+/// Inputs: the core, the account, the credential and the progress callback.
+/// Returns the combined report.
+async fn run_once(
+    core: &Core,
+    account: &Account,
+    credential: &Credential,
+    on_progress: &(dyn Fn(&SyncProgress) + Send + Sync),
+) -> Result<RunReport> {
     let mut report = RunReport::default();
-    // Refreshing an OAuth token may block on the network.
-    let credential = tokio::task::block_in_place(|| credentials.credential())?;
-    report.sent = send_outgoing(core, account, &credential).await?;
+    report.sent = send_outgoing(core, account, credential).await?;
     let (host, port) = account.imap.clone().ok_or_else(|| SyncError::Protocol("no IMAP server configured".into()))?;
     let stream = connect_tls(&ImapServer { host, port }).await?;
-    let mut session = login_with(stream, account.login_name(), &credential).await?;
+    let mut session = login_with(stream, account.login_name(), credential).await?;
     report.sync = sync_account_with(core, account.id, &mut session, on_progress).await?;
     // A failed LOGOUT loses nothing: the sync is already stored.
     let _ = session.logout().await;

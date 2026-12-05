@@ -7,7 +7,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use rimu_sync::{
-    login_with, sign_in, Credential, CredentialSource, OAuthClient, OAuthCredentials, OAuthProvider, SyncError,
+    login_with, sign_in, with_credential, Credential, CredentialSource, OAuthClient, OAuthCredentials, OAuthProvider,
+    SyncError,
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
@@ -167,4 +168,79 @@ async fn imap_login_with_a_token_uses_xoauth2() {
     let stream = TcpStream::connect(addr).await.unwrap();
     let err = login_with(stream, "me@example.com", &bad).await.err().unwrap();
     assert!(matches!(err, SyncError::Login(_)), "{err:?}");
+}
+
+/// Log in to the fake IMAP server through [`with_credential`], counting the attempts.
+async fn log_in(
+    addr: std::net::SocketAddr,
+    source: &dyn CredentialSource,
+    attempts: &AtomicUsize,
+) -> Result<(), SyncError> {
+    with_credential(source, |credential| async move {
+        attempts.fetch_add(1, Ordering::SeqCst);
+        let stream = TcpStream::connect(addr).await?;
+        let mut session = login_with(stream, "me@example.com", &credential).await?;
+        let _ = session.logout().await;
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_cached_token_the_server_refuses_is_replaced_and_the_login_tried_once_more() {
+    // The cache believes "stale-token" is good for an hour (as after the
+    // computer slept), but the server no longer accepts it.
+    let addr = fake_imap::start(Arc::new(Mutex::new(BTreeMap::new())), "unused").await;
+    let (token_url, _, hits) = token_endpoint(200, r#"{"access_token":"good-token","expires_in":3600}"#).await;
+    let provider = OAuthProvider { auth_url: String::new(), token_url, scope: String::new() };
+    let source =
+        OAuthCredentials::new(provider, client(), "refresh-1".into()).with_access_token("stale-token".into(), 3600);
+    let attempts = AtomicUsize::new(0);
+
+    log_in(addr, &source, &attempts).await.unwrap();
+    assert_eq!(attempts.load(Ordering::SeqCst), 2, "refused once, then accepted");
+    assert_eq!(hits.load(Ordering::SeqCst), 1, "one fresh token was asked for");
+
+    // The fresh token is cached: the next login needs neither a retry nor the endpoint.
+    log_in(addr, &source, &attempts).await.unwrap();
+    assert_eq!((attempts.load(Ordering::SeqCst), hits.load(Ordering::SeqCst)), (3, 1));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_refused_login_is_retried_once_at_most_and_never_for_a_password() {
+    let addr = fake_imap::start(Arc::new(Mutex::new(BTreeMap::new())), "right").await;
+    // Fresh tokens are refused too: the sign-in really is no longer valid.
+    let (token_url, _, hits) = token_endpoint(200, r#"{"access_token":"also-bad","expires_in":3600}"#).await;
+    let provider = OAuthProvider { auth_url: String::new(), token_url, scope: String::new() };
+    let source =
+        OAuthCredentials::new(provider, client(), "refresh-1".into()).with_access_token("stale-token".into(), 3600);
+    let attempts = AtomicUsize::new(0);
+    let refused = log_in(addr, &source, &attempts).await;
+    assert!(matches!(refused, Err(SyncError::Login(_))), "{refused:?}");
+    assert_eq!((attempts.load(Ordering::SeqCst), hits.load(Ordering::SeqCst)), (2, 1));
+
+    // A password cannot be refreshed: one attempt.
+    let attempts = AtomicUsize::new(0);
+    let refused = log_in(addr, &Credential::Password("wrong".into()), &attempts).await;
+    assert!(matches!(refused, Err(SyncError::Login(_))), "{refused:?}");
+    assert_eq!(attempts.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_connection_lost_while_logging_in_is_not_a_refused_login() {
+    // A server that greets and then hangs up on the first command.
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        while let Ok((mut socket, _)) = listener.accept().await {
+            let _ = socket.write_all(b"* OK ready\r\n").await;
+            let mut buffer = [0u8; 64];
+            let _ = socket.read(&mut buffer).await;
+        }
+    });
+    for credential in [Credential::Password("p".into()), Credential::OAuthToken("good-token".into())] {
+        let stream = TcpStream::connect(addr).await.unwrap();
+        let err = login_with(stream, "me@example.com", &credential).await.err().unwrap();
+        assert!(!matches!(err, SyncError::Login(_)), "{err:?}");
+    }
 }

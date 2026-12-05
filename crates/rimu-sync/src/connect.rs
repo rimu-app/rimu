@@ -93,7 +93,11 @@ impl async_imap::Authenticator for XOAuth2 {
 ///
 /// Inputs: a fresh stream, the user name and the credential. A password uses
 /// IMAP LOGIN; an OAuth token uses `AUTHENTICATE XOAUTH2`. Returns the
-/// authenticated session, or [`SyncError::Login`] with the server's reason.
+/// authenticated session, or [`SyncError::Login`] with the server's reason
+/// when the server answers the login with `NO` or `BAD`. A connection that
+/// breaks while logging in is not a refused login: it is returned as the
+/// network or IMAP error it is, so the caller retries instead of asking the
+/// user to sign in again.
 pub async fn login_with<S: ImapStream>(stream: S, username: &str, credential: &Credential) -> Result<Session<S>> {
     let mut client = Client::new(stream);
     within("waiting for the server greeting", timeout::CONNECT, client.read_response())
@@ -107,7 +111,14 @@ pub async fn login_with<S: ImapStream>(stream: S, username: &str, credential: &C
                 client.authenticate("XOAUTH2", authenticator).await
             }
         }
-        .map_err(|(e, _client)| SyncError::Login(e.to_string()))
+        .map_err(|(e, _client)| match e {
+            async_imap::error::Error::No(_) | async_imap::error::Error::Bad(_) => SyncError::Login(e.to_string()),
+            async_imap::error::Error::Io(io) => SyncError::Io(io),
+            // Deliberate fallback: the enum is non-exhaustive, and everything
+            // else (connection lost, an unreadable reply) is not the server's
+            // verdict on the credential.
+            other => SyncError::Imap(other),
+        })
     };
     within("logging in", timeout::CONNECT, login).await
 }

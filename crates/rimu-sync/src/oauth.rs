@@ -9,7 +9,7 @@
 
 use std::path::Path;
 use std::sync::Mutex;
-use std::time::{Duration, Instant};
+use std::time::{Duration, SystemTime};
 
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
@@ -444,8 +444,10 @@ pub struct OAuthCredentials {
     client: OAuthClient,
     /// The account's refresh token.
     refresh_token: String,
-    /// The current access token and when to stop using it.
-    cached: Mutex<Option<(String, Instant)>>,
+    /// The current access token and when to stop using it. Wall-clock time:
+    /// a token keeps ageing while the computer sleeps, which the monotonic
+    /// clock (`Instant`) does not count on macOS.
+    cached: Mutex<Option<(String, SystemTime)>>,
 }
 
 impl OAuthCredentials {
@@ -460,7 +462,7 @@ impl OAuthCredentials {
     ///
     /// Inputs: the token and its remaining lifetime in seconds.
     pub fn with_access_token(self, access_token: String, expires_in: u64) -> Self {
-        let until = Instant::now() + Duration::from_secs(expires_in).saturating_sub(EXPIRY_MARGIN);
+        let until = SystemTime::now() + Duration::from_secs(expires_in).saturating_sub(EXPIRY_MARGIN);
         *self.cached.lock().unwrap_or_else(|p| p.into_inner()) = Some((access_token, until));
         self
     }
@@ -474,7 +476,7 @@ impl CredentialSource for OAuthCredentials {
     fn credential(&self) -> Result<Credential> {
         let mut cached = self.cached.lock().unwrap_or_else(|p| p.into_inner());
         if let Some((token, until)) = cached.as_ref() {
-            if Instant::now() < *until {
+            if SystemTime::now() < *until {
                 return Ok(Credential::OAuthToken(token.clone()));
             }
         }
@@ -485,9 +487,28 @@ impl CredentialSource for OAuthCredentials {
             ("client_secret", self.client.client_secret.clone()),
         ];
         let reply = token_request(&self.provider.token_url, &form)?;
-        let until = Instant::now() + Duration::from_secs(reply.expires_in).saturating_sub(EXPIRY_MARGIN);
+        let until = SystemTime::now() + Duration::from_secs(reply.expires_in).saturating_sub(EXPIRY_MARGIN);
         *cached = Some((reply.access_token.clone(), until));
         Ok(Credential::OAuthToken(reply.access_token))
+    }
+
+    /// Forget the cached access token when it is the refused one, so the
+    /// next call asks the token endpoint for a new one.
+    ///
+    /// Input: the credential a server refused. Returns `true` for an access
+    /// token (a new one may work), `false` for anything else.
+    fn refused(&self, credential: &Credential) -> bool {
+        match credential {
+            Credential::OAuthToken(refused) => {
+                let mut cached = self.cached.lock().unwrap_or_else(|p| p.into_inner());
+                // Keep a token that already replaced the refused one.
+                if matches!(cached.as_ref(), Some((token, _)) if token == refused) {
+                    *cached = None;
+                }
+                true
+            }
+            Credential::Password(_) => false,
+        }
     }
 }
 
