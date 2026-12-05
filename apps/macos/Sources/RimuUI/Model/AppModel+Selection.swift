@@ -321,6 +321,9 @@ extension AppModel {
             .openInNewTab, .closeTab, .openConversation,
             .goToInbox, .showActivity, .toggleSelection, .extendSelectionDown, .extendSelectionUp, .selectAll:
             return false
+        case .print, .printConversation:
+            // Several selected conversations are not printed: the command does nothing.
+            break
         }
         return true
     }

@@ -599,6 +599,10 @@ public final class AppModel {
             if let row = actionRow {
                 await openLabelPicker(for: [row])
             }
+        case .print:
+            await printOpen(.message)
+        case .printConversation:
+            await printOpen(.conversation)
         }
     }
 
@@ -613,7 +617,7 @@ public final class AppModel {
         case .next, .previous, .focusSearch, .clearSearch, .undo, .sync, .compose, .reply, .replyAll, .forward,
             .nextInThread, .previousInThread, .lastInThread, .firstInThread, .openCommandPalette, .addAccount,
             .openInNewTab, .closeTab, .openConversation, .goToInbox, .showActivity, .toggleSelection,
-            .extendSelectionDown, .extendSelectionUp, .selectAll, .move, .label:
+            .extendSelectionDown, .extendSelectionUp, .selectAll, .move, .label, .print, .printConversation:
             return false
         }
     }
@@ -691,6 +695,8 @@ public final class AppModel {
                 return "Open a message first"
             }
             return usesLabels(row) ? nil : "Gmail only"
+        case .print, .printConversation:
+            return printUnavailableReason
         }
     }
 

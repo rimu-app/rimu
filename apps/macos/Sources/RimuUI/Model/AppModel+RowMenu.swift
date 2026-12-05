@@ -176,6 +176,8 @@ extension AppModel {
             case .conversation, .child, .selection:
                 return
             }
+        case .print:
+            await printRow(of: target)
         }
     }
 

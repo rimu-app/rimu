@@ -88,6 +88,11 @@ import WebKit
 /// `RIMU_SNAPSHOT_DOUBLE_CLICK=1` double-clicks the first list row after
 /// the keys, which opens its conversation in a message window (see
 /// `MessageWindowSnapshotSample`).
+/// `RIMU_SNAPSHOT_PRINT=message` (or `conversation`) prints the open
+/// message or conversation after the keys, with no dialog, into
+/// `print-message.pdf` or `print-conversation.pdf` in the snapshot folder;
+/// `dialog` opens the system's print dialog for the open message instead
+/// and saves its picture as `print-dialog.png` (nothing is printed).
 /// `RIMU_SNAPSHOT_RIGHT_CLICK=<n>` right-clicks the list's row n (0 is the
 /// first) after the keys, which opens its menu (see `RowMenuSnapshotSample`).
 /// `RIMU_SNAPSHOT_THEME=<name>`, `RIMU_SNAPSHOT_THEME_IMPORT=<file.json>`
@@ -225,6 +230,21 @@ public enum DevSnapshot {
             // the undo bar before its 5 s window closes.
             try? await Task.sleep(for: .seconds(Double(environment["RIMU_SNAPSHOT_SETTLE"] ?? "") ?? settleSeconds))
             saveWindow(to: directory.appendingPathComponent("2-after-keys.png"))
+            if let scope = printScope(environment: environment) {
+                await model?.printOpen(scope)
+            } else if environment["RIMU_SNAPSHOT_PRINT"] == "dialog" {
+                // Not awaited: the print ends only when the dialog is answered.
+                Task { @MainActor in await model?.printOpen(.message) }
+                try? await Task.sleep(for: .seconds(4))
+                if let host = topLevelWindows.first, let sheet = host.attachedSheet {
+                    if let bitmap = WindowPicture.bitmap(of: sheet) {
+                        try? bitmap.representation(using: .png, properties: [:])?.write(
+                            to: directory.appendingPathComponent("print-dialog.png"))
+                    }
+                    // Cancel the dialog, so the app can quit.
+                    host.endSheet(sheet, returnCode: .cancel)
+                }
+            }
             await saveWebView(to: directory.appendingPathComponent("3-message-body.png"))
             await saveOtherWebViews(to: directory)
             saveOtherWindows(to: directory)
@@ -390,6 +410,44 @@ public enum DevSnapshot {
         let modifiers: NSEvent.ModifierFlags
         /// The virtual key code (0 where the app does not look at it).
         let keyCode: UInt16
+    }
+
+    /// The print a snapshot run asks for with `RIMU_SNAPSHOT_PRINT`.
+    ///
+    /// - Parameter environment: The process environment.
+    /// - Returns: The scope, or `nil` when no print is asked for.
+    static func printScope(environment: [String: String] = ProcessInfo.processInfo.environment) -> PrintScope? {
+        switch environment["RIMU_SNAPSHOT_PRINT"] {
+        case "message":
+            return .message
+        case "conversation":
+            return .conversation
+        default:
+            // Any other value, or none: nothing is printed.
+            return nil
+        }
+    }
+
+    /// Where a snapshot run's print goes: a PDF in the snapshot folder.
+    ///
+    /// - Parameter environment: The process environment.
+    /// - Returns: The file, or `nil` outside a snapshot run that prints (the dialog is used).
+    public static func printDestination(environment: [String: String] = ProcessInfo.processInfo.environment)
+        -> WebMessagePrinter.Destination?
+    {
+        guard let path: String = environment["RIMU_SNAPSHOT_DIR"], !path.isEmpty,
+            let scope = printScope(environment: environment)
+        else {
+            return nil
+        }
+        let name: String
+        switch scope {
+        case .message:
+            name = "print-message.pdf"
+        case .conversation:
+            name = "print-conversation.pdf"
+        }
+        return .file(URL(fileURLWithPath: path, isDirectory: true).appendingPathComponent(name))
     }
 
     /// Split the snapshot keys into presses: `↓`/`↑` are the arrow keys,

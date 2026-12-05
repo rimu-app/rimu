@@ -69,6 +69,10 @@ public enum MailCommand: CaseIterable, Equatable, Sendable {
     case move
     /// Add or remove a Gmail label on the selected conversations (`l`).
     case label
+    /// Print one message: the one a reply would answer (`Cmd+P`).
+    case print
+    /// Print every message of the open conversation (`Option+Cmd+P`).
+    case printConversation
 
     /// The shortcut as shown to the user.
     public var shortcutLabel: String {
@@ -105,6 +109,8 @@ public enum MailCommand: CaseIterable, Equatable, Sendable {
         case .selectAll: return "⌘A"
         case .move: return "V"
         case .label: return "L"
+        case .print: return "⌘P"
+        case .printConversation: return "⌥⌘P"
         }
     }
 }

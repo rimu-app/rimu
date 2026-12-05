@@ -563,7 +563,7 @@ collapsed message from you in its place.
 | `Sources/RimuUI/Settings` | The Settings window: shell (pane sidebar, panel), General, Accounts, Shortcuts, Appearance and Notifications panes, settings rows |
 | `Sources/RimuUI/Onboarding` | The Add Account window: welcome screen, account and server form, checks box |
 | `Sources/RimuUI/Compose` | The compose window: title bar, fields with recipient chips and suggestions, Markdown editor (`NSTextView`, image paste, reference tokens), preview pane, attachment row, bottom bar, Zen view, compose key monitor, window handle |
-| `Sources/RimuUI/Web` | The message web view's security: `rimu-cid` scheme handler, navigation policy and guard, locked-down configuration, link cleaner, the isolated-world link hover script, the image context menu (`ImageMenuController`, `MessageImageActions`) |
+| `Sources/RimuUI/Web` | The message web view's security: `rimu-cid` scheme handler, navigation policy and guard, locked-down configuration, link cleaner, the isolated-world link hover script, the image context menu (`ImageMenuController`, `MessageImageActions`), the printer (`WebMessagePrinter`) |
 | `Sources/RimuUI/Design` | Palette (every Figma colour variable, resolved from `ActiveTheme`), avatar colours, typography, the icon set (`Icons/`), the zigzag unread mark, the aurora line, account icons, formatting |
 | `Packaging/` | `Info.plist` and the entitlements of the packaged app, and `Rimu.icon`, the app icon (see [App icon](#app-icon)) |
 | `scripts/` | `icons.json` (the icon geometry read from Figma) and `gen_icons.py`, which writes `Design/Icons/Icon.swift` |
@@ -924,7 +924,7 @@ single-key shortcuts as keycaps and follows the theme.
 - One conversation, a search result or a child row of an expanded
   conversation: Reply, Reply All, Forward | Open in New Tab, Open in New
   Window | Mark as Read or Mark as Unread, Star or Unstar | Archive, Move to
-  Trash, Move…, and Label… on Gmail accounts.
+  Trash, Move…, and Label… on Gmail accounts | Print….
 - Several selected, when the click is inside the selection: Mark as Read or
   Unread, Star or Unstar | Archive, Move to Trash, Move…, Label…, by the
   Bulk actions' rules (Move… and Label… are disabled across accounts).
@@ -946,6 +946,59 @@ list watches the window's mouse-downs (`RowRightClicks`): each row lays an
 invisible marker view behind it and a context click inside the list is
 matched against the markers' frames. `RIMU_SNAPSHOT_RIGHT_CLICK=<n>`
 right-clicks row n in a snapshot run.
+
+### Printing
+
+Figma "20 · Print" (346:43436). **Print…** (`Cmd+P`) prints one message: the
+one a reply would answer (the focused message once `n`/`p` were used, else
+the newest expanded one). **Print Conversation…** (`Option+Cmd+P`) prints
+every message of the open conversation, oldest first, on continuous pages.
+Both are in the File menu and the command palette and work in the main
+window, a mail tab and a message window; the right-click menu's Print…
+prints the clicked row's message without opening it. Several selected
+conversations are not printed, and in a compose window `Cmd+P` stays the
+preview toggle.
+
+The page is always white with black text, whatever the theme: the subject
+(17 pt Semibold), the rows From, To, Cc, Date and Attachments (names and
+sizes; 10 pt, each only when it has something to show), a thin rule, then
+the mail as its sender designed it, backgrounds included. A conversation
+shows the subject and "N messages" once, then each message under a rule
+with its own rows. No avatars, no app name, no page header, footer or page
+numbers; the paper's margins are 54 pt. Plain-text and Markdown mail print
+at 11 pt. Search highlights are not printed (the bodies are rendered again
+for the print).
+
+Remote images print only where they are loaded on screen (loaded once, or
+the sender is always allowed); blocked images print as their placeholders
+and trackers stay blocked. A conversation's page has one content policy, so
+its remote images load only when no printed message is blocked.
+
+The system's print dialog opens as a sheet on the window in use, with paper
+size, orientation and scaling; **Save as PDF** is its PDF menu, and the
+subject is the suggested file name. Photos go into a PDF at their full
+resolution, so a mail with very large pictures makes a large file (this is
+how the system writes PDFs).
+
+How it is built: `PrintDocument` (pure) takes the core's rendered documents
+apart and builds one HTML page. The app's own parts (subject, rows, rules)
+sit in declarative shadow roots, which need no JavaScript, so a mail's
+styles cannot restyle them. A single message stays the page's real body
+(its `body` selectors keep working); in a conversation every body sits in a
+shadow root of its own, so one mail's styles cannot leak into the next (a
+selector on `body` then matches nothing). Preformatted lines wrap, since one
+long line would make WebKit shrink the whole page to fit. `WebMessagePrinter`
+loads the page into an off-screen web view with the message view's
+locked-down configuration, pinned to the light appearance, and runs
+WebKit's print operation; inline images are looked for in the printed
+messages in order. `AppModel+Print` picks the messages and reports failures
+as "Could not print: …". The printer is part of `AppEnvironment`, so tests
+record jobs instead of printing. `RIMU_SNAPSHOT_PRINT=message` (or
+`conversation`) prints the open message into a PDF in the snapshot folder
+with no dialog; `dialog` opens the dialog and saves its picture.
+
+Settings › Shortcuts lists both keys as "Print / print conversation" in the
+Act group, before Undo.
 
 ### Reading
 
@@ -1365,6 +1418,7 @@ Edit take its row away there, Retry updates it.
 | `Cmd+Return` | Send (in compose) |
 | `Cmd+.` / `Cmd+P` | Zen mode / preview (in compose) |
 | `z` / `Cmd+Z` | Undo the last action; press again to step further back (the last 20 actions of this run) |
+| `Cmd+P` / `Option+Cmd+P` | Print the message a reply would answer / the whole conversation (not in compose, where `Cmd+P` is the preview) |
 | `Cmd+R` | Receive mail: reconnect at once and sync every account |
 | `Cmd+K` | Command palette |
 | `Option+Cmd+0` | Activity window |

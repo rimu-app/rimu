@@ -15,6 +15,8 @@ public enum ShortcutCheck: Sendable {
     case leaveSearch
     /// A menu key equivalent (`MailCommand.menuShortcut`).
     case menu(MailCommand, KeyEquivalent)
+    /// A menu key equivalent with Option and Command (`MailCommand.menuShortcut`).
+    case optionMenu(MailCommand, KeyEquivalent)
     /// A tab key in the main window (`KeyCommandMonitor.tabKey`).
     case tab(characters: String, key: TabKey)
     /// A compose window key (`ComposeKey.from`).
@@ -103,6 +105,9 @@ public enum ShortcutTable {
                 label: "Mark read / unread", keys: ["⇧ I", "⇧ U"],
                 checks: [.plain(characters: "I", command: .markRead), .plain(characters: "U", command: .markUnread)]),
             ShortcutRow(
+                label: "Print / print conversation", keys: ["⌘P", "⌥⌘P"],
+                checks: [.menu(.print, "p"), .optionMenu(.printConversation, "p")]),
+            ShortcutRow(
                 label: "Undo", keys: ["z", "⌘Z"], checks: [.plain(characters: "z", command: .undo), .menu(.undo, "z")]),
         ]),
         ShortcutGroup(title: "Write", rows: [
@@ -147,6 +152,11 @@ public enum ShortcutTable {
                 return false
             }
             return shortcut.key == key && shortcut.modifiers == .command
+        case .optionMenu(let command, let key):
+            guard let shortcut = command.menuShortcut else {
+                return false
+            }
+            return shortcut.key == key && shortcut.modifiers == [.option, .command]
         case .tab(let characters, let key):
             return KeyCommandMonitor.tabKey(characters: characters, modifiers: [.command]) == key
         case .compose(let keyCode, let characters, let key):

@@ -21,6 +21,8 @@ public struct AppEnvironment {
     public let systemSearch: SystemSearchIndex?
     /// Whether heavy background work (indexing for search by meaning) should wait.
     public let power: PowerConditions
+    /// Prints messages (nothing, unless the app passes its printer).
+    public let printer: MailPrinting
 
     /// The clock (new-mail notifications skip mail older than a day).
     public let now: @MainActor () -> Date
@@ -36,6 +38,7 @@ public struct AppEnvironment {
     ///   - urlOpener: Opens the Google sign-in page.
     ///   - systemSearch: The system's search index, or `nil` for none.
     ///   - power: Whether heavy background work should wait (never, unless given).
+    ///   - printer: Prints messages (nothing, unless given).
     ///   - now: The clock.
     public init(
         preferences: PreferenceStore,
@@ -46,12 +49,14 @@ public struct AppEnvironment {
         urlOpener: UrlOpener = NoURLOpener(),
         systemSearch: SystemSearchIndex? = nil,
         power: PowerConditions = NoPowerHold(),
+        printer: MailPrinting = NoPrinter(),
         now: @escaping @MainActor () -> Date = { Date() }
     ) {
         self.now = now
         self.urlOpener = urlOpener
         self.systemSearch = systemSearch
         self.power = power
+        self.printer = printer
         self.preferences = preferences
         self.dock = dock
         self.notifications = notifications
@@ -72,7 +77,8 @@ public struct AppEnvironment {
 
     /// The app's: `UserDefaults`, the dock tile, system notifications when
     /// the process has a bundle (else none), `NSApp` activation, Spotlight
-    /// for the packaged app on its own data directory, the Mac's power state.
+    /// for the packaged app on its own data directory, the Mac's power state,
+    /// the system's print dialog (a PDF file in a snapshot run that prints).
     public static func live() -> AppEnvironment {
         AppEnvironment(
             preferences: UserDefaults.standard,
@@ -82,7 +88,8 @@ public struct AppEnvironment {
             activateApp: { NSApp.activate() },
             urlOpener: BrowserURLOpener(),
             systemSearch: SpotlightIndex.makeIfWanted(),
-            power: SystemPowerConditions()
+            power: SystemPowerConditions(),
+            printer: WebMessagePrinter(destination: DevSnapshot.printDestination() ?? .dialog)
         )
     }
 }

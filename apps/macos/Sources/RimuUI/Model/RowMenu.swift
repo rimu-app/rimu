@@ -33,6 +33,8 @@ public enum RowMenuItem: CaseIterable, Equatable, Hashable, Sendable {
     case label
     /// Take a waiting message out of the Outbox, back to Drafts.
     case cancelSend
+    /// Print the row's message.
+    case print
 
     /// The item's text.
     public var title: String {
@@ -51,6 +53,7 @@ public enum RowMenuItem: CaseIterable, Equatable, Hashable, Sendable {
         case .move: return "Move…"
         case .label: return "Label…"
         case .cancelSend: return "Cancel send"
+        case .print: return MailCommand.print.title
         }
     }
 
@@ -68,6 +71,7 @@ public enum RowMenuItem: CaseIterable, Equatable, Hashable, Sendable {
         case .trash: return "#"
         case .move: return "V"
         case .label: return "L"
+        case .print: return "⌘ P"
         case .openInWindow, .cancelSend: return nil
         }
     }
@@ -129,7 +133,7 @@ public enum RowMenu {
     /// The least distance kept from the window's edges.
     public static let margin: CGFloat = 8
 
-    /// The lines for one conversation: write, open, state, file.
+    /// The lines for one conversation: write, open, state, file, print.
     ///
     /// - Parameters:
     ///   - isRead: Whether the row is read ("Mark as Unread"), else "Mark as Read".
@@ -146,6 +150,7 @@ public enum RowMenu {
             [.openInNewTab, .openInWindow],
             [isRead ? .markUnread : .markRead, isStarred ? .unstar : .star],
             file,
+            [.print],
         ]
         return joined(groups.map { $0.map { RowMenuEntry.item($0, enabled: true) } })
     }

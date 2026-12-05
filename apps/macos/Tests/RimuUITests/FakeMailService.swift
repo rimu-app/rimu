@@ -41,6 +41,8 @@ final class FakeMailService: MailService, @unchecked Sendable {
     private var syncStepDelay: TimeInterval = 0.01
     /// Header details by message id (defaults are made up when absent).
     private var detailsByID: [UInt64: MessageDetailsInfo] = [:]
+    /// Rendered documents set by `setDocument`, by message id.
+    private var documentsByID: [UInt64: String] = [:]
     /// The error `send` throws, if set.
     private var sendError: Error?
     /// The outbox, all accounts.
@@ -346,7 +348,16 @@ final class FakeMailService: MailService, @unchecked Sendable {
         }
     }
 
-    /// Set the header details of a message.
+    /// Set the document `renderMessage` returns for a message (else "<p>Body N</p>").
+    ///
+    /// - Parameters:
+    ///   - document: The rendered document.
+    ///   - id: The message.
+    func setDocument(_ document: String, for id: UInt64) {
+        locked { documentsByID[id] = document }
+    }
+
+    /// Set the header details `messageDetails` returns for a message.
     ///
     /// - Parameters:
     ///   - details: The details.
@@ -695,7 +706,7 @@ final class FakeMailService: MailService, @unchecked Sendable {
                 state = allowRemote ? .loadedOnce : .blocked
             }
             return RenderedBody(
-                document: "<p>Body \(messageId)</p>", hasRemoteContent: remote.images > 0, remoteImages: remote.images,
+                document: documentsByID[messageId] ?? "<p>Body \(messageId)</p>", hasRemoteContent: remote.images > 0, remoteImages: remote.images,
                 trackers: remote.trackers, trackerNames: [], blockedTrackers: [], remote: state, sender: remote.sender,
                 needsLightPaper: lightPaperIDs.contains(messageId))
         }

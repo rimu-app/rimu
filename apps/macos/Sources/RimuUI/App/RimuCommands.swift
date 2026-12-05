@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// The menus, built from `MailCommand` so they match the palette and keys:
-/// File (New Message, Add Account…), Edit › Undo and Redo (which go to the
+/// File (New Message, Add Account…, and Print… with Print Conversation…), Edit › Undo and Redo (which go to the
 /// text being edited while one has the keyboard), a Message menu and a
 /// Mailbox menu. Only shortcuts with Command are menu key equivalents;
 /// single-key shortcuts are handled by the main window (so they never take
@@ -25,6 +25,10 @@ public struct RimuCommands: Commands {
         CommandGroup(replacing: .newItem) {
             item(.compose)
             item(.addAccount)
+        }
+        CommandGroup(replacing: .printItem) {
+            item(.print)
+            item(.printConversation)
         }
         CommandGroup(replacing: .undoRedo) {
             // Never disabled: while a text is being edited the key belongs to

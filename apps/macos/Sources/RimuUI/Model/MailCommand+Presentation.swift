@@ -6,7 +6,7 @@ public enum CommandGroupKind: String, CaseIterable, Sendable {
     case message
     /// Moving around (Mailbox menu, palette "Actions").
     case navigation
-    /// Writing (File menu, palette "Actions").
+    /// Writing and printing (File menu, palette "Actions").
     case writing
     /// The app itself (palette "Settings").
     case app
@@ -49,6 +49,8 @@ extension MailCommand {
         case .selectAll: return "Select all"
         case .move: return "Move"
         case .label: return "Label"
+        case .print: return "Print…"
+        case .printConversation: return "Print Conversation…"
         }
     }
 
@@ -82,6 +84,8 @@ extension MailCommand {
         case .toggleSelection, .extendSelectionDown, .extendSelectionUp, .selectAll: return .check
         case .move: return .folder
         case .label: return .tag
+        // The Figma set has no printer; the generic document stands in.
+        case .print, .printConversation: return .draft
         }
     }
 
@@ -93,7 +97,7 @@ extension MailCommand {
         case .next, .previous, .nextInThread, .previousInThread, .lastInThread, .firstInThread, .focusSearch,
             .clearSearch, .sync, .openInNewTab, .closeTab, .openConversation, .goToInbox:
             return .navigation
-        case .compose:
+        case .compose, .print, .printConversation:
             return .writing
         case .openCommandPalette, .addAccount, .showActivity:
             return .app
@@ -114,6 +118,8 @@ extension MailCommand {
         case .compose: return KeyboardShortcut("n", modifiers: .command)
         case .openCommandPalette: return KeyboardShortcut("k", modifiers: .command)
         case .showActivity: return KeyboardShortcut("0", modifiers: [.option, .command])
+        case .print: return KeyboardShortcut("p", modifiers: .command)
+        case .printConversation: return KeyboardShortcut("p", modifiers: [.option, .command])
         case .toggleSelection, .extendSelectionDown, .extendSelectionUp, .move, .label: return nil
         // ⌘A is taken by the main window's key monitor only while nothing is
         // being typed, so Select All keeps working in text fields.
