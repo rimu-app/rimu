@@ -201,6 +201,9 @@ public final class AppModel {
     /// Each account's configured servers for Activity's error wording,
     /// looked up once (a `nil` value: none configured); see `activityServers(for:)`.
     @ObservationIgnored var activityServerCache: [Int64: ServerInfo?] = [:]
+    /// Account removals under way, by account (`removeAccount`): a second
+    /// request waits for the first, and quitting waits for them.
+    @ObservationIgnored var accountRemovals: [Int64: Task<Void, Error>] = [:]
 
     /// Create the model.
     ///

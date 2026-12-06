@@ -104,7 +104,7 @@ final class SettingsTests: XCTestCase {
         try await rig.model.removeAccount(1)
 
         XCTAssertEqual(rig.service.removedAccounts, [1])
-        XCTAssertTrue(rig.service.calls.contains("stopPush"))
+        XCTAssertFalse(rig.service.pushing.contains(1), "the core's removal stopped live updates")
         XCTAssertFalse(rig.model.push.running.contains(1))
         // Once under the current Keychain service, once under each of the two from before the renames.
         XCTAssertEqual(rig.keychain.removed, ["me@example.com", "me@example.com", "me@example.com"])

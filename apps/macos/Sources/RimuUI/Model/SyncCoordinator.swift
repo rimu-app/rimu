@@ -23,7 +23,8 @@ public struct SyncReport: Sendable {
 /// account never runs two rounds at once. A long first download of one
 /// account therefore never holds back another. A schedule repeats the
 /// rounds (every five minutes in the app); each start skips the accounts
-/// already mid-round.
+/// already mid-round. An account being removed starts no round, and what its
+/// running round reports is dropped (`beginRemoval`).
 @MainActor
 @Observable
 public final class SyncCoordinator {
@@ -58,6 +59,11 @@ public final class SyncCoordinator {
     @ObservationIgnored private var scheduleTask: Task<Void, Never>?
     /// The accounts in sidebar order, for the status's failure precedence.
     @ObservationIgnored private var accountOrder: [Int64] = []
+    /// Each account's running round.
+    @ObservationIgnored private var rounds: [Int64: Task<Void, Never>] = [:]
+    /// Accounts being removed, or removed in this run: no round starts for
+    /// them and a running round's result is dropped.
+    @ObservationIgnored private var removing: Set<Int64> = []
 
     /// Create a coordinator.
     ///
@@ -75,8 +81,8 @@ public final class SyncCoordinator {
     }
 
     /// Start a round for every account that can sync and is idle (accounts
-    /// already mid-round are skipped), all at once, and wait for the rounds
-    /// this call started. Each round's completion work (`onAccountSynced`)
+    /// already mid-round, and accounts being removed, are skipped), all at
+    /// once, and wait for the rounds this call started. Each round's completion work (`onAccountSynced`)
     /// runs as soon as that round ends.
     ///
     /// - Parameters:
@@ -90,7 +96,9 @@ public final class SyncCoordinator {
         } else {
             accountOrder += accounts.map(\.id).filter { !accountOrder.contains($0) }
         }
-        let starting: [AccountInfo] = accounts.filter { $0.canSync && !syncingAccounts.contains($0.id) }
+        let starting: [AccountInfo] = accounts.filter {
+            $0.canSync && !syncingAccounts.contains($0.id) && !removing.contains($0.id)
+        }
         guard !starting.isEmpty else {
             return false
         }
@@ -100,20 +108,24 @@ public final class SyncCoordinator {
             progress.started(account, isFirst: firstSync.contains(account.id))
         }
         updateStatus()
-        let rounds: [Task<Void, Never>] = starting.map { account in
+        let started: [Task<Void, Never>] = starting.map { account in
             let isFirst: Bool = firstSync.contains(account.id)
-            return Task { @MainActor in
+            let round: Task<Void, Never> = Task { @MainActor in
                 await self.round(account, isFirst: isFirst)
             }
+            rounds[account.id] = round
+            return round
         }
-        for round in rounds {
+        for round in started {
             await round.value
         }
         return true
     }
 
     /// One account's round: the blocking sync off the main thread, then its
-    /// bookkeeping, the status and the completion work.
+    /// bookkeeping, the status and the completion work. The result of an
+    /// account whose removal began meanwhile is dropped: it only stops
+    /// counting as syncing.
     ///
     /// - Parameters:
     ///   - account: The account (marked syncing by the caller).
@@ -122,6 +134,13 @@ public final class SyncCoordinator {
         let started: ContinuousClock.Instant = ContinuousClock.now
         let result: SyncRoundOutcome = await syncOne(account)
         let duration: Duration = ContinuousClock.now - started
+        rounds[account.id] = nil
+        guard !removing.contains(account.id) else {
+            progress.finished(account.id, failure: nil)
+            syncingAccounts.remove(account.id)
+            updateStatus()
+            return
+        }
         let outcome: SyncFailure?
         switch result {
         case .synced:
@@ -181,10 +200,41 @@ public final class SyncCoordinator {
         return .idle(lastSynced: lastSynced.values.max())
     }
 
-    /// Forget everything known about an account (a removed account).
+    /// Mark an account as being removed: no round starts for it from now
+    /// on, and what its running round reports is dropped (no failure, no
+    /// completion work, so no Activity entry or notification). The mark stays
+    /// after the removal, so a late report is dropped too, until
+    /// `endRemoval`.
+    ///
+    /// - Parameter accountID: The account.
+    /// - Returns: Its running round, to wait for; `nil` when none runs.
+    public func beginRemoval(_ accountID: Int64) -> Task<Void, Never>? {
+        removing.insert(accountID)
+        return rounds[accountID]
+    }
+
+    /// Let an account sync again: its removal failed, or a new account got
+    /// the id of a removed one.
+    ///
+    /// - Parameter accountID: The account.
+    public func endRemoval(_ accountID: Int64) {
+        removing.remove(accountID)
+    }
+
+    /// Whether an account is being removed or was removed in this run.
+    ///
+    /// - Parameter accountID: The account.
+    /// - Returns: `true` between `beginRemoval` and `endRemoval`.
+    public func isRemoving(_ accountID: Int64) -> Bool {
+        removing.contains(accountID)
+    }
+
+    /// Forget everything known about an account (a removed account),
+    /// a paused download included.
     ///
     /// - Parameter accountID: The account.
     public func forget(_ accountID: Int64) {
+        progress.finished(accountID, failure: nil)
         succeededAccounts.remove(accountID)
         signInFailedAccounts.remove(accountID)
         completedLargeSyncs.remove(accountID)

@@ -55,9 +55,8 @@ public struct SystemQuarantine: FileQuarantine {
     }
 
     /// Whether the file's volume keeps extended attributes: a test attribute
-    /// is set, read back and removed. Only "not supported", or an attribute
-    /// accepted without being kept, counts as a volume that cannot; any other
-    /// error does not, so it never excuses a mark that should have taken.
+    /// is set, read back and removed, and the two calls' results are judged
+    /// by `canHoldAttributes(setError:readError:)`.
     ///
     /// - Parameter file: A file on the volume (gets the test attribute briefly).
     /// - Returns: `false` only when the volume provably cannot hold attributes.
@@ -65,11 +64,32 @@ public struct SystemQuarantine: FileQuarantine {
         let name: String = "app.rimu.probe"
         let value: [UInt8] = [1]
         guard setxattr(file.path, name, value, value.count, 0, XATTR_NOFOLLOW) == 0 else {
-            let code: Int32 = errno
-            return code != ENOTSUP && code != EOPNOTSUPP
+            return Self.canHoldAttributes(setError: errno, readError: nil)
         }
         defer { removexattr(file.path, name, XATTR_NOFOLLOW) }
-        return getxattr(file.path, name, nil, 0, 0, XATTR_NOFOLLOW) == value.count
+        let readError: Int32? = getxattr(file.path, name, nil, 0, 0, XATTR_NOFOLLOW) < 0 ? errno : nil
+        return Self.canHoldAttributes(setError: nil, readError: readError)
+    }
+
+    /// Judge the probe of `canHoldAttributes(_:)` from its two system calls.
+    /// Only two results prove a volume cannot hold attributes: setting the
+    /// test attribute is refused as not supported (`ENOTSUP`, `EOPNOTSUPP`),
+    /// or it is accepted and then not found (`ENOATTR`). Any other error
+    /// (`EACCES`, `EPERM`, `EIO`, `EROFS`, `ENOSPC`, `ERANGE`, `EINTR`, …)
+    /// proves nothing, so the volume counts as able to hold them and a mark
+    /// that did not take still fails the save. The `errno` domain is open,
+    /// so "any other error" is a deliberate fallback, not a missed case.
+    ///
+    /// - Parameters:
+    ///   - setError: The `errno` of a failed `setxattr`, or `nil` when it succeeded.
+    ///   - readError: The `errno` of a failed `getxattr` after a successful
+    ///     set, or `nil` when it read the attribute (or was not made).
+    /// - Returns: `false` only for the two proofs above.
+    static func canHoldAttributes(setError: Int32?, readError: Int32?) -> Bool {
+        if let setError {
+            return setError != ENOTSUP && setError != EOPNOTSUPP
+        }
+        return readError != ENOATTR
     }
 }
 
@@ -211,7 +231,9 @@ public final class AttachmentSession: @unchecked Sendable {
     /// Put a marked file at a destination, replacing what is there (a choice
     /// made in the save panel, or a drop). The replacement keeps only the new
     /// file's metadata: the quarantine mark, and none of the old file's
-    /// attributes or permissions (such as an execute bit).
+    /// attributes, ACL or execute bits; its read and write bits are the old
+    /// file's (see `replacementMode(_:)`), so an owner-only file stays
+    /// owner-only.
     ///
     /// - Parameters:
     ///   - file: The marked file, on the destination's volume.
@@ -220,6 +242,8 @@ public final class AttachmentSession: @unchecked Sendable {
     /// - Throws: The file system's error; the destination is then unchanged.
     public static func install(_ file: URL, replacing destination: URL) throws -> URL {
         if (try? destination.checkResourceIsReachable()) == true {
+            let existing: Int = try (FileManager.default.attributesOfItem(atPath: destination.path)[.posixPermissions] as? Int) ?? 0o644
+            try FileManager.default.setAttributes([.posixPermissions: replacementMode(existing)], ofItemAtPath: file.path)
             _ = try FileManager.default.replaceItemAt(destination, withItemAt: file, backupItemName: nil, options: [.usingNewMetadataOnly])
         } else {
             try install(file, at: destination)
@@ -227,10 +251,22 @@ public final class AttachmentSession: @unchecked Sendable {
         return destination
     }
 
+    /// The permissions of a file that replaces another: the old file's read
+    /// and write bits, without any execute, set-id or sticky bit, so the new
+    /// file is never more accessible than the one it replaces.
+    ///
+    /// - Parameter existing: The replaced file's permission bits.
+    /// - Returns: `existing & 0o666`.
+    static func replacementMode(_ existing: Int) -> Int {
+        existing & 0o666
+    }
+
     /// Move a file to a destination only if nothing is there: one atomic
     /// rename that refuses a taken name, or, on volumes without that (FAT and
-    /// exFAT), the name is first claimed by creating an empty file there and
-    /// the file then renamed over it.
+    /// exFAT, which also have no hard links), the name is first claimed by
+    /// creating an empty file there and the file then renamed over it. A
+    /// failed rename removes the claim; only a crash between the two steps
+    /// can leave the empty file.
     ///
     /// - Parameters:
     ///   - file: The file, on the destination's volume.

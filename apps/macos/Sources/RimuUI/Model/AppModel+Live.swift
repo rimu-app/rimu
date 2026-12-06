@@ -36,6 +36,10 @@ extension AppModel {
     ///
     /// - Parameter event: The event.
     public func handle(_ event: CoreEvent) async {
+        // An account being removed (or removed) reports nothing any more.
+        guard !sync.isRemoving(event.accountID) else {
+            return
+        }
         let reconnected: Bool = Self.isReconnect(event, states: push.states)
         push.record(event)
         await logEvent(event)
@@ -223,6 +227,12 @@ extension AppModel {
     ///   - accountID: The account.
     ///   - fixed: Whether this fixed a password (live updates restart) rather than adding.
     func accountAdded(_ accountID: Int64, fixed: Bool) async {
+        if !fixed {
+            // A new account may get the id of one removed earlier in this run.
+            sync.endRemoval(accountID)
+            delivery.endRemoval(accountID)
+            push.endRemoval(accountID)
+        }
         await sidebar.load()
         guard let account = sidebar.accounts.first(where: { $0.id == accountID }) else {
             return
@@ -263,16 +273,21 @@ extension AppModel {
 
     // MARK: Quit
 
-    /// Before quitting: save every open draft worth keeping, waiting at most
-    /// `timeout`; then stop live updates and detach the observer.
+    /// Before quitting: save every open draft worth keeping and let an
+    /// account removal under way finish, waiting at most `timeout`; then
+    /// stop live updates and detach the observer.
     ///
     /// - Parameter timeout: The longest the quit may wait for saves.
     /// - Returns: `true` when every save finished in time.
     public func prepareForQuit(timeout: Duration) async -> Bool {
         let drafts: [ComposeModel] = compose.models.values.filter(\.shouldSave)
+        let removals: [Task<Void, Error>] = Array(accountRemovals.values)
         let saving: Task<Void, Never> = Task { @MainActor in
             for draft in drafts {
                 await draft.saveNow()
+            }
+            for removal in removals {
+                _ = try? await removal.value
             }
         }
         let finished: Bool = await Deadline.wait(for: saving, timeout: timeout)

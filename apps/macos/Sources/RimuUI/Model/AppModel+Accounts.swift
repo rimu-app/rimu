@@ -185,11 +185,34 @@ extension AppModel {
     /// local mail in the core (and so in Spotlight), delete its secret from the Keychain, forget its
     /// preferences, close its mail tabs and reload the lists. The server is
     /// untouched. With no account left, the app shows its no-account state and
-    /// opens onboarding.
+    /// opens onboarding. Asked again while it runs, the second request waits
+    /// for the first and ends as it does.
     ///
     /// - Parameter accountID: The account.
     /// - Throws: The core's error; nothing is changed then.
     public func removeAccount(_ accountID: Int64) async throws {
+        if let removal = accountRemovals[accountID] {
+            try await removal.value
+            return
+        }
+        let removal: Task<Void, Error> = Task { @MainActor in
+            try await self.performRemoval(of: accountID)
+        }
+        accountRemovals[accountID] = removal
+        defer { accountRemovals[accountID] = nil }
+        try await removal.value
+    }
+
+    /// The body of `removeAccount`. First nothing new may start for the
+    /// account (a round, a delivery pass, a send, live updates) and what its
+    /// running work reports is dropped (no failure, Activity entry or
+    /// notification); the core's removal stops that work and waits for it
+    /// before deleting, then the app waits for its own side of it. A failed
+    /// removal lets the account work again.
+    ///
+    /// - Parameter accountID: The account.
+    /// - Throws: The core's error; nothing is changed then.
+    private func performRemoval(of accountID: Int64) async throws {
         guard let section = sidebar.sections.first(where: { $0.id == accountID }) else {
             return
         }
@@ -197,8 +220,19 @@ extension AppModel {
         let secrets: SecretStore = self.secrets
         let email: String = section.account.email
         let mailboxes: Set<Int64> = Set(section.mailboxes.map(\.id))
-        await push.stop(accountID)
-        _ = try await Background.run { try service.removeAccount(accountId: accountID) }
+        let round: Task<Void, Never>? = sync.beginRemoval(accountID)
+        let pass: Task<Void, Never>? = delivery.beginRemoval(accountID)
+        push.beginRemoval(accountID)
+        do {
+            _ = try await Background.run { try service.removeAccount(accountId: accountID) }
+        } catch {
+            sync.endRemoval(accountID)
+            delivery.endRemoval(accountID)
+            push.endRemoval(accountID)
+            throw error
+        }
+        await round?.value
+        await pass?.value
         _ = try? await Background.run { try secrets.remove(for: email) }
         spotlight.schedule()
         if general.newMailAccountID == accountID {

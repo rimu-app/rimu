@@ -223,6 +223,11 @@ final class FakeMailService: MailService, @unchecked Sendable {
     private(set) var signatureOptionUpdates: [(id: Int64, options: SignatureChoices)] = []
     /// Accounts removed with `removeAccount`, in order.
     private(set) var removedAccounts: [Int64] = []
+    /// Accounts `removeAccount` is removing: their syncs and deliveries fail
+    /// with `NotFound`, as the bridge's do.
+    private var removingAccounts: Set<Int64> = []
+    /// Holds `removeAccount` open (after it stopped the account's work) until `releaseRemoval`.
+    private var removalGate: DispatchSemaphore?
     /// The error `setRemoteSender` throws, if set.
     private var remoteSenderError: Error?
     /// The error `forwardDraft` throws, if set.
@@ -465,6 +470,29 @@ final class FakeMailService: MailService, @unchecked Sendable {
         locked { removeError = error }
     }
 
+    /// Hold the next `removeAccount` open, after it stopped the account's
+    /// work, until `releaseRemoval`.
+    func holdRemoval() {
+        locked { removalGate = DispatchSemaphore(value: 0) }
+    }
+
+    /// Let a held `removeAccount` go on.
+    func releaseRemoval() {
+        let gate: DispatchSemaphore? = locked {
+            defer { removalGate = nil }
+            return removalGate
+        }
+        gate?.signal()
+    }
+
+    /// Whether `removeAccount` is under way for an account.
+    ///
+    /// - Parameter accountID: The account.
+    /// - Returns: `true` while it runs.
+    func isRemoving(_ accountID: Int64) -> Bool {
+        locked { removingAccounts.contains(accountID) }
+    }
+
     /// Make `updateAccount` throw.
     ///
     /// - Parameter error: The error, or `nil` to succeed again.
@@ -637,7 +665,20 @@ final class FakeMailService: MailService, @unchecked Sendable {
     ///
     /// - Returns: The messages deleted (those in the account's mailboxes).
     func removeAccount(accountId: Int64) throws -> UInt64 {
-        try recordThrowing("removeAccount") {
+        // As the bridge: the account's held sync and delivery are let go and
+        // fail with `NotFound`, and the removal waits for them first.
+        let gate: DispatchSemaphore? = locked {
+            removingAccounts.insert(accountId)
+            syncGates.removeValue(forKey: accountId)?.signal()
+            deliverGates.removeValue(forKey: accountId)?.signal()
+            return removalGate
+        }
+        defer { locked { _ = removingAccounts.remove(accountId) } }
+        while locked({ (syncsRunning[accountId] ?? 0) + (deliveriesRunning[accountId] ?? 0) > 0 }) {
+            Thread.sleep(forTimeInterval: 0.001)
+        }
+        gate?.wait()
+        return try recordThrowing("removeAccount") {
             if let removeError {
                 throw removeError
             }
@@ -845,6 +886,9 @@ final class FakeMailService: MailService, @unchecked Sendable {
         defer { locked { syncsRunning[accountId, default: 1] -= 1 } }
         if let gate {
             gate.wait()
+        }
+        if locked({ removingAccounts.contains(accountId) }) {
+            throw RimuError.NotFound(message: "the account is being removed")
         }
         for step in steps {
             if let inbox, !step.newMessages.isEmpty {
@@ -1069,6 +1113,9 @@ final class FakeMailService: MailService, @unchecked Sendable {
         }
         defer { locked { deliveriesRunning[accountId, default: 1] -= 1 } }
         gate?.wait()
+        if locked({ removingAccounts.contains(accountId) }) {
+            throw RimuError.NotFound(message: "the account is being removed")
+        }
         return try locked {
             if let error = deliverErrors.removeValue(forKey: accountId) {
                 throw error

@@ -18,7 +18,9 @@ public enum DeliveryOutcome: Equatable, Sendable {
 /// on the sync tick for accounts mid-round, and at launch. One account
 /// never runs two passes at once: a request while one runs queues a single
 /// follow-up. An account without a saved secret is skipped silently; a
-/// failed pass is simply retried at the next trigger.
+/// failed pass is simply retried at the next trigger. An account being
+/// removed gets no timer and no pass, and what its running pass reports is
+/// dropped (`beginRemoval`).
 @MainActor
 @Observable
 public final class DeliveryCoordinator {
@@ -73,6 +75,9 @@ public final class DeliveryCoordinator {
     @ObservationIgnored private var followUps: Set<Int64> = []
     /// Running passes by account.
     @ObservationIgnored private var passes: [Int64: Task<Void, Never>] = [:]
+    /// Accounts being removed, or removed in this run: no pass starts for
+    /// them and a running pass's outcome is dropped.
+    @ObservationIgnored private var removing: Set<Int64> = []
 
     /// Create a coordinator.
     ///
@@ -90,11 +95,15 @@ public final class DeliveryCoordinator {
     }
 
     /// Deliver an account after a wait; a timer with the same key restarts.
+    /// Nothing is scheduled for an account being removed.
     ///
     /// - Parameters:
     ///   - timer: What the pass waits for.
     ///   - delay: How long to wait.
     public func schedule(_ timer: Timer, after delay: Duration) {
+        guard !removing.contains(timer.accountID) else {
+            return
+        }
         timers[timer]?.task.cancel()
         let sleep: @Sendable (Duration) async throws -> Void = self.sleep
         let token: UUID = UUID()
@@ -134,10 +143,14 @@ public final class DeliveryCoordinator {
         }
     }
 
-    /// Run a pass for an account now, or once more after the running one.
+    /// Run a pass for an account now, or once more after the running one;
+    /// nothing for an account being removed.
     ///
     /// - Parameter accountID: The account.
     public func deliver(_ accountID: Int64) {
+        guard !removing.contains(accountID) else {
+            return
+        }
         guard !running.contains(accountID) else {
             followUps.insert(accountID)
             return
@@ -163,7 +176,8 @@ public final class DeliveryCoordinator {
     }
 
     /// One pass: read the secret and deliver off the main thread, report,
-    /// then run a follow-up if one was requested meanwhile.
+    /// then run a follow-up if one was requested meanwhile. The outcome of
+    /// an account whose removal began meanwhile is dropped.
     ///
     /// - Parameter accountID: The account.
     private func pass(_ accountID: Int64) async {
@@ -183,7 +197,7 @@ public final class DeliveryCoordinator {
             } catch {
                 outcome = .failed(SyncFailure.classify(error), message: ErrorText.describe(error))
             }
-            if let outcome {
+            if let outcome, !removing.contains(accountID) {
                 switch outcome {
                 case .failed(.offline, _):
                     offlineAccounts.insert(accountID)
@@ -198,5 +212,30 @@ public final class DeliveryCoordinator {
         if followUps.remove(accountID) != nil {
             deliver(accountID)
         }
+    }
+
+    /// Mark an account as being removed: its timers are dropped, no pass
+    /// starts for it from now on, and what its running pass reports is
+    /// dropped (no offline state, no Activity entry). The mark stays after
+    /// the removal, so a late report is dropped too, until `endRemoval`.
+    ///
+    /// - Parameter accountID: The account.
+    /// - Returns: Its running pass, to wait for; `nil` when none runs.
+    public func beginRemoval(_ accountID: Int64) -> Task<Void, Never>? {
+        removing.insert(accountID)
+        for timer in timers.keys where timer.accountID == accountID {
+            cancel(timer)
+        }
+        followUps.remove(accountID)
+        offlineAccounts.remove(accountID)
+        return passes[accountID]
+    }
+
+    /// Let an account deliver again: its removal failed, or a new account
+    /// got the id of a removed one.
+    ///
+    /// - Parameter accountID: The account.
+    public func endRemoval(_ accountID: Int64) {
+        removing.remove(accountID)
     }
 }

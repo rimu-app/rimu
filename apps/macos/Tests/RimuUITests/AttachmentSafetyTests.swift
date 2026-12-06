@@ -327,6 +327,48 @@ final class AttachmentSafetyTests: XCTestCase {
         }
     }
 
+    /// Save As over an existing file keeps its read and write bits and drops
+    /// its execute bits, so it never becomes more accessible; a new file is 0644.
+    func testSaveAsKeepsTheReplacedFilesAccess() async throws {
+        let model: AppModel = makeModel(
+            [AttachmentFile(filename: "report.pdf", mime: "application/pdf", data: Data("%PDF".utf8))],
+            session: AttachmentSession(base: try scratch()), opened: LockedBox([]))
+        for (before, after) in [(0o600, 0o600), (0o755, 0o644), (0o700, 0o600), (0o640, 0o640), (0o4777, 0o666)] {
+            let folder: URL = try scratch()
+            let original: URL = folder.appendingPathComponent("report.pdf")
+            try Data("original".utf8).write(to: original)
+            try FileManager.default.setAttributes([.posixPermissions: before], ofItemAtPath: original.path)
+            let saved: Bool = await model.saveAttachment(messageID: 1, index: 0, to: original)
+            XCTAssertTrue(saved, model.notice ?? "")
+            let mode: Int = try XCTUnwrap(FileManager.default.attributesOfItem(atPath: original.path)[.posixPermissions] as? Int)
+            XCTAssertEqual(mode, after, "replacing \(String(before, radix: 8))")
+            XCTAssertTrue(SystemQuarantine().isMarked(original))
+        }
+        let fresh: URL = try scratch().appendingPathComponent("new.pdf")
+        let created: Bool = await model.saveAttachment(messageID: 1, index: 0, to: fresh)
+        XCTAssertTrue(created)
+        XCTAssertEqual(try FileManager.default.attributesOfItem(atPath: fresh.path)[.posixPermissions] as? Int, 0o644)
+    }
+
+    /// Only "not supported" on set, or "not found" right after a successful
+    /// set, proves a volume cannot hold attributes; every other error from
+    /// either call counts as a volume that can, so the strict rule applies.
+    func testTheProbeJudgesOnlyUnsupportedAsProof() {
+        let rows: [(setError: Int32?, readError: Int32?, holds: Bool)] = [
+            (ENOTSUP, nil, false), (EOPNOTSUPP, nil, false),
+            (EACCES, nil, true), (EPERM, nil, true), (EIO, nil, true), (EROFS, nil, true),
+            (ENOSPC, nil, true), (ERANGE, nil, true), (EINTR, nil, true), (ENOENT, nil, true),
+            (nil, ENOATTR, false),
+            (nil, EACCES, true), (nil, EPERM, true), (nil, EIO, true), (nil, ERANGE, true),
+            (nil, EINTR, true), (nil, ENOTSUP, true), (nil, nil, true),
+        ]
+        for row in rows {
+            XCTAssertEqual(
+                SystemQuarantine.canHoldAttributes(setError: row.setError, readError: row.readError), row.holds,
+                "set \(String(describing: row.setError)), read \(String(describing: row.readError))")
+        }
+    }
+
     /// The system's probe finds that a normal volume keeps extended attributes,
     /// and leaves no test attribute behind.
     func testTheSystemProbeSeesAttributes() throws {

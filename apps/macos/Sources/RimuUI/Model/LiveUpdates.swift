@@ -28,6 +28,18 @@ public final class CoreEventRelay: CoreObserver, @unchecked Sendable {
     }
 }
 
+extension CoreEvent {
+    /// The account the event is about.
+    public var accountID: Int64 {
+        switch self {
+        case .mailChanged(let accountId, _), .syncProgress(let accountId, _, _, _), .pushConnecting(let accountId),
+            .pushConnected(let accountId), .pushDisconnected(let accountId, _, _), .pushLoginFailed(let accountId, _),
+            .rulesRan(let accountId, _):
+            return accountId
+        }
+    }
+}
+
 /// The live (IMAP IDLE) state of one account.
 public enum PushState: Equatable, Sendable {
     /// Connected, or not reported otherwise.
@@ -45,7 +57,9 @@ public enum PushState: Equatable, Sendable {
 ///
 /// Push starts for an account after its first successful sync (password from
 /// the SecretStore), once; it is restarted after a password fix and stopped
-/// on quit. The five-minute full sync stays as the safety net.
+/// on quit. The five-minute full sync stays as the safety net. An account
+/// being removed is not started, and its events are not recorded
+/// (`beginRemoval`).
 @MainActor
 @Observable
 public final class PushCoordinator {
@@ -53,6 +67,8 @@ public final class PushCoordinator {
     public private(set) var states: [Int64: PushState] = [:]
     /// Accounts with a running live connection.
     public private(set) var running: Set<Int64> = []
+    /// Accounts being removed, or removed in this run.
+    @ObservationIgnored private var removing: Set<Int64> = []
 
     /// The mail core.
     @ObservationIgnored private let service: MailService
@@ -69,20 +85,26 @@ public final class PushCoordinator {
         self.secrets = secrets
     }
 
-    /// Start live updates for an account unless they already run.
+    /// Start live updates for an account unless they already run (or it is
+    /// being removed).
     ///
     /// - Parameter account: The account (its last sync succeeded).
     public func startIfNeeded(_ account: AccountInfo) async {
-        guard account.canSync, !running.contains(account.id) else {
+        guard account.canSync, !running.contains(account.id), !removing.contains(account.id) else {
             return
         }
         await start(account)
     }
 
-    /// Start (or restart) live updates for an account, reading its password off the main thread.
+    /// Start (or restart) live updates for an account, reading its password
+    /// off the main thread; nothing for an account being removed (one whose
+    /// removal begins meanwhile is stopped by the core's removal).
     ///
     /// - Parameter account: The account.
     public func start(_ account: AccountInfo) async {
+        guard !removing.contains(account.id) else {
+            return
+        }
         let service: MailService = self.service
         let secrets: SecretStore = self.secrets
         let id: Int64 = account.id
@@ -94,10 +116,30 @@ public final class PushCoordinator {
             try service.startPush(accountId: id, secret: secret)
             return true
         }) ?? false
-        if started {
+        if started && !removing.contains(id) {
             running.insert(id)
             states[id] = .live
         }
+    }
+
+    /// Mark an account as being removed: forget its connection and state,
+    /// start nothing for it and ignore its events from now on. The core's
+    /// removal stops the connection itself and waits for it. The mark stays
+    /// after the removal, so a late event is ignored too, until `endRemoval`.
+    ///
+    /// - Parameter accountID: The account.
+    public func beginRemoval(_ accountID: Int64) {
+        removing.insert(accountID)
+        running.remove(accountID)
+        states[accountID] = nil
+    }
+
+    /// Let an account have live updates again: its removal failed, or a new
+    /// account got the id of a removed one.
+    ///
+    /// - Parameter accountID: The account.
+    public func endRemoval(_ accountID: Int64) {
+        removing.remove(accountID)
     }
 
     /// Stop one account's live connection and forget its state (a removed account).
@@ -141,10 +183,13 @@ public final class PushCoordinator {
         }
     }
 
-    /// Record an event from the core.
+    /// Record an event from the core; one of an account being removed is ignored.
     ///
     /// - Parameter event: The event.
     public func record(_ event: CoreEvent) {
+        guard !removing.contains(event.accountID) else {
+            return
+        }
         switch event {
         case .mailChanged(let accountId, _):
             if states[accountId] != nil {

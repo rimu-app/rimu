@@ -431,10 +431,17 @@ pane's other parts (title, dividers, headers) stay 20 apart.
   `RIMU_SNAPSHOT_SETTINGS_SCROLL=bottom` scrolls the pane to these rows in a
   snapshot run. The address is read-only. "Sign in
   again" opens the sign-in fix. "Remove account…" asks "Remove <Account>?" over the window
-  (Esc or Cancel keep it; Return does nothing); Remove stops live updates,
-  deletes the account's local mail in the core (`removeAccount`; the server
-  is untouched), its Keychain item and preferences, and closes its mail
-  tabs. If that fails, "Couldn't remove <Account>" with Retry shows on top.
+  (Esc or Cancel keep it; Return does nothing); Remove first lets nothing
+  new start for the account (a sync round, a delivery pass, a send, live
+  updates) and drops what its running work still reports (no failure,
+  Activity entry or notification), then deletes the account's local mail in
+  the core (`removeAccount`, which stops the account's running sync,
+  delivery and live connection and waits for them first, so removing may
+  take a moment; the server is untouched), its Keychain item and
+  preferences, and closes its mail tabs. If that fails, "Couldn't remove
+  <Account>" with Retry shows on top and the account works as before. Asked
+  again meanwhile, Remove waits for the removal under way; quitting waits
+  for it within the quit's time limit.
   Removing the last account closes Settings and opens onboarding.
 - Shortcuts: the Preset control (Gmail, Apple Mail, Outlook; Gmail is the
   default, the choice is kept as `shortcuts.preset` and applies at once),
@@ -677,8 +684,10 @@ actor. New or changed mail refreshes the list window, the sidebar counts and
 the open conversation in place (selection, scroll position and expanded
 messages stay). A dropped connection shows "Offline, retrying in N s" in the
 status line until the core reports the connection up again (with or without
-new mail). On quit the app saves every open draft that changed (waiting at
-most 3 s), stops live updates and detaches the observer.
+new mail). Events of an account being removed (or removed) are dropped. On
+quit the app saves every open draft that changed and lets an account
+removal under way finish (waiting at most 3 s), stops live updates and
+detaches the observer.
 
 For layout checks without a person at the Mac, `RIMU_SNAPSHOT_DIR=/tmp/shots
 RIMU_SNAPSHOT_KEYS=jc swift run Rimu` photographs the window, types the keys
@@ -1372,11 +1381,16 @@ pass the check and reach the disk as something else. A file that cannot be
 marked as quarantined, or whose mark does not read back, is removed and not
 opened or saved. Save As, a dropped attachment and "Download Image" write and
 mark the file in a hidden folder beside the destination and only then move it
-into place (replacing a file only with the new one's own permissions and
-mark), so a failed save leaves an existing file as it was. A volume that
-provably cannot hold extended attributes (a test attribute is refused as
-unsupported or not kept) gets the file without the mark, as browsers do;
-FAT and exFAT keep it.
+into place (replacing a file only with the new one's mark and the old one's
+read and write bits, never its execute bits or ACL; a new file is 0644), so a
+failed save leaves an existing file as it was. A volume that provably cannot
+hold extended attributes (setting a test attribute is refused as unsupported,
+or it is accepted and then not found) gets the file without the mark, as
+browsers do; any other error counts as a volume that can, and the save fails.
+FAT and exFAT keep the mark (in `._` files). They have no exclusive rename,
+so a new name there is claimed with an empty file that the marked file is
+then renamed over; a failure removes the claim, but a crash between the two
+steps can leave the empty file.
 
 Dragging a chip out of the window copies the attachment to Finder or another
 app, in the reading pane, mail tabs and the Outbox. The drag is a file promise
