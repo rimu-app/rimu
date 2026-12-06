@@ -1,4 +1,4 @@
-# ts-embed
+# rimu-embed
 
 Local semantic embeddings and an on-disk vector store.
 
@@ -32,9 +32,9 @@ keeps replay-as-source-of-truth simple (1M x 384 is about 390 MB).
 ## Tests
 
 ```
-cargo test -p ts-embed
-cargo clippy -p ts-embed --all-targets -- -D warnings
-cargo test -p ts-embed --release --test perf -- --ignored --nocapture   # 1M search + model download/throughput
+cargo test -p rimu-embed
+cargo clippy -p rimu-embed --all-targets -- -D warnings
+cargo test -p rimu-embed --release --test perf -- --ignored --nocapture   # 1M search + model download/throughput
 ```
 
 `build.rs` links clang's compiler-rt on macOS; without it release test binaries that use `FastEmbedder`

@@ -122,11 +122,8 @@ pub fn inline_part(raw: &[u8], content_id: &str) -> Option<InlinePart> {
         .or_else(|| msg.parts().find(|part| part.content_location().map(str::trim) == Some(wanted.as_str())))?;
     let data = part.decoded().into_owned();
     let declared = mime_of(&part);
-    let mime = if declared.starts_with("image/") {
-        declared
-    } else {
-        sniff_image(&data).map_or(declared, str::to_string)
-    };
+    let mime =
+        if declared.starts_with("image/") { declared } else { sniff_image(&data).map_or(declared, str::to_string) };
     Some(InlinePart { mime, data })
 }
 
@@ -255,7 +252,8 @@ mod tests {
     }
 
     /// A 1 px PNG, base64.
-    const PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+    const PNG: &str =
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
 
     #[test]
     fn an_image_sent_as_a_generic_file_is_served_as_the_image_it_is() {
@@ -301,11 +299,11 @@ mod tests {
 
     #[test]
     fn an_exact_content_id_wins_over_one_that_differs_in_case() {
-        let raw = format!(
+        let raw = String::from(
             "From: a@x\r\nMIME-Version: 1.0\r\nContent-Type: multipart/related; boundary=\"b\"\r\n\r\n\
              --b\r\nContent-Type: text/html\r\n\r\n<p>hi</p>\r\n\
              --b\r\nContent-Type: image/gif\r\nContent-ID: <A>\r\n\r\nGIF89a-upper\r\n\
-             --b\r\nContent-Type: image/gif\r\nContent-ID: <a>\r\n\r\nGIF89a-lower\r\n--b--\r\n"
+             --b\r\nContent-Type: image/gif\r\nContent-ID: <a>\r\n\r\nGIF89a-lower\r\n--b--\r\n",
         );
         assert!(inline_part(raw.as_bytes(), "a").unwrap().data.starts_with(b"GIF89a-lower"));
         assert!(inline_part(raw.as_bytes(), "A").unwrap().data.starts_with(b"GIF89a-upper"));

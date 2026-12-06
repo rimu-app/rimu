@@ -23,13 +23,13 @@ commit. Afterwards run `cargo test -p rimu-render` and review `git diff`.
 ## By hand
 
 To regenerate by hand, download the pinned file into an empty directory of its own and
-convert it:
+convert it. Run both commands from the repository root:
 
 ```bash
-mkdir -p /tmp/trocker && cd /tmp/trocker
-curl -fsSL -o tracker-data.js \
+mkdir -p /tmp/trocker
+curl -fsSL -o /tmp/trocker/tracker-data.js \
   https://raw.githubusercontent.com/trockerapp/trocker/079679ccc46a3fd8b4dc2c6db624d3131e4a6853/chrome/tracker-data.js
-shasum -a 256 tracker-data.js   # 79168d5a68cc3e0eaafc16593be2221682d58a27417679b7f2b42bb6ede1657c
+shasum -a 256 /tmp/trocker/tracker-data.js   # 79168d5a68cc3e0eaafc16593be2221682d58a27417679b7f2b42bb6ede1657c
 ```
 
 ```bash

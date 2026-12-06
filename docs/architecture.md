@@ -57,7 +57,7 @@ The UI never opens a socket, the database, or a message file. It calls
 | Semantic search | `fastembed` 7 (ONNX Runtime) with multilingual-e5-small, behind the `Embedder` trait | Ported from the earlier search tool. Runs locally, covers English and Russian, 384 dims. The app downloads the model itself, pinned and verified, only after the user turned search by meaning on (see "Search model"). It is the heaviest dependency, so it is isolated in `rimu-embed` and can be compiled out. | candle (slower on CPU today), Apple NLEmbedding (macOS only, vectors would differ per platform) |
 | Vector store | Own int8 append-only log, brute-force scan (ported) | 1M messages is about 390 MB in RAM and scans in tens of milliseconds. Crash-safe, no index to rebuild. | `usearch` / HNSW, `sqlite-vec`: add when measurements ask for it |
 | Ranking | Reciprocal-rank fusion of keyword and semantic lists (ported) | Needs no score calibration. | Learned rankers |
-| Attachment text | `zip`, `quick-xml`, `pdf-extract` (ported `ts-extract`) | Small, pure Rust, panic-isolated. | Tika, Pandoc |
+| Attachment text | `zip`, `quick-xml`, `pdf-extract` (ported) | Small, pure Rust, panic-isolated. | Tika, Pandoc |
 | Rust to Swift | `uniffi` 0.33, proc-macro mode | Generates Swift async functions, records, enums, errors and callback interfaces from annotated Rust. Kotlin comes free if Android ever happens. Shipped as an XCFramework inside a local Swift package. | `swift-bridge` (little activity), hand-written C ABI |
 | Markdown | `pulldown-cmark` 0.13 (tables, strikethrough, task lists, footnotes) | Small pull parser; we own the HTML writer so output can carry email-safe inline styles. The plain-text part is the Markdown source itself. | `comrak`: full GFM but several times the size |
 | HTML sanitizing | `ammonia` 4 (html5ever) | Allow-list sanitizer on a real HTML5 parser, so it sees what a browser sees. See "Rendering" for the full defence. | `lol_html`: fast rewriter but not a sanitizer; regex stripping |
@@ -76,6 +76,9 @@ sync layer is written against a `Backend` trait so they can be added later.
 ## Store
 
 SQLite holds metadata only; bodies stay in the raw files.
+
+The data directory and its `store` directory are created with mode 0700 on
+Unix and set to it when opened more open; their contents are not walked.
 
 The app was called Shide until 2026-12-03 and Kitte until 2026-12-04.
 `rimu_core::legacy` renames a default data directory still under a former
@@ -112,6 +115,13 @@ adds its name to the lists in `legacy.rs`, `db.rs`, `drafts.rs`,
   rolled back the same way. A moved message shows in its destination at once
   through a placeholder copy with a negative UID, replaced by the real UID
   from `COPYUID`. Sync leaves copies with a queued action alone.
+  An action is sent only while the mailbox it selects has the UIDVALIDITY
+  stored when its copies were downloaded: after the server renumbers it, the
+  action is rolled back as refused without any command, and the mailbox's
+  reset drops its queued actions in the same transaction. While no
+  UIDVALIDITY is stored (a first download, or the one after a renumbering,
+  not finished) the action is sent: its copy was downloaded under the
+  UIDVALIDITY the server has now.
   On Gmail two more kinds work on labels: `add_label` keeps the copy acted on
   and puts a placeholder in the label's mailbox; `remove_label` acts on the
   copy in the label's mailbox and drops only that copy. Each is undone by the
@@ -356,6 +366,11 @@ books and hands out work; the app moves messages into the system's index.
   encrypted: implicit TLS on 465, mandatory STARTTLS otherwise), then an
   append to Sent unless the server does that itself (Gmail). A 5xx reply
   parks the message as failed; a 4xx reply or a broken connection retries.
+  When the SMTP server is not set, cannot be reached or refuses the login,
+  the due mail stays queued with that error on it and is tried again on the
+  next round or delivery pass; the IMAP part runs anyway, and the report
+  carries the error (`send_error`, bridged in `SyncSummary` and
+  `DeliverySummary`).
 - Every network step has a time limit (30 s to connect and log in, 60 s per
   command, 5 min per transfer). A timeout drops the connection.
 
@@ -515,20 +530,24 @@ apart from the text the user types.
 
 ## Rendering
 
-Mail HTML is hostile input. Four layers, any one of which is enough to stop
-scripts and tracking:
+Mail HTML is hostile input. Three layers, any one of which is enough to stop
+scripts:
 
 1. `ammonia` removes scripts, forms, embeds, event handlers and unsafe URL
    schemes, keeps layout tags, `style` attributes and `<style>` blocks, and
    rewrites `cid:` images to a local scheme served by the core.
 2. The core wraps the result in a document with a Content-Security-Policy:
    `default-src 'none'; style-src 'unsafe-inline'; img-src data: rimu-cid:`.
-   "Load remote content" re-renders with `https:` added to `img-src`. CSS
+   "Load remote content" re-renders with `https: http:` added to `img-src`
+   (an `http:` image is loaded as it is, not upgraded). CSS
    `url()` and `@import` are covered by the same policy, so the sanitizer does
    not need to parse CSS.
 3. WKWebView runs with JavaScript off, a non-persistent data store, and a
    navigation delegate that sends every link to the default browser.
-4. A `WKContentRuleList` blocks all network loads unless the message is allowed.
+
+Until remote content is allowed for a message, the policy in layer 2 is what
+keeps it from loading anything from the network; there is no separate
+WebKit content rule list.
 
 Theming: plain text, Markdown previews and HTML with no colours of its own
 (`ColorSupport::Unstyled`) get `<body class="rimu-text">`; other HTML keeps a
@@ -707,9 +726,10 @@ snapshots).
   for BIMI; ICO, PNG, SVG, GIF, JPEG, WebP for favicons). Before each
   request the host is resolved and refused if any address is loopback,
   private, carrier-grade NAT, link-local, unique-local, multicast, reserved,
-  or an IPv6 form embedding such an IPv4 address. Gap: `ureq` resolves the
-  name again to connect, so DNS rebinding is not prevented; the exposure is
-  an unauthenticated GET whose reply is only used as an image.
+  or an IPv6 form embedding such an IPv4 address. `ureq` resolves the
+  name again to connect; its resolver is wrapped so that only public
+  addresses are connected to, which stops a DNS answer that changes between
+  the check and the connection (DNS rebinding).
 - Cache: the `sender_logo` table. A logo is refreshed after 30 days (the old
   one is shown meanwhile), a miss is retried after 7 days. An HTTP failure
   counts as a miss; a DNS failure on the first query counts as offline and

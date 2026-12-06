@@ -11,7 +11,7 @@ wait on the network. MIT licensed.
 ## Status
 
 Early. The Rust core covers sync, search, actions and sending; the macOS app
-can read, search and triage mail but cannot compose yet. Mail rules (label,
+can read, search, triage, compose and send mail. Mail rules (label,
 archive, move, mark or silence new Inbox mail that matches conditions) run
 in the core during sync and are set up in the app's Settings (see
 [Rules](#rules)).
@@ -25,7 +25,7 @@ in the core during sync and are set up in the app's Settings (see
 | `rimu-embed` | Embedding model, its pinned download, and vector store | working |
 | `rimu-search` | Tantivy index, query language, hybrid ranking | working |
 | `rimu-render` | HTML sanitizer, content policy, Markdown to HTML | working |
-| `rimu-sync` | IMAP sync, IDLE push for the inbox, replay of queued actions (flags, moves, Gmail labels), creating folders, SMTP sending from the outbox; OAuth to come | started |
+| `rimu-sync` | IMAP sync, IDLE push for the inbox, replay of queued actions (flags, moves, Gmail labels), creating folders, SMTP sending from the outbox, Google sign-in (OAuth) | started |
 | `rimu-logo` | Sender avatars: company logos from BIMI DNS records and favicons, cached in the store | working |
 | `rimu-net` | The one-hop HTTPS GET with destination checks used by `rimu-logo` and `rimu-trackers`, and the streamed one that downloads the search model | working |
 | `rimu-trackers` | Daily refresh of the known-tracker list: download, validate, store, swap in | working (no URL yet) |
@@ -36,7 +36,7 @@ in the core during sync and are set up in the app's Settings (see
 
 ## Getting started
 
-Requirements: Rust stable (1.85 or newer) via [rustup](https://rustup.rs).
+Requirements: Rust stable (1.98 or newer) via [rustup](https://rustup.rs).
 
 ```bash
 cargo test --workspace
@@ -54,8 +54,12 @@ first time it runs with `--semantic`.
 ## Trying it on real mail
 
 The headless CLI syncs an IMAP account into the local store and searches it.
-Downloading opens mailboxes read-only; only the `mark`, `move` and `send`
-commands change anything on the server.
+Downloading opens mailboxes read-only. A sync also sends whatever is waiting
+in the data directory: queued changes (flags, moves, labels), copies of sent
+mail for the Sent folder, drafts for the server's Drafts folder, and the
+changes mail rules make. On a new data directory nothing is waiting, so the
+first sync only downloads; on one the app has used, a sync can change the
+server.
 
 ```bash
 cargo build --release -p rimu-cli
@@ -164,8 +168,11 @@ This builds `apps/macos/build/Rimu.app` with the Rust core embedded and an
 ad-hoc signature, which runs on this Mac. For a build other people can open,
 set `RIMU_SIGN_IDENTITY` to a "Developer ID Application" certificate and
 `RIMU_NOTARY_PROFILE` to a stored `notarytool` profile; see the comments in
-[package.sh](apps/macos/package.sh). During development `swift run Rimu`
-works too, without notifications (they need the bundle).
+[package.sh](apps/macos/package.sh). During development
+`./build-core.sh` (once, and after every change to the Rust core) and then
+`swift run Rimu` work too, without notifications (they need the bundle).
+`package.sh` needs the full Xcode, not only the command line tools: it
+compiles the icon with `actool`.
 
 ## Sender avatars and privacy
 
@@ -252,8 +259,8 @@ Rules, each for one account, and can be switched off without removing them.
   ("contains" or "doesn't contain" a text, ignoring case; From and To or Cc
   can also be exactly an address with "is") or at whether the message has an
   attachment. A rule needs all of its conditions to match, or any one.
-- Actions: add a label and skip the Inbox (Gmail), move to a folder (other
-  accounts), mark as read, star, move to Trash, mark as spam, and "don't
+- Actions: add a label (Gmail) or move to a folder (other accounts), skip
+  the Inbox (archive), mark as read, star, move to Trash, mark as spam, and "don't
   notify" (the message arrives without a notification). They are carried
   out like your own actions, so they reach the server and other devices.
 - When several rules match a message, all of them run in the order of the
@@ -267,7 +274,7 @@ How rules are stored and run is in
 
 ## Trackers and links
 
-Messages never load trackers: tracking pixels (remote images of 1 px or
+Rimu removes the trackers it knows: tracking pixels (remote images of 1 px or
 hidden) and anything on Rimu's list of known email trackers (images, table
 backgrounds and CSS images) are removed from every message, also after "Load
 once" and for senders whose remote content always loads. The list is bundled

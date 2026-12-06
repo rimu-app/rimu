@@ -1,4 +1,4 @@
-# ts-extract
+# rimu-extract
 
 Attachment text extraction for Rimu. Pure functions, panic-safe.
 
@@ -30,9 +30,11 @@ MIME decides first; unknown or generic MIME types (`application/octet-stream`,
 `application/zip`) fall back to the file extension. Images, audio, video,
 archives and legacy `.doc/.xls/.ppt` are unsupported.
 
-Zip entries are capped at `max_input_bytes * 4` decompressed bytes (zip-bomb guard).
+Zip entries are capped at `max_input_bytes * 4` decompressed bytes (zip-bomb guard). A spreadsheet or
+presentation also has that much for all of its parts together and at most 1000 parts; when either runs out,
+the text gathered so far is returned.
 
 ## Tests
 
-`cargo test -p ts-extract` (fixtures are generated in-memory) and
-`cargo clippy -p ts-extract --all-targets -- -D warnings`.
+`cargo test -p rimu-extract` (fixtures are generated in-memory) and
+`cargo clippy -p rimu-extract --all-targets -- -D warnings`.

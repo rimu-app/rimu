@@ -105,7 +105,7 @@ fn decode_section(section: &str) -> Option<String> {
         }
     }
     // Left-over bits are padding and must be zero; UTF-16 comes in pairs of bytes.
-    if buffer != 0 || bytes.len() % 2 != 0 || bytes.is_empty() {
+    if buffer != 0 || !bytes.len().is_multiple_of(2) || bytes.is_empty() {
         return None;
     }
     let units: Vec<u16> = bytes.chunks(2).map(|pair| u16::from_be_bytes([pair[0], pair[1]])).collect();

@@ -8,7 +8,10 @@ double-clicked. Everything it knows about mail comes
 through the UniFFI bridge in `crates/rimu-ffi`; the app never touches SQLite,
 mail files or sockets itself.
 
-Requires macOS 14 and the Swift 5.10+ toolchain (Xcode 15.3 or newer).
+Requires macOS 14 and the Swift 5.10+ toolchain (Xcode 15.3 or newer) to
+build and run. `package.sh` also needs the full Xcode with an `actool` that
+reads Icon Composer files (`Packaging/Rimu.icon`); the command line tools
+alone are not enough.
 
 ## Build and run
 
@@ -302,7 +305,9 @@ the account being synced (sampled from the store every three seconds). The
 log, newest first under one header per day, records what the app observes:
 each account's sync call that changed something ("Synced" · "2 new ·
 0.4 s", "Sent 1 message", "Indexed 1,000 messages", "Couldn't send 2
-messages"; a round that changed nothing logs nothing), failures ("Couldn't
+messages", or "Couldn't send" with the server's error when the waiting mail
+could not be handed to the outgoing server at all, in which case the rest of
+the round still runs; a round that changed nothing logs nothing), failures ("Couldn't
 reach imap.example.com" for an unreachable server, named by the account's
 configured host from `accountServers`, looked up once per account; else the
 status line's words), new inbox mail from live updates, a dropped live
@@ -774,7 +779,9 @@ inline image), after which the Dock's Downloads stack bounces. The bytes
 come from the message for an inline image, and over the network without
 cookies or cache for a remote one (only shown, and so only in the menu, when
 remote content is allowed); the file's extension comes from the image type,
-files are quarantined, and an SVG is saved but never opened. A failure plays
+files are quarantined, and an SVG is saved but never opened. A remote image
+is read as it arrives and refused once it passes 64 MB (or at once when the
+server announces more), with 120 s for the whole download. A failure plays
 the alert sound. WebKit does not say which image was clicked, so both items
 send its own open-image action and take the address it then passes to the
 UI delegate; no window is ever made. Items that cannot work in a message
@@ -1350,7 +1357,10 @@ the temporary folder (sanitised names, one random subfolder each, owner-only,
 no execute bit, quarantined) that is removed on quit. Types that can run code
 (apps, scripts, `.command`, `.terminal`, installers, disk images, shortcuts and
 workflows, Windows executables, web pages) are only offered Save As; see
-`RiskyFileTypes`.
+`RiskyFileTypes`. The type is judged from the name without control and
+invisible characters, and again from the file as written, so a name cannot
+pass the check and reach the disk as something else. A file that cannot be
+marked as quarantined is removed and not opened or saved.
 
 Dragging a chip out of the window copies the attachment to Finder or another
 app, in the reading pane, mail tabs and the Outbox. The drag is a file promise
