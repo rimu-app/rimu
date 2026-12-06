@@ -293,5 +293,6 @@ overrides it. Details in [architecture](docs/architecture.md#tracker-list).
 crates/      Rust workspace, one crate per responsibility
 apps/macos/  SwiftUI app (Swift package)
 docs/        brief and architecture
+site/        the website, rimu.email: static pages and their browser tests ([README](site/README.md))
 scripts/     maintenance scripts (tracker list seeding, theme colours from Figma)
 ```

@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Privacy · Rimu</title>
+    <meta name="description" content="Rimu runs on your Mac. Your mail, passwords and search index stay there.">
+    <link rel="canonical" href="https://rimu.email/privacy/">
+    <meta property="og:title" content="Privacy · Rimu">
+    <meta property="og:description" content="Rimu runs on your Mac. Your mail, passwords and search index stay there.">
+    <meta property="og:type" content="website">
+    <meta property="og:url" content="https://rimu.email/privacy/">
+    <meta property="og:image" content="https://rimu.email/assets/icon.png">
+    <link rel="icon" type="image/png" href="/assets/icon.png">
+    <link rel="stylesheet" href="/css/site.css">
+  </head>
+  <body class="">
+    <header>
+      <nav class="nav" aria-label="Main">
+        <a class="brand" href="/"><img src="/assets/mark.svg" width="28" height="28" alt="">Rimu</a>
+        <ul class="nav-links">
+        <li class="nav-primary"><a href="/features/">Features</a></li>
+        <li><a href="/privacy/" aria-current="page">Privacy</a></li>
+        <li><a href="/terms/">Terms</a></li>
+        <!-- TODO(launch): the repository address -->
+        <li><a href="#" data-launch="repository">GitHub</a></li>
+        </ul>
+      </nav>
+    </header>
+    <main>
+      <article class="article">
+        <h1>Privacy</h1>
+        <p class="updated">Last updated December 6, 2026</p>
+        <p class="summary">Rimu runs on your Mac. Your mail, passwords and search index stay there. We run no servers and collect nothing.</p>
+        <section>
+          <h2>What Rimu stores</h2>
+          <p>When you add a mail account, Rimu downloads your mail (messages, attachments, folders and labels) and keeps it in a folder on your Mac, together with a search index built from it. Passwords and sign-in tokens are kept in the macOS Keychain.</p>
+          <p>Rimu also adds your mail to Spotlight on your Mac. You can turn this off in Settings › General.</p>
+          <p>None of this is sent to us. We have no access to it.</p>
+        </section>
+        <section id="google">
+          <h2>Google user data</h2>
+          <p>If you sign in with Google, Rimu asks for access to your Gmail (https://mail.google.com/). It needs this to read, organise and send your mail over IMAP and SMTP.</p>
+          <ul>
+            <li>Access: Rimu connects from your Mac straight to Google.</li>
+            <li>Use: only to show, search, organise and send your mail in the app.</li>
+            <li>Storage: on your Mac only. The sign-in token is kept in the Keychain.</li>
+            <li>Sharing: none. Your data is not transferred to us or to anyone else, is not used for advertising or to train AI models, and is never read by a person.</li>
+          </ul>
+          <p>Rimu’s use and transfer of information received from Google APIs to any other app will adhere to the <a href="https://developers.google.com/terms/api-services-user-data-policy">Google API Services User Data Policy</a>, including the Limited Use requirements.</p>
+        </section>
+        <section>
+          <h2>What leaves your Mac</h2>
+          <ul>
+            <li>Your mail providers: Rimu connects to them to receive and send mail, always over an encrypted connection.</li>
+            <li>Sender logos: for mail from a company’s domain, Rimu looks up that domain’s logo. Only the domain name is sent. Turn this off in Settings › Appearance.</li>
+            <li>Remote images: blocked until you choose to load them, then fetched from the sender’s server. Known trackers are always removed.</li>
+            <li>Search by meaning: if you switch it on, a language model is downloaded once from Hugging Face. Your mail is analysed on your Mac and its text is not sent anywhere.</li>
+          </ul>
+          <p>Rimu has no analytics, crash reporting, advertising or telemetry.</p>
+        </section>
+        <section>
+          <h2>Keeping and deleting</h2>
+          <p>Rimu keeps your mail on your Mac until you remove the account in Settings › Accounts. That deletes the account’s mail, its search index and its saved sign-in from your Mac. Mail on your provider’s server is not touched.</p>
+          <p>To withdraw Rimu’s access to a Google account, remove it at <a href="https://myaccount.google.com/permissions">myaccount.google.com/permissions</a>.</p>
+        </section>
+        <section>
+          <h2>Security</h2>
+          <p>Mail stored by Rimu is protected by your macOS user account and, if you use it, FileVault. Credentials are stored only in the Keychain. Every connection to a mail server uses TLS.</p>
+        </section>
+        <section>
+          <h2>Changes and contact</h2>
+          <p>If this policy changes, we will update this page and its date. Questions: <a href="mailto:hello@rimu.email">hello@rimu.email</a></p>
+        </section>
+      </article>
+    </main>
+    <footer class="footer">
+      <div class="footer-row">
+        <p class="copyright">© 2026 Gleb Vodovozov</p>
+        <ul class="footer-links">
+          <li><a href="/privacy/">Privacy</a></li>
+          <li><a href="/terms/">Terms</a></li>
+          <li><a href="#" data-launch="repository">GitHub</a></li>
+        </ul>
+      </div>
+      <p class="limited-use">Rimu’s use of information received from Google APIs adheres to the Google API Services User Data Policy, including the Limited Use requirements.</p>
+    </footer>
+  </body>
+</html>
