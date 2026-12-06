@@ -354,9 +354,14 @@ impl Core {
     /// message with a PDF that found the parser busy (an earlier PDF overran
     /// its time and is still being parsed) is added without that text but
     /// left waiting, and skipped by later calls until the parser is free;
-    /// then it is indexed again with the text. Returns the number of
-    /// messages taken in by this call, deferred ones included; zero means
-    /// nothing is left that can be indexed now.
+    /// then it is indexed again with the text. A message purged while it is
+    /// being indexed (its account removed, or deleted on the server) does
+    /// not come back: before the commit the batch is checked against the
+    /// store and what is gone is removed again (see
+    /// [`Core::index_pending_with`]); one already gone when its turn comes
+    /// is skipped. Returns the number of messages taken in by this call,
+    /// deferred and skipped ones included; zero means nothing is left that
+    /// can be indexed now.
     pub fn index_pending(&self, batch: usize) -> Result<usize> {
         let limits = Limits::default();
         let extract = |data: &[u8], mime: &str, name: Option<&str>| extract_attachment(data, mime, name, &limits);
@@ -371,7 +376,18 @@ impl Core {
     /// file name)`, and whether the PDF parser is busy. A message is put
     /// aside when an attachment came back [`Extraction::Busy`] and none
     /// [`Extraction::TimedOut`] (a message whose own PDF overran is final,
-    /// so a hostile file is not parsed again). Returns as
+    /// so a hostile file is not parsed again).
+    ///
+    /// Why a purged message cannot come back: the purge deletes the row,
+    /// then queues the index deletion and commits ([`Core::forget_indexed`]).
+    /// Index writes are ordered by the one writer behind its mutex, and a
+    /// deletion removes only documents added before it. This call adds the
+    /// batch, then looks up which rows still exist, and queues a deletion
+    /// (and commits) for those that do not before its own commit. A purge
+    /// whose row deletion came before that look-up is caught by it; one
+    /// that came after queues its own deletion after these additions. The
+    /// same holds when the batch stops on an error: what was added is
+    /// checked before the error is returned. Returns as
     /// [`Core::index_pending`].
     fn index_pending_with(
         &self,
@@ -393,39 +409,86 @@ impl Core {
         }
         let mut done = Vec::with_capacity(ids.len());
         let mut deferred = Vec::new();
-        for id in &ids {
-            let busy = AtomicBool::new(false);
-            let timed_out = AtomicBool::new(false);
-            let text_of = |data: &[u8], mime: &str, name: Option<&str>| match extract(data, mime, name) {
-                Extraction::Text(text) => Some(text),
-                Extraction::NoText => None,
-                Extraction::TimedOut => {
-                    timed_out.store(true, Ordering::SeqCst);
-                    None
+        let mut added = Vec::with_capacity(ids.len());
+        let mut add_all = || -> Result<()> {
+            for id in &ids {
+                let busy = AtomicBool::new(false);
+                let timed_out = AtomicBool::new(false);
+                let text_of = |data: &[u8], mime: &str, name: Option<&str>| match extract(data, mime, name) {
+                    Extraction::Text(text) => Some(text),
+                    Extraction::NoText => None,
+                    Extraction::TimedOut => {
+                        timed_out.store(true, Ordering::SeqCst);
+                        None
+                    }
+                    Extraction::Busy => {
+                        busy.store(true, Ordering::SeqCst);
+                        None
+                    }
+                };
+                let Some((raw, email)) = self.indexable(*id)? else {
+                    // Purged since the queue was read: nothing to index.
+                    continue;
+                };
+                // A message that parsed at ingest parses again; skip it if the file changed underneath us.
+                if let Some(parsed) = rimu_mime::parse_message(&raw, &text_of) {
+                    added.push(*id);
+                    self.index.add(&parsed.to_index_doc(*id, &email)).map_err(CoreError::Search)?;
                 }
-                Extraction::Busy => {
-                    busy.store(true, Ordering::SeqCst);
-                    None
+                if busy.load(Ordering::SeqCst) && !timed_out.load(Ordering::SeqCst) {
+                    deferred.push(*id);
+                } else {
+                    done.push(*id);
                 }
-            };
-            let raw = self.store.raw_message(*id)?;
-            let account = self.store.account(self.store.message_account(*id)?)?;
-            // A message that parsed at ingest parses again; skip it if the file changed underneath us.
-            if let Some(parsed) = rimu_mime::parse_message(&raw, &text_of) {
-                self.index.add(&parsed.to_index_doc(*id, &account.email)).map_err(CoreError::Search)?;
             }
-            if busy.load(Ordering::SeqCst) && !timed_out.load(Ordering::SeqCst) {
-                deferred.push(*id);
-            } else {
-                done.push(*id);
-            }
-        }
+            Ok(())
+        };
+        let outcome = add_all();
+        let gone = self.vanished(&added)?;
+        self.forget_indexed(&gone)?;
+        outcome?;
         self.index.commit().map_err(CoreError::Search)?;
+        // A row deleted meanwhile is simply not marked.
         self.store.mark_indexed(&done)?;
         if !deferred.is_empty() {
             self.deferred_index.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).extend(deferred);
         }
         Ok(ids.len())
+    }
+
+    /// A waiting message's raw bytes and its account's address, for the
+    /// index.
+    ///
+    /// Input: the message id. Returns `None` when the message was purged
+    /// (its row, or its file after the row, is gone), or the first other
+    /// error.
+    fn indexable(&self, id: DocId) -> Result<Option<(Vec<u8>, String)>> {
+        let read = || -> Result<(Vec<u8>, String)> {
+            let raw = self.store.raw_message(id)?;
+            let account = self.store.account(self.store.message_account(id)?)?;
+            Ok((raw, account.email))
+        };
+        match read() {
+            Ok(found) => Ok(Some(found)),
+            Err(error) if self.vanished(&[id])?.is_empty() => Err(error),
+            Err(_) => Ok(None),
+        }
+    }
+
+    /// The messages among `ids` that the store no longer has.
+    ///
+    /// Input: message ids. Returns those without a row, in the given
+    /// order, or the first store error.
+    fn vanished(&self, ids: &[DocId]) -> Result<Vec<DocId>> {
+        let mut gone = Vec::new();
+        for &id in ids {
+            match self.store.message_account(id) {
+                Ok(_) => {}
+                Err(rimu_store::StoreError::NotFound(_)) => gone.push(id),
+                Err(error) => return Err(error.into()),
+            }
+        }
+        Ok(gone)
     }
 
     /// Remove an account and all mail that belongs only to it.
@@ -454,8 +517,12 @@ impl Core {
 
     /// Remove deleted messages from the keyword and semantic indexes.
     ///
-    /// Input: the ids of messages the store no longer has. Does nothing for
-    /// an empty list.
+    /// Input: the ids of messages the store no longer has; call it after
+    /// their rows are deleted. Does nothing for an empty list. The index
+    /// deletion is committed before the vectors are removed: background
+    /// embedding writes a vector only for a message still in the committed
+    /// index, under the vector store's lock, so a vector written before the
+    /// removal is removed by it and none is written after it.
     fn forget_indexed(&self, ids: &[DocId]) -> Result<()> {
         if ids.is_empty() {
             return Ok(());
@@ -463,6 +530,7 @@ impl Core {
         for id in ids {
             self.index.delete(*id).map_err(CoreError::Search)?;
         }
+        self.index.commit().map_err(CoreError::Search)?;
         if let Some(semantic) = &self.semantic {
             let mut vectors = semantic.vectors.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
             for id in ids {
@@ -470,7 +538,6 @@ impl Core {
             }
             vectors.flush().map_err(CoreError::Search)?;
         }
-        self.index.commit().map_err(CoreError::Search)?;
         Ok(())
     }
 
@@ -709,5 +776,30 @@ mod index_tests {
         assert_eq!(core.index_pending_with(10, &extract, &busy).unwrap(), 0);
         assert_eq!(calls.load(Ordering::SeqCst), 3, "the hostile message was parsed once");
         assert_eq!(hits(&core, "hostile"), 1);
+    }
+
+    /// Messages purged while the indexer holds them (here: their account is
+    /// removed from inside the extractor, which runs between the read and
+    /// the commit) are not in the index afterwards, and one whose row is
+    /// already gone when the indexer reaches it is skipped without an error.
+    #[test]
+    fn messages_purged_while_being_indexed_stay_out_of_the_index() {
+        let (_dir, core) = core_with(&[with_pdfs("1@x", "Secret plans", 1), with_pdfs("2@x", "More plans", 1)]);
+        let account = core.store().accounts().unwrap()[0].id;
+        let purged = AtomicBool::new(false);
+        let extract = |_: &[u8], mime: &str, _: Option<&str>| {
+            if mime != "application/pdf" {
+                return Extraction::NoText;
+            }
+            if !purged.swap(true, Ordering::SeqCst) {
+                assert_eq!(core.remove_account(account).unwrap(), 2);
+            }
+            Extraction::Text("zebra revenue".to_string())
+        };
+        assert_eq!(core.index_pending_with(10, &extract, &|| false).unwrap(), 2);
+        assert!(purged.load(Ordering::SeqCst));
+        assert!(!core.index.contains(1).unwrap() && !core.index.contains(2).unwrap(), "nothing came back");
+        assert_eq!(core.index.len(), 0);
+        assert_eq!(core.index_pending_with(10, &extract, &|| false).unwrap(), 0);
     }
 }

@@ -23,8 +23,10 @@ use std::collections::HashSet;
 use rimu_model::DocId;
 use rusqlite::{params, OptionalExtension, Row, Transaction};
 
+use crate::accounts::begin_generation;
 use crate::db::Store;
 use crate::error::{Result, StoreError};
+use crate::query::copy_elsewhere_in;
 use crate::types::{AccountId, Flags, MailboxId};
 
 /// Row id of a queued action.
@@ -74,6 +76,11 @@ pub struct Action {
     pub kind: ActionKind,
     /// How many times sending was attempted.
     pub attempts: u32,
+    /// The UIDVALIDITY stored for the copy's mailbox when the action was
+    /// queued: the numbering `uid` belongs to (migration 0026). `None` for
+    /// an action queued before that migration, or while the mailbox had none
+    /// stored (copies left by an earlier version's unfinished first download).
+    pub uidvalidity: Option<u32>,
 }
 
 /// How long a completed action stays reversible, in seconds.
@@ -81,7 +88,40 @@ const DONE_RETENTION_SECS: i64 = 86_400;
 
 /// Columns selected for an [`Action`], in the order [`action_from_row`] reads them.
 const ACTION_COLUMNS: &str =
-    "id, account_id, mailbox_id, uid, message_id, kind, add_flags, remove_flags, dest_mailbox_id, attempts";
+    "id, account_id, mailbox_id, uid, message_id, kind, add_flags, remove_flags, dest_mailbox_id, \
+     attempts, uidvalidity";
+
+/// Where a queued action is sent, as [`Store::action_to_send`] read it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ActionTarget {
+    /// The mailbox the command is sent in: the acted-on copy's, or for a
+    /// removed Gmail label the mailbox of another copy of the message.
+    pub mailbox: MailboxId,
+    /// That mailbox's name as the server lists it.
+    pub mailbox_name: String,
+    /// The UID the command names there.
+    pub uid: u32,
+    /// The UIDVALIDITY that UID belongs to: recorded with the action, or for
+    /// an action without one (and for the other copy of a removed label) the
+    /// one stored for the mailbox, read together with the UID. `None` when
+    /// it is not known.
+    pub uidvalidity: Option<u32>,
+    /// The action's other mailbox: the destination of a move or an added
+    /// label, or the label's own mailbox for a removed label.
+    pub other_name: Option<String>,
+}
+
+/// Whether and where a queued action can be sent ([`Store::action_to_send`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ToSend {
+    /// It is no longer queued.
+    NotQueued,
+    /// A removed label whose message has no server copy in another mailbox
+    /// to reach its labels from.
+    NoOtherCopy,
+    /// Send it there.
+    Ready(ActionTarget),
+}
 
 /// The stored facts about a copy that an action needs.
 struct CopyRow {
@@ -123,8 +163,8 @@ impl Store {
             )?;
             tx.execute(
                 "INSERT INTO action (account_id, kind, mailbox_id, uid, message_id, prev_flags,
-                                     add_flags, remove_flags, not_before)
-                 VALUES (?1, 'set_flags', ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                                     add_flags, remove_flags, not_before, uidvalidity)
+                 VALUES (?1, 'set_flags', ?2, ?3, ?4, ?5, ?6, ?7, ?8, (SELECT uidvalidity FROM mailbox WHERE id = ?2))",
                 params![copy.account, mailbox.0, copy.uid, doc_id as i64, copy.flags, add.0, remove.0, now + delay],
             )?;
             Ok(Some(ActionId(tx.last_insert_rowid())))
@@ -155,8 +195,9 @@ impl Store {
                 return Err(StoreError::NotFound("destination mailbox"));
             }
             tx.execute(
-                "INSERT INTO action (account_id, kind, mailbox_id, uid, message_id, prev_flags, dest_mailbox_id, not_before)
-                 VALUES (?1, 'move', ?2, ?3, ?4, ?5, ?6, ?7)",
+                "INSERT INTO action (account_id, kind, mailbox_id, uid, message_id, prev_flags, dest_mailbox_id, not_before,
+                                     uidvalidity)
+                 VALUES (?1, 'move', ?2, ?3, ?4, ?5, ?6, ?7, (SELECT uidvalidity FROM mailbox WHERE id = ?2))",
                 params![copy.account, mailbox.0, copy.uid, doc_id as i64, copy.flags, dest.0, now + delay],
             )?;
             let action = tx.last_insert_rowid();
@@ -198,8 +239,9 @@ impl Store {
                 return Ok(None);
             }
             tx.execute(
-                "INSERT INTO action (account_id, kind, mailbox_id, uid, message_id, prev_flags, dest_mailbox_id, not_before)
-                 VALUES (?1, 'add_label', ?2, ?3, ?4, ?5, ?6, ?7)",
+                "INSERT INTO action (account_id, kind, mailbox_id, uid, message_id, prev_flags, dest_mailbox_id, not_before,
+                                     uidvalidity)
+                 VALUES (?1, 'add_label', ?2, ?3, ?4, ?5, ?6, ?7, (SELECT uidvalidity FROM mailbox WHERE id = ?2))",
                 params![copy.account, mailbox.0, copy.uid, doc_id as i64, copy.flags, label.0, now + delay],
             )?;
             let action = tx.last_insert_rowid();
@@ -219,8 +261,8 @@ impl Store {
         self.write(|tx| {
             let copy = find_copy(tx, label, doc_id)?;
             tx.execute(
-                "INSERT INTO action (account_id, kind, mailbox_id, uid, message_id, prev_flags, not_before)
-                 VALUES (?1, 'remove_label', ?2, ?3, ?4, ?5, ?6)",
+                "INSERT INTO action (account_id, kind, mailbox_id, uid, message_id, prev_flags, not_before, uidvalidity)
+                 VALUES (?1, 'remove_label', ?2, ?3, ?4, ?5, ?6, (SELECT uidvalidity FROM mailbox WHERE id = ?2))",
                 params![copy.account, label.0, copy.uid, doc_id as i64, copy.flags, now + delay],
             )?;
             let action = tx.last_insert_rowid();
@@ -280,32 +322,90 @@ impl Store {
     /// [`StoreError::NotFound`] for an unknown action.
     pub fn complete_action(&self, id: ActionId, new_uid: Option<u32>) -> Result<()> {
         self.write(|tx| {
-            let (action, _) = load_action(tx, id)?.ok_or(StoreError::NotFound("action"))?;
-            match action.kind {
-                ActionKind::SetFlags { .. } | ActionKind::RemoveLabel => {}
+            let (action, prev_flags) = load_action(tx, id)?.ok_or(StoreError::NotFound("action"))?;
+            complete(tx, &action, prev_flags, new_uid)
+        })
+    }
+
+    /// Record that the server accepted a move or an added label and named
+    /// the destination copy (`COPYUID`).
+    ///
+    /// Inputs: the action id, the destination UIDVALIDITY `COPYUID` named
+    /// and the UID it gave. In the same transaction the UID is kept only
+    /// under the UIDVALIDITY stored for the destination: recorded now when
+    /// none was and the destination holds no copy with a server UID yet
+    /// (see [`Store::begin_mailbox_generation`]). Otherwise (the server
+    /// renumbered the destination since it was downloaded, or its numbering
+    /// is unknown) the placeholder is dropped and the next sync of the
+    /// destination finds the copy. For any other kind of action the UID is
+    /// ignored. Returns the UID recorded, if any, or [`StoreError::NotFound`]
+    /// for an action that is not queued.
+    pub fn complete_copied_action(&self, id: ActionId, uidvalidity: u32, uid: u32) -> Result<Option<u32>> {
+        self.write(|tx| {
+            let (action, prev_flags) = load_action(tx, id)?.ok_or(StoreError::NotFound("action"))?;
+            let new_uid = match action.kind {
                 ActionKind::Move { dest } | ActionKind::AddLabel { label: dest } => {
-                    tx.execute(
-                        "DELETE FROM mailbox_message WHERE mailbox_id = ?1 AND uid = ?2",
-                        params![dest.0, -id.0],
-                    )?;
-                    if let Some(uid) = new_uid {
-                        let flags: u32 =
-                            tx.query_row("SELECT prev_flags FROM action WHERE id = ?1", [id.0], |row| row.get(0))?;
-                        insert_copy(tx, dest, i64::from(uid), action.doc_id, flags)?;
-                    }
+                    begin_generation(tx, dest, uidvalidity, false)?.then_some(uid)
                 }
-            }
-            // Keep the row as "done" so the action can still be reversed, and
-            // drop completed actions older than a day.
-            tx.execute(
-                "UPDATE action SET state = 'done', new_uid = ?2, done_at = unixepoch() WHERE id = ?1",
-                params![id.0, new_uid],
-            )?;
-            tx.execute(
-                "DELETE FROM action WHERE state = 'done' AND done_at < unixepoch() - ?1",
-                [DONE_RETENTION_SECS],
-            )?;
-            Ok(())
+                // Neither copies a message, so neither has a destination UID.
+                ActionKind::SetFlags { .. } | ActionKind::RemoveLabel => None,
+            };
+            complete(tx, &action, prev_flags, new_uid)?;
+            Ok(new_uid)
+        })
+    }
+
+    /// What sending a queued action needs, read in one snapshot.
+    ///
+    /// Input: the action as it was read from the queue. Returns
+    /// [`ToSend::NotQueued`] when it is no longer queued (undone, dropped
+    /// with its mailbox's copies after a renumbering, or gone with its
+    /// account), [`ToSend::NoOtherCopy`] for a removed label whose message
+    /// has no server copy in another mailbox, and otherwise where to send it
+    /// ([`ActionTarget`]).
+    pub fn action_to_send(&self, action: &Action) -> Result<ToSend> {
+        self.read(|conn| {
+            let tx = conn.unchecked_transaction()?;
+            let queued: Option<(Option<u32>, String, Option<String>)> = tx
+                .query_row(
+                    "SELECT coalesce(a.uidvalidity, m.uidvalidity), m.name, d.name
+                     FROM action a JOIN mailbox m ON m.id = a.mailbox_id
+                     LEFT JOIN mailbox d ON d.id = a.dest_mailbox_id
+                     WHERE a.id = ?1 AND a.state = 'pending'",
+                    [action.id.0],
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                )
+                .optional()?;
+            let Some((uidvalidity, own_name, dest_name)) = queued else {
+                return Ok(ToSend::NotQueued);
+            };
+            let target = match action.kind {
+                ActionKind::SetFlags { .. } => ActionTarget {
+                    mailbox: action.mailbox,
+                    mailbox_name: own_name,
+                    uid: action.uid,
+                    uidvalidity,
+                    other_name: None,
+                },
+                ActionKind::Move { .. } | ActionKind::AddLabel { .. } => ActionTarget {
+                    mailbox: action.mailbox,
+                    mailbox_name: own_name,
+                    uid: action.uid,
+                    uidvalidity,
+                    other_name: Some(dest_name.ok_or(StoreError::NotFound("destination mailbox"))?),
+                },
+                ActionKind::RemoveLabel => match copy_elsewhere_in(&tx, action.doc_id, action.mailbox)? {
+                    Some(other) => ActionTarget {
+                        mailbox: other.mailbox,
+                        mailbox_name: other.name,
+                        uid: other.uid,
+                        uidvalidity: other.uidvalidity,
+                        other_name: Some(own_name),
+                    },
+                    None => return Ok(ToSend::NoOtherCopy),
+                },
+            };
+            Ok(ToSend::Ready(target))
         })
     }
 
@@ -402,6 +502,34 @@ impl Store {
     }
 }
 
+/// Mark a loaded action as applied by the server, in a transaction.
+///
+/// Inputs: the transaction, the action, its copy's flags before it and the
+/// destination UID to record (see [`Store::complete_action`]). Returns an
+/// error if a statement fails.
+fn complete(tx: &Transaction<'_>, action: &Action, prev_flags: u32, new_uid: Option<u32>) -> Result<()> {
+    match action.kind {
+        ActionKind::SetFlags { .. } | ActionKind::RemoveLabel => {}
+        ActionKind::Move { dest } | ActionKind::AddLabel { label: dest } => {
+            tx.execute(
+                "DELETE FROM mailbox_message WHERE mailbox_id = ?1 AND uid = ?2",
+                params![dest.0, -action.id.0],
+            )?;
+            if let Some(uid) = new_uid {
+                insert_copy(tx, dest, i64::from(uid), action.doc_id, prev_flags)?;
+            }
+        }
+    }
+    // Keep the row as "done" so the action can still be reversed, and
+    // drop completed actions older than a day.
+    tx.execute(
+        "UPDATE action SET state = 'done', new_uid = ?2, done_at = unixepoch() WHERE id = ?1",
+        params![action.id.0, new_uid],
+    )?;
+    tx.execute("DELETE FROM action WHERE state = 'done' AND done_at < unixepoch() - ?1", [DONE_RETENTION_SECS])?;
+    Ok(())
+}
+
 /// Find the copy of a message in a mailbox.
 ///
 /// Inputs: the transaction, the mailbox and the message. Returns the copy,
@@ -443,7 +571,7 @@ fn insert_copy(tx: &Transaction<'_>, mailbox: MailboxId, uid: i64, doc_id: DocId
 /// is not queued.
 fn load_action(tx: &Transaction<'_>, id: ActionId) -> Result<Option<(Action, u32)>> {
     let sql = format!("SELECT {ACTION_COLUMNS}, prev_flags FROM action WHERE id = ?1 AND state = 'pending'");
-    let row = tx.query_row(&sql, [id.0], |row| Ok((action_from_row(row)?, row.get::<_, u32>(10)?))).optional()?;
+    let row = tx.query_row(&sql, [id.0], |row| Ok((action_from_row(row)?, row.get::<_, u32>(11)?))).optional()?;
     match row {
         Some((action, prev_flags)) => Ok(Some((action?, prev_flags))),
         None => Ok(None),
@@ -529,5 +657,6 @@ fn action_from_row(row: &Row<'_>) -> rusqlite::Result<Result<Action>> {
         doc_id: row.get::<_, i64>(4)? as DocId,
         kind,
         attempts: row.get(9)?,
+        uidvalidity: row.get(10)?,
     }))
 }

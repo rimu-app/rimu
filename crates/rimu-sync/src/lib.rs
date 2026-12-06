@@ -6,6 +6,7 @@
 //! server-side actions and SMTP follow. See `docs/architecture.md`.
 
 mod actions;
+mod commands;
 mod connect;
 mod credential;
 mod drafts;

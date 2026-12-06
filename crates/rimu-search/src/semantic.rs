@@ -170,8 +170,12 @@ pub fn embed_missing(
 /// message; when it returns true (a search is waiting) the step stops and
 /// keeps what it has. Vectors are flushed before returning, so a pass can
 /// stop at any step and continue after a restart. A message deleted while
-/// its step runs may keep its vector; searches ignore vectors of messages
-/// that are not in the index. Returns what was embedded and what is left.
+/// its step runs gets no vector: under the store's lock the step writes only
+/// the vectors of messages still in the committed index. A purge commits
+/// its index deletion before it removes vectors under the same lock, so a
+/// vector written before that removal is removed by it, and one written
+/// after it is not written at all. Returns what was embedded (vectors
+/// written) and what is left.
 pub fn embed_step(
     index: &SearchIndex,
     embedder: &dyn Embedder,
@@ -193,16 +197,16 @@ pub fn embed_step(
         let chunks = chunks_for_message(&subject, &body, &names, CHUNK_CHARS, MAX_CHUNKS);
         embedded.push((id, vectors_for(embedder, &chunks)?));
     }
+    let mut written = 0;
     if !embedded.is_empty() {
         let mut store = store.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         for (id, vectors) in &embedded {
-            store.upsert(*id, vectors)?;
+            if index.contains(*id)? {
+                store.upsert(*id, vectors)?;
+                written += 1;
+            }
         }
         store.flush()?;
     }
-    Ok(EmbedStep {
-        embedded: embedded.len() as u64,
-        remaining: (todo.count - embedded.len()) as u64,
-        indexed: todo.indexed as u64,
-    })
+    Ok(EmbedStep { embedded: written, remaining: (todo.count - embedded.len()) as u64, indexed: todo.indexed as u64 })
 }

@@ -11,7 +11,14 @@ Attachment text shares one budget per message, spent in attachment order:
 attachments `rimu_extract` has a format for at most 20, of at most 30 MiB
 together, are handed to the extractor. Past the budget an attachment keeps
 its name, size and type (the index still finds it by name) but gets no text,
-and the extractor is not called for it.
+and the extractor is not called for it. Only attachments handed to the
+extractor are transfer-decoded (sizes are measured without decoding); those
+`rimu_extract` has no format for (images, archives) are never handed to it.
+An attached message (`message/rfc822`) contributes its subject and text
+bodies, not its own attachments, charged to the same character budget as
+they are read; once the budget is spent nothing more is read. `mail-parser`
+itself stops at 64 levels of nesting and 10,000 parts; parts past that are
+not listed. There is no cap on the raw message size here or at download.
 
 ```rust
 let parsed = rimu_mime::parse_message(raw, &rimu_mime::no_extract);

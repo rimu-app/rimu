@@ -5,7 +5,7 @@ mod fake_imap;
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
-use fake_imap::{FakeMailbox, FakeMessage, Mailboxes};
+use fake_imap::{AppendRefusal, FakeMailbox, FakeMessage, Mailboxes};
 use rimu_core::Core;
 use rimu_store::{AccountId, Flags, MailboxId, MailboxRole, SyncCursor};
 use rimu_sync::{
@@ -678,7 +678,7 @@ fn raw_new() -> Vec<u8> {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_sent_copy_the_server_refuses_waits_and_the_pass_goes_on() {
+async fn a_sent_copy_waits_while_the_server_lists_no_sent_mailbox_and_the_pass_goes_on() {
     let state = server_state();
     state
         .lock()
@@ -690,7 +690,7 @@ async fn a_sent_copy_the_server_refuses_waits_and_the_pass_goes_on() {
     let raw = raw("sent-1@x", "Quarterly numbers", "Attached.");
     sent_and_waiting_for_its_copy(&core, account, &raw);
 
-    // Sent is gone with nothing in its place: APPEND is refused (TRYCREATE).
+    // Sent is gone with nothing in its place: the stored one is not a target.
     let sent = {
         let mut boxes = state.lock().unwrap();
         boxes.get_mut("INBOX").unwrap().messages.insert(3, message("", raw_new()));
@@ -1796,4 +1796,520 @@ async fn gmail_a_deleted_or_renamed_label_drops_only_its_copies() {
     let customers = mailbox_named(&core, account, "Customers").unwrap();
     assert_eq!(doc(&core, customers, "Labelled"), message, "linked to the stored message, not downloaded");
     assert_eq!(found(&core, "labelled in:all"), vec!["Labelled"]);
+}
+
+/// The UIDNEXT of the sync cursor stored for an account's mailbox.
+fn stored_uidnext(core: &Core, account: AccountId, name: &str) -> Option<u32> {
+    core.store().mailbox(mailbox_named(core, account, name).unwrap()).unwrap().uidnext
+}
+
+/// The UIDs of the copies stored for an account's mailbox, sorted.
+fn stored_uids(core: &Core, account: AccountId, name: &str) -> Vec<u32> {
+    let mut uids: Vec<u32> = core
+        .store()
+        .mailbox_copies(mailbox_named(core, account, name).unwrap())
+        .unwrap()
+        .into_iter()
+        .map(|(uid, _)| uid)
+        .collect();
+    uids.sort_unstable();
+    uids
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_refused_uid_search_removes_no_copy_keeps_the_cursor_and_the_pass_goes_on() {
+    let state = server_state();
+    let addr = fake_imap::start(state.clone(), PASSWORD).await;
+    let (_dir, core, account) = core();
+    sync(&core, account, addr).await;
+    assert_eq!((stored_uids(&core, account, "INBOX"), stored_uidnext(&core, account, "INBOX")), (vec![1, 2], Some(3)));
+
+    // Message 1 is gone and a new one came, but the server refuses to list
+    // the inbox: async-imap alone reads the NO as an empty mailbox.
+    {
+        let mut boxes = state.lock().unwrap();
+        let inbox = boxes.get_mut("INBOX").unwrap();
+        inbox.messages.remove(&1);
+        inbox.messages.insert(3, message("", raw_new()));
+        inbox.refuse_search = true;
+        boxes.get_mut("Archive").unwrap().messages.insert(8, message("", raw("8@x", "Filed", "Filed away.")));
+    }
+    let report = sync(&core, account, addr).await;
+    assert_eq!((report.removed_copies, report.downloaded), (0, 1), "only the archive's new mail: {report:?}");
+    assert_eq!(stored_uids(&core, account, "INBOX"), [1, 2], "nothing removed");
+    assert_eq!(stored_uidnext(&core, account, "INBOX"), Some(3), "cursor kept");
+
+    state.lock().unwrap().get_mut("INBOX").unwrap().refuse_search = false;
+    let report = sync(&core, account, addr).await;
+    assert_eq!((report.removed_copies, report.downloaded), (1, 1), "{report:?}");
+    assert_eq!((stored_uids(&core, account, "INBOX"), stored_uidnext(&core, account, "INBOX")), (vec![2, 3], Some(4)));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_refused_body_fetch_keeps_the_cursor_and_the_next_pass_downloads_the_mail() {
+    let state = server_state();
+    let addr = fake_imap::start(state.clone(), PASSWORD).await;
+    let (_dir, core, account) = core();
+    sync(&core, account, addr).await;
+
+    {
+        let mut boxes = state.lock().unwrap();
+        let inbox = boxes.get_mut("INBOX").unwrap();
+        inbox.messages.insert(3, message("", raw_new()));
+        inbox.refuse_body_fetch = true;
+        boxes.get_mut("Archive").unwrap().messages.insert(8, message("", raw("8@x", "Filed", "Filed away.")));
+    }
+    // The connection is still fine after the NO: the pass goes on.
+    let report = sync(&core, account, addr).await;
+    assert_eq!(report.downloaded, 1, "only the archive's new mail: {report:?}");
+    assert_eq!(stored_uids(&core, account, "INBOX"), [1, 2]);
+    assert_eq!(stored_uidnext(&core, account, "INBOX"), Some(3), "cursor kept");
+
+    state.lock().unwrap().get_mut("INBOX").unwrap().refuse_body_fetch = false;
+    let report = sync(&core, account, addr).await;
+    assert_eq!(report.downloaded, 1, "{report:?}");
+    assert_eq!(
+        (stored_uids(&core, account, "INBOX"), stored_uidnext(&core, account, "INBOX")),
+        (vec![1, 2, 3], Some(4))
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_connection_lost_during_a_body_fetch_keeps_the_cursor() {
+    let state = server_state();
+    let addr = fake_imap::start(state.clone(), PASSWORD).await;
+    let (_dir, core, account) = core();
+    sync(&core, account, addr).await;
+
+    {
+        let mut boxes = state.lock().unwrap();
+        let inbox = boxes.get_mut("INBOX").unwrap();
+        inbox.messages.insert(3, message("", raw("3@x", "Third", "Three.")));
+        inbox.messages.insert(4, message("", raw("4@x", "Fourth", "Four.")));
+        inbox.drop_during_body_fetch = true;
+    }
+    let stream = TcpStream::connect(addr).await.unwrap();
+    let mut session = login(stream, "me@example.com", PASSWORD).await.unwrap();
+    let result = sync_account(&core, account, &mut session).await;
+    assert!(matches!(result, Err(SyncError::Imap(_) | SyncError::Io(_))), "{result:?}");
+    assert_eq!(stored_uidnext(&core, account, "INBOX"), Some(3), "cursor kept");
+
+    state.lock().unwrap().get_mut("INBOX").unwrap().drop_during_body_fetch = false;
+    sync(&core, account, addr).await;
+    assert_eq!(
+        (stored_uids(&core, account, "INBOX"), stored_uidnext(&core, account, "INBOX")),
+        (vec![1, 2, 3, 4], Some(5))
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_draft_tombstone_survives_a_refused_search_and_goes_after_a_successful_one() {
+    let state = server_with_drafts();
+    let addr = fake_imap::start(state.clone(), PASSWORD).await;
+    let (_dir, core, account) = core();
+    sync(&core, account, addr).await;
+    let id = core.store().save_draft(None, &plain_draft(account, "first version"), 100).unwrap();
+    assert_eq!(sync(&core, account, addr).await.drafts_uploaded, 1);
+
+    core.store().delete_draft(id).unwrap();
+    state.lock().unwrap().get_mut("Drafts").unwrap().refuse_search = true;
+    let report = sync(&core, account, addr).await;
+    assert_eq!(report.drafts_removed, 0, "{report:?}");
+    assert_eq!(server_drafts(&state).len(), 1, "the copy is still on the server");
+    assert_eq!(core.store().draft_tombstones(account).unwrap().len(), 1, "so the tombstone stays");
+
+    state.lock().unwrap().get_mut("Drafts").unwrap().refuse_search = false;
+    let report = sync(&core, account, addr).await;
+    assert_eq!(report.drafts_removed, 1, "{report:?}");
+    assert!(server_drafts(&state).is_empty());
+    assert!(core.store().draft_tombstones(account).unwrap().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_sent_copy_refused_before_or_after_the_message_waits_and_the_pass_goes_on() {
+    for refusal in [AppendRefusal::BeforeContinuation, AppendRefusal::AfterBody] {
+        let state = server_state();
+        state
+            .lock()
+            .unwrap()
+            .insert("Sent".into(), FakeMailbox { attributes: "\\Sent".into(), uidvalidity: 1, ..Default::default() });
+        let addr = fake_imap::start(state.clone(), PASSWORD).await;
+        let (_dir, core, account) = core();
+        sync(&core, account, addr).await;
+        let raw = raw("sent-1@x", "Quarterly numbers", "Attached.");
+        sent_and_waiting_for_its_copy(&core, account, &raw);
+
+        {
+            let mut boxes = state.lock().unwrap();
+            boxes.get_mut("INBOX").unwrap().messages.insert(3, message("", raw_new()));
+            boxes.get_mut("Sent").unwrap().refuse_append = Some(refusal);
+        }
+        let report = sync(&core, account, addr).await;
+        assert_eq!((report.sent_copies, report.downloaded), (0, 1), "{refusal:?}: {report:?}");
+        assert_eq!(core.store().outbox(account).unwrap().len(), 1, "{refusal:?}: still waiting for its copy");
+        assert!(state.lock().unwrap()["Sent"].messages.is_empty(), "{refusal:?}");
+
+        state.lock().unwrap().get_mut("Sent").unwrap().refuse_append = None;
+        let report = sync(&core, account, addr).await;
+        assert_eq!(report.sent_copies, 1, "{refusal:?}: {report:?}");
+        assert!(core.store().outbox(account).unwrap().is_empty(), "{refusal:?}");
+    }
+}
+
+/// Ways the server can refuse to take a draft.
+#[derive(Debug, Clone, Copy)]
+enum DraftsRefusal {
+    /// SELECT of the Drafts mailbox is answered NO.
+    Select,
+    /// APPEND is answered NO in place of the continuation request.
+    AppendAtOnce,
+    /// APPEND is answered NO after the message was sent.
+    AppendAfterBody,
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_draft_the_server_refuses_stays_marked_for_upload_and_the_pass_goes_on() {
+    for refusal in [DraftsRefusal::Select, DraftsRefusal::AppendAtOnce, DraftsRefusal::AppendAfterBody] {
+        let state = server_with_drafts();
+        let addr = fake_imap::start(state.clone(), PASSWORD).await;
+        let (_dir, core, account) = core();
+        sync(&core, account, addr).await;
+        core.store().save_draft(None, &plain_draft(account, "first version"), 100).unwrap();
+
+        let set = |on: bool| {
+            let mut boxes = state.lock().unwrap();
+            let drafts = boxes.get_mut("Drafts").unwrap();
+            match refusal {
+                DraftsRefusal::Select => drafts.refuse_select = on,
+                DraftsRefusal::AppendAtOnce => {
+                    drafts.refuse_append = on.then_some(AppendRefusal::BeforeContinuation);
+                }
+                DraftsRefusal::AppendAfterBody => drafts.refuse_append = on.then_some(AppendRefusal::AfterBody),
+            }
+        };
+        set(true);
+        state.lock().unwrap().get_mut("INBOX").unwrap().messages.insert(3, message("", raw_new()));
+        let report = sync(&core, account, addr).await;
+        assert_eq!((report.drafts_uploaded, report.downloaded), (0, 1), "{refusal:?}: {report:?}");
+        assert_eq!(core.store().drafts_to_upload(account).unwrap().len(), 1, "{refusal:?}: still to upload");
+        assert!(server_drafts(&state).is_empty(), "{refusal:?}");
+
+        set(false);
+        assert_eq!(sync(&core, account, addr).await.drafts_uploaded, 1, "{refusal:?}");
+        assert_eq!(server_drafts(&state).len(), 1, "{refusal:?}");
+        assert!(core.store().drafts_to_upload(account).unwrap().is_empty(), "{refusal:?}");
+    }
+}
+
+/// Sync the inbox once over a connection of its own, as the live inbox
+/// watch does next to a full pass. Returns the watch's report.
+async fn watch_once(core: &Core, account: AccountId, addr: std::net::SocketAddr) -> SyncReport {
+    let stream = TcpStream::connect(addr).await.unwrap();
+    let session = login(stream, "me@example.com", PASSWORD).await.unwrap();
+    let (refresh, stop) = (tokio::sync::Notify::new(), tokio::sync::Notify::new());
+    // Asked to stop before it starts: it syncs once and ends.
+    stop.notify_one();
+    let mut last = None;
+    let session = watch_mailbox(core, account, "INBOX", session, |report| last = Some(report.clone()), &refresh, &stop)
+        .await
+        .unwrap();
+    let mut session = session;
+    session.logout().await.unwrap();
+    last.unwrap()
+}
+
+/// Connect, log in and run one sync pass, returning its result.
+async fn sync_result(core: &Core, account: AccountId, addr: std::net::SocketAddr) -> Result<SyncReport, SyncError> {
+    let stream = TcpStream::connect(addr).await.unwrap();
+    let mut session = login(stream, "me@example.com", PASSWORD).await.unwrap();
+    let report = sync_account(core, account, &mut session).await;
+    let _ = session.logout().await;
+    report
+}
+
+/// Connect, log in and send the due queued actions once, returning the result.
+async fn flush_result(
+    core: &Core,
+    account: AccountId,
+    addr: std::net::SocketAddr,
+) -> Result<rimu_sync::FlushReport, SyncError> {
+    let stream = TcpStream::connect(addr).await.unwrap();
+    let mut session = login(stream, "me@example.com", PASSWORD).await.unwrap();
+    let flushed = flush_actions(core, account, &mut session, i64::MAX / 2).await;
+    let _ = session.logout().await;
+    flushed
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_action_read_before_another_pass_renumbered_its_mailbox_is_not_sent() {
+    let state = server_state();
+    let addr = fake_imap::start(state.clone(), PASSWORD).await;
+    let (_dir, core, account) = core();
+    sync(&core, account, addr).await;
+    let (inbox, _, _) = boxes(&core, account);
+    let invoice = doc(&core, inbox, "Invoice for November");
+    core.store().enqueue_set_flags(inbox, invoice, Flags::SEEN, Flags::default(), 0, 0).unwrap();
+
+    // The flush has read the action and is selecting the inbox ...
+    let pause = Arc::new(tokio::sync::Barrier::new(2));
+    state.lock().unwrap().get_mut("INBOX").unwrap().select_pause = Some(pause.clone());
+    let core = Arc::new(core);
+    let flushing = {
+        let core = core.clone();
+        tokio::spawn(async move { flush_result(&core, account, addr).await })
+    };
+    pause.wait().await;
+    // ... when the server renumbers it and the live inbox sync, on its own
+    // connection, resets it and stores the new UIDVALIDITY.
+    renumber_inbox(&state, 2);
+    state.lock().unwrap().get_mut("INBOX").unwrap().select_pause = None;
+    watch_once(&core, account, addr).await;
+    assert_eq!(core.store().mailbox(inbox).unwrap().uidvalidity, Some(2));
+    pause.wait().await;
+
+    let flushed = flushing.await.unwrap().unwrap();
+    assert_eq!(flushed.applied, 0, "{flushed:?}");
+    assert_eq!(state.lock().unwrap()["INBOX"].messages[&1].flags, "", "UID 1 of the new numbering is untouched");
+    assert!(core.store().due_actions(account, i64::MAX / 2).unwrap().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pass_whose_mailbox_another_pass_renumbered_meanwhile_stores_no_copy_or_cursor() {
+    let state = server_state();
+    let addr = fake_imap::start(state.clone(), PASSWORD).await;
+    let (_dir, core, account) = core();
+    sync(&core, account, addr).await;
+    let (inbox, _, _) = boxes(&core, account);
+
+    // A full pass takes the server's answer for new mail under UIDVALIDITY 1 ...
+    let pause = Arc::new(tokio::sync::Barrier::new(2));
+    {
+        let mut server = state.lock().unwrap();
+        let mailbox = server.get_mut("INBOX").unwrap();
+        mailbox.messages.insert(3, message("", raw("late@x", "Late arrival", "New.")));
+        mailbox.body_fetch_pause = Some(pause.clone());
+    }
+    let core = Arc::new(core);
+    let syncing = {
+        let core = core.clone();
+        tokio::spawn(async move { sync_result(&core, account, addr).await })
+    };
+    pause.wait().await;
+    // ... and before it stores it, the server renumbers the inbox and the
+    // live inbox sync downloads it again under UIDVALIDITY 2.
+    renumber_inbox(&state, 3);
+    state.lock().unwrap().get_mut("INBOX").unwrap().body_fetch_pause = None;
+    watch_once(&core, account, addr).await;
+    pause.wait().await;
+    syncing.await.unwrap().unwrap();
+
+    let mut subjects = subjects_in(&core, inbox);
+    subjects.sort();
+    assert_eq!(subjects, ["Other 1", "Other 2", "Other 3"], "UID 3 keeps the message it names now");
+    let stored = core.store().mailbox(inbox).unwrap();
+    assert_eq!((stored.uidvalidity, stored.uidnext), (Some(2), Some(4)), "the cursor of the new numbering stays");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_older_unfinished_first_download_whose_copies_check_out_is_kept_and_its_held_actions_go_out() {
+    let state = big_inbox(120);
+    let addr = fake_imap::start(state.clone(), PASSWORD).await;
+    let (_dir, core, account) = core();
+    sync(&core, account, addr).await;
+    let inbox = mailbox_named(&core, account, "INBOX").unwrap();
+    let archive = mailbox_named(&core, account, "Archive").unwrap();
+    // As an earlier version left an unfinished first download: copies, but no UIDVALIDITY.
+    core.store().set_sync_cursor(inbox, SyncCursor::default()).unwrap();
+    let newest = doc(&core, inbox, "Message 120");
+    core.store().enqueue_set_flags(inbox, newest, Flags::SEEN, Flags::default(), 0, 0).unwrap();
+    // A moved copy has left the inbox locally; its UID is checked all the same.
+    let moved = doc(&core, inbox, "Message 119");
+    core.store().enqueue_move(inbox, moved, archive, i64::MAX / 4, 0).unwrap();
+
+    // Every stored UID still names the stored message: taken as of the
+    // server's UIDVALIDITY, without downloading anything again.
+    let report = sync(&core, account, addr).await;
+    assert_eq!((report.downloaded, report.removed_copies), (0, 0), "{report:?}");
+    assert_eq!(core.store().mailbox(inbox).unwrap().uidvalidity, Some(1));
+    let flushed = flush(&core, account, addr).await;
+    assert_eq!((flushed.applied, flushed.rejected), (2, 0), "{flushed:?}");
+    let server = state.lock().unwrap();
+    assert_eq!(server["INBOX"].messages[&120].flags, "\\Seen");
+    assert!(!server["INBOX"].messages.contains_key(&119));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_older_unfinished_first_download_whose_uids_now_name_other_messages_is_downloaded_again() {
+    let state = big_inbox(120);
+    let addr = fake_imap::start(state.clone(), PASSWORD).await;
+    let (_dir, core, account) = core();
+    sync(&core, account, addr).await;
+    let inbox = mailbox_named(&core, account, "INBOX").unwrap();
+    core.store().set_sync_cursor(inbox, SyncCursor::default()).unwrap();
+    let newest = doc(&core, inbox, "Message 120");
+    core.store().enqueue_set_flags(inbox, newest, Flags::SEEN, Flags::default(), 0, 0).unwrap();
+
+    // Renumbered with more messages: every stored UID is still given out,
+    // with messages of the same size, but they are other messages.
+    renumber_inbox(&state, 121);
+    let report = sync(&core, account, addr).await;
+    assert_eq!((report.actions_applied, report.actions_rejected), (0, 0), "{report:?}");
+    assert!(core.store().due_actions(account, i64::MAX / 2).unwrap().is_empty(), "rolled back with the old copies");
+    assert!(state.lock().unwrap()["INBOX"].messages.values().all(|m| m.flags.is_empty()), "nothing was sent");
+    let subjects = subjects_in(&core, inbox);
+    assert_eq!(subjects.len(), 121);
+    assert!(subjects.iter().all(|s| s.starts_with("Other ")), "{subjects:?}");
+    assert_eq!(core.store().mailbox(inbox).unwrap().uidvalidity, Some(2));
+}
+
+/// Remove an account and add another one, which SQLite gives the removed
+/// account's id, with mailboxes of the same names in the same order (and so
+/// the same ids). Returns the new account.
+fn replace_account(core: &Core, account: AccountId) -> AccountId {
+    let before: Vec<(String, MailboxId)> =
+        core.store().mailboxes(account).unwrap().into_iter().map(|m| (m.name, m.id)).collect();
+    let mut by_id = before.clone();
+    by_id.sort_by_key(|(_, id)| *id);
+    core.remove_account(account).unwrap();
+    let newer = core.store().add_account("other@example.com", "Other").unwrap();
+    assert_eq!(newer, account, "the removed account's id is given out again");
+    for (name, id) in by_id {
+        assert_eq!(core.store().upsert_mailbox(newer, &name, None).unwrap(), id, "{name} gets the same id");
+    }
+    newer
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pass_that_outlives_its_accounts_removal_stores_nothing_in_an_account_given_the_same_ids() {
+    let state = server_state();
+    let addr = fake_imap::start(state.clone(), PASSWORD).await;
+    let (_dir, core, account) = core();
+    sync(&core, account, addr).await;
+
+    let pause = Arc::new(tokio::sync::Barrier::new(2));
+    {
+        let mut server = state.lock().unwrap();
+        let mailbox = server.get_mut("INBOX").unwrap();
+        mailbox.messages.insert(3, message("", raw("late@x", "Late arrival", "New.")));
+        mailbox.body_fetch_pause = Some(pause.clone());
+    }
+    let core = Arc::new(core);
+    let syncing = {
+        let core = core.clone();
+        tokio::spawn(async move { sync_result(&core, account, addr).await })
+    };
+    pause.wait().await;
+    let newer = replace_account(&core, account);
+    state.lock().unwrap().get_mut("INBOX").unwrap().body_fetch_pause = None;
+    pause.wait().await;
+
+    let result = syncing.await.unwrap();
+    assert!(
+        matches!(result, Err(SyncError::Core(rimu_core::CoreError::Store(rimu_store::StoreError::NotFound(_))))),
+        "{result:?}"
+    );
+    for mailbox in core.store().mailboxes(newer).unwrap() {
+        assert!(core.store().mailbox_copies(mailbox.id).unwrap().is_empty(), "{}", mailbox.name);
+        assert_eq!((mailbox.uidvalidity, mailbox.uidnext), (None, None), "{}", mailbox.name);
+    }
+    assert_eq!(core.store().account_message_count(newer).unwrap(), 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn queued_actions_of_a_removed_account_are_not_sent_once_its_ids_are_given_out_again() {
+    let state = server_state();
+    let addr = fake_imap::start(state.clone(), PASSWORD).await;
+    let (_dir, core, account) = core();
+    sync(&core, account, addr).await;
+    let (inbox, _, _) = boxes(&core, account);
+    let invoice = doc(&core, inbox, "Invoice for November");
+    core.store().enqueue_set_flags(inbox, invoice, Flags::SEEN, Flags::default(), 0, 0).unwrap();
+
+    let pause = Arc::new(tokio::sync::Barrier::new(2));
+    state.lock().unwrap().get_mut("INBOX").unwrap().select_pause = Some(pause.clone());
+    let core = Arc::new(core);
+    let flushing = {
+        let core = core.clone();
+        tokio::spawn(async move { flush_result(&core, account, addr).await })
+    };
+    pause.wait().await;
+    replace_account(&core, account);
+    state.lock().unwrap().get_mut("INBOX").unwrap().select_pause = None;
+    pause.wait().await;
+
+    let result = flushing.await.unwrap();
+    assert!(result.is_err(), "{result:?}");
+    assert_eq!(state.lock().unwrap()["INBOX"].messages[&1].flags, "", "nothing was sent");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_flag_change_the_server_refuses_is_rolled_back_not_applied() {
+    let state = server_state();
+    let addr = fake_imap::start(state.clone(), PASSWORD).await;
+    let (_dir, core, account) = core();
+    sync(&core, account, addr).await;
+    let (inbox, _, _) = boxes(&core, account);
+    let invoice = doc(&core, inbox, "Invoice for November");
+    core.store().enqueue_set_flags(inbox, invoice, Flags::SEEN, Flags::default(), 0, 0).unwrap();
+    assert!(!found(&core, "is:unread").contains(&"Invoice for November".to_string()), "read locally at once");
+
+    state.lock().unwrap().get_mut("INBOX").unwrap().refuse_store = true;
+    let flushed = flush(&core, account, addr).await;
+    assert_eq!((flushed.applied, flushed.rejected), (0, 1), "{flushed:?}");
+    assert_eq!(state.lock().unwrap()["INBOX"].messages[&1].flags, "");
+    assert!(core.store().due_actions(account, i64::MAX / 2).unwrap().is_empty());
+    assert!(found(&core, "is:unread").contains(&"Invoice for November".to_string()), "rolled back");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_connection_lost_during_select_leaves_the_action_queued() {
+    let state = server_state();
+    let addr = fake_imap::start(state.clone(), PASSWORD).await;
+    let (_dir, core, account) = core();
+    sync(&core, account, addr).await;
+    let (inbox, _, _) = boxes(&core, account);
+    let invoice = doc(&core, inbox, "Invoice for November");
+    core.store().enqueue_set_flags(inbox, invoice, Flags::SEEN, Flags::default(), 0, 0).unwrap();
+
+    // SELECT reads as an answer without UIDVALIDITY: not a renumbering.
+    state.lock().unwrap().get_mut("INBOX").unwrap().drop_during_select = true;
+    let result = flush_result(&core, account, addr).await;
+    assert!(result.is_err(), "{result:?}");
+    assert!(core.store().pending_uids(inbox).unwrap().contains(&1), "still queued");
+    assert!(!found(&core, "is:unread").contains(&"Invoice for November".to_string()), "still read locally");
+    assert_eq!(state.lock().unwrap()["INBOX"].messages[&1].flags, "");
+
+    state.lock().unwrap().get_mut("INBOX").unwrap().drop_during_select = false;
+    let flushed = flush(&core, account, addr).await;
+    assert_eq!((flushed.applied, flushed.rejected), (1, 0), "{flushed:?}");
+    assert_eq!(state.lock().unwrap()["INBOX"].messages[&1].flags, "\\Seen");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_older_unfinished_first_download_whose_check_is_refused_is_left_for_the_next_sync() {
+    let state = big_inbox(120);
+    let addr = fake_imap::start(state.clone(), PASSWORD).await;
+    let (_dir, core, account) = core();
+    sync(&core, account, addr).await;
+    let inbox = mailbox_named(&core, account, "INBOX").unwrap();
+    // As an earlier version left an unfinished first download: copies, but no UIDVALIDITY.
+    core.store().set_sync_cursor(inbox, SyncCursor::default()).unwrap();
+    let newest = doc(&core, inbox, "Message 120");
+    core.store().enqueue_set_flags(inbox, newest, Flags::SEEN, Flags::default(), 0, 0).unwrap();
+
+    // The identity check is refused: nothing is adopted, dropped or downloaded.
+    state.lock().unwrap().get_mut("INBOX").unwrap().refuse_envelope_fetch = true;
+    let report = sync(&core, account, addr).await;
+    assert_eq!((report.downloaded, report.removed_copies, report.actions_rejected), (0, 0, 0), "{report:?}");
+    assert_eq!(core.store().mailbox(inbox).unwrap().uidvalidity, None);
+    assert_eq!(core.store().mailbox_copies(inbox).unwrap().len(), 120);
+    assert!(core.store().pending_uids(inbox).unwrap().contains(&120), "held, still queued");
+
+    // Answered next time: the copies are taken and the action goes out.
+    state.lock().unwrap().get_mut("INBOX").unwrap().refuse_envelope_fetch = false;
+    let report = sync(&core, account, addr).await;
+    assert_eq!((report.downloaded, report.removed_copies), (0, 0), "{report:?}");
+    assert_eq!(core.store().mailbox(inbox).unwrap().uidvalidity, Some(1));
+    let flushed = flush(&core, account, addr).await;
+    assert_eq!((flushed.applied, flushed.rejected), (1, 0), "{flushed:?}");
 }

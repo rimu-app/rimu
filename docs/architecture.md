@@ -116,21 +116,41 @@ adds its name to the lists in `legacy.rs`, `db.rs`, `drafts.rs`,
   through a placeholder copy with a negative UID, replaced by the real UID
   from `COPYUID` when the UIDVALIDITY `COPYUID` names is the one stored for
   the destination (recorded then if the destination has none and no copy
-  with a server UID); otherwise the placeholder is dropped and the next sync
-  of the destination finds the copy. Sync leaves copies with a queued action
-  alone.
-  An action is sent only while the mailbox it selects has the UIDVALIDITY
-  stored when its copies were downloaded: after the server renumbers it, the
+  with a server UID), decided in the transaction that records it
+  (`complete_copied_action`); otherwise the placeholder is dropped and the
+  next sync of the destination finds the copy. Sync leaves copies with a
+  queued action alone.
+  An action records the UIDVALIDITY of its copy's mailbox when it is queued
+  (`action.uidvalidity`, migration 0026: a plain added column, NULL for
+  actions queued before it). It is sent only while the server reports that
+  UIDVALIDITY for the mailbox it selects: after the server renumbers it, the
   action is rolled back as refused without any command, and the mailbox's
-  reset drops its queued actions in the same transaction. Sync stores the
+  reset drops its queued actions in the same transaction. Right before it
+  is sent, the action is read again with everything the command needs in
+  one snapshot (`action_to_send`): one undone or dropped since the flush
+  read the queue is not sent, and one read before another pass reset its
+  mailbox still carries the old UIDVALIDITY, which the server no longer
+  reports. An action without a recorded one (queued before migration 0026,
+  or on copies an earlier version left without one) is compared with the
+  one stored for its mailbox, read in that snapshot; a removed label is sent
+  through another copy, compared with that copy's mailbox's. Sync stores the
   UIDVALIDITY before the first copy of a download, so this holds during a
   first download that has not finished (or was interrupted), and actions on
   its copies are sent. A mailbox with copies but no UIDVALIDITY was left by
   an earlier version (which stored it only when a download finished) during
   a first download that did not finish: its actions are held, queued and
-  unsent, until the next sync of the mailbox has checked the copies (see
-  "Sync") and stored the UIDVALIDITY or dropped them with their actions. A
-  server that reports no UIDVALIDITY gives nothing to check; actions are sent.
+  unsent, until the next sync of the mailbox has checked the copies against
+  the server (see "Sync") and stored the UIDVALIDITY or dropped them with
+  their actions. A SELECT answer without a UIDVALIDITY (async-imap gives
+  one when the connection closes during SELECT) ends the flush with an
+  error and leaves the action queued, as a lost connection does; it is
+  never taken for a renumbering. The flush reads the tagged answer of
+  every command it sends (`UID STORE` and `UID EXPUNGE` through
+  `run_command_and_check_ok`, `CAPABILITY` in `commands.rs`): a flag
+  change, `\Deleted` or label removal the server answers NO or BAD is
+  rolled back as refused, and a connection that closes before the answer
+  leaves the action queued. A refused `CAPABILITY` sends actions without
+  MOVE, UIDPLUS or Gmail labels.
   On Gmail two more kinds work on labels: `add_label` keeps the copy acted on
   and puts a placeholder in the label's mailbox; `remove_label` acts on the
   copy in the label's mailbox and drops only that copy. Each is undone by the
@@ -178,7 +198,14 @@ adds its name to the lists in `legacy.rs`, `db.rs`, `drafts.rs`,
   Saved drafts are mirrored to the server's Drafts mailbox at each sync
   (`rimu-sync/src/drafts.rs`): a changed draft (`dirty`) is appended under
   its stable Message-ID and older copies are removed; a sent, discarded or
-  deleted draft leaves a `draft_tombstone` and its copy is removed. Each
+  deleted draft leaves a `draft_tombstone` and its copy is removed. The
+  Drafts mailbox is the one the pass's LIST gives that role, never a stored
+  one the listing lacks. Each step's refusal by the server (SELECT, APPEND
+  before or after the message went, the search for copies, STORE, UID
+  EXPUNGE) is logged and leaves the work for the next pass: the draft stays
+  `dirty`, and a tombstone is cleared only after a search answered OK found
+  its copies and their deletion was answered OK. Only a lost connection or
+  a time limit ends the pass there. Each
   save counts up the draft's `revision` (migration 0025), and an upload
   clears `dirty` only if the draft is still at the revision it uploaded, so
   a save during the upload, even within the same second, is uploaded next
@@ -221,17 +248,46 @@ adds its name to the lists in `legacy.rs`, `db.rs`, `drafts.rs`,
   transaction, so the purge never takes a message being stored.
 - A content-addressed file is deleted only when no message, outbox entry or
   draft attachment uses it, checked and deleted under the write lock
-  (`remove_blob_if_unused`). A writer stores its file before the
+  (`remove_blob_if_unused`). The launch conversion of plain `.eml` files
+  makes the same check after it put each compressed file in place, so a
+  message purged while its file was being converted leaves no file behind.
+  A writer stores its file before the
   transaction and makes sure it is still there inside it, before the row
   that refers to it commits, so a file deleted as unused in between (another
   account's purge of the same bytes) is written again.
 - Removing an account deletes its copies, its messages and the account row
   (with everything that cascades from it) in one transaction, then the files
-  no one else uses. A sync of that account still running meanwhile finds
-  its mailboxes gone and fails (`NotFound`, or a foreign key error) without
-  storing anything; the app does not wait for it before removing. A mailbox the server no longer lists is
-  deleted by the sync the same way: its copies first, its messages by that
-  purge (see "Sync").
+  no one else uses. Before that the bridge (`Rimu::remove_account`,
+  `crates/rimu-ffi/src/account_work.rs`) stops the account's sync round,
+  delivery pass and live connection, each dropped at its next network wait
+  (the store writes in between are synchronous, so none is cut in half),
+  and waits until they have ended; until the removal is over, new ones for
+  the account fail with `NotFound`. A sync of that account still running
+  meanwhile stores nothing more and fails with `NotFound`. Account and
+  mailbox ids are reused by SQLite (no `AUTOINCREMENT`), so this does not
+  rest on the rows being gone: see "Fences" below. A mailbox the server no longer lists is deleted by the
+  sync the same way: its copies first, its messages by that purge (see
+  "Sync").
+- Fences (`fence.rs`). Sync passes of an account overlap (a full pass, the
+  live inbox watch, a delivery pass) and run on after reading their rows. A
+  pass takes a `PassFence` on its account before it reads anything
+  (`fence_account`; the app's sync and delivery rounds and the inbox watch
+  also check the address, so an id given to a new account after a removal
+  is not taken for the old one), and one per mailbox it downloads
+  (`fence_mailbox`: the row of that id must be of the account and have the
+  name the pass knows; it is read with the fence and holds its stored
+  UIDVALIDITY). Its writes run inside `Store::fenced`, and every write
+  transaction opened there (also the core's ingest) first checks, under the
+  write lock, that the account was not removed and the mailbox not retired
+  since the fence was taken (the store counts removals in memory with an
+  epoch; passes do not outlive the process) and that the mailbox row still
+  has that account, name and UIDVALIDITY. A write that finds the fence
+  broken stores nothing. The pass then leaves a mailbox another pass
+  renumbered or retired to that pass, and ends with `NotFound` when the
+  account was removed. The pass moves its mailbox fence along with the
+  reset and the UIDVALIDITY it stores itself. No lock is held across a pass:
+  a first import takes hours, and the inbox watch and deliveries go on
+  beside it.
 
 One writer thread owns the write connection; readers use a small pool. Every
 write transaction returns a change set that becomes a UI change event.
@@ -281,6 +337,13 @@ a mistake in the triggers; it is not part of a sync.
   newest-first at low priority: `Core::embed_step` embeds a few messages
   (subject plus about the first 700 characters) and flushes the vector
   store, so the pass can stop at any step and continues after a restart.
+  A message purged while it is being indexed or embedded does not come
+  back: `index_pending` checks its batch against the store after adding it
+  and deletes what is gone before it commits (a purge after that check
+  queues its own deletion after the additions, and the one index writer
+  orders them), and an embedding step writes vectors, under the vector
+  store's lock, only for messages still in the committed index (a purge
+  commits its index deletion before it removes vectors under that lock).
   The macOS app drives it in the background (`AppModel+MeaningIndex`): one
   step of 16 messages at a time on a utility-priority thread, with the
   model run on that thread on one core (about 20 messages a second on an
@@ -393,17 +456,45 @@ books and hands out work; the app moves messages into the system's index.
 - A mailbox's UIDVALIDITY is stored before the first copy of a download
   (`Store::begin_mailbox_generation`, with `uidnext` 0 marking the download
   unfinished, `Mailbox::download_finished`); the whole cursor is written
-  when the download ran to the end, after a `NOOP` has shown the connection
-  is still there (async-imap ends a FETCH answer cut off by a closed
-  connection as if it were complete). A later pass that finds another
+  when the download ran to the end and every FETCH of it was answered OK.
+  async-imap 0.12 ends the answer of UID SEARCH, UID FETCH, UID STORE and
+  UID EXPUNGE at the tagged line without reading its status, and at a
+  closed connection as if the answer were complete, and reports an APPEND
+  refused before the server asked for the message like a broken
+  connection (`Error::Append`). So these commands are read in
+  `rimu-sync/src/commands.rs` (and STORE and EXPUNGE go through
+  `run_command_and_check_ok`), which insist on the tagged OK: a NO or BAD is
+  a refusal, a closed connection `ConnectionLost`. Copies are removed only
+  after a UID SEARCH answered OK (asked even when EXAMINE reports an empty
+  mailbox). A refused SEARCH leaves the mailbox as it is; a refused FETCH
+  keeps the messages that came whole before the NO (Gmail and Exchange
+  answer NO when one message cannot be read) but not the cursor; either
+  way the pass goes on with the next mailbox and the rest is asked for
+  again next time. A later pass that finds another
   UIDVALIDITY resets the mailbox (its copies and their queued actions go)
   whether or not its download had finished, and an interrupted download
   goes on without fetching again what it stored. Copies an earlier version
   left without a UIDVALIDITY (an unfinished first download) are dropped the
-  same way when one has a UID at or above the server's UIDNEXT, and
-  otherwise taken as of the server's current UIDVALIDITY, which is then
-  stored; that unverifiable case closes after the first pass under this
-  version.
+  same way when one has a UID at or above the server's UIDNEXT. Otherwise
+  they are checked without downloading bodies: for every stored copy and
+  every UID a queued action names, `UID FETCH (UID RFC822.SIZE ENVELOPE)`
+  (with `X-GM-MSGID` on Gmail) must give the stored size, `Message-ID` and
+  Gmail id (a copy the server no longer has is passed over, a UID an action
+  names must be there), and the FETCH must be answered OK (it is read in
+  `commands.rs` like the others, so a closed connection is an error). A
+  refused check that showed no difference adopts nothing and drops nothing:
+  the mailbox is left as it is for the next pass. When all match, the copies are
+  taken as of the server's current UIDVALIDITY, which is
+  stored, and their held actions go out on the next flush; any difference
+  resets the mailbox (its actions are rolled back) and it is downloaded
+  again (on Gmail mostly linked by Gmail id). Two different messages at a
+  UID with the same size and `Message-ID` would pass; a server whose
+  `ENVELOPE` or `RFC822.SIZE` differs from the stored message makes the
+  check fail safe, at the price of a new download of that mailbox.
+  When another pass changed the mailbox meanwhile, a pass's writes are
+  refused (see "Fences" under "Store"): a full pass that took a FETCH answer
+  under the old UIDVALIDITY stores neither those copies nor its cursor in a
+  mailbox the inbox watch has reset and downloaded again under the new one.
 - Resync uses QRESYNC when the server has it, CONDSTORE (`CHANGEDSINCE`) plus a
   UID list diff when it does not, and a flag scan as the last resort.
 - Gmail over IMAP: every label folder is still walked, but before a body is
@@ -454,10 +545,12 @@ books and hands out work; the app moves messages into the system's index.
   encrypted: implicit TLS on 465, mandatory STARTTLS otherwise), then an
   append to Sent unless the server does that itself (Gmail). The append, at
   the next sync pass, goes to the mailbox that pass's LIST gives the Sent
-  role (a stored Sent only when the listing has none), never to a stored
-  Sent the server replaced, which stays while its placeholder waits; a
-  refused append leaves the message waiting for the next pass and the pass
-  goes on. Right before
+  role, never to a stored Sent the listing lacks (replaced, deleted or
+  hidden; it stays while its placeholder waits): without a listed Sent the
+  message waits for a later pass, and only an account that never had a
+  Sent mailbox drops the copy. An append refused before or after the
+  message went leaves it waiting for the next pass and the pass goes on;
+  a lost connection or time limit ends the pass. Right before
   its SMTP transaction a message is claimed: queued becomes sending in one
   `UPDATE ... WHERE state = 'queued'`, and only the pass whose claim changed
   the row sends it; Cancel, Edit (`CoreError::AlreadySending`, no draft

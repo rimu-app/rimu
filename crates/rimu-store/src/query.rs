@@ -1,12 +1,41 @@
 //! Read paths: message lists, raw bodies, document sets and the index queue.
 
 use rimu_model::{DocId, DocSet};
-use rusqlite::{params, OptionalExtension, Row};
+use rusqlite::{params, Connection, OptionalExtension, Row};
 
 use crate::blobs::ContentHash;
 use crate::db::Store;
 use crate::error::{Result, StoreError};
 use crate::types::{AccountId, Flags, MailboxId, MailboxRole, MessageSummary, ThreadId};
+
+/// A server copy of a message in another mailbox, as [`copy_elsewhere_in`] finds it.
+pub(crate) struct OtherCopy {
+    /// Its mailbox.
+    pub(crate) mailbox: MailboxId,
+    /// The mailbox's name as the server lists it.
+    pub(crate) name: String,
+    /// The copy's UID.
+    pub(crate) uid: u32,
+    /// The UIDVALIDITY stored for the mailbox, which the UID belongs to.
+    pub(crate) uidvalidity: Option<u32>,
+}
+
+/// [`Store::copy_elsewhere`] on a given connection, with the mailbox's name
+/// and stored UIDVALIDITY read in the same statement.
+///
+/// Inputs: the connection (or transaction), the message and the mailbox to
+/// leave out. Returns the copy, All Mail first, or `None`.
+pub(crate) fn copy_elsewhere_in(conn: &Connection, doc_id: DocId, not_in: MailboxId) -> Result<Option<OtherCopy>> {
+    Ok(conn
+        .query_row(
+            "SELECT mm.mailbox_id, b.name, mm.uid, b.uidvalidity FROM mailbox_message mm JOIN mailbox b ON b.id = mm.mailbox_id
+             WHERE mm.message_id = ?1 AND mm.uid > 0 AND mm.mailbox_id != ?2
+             ORDER BY b.role IS 'all' DESC, mm.mailbox_id LIMIT 1",
+            params![doc_id as i64, not_in.0],
+            |row| Ok(OtherCopy { mailbox: MailboxId(row.get(0)?), name: row.get(1)?, uid: row.get(2)?, uidvalidity: row.get(3)? }),
+        )
+        .optional()?)
+}
 
 /// Message columns selected for a [`MessageSummary`]; the flags column is
 /// appended by each query.
@@ -246,17 +275,7 @@ impl Store {
     /// label off a message only through a copy in another mailbox. Returns
     /// the mailbox and the UID there, or `None` when the message is nowhere else.
     pub fn copy_elsewhere(&self, doc_id: DocId, not_in: MailboxId) -> Result<Option<(MailboxId, u32)>> {
-        self.read(|conn| {
-            Ok(conn
-                .query_row(
-                    "SELECT mm.mailbox_id, mm.uid FROM mailbox_message mm JOIN mailbox b ON b.id = mm.mailbox_id
-                     WHERE mm.message_id = ?1 AND mm.uid > 0 AND mm.mailbox_id != ?2
-                     ORDER BY b.role IS 'all' DESC, mm.mailbox_id LIMIT 1",
-                    params![doc_id as i64, not_in.0],
-                    |row| Ok((MailboxId(row.get(0)?), row.get(1)?)),
-                )
-                .optional()?)
-        })
+        self.read(|conn| Ok(copy_elsewhere_in(conn, doc_id, not_in)?.map(|other| (other.mailbox, other.uid))))
     }
 
     /// The mailboxes that hold a server-confirmed copy of a message.

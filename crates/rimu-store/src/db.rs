@@ -7,6 +7,7 @@ use rusqlite::{Connection, OpenFlags, Transaction};
 
 use crate::blobs::BlobStore;
 use crate::error::{Result, StoreError};
+use crate::fence::Removals;
 use crate::schema;
 
 /// File name of the SQLite database inside the store directory.
@@ -39,6 +40,9 @@ pub struct Store {
     readers: Mutex<Vec<Connection>>,
     /// Raw message files.
     pub(crate) blobs: BlobStore,
+    /// Accounts and mailboxes deleted since the store was opened, for the
+    /// fences of sync passes (see `fence.rs`).
+    pub(crate) removals: Mutex<Removals>,
 }
 
 impl Store {
@@ -64,17 +68,21 @@ impl Store {
             writer: Mutex::new(writer),
             readers: Mutex::new(Vec::new()),
             blobs: BlobStore::open(&dir.join(BLOBS_DIR))?,
+            removals: Mutex::new(Removals::default()),
         })
     }
 
     /// Run `f` inside a write transaction.
     ///
-    /// Input: a closure doing the writes. The transaction commits when the
+    /// Input: a closure doing the writes. Inside [`Store::fenced`] the
+    /// transaction first checks the fence, and fails without running the
+    /// closure when it no longer holds. The transaction commits when the
     /// closure returns `Ok` and rolls back otherwise. Returns the closure's
     /// result.
     pub(crate) fn write<T>(&self, f: impl FnOnce(&Transaction<'_>) -> Result<T>) -> Result<T> {
         let mut conn = self.writer.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         let tx = conn.transaction()?;
+        self.check_active_fence(&tx)?;
         let out = f(&tx)?;
         tx.commit()?;
         Ok(out)

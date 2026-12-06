@@ -6,14 +6,14 @@ use std::future::Future;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use rimu_core::Core;
-use rimu_store::{Account, AccountId};
+use rimu_store::{Account, AccountId, PassFence};
 
-use crate::actions::{flush_actions, FlushReport};
+use crate::actions::{flush_fenced, FlushReport};
 use crate::connect::{connect_tls, login_with, ImapServer, ImapStream};
 use crate::credential::{with_credential, Credential, CredentialSource};
 use crate::error::{Result, SyncError};
 use crate::smtp::{connect_smtp_with, send_due, SendReport, SmtpServer};
-use crate::sync::{sync_account_with, unix_now, SyncProgress, SyncReport};
+use crate::sync::{sync_fenced, unix_now, SyncProgress, SyncReport};
 
 /// What one round did.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -188,8 +188,10 @@ where
 /// One attempt at applying an account's due actions with a given credential.
 ///
 /// Inputs: the core, the account, the credential and the function that
-/// opens a stream to the IMAP server. Returns what the flush did, or an
-/// error when no IMAP server is configured or the connection fails.
+/// opens a stream to the IMAP server. The account is checked to be the one
+/// the caller read (same id and address) before anything is sent for it
+/// ([`account_fence`]). Returns what the flush did, or an error when no
+/// IMAP server is configured, the connection fails or the account was removed.
 async fn flush_once<S, C, F>(
     core: &Core,
     account: &Account,
@@ -201,13 +203,25 @@ where
     C: Fn(ImapServer) -> F,
     F: Future<Output = Result<S>>,
 {
+    let fence = account_fence(core, account)?;
     let (host, port) = account.imap.clone().ok_or_else(|| SyncError::Protocol("no IMAP server configured".into()))?;
     let stream = connect(ImapServer { host, port }).await?;
     let mut session = login_with(stream, account.login_name(), credential).await?;
-    let flushed = flush_actions(core, account.id, &mut session, unix_now()).await?;
+    let flushed = flush_fenced(core, &fence, &mut session, unix_now()).await?;
     // A failed LOGOUT loses nothing: the actions are already applied.
     let _ = session.logout().await;
     Ok(flushed)
+}
+
+/// Take a fence on the account a caller holds, for a pass that starts now.
+///
+/// Inputs: the core and the account as the caller read it. A caller (the
+/// app's sync loop) may hold an account that was removed since, whose id a
+/// newly added account has now: the address tells them apart. Returns the
+/// fence ([`rimu_store::Store::fence_account`]), or
+/// [`rimu_store::StoreError::NotFound`] when the account is gone.
+pub(crate) fn account_fence(core: &Core, account: &Account) -> Result<PassFence> {
+    Ok(tokio::task::block_in_place(|| core.store().fence_account(account.id, Some(&account.email)))?)
 }
 
 /// Send an account's due mail, then sync it over a fresh IMAP connection.
@@ -265,9 +279,10 @@ where
 /// One attempt at syncing an account with a given credential.
 ///
 /// Inputs: the core, the account, the credential, the progress callback and
-/// the function that opens a stream to the IMAP server. Returns what the
-/// sync did, or an error when no IMAP server is configured or the
-/// connection fails.
+/// the function that opens a stream to the IMAP server. The pass is fenced
+/// on the account the caller read ([`account_fence`]). Returns what the
+/// sync did, or an error when no IMAP server is configured, the connection
+/// fails or the account was removed.
 async fn sync_once<S, C, F>(
     core: &Core,
     account: &Account,
@@ -280,10 +295,11 @@ where
     C: Fn(ImapServer) -> F,
     F: Future<Output = Result<S>>,
 {
+    let fence = account_fence(core, account)?;
     let (host, port) = account.imap.clone().ok_or_else(|| SyncError::Protocol("no IMAP server configured".into()))?;
     let stream = connect(ImapServer { host, port }).await?;
     let mut session = login_with(stream, account.login_name(), credential).await?;
-    let report = sync_account_with(core, account.id, &mut session, on_progress).await?;
+    let report = sync_fenced(core, &fence, &mut session, on_progress).await?;
     // A failed LOGOUT loses nothing: the sync is already stored.
     let _ = session.logout().await;
     Ok(report)

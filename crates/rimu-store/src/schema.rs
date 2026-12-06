@@ -31,6 +31,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0023_signature_options.sql"),
     include_str!("../migrations/0024_rules.sql"),
     include_str!("../migrations/0025_draft_revision.sql"),
+    include_str!("../migrations/0026_action_generation.sql"),
 ];
 
 /// Bring the database up to the newest schema version.
@@ -175,6 +176,42 @@ mod tests {
         assert!(store.mark_draft_uploaded(pending[0].id, pending[0].revision).unwrap());
         assert!(store.drafts_to_upload(account).unwrap().is_empty());
         assert_eq!(store.drafts().unwrap()[0].updated_at, 100, "the save time is kept for display");
+    }
+
+    /// Migration 26 adds a column with NULL in every existing action: one
+    /// queued before it is still due and is checked against the UIDVALIDITY
+    /// stored for its mailbox.
+    #[test]
+    fn actions_queued_before_their_uidvalidity_was_recorded_still_replay() {
+        let dir = tempfile::tempdir().unwrap();
+        {
+            let mut conn = Connection::open(dir.path().join("rimu.db")).unwrap();
+            for script in &MIGRATIONS[..25] {
+                conn.execute_batch(script).unwrap();
+            }
+            conn.pragma_update(None, "user_version", 25).unwrap();
+            conn.execute_batch(
+                "INSERT INTO account (id, email) VALUES (1, 'me@example.com');
+                 INSERT INTO mailbox (id, account_id, name, uidvalidity) VALUES (1, 1, 'INBOX', 9);
+                 INSERT INTO thread (id, account_id) VALUES (1, 1);
+                 INSERT INTO message (id, account_id, content_hash, message_id, thread_id, size)
+                     VALUES (1, 1, x'00', 'a@x', 1, 3);
+                 INSERT INTO mailbox_message (mailbox_id, uid, message_id, flags) VALUES (1, 5, 1, 1);
+                 INSERT INTO action (id, account_id, kind, mailbox_id, uid, message_id, prev_flags, add_flags, not_before)
+                     VALUES (1, 1, 'set_flags', 1, 5, 1, 0, 1, 0);",
+            )
+            .unwrap();
+            assert_eq!(migrate(&mut conn).unwrap(), MIGRATIONS.len() as u32);
+        }
+        let store = crate::Store::open(dir.path()).unwrap();
+        let due = store.due_actions(crate::AccountId(1), 0).unwrap();
+        assert_eq!((due.len(), due[0].uidvalidity), (1, None));
+        match store.action_to_send(&due[0]).unwrap() {
+            crate::ToSend::Ready(target) => assert_eq!((target.uid, target.uidvalidity), (5, Some(9))),
+            other => panic!("{other:?}"),
+        }
+        store.complete_action(due[0].id, None).unwrap();
+        assert!(store.due_actions(crate::AccountId(1), 0).unwrap().is_empty());
     }
 
     #[test]

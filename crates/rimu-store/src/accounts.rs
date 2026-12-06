@@ -1,6 +1,6 @@
 //! Accounts, mailboxes and their sync cursors.
 
-use rusqlite::{params, OptionalExtension, Row};
+use rusqlite::{params, OptionalExtension, Row, Transaction};
 
 use crate::db::Store;
 use crate::error::{Result, StoreError};
@@ -14,7 +14,7 @@ const ACCOUNT_COLUMNS: &str = "id, email, display_name, imap_host, imap_port, sm
      username, signature_on_new, signature_on_replies, signature_on_forwards, signature_at_end";
 
 /// Columns selected for a [`Mailbox`], in the order [`mailbox_from_row`] reads them.
-const MAILBOX_COLUMNS: &str = "id, account_id, name, role, uidvalidity, uidnext, highestmodseq";
+pub(crate) const MAILBOX_COLUMNS: &str = "id, account_id, name, role, uidvalidity, uidnext, highestmodseq";
 
 /// The `uidnext` kept while a download of a mailbox under its stored
 /// UIDVALIDITY has not run to the end (see [`Store::begin_mailbox_generation`]).
@@ -172,7 +172,9 @@ impl Store {
     /// file that cannot be deleted is logged and left behind, since the
     /// account is gone by then. Returns the ids of the messages deleted with
     /// it, which the caller must also remove from the search indexes, or
-    /// [`StoreError::NotFound`] if the account does not exist.
+    /// [`StoreError::NotFound`] if the account does not exist. A sync pass
+    /// of the account that is still running stores nothing from then on,
+    /// also once a new account has the same id (see [`Store::fenced`]).
     pub fn remove_account(&self, account: AccountId) -> Result<Vec<rimu_model::DocId>> {
         let (messages, files) = self.write(|tx| {
             let exists: bool =
@@ -182,6 +184,7 @@ impl Store {
             if !exists {
                 return Err(StoreError::NotFound("account"));
             }
+            self.note_removed_account(account);
             tx.execute(
                 "DELETE FROM mailbox_message WHERE mailbox_id IN (SELECT id FROM mailbox WHERE account_id = ?1)",
                 params![account.0],
@@ -361,18 +364,7 @@ impl Store {
         uidvalidity: u32,
         adopt_stored_copies: bool,
     ) -> Result<bool> {
-        self.write(|tx| {
-            tx.execute(
-                "UPDATE mailbox SET uidvalidity = ?2, uidnext = ?3, highestmodseq = NULL
-                 WHERE id = ?1 AND uidvalidity IS NULL
-                   AND (?4 OR NOT EXISTS (SELECT 1 FROM mailbox_message WHERE mailbox_id = ?1 AND uid > 0))",
-                params![mailbox.0, uidvalidity, UNFINISHED_UIDNEXT, adopt_stored_copies],
-            )?;
-            let stored: Option<Option<u32>> = tx
-                .query_row("SELECT uidvalidity FROM mailbox WHERE id = ?1", [mailbox.0], |row| row.get(0))
-                .optional()?;
-            Ok(stored.flatten() == Some(uidvalidity))
-        })
+        self.write(|tx| begin_generation(tx, mailbox, uidvalidity, adopt_stored_copies))
     }
 
     /// Forget every copy in a mailbox, for a UIDVALIDITY change.
@@ -412,6 +404,8 @@ impl Store {
     /// them becomes NULL (foreign key), so the rule is reported as missing
     /// its mailbox instead of running; queued actions already done on it
     /// (kept for undo) go with it. An id that does not exist is passed over.
+    /// A sync pass still working on a deleted mailbox stores nothing more in
+    /// it, also once a new mailbox has the same id (see [`Store::fenced`]).
     /// Returns the ids that were deleted, in the order given.
     pub fn retire_mailboxes(&self, mailboxes: &[MailboxId]) -> Result<Vec<MailboxId>> {
         self.write(|tx| {
@@ -430,11 +424,34 @@ impl Store {
                 }
                 tx.execute("DELETE FROM mailbox_message WHERE mailbox_id = ?1", [mailbox.0])?;
                 tx.execute("DELETE FROM mailbox WHERE id = ?1", [mailbox.0])?;
+                self.note_retired_mailbox(*mailbox);
                 retired.push(*mailbox);
             }
             Ok(retired)
         })
     }
+}
+
+/// [`Store::begin_mailbox_generation`] inside a transaction.
+///
+/// Inputs: the transaction, the mailbox, the UIDVALIDITY and whether stored
+/// copies are taken as of it. Returns whether the stored UIDVALIDITY is now
+/// `uidvalidity`.
+pub(crate) fn begin_generation(
+    tx: &Transaction<'_>,
+    mailbox: MailboxId,
+    uidvalidity: u32,
+    adopt_stored_copies: bool,
+) -> Result<bool> {
+    tx.execute(
+        "UPDATE mailbox SET uidvalidity = ?2, uidnext = ?3, highestmodseq = NULL
+         WHERE id = ?1 AND uidvalidity IS NULL
+           AND (?4 OR NOT EXISTS (SELECT 1 FROM mailbox_message WHERE mailbox_id = ?1 AND uid > 0))",
+        params![mailbox.0, uidvalidity, UNFINISHED_UIDNEXT, adopt_stored_copies],
+    )?;
+    let stored: Option<Option<u32>> =
+        tx.query_row("SELECT uidvalidity FROM mailbox WHERE id = ?1", [mailbox.0], |row| row.get(0)).optional()?;
+    Ok(stored.flatten() == Some(uidvalidity))
 }
 
 /// Build an [`Account`] from a row selected with [`ACCOUNT_COLUMNS`].
@@ -468,7 +485,7 @@ fn account_from_row(row: &Row<'_>) -> rusqlite::Result<Account> {
 ///
 /// Input: the row. Returns the mailbox; the inner error reports an unknown
 /// role name.
-fn mailbox_from_row(row: &Row<'_>) -> rusqlite::Result<Result<Mailbox>> {
+pub(crate) fn mailbox_from_row(row: &Row<'_>) -> rusqlite::Result<Result<Mailbox>> {
     let role: Option<String> = row.get(3)?;
     let role = match role.as_deref().map(MailboxRole::parse).transpose() {
         Ok(role) => role,

@@ -1,5 +1,7 @@
 //! Conversion of raw message bytes into a [`ParsedMessage`].
 
+use std::borrow::Cow;
+
 use mail_parser::{AddressList, Message, MessageParser, MessagePart, PartKind, TextList};
 use rimu_model::{Address, ParsedAttachment, ParsedMessage};
 
@@ -155,7 +157,9 @@ fn addresses(list: Option<AddressList<'_>>) -> Vec<Address> {
 /// `Content-ID` (signature logos, tracking pixels) are skipped and yield
 /// `None`. Inline images that belong to the HTML body are not attachments at
 /// all; the renderer resolves their `cid:` references from the raw message. A nested message becomes a `message/rfc822` attachment whose
-/// text is its subject and body.
+/// text is its subject and body (not its own attachments), charged to the
+/// budget as it is collected. A body is transfer-decoded only when it is
+/// handed to the extractor; its size is measured without decoding.
 fn attachment_of(
     part: &MessagePart<'_>,
     extract: Extractor<'_>,
@@ -176,13 +180,7 @@ fn attachment_of(
     match part.kind() {
         PartKind::Message(nested) => {
             let subject = nested.subject().unwrap_or_default().to_string();
-            let mut text = subject.clone();
-            for body in nested.text_bodies() {
-                text.push('\n');
-                text.push_str(&body);
-            }
-            truncate_chars(&mut text, MAX_BODY_CHARS);
-            let text = budget.keep(text);
+            let text = budget.nested(&subject, nested.text_bodies());
             Some(ParsedAttachment {
                 filename: filename.or_else(|| Some(format!("{subject}.eml"))),
                 mime: "message/rfc822".to_string(),
@@ -196,12 +194,12 @@ fn attachment_of(
             if filename.is_none() && content_id.is_none() && mime.starts_with("image/") {
                 return None;
             }
-            let data = part.decoded();
+            let size = part.decoded_len();
             Some(ParsedAttachment {
-                text: budget.extract(extract, &data, &mime, filename.as_deref()),
+                text: budget.extract(extract, size, || part.decoded(), &mime, filename.as_deref()),
                 filename,
                 mime,
-                size: data.len() as u64,
+                size: size as u64,
                 content_id,
                 inline,
             })
@@ -233,25 +231,43 @@ impl ExtractionBudget {
 
     /// Extract one attachment's text within the budget.
     ///
-    /// Behavior: once the characters are spent the extractor is not called.
-    /// An attachment `rimu_extract` has a format for also needs one of the
-    /// remaining files and its size in remaining bytes, else it is skipped
-    /// (a smaller one later may still fit); one without a format costs
-    /// neither, since the extractor does no work for it.
-    /// Inputs: the extractor, the attachment bytes, its MIME type and file
-    /// name. Returns the text, cut to the characters left, or `None`.
-    fn extract(&mut self, extract: Extractor<'_>, data: &[u8], mime: &str, filename: Option<&str>) -> Option<String> {
+    /// Behavior: only an attachment `rimu_extract` has a format for is
+    /// decoded and handed to the extractor, and only while characters are
+    /// left, one of the remaining files is free and its size fits the
+    /// remaining bytes (a smaller one later may still fit); it then uses up
+    /// one file and its size. Any other attachment costs nothing and is
+    /// never decoded.
+    /// Inputs: the extractor, the attachment's decoded size, a closure that
+    /// decodes it, its MIME type and file name. Returns the text, cut to the
+    /// characters left, or `None`.
+    fn extract<'d>(
+        &mut self,
+        extract: Extractor<'_>,
+        len: usize,
+        data: impl FnOnce() -> Cow<'d, [u8]>,
+        mime: &str,
+        filename: Option<&str>,
+    ) -> Option<String> {
+        if self.chars == 0 || !rimu_extract::is_supported(mime, filename) || self.files == 0 || len > self.bytes {
+            return None;
+        }
+        self.files -= 1;
+        self.bytes -= len;
+        self.keep(extract(&data(), mime, filename)?)
+    }
+
+    /// Collect an attached message's text within the budget.
+    ///
+    /// Behavior: once the characters are spent nothing is read; otherwise
+    /// the text is collected only up to what is left (and at most
+    /// [`MAX_BODY_CHARS`]), see [`nested_text`], and uses that up.
+    /// Inputs: the attached message's subject and its text bodies, read
+    /// lazily. Returns the text, or `None` when no characters were left.
+    fn nested<'b>(&mut self, subject: &str, bodies: impl Iterator<Item = Cow<'b, str>>) -> Option<String> {
         if self.chars == 0 {
             return None;
         }
-        if rimu_extract::is_supported(mime, filename) {
-            if self.files == 0 || data.len() > self.bytes {
-                return None;
-            }
-            self.files -= 1;
-            self.bytes -= data.len();
-        }
-        self.keep(extract(data, mime, filename)?)
+        self.keep(nested_text(subject, bodies, MAX_BODY_CHARS.min(self.chars)))
     }
 
     /// Keep as much of a text as the remaining characters allow.
@@ -266,6 +282,25 @@ impl ExtractionBudget {
         self.chars -= text.chars().count();
         Some(text)
     }
+}
+
+/// The text of an attached message: its subject and its text bodies, one
+/// per line, cut to `limit` characters.
+///
+/// Behavior: no further body is read once the text already holds `limit`
+/// characters (judged from its length, at most four bytes a character), so
+/// a message with many bodies costs no more than the limit needs.
+/// Inputs: the subject, the text bodies (read lazily) and the most
+/// characters to keep. Returns the text.
+fn nested_text<'b>(subject: &str, mut bodies: impl Iterator<Item = Cow<'b, str>>, limit: usize) -> String {
+    let mut text = subject.to_string();
+    while text.len() < limit.saturating_mul(4) {
+        let Some(body) = bodies.next() else { break };
+        text.push('\n');
+        text.push_str(&body);
+    }
+    truncate_chars(&mut text, limit);
+    text
 }
 
 #[cfg(test)]
@@ -483,10 +518,128 @@ iVBORw0KGgo=\r\n\
         let counting = Counting::new(1);
         let extract = |data: &[u8], mime: &str, name: Option<&str>| counting.extract(data, mime, name);
         let mut budget = ExtractionBudget { files: 10, bytes: 10, chars: 100 };
-        assert!(budget.extract(&extract, &[0; 6], "text/plain", None).is_some());
-        assert!(budget.extract(&extract, &[0; 6], "text/plain", None).is_none(), "6 bytes do not fit in 4");
-        assert!(budget.extract(&extract, &[0; 4], "text/plain", None).is_some());
-        assert!(budget.extract(&extract, &[0; 1], "text/plain", None).is_none(), "nothing left");
+        assert!(budget.extract(&extract, 6, || Cow::Owned(vec![0; 6]), "text/plain", None).is_some());
+        assert!(
+            budget.extract(&extract, 6, || unreachable!("not decoded"), "text/plain", None).is_none(),
+            "6 bytes do not fit in 4"
+        );
+        assert!(budget.extract(&extract, 4, || Cow::Owned(vec![0; 4]), "text/plain", None).is_some());
+        assert!(
+            budget.extract(&extract, 1, || unreachable!("not decoded"), "text/plain", None).is_none(),
+            "nothing left"
+        );
         assert_eq!(counting.calls(), 2);
+    }
+
+    /// An attachment is decoded only when it goes to the extractor: not once
+    /// the text is spent, and not when `rimu_extract` has no format for it.
+    #[test]
+    fn attachments_are_decoded_only_for_the_extractor() {
+        let counting = Counting::new(1);
+        let extract = |data: &[u8], mime: &str, name: Option<&str>| counting.extract(data, mime, name);
+        let mut budget = ExtractionBudget { files: 10, bytes: 100, chars: 1 };
+        assert!(budget.extract(&extract, 3, || unreachable!("not decoded"), "image/jpeg", Some("a.jpg")).is_none());
+        assert!(budget
+            .extract(&extract, 3, || unreachable!("not decoded"), "application/zip", Some("a.zip"))
+            .is_none());
+        assert!(budget.extract(&extract, 3, || Cow::Owned(vec![1; 3]), "text/plain", None).is_some());
+        assert!(
+            budget.extract(&extract, 3, || unreachable!("not decoded"), "text/plain", None).is_none(),
+            "text spent"
+        );
+        assert_eq!(counting.calls(), 1);
+    }
+
+    /// Images and archives are not handed to the extractor, yet keep their
+    /// name and their decoded size.
+    #[test]
+    fn unsupported_attachments_keep_name_and_size_without_the_extractor() {
+        let raw = many_attachments(3, "image/jpeg", "jpg", "jpegbytes");
+        let raw = raw.replace(
+            "Content-Disposition: attachment",
+            "Content-Transfer-Encoding: base64\r\nContent-Disposition: attachment",
+        );
+        let raw = raw.replace("jpegbytes", "AAECAwQ=");
+        let counting = Counting::new(5);
+        let extract = |data: &[u8], mime: &str, name: Option<&str>| counting.extract(data, mime, name);
+        let msg = parse_message(raw.as_bytes(), &extract).unwrap();
+        assert_eq!(counting.calls(), 0);
+        assert_eq!(msg.attachments.len(), 3);
+        assert!(msg.attachments.iter().all(|a| a.size == 5 && a.text.is_none()), "{:?}", msg.attachments);
+        assert!(msg.attachments.iter().enumerate().all(|(i, a)| a.filename == Some(format!("a{i}.jpg"))));
+    }
+
+    /// A message/rfc822 part holding `inner`, with `subject`.
+    fn attached_message(subject: &str, inner: &str) -> String {
+        format!("--b\r\nContent-Type: message/rfc822\r\n\r\nSubject: {subject}\r\n{inner}\r\n")
+    }
+
+    /// Ordinary forwarded mail keeps its attached message's text.
+    #[test]
+    fn forwarded_message_text_is_indexed() {
+        let mut raw = String::from("Subject: Fwd\r\nContent-Type: multipart/mixed; boundary=\"b\"\r\n\r\n--b\r\nContent-Type: text/plain\r\n\r\nfyi\r\n");
+        raw.push_str(&attached_message("Quarterly plan", "\r\nthe plan is attached below"));
+        raw.push_str("--b--\r\n");
+        let msg = parse_message(raw.as_bytes(), &no_extract).unwrap();
+        assert_eq!(msg.attachments.len(), 1);
+        assert_eq!(msg.attachments[0].text.as_deref(), Some("Quarterly plan\nthe plan is attached below"));
+    }
+
+    /// A chain of attached messages thousands deep parses without
+    /// overflowing the stack, and only the first level's text is collected
+    /// (an attached message's own attachments are not read).
+    #[test]
+    fn deeply_nested_attached_messages_stop_early() {
+        let depth = 5_000;
+        let mut inner = String::from("Subject: bottom\r\n\r\ndeepest words\r\n");
+        for level in (0..depth).rev() {
+            inner = format!(
+                "Subject: level {level}\r\nContent-Type: multipart/mixed; boundary=\"b{level}\"\r\n\r\n\
+                 --b{level}\r\nContent-Type: text/plain\r\n\r\ntext of level {level}\r\n\
+                 --b{level}\r\nContent-Type: message/rfc822\r\n\r\n{inner}\r\n--b{level}--\r\n"
+            );
+        }
+        let started = std::time::Instant::now();
+        let msg = parse_message(inner.as_bytes(), &no_extract).unwrap();
+        assert!(started.elapsed() < std::time::Duration::from_secs(10), "{:?}", started.elapsed());
+        assert_eq!(msg.attachments.len(), 1);
+        let text = msg.attachments[0].text.as_deref().unwrap();
+        assert!(text.starts_with("level 1\ntext of level 1"), "{text}");
+        assert!(!text.contains("level 2") && !text.contains("deepest"), "{text}");
+    }
+
+    /// Thousands of small attached messages share the character budget:
+    /// text is collected until it is spent, and every one keeps its name.
+    /// (mail-parser stops at 10,000 parts, two for each of these.)
+    #[test]
+    fn many_attached_messages_share_the_text_budget() {
+        let count = 4_000;
+        let body = "y".repeat(100);
+        let mut raw = String::from("Subject: many\r\nContent-Type: multipart/mixed; boundary=\"b\"\r\n\r\n--b\r\nContent-Type: text/plain\r\n\r\nsee\r\n");
+        for index in 0..count {
+            raw.push_str(&attached_message(&format!("m{index}"), &format!("\r\n{body}")));
+        }
+        raw.push_str("--b--\r\n");
+        let msg = parse_message(raw.as_bytes(), &no_extract).unwrap();
+        assert_eq!(msg.attachments.len(), count);
+        assert!(msg.attachments.iter().enumerate().all(|(i, a)| a.filename == Some(format!("m{i}.eml"))));
+        let total: usize = msg.attachments.iter().filter_map(|a| a.text.as_ref()).map(|t| t.chars().count()).sum();
+        assert_eq!(total, MAX_ATTACHMENT_TEXT_CHARS);
+        assert!(msg.attachments.last().unwrap().text.is_none());
+    }
+
+    /// An attached message's text is collected only up to what is left of
+    /// the budget, and not at all once it is spent.
+    #[test]
+    fn attached_message_text_is_cut_to_the_budget_while_collected() {
+        let bodies = ["first part", "second part", "third"].into_iter().map(Cow::Borrowed);
+        assert_eq!(nested_text("Subject", bodies, 12), "Subject\nfirs");
+        let bodies = std::iter::once(Cow::Borrowed("abcdefgh")).chain(std::iter::from_fn(|| unreachable!("not read")));
+        assert_eq!(nested_text("S", bodies, 2), "S\n", "no body is read once the limit is reached");
+        let mut spent = ExtractionBudget { files: 1, bytes: 1, chars: 0 };
+        assert_eq!(spent.nested("Subject", std::iter::from_fn(|| unreachable!("not read"))), None);
+        let mut budget = ExtractionBudget { files: 1, bytes: 1, chars: 5 };
+        assert_eq!(budget.nested("Subject", std::iter::empty()), Some("Subje".to_string()));
+        assert_eq!(budget.chars, 0);
     }
 }

@@ -4,6 +4,7 @@
 //! calls them off the main thread. The UI never sees SQLite, files or
 //! sockets: it asks for rows and bodies, issues actions, and triggers sync.
 
+mod account_work;
 mod error;
 mod logos;
 mod rules;
@@ -250,6 +251,9 @@ pub struct Rimu {
     observer: Arc<Mutex<Option<Arc<dyn CoreObserver>>>>,
     /// Signals of the running live-update tasks, by account id.
     pushes: Mutex<HashMap<i64, PushSignals>>,
+    /// Each account's running sync rounds, delivery passes and live
+    /// connection, which removing the account stops and waits for.
+    work: Arc<account_work::AccountWork>,
     /// Access-token sources for Google accounts, by refresh token (memory only).
     google_tokens: Mutex<HashMap<String, Arc<dyn CredentialSource>>>,
     /// The data directory, for diagnostics.
@@ -304,6 +308,7 @@ impl Rimu {
             core,
             observer: Arc::new(Mutex::new(None)),
             pushes: Mutex::new(HashMap::new()),
+            work: Arc::new(account_work::AccountWork::default()),
             google_tokens: Mutex::new(HashMap::new()),
             data_dir: dir.to_path_buf(),
             runtime,
@@ -408,15 +413,18 @@ impl Rimu {
     ///
     /// Inputs: the account and its password. Returns at once; the connection
     /// runs in the background and reconnects by itself. Starting it again for
-    /// the same account replaces the running one.
+    /// the same account replaces the running one. While the account is being
+    /// removed ([`Rimu::remove_account`]) this fails with `NotFound`, and a
+    /// running connection ends then.
     pub fn start_push(&self, account_id: i64, secret: String) -> Result<()> {
+        let running = self.work.begin(account_id)?;
         let account = self.core.store().account(AccountId(account_id))?;
         let credentials = self.credential_source(account.auth.into(), secret)?;
         let signals = PushSignals { stop: Arc::new(Notify::new()), refresh: Arc::new(Notify::new()) };
         if let Some(previous) = lock(&self.pushes).insert(account_id, signals.clone()) {
             previous.stop.notify_one();
         }
-        let (core, observer) = (self.core.clone(), self.observer.clone());
+        let (core, observer, removals) = (self.core.clone(), self.observer.clone(), Arc::clone(&self.work));
         let on_event = move |event: PushEvent| {
             let events = match event {
                 PushEvent::Connecting => vec![CoreEvent::PushConnecting { account_id }],
@@ -434,8 +442,10 @@ impl Rimu {
                         | CoreEvent::RulesRan { .. } => false,
                     });
                     if mail_changed {
-                        // Make the new mail searchable before announcing it.
-                        while matches!(tokio::task::block_in_place(|| core.index_pending(INDEX_BATCH)), Ok(n) if n > 0)
+                        // Make the new mail searchable before announcing it
+                        // (a removal of the account waits for this: it stops).
+                        while !removals.is_removing(account_id)
+                            && matches!(tokio::task::block_in_place(|| core.index_pending(INDEX_BATCH)), Ok(n) if n > 0)
                         {
                         }
                     }
@@ -453,14 +463,14 @@ impl Rimu {
                 }
             }
         };
-        self.runtime.spawn(rimu_sync::push_inbox(
-            self.core.clone(),
-            account,
-            credentials,
-            on_event,
-            signals.refresh,
-            signals.stop,
-        ));
+        let push =
+            rimu_sync::push_inbox(self.core.clone(), account, credentials, on_event, signals.refresh, signals.stop);
+        let work = Arc::clone(&self.work);
+        self.runtime.spawn(async move {
+            // Counted until it ends, so a removal waits for it.
+            let _running = running;
+            work.unless_removed(account_id, push).await;
+        });
         Ok(())
     }
 
@@ -522,11 +532,18 @@ impl Rimu {
 
     /// Remove an account from this device.
     ///
-    /// Input: the account. Stops its live connection and deletes its local
-    /// mail, drafts and queued work; nothing changes on the server. The
-    /// caller removes the account's secret from the Keychain. Returns how
-    /// many messages were deleted locally.
+    /// Input: the account. First stops the account's work and waits for it
+    /// to end: its live connection, and any sync round or delivery pass
+    /// running for it, which end at their next network wait and return a
+    /// `NotFound` error; until the removal is over, new ones (and
+    /// [`Rimu::start_push`]) fail the same way. Then deletes its local mail,
+    /// drafts and queued work; nothing changes on the server. Blocks until
+    /// done: call it off the main thread. Asked for twice at once, the second
+    /// call finds the account gone and fails with `NotFound`. The caller
+    /// removes the account's secret from the Keychain. Returns how many
+    /// messages were deleted locally.
     pub fn remove_account(&self, account_id: i64) -> Result<u64> {
+        let _removal = self.work.quiesce(account_id);
         self.stop_push(account_id);
         Ok(self.core.remove_account(AccountId(account_id))? as u64)
     }
@@ -1202,8 +1219,11 @@ impl Rimu {
     /// Inputs: the account and its secret from the Keychain: the password, or
     /// for a Google account the refresh token (the core never stores either). Blocks until the round is done.
     /// A failure to send the due mail does not fail the round: it comes back
-    /// in [`SyncSummary::send_error`].
+    /// in [`SyncSummary::send_error`]. A round of an account that is being
+    /// removed ([`Rimu::remove_account`]) stops at its next network wait, or
+    /// does not start, with a `NotFound` error.
     pub fn sync(&self, account_id: i64, secret: String) -> Result<SyncSummary> {
+        let _running = self.work.begin(account_id)?;
         let account = self.core.store().account(AccountId(account_id))?;
         let credentials = self.credential_source(account.auth.into(), secret)?;
         // Index each batch as it lands and tell the app, so mail shows up and
@@ -1211,7 +1231,8 @@ impl Rimu {
         let indexed_during = std::sync::atomic::AtomicUsize::new(0);
         let on_progress = |progress: &rimu_sync::SyncProgress| {
             while let Ok(n) = tokio::task::block_in_place(|| self.core.index_pending(INDEX_BATCH)) {
-                if n == 0 {
+                // A removal waits for this round: leave the rest to later calls.
+                if n == 0 || self.work.is_removing(account_id) {
                     break;
                 }
                 indexed_during.fetch_add(n, std::sync::atomic::Ordering::Relaxed);
@@ -1226,12 +1247,11 @@ impl Rimu {
                 });
             }
         };
-        let report = self.runtime.block_on(rimu_sync::run_account_with(
-            &self.core,
-            &account,
-            credentials.as_ref(),
-            &on_progress,
-        ))?;
+        let round = rimu_sync::run_account_with(&self.core, &account, credentials.as_ref(), &on_progress);
+        let report = self
+            .runtime
+            .block_on(self.work.unless_removed(account_id, round))
+            .ok_or_else(account_work::being_removed)??;
         let mut indexed = indexed_during.load(std::sync::atomic::Ordering::Relaxed);
         loop {
             let n = self.core.index_pending(INDEX_BATCH)?;
@@ -1263,11 +1283,18 @@ impl Rimu {
     /// account is running. Inputs: the account and its secret. Blocks on the
     /// network; call it off the main thread. Returns what was done; a
     /// failure to send does not fail the pass but is in
-    /// [`DeliverySummary::send_error`].
+    /// [`DeliverySummary::send_error`]. A pass of an account that is being
+    /// removed stops at its next network wait, or does not start, with a
+    /// `NotFound` error, as [`Rimu::sync`].
     pub fn deliver(&self, account_id: i64, secret: String) -> Result<DeliverySummary> {
+        let _running = self.work.begin(account_id)?;
         let account = self.core.store().account(AccountId(account_id))?;
         let credentials = self.credential_source(account.auth.into(), secret)?;
-        let report = self.runtime.block_on(rimu_sync::deliver_account(&self.core, &account, credentials.as_ref()))?;
+        let pass = rimu_sync::deliver_account(&self.core, &account, credentials.as_ref());
+        let report = self
+            .runtime
+            .block_on(self.work.unless_removed(account_id, pass))
+            .ok_or_else(account_work::being_removed)??;
         Ok(DeliverySummary {
             sent: report.sent.sent as u32,
             send_failures: report.sent.failed as u32,

@@ -1,7 +1,7 @@
 //! Integration tests for the offline action queue.
 
 use rimu_model::ParsedMessage;
-use rimu_store::{ActionKind, Flags, Location, MailboxId, MailboxRole, Store, StoreError};
+use rimu_store::{ActionKind, Flags, Location, MailboxId, MailboxRole, Store, StoreError, ToSend};
 
 /// A store with an inbox holding message 1 (uid 5, unread) and an empty archive.
 fn fixture() -> (tempfile::TempDir, Store, MailboxId, MailboxId) {
@@ -286,4 +286,67 @@ fn resetting_a_renumbered_mailbox_drops_the_actions_on_its_old_uids() {
     assert!(store.list_mailbox(archive, 0, 10).unwrap().is_empty(), "no placeholder is left behind");
     let left: Vec<String> = store.list_mailbox(inbox, 0, 10).unwrap().into_iter().map(|m| m.subject).collect();
     assert_eq!(left, vec!["Kept"], "the old copies are gone until the next sync; the queued move's placeholder stays");
+}
+
+#[test]
+fn an_action_carries_the_uidvalidity_its_uid_belongs_to() {
+    let (_dir, store, inbox, archive) = fixture();
+    let account = store.accounts().unwrap()[0].id;
+    // Queued while the inbox has no UIDVALIDITY: none recorded, none known.
+    let unknown = store.enqueue_set_flags(inbox, 1, Flags::SEEN, Flags::default(), 0, 0).unwrap().unwrap();
+    store.begin_mailbox_generation(inbox, 7, true).unwrap();
+    let moved = store.enqueue_move(inbox, 1, archive, 0, 0).unwrap();
+    let due = store.due_actions(account, 0).unwrap();
+    assert_eq!(due.iter().map(|a| (a.id, a.uidvalidity)).collect::<Vec<_>>(), [(unknown, None), (moved, Some(7))]);
+
+    let target = |index: usize| match store.action_to_send(&due[index]).unwrap() {
+        ToSend::Ready(target) => target,
+        other => panic!("{other:?}"),
+    };
+    // One recorded without a UIDVALIDITY is checked against the one stored since.
+    assert_eq!((target(0).mailbox, target(0).uid, target(0).uidvalidity), (inbox, 5, Some(7)));
+    assert_eq!((target(1).uidvalidity, target(1).other_name.as_deref()), (Some(7), Some("Archive")));
+
+    // Another numbering is stored after a reset: the action recorded under 7
+    // is gone with its copies, and is no longer one to send.
+    store.reset_mailbox(inbox).unwrap();
+    store.begin_mailbox_generation(inbox, 8, false).unwrap();
+    assert_eq!(store.action_to_send(&due[1]).unwrap(), ToSend::NotQueued);
+}
+
+#[test]
+fn a_removed_label_is_sent_through_another_copy_with_that_mailboxs_uidvalidity() {
+    let (_dir, store, inbox, label) = fixture();
+    let account = store.accounts().unwrap()[0].id;
+    assert!(store.begin_mailbox_generation(inbox, 3, true).unwrap());
+    store.link_copy(&Location { mailbox: label, uid: 40, flags: Flags::default(), modseq: None }, 1).unwrap();
+    let removed = store.enqueue_remove_label(label, 1, 0, 0).unwrap();
+    let due = store.due_actions(account, 0).unwrap();
+    assert_eq!(due[0].id, removed);
+    let ToSend::Ready(target) = store.action_to_send(&due[0]).unwrap() else { panic!("not ready") };
+    assert_eq!(
+        (target.mailbox, target.mailbox_name.as_str(), target.uid, target.uidvalidity, target.other_name.as_deref()),
+        (inbox, "INBOX", 5, Some(3), Some("Archive"))
+    );
+    store.remove_copy(inbox, 5).unwrap();
+    assert_eq!(store.action_to_send(&due[0]).unwrap(), ToSend::NoOtherCopy);
+}
+
+#[test]
+fn a_copyuid_is_recorded_only_under_the_destinations_stored_uidvalidity() {
+    let (_dir, store, inbox, archive) = fixture();
+    store.begin_mailbox_generation(archive, 4, false).unwrap();
+    let first = store.enqueue_move(inbox, 1, archive, 0, 0).unwrap();
+    assert_eq!(store.complete_copied_action(first, 5, 77).unwrap(), None, "COPYUID of another numbering");
+    assert!(store.mailbox_copies(archive).unwrap().is_empty(), "the placeholder goes; the next sync finds the copy");
+
+    // Back into the inbox, which has no UIDVALIDITY and no server copy now:
+    // the one COPYUID names is recorded with the UID.
+    let parsed = ParsedMessage { message_id: "b@x".into(), subject: "B".into(), ..Default::default() };
+    store.ingest(&Location { mailbox: archive, uid: 9, flags: Flags::default(), modseq: None }, b"b", &parsed).unwrap();
+    let back = store.enqueue_move(archive, 2, inbox, 0, 0).unwrap();
+    assert_eq!(store.complete_copied_action(back, 6, 12).unwrap(), Some(12));
+    assert_eq!(store.mailbox(inbox).unwrap().uidvalidity, Some(6));
+    assert_eq!(store.mailbox_copies(inbox).unwrap().iter().map(|c| c.0).collect::<Vec<_>>(), [12]);
+    assert!(matches!(store.complete_copied_action(back, 6, 12), Err(StoreError::NotFound(_))), "done already");
 }

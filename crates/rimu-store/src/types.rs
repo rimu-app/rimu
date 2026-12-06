@@ -272,6 +272,23 @@ pub struct Location {
     pub modseq: Option<u64>,
 }
 
+/// What the store knows of one server copy, to tell whether a UID still
+/// names it ([`crate::Store::copy_identities`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CopyIdentity {
+    /// The copy's UID.
+    pub uid: u32,
+    /// The message's size in bytes, as downloaded.
+    pub size: u64,
+    /// The message's `Message-ID` as stored: without angle brackets, or
+    /// synthetic (`shide-<hash>@synthetic`) for a message that has none.
+    pub message_id: String,
+    /// The message's `X-GM-MSGID`, when known.
+    pub gmail_id: Option<u64>,
+    /// Whether a queued action names this UID.
+    pub acted_on: bool,
+}
+
 /// Result of [`crate::Store::ingest`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Ingested {

@@ -149,13 +149,23 @@ impl BlobStore {
 
     /// Convert plain message files to compressed ones.
     ///
-    /// Input: the most files to convert in this call. Each plain file is
-    /// read, checked against the hash in its name, written compressed under a
-    /// temporary name, renamed, and only then deleted, so an interruption at
-    /// any point loses nothing. A plain file whose bytes do not match its
-    /// name is left alone. Returns how many were converted and whether more
-    /// may remain.
-    pub fn compress_plain(&self, limit: usize) -> Result<CompressionPass> {
+    /// Inputs: the most files to convert in this call, and `published`,
+    /// called with each converted file's hash once its compressed file is in
+    /// place and the plain one is gone. Each plain file is read, checked
+    /// against the hash in its name, written compressed under a temporary
+    /// name, renamed, and only then deleted, so an interruption at any point
+    /// loses nothing. A plain file whose bytes do not match its name is left
+    /// alone, and one deleted meanwhile (its message purged) is not an
+    /// error. The store's `published` deletes the new file again, under its
+    /// write lock, when nothing uses it: a message purged after its plain
+    /// file was read would otherwise keep a compressed copy that nothing
+    /// refers to. Returns how many were converted and whether more may
+    /// remain, or the first error, `published`'s included.
+    pub fn compress_plain(
+        &self,
+        limit: usize,
+        published: &dyn Fn(&ContentHash) -> Result<()>,
+    ) -> Result<CompressionPass> {
         let mut pass = CompressionPass::default();
         for first in subdirectories(&self.root)? {
             for second in subdirectories(&first)? {
@@ -168,7 +178,11 @@ impl BlobStore {
                         pass.more = true;
                         return Ok(pass);
                     }
-                    let raw = fs::read(&plain).map_err(|e| StoreError::io(&plain, e))?;
+                    let raw = match fs::read(&plain) {
+                        Ok(raw) => raw,
+                        Err(e) if e.kind() == ErrorKind::NotFound => continue,
+                        Err(e) => return Err(StoreError::io(&plain, e)),
+                    };
                     if ContentHash::of(&raw) != hash {
                         continue;
                     }
@@ -176,7 +190,12 @@ impl BlobStore {
                     if !compressed.exists() {
                         write_compressed(&compressed, &hash, &raw)?;
                     }
-                    fs::remove_file(&plain).map_err(|e| StoreError::io(&plain, e))?;
+                    match fs::remove_file(&plain) {
+                        Ok(()) => {}
+                        Err(e) if e.kind() == ErrorKind::NotFound => {}
+                        Err(e) => return Err(StoreError::io(&plain, e)),
+                    }
+                    published(&hash)?;
                     pass.converted += 1;
                 }
             }
@@ -286,9 +305,9 @@ mod tests {
         assert_eq!(blobs.put(&bodies[0]).unwrap(), hashes[0]);
         assert!(!blobs.path_of(&hashes[0]).exists(), "a stored plain message is not written again");
 
-        assert_eq!(blobs.compress_plain(2).unwrap(), CompressionPass { converted: 2, more: true });
-        assert_eq!(blobs.compress_plain(10).unwrap(), CompressionPass { converted: 3, more: false });
-        assert_eq!(blobs.compress_plain(10).unwrap(), CompressionPass { converted: 0, more: false });
+        assert_eq!(blobs.compress_plain(2, &|_| Ok(())).unwrap(), CompressionPass { converted: 2, more: true });
+        assert_eq!(blobs.compress_plain(10, &|_| Ok(())).unwrap(), CompressionPass { converted: 3, more: false });
+        assert_eq!(blobs.compress_plain(10, &|_| Ok(())).unwrap(), CompressionPass { converted: 0, more: false });
         for (body, hash) in bodies.iter().zip(&hashes) {
             assert!(!blobs.plain_path_of(hash).exists() && blobs.path_of(hash).exists());
             assert_eq!(&blobs.get(hash).unwrap(), body);
@@ -298,7 +317,7 @@ mod tests {
 
         // Both forms present (an interrupted pass): the pass finishes the job.
         fs::write(blobs.plain_path_of(&hashes[1]), &bodies[1]).unwrap();
-        assert_eq!(blobs.compress_plain(10).unwrap().converted, 1);
+        assert_eq!(blobs.compress_plain(10, &|_| Ok(())).unwrap().converted, 1);
         assert!(!blobs.plain_path_of(&hashes[1]).exists());
         blobs.remove(&hashes[1]).unwrap();
         assert!(blobs.get(&hashes[1]).is_err());

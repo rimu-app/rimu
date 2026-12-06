@@ -10,7 +10,7 @@ use crate::error::{Result, StoreError};
 use crate::outgoing_threads::{adopt_local_sent, drop_local_sent_copies, only_filed_after_sending};
 use crate::rule_queue::{note_arrival, Arrival};
 use crate::threading::assign_thread;
-use crate::types::{AccountId, Flags, Ingested, Location, MailboxId, ThreadId};
+use crate::types::{AccountId, CopyIdentity, Flags, Ingested, Location, MailboxId, ThreadId};
 
 impl Store {
     /// Store one downloaded message.
@@ -181,6 +181,43 @@ impl Store {
         })
     }
 
+    /// What the store knows of each server copy in a mailbox, to check
+    /// against the server that its UIDs still name those messages.
+    ///
+    /// Input: the mailbox. Covers the copies with a server UID and the
+    /// copies queued actions refer to (a moved or relabelled copy has left
+    /// the mailbox locally, but its action names its UID). Returns, per UID
+    /// in ascending order, the message's size in bytes, its `Message-ID`,
+    /// its Gmail id when known, and whether a queued action names it.
+    pub fn copy_identities(&self, mailbox: MailboxId) -> Result<Vec<CopyIdentity>> {
+        self.read(|conn| {
+            let mut stmt = conn.prepare_cached(
+                "SELECT uid, size, message_id, gm_msgid, max(acted_on) FROM (
+                     SELECT mm.uid AS uid, m.size AS size, m.message_id AS message_id, m.gm_msgid AS gm_msgid,
+                            0 AS acted_on
+                     FROM mailbox_message mm JOIN message m ON m.id = mm.message_id
+                     WHERE mm.mailbox_id = ?1 AND mm.uid > 0
+                     UNION ALL
+                     SELECT a.uid, m.size, m.message_id, m.gm_msgid, 1
+                     FROM action a JOIN message m ON m.id = a.message_id
+                     WHERE a.mailbox_id = ?1 AND a.state = 'pending' AND a.uid > 0)
+                 GROUP BY uid ORDER BY uid",
+            )?;
+            let rows = stmt
+                .query_map([mailbox.0], |row| {
+                    Ok(CopyIdentity {
+                        uid: row.get(0)?,
+                        size: row.get::<_, i64>(1)? as u64,
+                        message_id: row.get(2)?,
+                        gmail_id: row.get::<_, Option<i64>>(3)?.map(|id| id as u64),
+                        acted_on: row.get(4)?,
+                    })
+                })?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            Ok(rows)
+        })
+    }
+
     /// Find a stored message by Gmail's id.
     ///
     /// Inputs: the account and the `X-GM-MSGID`. Returns the message id, or
@@ -281,9 +318,11 @@ impl Store {
     ///
     /// Input: the most files to convert in this call. Safe to run while the
     /// store is in use and to interrupt; see [`crate::blobs::BlobStore::compress_plain`].
+    /// Each converted file is deleted again, under the write lock, when no
+    /// row uses it (its message was purged while it was being converted).
     /// Returns how many were converted and whether more may remain.
     pub fn compress_stored_messages(&self, limit: usize) -> Result<crate::CompressionPass> {
-        self.blobs.compress_plain(limit)
+        self.blobs.compress_plain(limit, &|hash| self.remove_blob_if_unused(hash))
     }
 
     /// Delete every message of an account that no longer has a copy in any

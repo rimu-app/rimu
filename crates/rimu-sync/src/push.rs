@@ -10,8 +10,9 @@ use tokio::sync::Notify;
 use crate::connect::{connect_tls, login_with, ImapServer};
 use crate::credential::{with_credential, CredentialSource};
 use crate::error::{Result, SyncError};
+use crate::run::account_fence;
 use crate::sync::SyncReport;
-use crate::watch::watch_mailbox;
+use crate::watch::watch_fenced;
 
 /// First wait before reconnecting after a failure.
 const FIRST_RETRY: Duration = Duration::from_secs(5);
@@ -86,6 +87,9 @@ pub async fn push_inbox(
         // Signalled when this connection's first inbox sync is done.
         let came_up = Notify::new();
         let attempt = async {
+            // Taken first, so a removed account whose id was given out again
+            // is not watched under the new one.
+            let fence = account_fence(&core, &account)?;
             let (host, port) =
                 account.imap.clone().ok_or_else(|| SyncError::Protocol("no IMAP server configured".into()))?;
             let server = ImapServer { host, port };
@@ -107,7 +111,7 @@ pub async fn push_inbox(
                 }
                 on_event(PushEvent::Synced(report.clone()));
             };
-            let session = watch_mailbox(&core, account.id, "INBOX", session, on_sync, &refresh, &stop).await?;
+            let session = watch_fenced(&core, &fence, "INBOX", session, on_sync, &refresh, &stop).await?;
             let mut session = session;
             // A failed LOGOUT loses nothing.
             let _ = session.logout().await;

@@ -160,3 +160,58 @@ fn a_search_does_not_embed_the_query_while_there_are_no_vectors() {
     index.search_with(&parse_query("report"), None, Some((&embedder, &*guard)), &opts).unwrap();
     assert_eq!(embedder.queries.load(Ordering::SeqCst), 1, "with vectors the query is embedded");
 }
+
+/// A hash embedder that, on its first call, removes a message from the index
+/// the way a purge does (deleted and committed), as if it was purged while
+/// the step embedded it.
+struct PurgingEmbedder<'a> {
+    /// The embedder doing the work.
+    inner: HashEmbedder,
+    /// The index the message is removed from.
+    index: &'a SearchIndex,
+    /// The message to remove.
+    purged: DocId,
+    /// Whether it was removed already.
+    done: AtomicBool,
+}
+
+impl Embedder for PurgingEmbedder<'_> {
+    /// The inner dimension.
+    fn dim(&self) -> usize {
+        self.inner.dim()
+    }
+
+    /// Removes the message on the first call, then forwards.
+    fn embed_passages(&self, texts: &[String]) -> anyhow::Result<Vec<Vec<f32>>> {
+        if !self.done.swap(true, Ordering::SeqCst) {
+            self.index.delete(self.purged)?;
+            self.index.commit()?;
+        }
+        self.inner.embed_passages(texts)
+    }
+
+    /// Forwards to the inner embedder.
+    fn embed_query(&self, query: &str) -> anyhow::Result<Vec<f32>> {
+        self.inner.embed_query(query)
+    }
+
+    /// The inner model id.
+    fn model_id(&self) -> &str {
+        self.inner.model_id()
+    }
+}
+
+/// A message purged while its step embedded it gets no vector: the step
+/// writes only vectors of messages still in the index.
+#[test]
+fn a_message_purged_during_its_step_gets_no_vector() {
+    let (tmp, index) = index_of(&five());
+    let embedder =
+        PurgingEmbedder { inner: HashEmbedder::new(64), index: &index, purged: 5, done: AtomicBool::new(false) };
+    let store = vectors(&tmp);
+    let step = embed_step(&index, &embedder, &store, 2, &|| false).unwrap();
+    assert_eq!(step, EmbedStep { embedded: 1, remaining: 3, indexed: 5 });
+    let store = store.lock().unwrap();
+    assert!(!store.contains(5), "the purged message has no vector");
+    assert!(store.contains(4));
+}

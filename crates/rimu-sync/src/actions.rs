@@ -3,12 +3,13 @@
 use async_imap::imap_proto::rfc4315::UidSetMember;
 use async_imap::imap_proto::{Response, ResponseCode, Status};
 use async_imap::Session;
-use futures_util::TryStreamExt;
 use rimu_core::Core;
-use rimu_store::{AccountId, Action, ActionKind, Flags, MailboxId};
+use rimu_store::{AccountId, Action, ActionKind, Fenced, Flags, MailboxId, PassFence, StoreError, Superseded, ToSend};
 
+use crate::commands;
 use crate::connect::ImapStream;
 use crate::error::{Result, SyncError};
+use crate::sync::account_removed;
 use crate::timeout::{self, within};
 
 /// What one replay of the queue did.
@@ -30,6 +31,10 @@ enum Sent {
     Rejected(String),
     /// Not sent, for this reason, and left queued for a later flush.
     Held(&'static str),
+    /// Not sent: no longer queued since the flush read it (undone, or
+    /// dropped with the copies of its mailbox when another pass found it
+    /// renumbered).
+    Gone,
 }
 
 /// The destination of a copy or move as `COPYUID` names it.
@@ -67,16 +72,41 @@ fn flush_lock(account: AccountId) -> std::sync::Arc<tokio::sync::Mutex<()>> {
 /// copy was downloaded, without any command being sent for it. One whose
 /// mailbox has no UIDVALIDITY stored stays queued, unsent (see [`send`]).
 /// A destination UID from `COPYUID` is recorded only under the UIDVALIDITY
-/// stored for that mailbox ([`uid_to_keep`]). A connection failure
-/// leaves the action queued and ends the flush with that error.
-/// The due actions are read after the account's flush lock is taken.
-/// Returns how many actions were applied and rejected.
+/// stored for that mailbox, checked in the transaction that records it
+/// ([`rimu_store::Store::complete_copied_action`]). A connection failure
+/// (also a STORE, EXPUNGE or SELECT answer cut off by a closed connection,
+/// see [`send`]) leaves the action queued and ends the flush with that
+/// error; a server that refuses `CAPABILITY` is sent actions without the
+/// extensions (MOVE, UIDPLUS, Gmail labels).
+/// The due actions are read after the account's flush lock is taken, and
+/// the account is the one with this id when the flush starts (see
+/// [`flush_fenced`]). Returns how many actions were applied and rejected.
 pub async fn flush_actions<S: ImapStream>(
     core: &Core,
     account: AccountId,
     session: &mut Session<S>,
     now: i64,
 ) -> Result<FlushReport> {
+    let fence = blocking(|| core.store().fence_account(account, None))?;
+    flush_fenced(core, &fence, session, now).await
+}
+
+/// [`flush_actions`] for the account of a pass's fence.
+///
+/// Inputs: the fence the pass took on its account
+/// ([`rimu_store::Store::fence_account`]), the session and the current time.
+/// Each action is read again right before it is sent, and nothing is sent
+/// for one no longer queued; nor, once the account was removed after the
+/// fence was taken (its ids may name another account's rows by then), for
+/// any: the flush ends with [`StoreError::NotFound`]. What the server did is
+/// recorded under the fence. Returns as [`flush_actions`].
+pub(crate) async fn flush_fenced<S: ImapStream>(
+    core: &Core,
+    fence: &PassFence,
+    session: &mut Session<S>,
+    now: i64,
+) -> Result<FlushReport> {
+    let account = fence.account();
     // One flush per account at a time: a sync round and a delivery pass may overlap.
     let lock = flush_lock(account);
     let _flushing = lock.lock().await;
@@ -85,40 +115,51 @@ pub async fn flush_actions<S: ImapStream>(
     if actions.is_empty() {
         return Ok(report);
     }
-    let capabilities = within("asking for capabilities", timeout::COMMAND, session.capabilities()).await?;
+    let asking = within("asking for capabilities", timeout::COMMAND, commands::capabilities(session)).await;
+    let capabilities = commands::refusal(asking)?.unwrap_or_else(|reason| {
+        // Without the list, nothing optional is used and labels are not removed.
+        tracing::warn!(reason, "the server refused CAPABILITY; sending actions without extensions");
+        std::collections::HashSet::new()
+    });
     let server = Server {
-        can_move: capabilities.has_str("MOVE"),
-        has_uidplus: capabilities.has_str("UIDPLUS"),
-        is_gmail: capabilities.has_str("X-GM-EXT-1"),
+        can_move: capabilities.contains("MOVE"),
+        has_uidplus: capabilities.contains("UIDPLUS"),
+        is_gmail: capabilities.contains("X-GM-EXT-1"),
     };
-    let mut selected: Option<(MailboxId, Option<u32>)> = None;
+    let mut selected: Option<(MailboxId, u32)> = None;
 
     for action in actions {
         let started = std::time::Instant::now();
-        let outcome =
-            within("sending a queued action", timeout::COMMAND, send(core, &action, session, &mut selected, server))
-                .await;
+        let outcome = within(
+            "sending a queued action",
+            timeout::COMMAND,
+            send(core, fence, &action, session, &mut selected, server),
+        )
+        .await;
         tracing::debug!(action = action.id.0, kind = ?action.kind, elapsed = ?started.elapsed(), "action sent");
         match outcome {
             Ok(Sent::Applied(copied)) => {
-                let new_uid = match copied {
-                    Some(copied) => uid_to_keep(core, &action, copied)?,
-                    None => None,
-                };
-                tracing::debug!(action = action.id.0, ?copied, ?new_uid, "action applied");
-                blocking(|| core.store().complete_action(action.id, new_uid))?;
+                let recorded = under_fence(core, fence, || match copied {
+                    Some(copied) => core.store().complete_copied_action(action.id, copied.uidvalidity, copied.uid),
+                    None => core.store().complete_action(action.id, None).map(|()| None),
+                })?;
+                tracing::debug!(action = action.id.0, ?copied, ?recorded, "action applied");
                 report.applied += 1;
             }
             Ok(Sent::Rejected(reason)) => {
                 tracing::warn!(action = action.id.0, reason, "server refused an action; rolling it back");
-                blocking(|| core.store().reject_action(action.id))?;
+                under_fence(core, fence, || core.store().reject_action(action.id).map(Some))?;
                 report.rejected += 1;
             }
             Ok(Sent::Held(reason)) => {
                 tracing::info!(action = action.id.0, reason, "action not sent yet");
             }
+            Ok(Sent::Gone) => {
+                tracing::debug!(action = action.id.0, "action no longer queued; not sent");
+            }
             Err(e) => {
-                blocking(|| core.store().retry_action_later(action.id, &e.to_string()))?;
+                // Superseded or not, the error that ended the flush is the one to report.
+                blocking(|| core.store().fenced(fence, || core.store().retry_action_later(action.id, &e.to_string())))?;
                 return Err(e);
             }
         }
@@ -126,23 +167,32 @@ pub async fn flush_actions<S: ImapStream>(
     Ok(report)
 }
 
-/// The destination UID of an applied copy or move to record, if it can be trusted.
+/// Record what the server did with an action, under the flush's fence.
 ///
-/// Inputs: the core, the applied action and what `COPYUID` said. The UID is
-/// kept only under the UIDVALIDITY stored for the destination, recorded now
-/// when none was and the destination holds no copy with a server UID yet
-/// ([`rimu_store::Store::begin_mailbox_generation`]). Otherwise (the server
-/// renumbered the destination since it was downloaded, or its numbering is
-/// unknown) the placeholder is dropped and the next sync of the destination
-/// finds the copy. Returns the UID to record, or `None`.
-fn uid_to_keep(core: &Core, action: &Action, copied: CopiedUid) -> Result<Option<u32>> {
-    let dest = match action.kind {
-        ActionKind::Move { dest } | ActionKind::AddLabel { label: dest } => dest,
-        // Neither copies a message, so neither gets a `COPYUID`.
-        ActionKind::SetFlags { .. } | ActionKind::RemoveLabel => return Ok(None),
-    };
-    let same = blocking(|| core.store().begin_mailbox_generation(dest, copied.uidvalidity, false))?;
-    Ok(same.then_some(copied.uid))
+/// Inputs: the core, the fence and the store write. The action may have
+/// left the queue since it was sent (dropped with its mailbox's copies by
+/// another pass that found the mailbox renumbered): its local change is
+/// already undone then, and nothing is left to record. Returns the write's
+/// result (`None` also for an action no longer queued), or
+/// [`StoreError::NotFound`] for the account when it was removed since the
+/// fence was taken.
+fn under_fence<T>(
+    core: &Core,
+    fence: &PassFence,
+    write: impl FnOnce() -> rimu_store::Result<Option<T>>,
+) -> Result<Option<T>> {
+    match blocking(|| core.store().fenced(fence, write)) {
+        Ok(Fenced::Done(recorded)) => Ok(recorded),
+        Ok(Fenced::Superseded(Superseded::AccountRemoved | Superseded::MailboxChanged)) => Err(account_removed()),
+        Err(StoreError::NotFound(_)) => Ok(None),
+        Err(
+            e @ (StoreError::Sqlite(_)
+            | StoreError::Io { .. }
+            | StoreError::SchemaTooNew { .. }
+            | StoreError::MovePending
+            | StoreError::Corrupt(_)),
+        ) => Err(e.into()),
+    }
 }
 
 /// What the server can do, as far as sending actions cares.
@@ -158,58 +208,70 @@ struct Server {
 
 /// Send one action.
 ///
-/// Inputs: the core, the action, the session, the mailbox currently selected
-/// read-write with the UIDVALIDITY the server reported for it (updated
-/// here), and what the server can do. Before any command for the action,
-/// the UIDVALIDITY of the mailbox actually selected (for a removed Gmail
-/// label, the one holding the other copy) is compared with the one stored
-/// when its copies were downloaded: a different one means the stored UID
-/// may now name another message, so the action is refused unsent. Sync
-/// stores the UIDVALIDITY before the first copy of a download (also one
-/// that does not finish), so the action is sent during an unfinished first
-/// download when the server still has that numbering. None stored while the
-/// server reports one means the copy was stored by an earlier version of
-/// the app, which kept it only at the end of a download, during one that
-/// did not finish: its numbering is unknown, so the action is held, unsent
-/// and queued, until the next sync of the mailbox has checked the copies
-/// and stored the UIDVALIDITY (or dropped them with their actions). A
-/// server that reports none gives nothing to compare, and the action is sent.
-/// Returns whether the server applied or refused it, or that it is held;
+/// Inputs: the core, the flush's fence on the account, the action as the
+/// flush read it, the session, the mailbox currently selected read-write
+/// with the UIDVALIDITY the server reported for it (updated here), and what
+/// the server can do. The action is read again first, with everything the
+/// command needs, in one snapshot ([`rimu_store::Store::action_to_send`]):
+/// one no longer queued is not sent. Before any command for the action, the
+/// account is checked to be the fence's still (no removal since: the rows
+/// just read were its own), and the UIDVALIDITY of the mailbox actually
+/// selected (for a removed Gmail label, the one holding the other copy) is
+/// compared with the one the UID belongs to: the one recorded with the
+/// action when it was queued (for an action queued before that was
+/// recorded, and for the other copy of a removed label, the one stored for
+/// the mailbox, read with the UID). A different one means the UID may now
+/// name another message, so the action is refused unsent; that holds also
+/// when another pass reset the mailbox under a new UIDVALIDITY after the
+/// action was read. Sync stores the UIDVALIDITY before the first copy of a
+/// download (also one that does not finish), so the action is sent during
+/// an unfinished first download when the server still has that numbering.
+/// None known while the server reports one means the copy was stored by an
+/// earlier version of the app, which kept it only at the end of a download,
+/// during one that did not finish: its numbering is unknown, so the action
+/// is held, unsent and queued, until the next sync of the mailbox has
+/// checked the copies against the server and stored the UIDVALIDITY (or
+/// dropped them with their actions). A SELECT answer without a UIDVALIDITY
+/// (which async-imap also gives for a connection that closed during SELECT)
+/// is a protocol error, as for EXAMINE in the sync, never a renumbering.
+/// Each command's tagged answer is read: a STORE or EXPUNGE refused with NO
+/// or BAD rejects the action, a closed connection is an error. Returns
+/// whether the server applied or refused it, or that it is held or gone;
+/// an account removed since the fence is [`StoreError::NotFound`], and
 /// other errors mean the connection is unusable.
 async fn send<S: ImapStream>(
     core: &Core,
+    fence: &PassFence,
     action: &Action,
     session: &mut Session<S>,
-    selected: &mut Option<(MailboxId, Option<u32>)>,
+    selected: &mut Option<(MailboxId, u32)>,
     server: Server,
 ) -> Result<Sent> {
+    if action.kind == ActionKind::RemoveLabel && !server.is_gmail {
+        return Ok(Sent::Rejected("only Gmail has labels to remove".into()));
+    }
     // The copy the command is sent for: the one acted on, except that Gmail
     // takes a label off only through a copy in another mailbox (a mailbox's
     // own label is not among the labels of the messages seen in it, so a
     // STORE there answers OK and changes nothing).
-    let (mailbox, uid) = match action.kind {
-        ActionKind::SetFlags { .. } | ActionKind::Move { .. } | ActionKind::AddLabel { .. } => {
-            (action.mailbox, action.uid)
-        }
-        ActionKind::RemoveLabel => {
-            if !server.is_gmail {
-                return Ok(Sent::Rejected("only Gmail has labels to remove".into()));
-            }
-            match blocking(|| core.store().copy_elsewhere(action.doc_id, action.mailbox))? {
-                Some(copy) => copy,
-                None => {
-                    return Ok(Sent::Rejected("the message is in no other mailbox to reach its labels from".into()))
-                }
-            }
+    let target = match blocking(|| core.store().action_to_send(action))? {
+        ToSend::Ready(target) => target,
+        ToSend::NotQueued => return Ok(Sent::Gone),
+        ToSend::NoOtherCopy => {
+            return Ok(Sent::Rejected("the message is in no other mailbox to reach its labels from".into()))
         }
     };
-    let stored = blocking(|| core.store().mailbox(mailbox))?;
+    let (mailbox, uid) = (target.mailbox, target.uid);
     let server_validity = match *selected {
         Some((open, validity)) if open == mailbox => validity,
         Some(_) | None => {
             *selected = None;
-            let validity = match session.select(&stored.name).await {
-                Ok(opened) => opened.uid_validity,
+            let validity = match session.select(&target.mailbox_name).await {
+                Ok(opened) => opened.uid_validity.ok_or_else(|| {
+                    // Every server gives it; a connection that closed during
+                    // SELECT reads as an answer without it.
+                    SyncError::Protocol(format!("no UIDVALIDITY for the mailbox {}", target.mailbox_name))
+                })?,
                 Err(async_imap::error::Error::No(reason) | async_imap::error::Error::Bad(reason)) => {
                     return Ok(Sent::Rejected(reason))
                 }
@@ -221,12 +283,16 @@ async fn send<S: ImapStream>(
             validity
         }
     };
-    match (stored.uidvalidity, server_validity) {
-        (Some(downloaded_under), now) if now != Some(downloaded_under) => {
+    if let Some(reason) = core.store().fence_broken(fence) {
+        tracing::info!(action = action.id.0, ?reason, "the account was removed; not sending its actions");
+        return Err(account_removed());
+    }
+    match target.uidvalidity {
+        Some(downloaded_under) if downloaded_under != server_validity => {
             return Ok(Sent::Rejected(RENUMBERED.into()));
         }
-        (None, Some(_)) => return Ok(Sent::Held(NUMBERING_UNKNOWN)),
-        (Some(_), _) | (None, None) => {}
+        Some(_) => {}
+        None => return Ok(Sent::Held(NUMBERING_UNKNOWN)),
     }
     match action.kind {
         ActionKind::SetFlags { add, remove } => {
@@ -241,8 +307,8 @@ async fn send<S: ImapStream>(
             }
             Ok(Sent::Applied(None))
         }
-        ActionKind::Move { dest } => {
-            let dest_name = quote(&blocking(|| core.store().mailbox(dest))?.name);
+        ActionKind::Move { .. } => {
+            let dest_name = quote(&other_name(&target)?);
             if server.can_move {
                 return copy_command(session, format!("UID MOVE {uid} {dest_name}")).await;
             }
@@ -254,17 +320,17 @@ async fn send<S: ImapStream>(
                     return Ok(Sent::Rejected(reason));
                 }
                 if server.has_uidplus {
-                    let expunged = async { session.uid_expunge(uid.to_string()).await?.try_collect::<Vec<_>>().await };
-                    if let Some(reason) = refusal(expunged.await.map(|_| ()))? {
+                    let expunged = session.run_command_and_check_ok(format!("UID EXPUNGE {uid}")).await;
+                    if let Some(reason) = refusal(expunged)? {
                         return Ok(Sent::Rejected(reason));
                     }
                 }
             }
             Ok(copied)
         }
-        ActionKind::AddLabel { label } => {
+        ActionKind::AddLabel { .. } => {
             // On Gmail a copy into a label's mailbox gives the message that label.
-            let label_name = quote(&blocking(|| core.store().mailbox(label))?.name);
+            let label_name = quote(&other_name(&target)?);
             copy_command(session, format!("UID COPY {uid} {label_name}")).await
         }
         ActionKind::RemoveLabel => {
@@ -272,14 +338,22 @@ async fn send<S: ImapStream>(
             // mailbox and leaves its other labels (and All Mail) alone.
             // Marking the copy there deleted instead could delete the message
             // for good, depending on the account's settings.
-            let name = blocking(|| core.store().mailbox(action.mailbox))?.name;
-            let query = format!("-X-GM-LABELS ({})", gmail_label(&name));
+            let query = format!("-X-GM-LABELS ({})", gmail_label(&other_name(&target)?));
             match refusal(store(session, uid, &query).await)? {
                 Some(reason) => Ok(Sent::Rejected(reason)),
                 None => Ok(Sent::Applied(None)),
             }
         }
     }
+}
+
+/// The name of an action's other mailbox (destination or label).
+///
+/// Input: where the action is sent. Returns the name, or
+/// [`StoreError::NotFound`] when the store gave none (a move or label
+/// action always has one).
+fn other_name(target: &rimu_store::ActionTarget) -> Result<String> {
+    Ok(target.other_name.clone().ok_or(StoreError::NotFound("destination mailbox"))?)
 }
 
 /// The `X-GM-LABELS` name of a Gmail mailbox.
@@ -295,11 +369,15 @@ fn gmail_label(mailbox: &str) -> String {
     }
 }
 
-/// Run `UID STORE` and drain its responses.
+/// Run `UID STORE` and read its answer to the tagged line.
 ///
-/// Inputs: the session, the UID and the STORE query. Returns the IMAP result.
+/// Inputs: the session, the UID and the STORE query (a `.SILENT` one, or
+/// Gmail's `-X-GM-LABELS`; the untagged FETCH responses are not read).
+/// Returns `Ok` only once the server answered OK; a NO or BAD answer is
+/// `Error::No` or `Bad`, and a connection that closes first is
+/// `ConnectionLost` (async-imap's own `uid_store` takes both for success).
 async fn store<S: ImapStream>(session: &mut Session<S>, uid: u32, query: &str) -> async_imap::error::Result<()> {
-    session.uid_store(uid.to_string(), query).await?.try_collect::<Vec<_>>().await.map(|_| ())
+    session.run_command_and_check_ok(format!("UID STORE {uid} {query}")).await
 }
 
 /// Split an IMAP result into "refused by the server" and real failures.

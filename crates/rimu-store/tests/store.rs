@@ -2,8 +2,8 @@
 
 use rimu_model::{Address, ParsedAttachment, ParsedMessage};
 use rimu_store::{
-    DraftAttachment, DraftContent, Flags, Location, MailboxId, MailboxRole, NewOutgoing, Scope, Store, StoreError,
-    SyncCursor,
+    DraftAttachment, DraftContent, Fenced, Flags, Location, MailboxId, MailboxRole, NewOutgoing, Scope, Store,
+    StoreError, Superseded, SyncCursor,
 };
 
 /// Build a parsed message with the given ids, subject and date.
@@ -633,4 +633,86 @@ fn a_sync_of_a_removed_account_stores_nothing() {
     assert!(matches!(late, Err(StoreError::NotFound(_))), "{late:?}");
     assert!(store.upsert_mailbox(me, "Archive", None).is_err());
     assert_eq!(walk(dir.path().join("messages").as_path()), 0, "the file written for it is gone again");
+}
+
+#[test]
+fn a_fenced_write_stores_nothing_once_another_pass_changed_the_mailboxs_uidvalidity() {
+    let (_dir, store, inbox, _) = fixture();
+    let account = store.accounts().unwrap()[0].id;
+    store.begin_mailbox_generation(inbox, 1, false).unwrap();
+    let pass = store.fence_account(account, Some("me@example.com")).unwrap();
+    let Fenced::Done((fence, row)) = store.fence_mailbox(&pass, inbox, "INBOX").unwrap() else { panic!("taken") };
+    assert_eq!((fence.uidvalidity(), row.uidvalidity), (Some(1), Some(1)));
+    let stored = store.fenced(&fence, || store.ingest(&at(inbox, 1), b"1", &parsed("a@x", &[], "A", 1))).unwrap();
+    assert!(matches!(stored, Fenced::Done(_)));
+
+    // Another pass resets the mailbox and stores UIDVALIDITY 2.
+    store.reset_mailbox(inbox).unwrap();
+    store.begin_mailbox_generation(inbox, 2, false).unwrap();
+    let late = store.fenced(&fence, || store.ingest(&at(inbox, 2), b"2", &parsed("b@x", &[], "B", 2))).unwrap();
+    assert_eq!(late, Fenced::Superseded(Superseded::MailboxChanged));
+    let cursor = SyncCursor { uidvalidity: Some(1), uidnext: Some(3), highestmodseq: None };
+    let late = store.fenced(&fence, || store.set_sync_cursor(inbox, cursor)).unwrap();
+    assert_eq!(late, Fenced::Superseded(Superseded::MailboxChanged));
+    assert!(store.mailbox_copies(inbox).unwrap().is_empty());
+    assert_eq!(store.mailbox(inbox).unwrap().uidvalidity, Some(2));
+
+    // The pass that reset it goes on under its own fence; outside any fence nothing is checked.
+    let current = fence.with_uidvalidity(Some(2));
+    let renewed = SyncCursor { uidvalidity: Some(2), ..cursor };
+    assert!(matches!(store.fenced(&current, || store.set_sync_cursor(inbox, renewed)), Ok(Fenced::Done(()))));
+    assert_eq!(store.mailbox(inbox).unwrap().uidnext, Some(3));
+    assert!(store.set_flags(inbox, 1, Flags::SEEN, None).is_ok());
+}
+
+#[test]
+fn a_fence_taken_before_an_account_was_removed_holds_for_no_account_given_its_ids() {
+    let (_dir, store, _, archive) = fixture();
+    let account = store.accounts().unwrap()[0].id;
+    let pass = store.fence_account(account, None).unwrap();
+    let Fenced::Done((fence, _)) = store.fence_mailbox(&pass, archive, "Archive").unwrap() else { panic!("taken") };
+    assert!(matches!(store.fence_account(account, Some("someone@example.com")), Err(StoreError::NotFound(_))));
+
+    store.remove_account(account).unwrap();
+    let newer = store.add_account("other@example.com", "Other").unwrap();
+    assert_eq!(newer, account, "SQLite gives the id out again");
+    assert_eq!(store.upsert_mailbox(newer, "INBOX", None).unwrap().0, 1);
+    assert_eq!(store.upsert_mailbox(newer, "Archive", None).unwrap(), archive);
+
+    assert_eq!(store.fence_broken(&pass), Some(Superseded::AccountRemoved));
+    let late = store.fenced(&fence, || store.ingest(&at(archive, 1), b"1", &parsed("a@x", &[], "A", 1))).unwrap();
+    assert_eq!(late, Fenced::Superseded(Superseded::AccountRemoved));
+    let late = store.fenced(&pass, || store.upsert_mailbox(newer, "Old folder", None)).unwrap();
+    assert_eq!(late, Fenced::Superseded(Superseded::AccountRemoved));
+    assert!(store.mailbox_copies(archive).unwrap().is_empty());
+    assert_eq!(store.mailboxes(newer).unwrap().len(), 2);
+    assert!(matches!(
+        store.fence_mailbox(&pass, archive, "Archive").unwrap(),
+        Fenced::Superseded(Superseded::AccountRemoved)
+    ));
+
+    // A pass of the new account is not held back by the old removal.
+    let fresh = store.fence_account(newer, Some("other@example.com")).unwrap();
+    assert_eq!(store.fence_broken(&fresh), None);
+    let Fenced::Done((fence, _)) = store.fence_mailbox(&fresh, archive, "Archive").unwrap() else { panic!("taken") };
+    assert!(matches!(
+        store.fenced(&fence, || store.ingest(&at(archive, 1), b"1", &parsed("a@x", &[], "A", 1))),
+        Ok(Fenced::Done(_))
+    ));
+}
+
+#[test]
+fn a_fence_on_a_retired_mailbox_does_not_hold_for_a_new_one_with_its_id() {
+    let (_dir, store, inbox, archive) = fixture();
+    let account = store.accounts().unwrap()[0].id;
+    let pass = store.fence_account(account, None).unwrap();
+    let Fenced::Done((fence, _)) = store.fence_mailbox(&pass, archive, "Archive").unwrap() else { panic!("taken") };
+    assert_eq!(store.retire_mailboxes(&[archive]).unwrap(), [archive]);
+    let renamed = store.upsert_mailbox(account, "Archive", None).unwrap();
+    assert_eq!(renamed, archive, "the id is given out again");
+    let late = store.fenced(&fence, || store.ingest(&at(archive, 1), b"1", &parsed("a@x", &[], "A", 1))).unwrap();
+    assert_eq!(late, Fenced::Superseded(Superseded::MailboxChanged));
+    // The account itself is untouched: account-wide writes of the pass go on.
+    assert!(matches!(store.fenced(&pass, || store.upsert_mailbox(account, "Other", None)), Ok(Fenced::Done(_))));
+    assert!(matches!(store.fence_mailbox(&pass, inbox, "INBOX").unwrap(), Fenced::Done(_)));
 }

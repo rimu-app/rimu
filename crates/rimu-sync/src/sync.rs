@@ -7,13 +7,16 @@
 use std::collections::{HashMap, HashSet};
 
 use async_imap::imap_proto::{MailboxDatum, MailboxListData, Response, Status};
-use async_imap::types::{Fetch, Flag};
+use async_imap::types::Flag;
 use async_imap::Session;
-use futures_util::TryStreamExt;
 use rimu_core::{Core, RulesReport};
-use rimu_store::{AccountId, Arrival, Flags, Location, Mailbox, MailboxId, MailboxRole, SyncCursor};
+use rimu_store::{
+    AccountId, Arrival, Fenced, Flags, Location, Mailbox, MailboxId, MailboxRole, PassFence, StoreError, Superseded,
+    SyncCursor,
+};
 
-use crate::actions::flush_actions;
+use crate::actions::flush_fenced;
+use crate::commands::{self, refusal, Fetched};
 use crate::connect::ImapStream;
 use crate::drafts::sync_drafts_to;
 use crate::error::{Result, SyncError};
@@ -161,16 +164,37 @@ fn sync_rank(role: Option<MailboxRole>) -> u8 {
 /// Like [`sync_account`], with a callback that is called after every batch
 /// of downloaded messages and after every mailbox. The inbox is synced first
 /// and each mailbox newest first, so the caller can index and show mail
-/// while the pass is still running.
+/// while the pass is still running. The pass is for the account that has
+/// this id when it starts (see [`sync_fenced`]).
 pub async fn sync_account_with<S: ImapStream>(
     core: &Core,
     account: AccountId,
     session: &mut Session<S>,
     on_progress: &(dyn Fn(&SyncProgress) + Send + Sync),
 ) -> Result<SyncReport> {
+    let fence = blocking(|| core.store().fence_account(account, None))?;
+    sync_fenced(core, &fence, session, on_progress).await
+}
+
+/// [`sync_account_with`] for the account of a fence.
+///
+/// Inputs: the fence taken on the account before the pass read anything of
+/// it ([`rimu_store::Store::fence_account`]), the session and the progress
+/// callback. Every store write of the pass is checked against the fence
+/// (each mailbox's download against a fence of its own, see
+/// [`sync_mailbox`]): once the account was removed (and its ids possibly
+/// given to a new account) the pass stores nothing more and ends with
+/// [`StoreError::NotFound`]. Returns as [`sync_account_with`].
+pub(crate) async fn sync_fenced<S: ImapStream>(
+    core: &Core,
+    fence: &PassFence,
+    session: &mut Session<S>,
+    on_progress: &(dyn Fn(&SyncProgress) + Send + Sync),
+) -> Result<SyncReport> {
+    let account = fence.account();
     let mut report = SyncReport::default();
     // Local changes go up first, so the download below sees their result.
-    let flushed = flush_actions(core, account, session, unix_now()).await?;
+    let flushed = flush_fenced(core, fence, session, unix_now()).await?;
     report.actions_applied = flushed.applied;
     report.actions_rejected = flushed.rejected;
     // Read before LIST is sent: a folder the app creates meanwhile (its row
@@ -194,7 +218,7 @@ pub async fn sync_account_with<S: ImapStream>(
     // synced, so this pass's rules already see their folder gone and the
     // purge at the end takes the messages that were only there.
     let gone = gone_from_listing(&known, &listed);
-    let retired = blocking(|| core.store().retire_mailboxes(&gone))?;
+    let retired = account_write(core, fence, || core.store().retire_mailboxes(&gone))?;
     for id in &retired {
         let name = known.iter().find(|m| m.id == *id).map_or("", |m| m.name.as_str());
         tracing::info!(mailbox = name, "mailbox no longer on the server, removed");
@@ -206,10 +230,15 @@ pub async fn sync_account_with<S: ImapStream>(
     let listed_drafts = listed.iter().find(|(_, role)| *role == Some(MailboxRole::Drafts)).map(|(name, _)| *name);
     let mut selectable = Vec::new();
     for (name, role) in listed {
-        let mailbox = blocking(|| core.store().upsert_mailbox(account, name, role))?;
+        let mailbox = account_write(core, fence, || core.store().upsert_mailbox(account, name, role))?;
         selectable.push((sync_rank(role), mailbox, name));
     }
     selectable.sort_by_key(|(rank, mailbox, _)| (*rank, mailbox.0));
+    // Sent mail and drafts are read by account id and go to this server:
+    // not once the id may be another account's.
+    if core.store().fence_broken(fence).is_some() {
+        return Err(account_removed());
+    }
     report.sent_copies = file_sent_mail(core, account, session, listed_sent).await?;
     let drafts = sync_drafts_to(core, account, session, listed_drafts).await?;
     report.drafts_uploaded = drafts.uploaded;
@@ -245,13 +274,13 @@ pub async fn sync_account_with<S: ImapStream>(
     for (_, mailbox, name) in selectable {
         let started = std::time::Instant::now();
         let ran_before = report.rules.applied();
-        sync_mailbox(core, mailbox, name, gmail, session, &mut report, &mut tracker).await?;
+        sync_mailbox(core, fence, mailbox, name, gmail, session, &mut report, &mut tracker).await?;
         if role_of(mailbox) == Some(MailboxRole::Inbox) {
-            blocking(|| core.store().settle_fresh_arrivals(account, stored_before))?;
+            account_write(core, fence, || core.store().settle_fresh_arrivals(account, stored_before))?;
             if report.rules.applied() > ran_before {
                 // What the rules queued goes up now, so the server (and the
                 // other mailboxes of this pass) see the labels and moves.
-                let flushed = flush_actions(core, account, session, unix_now()).await?;
+                let flushed = flush_fenced(core, fence, session, unix_now()).await?;
                 report.actions_applied += flushed.applied;
                 report.actions_rejected += flushed.rejected;
             }
@@ -260,8 +289,69 @@ pub async fn sync_account_with<S: ImapStream>(
         tracing::debug!(mailbox = name, elapsed = ?started.elapsed(), "mailbox synced");
         report.mailboxes += 1;
     }
-    report.deleted_messages = blocking(|| core.purge_deleted(account))?.len();
+    report.deleted_messages = account_write(core, fence, || core.purge_deleted(account))?.len();
     Ok(report)
+}
+
+/// The error that ends a pass whose account was removed while it ran.
+///
+/// Returns [`StoreError::NotFound`] for the account, as the store gives for
+/// any write to a removed account.
+pub(crate) fn account_removed() -> SyncError {
+    StoreError::NotFound("account").into()
+}
+
+/// Run account-wide store writes of a pass under its fence.
+///
+/// Inputs: the core, the pass's fence on its account and the writes (store
+/// or core calls). Returns their result, their own error, or
+/// [`account_removed`] when the account was removed since the fence was taken.
+fn account_write<T, E>(core: &Core, fence: &PassFence, write: impl FnOnce() -> std::result::Result<T, E>) -> Result<T>
+where
+    SyncError: From<E>,
+{
+    match blocking(|| core.store().fenced(fence, write))? {
+        Fenced::Done(value) => Ok(value),
+        Fenced::Superseded(Superseded::AccountRemoved | Superseded::MailboxChanged) => Err(account_removed()),
+    }
+}
+
+/// Run one store write of a mailbox's download under the mailbox's fence.
+///
+/// Inputs: the core, the mailbox's fence, its name (for the log) and the
+/// write. Returns `Some` with the write's result; `None` when another pass
+/// renumbered or retired the mailbox since the fence was taken, after which
+/// this pass leaves the mailbox alone; or an error (the account removed
+/// meanwhile is [`account_removed`]).
+fn mailbox_write<T, E>(
+    core: &Core,
+    fence: &PassFence,
+    name: &str,
+    write: impl FnOnce() -> std::result::Result<T, E>,
+) -> Result<Option<T>>
+where
+    SyncError: From<E>,
+{
+    match blocking(|| core.store().fenced(fence, write))? {
+        Fenced::Done(value) => Ok(Some(value)),
+        Fenced::Superseded(reason) => superseded(reason, name).map(|()| None),
+    }
+}
+
+/// What a pass does when a fence of its no longer holds.
+///
+/// Inputs: why, and the mailbox's name for the log. A mailbox another pass
+/// renumbered or retired is left to that pass: this one stops working on it
+/// and goes on with the next. A removed account ends the pass. Returns
+/// `Ok(())` to go on, or [`account_removed`].
+fn superseded(reason: Superseded, name: &str) -> Result<()> {
+    match reason {
+        Superseded::AccountRemoved => Err(account_removed()),
+        Superseded::MailboxChanged => {
+            tracing::info!(mailbox = name, "the mailbox changed under another sync; leaving it to that one");
+            Ok(())
+        }
+    }
 }
 
 /// List every mailbox of the account: `LIST "" "*"`, read to its end.
@@ -274,7 +364,7 @@ pub async fn sync_account_with<S: ImapStream>(
 /// mailbox's name as listed and what its attributes say ([`classify`]); a
 /// NO or BAD answer is [`async_imap::error::Error::No`] or `Bad`, and a
 /// connection that closes first is `ConnectionLost`.
-async fn list_mailboxes<S: ImapStream>(session: &mut Session<S>) -> Result<Vec<(String, Listing)>> {
+pub(crate) async fn list_mailboxes<S: ImapStream>(session: &mut Session<S>) -> Result<Vec<(String, Listing)>> {
     let tag = session.run_command("LIST \"\" \"*\"").await?;
     let mut names = Vec::new();
     loop {
@@ -349,15 +439,16 @@ fn gone_from_listing(known: &[Mailbox], listed: &[(&str, Option<MailboxRole>)]) 
 /// Upload sent messages that still need a copy in the Sent mailbox.
 ///
 /// Inputs: the core, the account, the session and the name of the mailbox
-/// this pass's LIST gave the Sent role, if any. That one is the target; a
-/// stored Sent mailbox only when the listing has none (one hidden from
-/// IMAP), never a stored one the server replaced, which stays in the store
-/// while its placeholder of sent mail waits for this copy. Servers such as
-/// Gmail file sent mail themselves and never have entries here. Without any
-/// Sent mailbox the entries are dropped, since the message itself has been
-/// delivered. An APPEND the server refuses (`NO`, `BAD`) leaves the entry
-/// waiting for the next pass and does not stop this one. Returns the number
-/// of copies uploaded.
+/// this pass's LIST gave the Sent role, if any. Only that one is a target:
+/// a stored Sent mailbox the listing does not name was replaced, deleted or
+/// hidden on the server (and stays in the store while its placeholder of
+/// sent mail waits), so the entries wait for a pass whose listing has a
+/// Sent mailbox. Servers such as Gmail file sent mail themselves and never
+/// have entries here. An account that never had a Sent mailbox drops the
+/// entries, since the message itself has been delivered. An APPEND the
+/// server refuses (`NO`, `BAD`, before or after the message went) leaves
+/// the entry waiting for the next pass and does not stop this one; a lost
+/// connection or a time limit does. Returns the number of copies uploaded.
 async fn file_sent_mail<S: ImapStream>(
     core: &Core,
     account: AccountId,
@@ -368,28 +459,24 @@ async fn file_sent_mail<S: ImapStream>(
     if waiting.is_empty() {
         return Ok(0);
     }
-    let sent: Option<String> = match listed_sent {
-        Some(name) => Some(name.to_string()),
-        None => blocking(|| core.store().mailboxes(account))?
-            .into_iter()
-            .find(|m| m.role == Some(MailboxRole::Sent))
-            .map(|m| m.name),
-    };
+    if listed_sent.is_none()
+        && blocking(|| core.store().mailboxes(account))?.iter().any(|m| m.role == Some(MailboxRole::Sent))
+    {
+        tracing::warn!("the server lists no Sent mailbox; sent messages wait for their copy");
+        return Ok(0);
+    }
     let mut copied = 0;
     for item in waiting {
-        if let Some(sent) = &sent {
+        if let Some(sent) = listed_sent {
             let raw = blocking(|| core.store().outgoing_raw(item.id))?;
             let appended =
-                within("copying a sent message", timeout::TRANSFER, session.append(sent, Some("(\\Seen)"), None, &raw))
+                within("copying a sent message", timeout::TRANSFER, commands::append(session, sent, "(\\Seen)", &raw))
                     .await;
-            match appended {
-                Ok(()) => copied += 1,
-                Err(SyncError::Imap(async_imap::error::Error::No(reason) | async_imap::error::Error::Bad(reason))) => {
-                    tracing::warn!(outbox = item.id.0, mailbox = sent, reason, "the server refused the sent copy");
-                    continue;
-                }
-                Err(e) => return Err(e),
+            if let Err(reason) = refusal(appended)? {
+                tracing::warn!(outbox = item.id.0, mailbox = sent, reason, "the server refused the sent copy");
+                continue;
             }
+            copied += 1;
         } else {
             tracing::warn!(outbox = item.id.0, "no Sent mailbox; the sent message is not kept on the server");
         }
@@ -401,14 +488,22 @@ async fn file_sent_mail<S: ImapStream>(
 /// Sync one mailbox: download new copies, drop vanished ones, refresh flags;
 /// for the Inbox, then run the account's rules on its new mail.
 ///
-/// Inputs: the core, the mailbox's store id and server name, whether the
-/// server is Gmail (see [`is_gmail`]), the session, the report to add to and
-/// the progress tracker. The rules step ([`Core::run_pending_rules`]) runs
-/// after every sync of the Inbox, also one that found nothing, so mail left
-/// waiting by a crash is picked up. Returns an error on any server or store
-/// failure; work done before the failure is kept.
+/// Inputs: the core, the pass's fence on its account, the mailbox's store
+/// id and server name, whether the server is Gmail (see [`is_gmail`]), the
+/// session, the report to add to and the progress tracker. The mailbox's
+/// row is read with a fence of its own ([`rimu_store::Store::fence_mailbox`]),
+/// which every write of the download is checked against: a mailbox that
+/// another pass renumbered or retired meanwhile is left to that pass. The
+/// rules step ([`Core::run_pending_rules`]) runs after every sync of the
+/// Inbox, also one that found nothing, so mail left waiting by a crash is
+/// picked up. Returns an error on a lost connection, a time limit or a store
+/// failure (a search or fetch the server refuses is logged instead, see
+/// [`download_mailbox`]), and [`account_removed`] once the account was
+/// removed; work done before the failure is kept.
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn sync_mailbox<S: ImapStream>(
     core: &Core,
+    fence: &PassFence,
     mailbox: MailboxId,
     name: &str,
     gmail: bool,
@@ -416,10 +511,13 @@ pub(crate) async fn sync_mailbox<S: ImapStream>(
     report: &mut SyncReport,
     tracker: &mut Tracker<'_>,
 ) -> Result<()> {
-    let stored = blocking(|| core.store().mailbox(mailbox))?;
-    download_mailbox(core, &stored, name, gmail, session, report, tracker).await?;
+    let (mailbox_fence, stored) = match blocking(|| core.store().fence_mailbox(fence, mailbox, name))? {
+        Fenced::Done(taken) => taken,
+        Fenced::Superseded(reason) => return superseded(reason, name),
+    };
+    download_mailbox(core, &mailbox_fence, &stored, name, gmail, session, report, tracker).await?;
     if stored.role == Some(MailboxRole::Inbox) {
-        report.rules.absorb(blocking(|| core.run_pending_rules(stored.account))?);
+        report.rules.absorb(account_write(core, fence, || core.run_pending_rules(stored.account))?);
     }
     Ok(())
 }
@@ -450,10 +548,10 @@ fn arrival_for(stored_uidvalidity: Option<u32>, download_finished: bool, server_
 /// now. With a UIDVALIDITY stored, any other one (or none) means the server
 /// renumbered the mailbox. Copies without one were left by an earlier version
 /// of the app, which stored it only at the end of a download: a first
-/// download that did not finish. Their numbering is unknown, and they are
-/// taken as renumbered only when one has a UID the server has not given out
-/// yet (at or above its UIDNEXT); otherwise they are kept as this numbering's,
-/// as the earlier version did. Returns true when the copies must go.
+/// download that did not finish. Their numbering is unknown: they are
+/// certainly renumbered when one has a UID the server has not given out yet
+/// (at or above its UIDNEXT); otherwise this cannot tell, and
+/// [`stored_copies_match`] decides. Returns true when the copies must go.
 fn renumbered(
     stored_uidvalidity: Option<u32>,
     highest_stored_uid: Option<u32>,
@@ -467,20 +565,134 @@ fn renumbered(
     }
 }
 
+/// What [`stored_copies_match`] found about copies stored without a
+/// UIDVALIDITY.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CopiesCheck {
+    /// Every copy the server answered for is the message stored for it, and
+    /// every UID a queued action names was answered for: the copies are kept.
+    Match,
+    /// A copy is another message on the server now, or a UID a queued action
+    /// names is gone: the mailbox is reset and downloaded again.
+    Differ,
+    /// The server refused part of the check and nothing it did answer
+    /// differs: the mailbox is left as it is until the next pass.
+    Unverified,
+}
+
+/// Whether copies an earlier version stored without a UIDVALIDITY are the
+/// messages the server has under their UIDs now.
+///
+/// Inputs: the core, the mailbox, whether the server is Gmail and the
+/// session, with the mailbox open. For every UID the store holds a copy of,
+/// or a queued action names ([`rimu_store::Store::copy_identities`]), the
+/// server is asked for the message's size, its `Message-ID` (in `ENVELOPE`)
+/// and on Gmail its `X-GM-MSGID`, and each must be what the store has for
+/// that message (a stored message without a `Message-ID` has a synthetic
+/// one; the server's must be empty then). A copy the server no longer has
+/// is not held against them (the sync drops it), but a UID a queued action
+/// names must be there. No body is downloaded. The FETCH is read to its
+/// tagged answer ([`commands::uid_fetch`]), so a cut-off answer is an error
+/// rather than a short one. Returns [`CopiesCheck::Match`] when everything
+/// matches (also when nothing is stored); [`CopiesCheck::Differ`] on any
+/// difference, or a value the server leaves out of a response, after which
+/// the copies are downloaded again; [`CopiesCheck::Unverified`] when the
+/// server refused (NO or BAD) a FETCH whose whole responses showed no
+/// difference, since a passing refusal should not force a download. A lost
+/// connection, a time limit or a store failure is an error.
+async fn stored_copies_match<S: ImapStream>(
+    core: &Core,
+    mailbox: MailboxId,
+    gmail: bool,
+    session: &mut Session<S>,
+) -> Result<CopiesCheck> {
+    let stored = blocking(|| core.store().copy_identities(mailbox))?;
+    if stored.is_empty() {
+        return Ok(CopiesCheck::Match);
+    }
+    let items = if gmail { "(UID RFC822.SIZE ENVELOPE X-GM-MSGID)" } else { "(UID RFC822.SIZE ENVELOPE)" };
+    let by_uid: HashMap<u32, &rimu_store::CopyIdentity> = stored.iter().map(|copy| (copy.uid, copy)).collect();
+    let mut answered: HashSet<u32> = HashSet::with_capacity(stored.len());
+    let mut refused = false;
+    for chunk in stored.chunks(SIZE_CHUNK) {
+        let uids: Vec<u32> = chunk.iter().map(|copy| copy.uid).collect();
+        let set = uid_set(&uids);
+        let asking = commands::uid_fetch(session, &set, items);
+        let answer = within("checking stored copies", timeout::TRANSFER, asking).await?;
+        for fetch in &answer.fetches {
+            let Some(uid) = fetch.uid else { continue };
+            // A FETCH nobody asked for (a flag change) is not an answer.
+            let Some(copy) = by_uid.get(&uid) else { continue };
+            let same_id = same_message_id(&copy.message_id, fetch.envelope_message_id());
+            let same_gmail_id = match (gmail, copy.gmail_id, fetch.gmail_msg_id()) {
+                (true, Some(stored_id), Some(server_id)) => stored_id == *server_id,
+                (true, Some(_), None) => false,
+                (true, None, _) | (false, _, _) => true,
+            };
+            if fetch.size.map(u64::from) != Some(copy.size) || !same_id || !same_gmail_id {
+                tracing::info!(mailbox = mailbox.0, uid, "a stored copy is another message on the server now");
+                return Ok(CopiesCheck::Differ);
+            }
+            answered.insert(uid);
+        }
+        if let Some(reason) = &answer.refused {
+            tracing::warn!(mailbox = mailbox.0, reason, "the server refused to describe stored copies");
+            refused = true;
+        }
+    }
+    if refused {
+        return Ok(CopiesCheck::Unverified);
+    }
+    if stored.iter().any(|copy| copy.acted_on && !answered.contains(&copy.uid)) {
+        return Ok(CopiesCheck::Differ);
+    }
+    Ok(CopiesCheck::Match)
+}
+
+/// Whether a stored `Message-ID` is the one the server reports.
+///
+/// Inputs: the stored id (bare, or synthetic for a message without one)
+/// and the server's raw `ENVELOPE` value, if any. The server's is compared
+/// without whitespace and angle brackets, as ids are stored. Returns true
+/// when they are the same id, or both say the message has none.
+fn same_message_id(stored: &str, server: Option<&[u8]>) -> bool {
+    let server = server.map(|raw| String::from_utf8_lossy(raw).into_owned()).unwrap_or_default();
+    let server = server.trim().trim_start_matches('<').trim_end_matches('>').trim();
+    if stored.ends_with("@synthetic") && stored.starts_with("shide-") {
+        server.is_empty()
+    } else {
+        server == stored
+    }
+}
+
 /// The download half of [`sync_mailbox`].
 ///
-/// Inputs: as [`sync_mailbox`], with the mailbox's stored row in place of
-/// its id. Copies found by a later sync of a mailbox are stored as new mail
-/// ([`arrival_for`]), which is what marks Inbox mail for the rules. The
-/// server's UIDVALIDITY is stored before any copy is (see
-/// [`rimu_store::Store::begin_mailbox_generation`]), so a download that is
-/// interrupted leaves its copies with the numbering they belong to, and the
-/// next one drops them if the server has renumbered the mailbox since
-/// ([`renumbered`]). The cursor is written last, once the connection proved
-/// to be still there: async-imap ends a FETCH answer early, as if complete,
-/// when the connection closes. Returns an error on any server or store failure.
+/// Inputs: as [`sync_mailbox`], with the mailbox's fence and its stored row
+/// (read together) in place of its id. Copies found by a later sync of a
+/// mailbox are stored as new mail ([`arrival_for`]), which is what marks
+/// Inbox mail for the rules. The server's UIDVALIDITY is stored before any
+/// copy is (see [`rimu_store::Store::begin_mailbox_generation`]), so a
+/// download that is interrupted leaves its copies with the numbering they
+/// belong to, and the next one drops them if the server has renumbered the
+/// mailbox since ([`renumbered`]), or, for copies an earlier version left
+/// without a UIDVALIDITY, if they are not the messages the server has under
+/// their UIDs ([`stored_copies_match`]; when the server does not answer that
+/// check in full, the mailbox is left as it is until the next pass). Every
+/// write (the reset, the UIDVALIDITY, each copy, flag change and removal,
+/// the cursor) is checked in its transaction against the fence, which the
+/// reset and the UIDVALIDITY this pass stores move along: when another pass
+/// (the live inbox sync beside a full one) renumbered or retired the mailbox
+/// since, nothing more is stored and the download ends there. Copies are
+/// removed only after a `UID SEARCH` the server answered with OK, and the
+/// cursor is written last, only when every FETCH of the mailbox was answered
+/// with OK (see [`commands`]). A search or fetch the server refuses leaves
+/// the mailbox as far as it got, without its cursor, and the pass goes on
+/// with the next one. Returns an error on a lost connection, a time limit
+/// or a store failure.
+#[allow(clippy::too_many_arguments)]
 async fn download_mailbox<S: ImapStream>(
     core: &Core,
+    fence: &PassFence,
     stored: &Mailbox,
     name: &str,
     gmail: bool,
@@ -497,18 +709,38 @@ async fn download_mailbox<S: ImapStream>(
     }
     let arrival = arrival_for(stored.uidvalidity, stored.download_finished(), status.uid_validity);
     let mut local: HashMap<u32, Flags> = blocking(|| core.store().mailbox_copies(mailbox))?.into_iter().collect();
-    let reset = renumbered(stored.uidvalidity, local.keys().max().copied(), status.uid_validity, status.uid_next);
+    let mut reset = renumbered(stored.uidvalidity, local.keys().max().copied(), status.uid_validity, status.uid_next);
+    if !reset && stored.uidvalidity.is_none() {
+        // Copies (or actions) an earlier version left without a UIDVALIDITY
+        // are kept only if each is the message the server has under its UID.
+        match stored_copies_match(core, mailbox, gmail, session).await? {
+            CopiesCheck::Match => {}
+            CopiesCheck::Differ => reset = true,
+            CopiesCheck::Unverified => {
+                // Nothing is adopted or dropped on a partial answer.
+                tracing::warn!(mailbox = name, "stored copies could not be checked; left for the next sync");
+                return Ok(());
+            }
+        }
+    }
+    let mut fence = fence.clone();
     if reset {
         // The server renumbered the mailbox: every stored UID is meaningless.
         tracing::info!(mailbox = name, "UIDVALIDITY changed, resyncing mailbox");
-        blocking(|| core.store().reset_mailbox(mailbox))?;
+        if mailbox_write(core, &fence, name, || core.store().reset_mailbox(mailbox))?.is_none() {
+            return Ok(());
+        }
+        fence = fence.with_uidvalidity(None);
         local.clear();
     }
-    let none_stored = stored.uidvalidity.is_none() || reset;
-    if let Some(uidvalidity) = status.uid_validity.filter(|_| none_stored) {
+    if let Some(uidvalidity) = status.uid_validity.filter(|_| fence.uidvalidity().is_none()) {
         // Before any copy of this numbering is stored. Copies already here
-        // passed `renumbered`: they are taken as this numbering's.
-        blocking(|| core.store().begin_mailbox_generation(mailbox, uidvalidity, true))?;
+        // were checked above: they are taken as this numbering's.
+        match mailbox_write(core, &fence, name, || core.store().begin_mailbox_generation(mailbox, uidvalidity, true))? {
+            Some(true) => fence = fence.with_uidvalidity(Some(uidvalidity)),
+            Some(false) => return superseded(Superseded::MailboxChanged, name),
+            None => return Ok(()),
+        }
     }
 
     // Copies with a queued action keep their local state until it is sent.
@@ -520,26 +752,39 @@ async fn download_mailbox<S: ImapStream>(
     if pending.is_empty() && is_unchanged(&stored_cursor, &cursor, status.exists, local.len()) {
         return Ok(());
     }
-    let server: HashSet<u32> = if status.exists == 0 {
-        HashSet::new()
-    } else {
-        within("listing message ids", timeout::TRANSFER, session.uid_search("ALL")).await?
+    // Asked even of an empty mailbox: the search's OK is what shows the
+    // connection still there before copies are removed.
+    let searched = within("listing message ids", timeout::TRANSFER, commands::uid_search(session, "ALL")).await;
+    let server: HashSet<u32> = match refusal(searched)? {
+        Ok(uids) => uids,
+        Err(reason) => {
+            tracing::warn!(mailbox = name, reason, "the server refused to list the mailbox; left as it is");
+            return Ok(());
+        }
     };
+    let mut complete = true;
 
     for uid in local.keys().filter(|uid| !server.contains(uid) && !pending.contains(uid)) {
-        blocking(|| core.store().remove_copy(mailbox, *uid))?;
+        if mailbox_write(core, &fence, name, || core.store().remove_copy(mailbox, *uid))?.is_none() {
+            return Ok(());
+        }
         report.removed_copies += 1;
     }
 
     let known: Vec<u32> = local.keys().copied().filter(|uid| server.contains(uid)).collect();
     if !known.is_empty() {
-        let fetching = async { session.uid_fetch("1:*", "(UID FLAGS)").await?.try_collect::<Vec<Fetch>>().await };
-        let fetches = within("fetching flags", timeout::TRANSFER, fetching).await?;
-        for fetch in &fetches {
+        let fetching = commands::uid_fetch(session, "1:*", "(UID FLAGS)");
+        let answer = within("fetching flags", timeout::TRANSFER, fetching).await?;
+        complete &= answer.complete(name, "flags");
+        for fetch in &answer.fetches {
             let Some(uid) = fetch.uid else { continue };
             let flags = flags_of(fetch);
             if !pending.contains(&uid) && local.get(&uid).is_some_and(|old| *old != flags) {
-                blocking(|| core.store().set_flags(mailbox, uid, flags, fetch.modseq))?;
+                if mailbox_write(core, &fence, name, || core.store().set_flags(mailbox, uid, flags, fetch.modseq))?
+                    .is_none()
+                {
+                    return Ok(());
+                }
                 report.flag_changes += 1;
             }
         }
@@ -558,13 +803,18 @@ async fn download_mailbox<S: ImapStream>(
         let mut to_download: Vec<u32> = batch.to_vec();
         if gmail {
             let set = uid_set(batch);
-            let probing =
-                async { session.uid_fetch(&set, "(UID FLAGS X-GM-MSGID)").await?.try_collect::<Vec<Fetch>>().await };
-            for fetch in &within("checking Gmail ids", timeout::TRANSFER, probing).await? {
+            let probing = commands::uid_fetch(session, &set, "(UID FLAGS X-GM-MSGID)");
+            let answer = within("checking Gmail ids", timeout::TRANSFER, probing).await?;
+            complete &= answer.complete(name, "Gmail ids");
+            for fetch in &answer.fetches {
                 let (Some(uid), Some(gmail_id)) = (fetch.uid, fetch.gmail_msg_id().copied()) else { continue };
                 if let Some(doc_id) = blocking(|| core.store().find_by_gmail_id(account, gmail_id))? {
                     let location = Location { mailbox, uid, flags: flags_of(fetch), modseq: fetch.modseq };
-                    blocking(|| core.store().link_copy_as(&location, doc_id, arrival))?;
+                    if mailbox_write(core, &fence, name, || core.store().link_copy_as(&location, doc_id, arrival))?
+                        .is_none()
+                    {
+                        return Ok(());
+                    }
                     to_download.retain(|u| *u != uid);
                     report.linked += 1;
                     stored_in_batch += usize::from(tracker.counts_links);
@@ -577,9 +827,10 @@ async fn download_mailbox<S: ImapStream>(
         }
         let set = uid_set(&to_download);
         let items = if gmail { "(UID FLAGS X-GM-MSGID BODY.PEEK[])" } else { "(UID FLAGS BODY.PEEK[])" };
-        let fetching = async { session.uid_fetch(&set, items).await?.try_collect::<Vec<Fetch>>().await };
-        let fetches = within("downloading messages", timeout::TRANSFER, fetching).await?;
-        for fetch in &fetches {
+        let answer =
+            within("downloading messages", timeout::TRANSFER, commands::uid_fetch(session, &set, items)).await?;
+        complete &= answer.complete(name, "messages");
+        for fetch in &answer.fetches {
             // A server may mix in FETCH responses nobody asked for (Gmail
             // reports flag changes this way, without UID or body). They are
             // not downloads: pass over them. A message that really came
@@ -587,15 +838,20 @@ async fn download_mailbox<S: ImapStream>(
             // next sync.
             let (Some(uid), Some(raw)) = (fetch.uid, fetch.body()) else { continue };
             let location = Location { mailbox, uid, flags: flags_of(fetch), modseq: fetch.modseq };
-            match blocking(|| core.ingest_as(&location, raw, arrival)) {
-                Ok(ingested) => {
+            match blocking(|| core.store().fenced(&fence, || core.ingest_as(&location, raw, arrival))) {
+                Ok(Fenced::Done(ingested)) => {
                     report.downloaded += 1;
                     stored_in_batch += 1;
                     report.new_messages += usize::from(ingested.is_new);
                     if let Some(gmail_id) = fetch.gmail_msg_id().copied() {
-                        blocking(|| core.store().set_gmail_id(ingested.doc_id, gmail_id))?;
+                        if mailbox_write(core, &fence, name, || core.store().set_gmail_id(ingested.doc_id, gmail_id))?
+                            .is_none()
+                        {
+                            return Ok(());
+                        }
                     }
                 }
+                Ok(Fenced::Superseded(reason)) => return superseded(reason, name),
                 Err(rimu_core::CoreError::NotAMessage) => {
                     tracing::warn!(mailbox = name, uid, "skipping unparseable message");
                     report.unparseable += 1;
@@ -613,10 +869,11 @@ async fn download_mailbox<S: ImapStream>(
         tracker.advance(name, stored_in_batch);
     }
 
-    // A FETCH cut off by a closed connection looked complete above; only a
-    // connection still there shows that every answer was whole.
-    within("checking the connection", timeout::COMMAND, session.run_command_and_check_ok("NOOP")).await?;
-    blocking(|| core.store().set_sync_cursor(mailbox, cursor))?;
+    if !complete {
+        // Mail the server did not hand over is asked for again next time.
+        return Ok(());
+    }
+    mailbox_write(core, &fence, name, || core.store().set_sync_cursor(mailbox, cursor))?;
     Ok(())
 }
 
@@ -628,8 +885,9 @@ async fn message_sizes<S: ImapStream>(session: &mut Session<S>, uids: &[u32]) ->
     let mut sizes = HashMap::with_capacity(uids.len());
     for chunk in uids.chunks(SIZE_CHUNK) {
         let set = uid_set(chunk);
-        let asking = async { session.uid_fetch(&set, "(UID RFC822.SIZE)").await?.try_collect::<Vec<Fetch>>().await };
-        for fetch in &within("reading message sizes", timeout::TRANSFER, asking).await? {
+        let asking = commands::uid_fetch(session, &set, "(UID RFC822.SIZE)");
+        // Sizes only shape the batches: a refusal leaves some unknown.
+        for fetch in &within("reading message sizes", timeout::TRANSFER, asking).await?.fetches {
             if let (Some(uid), Some(size)) = (fetch.uid, fetch.size) {
                 sizes.insert(uid, u64::from(size));
             }
@@ -697,7 +955,7 @@ fn is_unchanged(stored: &SyncCursor, server: &SyncCursor, server_count: u32, loc
 ///
 /// Input: the FETCH response. Returns the system flags Rimu tracks; keywords
 /// and `\Recent` are ignored.
-fn flags_of(fetch: &Fetch) -> Flags {
+fn flags_of(fetch: &Fetched) -> Flags {
     let mut flags = Flags::default();
     for flag in fetch.flags() {
         flags = match flag {

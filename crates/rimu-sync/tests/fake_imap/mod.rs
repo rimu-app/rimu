@@ -2,8 +2,11 @@
 //!
 //! It understands exactly the commands the sync engine sends: LOGIN, LIST,
 //! EXAMINE, SELECT, CAPABILITY, UID SEARCH ALL, UID FETCH, UID STORE,
-//! CREATE, UID MOVE, UID COPY, Gmail's UID STORE -X-GM-LABELS, UID SEARCH HEADER, UID EXPUNGE, STATUS, APPEND, IDLE, NOOP and LOGOUT. Mailbox contents live in a
-//! shared [`Mailboxes`] map that tests change between sync passes.
+//! CREATE, UID MOVE, UID COPY (FETCH items: UID, FLAGS, RFC822.SIZE, ENVELOPE
+//! with only its Message-ID, X-GM-MSGID, BODY.PEEK[]), Gmail's UID STORE -X-GM-LABELS, UID SEARCH HEADER, UID EXPUNGE, STATUS, APPEND, IDLE, NOOP and LOGOUT. Mailbox contents live in a
+//! shared [`Mailboxes`] map that tests change between sync passes; switches
+//! on a mailbox make the server refuse a command or drop the connection, and
+//! pauses hold an answer back while a test acts.
 
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
@@ -50,6 +53,45 @@ pub struct FakeMailbox {
     /// this barrier twice before it answers: the test meets it once to know
     /// the names are taken and again to let the answer go.
     pub list_pause: Option<Arc<tokio::sync::Barrier>>,
+    /// When set, SELECT of this mailbox waits at this barrier twice before
+    /// it answers, as `list_pause` does.
+    pub select_pause: Option<Arc<tokio::sync::Barrier>>,
+    /// When set, a body download in this mailbox takes its answer from the
+    /// mailbox as it is, then waits at this barrier twice before sending it:
+    /// the test meets it once to know the answer is taken and again to let
+    /// it go.
+    pub body_fetch_pause: Option<Arc<tokio::sync::Barrier>>,
+    /// When set, `UID SEARCH` in this mailbox is answered NO.
+    pub refuse_search: bool,
+    /// When set, a body download (`UID FETCH` of `BODY.PEEK[]`) in this
+    /// mailbox is answered NO without any message; the connection stays.
+    pub refuse_body_fetch: bool,
+    /// When set, a body download in this mailbox sends the first message it
+    /// asks for, then the connection drops before the command's answer.
+    pub drop_during_body_fetch: bool,
+    /// When set, SELECT of this mailbox is answered NO.
+    pub refuse_select: bool,
+    /// When set, SELECT of this mailbox sends its message count, then the
+    /// connection drops before the UIDVALIDITY and the command's answer.
+    pub drop_during_select: bool,
+    /// When set, a flag change (`UID STORE` of `FLAGS`) in this mailbox is
+    /// answered NO and changes nothing; the connection stays.
+    pub refuse_store: bool,
+    /// When set, a `UID FETCH` of `ENVELOPE` in this mailbox (the check of
+    /// stored copies) is answered NO without any message.
+    pub refuse_envelope_fetch: bool,
+    /// When set, APPEND into this mailbox is refused: [`AppendRefusal`] says
+    /// whether before the server asks for the message or after it took it.
+    pub refuse_append: Option<AppendRefusal>,
+}
+
+/// When the fake server refuses an APPEND.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AppendRefusal {
+    /// A tagged NO in place of the continuation request: the message is never sent.
+    BeforeContinuation,
+    /// A tagged NO once the whole message has been sent.
+    AfterBody,
 }
 
 /// Wakes every idling connection, as a real server does when mail arrives.
@@ -133,6 +175,12 @@ async fn serve(socket: TcpStream, mailboxes: Mailboxes, password: &'static str) 
             let flags = rest.split_once('(').and_then(|(_, r)| r.split_once(')')).map_or("", |(f, _)| f).to_string();
             let len: usize =
                 rest.rsplit_once('{').unwrap().1.trim_end_matches('}').trim_end_matches('+').parse().unwrap();
+            let refusal = mailboxes.lock().unwrap().get(&name).and_then(|m| m.refuse_append);
+            if refusal == Some(AppendRefusal::BeforeContinuation) {
+                // Refused at once: the client must not send the message.
+                write.write_all(format!("{tag} NO [OVERQUOTA] mailbox is full\r\n").as_bytes()).await.unwrap();
+                continue;
+            }
             write.write_all(b"+ go ahead\r\n").await.unwrap();
             let mut raw = Vec::new();
             while raw.len() < len {
@@ -147,6 +195,7 @@ async fn serve(socket: TcpStream, mailboxes: Mailboxes, password: &'static str) 
             raw.truncate(len);
             let mut state = mailboxes.lock().unwrap();
             match state.get_mut(&name) {
+                Some(_) if refusal == Some(AppendRefusal::AfterBody) => "NO [OVERQUOTA] mailbox is full".to_string(),
                 Some(mailbox) => {
                     let uid = mailbox.messages.keys().next_back().map_or(1, |last| last + 1);
                     mailbox.messages.insert(uid, FakeMessage { flags, raw, gmail_id: None });
@@ -221,8 +270,10 @@ async fn serve(socket: TcpStream, mailboxes: Mailboxes, password: &'static str) 
             let names = parts.next().unwrap().trim_matches(|c| c == '(' || c == ')');
             let mut state = mailboxes.lock().unwrap();
             let mailbox = state.get_mut(selected.as_ref().unwrap()).unwrap();
-            let mut touched = 0;
-            for (uid, message) in mailbox.messages.iter_mut() {
+            // Refused: nothing is touched.
+            let refused = mailbox.refuse_store;
+            let mut touched = if refused { None } else { Some(0) };
+            for (uid, message) in mailbox.messages.iter_mut().filter(|_| !refused) {
                 if !in_set(&set, *uid) {
                     continue;
                 }
@@ -234,12 +285,12 @@ async fn serve(socket: TcpStream, mailboxes: Mailboxes, password: &'static str) 
                     }
                 }
                 message.flags = flags.join(" ");
-                touched += 1;
+                touched = touched.map(|count| count + 1);
             }
-            if touched > 0 {
-                "OK STORE done".to_string()
-            } else {
-                "NO no such message".to_string()
+            match touched {
+                None => "NO [CANNOT] flags cannot be changed".to_string(),
+                Some(0) => "NO no such message".to_string(),
+                Some(_) => "OK STORE done".to_string(),
             }
         } else if upper.starts_with("UID MOVE ") {
             let (uid, dest) = rest[9..].split_once(' ').unwrap();
@@ -263,7 +314,27 @@ async fn serve(socket: TcpStream, mailboxes: Mailboxes, password: &'static str) 
             }
         } else if upper.starts_with("EXAMINE ") || upper.starts_with("SELECT ") {
             let name = rest.split_once(' ').unwrap().1.trim().trim_matches('"').to_string();
+            let pause = if upper.starts_with("SELECT ") {
+                mailboxes.lock().unwrap().get(&name).and_then(|m| m.select_pause.clone())
+            } else {
+                None
+            };
+            if let Some(pause) = pause {
+                pause.wait().await;
+                pause.wait().await;
+            }
+            let dropped = upper.starts_with("SELECT ")
+                && mailboxes.lock().unwrap().get(&name).is_some_and(|m| m.drop_during_select);
+            if dropped {
+                // The message count, then the connection drops.
+                let count = mailboxes.lock().unwrap()[&name].messages.len();
+                let _ = write.write_all(format!("* {count} EXISTS\r\n").as_bytes()).await;
+                return;
+            }
             match mailboxes.lock().unwrap().get(&name) {
+                Some(mailbox) if mailbox.refuse_select && upper.starts_with("SELECT ") => {
+                    "NO [NOPERM] mailbox cannot be opened for writing".to_string()
+                }
                 Some(mailbox) => {
                     let next = mailbox.messages.keys().next_back().map_or(1, |uid| uid + 1);
                     out.extend(format!("* {} EXISTS\r\n", mailbox.messages.len()).as_bytes());
@@ -277,6 +348,10 @@ async fn serve(socket: TcpStream, mailboxes: Mailboxes, password: &'static str) 
                 }
                 None => "NO no such mailbox".to_string(),
             }
+        } else if upper.starts_with("UID SEARCH ")
+            && mailboxes.lock().unwrap().get(selected.as_deref().unwrap_or("")).is_some_and(|m| m.refuse_search)
+        {
+            "NO [UNAVAILABLE] search failed".to_string()
         } else if upper.starts_with("UID SEARCH HEADER MESSAGE-ID ") {
             let wanted = rest[29..].trim().trim_matches('"').to_ascii_lowercase();
             let state = mailboxes.lock().unwrap();
@@ -314,36 +389,63 @@ async fn serve(socket: TcpStream, mailboxes: Mailboxes, password: &'static str) 
             "OK SEARCH done".to_string()
         } else if upper.starts_with("UID FETCH ") {
             let (set, items) = rest[10..].split_once(' ').unwrap();
-            let mut state = mailboxes.lock().unwrap();
-            let mailbox = state.get_mut(selected.as_ref().unwrap()).unwrap();
-            if items.contains("BODY.PEEK[]") {
-                match mailbox.drop_after_body_fetches {
-                    Some(0) => return,
-                    Some(left) => mailbox.drop_after_body_fetches = Some(left - 1),
-                    None => {}
-                }
-            }
-            if items.contains("BODY.PEEK[]") && mailbox.unsolicited_flag_updates {
-                out.extend(b"* 1 FETCH (FLAGS (\\Seen))\r\n");
-            }
-            for (seq, (uid, message)) in mailbox.messages.iter().enumerate() {
-                if !in_set(set, *uid) {
-                    continue;
-                }
-                out.extend(format!("* {} FETCH (UID {uid} FLAGS ({})", seq + 1, message.flags).as_bytes());
-                if items.contains("RFC822.SIZE") {
-                    out.extend(format!(" RFC822.SIZE {}", message.raw.len()).as_bytes());
-                }
-                if let (true, Some(gmail_id)) = (items.contains("X-GM-MSGID"), message.gmail_id) {
-                    out.extend(format!(" X-GM-MSGID {gmail_id}").as_bytes());
-                }
+            let (status, cut_short, pause) = {
+                let mut state = mailboxes.lock().unwrap();
+                let mailbox = state.get_mut(selected.as_ref().unwrap()).unwrap();
                 if items.contains("BODY.PEEK[]") {
-                    out.extend(format!(" BODY[] {{{}}}\r\n", message.raw.len()).as_bytes());
-                    out.extend(&message.raw);
+                    match mailbox.drop_after_body_fetches {
+                        Some(0) => return,
+                        Some(left) => mailbox.drop_after_body_fetches = Some(left - 1),
+                        None => {}
+                    }
                 }
-                out.extend(b")\r\n");
+                if items.contains("BODY.PEEK[]") && mailbox.unsolicited_flag_updates {
+                    out.extend(b"* 1 FETCH (FLAGS (\\Seen))\r\n");
+                }
+                let body = items.contains("BODY.PEEK[]");
+                let cut_short = body && mailbox.drop_during_body_fetch;
+                let pause = mailbox.body_fetch_pause.clone().filter(|_| body);
+                if (body && mailbox.refuse_body_fetch) || (items.contains("ENVELOPE") && mailbox.refuse_envelope_fetch)
+                {
+                    ("NO [UNAVAILABLE] messages could not be fetched".to_string(), false, pause)
+                } else {
+                    for (seq, (uid, message)) in mailbox.messages.iter().enumerate() {
+                        if !in_set(set, *uid) {
+                            continue;
+                        }
+                        out.extend(format!("* {} FETCH (UID {uid} FLAGS ({})", seq + 1, message.flags).as_bytes());
+                        if items.contains("RFC822.SIZE") {
+                            out.extend(format!(" RFC822.SIZE {}", message.raw.len()).as_bytes());
+                        }
+                        if items.contains("ENVELOPE") {
+                            let id = message_id_of(&message.raw).map_or("NIL".to_string(), |id| format!("\"{id}\""));
+                            out.extend(format!(" ENVELOPE (NIL NIL NIL NIL NIL NIL NIL NIL NIL {id})").as_bytes());
+                        }
+                        if let (true, Some(gmail_id)) = (items.contains("X-GM-MSGID"), message.gmail_id) {
+                            out.extend(format!(" X-GM-MSGID {gmail_id}").as_bytes());
+                        }
+                        if body {
+                            out.extend(format!(" BODY[] {{{}}}\r\n", message.raw.len()).as_bytes());
+                            out.extend(&message.raw);
+                        }
+                        out.extend(b")\r\n");
+                        if cut_short {
+                            break;
+                        }
+                    }
+                    ("OK FETCH done".to_string(), cut_short, pause)
+                }
+            };
+            if let Some(pause) = pause {
+                pause.wait().await;
+                pause.wait().await;
             }
-            "OK FETCH done".to_string()
+            if cut_short {
+                // One whole message, then the connection drops.
+                let _ = write.write_all(&out).await;
+                return;
+            }
+            status
         } else if upper == "IDLE" {
             write.write_all(b"+ idling\r\n").await.unwrap();
             loop {
@@ -372,6 +474,16 @@ async fn serve(socket: TcpStream, mailboxes: Mailboxes, password: &'static str) 
             break;
         }
     }
+}
+
+/// The `Message-ID` header value of a raw message, as written (with its
+/// angle brackets), if it has one.
+fn message_id_of(raw: &[u8]) -> Option<String> {
+    String::from_utf8_lossy(raw)
+        .lines()
+        .take_while(|line| !line.is_empty())
+        .find_map(|line| line.split_once(':').filter(|(name, _)| name.eq_ignore_ascii_case("message-id")))
+        .map(|(_, value)| value.trim().to_string())
 }
 
 /// Whether `uid` is in an IMAP sequence set such as `1:*` or `3,7,9:12`.
