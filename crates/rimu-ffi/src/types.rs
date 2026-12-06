@@ -691,6 +691,8 @@ pub struct DraftEntry {
 pub enum OutboxStatus {
     /// Waiting to be sent (possibly still undoable).
     Queued,
+    /// Being handed to the SMTP server; it can no longer be cancelled or edited.
+    Sending,
     /// Sent; being filed in the Sent mailbox.
     Sent,
     /// Refused by the server.
@@ -732,6 +734,7 @@ impl From<OutboxItem> for OutboxEntry {
     fn from(item: OutboxItem) -> Self {
         let status = match item.state {
             OutboxState::Queued => OutboxStatus::Queued,
+            OutboxState::Sending => OutboxStatus::Sending,
             OutboxState::Sent => OutboxStatus::Sent,
             OutboxState::Failed => OutboxStatus::Failed,
         };

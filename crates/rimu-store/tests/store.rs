@@ -190,6 +190,40 @@ fn reset_mailbox_clears_copies_and_cursor() {
 }
 
 #[test]
+fn retiring_mailboxes_drops_their_copies_and_keeps_those_with_local_work() {
+    let (_dir, store, inbox, archive) = fixture();
+    let account = store.mailbox(inbox).unwrap().account;
+    let old = store.upsert_mailbox(account, "Old", None).unwrap();
+    let waiting = store.upsert_mailbox(account, "Waiting", None).unwrap();
+    let flagged = store.upsert_mailbox(account, "Flagged", None).unwrap();
+    // "only" lives only in Old; "both" also in the archive.
+    let only = store.ingest(&at(old, 1), b"1", &parsed("only@x", &[], "Only", 1)).unwrap().doc_id;
+    let both = store.ingest(&at(old, 2), b"2", &parsed("both@x", &[], "Both", 2)).unwrap().doc_id;
+    store.link_copy(&at(archive, 9), both).unwrap();
+    // A queued move into Waiting (a placeholder there) and a queued flag change in Flagged.
+    let moved = store.ingest(&at(inbox, 3), b"3", &parsed("move@x", &[], "Move", 3)).unwrap().doc_id;
+    let move_action = store.enqueue_move(inbox, moved, waiting, 1_000, 0).unwrap();
+    let read = store.ingest(&at(flagged, 4), b"4", &parsed("read@x", &[], "Read", 4)).unwrap().doc_id;
+    let flag_action = store.enqueue_set_flags(flagged, read, Flags::SEEN, Flags::default(), 1_000, 0).unwrap().unwrap();
+
+    let retired = store.retire_mailboxes(&[old, waiting, flagged, MailboxId(999)]).unwrap();
+    assert_eq!(retired, vec![old], "work waiting on Waiting and Flagged keeps them; an unknown id is passed over");
+    assert!(matches!(store.mailbox(old), Err(StoreError::NotFound(_))));
+    assert_eq!(store.mailbox_counts(old).unwrap(), (0, 0));
+    assert_eq!(store.recount_counts().unwrap(), 0, "the sidebar counts follow");
+    // The messages stay until the orphan purge, which takes only the one with no copy left.
+    assert_eq!(store.purge_orphans().unwrap(), vec![only]);
+    assert_eq!(store.list_mailbox(archive, 0, 10).unwrap()[0].doc_id, both);
+
+    // Once the queued work is gone, they go too.
+    assert!(store.undo_action(move_action).unwrap());
+    assert!(store.undo_action(flag_action).unwrap());
+    assert_eq!(store.retire_mailboxes(&[waiting, flagged]).unwrap(), vec![waiting, flagged]);
+    assert_eq!(store.mailboxes(account).unwrap().len(), 2, "INBOX and Archive are left");
+    assert_eq!(store.list_mailbox(inbox, 0, 10).unwrap()[0].doc_id, moved, "the undone move put it back");
+}
+
+#[test]
 fn index_queues_drain_as_messages_are_marked() {
     let (_dir, store, inbox, _) = fixture();
     let old = store.ingest(&at(inbox, 1), b"1", &parsed("a@x", &[], "Old", 10)).unwrap();

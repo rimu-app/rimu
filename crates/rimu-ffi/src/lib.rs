@@ -1066,9 +1066,9 @@ impl Rimu {
     ///
     /// Inputs: the draft, its draft id if it was saved, and how many seconds
     /// the message waits in the outbox before it may be sent (the undo-send
-    /// delay; 0 sends at the next delivery). The saved draft is deleted once
-    /// the message is queued. If the send is undone with
-    /// [`Rimu::cancel_send`], save the draft again.
+    /// delay; 0 sends at the next delivery). The message is queued and the
+    /// saved draft deleted in one step: on an error neither happened. If the
+    /// send is undone with [`Rimu::cancel_send`], save the draft again.
     pub fn send(&self, draft: DraftInfo, saved_draft_id: Option<i64>, undo_seconds: u32) -> Result<i64> {
         let addresses =
             |list: Vec<String>| list.into_iter().map(|email| Address { name: None, email: Some(email) }).collect();
@@ -1099,11 +1099,8 @@ impl Rimu {
                 })
                 .collect(),
         };
-        let outbox_id = self.core.send(&draft, Duration::from_secs(u64::from(undo_seconds)))?.0;
-        if let Some(id) = saved_draft_id {
-            self.core.store().delete_draft(DraftId(id))?;
-        }
-        Ok(outbox_id)
+        let undo = Duration::from_secs(u64::from(undo_seconds));
+        Ok(self.core.send_replacing(&draft, undo, saved_draft_id.map(DraftId))?.0)
     }
 
     /// Take a message back out of the outbox. Returns false if it was already sent.
@@ -1112,13 +1109,13 @@ impl Rimu {
     }
 
     /// Everything still waiting to go out, across accounts, newest first:
-    /// queued and failed messages.
+    /// queued messages, messages being sent and failed ones.
     pub fn waiting_outbox(&self) -> Result<Vec<OutboxEntry>> {
         Ok(self.core.store().waiting_outgoing()?.into_iter().map(OutboxEntry::from).collect())
     }
 
     /// The replies and forwards of a conversation still waiting to go out
-    /// (queued or failed), oldest first, for its "Outgoing message" rows.
+    /// (queued, being sent or failed), oldest first, for its "Outgoing message" rows.
     ///
     /// Input: the thread id from a row. Messages the server has accepted are
     /// not listed: they are in [`Rimu::thread_messages`] (filed in Sent locally).
@@ -1185,7 +1182,8 @@ impl Rimu {
     /// Take a waiting message out of the outbox and turn it back into a saved
     /// draft (the Outbox "Edit", and "Cancel", which moves it to Drafts).
     /// Returns the draft id for [`Rimu::load_draft`], or `None` when the
-    /// message has already been sent or cancelled.
+    /// message has already been sent or cancelled. Fails, leaving no draft,
+    /// while the message is being sent.
     pub fn outgoing_to_draft(&self, outbox_id: i64) -> Result<Option<i64>> {
         Ok(self.core.outgoing_to_draft(OutboxId(outbox_id))?.map(|id| id.0))
     }

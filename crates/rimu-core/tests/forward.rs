@@ -161,7 +161,7 @@ fn a_saved_forward_draft_keeps_its_original_and_renders_as_the_same_message() {
     );
 
     // The copy kept in the server's Drafts mailbox is the message that would be sent.
-    let raw = core.saved_draft_message(id, "rimu-draft-1@example.com").unwrap();
+    let (raw, _) = core.saved_draft_message(id, content.account, "rimu-draft-1@example.com").unwrap().expect("a draft");
     let html = html_part(&raw);
     assert!(html.starts_with("<p>FYI</p>\n<!--rimu-quoted-->\n<div>---------- Forwarded message"), "{html}");
     assert!(html.contains("<img src=\"cid:logo%40example.com\""));

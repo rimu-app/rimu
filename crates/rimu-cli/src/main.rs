@@ -7,6 +7,7 @@
 //! ```
 
 mod files;
+mod model;
 mod paths;
 mod secrets;
 
@@ -16,7 +17,6 @@ use std::time::{Duration, Instant};
 use anyhow::{bail, Context};
 use clap::{Parser, Subcommand};
 use rimu_core::{Core, Draft, OutgoingAttachment};
-use rimu_embed::FastEmbedder;
 use rimu_model::Address;
 use rimu_store::{Account, AuthKind, DraftContent, DraftId, Flags, MailKind, MailboxId, MailboxRole};
 use rimu_sync::{
@@ -50,7 +50,8 @@ struct Cli {
     #[arg(long, env = "RIMU_DATA", global = true)]
     data: Option<PathBuf>,
     /// Switch on semantic search. The first use downloads the embedding
-    /// model (multilingual-e5-small, about 470 MB) into the data directory.
+    /// model (multilingual-e5-small, 487 MB) into the data directory from
+    /// addresses pinned to one commit, checking every file's hash.
     #[arg(long, env = "RIMU_SEMANTIC", global = true)]
     semantic: bool,
     /// What to do.
@@ -259,7 +260,7 @@ fn main() -> anyhow::Result<()> {
     let dir = paths::data_dir(cli.data)?;
     let dir = dir.as_path();
     let core = if cli.semantic {
-        let embedder = FastEmbedder::new(&dir.join(MODELS_DIR)).context("could not load the embedding model")?;
+        let embedder = model::load_embedder(&dir.join(MODELS_DIR)).context("could not load the embedding model")?;
         Core::open_with_embedder(dir, Box::new(embedder))
     } else {
         Core::open(dir)
@@ -552,7 +553,7 @@ async fn sync_one(core: &Core, data_dir: &Path, account: &Account) -> anyhow::Re
     // A failed LOGOUT loses nothing: the sync is already stored.
     let _ = session.logout().await;
     println!(
-        "{}: {} actions sent ({} refused), {} drafts uploaded, {} drafts removed, {} mailboxes, {} downloaded ({} new), {} linked, {} flag changes, {} removed, {} deleted, {} unparseable, in {:.1?}",
+        "{}: {} actions sent ({} refused), {} drafts uploaded, {} drafts removed, {} mailboxes, {} downloaded ({} new), {} linked, {} flag changes, {} removed, {} deleted, {} mailboxes retired, {} unparseable, in {:.1?}",
         account.email,
         report.actions_applied,
         report.actions_rejected,
@@ -565,6 +566,7 @@ async fn sync_one(core: &Core, data_dir: &Path, account: &Account) -> anyhow::Re
         report.flag_changes,
         report.removed_copies,
         report.deleted_messages,
+        report.mailboxes_retired,
         report.unparseable,
         started.elapsed()
     );
@@ -711,10 +713,17 @@ fn show_outbox(core: &Core) -> anyhow::Result<()> {
 
 /// Send the due messages of an account's outbox, if any.
 ///
-/// Inputs: the core, the account and its credential. Returns an error when
-/// mail is waiting but no server is known, or when the connection fails.
+/// Inputs: the core, the account and its credential. Messages left being
+/// sent by an earlier run that never finished are parked first as possibly
+/// delivered. Returns an error when mail is waiting but no server is known,
+/// or when the connection fails.
 async fn send_outbox(core: &Core, account: &Account, credential: &Credential) -> anyhow::Result<()> {
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_secs() as i64;
+    // A send of an earlier run that never finished may have reached the server: park it for the user.
+    let recovered = core.store().recover_interrupted_outgoing(account.id)?;
+    if recovered > 0 {
+        println!("{}: {recovered} interrupted while sending; they may have been delivered", account.email);
+    }
     if core.store().due_outgoing(account.id, now)?.is_empty() {
         return Ok(());
     }

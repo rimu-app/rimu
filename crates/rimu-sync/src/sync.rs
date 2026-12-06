@@ -6,6 +6,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use async_imap::imap_proto::{MailboxDatum, MailboxListData, Response, Status};
 use async_imap::types::{Fetch, Flag};
 use async_imap::Session;
 use futures_util::TryStreamExt;
@@ -16,7 +17,7 @@ use crate::actions::flush_actions;
 use crate::connect::ImapStream;
 use crate::drafts::sync_drafts;
 use crate::error::Result;
-use crate::roles::{archive_by_name, classify};
+use crate::roles::{archive_by_name, classify, Listing};
 use crate::timeout::{self, within};
 
 /// Most messages downloaded per FETCH command.
@@ -57,6 +58,9 @@ pub struct SyncReport {
     /// Copies recorded without downloading, because the server proved they
     /// are a message already stored (Gmail labels).
     pub linked: usize,
+    /// Mailboxes deleted from the store because the server no longer lists
+    /// them (deleted or renamed elsewhere; see [`gone_from_listing`]).
+    pub mailboxes_retired: usize,
     /// What the account's mail rules did with the new mail in the Inbox:
     /// per rule, how many messages it matched and acted on. The rules have
     /// run by the time the report is returned, so a message a rule archived
@@ -169,21 +173,33 @@ pub async fn sync_account_with<S: ImapStream>(
     let flushed = flush_actions(core, account, session, unix_now()).await?;
     report.actions_applied = flushed.applied;
     report.actions_rejected = flushed.rejected;
-    let listing = async { session.list(Some(""), Some("*")).await?.try_collect::<Vec<_>>().await };
-    let names = within("listing mailboxes", timeout::COMMAND, listing).await?;
+    // Read before LIST is sent: a folder the app creates meanwhile (its row
+    // appears once the server took the CREATE) may be missing from the
+    // answer, and only mailboxes known here can be retired below.
+    let known = blocking(|| core.store().mailboxes(account))?;
+    let names = within("listing mailboxes", timeout::COMMAND, list_mailboxes(session)).await?;
     // Record every mailbox before touching any, so a first sync already
     // knows where Sent is.
     let mut listed: Vec<(&str, Option<MailboxRole>)> = names
         .iter()
-        .map(|name| (name.name(), classify(name.name(), name.attributes())))
         .filter(|(_, listing)| listing.selectable)
-        .map(|(name, listing)| (name, listing.role))
+        .map(|(name, listing)| (name.as_str(), listing.role))
         .collect();
     // A server that marks no archive (some iCloud accounts) still gets one
     // when it has a folder called Archive or Archives.
     if let Some(found) = archive_by_name(&listed) {
         listed[found].1 = Some(MailboxRole::Archive);
     }
+    // Mailboxes deleted or renamed elsewhere go now, before any mailbox is
+    // synced, so this pass's rules already see their folder gone and the
+    // purge at the end takes the messages that were only there.
+    let gone = gone_from_listing(&known, &listed);
+    let retired = blocking(|| core.store().retire_mailboxes(&gone))?;
+    for id in &retired {
+        let name = known.iter().find(|m| m.id == *id).map_or("", |m| m.name.as_str());
+        tracing::info!(mailbox = name, "mailbox no longer on the server, removed");
+    }
+    report.mailboxes_retired = retired.len();
     let mut selectable = Vec::new();
     for (name, role) in listed {
         let mailbox = blocking(|| core.store().upsert_mailbox(account, name, role))?;
@@ -242,6 +258,88 @@ pub async fn sync_account_with<S: ImapStream>(
     }
     report.deleted_messages = blocking(|| core.purge_deleted())?.len();
     Ok(report)
+}
+
+/// List every mailbox of the account: `LIST "" "*"`, read to its end.
+///
+/// Input: the session. `Session::list` of async-imap ends its stream at the
+/// command's tagged answer whatever it says and also when the connection
+/// closes between two lines, so a refused or cut-off listing would look
+/// like a complete one with mailboxes missing. This reads the answer itself
+/// and returns the names only once the server ended it with OK. Returns each
+/// mailbox's name as listed and what its attributes say ([`classify`]); a
+/// NO or BAD answer is [`async_imap::error::Error::No`] or `Bad`, and a
+/// connection that closes first is `ConnectionLost`.
+async fn list_mailboxes<S: ImapStream>(session: &mut Session<S>) -> Result<Vec<(String, Listing)>> {
+    let tag = session.run_command("LIST \"\" \"*\"").await?;
+    let mut names = Vec::new();
+    loop {
+        let Some(response) = session.read_response().await? else {
+            return Err(async_imap::error::Error::ConnectionLost.into());
+        };
+        match response.parsed() {
+            Response::MailboxData(MailboxDatum::List(MailboxListData { name_attributes, name, .. })) => {
+                names.push((name.to_string(), classify(name, name_attributes)));
+            }
+            Response::Done { tag: done, status, outcome } if *done == tag => {
+                let said = outcome.information.as_deref().unwrap_or_default().to_string();
+                return match status {
+                    Status::Ok => Ok(names),
+                    Status::No => Err(async_imap::error::Error::No(said).into()),
+                    Status::Bad | Status::PreAuth | Status::Bye => Err(async_imap::error::Error::Bad(said).into()),
+                };
+            }
+            // Anything else the server says meanwhile (new mail in a
+            // selected mailbox, another command's answer) is not part of
+            // the listing; `Response` is an open set from imap-proto.
+            _ => {}
+        }
+    }
+}
+
+/// The stored mailboxes a complete LIST answer shows to be gone from the server.
+///
+/// Inputs: the account's mailboxes as stored before LIST was sent, and every
+/// selectable mailbox of the answer with its role (after the archive found
+/// by name). An answer without the Inbox is not trusted to be the whole
+/// account (every account has one), so it gives nothing. Otherwise a stored
+/// mailbox the answer does not name (exactly, as the store keeps it; a
+/// `\Noselect` or `\NonExistent` entry holds no mail and does not count) is
+/// gone, except:
+/// - the Inbox, never;
+/// - a mailbox with another role (Sent, Drafts, Archive, All Mail, Junk,
+///   Trash) only when the answer names another mailbox with that role. The
+///   app files sent mail, drafts and archived, deleted or spam mail by role,
+///   and on Gmail All Mail holds every archived message: a role mailbox that
+///   merely went missing (hidden from IMAP, a listing quirk) keeps its mail,
+///   while one that was replaced (renamed, or Gmail's names after a language
+///   change) goes.
+///
+/// Whether local work still waits on a mailbox is checked by
+/// [`rimu_store::Store::retire_mailboxes`]. Returns the ids of the gone
+/// mailboxes.
+fn gone_from_listing(known: &[Mailbox], listed: &[(&str, Option<MailboxRole>)]) -> Vec<MailboxId> {
+    let lists_role = |role: MailboxRole| listed.iter().any(|(_, listed_role)| *listed_role == Some(role));
+    if !lists_role(MailboxRole::Inbox) {
+        return Vec::new();
+    }
+    known
+        .iter()
+        .filter(|mailbox| !listed.iter().any(|(name, _)| *name == mailbox.name))
+        .filter(|mailbox| match mailbox.role {
+            None => true,
+            Some(MailboxRole::Inbox) => false,
+            Some(
+                role @ (MailboxRole::Sent
+                | MailboxRole::Drafts
+                | MailboxRole::Trash
+                | MailboxRole::Junk
+                | MailboxRole::Archive
+                | MailboxRole::All),
+            ) => lists_role(role),
+        })
+        .map(|mailbox| mailbox.id)
+        .collect()
 }
 
 /// Upload sent messages that still need a copy in the Sent mailbox.
@@ -439,7 +537,8 @@ async fn download_mailbox<S: ImapStream>(
                     | rimu_core::CoreError::Search(_)
                     | rimu_core::CoreError::NoSuchRole(_)
                     | rimu_core::CoreError::DifferentAccounts
-                    | rimu_core::CoreError::NoRecipients),
+                    | rimu_core::CoreError::NoRecipients
+                    | rimu_core::CoreError::AlreadySending),
                 ) => return Err(e.into()),
             }
         }
@@ -569,6 +668,49 @@ mod tests {
         assert_eq!(arrival_for(Some(1), Some(2)), Arrival::Existing, "renumbered: downloaded again");
         assert_eq!(arrival_for(Some(1), None), Arrival::Existing);
         assert_eq!(arrival_for(None, None), Arrival::Existing);
+    }
+
+    /// A stored mailbox with the given id, name and role.
+    fn stored(id: i64, name: &str, role: Option<MailboxRole>) -> Mailbox {
+        Mailbox {
+            id: MailboxId(id),
+            account: AccountId(1),
+            name: name.into(),
+            role,
+            uidvalidity: Some(1),
+            uidnext: None,
+            highestmodseq: None,
+        }
+    }
+
+    #[test]
+    fn a_mailbox_missing_from_the_listing_is_gone_unless_it_holds_a_role_nobody_took_over() {
+        let inbox = ("INBOX", Some(MailboxRole::Inbox));
+        let known = [stored(1, "INBOX", Some(MailboxRole::Inbox)), stored(2, "Work", None), stored(3, "Kept", None)];
+        assert_eq!(gone_from_listing(&known, &[inbox, ("Kept", None)]), [MailboxId(2)]);
+        assert!(gone_from_listing(&known, &[("Kept", None)]).is_empty(), "no Inbox: not the whole account");
+        assert!(gone_from_listing(&known, &[]).is_empty());
+        assert!(gone_from_listing(&known[..1], &[("Inbox", Some(MailboxRole::Inbox))]).is_empty(), "never the Inbox");
+
+        for role in MailboxRole::ALL {
+            let known = [stored(1, "INBOX", Some(MailboxRole::Inbox)), stored(2, "Old name", Some(role))];
+            let missing = gone_from_listing(&known, &[inbox]);
+            let replaced = gone_from_listing(&known, &[inbox, ("New name", Some(role))]);
+            match role {
+                MailboxRole::Inbox => {
+                    assert!(missing.is_empty() && replaced.is_empty(), "{role:?}");
+                }
+                MailboxRole::Sent
+                | MailboxRole::Drafts
+                | MailboxRole::Trash
+                | MailboxRole::Junk
+                | MailboxRole::Archive
+                | MailboxRole::All => {
+                    assert!(missing.is_empty(), "{role:?} with nothing in its place is kept");
+                    assert_eq!(replaced, [MailboxId(2)], "{role:?} taken over by another mailbox");
+                }
+            }
+        }
     }
 
     #[test]

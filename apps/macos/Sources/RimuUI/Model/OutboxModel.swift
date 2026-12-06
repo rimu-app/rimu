@@ -13,8 +13,8 @@ public struct OutgoingSummary: Equatable, Sendable {
     public let attachments: [AttachmentInfo]
 }
 
-/// The Outbox: messages of all accounts waiting to be sent (queued or
-/// failed), newest first, and the one selected in the Outbox list.
+/// The Outbox: messages of all accounts waiting to be sent (queued, being
+/// sent or failed), newest first, and the one selected in the Outbox list.
 ///
 /// Names and attachments for the rows are read once per message, off the
 /// main thread, and cached by outbox id; bodies are not kept. A refresh keeps
@@ -54,7 +54,7 @@ public final class OutboxModel {
     public var sendingCount: Int {
         entries.filter { entry in
             switch entry.status {
-            case .queued: return true
+            case .queued, .sending: return true
             case .sent, .failed: return false
             }
         }.count
@@ -65,7 +65,7 @@ public final class OutboxModel {
         entries.filter { entry in
             switch entry.status {
             case .failed: return true
-            case .queued, .sent: return false
+            case .queued, .sending, .sent: return false
             }
         }
     }

@@ -6,7 +6,7 @@ use rimu_mime::{
 };
 use rimu_model::{Address, ParsedAttachment};
 use rimu_render::{render_html, render_plain_text, ContentPolicy, RemoteContent};
-use rimu_store::{DraftAttachment, DraftContent, DraftId, OutboxId};
+use rimu_store::{DraftAttachment, DraftContent, DraftId, OutboxId, OutboxState};
 
 use crate::actions::unix_now;
 use crate::error::{CoreError, Result};
@@ -100,13 +100,21 @@ impl Core {
     /// recipients (Bcc from the envelope), subject, the Markdown it was
     /// written in (kept as the plain-text part), the quoted original of a
     /// forward (cut from both parts again), its attachments and inline
-    /// images, and the message it answered when that one is stored. Returns
-    /// the draft's id, or `None` when the message is no longer waiting
-    /// (already sent or cancelled), in which case nothing is changed.
+    /// images, and the message it answered when that one is stored. The
+    /// message leaves the outbox and the draft is saved in one store
+    /// transaction. Returns the draft's id; `None` when the message is no
+    /// longer waiting (already sent or cancelled); or
+    /// [`CoreError::AlreadySending`] when it is being handed to the SMTP
+    /// server. In both of those cases nothing is changed and no draft is left.
     pub fn outgoing_to_draft(&self, id: OutboxId) -> Result<Option<DraftId>> {
         let Some(item) = self.store().outgoing(id)? else {
             return Ok(None);
         };
+        match item.state {
+            OutboxState::Queued | OutboxState::Failed => {}
+            OutboxState::Sending => return Err(CoreError::AlreadySending),
+            OutboxState::Sent => return Ok(None),
+        }
         let raw = self.store().outgoing_raw(id)?;
         let parsed = parse_message_uncapped(&raw, &no_extract).ok_or(CoreError::NotAMessage)?;
         let named: Vec<String> = emails(&parsed.to).into_iter().chain(emails(&parsed.cc)).collect();
@@ -155,15 +163,13 @@ impl Core {
             attachments,
         };
         let answers = parsed.in_reply_to.first().map(String::as_str);
-        let draft = self.store().save_draft(None, &content, unix_now())?;
-        if let Some(answered) = answers {
-            self.store().set_draft_reply_target(draft, item.account, answered)?;
+        if let Some(draft) = self.store().take_outgoing_as_draft(id, &content, answers, unix_now())? {
+            return Ok(Some(draft));
         }
-        // Only now leave the queue; if it was sent meanwhile, undo the draft.
-        if !self.store().cancel_outgoing(id)? {
-            self.store().delete_draft(draft)?;
-            return Ok(None);
+        // A send pass claimed it (or it went) while the draft was being built.
+        match self.store().outgoing(id)?.map(|item| item.state) {
+            Some(OutboxState::Sending) => Err(CoreError::AlreadySending),
+            Some(OutboxState::Queued | OutboxState::Failed | OutboxState::Sent) | None => Ok(None),
         }
-        Ok(Some(draft))
     }
 }

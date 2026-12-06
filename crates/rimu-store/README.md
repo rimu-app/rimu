@@ -17,7 +17,10 @@ files for everything else.
   `In-Reply-To`; threads merge when a late message links them.
 - `remove_copy` only forgets a copy. `purge_orphans` deletes messages with no
   copies left and returns their ids, so the caller can drop them from the
-  indexes. Run it at the end of a sync pass.
+  indexes. Run it at the end of a sync pass. `retire_mailboxes` deletes
+  mailboxes the server no longer has with their copies (not one with queued
+  work or a placeholder copy in it); their messages also wait for
+  `purge_orphans`.
 - Writes go through one connection; reads use pooled read-only connections
   (WAL), so lists stay responsive while sync writes.
 - Migrations are numbered files in `migrations/`, applied by

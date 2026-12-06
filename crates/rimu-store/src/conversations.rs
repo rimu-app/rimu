@@ -139,7 +139,7 @@ impl Store {
                      FROM scope GROUP BY thread_id),
                  waiting AS (
                      SELECT o.id, o.queued_at, o.preview, {OUTBOX_THREAD} AS thread_id
-                     FROM outbox o WHERE o.state IN ('queued', 'failed') AND o.thread_anchor IS NOT NULL),
+                     FROM outbox o WHERE o.state IN ('queued', 'sending', 'failed') AND o.thread_anchor IS NOT NULL),
                  outgoing AS (
                      SELECT thread_id, count(*) AS n, max(queued_at) AS sent_at FROM waiting
                      WHERE thread_id IS NOT NULL GROUP BY thread_id),

@@ -30,6 +30,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0022_draft_quoted.sql"),
     include_str!("../migrations/0023_signature_options.sql"),
     include_str!("../migrations/0024_rules.sql"),
+    include_str!("../migrations/0025_draft_revision.sql"),
 ];
 
 /// Bring the database up to the newest schema version.
@@ -143,6 +144,37 @@ mod tests {
             counts("SELECT CAST(mailbox_id AS TEXT), total, unread FROM mailbox_count ORDER BY mailbox_id"),
             vec![kind("1", 1, 1), kind("2", 2, 0), kind("3", 1, 1), kind("4", 1, 1)]
         );
+    }
+
+    /// Migration 25 gives drafts saved before it a revision; one that was
+    /// still waiting for upload is uploaded and acknowledged afterwards, and
+    /// one already on the server stays clean.
+    #[test]
+    fn drafts_saved_before_revisions_still_upload() {
+        let dir = tempfile::tempdir().unwrap();
+        {
+            let mut conn = Connection::open(dir.path().join("rimu.db")).unwrap();
+            for script in &MIGRATIONS[..24] {
+                conn.execute_batch(script).unwrap();
+            }
+            conn.pragma_update(None, "user_version", 24).unwrap();
+            conn.execute_batch(
+                "INSERT INTO account (id, email) VALUES (1, 'me@example.com');
+                 INSERT INTO draft (id, account_id, subject, updated_at, message_id, dirty) VALUES
+                     (1, 1, 'Waiting', 100, 'rimu-draft-a@example.com', 1),
+                     (2, 1, 'Uploaded', 100, 'rimu-draft-b@example.com', 0);",
+            )
+            .unwrap();
+            assert_eq!(migrate(&mut conn).unwrap(), MIGRATIONS.len() as u32);
+        }
+        let store = crate::Store::open(dir.path()).unwrap();
+        let account = crate::AccountId(1);
+        let pending = store.drafts_to_upload(account).unwrap();
+        assert_eq!(pending.len(), 1);
+        assert_eq!((pending[0].id, pending[0].message_id.as_str()), (crate::DraftId(1), "rimu-draft-a@example.com"));
+        assert!(store.mark_draft_uploaded(pending[0].id, pending[0].revision).unwrap());
+        assert!(store.drafts_to_upload(account).unwrap().is_empty());
+        assert_eq!(store.drafts().unwrap()[0].updated_at, 100, "the save time is kept for display");
     }
 
     #[test]

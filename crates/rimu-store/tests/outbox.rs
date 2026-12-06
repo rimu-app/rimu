@@ -1,6 +1,8 @@
 //! Integration tests for the outbox.
 
-use rimu_store::{AccountId, NewOutgoing, OutboxState, Store, StoreError};
+use rimu_store::{
+    AccountId, DraftAttachment, DraftContent, NewOutgoing, OutboxState, Store, StoreError, MAY_HAVE_BEEN_DELIVERED,
+};
 
 /// A store with one account.
 fn fixture() -> (tempfile::TempDir, Store, AccountId) {
@@ -49,11 +51,15 @@ fn queued_mail_waits_out_its_delay_and_can_be_cancelled() {
 fn sent_mail_leaves_the_outbox_or_waits_for_its_copy() {
     let (_dir, store, account) = fixture();
     let gmail_like = store.enqueue_outgoing(&mail(account, b"one", &to(&["a@x.io"]), "One"), 0, 0).unwrap();
-    store.mark_outgoing_sent(gmail_like, false).unwrap();
+    assert!(!store.mark_outgoing_sent(gmail_like, false).unwrap(), "only a claimed message is marked");
+    assert!(store.claim_outgoing(gmail_like).unwrap());
+    assert!(store.mark_outgoing_sent(gmail_like, false).unwrap());
     assert!(store.outbox(account).unwrap().is_empty());
 
     let other = store.enqueue_outgoing(&mail(account, b"two", &to(&["a@x.io"]), "Two"), 0, 0).unwrap();
-    store.mark_outgoing_sent(other, true).unwrap();
+    assert!(store.claim_outgoing(other).unwrap());
+    assert!(store.mark_outgoing_sent(other, true).unwrap());
+    assert!(!store.mark_outgoing_sent(other, true).unwrap(), "a second report changes nothing");
     assert!(store.due_outgoing(account, 99).unwrap().is_empty(), "never sent twice");
     assert!(!store.cancel_outgoing(other).unwrap(), "too late to cancel");
     assert_eq!(store.outgoing_awaiting_copy(account).unwrap()[0].id, other);
@@ -66,15 +72,140 @@ fn sent_mail_leaves_the_outbox_or_waits_for_its_copy() {
 fn failures_are_retried_or_parked() {
     let (_dir, store, account) = fixture();
     let id = store.enqueue_outgoing(&mail(account, b"raw", &to(&["a@x.io"]), "Hi"), 0, 0).unwrap();
-    store.fail_outgoing(id, "connection reset", false).unwrap();
+    assert!(!store.fail_outgoing(id, "connection reset", false).unwrap(), "only a claimed message is failed");
+    assert!(store.claim_outgoing(id).unwrap());
+    assert!(store.fail_outgoing(id, "connection reset", false).unwrap());
     let due = store.due_outgoing(account, 0).unwrap();
     assert_eq!((due[0].attempts, due[0].last_error.as_deref()), (1, Some("connection reset")));
 
-    store.fail_outgoing(id, "550 no such user", true).unwrap();
+    assert!(store.claim_outgoing(id).unwrap());
+    assert!(store.fail_outgoing(id, "550 no such user", true).unwrap());
     assert!(store.due_outgoing(account, 0).unwrap().is_empty());
     let parked = &store.outbox(account).unwrap()[0];
     assert_eq!((parked.state, parked.attempts), (OutboxState::Failed, 2));
     assert!(store.cancel_outgoing(id).unwrap(), "a failed message can be discarded");
+}
+
+#[test]
+fn a_connection_failure_before_the_claim_is_recorded_on_the_queued_message() {
+    let (_dir, store, account) = fixture();
+    let id = store.enqueue_outgoing(&mail(account, b"raw", &to(&["a@x.io"]), "Hi"), 0, 0).unwrap();
+    assert!(store.defer_outgoing(id, "no route to host").unwrap());
+    let due = store.due_outgoing(account, 0).unwrap();
+    assert_eq!(
+        (due[0].state, due[0].attempts, due[0].last_error.as_deref()),
+        (OutboxState::Queued, 1, Some("no route to host"))
+    );
+    assert!(store.claim_outgoing(id).unwrap());
+    assert!(!store.defer_outgoing(id, "late").unwrap(), "a message being sent is left alone");
+}
+
+#[test]
+fn a_message_is_claimed_for_sending_once_and_then_cannot_be_cancelled_or_retried() {
+    let (_dir, store, account) = fixture();
+    let id = store.enqueue_outgoing(&mail(account, b"raw", &to(&["a@x.io"]), "Hi"), 0, 0).unwrap();
+    // Two senders race for the same message: exactly one wins.
+    let barrier = std::sync::Barrier::new(2);
+    let wins: Vec<bool> = std::thread::scope(|scope| {
+        let claimers: Vec<_> = (0..2)
+            .map(|_| {
+                scope.spawn(|| {
+                    barrier.wait();
+                    store.claim_outgoing(id).unwrap()
+                })
+            })
+            .collect();
+        claimers.into_iter().map(|claimer| claimer.join().unwrap()).collect()
+    });
+    assert_eq!(wins.iter().filter(|won| **won).count(), 1, "{wins:?}");
+
+    let item = store.outgoing(id).unwrap().unwrap();
+    assert_eq!(item.state, OutboxState::Sending);
+    assert!(store.due_outgoing(account, 0).unwrap().is_empty(), "not handed to another pass");
+    assert!(!store.cancel_outgoing(id).unwrap(), "too late to cancel");
+    assert!(!store.retry_outgoing(id).unwrap());
+    assert_eq!(store.waiting_outgoing().unwrap().len(), 1, "still listed as waiting");
+}
+
+#[test]
+fn a_message_left_sending_is_recovered_as_possibly_delivered() {
+    let (_dir, store, account) = fixture();
+    let other_account = store.add_account("you@example.com", "You").unwrap();
+    let id = store.enqueue_outgoing(&mail(account, b"raw", &to(&["a@x.io"]), "Hi"), 0, 0).unwrap();
+    let queued = store.enqueue_outgoing(&mail(account, b"raw2", &to(&["a@x.io"]), "Later"), 0, 0).unwrap();
+    let elsewhere = store.enqueue_outgoing(&mail(other_account, b"raw3", &to(&["a@x.io"]), "Else"), 0, 0).unwrap();
+    assert!(store.claim_outgoing(id).unwrap());
+    assert!(store.claim_outgoing(elsewhere).unwrap());
+
+    assert_eq!(store.recover_interrupted_outgoing(account).unwrap(), 1);
+    let item = store.outgoing(id).unwrap().unwrap();
+    assert_eq!((item.state, item.attempts), (OutboxState::Failed, 1));
+    assert!(item.last_error.as_deref().unwrap().starts_with(MAY_HAVE_BEEN_DELIVERED), "{:?}", item.last_error);
+    assert_eq!(store.due_outgoing(account, 0).unwrap().iter().map(|i| i.id).collect::<Vec<_>>(), vec![queued]);
+    assert_eq!(store.outgoing(elsewhere).unwrap().unwrap().state, OutboxState::Sending, "other accounts untouched");
+    assert!(!store.mark_outgoing_sent(id, true).unwrap(), "a late report of the lost send changes nothing");
+    assert_eq!(store.recover_interrupted_outgoing(account).unwrap(), 0);
+}
+
+/// A draft with one attachment.
+fn draft_content(account: AccountId) -> DraftContent {
+    DraftContent {
+        account,
+        from: None,
+        to: to(&["a@x.io"]),
+        cc: Vec::new(),
+        bcc: Vec::new(),
+        subject: "Hi".into(),
+        markdown: "Hello".into(),
+        in_reply_to: None,
+        quoted: None,
+        attachments: vec![DraftAttachment {
+            filename: "a.txt".into(),
+            mime: "text/plain".into(),
+            inline_cid: None,
+            data: b"attached bytes".to_vec(),
+        }],
+    }
+}
+
+#[test]
+fn queuing_a_saved_draft_deletes_it_in_the_same_step() {
+    let (_dir, store, account) = fixture();
+    let draft = store.save_draft(None, &draft_content(account), 1).unwrap();
+    let id =
+        store.enqueue_outgoing_replacing(&mail(account, b"raw", &to(&["a@x.io"]), "Hi"), Some(draft), 0, 0).unwrap();
+    assert!(store.drafts().unwrap().is_empty());
+    assert!(matches!(store.draft(draft), Err(StoreError::NotFound(_))));
+    assert_eq!(store.outgoing(id).unwrap().unwrap().state, OutboxState::Queued);
+
+    // Nothing is queued when it cannot be (no recipients); the draft stays.
+    let kept = store.save_draft(None, &draft_content(account), 2).unwrap();
+    assert!(store.enqueue_outgoing_replacing(&mail(account, b"raw", &[], "Hi"), Some(kept), 0, 0).is_err());
+    assert_eq!(store.drafts().unwrap().len(), 1);
+    // A queue into a missing account fails as a whole too.
+    let missing = AccountId(account.0 + 100);
+    assert!(store
+        .enqueue_outgoing_replacing(&mail(missing, b"raw", &to(&["a@x.io"]), "Hi"), Some(kept), 0, 0)
+        .is_err());
+    assert_eq!(store.drafts().unwrap().len(), 1);
+    assert_eq!(store.outbox(account).unwrap().len(), 1);
+}
+
+#[test]
+fn a_waiting_message_becomes_a_draft_in_one_step_but_not_while_it_is_sent() {
+    let (_dir, store, account) = fixture();
+    let id = store.enqueue_outgoing(&mail(account, b"raw", &to(&["a@x.io"]), "Hi"), 0, 0).unwrap();
+    assert!(store.claim_outgoing(id).unwrap());
+    assert_eq!(store.take_outgoing_as_draft(id, &draft_content(account), None, 1).unwrap(), None);
+    assert!(store.drafts().unwrap().is_empty(), "no draft is left behind");
+    assert_eq!(store.outgoing(id).unwrap().unwrap().state, OutboxState::Sending);
+
+    let waiting = store.enqueue_outgoing(&mail(account, b"raw2", &to(&["a@x.io"]), "Hi"), 0, 0).unwrap();
+    let draft = store.take_outgoing_as_draft(waiting, &draft_content(account), None, 1).unwrap().expect("taken");
+    assert_eq!(store.draft(draft).unwrap().attachments[0].data, b"attached bytes");
+    assert_eq!(store.outgoing(waiting).unwrap(), None);
+    assert_eq!(store.take_outgoing_as_draft(waiting, &draft_content(account), None, 1).unwrap(), None);
+    assert_eq!(store.drafts().unwrap().len(), 1);
 }
 
 #[test]

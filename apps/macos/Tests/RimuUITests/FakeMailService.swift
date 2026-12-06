@@ -871,7 +871,7 @@ final class FakeMailService: MailService, @unchecked Sendable {
     ///   - accountID: The account.
     ///   - subject: The subject.
     ///   - to: The recipients (name, address).
-    ///   - status: Queued, sent or failed.
+    ///   - status: Queued, sending, sent or failed.
     ///   - error: The last failure text.
     ///   - attempts: Failed attempts so far.
     ///   - queuedAt: When it was queued (Unix seconds).
@@ -896,12 +896,12 @@ final class FakeMailService: MailService, @unchecked Sendable {
 
     /// See `MailService.waitingOutbox()`.
     ///
-    /// - Returns: Queued and failed messages of all accounts, newest first.
+    /// - Returns: Queued, sending and failed messages of all accounts, newest first.
     func waitingOutbox() throws -> [OutboxEntry] {
         record("waitingOutbox") {
             outboxEntries.map(\.entry).filter { entry in
                 switch entry.status {
-                case .queued, .failed: return true
+                case .queued, .sending, .failed: return true
                 case .sent: return false
                 }
             }.sorted { ($0.queuedAt, $0.id) > ($1.queuedAt, $1.id) }
@@ -951,10 +951,16 @@ final class FakeMailService: MailService, @unchecked Sendable {
 
     /// See `MailService.retrySend(outboxId:)`: makes it queued and due.
     ///
-    /// - Returns: Whether it was waiting.
+    /// - Returns: Whether it was waiting (queued or failed).
     func retrySend(outboxId: Int64) throws -> Bool {
         record("retrySend") {
             guard let index = outboxEntries.firstIndex(where: { $0.entry.id == outboxId }) else {
+                return false
+            }
+            switch outboxEntries[index].entry.status {
+            case .queued, .failed:
+                break
+            case .sending, .sent:
                 return false
             }
             outboxEntries[index].entry.status = .queued
@@ -973,7 +979,7 @@ final class FakeMailService: MailService, @unchecked Sendable {
         record("threadOutgoing") {
             outboxEntries.map(\.entry).filter { entry in
                 switch entry.status {
-                case .queued, .failed: return outgoingThreadLocked(entry.id) == threadId
+                case .queued, .sending, .failed: return outgoingThreadLocked(entry.id) == threadId
                 case .sent: return false
                 }
             }.sorted { ($0.queuedAt, $0.id) < ($1.queuedAt, $1.id) }
@@ -1026,12 +1032,20 @@ final class FakeMailService: MailService, @unchecked Sendable {
     }
 
     /// See `MailService.outgoingToDraft(outboxId:)`: takes it out of the
-    /// queue and saves it as a draft.
+    /// queue and saves it as a draft; like the core, refuses one being sent.
     ///
     /// - Returns: The saved draft id, or `nil` when it is gone.
     func outgoingToDraft(outboxId: Int64) throws -> Int64? {
-        record("outgoingToDraft") {
+        try recordThrowing("outgoingToDraft") {
             guard let index = outboxEntries.firstIndex(where: { $0.entry.id == outboxId }), let draft = outboxDrafts[outboxId] else {
+                return nil
+            }
+            switch outboxEntries[index].entry.status {
+            case .queued, .failed:
+                break
+            case .sending:
+                throw RimuError.Invalid(message: "the message is already being sent")
+            case .sent:
                 return nil
             }
             outboxEntries.remove(at: index)
@@ -1329,12 +1343,20 @@ final class FakeMailService: MailService, @unchecked Sendable {
 
     /// See `MailService.cancelSend(outboxId:)`.
     ///
-    /// - Returns: Whether the entry was still queued.
+    /// - Returns: Whether the entry was still queued (or failed).
     func cancelSend(outboxId: Int64) throws -> Bool {
         record("cancelSend") {
             cancelledSends.append(outboxId)
             let before: Int = outboxEntries.count
-            outboxEntries.removeAll { $0.entry.id == outboxId }
+            outboxEntries.removeAll { entry in
+                guard entry.entry.id == outboxId else {
+                    return false
+                }
+                switch entry.entry.status {
+                case .queued, .failed: return true
+                case .sending, .sent: return false
+                }
+            }
             return outboxEntries.count < before
         }
     }

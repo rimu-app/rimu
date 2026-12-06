@@ -73,10 +73,14 @@ fn a_waiting_reply_belongs_to_its_thread() {
     assert_eq!(f.store.outgoing_thread(reply).unwrap(), Some(f.thread));
     assert_eq!(f.store.outgoing_thread(_new).unwrap(), None);
 
-    // A failed one still shows; an accepted one does not.
-    f.store.fail_outgoing(reply, "550 no", true).unwrap();
+    // One being sent or failed still shows; an accepted one does not.
+    assert!(f.store.claim_outgoing(reply).unwrap());
     assert_eq!(f.store.outgoing_in_thread(f.thread).unwrap().len(), 1);
-    f.store.mark_outgoing_sent(reply, true).unwrap();
+    assert!(f.store.fail_outgoing(reply, "550 no", true).unwrap());
+    assert_eq!(f.store.outgoing_in_thread(f.thread).unwrap().len(), 1);
+    assert!(f.store.retry_outgoing(reply).unwrap());
+    assert!(f.store.claim_outgoing(reply).unwrap());
+    assert!(f.store.mark_outgoing_sent(reply, true).unwrap());
     assert!(f.store.outgoing_in_thread(f.thread).unwrap().is_empty());
 }
 
@@ -113,7 +117,8 @@ fn a_delivered_reply_keeps_its_conversation_on_top() {
 
     let mine = parsed("r@me", &["a@x"], 500, "Yes, Friday works.");
     f.store.file_sent_locally(f.account, reply, b"my reply", &mine).unwrap().unwrap();
-    f.store.mark_outgoing_sent(reply, true).unwrap();
+    assert!(f.store.claim_outgoing(reply).unwrap());
+    assert!(f.store.mark_outgoing_sent(reply, true).unwrap());
     let delivered = f.store.list_conversations(Scope::Mailbox(f.inbox), 0, 10).unwrap();
     assert_eq!(delivered[0].newest.thread, f.thread, "stays on top by the sent time");
     assert_eq!(delivered[0].newest.date, Some(500));
@@ -144,7 +149,8 @@ fn delivered_mail_is_filed_locally_and_merges_with_the_same_bytes() {
     let reply = f.queue(b"my reply", Some("a@x"), 500);
     let mine = parsed("r@me", &["a@x"], 500, "Yes, Friday works.");
     let filed = f.store.file_sent_locally(f.account, reply, b"my reply", &mine).unwrap().unwrap();
-    f.store.mark_outgoing_sent(reply, true).unwrap();
+    assert!(f.store.claim_outgoing(reply).unwrap());
+    assert!(f.store.mark_outgoing_sent(reply, true).unwrap());
     assert_eq!(filed.thread, f.thread);
 
     let thread = f.store.thread_messages(f.thread, None).unwrap();
@@ -170,7 +176,8 @@ fn a_server_copy_with_other_bytes_merges_by_message_id() {
     let reply = f.queue(b"my reply", Some("a@x"), 500);
     let mine = parsed("r@me", &["a@x"], 500, "Yes, Friday works.");
     let filed = f.store.file_sent_locally(f.account, reply, b"my reply", &mine).unwrap().unwrap();
-    f.store.mark_outgoing_sent(reply, false).unwrap();
+    assert!(f.store.claim_outgoing(reply).unwrap());
+    assert!(f.store.mark_outgoing_sent(reply, false).unwrap());
 
     // Gmail files its own copy, whose bytes may differ.
     let copy = Location { mailbox: f.sent, uid: 3, flags: Flags::SEEN, modseq: None };

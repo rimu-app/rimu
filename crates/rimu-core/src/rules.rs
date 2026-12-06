@@ -294,6 +294,7 @@ fn store_error(e: crate::CoreError) -> RuleError {
         | crate::CoreError::NoSuchRole(_)
         | crate::CoreError::DifferentAccounts
         | crate::CoreError::NoRecipients
-        | crate::CoreError::NotAMessage) => RuleError::Store(rimu_store::StoreError::Corrupt(other.to_string())),
+        | crate::CoreError::NotAMessage
+        | crate::CoreError::AlreadySending) => RuleError::Store(rimu_store::StoreError::Corrupt(other.to_string())),
     }
 }

@@ -30,7 +30,7 @@ extension AppModel {
                 switch entry.status {
                 case .failed:
                     return entry.error
-                case .queued, .sent:
+                case .queued, .sending, .sent:
                     return nil
                 }
             }

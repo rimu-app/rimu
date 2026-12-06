@@ -38,7 +38,7 @@ pub use db::Store;
 pub use drafts::{DraftAttachment, DraftContent, DraftId, DraftSummary, DraftUpload};
 pub use error::{Result, StoreError};
 pub use mailbox_name::{decode_mailbox_name, encode_mailbox_name};
-pub use outbox::{NewOutgoing, OutboxId, OutboxItem, OutboxState};
+pub use outbox::{NewOutgoing, OutboxId, OutboxItem, OutboxState, MAY_HAVE_BEEN_DELIVERED};
 pub use private_dir::{create_private_dir, restrict_to_owner};
 pub use rule_queue::{Arrival, InboxMessage};
 pub use rules::{

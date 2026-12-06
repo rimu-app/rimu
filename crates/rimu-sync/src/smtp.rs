@@ -1,9 +1,10 @@
 //! Sending the outbox over SMTP.
 
-use mail_send::smtp::message::Message;
+use mail_send::smtp::message::Parameters;
+use mail_send::smtp::AssertReply;
 use mail_send::{Credentials, SmtpClient, SmtpClientBuilder};
 use rimu_core::Core;
-use rimu_store::{AccountId, OutboxItem};
+use rimu_store::{AccountId, OutboxId, OutboxItem, MAY_HAVE_BEEN_DELIVERED};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpStream;
 use tokio_rustls::client::TlsStream;
@@ -55,6 +56,13 @@ enum Attempt {
     Refused(String),
     /// A 4xx reply: try again later.
     Deferred(String),
+    /// The connection broke before any of the message data went out: the
+    /// server cannot have it, so it is tried again later.
+    Broken(SyncError),
+    /// The connection broke (or the reply made no sense) after the message
+    /// data started to go out and before the server's final reply: the
+    /// server may have taken it, so it is not sent again by itself.
+    Uncertain(SyncError),
 }
 
 /// Connect to an SMTP server and log in.
@@ -101,11 +109,17 @@ pub async fn connect_smtp_with(
 /// Inputs: the core, the account, a connected and authenticated client,
 /// whether sent mail still needs a copy in the Sent mailbox (see
 /// [`SmtpServer::saves_sent_mail`]) and the current time in Unix seconds
-/// (messages inside their undo-send delay are skipped). A message the server
-/// refuses stays in the outbox as failed; a temporary refusal leaves it
-/// queued; a broken connection ends the pass with an error and leaves the
-/// current message queued. An accepted message is filed in the Sent
-/// mailbox locally before it leaves the outbox. Returns the counts.
+/// (messages inside their undo-send delay are skipped). Each message is
+/// claimed (queued to sending) right before it is handed over, and one that
+/// cannot be claimed (cancelled or taken back meanwhile) is skipped, so it
+/// is sent at most once. A message the server refuses stays in the outbox as
+/// failed; a temporary refusal leaves it queued; a connection that breaks
+/// before the message data went out ends the pass with an error and leaves
+/// the message queued; one that breaks after that ends the pass with an
+/// error and parks the message as failed with an error text starting with
+/// [`MAY_HAVE_BEEN_DELIVERED`]. An accepted message is filed in the Sent
+/// mailbox locally before it leaves the outbox. Call it while holding the
+/// account's send lock. Returns the counts.
 pub async fn send_due<T>(
     core: &Core,
     account: AccountId,
@@ -119,26 +133,36 @@ where
     let mut report = SendReport::default();
     for item in blocking(|| core.store().due_outgoing(account, now))? {
         let raw = blocking(|| core.store().outgoing_raw(item.id))?;
+        // Only the pass that moves it from queued to sending may send it.
+        if !blocking(|| core.store().claim_outgoing(item.id))? {
+            continue;
+        }
         match attempt(client, &item, &raw).await {
-            Ok(Attempt::Sent) => {
+            Attempt::Sent => {
                 // The conversation shows it as delivered at once; a failure here only delays that until sync.
                 if let Err(e) = blocking(|| core.file_sent_locally(account, item.id, &raw)) {
                     tracing::warn!(outbox = item.id.0, error = %e, "could not file a sent message locally");
                 }
-                blocking(|| core.store().mark_outgoing_sent(item.id, needs_copy))?;
+                settled(item.id, blocking(|| core.store().mark_outgoing_sent(item.id, needs_copy))?);
                 report.sent += 1;
             }
-            Ok(Attempt::Refused(reason)) => {
+            Attempt::Refused(reason) => {
                 tracing::warn!(outbox = item.id.0, reason, "server refused a message");
-                blocking(|| core.store().fail_outgoing(item.id, &reason, true))?;
+                settled(item.id, blocking(|| core.store().fail_outgoing(item.id, &reason, true))?);
                 report.failed += 1;
             }
-            Ok(Attempt::Deferred(reason)) => {
-                blocking(|| core.store().fail_outgoing(item.id, &reason, false))?;
+            Attempt::Deferred(reason) => {
+                settled(item.id, blocking(|| core.store().fail_outgoing(item.id, &reason, false))?);
                 report.deferred += 1;
             }
-            Err(e) => {
-                blocking(|| core.store().fail_outgoing(item.id, &e.to_string(), false))?;
+            Attempt::Broken(e) => {
+                settled(item.id, blocking(|| core.store().fail_outgoing(item.id, &e.to_string(), false))?);
+                return Err(e);
+            }
+            Attempt::Uncertain(e) => {
+                tracing::warn!(outbox = item.id.0, error = %e, "connection lost after a message was sent");
+                let reason = format!("{MAY_HAVE_BEEN_DELIVERED} {e}");
+                settled(item.id, blocking(|| core.store().fail_outgoing(item.id, &reason, true))?);
                 return Err(e);
             }
         }
@@ -146,18 +170,58 @@ where
     Ok(report)
 }
 
+/// Log a send outcome that found its message no longer being sent.
+///
+/// Inputs: the outbox id and whether recording the outcome changed the
+/// entry. False only when the claim was taken away meanwhile (another
+/// process parked the message as interrupted), so the outbox may now
+/// understate what happened; nothing else is done.
+fn settled(id: OutboxId, changed: bool) {
+    if !changed {
+        tracing::warn!(outbox = id.0, "a sent message was no longer marked as being sent");
+    }
+}
+
 /// Try to send one message.
 ///
-/// Inputs: the client, the outbox entry and its raw bytes. Returns how the
-/// attempt ended; an error means the connection is unusable. After a refusal
-/// the mail transaction is reset so the next message starts clean.
-async fn attempt<T>(client: &mut SmtpClient<T>, item: &OutboxItem, raw: &[u8]) -> Result<Attempt>
+/// Inputs: the client, the outbox entry and its raw bytes. The envelope
+/// (MAIL FROM, RCPT TO, DATA) is sent first: a failure there happens before
+/// any message data went out. Then the data and its final reply, under the
+/// client's time limit: a failure there leaves it unknown whether the server
+/// took the message. Returns how the attempt ended. After a refusal the mail
+/// transaction is reset so the next message starts clean.
+async fn attempt<T>(client: &mut SmtpClient<T>, item: &OutboxItem, raw: &[u8]) -> Attempt
 where
     T: AsyncRead + AsyncWrite + Unpin,
 {
-    let message = Message::new(item.mail_from.as_str(), item.rcpt_to.iter().map(String::as_str), raw);
-    let outcome = match client.send(message).await {
-        Ok(_) => return Ok(Attempt::Sent),
+    let none = Parameters::new();
+    let envelope = async {
+        client.mail_from(item.mail_from.as_str(), &none).await?;
+        for rcpt in &item.rcpt_to {
+            client.rcpt_to(rcpt, &none).await?;
+        }
+        client.cmd(b"DATA\r\n").await?.assert_code(354)
+    };
+    let outcome = match envelope.await {
+        Ok(()) => {
+            // From here on the server may end up with the message.
+            let limit = client.timeout;
+            let data = tokio::time::timeout(limit, async {
+                client.write_message(raw).await?;
+                client.read().await
+            });
+            match data.await {
+                Ok(Ok(reply)) if (200..300).contains(&reply.code) => return Attempt::Sent,
+                Ok(Ok(reply)) if (500..600).contains(&reply.code) => Attempt::Refused(reply.to_string()),
+                Ok(Ok(reply)) if (400..500).contains(&reply.code) => Attempt::Deferred(reply.to_string()),
+                // A reply outside 2xx-5xx, an I/O error or the time limit.
+                Ok(Ok(reply)) => {
+                    return Attempt::Uncertain(SyncError::Smtp(mail_send::Error::UnexpectedReply(reply).to_string()))
+                }
+                Ok(Err(e)) => return Attempt::Uncertain(SyncError::Smtp(e.to_string())),
+                Err(_) => return Attempt::Uncertain(SyncError::Smtp(mail_send::Error::Timeout.to_string())),
+            }
+        }
         Err(mail_send::Error::UnexpectedReply(reply)) if (500..600).contains(&reply.code) => {
             Attempt::Refused(reply.to_string())
         }
@@ -166,10 +230,12 @@ where
         }
         // Everything else (I/O, timeout, unparseable or out-of-range replies)
         // means the conversation is broken, not that this message is bad.
-        Err(other) => return Err(SyncError::Smtp(other.to_string())),
+        Err(other) => return Attempt::Broken(SyncError::Smtp(other.to_string())),
     };
-    client.rset().await.map_err(|e| SyncError::Smtp(e.to_string()))?;
-    Ok(outcome)
+    match client.rset().await {
+        Ok(()) => outcome,
+        Err(e) => Attempt::Broken(SyncError::Smtp(e.to_string())),
+    }
 }
 
 /// Run a blocking store call from async code (see `sync::blocking`).

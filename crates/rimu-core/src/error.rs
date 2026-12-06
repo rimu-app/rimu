@@ -23,6 +23,10 @@ pub enum CoreError {
     /// Downloaded bytes could not be parsed as a message.
     #[error("not a mail message")]
     NotAMessage,
+    /// An outgoing message is being handed to the SMTP server and can no
+    /// longer be taken back.
+    #[error("the message is already being sent")]
+    AlreadySending,
 }
 
 /// Result alias used across the core.

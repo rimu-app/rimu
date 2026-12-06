@@ -56,7 +56,7 @@ public enum OutgoingRowStatus: Equatable, Sendable {
             if left > 0 {
                 return .undoWindow(secondsLeft: Int(left.rounded(.up)))
             }
-        case .sent, .failed:
+        case .sending, .sent, .failed:
             break
         }
         switch phase {

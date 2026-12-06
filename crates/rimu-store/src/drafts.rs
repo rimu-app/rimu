@@ -99,90 +99,19 @@ impl Store {
     ///
     /// Inputs: the id of an existing draft (or `None` for a new one), the
     /// content and the current time in Unix seconds. Attachment bytes go to
-    /// the blob store. Returns the draft's id, or [`StoreError::NotFound`]
-    /// when the given id does not exist (for example because it was sent).
+    /// the blob store. Each save marks the draft for upload and counts up
+    /// its revision. A draft moved to another account leaves a tombstone
+    /// for its copy on the old account's server and drops one the new
+    /// account had for it (a move back), so it is uploaded afresh under the
+    /// same Message-ID and only the account it is on keeps a copy. Returns
+    /// the draft's id, or [`StoreError::NotFound`] when the given id does
+    /// not exist (for example because it was sent).
     pub fn save_draft(&self, id: Option<DraftId>, content: &DraftContent, now: i64) -> Result<DraftId> {
         let mut hashes = Vec::with_capacity(content.attachments.len());
         for attachment in &content.attachments {
             hashes.push(self.blobs.put(&attachment.data)?);
         }
-        let (draft, replaced) = self.write(|tx| {
-            let fields = params![
-                content.account.0,
-                content.to.join("\n"),
-                content.cc.join("\n"),
-                content.bcc.join("\n"),
-                content.subject,
-                content.markdown,
-                content.in_reply_to.map(|d| d as i64),
-                now
-            ];
-            let (draft, replaced) = match id {
-                Some(id) => {
-                    let replaced = attachment_hashes(tx, id)?;
-                    let changed = tx.execute(
-                        "UPDATE draft SET account_id = ?1, to_list = ?2, cc_list = ?3, bcc_list = ?4, subject = ?5,
-                                          markdown = ?6, in_reply_to = ?7, updated_at = ?8, dirty = 1 WHERE id = ?9",
-                        params![
-                            content.account.0,
-                            content.to.join("\n"),
-                            content.cc.join("\n"),
-                            content.bcc.join("\n"),
-                            content.subject,
-                            content.markdown,
-                            content.in_reply_to.map(|d| d as i64),
-                            now,
-                            id.0
-                        ],
-                    )?;
-                    if changed == 0 {
-                        return Err(StoreError::NotFound("draft"));
-                    }
-                    tx.execute("DELETE FROM draft_attachment WHERE draft_id = ?1", [id.0])?;
-                    (id, replaced)
-                }
-                None => {
-                    tx.execute(
-                        "INSERT INTO draft (account_id, to_list, cc_list, bcc_list, subject, markdown, in_reply_to, updated_at)
-                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-                        fields,
-                    )?;
-                    let draft = DraftId(tx.last_insert_rowid());
-                    // A stable Message-ID, so later versions replace this one on the server.
-                    let email: String =
-                        tx.query_row("SELECT email FROM account WHERE id = ?1", [content.account.0], |row| row.get(0))?;
-                    let domain = email.rsplit_once('@').map_or("localhost", |(_, domain)| domain);
-                    let seed = format!("{}:{}:{}:{}", content.account.0, draft.0, now, std::process::id());
-                    let message_id = format!("{MESSAGE_ID_PREFIX}{}@{domain}", &blake3::hash(seed.as_bytes()).to_hex()[..24]);
-                    tx.execute("UPDATE draft SET message_id = ?2 WHERE id = ?1", params![draft.0, message_id])?;
-                    (draft, Vec::new())
-                }
-            };
-            tx.execute(
-                "UPDATE draft SET from_address = ?2, quoted_html = ?3, quoted_text = ?4 WHERE id = ?1",
-                params![
-                    draft.0,
-                    content.from,
-                    content.quoted.as_ref().map(|quoted| quoted.html.as_str()),
-                    content.quoted.as_ref().map(|quoted| quoted.text.as_str())
-                ],
-            )?;
-            let mut insert = tx.prepare_cached(
-                "INSERT INTO draft_attachment (draft_id, ord, filename, mime, inline_cid, content_hash)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-            )?;
-            for (ord, (attachment, hash)) in content.attachments.iter().zip(&hashes).enumerate() {
-                insert.execute(params![
-                    draft.0,
-                    ord as i64,
-                    attachment.filename,
-                    attachment.mime,
-                    attachment.inline_cid,
-                    &hash.0[..]
-                ])?;
-            }
-            Ok((draft, replaced))
-        })?;
+        let (draft, replaced) = self.write(|tx| write_draft(tx, id, content, &hashes, now))?;
         for hash in replaced {
             self.remove_blob_if_unused(&hash)?;
         }
@@ -260,14 +189,7 @@ impl Store {
     /// nothing when no such message is stored. The draft is not marked as
     /// changed.
     pub fn set_draft_reply_target(&self, draft: DraftId, account: AccountId, answers: &str) -> Result<()> {
-        self.write(|tx| {
-            tx.execute(
-                "UPDATE draft SET in_reply_to = (SELECT id FROM message WHERE account_id = ?2 AND message_id = ?3 ORDER BY id LIMIT 1)
-                 WHERE id = ?1 AND EXISTS (SELECT 1 FROM message WHERE account_id = ?2 AND message_id = ?3)",
-                params![draft.0, account.0, answers],
-            )?;
-            Ok(())
-        })
+        self.write(|tx| set_reply_target(tx, draft, account, answers))
     }
 
     /// Record which stored message a forward draft was started from.
@@ -293,13 +215,32 @@ impl Store {
     ///
     /// Input: the draft id. Returns the content or [`StoreError::NotFound`].
     pub fn draft(&self, id: DraftId) -> Result<DraftContent> {
-        let (mut content, parts) = self.read(|conn| {
+        let (content, _) = self.draft_revision(id, None)?.ok_or(StoreError::NotFound("draft"))?;
+        Ok(content)
+    }
+
+    /// Load a draft to upload to an account's server.
+    ///
+    /// Inputs: the draft and the account being synced. Returns the content
+    /// and the revision it is, to pass to [`Store::mark_draft_uploaded`], or
+    /// `None` when the draft is gone or now belongs to another account.
+    pub fn draft_to_upload(&self, id: DraftId, account: AccountId) -> Result<Option<(DraftContent, i64)>> {
+        self.draft_revision(id, Some(account))
+    }
+
+    /// Load a draft with its attachments and its revision.
+    ///
+    /// Inputs: the draft id and, optionally, the account it must belong to.
+    /// Returns the content and the revision, or `None` when there is no such
+    /// draft (on that account).
+    fn draft_revision(&self, id: DraftId, account: Option<AccountId>) -> Result<Option<(DraftContent, i64)>> {
+        let found = self.read(|conn| {
             let content = conn
                 .query_row(
                     "SELECT account_id, to_list, cc_list, bcc_list, subject, markdown, in_reply_to, from_address,
-                            quoted_html, quoted_text
-                     FROM draft WHERE id = ?1",
-                    [id.0],
+                            quoted_html, quoted_text, revision
+                     FROM draft WHERE id = ?1 AND (?2 IS NULL OR account_id = ?2)",
+                    params![id.0, account.map(|account| account.0)],
                     |row| {
                         // A quoted original is stored as both columns or neither.
                         let quoted = match (row.get::<_, Option<String>>(8)?, row.get::<_, Option<String>>(9)?) {
@@ -309,7 +250,7 @@ impl Store {
                                 text: text.unwrap_or_default(),
                             }),
                         };
-                        Ok(DraftContent {
+                        let content = DraftContent {
                             account: AccountId(row.get(0)?),
                             from: row.get(7)?,
                             to: lines(&row.get::<_, String>(1)?),
@@ -320,11 +261,14 @@ impl Store {
                             in_reply_to: row.get::<_, Option<i64>>(6)?.map(|d| d as DocId),
                             quoted,
                             attachments: Vec::new(),
-                        })
+                        };
+                        Ok((content, row.get::<_, i64>(10)?))
                     },
                 )
-                .optional()?
-                .ok_or(StoreError::NotFound("draft"))?;
+                .optional()?;
+            let Some(content) = content else {
+                return Ok(None);
+            };
             let mut stmt = conn.prepare_cached(
                 "SELECT filename, mime, inline_cid, content_hash FROM draft_attachment WHERE draft_id = ?1 ORDER BY ord",
             )?;
@@ -333,13 +277,16 @@ impl Store {
                     Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, Option<String>>(2)?, row.get::<_, Vec<u8>>(3)?))
                 })?
                 .collect::<rusqlite::Result<Vec<_>>>()?;
-            Ok((content, parts))
+            Ok(Some((content, parts)))
         })?;
+        let Some(((mut content, revision), parts)) = found else {
+            return Ok(None);
+        };
         for (filename, mime, inline_cid, hash) in parts {
             let data = self.blobs.get(&ContentHash::from_slice(&hash)?)?;
             content.attachments.push(DraftAttachment { filename, mime, inline_cid, data });
         }
-        Ok(content)
+        Ok(Some((content, revision)))
     }
 
     /// Saved drafts, most recently edited first.
@@ -384,17 +331,7 @@ impl Store {
     ///
     /// Input: the draft id. Returns true if it existed.
     pub fn delete_draft(&self, id: DraftId) -> Result<bool> {
-        let (existed, hashes) = self.write(|tx| {
-            let hashes = attachment_hashes(tx, id)?;
-            // The server may hold a copy: remember to remove it.
-            tx.execute(
-                "INSERT OR IGNORE INTO draft_tombstone (account_id, message_id)
-                 SELECT account_id, message_id FROM draft WHERE id = ?1 AND message_id IS NOT NULL",
-                [id.0],
-            )?;
-            let existed = tx.execute("DELETE FROM draft WHERE id = ?1", [id.0])? > 0;
-            Ok((existed, hashes))
-        })?;
+        let (existed, hashes) = self.write(|tx| delete_draft_rows(tx, id))?;
         for hash in hashes {
             self.remove_blob_if_unused(&hash)?;
         }
@@ -409,8 +346,9 @@ pub struct DraftUpload {
     pub id: DraftId,
     /// The Message-ID its versions are uploaded under.
     pub message_id: String,
-    /// When the content was saved; pass it back to [`Store::mark_draft_uploaded`].
-    pub updated_at: i64,
+    /// The revision of the content when it was listed. The upload acknowledges
+    /// the revision [`Store::draft_to_upload`] returns, which may be newer.
+    pub revision: i64,
 }
 
 impl Store {
@@ -418,12 +356,12 @@ impl Store {
     pub fn drafts_to_upload(&self, account: AccountId) -> Result<Vec<DraftUpload>> {
         self.read(|conn| {
             let mut stmt = conn.prepare_cached(
-                "SELECT id, message_id, updated_at FROM draft
+                "SELECT id, message_id, revision FROM draft
                  WHERE account_id = ?1 AND dirty = 1 AND message_id IS NOT NULL ORDER BY id",
             )?;
             let rows = stmt
                 .query_map([account.0], |row| {
-                    Ok(DraftUpload { id: DraftId(row.get(0)?), message_id: row.get(1)?, updated_at: row.get(2)? })
+                    Ok(DraftUpload { id: DraftId(row.get(0)?), message_id: row.get(1)?, revision: row.get(2)? })
                 })?
                 .collect::<rusqlite::Result<Vec<_>>>()?;
             Ok(rows)
@@ -432,13 +370,13 @@ impl Store {
 
     /// Record that a draft's content was uploaded.
     ///
-    /// Inputs: the draft and the save time the upload was made from. If the
-    /// draft was saved again meanwhile it stays marked for upload. Returns
-    /// true when the draft is now up to date on the server.
-    pub fn mark_draft_uploaded(&self, id: DraftId, updated_at: i64) -> Result<bool> {
+    /// Inputs: the draft and the revision the upload was made from. If the
+    /// draft was saved again meanwhile (even within the same second, or to
+    /// move it to another account) it stays marked for upload. Returns true
+    /// when the draft is now up to date on the server.
+    pub fn mark_draft_uploaded(&self, id: DraftId, revision: i64) -> Result<bool> {
         self.write(|tx| {
-            Ok(tx.execute("UPDATE draft SET dirty = 0 WHERE id = ?1 AND updated_at = ?2", params![id.0, updated_at])?
-                > 0)
+            Ok(tx.execute("UPDATE draft SET dirty = 0 WHERE id = ?1 AND revision = ?2", params![id.0, revision])? > 0)
         })
     }
 
@@ -462,6 +400,143 @@ impl Store {
             Ok(())
         })
     }
+}
+
+/// Write a draft's rows in a transaction: create it or replace its content.
+///
+/// Inputs: the transaction, the id of an existing draft (or `None` for a
+/// new one), the content, the blob hashes of its attachments (already
+/// stored, in order) and the current time in Unix seconds. Returns the
+/// draft's id and the hashes of the attachments it replaced (to remove after
+/// the commit when unused), or [`StoreError::NotFound`] when the given id
+/// does not exist.
+pub(crate) fn write_draft(
+    tx: &Transaction<'_>,
+    id: Option<DraftId>,
+    content: &DraftContent,
+    hashes: &[ContentHash],
+    now: i64,
+) -> Result<(DraftId, Vec<ContentHash>)> {
+    let fields = params![
+        content.account.0,
+        content.to.join("\n"),
+        content.cc.join("\n"),
+        content.bcc.join("\n"),
+        content.subject,
+        content.markdown,
+        content.in_reply_to.map(|d| d as i64),
+        now
+    ];
+    let (draft, replaced) = match id {
+        Some(id) => {
+            let replaced = attachment_hashes(tx, id)?;
+            // Moved to another account: the old account's copy goes, as for a discarded draft.
+            tx.execute(
+                "INSERT OR IGNORE INTO draft_tombstone (account_id, message_id)
+                 SELECT account_id, message_id FROM draft
+                 WHERE id = ?1 AND account_id <> ?2 AND message_id IS NOT NULL",
+                params![id.0, content.account.0],
+            )?;
+            // The upload replaces any copy the new account still has.
+            tx.execute(
+                "DELETE FROM draft_tombstone WHERE account_id = ?2 AND message_id =
+                     (SELECT message_id FROM draft WHERE id = ?1 AND account_id <> ?2)",
+                params![id.0, content.account.0],
+            )?;
+            let changed = tx.execute(
+                "UPDATE draft SET account_id = ?1, to_list = ?2, cc_list = ?3, bcc_list = ?4, subject = ?5,
+                                      markdown = ?6, in_reply_to = ?7, updated_at = ?8, dirty = 1,
+                                      revision = revision + 1
+                 WHERE id = ?9",
+                params![
+                    content.account.0,
+                    content.to.join("\n"),
+                    content.cc.join("\n"),
+                    content.bcc.join("\n"),
+                    content.subject,
+                    content.markdown,
+                    content.in_reply_to.map(|d| d as i64),
+                    now,
+                    id.0
+                ],
+            )?;
+            if changed == 0 {
+                return Err(StoreError::NotFound("draft"));
+            }
+            tx.execute("DELETE FROM draft_attachment WHERE draft_id = ?1", [id.0])?;
+            (id, replaced)
+        }
+        None => {
+            tx.execute(
+                "INSERT INTO draft (account_id, to_list, cc_list, bcc_list, subject, markdown, in_reply_to, updated_at)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                fields,
+            )?;
+            let draft = DraftId(tx.last_insert_rowid());
+            // A stable Message-ID, so later versions replace this one on the server.
+            let email: String =
+                tx.query_row("SELECT email FROM account WHERE id = ?1", [content.account.0], |row| row.get(0))?;
+            let domain = email.rsplit_once('@').map_or("localhost", |(_, domain)| domain);
+            let seed = format!("{}:{}:{}:{}", content.account.0, draft.0, now, std::process::id());
+            let message_id = format!("{MESSAGE_ID_PREFIX}{}@{domain}", &blake3::hash(seed.as_bytes()).to_hex()[..24]);
+            tx.execute("UPDATE draft SET message_id = ?2 WHERE id = ?1", params![draft.0, message_id])?;
+            (draft, Vec::new())
+        }
+    };
+    tx.execute(
+        "UPDATE draft SET from_address = ?2, quoted_html = ?3, quoted_text = ?4 WHERE id = ?1",
+        params![
+            draft.0,
+            content.from,
+            content.quoted.as_ref().map(|quoted| quoted.html.as_str()),
+            content.quoted.as_ref().map(|quoted| quoted.text.as_str())
+        ],
+    )?;
+    let mut insert = tx.prepare_cached(
+        "INSERT INTO draft_attachment (draft_id, ord, filename, mime, inline_cid, content_hash)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+    )?;
+    for (ord, (attachment, hash)) in content.attachments.iter().zip(hashes).enumerate() {
+        insert.execute(params![
+            draft.0,
+            ord as i64,
+            attachment.filename,
+            attachment.mime,
+            attachment.inline_cid,
+            &hash.0[..]
+        ])?;
+    }
+    Ok((draft, replaced))
+}
+
+/// Record which stored message a draft answers, in a transaction.
+///
+/// Inputs: the transaction, the draft, its account and the `Message-ID` it
+/// answers. Does nothing when no such message is stored. Returns an error
+/// only when the update fails.
+pub(crate) fn set_reply_target(tx: &Transaction<'_>, draft: DraftId, account: AccountId, answers: &str) -> Result<()> {
+    tx.execute(
+        "UPDATE draft SET in_reply_to = (SELECT id FROM message WHERE account_id = ?2 AND message_id = ?3 ORDER BY id LIMIT 1)
+         WHERE id = ?1 AND EXISTS (SELECT 1 FROM message WHERE account_id = ?2 AND message_id = ?3)",
+        params![draft.0, account.0, answers],
+    )?;
+    Ok(())
+}
+
+/// Delete a draft's rows in a transaction, remembering its server copy.
+///
+/// Inputs: the transaction and the draft id. Returns whether it existed and
+/// the blob hashes of its attachments (to remove after the commit when unused).
+pub(crate) fn delete_draft_rows(tx: &Transaction<'_>, id: DraftId) -> Result<(bool, Vec<ContentHash>)> {
+    let hashes = attachment_hashes(tx, id)?;
+    // The server may hold a copy: remember to remove it.
+    tx.execute(
+        "INSERT OR IGNORE INTO draft_tombstone (account_id, message_id)
+         SELECT account_id, message_id FROM draft WHERE id = ?1 AND message_id IS NOT NULL",
+        [id.0],
+    )?;
+    let existed = tx.execute("DELETE FROM draft WHERE id = ?1", [id.0])? > 0;
+    Ok((existed, hashes))
 }
 
 /// The blob hashes of a draft's attachments.

@@ -15,6 +15,7 @@ rimu-store.workspace = true
 rimu-embed.workspace = true
 rimu-model.workspace = true
 rimu-sync.workspace = true
+rimu-net.workspace = true
 anyhow.workspace = true
 tokio = { workspace = true, features = ["signal"] }
 tracing.workspace = true
@@ -25,3 +26,4 @@ rpassword = "7"
 
 [dev-dependencies]
 tempfile.workspace = true
+blake3.workspace = true

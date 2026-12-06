@@ -77,9 +77,10 @@ public struct SendStatusStripState: Equatable, Sendable {
 public enum OutboxPresentation {
     /// The phase of a message.
     ///
-    /// A message refused for good stays failed. Offline, the rest wait for
-    /// the connection. A due message whose account has a pass running is
-    /// being sent. A queued message whose last attempt failed is retried at
+    /// A message refused for good stays failed. One the core is handing to
+    /// the SMTP server is being sent. Offline, the rest wait for the
+    /// connection. A due message whose account has a pass running is being
+    /// sent. A queued message whose last attempt failed is retried at
     /// the next pass but reads as failed, as the frame shows it; one never
     /// tried is queued.
     ///
@@ -97,6 +98,8 @@ public enum OutboxPresentation {
         switch entry.status {
         case .failed:
             return failure ?? .failed(short: "", plain: "", attempts: entry.attempts)
+        case .sending:
+            return .sending
         case .queued, .sent:
             if offline {
                 return .waiting(attempts: entry.attempts)

@@ -23,7 +23,9 @@ pub struct DraftsReport {
 /// Inputs: the core, the account and the session. Each changed draft is
 /// appended to the Drafts mailbox as a `\Draft` message under its stable
 /// Message-ID, and older versions with the same Message-ID are deleted, so
-/// other mail clients see one current copy. Drafts that were sent or
+/// other mail clients see one current copy. A draft that moved to another
+/// account since it was listed is skipped, and one saved again during its
+/// upload stays marked for the next sync. Drafts that were sent or
 /// discarded here are deleted there. Without a Drafts mailbox nothing
 /// happens and the drafts stay local. Returns the counts.
 pub async fn sync_drafts<S: ImapStream>(
@@ -49,7 +51,12 @@ pub async fn sync_drafts<S: ImapStream>(
     within("opening the Drafts mailbox", timeout::COMMAND, session.select(name)).await?;
 
     for upload in uploads {
-        let raw = blocking(|| core.saved_draft_message(upload.id, &upload.message_id))?;
+        // Loaded for this account only: a draft moved to another account (or
+        // deleted) since the listing is not uploaded here.
+        let Some((raw, revision)) = blocking(|| core.saved_draft_message(upload.id, account, &upload.message_id))?
+        else {
+            continue;
+        };
         within("uploading a draft", timeout::TRANSFER, session.append(name, Some("(\\Draft \\Seen)"), None, &raw))
             .await?;
         // Keep the newest copy (highest UID); delete earlier versions.
@@ -57,7 +64,7 @@ pub async fn sync_drafts<S: ImapStream>(
         copies.sort_unstable();
         copies.pop();
         delete(session, &copies, can_expunge_by_uid).await?;
-        blocking(|| core.store().mark_draft_uploaded(upload.id, upload.updated_at))?;
+        blocking(|| core.store().mark_draft_uploaded(upload.id, revision))?;
         report.uploaded += 1;
     }
     for message_id in tombstones {

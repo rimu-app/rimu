@@ -49,7 +49,8 @@ cargo clippy --workspace --all-targets -- -D warnings
 The first build downloads ONNX Runtime for `rimu-embed`. The embedding model
 itself (multilingual-e5-small, 487 MB) is not downloaded by the build or the
 tests: the app fetches it once you turn search by meaning on, the CLI the
-first time it runs with `--semantic`.
+first time it runs with `--semantic`. Both use the same download, pinned to
+one commit and checked against known hashes.
 
 ## Trying it on real mail
 
@@ -115,7 +116,9 @@ Where the keychain cannot prompt (a remote shell), add `--password-file` to
 
 Semantic search is off by default in the CLI. `--semantic` (or
 `RIMU_SEMANTIC=1`) switches it on; the first use downloads the embedding
-model, 487 MB, into the data directory. `rimu --semantic embed` then
+model, 487 MB, into the data directory, from addresses pinned to one commit,
+checking every file's hash and printing progress; an interrupted download
+continues on the next run. The model is then loaded from disk only. `rimu --semantic embed` then
 embeds the mail already indexed, newest first, and searches run with
 `--semantic` mix in matches by meaning. The macOS app asks once, after the
 first account is added, whether to turn search by meaning on (Settings ›

@@ -28,15 +28,15 @@ pub(crate) const OUTBOX_THREAD: &str =
     "(SELECT tr.thread_id FROM thread_ref tr WHERE tr.account_id = o.account_id AND tr.ref = o.thread_anchor)";
 
 impl Store {
-    /// The messages of a conversation still waiting to go out (queued or
-    /// failed), oldest first.
+    /// The messages of a conversation still waiting to go out (queued, being
+    /// sent or failed), oldest first.
     ///
     /// Input: the thread. Returns the outbox entries whose anchor belongs to
     /// it; messages already accepted by the server are left out (they are in
     /// the thread as stored messages).
     pub fn outgoing_in_thread(&self, thread: ThreadId) -> Result<Vec<OutboxItem>> {
         let condition = format!(
-            "state IN ('queued', 'failed') AND EXISTS (SELECT 1 FROM outbox o WHERE o.id = outbox.id AND {OUTBOX_THREAD} = ?1)"
+            "state IN ('queued', 'sending', 'failed') AND EXISTS (SELECT 1 FROM outbox o WHERE o.id = outbox.id AND {OUTBOX_THREAD} = ?1)"
         );
         self.outbox_query(&condition, params![thread.0])
     }

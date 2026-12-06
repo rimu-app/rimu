@@ -65,7 +65,8 @@ impl From<CoreError> for RimuError {
             CoreError::NoSuchRole(_)
             | CoreError::DifferentAccounts
             | CoreError::NoRecipients
-            | CoreError::NotAMessage => RimuError::Invalid { message },
+            | CoreError::NotAMessage
+            | CoreError::AlreadySending => RimuError::Invalid { message },
         }
     }
 }

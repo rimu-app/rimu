@@ -64,6 +64,17 @@ impl Core {
     /// for that row. Returns the outbox id for [`Core::cancel_send`], or
     /// [`CoreError::NoRecipients`].
     pub fn send(&self, draft: &Draft, undo_window: Duration) -> Result<OutboxId> {
+        self.send_replacing(draft, undo_window, None)
+    }
+
+    /// Put a draft in the outbox and delete the saved draft it was written
+    /// in, in one store transaction: either the message is queued and the
+    /// saved draft is gone, or neither happened.
+    ///
+    /// Inputs: the draft, the undo-send delay and the saved draft's id (or
+    /// `None`; one that no longer exists is not an error). Otherwise as
+    /// [`Core::send`]. Returns the outbox id, or [`CoreError::NoRecipients`].
+    pub fn send_replacing(&self, draft: &Draft, undo_window: Duration, saved: Option<DraftId>) -> Result<OutboxId> {
         let sender = self.store().sender_for(draft.account, draft.from.as_deref())?;
         let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
         let message_id = new_message_id(&sender.email, now.as_nanos());
@@ -88,7 +99,7 @@ impl Core {
             thread_anchor: anchor.as_deref(),
             preview: &preview,
         };
-        Ok(self.store().enqueue_outgoing(&outgoing, unix_now(), undo_window.as_secs() as i64)?)
+        Ok(self.store().enqueue_outgoing_replacing(&outgoing, saved, unix_now(), undo_window.as_secs() as i64)?)
     }
 
     /// Build the message for a draft.
@@ -166,12 +177,23 @@ impl Core {
 
     /// Render a saved draft as the message to keep in the server's Drafts mailbox.
     ///
-    /// Inputs: the saved draft and the stable Message-ID its versions share.
-    /// Returns the raw message, with its `Bcc` header so the recipients
-    /// survive on the server; it is never what gets sent. If the message it
-    /// replied to is gone, the draft is rendered without threading headers.
-    pub fn saved_draft_message(&self, id: DraftId, message_id: &str) -> Result<Vec<u8>> {
-        let content = self.store().draft(id)?;
+    /// Inputs: the saved draft, the account whose server it goes to and the
+    /// stable Message-ID its versions share. Returns the raw message, with
+    /// its `Bcc` header so the recipients survive on the server (it is never
+    /// what gets sent), and the draft's revision it was made from, to pass to
+    /// [`rimu_store::Store::mark_draft_uploaded`]. Returns `None` when the
+    /// draft is gone or now belongs to another account, so nothing is
+    /// uploaded there. If the message it replied to is gone, the draft is
+    /// rendered without threading headers.
+    pub fn saved_draft_message(
+        &self,
+        id: DraftId,
+        account: AccountId,
+        message_id: &str,
+    ) -> Result<Option<(Vec<u8>, i64)>> {
+        let Some((content, revision)) = self.store().draft_to_upload(id, account)? else {
+            return Ok(None);
+        };
         let addresses =
             |list: &[String]| list.iter().map(|email| Address { name: None, email: Some(email.clone()) }).collect();
         let reply_exists = match content.in_reply_to {
@@ -200,13 +222,14 @@ impl Core {
                 })
                 .collect(),
         };
-        Ok(build_draft_message(&self.outgoing_message(&draft, message_id.to_string())?))
+        Ok(Some((build_draft_message(&self.outgoing_message(&draft, message_id.to_string())?), revision)))
     }
 
     /// Take a message back out of the outbox (undo send).
     ///
     /// Input: the outbox id. Returns true when the message had not been sent
-    /// and is now discarded, false when it is already on its way.
+    /// and is now discarded, false when it is already on its way (being
+    /// sent or sent).
     pub fn cancel_send(&self, id: OutboxId) -> Result<bool> {
         Ok(self.store().cancel_outgoing(id)?)
     }

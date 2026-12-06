@@ -103,6 +103,14 @@ final class OutgoingRowStatusTests: XCTestCase {
         XCTAssertEqual(OutgoingRowStatus.of(retrying, now: TimeInterval(now), offline: false, passRunning: true), .sending)
     }
 
+    /// A message the core is handing to the server reads "Sending…", with no links.
+    func testAMessageBeingSentIsSending() {
+        let sending: OutboxEntry = entry(.sending, notBefore: now - 1)
+        XCTAssertEqual(OutgoingRowStatus.of(sending, now: TimeInterval(now), offline: true, passRunning: false), .sending)
+        XCTAssertEqual(OutgoingRowStatus.of(sending, now: TimeInterval(now), offline: false, passRunning: true), .sending)
+        XCTAssertEqual(OutgoingRowStatus.sending.links, [])
+    }
+
     /// The phase given (a snapshot's) decides past the window.
     func testPhaseDecidesPastTheWindow() {
         let due: OutboxEntry = entry(notBefore: now - 1)

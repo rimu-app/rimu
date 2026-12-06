@@ -339,6 +339,44 @@ impl Store {
             Ok(removed)
         })
     }
+
+    /// Delete mailboxes the server no longer has, with their copies.
+    ///
+    /// Input: the mailboxes to delete; which ones are gone is the caller's
+    /// call (see `rimu_sync`'s use after a complete listing). A mailbox that
+    /// local work still waits on is kept: a pending queued action from it or
+    /// into it, or a local placeholder copy in it (a queued move or label,
+    /// sent mail waiting for its server copy); it goes on a later call, once
+    /// that work was sent or refused. Everything is checked and deleted in
+    /// one transaction. Its copies are removed first, so the sidebar counts
+    /// follow; the messages stay until [`Store::purge_orphans`], as after
+    /// [`Store::reset_mailbox`]. A rule's label or folder that was one of
+    /// them becomes NULL (foreign key), so the rule is reported as missing
+    /// its mailbox instead of running; queued actions already done on it
+    /// (kept for undo) go with it. An id that does not exist is passed over.
+    /// Returns the ids that were deleted, in the order given.
+    pub fn retire_mailboxes(&self, mailboxes: &[MailboxId]) -> Result<Vec<MailboxId>> {
+        self.write(|tx| {
+            let mut retired = Vec::new();
+            for mailbox in mailboxes {
+                let free: bool = tx.query_row(
+                    "SELECT EXISTS (SELECT 1 FROM mailbox WHERE id = ?1)
+                     AND NOT EXISTS (SELECT 1 FROM action WHERE state = 'pending'
+                                     AND (mailbox_id = ?1 OR dest_mailbox_id = ?1))
+                     AND NOT EXISTS (SELECT 1 FROM mailbox_message WHERE mailbox_id = ?1 AND uid <= 0)",
+                    [mailbox.0],
+                    |row| row.get(0),
+                )?;
+                if !free {
+                    continue;
+                }
+                tx.execute("DELETE FROM mailbox_message WHERE mailbox_id = ?1", [mailbox.0])?;
+                tx.execute("DELETE FROM mailbox WHERE id = ?1", [mailbox.0])?;
+                retired.push(*mailbox);
+            }
+            Ok(retired)
+        })
+    }
 }
 
 /// Build an [`Account`] from a row selected with [`ACCOUNT_COLUMNS`].

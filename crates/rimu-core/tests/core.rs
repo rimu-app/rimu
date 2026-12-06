@@ -654,7 +654,7 @@ fn bcc_survives_the_server_copy_of_a_draft_but_not_the_sent_message() {
         attachments: Vec::new(),
     };
     let saved = core.store().save_draft(None, &content, 100).unwrap();
-    let raw = core.saved_draft_message(saved, "rimu-draft-bcc@example.com").unwrap();
+    let (raw, _) = core.saved_draft_message(saved, account, "rimu-draft-bcc@example.com").unwrap().expect("a draft");
     assert!(String::from_utf8_lossy(&raw).lines().any(|line| line.to_lowercase().starts_with("bcc:")));
 
     // Another device finds the server copy in Drafts and opens it: the Bcc is still there.
@@ -686,6 +686,44 @@ fn bcc_survives_the_server_copy_of_a_draft_but_not_the_sent_message() {
 }
 
 #[test]
+fn a_draft_moved_to_another_account_after_listing_is_not_rendered_for_the_old_one() {
+    let (_dir, core, inbox, ..) = fixture();
+    let first = core.store().mailbox(inbox).unwrap().account;
+    let second = core.store().add_account("other@example.com", "Other").unwrap();
+    let content = |account| rimu_store::DraftContent {
+        account,
+        from: None,
+        to: vec!["anna@example.com".to_string()],
+        cc: Vec::new(),
+        bcc: Vec::new(),
+        subject: "Plans".to_string(),
+        markdown: "Soon.".to_string(),
+        in_reply_to: None,
+        quoted: None,
+        attachments: Vec::new(),
+    };
+    let id = core.store().save_draft(None, &content(first), 100).unwrap();
+    let listed = core.store().drafts_to_upload(first).unwrap();
+    assert_eq!(listed.len(), 1);
+
+    // The user picks the other account while the first account's sync is between listing and loading.
+    core.store().save_draft(Some(id), &content(second), 100).unwrap();
+    assert_eq!(core.saved_draft_message(id, first, &listed[0].message_id).unwrap(), None);
+    assert!(!core.store().mark_draft_uploaded(id, listed[0].revision).unwrap());
+
+    // The second account renders it, with the revision to acknowledge.
+    let (raw, revision) = core.saved_draft_message(id, second, &listed[0].message_id).unwrap().expect("a draft");
+    assert!(String::from_utf8_lossy(&raw).contains("Soon."));
+    assert!(revision > listed[0].revision);
+    assert!(core.store().mark_draft_uploaded(id, revision).unwrap());
+    assert!(core.store().drafts_to_upload(second).unwrap().is_empty());
+
+    // A draft deleted after listing is skipped too.
+    core.store().delete_draft(id).unwrap();
+    assert_eq!(core.saved_draft_message(id, second, &listed[0].message_id).unwrap(), None);
+}
+
+#[test]
 fn a_queued_message_with_a_very_long_text_reopens_in_full() {
     let (_dir, core, inbox, ..) = fixture();
     let account = core.store().mailbox(inbox).unwrap().account;
@@ -711,6 +749,32 @@ fn a_queued_message_with_a_very_long_text_reopens_in_full() {
         .unwrap();
     let draft = core.outgoing_to_draft(id).unwrap().expect("still waiting");
     assert_eq!(core.store().draft(draft).unwrap().markdown.trim_end().chars().count(), text.chars().count());
+}
+
+#[test]
+fn a_message_being_sent_cannot_be_taken_back_and_leaves_no_draft() {
+    let (_dir, core, ..) = fixture();
+    let account = core.store().accounts().unwrap()[0].id;
+    let draft = rimu_core::Draft {
+        account,
+        from: None,
+        to: vec![rimu_model::Address { name: None, email: Some("bob@example.com".into()) }],
+        cc: Vec::new(),
+        bcc: Vec::new(),
+        subject: "In flight".into(),
+        markdown: "Hello".into(),
+        in_reply_to: None,
+        forward_of: None,
+        quoted: None,
+        attachments: Vec::new(),
+    };
+    let id = core.send(&draft, std::time::Duration::ZERO).unwrap();
+    assert!(core.store().claim_outgoing(id).unwrap());
+
+    assert!(matches!(core.outgoing_to_draft(id), Err(rimu_core::CoreError::AlreadySending)));
+    assert!(core.store().drafts().unwrap().is_empty(), "no editable copy is left behind");
+    assert!(!core.cancel_send(id).unwrap());
+    assert_eq!(core.store().outgoing(id).unwrap().unwrap().state, rimu_store::OutboxState::Sending);
 }
 
 #[test]
@@ -813,7 +877,8 @@ fn a_waiting_message_can_be_viewed_retried_and_taken_back_as_a_draft() {
     assert_eq!(core.outgoing_inline_image(id, "c1").unwrap().unwrap().data, vec![1, 2, 3]);
 
     // A permanent failure is cleared by Retry and the message is due at once.
-    core.store().fail_outgoing(id, "550 mailbox unavailable", true).unwrap();
+    assert!(core.store().claim_outgoing(id).unwrap());
+    assert!(core.store().fail_outgoing(id, "550 mailbox unavailable", true).unwrap());
     let failed = core.store().outgoing(id).unwrap().unwrap();
     assert_eq!((failed.attempts, failed.last_error.as_deref()), (1, Some("550 mailbox unavailable")));
     assert!(failed.last_attempt.is_some());

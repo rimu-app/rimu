@@ -41,6 +41,15 @@ pub struct FakeMailbox {
     /// asked for (`* 1 FETCH (FLAGS (\Seen))`, without UID or body), as
     /// Gmail sends when a message changes during a sync.
     pub unsolicited_flag_updates: bool,
+    /// When set on any mailbox, LIST is answered NO.
+    pub refuse_list: bool,
+    /// When set, LIST sends the lines up to and including this mailbox's,
+    /// then the connection drops.
+    pub drop_list: bool,
+    /// When set on any mailbox, LIST takes its list of names, then waits at
+    /// this barrier twice before it answers: the test meets it once to know
+    /// the names are taken and again to let the answer go.
+    pub list_pause: Option<Arc<tokio::sync::Barrier>>,
 }
 
 /// Wakes every idling connection, as a real server does when mail arrives.
@@ -91,10 +100,33 @@ async fn serve(socket: TcpStream, mailboxes: Mailboxes, password: &'static str) 
                 "NO [AUTHENTICATIONFAILED] invalid credentials".to_string()
             }
         } else if upper.starts_with("LIST ") {
-            for (name, mailbox) in mailboxes.lock().unwrap().iter() {
-                out.extend(format!("* LIST ({}) \"/\" \"{name}\"\r\n", mailbox.attributes).as_bytes());
+            let (lines_out, refuse, drop, pause) = {
+                let state = mailboxes.lock().unwrap();
+                let lines_out: Vec<String> = state
+                    .iter()
+                    .map(|(name, mailbox)| format!("* LIST ({}) \"/\" \"{name}\"\r\n", mailbox.attributes))
+                    .collect();
+                let refuse = state.values().any(|m| m.refuse_list);
+                let drop = state.values().position(|m| m.drop_list);
+                let pause = state.values().find_map(|m| m.list_pause.clone());
+                (lines_out, refuse, drop, pause)
+            };
+            if let Some(pause) = pause {
+                pause.wait().await;
+                pause.wait().await;
             }
-            "OK LIST done".to_string()
+            if let Some(last) = drop {
+                let _ = write.write_all(lines_out[..=last].concat().as_bytes()).await;
+                return;
+            }
+            if refuse {
+                "NO [UNAVAILABLE] listing failed".to_string()
+            } else {
+                for line in &lines_out {
+                    out.extend(line.as_bytes());
+                }
+                "OK LIST done".to_string()
+            }
         } else if upper.starts_with("APPEND ") {
             // APPEND "name" (\Seen) {len}
             let name = rest[7..].split('"').nth(1).unwrap().to_string();

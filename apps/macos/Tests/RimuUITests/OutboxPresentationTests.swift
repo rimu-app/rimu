@@ -78,6 +78,32 @@ final class OutboxPresentationTests: XCTestCase {
             "a refused message stays failed while offline")
     }
 
+    /// A message the core is handing to the server reads "Sending…" whatever else holds.
+    func testAMessageBeingSentIsSending() {
+        for offline in [false, true] {
+            for passRunning in [false, true] {
+                XCTAssertEqual(
+                    OutboxPresentation.phase(
+                        entry(.sending, error: "network error: reset", attempts: 1), now: now, offline: offline,
+                        passRunning: passRunning, host: nil),
+                    .sending)
+            }
+        }
+        XCTAssertFalse(RowMenu.outgoingHasMenu(.sending), "no Cancel or Edit from the row's menu")
+        XCTAssertFalse(OutboxPresentation.strip(.sending).links.contains(.edit))
+    }
+
+    /// The "may have been delivered" text the core stores reads as its first sentence.
+    func testAPossiblyDeliveredMessageSaysSo() {
+        let text: String = "May have been delivered; check Sent before retrying. SMTP error: Connection reset"
+        XCTAssertEqual(OutboxPresentation.shortReason(text, host: nil), "May have been delivered; check Sent before retrying")
+        XCTAssertEqual(
+            OutboxPresentation.phase(entry(.failed, error: text, attempts: 1), now: now, offline: false, passRunning: false, host: nil),
+            .failed(
+                short: "May have been delivered; check Sent before retrying",
+                plain: "May have been delivered; check Sent before retrying", attempts: 1))
+    }
+
     /// Row snippets and their tones.
     func testSnippets() {
         XCTAssertEqual(OutboxPresentation.snippet(.sending), "Sending…")

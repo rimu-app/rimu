@@ -5,11 +5,11 @@ mod fake_smtp;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use fake_smtp::Mailbag;
+use fake_smtp::{Gate, Mailbag};
 use mail_send::SmtpClientBuilder;
-use rimu_core::{Core, Draft};
+use rimu_core::{Core, CoreError, Draft};
 use rimu_model::Address;
-use rimu_store::{AccountId, OutboxState};
+use rimu_store::{AccountId, OutboxState, MAY_HAVE_BEEN_DELIVERED};
 use rimu_sync::{deliver_account, send_due, Credential, DeliveryReport, SendReport};
 
 /// Open a core with one account.
@@ -47,6 +47,19 @@ async fn send(core: &Core, account: AccountId, addr: std::net::SocketAddr, needs
     let report = send_due(core, account, &mut client, needs_copy, now).await.unwrap();
     client.quit().await.unwrap();
     report
+}
+
+/// Connect to the fake server and send what is due, for a pass that ends
+/// with a broken connection.
+///
+/// Inputs as [`send`]. Returns the pass's error text.
+async fn send_failing(core: &Core, account: AccountId, addr: std::net::SocketAddr, now: i64) -> String {
+    let mut client = SmtpClientBuilder::new_with_tls_connector("127.0.0.1", addr.port(), rimu_sync_test_connector())
+        .credentials(("me@example.com", "test-password"))
+        .connect_plain()
+        .await
+        .unwrap();
+    send_due(core, account, &mut client, false, now).await.expect_err("the connection breaks").to_string()
 }
 
 /// A TLS connector that is never used (the tests connect in plain text).
@@ -157,4 +170,88 @@ async fn accepted_mail_is_filed_in_sent_locally_at_once() {
     let listed = core.store().list_conversations(rimu_store::Scope::Mailbox(sent), 0, 10).unwrap();
     assert_eq!(listed.iter().map(|c| c.newest.subject.as_str()).collect::<Vec<_>>(), vec!["Filed"]);
     assert!(core.store().waiting_outgoing().unwrap().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_on_its_way_out_cannot_be_cancelled_or_edited_and_goes_once() {
+    let bag: Mailbag = Arc::new(Mutex::new(Vec::new()));
+    let gate = Arc::new(Gate::default());
+    let addr = fake_smtp::start_gated(bag.clone(), gate.clone()).await;
+    let (_dir, core, account) = core();
+    let id = core.send(&draft(account, "anna@gated.example", "In flight"), Duration::ZERO).unwrap();
+
+    let user = async {
+        // The server has the message data and has not answered yet.
+        gate.arrived.notified().await;
+        assert_eq!(core.store().outgoing(id).unwrap().unwrap().state, OutboxState::Sending);
+        assert!(!core.cancel_send(id).unwrap(), "too late to cancel");
+        assert!(matches!(core.outgoing_to_draft(id), Err(CoreError::AlreadySending)));
+        assert!(core.store().drafts().unwrap().is_empty(), "no editable copy to send again");
+        gate.release.notify_one();
+    };
+    let (report, ()) = tokio::join!(send(&core, account, addr, false, unix_now()), user);
+    assert_eq!(report, SendReport { sent: 1, ..Default::default() });
+    assert!(core.store().outbox(account).unwrap().is_empty());
+
+    assert_eq!(send(&core, account, addr, false, unix_now()).await, SendReport::default());
+    assert_eq!(bag.lock().unwrap().len(), 1, "delivered exactly once");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_connection_lost_after_the_data_parks_the_message_as_possibly_delivered() {
+    let bag: Mailbag = Arc::new(Mutex::new(Vec::new()));
+    let addr = fake_smtp::start(bag.clone()).await;
+    let (_dir, core, account) = core();
+    let id = core.send(&draft(account, "anna@drop.example", "Lost reply"), Duration::ZERO).unwrap();
+    let later = core.send(&draft(account, "bob@example.com", "Next"), Duration::ZERO).unwrap();
+
+    send_failing(&core, account, addr, unix_now()).await;
+    let item = core.store().outgoing(id).unwrap().unwrap();
+    assert_eq!((item.state, item.attempts), (OutboxState::Failed, 1));
+    let error = item.last_error.unwrap();
+    assert!(error.starts_with(MAY_HAVE_BEEN_DELIVERED), "{error}");
+    assert_eq!(core.store().outgoing(later).unwrap().unwrap().state, OutboxState::Queued, "not tried yet");
+
+    // The next pass sends the other message and leaves this one for the user.
+    assert_eq!(send(&core, account, addr, false, unix_now()).await, SendReport { sent: 1, ..Default::default() });
+    let delivered: Vec<Vec<String>> = bag.lock().unwrap().iter().map(|d| d.rcpt_to.clone()).collect();
+    assert_eq!(delivered, vec![vec!["anna@drop.example".to_string()], vec!["bob@example.com".to_string()]]);
+    assert_eq!(core.store().outgoing(id).unwrap().unwrap().state, OutboxState::Failed);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failure_before_the_data_leaves_the_message_queued_for_the_next_pass() {
+    let bag: Mailbag = Arc::new(Mutex::new(Vec::new()));
+    let addr = fake_smtp::start(bag.clone()).await;
+    let (_dir, core, account) = core();
+    let cut = core.send(&draft(account, "anna@cut.example", "Cut"), Duration::ZERO).unwrap();
+    send_failing(&core, account, addr, unix_now()).await;
+    let item = core.store().outgoing(cut).unwrap().unwrap();
+    assert_eq!((item.state, item.attempts), (OutboxState::Queued, 1));
+
+    // A temporary refusal is tried again on every pass.
+    core.store().cancel_outgoing(cut).unwrap();
+    let slow = core.send(&draft(account, "slow@busy.example", "Slow"), Duration::ZERO).unwrap();
+    for pass in 1..=2 {
+        assert_eq!(send(&core, account, addr, false, unix_now()).await.deferred, 1);
+        let item = core.store().outgoing(slow).unwrap().unwrap();
+        assert_eq!((item.state, item.attempts), (OutboxState::Queued, pass));
+    }
+    assert!(bag.lock().unwrap().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_delivery_pass_recovers_a_message_left_sending() {
+    let (_dir, core, account) = core();
+    let id = core.send(&draft(account, "anna@example.com", "Interrupted"), Duration::ZERO).unwrap();
+    // A send that was cut off by a crash: claimed, never settled.
+    assert!(core.store().claim_outgoing(id).unwrap());
+
+    let stored = core.store().account(account).unwrap();
+    let password = Credential::Password("test-password".into());
+    assert_eq!(deliver_account(&core, &stored, &password).await.unwrap(), DeliveryReport::default());
+    let item = core.store().outgoing(id).unwrap().unwrap();
+    assert_eq!(item.state, OutboxState::Failed);
+    assert!(item.last_error.unwrap().starts_with(MAY_HAVE_BEEN_DELIVERED));
+    assert!(core.store().due_outgoing(account, i64::MAX / 2).unwrap().is_empty(), "not sent again by itself");
 }

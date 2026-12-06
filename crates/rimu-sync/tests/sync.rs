@@ -441,7 +441,8 @@ async fn sent_mail_is_copied_to_the_sent_mailbox_and_comes_back_as_one_message()
         preview: "",
     };
     let id = core.store().enqueue_outgoing(&outgoing, 0, 0).unwrap();
-    core.store().mark_outgoing_sent(id, true).unwrap();
+    assert!(core.store().claim_outgoing(id).unwrap());
+    assert!(core.store().mark_outgoing_sent(id, true).unwrap());
 
     let report = sync(&core, account, addr).await;
     assert_eq!(report.sent_copies, 1, "{report:?}");
@@ -708,6 +709,118 @@ async fn drafts_are_mirrored_to_the_server_as_one_current_copy() {
     assert_eq!((report.drafts_removed, report.drafts_uploaded), (1, 0), "{report:?}");
     assert!(state.lock().unwrap()["Drafts"].messages.is_empty());
     assert!(core.store().draft_tombstones(account).unwrap().is_empty());
+}
+
+/// A server like [`server_state`] that also has a Drafts mailbox.
+fn server_with_drafts() -> Mailboxes {
+    let state = server_state();
+    state
+        .lock()
+        .unwrap()
+        .insert("Drafts".into(), FakeMailbox { attributes: "\\Drafts".into(), uidvalidity: 1, ..Default::default() });
+    state
+}
+
+/// A plain draft from `account`.
+fn plain_draft(account: AccountId, body: &str) -> rimu_store::DraftContent {
+    rimu_store::DraftContent {
+        account,
+        from: None,
+        to: vec!["anna@example.com".into()],
+        cc: Vec::new(),
+        bcc: Vec::new(),
+        subject: "Plan".into(),
+        markdown: body.into(),
+        in_reply_to: None,
+        quoted: None,
+        attachments: Vec::new(),
+    }
+}
+
+/// The bodies of the messages in a server's Drafts mailbox.
+fn server_drafts(state: &Mailboxes) -> Vec<String> {
+    state.lock().unwrap()["Drafts"].messages.values().map(|m| String::from_utf8_lossy(&m.raw).into_owned()).collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_draft_moved_to_another_account_leaves_only_that_accounts_copy() {
+    for old_account_first in [true, false] {
+        let (first_state, second_state) = (server_with_drafts(), server_with_drafts());
+        let first_server = fake_imap::start(first_state.clone(), PASSWORD).await;
+        let second_server = fake_imap::start(second_state.clone(), PASSWORD).await;
+        let (_dir, core, first) = core();
+        let second = core.store().add_account("other@example.com", "Other").unwrap();
+        sync(&core, first, first_server).await;
+        sync(&core, second, second_server).await;
+
+        let id = core.store().save_draft(None, &plain_draft(first, "written on the first"), 100).unwrap();
+        assert_eq!(sync(&core, first, first_server).await.drafts_uploaded, 1);
+        assert_eq!(server_drafts(&first_state).len(), 1);
+
+        // The user picks the other account in From.
+        core.store().save_draft(Some(id), &plain_draft(second, "sent from the second"), 200).unwrap();
+        if old_account_first {
+            assert_eq!(sync(&core, first, first_server).await.drafts_removed, 1);
+            assert_eq!(sync(&core, second, second_server).await.drafts_uploaded, 1);
+        } else {
+            assert_eq!(sync(&core, second, second_server).await.drafts_uploaded, 1);
+            assert_eq!(sync(&core, first, first_server).await.drafts_removed, 1);
+        }
+        assert!(server_drafts(&first_state).is_empty(), "old_account_first: {old_account_first}");
+        let copies = server_drafts(&second_state);
+        assert_eq!(copies.len(), 1);
+        assert!(copies[0].contains("sent from the second"));
+        let (first_report, second_report) =
+            (sync(&core, first, first_server).await, sync(&core, second, second_server).await);
+        assert_eq!((first_report.drafts_uploaded, first_report.drafts_removed), (0, 0));
+        assert_eq!((second_report.drafts_uploaded, second_report.drafts_removed), (0, 0));
+        assert_eq!(core.store().drafts().unwrap().len(), 1, "the local draft stays");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_draft_moved_away_and_back_before_a_sync_keeps_one_copy_on_its_account() {
+    let (first_state, second_state) = (server_with_drafts(), server_with_drafts());
+    let first_server = fake_imap::start(first_state.clone(), PASSWORD).await;
+    let second_server = fake_imap::start(second_state.clone(), PASSWORD).await;
+    let (_dir, core, first) = core();
+    let second = core.store().add_account("other@example.com", "Other").unwrap();
+
+    let id = core.store().save_draft(None, &plain_draft(first, "first version"), 100).unwrap();
+    assert_eq!(sync(&core, first, first_server).await.drafts_uploaded, 1);
+    core.store().save_draft(Some(id), &plain_draft(second, "second version"), 200).unwrap();
+    core.store().save_draft(Some(id), &plain_draft(first, "third version"), 300).unwrap();
+
+    for _ in 0..2 {
+        sync(&core, second, second_server).await;
+        sync(&core, first, first_server).await;
+    }
+    assert!(server_drafts(&second_state).is_empty());
+    let copies = server_drafts(&first_state);
+    assert_eq!(copies.len(), 1, "{copies:?}");
+    assert!(copies[0].contains("third version"));
+    assert!(core.store().draft_tombstones(first).unwrap().is_empty());
+    assert!(core.store().draft_tombstones(second).unwrap().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn two_saves_in_the_same_second_both_reach_the_server() {
+    let state = server_with_drafts();
+    let addr = fake_imap::start(state.clone(), PASSWORD).await;
+    let (_dir, core, account) = core();
+
+    let id = core.store().save_draft(None, &plain_draft(account, "first version"), 100).unwrap();
+    let listed = core.store().drafts_to_upload(account).unwrap();
+    // The second save lands in the same second, after the first was listed for upload.
+    core.store().save_draft(Some(id), &plain_draft(account, "second version"), 100).unwrap();
+    assert!(!core.store().mark_draft_uploaded(id, listed[0].revision).unwrap(), "the newer save stays to upload");
+    assert_eq!(core.store().drafts_to_upload(account).unwrap().len(), 1);
+
+    assert_eq!(sync(&core, account, addr).await.drafts_uploaded, 1);
+    let copies = server_drafts(&state);
+    assert_eq!(copies.len(), 1);
+    assert!(copies[0].contains("second version"));
+    assert!(core.store().drafts_to_upload(account).unwrap().is_empty());
 }
 
 /// A server whose inbox holds `count` messages and whose archive holds one.
@@ -1138,4 +1251,298 @@ async fn gmail_mail_downloaded_from_all_mail_first_still_gets_its_rules_in_the_i
     state.lock().unwrap().get_mut("INBOX").unwrap().messages.insert(3, filed);
     let report = sync(&core, account, addr).await;
     assert_eq!((report.linked, report.rules.checked), (1, 0), "{report:?}");
+}
+
+/// [`server_state`] with a folder "Projects" holding a message of its own
+/// (UID 1) and a copy of the archive's message (UID 2).
+fn server_with_projects() -> Mailboxes {
+    let state = server_state();
+    {
+        let mut boxes = state.lock().unwrap();
+        let mut projects = FakeMailbox { attributes: "\\HasNoChildren".into(), uidvalidity: 1, ..Default::default() };
+        projects.messages.insert(1, message("", raw("p1@x", "Kickoff notes", "Project kickoff.")));
+        let filed = boxes["Archive"].messages[&7].clone();
+        projects.messages.insert(2, filed);
+        boxes.insert("Projects".to_string(), projects);
+    }
+    state
+}
+
+/// The id of an account's mailbox with the given name, if the store has it.
+fn mailbox_named(core: &Core, account: AccountId, name: &str) -> Option<MailboxId> {
+    core.store().mailboxes(account).unwrap().into_iter().find(|m| m.name == name).map(|m| m.id)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_folder_deleted_on_the_server_is_retired_with_its_copies() {
+    let state = server_with_projects();
+    let addr = fake_imap::start(state.clone(), PASSWORD).await;
+    let (_dir, core, account) = core();
+    sync(&core, account, addr).await;
+    assert!(mailbox_named(&core, account, "Projects").is_some());
+    assert_eq!(found(&core, "kickoff"), vec!["Kickoff notes"]);
+
+    state.lock().unwrap().remove("Projects");
+    let report = sync(&core, account, addr).await;
+    assert_eq!(
+        report,
+        SyncReport { mailboxes: 3, mailboxes_retired: 1, deleted_messages: 1, ..Default::default() },
+        "only the message no other mailbox holds is deleted"
+    );
+    assert_eq!(mailbox_named(&core, account, "Projects"), None);
+    assert!(found(&core, "kickoff").is_empty(), "search no longer finds it");
+    assert_eq!(found(&core, "\"old invoice\""), vec!["Old invoice"], "still in the archive");
+    assert_eq!(core.store().recount_counts().unwrap(), 0, "the sidebar counts follow");
+
+    // Nothing more to do on the next pass.
+    assert_eq!(sync(&core, account, addr).await, SyncReport { mailboxes: 3, ..Default::default() });
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_folder_with_queued_work_is_kept_until_the_work_is_done() {
+    let state = server_with_projects();
+    let addr = fake_imap::start(state.clone(), PASSWORD).await;
+    let (_dir, core, account) = core();
+    sync(&core, account, addr).await;
+    let (inbox, _, _) = boxes(&core, account);
+    let projects = mailbox_named(&core, account, "Projects").unwrap();
+    // A move into Projects inside its undo window (a placeholder there) and
+    // a flag change on a copy in Projects, neither sent yet.
+    let far_future = i64::MAX / 4;
+    let lunch = doc(&core, inbox, "Lunch");
+    let moved = core.store().enqueue_move(inbox, lunch, projects, far_future, 0).unwrap();
+    let kickoff = doc(&core, projects, "Kickoff notes");
+    let read = core
+        .store()
+        .enqueue_set_flags(projects, kickoff, Flags::SEEN, Flags::default(), far_future, 0)
+        .unwrap()
+        .unwrap();
+
+    state.lock().unwrap().remove("Projects");
+    let report = sync(&core, account, addr).await;
+    assert_eq!((report.mailboxes_retired, report.deleted_messages), (0, 0), "{report:?}");
+    assert_eq!(mailbox_named(&core, account, "Projects"), Some(projects));
+
+    core.store().undo_action(moved).unwrap();
+    let report = sync(&core, account, addr).await;
+    assert_eq!(report.mailboxes_retired, 0, "the flag change still waits: {report:?}");
+
+    core.store().undo_action(read).unwrap();
+    let report = sync(&core, account, addr).await;
+    assert_eq!((report.mailboxes_retired, report.deleted_messages), (1, 1), "{report:?}");
+    assert_eq!(mailbox_named(&core, account, "Projects"), None);
+    assert_eq!(found(&core, "lunch in:inbox"), vec!["Lunch"], "the undone move left it in the inbox");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_folder_created_while_a_sync_lists_mailboxes_is_kept() {
+    let state = server_state();
+    let addr = fake_imap::start(state.clone(), PASSWORD).await;
+    let (_dir, core, account) = core();
+    sync(&core, account, addr).await;
+
+    // The pass takes the server's list of names, then the folder is created
+    // over another connection before the pass looks at the answer.
+    let pause = Arc::new(tokio::sync::Barrier::new(2));
+    state.lock().unwrap().get_mut("INBOX").unwrap().list_pause = Some(pause.clone());
+    let core = Arc::new(core);
+    let syncing = {
+        let core = core.clone();
+        tokio::spawn(async move { sync(&core, account, addr).await })
+    };
+    pause.wait().await;
+    let stream = TcpStream::connect(addr).await.unwrap();
+    let mut session = login(stream, "me@example.com", PASSWORD).await.unwrap();
+    let created = create_mailbox_on(&core, account, &mut session, "Receipts").await.unwrap();
+    session.logout().await.unwrap();
+    state.lock().unwrap().get_mut("INBOX").unwrap().list_pause = None;
+    pause.wait().await;
+    let report = syncing.await.unwrap();
+
+    assert_eq!(report.mailboxes_retired, 0, "{report:?}");
+    assert_eq!(mailbox_named(&core, account, "Receipts"), Some(created));
+    assert_eq!(sync(&core, account, addr).await.mailboxes, 4, "the next pass lists and syncs it");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_listing_that_fails_or_has_no_inbox_retires_nothing() {
+    let state = server_with_projects();
+    let addr = fake_imap::start(state.clone(), PASSWORD).await;
+    let (_dir, core, account) = core();
+    sync(&core, account, addr).await;
+    let names = |core: &Core| core.store().mailboxes(account).unwrap().into_iter().map(|m| m.name).collect::<Vec<_>>();
+    let before = names(&core);
+
+    // Refused, then cut off right after the line naming INBOX (async-imap
+    // alone would take the lines so far as the whole answer, without
+    // Projects and Trash).
+    for (refuse, drop) in [(true, false), (false, true)] {
+        {
+            let mut boxes = state.lock().unwrap();
+            let inbox = boxes.get_mut("INBOX").unwrap();
+            (inbox.refuse_list, inbox.drop_list) = (refuse, drop);
+        }
+        let stream = TcpStream::connect(addr).await.unwrap();
+        let mut session = login(stream, "me@example.com", PASSWORD).await.unwrap();
+        let result = sync_account(&core, account, &mut session).await;
+        assert!(
+            matches!(result, Err(SyncError::Imap(_) | SyncError::Io(_))),
+            "refused {refuse}, dropped {drop}: {result:?}"
+        );
+        assert_eq!(names(&core), before, "refused {refuse}, dropped {drop}");
+    }
+    {
+        let mut boxes = state.lock().unwrap();
+        let inbox = boxes.get_mut("INBOX").unwrap();
+        (inbox.refuse_list, inbox.drop_list) = (false, false);
+    }
+
+    // A listing without the Inbox is not the whole account (RFC 3501 says
+    // every account has one): the pass syncs what it lists, deletes nothing.
+    state.lock().unwrap().remove("Projects");
+    let inbox = state.lock().unwrap().remove("INBOX").unwrap();
+    let report = sync(&core, account, addr).await;
+    assert_eq!((report.mailboxes, report.mailboxes_retired, report.deleted_messages), (2, 0, 0), "{report:?}");
+    assert_eq!(names(&core), before);
+
+    state.lock().unwrap().insert("INBOX".to_string(), inbox);
+    assert_eq!(sync(&core, account, addr).await.mailboxes_retired, 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_folder_renamed_on_the_server_keeps_its_mail_under_the_new_name() {
+    let state = server_with_projects();
+    let addr = fake_imap::start(state.clone(), PASSWORD).await;
+    let (_dir, core, account) = core();
+    sync(&core, account, addr).await;
+    let kickoff = doc(&core, mailbox_named(&core, account, "Projects").unwrap(), "Kickoff notes");
+
+    {
+        let mut boxes = state.lock().unwrap();
+        let mut renamed = boxes.remove("Projects").unwrap();
+        renamed.uidvalidity = 2;
+        boxes.insert("Projects 2026".to_string(), renamed);
+    }
+    let report = sync(&core, account, addr).await;
+    // Not Gmail: the bodies come down again, but they are the messages
+    // already stored (same bytes), so nothing is new and nothing is deleted.
+    assert_eq!(
+        (report.mailboxes_retired, report.downloaded, report.new_messages, report.deleted_messages),
+        (1, 2, 0, 0),
+        "{report:?}"
+    );
+    assert_eq!(mailbox_named(&core, account, "Projects"), None);
+    let renamed = mailbox_named(&core, account, "Projects 2026").unwrap();
+    assert_eq!(doc(&core, renamed, "Kickoff notes"), kickoff, "the same stored message");
+    assert_eq!(found(&core, "kickoff"), vec!["Kickoff notes"]);
+    assert_eq!(core.store().recount_counts().unwrap(), 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_rule_whose_folder_was_deleted_on_the_server_is_skipped_and_kept() {
+    use rimu_store::RuleAction;
+    let state = server_with_projects();
+    let addr = fake_imap::start(state.clone(), PASSWORD).await;
+    let (_dir, core, account) = core();
+    sync(&core, account, addr).await;
+    let projects = mailbox_named(&core, account, "Projects").unwrap();
+    rule_on_subject(&core, account, "File projects", "project", vec![RuleAction::MoveTo(Some(projects))]);
+
+    {
+        let mut boxes = state.lock().unwrap();
+        boxes.remove("Projects");
+        let inbox = boxes.get_mut("INBOX").unwrap();
+        inbox.messages.insert(3, message("", raw("p2@x", "Project update", "Status.")));
+    }
+    let report = sync(&core, account, addr).await;
+    assert_eq!(report.mailboxes_retired, 1, "{report:?}");
+    let ran: Vec<(&str, usize, usize, Option<rimu_core::RuleSkip>)> =
+        report.rules.rules.iter().map(|rule| (rule.name.as_str(), rule.matched, rule.acted, rule.skipped)).collect();
+    assert_eq!(ran, [("File projects", 1, 0, Some(rimu_core::RuleSkip::MailboxMissing))]);
+    assert_eq!((report.actions_applied, report.actions_rejected), (0, 0), "nothing was sent to a folder that is gone");
+    assert_eq!(found(&core, "update in:inbox"), vec!["Project update"]);
+    let rules = core.store().rules(Some(account)).unwrap();
+    assert_eq!(rules.len(), 1, "the rule stays for the user to fix");
+    assert_eq!(rules[0].actions, [RuleAction::MoveTo(None)], "its folder is cleared, not pointed elsewhere");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_role_mailbox_is_retired_only_when_another_one_has_its_role() {
+    let state = server_state();
+    let addr = fake_imap::start(state.clone(), PASSWORD).await;
+    let (_dir, core, account) = core();
+    sync(&core, account, addr).await;
+    let (_, archive, trash) = boxes(&core, account);
+
+    // Trash missing from a listing with no other Trash: kept, the app needs one.
+    let gone_trash = state.lock().unwrap().remove("Trash").unwrap();
+    let report = sync(&core, account, addr).await;
+    assert_eq!((report.mailboxes, report.mailboxes_retired), (2, 0), "{report:?}");
+    assert_eq!(mailbox_named(&core, account, "Trash"), Some(trash));
+
+    // The server now calls it "Bin": the old one is retired.
+    state.lock().unwrap().insert("Bin".to_string(), gone_trash);
+    let report = sync(&core, account, addr).await;
+    assert_eq!(report.mailboxes_retired, 1, "{report:?}");
+    let trashes: Vec<String> = core
+        .store()
+        .mailboxes(account)
+        .unwrap()
+        .into_iter()
+        .filter(|m| m.role == Some(MailboxRole::Trash))
+        .map(|m| m.name)
+        .collect();
+    assert_eq!(trashes, ["Bin"]);
+
+    // The archive found by name follows the same rule.
+    let filed = state.lock().unwrap().remove("Archive").unwrap();
+    assert_eq!(sync(&core, account, addr).await.mailboxes_retired, 0);
+    assert_eq!(mailbox_named(&core, account, "Archive"), Some(archive));
+    let mut renamed = filed;
+    renamed.attributes = "\\HasNoChildren".into();
+    state.lock().unwrap().insert("Archives".to_string(), renamed);
+    let report = sync(&core, account, addr).await;
+    assert_eq!((report.mailboxes_retired, report.deleted_messages), (1, 0), "{report:?}");
+    assert_eq!(found(&core, "\"old invoice\""), vec!["Old invoice"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn gmail_a_deleted_or_renamed_label_drops_only_its_copies() {
+    // One message in the Inbox, All Mail and two labels; Gmail's All Mail
+    // then shows up under its German name after a language change.
+    let mut boxes = BTreeMap::new();
+    for (name, attributes, uid) in
+        [("INBOX", "", 4), ("[Gmail]/All Mail", "\\All", 90), ("Clients", "", 3), ("Old", "", 8)]
+    {
+        let mut mailbox = FakeMailbox { attributes: attributes.into(), uidvalidity: 1, ..Default::default() };
+        let msg =
+            FakeMessage { flags: String::new(), raw: raw("g1@x", "Labelled", "Same message."), gmail_id: Some(77) };
+        mailbox.messages.insert(uid, msg);
+        boxes.insert(name.to_string(), mailbox);
+    }
+    let state: Mailboxes = Arc::new(Mutex::new(boxes));
+    let addr = fake_imap::start(state.clone(), PASSWORD).await;
+    let (_dir, core, account) = core();
+    sync(&core, account, addr).await;
+    let message = doc(&core, mailbox_named(&core, account, "INBOX").unwrap(), "Labelled");
+
+    {
+        let mut server = state.lock().unwrap();
+        server.remove("Old");
+        let clients = server.remove("Clients").unwrap();
+        server.insert("Customers".to_string(), clients);
+        let all = server.remove("[Gmail]/All Mail").unwrap();
+        server.insert("[Gmail]/Alle Nachrichten".to_string(), all);
+    }
+    let report = sync(&core, account, addr).await;
+    assert_eq!(
+        (report.mailboxes_retired, report.downloaded, report.linked, report.deleted_messages),
+        (3, 0, 2, 0),
+        "{report:?}"
+    );
+    let names: Vec<String> = core.store().mailboxes(account).unwrap().into_iter().map(|m| m.name).collect();
+    assert_eq!(names, ["Customers", "INBOX", "[Gmail]/Alle Nachrichten"]);
+    let customers = mailbox_named(&core, account, "Customers").unwrap();
+    assert_eq!(doc(&core, customers, "Labelled"), message, "linked to the stored message, not downloaded");
+    assert_eq!(found(&core, "labelled in:all"), vec!["Labelled"]);
 }

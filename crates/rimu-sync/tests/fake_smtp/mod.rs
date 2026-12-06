@@ -2,13 +2,18 @@
 //!
 //! It speaks plain-text SMTP with `AUTH PLAIN`, records every accepted
 //! message, refuses recipients at `refused.example` with 550 and defers
-//! recipients at `busy.example` with 451.
+//! recipients at `busy.example` with 451. A recipient at `cut.example` makes
+//! it hang up at RCPT (before any message data); one at `drop.example` makes
+//! it keep the message and hang up before its final reply; one at
+//! `gated.example` makes it keep the message and wait for the [`Gate`]
+//! before replying.
 
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::Notify;
 
 /// One message the server accepted.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -24,15 +29,31 @@ pub struct Delivered {
 /// Messages accepted so far.
 pub type Mailbag = Arc<Mutex<Vec<Delivered>>>;
 
+/// Holds the final reply to a message for a `gated.example` recipient.
+#[derive(Debug, Default)]
+pub struct Gate {
+    /// Signalled once the message data has arrived.
+    pub arrived: Notify,
+    /// Signal it to let the server send its final reply.
+    pub release: Notify,
+}
+
 /// Start the server on a free local port.
 ///
 /// Input: the bag that collects accepted messages. Returns the address.
 pub async fn start(bag: Mailbag) -> SocketAddr {
+    start_gated(bag, Arc::new(Gate::default())).await
+}
+
+/// Start the server on a free local port with a gate for `gated.example`.
+///
+/// Inputs: the bag that collects accepted messages and the gate. Returns the address.
+pub async fn start_gated(bag: Mailbag, gate: Arc<Gate>) -> SocketAddr {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     tokio::spawn(async move {
         while let Ok((socket, _)) = listener.accept().await {
-            tokio::spawn(serve(socket, bag.clone()));
+            tokio::spawn(serve(socket, bag.clone(), gate.clone()));
         }
     });
     addr
@@ -47,7 +68,10 @@ fn address_of(line: &str) -> String {
 }
 
 /// Serve one connection until QUIT or disconnect.
-async fn serve(socket: TcpStream, bag: Mailbag) {
+///
+/// Inputs: the socket, the bag for accepted messages and the gate for
+/// `gated.example` recipients.
+async fn serve(socket: TcpStream, bag: Mailbag, gate: Arc<Gate>) {
     let (read, mut write) = socket.into_split();
     let mut lines = BufReader::new(read).lines();
     write.write_all(b"220 fake ESMTP ready\r\n").await.unwrap();
@@ -64,6 +88,9 @@ async fn serve(socket: TcpStream, bag: Mailbag) {
             "250 2.1.0 ok\r\n".into()
         } else if upper.starts_with("RCPT TO") {
             let addr = address_of(&line);
+            if addr.ends_with("@cut.example") {
+                break;
+            }
             if addr.ends_with("@refused.example") {
                 "550 5.1.1 no such user\r\n".into()
             } else if addr.ends_with("@busy.example") {
@@ -83,6 +110,13 @@ async fn serve(socket: TcpStream, bag: Mailbag) {
                 data.push_str("\r\n");
             }
             bag.lock().unwrap().push(Delivered { mail_from: mail_from.clone(), rcpt_to: rcpt_to.clone(), data });
+            if rcpt_to.iter().any(|rcpt| rcpt.ends_with("@drop.example")) {
+                break;
+            }
+            if rcpt_to.iter().any(|rcpt| rcpt.ends_with("@gated.example")) {
+                gate.arrived.notify_one();
+                gate.release.notified().await;
+            }
             "250 2.0.0 queued\r\n".into()
         } else if upper == "RSET" {
             rcpt_to.clear();

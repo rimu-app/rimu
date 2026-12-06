@@ -3774,11 +3774,13 @@ name = "rimu-cli"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "blake3",
  "clap",
  "keyring",
  "rimu-core",
  "rimu-embed",
  "rimu-model",
+ "rimu-net",
  "rimu-store",
  "rimu-sync",
  "rpassword",

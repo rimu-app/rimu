@@ -52,7 +52,11 @@ fn send_lock(account: AccountId) -> Arc<tokio::sync::Mutex<()>> {
 ///
 /// Inputs: the core, the account and its credential. Holds the account's
 /// send lock and reads the outbox only after taking it, so concurrent
-/// callers send each message once. Connects only when something is due.
+/// callers send each message once. With the lock held no send of this
+/// process is under way for the account, so messages still marked as being
+/// sent were cut off by a crash: they are parked as possibly delivered
+/// first ([`rimu_store::Store::recover_interrupted_outgoing`]). Connects only
+/// when something is due.
 /// When no SMTP server is configured or the connection or login fails,
 /// every due message stays queued with the failure recorded on it (its
 /// attempt count, time and error, as the outbox shows them); it is tried
@@ -61,6 +65,10 @@ fn send_lock(account: AccountId) -> Arc<tokio::sync::Mutex<()>> {
 async fn send_outgoing(core: &Core, account: &Account, credential: &Credential) -> Result<SendReport> {
     let lock = send_lock(account.id);
     let _sending = lock.lock().await;
+    let recovered = tokio::task::block_in_place(|| core.store().recover_interrupted_outgoing(account.id))?;
+    if recovered > 0 {
+        tracing::warn!(account = account.id.0, recovered, "parked messages whose sending was interrupted");
+    }
     let due = tokio::task::block_in_place(|| core.store().due_outgoing(account.id, unix_now()))?;
     if due.is_empty() {
         return Ok(SendReport::default());
@@ -79,7 +87,7 @@ async fn send_outgoing(core: &Core, account: &Account, credential: &Credential) 
         Err(e) => {
             let reason = e.to_string();
             for item in &due {
-                tokio::task::block_in_place(|| core.store().fail_outgoing(item.id, &reason, false))?;
+                tokio::task::block_in_place(|| core.store().defer_outgoing(item.id, &reason))?;
             }
             return Err(e);
         }

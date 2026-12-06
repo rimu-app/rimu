@@ -1491,8 +1491,9 @@ a reply or forward from the address the original was sent to, when it is one
 of yours. The choice is saved with the draft. Mail from any of your addresses
 reads "You" and never notifies.
 
-`Cmd+Return` queues the message and closes the window (a saved draft is
-deleted by the core once queued); the undo bar shows "Sending…" for the
+`Cmd+Return` queues the message and closes the window (the core deletes a
+saved draft in the same step as it queues the message, so a failed Send
+leaves neither a queued copy nor a lost draft); the undo bar shows "Sending…" for the
 undo-send delay (Settings › General: five seconds by default) and `Cmd+Z`
 takes it back, saves the draft again and reopens it. Half a second after
 that delay has passed (at once with "Off", which shows no undo bar) the app
@@ -1522,11 +1523,16 @@ sent (queued or refused, all accounts); it shows while any wait or while it
 is selected. The list has one row per message, newest first: "To: <first
 recipient>" (+N), the subject, the account icon, the time it was queued, a
 paperclip with attachments, and its state: "Sending…" while its account's
-delivery pass runs, "Queued · not tried yet", "Waiting for connection · tried
+delivery pass runs or while the core is handing it to the server
+(`OutboxStatus.sending`; Edit and Cancel then fail with "Could not take the
+message back: the message is already being sent" and change nothing),
+"Queued · not tried yet", "Waiting for connection · tried
 N times" while offline (with the "You are offline" banner), or "Failed ·
 <reason> · tried N times" (a refusal such as "550 mailbox unavailable",
-"sign-in expired", "couldn't reach <host>"; a message whose last attempt
-failed reads as failed until it is retried). The reading pane shows the
+"sign-in expired", "couldn't reach <host>", or "May have been delivered;
+check Sent before retrying" when the connection broke after the message
+went out; a message whose last attempt failed reads as failed until it is
+retried). The reading pane shows the
 subject, a status strip with Retry (try now and deliver at once), Edit (back
 into compose; it leaves the queue) and Cancel (back to Drafts, with the undo
 bar "Moved to Drafts", whose Undo sends it again), the recipients, account

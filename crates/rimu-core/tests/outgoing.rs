@@ -98,7 +98,8 @@ fn delivered_mail_settles_into_the_thread_once() {
 
     // What a delivery pass does once the server accepts it.
     assert!(core.file_sent_locally(account, id, &raw).unwrap());
-    core.store().mark_outgoing_sent(id, true).unwrap();
+    assert!(core.store().claim_outgoing(id).unwrap());
+    assert!(core.store().mark_outgoing_sent(id, true).unwrap());
 
     assert!(core.store().outgoing_in_thread(thread).unwrap().is_empty());
     let messages = core.store().thread_messages(thread, None).unwrap();

@@ -1,15 +1,23 @@
 //! The outbox: mail waiting to be sent.
 //!
-//! A message is queued with its undo-send delay, sent by the sync engine when
-//! due, and then (on servers that do not do it themselves) copied into the
-//! Sent mailbox. Until it is sent it can be cancelled.
+//! A message is queued with its undo-send delay, claimed by the sync engine
+//! when due (so it is handed to the SMTP server once), and then (on servers
+//! that do not do it themselves) copied into the Sent mailbox. Until it is
+//! claimed it can be cancelled.
 
-use rusqlite::{params, OptionalExtension, Row};
+use rusqlite::{params, OptionalExtension, Row, Transaction};
 
 use crate::blobs::ContentHash;
 use crate::db::Store;
+use crate::drafts::{delete_draft_rows, set_reply_target, write_draft, DraftContent, DraftId};
 use crate::error::{Result, StoreError};
 use crate::types::AccountId;
+
+/// The start of the error text of a message whose sending was cut off after
+/// the server may already have taken it: a connection lost after the message
+/// data went out, or a send interrupted by a crash. Such a message is parked
+/// as failed rather than sent again by itself; the user decides.
+pub const MAY_HAVE_BEEN_DELIVERED: &str = "May have been delivered; check Sent before retrying.";
 
 /// Row id of an outbox entry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -20,6 +28,9 @@ pub struct OutboxId(pub i64);
 pub enum OutboxState {
     /// Waiting to be handed to the SMTP server.
     Queued,
+    /// Claimed by a send pass and being handed to the SMTP server; it can no
+    /// longer be cancelled or edited.
+    Sending,
     /// Accepted by the SMTP server; still to be copied to the Sent mailbox.
     Sent,
     /// Refused for good; kept so the user can see why and edit or discard it.
@@ -28,12 +39,14 @@ pub enum OutboxState {
 
 impl OutboxState {
     /// Every state, for iteration in tests.
-    pub const ALL: [OutboxState; 3] = [OutboxState::Queued, OutboxState::Sent, OutboxState::Failed];
+    pub const ALL: [OutboxState; 4] =
+        [OutboxState::Queued, OutboxState::Sending, OutboxState::Sent, OutboxState::Failed];
 
     /// The state's name as stored in the database.
     pub fn as_str(self) -> &'static str {
         match self {
             OutboxState::Queued => "queued",
+            OutboxState::Sending => "sending",
             OutboxState::Sent => "sent",
             OutboxState::Failed => "failed",
         }
@@ -111,12 +124,31 @@ impl Store {
     /// seconds and the undo-send delay in seconds. Returns the outbox id, or
     /// [`StoreError::NotFound`] when there are no recipients.
     pub fn enqueue_outgoing(&self, message: &NewOutgoing<'_>, now: i64, delay: i64) -> Result<OutboxId> {
+        self.enqueue_outgoing_replacing(message, None, now, delay)
+    }
+
+    /// Queue a message for sending and delete the saved draft it was written
+    /// in, in one transaction: either both happen or neither does.
+    ///
+    /// Inputs: the message with its envelope, the saved draft (or `None`;
+    /// a draft that no longer exists is not an error), the current time in
+    /// Unix seconds and the undo-send delay in seconds. The draft's
+    /// attachment files go after the commit unless something else uses them.
+    /// Returns the outbox id, or [`StoreError::NotFound`] when there are no
+    /// recipients.
+    pub fn enqueue_outgoing_replacing(
+        &self,
+        message: &NewOutgoing<'_>,
+        draft: Option<DraftId>,
+        now: i64,
+        delay: i64,
+    ) -> Result<OutboxId> {
         let NewOutgoing { account, raw, mail_from, rcpt_to, subject, thread_anchor, preview } = *message;
         if rcpt_to.is_empty() {
             return Err(StoreError::NotFound("recipient"));
         }
         let hash = self.blobs.put(raw)?;
-        self.write(|tx| {
+        let queued = self.write(|tx| {
             tx.execute(
                 "INSERT INTO outbox (account_id, content_hash, mail_from, rcpt_to, subject, not_before, queued_at,
                                      thread_anchor, preview)
@@ -133,24 +165,34 @@ impl Store {
                     preview
                 ],
             )?;
-            Ok(OutboxId(tx.last_insert_rowid()))
-        })
+            let id = OutboxId(tx.last_insert_rowid());
+            let replaced = match draft {
+                Some(draft) => delete_draft_rows(tx, draft)?.1,
+                None => Vec::new(),
+            };
+            Ok((id, replaced))
+        });
+        let (id, replaced) = match queued {
+            Ok(queued) => queued,
+            Err(e) => {
+                // Nothing was queued: the message file goes unless something else uses it.
+                self.remove_blob_if_unused(&hash)?;
+                return Err(e);
+            }
+        };
+        for hash in replaced {
+            self.remove_blob_if_unused(&hash)?;
+        }
+        Ok(id)
     }
 
     /// Cancel a queued message (undo send).
     ///
     /// Input: the outbox id. Returns true when the message was still queued
-    /// (or failed) and is now gone, false when it has already been sent.
+    /// (or failed) and is now gone, false when it is being sent or has
+    /// already been sent.
     pub fn cancel_outgoing(&self, id: OutboxId) -> Result<bool> {
-        let hash: Option<Vec<u8>> = self.write(|tx| {
-            Ok(tx
-                .query_row(
-                    "DELETE FROM outbox WHERE id = ?1 AND state IN ('queued', 'failed') RETURNING content_hash",
-                    [id.0],
-                    |row| row.get(0),
-                )
-                .optional()?)
-        })?;
+        let hash = self.write(|tx| take_waiting(tx, id))?;
         match hash {
             Some(hash) => {
                 self.remove_blob_if_unused(&ContentHash::from_slice(&hash)?)?;
@@ -168,11 +210,60 @@ impl Store {
         Ok(self.outbox_query("id = ?1", params![id.0])?.into_iter().next())
     }
 
+    /// Take a waiting message out of the outbox and save it as a draft, in
+    /// one transaction (Edit, and Cancel which moves it to Drafts).
+    ///
+    /// Inputs: the outbox id, the draft's content, the `Message-ID` of the
+    /// message it answers (if any; linked when that message is stored) and
+    /// the current time in Unix seconds. Returns the new draft's id, or
+    /// `None` when the message is no longer queued or failed (being sent,
+    /// sent or gone), in which case nothing is changed and no draft is left.
+    pub fn take_outgoing_as_draft(
+        &self,
+        id: OutboxId,
+        content: &DraftContent,
+        answers: Option<&str>,
+        now: i64,
+    ) -> Result<Option<DraftId>> {
+        let mut hashes = Vec::with_capacity(content.attachments.len());
+        for attachment in &content.attachments {
+            hashes.push(self.blobs.put(&attachment.data)?);
+        }
+        let taken = self.write(|tx| {
+            let Some(raw) = take_waiting(tx, id)? else {
+                return Ok(None);
+            };
+            let (draft, _) = write_draft(tx, None, content, &hashes, now)?;
+            if let Some(answered) = answers {
+                set_reply_target(tx, draft, content.account, answered)?;
+            }
+            Ok(Some((draft, raw)))
+        });
+        match taken {
+            Ok(Some((draft, raw))) => {
+                self.remove_blob_if_unused(&ContentHash::from_slice(&raw)?)?;
+                Ok(Some(draft))
+            }
+            Ok(None) => {
+                for hash in &hashes {
+                    self.remove_blob_if_unused(hash)?;
+                }
+                Ok(None)
+            }
+            Err(e) => {
+                for hash in &hashes {
+                    self.remove_blob_if_unused(hash)?;
+                }
+                Err(e)
+            }
+        }
+    }
+
     /// Everything still waiting to go out, across accounts, newest first:
-    /// queued and failed messages (sent ones that only await their copy in
-    /// the Sent mailbox are left out).
+    /// queued messages, messages being sent and failed ones (sent ones that
+    /// only await their copy in the Sent mailbox are left out).
     pub fn waiting_outgoing(&self) -> Result<Vec<OutboxItem>> {
-        let mut items = self.outbox_query("state IN ('queued', 'failed') AND ?1", params![true])?;
+        let mut items = self.outbox_query("state IN ('queued', 'sending', 'failed') AND ?1", params![true])?;
         items.reverse();
         Ok(items)
     }
@@ -181,7 +272,7 @@ impl Store {
     /// due at once and a permanent failure is cleared for another attempt.
     ///
     /// Input: the outbox id. Returns false when the message is no longer
-    /// waiting (already sent or cancelled).
+    /// waiting (being sent, already sent or cancelled).
     pub fn retry_outgoing(&self, id: OutboxId) -> Result<bool> {
         self.write(|tx| {
             Ok(tx.execute(
@@ -204,6 +295,39 @@ impl Store {
         self.outbox_query("account_id = ?1 AND state = 'queued' AND not_before <= ?2", params![account.0, now])
     }
 
+    /// Claim a queued message for sending, so that only one send pass hands
+    /// it to the SMTP server and Cancel and Edit no longer take it.
+    ///
+    /// Input: the outbox id. Returns true when this call moved it from
+    /// queued to sending; false when it is not queued (cancelled, taken back
+    /// as a draft, or claimed by another pass), and then it must not be sent.
+    pub fn claim_outgoing(&self, id: OutboxId) -> Result<bool> {
+        self.write(|tx| {
+            Ok(tx.execute("UPDATE outbox SET state = 'sending' WHERE id = ?1 AND state = 'queued'", [id.0])? > 0)
+        })
+    }
+
+    /// Park the messages of an account that were left being sent by a send
+    /// that never finished (the app crashed or was killed): they become
+    /// failed with an error text starting with [`MAY_HAVE_BEEN_DELIVERED`],
+    /// since the server may have taken them, and are not sent again by
+    /// themselves.
+    ///
+    /// Input: the account. Call it only while holding the account's send
+    /// lock, so no send of this process still owns such a message. Returns
+    /// how many messages were parked.
+    pub fn recover_interrupted_outgoing(&self, account: AccountId) -> Result<usize> {
+        let error = format!("{MAY_HAVE_BEEN_DELIVERED} Sending was interrupted.");
+        self.write(|tx| {
+            Ok(tx.execute(
+                "UPDATE outbox SET state = 'failed', attempts = attempts + 1, last_error = ?2,
+                                   last_attempt = CAST(strftime('%s', 'now') AS INTEGER)
+                 WHERE account_id = ?1 AND state = 'sending'",
+                params![account.0, error],
+            )?)
+        })
+    }
+
     /// Sent messages of an account still to be copied to the Sent mailbox.
     pub fn outgoing_awaiting_copy(&self, account: AccountId) -> Result<Vec<OutboxItem>> {
         self.outbox_query("account_id = ?1 AND state = 'sent'", params![account.0])
@@ -221,19 +345,38 @@ impl Store {
         self.blobs.get(&ContentHash::from_slice(&hash)?)
     }
 
-    /// Record that the SMTP server accepted a message.
+    /// Record that the SMTP server accepted a message claimed with
+    /// [`Store::claim_outgoing`].
     ///
     /// Inputs: the outbox id and whether a copy must still be put in the Sent
     /// mailbox (false for servers such as Gmail that keep one themselves).
-    /// Without a copy to make the entry is removed.
-    pub fn mark_outgoing_sent(&self, id: OutboxId, needs_copy: bool) -> Result<()> {
+    /// Without a copy to make the entry is removed. Returns false, changing
+    /// nothing, when the message is not being sent (it was never claimed, or
+    /// was parked by [`Store::recover_interrupted_outgoing`] meanwhile).
+    pub fn mark_outgoing_sent(&self, id: OutboxId, needs_copy: bool) -> Result<bool> {
         if needs_copy {
-            self.write(|tx| {
-                tx.execute("UPDATE outbox SET state = 'sent', last_error = NULL WHERE id = ?1", [id.0])?;
-                Ok(())
-            })
-        } else {
-            self.finish_outgoing(id)
+            return self.write(|tx| {
+                Ok(tx.execute(
+                    "UPDATE outbox SET state = 'sent', last_error = NULL WHERE id = ?1 AND state = 'sending'",
+                    [id.0],
+                )? > 0)
+            });
+        }
+        let hash: Option<Vec<u8>> = self.write(|tx| {
+            Ok(tx
+                .query_row(
+                    "DELETE FROM outbox WHERE id = ?1 AND state = 'sending' RETURNING content_hash",
+                    [id.0],
+                    |row| row.get(0),
+                )
+                .optional()?)
+        })?;
+        match hash {
+            Some(hash) => {
+                self.remove_blob_if_unused(&ContentHash::from_slice(&hash)?)?;
+                Ok(true)
+            }
+            None => Ok(false),
         }
     }
 
@@ -253,20 +396,39 @@ impl Store {
         Ok(())
     }
 
-    /// Record a failed attempt to send.
+    /// Record a failed attempt to send a message claimed with
+    /// [`Store::claim_outgoing`].
     ///
     /// Inputs: the outbox id, the error text and whether the failure is
-    /// permanent (the server refused the message) or worth retrying.
-    pub fn fail_outgoing(&self, id: OutboxId, error: &str, permanent: bool) -> Result<()> {
+    /// permanent (the server refused the message, or it may have been
+    /// delivered: it becomes failed) or worth retrying (it is queued again).
+    /// Returns false, changing nothing, when the message is not being sent.
+    pub fn fail_outgoing(&self, id: OutboxId, error: &str, permanent: bool) -> Result<bool> {
         let state = if permanent { OutboxState::Failed } else { OutboxState::Queued };
         self.write(|tx| {
-            tx.execute(
+            Ok(tx.execute(
                 "UPDATE outbox SET attempts = attempts + 1, last_error = ?2, state = ?3,
                                    last_attempt = CAST(strftime('%s', 'now') AS INTEGER)
-                 WHERE id = ?1",
+                 WHERE id = ?1 AND state = 'sending'",
                 params![id.0, error, state.as_str()],
-            )?;
-            Ok(())
+            )? > 0)
+        })
+    }
+
+    /// Record a failure to reach the SMTP server on a queued message that
+    /// was not claimed (no connection, login refused): it stays queued with
+    /// the error, its attempt count and time, and is tried again later.
+    ///
+    /// Inputs: the outbox id and the error text. Returns false, changing
+    /// nothing, when the message is not queued.
+    pub fn defer_outgoing(&self, id: OutboxId, error: &str) -> Result<bool> {
+        self.write(|tx| {
+            Ok(tx.execute(
+                "UPDATE outbox SET attempts = attempts + 1, last_error = ?2,
+                                   last_attempt = CAST(strftime('%s', 'now') AS INTEGER)
+                 WHERE id = ?1 AND state = 'queued'",
+                params![id.0, error],
+            )? > 0)
         })
     }
 
@@ -304,6 +466,22 @@ impl Store {
     }
 }
 
+/// Delete an outbox entry that is still waiting (queued or failed), in a
+/// transaction.
+///
+/// Inputs: the transaction and the outbox id. Returns the content hash of
+/// its raw message (to remove after the commit when unused), or `None` when
+/// it is not waiting (being sent, sent or gone) and nothing was deleted.
+fn take_waiting(tx: &Transaction<'_>, id: OutboxId) -> Result<Option<Vec<u8>>> {
+    Ok(tx
+        .query_row(
+            "DELETE FROM outbox WHERE id = ?1 AND state IN ('queued', 'failed') RETURNING content_hash",
+            [id.0],
+            |row| row.get(0),
+        )
+        .optional()?)
+}
+
 /// Build an [`OutboxItem`] from a row selected with [`ITEM_COLUMNS`].
 ///
 /// Input: the row. Returns the entry; the inner error reports an unknown state.
@@ -326,4 +504,53 @@ fn item_from_row(row: &Row<'_>) -> rusqlite::Result<Result<OutboxItem>> {
         last_attempt: row.get(10)?,
         preview: row.get(11)?,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A queue whose draft cannot be deleted leaves both the draft and the
+    /// outbox as they were.
+    #[test]
+    fn queuing_fails_as_a_whole_when_the_draft_cannot_be_deleted() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).unwrap();
+        let account = store.add_account("me@example.com", "Me").unwrap();
+        let content = DraftContent {
+            account,
+            from: None,
+            to: vec!["a@x.io".into()],
+            cc: Vec::new(),
+            bcc: Vec::new(),
+            subject: "Hi".into(),
+            markdown: "Hello".into(),
+            in_reply_to: None,
+            quoted: None,
+            attachments: Vec::new(),
+        };
+        let draft = store.save_draft(None, &content, 1).unwrap();
+        store
+            .write(|tx| {
+                tx.execute_batch(
+                    "CREATE TEMP TRIGGER refuse_draft_delete BEFORE DELETE ON draft
+                     BEGIN SELECT RAISE(ABORT, 'simulated failure'); END;",
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        let rcpt = vec!["a@x.io".to_string()];
+        let message = NewOutgoing {
+            account,
+            raw: b"queued once",
+            mail_from: "me@example.com",
+            rcpt_to: &rcpt,
+            subject: "Hi",
+            thread_anchor: None,
+            preview: "",
+        };
+        assert!(store.enqueue_outgoing_replacing(&message, Some(draft), 0, 0).is_err());
+        assert!(store.outbox(account).unwrap().is_empty(), "nothing is queued");
+        assert_eq!(store.draft(draft).unwrap().subject, "Hi", "the draft is kept");
+    }
 }

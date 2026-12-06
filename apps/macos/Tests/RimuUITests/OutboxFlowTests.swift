@@ -103,6 +103,28 @@ final class OutboxFlowTests: XCTestCase {
         XCTAssertNil(model.tabs.active)
     }
 
+    /// A message being sent counts as sending, cannot be taken back, and stays.
+    func testAMessageBeingSentCannotBeTakenBack() async throws {
+        let (service, model) = await makeApp()
+        service.addOutboxEntry(
+            id: 33, accountID: 1, subject: "In flight", to: [Person(name: nil, email: "b@x")], status: .sending,
+            queuedAt: 1_700_000_400)
+        await model.outbox.refresh()
+        XCTAssertEqual(model.outbox.waitingCount, 4)
+        XCTAssertEqual(model.outbox.sendingCount, 3, "two queued and the one being sent")
+        XCTAssertEqual(model.outbox.failedEntries.map(\.id), [31])
+        let entry: OutboxEntry = try XCTUnwrap(model.outbox.entries.first { $0.id == 33 })
+        XCTAssertEqual(model.outboxPhase(entry), .sending)
+
+        await model.editOutgoing(33)
+        XCTAssertTrue(model.compose.models.isEmpty, "no compose window")
+        XCTAssertEqual(model.notice, "Could not take the message back: the message is already being sent")
+        await model.cancelOutgoing(33)
+        XCTAssertNil(model.undo.offer)
+        XCTAssertTrue(try service.drafts().isEmpty, "no draft is left behind")
+        XCTAssertTrue(model.outbox.entries.contains { $0.id == 33 })
+    }
+
     /// When everything is sent the row stays while selected, then goes.
     func testRowDisappears() async {
         let (service, model) = await makeApp()
