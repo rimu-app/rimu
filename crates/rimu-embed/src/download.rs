@@ -3,9 +3,15 @@
 //! [`download_model`] fetches every file of a [`ModelSpec`] that is not in
 //! the cache yet. A file is written to `downloads/<name>.part`, continued
 //! from where an earlier attempt stopped (HTTP `Range`), checked against its
-//! size and BLAKE3 hash, and only then moved into the snapshot. `refs/main`
-//! is written last, so [`ModelSpec::is_ready`] is true only for a complete,
-//! verified model.
+//! size and BLAKE3 hash, and only then moved into the snapshot. A file
+//! already in the snapshot is hashed too, unless the record of checked files
+//! vouches for it. `refs/main` and then that record are written last, so
+//! [`ModelSpec::is_ready`] is true only for a complete model and
+//! [`ModelSpec::is_verified`] only for one whose every file matched its hash.
+//!
+//! [`download_model`] (the app) takes a ready cache as it is;
+//! [`verify_or_download_model`] (the CLI) insists on the pinned commit with
+//! every file verified, hashing or fetching whatever is not.
 //!
 //! The network sits behind [`ModelFetch`], one GET per call without
 //! following redirects; this module follows them itself (HTTPS only, a few
@@ -119,11 +125,53 @@ pub fn download_model(
     cancel: &AtomicBool,
     progress: &mut dyn FnMut(ModelDownloadProgress),
 ) -> Result<(), ModelDownloadError> {
-    let total = spec.total_size();
     if spec.is_ready(cache_dir) {
+        let total = spec.total_size();
         progress(ModelDownloadProgress { done: total, total });
         return Ok(());
     }
+    download_pinned(spec, cache_dir, fetch, cancel, progress)
+}
+
+/// Make sure the pinned commit of a model is in the cache with every file
+/// verified, downloading what is missing or damaged.
+///
+/// Inputs: as [`download_model`]. Unlike it, a cache that is only
+/// [ready](ModelSpec::is_ready) is not enough: when the model is not
+/// [verified](ModelSpec::is_verified) (another commit, or files never
+/// checked), each file of the pinned commit already on disk is hashed and
+/// kept when it matches, and the rest are fetched. A complete, matching cache
+/// is therefore verified without any request. Returns `Ok(())` once the model
+/// is verified; otherwise why it stopped.
+pub fn verify_or_download_model(
+    spec: &ModelSpec,
+    cache_dir: &Path,
+    fetch: &dyn ModelFetch,
+    cancel: &AtomicBool,
+    progress: &mut dyn FnMut(ModelDownloadProgress),
+) -> Result<(), ModelDownloadError> {
+    if spec.is_verified(cache_dir) {
+        let total = spec.total_size();
+        progress(ModelDownloadProgress { done: total, total });
+        return Ok(());
+    }
+    download_pinned(spec, cache_dir, fetch, cancel, progress)
+}
+
+/// Bring every file of the pinned commit into the snapshot, then write
+/// `refs/main` and the record of checked files.
+///
+/// Inputs: as [`download_model`]. Files already in place are kept when the
+/// record vouches for them or their hash matches. Returns `Ok(())` once all
+/// files are in place and recorded; otherwise why it stopped.
+fn download_pinned(
+    spec: &ModelSpec,
+    cache_dir: &Path,
+    fetch: &dyn ModelFetch,
+    cancel: &AtomicBool,
+    progress: &mut dyn FnMut(ModelDownloadProgress),
+) -> Result<(), ModelDownloadError> {
+    let total = spec.total_size();
     let mut done_before: u64 = 0;
     for file in spec.files {
         download_file(spec, cache_dir, file, fetch, cancel, &mut |in_file| {
@@ -133,6 +181,7 @@ pub fn download_model(
     }
     let ref_path = spec.ref_path(cache_dir);
     write_ref(&ref_path, spec.revision)?;
+    spec.write_marker(cache_dir).map_err(storage)?;
     progress(ModelDownloadProgress { done: total, total });
     Ok(())
 }
@@ -165,8 +214,10 @@ fn file_len(path: &Path) -> u64 {
 /// Make sure one file of the model is in the snapshot.
 ///
 /// Inputs: the model, the cache directory, the file, the fetcher, the stop
-/// flag and a callback given the bytes of this file on disk. Returns
-/// `Ok(())` when the verified file is in place.
+/// flag and a callback given the bytes of this file on disk. A file already
+/// in the snapshot with the pinned size is kept when the record of checked
+/// files vouches for it or its hash matches, and removed and fetched again
+/// otherwise. Returns `Ok(())` when the verified file is in place.
 fn download_file(
     spec: &ModelSpec,
     cache_dir: &Path,
@@ -177,8 +228,12 @@ fn download_file(
 ) -> Result<(), ModelDownloadError> {
     let final_path = spec.file_path(cache_dir, file);
     if std::fs::metadata(&final_path).is_ok_and(|meta| meta.is_file() && meta.len() == file.size) {
-        progress(file.size);
-        return Ok(());
+        if spec.marker_vouches(cache_dir, file) || hash_file(&final_path).map_err(storage)? == file.blake3 {
+            progress(file.size);
+            return Ok(());
+        }
+        // Same size, other content: not the pinned file.
+        std::fs::remove_file(&final_path).map_err(storage)?;
     }
     let part = spec.part_path(cache_dir, file);
     if let Some(parent) = part.parent() {
@@ -780,6 +835,148 @@ mod tests {
         fetch.cancel_after_chunks = None;
         assert_eq!(run(&spec_small_first, dir.path(), &fetch, &CANCEL).0, Ok(()));
         assert!(spec_small_first.is_ready(dir.path()));
+    }
+
+    /// A final file of the right size but other content, with no record that
+    /// it was checked, is hashed, dropped and fetched again.
+    #[test]
+    fn same_size_wrong_final_file_is_fetched_again() {
+        let spec = spec();
+        let dir = tempfile::tempdir().unwrap();
+        let path = spec.file_path(dir.path(), &spec.files[1]);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let mut wrong = BIG.to_vec();
+        wrong[0] = b'!';
+        std::fs::write(&path, &wrong).unwrap();
+        let fetch = server();
+        assert_eq!(run(&spec, dir.path(), &fetch, &AtomicBool::new(false)).0, Ok(()));
+        assert!(fetch.requests().iter().any(|(url, _)| url.ends_with("model.onnx")), "fetched again");
+        assert_eq!(std::fs::read(&path).unwrap(), BIG);
+    }
+
+    /// Run [`verify_or_download_model`] and report whether it succeeded.
+    fn verify_run(spec: &ModelSpec, cache: &Path, fetch: &FakeFetch) -> Result<(), ModelDownloadError> {
+        verify_or_download_model(spec, cache, fetch, &AtomicBool::new(false), &mut |p| {
+            assert_eq!(p.total, spec.total_size());
+        })
+    }
+
+    /// Put both files of the pinned commit and `refs/main` in place, as an
+    /// earlier build of the downloader left them (no record of checks).
+    fn place_files(spec: &ModelSpec, cache: &Path) {
+        for (file, body) in spec.files.iter().zip([SMALL, BIG]) {
+            let path = spec.file_path(cache, file);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, body).unwrap();
+        }
+        write_ref(&spec.ref_path(cache), spec.revision).unwrap();
+    }
+
+    /// A download records the checked files, so the model is verified.
+    #[test]
+    fn a_download_records_the_checked_files() {
+        let spec = spec();
+        let dir = tempfile::tempdir().unwrap();
+        assert!(!spec.is_verified(dir.path()));
+        run(&spec, dir.path(), &server(), &AtomicBool::new(false)).0.unwrap();
+        assert!(spec.is_verified(dir.path()));
+    }
+
+    /// A verified model is not hashed or fetched again.
+    #[test]
+    fn verified_model_makes_no_request() {
+        let spec = spec();
+        let dir = tempfile::tempdir().unwrap();
+        run(&spec, dir.path(), &server(), &AtomicBool::new(false)).0.unwrap();
+        let refusing = FakeFetch::new();
+        assert_eq!(verify_run(&spec, dir.path(), &refusing), Ok(()));
+        assert!(refusing.requests().is_empty());
+    }
+
+    /// Complete files without a record are hashed once, without any request,
+    /// and recorded.
+    #[test]
+    fn unrecorded_complete_files_are_hashed_not_fetched() {
+        let spec = spec();
+        let dir = tempfile::tempdir().unwrap();
+        place_files(&spec, dir.path());
+        assert!(spec.is_ready(dir.path()));
+        assert!(!spec.is_verified(dir.path()));
+        let refusing = FakeFetch::new();
+        assert_eq!(verify_run(&spec, dir.path(), &refusing), Ok(()));
+        assert!(refusing.requests().is_empty());
+        assert!(spec.is_verified(dir.path()));
+    }
+
+    /// A same-size file with other content and no record is caught by its
+    /// hash and fetched again.
+    #[test]
+    fn verification_catches_a_same_size_wrong_file() {
+        let spec = spec();
+        let dir = tempfile::tempdir().unwrap();
+        place_files(&spec, dir.path());
+        let path = spec.file_path(dir.path(), &spec.files[1]);
+        let mut wrong = BIG.to_vec();
+        wrong[5] = b'!';
+        std::fs::write(&path, &wrong).unwrap();
+        let fetch = server();
+        assert_eq!(verify_run(&spec, dir.path(), &fetch), Ok(()));
+        assert_eq!(fetch.requests(), vec![("https://hub.example/r/rev1/onnx/model.onnx".to_string(), 0)]);
+        assert_eq!(std::fs::read(&path).unwrap(), BIG);
+        assert!(spec.is_verified(dir.path()));
+    }
+
+    /// The record is honoured while a file keeps its size and time, and a
+    /// file whose time changed is hashed again.
+    #[test]
+    fn the_record_is_honoured_until_a_file_changes() {
+        let spec = spec();
+        let dir = tempfile::tempdir().unwrap();
+        run(&spec, dir.path(), &server(), &AtomicBool::new(false)).0.unwrap();
+        let path = spec.file_path(dir.path(), &spec.files[1]);
+        let recorded = std::fs::metadata(&path).unwrap().modified().unwrap();
+
+        // Same size and time: the record vouches, nothing is hashed or fetched.
+        let mut wrong = BIG.to_vec();
+        wrong[5] = b'!';
+        std::fs::write(&path, &wrong).unwrap();
+        std::fs::File::options().write(true).open(&path).unwrap().set_modified(recorded).unwrap();
+        let refusing = FakeFetch::new();
+        assert_eq!(verify_run(&spec, dir.path(), &refusing), Ok(()));
+        assert!(refusing.requests().is_empty());
+
+        // Another time: the record no longer vouches, the hash catches it.
+        let later = recorded + std::time::Duration::from_secs(60);
+        std::fs::File::options().write(true).open(&path).unwrap().set_modified(later).unwrap();
+        assert!(!spec.is_verified(dir.path()));
+        let fetch = server();
+        assert_eq!(verify_run(&spec, dir.path(), &fetch), Ok(()));
+        assert_eq!(fetch.requests().len(), 1);
+        assert_eq!(std::fs::read(&path).unwrap(), BIG);
+    }
+
+    /// A ready cache of another commit is enough for `download_model` but
+    /// not for `verify_or_download_model`, which fetches the pinned commit.
+    #[test]
+    fn another_commit_is_replaced_by_the_pinned_one_only_when_verifying() {
+        let spec = spec();
+        let dir = tempfile::tempdir().unwrap();
+        let old = spec.repo_path(dir.path()).join("snapshots").join("old");
+        std::fs::create_dir_all(old.join("onnx")).unwrap();
+        std::fs::write(old.join("config.json"), b"1").unwrap();
+        std::fs::write(old.join("onnx").join("model.onnx"), b"1").unwrap();
+        write_ref(&spec.ref_path(dir.path()), "old").unwrap();
+        assert!(spec.is_ready(dir.path()));
+
+        let refusing = FakeFetch::new();
+        assert_eq!(run(&spec, dir.path(), &refusing, &AtomicBool::new(false)).0, Ok(()));
+        assert!(refusing.requests().is_empty(), "the app's download takes the older commit as it is");
+
+        let fetch = server();
+        assert_eq!(verify_run(&spec, dir.path(), &fetch), Ok(()));
+        assert_eq!(fetch.requests().len(), 2);
+        assert_eq!(std::fs::read_to_string(spec.ref_path(dir.path())).unwrap(), "rev1");
+        assert!(spec.is_verified(dir.path()));
     }
 
     /// A stop requested before anything starts fetches nothing.

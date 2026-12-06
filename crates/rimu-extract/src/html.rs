@@ -193,7 +193,8 @@ mod tests {
         let input = "&".repeat(2 * 1024 * 1024);
         let started = std::time::Instant::now();
         let out = decode_entities(&input);
-        assert!(started.elapsed() < std::time::Duration::from_secs(2), "took {:?}", started.elapsed());
+        // Quadratic time would be minutes; the margin is for a machine busy with other builds.
+        assert!(started.elapsed() < std::time::Duration::from_secs(30), "took {:?}", started.elapsed());
         assert_eq!(out, input);
     }
 

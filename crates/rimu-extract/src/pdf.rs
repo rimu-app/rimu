@@ -1,6 +1,15 @@
 //! PDF text extraction using `pdf-extract`, isolated against panics and hangs.
+//!
+//! The parser runs on its own thread with a large stack and is given
+//! [`TIMEOUT`]. Rust cannot stop a thread, so a parse that overruns keeps
+//! running after the caller has given up. To keep that from piling up, at
+//! most one parser thread exists at a time ([`ParserSlot`]): while a parse
+//! that overran is still running, further PDFs are refused at once (no
+//! text) instead of starting another thread. The worst case is one busy
+//! core until that parse ends or the process quits.
 
-use std::sync::mpsc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{mpsc, Mutex};
 use std::time::Duration;
 
 /// Maximum wall-clock time granted to the PDF parser.
@@ -8,25 +17,177 @@ const TIMEOUT: Duration = Duration::from_secs(30);
 /// Stack size for the parser thread; PDFs can nest deeply.
 const STACK_BYTES: usize = 64 * 1024 * 1024;
 
+/// The one parser thread allowed at a time.
+struct ParserSlot {
+    /// Held by the caller for the whole of its parse, so callers take turns.
+    turn: Mutex<()>,
+    /// True from the moment a parser thread is started until its parse has
+    /// ended, also after its caller gave up waiting.
+    running: AtomicBool,
+}
+
+impl ParserSlot {
+    /// A free slot.
+    ///
+    /// Returns a slot with no parser running.
+    const fn new() -> Self {
+        Self { turn: Mutex::new(()), running: AtomicBool::new(false) }
+    }
+}
+
+/// The slot every real PDF parse goes through.
+static SLOT: ParserSlot = ParserSlot::new();
+
 /// Extract text from a PDF.
 ///
-/// Behavior: runs `pdf-extract` on a dedicated thread with a large stack,
-/// catches panics, and gives up after a timeout (the stuck thread is
-/// abandoned). Encrypted, corrupt, or unparseable files yield `None`.
-/// Inputs: the PDF bytes. Returns the raw text or `None` on any failure.
+/// Behavior: runs `pdf-extract` on a thread with a large stack, catches
+/// panics, and gives up after [`TIMEOUT`]. Only one parser thread exists at
+/// a time: a call waits while another call's parse runs, and returns `None`
+/// at once while a parse whose caller already gave up is still running.
+/// The input size is capped by the caller (`Limits::max_input_bytes`).
+/// Inputs: the PDF bytes. Returns the raw text, or `None` when the file is
+/// encrypted, corrupt or unparseable, the parse timed out, or the parser
+/// was still busy with an earlier file that timed out.
 pub fn extract_pdf(data: &[u8]) -> Option<String> {
+    extract_with(data, &SLOT, TIMEOUT, |bytes: &[u8]| pdf_extract::extract_text_from_mem(bytes).ok())
+}
+
+/// Run one parse through a slot; the body of [`extract_pdf`], with the
+/// slot, the time limit and the parser passed in so tests can use a fake.
+///
+/// Inputs: the PDF bytes, the slot, how long to wait for the parse, and the
+/// parser (`None` for a file it cannot read). Returns the parser's text, or
+/// `None` when it failed, panicked, overran `timeout`, the thread could not
+/// be started, or the slot's previous parse is still running.
+fn extract_with<F>(data: &[u8], slot: &'static ParserSlot, timeout: Duration, parse: F) -> Option<String>
+where
+    F: FnOnce(&[u8]) -> Option<String> + Send + 'static,
+{
+    // Nothing panics while the lock is held, but a poisoned lock is still usable.
+    let _turn = slot.turn.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    if slot.running.swap(true, Ordering::SeqCst) {
+        // An earlier parse overran and is still running: do not start a second one.
+        return None;
+    }
     let owned = data.to_vec();
     let (tx, rx) = mpsc::channel::<Option<String>>();
     let spawned =
         std::thread::Builder::new().name("rimu-extract-pdf".into()).stack_size(STACK_BYTES).spawn(move || {
-            let result = std::panic::catch_unwind(|| pdf_extract::extract_text_from_mem(&owned));
-            let text = match result {
-                Ok(Ok(text)) => Some(text),
-                Ok(Err(_)) | Err(_) => None,
-            };
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| parse(&owned)));
+            let text = result.ok().flatten();
+            // Free the slot before answering, so a caller that got the
+            // answer never finds the slot still taken by this parse.
+            slot.running.store(false, Ordering::SeqCst);
             // The receiver may have timed out already; ignoring that is fine.
             let _ = tx.send(text);
         });
-    spawned.ok()?;
-    rx.recv_timeout(TIMEOUT).ok().flatten()
+    if spawned.is_err() {
+        slot.running.store(false, Ordering::SeqCst);
+        return None;
+    }
+    rx.recv_timeout(timeout).ok().flatten()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::AtomicUsize;
+    use std::sync::Arc;
+    use std::time::Instant;
+
+    use super::*;
+
+    /// A slot of its own for one test, so tests do not share the real one.
+    fn fresh_slot() -> &'static ParserSlot {
+        Box::leak(Box::new(ParserSlot::new()))
+    }
+
+    /// A parser that answers with the text it was given and counts its calls.
+    fn quick(calls: &Arc<AtomicUsize>) -> impl FnOnce(&[u8]) -> Option<String> + Send + 'static {
+        let calls = Arc::clone(calls);
+        move |bytes: &[u8]| {
+            calls.fetch_add(1, Ordering::SeqCst);
+            Some(String::from_utf8_lossy(bytes).into_owned())
+        }
+    }
+
+    /// After a parse overruns, the next PDF is refused at once without
+    /// starting a parser; once the stuck parse ends, parsing works again.
+    #[test]
+    fn a_stuck_parse_blocks_further_parsers_until_it_ends() {
+        let slot = fresh_slot();
+        let calls = Arc::new(AtomicUsize::new(0));
+        let (release, released) = mpsc::channel::<()>();
+        let stuck_calls = Arc::clone(&calls);
+        let stuck = move |_: &[u8]| {
+            stuck_calls.fetch_add(1, Ordering::SeqCst);
+            let _ = released.recv();
+            Some("late".to_string())
+        };
+        assert_eq!(extract_with(b"a", slot, Duration::from_millis(50), stuck), None, "timed out");
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+
+        let started = Instant::now();
+        assert_eq!(extract_with(b"b", slot, Duration::from_secs(5), quick(&calls)), None, "refused while stuck");
+        assert!(started.elapsed() < Duration::from_secs(1), "refused at once: {:?}", started.elapsed());
+        assert_eq!(calls.load(Ordering::SeqCst), 1, "no second parser was started");
+
+        release.send(()).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while slot.running.load(Ordering::SeqCst) && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(extract_with(b"c", slot, Duration::from_secs(5), quick(&calls)), Some("c".to_string()));
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+    }
+
+    /// A parse that ends in time leaves the slot free for the next one.
+    #[test]
+    fn parses_in_time_follow_each_other() {
+        let slot = fresh_slot();
+        let calls = Arc::new(AtomicUsize::new(0));
+        for text in ["one", "two", "three"] {
+            assert_eq!(
+                extract_with(text.as_bytes(), slot, Duration::from_secs(5), quick(&calls)),
+                Some(text.to_string())
+            );
+        }
+        assert_eq!(calls.load(Ordering::SeqCst), 3);
+        assert!(!slot.running.load(Ordering::SeqCst));
+    }
+
+    /// A panicking parser yields `None` and frees the slot.
+    #[test]
+    fn a_panic_is_contained_and_frees_the_slot() {
+        let slot = fresh_slot();
+        let panicking = |_: &[u8]| -> Option<String> { panic!("parser bug") };
+        assert_eq!(extract_with(b"x", slot, Duration::from_secs(5), panicking), None);
+        let calls = Arc::new(AtomicUsize::new(0));
+        assert_eq!(extract_with(b"ok", slot, Duration::from_secs(5), quick(&calls)), Some("ok".to_string()));
+    }
+
+    /// Callers that arrive together take turns; none is refused.
+    #[test]
+    fn concurrent_callers_take_turns() {
+        let slot = fresh_slot();
+        let calls = Arc::new(AtomicUsize::new(0));
+        let handles: Vec<_> = (0..4)
+            .map(|index| {
+                let calls = Arc::clone(&calls);
+                std::thread::spawn(move || {
+                    let text = format!("t{index}");
+                    let slow = move |bytes: &[u8]| {
+                        calls.fetch_add(1, Ordering::SeqCst);
+                        std::thread::sleep(Duration::from_millis(20));
+                        Some(String::from_utf8_lossy(bytes).into_owned())
+                    };
+                    (extract_with(text.as_bytes(), slot, Duration::from_secs(5), slow), text)
+                })
+            })
+            .collect();
+        for handle in handles {
+            let (got, text) = handle.join().unwrap();
+            assert_eq!(got, Some(text));
+        }
+        assert_eq!(calls.load(Ordering::SeqCst), 4);
+    }
 }

@@ -13,9 +13,23 @@
 //!     refs/main                      the commit hash, as text
 //!     snapshots/<commit>/<file>      the files
 //!     downloads/<file>.part          files still being downloaded
+//!     rimu-verified                  which files matched their hashes
 //! ```
+//!
+//! `rimu-verified` is written by the download once every file of the pinned
+//! commit matched its BLAKE3 hash. It names the commit and, for each file,
+//! the size and modification time it had then. A file whose size or time
+//! no longer matches is hashed again before it is trusted, so the 487 MB
+//! are hashed once rather than on every start. The record guards against a
+//! damaged or swapped file, not against someone who can write to the cache
+//! and also set the file times back.
 
 use std::path::{Path, PathBuf};
+use std::time::UNIX_EPOCH;
+
+/// Name of the record, in the repository folder, of the files that matched
+/// their hashes.
+const VERIFIED_MARKER: &str = "rimu-verified";
 
 /// One file of a model.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -127,8 +141,12 @@ impl ModelSpec {
     ///
     /// Input: the cache directory. Returns true when `refs/main` names a
     /// commit and every file exists under that commit's snapshot; for the
-    /// pinned commit each file must also have its exact size. A cache filled
-    /// by an older build (another commit, complete) counts as ready.
+    /// pinned commit each file must also have its exact size. Hashes are not
+    /// checked here (see [`ModelSpec::is_verified`]). A cache filled by an
+    /// older build (another commit, complete) counts as ready: its files
+    /// came from the same repository over HTTPS, and refusing it would make
+    /// those users download 487 MB again. Its content cannot be checked,
+    /// since only the pinned commit's hashes are known.
     pub fn is_ready(&self, cache_dir: &Path) -> bool {
         let Ok(commit) = std::fs::read_to_string(self.ref_path(cache_dir)) else { return false };
         let commit = commit.trim();
@@ -145,6 +163,79 @@ impl ModelSpec {
             }
         })
     }
+
+    /// Where the record of checked files is kept.
+    ///
+    /// Input: the cache directory. Returns `<repo>/rimu-verified`.
+    pub fn marker_path(&self, cache_dir: &Path) -> PathBuf {
+        self.repo_path(cache_dir).join(VERIFIED_MARKER)
+    }
+
+    /// Whether the pinned commit is in the cache and every file of it is
+    /// known to have matched its hash.
+    ///
+    /// Input: the cache directory. Returns true when `refs/main` names the
+    /// pinned commit and the record of checked files vouches for every file
+    /// as it is now (same size and modification time as when it was hashed).
+    /// Reads only metadata, so it is cheap; a cache of another commit, or
+    /// one never checked, is not verified.
+    pub fn is_verified(&self, cache_dir: &Path) -> bool {
+        let Ok(commit) = std::fs::read_to_string(self.ref_path(cache_dir)) else { return false };
+        commit.trim() == self.revision && self.files.iter().all(|file| self.marker_vouches(cache_dir, file))
+    }
+
+    /// Whether the record of checked files vouches for one file as it is now.
+    ///
+    /// Inputs: the cache directory and the file. Returns true when the record
+    /// names the pinned commit and lists the file with the size and
+    /// modification time it has now, and that size is the pinned one.
+    pub(crate) fn marker_vouches(&self, cache_dir: &Path, file: &ModelFile) -> bool {
+        let Ok(record) = std::fs::read_to_string(self.marker_path(cache_dir)) else { return false };
+        let mut lines = record.lines();
+        if lines.next() != Some(self.revision) {
+            return false;
+        }
+        let Some(now) = file_stamp(&self.file_path(cache_dir, file)) else { return false };
+        if !now.starts_with(&format!("{}\t", file.size)) {
+            return false;
+        }
+        lines.any(|line| line.split_once('\t') == Some((file.path, now.as_str())))
+    }
+
+    /// Record that every file of the pinned commit matched its hash.
+    ///
+    /// Input: the cache directory. Call only after each file was hashed (or
+    /// was vouched for by the previous record). Writes the commit and each
+    /// file's size and modification time to a temporary file and renames it
+    /// over the record. Returns the I/O error if a file cannot be read or the
+    /// record cannot be written.
+    pub(crate) fn write_marker(&self, cache_dir: &Path) -> std::io::Result<()> {
+        let mut record = format!("{}\n", self.revision);
+        for file in self.files {
+            let path = self.file_path(cache_dir, file);
+            let stamp = file_stamp(&path)
+                .ok_or_else(|| std::io::Error::other(format!("cannot read the time of {}", path.display())))?;
+            record.push_str(&format!("{}\t{stamp}\n", file.path));
+        }
+        let marker = self.marker_path(cache_dir);
+        let temporary = marker.with_extension("tmp");
+        std::fs::write(&temporary, record)?;
+        std::fs::rename(&temporary, &marker)
+    }
+}
+
+/// Size and modification time of a file, as the record of checked files
+/// keeps them.
+///
+/// Input: the path. Returns `<size>\t<seconds>.<nanoseconds>` since the Unix
+/// epoch, or `None` when the path is not a readable file or has no time.
+fn file_stamp(path: &Path) -> Option<String> {
+    let meta = std::fs::metadata(path).ok()?;
+    if !meta.is_file() {
+        return None;
+    }
+    let time = meta.modified().ok()?.duration_since(UNIX_EPOCH).ok()?;
+    Some(format!("{}\t{}.{:09}", meta.len(), time.as_secs(), time.subsec_nanos()))
 }
 
 #[cfg(test)]
@@ -223,5 +314,47 @@ mod tests {
 
         std::fs::write(SPEC.ref_path(cache), "../abc").unwrap();
         assert!(!SPEC.is_ready(cache), "a ref that is not a commit name");
+    }
+
+    /// Verified needs the pinned commit in `refs/main` and a record that
+    /// lists every file with its current size and time.
+    #[test]
+    fn verified_needs_the_pinned_ref_and_a_matching_record() {
+        const SPEC: ModelSpec = ModelSpec {
+            repo_dir: "models--t",
+            revision: "abc",
+            base_url: "https://example.org/r/abc/",
+            files: &[
+                ModelFile { path: "a.json", size: 3, blake3: "" },
+                ModelFile { path: "onnx/m.onnx", size: 5, blake3: "" },
+            ],
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let cache = dir.path();
+        for file in SPEC.files {
+            let path = SPEC.file_path(cache, file);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, vec![b'x'; file.size as usize]).unwrap();
+        }
+        std::fs::create_dir_all(SPEC.ref_path(cache).parent().unwrap()).unwrap();
+        std::fs::write(SPEC.ref_path(cache), "abc").unwrap();
+        assert!(SPEC.is_ready(cache));
+        assert!(!SPEC.is_verified(cache), "no record yet");
+
+        SPEC.write_marker(cache).unwrap();
+        assert!(SPEC.is_verified(cache));
+
+        std::fs::write(SPEC.ref_path(cache), "old").unwrap();
+        assert!(!SPEC.is_verified(cache), "refs/main names another commit");
+        std::fs::write(SPEC.ref_path(cache), "abc").unwrap();
+
+        let record = std::fs::read_to_string(SPEC.marker_path(cache)).unwrap();
+        std::fs::write(SPEC.marker_path(cache), record.replacen("abc", "xyz", 1)).unwrap();
+        assert!(!SPEC.is_verified(cache), "a record of another commit");
+        std::fs::write(SPEC.marker_path(cache), &record).unwrap();
+        assert!(SPEC.is_verified(cache));
+
+        std::fs::write(SPEC.file_path(cache, &SPEC.files[1]), b"xxxxxx").unwrap();
+        assert!(!SPEC.is_verified(cache), "a file of another size");
     }
 }

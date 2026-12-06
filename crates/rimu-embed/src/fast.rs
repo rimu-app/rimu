@@ -3,11 +3,15 @@
 use std::path::Path;
 use std::sync::Mutex;
 
-use anyhow::{anyhow, Context};
-use fastembed::{AutoDevicePolicy, EmbeddingModel, TextEmbedding, TextInitOptions};
+use anyhow::{anyhow, bail, Context};
+use fastembed::{
+    AutoDevicePolicy, EmbeddingModel, InitOptionsUserDefined, Pooling, TextEmbedding, TextInitOptions, TokenizerFiles,
+    UserDefinedEmbeddingModel,
+};
 
 use crate::embedder::{l2_normalize, Embedder};
 use crate::lazy::LazyEmbedder;
+use crate::model_files::E5_SMALL;
 
 /// Embedding dimension of multilingual-e5-small.
 const E5_SMALL_DIM: usize = 384;
@@ -84,6 +88,47 @@ impl FastEmbedder {
         Ok(Self { model: Mutex::new(model), batch_size: opts.batch_size.max(1) })
     }
 
+    /// Load the pinned model from the cache, never from the network.
+    ///
+    /// Behavior: refuses unless [`E5_SMALL`] is
+    /// [verified](crate::ModelSpec::is_verified) in `cache_dir` (download it
+    /// first with [`crate::verify_or_download_model`]); then reads the files of
+    /// the pinned snapshot and builds the model from those bytes, so neither
+    /// `fastembed` nor `hf-hub` is asked for anything (environment variables
+    /// such as `HF_HOME` and `HF_ENDPOINT` play no part). Pooling and
+    /// quantization are what `fastembed` uses for this model (mean, none). The
+    /// ONNX file is held in memory while the session is built (about 470 MB).
+    /// Inputs: the model cache directory and the options. Returns the
+    /// embedder, or an error when the model is not verified, a file cannot be
+    /// read or the session cannot be created.
+    pub fn from_verified_cache(cache_dir: &Path, opts: FastEmbedOptions) -> anyhow::Result<Self> {
+        if !E5_SMALL.is_verified(cache_dir) {
+            bail!("the embedding model in {} is not downloaded and verified", cache_dir.display());
+        }
+        let read = |name: &str| -> anyhow::Result<Vec<u8>> {
+            let file =
+                E5_SMALL.files.iter().find(|file| file.path == name).ok_or_else(|| anyhow!("no model file {name}"))?;
+            let path = E5_SMALL.file_path(cache_dir, file);
+            std::fs::read(&path).with_context(|| format!("reading {}", path.display()))
+        };
+        let tokenizer = TokenizerFiles {
+            tokenizer_file: read("tokenizer.json")?,
+            config_file: read("config.json")?,
+            special_tokens_map_file: read("special_tokens_map.json")?,
+            tokenizer_config_file: read("tokenizer_config.json")?,
+        };
+        let model = UserDefinedEmbeddingModel::new(read("onnx/model.onnx")?, tokenizer).with_pooling(Pooling::Mean);
+        let mut init = InitOptionsUserDefined::new().with_max_length(opts.max_length);
+        if !opts.auto_accelerator {
+            init = init.with_auto_device(AutoDevicePolicy::PreferCPU);
+        }
+        if let Some(t) = opts.threads {
+            init = init.with_intra_threads(t);
+        }
+        let model = TextEmbedding::try_new_from_user_defined(model, init).context("loading multilingual-e5-small")?;
+        Ok(Self { model: Mutex::new(model), batch_size: opts.batch_size.max(1) })
+    }
+
     /// Run the model over already-prefixed texts, in length-sorted order to
     /// minimise padding, and return normalized vectors in input order.
     fn run(&self, texts: Vec<String>) -> anyhow::Result<Vec<Vec<f32>>> {
@@ -128,5 +173,36 @@ impl Embedder for FastEmbedder {
     /// `fastembed:intfloat/multilingual-e5-small`.
     fn model_id(&self) -> &str {
         E5_SMALL_ID
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Without a verified model nothing is loaded or downloaded: the call
+    /// fails at once and leaves the cache untouched.
+    #[test]
+    fn from_verified_cache_refuses_a_cache_that_is_not_verified() {
+        let dir = tempfile::tempdir().unwrap();
+        let error = FastEmbedder::from_verified_cache(dir.path(), FastEmbedOptions::default()).err().unwrap();
+        assert!(error.to_string().contains("not downloaded and verified"), "{error}");
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0, "nothing was written");
+    }
+
+    /// The model loaded from the verified cache embeds exactly as the one
+    /// `fastembed` loads through `hf-hub` from the same files.
+    ///
+    /// Needs a verified model: `RIMU_TEST_MODELS=<models dir> cargo test -p
+    /// rimu-embed --release offline_load -- --ignored`.
+    #[test]
+    #[ignore]
+    fn offline_load_matches_the_hf_hub_load() {
+        let dir = std::path::PathBuf::from(std::env::var("RIMU_TEST_MODELS").expect("set RIMU_TEST_MODELS"));
+        let offline = FastEmbedder::from_verified_cache(&dir, FastEmbedOptions::default()).unwrap();
+        let hub = FastEmbedder::with_options(&dir, FastEmbedOptions::default()).unwrap();
+        let texts = vec!["Your flight departs at noon.".to_string(), "Счёт за октябрь".to_string()];
+        assert_eq!(offline.embed_passages(&texts).unwrap(), hub.embed_passages(&texts).unwrap());
+        assert_eq!(offline.embed_query("flight").unwrap(), hub.embed_query("flight").unwrap());
     }
 }

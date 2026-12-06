@@ -140,8 +140,9 @@ pub fn is_supported(mime: &str, filename: Option<&str>) -> bool {
 /// truncated to `limits.max_output_chars` on a char boundary.
 /// Inputs: the attachment bytes, its MIME type, optional file name and limits.
 /// Returns `None` if the format is unsupported, the input exceeds
-/// `limits.max_input_bytes`, the file is encrypted or corrupt, or the text is
-/// empty after trimming.
+/// `limits.max_input_bytes`, the file is encrypted or corrupt, the text is
+/// empty after trimming, or (PDF only) the parse timed out or an earlier PDF
+/// that timed out is still being parsed.
 pub fn extract_text(data: &[u8], mime: &str, filename: Option<&str>, limits: &Limits) -> Option<String> {
     if data.len() > limits.max_input_bytes {
         return None;

@@ -9,6 +9,11 @@ Local semantic embeddings and an on-disk vector store.
 - `LazyEmbedder::new(model_id, dim, loader)` announces an embedder and loads it on first use (a failed load
   is retried by the next call); `FastEmbedder::lazy(cache_dir, options)` is that for the ONNX model, so a
   process that never embeds anything never loads it.
+- `FastEmbedder::from_verified_cache(cache_dir, options)` builds the model from the files of the pinned
+  commit when `E5_SMALL.is_verified(cache_dir)`, without `hf-hub` and without any network (the CLI uses it).
+- `E5_SMALL` names the pinned files; `download_model` fetches them for the app (a ready cache is taken as it
+  is) and `verify_or_download_model` for the CLI (pinned commit only, every file verified: hashed once and
+  recorded in `<repo>/rimu-verified` with its size and modification time, fetched again when it does not match).
 - `chunks_for_message(subject, body, attachment_names, chunk_chars, max_chunks)`.
 - `VectorStore`: append-only log `vectors.seg`, int8 vectors with per-vector scale, all in RAM, rayon brute force.
 

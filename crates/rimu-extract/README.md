@@ -17,7 +17,7 @@ truncated to `max_output_chars` (default 200,000).
 
 | Format | Extractor |
 |--------|-----------|
-| PDF | `pdf-extract` on a 64 MiB-stack thread, `catch_unwind`, 30 s timeout |
+| PDF | `pdf-extract` on a 64 MiB-stack thread, `catch_unwind`, 30 s timeout, one parser thread at a time |
 | DOCX, XLSX, PPTX | `zip` + `quick-xml` (paragraphs, shared/inline strings, slides + notes) |
 | ODT, ODS, ODP | `content.xml` text |
 | HTML | hand-written converter (drops script/style/head, decodes entities) |
@@ -33,6 +33,14 @@ archives and legacy `.doc/.xls/.ppt` are unsupported.
 Zip entries are capped at `max_input_bytes * 4` decompressed bytes (zip-bomb guard). A spreadsheet or
 presentation also has that much for all of its parts together and at most 1000 parts; when either runs out,
 the text gathered so far is returned.
+
+PDF parsing cannot be interrupted: a parse that overruns its 30 s is abandoned by the caller but keeps
+running. At most one parser thread exists at a time, so callers take turns, and while an abandoned parse is
+still running every further PDF gets `None` at once instead of a new thread. The worst case is one busy core
+until that parse ends or the process quits. `pdf-extract` has no page or output limits; the input cap
+(`max_input_bytes`) applies before parsing and the output is truncated afterwards. A PDF refused this way is
+indexed without its text: `Core::index_pending` marks the message indexed whatever the extractor returns, and
+nothing re-indexes it later.
 
 ## Tests
 
