@@ -57,6 +57,25 @@ pub struct OutgoingAttachment {
 /// and attachments wrap that in `multipart/related` and `multipart/mixed`.
 /// `Bcc` is left out of the headers. Returns the raw message with CRLF line endings.
 pub fn build_message(message: &OutgoingMessage) -> Vec<u8> {
+    write_message(message, false)
+}
+
+/// Serialize a draft to RFC 5322 bytes for the server's Drafts mailbox.
+///
+/// Input: the draft as an outgoing message. Same as [`build_message`] except
+/// that the `Bcc` header is written, so the recipients survive a round trip
+/// through the server's copy. Never use it for mail that is sent: the result
+/// would show the Bcc recipients to everyone. Returns the raw message with
+/// CRLF line endings.
+pub fn build_draft_message(message: &OutgoingMessage) -> Vec<u8> {
+    write_message(message, true)
+}
+
+/// Write a message with or without its `Bcc` header.
+///
+/// Inputs: the message, and whether `Bcc` recipients are written into the
+/// headers (drafts) or left out (mail to be sent). Returns the raw message.
+fn write_message(message: &OutgoingMessage, with_bcc: bool) -> Vec<u8> {
     let mut builder = MessageBuilder::new()
         .message_id(message.message_id.as_str())
         .date(message.date)
@@ -68,6 +87,9 @@ pub fn build_message(message: &OutgoingMessage) -> Vec<u8> {
     }
     if !message.cc.is_empty() {
         builder = builder.cc(to_list(&message.cc));
+    }
+    if with_bcc && !message.bcc.is_empty() {
+        builder = builder.bcc(to_list(&message.bcc));
     }
     if let Some(parent) = &message.in_reply_to {
         builder = builder.in_reply_to(parent.as_str());
@@ -200,6 +222,15 @@ mod tests {
         assert_eq!(parsed.references, vec!["root@example.com", "parent@example.com"]);
         assert!(parsed.has_html);
         assert!(parsed.body_text.contains("**thanks**"), "{}", parsed.body_text);
+    }
+
+    #[test]
+    fn a_draft_copy_keeps_bcc_and_reads_back_with_it() {
+        let raw = build_draft_message(&sample());
+        let parsed = parse_message(&raw, &no_extract).unwrap();
+        assert_eq!(parsed.bcc, vec![addr("", "secret@example.com"), addr("", "anna@example.com")]);
+        let sent = build_message(&sample());
+        assert!(parse_message(&sent, &no_extract).unwrap().bcc.is_empty());
     }
 
     #[test]

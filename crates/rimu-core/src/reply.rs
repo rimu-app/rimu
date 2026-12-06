@@ -1,7 +1,9 @@
 //! Starting a reply or a forward: who it goes to, its subject and the
 //! original (quoted in Markdown for a reply, carried along whole for a forward).
 
-use rimu_mime::{attachment_data, display_body, inline_part, no_extract, parse_message, OutgoingAttachment};
+use rimu_mime::{
+    attachment_data, display_body, inline_part, no_extract, parse_message, parse_message_uncapped, OutgoingAttachment,
+};
 use rimu_model::{Address, DocId};
 
 use crate::compose::Draft;
@@ -80,7 +82,7 @@ impl Core {
         }
         let account = self.store().message_account(doc_id)?;
         let raw = self.store().raw_message(doc_id)?;
-        let parsed = parse_message(&raw, &no_extract).ok_or(CoreError::NotAMessage)?;
+        let parsed = parse_message_uncapped(&raw, &no_extract).ok_or(CoreError::NotAMessage)?;
         let emails = |list: &[Address]| list.iter().filter_map(|address| address.email.clone()).collect::<Vec<_>>();
         let regular = parsed.attachments.iter().filter(|attachment| !attachment.inline).count();
         let attachments = (0..regular)
@@ -236,7 +238,7 @@ fn dedupe(list: &mut Vec<Address>, exclude: &[Address]) {
 /// Input: the original subject. Returns it with exactly one `Re: ` prefix.
 fn reply_subject(subject: &str) -> String {
     let trimmed = subject.trim();
-    if trimmed.len() >= 3 && trimmed[..3].eq_ignore_ascii_case("re:") {
+    if trimmed.get(..3).is_some_and(|start| start.eq_ignore_ascii_case("re:")) {
         trimmed.to_string()
     } else {
         format!("Re: {trimmed}")
@@ -279,6 +281,15 @@ mod tests {
         assert_eq!(reply_subject(" RE: Lunch "), "RE: Lunch");
         assert_eq!(reply_subject(""), "Re: ");
         assert_eq!(reply_subject("Ré"), "Re: Ré");
+    }
+
+    #[test]
+    fn subjects_with_multibyte_characters_at_the_prefix_boundary_do_not_panic() {
+        assert_eq!(reply_subject("Привет"), "Re: Привет");
+        assert_eq!(reply_subject("🎉 Party"), "Re: 🎉 Party");
+        assert_eq!(reply_subject("a€"), "Re: a€");
+        assert_eq!(reply_subject("RE: x"), "RE: x");
+        assert_eq!(reply_subject("re: x"), "re: x");
     }
 
     #[test]

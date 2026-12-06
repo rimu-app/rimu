@@ -54,7 +54,7 @@ fn decode_blank_references(line: &str) -> Cow<'_, str> {
     while let Some(pos) = rest.find('&') {
         out.push_str(&rest[..pos]);
         rest = &rest[pos..];
-        let blank = rest[1..].find(';').filter(|&n| n <= 10).and_then(|n| {
+        let blank = rest.as_bytes()[1..].iter().take(11).position(|&b| b == b';').and_then(|n| {
             let decoded = decode_entities(&rest[..n + 2]);
             let mut chars = decoded.chars();
             match (chars.next(), chars.next()) {

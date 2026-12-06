@@ -47,7 +47,10 @@ fn declares_dark(html: &str) -> bool {
         if before.ends_with("prefers-") || before.ends_with("supported-") {
             continue;
         }
-        let value_end = after.find([';', '}', '>']).unwrap_or(after.len()).min(60);
+        let mut value_end = after.find([';', '}', '>']).unwrap_or(after.len()).min(60);
+        while !after.is_char_boundary(value_end) {
+            value_end -= 1;
+        }
         if after[..value_end].contains("dark") {
             return true;
         }
@@ -85,6 +88,14 @@ mod tests {
         ] {
             assert_eq!(color_support(html, html), ColorSupport::LightOnly, "{html}");
         }
+    }
+
+    #[test]
+    fn a_long_multibyte_value_is_cut_on_a_character_boundary() {
+        let html = format!("<meta name=\"color-scheme\" content=\"{}", "é".repeat(40));
+        assert!(!declares_dark(&html));
+        let dark = format!("<meta name=\"color-scheme\" content=\"dark {}", "é".repeat(40));
+        assert!(declares_dark(&dark));
     }
 
     #[test]

@@ -637,6 +637,83 @@ In-Reply-To: <1@x>\r\nSubject: Re: Invoice for November\r\nContent-Type: text/pl
 }
 
 #[test]
+fn bcc_survives_the_server_copy_of_a_draft_but_not_the_sent_message() {
+    let (_dir, core, inbox, ..) = fixture();
+    let account = core.store().mailbox(inbox).unwrap().account;
+    let drafts = core.store().upsert_mailbox(account, "Drafts", Some(MailboxRole::Drafts)).unwrap();
+    let content = rimu_store::DraftContent {
+        account,
+        from: None,
+        to: vec!["anna@example.com".to_string()],
+        cc: Vec::new(),
+        bcc: vec!["boss@example.com".to_string()],
+        subject: "Plans".to_string(),
+        markdown: "Soon.".to_string(),
+        in_reply_to: None,
+        quoted: None,
+        attachments: Vec::new(),
+    };
+    let saved = core.store().save_draft(None, &content, 100).unwrap();
+    let raw = core.saved_draft_message(saved, "rimu-draft-bcc@example.com").unwrap();
+    assert!(String::from_utf8_lossy(&raw).lines().any(|line| line.to_lowercase().starts_with("bcc:")));
+
+    // Another device finds the server copy in Drafts and opens it: the Bcc is still there.
+    let doc = core.ingest(&at(drafts, 1, Flags::SEEN), &raw).unwrap().doc_id;
+    let reopened = core.edit_draft_message(doc).unwrap().expect("a draft");
+    assert_eq!(core.store().draft(reopened).unwrap().bcc, ["boss@example.com"]);
+
+    // The message that is queued for SMTP never carries the header.
+    let sent = core
+        .send(
+            &rimu_core::Draft {
+                account,
+                from: None,
+                to: vec![rimu_model::Address { name: None, email: Some("anna@example.com".into()) }],
+                cc: Vec::new(),
+                bcc: vec![rimu_model::Address { name: None, email: Some("boss@example.com".into()) }],
+                subject: "Plans".into(),
+                markdown: "Soon.".into(),
+                in_reply_to: None,
+                forward_of: None,
+                quoted: None,
+                attachments: Vec::new(),
+            },
+            std::time::Duration::from_secs(5),
+        )
+        .unwrap();
+    let queued = String::from_utf8_lossy(&core.store().outgoing_raw(sent).unwrap()).to_lowercase();
+    assert!(!queued.lines().any(|line| line.starts_with("bcc:")) && !queued.contains("boss@example.com"));
+}
+
+#[test]
+fn a_queued_message_with_a_very_long_text_reopens_in_full() {
+    let (_dir, core, inbox, ..) = fixture();
+    let account = core.store().mailbox(inbox).unwrap().account;
+    let text = "word ".repeat(30_000).trim_end().to_string();
+    assert_eq!(text.chars().count(), 149_999);
+    let id = core
+        .send(
+            &rimu_core::Draft {
+                account,
+                from: None,
+                to: vec![rimu_model::Address { name: None, email: Some("anna@example.com".into()) }],
+                cc: Vec::new(),
+                bcc: Vec::new(),
+                subject: "Long".into(),
+                markdown: text.clone(),
+                in_reply_to: None,
+                forward_of: None,
+                quoted: None,
+                attachments: Vec::new(),
+            },
+            std::time::Duration::from_secs(5),
+        )
+        .unwrap();
+    let draft = core.outgoing_to_draft(id).unwrap().expect("still waiting");
+    assert_eq!(core.store().draft(draft).unwrap().markdown.trim_end().chars().count(), text.chars().count());
+}
+
+#[test]
 fn mail_is_sent_from_the_chosen_alias_and_replies_answer_from_the_address_written_to() {
     use rimu_model::Address;
     let (_dir, core, inbox, ..) = fixture();

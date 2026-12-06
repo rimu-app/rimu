@@ -3,7 +3,8 @@
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use rimu_mime::{
-    build_message, envelope_recipients, new_message_id, no_extract, parse_message, OutgoingAttachment, OutgoingMessage,
+    build_draft_message, build_message, envelope_recipients, new_message_id, no_extract, parse_message,
+    OutgoingAttachment, OutgoingMessage,
 };
 use rimu_model::{Address, DocId, QuotedOriginal};
 use rimu_render::markdown_to_email;
@@ -166,8 +167,9 @@ impl Core {
     /// Render a saved draft as the message to keep in the server's Drafts mailbox.
     ///
     /// Inputs: the saved draft and the stable Message-ID its versions share.
-    /// Returns the raw message. If the message it replied to is gone, the
-    /// draft is rendered without threading headers.
+    /// Returns the raw message, with its `Bcc` header so the recipients
+    /// survive on the server; it is never what gets sent. If the message it
+    /// replied to is gone, the draft is rendered without threading headers.
     pub fn saved_draft_message(&self, id: DraftId, message_id: &str) -> Result<Vec<u8>> {
         let content = self.store().draft(id)?;
         let addresses =
@@ -198,7 +200,7 @@ impl Core {
                 })
                 .collect(),
         };
-        Ok(build_message(&self.outgoing_message(&draft, message_id.to_string())?))
+        Ok(build_draft_message(&self.outgoing_message(&draft, message_id.to_string())?))
     }
 
     /// Take a message back out of the outbox (undo send).

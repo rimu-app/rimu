@@ -1,7 +1,8 @@
 //! Looking at mail that is waiting to go out, and taking it back to edit.
 
 use rimu_mime::{
-    attachment_data, display_body, inline_part, no_extract, parse_message, AttachmentData, DisplayBody, InlinePart,
+    attachment_data, display_body, inline_part, no_extract, parse_message, parse_message_uncapped, AttachmentData,
+    DisplayBody, InlinePart,
 };
 use rimu_model::{Address, ParsedAttachment};
 use rimu_render::{render_html, render_plain_text, ContentPolicy, RemoteContent};
@@ -107,7 +108,7 @@ impl Core {
             return Ok(None);
         };
         let raw = self.store().outgoing_raw(id)?;
-        let parsed = parse_message(&raw, &no_extract).ok_or(CoreError::NotAMessage)?;
+        let parsed = parse_message_uncapped(&raw, &no_extract).ok_or(CoreError::NotAMessage)?;
         let named: Vec<String> = emails(&parsed.to).into_iter().chain(emails(&parsed.cc)).collect();
         let mut attachments = Vec::new();
         let mut regular = 0usize;

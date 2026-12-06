@@ -31,6 +31,25 @@ pub fn no_extract(_: &[u8], _: &str, _: Option<&str>) -> Option<String> {
 /// from the header block, so copies of the same message still share an id.
 /// Returns `None` only for input that is not a message at all.
 pub fn parse_message(raw: &[u8], extract: Extractor<'_>) -> Option<ParsedMessage> {
+    parse_with_cap(raw, extract, Some(MAX_BODY_CHARS))
+}
+
+/// Parse one raw message without cutting its body text.
+///
+/// Inputs as for [`parse_message`]. Meant for turning a stored message back
+/// into something editable, where a long text must stay whole; the search
+/// index uses [`parse_message`], which caps the body at [`MAX_BODY_CHARS`].
+/// Returns the same fields, with `body_text` complete.
+pub fn parse_message_uncapped(raw: &[u8], extract: Extractor<'_>) -> Option<ParsedMessage> {
+    parse_with_cap(raw, extract, None)
+}
+
+/// Parse one raw message, optionally capping the body text.
+///
+/// Inputs: the raw bytes, the attachment text extractor, and the most
+/// characters of body text to keep (`None` keeps all of it). Returns `None`
+/// only for input that is not a message at all.
+fn parse_with_cap(raw: &[u8], extract: Extractor<'_>, body_cap: Option<usize>) -> Option<ParsedMessage> {
     let msg = MessageParser::new().parse(raw)?;
     let message_id = match msg.message_id().map(normalize_message_id) {
         Some(id) if !id.is_empty() => id,
@@ -51,11 +70,13 @@ pub fn parse_message(raw: &[u8], extract: Extractor<'_>) -> Option<ParsedMessage
             body_text.push('\n');
         }
         body_text.push_str(&text);
-        if body_text.len() > MAX_BODY_CHARS * 4 {
+        if body_cap.is_some_and(|cap| body_text.len() > cap * 4) {
             break;
         }
     }
-    truncate_chars(&mut body_text, MAX_BODY_CHARS);
+    if let Some(cap) = body_cap {
+        truncate_chars(&mut body_text, cap);
+    }
 
     let mut attachments: Vec<ParsedAttachment> =
         msg.attachments().filter_map(|part| attachment_of(&part, extract)).collect();
@@ -265,6 +286,16 @@ iVBORw0KGgo=\r\n\
         assert!(msg.has_html);
         assert_eq!(msg.preview, "Hello & welcome Second line");
         assert!(!msg.body_text.contains("roundrect") && !msg.body_text.contains("color"), "{}", msg.body_text);
+    }
+
+    #[test]
+    fn the_uncapped_parse_keeps_a_long_body_the_index_parse_cuts() {
+        let body = "a".repeat(150_000);
+        let raw = format!("Subject: long\r\n\r\n{body}\r\n");
+        let capped = parse_message(raw.as_bytes(), &no_extract).unwrap();
+        assert_eq!(capped.body_text.chars().count(), MAX_BODY_CHARS);
+        let full = parse_message_uncapped(raw.as_bytes(), &no_extract).unwrap();
+        assert!(full.body_text.starts_with(&body) && full.body_text.trim_end() == body);
     }
 
     #[test]
