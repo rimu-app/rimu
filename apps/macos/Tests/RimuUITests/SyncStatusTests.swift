@@ -48,11 +48,29 @@ final class SyncStatusTests: XCTestCase {
         XCTAssertEqual(StatusLine.retryRow(status: .idle(lastSynced: Date()), separatePush: retrying, signInShown: false), .push)
         XCTAssertEqual(StatusLine.retryRow(status: .syncing, separatePush: retrying, signInShown: false), .push)
         XCTAssertEqual(StatusLine.retryRow(status: .failed(.offline), separatePush: retrying, signInShown: true), .push)
+        XCTAssertEqual(
+            StatusLine.retryRow(status: .syncing, separatePush: PushCoordinator.connectingText, signInShown: false), .push,
+            "an attempt under way can be started over")
         XCTAssertNil(StatusLine.retryRow(status: .idle(lastSynced: Date()), separatePush: nil, signInShown: false))
         XCTAssertNil(StatusLine.retryRow(status: .failed(.signIn), separatePush: nil, signInShown: false))
         XCTAssertNil(
             StatusLine.retryRow(
                 status: .idle(lastSynced: nil), separatePush: PushCoordinator.signInFailedText, signInShown: false))
+    }
+
+    /// With several accounts in trouble the row says what happens now: an
+    /// attempt under way before a wait, a refused sign-in before both.
+    func testConnectingComesBeforeAWait() {
+        let push: PushCoordinator = PushCoordinator(
+            service: FakeMailService(),
+            secrets: SecretStore(dataDirectory: FileManager.default.temporaryDirectory, keychain: { _, _ in "pw" })
+        )
+        push.record(.pushDisconnected(accountId: 1, error: "reset", retryIn: 40))
+        push.record(.pushDisconnected(accountId: 2, error: "reset", retryIn: 5))
+        push.record(.pushConnecting(accountId: 2))
+        XCTAssertEqual(push.statusText, "Connecting…")
+        push.record(.pushLoginFailed(accountId: 2, error: "refused"))
+        XCTAssertEqual(push.statusText, "Sign-in failed")
     }
 
     /// "Receive Mail" asks every running live connection to check now, and
@@ -156,6 +174,7 @@ final class StatusLineTextTests: XCTestCase {
         XCTAssertEqual(StatusLine.icon(for: .failed(.missingSecret(email: "me@example.com"))), .alert)
         XCTAssertEqual(StatusLine.icon(for: .failed(.other(message: "disk full"))), .alert)
         XCTAssertEqual(StatusLine.pushIcon(for: "Offline, retrying in 5 s"), .cloudOff)
+        XCTAssertEqual(StatusLine.pushIcon(for: PushCoordinator.connectingText), .cloudOff)
         XCTAssertEqual(StatusLine.pushIcon(for: PushCoordinator.signInFailedText), .alert)
         XCTAssertEqual(StatusLine.statusIconSize, 14)
     }

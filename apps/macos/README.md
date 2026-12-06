@@ -45,12 +45,17 @@ when there is none) or with the CLI. The app syncs every account that has a
 server on launch, on `Cmd+R` and every five minutes, and keeps each inbox
 live over IMAP IDLE (the five-minute sync stays as the safety net). A dropped
 live connection reconnects after a growing wait (5 seconds doubling up to 5
-minutes; the status line reads "Offline, retrying in N s"). "Receive Mail"
+minutes; the status line reads "Offline, retrying in N s", and
+"Connecting…" while an attempt to reconnect is under way). When the Mac
+wakes from sleep the app receives mail at once, because connections open
+before the sleep are usually dead after it. "Receive Mail"
 (`Cmd+R`, Mailbox › Receive Mail, the palette, the toolbar button left of
 New Message, or "Retry" on the offline row of the status line; Figma
 "Receive mail · entry points") cuts that wait short: every live connection
 checks now (one waiting to reconnect tries at once and its waits start over
-at 5 seconds; a live one leaves IDLE and syncs its inbox again), waiting mail
+at 5 seconds; one whose reconnect attempt is still under way, for example
+stalled since the Mac slept, gives that attempt up and starts a new one; a
+live one leaves IDLE and syncs its inbox again), waiting mail
 goes out and a round starts for every idle account. It is available whenever
 an account can sync, also while a round runs. Accounts
 sync independently and at the same time: a start skips only the accounts

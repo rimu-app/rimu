@@ -94,6 +94,9 @@ import WebKit
 /// `TrackersSnapshotSample`). `RIMU_SNAPSHOT_ACTIVITY_SAMPLE=trackers` (or
 /// `tracker-details`) fills the log with the tracker list rows; `meaning`
 /// (or `meaning-paused`) shows indexing for search by meaning.
+/// `RIMU_SNAPSHOT_LIVE=offline` (or `connecting`) reports the first
+/// account's live connection as dropped (or reconnecting), in memory, after
+/// the keys (see `LiveSnapshotSample`).
 /// `RIMU_SNAPSHOT_SEARCH_SAMPLE=<typed>:<used>[,…]` marks the last third
 /// of the shown search results as found by meaning alone and shows those
 /// corrected words, in memory, after the keys (see `SearchSnapshotSample`);
@@ -238,6 +241,9 @@ public enum DevSnapshot {
             }
             if let model {
                 TrackersSnapshotSample.apply(environment: environment, to: model)
+            }
+            if let model {
+                LiveSnapshotSample.apply(environment: environment, to: model)
             }
             if let model, let name = environment["RIMU_SNAPSHOT_SENDERS"],
                let state = RemoteSendersSnapshotSample.State(name: name) {

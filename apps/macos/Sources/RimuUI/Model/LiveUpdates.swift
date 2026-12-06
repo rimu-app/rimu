@@ -34,6 +34,9 @@ public enum PushState: Equatable, Sendable {
     case live
     /// The connection dropped; retrying after the given seconds.
     case disconnected(retryIn: UInt64)
+    /// The connection dropped and an attempt to reconnect is under way (the
+    /// wait is over, or a check was asked for).
+    case connecting
     /// The server refused the password; live updates stopped until it is fixed.
     case loginFailed
 }
@@ -147,11 +150,20 @@ public final class PushCoordinator {
             if states[accountId] != nil {
                 states[accountId] = .live
             }
+        case .pushConnecting(let accountId):
+            // Only a dropped connection shows its attempts: the first attempt
+            // of a healthy one is the normal start.
+            if case .disconnected = states[accountId] {
+                states[accountId] = .connecting
+            }
         case .pushConnected(let accountId):
             // Only an account that reported trouble has a state to clear; a
             // refused sign-in stays until the password is fixed.
-            if case .disconnected = states[accountId] {
+            switch states[accountId] {
+            case .disconnected, .connecting:
                 states[accountId] = .live
+            case .live, .loginFailed, .none:
+                break
             }
         case .pushDisconnected(let accountId, _, let retryIn):
             states[accountId] = .disconnected(retryIn: retryIn)
@@ -165,6 +177,9 @@ public final class PushCoordinator {
 
     /// The live-update text for a refused sign-in.
     static let signInFailedText: String = "Sign-in failed"
+    /// The live-update text while a dropped connection reconnects (Figma
+    /// "Receive mail · entry points", "Reconnecting").
+    static let connectingText: String = "Connecting…"
 
     /// The account whose sign-in failed, if any (the status line offers a fix).
     public var loginFailedAccount: Int64? {
@@ -172,16 +187,20 @@ public final class PushCoordinator {
     }
 
     /// The quiet status text for live updates, if something is wrong:
-    /// "Sign-in failed" first, then "Offline, retrying in N s".
+    /// "Sign-in failed" first, then "Connecting…" while any dropped
+    /// connection is reconnecting, then "Offline, retrying in N s".
     public var statusText: String? {
         if loginFailedAccount != nil {
             return Self.signInFailedText
+        }
+        if states.values.contains(.connecting) {
+            return Self.connectingText
         }
         let retries: [UInt64] = states.values.compactMap { state in
             switch state {
             case .disconnected(let retryIn):
                 return retryIn
-            case .live, .loginFailed:
+            case .live, .connecting, .loginFailed:
                 return nil
             }
         }

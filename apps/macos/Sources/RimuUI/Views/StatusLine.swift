@@ -22,7 +22,7 @@ struct StatusLine: View {
     let status: SyncStatus
     /// The text to show instead of the status's own ("Syncing · 18,204 / 212,880").
     var statusText: String?
-    /// "Offline, retrying in N s" or "Sign-in failed", if live updates have trouble.
+    /// "Offline, retrying in N s", "Connecting…" or "Sign-in failed", if live updates have trouble.
     var pushStatus: String?
     /// The account whose sign-in was refused, if any.
     var signInAccount: String?
@@ -264,7 +264,7 @@ struct StatusLine: View {
     }
 
     /// The icon of the live-update row: the alert for a refused sign-in,
-    /// cloud-off for its other text ("Offline, retrying in N s").
+    /// cloud-off for its other texts ("Offline, retrying in N s", "Connecting…").
     ///
     /// - Parameter text: The live-update text.
     /// - Returns: The icon.

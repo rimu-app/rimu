@@ -53,7 +53,7 @@ extension AppModel {
         case .rulesRan(let accountID, let runs):
             // The lists were read again for the `mailChanged` before it.
             await rulesRan(runs, accountID: accountID, refreshes: false)
-        case .pushDisconnected, .pushLoginFailed:
+        case .pushConnecting, .pushDisconnected, .pushLoginFailed:
             return
         }
     }
@@ -76,11 +76,13 @@ extension AppModel {
     static func isReconnect(_ event: CoreEvent, states: [Int64: PushState]) -> Bool {
         switch event {
         case .mailChanged(let accountID, _), .pushConnected(let accountID):
-            if case .disconnected = states[accountID] {
+            switch states[accountID] {
+            case .disconnected, .connecting:
                 return true
+            case .live, .loginFailed, .none:
+                return false
             }
-            return false
-        case .syncProgress, .pushDisconnected, .pushLoginFailed, .rulesRan:
+        case .syncProgress, .pushConnecting, .pushDisconnected, .pushLoginFailed, .rulesRan:
             return false
         }
     }

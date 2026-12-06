@@ -819,6 +819,13 @@ pub enum CoreEvent {
         /// Messages on the server, across the account.
         total: u64,
     },
+    /// The live connection starts an attempt to connect: the first, one
+    /// after the wait that followed a drop, or one asked for with
+    /// `refresh_push`. Sent before every attempt.
+    PushConnecting {
+        /// The account.
+        account_id: i64,
+    },
     /// The live connection is up (the first time, or again after a drop) and
     /// the inbox is current. Sent once per connection, also when no mail changed.
     PushConnected {

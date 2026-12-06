@@ -229,6 +229,35 @@ final class OnboardingPaletteLiveTests: XCTestCase {
         XCTAssertEqual(model.push.states[1], .live)
     }
 
+    /// When the wait is over, or a check was asked for, the attempt under
+    /// way reads "Connecting…" instead of the wait that has passed; the
+    /// connection coming up clears it, and a new failure shows the next wait.
+    func testReconnectAttemptReadsConnecting() async {
+        let (_, _, model) = await makeSyncedApp()
+        await model.handle(.pushDisconnected(accountId: 1, error: "reset", retryIn: 5))
+        await model.handle(.pushConnecting(accountId: 1))
+        XCTAssertEqual(model.push.statusText, "Connecting…")
+        XCTAssertEqual(model.push.states[1], .connecting)
+        XCTAssertEqual(model.accountStatus(1), .offline, "still without a live connection")
+        await model.handle(.pushDisconnected(accountId: 1, error: "timeout", retryIn: 10))
+        XCTAssertEqual(model.push.statusText, "Offline, retrying in 10 s")
+        await model.handle(.pushConnecting(accountId: 1))
+        await model.handle(.pushConnected(accountId: 1))
+        XCTAssertNil(model.push.statusText)
+        XCTAssertEqual(model.push.states[1], .live)
+    }
+
+    /// The first attempt of a healthy connection, and one of a refused
+    /// sign-in, show nothing new.
+    func testFirstAttemptIsQuietAndSignInFailedStays() async {
+        let (_, _, model) = await makeSyncedApp()
+        await model.handle(.pushConnecting(accountId: 1))
+        XCTAssertNil(model.push.statusText)
+        await model.handle(.pushLoginFailed(accountId: 1, error: "refused"))
+        await model.handle(.pushConnecting(accountId: 1))
+        XCTAssertEqual(model.push.statusText, "Sign-in failed")
+    }
+
     /// A connection report does not hide a refused sign-in.
     func testConnectedKeepsSignInFailed() async {
         let (_, _, model) = await makeSyncedApp()

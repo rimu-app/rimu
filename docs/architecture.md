@@ -317,6 +317,13 @@ books and hands out work; the app moves messages into the system's index.
   doubling up to 5 minutes). "Receive Mail" (`refresh_push`) cuts the wait
   short and starts it over at 5 seconds; on a live connection it leaves IDLE
   and syncs the inbox again, which also finds a connection that died quietly.
+  Every attempt is announced when it starts (`PushConnecting`), so the app
+  shows "Connecting…" instead of a wait that has passed, and the app asks
+  for a check whenever the computer wakes from sleep.
+  An attempt that has not reached its first inbox sync is given up and started
+  again at once: one that stalls (a connection that died while the computer
+  slept) would otherwise wait out time limits of up to five minutes, which do
+  not count time asleep, with nothing listening for the request.
 - First sync is newest-first across all folders, so recent mail is searchable
   within seconds. Full bodies are fetched with `BODY.PEEK[]`.
 - Resync uses QRESYNC when the server has it, CONDSTORE (`CHANGEDSINCE`) plus a

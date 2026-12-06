@@ -17,6 +17,8 @@ public final class AppLauncher {
 
     /// Where launching stands.
     public private(set) var state: State = .opening
+    /// Receives mail when the Mac wakes from sleep, once the core is open.
+    @ObservationIgnored private var wakeObserver: WakeObserver?
     /// Whether `launch()` already ran.
     @ObservationIgnored private var hasLaunched: Bool = false
 
@@ -80,6 +82,10 @@ public final class AppLauncher {
             }
             RimuAppDelegate.openSpotlightItem = { [weak model] identifier in
                 Task { await model?.openSpotlightItem(identifier) }
+            }
+            // What was connected before the sleep is usually dead after it: check everything at once.
+            wakeObserver = WakeObserver { [weak model] in
+                Task { await model?.receiveMail() }
             }
             await model.start()
         } catch {

@@ -153,7 +153,7 @@ extension AppModel {
         let failure: SyncFailure? = sync.failures[accountID]
         let pushOffline: Bool
         switch push.states[accountID] {
-        case .disconnected:
+        case .disconnected, .connecting:
             pushOffline = true
         case .live, .loginFailed, .none:
             pushOffline = false

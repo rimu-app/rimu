@@ -404,6 +404,7 @@ impl Rimu {
         let (core, observer) = (self.core.clone(), self.observer.clone());
         let on_event = move |event: PushEvent| {
             let events = match event {
+                PushEvent::Connecting => vec![CoreEvent::PushConnecting { account_id }],
                 PushEvent::Connected => vec![CoreEvent::PushConnected { account_id }],
                 PushEvent::Synced(report) => {
                     let rules = rules::rule_runs_for(&core, AccountId(account_id), &report.rules);
@@ -411,6 +412,7 @@ impl Rimu {
                     let mail_changed = events.iter().any(|event| match event {
                         CoreEvent::MailChanged { .. } => true,
                         CoreEvent::SyncProgress { .. }
+                        | CoreEvent::PushConnecting { .. }
                         | CoreEvent::PushConnected { .. }
                         | CoreEvent::PushDisconnected { .. }
                         | CoreEvent::PushLoginFailed { .. }
@@ -1789,13 +1791,17 @@ mod tests {
         rimu.set_observer(Some(Box::new(Collect(events))));
         rimu.start_push(id, "pw".into()).unwrap();
         let event = seen.recv_timeout(Duration::from_secs(10)).unwrap();
+        assert!(matches!(event, CoreEvent::PushConnecting { account_id } if account_id == id), "{event:?}");
+        let event = seen.recv_timeout(Duration::from_secs(10)).unwrap();
         assert!(
             matches!(event, CoreEvent::PushDisconnected { account_id, retry_in: 5, .. } if account_id == id),
             "{event:?}"
         );
-        // Asked to check now, the waiting connection tries again at once.
+        // Asked to check now, the waiting connection tries again at once and says so.
         let asked = std::time::Instant::now();
         assert!(rimu.refresh_push(id));
+        let event = seen.recv_timeout(Duration::from_secs(10)).unwrap();
+        assert!(matches!(event, CoreEvent::PushConnecting { account_id } if account_id == id), "{event:?}");
         let event = seen.recv_timeout(Duration::from_secs(10)).unwrap();
         assert!(
             matches!(event, CoreEvent::PushDisconnected { account_id, retry_in: 5, .. } if account_id == id),

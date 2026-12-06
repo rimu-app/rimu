@@ -503,16 +503,67 @@ async fn push_reconnects_after_a_dropped_connection_retries_at_once_when_asked_a
         stop.clone(),
     ));
 
+    // Every attempt is announced when it starts.
+    let starting = tokio::time::timeout(std::time::Duration::from_secs(10), seen.recv()).await.unwrap().unwrap();
+    assert_eq!(starting, PushEvent::Connecting);
     let first = tokio::time::timeout(std::time::Duration::from_secs(10), seen.recv()).await.unwrap().unwrap();
     assert!(matches!(first, PushEvent::Disconnected { retry_in: 5, .. }), "{first:?}");
     // Asking to check now cuts the 5 second wait short, and the waits start over at 5.
     let asked = std::time::Instant::now();
     refresh.notify_one();
+    let starting = tokio::time::timeout(std::time::Duration::from_secs(10), seen.recv()).await.unwrap().unwrap();
+    assert_eq!(starting, PushEvent::Connecting);
+    assert!(asked.elapsed() < std::time::Duration::from_secs(3), "started only after {:?}", asked.elapsed());
     let second = tokio::time::timeout(std::time::Duration::from_secs(10), seen.recv()).await.unwrap().unwrap();
     assert!(matches!(second, PushEvent::Disconnected { retry_in: 5, .. }), "{second:?}");
     assert!(asked.elapsed() < std::time::Duration::from_secs(3), "retried only after {:?}", asked.elapsed());
     stop.notify_one();
     tokio::time::timeout(std::time::Duration::from_secs(10), task).await.expect("push did not stop").unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn push_asked_to_check_now_gives_up_a_stalled_connection_attempt_and_can_be_stopped_during_one() {
+    use rimu_sync::{push_inbox, PushEvent};
+    // A server that accepts connections and then says nothing: the TLS
+    // handshake stalls, like a connection that died while the computer slept.
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let (accepted, mut connections) = tokio::sync::mpsc::unbounded_channel();
+    tokio::spawn(async move {
+        let mut held = Vec::new();
+        while let Ok((socket, _)) = listener.accept().await {
+            held.push(socket);
+            accepted.send(()).unwrap();
+        }
+    });
+    let (_dir, core, account) = core();
+    core.store().set_imap_server(account, "127.0.0.1", port).unwrap();
+    let account = core.store().account(account).unwrap();
+    let stop = Arc::new(tokio::sync::Notify::new());
+    let refresh = Arc::new(tokio::sync::Notify::new());
+    let (events, mut seen) = tokio::sync::mpsc::unbounded_channel();
+    let task = tokio::spawn(push_inbox(
+        Arc::new(core),
+        account,
+        Arc::new(rimu_sync::Credential::Password(PASSWORD.into())),
+        move |e| events.send(e).unwrap(),
+        refresh.clone(),
+        stop.clone(),
+    ));
+    let soon = std::time::Duration::from_secs(3);
+    tokio::time::timeout(soon, connections.recv()).await.expect("no first attempt").unwrap();
+
+    // Asking to check now does not wait for the stalled attempt's time limit.
+    refresh.notify_one();
+    tokio::time::timeout(soon, connections.recv()).await.expect("the stalled attempt was not given up").unwrap();
+    // Giving up an attempt on request is not a failure to report: only the two starts are.
+    assert_eq!(seen.try_recv(), Ok(PushEvent::Connecting));
+    assert_eq!(seen.try_recv(), Ok(PushEvent::Connecting));
+    assert!(seen.try_recv().is_err());
+
+    // Neither does stopping.
+    stop.notify_one();
+    tokio::time::timeout(soon, task).await.expect("push did not stop during a stalled attempt").unwrap();
 }
 
 #[tokio::test(flavor = "multi_thread")]
