@@ -141,8 +141,6 @@ struct WelcomeView: View {
             VStack(spacing: 8) {
                 RimuButton(title: "Sign in with Gmail", kind: .secondary, stretches: true) { model.choose(.gmail) }
                     .help("Uses an app password; Rimu shows how to get one")
-                RimuButton(title: "Sign in with Outlook", kind: .secondary, stretches: true) { model.choose(.outlook) }
-                    .help("Uses an app password; sign-in with Microsoft is not built yet")
                 RimuButton(title: "Other IMAP account…", kind: .ghost, stretches: true) { model.choose(.other) }
             }
             .frame(width: 300)

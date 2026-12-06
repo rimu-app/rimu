@@ -127,7 +127,10 @@ those ids are stored and thread the mail already there.
 ### Adding an account
 
 The "Add Account" window follows the Figma "Onboarding" frames: a welcome
-screen (Sign in with Gmail, Sign in with Outlook, Other IMAP account…), then
+screen (Sign in with Gmail, Other IMAP account…; the Figma frame's "Sign in
+with Outlook" is left out until sign-in with Microsoft is built, because
+Microsoft no longer takes a password over IMAP for Outlook.com and
+Microsoft 365 mail), then
 one form with the account (name, address, password) beside the servers,
 which are guessed from the address (`guessServers`) until you edit them,
 and the user name, which follows the address until you edit it (clearing it
@@ -147,14 +150,13 @@ its spaces before it is sent to one of Google's IMAP hosts
 same one); passwords for other hosts keep their inner spaces. When Google
 refuses, the message says whether what was typed looked like an app password
 (16 letters) or like a normal Google password; the password itself is never
-kept. In the Outlook and "Other IMAP account…" forms, a valid address's
+kept. In the "Other IMAP account…" form, a valid address's
 domain is looked up (`mailHostedByGoogle`: its MX records, off the main
 thread, at most three seconds, after the address has rested for 0.4 s). When
 the mail turns out to be Google's (Google Workspace), unedited servers become
 Gmail's, the password field is labelled "App password", and a notice with
 "How to get one" shows in the checks box's place; the button switches to the
-Gmail form, keeping what was typed. Outlook uses an app password (Microsoft
-sign-in is not built).
+Gmail form, keeping what was typed.
 
 Browser sign-in with Google is kept for accounts that already use it:
 "Sign in again" for such an account asks for nothing but "Continue with
