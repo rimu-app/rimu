@@ -142,8 +142,8 @@ struct ReadingPaneView: View {
                             Rectangle().fill(Palette.borderSubtle).frame(height: 1)
                         }
                     }
-                    // An open trackers popover may reach over the messages below.
-                    .zIndex(reader.trackersPopover == message.id ? 1 : 0)
+                    // An open trackers or (i) popover may reach over the messages below.
+                    .zIndex(reader.trackersPopover == message.id || reader.whyPopover == message.id ? 1 : 0)
                 }
                 // Replies and forwards still waiting to go out: the card's last rows.
                 ForEach(Array(outgoing.enumerated()), id: \.element.id) { index, entry in
@@ -539,7 +539,10 @@ struct ExpandedMessageView: View {
                     RemoteContentBar(
                         note: note, showsTrackers: reader.trackersPopover == message.id,
                         onTrackers: { reader.toggleTrackers(for: message.id) },
-                        onCloseTrackers: { reader.closeTrackers() }
+                        onCloseTrackers: { reader.closeTrackers() },
+                        showsWhy: reader.whyPopover == message.id,
+                        onWhy: { reader.toggleWhy(for: message.id) },
+                        onCloseWhy: { reader.closeWhy() }
                     ) { action in
                         let id: UInt64 = message.id
                         Task { await model.remoteContent(action, messageID: id, in: reader) }

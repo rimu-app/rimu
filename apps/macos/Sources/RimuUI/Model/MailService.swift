@@ -456,6 +456,16 @@ public protocol MailService: AnyObject, Sendable, RulesService {
     /// - Returns: `true` when the mail is Google's.
     func mailHostedByGoogle(email: String) -> Bool
 
+    /// Whether an address's domain gets its mail through Microsoft
+    /// (Outlook.com or Microsoft 365: its MX records point at outlook.com),
+    /// so the account needs sign-in with Microsoft. outlook.com, hotmail.com,
+    /// live.com and msn.com need no lookup; a failed or slow lookup counts
+    /// as "no". Blocks (up to three seconds).
+    ///
+    /// - Parameter email: The address.
+    /// - Returns: `true` when the mail is Microsoft's.
+    func mailHostedByMicrosoft(email: String) -> Bool
+
     /// Check that servers accept a user name and secret; stores nothing.
     ///
     /// - Parameters:

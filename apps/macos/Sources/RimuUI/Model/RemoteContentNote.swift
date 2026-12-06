@@ -22,6 +22,34 @@ public enum RemoteContentAction: CaseIterable, Equatable, Sendable {
     }
 }
 
+/// An item at the trailing end of the remote content note.
+public enum RemoteContentItem: Hashable, Sendable {
+    /// A link (a ghost button).
+    case link(RemoteContentAction)
+    /// The (i) button ("Why"), which opens the popover that says why
+    /// "Always for this sender" is not offered.
+    case why
+
+    /// The item's accessibility label.
+    public var accessibilityLabel: String {
+        switch self {
+        case .link(let action):
+            return action.title
+        case .why:
+            return "Why"
+        }
+    }
+}
+
+/// The popover of the note's (i) button: why images do not load
+/// automatically for this message.
+public struct RemoteContentWhy: Equatable, Sendable {
+    /// The heading ("SENDER NOT VERIFIED").
+    public let heading: String
+    /// The explanation.
+    public let text: String
+}
+
 /// What the Figma "Remote content note" (78:196) says for a rendered message:
 /// whether it shows, its icon, its summary and its links.
 ///
@@ -31,7 +59,10 @@ public enum RemoteContentAction: CaseIterable, Equatable, Sendable {
 ///   "Always for this sender" and "Block again".
 /// - Always: a success check, "Always loaded for <sender> · 3 trackers blocked", "Stop".
 ///
-/// "Always for this sender" needs a known sender. Counts take the singular
+/// "Always for this sender" needs a known sender whose message is verified
+/// (`senderTrust`). For a sender that is not verified, or a message in Junk,
+/// the (i) button stands in its place (States "Blocked unverified" and
+/// "Loaded once unverified"). Counts take the singular
 /// at one; a count of zero leaves its part out.
 ///
 /// With vendor names (Figma 201:24071) the tracker count moves out of the
@@ -51,6 +82,8 @@ public struct RemoteContentNote: Equatable, Sendable {
     public let trackers: UInt32
     /// The sender's lower-cased address, empty when unknown.
     public let sender: String
+    /// Whether "Always for this sender" can apply to the message, and if not, why.
+    public let senderTrust: SenderTrust
     /// Vendors of the known trackers, distinct, in order of first appearance.
     public let trackerNames: [String]
     /// Each distinct (vendor, host) among the removed trackers, for the popover.
@@ -67,17 +100,19 @@ public struct RemoteContentNote: Equatable, Sendable {
     ///   - remoteImages: Remote images.
     ///   - trackers: Trackers stripped.
     ///   - sender: The sender's address.
+    ///   - senderTrust: Whether "Always for this sender" can apply; verified unless given.
     ///   - trackerNames: The distinct vendors, in order of first appearance.
     ///   - blockedTrackers: The distinct (vendor, host) pairs removed.
     public init(
         remote: RemoteLoading, hasRemoteContent: Bool, remoteImages: UInt32, trackers: UInt32, sender: String,
-        trackerNames: [String] = [], blockedTrackers: [BlockedTracker] = []
+        senderTrust: SenderTrust = .verified, trackerNames: [String] = [], blockedTrackers: [BlockedTracker] = []
     ) {
         self.remote = remote
         self.hasRemoteContent = hasRemoteContent
         self.remoteImages = remoteImages
         self.trackers = trackers
         self.sender = sender
+        self.senderTrust = senderTrust
         self.trackerNames = trackerNames
         self.blockedTrackers = blockedTrackers
     }
@@ -88,7 +123,7 @@ public struct RemoteContentNote: Equatable, Sendable {
     public init(body: RenderedBody) {
         self.init(
             remote: body.remote, hasRemoteContent: body.hasRemoteContent, remoteImages: body.remoteImages,
-            trackers: body.trackers, sender: body.sender, trackerNames: body.trackerNames,
+            trackers: body.trackers, sender: body.sender, senderTrust: body.senderTrust, trackerNames: body.trackerNames,
             blockedTrackers: body.blockedTrackers)
     }
 
@@ -167,16 +202,54 @@ public struct RemoteContentNote: Equatable, Sendable {
         }
     }
 
-    /// The links, in order.
-    public var actions: [RemoteContentAction] {
-        let always: [RemoteContentAction] = sender.isEmpty ? [] : [.alwaysForSender]
+    /// The items after the flexible space, in order. "Always for this
+    /// sender" (or, where it cannot apply, the (i) button) follows "Load
+    /// once" while blocked and comes before "Block again" once loaded.
+    public var items: [RemoteContentItem] {
+        let always: [RemoteContentItem]
+        switch senderTrust {
+        case .verified:
+            always = sender.isEmpty ? [] : [.link(.alwaysForSender)]
+        case .notVerified, .junk:
+            always = [.why]
+        case .noSender:
+            always = []
+        }
         switch remote {
         case .blocked:
-            return hasRemoteContent ? [.loadOnce] + always : []
+            return hasRemoteContent ? [.link(.loadOnce)] + always : []
         case .loadedOnce:
-            return always + [.blockAgain]
+            return always + [.link(.blockAgain)]
         case .alwaysForSender:
-            return [.stop]
+            return [.link(.stop)]
+        }
+    }
+
+    /// The links among the items, in order.
+    public var actions: [RemoteContentAction] {
+        items.compactMap { item in
+            switch item {
+            case .link(let action):
+                return action
+            case .why:
+                return nil
+            }
+        }
+    }
+
+    /// What the (i) button's popover says: for a sender the provider did not
+    /// confirm, or a message in Junk. `nil` when "Always for this sender"
+    /// can apply or there is no sender.
+    public var why: RemoteContentWhy? {
+        switch senderTrust {
+        case .notVerified:
+            return RemoteContentWhy(
+                heading: "SENDER NOT VERIFIED",
+                text: "Your mail provider couldn’t confirm this message is from \(sender), so its images don’t load automatically.")
+        case .junk:
+            return RemoteContentWhy(heading: "IN JUNK", text: "Images never load automatically for messages in Junk.")
+        case .verified, .noSender:
+            return nil
         }
     }
 

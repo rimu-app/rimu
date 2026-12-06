@@ -112,6 +112,9 @@ public final class ReaderModel {
     /// The message whose trackers popover is open (the note's trackers
     /// link), if any; one at a time (see `ReaderModel+Trackers`).
     public internal(set) var trackersPopover: UInt64?
+    /// The message whose (i) popover is open (the note's "Why" button), if
+    /// any; one at a time, never with a trackers popover (see `ReaderModel+Why`).
+    public internal(set) var whyPopover: UInt64?
     /// The link under the pointer or keyboard focus in this reader's message
     /// bodies, for the link destination label.
     public let linkHover: LinkHoverModel = LinkHoverModel()
@@ -209,6 +212,7 @@ public final class ReaderModel {
         self.highlight = highlight
         state = .loading(row)
         trackersPopover = nil
+        whyPopover = nil
         linkHover.clear()
         focusedID = nil
         showsFocus = false
@@ -596,6 +600,7 @@ public final class ReaderModel {
         highlight = nil
         outgoing = []
         trackersPopover = nil
+        whyPopover = nil
         linkHover.clear()
         focusedID = nil
         showsFocus = false

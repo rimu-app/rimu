@@ -13,6 +13,7 @@ use rimu_search::Highlighter;
 use rimu_store::{MailboxId, MailboxRole};
 
 use crate::error::{CoreError, Result};
+use crate::sender_trust::sender_verified;
 use crate::Core;
 
 /// A message body ready for the web view.
@@ -41,6 +42,8 @@ pub struct RenderedMessage {
     /// The sender's address, lower-cased: the key of the "always" rule.
     /// `None` when the message has no usable `From` address.
     pub sender: Option<String>,
+    /// Whether an "always" rule for the sender applies to this message.
+    pub sender_trust: SenderTrust,
     /// How the body is shown when the app is dark.
     pub dark_mode: DarkModeBody,
 }
@@ -67,6 +70,68 @@ pub enum RemoteState {
     LoadedOnce,
     /// Loaded because the sender is always allowed.
     AlwaysForSender,
+}
+
+/// Whether "Always for this sender" can apply to a message.
+///
+/// The `From` header is not proof: an "always" rule loads remote content
+/// only for a message that the account's provider vouches for and that is
+/// not in Junk. "Load once" works in every case.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SenderTrust {
+    /// The rule applies: the account's provider reports that DMARC passed
+    /// for the `From` domain, or the message is the user's own (a copy in
+    /// Sent or Drafts).
+    Verified,
+    /// The rule does not apply: the provider did not confirm that the
+    /// message comes from the `From` domain (no result, a failed or missing
+    /// DMARC check, a server Rimu cannot read results for, or several
+    /// `From` addresses).
+    NotVerified,
+    /// The rule does not apply: the message has a copy in Junk. Checked
+    /// before the sender.
+    Junk,
+    /// There is no rule to apply: the message has no usable `From` address
+    /// (or is plain text, which has no remote content).
+    NoSender,
+}
+
+/// What a message's copy in a mailbox says about it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CopyKind {
+    /// In Junk: never loads remote content by itself.
+    Junk,
+    /// In Sent or Drafts: written by the user.
+    Own,
+    /// Anywhere else.
+    Received,
+}
+
+/// Classify a mailbox for the remote content rule.
+///
+/// Input: the mailbox role. Returns what a copy there says about the message.
+fn copy_kind(role: Option<MailboxRole>) -> CopyKind {
+    match role {
+        Some(MailboxRole::Junk) => CopyKind::Junk,
+        Some(MailboxRole::Sent) | Some(MailboxRole::Drafts) => CopyKind::Own,
+        Some(MailboxRole::Inbox)
+        | Some(MailboxRole::Archive)
+        | Some(MailboxRole::All)
+        | Some(MailboxRole::Trash)
+        | None => CopyKind::Received,
+    }
+}
+
+/// The remote content rule for one message.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SenderRule {
+    /// The sender's address, lower-cased; `None` without a usable `From`.
+    pub(crate) sender: Option<String>,
+    /// Whether an "always" rule can apply.
+    pub(crate) trust: SenderTrust,
+    /// Whether remote content loads for every rendering: the trust is
+    /// [`SenderTrust::Verified`] and the sender has an "always" rule.
+    pub(crate) always: bool,
 }
 
 /// The header details of a message that lists do not carry.
@@ -138,6 +203,52 @@ impl Core {
         })
     }
 
+    /// Decide whether a stored message loads remote content by the sender's
+    /// "always" rule.
+    ///
+    /// Inputs: the message and its raw bytes. The sender is the first
+    /// `From` address. In order: no usable address gives
+    /// [`SenderTrust::NoSender`]; a confirmed copy in Junk gives
+    /// [`SenderTrust::Junk`]; a copy in Sent or Drafts (the user's own
+    /// mail) or a single `From` whose domain passed DMARC by the account
+    /// provider's own `Authentication-Results` (see `sender_trust.rs`)
+    /// gives [`SenderTrust::Verified`]; anything else
+    /// [`SenderTrust::NotVerified`]. Returns the sender, the trust and
+    /// whether remote content always loads.
+    pub(crate) fn sender_rule(&self, doc_id: DocId, raw: &[u8]) -> Result<SenderRule> {
+        let from = parse_message(raw, &no_extract).map(|parsed| parsed.from).unwrap_or_default();
+        let sender = from
+            .iter()
+            .find_map(|address| address.email.as_deref())
+            .map(|email| email.trim().to_lowercase())
+            .filter(|email| !email.is_empty());
+        let Some(email) = sender.as_deref() else {
+            return Ok(SenderRule { sender: None, trust: SenderTrust::NoSender, always: false });
+        };
+        let copies: Vec<CopyKind> =
+            self.store().mailboxes_of(doc_id)?.into_iter().map(|(_, role)| copy_kind(role)).collect();
+        let trust = if copies.contains(&CopyKind::Junk) {
+            SenderTrust::Junk
+        } else if copies.contains(&CopyKind::Own) {
+            SenderTrust::Verified
+        } else if from.len() != 1 {
+            SenderTrust::NotVerified
+        } else {
+            let account = self.store().account(self.store().message_account(doc_id)?)?;
+            let host = account.imap.as_ref().map(|(host, _)| host.as_str());
+            if sender_verified(raw, host, email) {
+                SenderTrust::Verified
+            } else {
+                SenderTrust::NotVerified
+            }
+        };
+        let always = match trust {
+            SenderTrust::Verified => self.store().is_remote_sender(email)?,
+            SenderTrust::NotVerified | SenderTrust::Junk | SenderTrust::NoSender => false,
+        };
+        Ok(SenderRule { sender, trust, always })
+    }
+
     /// Render a Markdown draft as a document for the live preview pane.
     ///
     /// Input: the Markdown source. Returns a complete HTML document with the
@@ -150,9 +261,11 @@ impl Core {
     ///
     /// Inputs: the message and whether the user asked to load its remote
     /// content (images) this once. Remote content also loads when the sender
-    /// is always allowed (see [`Core::set_remote_sender`]); otherwise it is
-    /// blocked. Known trackers and tracking pixels are removed in every case,
-    /// with "Load once" and "Always for this sender" too. HTML mail is
+    /// is always allowed (see [`Core::set_remote_sender`]) and the message
+    /// is [`SenderTrust::Verified`] (vouched for by the account's provider,
+    /// not in Junk); otherwise it is blocked. Known trackers and tracking
+    /// pixels are removed in every case, with "Load once" and "Always for
+    /// this sender" too. HTML mail is
     /// sanitized; plain text is escaped and wrapped. Returns the document and
     /// what was found, or [`CoreError::NotAMessage`] if the stored bytes have
     /// no displayable body.
@@ -175,14 +288,7 @@ impl Core {
         let raw = self.store().raw_message(doc_id)?;
         match display_body(&raw).ok_or(CoreError::NotAMessage)? {
             DisplayBody::Html(html) => {
-                let sender = parse_message(&raw, &no_extract)
-                    .and_then(|parsed| parsed.from.into_iter().find_map(|address| address.email))
-                    .map(|email| email.trim().to_lowercase())
-                    .filter(|email| !email.is_empty());
-                let always = match &sender {
-                    Some(email) => self.store().is_remote_sender(email)?,
-                    None => false,
-                };
+                let SenderRule { sender, trust: sender_trust, always } = self.sender_rule(doc_id, &raw)?;
                 let remote = if always {
                     RemoteState::AlwaysForSender
                 } else if load_once {
@@ -206,6 +312,7 @@ impl Core {
                     blocked_trackers: rendered.blocked_trackers,
                     remote,
                     sender,
+                    sender_trust,
                     dark_mode: match rendered.color_support {
                         ColorSupport::DeclaresDark | ColorSupport::Unstyled => DarkModeBody::FollowsApp,
                         ColorSupport::LightOnly => DarkModeBody::LightPaper,
@@ -221,6 +328,7 @@ impl Core {
                 blocked_trackers: Vec::new(),
                 remote: RemoteState::Blocked,
                 sender: None,
+                sender_trust: SenderTrust::NoSender,
                 dark_mode: DarkModeBody::FollowsApp,
             }),
         }

@@ -28,7 +28,7 @@ pub use connect::{connect_tls, login, login_with, ImapServer, ImapStream};
 pub use credential::{with_credential, Credential, CredentialSource};
 pub use drafts::{sync_drafts, DraftsReport};
 pub use error::{Result, SyncError};
-pub use hosting::mail_hosted_by_google;
+pub use hosting::{mail_hosted_by_google, mail_hosted_by_microsoft};
 pub use mailboxes::{create_mailbox, create_mailbox_on};
 pub use oauth::{sign_in, OAuthClient, OAuthCredentials, OAuthProvider, OAuthTokens};
 pub use push::{push_inbox, PushEvent};

@@ -164,7 +164,9 @@ struct WelcomeView: View {
 /// In the Gmail layout (Figma "Onboarding · Gmail app password") the second
 /// column is the guide to getting an app password instead of the servers.
 /// When another domain's mail turns out to be Google's, a notice takes the
-/// checks box's place while the form is being filled in.
+/// checks box's place while the form is being filled in; while the IMAP host
+/// is Microsoft's, the Microsoft notice does (Figma "Onboarding · Microsoft
+/// address") and Connect is disabled.
 struct AccountFormView: View {
     /// The onboarding model.
     @Bindable var model: OnboardingModel
@@ -200,7 +202,9 @@ struct AccountFormView: View {
                     serversColumn
                 }
             }
-            if model.showsGoogleNotice {
+            if model.showsMicrosoftNotice {
+                MicrosoftHostNotice()
+            } else if model.showsGoogleNotice {
                 GoogleHostedNotice(model: model)
             } else {
                 OnboardingChecks(model: model)
@@ -223,7 +227,7 @@ struct AccountFormView: View {
                     Task { await model.connect() }
                 }
                 .keyboardShortcut(.defaultAction)
-                .disabled(model.connectBlocker != nil || model.isBusy)
+                .disabled(!model.canConnect)
                 .help(model.connectBlocker ?? model.connectHelp)
             }
         }
@@ -376,6 +380,27 @@ struct GoogleHostedNotice: View {
                 .fixedSize(horizontal: false, vertical: true)
             Spacer()
             RimuButton(title: "How to get one", kind: .secondary) { model.showGmailGuide() }
+        }
+        .padding(.vertical, 10)
+        .padding(.horizontal, 12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Palette.window, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+    }
+}
+
+/// The notice in the checks box's place while the IMAP host is Microsoft's
+/// (Figma "Onboarding · Microsoft address"; built like the Google notice:
+/// radius 8, bg/window, padding 10/12): the info icon and the text, no button.
+struct MicrosoftHostNotice: View {
+    /// Icon, then the text.
+    var body: some View {
+        HStack(spacing: 8) {
+            IconView(.info, size: 14, color: Palette.textSecondary)
+            Text(MicrosoftSetup.notice)
+                .font(Typography.callout)
+                .foregroundStyle(Palette.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer()
         }
         .padding(.vertical, 10)
         .padding(.horizontal, 12)

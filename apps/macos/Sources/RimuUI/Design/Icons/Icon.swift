@@ -116,6 +116,8 @@ public enum Icon: String, CaseIterable, Sendable {
     case flag = "flag"
     /// `icon/bolt`.
     case bolt = "bolt"
+    /// `icon/info`.
+    case info = "info"
 
     /// The icon's vectors in the 16x16 box: the optional tinted facet and the stroked lines.
     public var geometry: IconGeometry {
@@ -399,6 +401,11 @@ public enum Icon: String, CaseIterable, Sendable {
             return IconGeometry(
                 facet: IconLayer(x: 3.5, y: 1.5, paths: ["M 5.5 0 L 0 7.5 L 4 7.5 L 5 5.5 L 5.5 0 Z"]),
                 lines: IconLayer(x: 3.5, y: 1.5, paths: ["M 5.5 0 L 0 7.5 L 4 7.5 L 3.5 13 L 9 5.5 L 5 5.5 L 5.5 0 Z"])
+            )
+        case .info:
+            return IconGeometry(
+                facet: nil,
+                lines: IconLayer(x: 1.5, y: 1.5, paths: ["M 6.5 3.25 L 6.5 4.5 M 6.5 6 L 6.5 9.75 M 4 0 L 9 0 L 13 4 L 13 9 L 9 13 L 4 13 L 0 9 L 0 4 L 4 0 Z"])
             )
         }
     }

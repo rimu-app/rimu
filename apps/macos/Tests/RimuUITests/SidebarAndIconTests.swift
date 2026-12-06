@@ -215,11 +215,23 @@ final class SidebarAndIconTests: XCTestCase {
         }
     }
 
+    /// `icon/info` (Figma): one Lines path at (1.5, 1.5), an octagon with a dot and a stem, no facet.
+    func testInfoIcon() {
+        let geometry: IconGeometry = Icon.info.geometry
+        XCTAssertNil(geometry.facet)
+        XCTAssertEqual(geometry.lines.x, 1.5)
+        XCTAssertEqual(geometry.lines.y, 1.5)
+        XCTAssertEqual(
+            geometry.lines.paths,
+            ["M 6.5 3.25 L 6.5 4.5 M 6.5 6 L 6.5 9.75 M 4 0 L 9 0 L 13 4 L 13 9 L 9 13 L 4 13 L 0 9 L 0 4 L 4 0 Z"])
+    }
+
     /// The icons the app needs exist in the set.
     func testIconsUsedByTheAppExist() {
         let needed: [String] = [
             "inbox", "star", "draft", "send", "archive", "spam", "trash", "folder", "search", "sidebar", "compose",
             "paperclip", "reply", "reply-all", "forward", "x", "mail", "image", "markdown", "outbox", "alert", "user",
+            "info",
         ]
         for name in needed {
             XCTAssertNotNil(Icon(rawValue: name), name)

@@ -66,7 +66,7 @@ The UI never opens a socket, the database, or a message file. It calls
 | OAuth2 | Own PKCE + loopback redirect, HTTP via `ureq` 3 | Two requests (code exchange, refresh) for two providers. Access tokens are cached until their wall-clock expiry (the monotonic clock stops while a Mac sleeps); one a server still refuses is dropped and the login tried once more with a fresh one (`with_credential`), so only a refused refresh token or a second refusal reaches the user as "Sign-in expired". | `oauth2` crate + `reqwest` (large tree for two POSTs) |
 | Tracker list | Own line-based format, matched by host suffix and path prefix in `rimu-render`; seeded from Trocker (Apache 2.0) | Diff-friendly, parsed in ~150 lines with hard limits, no pattern language read from downloaded data. | Regex lists (a regex engine over untrusted patterns), Disconnect / Tracker Radar / AdGuard and other lists without a clear licence compatible with MIT bundling |
 | Sender logos | Own DNS TXT client over UDP (`rimu-logo`), HTTPS via `ureq` 3 (shared with the tracker list in `rimu-net`) | One question type (TXT) and one HTTPS GET per hop; about 250 tested lines of DNS beat a resolver framework, and `ureq` is already used for OAuth. | `hickory-resolver` (large async tree for one TXT query), `reqwest` (large tree, follows redirects itself) |
-| MX lookup | The own DNS client in `rimu-logo` (`UdpResolver::mx`), called from `rimu-sync` on a blocking thread | Recognises Google-hosted domains during account setup: one MX question to the system's nameservers, 3 s limit, any failure means "not Google". MX was about 40 lines on top of the TXT client, and no crate is added. | `hickory-resolver` (14 more crates for one question type); a second DNS client in `rimu-sync` (duplicate code) |
+| MX lookup | The own DNS client in `rimu-logo` (`UdpResolver::mx`), called from `rimu-sync` on a blocking thread | Recognises Google-hosted and Microsoft-hosted domains during account setup: one MX question per provider to the system's nameservers, 3 s limit, any failure means "no". MX was about 40 lines on top of the TXT client, and no crate is added. | `hickory-resolver` (14 more crates for one question type); a second DNS client in `rimu-sync` (duplicate code) |
 | Hashing | `blake3` | Content addresses and document ids. | sha2 |
 | Errors, logs | `thiserror` in libraries, `anyhow` only in the CLI; `tracing` | Typed errors cross the FFI as Swift enums. | |
 
@@ -734,7 +734,9 @@ apart from the text the user types.
   renders the pair's HTML with the display sanitizer, so `cid:` becomes
   `rimu-cid:` and the app serves the images from the draft's inline
   attachments; remote content is blocked unless the forwarded message's
-  sender has an "always" rule. Both say whether the original needs the
+  sender has an "always" rule and the forwarded message passes the sender
+  check (see "Rendering"). The Outbox's documents always block remote
+  content. Both say whether the original needs the
   light paper card in dark appearance.
 - The drafts list preview is the Markdown followed by the start of `text`.
 
@@ -770,8 +772,54 @@ without it the document looks exactly as before.
 The sanitizer also reports whether remote content was present and how many
 remote images there are, which drives the "remote content blocked" note.
 Remote content is blocked by default; it loads for one rendering ("Load
-once") or whenever the sender's address has a rule in the `remote_sender`
-table ("Always for this sender").
+once") or when the sender's address has a rule in the `remote_sender`
+table ("Always for this sender") and the message passes the sender check.
+
+Sender check (`Core::sender_rule` in `rimu-core/src/read.rs`, decided at
+render time from the stored message; nothing is stored). The result is
+`SenderTrust`, checked in this order:
+
+- `NoSender`: no usable `From` address (and plain-text bodies).
+- `Junk`: the message has a confirmed copy in a Junk mailbox.
+- `Verified`: a copy in Sent or Drafts (the user's own mail), or a single
+  `From` address whose domain the account's provider vouches for.
+- `NotVerified`: anything else, including several `From` addresses.
+
+An "always" rule loads remote content only for `Verified` messages.
+Adding a rule never makes another message load.
+
+The provider vouches through `Authentication-Results` (RFC 8601;
+`rimu-mime/src/auth_results.rs` reads and parses the fields, comments,
+quoted strings and folding included). The receiving server writes its own
+name (authserv-id) first and removes fields that already carry it, so only
+fields with the provider's name count, and of those only the topmost (the
+most recent) one. It verifies when its first `dmarc` result is `pass` and
+its `header.from`, if present, is the `From` domain. `fail`, `none`,
+Microsoft's `bestguesspass` and no `dmarc` result do not verify; SPF or
+DKIM alone do not either. `ARC-Authentication-Results` is not read. The
+provider is chosen by the account's IMAP host (`rimu-core/src/sender_trust.rs`):
+
+| IMAP host | Provider's authserv-id |
+| --- | --- |
+| `imap.gmail.com` | `mx.google.com` |
+| `imap.fastmail.com` | under `messagingengine.com` |
+| `imap.mail.me.com` | `dmarc.icloud.com` (iCloud writes one field per method) |
+| `outlook.office365.com` | none (the field starts with `spf=`), or under `protection.outlook.com` / `prod.outlook.com` |
+| `imap.mail.yahoo.com` | under `yahoo.com` |
+| `imap.yandex.com` | under `mail.yandex.net` (writes no DMARC result: a `dkim=pass` whose `header.d` or `header.i` is the From domain, its parent or its child counts instead; SPF alone never does) |
+| `imap.mail.ru` | under `mail.ru` |
+
+On any other server the field counts when its authserv-id is the IMAP host
+itself, or is under the host's parent domain (`mx.example.org` for
+`imap.example.org`) when that parent has at least two labels and is not a
+shared suffix such as `co.uk`. An account without an IMAP host never
+verifies. Known limits: a field forged with the provider's own name is
+believed when the provider writes none of its own and does not remove it
+(the providers above always write one); a server that adds no
+`Authentication-Results` at all never verifies; a provider whose receiving
+servers are named under a different domain than its IMAP host never
+verifies. Each provider entry has a switch to accept a `dkim=pass` aligned
+with the `From` domain when there is no DMARC result; it is off for all.
 
 Trackers never load. A pass over the sanitized body (`images.rs`) removes,
 under either policy and so also after "Load once" and for "Always for this
@@ -1047,6 +1095,10 @@ and never fetched unless the user asked for search by meaning.
   JPEG, GIF, WebP, BMP, TIFF, HEIC, AVIF) is served as that image, since
   some senders declare inline images as `application/octet-stream`. A forward's
   original crosses as its own document (see "Forwarding").
+- `RenderedBody` says how remote content was handled (`remote`:
+  `RemoteLoading`) and whether "Always for this sender" can apply
+  (`senderTrust`: `SenderTrust`, see "Rendering"), so the app offers the
+  link only for `verified` and can say why it is missing otherwise.
 - Errors are grouped by what the UI should do: not found, sign-in failed,
   network, invalid request, storage.
 - Mail rules (`crates/rimu-ffi/src/rules.rs`) cross as plain records:

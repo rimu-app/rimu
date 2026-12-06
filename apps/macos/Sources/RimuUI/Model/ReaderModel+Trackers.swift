@@ -6,11 +6,12 @@ import Foundation
 extension ReaderModel {
     /// Open a message's trackers popover, or close it when it is the one open
     /// (a click on the note's trackers link). Opening another message's
-    /// closes the first.
+    /// closes the first, and so does an open (i) popover.
     ///
     /// - Parameter messageID: The message whose note was clicked.
     public func toggleTrackers(for messageID: UInt64) {
         trackersPopover = trackersPopover == messageID ? nil : messageID
+        whyPopover = nil
     }
 
     /// Close the trackers popover (Esc or a click outside it).

@@ -45,8 +45,8 @@ pub use types::{
     AccountInfo, AttachmentFile, AttachmentInfo, AuthMethod, CoreEvent, DeliverySummary, DraftEntry, DraftFile,
     DraftInfo, EmbedProgress, InlineImage, MailboxInfo, MailboxKind, MessageCounts, MessageDetailsInfo, MessageRow,
     OutboxEntry, OutboxStatus, OutgoingMessage, Person, QuotedDocument, RenderedBody, SearchCorrection, SearchResults,
-    SearchSort, SenderAddressInfo, ServerInfo, SignatureChoices, SignaturePosition, SmartMailbox, SmartMailboxInfo,
-    SnippetPart, StorageStats, SyncSummary,
+    SearchSort, SenderAddressInfo, SenderTrust, ServerInfo, SignatureChoices, SignaturePosition, SmartMailbox,
+    SmartMailboxInfo, SnippetPart, StorageStats, SyncSummary,
 };
 
 uniffi::setup_scaffolding!();
@@ -379,6 +379,19 @@ impl Rimu {
     /// seconds: call it off the main thread.
     pub fn mail_hosted_by_google(&self, email: String) -> bool {
         self.runtime.block_on(rimu_sync::mail_hosted_by_google(&email))
+    }
+
+    /// Whether an address's domain gets its mail through Microsoft
+    /// (Outlook.com or Microsoft 365: its MX records point at
+    /// `outlook.com`), so the account needs sign-in with Microsoft, which
+    /// Rimu does not have yet.
+    ///
+    /// `outlook.com`, `hotmail.com`, `live.com` and `msn.com` are true
+    /// without a lookup. Any failure (no network, no records, a malformed
+    /// address) and a lookup that takes longer than 3 seconds are false.
+    /// Blocks for up to 3 seconds: call it off the main thread.
+    pub fn mail_hosted_by_microsoft(&self, email: String) -> bool {
+        self.runtime.block_on(rimu_sync::mail_hosted_by_microsoft(&email))
     }
 
     /// Sign in with Google in the user's browser.
@@ -1694,6 +1707,44 @@ mod tests {
             rimu.render_message_highlighted(id, false, Vec::new()).unwrap(),
             rimu.render_message(id, false).unwrap()
         );
+    }
+
+    #[test]
+    fn sender_trust_crosses_the_bridge() {
+        let dir = tempfile::tempdir().unwrap();
+        let rimu = Rimu::open(dir.path().to_string_lossy().into_owned(), false).unwrap();
+        let store = rimu.core.store();
+        let account = store.add_account("me@example.com", "Me").unwrap();
+        store.set_imap_server(account, "imap.gmail.com", 993).unwrap();
+        let inbox = store.upsert_mailbox(account, "INBOX", Some(MailboxRole::Inbox)).unwrap();
+        let junk = store.upsert_mailbox(account, "[Gmail]/Spam", Some(MailboxRole::Junk)).unwrap();
+        let mail = |id: &str, results: &str| {
+            format!(
+                "{results}Message-ID: <{id}>\r\nFrom: Anna <anna@example.com>\r\nSubject: Chart\r\n\
+                 Content-Type: text/html; charset=utf-8\r\n\r\n<img src=\"https://cdn.example/chart.png\">\r\n"
+            )
+        };
+        let pass = "Authentication-Results: mx.google.com; dmarc=pass (p=REJECT) header.from=example.com\r\n";
+        let at = |mailbox, uid| Location { mailbox, uid, flags: Flags::default(), modseq: None };
+        let verified = rimu.core.ingest(&at(inbox, 1), mail("1@x", pass).as_bytes()).unwrap().doc_id;
+        let forged = rimu.core.ingest(&at(inbox, 2), mail("2@x", "").as_bytes()).unwrap().doc_id;
+        let junked = rimu.core.ingest(&at(junk, 1), mail("3@x", pass).as_bytes()).unwrap().doc_id;
+        rimu.set_remote_sender("anna@example.com".into(), true).unwrap();
+
+        let body = |id| rimu.render_message(id, false).unwrap();
+        assert_eq!(
+            (body(verified).remote, body(verified).sender_trust),
+            (types::RemoteLoading::AlwaysForSender, SenderTrust::Verified)
+        );
+        assert_eq!(
+            (body(forged).remote, body(forged).sender_trust),
+            (types::RemoteLoading::Blocked, SenderTrust::NotVerified)
+        );
+        assert_eq!(
+            (body(junked).remote, body(junked).sender_trust),
+            (types::RemoteLoading::Blocked, SenderTrust::Junk)
+        );
+        assert_eq!(rimu.render_message(forged, true).unwrap().remote, types::RemoteLoading::LoadedOnce);
     }
 
     #[test]

@@ -5,12 +5,14 @@
 //! `mail-parser`; this crate maps its output to the model, caps text sizes and
 //! normalizes ids. It does no I/O.
 
+mod auth_results;
 mod compose;
 mod display;
 mod ids;
 mod parse;
 mod text;
 
+pub use auth_results::{authentication_results, parse_authentication_results, AuthResults, MethodResult};
 pub use compose::{
     build_draft_message, build_message, envelope_recipients, new_message_id, OutgoingAttachment, OutgoingMessage,
 };

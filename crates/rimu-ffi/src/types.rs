@@ -496,6 +496,11 @@ pub struct RenderedBody {
     /// The sender's address, lower-cased: the key of the "always" rule.
     /// Empty when the message has no usable `From` address.
     pub sender: String,
+    /// Whether "Always for this sender" can apply to this message, and if
+    /// not, why. Offer the link only for `Verified`. A sender with an
+    /// "always" rule whose message is not `Verified` stays blocked
+    /// (`remote` is `Blocked`, or `LoadedOnce` after "Load once").
+    pub sender_trust: SenderTrust,
     /// True when, in dark appearance, the body must be drawn with the light
     /// colour scheme on a light "paper" card: HTML that is styled for a
     /// light page and does not declare dark support. False for plain text,
@@ -512,6 +517,43 @@ pub enum RemoteLoading {
     LoadedOnce,
     /// Loaded because the sender is always allowed.
     AlwaysForSender,
+}
+
+/// Whether "Always for this sender" can apply to a rendered message.
+///
+/// The `From` address alone proves nothing, so an "always" rule loads
+/// remote content only for mail the account's own provider vouches for and
+/// that is not in Junk. "Load once" works in every case.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum SenderTrust {
+    /// "Always for this sender" applies: the account's mail provider
+    /// confirmed that the message comes from the sender's domain (DMARC
+    /// passed), or the message is the user's own (in Sent or Drafts).
+    Verified,
+    /// "Always for this sender" does not apply: the account's mail provider
+    /// did not confirm that the message comes from the sender's domain, so
+    /// the address may be forged. Also for a message with several senders,
+    /// and for accounts on servers whose checks Rimu cannot read.
+    NotVerified,
+    /// "Always for this sender" does not apply: the message is in Junk.
+    /// Takes precedence over `NotVerified`.
+    Junk,
+    /// No sender to apply a rule to: the message has no usable `From`
+    /// address (`sender` is empty). Also for plain-text messages, which
+    /// have no remote content.
+    NoSender,
+}
+
+impl From<rimu_core::SenderTrust> for SenderTrust {
+    /// Convert the core's value.
+    fn from(trust: rimu_core::SenderTrust) -> Self {
+        match trust {
+            rimu_core::SenderTrust::Verified => Self::Verified,
+            rimu_core::SenderTrust::NotVerified => Self::NotVerified,
+            rimu_core::SenderTrust::Junk => Self::Junk,
+            rimu_core::SenderTrust::NoSender => Self::NoSender,
+        }
+    }
 }
 
 impl From<rimu_core::RemoteState> for RemoteLoading {
@@ -537,6 +579,7 @@ impl From<rimu_core::RenderedMessage> for RenderedBody {
             blocked_trackers: rendered.blocked_trackers.into_iter().map(Into::into).collect(),
             remote: rendered.remote.into(),
             sender: rendered.sender.unwrap_or_default(),
+            sender_trust: rendered.sender_trust.into(),
             needs_light_paper: match rendered.dark_mode {
                 rimu_core::DarkModeBody::FollowsApp => false,
                 rimu_core::DarkModeBody::LightPaper => true,

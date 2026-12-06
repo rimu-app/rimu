@@ -291,6 +291,17 @@ message lose known tracking parameters (`utm_*`, `fbclid`, `gclid`,
 `mc_eid` and the like) first; nothing else in the link changes and
 redirects are not followed.
 
+Remote images are blocked until you choose "Load once" or "Always for this
+sender". The sender's address can be forged, so "Always for this sender"
+applies to a message only when your own mail provider says the message
+really comes from that sender's domain (DMARC passed, in the provider's
+`Authentication-Results` header). Mail in Junk never loads by itself. In
+both cases "Load once" still works. Senders whose domains publish no DMARC
+policy, and accounts on servers Rimu does not know, never load
+automatically. Yandex does not report DMARC, so on a Yandex account a valid
+DKIM signature of the sender's own domain counts instead. Details in
+[architecture](docs/architecture.md#rendering).
+
 The app can keep the list current: once a day it fetches the list file from
 a fixed HTTPS URL (one GET with a generic user agent, no cookies, nothing
 about you or your mail). The URL is not set yet, so nothing is fetched. To

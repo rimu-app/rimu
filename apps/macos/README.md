@@ -160,6 +160,21 @@ Gmail's, the password field is labelled "App password", and a notice with
 "How to get one" shows in the checks box's place; the button switches to the
 Gmail form, keeping what was typed.
 
+Outlook.com and Microsoft 365 no longer take a password over IMAP, and Rimu
+has no sign-in with Microsoft yet. While the form's IMAP server is
+Microsoft's (`outlook.office365.com`, `outlook.office.com`,
+`imap-mail.outlook.com`, or any host under `office365.com` or
+`outlook.com`), a notice takes the checks box's place, "Outlook and Microsoft
+365 need sign-in with Microsoft, which Rimu doesn’t have yet." (Figma
+"Onboarding · Microsoft address"), and Connect is disabled; another server
+brings Connect back. An outlook.com, hotmail.com, live.com or msn.com address
+gets those servers from the guess. A custom domain is looked up at the same
+time as Google's (`mailHostedByMicrosoft`: MX records under `outlook.com`);
+when it is Microsoft's, unedited servers become Outlook's, so the notice
+shows. "Sign in again" has no such notice and no such lookup.
+`RIMU_SNAPSHOT_ONBOARDING=microsoft` shows the form for an outlook.com
+address in a snapshot run.
+
 Browser sign-in with Google is kept for accounts that already use it:
 "Sign in again" for such an account asks for nothing but "Continue with
 Google", which opens Google's page in the browser ("Finish signing in in
@@ -761,6 +776,21 @@ images, 3 trackers") with "Load once" (this message, this session) and
 the note offers "Always for this sender" and "Block again"; for an
 always-allowed sender it says "Always loaded for <address>" with "Stop". A
 message with only trackers shows the note without links.
+The core applies an "always" rule only to messages whose `senderTrust` is
+`verified` (the account's provider confirmed the sender's domain, or the
+message is in Sent or Drafts); a message that is `notVerified` or in Junk
+(`junk`) from an always-allowed sender comes back blocked, and Settings
+still lists the sender. For such a message (`notVerified` or `junk`) the
+note never offers "Always for this sender": an (i) button ("Why", 28 × 28,
+`icon/info`) stands in its place, after "Load once" while blocked and before
+"Block again" once loaded (Figma "Remote content note", States "Blocked
+unverified" and "Loaded once unverified"). It opens a popover under it, built
+like the trackers popover and right-aligned with the button: "SENDER NOT
+VERIFIED" and "Your mail provider couldn’t confirm this message is from
+<address>, so its images don’t load automatically.", or "IN JUNK" and
+"Images never load automatically for messages in Junk." Esc, a click outside
+it, another conversation or the button again close it
+(`ReaderModel.whyPopover`); it and the trackers popover never show together.
 When the core names the trackers (`trackerNames`), the count moves into an
 accent link after the summary (Figma 201:24071): "Remote content blocked ·
 14 images ·" "3 trackers: Mailchimp, HubSpot +1" ("3 trackers blocked: …"
@@ -805,7 +835,8 @@ send its own open-image action and take the address it then passes to the
 UI delegate; no window is ever made. Items that cannot work in a message
 are removed: "Open Link in New Window" ("Open Link" opens the browser),
 "Download Linked File", Reload, Back and Forward.
-`RIMU_SNAPSHOT_TRACKERS=1` opens the open message's trackers popover and
+`RIMU_SNAPSHOT_TRACKERS=1` opens the open message's trackers popover,
+`RIMU_SNAPSHOT_WHY=1` its (i) popover, and
 `RIMU_SNAPSHOT_LINK_HOVER=<url>` shows the label for that address after
 the keys; `RIMU_SNAPSHOT_WINDOW_SIZE=1440x900` sizes the main window first.
 The compose preview uses the same locked-down web view; it has no message, so

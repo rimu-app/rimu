@@ -6,7 +6,9 @@ import SwiftUI
 /// status/success once always loaded), a 4 pt gap, the summary (Callout,
 /// text/secondary), the trackers link when vendors are known (Callout,
 /// text/accent; Figma 201:24071) with its popover 4 below it, flexible
-/// space, then the links as ghost buttons.
+/// space, then the links as ghost buttons; for a sender that is not
+/// verified, or a message in Junk, the (i) button in the place of "Always
+/// for this sender", its popover 4 below it, right-aligned with it.
 struct RemoteContentBar: View {
     /// What the note says and offers.
     let note: RemoteContentNote
@@ -16,11 +18,19 @@ struct RemoteContentBar: View {
     var onTrackers: () -> Void = {}
     /// Closes the trackers popover (Esc, a click away).
     var onCloseTrackers: @MainActor () -> Void = {}
+    /// Whether the (i) popover is open.
+    var showsWhy: Bool = false
+    /// Opens or closes the (i) popover (a click on the (i) button).
+    var onWhy: () -> Void = {}
+    /// Closes the (i) popover (Esc, a click away).
+    var onCloseWhy: @MainActor () -> Void = {}
     /// Called with the link the user chose.
     let onAction: (RemoteContentAction) -> Void
 
     /// The trackers link's frame (global), for the popover's outside clicks.
     @State private var linkFrame: CGRect = .zero
+    /// The (i) button's frame (global), for the popover's outside clicks.
+    @State private var whyFrame: CGRect = .zero
 
     /// The note.
     var body: some View {
@@ -41,8 +51,13 @@ struct RemoteContentBar: View {
                 trackersLink(link)
             }
             Spacer(minLength: 0)
-            ForEach(note.actions, id: \.self) { action in
-                RemoteContentLink(title: action.title) { onAction(action) }
+            ForEach(note.items, id: \.self) { item in
+                switch item {
+                case .link(let action):
+                    RemoteContentLink(title: action.title) { onAction(action) }
+                case .why:
+                    whyButton
+                }
             }
         }
         .padding(.top, 6)
@@ -51,6 +66,20 @@ struct RemoteContentBar: View {
         .padding(.leading, 12)
         .frame(height: 40)
         .background(Palette.window, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+    }
+
+    /// The (i) button and, while open, its popover 4 below it, right-aligned
+    /// with it so it stays inside the pane.
+    private var whyButton: some View {
+        RemoteContentWhyButton(action: onWhy)
+            .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) { whyFrame = $0 }
+            .overlay(alignment: .topTrailing) {
+                if showsWhy, let why = note.why {
+                    RemoteContentWhyPopover(why: why, anchor: whyFrame, onClose: onCloseWhy)
+                        .fixedSize()
+                        .offset(y: whyFrame.height + 4)
+                }
+            }
     }
 
     /// The trackers link (Callout, text/accent) and, while open, its popover

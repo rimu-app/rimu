@@ -90,7 +90,7 @@ final class TrackerNamingTests: XCTestCase {
         ]
         let body: RenderedBody = RenderedBody(
             document: "", hasRemoteContent: false, remoteImages: 0, trackers: 2, trackerNames: ["Mailchimp"],
-            blockedTrackers: trackers, remote: .blocked, sender: "", needsLightPaper: false)
+            blockedTrackers: trackers, remote: .blocked, sender: "", senderTrust: .noSender, needsLightPaper: false)
         let note: RemoteContentNote = RemoteContentNote(body: body)
         XCTAssertEqual(note.trackersLink, "2 trackers: Mailchimp")
         XCTAssertEqual(note.blockedTrackers, trackers)

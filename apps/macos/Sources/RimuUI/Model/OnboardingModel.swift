@@ -136,6 +136,9 @@ public final class OnboardingModel {
     /// Whether the typed address's domain gets its mail through Google (its
     /// MX records say so), although the form is not Gmail's.
     public internal(set) var googleHosted: Bool = false
+    /// Whether the typed address's domain gets its mail through Microsoft
+    /// (its MX records say so); its servers were then filled in as Outlook's.
+    public internal(set) var microsoftHosted: Bool = false
 
     /// The mail core.
     @ObservationIgnored private let service: MailService
@@ -156,7 +159,7 @@ public final class OnboardingModel {
     @ObservationIgnored public private(set) var availabilityTask: Task<Void, Never>?
     /// The pending check of who hosts the address's mail; exposed so tests can await it.
     @ObservationIgnored public internal(set) var hostingTask: Task<Void, Never>?
-    /// The domain `googleHosted` (or the pending check) is about.
+    /// The domain `googleHosted` and `microsoftHosted` (or the pending check) are about.
     @ObservationIgnored var hostingDomain: String?
     /// How long an address must stay unchanged before its domain is looked
     /// up, so half-typed domains are not; tests set it to zero.
@@ -378,12 +381,14 @@ public final class OnboardingModel {
     /// then hand over to `onAdded` (first sync, live updates). Stops at the
     /// first failure; the password is cleared either way. The Gmail layout
     /// connects to Gmail's servers (`googleServers`), whatever the form's
-    /// hidden server fields hold.
+    /// hidden server fields hold. Refused, changing nothing, while Connect
+    /// is disabled (`canConnect`: something is missing, an attempt runs, or
+    /// the IMAP host is Microsoft's).
     ///
-    /// - Returns: The account id on success.
+    /// - Returns: The account id on success, `nil` when refused or failed.
     @discardableResult
     public func connect() async -> Int64? {
-        guard !isBusy, connectBlocker == nil else {
+        guard canConnect else {
             return nil
         }
         guard usesGmailGuide else {
@@ -515,8 +520,9 @@ public final class OnboardingModel {
     /// Guess the servers for the address off the main thread, unless the user
     /// edited them. Not on the Google sign-in step: Google accounts always use
     /// Gmail's servers (`googleServers`), whatever their domain. A guess is
-    /// dropped when the domain's mail turned out to be Google's meanwhile
-    /// (`googleHosted`): Gmail's servers are filled in then.
+    /// dropped when the domain's mail turned out to be Google's or
+    /// Microsoft's meanwhile (`googleHosted`, `microsoftHosted`): their
+    /// servers are filled in then.
     private func updateGuess() {
         guard !serversEdited, step != .google else {
             return
@@ -529,7 +535,7 @@ public final class OnboardingModel {
         let service: MailService = self.service
         guessTask = Task { @MainActor [weak self] in
             guard let guess = try? await Background.run({ service.guessServers(email: address) }),
-                !Task.isCancelled, let self, !self.serversEdited, !self.googleHosted
+                !Task.isCancelled, let self, !self.serversEdited, !self.googleHosted, !self.microsoftHosted
             else {
                 return
             }

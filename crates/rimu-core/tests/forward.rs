@@ -233,7 +233,7 @@ fn the_outbox_shows_the_note_and_the_original_apart() {
 
 #[test]
 fn a_quoted_original_renders_for_the_draft_and_loads_remote_images_for_an_allowed_sender() {
-    let (_dir, core, _account, _inbox, doc) = fixture();
+    let (_dir, core, account, inbox, doc) = fixture();
     let quoted = core.forward_draft(doc).unwrap().quoted.unwrap();
 
     let blocked = core.render_quoted(&quoted.html, Some(doc)).unwrap();
@@ -244,7 +244,18 @@ fn a_quoted_original_renders_for_the_draft_and_loads_remote_images_for_an_allowe
     assert!(!blocked.document.contains("Forwarded message"));
 
     core.set_remote_sender("Anna@Example.com", true).unwrap();
-    let allowed = core.render_quoted(&quoted.html, Some(doc)).unwrap();
+    // The newsletter carries no results from the account's provider.
+    assert!(core.render_quoted(&quoted.html, Some(doc)).unwrap().document.contains("rimu-blocked"));
+    core.store().set_imap_server(account, "imap.gmail.com", 993).unwrap();
+    let verified = [
+        &b"Authentication-Results: mx.google.com; dkim=pass header.i=@example.com;\r\n dmarc=pass \
+(p=REJECT sp=REJECT dis=NONE) header.from=example.com\r\n"[..],
+        NEWSLETTER,
+    ]
+    .concat();
+    let location = Location { mailbox: inbox, uid: 3, flags: Flags::default(), modseq: None };
+    let verified = core.ingest(&location, &verified).unwrap().doc_id;
+    let allowed = core.render_quoted(&quoted.html, Some(verified)).unwrap();
     assert!(allowed.document.contains("<img src=\"https://cdn.example.com/banner.png\""), "{}", allowed.document);
     // Without knowing which message it forwards, nothing remote loads.
     assert!(core.render_quoted(&quoted.html, None).unwrap().document.contains("rimu-blocked"));

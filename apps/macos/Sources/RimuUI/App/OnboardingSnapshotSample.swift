@@ -19,6 +19,9 @@ enum OnboardingSnapshotSample {
         /// The "Other IMAP account" form for a domain whose mail is Google's:
         /// Gmail's servers and the "How to get one" notice.
         case googleHosted = "google-hosted"
+        /// The "Other IMAP account" form for an outlook.com address: the
+        /// core's Outlook servers, the Microsoft notice, Connect disabled.
+        case microsoft
         /// "Sign in again" for an account that signs in with Google, with
         /// "Use an app password instead" at the bottom left.
         case googleFix = "google-fix"
@@ -43,7 +46,7 @@ enum OnboardingSnapshotSample {
     ///   - model: The window model.
     static func show(_ state: State, in model: AppModel) {
         switch state {
-        case .other, .gmail, .gmailRefused, .gmailRefusedAppPassword, .googleHosted, .searchByMeaning:
+        case .other, .gmail, .gmailRefused, .gmailRefusedAppPassword, .googleHosted, .microsoft, .searchByMeaning:
             model.beginOnboarding()
         case .googleFix, .switchAppPassword:
             model.beginSignInFix(account: googleAccount)
@@ -73,6 +76,11 @@ enum OnboardingSnapshotSample {
             // What a lookup of a Google Workspace domain leads to, without the network's answer.
             onboarding.googleHosted = true
             onboarding.fill(ServerInfo(imapHost: "imap.gmail.com", imapPort: 993, smtpHost: "smtp.gmail.com", smtpPort: 465))
+        case .microsoft:
+            onboarding.choose(.other)
+            onboarding.name = name
+            // The core's guess and lookup for outlook.com need no network.
+            onboarding.setEmail("gleb@outlook.com")
         case .googleFix:
             // The model opens on the Google step for this account.
             return

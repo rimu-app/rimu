@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use rimu_core::{Core, CoreError, RemoteState, DEFAULT_UNDO_WINDOW};
+use rimu_core::{Core, CoreError, RemoteState, SenderTrust, DEFAULT_UNDO_WINDOW};
 use rimu_store::{Flags, Location, MailboxId, MailboxRole};
 
 /// Build a small raw message.
@@ -486,23 +486,54 @@ fn a_conversation_takes_and_loses_labels_without_leaving_its_mailbox() {
     ));
 }
 
+/// Gmail's `Authentication-Results` field for mail from example.com, with
+/// the given DMARC result.
+fn gmail_results(dmarc: &str) -> String {
+    format!(
+        "Authentication-Results: mx.google.com;\r\n       dkim=pass header.i=@example.com header.s=s1;\r\n       \
+         spf=pass (google.com: domain of anna@example.com designates 192.0.2.1 as permitted sender) \
+         smtp.mailfrom=anna@example.com;\r\n       dmarc={dmarc} (p=REJECT sp=REJECT dis=NONE) header.from=example.com\r\n"
+    )
+}
+
+/// An HTML message from `from` with a remote image and a tracking pixel,
+/// after the given extra header lines.
+fn remote_mail(id: &str, headers: &str, from: &str) -> Vec<u8> {
+    format!(
+        "{headers}Message-ID: <{id}>\r\nFrom: {from}\r\nSubject: Chart\r\n\
+         Content-Type: text/html; charset=utf-8\r\n\r\n\
+         <p>Hi</p><img src=\"https://cdn.example/chart.png\"><img src=\"https://t.example/open.gif\" width=\"1\" \
+         height=\"1\">\r\n"
+    )
+    .into_bytes()
+}
+
+/// The fixture with the account on Gmail's IMAP host and a Junk and a Sent
+/// mailbox; returns the core, the inbox, the junk and the sent mailbox.
+fn gmail_fixture() -> (tempfile::TempDir, Core, MailboxId, MailboxId, MailboxId) {
+    let (dir, core, inbox, ..) = fixture();
+    let account = core.store().accounts().unwrap()[0].id;
+    core.store().set_imap_server(account, "imap.gmail.com", 993).unwrap();
+    let junk = core.store().upsert_mailbox(account, "[Gmail]/Spam", Some(MailboxRole::Junk)).unwrap();
+    let sent = core.store().upsert_mailbox(account, "[Gmail]/Sent Mail", Some(MailboxRole::Sent)).unwrap();
+    (dir, core, inbox, junk, sent)
+}
+
 #[test]
 fn remote_content_follows_the_sender_rule_and_trackers_never_load() {
-    let (_dir, core, inbox, ..) = fixture();
-    let mail = b"Message-ID: <r@x>\r\nFrom: Anna <Anna@Example.com>\r\nSubject: Chart\r\n\
-Content-Type: text/html; charset=utf-8\r\n\r\n\
-<p>Hi</p><img src=\"https://cdn.example/chart.png\"><img src=\"https://t.example/open.gif\" width=\"1\" height=\"1\">\r\n";
-    let doc = core.ingest(&at(inbox, 60, Flags::default()), mail).unwrap().doc_id;
+    let (_dir, core, inbox, ..) = gmail_fixture();
+    let mail = remote_mail("r@x", &gmail_results("pass"), "Anna <Anna@Example.com>");
+    let doc = core.ingest(&at(inbox, 60, Flags::default()), &mail).unwrap().doc_id;
 
     let blocked = core.render_message(doc, false).unwrap();
-    assert_eq!(blocked.remote, RemoteState::Blocked);
+    assert_eq!((blocked.remote, blocked.sender_trust), (RemoteState::Blocked, SenderTrust::Verified));
     assert_eq!((blocked.remote_images, blocked.trackers), (1, 1));
     assert_eq!(blocked.sender.as_deref(), Some("anna@example.com"));
     assert!(blocked.document.contains("img-src data: rimu-cid:\""));
 
     core.set_remote_sender("ANNA@example.com", true).unwrap();
     let always = core.render_message(doc, false).unwrap();
-    assert_eq!(always.remote, RemoteState::AlwaysForSender);
+    assert_eq!((always.remote, always.sender_trust), (RemoteState::AlwaysForSender, SenderTrust::Verified));
     assert!(always.document.contains("img-src data: rimu-cid: https: http:"), "{}", always.document);
     assert!(always.document.contains("cdn.example/chart.png"));
     assert!(!always.document.contains("t.example"), "trackers stay out: {}", always.document);
@@ -511,6 +542,97 @@ Content-Type: text/html; charset=utf-8\r\n\r\n\
     core.set_remote_sender("anna@example.com", false).unwrap();
     assert_eq!(core.render_message(doc, false).unwrap().remote, RemoteState::Blocked);
     assert_eq!(core.render_message(doc, true).unwrap().remote, RemoteState::LoadedOnce);
+}
+
+#[test]
+fn an_always_rule_applies_only_to_mail_the_provider_verified() {
+    let (_dir, core, inbox, ..) = gmail_fixture();
+    core.set_remote_sender("anna@example.com", true).unwrap();
+    let forged = "Authentication-Results: mx.evil.example; dmarc=pass header.from=example.com\r\n";
+    let cases = [
+        ("no results", String::new()),
+        ("dmarc failed", gmail_results("fail")),
+        ("another server's results", forged.to_string()),
+        ("results above the provider's", format!("{forged}{}", gmail_results("fail"))),
+    ];
+    for (uid, (name, headers)) in cases.into_iter().enumerate() {
+        let mail = remote_mail(&format!("u{uid}@x"), &headers, "Anna <anna@example.com>");
+        let doc = core.ingest(&at(inbox, 70 + uid as u32, Flags::default()), &mail).unwrap().doc_id;
+        let rendered = core.render_message(doc, false).unwrap();
+        assert_eq!(
+            (rendered.remote, rendered.sender_trust),
+            (RemoteState::Blocked, SenderTrust::NotVerified),
+            "{name}"
+        );
+        assert!(rendered.document.contains("img-src data: rimu-cid:\""), "{name}");
+        assert_eq!(rendered.sender.as_deref(), Some("anna@example.com"), "{name}");
+        let once = core.render_message(doc, true).unwrap();
+        assert_eq!((once.remote, once.sender_trust), (RemoteState::LoadedOnce, SenderTrust::NotVerified), "{name}");
+    }
+
+    // Two authors: DMARC speaks for one domain only.
+    let two = remote_mail("two@x", &gmail_results("pass"), "anna@example.com, eve@evil.example");
+    let doc = core.ingest(&at(inbox, 80, Flags::default()), &two).unwrap().doc_id;
+    let rendered = core.render_message(doc, false).unwrap();
+    assert_eq!((rendered.remote, rendered.sender_trust), (RemoteState::Blocked, SenderTrust::NotVerified));
+
+    // No usable From address.
+    let nobody = remote_mail("nobody@x", &gmail_results("pass"), "undisclosed-recipients:;");
+    let doc = core.ingest(&at(inbox, 81, Flags::default()), &nobody).unwrap().doc_id;
+    let rendered = core.render_message(doc, false).unwrap();
+    assert_eq!(
+        (rendered.remote, rendered.sender_trust, rendered.sender),
+        (RemoteState::Blocked, SenderTrust::NoSender, None)
+    );
+    assert_eq!(core.render_message(doc, true).unwrap().remote, RemoteState::LoadedOnce);
+}
+
+#[test]
+fn mail_in_junk_never_loads_by_itself() {
+    let (_dir, core, inbox, junk, _sent) = gmail_fixture();
+    core.set_remote_sender("anna@example.com", true).unwrap();
+    let mail = remote_mail("j@x", &gmail_results("pass"), "Anna <anna@example.com>");
+    let doc = core.ingest(&at(junk, 1, Flags::default()), &mail).unwrap().doc_id;
+    let rendered = core.render_message(doc, false).unwrap();
+    assert_eq!((rendered.remote, rendered.sender_trust), (RemoteState::Blocked, SenderTrust::Junk));
+    let once = core.render_message(doc, true).unwrap();
+    assert_eq!((once.remote, once.sender_trust), (RemoteState::LoadedOnce, SenderTrust::Junk));
+
+    // A copy elsewhere does not lift it while one is in Junk.
+    core.ingest(&at(inbox, 90, Flags::default()), &mail).unwrap();
+    assert_eq!(core.render_message(doc, false).unwrap().sender_trust, SenderTrust::Junk);
+
+    // Junk wins over an unverified sender too.
+    let unverified = remote_mail("j2@x", "", "Anna <anna@example.com>");
+    let doc = core.ingest(&at(junk, 2, Flags::default()), &unverified).unwrap().doc_id;
+    assert_eq!(core.render_message(doc, false).unwrap().sender_trust, SenderTrust::Junk);
+}
+
+#[test]
+fn the_users_own_sent_mail_and_unknown_servers() {
+    let (_dir, core, _inbox, _junk, sent) = gmail_fixture();
+    core.set_remote_sender("me@example.com", true).unwrap();
+    // A copy in Sent was written by the user: no provider results needed.
+    let mail = remote_mail("s@x", "", "Me <me@example.com>");
+    let doc = core.ingest(&at(sent, 1, Flags::SEEN), &mail).unwrap().doc_id;
+    let rendered = core.render_message(doc, false).unwrap();
+    assert_eq!((rendered.remote, rendered.sender_trust), (RemoteState::AlwaysForSender, SenderTrust::Verified));
+
+    // An account on another server trusts only that server's own results.
+    let (_dir, core, inbox, ..) = fixture();
+    let account = core.store().accounts().unwrap()[0].id;
+    core.set_remote_sender("anna@example.com", true).unwrap();
+    let mail = remote_mail(
+        "o@x",
+        "Authentication-Results: mx.example.org; dmarc=pass header.from=example.com\r\n",
+        "anna@example.com",
+    );
+    let doc = core.ingest(&at(inbox, 95, Flags::default()), &mail).unwrap().doc_id;
+    assert_eq!(core.render_message(doc, false).unwrap().sender_trust, SenderTrust::NotVerified, "no IMAP host");
+    core.store().set_imap_server(account, "imap.example.org", 993).unwrap();
+    assert_eq!(core.render_message(doc, false).unwrap().remote, RemoteState::AlwaysForSender);
+    core.store().set_imap_server(account, "imap.other.org", 993).unwrap();
+    assert_eq!(core.render_message(doc, false).unwrap().sender_trust, SenderTrust::NotVerified);
 }
 
 #[test]

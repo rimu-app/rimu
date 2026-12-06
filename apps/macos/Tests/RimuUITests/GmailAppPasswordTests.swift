@@ -463,6 +463,11 @@ final class GmailAppPasswordTests: XCTestCase {
                 XCTAssertTrue(onboarding.showsGoogleNotice)
                 XCTAssertEqual(onboarding.imapHost, "imap.gmail.com")
                 XCTAssertEqual(onboarding.passwordLabel, "App password")
+            case .microsoft:
+                await settle(onboarding)
+                XCTAssertEqual(onboarding.imapHost, "outlook.office365.com")
+                XCTAssertTrue(onboarding.showsMicrosoftNotice)
+                XCTAssertFalse(onboarding.canConnect)
             }
             XCTAssertFalse(rig.service.calls.contains("checkLogin"), state.rawValue)
             XCTAssertFalse(rig.service.calls.contains("addAccount"), state.rawValue)

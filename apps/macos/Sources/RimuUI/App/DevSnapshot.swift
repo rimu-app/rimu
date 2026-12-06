@@ -61,7 +61,8 @@ import WebKit
 /// `google-fix` on "Sign in again" for a sample account that signs in with
 /// Google, `switch-app-password` on the form that switches it to an app password,
 /// `google-hosted` on the "Other IMAP" form with the notice for a domain
-/// whose mail is Google's (see `OnboardingSnapshotSample`).
+/// whose mail is Google's, `microsoft` on it for an outlook.com address
+/// (see `OnboardingSnapshotSample`).
 /// `RIMU_SNAPSHOT_FROM_MENU=1` opens a compose window with the Figma
 /// sample accounts and addresses (in memory) and its From menu open.
 /// `RIMU_SNAPSHOT_ADDRESSES=1` shows the sample addresses of the second
@@ -96,6 +97,7 @@ import WebKit
 /// so the list can show logos without the network.
 /// `RIMU_SNAPSHOT_WINDOW_SIZE=1440x900` sizes the main window first;
 /// `RIMU_SNAPSHOT_TRACKERS=1` opens the open message's trackers popover,
+/// `RIMU_SNAPSHOT_WHY=1` its (i) popover,
 /// `RIMU_SNAPSHOT_LINK_HOVER=<url>` shows the link destination label for
 /// that address and `RIMU_SNAPSHOT_TRACKER_LIST=failed` marks the tracker
 /// list's last check failed, in memory, after the keys (see

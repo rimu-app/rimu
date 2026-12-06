@@ -163,6 +163,10 @@ final class FakeMailService: MailService, @unchecked Sendable {
     private var googleDomains: Set<String> = []
     /// The addresses `mailHostedByGoogle` was asked about.
     private var hostingLookups: [String] = []
+    /// The domains whose mail `mailHostedByMicrosoft` says is Microsoft's.
+    private var microsoftDomains: Set<String> = []
+    /// The addresses `mailHostedByMicrosoft` was asked about.
+    private var microsoftLookups: [String] = []
     /// Scripted Google sign-in results, in order.
     private var signInResults: [Result<String, Error>] = []
     /// Seconds a Google sign-in blocks.
@@ -191,6 +195,8 @@ final class FakeMailService: MailService, @unchecked Sendable {
     private(set) var cancelledSends: [Int64] = []
     /// Remote content of messages, by id (none when absent).
     private var remoteByID: [UInt64: (images: UInt32, trackers: UInt32, sender: String)] = [:]
+    /// Sender trust per message; without an entry `.verified`, or `.noSender` without a sender.
+    private var senderTrustByID: [UInt64: SenderTrust] = [:]
     /// Messages whose HTML declares no dark support (rendered with `needsLightPaper`).
     private var lightPaperIDs: Set<UInt64> = []
     /// Senders whose remote content always loads.
@@ -344,6 +350,15 @@ final class FakeMailService: MailService, @unchecked Sendable {
     ///   - id: The message.
     func setRemote(images: UInt32, trackers: UInt32, sender: String, for id: UInt64) {
         locked { remoteByID[id] = (images, trackers, sender) }
+    }
+
+    /// Set whether "Always for this sender" can apply to a message's rendering.
+    ///
+    /// - Parameters:
+    ///   - trust: The sender trust the rendering reports.
+    ///   - id: The message.
+    func setSenderTrust(_ trust: SenderTrust, for id: UInt64) {
+        locked { senderTrustByID[id] = trust }
     }
 
     /// Mark a message as light-only HTML: its rendering then has `needsLightPaper` set.
@@ -772,7 +787,7 @@ final class FakeMailService: MailService, @unchecked Sendable {
     /// See `MailService.renderMessage(messageId:allowRemote:)`.
     ///
     /// - Returns: A tiny document with the message's remote content counts; an
-    ///   always-rule for the sender wins over `allowRemote`, as in the core.
+    ///   always-rule for a verified sender wins over `allowRemote`, as in the core.
     func renderMessage(messageId: UInt64, allowRemote: Bool) throws -> RenderedBody {
         try recordThrowing("renderMessage") {
             guard messagesByID[messageId] != nil else {
@@ -780,8 +795,9 @@ final class FakeMailService: MailService, @unchecked Sendable {
             }
             renderRequests.append((messageId, allowRemote))
             let remote = remoteByID[messageId] ?? (images: 0, trackers: 0, sender: "")
+            let trust: SenderTrust = senderTrustByID[messageId] ?? (remote.sender.isEmpty ? .noSender : .verified)
             let state: RemoteLoading
-            if !remote.sender.isEmpty && alwaysSenders.contains(remote.sender) {
+            if trust == .verified && !remote.sender.isEmpty && alwaysSenders.contains(remote.sender) {
                 state = .alwaysForSender
             } else {
                 state = allowRemote ? .loadedOnce : .blocked
@@ -789,7 +805,7 @@ final class FakeMailService: MailService, @unchecked Sendable {
             return RenderedBody(
                 document: documentsByID[messageId] ?? "<p>Body \(messageId)</p>", hasRemoteContent: remote.images > 0, remoteImages: remote.images,
                 trackers: remote.trackers, trackerNames: [], blockedTrackers: [], remote: state, sender: remote.sender,
-                needsLightPaper: lightPaperIDs.contains(messageId))
+                senderTrust: trust, needsLightPaper: lightPaperIDs.contains(messageId))
         }
     }
 
@@ -1882,6 +1898,10 @@ final class FakeMailService: MailService, @unchecked Sendable {
         locked { addAccountError = error }
     }
 
+    /// The core's guess for an outlook.com address.
+    static let outlookServerInfo: ServerInfo = ServerInfo(
+        imapHost: "outlook.office365.com", imapPort: 993, smtpHost: "smtp-mail.outlook.com", smtpPort: 587)
+
     /// Gmail's servers, as `googleServers()` returns them.
     static let googleServerInfo: ServerInfo = ServerInfo(
         imapHost: "imap.gmail.com", imapPort: 993, smtpHost: "smtp.gmail.com", smtpPort: 465)
@@ -1916,6 +1936,30 @@ final class FakeMailService: MailService, @unchecked Sendable {
         locked { hostingLookups }
     }
 
+    /// See `MailService.mailHostedByMicrosoft(email:)`; fake, no lookup.
+    ///
+    /// - Parameter email: The address.
+    /// - Returns: Whether the address's domain is in the Microsoft-hosted domains.
+    func mailHostedByMicrosoft(email: String) -> Bool {
+        record("mailHostedByMicrosoft") {
+            microsoftLookups.append(email)
+            let domain: String = email.split(separator: "@").last.map { $0.lowercased() } ?? ""
+            return microsoftDomains.contains(domain)
+        }
+    }
+
+    /// Set the domains whose mail `mailHostedByMicrosoft` says is Microsoft's.
+    ///
+    /// - Parameter domains: The domains, lower case.
+    func setMicrosoftHostedDomains(_ domains: Set<String>) {
+        locked { microsoftDomains = domains }
+    }
+
+    /// The addresses `mailHostedByMicrosoft` was asked about, in order.
+    var microsoftLookupAddresses: [String] {
+        locked { microsoftLookups }
+    }
+
     /// See `MailService.guessServers(email:)`.
     ///
     /// - Returns: `imap.`/`smtp.` + the domain, Gmail's for gmail.com.
@@ -1924,6 +1968,10 @@ final class FakeMailService: MailService, @unchecked Sendable {
             let domain: String = email.split(separator: "@").last.map(String.init) ?? ""
             if domain == "gmail.com" {
                 return ServerInfo(imapHost: "imap.gmail.com", imapPort: 993, smtpHost: "smtp.gmail.com", smtpPort: 465)
+            }
+            if ["outlook.com", "hotmail.com", "live.com", "msn.com"].contains(domain.lowercased()) {
+                // As the core's guess for Outlook.com.
+                return Self.outlookServerInfo
             }
             return ServerInfo(imapHost: "imap.\(domain)", imapPort: 993, smtpHost: "smtp.\(domain)", smtpPort: 465)
         }

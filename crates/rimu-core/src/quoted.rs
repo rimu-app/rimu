@@ -2,7 +2,7 @@
 //! joining it to the user's text when the draft is sent, finding it again in
 //! a message taken back from the outbox, and rendering it for display.
 
-use rimu_mime::{no_extract, parse_message, DisplayBody};
+use rimu_mime::DisplayBody;
 use rimu_model::{Address, DocId, ParsedMessage, QuotedOriginal};
 use rimu_render::{
     escape_html, markdown_to_email, render_html, sanitize_for_sending, ColorSupport, ContentPolicy, RemoteContent,
@@ -337,17 +337,17 @@ impl Core {
     /// is left out of the document and reported as sender and date instead,
     /// for the app to draw. Remote content is blocked unless the
     /// forwarded message's sender is always allowed (see
-    /// [`Core::set_remote_sender`]); a forwarded message that is gone counts
-    /// as unknown. Returns the document and how to show it in dark appearance.
+    /// [`Core::set_remote_sender`]) and the forwarded message passes the
+    /// same check as when it is read (verified by the account's provider,
+    /// not in Junk; see [`crate::SenderTrust`]); a forwarded message that is
+    /// gone counts as unknown. Returns the document and how to show it in
+    /// dark appearance.
     pub fn render_quoted(&self, html: &str, forward_of: Option<DocId>) -> Result<QuotedDocument> {
-        let sender = forward_of
-            .and_then(|doc_id| self.store().raw_message(doc_id).ok())
-            .and_then(|raw| parse_message(&raw, &no_extract))
-            .and_then(|parsed| parsed.from.into_iter().find_map(|address| address.email))
-            .map(|email| email.trim().to_lowercase())
-            .filter(|email| !email.is_empty());
-        let always = match &sender {
-            Some(email) => self.store().is_remote_sender(email)?,
+        let always = match forward_of {
+            Some(doc_id) => match self.store().raw_message(doc_id) {
+                Ok(raw) => self.sender_rule(doc_id, &raw)?.always,
+                Err(_) => false,
+            },
             None => false,
         };
         let remote_content = if always { RemoteContent::Allow } else { RemoteContent::Block };

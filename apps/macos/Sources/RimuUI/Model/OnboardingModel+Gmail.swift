@@ -11,7 +11,10 @@ extension OnboardingModel {
         case gmailAccount
         /// The domain's mail goes through Google; Gmail's servers come along.
         case google(ServerInfo)
-        /// Not Google's, or it could not be found out.
+        /// The domain's mail goes through Microsoft; Outlook's servers (the
+        /// core's guess for an outlook.com address) come along.
+        case microsoft(ServerInfo)
+        /// Neither Google's nor Microsoft's, or it could not be found out.
         case elsewhere
     }
 
@@ -76,11 +79,14 @@ extension OnboardingModel {
 
     /// Find out, off the main thread, whether the address's mail is Google's
     /// (`mailHostedByGoogle`: the domain's MX records), on the Outlook and
-    /// other-IMAP forms once the address is valid. A check for the same
-    /// domain is not repeated; one for an earlier domain is cancelled and its
-    /// answer dropped. When it is Google's, unedited servers become Gmail's.
-    /// When fixing an account, its stored IMAP host is looked at first: a
-    /// Google host switches the form to the Gmail layout.
+    /// other-IMAP forms once the address is valid; when adding an account,
+    /// whether it is Microsoft's too (`mailHostedByMicrosoft`, at the same
+    /// time). A check for the same domain is not repeated; one for an
+    /// earlier domain is cancelled and its answer dropped. When it is
+    /// Google's, unedited servers become Gmail's; when it is Microsoft's,
+    /// Outlook's (so the Microsoft notice shows). When fixing an account, its
+    /// stored IMAP host is looked at first: a Google host switches the form
+    /// to the Gmail layout.
     ///
     /// - Parameter delay: How long the address must stay unchanged before
     ///   the lookup starts.
@@ -98,6 +104,7 @@ extension OnboardingModel {
             hostingTask = nil
             hostingDomain = nil
             googleHosted = false
+            microsoftHosted = false
             return
         }
         guard domain != hostingDomain else {
@@ -106,6 +113,7 @@ extension OnboardingModel {
         hostingTask?.cancel()
         hostingDomain = domain
         googleHosted = false
+        microsoftHosted = false
         let service: MailService = mailService
         let fixing: Int64? = fixingAccountID
         hostingTask = Task { @MainActor [weak self] in
@@ -115,7 +123,7 @@ extension OnboardingModel {
             guard !Task.isCancelled else {
                 return
             }
-            let found: Hosting = await Background.value { OnboardingModel.hosting(of: address, fixing: fixing, service: service) }
+            let found: Hosting = await OnboardingModel.hosting(of: address, fixing: fixing, service: service)
             guard !Task.isCancelled, let self, self.hostingDomain == domain else {
                 return
             }
@@ -127,26 +135,45 @@ extension OnboardingModel {
                 if !self.serversEdited {
                     self.fill(servers)
                 }
+            case .microsoft(let servers):
+                self.microsoftHosted = true
+                if !self.serversEdited {
+                    self.fill(servers)
+                }
             case .elsewhere:
                 return
             }
         }
     }
 
-    /// Ask the core who hosts an address's mail; blocks (up to three seconds).
+    /// Ask the core, off the main thread, who hosts an address's mail (up to
+    /// three seconds). Google and, when adding an account, Microsoft are
+    /// asked at the same time; their MX records cannot both match, and
+    /// Google's answer is taken first.
     ///
     /// - Parameters:
     ///   - address: The address.
     ///   - fixing: The account being fixed, if any.
     ///   - service: The mail core.
     /// - Returns: What was found.
-    private nonisolated static func hosting(of address: String, fixing: Int64?, service: MailService) -> Hosting {
-        if let fixing, let stored = try? service.accountServers(accountId: fixing), GmailSetup.isGoogleHost(stored.imapHost) {
-            return .gmailAccount
+    private nonisolated static func hosting(of address: String, fixing: Int64?, service: MailService) async -> Hosting {
+        if let fixing {
+            let gmailAccount: Bool = await Background.value {
+                (try? service.accountServers(accountId: fixing)).map { GmailSetup.isGoogleHost($0.imapHost) } ?? false
+            }
+            if gmailAccount {
+                return .gmailAccount
+            }
         }
-        guard service.mailHostedByGoogle(email: address) else {
-            return .elsewhere
+        async let google: Bool = Background.value { service.mailHostedByGoogle(email: address) }
+        // "Sign in again" keeps the account's own servers: no Microsoft lookup there.
+        async let microsoft: Bool = fixing == nil ? Background.value { service.mailHostedByMicrosoft(email: address) } : false
+        if await google {
+            return .google(await Background.value { service.googleServers() })
         }
-        return .google(service.googleServers())
+        if await microsoft {
+            return .microsoft(await Background.value { service.guessServers(email: MicrosoftSetup.sampleAddress) })
+        }
+        return .elsewhere
     }
 }

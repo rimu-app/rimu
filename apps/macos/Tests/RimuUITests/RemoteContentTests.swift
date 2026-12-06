@@ -16,12 +16,15 @@ final class RemoteContentTests: XCTestCase {
     ///   - images: Remote images.
     ///   - trackers: Trackers stripped.
     ///   - sender: The sender's address.
+    ///   - trust: Whether "Always for this sender" can apply.
     /// - Returns: The note.
     private func note(
         _ remote: RemoteLoading, loadable: Bool = true, images: UInt32 = 14, trackers: UInt32 = 3,
-        sender: String = "anna@example.com"
+        sender: String = "anna@example.com", trust: SenderTrust = .verified
     ) -> RemoteContentNote {
-        RemoteContentNote(remote: remote, hasRemoteContent: loadable, remoteImages: images, trackers: trackers, sender: sender)
+        RemoteContentNote(
+            remote: remote, hasRemoteContent: loadable, remoteImages: images, trackers: trackers, sender: sender,
+            senderTrust: trust)
     }
 
     /// Blocked: counts with singulars, zero parts left out; Load once and Always.
@@ -62,6 +65,137 @@ final class RemoteContentTests: XCTestCase {
         XCTAssertEqual(trackersOnly.actions, [])
         XCTAssertFalse(note(.blocked, loadable: false, images: 0, trackers: 0).isShown)
         XCTAssertTrue(note(.alwaysForSender, loadable: false, images: 0, trackers: 0).isShown)
+    }
+
+    /// The row's items for every loading state and sender trust (Figma
+    /// "Remote content note", States "Blocked unverified" and "Loaded once
+    /// unverified"): the (i) button takes the place of "Always for this
+    /// sender" for a sender that is not verified or a message in Junk.
+    func testItemsForEveryStateAndTrust() {
+        let remotes: [RemoteLoading] = [.blocked, .loadedOnce, .alwaysForSender]
+        let trusts: [SenderTrust] = [.verified, .notVerified, .junk, .noSender]
+        for remote in remotes {
+            for trust in trusts {
+                let sender: String = trust == .noSender ? "" : "anna@example.com"
+                let items: [RemoteContentItem] = note(remote, sender: sender, trust: trust).items
+                let expected: [RemoteContentItem]
+                switch (remote, trust) {
+                case (.blocked, .verified):
+                    expected = [.link(.loadOnce), .link(.alwaysForSender)]
+                case (.blocked, .notVerified), (.blocked, .junk):
+                    expected = [.link(.loadOnce), .why]
+                case (.blocked, .noSender):
+                    expected = [.link(.loadOnce)]
+                case (.loadedOnce, .verified):
+                    expected = [.link(.alwaysForSender), .link(.blockAgain)]
+                case (.loadedOnce, .notVerified), (.loadedOnce, .junk):
+                    expected = [.why, .link(.blockAgain)]
+                case (.loadedOnce, .noSender):
+                    expected = [.link(.blockAgain)]
+                case (.alwaysForSender, .verified), (.alwaysForSender, .notVerified), (.alwaysForSender, .junk),
+                    (.alwaysForSender, .noSender):
+                    expected = [.link(.stop)]
+                }
+                XCTAssertEqual(items, expected, "\(remote) \(trust)")
+            }
+        }
+    }
+
+    /// "Always for this sender" is never offered for a sender that is not
+    /// verified or a message in Junk, whatever the state; the summary stays
+    /// as in the existing rows.
+    func testAlwaysNeverOfferedWithoutVerifiedSender() {
+        for trust: SenderTrust in [.notVerified, .junk] {
+            for remote: RemoteLoading in [.blocked, .loadedOnce, .alwaysForSender] {
+                XCTAssertFalse(note(remote, trust: trust).actions.contains(.alwaysForSender), "\(remote) \(trust)")
+            }
+            XCTAssertEqual(note(.blocked, trust: trust).actions, [.loadOnce])
+            XCTAssertEqual(note(.loadedOnce, trust: trust).actions, [.blockAgain])
+            XCTAssertEqual(note(.blocked, trust: trust).summary, "Remote content blocked · 14 images, 3 trackers")
+            XCTAssertEqual(note(.blocked, trust: trust).icon, .shield)
+        }
+        XCTAssertEqual(note(.blocked, sender: "anna@example.com", trust: .noSender).actions, [.loadOnce], "no sender, no rule")
+        let trackersOnly: RemoteContentNote = note(.blocked, loadable: false, images: 0, trackers: 1, trust: .notVerified)
+        XCTAssertEqual(trackersOnly.items, [], "nothing to load: no links and no (i)")
+    }
+
+    /// The popover's heading and text for each reason; none where the (i) is not shown.
+    func testWhyTexts() {
+        let unverified: RemoteContentWhy? = note(.blocked, sender: "hello@northside.example", trust: .notVerified).why
+        XCTAssertEqual(unverified?.heading, "SENDER NOT VERIFIED")
+        XCTAssertEqual(
+            unverified?.text,
+            "Your mail provider couldn’t confirm this message is from hello@northside.example, so its images don’t load automatically.")
+        let junk: RemoteContentWhy? = note(.loadedOnce, trust: .junk).why
+        XCTAssertEqual(junk?.heading, "IN JUNK")
+        XCTAssertEqual(junk?.text, "Images never load automatically for messages in Junk.")
+        XCTAssertNil(note(.blocked, trust: .verified).why)
+        XCTAssertNil(note(.blocked, sender: "", trust: .noSender).why)
+        XCTAssertEqual(RemoteContentItem.why.accessibilityLabel, "Why")
+    }
+
+    /// The note of a rendered body takes the body's sender trust.
+    func testNoteTakesTheBodysTrust() {
+        let body: RenderedBody = RenderedBody(
+            document: "", hasRemoteContent: true, remoteImages: 2, trackers: 0, trackerNames: [], blockedTrackers: [],
+            remote: .blocked, sender: "anna@example.com", senderTrust: .junk, needsLightPaper: false)
+        XCTAssertEqual(RemoteContentNote(body: body).items, [.link(.loadOnce), .why])
+    }
+
+    /// The (i) popover opens for one message at a time, closes on a second
+    /// press, Esc or a click away, and the trackers popover and it never show together.
+    func testWhyPopoverState() async {
+        let service: FakeMailService = FakeMailService()
+        service.addAccount(id: 1, email: "me@example.com")
+        service.addMailbox(id: 10, accountID: 1, name: "INBOX", kind: .inbox)
+        service.addMessages([1, 2], to: 10)
+        let reader: ReaderModel = ReaderModel(service: service)
+        await reader.show(FakeMailService.row(id: 1, read: true), conversation: false)
+        XCTAssertNil(reader.whyPopover)
+
+        reader.toggleWhy(for: 1)
+        XCTAssertEqual(reader.whyPopover, 1)
+        reader.toggleWhy(for: 1)
+        XCTAssertNil(reader.whyPopover)
+
+        reader.toggleWhy(for: 1)
+        reader.toggleTrackers(for: 1)
+        XCTAssertNil(reader.whyPopover, "the trackers popover closes the (i) popover")
+        XCTAssertEqual(reader.trackersPopover, 1)
+        reader.toggleWhy(for: 1)
+        XCTAssertNil(reader.trackersPopover, "and the other way round")
+        XCTAssertEqual(reader.whyPopover, 1)
+
+        reader.closeWhy()
+        XCTAssertNil(reader.whyPopover)
+
+        reader.toggleWhy(for: 1)
+        await reader.show(FakeMailService.row(id: 2, read: true), conversation: false)
+        XCTAssertNil(reader.whyPopover, "another message closes it")
+        reader.toggleWhy(for: 2)
+        reader.clear()
+        XCTAssertNil(reader.whyPopover)
+    }
+
+    /// An always-allowed sender whose message is not verified stays blocked
+    /// in the reader and is offered the (i), never "Always for this sender";
+    /// "Load once" still works.
+    func testUnverifiedAlwaysSenderStaysBlocked() async throws {
+        let service: FakeMailService = FakeMailService()
+        service.addAccount(id: 1, email: "me@example.com")
+        service.addMailbox(id: 10, accountID: 1, name: "INBOX", kind: .inbox)
+        service.addMessages([1], to: 10)
+        service.setRemote(images: 2, trackers: 0, sender: "anna@example.com", for: 1)
+        service.setSenderTrust(.notVerified, for: 1)
+        try service.setRemoteSender(address: "anna@example.com", always: true)
+        let reader: ReaderModel = ReaderModel(service: service)
+        await reader.show(FakeMailService.row(id: 1, read: true), conversation: false)
+        XCTAssertEqual(try body(reader).remote, .blocked)
+        XCTAssertEqual(RemoteContentNote(body: try body(reader)).items, [.link(.loadOnce), .why])
+
+        try await reader.perform(.loadOnce, on: 1)
+        XCTAssertEqual(try body(reader).remote, .loadedOnce)
+        XCTAssertEqual(RemoteContentNote(body: try body(reader)).items, [.why, .link(.blockAgain)])
     }
 
     /// The reader moves between the states through the core: Load once renders

@@ -10,6 +10,9 @@ import RimuCore
 ///   first (the "Newsletter, link hover" screen is 1440 x 900).
 /// - `RIMU_SNAPSHOT_TRACKERS=1` opens the trackers popover of the first
 ///   expanded message whose note names trackers.
+/// - `RIMU_SNAPSHOT_WHY=1` opens the (i) popover of the first expanded
+///   message whose note has the (i) button (Figma "Remote content ·
+///   unverified sender").
 /// - `RIMU_SNAPSHOT_LINK_HOVER=<url>` shows the link destination label for
 ///   that address, as if the pointer rested on such a link.
 /// - `RIMU_SNAPSHOT_TRACKER_LIST=failed` marks the tracker list's last check
@@ -49,6 +52,9 @@ enum TrackersSnapshotSample {
         if environment["RIMU_SNAPSHOT_TRACKERS"] == "1", let id = firstNamedTrackers(in: model.reader) {
             model.reader.toggleTrackers(for: id)
         }
+        if environment["RIMU_SNAPSHOT_WHY"] == "1", let id = firstWhy(in: model.reader) {
+            model.reader.toggleWhy(for: id)
+        }
         if let href = environment["RIMU_SNAPSHOT_LINK_HOVER"] {
             model.reader.linkHover.showNow(href)
         }
@@ -70,6 +76,19 @@ enum TrackersSnapshotSample {
                 return false
             }
             return RemoteContentNote(body: rendered).trackersLink != nil
+        }?.id
+    }
+
+    /// The first expanded message whose note has the (i) button.
+    ///
+    /// - Parameter reader: The reader.
+    /// - Returns: Its id, or `nil`.
+    private static func firstWhy(in reader: ReaderModel) -> UInt64? {
+        reader.visibleMessages.first { message in
+            guard case .loaded(let rendered) = message.body else {
+                return false
+            }
+            return RemoteContentNote(body: rendered).items.contains(.why)
         }?.id
     }
 }

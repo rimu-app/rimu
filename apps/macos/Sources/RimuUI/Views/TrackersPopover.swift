@@ -14,28 +14,46 @@ struct TrackersPopover: View {
     let anchor: CGRect
     /// Closes the popover.
     let onClose: @MainActor () -> Void
+
+    /// The popover's width.
+    static let width: CGFloat = NotePopoverCard<EmptyView>.width
+
+    /// The popover card.
+    var body: some View {
+        NotePopoverCard(anchor: anchor, label: "Trackers blocked", onClose: onClose) {
+            NotePopoverHeading(title: "TRACKERS BLOCKED")
+            ForEach(rows) { row in
+                TrackersPopoverRow(row: row)
+            }
+        }
+    }
+}
+
+/// The card of the remote content note's popovers (the trackers popover,
+/// Figma 201:24144, and the (i) popover): 300 wide, radius 10, bg/elevated,
+/// a 1 pt border/subtle, the Popover shadow, padding 6, its rows stacked.
+/// Esc or a click outside it (and outside its anchor) closes it.
+struct NotePopoverCard<Content: View>: View {
+    /// The anchor's frame (global), where a click is not "outside".
+    let anchor: CGRect
+    /// The card's accessibility label.
+    let label: String
+    /// Closes the popover.
+    let onClose: @MainActor () -> Void
+    /// The rows.
+    @ViewBuilder let content: () -> Content
     /// Esc while the popover is open.
     @State private var keys: PaletteKeyMonitor = PaletteKeyMonitor()
     /// Closes the popover on a click away.
     @State private var clicks: OutsideClickMonitor = OutsideClickMonitor()
 
-    /// The popover's width.
-    static let width: CGFloat = 300
+    /// The card's width.
+    static var width: CGFloat { 300 }
 
-    /// The popover card.
+    /// The card.
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text("TRACKERS BLOCKED")
-                .font(Typography.section)
-                .tracking(Typography.sectionTracking)
-                .foregroundStyle(Palette.textTertiary)
-                .frame(height: 14)
-                .padding(.top, 6)
-                .padding(.bottom, 4)
-                .padding(.leading, 10)
-            ForEach(rows) { row in
-                TrackersPopoverRow(row: row)
-            }
+            content()
         }
         .padding(6)
         .frame(width: Self.width, alignment: .leading)
@@ -59,7 +77,7 @@ struct TrackersPopover: View {
             clicks.stop()
         }
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("Trackers blocked")
+        .accessibilityLabel(label)
     }
 
     /// Close on Esc; every other key goes on to the window.
@@ -74,6 +92,25 @@ struct TrackersPopover: View {
         case .up, .down, .run:
             return false
         }
+    }
+}
+
+/// The heading row of a note popover ("TRACKERS BLOCKED"): Section,
+/// text/tertiary, 14 high, padding 6/0/4/10.
+struct NotePopoverHeading: View {
+    /// The heading, in capitals as designed.
+    let title: String
+
+    /// The heading.
+    var body: some View {
+        Text(title)
+            .font(Typography.section)
+            .tracking(Typography.sectionTracking)
+            .foregroundStyle(Palette.textTertiary)
+            .frame(height: 14)
+            .padding(.top, 6)
+            .padding(.bottom, 4)
+            .padding(.leading, 10)
     }
 }
 

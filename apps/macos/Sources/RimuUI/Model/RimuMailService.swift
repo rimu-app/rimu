@@ -461,6 +461,14 @@ public final class RimuMailService: MailService {
         core.mailHostedByGoogle(email: email)
     }
 
+    /// Forwards to `Rimu.mailHostedByMicrosoft(email:)`.
+    ///
+    /// - Parameter email: The address.
+    /// - Returns: Whether the domain's mail is Microsoft's.
+    public func mailHostedByMicrosoft(email: String) -> Bool {
+        core.mailHostedByMicrosoft(email: email)
+    }
+
     /// Forwards to `Rimu.checkLogin(servers:username:secret:auth:)`.
     public func checkLogin(servers: ServerInfo, username: String, secret: String, auth: AuthMethod) throws {
         try core.checkLogin(servers: servers, username: username, secret: secret, auth: auth)
