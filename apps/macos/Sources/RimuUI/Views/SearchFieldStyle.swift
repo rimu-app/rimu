@@ -38,8 +38,10 @@ struct SearchFieldStyle: Equatable {
 
     /// The look for a focus state.
     ///
-    /// - Parameter isFocused: Whether the field has the keyboard.
-    init(isFocused: Bool) {
+    /// - Parameters:
+    ///   - isFocused: Whether the field has the keyboard.
+    ///   - preset: The shortcut preset whose Search key the idle field shows (Gmail unless given).
+    init(isFocused: Bool, preset: KeymapPreset = .gmail) {
         if isFocused {
             fill = Palette.surface
             stroke = Stroke(color: Palette.accent, width: 2)
@@ -49,7 +51,7 @@ struct SearchFieldStyle: Equatable {
             fill = Palette.inset
             stroke = nil
             ring = nil
-            keycap = "/"
+            keycap = MailCommand.focusSearch.keycap(in: preset)
         }
     }
 }

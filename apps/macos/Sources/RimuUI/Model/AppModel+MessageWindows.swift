@@ -62,11 +62,11 @@ extension AppModel {
     /// - Returns: `true` when it runs there.
     static func runsInMessageWindow(_ command: MailCommand) -> Bool {
         switch command {
-        case .archive, .trash, .toggleStar, .markUnread, .markRead, .nextInThread, .previousInThread,
+        case .archive, .trash, .toggleStar, .markUnread, .markRead, .toggleRead, .nextInThread, .previousInThread,
             .lastInThread, .firstInThread, .undo, .sync, .compose, .reply, .replyAll, .forward, .addAccount,
             .showActivity, .print, .printConversation:
             return true
-        case .next, .previous, .focusSearch, .clearSearch, .openCommandPalette, .openInNewTab, .closeTab,
+        case .next, .previous, .focusSearch, .clearSearch, .openCommandPalette, .openInNewTab, .openInNewWindow, .closeTab,
             .openConversation, .goToInbox, .toggleSelection, .extendSelectionDown, .extendSelectionUp, .selectAll,
             .move, .label:
             return false

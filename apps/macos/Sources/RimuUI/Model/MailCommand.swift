@@ -73,8 +73,14 @@ public enum MailCommand: CaseIterable, Equatable, Sendable {
     case print
     /// Print every message of the open conversation (`Option+Cmd+P`).
     case printConversation
+    /// Mark the open message read when it is unread, unread when it is read
+    /// (Apple Mail's `Shift+Cmd+U`; no Gmail key).
+    case toggleRead
+    /// Open the selected conversation in a window of its own (`Cmd+O` with
+    /// the Apple Mail and Outlook keys; a double-click everywhere).
+    case openInNewWindow
 
-    /// The shortcut as shown to the user.
+    /// The shortcut as shown to the user with the Gmail keys (see `shortcutLabel(in:)`).
     public var shortcutLabel: String {
         switch self {
         case .next: return "J"
@@ -111,6 +117,46 @@ public enum MailCommand: CaseIterable, Equatable, Sendable {
         case .label: return "L"
         case .print: return "⌘P"
         case .printConversation: return "⌥⌘P"
+        case .toggleRead, .openInNewWindow: return ""
+        }
+    }
+
+    /// The key cap next to a button for the command: Gmail's single keys in
+    /// lower case ("e", "r"), the other presets' chords as they are ("⌘R").
+    ///
+    /// - Parameter preset: The preset in use.
+    /// - Returns: The key cap text, empty when the command has no key there.
+    public func keycap(in preset: KeymapPreset) -> String {
+        switch preset {
+        case .gmail: return shortcutLabel.lowercased()
+        case .appleMail, .outlook: return shortcutLabel(in: preset)
+        }
+    }
+
+    /// The shortcut as shown to the user in a preset: Gmail's label, or the
+    /// preset's first chord; Esc, `⌘W` and `⌘A` are the same in every preset.
+    ///
+    /// - Parameter preset: The preset in use.
+    /// - Returns: The label, empty when the command has no key there.
+    public func shortcutLabel(in preset: KeymapPreset) -> String {
+        switch preset {
+        case .gmail:
+            return shortcutLabel
+        case .appleMail, .outlook:
+            break
+        }
+        if let chord = Keymap.chords(for: self, in: preset).first {
+            return chord.label
+        }
+        switch self {
+        case .clearSearch, .closeTab, .selectAll:
+            return shortcutLabel
+        case .next, .previous, .archive, .trash, .toggleStar, .markUnread, .markRead, .focusSearch, .undo, .sync,
+            .compose, .reply, .replyAll, .forward, .nextInThread, .previousInThread, .lastInThread, .firstInThread,
+            .openCommandPalette, .addAccount, .openInNewTab, .openConversation, .goToInbox, .showActivity,
+            .toggleSelection, .extendSelectionDown, .extendSelectionUp, .move, .label, .print, .printConversation,
+            .toggleRead, .openInNewWindow:
+            return ""
         }
     }
 }

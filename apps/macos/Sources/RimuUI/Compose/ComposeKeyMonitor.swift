@@ -12,7 +12,7 @@ public enum ComposeKey: Equatable, Sendable {
     case accept
     /// Tab: accept the highlighted suggestion.
     case tab
-    /// `⌘Return`: send.
+    /// Send: `⌘Return`, or `⇧⌘D` with the Apple Mail keys.
     case send
     /// `⌘.`: enter or leave Zen mode.
     case toggleZen
@@ -25,13 +25,24 @@ public enum ComposeKey: Equatable, Sendable {
     ///   - keyCode: The hardware key code.
     ///   - characters: The characters ignoring modifiers.
     ///   - modifiers: The device-independent modifiers.
+    ///   - preset: The shortcut preset in use (Gmail unless given).
     /// - Returns: The key, or `nil` for keys compose leaves alone.
-    public static func from(keyCode: UInt16, characters: String?, modifiers: NSEvent.ModifierFlags) -> ComposeKey? {
+    public static func from(
+        keyCode: UInt16, characters: String?, modifiers: NSEvent.ModifierFlags, preset: KeymapPreset = .gmail
+    ) -> ComposeKey? {
         let others: NSEvent.ModifierFlags = modifiers.intersection([.control, .option, .shift])
         let command: Bool = modifiers.contains(.command)
+        switch preset {
+        case .gmail, .outlook:
+            break
+        case .appleMail:
+            if command, others == [.shift], characters?.lowercased() == "d" {
+                return .send
+            }
+        }
         switch (keyCode, command) {
         case (36, true), (76, true):
-            return others.isEmpty ? .send : nil
+            return others.isEmpty && sendsWithCommandReturn(preset) ? .send : nil
         case (36, false), (76, false):
             return others.isEmpty ? .accept : nil
         case (48, false):
@@ -59,12 +70,35 @@ public enum ComposeKey: Equatable, Sendable {
     }
 }
 
+extension ComposeKey {
+    /// Whether `⌘Return` sends in a preset.
+    ///
+    /// - Parameter preset: The preset.
+    /// - Returns: `false` for the Apple Mail keys, where Send is `⇧⌘D`.
+    static func sendsWithCommandReturn(_ preset: KeymapPreset) -> Bool {
+        switch preset {
+        case .gmail, .outlook: return true
+        case .appleMail: return false
+        }
+    }
+
+    /// The Send key cap in a preset.
+    ///
+    /// - Parameter preset: The preset.
+    /// - Returns: "⌘ Enter", or "⇧⌘D" for the Apple Mail keys.
+    public static func sendLabel(in preset: KeymapPreset) -> String {
+        sendsWithCommandReturn(preset) ? "⌘ Enter" : KeyChord(key: "d", modifiers: [.shift, .command]).label
+    }
+}
+
 /// Delivers compose keys of one window to a handler, even while typing; keys
 /// the handler declines go on to the focused field as usual.
 @MainActor
 final class ComposeKeyMonitor {
     /// The compose window.
     weak var window: NSWindow?
+    /// The shortcut preset in use.
+    var preset: KeymapPreset = .gmail
     /// The installed AppKit monitor, if any.
     private var monitor: Any?
 
@@ -81,7 +115,8 @@ final class ComposeKeyMonitor {
                     let key = ComposeKey.from(
                         keyCode: event.keyCode,
                         characters: event.charactersIgnoringModifiers,
-                        modifiers: event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+                        modifiers: event.modifierFlags.intersection(.deviceIndependentFlagsMask),
+                        preset: self?.preset ?? .gmail
                     )
                 else {
                     return false

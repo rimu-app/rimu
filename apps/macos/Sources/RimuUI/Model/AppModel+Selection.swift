@@ -310,6 +310,8 @@ extension AppModel {
             await runBulk(.markRead, on: rows)
         case .markUnread:
             await runBulk(.markUnread, on: rows)
+        case .toggleRead:
+            await runBulk(rows.allSatisfy(\.isRead) ? .markUnread : .markRead, on: rows)
         case .toggleStar:
             await runBulk(rows.allSatisfy(\.isStarred) ? .unstar : .star, on: rows)
         case .move:
@@ -318,7 +320,7 @@ extension AppModel {
             await openLabelPicker(for: rows)
         case .next, .previous, .focusSearch, .clearSearch, .undo, .sync, .compose, .reply, .replyAll, .forward,
             .nextInThread, .previousInThread, .lastInThread, .firstInThread, .openCommandPalette, .addAccount,
-            .openInNewTab, .closeTab, .openConversation,
+            .openInNewTab, .openInNewWindow, .closeTab, .openConversation,
             .goToInbox, .showActivity, .toggleSelection, .extendSelectionDown, .extendSelectionUp, .selectAll:
             return false
         case .print, .printConversation:

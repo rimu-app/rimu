@@ -17,8 +17,19 @@ public enum RemoteSenderText {
 /// icon/send in text/secondary while sending, none after archive or a flag
 /// change) and the "z" keycap.
 struct UndoToastStyle: Equatable {
-    /// The keycap after "Undo".
+    /// The keycap after "Undo" with the Gmail keys.
     static let key: String = "z"
+
+    /// The keycap after "Undo" in a preset: Gmail's `z`, else `⌘Z`.
+    ///
+    /// - Parameter preset: The preset in use.
+    /// - Returns: The key cap text.
+    static func key(in preset: KeymapPreset) -> String {
+        switch preset {
+        case .gmail: return key
+        case .appleMail, .outlook: return MailCommand.undo.shortcutLabel(in: preset)
+        }
+    }
 
     /// The leading icon, if any.
     let icon: Icon?

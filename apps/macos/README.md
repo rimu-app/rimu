@@ -2,7 +2,7 @@
 
 The native macOS app: a thin SwiftUI layer over the Rust core. It shows a
 three-pane main window (sidebar, message list, reading pane) with a search
-field on top, Gmail keyboard shortcuts and mail tabs, and opens a separate
+field on top, keyboard shortcuts (Gmail's by default, or Apple Mail's or Outlook's) and mail tabs, and opens a separate
 window for each message being written and for each conversation that is
 double-clicked. Everything it knows about mail comes
 through the UniFFI bridge in `crates/rimu-ffi`; the app never touches SQLite,
@@ -390,10 +390,15 @@ pane's other parts (title, dividers, headers) stay 20 apart.
   is untouched), its Keychain item and preferences, and closes its mail
   tabs. If that fails, "Couldn't remove <Account>" with Retry shows on top.
   Removing the last account closes Settings and opens onboarding.
-- Shortcuts: the key table, built from the app's real bindings
-  (`ShortcutTable`, checked by a test against `KeyboardMap`, the list's
-  arrow keys, Right/Left, Arrow Down from search, the tab keys, the menu
-  shortcuts and the compose keys).
+- Shortcuts: the Preset control (Gmail, Apple Mail, Outlook; Gmail is the
+  default, the choice is kept as `shortcuts.preset` and applies at once),
+  then the chosen preset's key table, built from the app's real bindings
+  (`ShortcutTable`, checked by a test against `KeyboardMap`, `Keymap`, the
+  list's arrow keys, Right/Left, Arrow Down from search, the tab keys, the
+  menu shortcuts and the compose keys). See "Shortcut presets".
+  `RIMU_SNAPSHOT_KEYMAP=appleMail` (or `outlook`, `gmail`) switches the
+  preset for a snapshot run; every snapshot run also writes the menu bar's
+  key equivalents to `5-menu-keys.txt`.
 - Appearance: Mode (System, Light, Dark; applies at once and at launch,
   unless `RIMU_SNAPSHOT_APPEARANCE` forces one), then Theme (see Themes),
   "Show snippets in the list"
@@ -667,7 +672,7 @@ collapsed message from you in its place.
 | `Sources/RimuLegacySpotlight` | The tool that removes the Spotlight entries made as Kitte and Shide (see [Coming from Kitte or Shide](#coming-from-kitte-or-shide)) |
 | `Sources/Rimu/RimuApp.swift` | The `@main` app: the main window (hidden title bar), one compose window per draft (`WindowGroup(for: UUID.self)`), menu commands |
 | `Sources/RimuUI/App` | Launch (open the core), root view, main window layout, message window (`MessageWindow`, `WindowKeyObserver`), key monitor, window reader, traffic-light placement, menu commands, app delegate, `DevSnapshot` |
-| `Sources/RimuUI/Model` | Themes: `ThemeToken` and `BuiltInThemeData` (generated), `ThemeColor`, `Theme` (+ `ColorSet`, `ThemeResolution`), `BuiltInThemes`, `ThemeFile`, `ThemeLibrary`, `ThemeStyle`, `AppModel+Themes`; `MailService` (the bridge behind a protocol) and `RimuMailService`; `@MainActor @Observable` models: `AppModel` (+ `AppModel+Compose`, `AppModel+Attachments`), `SidebarModel` (+ `AccountExpansionStore`), `MessageListModel`, `ReaderModel` (+ `RemoteContentNote`), `TabsModel` and `MailTab` (+ `AppModel+Tabs`), `MessageWindowCenter` (+ `AppModel+MessageWindows`), `RowClick`, `UndoModel`, `SyncCoordinator`, `OutboxModel`, `ComposeCenter`, `ComposeModel` (+ `ComposeModel+Drafts`, `ComposeModel+Attachments`), `RecipientSuggester`, `OnboardingModel` (+ `OnboardingModel+Google`), `PaletteModel`, `PushCoordinator`, `SyncProgress`, `NewMailNotifier`, `NotificationSettings`, `BadgeController` (+ `AppModel+Live`, `AppModel+Palette`, `AppModel+Notifications`); `AppEnvironment`, `MailNotifications`, `CoreEventRelay`, `Deadline`, `ComposeDraft`, `InlineImages`, `QuotedInlineImages`, `ForwardedCaption`, `OutgoingBody`, `SenderLogoStore`, `LogoDecoder`, `GeneralSettings`, `SpotlightCoordinator` and `SystemSearchIndex` (+ `AppModel+Spotlight`; the Core Spotlight side is `App/SpotlightIndex`), `AvatarInitials`, `AddressList`, `RecipientTokens`, `AttachmentSession`, `AttachmentDragItem`, `RiskyFileTypes`, `SecretStore`, `SystemKeychain`, `DataDirectory`, `SyncStatus`, `MailCommand`, `KeyboardMap`, `MailboxOrdering` |
+| `Sources/RimuUI/Model` | Themes: `ThemeToken` and `BuiltInThemeData` (generated), `ThemeColor`, `Theme` (+ `ColorSet`, `ThemeResolution`), `BuiltInThemes`, `ThemeFile`, `ThemeLibrary`, `ThemeStyle`, `AppModel+Themes`; `MailService` (the bridge behind a protocol) and `RimuMailService`; `@MainActor @Observable` models: `AppModel` (+ `AppModel+Compose`, `AppModel+Attachments`), `SidebarModel` (+ `AccountExpansionStore`), `MessageListModel`, `ReaderModel` (+ `RemoteContentNote`), `TabsModel` and `MailTab` (+ `AppModel+Tabs`), `MessageWindowCenter` (+ `AppModel+MessageWindows`), `RowClick`, `UndoModel`, `SyncCoordinator`, `OutboxModel`, `ComposeCenter`, `ComposeModel` (+ `ComposeModel+Drafts`, `ComposeModel+Attachments`), `RecipientSuggester`, `OnboardingModel` (+ `OnboardingModel+Google`), `PaletteModel`, `PushCoordinator`, `SyncProgress`, `NewMailNotifier`, `NotificationSettings`, `BadgeController` (+ `AppModel+Live`, `AppModel+Palette`, `AppModel+Notifications`); `AppEnvironment`, `MailNotifications`, `CoreEventRelay`, `Deadline`, `ComposeDraft`, `InlineImages`, `QuotedInlineImages`, `ForwardedCaption`, `OutgoingBody`, `SenderLogoStore`, `LogoDecoder`, `GeneralSettings`, `SpotlightCoordinator` and `SystemSearchIndex` (+ `AppModel+Spotlight`; the Core Spotlight side is `App/SpotlightIndex`), `AvatarInitials`, `AddressList`, `RecipientTokens`, `AttachmentSession`, `AttachmentDragItem`, `RiskyFileTypes`, `SecretStore`, `SystemKeychain`, `DataDirectory`, `SyncStatus`, `MailCommand`, `KeyboardMap`, `KeymapPreset` (+ `KeymapSettings`), `KeyChord`, `Keymap`, `MailboxOrdering` |
 | `Sources/RimuUI/Views` | Sidebar (account rows, items, section headers, status line), toolbar and search field, tab bar, message list and rows, sender avatars (`SenderAvatar`), reading pane, also used by mail tabs (thread header, From row, recipients, attachments, quick reply), undo bar, keycaps, icon buttons, empty states |
 | `Sources/RimuUI/Settings` | The Settings window: shell (pane sidebar, panel), General, Accounts, Shortcuts, Appearance and Notifications panes, settings rows |
 | `Sources/RimuUI/Onboarding` | The Add Account window: welcome screen, account and server form, checks box |
@@ -1546,6 +1551,50 @@ Edit take its row away there, Retry updates it.
 | `Cmd+R` | Receive mail: reconnect at once and sync every account |
 | `Cmd+K` | Command palette |
 | `Option+Cmd+0` | Activity window |
+
+These are the Gmail keys, the default preset.
+
+### Shortcut presets
+
+Settings › Shortcuts offers three presets (`KeymapPreset`, kept by
+`KeymapSettings`). Gmail has the single keys above (`KeyboardMap`,
+`KeySequence`). Apple Mail and Outlook have no single keys: their chords
+are in `Keymap` (Apple Mail's from the menus of Mail on macOS 27, Outlook's
+from Microsoft's "Keyboard shortcuts in Outlook for Mac").
+
+| Action | Apple Mail | Outlook |
+| --- | --- | --- |
+| Next / previous conversation | Down / Up | Down / Up, `Ctrl+]` / `Ctrl+[` |
+| Reply / reply all / forward | `Cmd+R` / `Shift+Cmd+R` / `Shift+Cmd+F` | `Cmd+R` / `Shift+Cmd+R` / `Cmd+J` |
+| New message | `Cmd+N` | `Cmd+N` |
+| Archive | `Ctrl+Cmd+A` | `Ctrl+E` |
+| Move to Trash | Delete, `Cmd+Delete` | Delete, `Cmd+Delete` |
+| Star or unstar | `Shift+Cmd+L` | `Ctrl+5` (Outlook's "flag with no due date") |
+| Mark read / unread | `Shift+Cmd+U` (toggles) | `Cmd+T` / `Shift+Cmd+T` |
+| Move | `Ctrl+Cmd+M` (Mail's "Move to Predicted Mailbox") | `Shift+Cmd+M` |
+| Search | `Option+Cmd+F` | `Option+Cmd+F` |
+| Receive mail | `Shift+Cmd+N` | `Ctrl+Cmd+K` |
+| Open in a window of its own | `Cmd+O` | `Cmd+O` |
+| Send (compose, quick reply) | `Shift+Cmd+D` | `Cmd+Return` |
+
+Unchanged in every preset: the arrows, Right / Left, `Cmd+1…9`, `Cmd+W`,
+`Cmd+A`, Shift+Down / Up, `Cmd+Return` on a search result, `Cmd+K`,
+`Cmd+Z`, `Cmd+P`, `Option+Cmd+P`, `Option+Cmd+0`, Esc, the compose keys
+`Cmd+.` and `Cmd+P`, and every mouse gesture. Without a key in these two
+presets (still in the menus and the palette): next / previous / last /
+first message, open conversation, open in a new tab from the list, go to
+Inbox, select, label.
+
+A chord with Command and a letter or digit is also the menu item's key
+equivalent (`MailCommand.menuShortcut(in:)`); Delete, `Cmd+Delete` and the
+Control keys act only while no text is edited, so they keep editing text
+in a field. The mail windows take every preset-specific chord themselves
+(`Keymap.windowCommand`), so a new preset's keys act at once. The menu bar
+carries the stored preset's keys from launch (`RimuApp` reads it with
+`@AppStorage`). Key caps in the row menu, the bulk buttons, the quick
+reply, the undo toast, the search field, tooltips and the palette show the
+preset's keys. Two commands exist for these presets: `toggleRead` (keys
+only) and `openInNewWindow` (also in the Mailbox menu and the palette).
 
 Opening a conversation marks the messages it expands as read. Single-key shortcuts only act in the main
 window and are off while a text field or the compose editor has focus. Actions

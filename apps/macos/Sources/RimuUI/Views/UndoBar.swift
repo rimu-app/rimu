@@ -101,7 +101,7 @@ struct UndoBar: View {
                     .frame(height: 18)
             }
             .buttonStyle(.plain)
-            Keycap(text: UndoToastStyle.key)
+            Keycap(text: UndoToastStyle.key(in: model.keymap.preset))
         }
         .padding(.top, 8)
         .padding(.trailing, 10)

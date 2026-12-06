@@ -58,7 +58,7 @@ struct ReadingPaneView: View {
     private var content: some View {
         switch reader.state {
         case .empty where model.firstSync?.isDone == true:
-            NewestMailReadyView()
+            NewestMailReadyView(preset: model.keymap.preset)
         case .empty:
             EmptyStateView(
                 icon: .mail,

@@ -70,7 +70,7 @@ struct QuickReplyModeMenuView: View {
                     .font(Typography.body)
                     .foregroundStyle(Palette.textPrimary)
                     .frame(maxWidth: .infinity, minHeight: 18, alignment: .leading)
-                Keycap(text: mode.key)
+                Keycap(text: mode.key(in: model.keymap.preset))
             }
             .padding(.top, 6)
             .padding(.bottom, 6)

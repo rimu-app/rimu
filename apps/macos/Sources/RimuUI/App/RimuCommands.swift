@@ -9,12 +9,18 @@ import SwiftUI
 public struct RimuCommands: Commands {
     /// Opens the core; its model receives the commands.
     let launcher: AppLauncher
+    /// The shortcut preset whose keys the menus carry.
+    let preset: KeymapPreset
 
     /// Create the commands.
     ///
-    /// - Parameter launcher: The app's launcher.
-    public init(launcher: AppLauncher) {
+    /// - Parameters:
+    ///   - launcher: The app's launcher.
+    ///   - preset: The shortcut preset in use; pass it from the scene, so a
+    ///     change of preset rebuilds the menus.
+    public init(launcher: AppLauncher, preset: KeymapPreset = .gmail) {
         self.launcher = launcher
+        self.preset = preset
     }
 
     /// The menus.
@@ -72,22 +78,12 @@ public struct RimuCommands: Commands {
         }
     }
 
-    /// One menu item for a command: its menu title, its Command shortcut if
-    /// any, disabled with the same rule as everywhere else.
+    /// One menu item for a command.
     ///
     /// - Parameter command: The command.
     /// - Returns: The item.
-    @ViewBuilder
     private func item(_ command: MailCommand) -> some View {
-        let button = Button(command.menuTitle) {
-            run(command)
-        }
-        .disabled(!(launcher.model?.canPerform(command) ?? false))
-        if let shortcut = command.menuShortcut {
-            button.keyboardShortcut(shortcut)
-        } else {
-            button
-        }
+        MailCommandMenuItem(launcher: launcher, command: command, preset: preset)
     }
 
     /// "Undo Archived" and similar for the newest action of the history, or plain "Undo".
@@ -106,6 +102,34 @@ public struct RimuCommands: Commands {
             return
         }
         Task { await model.perform(command) }
+    }
+}
+
+/// One menu item for a command: its menu title, its key equivalent in the
+/// shortcut preset in use if it has one, disabled with the same rule as
+/// everywhere else.
+struct MailCommandMenuItem: View {
+    /// Opens the core; its model receives the command.
+    let launcher: AppLauncher
+    /// The command.
+    let command: MailCommand
+    /// The shortcut preset in use.
+    let preset: KeymapPreset
+
+    /// The item.
+    var body: some View {
+        let button = Button(command.menuTitle(in: preset)) {
+            guard let model = launcher.model else {
+                return
+            }
+            Task { await model.perform(command) }
+        }
+        .disabled(!(launcher.model?.canPerform(command) ?? false))
+        if let shortcut = command.menuShortcut(in: preset) {
+            button.keyboardShortcut(shortcut)
+        } else {
+            button
+        }
     }
 }
 

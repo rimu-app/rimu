@@ -102,6 +102,17 @@ struct FirstSyncBanner: View {
 /// The reading pane after the first sync (Figma "Your newest mail is ready"):
 /// the mark, the title, a note and key hints.
 struct NewestMailReadyView: View {
+    /// The shortcut preset whose keys the hints show.
+    var preset: KeymapPreset = .gmail
+
+    /// The Next and Previous key caps: Gmail's `j` and `k`, else the arrows.
+    private var stepKeys: (next: String, previous: String) {
+        switch preset {
+        case .gmail: return ("j", "k")
+        case .appleMail, .outlook: return ("↓", "↑")
+        }
+    }
+
     /// Centred column, 10 apart.
     var body: some View {
         VStack(spacing: 10) {
@@ -116,9 +127,9 @@ struct NewestMailReadyView: View {
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: 380)
             HStack(spacing: 14) {
-                hint("/", "search")
-                hint("j", "next")
-                hint("k", "previous")
+                hint(MailCommand.focusSearch.keycap(in: preset), "search")
+                hint(stepKeys.next, "next")
+                hint(stepKeys.previous, "previous")
                 hint("⌘K", "all commands")
             }
             .padding(.top, 6)

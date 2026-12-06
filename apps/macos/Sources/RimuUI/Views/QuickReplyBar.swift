@@ -92,7 +92,7 @@ struct QuickReplyIdleRow: View {
                             .foregroundStyle(Palette.textTertiary)
                             .fixedSize()
                     }
-                    Keycap(text: "r")
+                    Keycap(text: MailCommand.reply.keycap(in: model.keymap.preset))
                 }
                 .padding(.top, 7)
                 .padding(.bottom, 7)
@@ -103,11 +103,11 @@ struct QuickReplyIdleRow: View {
             }
             .buttonStyle(.plain)
             .disabled(!model.canPerform(.reply))
-            .help("Reply (R)")
+            .help("Reply (\(MailCommand.reply.shortcutLabel(in: model.keymap.preset)))")
             .accessibilityLabel(draft?.line ?? "Write a reply")
             if draft == nil {
-                button(.replyAll, title: "Reply all", icon: .replyAll, tooltip: "Reply all (A)")
-                button(.forward, title: "Forward", icon: .forward, tooltip: "Forward (F)")
+                button(.replyAll, title: "Reply all", icon: .replyAll)
+                button(.forward, title: "Forward", icon: .forward)
             }
         }
     }
@@ -118,10 +118,10 @@ struct QuickReplyIdleRow: View {
     ///   - command: The command it performs.
     ///   - title: The label.
     ///   - icon: The icon.
-    ///   - tooltip: The hover text.
-    /// - Returns: The button.
-    private func button(_ command: MailCommand, title: String, icon: Icon, tooltip: String) -> some View {
+    /// - Returns: The button, with the title and the preset's key as its hover text.
+    private func button(_ command: MailCommand, title: String, icon: Icon) -> some View {
         let enabled: Bool = model.canPerform(command)
+        let tooltip: String = "\(title) (\(command.shortcutLabel(in: model.keymap.preset)))"
         return Button {
             Task { await model.perform(command) }
         } label: {
@@ -131,7 +131,7 @@ struct QuickReplyIdleRow: View {
                     .font(Typography.bodyMedium)
                     .foregroundStyle(Palette.textPrimary)
                     .frame(height: 18)
-                Keycap(text: command.shortcutLabel.lowercased())
+                Keycap(text: command.keycap(in: model.keymap.preset))
             }
             .padding(.top, 6)
             .padding(.bottom, 6)

@@ -86,6 +86,8 @@ public final class AppModel {
     public let privacy: PrivacySettings
     /// General preferences (the account for new mail, undo send, mail in Spotlight).
     public let general: GeneralSettings
+    /// The shortcut preset (Gmail, Apple Mail or Outlook keys).
+    public let keymap: KeymapSettings
     /// Keeps Spotlight in step with the stored mail.
     @ObservationIgnored public let spotlight: SpotlightCoordinator
     /// The senders whose remote content always loads (Settings › Remote content).
@@ -255,6 +257,7 @@ public final class AppModel {
         self.privacy = PrivacySettings(store: environment.preferences)
         let general: GeneralSettings = GeneralSettings(store: environment.preferences)
         self.general = general
+        self.keymap = KeymapSettings(store: environment.preferences)
         self.spotlight = SpotlightCoordinator(service: service, index: environment.systemSearch, settings: general)
         self.remoteSenders = RemoteSendersModel(service: service)
         self.rules = RulesModel(service: service)
@@ -540,6 +543,9 @@ public final class AppModel {
             await setRead(false)
         case .markRead:
             await setRead(true)
+        case .toggleRead:
+            guard let row = actionRow else { return }
+            await setRead(!row.isRead)
         case .nextInThread:
             let shown: ReaderModel = activeReader
             await markExpandedRead(await shown.focus(by: 1), in: shown)
@@ -576,6 +582,9 @@ public final class AppModel {
         case .openInNewTab:
             guard tabs.active == nil, let id = list.selectedID else { return }
             await openInNewTab(id)
+        case .openInNewWindow:
+            guard tabs.active == nil, let id = list.selectedID else { return }
+            await openInWindow(id)
         case .closeTab:
             tabs.closeActive()
         case .openConversation:
@@ -615,11 +624,11 @@ public final class AppModel {
     /// - Returns: `true` for archive, trash and flag changes.
     static func actsThroughMailbox(_ command: MailCommand) -> Bool {
         switch command {
-        case .archive, .trash, .toggleStar, .markUnread, .markRead:
+        case .archive, .trash, .toggleStar, .markUnread, .markRead, .toggleRead:
             return true
         case .next, .previous, .focusSearch, .clearSearch, .undo, .sync, .compose, .reply, .replyAll, .forward,
             .nextInThread, .previousInThread, .lastInThread, .firstInThread, .openCommandPalette, .addAccount,
-            .openInNewTab, .closeTab, .openConversation, .goToInbox, .showActivity, .toggleSelection,
+            .openInNewTab, .openInNewWindow, .closeTab, .openConversation, .goToInbox, .showActivity, .toggleSelection,
             .extendSelectionDown, .extendSelectionUp, .selectAll, .move, .label, .print, .printConversation:
             return false
         }
@@ -642,7 +651,7 @@ public final class AppModel {
             return Self.notInMessageWindow
         }
         switch command {
-        case .archive, .trash, .toggleStar, .markUnread, .markRead:
+        case .archive, .trash, .toggleStar, .markUnread, .markRead, .toggleRead:
             guard let row = actionRow else {
                 return "Open a message first"
             }
@@ -673,7 +682,7 @@ public final class AppModel {
             return palette.isOpen ? "The palette is open" : nil
         case .addAccount:
             return onboarding != nil ? "Already adding an account" : nil
-        case .openInNewTab:
+        case .openInNewTab, .openInNewWindow:
             if tabs.active != nil {
                 return Self.notInMailTab
             }

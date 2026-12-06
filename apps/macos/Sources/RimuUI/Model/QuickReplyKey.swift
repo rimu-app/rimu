@@ -19,8 +19,11 @@ public enum QuickReplyKey: Equatable, Sendable {
     ///   - keyCode: The hardware key code.
     ///   - characters: The characters ignoring modifiers.
     ///   - modifiers: The device-independent modifiers.
+    ///   - preset: The shortcut preset in use (Gmail unless given).
     /// - Returns: The key, or `nil` for keys the box leaves to the field.
-    public static func from(keyCode: UInt16, characters: String?, modifiers: NSEvent.ModifierFlags) -> QuickReplyKey? {
+    public static func from(
+        keyCode: UInt16, characters: String?, modifiers: NSEvent.ModifierFlags, preset: KeymapPreset = .gmail
+    ) -> QuickReplyKey? {
         let others: NSEvent.ModifierFlags = modifiers.intersection([.control, .option, .shift])
         if modifiers.contains(.command), others.isEmpty, characters?.lowercased() == "o" {
             return .fullEditor
@@ -28,7 +31,9 @@ public enum QuickReplyKey: Equatable, Sendable {
         if keyCode == Self.deleteKeyCode, modifiers.intersection([.command, .control, .option, .shift]).isEmpty {
             return .deleteBackward
         }
-        guard let key: ComposeKey = ComposeKey.from(keyCode: keyCode, characters: characters, modifiers: modifiers) else {
+        guard let key: ComposeKey = ComposeKey.from(
+            keyCode: keyCode, characters: characters, modifiers: modifiers, preset: preset)
+        else {
             return nil
         }
         switch key {

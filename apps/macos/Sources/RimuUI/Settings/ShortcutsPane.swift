@@ -1,13 +1,27 @@
 import SwiftUI
 
-/// The Shortcuts pane (Figma 16:1731): the shortcut table, built from
+/// The Shortcuts pane (Figma 383:45538): the Preset control (Gmail, Apple
+/// Mail, Outlook), then the chosen preset's shortcut table, built from
 /// `ShortcutTable` (the app's real keys).
 struct ShortcutsPane: View {
-    /// The table.
+    /// The window model (the shortcut preset).
+    let model: AppModel
+
+    /// The control and the table.
     var body: some View {
+        let preset: KeymapPreset = model.keymap.preset
         SettingsPanel(title: SettingsPane.shortcuts.title) {
+            // Figma: the label above the control, 8 apart.
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Preset")
+                    .font(Typography.body)
+                    .foregroundStyle(Palette.textPrimary)
+                SegmentPicker(options: KeymapPreset.allCases, selection: preset, title: \.title) { chosen in
+                    model.keymap.preset = chosen
+                }
+            }
             VStack(alignment: .leading, spacing: 0) {
-                ForEach(ShortcutTable.groups, id: \.title) { group in
+                ForEach(ShortcutTable.groups(for: preset), id: \.title) { group in
                     Text(group.title)
                         .font(Typography.section)
                         .tracking(Typography.sectionTracking)

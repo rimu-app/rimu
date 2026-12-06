@@ -38,7 +38,7 @@ struct SearchField: View {
                 Keycap(text: style.keycap)
             } else if model.searchText.isEmpty {
                 Keycap(text: style.keycap)
-                    .help("Press / to search")
+                    .help("Press \(style.keycap) to search")
             } else {
                 Button {
                     Task { await model.clearSearch() }
@@ -63,7 +63,7 @@ struct SearchField: View {
 
     /// The look for the current focus state.
     private var style: SearchFieldStyle {
-        SearchFieldStyle(isFocused: isFocused)
+        SearchFieldStyle(isFocused: isFocused, preset: model.keymap.preset)
     }
 
     /// The field text; edits go through the model's debounced search.

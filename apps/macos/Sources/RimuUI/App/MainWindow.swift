@@ -118,6 +118,7 @@ public struct MainWindow: View {
                 return true
             },
             resultInTab: { [model] in model.openSelectedResultInTab() },
+            preset: { [model] in model.keymap.preset },
             isSuspended: { [model] in model.suspendsWindowShortcuts },
             quickReplyOwnsTyping: { [model] in model.quickReplyOwnsTyping },
             quickReplyKey: { [model] key in model.handleQuickReplyKey(key) }

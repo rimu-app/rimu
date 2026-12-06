@@ -2,7 +2,8 @@ import AppKit
 import SwiftUI
 
 /// Lets `z` undo in the Settings window while its undo toast shows (the
-/// toast names the key); typing in a field is left alone. The main window
+/// toast names the key) and the Gmail keys are in use; with the other
+/// presets the toast names `⌘Z`, which is the Edit menu's. Typing in a field is left alone. The main window
 /// handles its own keys (`KeyCommandMonitor`).
 struct SettingsUndoKey: ViewModifier {
     /// The window model.
@@ -19,6 +20,12 @@ struct SettingsUndoKey: ViewModifier {
             .background(WindowReader { monitor.window = $0 })
             .onAppear {
                 monitor.start { [model] in
+                    switch model.keymap.preset {
+                    case .gmail:
+                        break
+                    case .appleMail, .outlook:
+                        return false
+                    }
                     guard let offer = model.undo.offer, UndoToastStyle.showsInSettings(offer) else {
                         return false
                     }

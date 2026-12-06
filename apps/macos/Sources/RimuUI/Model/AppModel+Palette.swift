@@ -19,7 +19,7 @@ extension AppModel {
                 id: "command.\(command)",
                 title: command.title,
                 icon: command.icon,
-                shortcut: command.shortcutLabel.isEmpty ? nil : command.shortcutLabel,
+                shortcut: command.shortcutLabel(in: keymap.preset).isEmpty ? nil : command.shortcutLabel(in: keymap.preset),
                 section: Self.paletteSection(of: command),
                 action: .command(command),
                 // The palette entry for the palette itself is listed for completeness only.

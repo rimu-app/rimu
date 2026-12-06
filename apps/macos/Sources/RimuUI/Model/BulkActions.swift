@@ -120,6 +120,21 @@ public struct BulkActionsState: Equatable, Sendable {
         allRead ? "⇧ U" : "⇧ I"
     }
 
+    /// The Mark button's key cap in a preset: Gmail's "⇧ I" or "⇧ U", Apple
+    /// Mail's one toggle key, Outlook's key for read or for unread.
+    ///
+    /// - Parameter preset: The preset in use.
+    /// - Returns: The key cap text.
+    public func markKey(in preset: KeymapPreset) -> String {
+        switch preset {
+        case .gmail:
+            return markKey
+        case .appleMail, .outlook:
+            let toggle: String = MailCommand.toggleRead.shortcutLabel(in: preset)
+            return toggle.isEmpty ? (allRead ? MailCommand.markUnread : MailCommand.markRead).shortcutLabel(in: preset) : toggle
+        }
+    }
+
     /// "Star" or "Unstar".
     public var starTitle: String {
         allStarred ? "Unstar" : "Star"

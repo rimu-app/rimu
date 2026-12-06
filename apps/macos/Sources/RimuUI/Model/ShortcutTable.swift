@@ -25,6 +25,12 @@ public enum ShortcutCheck: Sendable {
     case selectAll
     /// `Cmd+Return` on a selected search result (`KeyCommandMonitor.opensResultInTab`).
     case resultInTab
+    /// A chord of the Apple Mail or Outlook preset (`Keymap`).
+    case chord(KeyChord, command: MailCommand, preset: KeymapPreset)
+    /// An arrow key with Shift in the message list (`MessageListKeys`).
+    case listShiftKey(KeyEquivalent, command: MailCommand)
+    /// The Send key of the compose window in a preset (`ComposeKey.from`).
+    case send(preset: KeymapPreset)
 }
 
 /// A row of the shortcut table: the action and its key caps.
@@ -45,11 +51,94 @@ public struct ShortcutGroup: Sendable {
     public let rows: [ShortcutRow]
 }
 
-/// The Settings shortcut table, as the Figma "Shortcuts" frame (16:1731) has
+/// The Settings shortcut table of each preset, as the Figma "Shortcut
+/// presets" frames (383:45538 Gmail, 383:45806 Apple Mail, 383:46040
+/// Outlook) have it. A row is listed only where the preset has a key for
 /// it. `isBound` checks every row against the real key handling, so the
 /// table cannot drift from it.
 public enum ShortcutTable {
-    /// The groups, in order.
+    /// The groups of a preset, in order.
+    ///
+    /// - Parameter preset: The preset.
+    /// - Returns: Navigate, Act and Write with the preset's rows.
+    public static func groups(for preset: KeymapPreset) -> [ShortcutGroup] {
+        switch preset {
+        case .gmail: return groups
+        case .appleMail, .outlook: return chordGroups(preset)
+        }
+    }
+
+    /// A row whose keys are the preset's chords for some commands, in order.
+    ///
+    /// - Parameters:
+    ///   - label: The row's label.
+    ///   - commands: The commands; one without a key in the preset adds nothing.
+    ///   - preset: The preset.
+    ///   - keys: Key caps shown before the chords.
+    ///   - checks: The bindings behind those key caps.
+    /// - Returns: The row.
+    private static func chordRow(
+        _ label: String, _ commands: [MailCommand], _ preset: KeymapPreset, keys: [String] = [], checks: [ShortcutCheck] = []
+    ) -> ShortcutRow {
+        let bound: [(KeyChord, MailCommand)] = commands.flatMap { command in
+            Keymap.chords(for: command, in: preset).map { ($0, command) }
+        }
+        return ShortcutRow(
+            label: label, keys: keys + bound.map(\.0.label),
+            checks: checks + bound.map { .chord($0.0, command: $0.1, preset: preset) })
+    }
+
+    /// The table of a preset without single keys (Apple Mail, Outlook).
+    ///
+    /// - Parameter preset: The preset.
+    /// - Returns: Its groups.
+    private static func chordGroups(_ preset: KeymapPreset) -> [ShortcutGroup] {
+        [
+            ShortcutGroup(title: "Navigate", rows: [
+                chordRow(
+                    "Next / previous conversation", [.next, .previous], preset, keys: ["↓", "↑"],
+                    checks: [.listKey(.downArrow, command: .next), .listKey(.upArrow, command: .previous)]),
+                ShortcutRow(
+                    label: "Expand / collapse conversation", keys: ["→", "←"],
+                    checks: [.thread(characters: "\u{F703}", key: .expand), .thread(characters: "\u{F702}", key: .collapse)]),
+                chordRow("Open in a new window", [.openInNewWindow], preset),
+                ShortcutRow(label: "Open in a new tab", keys: ["⌘ Enter"], checks: [.resultInTab]),
+                ShortcutRow(
+                    label: "Switch tab", keys: ["⌘1–9"],
+                    checks: [.tab(characters: "1", key: .select(1)), .tab(characters: "9", key: .select(9))]),
+                ShortcutRow(label: "Close tab", keys: ["⌘W"], checks: [.tab(characters: "w", key: .close)]),
+                chordRow("Receive mail", [.sync], preset),
+                chordRow("Search", [.focusSearch], preset),
+                ShortcutRow(label: "From search to results", keys: ["↓"], checks: [.leaveSearch]),
+                chordRow("Command palette", [.openCommandPalette], preset),
+            ]),
+            ShortcutGroup(title: "Act", rows: [
+                chordRow("Archive", [.archive], preset),
+                chordRow("Delete", [.trash], preset),
+                chordRow("Reply / reply all / forward", [.reply, .replyAll, .forward], preset),
+                chordRow("Compose", [.compose], preset),
+                chordRow("Star", [.toggleStar], preset),
+                ShortcutRow(
+                    label: "Extend selection", keys: ["⇧ ↓", "⇧ ↑"],
+                    checks: [
+                        .listShiftKey(.downArrow, command: .extendSelectionDown),
+                        .listShiftKey(.upArrow, command: .extendSelectionUp),
+                    ]),
+                ShortcutRow(label: "Select all", keys: ["⌘A"], checks: [.selectAll]),
+                chordRow("Move", [.move], preset),
+                chordRow("Mark read / unread", [.toggleRead, .markRead, .markUnread], preset),
+                chordRow("Print / print conversation", [.print, .printConversation], preset),
+                chordRow("Undo", [.undo], preset),
+            ]),
+            ShortcutGroup(title: "Write", rows: [
+                ShortcutRow(label: "Send", keys: [ComposeKey.sendLabel(in: preset)], checks: [.send(preset: preset)]),
+                ShortcutRow(label: "Preview", keys: ["⌘ P"], checks: [.compose(keyCode: 35, characters: "p", key: .togglePreview)]),
+                ShortcutRow(label: "Zen mode", keys: ["⌘ ."], checks: [.compose(keyCode: 47, characters: ".", key: .toggleZen)]),
+            ]),
+        ]
+    }
+
+    /// The Gmail groups, in order.
     public static let groups: [ShortcutGroup] = [
         ShortcutGroup(title: "Navigate", rows: [
             ShortcutRow(
@@ -77,6 +166,7 @@ public enum ShortcutTable {
             ShortcutRow(label: "Close tab", keys: ["⌘W"], checks: [.tab(characters: "w", key: .close)]),
             ShortcutRow(
                 label: "Go to Inbox", keys: ["g", "i"], checks: [.sequence(first: "g", second: "i", command: .goToInbox)]),
+            ShortcutRow(label: "Receive mail", keys: ["⌘R"], checks: [.menu(.sync, "r")]),
             ShortcutRow(label: "Search", keys: ["/"], checks: [.plain(characters: "/", command: .focusSearch)]),
             ShortcutRow(label: "From search to results", keys: ["↓"], checks: [.leaveSearch]),
             ShortcutRow(label: "Command palette", keys: ["⌘K"], checks: [.menu(.openCommandPalette, "k")]),
@@ -165,6 +255,23 @@ public enum ShortcutTable {
             return KeyCommandMonitor.selectsAll(characters: "a", modifiers: [.command], isTyping: false)
         case .resultInTab:
             return KeyCommandMonitor.opensResultInTab(characters: "\r", modifiers: [.command])
+        case .chord(let chord, let command, let preset):
+            guard Keymap.command(for: chord, in: preset) == command else {
+                return false
+            }
+            // Either a mail window takes the press, or it is one of the menu's own key equivalents.
+            let inWindow: Bool = Keymap.windowCommand(
+                characters: chord.key, flags: chord.flags, isTyping: false, preset: preset) == command
+            return inWindow || (chord.menuShortcut != nil && command.menuShortcut(in: preset) == chord.menuShortcut)
+        case .listShiftKey(let key, let command):
+            return MessageListKeys.command(for: key, shift: true) == command
+        case .send(let preset):
+            switch preset {
+            case .gmail, .outlook:
+                return ComposeKey.from(keyCode: 36, characters: "\r", modifiers: [.command], preset: preset) == .send
+            case .appleMail:
+                return ComposeKey.from(keyCode: 2, characters: "d", modifiers: [.shift, .command], preset: preset) == .send
+            }
         }
     }
 }

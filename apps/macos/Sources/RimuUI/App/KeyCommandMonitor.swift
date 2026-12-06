@@ -24,6 +24,8 @@ final class KeyCommandMonitor {
     /// Called for the box's keys while one of its fields is edited; returns
     /// whether it used the key (otherwise the field gets it).
     var quickReplyKey: (@MainActor (QuickReplyKey) -> Bool)?
+    /// The shortcut preset in use (Gmail when unset).
+    var preset: (@MainActor () -> KeymapPreset)?
     /// The pending `g` of a "Go to Inbox" sequence.
     private var sequence: KeySequence = KeySequence()
     /// The characters AppKit reports for Arrow Down (`NSDownArrowFunctionKey`).
@@ -59,13 +61,15 @@ final class KeyCommandMonitor {
                     return false
                 }
                 let modifiers: NSEvent.ModifierFlags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+                let preset: KeymapPreset = self?.preset?() ?? .gmail
                 if let key: TabKey = KeyCommandMonitor.tabKey(characters: event.charactersIgnoringModifiers ?? "", modifiers: modifiers) {
                     return tabKey(key)
                 }
                 if window.firstResponder is NSTextView, self?.quickReplyOwnsTyping?() == true {
                     // Typing in the quick-reply box: only its own keys, never the search's or the list's.
                     guard let key: QuickReplyKey = QuickReplyKey.from(
-                        keyCode: event.keyCode, characters: event.charactersIgnoringModifiers, modifiers: modifiers)
+                        keyCode: event.keyCode, characters: event.charactersIgnoringModifiers, modifiers: modifiers,
+                        preset: preset)
                     else {
                         return false
                     }
@@ -95,6 +99,20 @@ final class KeyCommandMonitor {
                 if KeyCommandMonitor.selectsAll(characters: event.charactersIgnoringModifiers ?? "", modifiers: modifiers, isTyping: typing) {
                     perform(.selectAll)
                     return true
+                }
+                if let command: MailCommand = Keymap.windowCommand(
+                    characters: event.charactersIgnoringModifiers ?? "", flags: modifiers, isTyping: typing, preset: preset)
+                {
+                    // A chord of the preset (and Esc with the Apple Mail and Outlook keys).
+                    perform(command)
+                    return true
+                }
+                switch preset {
+                case .gmail:
+                    break
+                case .appleMail, .outlook:
+                    // No single keys and no sequence.
+                    return false
                 }
                 if typing {
                     guard let command: MailCommand = KeyCommandMonitor.command(for: event) else {
@@ -346,6 +364,8 @@ struct KeyCommands: ViewModifier {
     let threadKey: @MainActor (ThreadKey) -> Bool
     /// Called for Cmd+Return; returns whether the key was used (a selected search result opened in a tab).
     var resultInTab: @MainActor () -> Bool = { false }
+    /// The shortcut preset in use (Gmail when unset).
+    var preset: (@MainActor () -> KeymapPreset)?
     /// While this returns `true`, shortcuts are off (the palette handles keys).
     var isSuspended: (@MainActor () -> Bool)?
     /// Whether the open quick-reply box takes typing keys.
@@ -364,6 +384,7 @@ struct KeyCommands: ViewModifier {
             .background(WindowReader { window in monitor.window = window })
             .onAppear {
                 monitor.isSuspended = isSuspended
+                monitor.preset = preset
                 monitor.quickReplyOwnsTyping = quickReplyOwnsTyping
                 monitor.quickReplyKey = quickReplyKey
                 monitor.start(

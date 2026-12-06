@@ -51,6 +51,8 @@ extension MailCommand {
         case .label: return "Label"
         case .print: return "Print…"
         case .printConversation: return "Print Conversation…"
+        case .toggleRead: return "Mark as Read or Unread"
+        case .openInNewWindow: return "Open in New Window"
         }
     }
 
@@ -62,7 +64,7 @@ extension MailCommand {
         case .archive: return .archive
         case .trash: return .trash
         case .toggleStar: return .star
-        case .markUnread, .markRead: return .mail
+        case .markUnread, .markRead, .toggleRead: return .mail
         case .focusSearch, .clearSearch: return .search
         case .undo: return .undo
         case .sync: return .refresh
@@ -76,7 +78,7 @@ extension MailCommand {
         case .firstInThread: return .chevronRight
         case .openCommandPalette: return .command
         case .addAccount: return .user
-        case .openInNewTab: return .mail
+        case .openInNewTab, .openInNewWindow: return .mail
         case .closeTab: return .x
         case .openConversation: return .mail
         case .goToInbox: return .inbox
@@ -95,48 +97,52 @@ extension MailCommand {
         case .archive, .trash, .toggleStar, .markUnread, .markRead, .reply, .replyAll, .forward, .undo:
             return .message
         case .next, .previous, .nextInThread, .previousInThread, .lastInThread, .firstInThread, .focusSearch,
-            .clearSearch, .sync, .openInNewTab, .closeTab, .openConversation, .goToInbox:
+            .clearSearch, .sync, .openInNewTab, .openInNewWindow, .closeTab, .openConversation, .goToInbox:
             return .navigation
         case .compose, .print, .printConversation:
             return .writing
         case .openCommandPalette, .addAccount, .showActivity:
             return .app
-        case .toggleSelection, .extendSelectionDown, .extendSelectionUp, .selectAll, .move, .label:
+        // The read toggle has a key only with the Apple Mail keys; menus and the palette keep Mark as Read / Unread.
+        case .toggleSelection, .extendSelectionDown, .extendSelectionUp, .selectAll, .move, .label, .toggleRead:
             return .selection
         }
     }
 
-    /// The menu key equivalent, only for shortcuts with Command: single-key
-    /// shortcuts are handled by the main window so they never take keys from
-    /// text fields, and are shown as keycaps instead. Close Tab (`Cmd+W`) is
-    /// handled by the main window too, so that on the mailbox tab `Cmd+W`
-    /// still closes the window.
+    /// The menu key equivalent with the Gmail keys (see `menuShortcut(in:)`).
     public var menuShortcut: KeyboardShortcut? {
-        switch self {
-        case .undo: return KeyboardShortcut("z", modifiers: .command)
-        case .sync: return KeyboardShortcut("r", modifiers: .command)
-        case .compose: return KeyboardShortcut("n", modifiers: .command)
-        case .openCommandPalette: return KeyboardShortcut("k", modifiers: .command)
-        case .showActivity: return KeyboardShortcut("0", modifiers: [.option, .command])
-        case .print: return KeyboardShortcut("p", modifiers: .command)
-        case .printConversation: return KeyboardShortcut("p", modifiers: [.option, .command])
-        case .toggleSelection, .extendSelectionDown, .extendSelectionUp, .move, .label: return nil
-        // ⌘A is taken by the main window's key monitor only while nothing is
-        // being typed, so Select All keeps working in text fields.
-        case .selectAll: return nil
-        case .next, .previous, .archive, .trash, .toggleStar, .markUnread, .markRead, .focusSearch, .clearSearch,
-            .reply, .replyAll, .forward, .nextInThread, .previousInThread, .lastInThread, .firstInThread,
-            .addAccount, .openInNewTab, .closeTab, .openConversation, .goToInbox:
-            return nil
-        }
+        menuShortcut(in: .gmail)
     }
 
-    /// The menu title, with a single-key shortcut appended ("Archive  (E)")
-    /// since menus cannot show it as a key equivalent.
+    /// The menu key equivalent in a preset: the command's first menu-safe
+    /// chord (Command with a letter or digit). Single keys, Delete and
+    /// Control keys are handled by the mail windows instead, so they never
+    /// take keys from text fields, and are shown in the item titles. Close
+    /// Tab (`⌘W`) and Select All (`⌘A`) are handled by the main window too,
+    /// so `⌘W` still closes the window on the mailbox tab and `⌘A` keeps
+    /// working in text fields.
+    ///
+    /// - Parameter preset: The preset in use.
+    /// - Returns: The key equivalent, or `nil`.
+    public func menuShortcut(in preset: KeymapPreset) -> KeyboardShortcut? {
+        Keymap.chords(for: self, in: preset).lazy.compactMap(\.menuShortcut).first
+    }
+
+    /// The menu title with the Gmail keys (see `menuTitle(in:)`).
     public var menuTitle: String {
-        guard menuShortcut == nil, !shortcutLabel.isEmpty else {
+        menuTitle(in: .gmail)
+    }
+
+    /// The menu title in a preset, with a shortcut that is not a key
+    /// equivalent appended ("Archive  (E)", "Archive  (⌃E)").
+    ///
+    /// - Parameter preset: The preset in use.
+    /// - Returns: The title.
+    public func menuTitle(in preset: KeymapPreset) -> String {
+        let label: String = shortcutLabel(in: preset)
+        guard menuShortcut(in: preset) == nil, !label.isEmpty else {
             return title
         }
-        return "\(title)  (\(shortcutLabel))"
+        return "\(title)  (\(label))"
     }
 }

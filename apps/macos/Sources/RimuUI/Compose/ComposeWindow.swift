@@ -20,6 +20,8 @@ struct ComposeWindow: View {
     @Bindable var model: ComposeModel
     /// The registry, told when the window closes.
     let center: ComposeCenter
+    /// The shortcut preset in use (the Send key).
+    var preset: KeymapPreset = .gmail
     /// The field focus.
     @FocusState private var focus: ComposeFieldFocus?
     /// The window, to close it.
@@ -36,7 +38,7 @@ struct ComposeWindow: View {
         VStack(spacing: 0) {
             ComposeTitleBar(model: model)
             if model.isZen {
-                ZenComposeView(model: model, onFileDragChange: { isFileDragOver = $0 })
+                ZenComposeView(model: model, preset: preset, onFileDragChange: { isFileDragOver = $0 })
             } else {
                 ComposeFields(model: model, focus: $focus)
                     .zIndex(1)
@@ -45,7 +47,7 @@ struct ComposeWindow: View {
                     ComposeAttachmentsRow(model: model)
                 }
                 Rectangle().fill(Palette.borderSubtle).frame(height: 1)
-                ComposeBottomBar(model: model)
+                ComposeBottomBar(model: model, preset: preset)
             }
         }
         .background(Palette.surface)
@@ -82,10 +84,14 @@ struct ComposeWindow: View {
             window?.isMovableByWindowBackground = true
         })
         .onAppear {
+            keyMonitor.preset = preset
             keyMonitor.start { key in handle(key) }
             if model.initialFocus == .to {
                 focus = .to
             }
+        }
+        .onChange(of: preset) { _, chosen in
+            keyMonitor.preset = chosen
         }
         .onDisappear {
             keyMonitor.stop()
@@ -275,6 +281,8 @@ struct ComposeTitleBar: View {
 struct ComposeBottomBar: View {
     /// The draft.
     let model: ComposeModel
+    /// The shortcut preset in use (the Send key).
+    var preset: KeymapPreset = .gmail
 
     /// Buttons, hint, actions.
     var body: some View {
@@ -311,7 +319,7 @@ struct ComposeBottomBar: View {
             RimuButton(title: "Zen", shortcut: "⌘ .", kind: .ghost) {
                 model.toggleZen()
             }
-            RimuButton(title: "Send", shortcut: "⌘ Enter", kind: .primary) {
+            RimuButton(title: "Send", shortcut: ComposeKey.sendLabel(in: preset), kind: .primary) {
                 _ = model.handle(.send)
             }
             .disabled(model.phase != .editing)
@@ -344,6 +352,8 @@ struct ComposeBottomBar: View {
 struct ZenComposeView: View {
     /// The draft.
     let model: ComposeModel
+    /// The shortcut preset in use (the Send key).
+    var preset: KeymapPreset = .gmail
     /// Told whether a file drag is over the text (the window shows the drop highlight).
     var onFileDragChange: (@MainActor (Bool) -> Void)?
 
@@ -383,7 +393,7 @@ struct ZenComposeView: View {
         HStack(spacing: 16) {
             Text(recipients)
             Text(model.wordCount == 1 ? "1 word" : "\(model.wordCount) words")
-            hint("⌘ Enter", "send")
+            hint(ComposeKey.sendLabel(in: preset), "send")
             hint("⌘ .", "leave Zen")
             hint("⌘ P", "preview")
         }
@@ -439,7 +449,7 @@ public struct ComposeRoot: View {
     /// The compose window or an empty view that closes itself.
     public var body: some View {
         if let id, let app = launcher.model, let model = app.compose.model(for: id) {
-            ComposeWindow(model: model, center: app.compose)
+            ComposeWindow(model: model, center: app.compose, preset: app.keymap.preset)
                 .tint(Palette.accent)
         } else {
             Color.clear

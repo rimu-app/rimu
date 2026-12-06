@@ -43,14 +43,15 @@ struct BulkActionsRow: View {
 
     /// The buttons.
     var body: some View {
-        HStack(spacing: 8) {
-            button(.archive, "Archive", "e", .archive)
-            button(.trash, "Delete", "#", .trash)
-            button(.folder, "Move", "v", .move)
+        let preset: KeymapPreset = model.keymap.preset
+        return HStack(spacing: 8) {
+            button(.archive, "Archive", MailCommand.archive.keycap(in: preset), .archive)
+            button(.trash, "Delete", MailCommand.trash.keycap(in: preset), .trash)
+            button(.folder, "Move", MailCommand.move.keycap(in: preset), .move)
                 .opacity(state.moveEnabled ? 1 : 0.4)
                 .disabled(!state.moveEnabled)
-            button(.mail, state.markTitle, state.markKey, state.allRead ? .markUnread : .markRead)
-            button(.star, state.starTitle, "s", .toggleStar)
+            button(.mail, state.markTitle, state.markKey(in: preset), state.allRead ? .markUnread : .markRead)
+            button(.star, state.starTitle, MailCommand.toggleStar.keycap(in: preset), .toggleStar)
         }
     }
 

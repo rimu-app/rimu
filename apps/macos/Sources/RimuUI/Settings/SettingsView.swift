@@ -98,7 +98,7 @@ public struct SettingsView: View {
         case .rules:
             RulesPane(model: model, rules: model.rules)
         case .shortcuts:
-            ShortcutsPane()
+            ShortcutsPane(model: model)
         case .appearance:
             AppearancePane(model: model)
         case .notifications:

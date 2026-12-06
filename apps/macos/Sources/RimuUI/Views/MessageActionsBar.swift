@@ -38,9 +38,10 @@ struct MessageActionsBar: View {
     private func button(_ command: MailCommand, title: String, icon: Icon, color: Color = Palette.textSecondary)
         -> some View
     {
+        let key: String = command.shortcutLabel(in: model.keymap.preset)
         let tooltip: String = row.mailboxId == nil
             ? AppModel.noMailboxForActions
-            : "\(title) (\(command.shortcutLabel))"
+            : (key.isEmpty ? title : "\(title) (\(key))")
         return IconButton(icon: icon, title: title, tooltip: tooltip, color: color) {
             Task { await model.perform(command) }
         }

@@ -31,7 +31,19 @@ public enum QuickReplyMode: CaseIterable, Sendable {
         }
     }
 
-    /// The mode's key in the main window, shown as its keycap in the mode menu.
+    /// The mode's key in the main window in a preset, shown as its keycap in the mode menu.
+    ///
+    /// - Parameter preset: The preset in use.
+    /// - Returns: The key cap text.
+    public func key(in preset: KeymapPreset) -> String {
+        switch self {
+        case .reply: return MailCommand.reply.keycap(in: preset)
+        case .replyAll: return MailCommand.replyAll.keycap(in: preset)
+        case .forward: return MailCommand.forward.keycap(in: preset)
+        }
+    }
+
+    /// The mode's key in the main window with the Gmail keys.
     public var key: String {
         switch self {
         case .reply:

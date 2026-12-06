@@ -49,6 +49,7 @@ struct MessageWindow: View {
             // Cmd+W closes the window and Cmd+1…9 do nothing here: both are left to AppKit.
             tabKey: { _ in false },
             threadKey: { _ in false },
+            preset: { [model] in model.keymap.preset },
             quickReplyOwnsTyping: { [model] in model.quickReplyOwnsTyping },
             quickReplyKey: { [model] key in model.handleQuickReplyKey(key) }
         ))

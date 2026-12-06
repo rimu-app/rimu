@@ -8,6 +8,9 @@ struct RimuApp: App {
     @NSApplicationDelegateAdaptor(RimuAppDelegate.self) private var appDelegate: RimuAppDelegate
     /// Opens the core and owns the window model.
     @State private var launcher: AppLauncher = AppLauncher()
+    /// The stored shortcut preset (`KeymapSettings`), read here so the menus
+    /// carry its keys from launch and are rebuilt when it changes.
+    @AppStorage(KeymapSettings.presetKey) private var presetName: String = KeymapPreset.gmail.rawValue
 
     /// Bring the settings over from the app's former name before any window
     /// is made, so window positions are restored on the first launch too.
@@ -24,7 +27,7 @@ struct RimuApp: App {
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1440, height: 900)
         .commands {
-            RimuCommands(launcher: launcher)
+            RimuCommands(launcher: launcher, preset: KeymapPreset(rawValue: presetName) ?? .gmail)
         }
         Window("Add Account", id: OnboardingWindow.sceneID) {
             OnboardingWindow(launcher: launcher)

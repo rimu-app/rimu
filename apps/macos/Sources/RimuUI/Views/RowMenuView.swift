@@ -82,7 +82,7 @@ struct RowMenuView: View {
                     .foregroundStyle(Palette.textPrimary)
                     .lineLimit(1)
                     .frame(maxWidth: .infinity, minHeight: 18, alignment: .leading)
-                if let key = item.key {
+                if let key = item.key(in: model.keymap.preset) {
                     Keycap(text: key)
                 }
             }

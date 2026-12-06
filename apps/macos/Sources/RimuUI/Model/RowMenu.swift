@@ -57,7 +57,43 @@ public enum RowMenuItem: CaseIterable, Equatable, Hashable, Sendable {
         }
     }
 
-    /// The keycap at the row's right end, for items that have a key.
+    /// The keycap at the row's right end in a preset, for items that have a key there.
+    ///
+    /// - Parameter preset: The preset in use.
+    /// - Returns: The key cap text, or `nil`.
+    public func key(in preset: KeymapPreset) -> String? {
+        switch preset {
+        case .gmail:
+            return key
+        case .appleMail, .outlook:
+            break
+        }
+        let label: String
+        switch self {
+        case .reply: label = MailCommand.reply.shortcutLabel(in: preset)
+        case .replyAll: label = MailCommand.replyAll.shortcutLabel(in: preset)
+        case .forward: label = MailCommand.forward.shortcutLabel(in: preset)
+        case .openInNewTab: label = MailCommand.openInNewTab.shortcutLabel(in: preset)
+        case .openInWindow: label = MailCommand.openInNewWindow.shortcutLabel(in: preset)
+        case .markRead:
+            // Apple Mail has one key that toggles; Outlook has one for each.
+            let toggle: String = MailCommand.toggleRead.shortcutLabel(in: preset)
+            label = toggle.isEmpty ? MailCommand.markRead.shortcutLabel(in: preset) : toggle
+        case .markUnread:
+            let toggle: String = MailCommand.toggleRead.shortcutLabel(in: preset)
+            label = toggle.isEmpty ? MailCommand.markUnread.shortcutLabel(in: preset) : toggle
+        case .star, .unstar: label = MailCommand.toggleStar.shortcutLabel(in: preset)
+        case .archive: label = MailCommand.archive.shortcutLabel(in: preset)
+        case .trash: label = MailCommand.trash.shortcutLabel(in: preset)
+        case .move: label = MailCommand.move.shortcutLabel(in: preset)
+        case .label: label = MailCommand.label.shortcutLabel(in: preset)
+        case .print: return key
+        case .cancelSend: return nil
+        }
+        return label.isEmpty ? nil : label
+    }
+
+    /// The keycap at the row's right end with the Gmail keys, for items that have a key.
     public var key: String? {
         switch self {
         case .reply: return "R"

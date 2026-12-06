@@ -72,8 +72,8 @@ extension AppModel {
                 await cancelOutgoing(id)
             }
             return true
-        case .archive, .toggleStar, .markUnread, .markRead, .reply, .replyAll, .forward, .nextInThread,
-            .previousInThread, .lastInThread, .firstInThread, .openInNewTab, .openConversation, .toggleSelection, .extendSelectionDown, .extendSelectionUp,
+        case .archive, .toggleStar, .markUnread, .markRead, .toggleRead, .reply, .replyAll, .forward, .nextInThread,
+            .previousInThread, .lastInThread, .firstInThread, .openInNewTab, .openInNewWindow, .openConversation, .toggleSelection, .extendSelectionDown, .extendSelectionUp,
             .selectAll, .move, .label, .print, .printConversation:
             return true
         case .focusSearch, .clearSearch, .undo, .sync, .compose, .openCommandPalette, .addAccount, .closeTab, .goToInbox,

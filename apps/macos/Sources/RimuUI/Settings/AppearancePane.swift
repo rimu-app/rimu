@@ -60,10 +60,7 @@ struct AppearancePane: View {
     }
 }
 
-/// The Mode segmented control: 30 high, padding 2, segments 2 apart,
-/// radius 8, bg/inset; segments 26 high, padding 4/14, radius 6; the
-/// selected one bg/surface with Body Medium text/primary, the others Body
-/// text/secondary (text/primary under the pointer, on bg/hover while pressed).
+/// The Mode segmented control (see `SegmentPicker`).
 struct ModePicker: View {
     /// The selected Mode.
     let selection: AppearanceMode
@@ -72,13 +69,34 @@ struct ModePicker: View {
 
     /// The segments.
     var body: some View {
+        SegmentPicker(options: AppearanceMode.allCases, selection: selection, title: \.title, onSelect: onSelect)
+    }
+}
+
+/// A segmented control (Appearance "Mode", Shortcuts "Preset"): 30 high,
+/// padding 2, segments 2 apart, radius 8, bg/inset; segments 26 high,
+/// padding 4/14, radius 6; the selected one bg/surface with Body Medium
+/// text/primary, the others Body text/secondary (text/primary under the
+/// pointer, on bg/hover while pressed).
+struct SegmentPicker<Option: Hashable>: View {
+    /// The choices, in order.
+    let options: [Option]
+    /// The selected choice.
+    let selection: Option
+    /// A choice's label.
+    let title: (Option) -> String
+    /// Called with the chosen choice.
+    let onSelect: (Option) -> Void
+
+    /// The segments.
+    var body: some View {
         HStack(spacing: 2) {
-            ForEach(AppearanceMode.allCases, id: \.self) { mode in
-                let selected: Bool = mode == selection
+            ForEach(options, id: \.self) { option in
+                let selected: Bool = option == selection
                 Button {
-                    onSelect(mode)
+                    onSelect(option)
                 } label: {
-                    Text(mode.title)
+                    Text(title(option))
                         .font(selected ? Typography.bodyMedium : Typography.body)
                 }
                 .buttonStyle(ModeSegmentStyle(isSelected: selected))

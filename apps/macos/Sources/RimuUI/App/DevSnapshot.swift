@@ -12,6 +12,9 @@ import WebKit
 /// `RIMU_SNAPSHOT_APPEARANCE=dark` (or `light`) forces the appearance first,
 /// so both modes can be photographed. In the keys, `↓`, `↑`, `→` and `←`
 /// type the arrow keys and `⌘` holds Command for the next key (`⌘2`, `⌘w`).
+/// `RIMU_SNAPSHOT_KEYMAP=appleMail` (or `outlook`, `gmail`) switches the
+/// shortcut preset for the pictures and puts the stored one back after them.
+/// Every run also writes `5-menu-keys.txt`: the menu bar's key equivalents.
 /// `RIMU_SNAPSHOT_SETTINGS=accounts` (or `shortcuts`, `appearance`,
 /// `notifications`) opens Settings on that pane before the keys, so it is
 /// saved with the other windows; `RIMU_SNAPSHOT_REMOVE_DIALOG=1` then opens
@@ -139,6 +142,7 @@ public enum DevSnapshot {
         NSApp.appearance = appearance(named: environment["RIMU_SNAPSHOT_APPEARANCE"])
         Task { @MainActor in
             try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            var restoreKeymap: (@MainActor () -> Void)?
             if let logos = environment["RIMU_SNAPSHOT_LOGOS"] {
                 await LogoSnapshotSample.seed(from: logos)
             }
@@ -161,6 +165,12 @@ public enum DevSnapshot {
             if let model, let addresses = environment["RIMU_SNAPSHOT_ADDRESSES"] {
                 SenderAddressSnapshotSample.showAddresses(
                     in: model, dialog: addresses.hasPrefix("dialog"), empty: addresses == "dialog-empty")
+            }
+            if let model, let preset = environment["RIMU_SNAPSHOT_KEYMAP"].flatMap(KeymapPreset.init(rawValue:)) {
+                // In memory only: the stored preference is put back after the pictures.
+                let stored: KeymapPreset = model.keymap.preset
+                model.keymap.preset = preset
+                restoreKeymap = { model.keymap.preset = stored }
             }
             if let name = environment["RIMU_SNAPSHOT_SETTINGS"], let pane = SettingsPane(snapshotName: name) {
                 model?.settings.select(pane)
@@ -279,6 +289,8 @@ public enum DevSnapshot {
             await saveWebView(to: directory.appendingPathComponent("3-message-body.png"))
             await saveOtherWebViews(to: directory)
             saveOtherWindows(to: directory)
+            try? menuKeys().write(to: directory.appendingPathComponent("5-menu-keys.txt"), atomically: true, encoding: .utf8)
+            restoreKeymap?()
             // Quit from the run loop, not from inside this task: the delegate saves
             // drafts asynchronously before quitting, and those main-actor jobs cannot
             // run while a main-actor task is blocked inside `terminate`.
@@ -287,6 +299,31 @@ public enum DevSnapshot {
                 MainActor.assumeIsolated { NSApp.terminate(nil) }
             }
         }
+    }
+
+    /// The menu bar's items that have a key equivalent, one per line
+    /// ("Message > Reply\t⌘R"), so a snapshot run shows which keys the menus carry.
+    ///
+    /// - Returns: The lines, in menu order.
+    static func menuKeys() -> String {
+        /// Collect the lines of a menu and its submenus.
+        func lines(of menu: NSMenu, path: String) -> [String] {
+            // What AppKit does before it looks for a key equivalent or opens the menu.
+            menu.update()
+            return menu.items.flatMap { item -> [String] in
+                let here: String = path.isEmpty ? item.title : "\(path) > \(item.title)"
+                var found: [String] = []
+                if !item.keyEquivalent.isEmpty {
+                    let chord: KeyChord? = KeyChord(characters: item.keyEquivalent, flags: item.keyEquivalentModifierMask)
+                    found.append("\(here)\t\(chord?.label ?? item.keyEquivalent)")
+                }
+                if let submenu = item.submenu {
+                    found.append(contentsOf: lines(of: submenu, path: here))
+                }
+                return found
+            }
+        }
+        return NSApp.mainMenu.map { lines(of: $0, path: "").joined(separator: "\n") } ?? ""
     }
 
     /// Show the Figma sample labels under an account (in memory only).

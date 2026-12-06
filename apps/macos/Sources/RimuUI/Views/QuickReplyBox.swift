@@ -177,7 +177,7 @@ struct QuickReplyActionsRow: View {
             RimuButton(title: "Full editor", shortcut: "⌘ O", kind: .ghost) {
                 model.openQuickReplyInFullEditor()
             }
-            RimuButton(title: "Send", shortcut: "⌘ Enter", kind: .primary) {
+            RimuButton(title: "Send", shortcut: ComposeKey.sendLabel(in: model.keymap.preset), kind: .primary) {
                 Task { await model.sendQuickReply() }
             }
         }
