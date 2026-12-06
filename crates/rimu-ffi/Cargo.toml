@@ -29,3 +29,5 @@ uniffi = { version = "0.33", features = ["cli"] }
 
 [dev-dependencies]
 tempfile.workspace = true
+# Hashes of the small test model in the search model tests.
+blake3.workspace = true

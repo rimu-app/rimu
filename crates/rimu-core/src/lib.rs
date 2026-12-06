@@ -19,7 +19,7 @@ mod system_search;
 mod trackers;
 
 use std::path::Path;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Mutex;
 use std::time::Instant;
 
@@ -148,6 +148,9 @@ struct SemanticIndex {
     /// Searches running or waiting right now; background embedding stops
     /// between messages while this is not zero.
     searches: AtomicUsize,
+    /// Whether semantic search is in use. While false nothing is embedded
+    /// and searches match by words only; the vectors are kept.
+    active: AtomicBool,
 }
 
 /// Counts a search in [`SemanticIndex::searches`] for as long as it lives.
@@ -222,8 +225,44 @@ impl Core {
         let mut core = Self::open(dir)?;
         let vectors = VectorStore::open(&dir.join(VECTORS_DIR), embedder.model_id(), embedder.dim())
             .map_err(CoreError::Search)?;
-        core.semantic = Some(SemanticIndex { embedder, vectors: Mutex::new(vectors), searches: AtomicUsize::new(0) });
+        core.semantic = Some(SemanticIndex {
+            embedder,
+            vectors: Mutex::new(vectors),
+            searches: AtomicUsize::new(0),
+            active: AtomicBool::new(true),
+        });
         Ok(core)
+    }
+
+    /// Switch semantic search off or on while the core is open.
+    ///
+    /// Input: whether to use it. Off, [`Core::embed_step`] does nothing and
+    /// searches match by words only, so the embedding model is never
+    /// loaded; vectors already made are kept and used again when it is
+    /// switched back on. Returns whether semantic search is on afterwards:
+    /// always false for a core opened without an embedder.
+    pub fn set_semantic_active(&self, active: bool) -> bool {
+        match &self.semantic {
+            Some(semantic) => {
+                semantic.active.store(active, Ordering::SeqCst);
+                active
+            }
+            None => false,
+        }
+    }
+
+    /// Whether semantic search is in use.
+    ///
+    /// Returns true when the core has an embedder and it is switched on.
+    pub fn semantic_active(&self) -> bool {
+        self.active_semantic().is_some()
+    }
+
+    /// The semantic index, when it is switched on.
+    ///
+    /// Returns `None` for a core without an embedder or with it switched off.
+    fn active_semantic(&self) -> Option<&SemanticIndex> {
+        self.semantic.as_ref().filter(|semantic| semantic.active.load(Ordering::SeqCst))
     }
 
     /// Embed indexed messages that have no vectors yet, newest first.
@@ -256,7 +295,7 @@ impl Core {
     /// stops after the message it is on). Returns what was embedded and what
     /// is left; all zeros when semantic search is off.
     pub fn embed_step(&self, max_messages: usize) -> Result<EmbedStep> {
-        let Some(semantic) = &self.semantic else { return Ok(EmbedStep::default()) };
+        let Some(semantic) = self.active_semantic() else { return Ok(EmbedStep::default()) };
         let search_waiting = || semantic.searches.load(Ordering::SeqCst) > 0;
         embed_step(&self.index, semantic.embedder.as_ref(), &semantic.vectors, max_messages, &search_waiting)
             .map_err(CoreError::Search)
@@ -391,9 +430,9 @@ impl Core {
         let parsed = parse_query_at(query, clock);
         let allow = filters::allow_list(&self.store, &parsed.state_filters)?;
         // Announce the search first, so background embedding gets out of the way.
-        let _in_flight = self.semantic.as_ref().map(|s| SearchInFlight::begin(&s.searches));
-        let vectors =
-            self.semantic.as_ref().map(|s| (s, s.vectors.lock().unwrap_or_else(|poisoned| poisoned.into_inner())));
+        let active = self.active_semantic();
+        let _in_flight = active.map(|s| SearchInFlight::begin(&s.searches));
+        let vectors = active.map(|s| (s, s.vectors.lock().unwrap_or_else(|poisoned| poisoned.into_inner())));
         let semantic = vectors.as_ref().map(|(s, guard)| (s.embedder.as_ref(), &**guard));
         let options = SearchOptions { sort, limit, offset, ..SearchOptions::default() };
         let results = self.index.search_with(&parsed, allow.as_ref(), semantic, &options).map_err(CoreError::Search)?;

@@ -7,6 +7,7 @@
 mod error;
 mod logos;
 mod rules;
+mod search_model;
 mod system_search;
 mod trackers;
 mod types;
@@ -259,15 +260,23 @@ pub struct Rimu {
     logos: logos::SenderLogos,
     /// Checks of the downloaded tracker list.
     trackers: trackers::TrackerRefresher,
+    /// Held while the search model downloads, so only one download runs.
+    model_download: Mutex<()>,
+    /// Set to stop the running search model download.
+    model_download_stop: std::sync::atomic::AtomicBool,
 }
 
 #[uniffi::export]
 impl Rimu {
     /// Open the core in a data directory, creating it as needed.
     ///
-    /// Inputs: the directory and whether to load the embedding model for
-    /// semantic search (slower to open; downloads the model on first use).
-    /// Returns the core or a storage error.
+    /// Inputs: the directory and whether the core should be able to search
+    /// by meaning. With `semantic` the vector store is opened and search by
+    /// meaning starts switched on only when the embedding model is already
+    /// complete on disk; the model is loaded when text is first embedded
+    /// and never downloaded here (see [`Rimu::download_search_model`] and
+    /// [`Rimu::set_search_by_meaning`]). Without it, search by meaning
+    /// cannot be switched on later. Returns the core or a storage error.
     #[uniffi::constructor]
     pub fn open(data_dir: String, semantic: bool) -> Result<Arc<Self>> {
         let dir = Path::new(&data_dir);
@@ -275,7 +284,9 @@ impl Rimu {
             // The model is loaded when text is first embedded: by a search
             // once the mailbox has vectors, or by background embedding.
             let embedder = FastEmbedder::lazy(&dir.join(MODELS_DIR), embedding_options());
-            Core::open_with_embedder(dir, Box::new(embedder))?
+            let core = Core::open_with_embedder(dir, Box::new(embedder))?;
+            core.set_semantic_active(rimu_embed::E5_SMALL.is_ready(&search_model::models_dir(dir)));
+            core
         } else {
             Core::open(dir)?
         };
@@ -296,6 +307,8 @@ impl Rimu {
             runtime,
             logos: logos::sender_logos(),
             trackers: trackers::tracker_refresher(),
+            model_download: Mutex::new(()),
+            model_download_stop: std::sync::atomic::AtomicBool::new(false),
         }))
     }
 

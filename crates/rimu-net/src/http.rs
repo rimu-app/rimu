@@ -23,7 +23,7 @@ use url::{Host, Url};
 /// Time allowed for one request, connecting and reading included.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
 /// The user agent sent: generic, naming neither the app nor its version.
-const USER_AGENT: &str = "Mozilla/5.0 (compatible)";
+pub(crate) const USER_AGENT: &str = "Mozilla/5.0 (compatible)";
 
 /// One GET to make.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -175,7 +175,7 @@ impl HttpGet for UreqHttp {
 /// credentials, with a host name whose every resolved address is public.
 /// Returns `Ok(())`, [`HttpError::Refused`], or [`HttpError::Network`] when
 /// the name does not resolve.
-fn check_destination(url: &str) -> Result<(), HttpError> {
+pub(crate) fn check_destination(url: &str) -> Result<(), HttpError> {
     let parsed = Url::parse(url).map_err(|e| HttpError::Refused(format!("{url}: {e}")))?;
     let host = check_url_shape(&parsed)?;
     let addresses = (host.as_str(), 443).to_socket_addrs().map_err(|e| HttpError::Network(format!("{host}: {e}")))?;

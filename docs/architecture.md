@@ -32,7 +32,7 @@ rimu-core       facade: commands, queries, change events, wiring
    |-- rimu-render   HTML sanitizer, content policy, Markdown to HTML
    |-- rimu-logo     sender avatars: BIMI and favicon lookup, cached
    |-- rimu-trackers daily refresh of the known-tracker list
-   |-- rimu-net      one-hop HTTPS GET with destination checks (logos, tracker list)
+   |-- rimu-net      one-hop HTTPS GET with destination checks (logos, tracker list, search model)
 rimu-model      plain shared types, no I/O
 rimu-cli        headless `rimu` binary: add account, sync, search (dev tool)
 ```
@@ -53,7 +53,7 @@ The UI never opens a socket, the database, or a message file. It calls
 | Metadata DB | `rusqlite` 0.43, bundled SQLite, WAL | Synchronous SQLite on one writer thread plus a few readers is the fastest and simplest fit for a local app. Migrations are numbered SQL files applied by `PRAGMA user_version` (own code, ~50 lines). | `sqlx` (async overhead, compile-time DB), ORMs, migration frameworks |
 | Raw messages | Own content-addressed files | `messages/ab/cd/<blake3>.eml.zst`: the raw message compressed with zstd level 3 (measured 1.7x on a real mailbox, about 1 GB/s to read), named by the hash of the raw bytes, written to a temp file and renamed. Plain `.eml` files from before compression are still read and are converted in the background at launch. A message in several folders is stored once. | Maildir (no dedup, flag-in-filename renames), blobs in SQLite (bloats the DB) |
 | Keyword search | `tantivy` 0.27 + `rust-stemmers` | Ported from the earlier search tool: typo, prefix and stem expansion, operators, snippets. | SQLite FTS5: no typo tolerance, weaker ranking |
-| Semantic search | `fastembed` 7 (ONNX Runtime) with multilingual-e5-small, behind the `Embedder` trait | Ported from the earlier search tool. Runs locally, covers English and Russian, 384 dims. It is the heaviest dependency, so it is isolated in `rimu-embed` and can be compiled out. | candle (slower on CPU today), Apple NLEmbedding (macOS only, vectors would differ per platform) |
+| Semantic search | `fastembed` 7 (ONNX Runtime) with multilingual-e5-small, behind the `Embedder` trait | Ported from the earlier search tool. Runs locally, covers English and Russian, 384 dims. The app downloads the model itself, pinned and verified, only after the user turned search by meaning on (see "Search model"). It is the heaviest dependency, so it is isolated in `rimu-embed` and can be compiled out. | candle (slower on CPU today), Apple NLEmbedding (macOS only, vectors would differ per platform) |
 | Vector store | Own int8 append-only log, brute-force scan (ported) | 1M messages is about 390 MB in RAM and scans in tens of milliseconds. Crash-safe, no index to rebuild. | `usearch` / HNSW, `sqlite-vec`: add when measurements ask for it |
 | Ranking | Reciprocal-rank fusion of keyword and semantic lists (ported) | Needs no score calibration. | Learned rankers |
 | Attachment text | `zip`, `quick-xml`, `pdf-extract` (ported `ts-extract`) | Small, pure Rust, panic-isolated. | Tika, Pandoc |
@@ -714,6 +714,44 @@ snapshots).
   caches nothing. Rows are not purged when an account is removed (they
   describe domains, not mail) and their bytes are left out of
   `storageStats`.
+
+## Search model
+
+Search by meaning needs an embedding model, multilingual-e5-small, 487 MB
+in five files (the ONNX model and its tokenizer files). It is not bundled
+and never fetched unless the user asked for search by meaning.
+
+- What and where from (`crates/rimu-embed/src/model_files.rs`, `E5_SMALL`):
+  the files of `intfloat/multilingual-e5-small` on the Hugging Face Hub at
+  one pinned commit, `https://huggingface.co/intfloat/multilingual-e5-small/resolve/<commit>/<file>`.
+  An address that names a commit always serves the same bytes; each file
+  also has its size and BLAKE3 hash in the code. To move to another commit,
+  change the commit, sizes and hashes together.
+- Download (`crates/rimu-embed/src/download.rs`, `download_model`): file by
+  file into `<models>/<repo>/downloads/<file>.part`, continued with HTTP
+  `Range` from the bytes already there, three tries per file. A complete
+  part is hashed and only then moved to `snapshots/<commit>/<file>`; a part
+  with the wrong content is deleted. `refs/main` (the commit's name) is
+  written last, so the model counts as ready (`ModelSpec::is_ready`) only
+  when every file is in place. That is the cache layout of `hf-hub`, which
+  `fastembed` loads through, so a ready model is loaded with no network at
+  all; a cache filled by an older build (fastembed's own download) is ready
+  too.
+- Network (`rimu-net`, `UreqDownload`): the same rules as the other GETs
+  (`https:` only, public hosts only, a generic user agent, no cookies, no
+  credentials, no proxy), streamed to disk instead of held in memory. One
+  hop per call; `download_model` follows up to four redirects itself, to
+  `https:` only (the Hub answers with a redirect to its own cache or CDN).
+  Nothing about the user or their mail is sent.
+- Switch (`Core::set_semantic_active`, `Rimu::set_search_by_meaning`): a
+  core opened with an embedder can have semantic search switched off and on
+  while open. Off, nothing is embedded and searches match by words only;
+  the vectors stay. The bridge switches it on only while the model is ready,
+  so the lazy embedder never falls back to fastembed's own, unpinned
+  download. The app opens the core able to search by meaning and decides by
+  the user's choice (see the app's README, "Search by meaning").
+- The CLI's `--semantic` still lets fastembed download the model on first
+  use (the same repository, its latest commit).
 
 ## Bridge
 

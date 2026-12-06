@@ -22,12 +22,12 @@ in the core during sync and are set up in the app's Settings (see
 | `rimu-mime` | Raw mail to `ParsedMessage` (`mail-parser`) | working |
 | `rimu-store` | SQLite metadata, raw message files, threading, mail rules | working |
 | `rimu-extract` | Attachment text: PDF, OOXML, ODF, RTF, HTML | working |
-| `rimu-embed` | Embedding model and vector store | working |
+| `rimu-embed` | Embedding model, its pinned download, and vector store | working |
 | `rimu-search` | Tantivy index, query language, hybrid ranking | working |
 | `rimu-render` | HTML sanitizer, content policy, Markdown to HTML | working |
 | `rimu-sync` | IMAP sync, IDLE push for the inbox, replay of queued actions (flags, moves, Gmail labels), creating folders, SMTP sending from the outbox; OAuth to come | started |
 | `rimu-logo` | Sender avatars: company logos from BIMI DNS records and favicons, cached in the store | working |
-| `rimu-net` | The one-hop HTTPS GET with destination checks used by `rimu-logo` and `rimu-trackers` | working |
+| `rimu-net` | The one-hop HTTPS GET with destination checks used by `rimu-logo` and `rimu-trackers`, and the streamed one that downloads the search model | working |
 | `rimu-trackers` | Daily refresh of the known-tracker list: download, validate, store, swap in | working (no URL yet) |
 | `rimu-core` | Facade: ingest, index, keyword and semantic search, actions, sending, mail rules | working |
 | `rimu-cli` | Headless `rimu` binary: accounts, sync, search | working |
@@ -47,8 +47,9 @@ cargo clippy --workspace --all-targets -- -D warnings
 ```
 
 The first build downloads ONNX Runtime for `rimu-embed`. The embedding model
-itself (multilingual-e5-small, about 470 MB) is downloaded on first use, not
-by the tests.
+itself (multilingual-e5-small, 487 MB) is not downloaded by the build or the
+tests: the app fetches it once you turn search by meaning on, the CLI the
+first time it runs with `--semantic`.
 
 ## Trying it on real mail
 
@@ -110,10 +111,12 @@ Where the keychain cannot prompt (a remote shell), add `--password-file` to
 
 Semantic search is off by default in the CLI. `--semantic` (or
 `RIMU_SEMANTIC=1`) switches it on; the first use downloads the embedding
-model, about 470 MB, into the data directory. `rimu --semantic embed` then
+model, 487 MB, into the data directory. `rimu --semantic embed` then
 embeds the mail already indexed, newest first, and searches run with
-`--semantic` mix in matches by meaning. The macOS app does the same on its
-own in the background (see its
+`--semantic` mix in matches by meaning. The macOS app asks once, after the
+first account is added, whether to turn search by meaning on (Settings ›
+General has the switch); if you agree it downloads the model in the
+background and then indexes mail on its own (see its
 [README](apps/macos/README.md#search-by-meaning)).
 
 By relevance, every message that matches the words (typo-corrected words
@@ -176,6 +179,18 @@ then an HTTPS request for the logo it names or for
 or anything about you; your own addresses are never looked up. Turning the
 switch off stops all lookups. Details in
 [architecture](docs/architecture.md#sender-logos).
+
+## Search by meaning and privacy
+
+Search by meaning is off until you turn it on: on the step shown after the
+first account is added, or in Settings › General. Turning it on downloads
+the embedding model once, 487 MB, from the Hugging Face Hub
+(`huggingface.co/intfloat/multilingual-e5-small`, pinned to one commit;
+every file is checked against a known hash). The requests carry a generic
+user agent and nothing about you or your mail. The model then runs on your
+Mac: no message text is sent anywhere. Turning it off stops indexing and
+the download; the model and what was indexed stay on disk. Details in
+[architecture](docs/architecture.md#search-model).
 
 ## Themes
 

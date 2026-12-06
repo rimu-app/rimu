@@ -274,6 +274,42 @@ fn embedding_steps_report_what_is_left() {
     assert_eq!(plain.embed_step(2).unwrap(), rimu_core::EmbedStep { embedded: 0, remaining: 0, indexed: 0 });
 }
 
+/// Semantic search can be switched off and on while the core is open: off,
+/// nothing is embedded and searches match by words only; vectors are kept.
+#[test]
+fn semantic_search_switches_off_and_on() {
+    use rimu_embed::{Embedder, HashEmbedder};
+    let dir = tempfile::tempdir().unwrap();
+    let embedder: Box<dyn Embedder> = Box::new(HashEmbedder::new(64));
+    let core = Core::open_with_embedder(dir.path(), embedder).unwrap();
+    assert!(core.semantic_active(), "on after opening with an embedder");
+    let account = core.store().add_account("me@example.com", "Me").unwrap();
+    let inbox = core.store().upsert_mailbox(account, "INBOX", Some(MailboxRole::Inbox)).unwrap();
+    let body = "your itinerary for the flight to Oslo departs at noon";
+    core.ingest(&at(inbox, 1, Flags::default()), &raw("1@x", "a@x.io", "Trip", body)).unwrap();
+    while core.index_pending(10).unwrap() > 0 {}
+    let query = "itinerary flight Oslo noon departs zzzunknownword";
+
+    assert!(!core.set_semantic_active(false));
+    assert!(!core.semantic_active());
+    assert_eq!(core.embed_step(5).unwrap(), rimu_core::EmbedStep::default(), "nothing is embedded while off");
+    assert!(subjects(&core, query).is_empty());
+
+    assert!(core.set_semantic_active(true));
+    assert_eq!(core.embed_step(5).unwrap().embedded, 1);
+    assert_eq!(subjects(&core, query), vec!["Trip".to_string()]);
+
+    assert!(!core.set_semantic_active(false));
+    assert!(subjects(&core, query).is_empty(), "words only while off");
+    assert!(core.set_semantic_active(true));
+    assert_eq!(subjects(&core, query), vec!["Trip".to_string()], "the vectors were kept");
+
+    drop(core);
+    let plain = Core::open(dir.path()).unwrap();
+    assert!(!plain.semantic_active());
+    assert!(!plain.set_semantic_active(true), "a core opened without a model cannot switch it on");
+}
+
 #[test]
 fn messages_render_as_safe_documents() {
     let (_dir, core, inbox, ..) = fixture();
