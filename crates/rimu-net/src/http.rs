@@ -10,14 +10,21 @@
 //! any of its addresses is not public (loopback, private, link-local and so
 //! on; see [`is_public`]), so a hostile record cannot point the app at the
 //! local network. Only `https:` URLs on the default port with a host name
-//! (not an IP literal) are allowed. Known gap: `ureq` resolves the name again
-//! when it connects, so a DNS server that answers differently the second
-//! time (DNS rebinding) is not stopped. The exposure is a GET with no
-//! credentials whose reply is only ever used as data by the caller.
+//! (not an IP literal) are allowed. `ureq` resolves the name again when it
+//! connects; that lookup goes through [`PublicOnlyResolver`], which drops
+//! every non-public address and fails when none is left, so the address
+//! connected to is always one that passed [`is_public`], even when a DNS
+//! server answers differently the second time (DNS rebinding). TLS still
+//! verifies the certificate against the host name. The early check remains
+//! for its clearer error.
 
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, ToSocketAddrs};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, ToSocketAddrs};
 use std::time::Duration;
 
+use ureq::config::Config;
+use ureq::http::Uri;
+use ureq::unversioned::resolver::{DefaultResolver, ResolvedSocketAddrs, Resolver};
+use ureq::unversioned::transport::{DefaultConnector, NextTimeout};
 use url::{Host, Url};
 
 /// Time allowed for one request, connecting and reading included.
@@ -110,7 +117,7 @@ impl UreqHttp {
     /// seconds, reports every status as a reply, sends a generic user agent,
     /// uses no proxy and keeps no cookies.
     pub fn new() -> Self {
-        let agent: ureq::Agent = ureq::Agent::config_builder()
+        let config = ureq::Agent::config_builder()
             .https_only(true)
             .max_redirects(0)
             .timeout_global(Some(REQUEST_TIMEOUT))
@@ -118,9 +125,8 @@ impl UreqHttp {
             .user_agent(USER_AGENT)
             .proxy(None)
             .tls_config(ureq::tls::TlsConfig::builder().root_certs(ureq::tls::RootCerts::PlatformVerifier).build())
-            .build()
-            .into();
-        Self { agent }
+            .build();
+        Self { agent: public_agent(config) }
     }
 }
 
@@ -167,6 +173,58 @@ impl HttpGet for UreqHttp {
         })?;
         Ok(HttpReply { body, ..reply })
     }
+}
+
+/// Build an agent that connects only to public addresses.
+///
+/// Input: the agent's configuration. Returns an agent using ureq's default
+/// connector (TCP, then rustls verifying against the URL's host name) and
+/// [`PublicOnlyResolver`] for every lookup it makes.
+pub(crate) fn public_agent(config: Config) -> ureq::Agent {
+    ureq::Agent::with_parts(config, DefaultConnector::new(), PublicOnlyResolver::default())
+}
+
+/// The resolver `ureq` uses to connect: ureq's default lookup, keeping only
+/// public addresses.
+#[derive(Debug, Default)]
+pub(crate) struct PublicOnlyResolver {
+    /// The lookup whose answers are filtered.
+    inner: DefaultResolver,
+}
+
+impl Resolver for PublicOnlyResolver {
+    /// Resolve the URI's host and drop every non-public address.
+    ///
+    /// Inputs: the URI, the agent configuration and the time left. Returns
+    /// the public addresses, or an error when the lookup fails or yields
+    /// only non-public ones.
+    fn resolve(&self, uri: &Uri, config: &Config, timeout: NextTimeout) -> Result<ResolvedSocketAddrs, ureq::Error> {
+        let resolved = self.inner.resolve(uri, config, timeout)?;
+        keep_public(resolved.iter().copied(), self.empty()).ok_or_else(|| {
+            let host = uri.host().unwrap_or_default();
+            ureq::Error::Io(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                format!("{host} has no public address"),
+            ))
+        })
+    }
+}
+
+/// Keep the public addresses of a lookup.
+///
+/// Inputs: the resolved addresses and an empty list to fill. Returns the
+/// list holding, in order, every address that passes [`is_public`], or
+/// `None` when there is none.
+fn keep_public(
+    resolved: impl IntoIterator<Item = SocketAddr>,
+    mut kept: ResolvedSocketAddrs,
+) -> Option<ResolvedSocketAddrs> {
+    for address in resolved {
+        if is_public(address.ip()) {
+            kept.push(address);
+        }
+    }
+    (!kept.is_empty()).then_some(kept)
 }
 
 /// Refuse URLs the client must not fetch.
@@ -348,6 +406,30 @@ mod tests {
         ] {
             assert!(matches!(shape(refused), Err(HttpError::Refused(_))), "{refused}");
         }
+    }
+
+    /// Parse a socket address literal.
+    ///
+    /// Input: the text. Returns the address.
+    fn socket(text: &str) -> SocketAddr {
+        text.parse().unwrap()
+    }
+
+    #[test]
+    fn resolver_keeps_only_public_addresses() {
+        let empty = PublicOnlyResolver::default().empty();
+        let mixed = [socket("10.0.0.1:443"), socket("8.8.8.8:443"), socket("[::1]:443")];
+        let kept = keep_public(mixed, empty.clone()).expect("one public address");
+        assert_eq!(&kept[..], &[socket("8.8.8.8:443")]);
+        assert!(keep_public([socket("127.0.0.1:443"), socket("[fd00::1]:443")], empty.clone()).is_none());
+        assert!(keep_public([], empty).is_none());
+    }
+
+    #[test]
+    fn agent_connects_to_no_local_address_even_without_the_early_check() {
+        let config = ureq::Agent::config_builder().proxy(None).build();
+        let error = public_agent(config).get("https://localhost/favicon.ico").call().unwrap_err();
+        assert!(error.to_string().contains("localhost has no public address"), "{error}");
     }
 
     #[test]

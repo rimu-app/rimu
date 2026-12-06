@@ -102,14 +102,19 @@ fn tag_end(bytes: &[u8], start: usize) -> usize {
 ///
 /// Inputs: text possibly containing `&amp;`, `&#1055;`, `&#x41F;` and similar.
 /// Returns the text with known references replaced; unknown ones are kept verbatim.
+/// A reference body is at most 10 bytes, so only the next 11 bytes after each
+/// `&` are searched for the closing `;` and the time stays linear in the input.
 pub fn decode_entities(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut rest = s;
     while let Some(pos) = rest.find('&') {
         out.push_str(&rest[..pos]);
         rest = &rest[pos..];
-        let decoded =
-            rest[1..].find(';').filter(|&n| n <= 10).and_then(|n| entity_char(&rest[1..1 + n]).map(|c| (c, n + 2)));
+        let decoded = rest.as_bytes()[1..]
+            .iter()
+            .take(11)
+            .position(|&b| b == b';')
+            .and_then(|n| entity_char(&rest[1..1 + n]).map(|c| (c, n + 2)));
         match decoded {
             Some((c, used)) => {
                 out.push(c);
@@ -181,6 +186,21 @@ mod tests {
     #[test]
     fn invisible_entities_decode_to_their_characters() {
         assert_eq!(decode_entities("a&zwnj;b&zwj;&shy;&lrm;&rlm;"), "a\u{200C}b\u{200D}\u{AD}\u{200E}\u{200F}");
+    }
+
+    #[test]
+    fn many_ampersands_decode_in_linear_time() {
+        let input = "&".repeat(2 * 1024 * 1024);
+        let started = std::time::Instant::now();
+        let out = decode_entities(&input);
+        assert!(started.elapsed() < std::time::Duration::from_secs(2), "took {:?}", started.elapsed());
+        assert_eq!(out, input);
+    }
+
+    #[test]
+    fn entity_body_length_limit_is_kept() {
+        assert_eq!(decode_entities("&#000000065;"), "A");
+        assert_eq!(decode_entities("&#0000000065;"), "&#0000000065;");
     }
 
     #[test]

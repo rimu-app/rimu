@@ -249,6 +249,8 @@ struct PartSink<'a> {
     file: Option<File>,
     /// Bytes of this file on disk.
     written: u64,
+    /// The file's pinned size; no byte past it is written.
+    size: u64,
     /// Value of `written` at the last progress report.
     reported: u64,
     /// Set to stop the download.
@@ -257,6 +259,8 @@ struct PartSink<'a> {
     cancelled: bool,
     /// The write error that stopped the transfer, if any.
     failed: Option<String>,
+    /// True once the body ran past the file's size.
+    oversize: bool,
     /// Given the bytes of this file on disk.
     progress: &'a mut dyn FnMut(u64),
 }
@@ -291,10 +295,17 @@ impl FetchSink for PartSink<'_> {
     }
 
     /// Append a chunk, report progress, stop when asked to.
+    ///
+    /// A chunk that would take the file past its pinned size is not written:
+    /// the transfer stops with an error and the sink notes the overrun.
     fn write(&mut self, chunk: &[u8]) -> std::io::Result<()> {
         if self.cancel.load(Ordering::SeqCst) {
             self.cancelled = true;
             return Err(std::io::Error::other("stopped"));
+        }
+        if self.written.saturating_add(chunk.len() as u64) > self.size {
+            self.oversize = true;
+            return Err(std::io::Error::other("the reply is longer than the file"));
         }
         let Some(file) = self.file.as_mut() else {
             return Err(self.fail(std::io::Error::other("body before the reply began")));
@@ -324,7 +335,9 @@ fn is_redirect(status: u16) -> bool {
 /// fetcher, the stop flag and the per-file progress callback. Returns
 /// `Ok(())` when a reply's body was written to its end (the caller checks
 /// the size); a network error when the request failed or the range was not
-/// accepted (the part is then emptied so the next try starts over).
+/// accepted (the part is then emptied so the next try starts over); a
+/// corrupt-file error, with the part removed, when the body ran past the
+/// file's pinned size (the transfer is stopped at that point).
 fn request_file(
     spec: &ModelSpec,
     file: &ModelFile,
@@ -340,14 +353,16 @@ fn request_file(
             path: part,
             file: None,
             written: have,
+            size: file.size,
             reported: have,
             cancel,
             cancelled: false,
             failed: None,
+            oversize: false,
             progress,
         };
         let outcome = fetch.fetch(&url, have, &mut sink);
-        let PartSink { cancelled, failed, file: opened, .. } = sink;
+        let PartSink { cancelled, failed, oversize, file: opened, .. } = sink;
         if let Some(opened) = opened {
             // Flush before the caller measures the file.
             opened.sync_all().map_err(storage)?;
@@ -357,6 +372,11 @@ fn request_file(
         }
         if let Some(reason) = failed {
             return Err(ModelDownloadError::Storage(reason));
+        }
+        if oversize {
+            // More bytes than the pinned size: not the expected file.
+            std::fs::remove_file(part).map_err(storage)?;
+            return Err(ModelDownloadError::Corrupt { file: file.path.to_string() });
         }
         let reply = outcome.map_err(ModelDownloadError::Network)?;
         if matches!(reply.status, 200 | 206) {
@@ -678,6 +698,50 @@ mod tests {
         assert_eq!(result, Err(ModelDownloadError::Corrupt { file: "onnx/model.onnx".to_string() }));
         assert!(!spec.part_path(dir.path(), &spec.files[1]).exists());
         assert!(!spec.is_ready(dir.path()));
+    }
+
+    /// A body longer than the pinned size is cut off at the size and not accepted.
+    #[test]
+    fn oversized_body_is_cut_off_and_removed() {
+        let spec = spec();
+        let dir = tempfile::tempdir().unwrap();
+        let fetch = server();
+        let mut longer = BIG.to_vec();
+        longer.extend_from_slice(b"extra bytes");
+        fetch.on("https://hub.example/r/rev1/onnx/model.onnx", vec![Answer::Body(longer)]);
+        let (result, _) = run(&spec, dir.path(), &fetch, &AtomicBool::new(false));
+        assert_eq!(result, Err(ModelDownloadError::Corrupt { file: "onnx/model.onnx".to_string() }));
+        assert!(!spec.part_path(dir.path(), &spec.files[1]).exists());
+        assert!(!spec.file_path(dir.path(), &spec.files[1]).exists());
+        assert!(!spec.is_ready(dir.path()));
+    }
+
+    /// The sink refuses the chunk that would take the file past its size.
+    #[test]
+    fn sink_never_writes_past_the_size() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("f.part");
+        let cancel = AtomicBool::new(false);
+        let mut progress = |_: u64| {};
+        let mut sink = PartSink {
+            path: &path,
+            file: None,
+            written: 0,
+            size: 8,
+            reported: 0,
+            cancel: &cancel,
+            cancelled: false,
+            failed: None,
+            oversize: false,
+            progress: &mut progress,
+        };
+        sink.begin(false).unwrap();
+        sink.write(b"0123").unwrap();
+        sink.write(b"4567").unwrap();
+        assert!(sink.write(b"8").is_err());
+        assert!(sink.oversize);
+        drop(sink);
+        assert_eq!(std::fs::read(&path).unwrap(), b"01234567");
     }
 
     /// A status that is not a success is reported with the file.

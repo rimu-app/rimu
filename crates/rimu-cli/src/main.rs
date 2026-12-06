@@ -23,6 +23,17 @@ use rimu_sync::{
     connect_smtp_with, connect_tls, login_with, send_due, sync_account, sync_account_with, watch_mailbox, Credential,
     CredentialSource, ImapServer, OAuthClient, OAuthCredentials, OAuthProvider, SmtpServer, SyncProgress, SyncReport,
 };
+use tracing_subscriber::filter::{filter_fn, Directive, EnvFilter, FilterExt};
+use tracing_subscriber::fmt::MakeWriter;
+use tracing_subscriber::layer::{Layer, SubscriberExt};
+use tracing_subscriber::registry::LookupSpan;
+use tracing_subscriber::util::SubscriberInitExt;
+
+/// Crates whose debug and trace logs carry raw protocol data: IMAP commands
+/// with the `LOGIN` password and fetched message bodies (`async_imap`, which
+/// parses with `imap_proto`), and HTTP requests byte for byte, OAuth token
+/// requests included (`ureq_proto`). They log at `warn` at most.
+const WIRE_LOG_TARGETS: [&str; 3] = ["async_imap", "imap_proto", "ureq_proto"];
 
 /// Directory of downloaded embedding models inside the data directory.
 const MODELS_DIR: &str = "models";
@@ -202,12 +213,48 @@ enum AccountCommand {
     },
 }
 
+/// The log filter for a `RIMU_LOG` value.
+///
+/// Input: the value, `None` when unset. Returns the filter it describes
+/// (`warn` when unset or invalid) with [`WIRE_LOG_TARGETS`] pinned to `warn`,
+/// replacing whatever the value says for those exact targets.
+fn env_filter(spec: Option<&str>) -> EnvFilter {
+    let mut filter = EnvFilter::try_new(spec.unwrap_or("warn")).unwrap_or_else(|_| EnvFilter::new("warn"));
+    for target in WIRE_LOG_TARGETS {
+        filter = filter.add_directive(format!("{target}=warn").parse::<Directive>().expect("a valid directive"));
+    }
+    filter
+}
+
+/// Whether a log target belongs to one of the [`WIRE_LOG_TARGETS`] crates.
+///
+/// Input: the target, a module path such as `async_imap::imap_stream`.
+/// Returns true for the crate itself and any of its modules.
+fn is_wire_target(target: &str) -> bool {
+    WIRE_LOG_TARGETS
+        .iter()
+        .any(|name| target.strip_prefix(name).is_some_and(|rest| rest.is_empty() || rest.starts_with("::")))
+}
+
+/// The layer that writes logs as text.
+///
+/// Inputs: the `RIMU_LOG` value (`None` when unset) and where to write.
+/// Returns a layer filtered by [`env_filter`] and, whatever the value asks
+/// for, also by a check that drops every event and span below `warn` from
+/// the [`WIRE_LOG_TARGETS`] crates, so no directive (a more specific target,
+/// a span filter) can bring their wire logs back.
+fn log_layer<S, W>(spec: Option<&str>, writer: W) -> impl Layer<S>
+where
+    S: tracing::Subscriber + for<'span> LookupSpan<'span>,
+    W: for<'w> MakeWriter<'w> + Send + Sync + 'static,
+{
+    let quiet_wire = filter_fn(|meta| !(is_wire_target(meta.target()) && *meta.level() > tracing::Level::WARN));
+    tracing_subscriber::fmt::layer().with_writer(writer).with_filter(env_filter(spec).and(quiet_wire))
+}
+
 /// Parse arguments, run the command and report errors.
 fn main() -> anyhow::Result<()> {
-    tracing_subscriber::fmt()
-        .with_env_filter(tracing_subscriber::EnvFilter::try_from_env("RIMU_LOG").unwrap_or_else(|_| "warn".into()))
-        .with_writer(std::io::stderr)
-        .init();
+    tracing_subscriber::registry().with(log_layer(std::env::var("RIMU_LOG").ok().as_deref(), std::io::stderr)).init();
     let cli = Cli::parse();
     let dir = paths::data_dir(cli.data)?;
     let dir = dir.as_path();
@@ -439,7 +486,10 @@ async fn watch(core: &Core, data_dir: &Path, email: Option<&str>) -> anyhow::Res
     };
     let Some((host, port)) = account.imap.clone() else { bail!("no IMAP server configured") };
     let credential = credential_for(data_dir, &account, secrets::load_password(data_dir, &account.email)?)?;
-    send_outbox(core, &account, &credential).await?;
+    // Mail that cannot be sent must not keep the mailbox from being watched.
+    if let Err(e) = send_outbox(core, &account, &credential).await {
+        eprintln!("{}: could not send the waiting mail: {e:#}", account.email);
+    }
     let stream = connect_tls(&ImapServer { host, port }).await?;
     let mut session = login_with(stream, account.login_name(), &credential).await?;
     let report = sync_account(core, account.id, &mut session).await?;
@@ -478,13 +528,15 @@ async fn watch(core: &Core, data_dir: &Path, email: Option<&str>) -> anyhow::Res
 ///
 /// Inputs: the core, the data directory and the account. Returns an error
 /// when the account has no server or password, or when the connection or the
-/// sync fails.
+/// sync fails. Waiting mail that could not be sent does not stop the sync:
+/// that error is returned after the sync has finished.
 async fn sync_one(core: &Core, data_dir: &Path, account: &Account) -> anyhow::Result<()> {
     let Some((host, port)) = account.imap.clone() else { bail!("no IMAP server configured") };
     let credential = credential_for(data_dir, account, secrets::load_password(data_dir, &account.email)?)?;
     let started = Instant::now();
-    // Outgoing mail first: it is what the user is waiting for.
-    send_outbox(core, account, &credential).await?;
+    // Outgoing mail first: it is what the user is waiting for. A failure
+    // to send is reported at the end, so it does not stop the sync itself.
+    let sent = send_outbox(core, account, &credential).await;
     let stream = connect_tls(&ImapServer { host, port }).await?;
     let mut session = login_with(stream, account.login_name(), &credential).await?;
     let show = std::io::IsTerminal::is_terminal(&std::io::stderr());
@@ -516,7 +568,7 @@ async fn sync_one(core: &Core, data_dir: &Path, account: &Account) -> anyhow::Re
         report.unparseable,
         started.elapsed()
     );
-    Ok(())
+    sent.context("the sync finished, but the waiting mail could not be sent")
 }
 
 /// Embed everything that has no vectors yet, printing progress.
@@ -757,4 +809,91 @@ fn search(core: &Core, query: &str, limit: usize) -> anyhow::Result<()> {
     }
     println!("{} of {} results in {took:.1?}", page.rows.len(), page.total);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::Write;
+    use std::sync::{Arc, Mutex};
+
+    use super::*;
+
+    /// Log output kept in memory.
+    #[derive(Clone, Default)]
+    struct Captured(Arc<Mutex<Vec<u8>>>);
+
+    impl Write for Captured {
+        /// Append the bytes to the buffer.
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+
+        /// Nothing is buffered.
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// Log one wire-level and one ordinary event under the filter `spec`.
+    ///
+    /// Input: the `RIMU_LOG` value. Returns what was written.
+    fn log_with(spec: &str) -> String {
+        let captured = Captured::default();
+        let writer = captured.clone();
+        let subscriber = tracing_subscriber::registry().with(log_layer(Some(spec), move || writer.clone()));
+        tracing::subscriber::with_default(subscriber, || {
+            let span = tracing::trace_span!("sync");
+            let _entered = span.enter();
+            tracing::trace!(target: "async_imap::imap_stream", "encode: A1 LOGIN me secret");
+            tracing::debug!(target: "imap_proto", "parsed body");
+            tracing::trace!(target: "ureq_proto::client", "token=secret");
+            tracing::trace!(target: "rimu_sync", "ordinary trace");
+            tracing::warn!(target: "async_imap", "connection warning");
+        });
+        let bytes = captured.0.lock().unwrap().clone();
+        String::from_utf8(bytes).unwrap()
+    }
+
+    #[test]
+    fn wire_logs_stay_quiet_at_any_verbosity() {
+        for spec in [
+            "trace",
+            "async_imap=trace,imap_proto=trace,ureq_proto=trace",
+            "async_imap::imap_stream=trace",
+            "[sync]=trace",
+        ] {
+            let out = log_with(spec);
+            assert!(!out.contains("secret"), "{spec}: {out}");
+            assert!(!out.contains("parsed body"), "{spec}: {out}");
+            assert!(out.contains("connection warning"), "{spec}: {out}");
+        }
+        assert!(log_with("trace").contains("ordinary trace"));
+    }
+
+    #[test]
+    fn filter_pins_wire_targets_to_warn() {
+        for spec in [None, Some("trace"), Some("async_imap=trace")] {
+            let shown = env_filter(spec).to_string();
+            for target in WIRE_LOG_TARGETS {
+                assert!(shown.contains(&format!("{target}=warn")), "{spec:?}: {shown}");
+                assert!(!shown.contains(&format!("{target}=trace")), "{spec:?}: {shown}");
+            }
+        }
+        for spec in [None, Some("not a [valid filter")] {
+            let shown = env_filter(spec).to_string();
+            assert!(shown.split(',').any(|directive| directive == "warn"), "{spec:?}: {shown}");
+            assert!(!shown.contains("valid"), "{spec:?}: {shown}");
+        }
+    }
+
+    #[test]
+    fn wire_targets_match_by_crate() {
+        assert!(is_wire_target("async_imap"));
+        assert!(is_wire_target("async_imap::imap_stream"));
+        assert!(is_wire_target("ureq_proto::client::recvresp"));
+        assert!(!is_wire_target("async_imapx"));
+        assert!(!is_wire_target("rimu_sync"));
+        assert!(!is_wire_target("ureq"));
+    }
 }

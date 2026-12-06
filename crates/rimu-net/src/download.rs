@@ -14,7 +14,7 @@ use std::time::Duration;
 
 use url::Url;
 
-use crate::http::{check_destination, HttpError, USER_AGENT};
+use crate::http::{check_destination, public_agent, HttpError, USER_AGENT};
 
 /// Time allowed to connect.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
@@ -64,7 +64,7 @@ impl UreqDownload {
     /// every status as a reply, sends a generic user agent, uses no proxy
     /// and keeps no cookies.
     pub fn new() -> Self {
-        let agent: ureq::Agent = ureq::Agent::config_builder()
+        let config = ureq::Agent::config_builder()
             .https_only(true)
             .max_redirects(0)
             .timeout_connect(Some(CONNECT_TIMEOUT))
@@ -74,9 +74,8 @@ impl UreqDownload {
             .user_agent(USER_AGENT)
             .proxy(None)
             .tls_config(ureq::tls::TlsConfig::builder().root_certs(ureq::tls::RootCerts::PlatformVerifier).build())
-            .build()
-            .into();
-        Self { agent }
+            .build();
+        Self { agent: public_agent(config) }
     }
 
     /// Check the URL and its addresses, then GET it once, streaming the body.

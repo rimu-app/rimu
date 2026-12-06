@@ -17,15 +17,16 @@ const STACK_BYTES: usize = 64 * 1024 * 1024;
 pub fn extract_pdf(data: &[u8]) -> Option<String> {
     let owned = data.to_vec();
     let (tx, rx) = mpsc::channel::<Option<String>>();
-    let spawned = std::thread::Builder::new().name("ts-extract-pdf".into()).stack_size(STACK_BYTES).spawn(move || {
-        let result = std::panic::catch_unwind(|| pdf_extract::extract_text_from_mem(&owned));
-        let text = match result {
-            Ok(Ok(text)) => Some(text),
-            Ok(Err(_)) | Err(_) => None,
-        };
-        // The receiver may have timed out already; ignoring that is fine.
-        let _ = tx.send(text);
-    });
+    let spawned =
+        std::thread::Builder::new().name("rimu-extract-pdf".into()).stack_size(STACK_BYTES).spawn(move || {
+            let result = std::panic::catch_unwind(|| pdf_extract::extract_text_from_mem(&owned));
+            let text = match result {
+                Ok(Ok(text)) => Some(text),
+                Ok(Err(_)) | Err(_) => None,
+            };
+            // The receiver may have timed out already; ignoring that is fine.
+            let _ = tx.send(text);
+        });
     spawned.ok()?;
     rx.recv_timeout(TIMEOUT).ok().flatten()
 }

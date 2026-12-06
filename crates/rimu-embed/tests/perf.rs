@@ -1,4 +1,4 @@
-//! Ignored performance checks (run with `cargo test -p ts-embed --release -- --ignored --nocapture`).
+//! Ignored performance checks (run with `cargo test -p rimu-embed --release -- --ignored --nocapture`).
 
 use std::time::Instant;
 
@@ -71,12 +71,12 @@ fn passages(n: usize) -> Vec<String> {
 #[test]
 #[ignore]
 fn embed_throughput() {
-    let cache = std::env::var("TS_EMBED_CACHE").unwrap_or_else(|_| "/tmp/ts-embed-cache".into());
+    let cache = std::env::var("RIMU_EMBED_CACHE").unwrap_or_else(|_| "/tmp/rimu-embed-cache".into());
     let e = FastEmbedder::with_options(
         std::path::Path::new(&cache),
         FastEmbedOptions {
-            batch_size: std::env::var("TS_EMBED_BATCH").ok().and_then(|v| v.parse().ok()).unwrap_or(32),
-            threads: std::env::var("TS_EMBED_THREADS").ok().and_then(|v| v.parse().ok()),
+            batch_size: std::env::var("RIMU_EMBED_BATCH").ok().and_then(|v| v.parse().ok()).unwrap_or(32),
+            threads: std::env::var("RIMU_EMBED_THREADS").ok().and_then(|v| v.parse().ok()),
             ..FastEmbedOptions::default()
         },
     )

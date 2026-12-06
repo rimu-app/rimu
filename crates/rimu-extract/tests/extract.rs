@@ -1,4 +1,4 @@
-//! End-to-end tests for the public `ts-extract` API with in-memory fixtures.
+//! End-to-end tests for the public `rimu-extract` API with in-memory fixtures.
 
 use rimu_extract::{extract_text, is_supported, Limits};
 use std::io::Write;
@@ -133,6 +133,17 @@ fn docx_paragraphs() {
 }
 
 #[test]
+fn xml_references_are_resolved() {
+    let doc = r#"<w:document xmlns:w="w"><w:body><w:p><w:t>A&#1055;&#x41F;&amp;&lt;&gt;&quot;&apos;B</w:t></w:p><w:p><w:t>kept &unknown; text</w:t></w:p></w:body></w:document>"#;
+    let z = make_zip(&[("word/document.xml", doc)]);
+    let t = extract_text(&z, "", Some("a.docx"), &Limits::default()).unwrap();
+    assert_eq!(t, "AПП&<>\"'B\nkept text");
+    let c = r#"<office:document-content xmlns:office="o" xmlns:text="t"><text:p>x&#65;&amp;y</text:p></office:document-content>"#;
+    let z = make_zip(&[("content.xml", c)]);
+    assert_eq!(extract_text(&z, "", Some("a.odt"), &Limits::default()).unwrap(), "xA&y");
+}
+
+#[test]
 fn xlsx_shared_and_inline_strings() {
     let ss = r#"<sst xmlns="x"><si><t>Alpha</t></si><si><r><t>Be</t></r><r><t>ta</t></r></si></sst>"#;
     let sheet = r#"<worksheet><sheetData><row><c t="s"><v>0</v></c><c t="inlineStr"><is><t>Inline</t></is></c></row></sheetData></worksheet>"#;
@@ -205,6 +216,41 @@ fn zip_bomb_entry_is_rejected() {
     let l = Limits { max_input_bytes: z.len().max(1000), max_output_chars: 1_000_000 };
     assert!(doc.len() > l.max_input_bytes * 4);
     assert_eq!(extract_text(&z, "", Some("a.docx"), &l), None);
+}
+
+#[test]
+fn ooxml_members_share_one_decompression_budget() {
+    let filler = format!("<worksheet>{}</worksheet>", " ".repeat(10_000));
+    let last = r#"<worksheet><sheetData><row><c t="inlineStr"><is><t>Late</t></is></c></row></sheetData></worksheet>"#;
+    let first =
+        r#"<worksheet><sheetData><row><c t="inlineStr"><is><t>Early</t></is></c></row></sheetData></worksheet>"#;
+    let names: Vec<String> = (1..=60).map(|i| format!("xl/worksheets/sheet{i}.xml")).collect();
+    let mut entries: Vec<(&str, &str)> = vec![(names[0].as_str(), first)];
+    entries.extend(names[1..59].iter().map(|n| (n.as_str(), filler.as_str())));
+    entries.push((names[59].as_str(), last));
+    let z = make_zip(&entries);
+    // Each member fits the per-entry cap, but all of them together do not.
+    let l = Limits { max_input_bytes: z.len(), max_output_chars: 1_000_000 };
+    assert!(filler.len() < l.max_input_bytes * 4);
+    assert!(filler.len() * 58 > l.max_input_bytes * 4);
+    let t = extract_text(&z, "", Some("a.xlsx"), &l).unwrap();
+    assert!(t.contains("Early"), "{t:?}");
+    assert!(!t.contains("Late"), "{t:?}");
+}
+
+#[test]
+fn ooxml_member_count_is_capped() {
+    let s = |t: &str| format!(r#"<p:sld xmlns:p="p" xmlns:a="a"><a:p><a:r><a:t>{t}</a:t></a:r></a:p></p:sld>"#);
+    let (first, empty, last) = (s("First"), s(""), s("Last"));
+    let names: Vec<String> = (1..=3000).map(|i| format!("ppt/slides/slide{i}.xml")).collect();
+    let mut entries: Vec<(&str, &str)> = vec![(names[0].as_str(), first.as_str())];
+    entries.extend(names[1..2999].iter().map(|n| (n.as_str(), empty.as_str())));
+    entries.push((names[2999].as_str(), last.as_str()));
+    let z = make_zip(&entries);
+    let l = Limits { max_input_bytes: z.len() * 10, max_output_chars: 1_000_000 };
+    let t = extract_text(&z, "", Some("a.pptx"), &l).unwrap();
+    assert!(t.contains("First"), "{t:?}");
+    assert!(!t.contains("Last"), "{t:?}");
 }
 
 #[test]
