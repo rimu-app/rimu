@@ -88,6 +88,10 @@ for icon_file in Assets.car Rimu.icns; do
     fi
 done
 
+# Licence texts and third-party notices travel with the app.
+cp "$root/LICENSE" "$root/THIRD_PARTY_NOTICES.md" "$app/Contents/Resources/"
+cp -R "$root/LICENSES" "$app/Contents/Resources/LICENSES"
+
 # Sign inside out. An ad-hoc signature ("-") runs on this Mac only.
 if [ "$identity" = "-" ]; then
     codesign --force --sign - "$app/Contents/Frameworks/librimu_ffi.dylib"

@@ -91,21 +91,76 @@ public final class MessageImageActions {
         self.failed = failed
     }
 
-    /// Fetch an address without cookies, cache or stored credentials.
+    /// Fetch an address without cookies, cache or stored credentials, at
+    /// most `maxBytes` (see `boundedFetch(maxBytes:configuration:)`).
     ///
     /// - Parameter url: The address.
     /// - Returns: The bytes and the response.
-    /// - Throws: The network error.
-    public static let ephemeralFetch: Fetch = { url in
+    /// - Throws: The network error, or `MessageImageError.tooLarge`.
+    public static let ephemeralFetch: Fetch = boundedFetch(maxBytes: maxBytes)
+
+    /// A session configuration with no cookies, cache or stored credentials,
+    /// 30 seconds without data and two minutes in all.
+    ///
+    /// - Returns: A new configuration.
+    nonisolated static func ephemeralConfiguration() -> URLSessionConfiguration {
         let configuration: URLSessionConfiguration = URLSessionConfiguration.ephemeral
         configuration.httpCookieStorage = nil
         configuration.httpShouldSetCookies = false
         configuration.urlCredentialStorage = nil
         configuration.urlCache = nil
         configuration.timeoutIntervalForRequest = 30
-        let session: URLSession = URLSession(configuration: configuration)
-        defer { session.finishTasksAndInvalidate() }
-        return try await session.data(from: url)
+        configuration.timeoutIntervalForResource = 120
+        return configuration
+    }
+
+    /// A fetch that refuses a body over a limit: at once when the declared
+    /// length is over it, else as soon as the streamed bytes pass it, without
+    /// reading the rest.
+    ///
+    /// - Parameters:
+    ///   - maxBytes: The most bytes accepted.
+    ///   - configuration: Makes each fetch's session configuration.
+    /// - Returns: The fetch; it throws the network error or `MessageImageError.tooLarge`.
+    nonisolated static func boundedFetch(
+        maxBytes: Int,
+        configuration: @escaping @Sendable () -> URLSessionConfiguration = { MessageImageActions.ephemeralConfiguration() }
+    ) -> Fetch {
+        { url in
+            let session: URLSession = URLSession(configuration: configuration())
+            defer { session.invalidateAndCancel() }
+            let (bytes, response): (URLSession.AsyncBytes, URLResponse) = try await session.bytes(from: url)
+            let data: Data = try await collect(bytes, expectedLength: response.expectedContentLength, limit: maxBytes)
+            return (data, response)
+        }
+    }
+
+    /// Read a byte stream into memory, stopping as soon as it passes a limit.
+    ///
+    /// - Parameters:
+    ///   - bytes: The stream.
+    ///   - expectedLength: The declared length, or a negative number when unknown.
+    ///   - limit: The most bytes accepted.
+    /// - Returns: The bytes.
+    /// - Throws: `MessageImageError.tooLarge` when the declared length or the
+    ///   bytes read pass the limit (at most `limit + 1` bytes are read), or the stream's error.
+    nonisolated static func collect<Bytes: AsyncSequence>(
+        _ bytes: Bytes, expectedLength: Int64, limit: Int
+    ) async throws -> Data where Bytes.Element == UInt8 {
+        guard expectedLength <= Int64(limit) else {
+            throw MessageImageError.tooLarge
+        }
+        var data: Data = Data()
+        if expectedLength > 0 {
+            data.reserveCapacity(Int(expectedLength))
+        }
+        for try await byte in bytes {
+            guard data.count < limit else {
+                throw MessageImageError.tooLarge
+            }
+            data.append(byte)
+        }
+        return data
     }
 
     /// Carry out an image menu item.
@@ -128,13 +183,21 @@ public final class MessageImageActions {
                     throw MessageImageError.unsafeToOpen
                 }
                 let session: AttachmentSession = self.session
-                let file: URL = try await Background.run { try session.write(image.data, filename: image.filename) }
+                let file: URL = try await Background.run { () throws -> URL in
+                    let file: URL = try session.write(image.data, filename: image.filename)
+                    guard !RiskyFileTypes.isRisky(fileAt: file, mime: image.mime) else {
+                        session.discard(file)
+                        throw MessageImageError.unsafeToOpen
+                    }
+                    return file
+                }
                 openFile(file)
                 return file
             case .download:
                 let folder: URL = try downloads
                     ?? FileManager.default.url(for: .downloadsDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
-                let file: URL = try await Background.run { try Self.save(image, in: folder) }
+                let session: AttachmentSession = self.session
+                let file: URL = try await Background.run { try Self.save(image, in: folder, marking: session) }
                 downloaded(file)
                 return file
             }
@@ -203,14 +266,16 @@ public final class MessageImageActions {
     }
 
     /// Write an image into a folder under a name not yet taken
-    /// (`photo.png`, then `photo 2.png`, …), quarantined.
+    /// (`photo.png`, then `photo 2.png`, …), quarantined. When the mark
+    /// cannot be set the written file is removed and the error thrown.
     ///
     /// - Parameters:
     ///   - image: The image.
     ///   - folder: The folder.
+    ///   - session: Marks the file as downloaded (see `AttachmentSession.mark(_:verify:)`).
     /// - Returns: The written file.
-    /// - Throws: File system errors.
-    nonisolated static func save(_ image: MessageImageFile, in folder: URL) throws -> URL {
+    /// - Throws: File system errors, or the quarantine's error.
+    nonisolated static func save(_ image: MessageImageFile, in folder: URL, marking session: AttachmentSession) throws -> URL {
         let safe: String = AttachmentSession.sanitizedName(image.filename)
         let name: NSString = safe as NSString
         let stem: String = name.deletingPathExtension
@@ -220,10 +285,15 @@ public final class MessageImageActions {
             let file: URL = folder.appendingPathComponent(ext.isEmpty ? candidate : "\(candidate).\(ext)")
             do {
                 try image.data.write(to: file, options: [.withoutOverwriting])
-                AttachmentSession.markQuarantined(file)
-                return file
             } catch let error as CocoaError where error.code == .fileWriteFileExists {
                 continue
+            }
+            do {
+                try session.mark(file, verify: false)
+                return file
+            } catch {
+                try? FileManager.default.removeItem(at: file)
+                throw error
             }
         }
         throw CocoaError(.fileWriteFileExists)

@@ -63,7 +63,9 @@ extension AppModel {
     }
 
     /// Preview or open an attachment: write it to the session directory, then
-    /// show it in Quick Look or hand it to its default app. Risky types are refused.
+    /// show it in Quick Look or hand it to its default app. Risky types are
+    /// refused, judged both by the message's name and by the file as written;
+    /// a file whose quarantine mark fails is removed and not handed on.
     ///
     /// - Parameters:
     ///   - action: Preview or open.
@@ -93,7 +95,19 @@ extension AppModel {
             let session: AttachmentSession = attachmentSession
             let data: Data = file.data
             let name: String = file.filename
-            let url: URL = try await Background.run { try session.write(data, filename: name) }
+            let mime: String = file.mime
+            let written: URL? = try await Background.run { () throws -> URL? in
+                let url: URL = try session.write(data, filename: name)
+                guard !RiskyFileTypes.isRisky(fileAt: url, mime: mime) else {
+                    session.discard(url)
+                    return nil
+                }
+                return url
+            }
+            guard let url = written else {
+                notice = RiskyFileTypes.explanation
+                return nil
+            }
             switch action {
             case .preview:
                 quickLookURL = url
@@ -120,7 +134,10 @@ extension AppModel {
     }
 
     /// Save an attachment of a message or of the Outbox where the user chose
-    /// (a save panel, or the place a dragged attachment was dropped).
+    /// (a save panel, or the place a dragged attachment was dropped), marked
+    /// as downloaded. When the mark cannot be set the save fails and the
+    /// written file is removed; the mark is not read back, since the file is
+    /// not handed to any app and some volumes do not keep it.
     ///
     /// - Parameters:
     ///   - source: Where it comes from.
@@ -132,9 +149,15 @@ extension AppModel {
         do {
             let file: AttachmentFile = try await fetchAttachment(from: source, index: index)
             let data: Data = file.data
+            let session: AttachmentSession = attachmentSession
             try await Background.run {
                 try data.write(to: destination, options: [.atomic])
-                AttachmentSession.markQuarantined(destination)
+                do {
+                    try session.mark(destination, verify: false)
+                } catch {
+                    try? FileManager.default.removeItem(at: destination)
+                    throw error
+                }
             }
             return true
         } catch {
