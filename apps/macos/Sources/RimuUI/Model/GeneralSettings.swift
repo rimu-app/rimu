@@ -2,7 +2,8 @@ import Foundation
 import Observation
 
 /// General preferences kept in the preference store. Shown in Settings ›
-/// General ("New mail from", "Undo send", "Show mail in Spotlight").
+/// General ("New mail from", "Undo send", "Show mail in Spotlight", "Search
+/// by meaning").
 @MainActor
 @Observable
 public final class GeneralSettings {
@@ -29,6 +30,13 @@ public final class GeneralSettings {
         didSet { store.set(showsMailInSpotlight, forKey: Keys.showsMailInSpotlight) }
     }
 
+    /// Whether the user wants search by meaning; `nil` until they chose (in
+    /// onboarding or with the switch). An install that already had the
+    /// model before the choice existed is taken as "on" at its next launch.
+    public var searchByMeaning: Bool? {
+        didSet { store.set(searchByMeaning, forKey: Keys.searchByMeaning) }
+    }
+
     /// Where the preferences live.
     @ObservationIgnored private let store: PreferenceStore
 
@@ -40,11 +48,13 @@ public final class GeneralSettings {
         static let undoSendSeconds: String = "general.undoSendSeconds"
         /// Whether mail is listed in Spotlight.
         static let showsMailInSpotlight: String = "general.showsMailInSpotlight"
+        /// Whether the user wants search by meaning.
+        static let searchByMeaning: String = "general.searchByMeaning"
     }
 
-    /// Read the preferences (no chosen account, 5 seconds of undo send and
-    /// mail in Spotlight when unset; a stored delay that is not on offer
-    /// counts as unset).
+    /// Read the preferences (no chosen account, 5 seconds of undo send,
+    /// mail in Spotlight and no choice about search by meaning when unset; a
+    /// stored delay that is not on offer counts as unset).
     ///
     /// - Parameter store: Where they live.
     public init(store: PreferenceStore) {
@@ -53,6 +63,7 @@ public final class GeneralSettings {
         let seconds: Int? = (store.object(forKey: Keys.undoSendSeconds) as? NSNumber)?.intValue
         self.undoSendSeconds = seconds.flatMap { Self.undoSendChoices.contains($0) ? $0 : nil } ?? Self.defaultUndoSendSeconds
         self.showsMailInSpotlight = store.object(forKey: Keys.showsMailInSpotlight) as? Bool ?? true
+        self.searchByMeaning = store.object(forKey: Keys.searchByMeaning) as? Bool
     }
 
     /// The label of an undo-send delay: "Off", "5 seconds".

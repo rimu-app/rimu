@@ -173,6 +173,8 @@ extension AppModel {
         if onboarding == nil {
             let model: OnboardingModel = OnboardingModel(service: service, secrets: secrets, opener: environment.urlOpener)
             model.onAdded = { [weak self] id in await self?.accountAdded(id, fixed: false) }
+            model.offersSearchByMeaning = { [weak self] in await self?.shouldOfferSearchByMeaning() ?? false }
+            model.onSearchByMeaningChoice = { [weak self] enabled in self?.setSearchByMeaning(enabled) }
             onboarding = model
         }
         wantsOnboardingWindow = true

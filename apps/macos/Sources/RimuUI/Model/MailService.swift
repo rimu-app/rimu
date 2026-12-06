@@ -640,14 +640,54 @@ public protocol MailService: AnyObject, Sendable, RulesService {
     /// and save the result. Call it repeatedly from a low-priority thread,
     /// never the main thread: the model runs on the calling thread, each
     /// message takes about 50 ms of one core, and the first call with work
-    /// loads the model (downloading it the first time). A search that starts
-    /// meanwhile goes first: the step then returns early.
+    /// loads the model (never downloading it: see `downloadSearchModel`). A
+    /// search that starts meanwhile goes first: the step then returns early.
     ///
     /// - Parameter maxMessages: The most messages to index; zero only counts.
     /// - Returns: What was indexed and what is left (all zero when search by
     ///   meaning is off).
     /// - Throws: `RimuError` when the model cannot be loaded or the store fails.
     func embedStep(maxMessages: UInt32) throws -> EmbedProgress
+
+    /// Whether the model behind search by meaning is complete on disk.
+    /// Reads a few files: call it off the main thread.
+    ///
+    /// - Returns: `true` when search by meaning can run without a download.
+    func searchModelReady() -> Bool
+
+    /// The size of the model behind search by meaning.
+    ///
+    /// - Returns: The bytes a full download fetches.
+    func searchModelSize() -> UInt64
+
+    /// Download the model behind search by meaning into the data directory.
+    /// Blocks until the download ends: call it off the main thread. It
+    /// continues from where an earlier download stopped, and sends nothing
+    /// about the user or their mail.
+    ///
+    /// - Parameter progress: Called on the downloading thread with the bytes
+    ///   on disk and the model's size, about every 256 KB.
+    /// - Returns: `.ready` when the model is complete (at once when it
+    ///   already was), `.stopped` after `stopSearchModelDownload()`.
+    /// - Throws: `RimuError.Network` when the download failed,
+    ///   `RimuError.Storage` when the disk did, `RimuError.Invalid` when a
+    ///   download is already running.
+    func downloadSearchModel(progress: @escaping @Sendable (UInt64, UInt64) -> Void) throws -> SearchModelDownload
+
+    /// Ask a running model download to stop; what it fetched is kept.
+    func stopSearchModelDownload()
+
+    /// Switch search by meaning on or off in the core. It is switched on
+    /// only when the model is complete on disk. Call it off the main thread.
+    ///
+    /// - Parameter enabled: Whether the user wants it.
+    /// - Returns: Whether search by meaning is on afterwards.
+    func setSearchByMeaning(enabled: Bool) -> Bool
+
+    /// Whether the core searches by meaning right now.
+    ///
+    /// - Returns: `true` while mail is indexed for meaning and searches use it.
+    func searchByMeaning() -> Bool
 
     /// Describe the known-tracker list in use, without any network.
     ///

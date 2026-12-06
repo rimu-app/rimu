@@ -77,6 +77,20 @@ final class FakeMailService: MailService, @unchecked Sendable {
     private var embedError: Error?
     /// The `maxMessages` of each `embedStep` call, in order.
     private var embedStepSizes: [UInt32] = []
+    /// Whether the search model counts as complete on disk.
+    private var searchModelOnDisk: Bool = true
+    /// Whether the core searches by meaning.
+    private var searchByMeaningOn: Bool = false
+    /// The progress steps a download reports, as bytes on disk.
+    private var searchModelSteps: [UInt64] = []
+    /// The error `downloadSearchModel` throws, if set.
+    private var searchModelError: Error?
+    /// Whether a download ends as stopped instead of completing.
+    private var searchModelStops: Bool = false
+    /// A gate holding a download open after its progress, if set.
+    private var searchModelGate: DispatchSemaphore?
+    /// How many downloads were started.
+    private var searchModelDownloadCount: Int = 0
     /// Configured servers by account id.
     private var servers: [Int64: ServerInfo] = [:]
     /// Sender aliases by account, in the order added.
@@ -2019,6 +2033,107 @@ final class FakeMailService: MailService, @unchecked Sendable {
             meaningBacklog.remaining -= embedded
             return EmbedProgress(embedded: embedded, remaining: meaningBacklog.remaining, indexed: meaningBacklog.indexed)
         }
+    }
+
+    /// The size the fake search model reports.
+    static let searchModelBytes: UInt64 = 487_000_000
+
+    /// See `MailService.searchModelReady()`.
+    ///
+    /// - Returns: The scripted state (complete unless `setSearchModelOnDisk(false)`).
+    func searchModelReady() -> Bool {
+        record("searchModelReady") { searchModelOnDisk }
+    }
+
+    /// See `MailService.searchModelSize()`.
+    ///
+    /// - Returns: 487 MB.
+    func searchModelSize() -> UInt64 {
+        Self.searchModelBytes
+    }
+
+    /// See `MailService.downloadSearchModel(progress:)`: reports the scripted
+    /// steps, waits at the gate if one is set, then throws the scripted
+    /// error, stops, or leaves the model complete.
+    ///
+    /// - Parameter progress: Called with each scripted step.
+    /// - Returns: `.ready`, or `.stopped` when scripted or asked to stop.
+    /// - Throws: The error set with `setSearchModelError`.
+    func downloadSearchModel(progress: @escaping @Sendable (UInt64, UInt64) -> Void) throws -> SearchModelDownload {
+        let (steps, gate): ([UInt64], DispatchSemaphore?) = record("downloadSearchModel") {
+            searchModelDownloadCount += 1
+            return (searchModelSteps, searchModelGate)
+        }
+        for step in steps {
+            progress(step, Self.searchModelBytes)
+        }
+        gate?.wait()
+        return try locked {
+            if let searchModelError {
+                throw searchModelError
+            }
+            if searchModelStops {
+                searchModelStops = false
+                return .stopped
+            }
+            searchModelOnDisk = true
+            return .ready
+        }
+    }
+
+    /// See `MailService.stopSearchModelDownload()`: a download held at the
+    /// gate ends as stopped.
+    func stopSearchModelDownload() {
+        record("stopSearchModelDownload") {
+            if searchModelGate != nil {
+                searchModelStops = true
+                searchModelGate?.signal()
+            }
+        }
+    }
+
+    /// See `MailService.setSearchByMeaning(enabled:)`.
+    ///
+    /// - Parameter enabled: Whether the user wants it.
+    /// - Returns: Whether it is on: only with the model on disk.
+    func setSearchByMeaning(enabled: Bool) -> Bool {
+        record("setSearchByMeaning(\(enabled))") {
+            searchByMeaningOn = enabled && searchModelOnDisk
+            return searchByMeaningOn
+        }
+    }
+
+    /// See `MailService.searchByMeaning()`.
+    ///
+    /// - Returns: Whether the fake core searches by meaning.
+    func searchByMeaning() -> Bool {
+        locked { searchByMeaningOn }
+    }
+
+    /// Script whether the search model is on disk.
+    ///
+    /// - Parameter onDisk: Whether it is complete.
+    func setSearchModelOnDisk(_ onDisk: Bool) {
+        locked { searchModelOnDisk = onDisk }
+    }
+
+    /// Script the progress a download reports and how it ends.
+    ///
+    /// - Parameters:
+    ///   - steps: Bytes on disk at each progress call.
+    ///   - error: The error to throw at the end, if any.
+    ///   - gate: A semaphore the download waits on after its progress, if any.
+    func setSearchModelDownload(steps: [UInt64], error: Error? = nil, gate: DispatchSemaphore? = nil) {
+        locked {
+            searchModelSteps = steps
+            searchModelError = error
+            searchModelGate = gate
+        }
+    }
+
+    /// How many downloads were started.
+    var searchModelDownloads: Int {
+        locked { searchModelDownloadCount }
     }
 
     /// Script the backlog `embedStep` works through.

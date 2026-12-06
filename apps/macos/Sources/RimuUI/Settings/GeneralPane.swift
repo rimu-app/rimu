@@ -3,7 +3,8 @@ import SwiftUI
 /// The General pane (Figma 241:36549): rows 36 high, 4 apart
 /// (`SettingsRows`). "New mail from" (a pop-up of the accounts; only with
 /// two or more), "Undo send" (a pop-up: Off, 5, 10, 20, 30 seconds) and
-/// "Show mail in Spotlight" (a toggle). An open pop-up's menu (Figma
+/// "Show mail in Spotlight" (a toggle), then "Search by meaning"
+/// (`SearchByMeaningRow`). An open pop-up's menu (Figma
 /// 243:32560, 243:32604) hangs under its row, right edges aligned
 /// (`PopUpMenuHost`).
 struct GeneralPane: View {
@@ -38,6 +39,7 @@ struct GeneralPane: View {
                             set: { model.setShowsMailInSpotlight($0) }
                         ), label: "Show mail in Spotlight")
                 }
+                SearchByMeaningRow(model: model)
             }
         }
         .popUpMenuHost(model)

@@ -3,7 +3,8 @@ import SwiftUI
 
 /// The "Add Account" window (880×600, after the Figma "Onboarding" frames):
 /// the welcome screen, then the account and server form. It closes itself
-/// once the account is added; the first sync then shows in the main window.
+/// once the account is added (after the "Search by meaning" step, when that
+/// is still to be answered); the first sync then shows in the main window.
 public struct OnboardingWindow: View {
     /// The scene id used to open the window.
     public static let sceneID: String = "onboarding"
@@ -27,12 +28,9 @@ public struct OnboardingWindow: View {
         Group {
             if let app = launcher.model, let onboarding = app.onboarding {
                 content(onboarding)
-                    .onChange(of: onboarding.phase) { _, phase in
-                        switch phase {
-                        case .added:
+                    .onChange(of: onboarding.isFinished) { _, finished in
+                        if finished {
                             dismiss()
-                        case .editing, .waitingForBrowser, .checking, .adding, .failed:
-                            return
                         }
                     }
                     .onDisappear { app.onboardingClosed() }
@@ -67,8 +65,57 @@ public struct OnboardingWindow: View {
                 AccountFormView(model: onboarding)
             case .google:
                 GoogleSignInView(model: onboarding)
+            case .meaning:
+                SearchByMeaningStepView(
+                    modelSize: launcher.model?.searchModelSize ?? 0,
+                    onChoice: { onboarding.chooseSearchByMeaning($0) })
             }
         }
+    }
+}
+
+/// The "Search by meaning" step (Figma 392:45981), shown once an account
+/// was added while the user has not chosen yet: the sparkles icon at 40 pt,
+/// the title, one line, "Turn on" (Enter) over "Not now", 300 wide, and the
+/// note with the shield. Laid out like the welcome screen.
+struct SearchByMeaningStepView: View {
+    /// The model's size in bytes, for the note.
+    let modelSize: UInt64
+    /// Called with the answer.
+    let onChoice: (Bool) -> Void
+
+    /// Centred column, 20 apart, 44 from the bottom.
+    var body: some View {
+        VStack(spacing: 20) {
+            IconView(.sparkles, size: 40, color: Palette.textSecondary)
+                .frame(width: 40, height: 40)
+            VStack(spacing: 8) {
+                Text(SearchModelText.title)
+                    .font(.system(size: 26, weight: .bold))
+                    .tracking(-0.4)
+                    .foregroundStyle(Palette.textPrimary)
+                Text(SearchModelText.pitch)
+                    .font(Typography.body)
+                    .foregroundStyle(Palette.textSecondary)
+            }
+            VStack(spacing: 8) {
+                RimuButton(title: "Turn on", shortcut: "Enter", kind: .primary, stretches: true) { onChoice(true) }
+                    .keyboardShortcut(.defaultAction)
+                RimuButton(title: "Not now", kind: .ghost, stretches: true) { onChoice(false) }
+            }
+            .frame(width: 300)
+            .padding(.top, 8)
+            HStack(spacing: 6) {
+                IconView(.shield, size: 12, color: Palette.textTertiary)
+                Text(SearchModelText.note(total: modelSize))
+                    .font(Typography.caption)
+                    .tracking(Typography.captionTracking)
+                    .foregroundStyle(Palette.textTertiary)
+            }
+            .padding(.top, 16)
+        }
+        .padding(.bottom, 44)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
 
@@ -381,7 +428,7 @@ struct OnboardingChecks: View {
         switch model.step {
         case .google:
             return model.googleBlocker
-        case .welcome, .form:
+        case .welcome, .form, .meaning:
             return model.connectBlocker
         }
     }

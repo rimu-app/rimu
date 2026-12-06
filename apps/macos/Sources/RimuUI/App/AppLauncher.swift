@@ -7,7 +7,7 @@ import Observation
 public final class AppLauncher {
     /// Where launching stands.
     public enum State {
-        /// The core is opening (loading the embedding model can take a while).
+        /// The core is opening.
         case opening
         /// The core is open.
         case ready(AppModel)
@@ -56,10 +56,11 @@ public final class AppLauncher {
             _ = try? await Background.run { LegacyMigration.adoptKeychainItemsIfNeeded(preferences: UserDefaults.standard) }
             LegacySpotlightCleanup.runIfNeeded(preferences: UserDefaults.standard)
         }
-        let semantic: Bool = directory.wantsSemanticSearch()
         do {
+            // Always able to search by meaning; whether it does is the user's
+            // choice and needs the model on disk (`AppModel.searchModelRound`).
             let service: RimuMailService = try await Background.run {
-                try RimuMailService.open(dataDirectory: directory.url, semantic: semantic)
+                try RimuMailService.open(dataDirectory: directory.url, semantic: true)
             }
             // A snapshot with sample activity keeps the log in memory, so the
             // samples never reach the data directory's activity.log.

@@ -34,7 +34,7 @@ final class KeyboardAndSetupTests: XCTestCase {
         }
     }
 
-    /// `RIMU_DATA` overrides the default directory; models decide semantic search.
+    /// `RIMU_DATA` overrides the default directory.
     func testDataDirectory() throws {
         let support: URL = URL(fileURLWithPath: "/tmp/support", isDirectory: true)
         XCTAssertEqual(DataDirectory.resolve(environment: [:], applicationSupport: support).url.path, "/tmp/support/Rimu")
@@ -46,13 +46,6 @@ final class KeyboardAndSetupTests: XCTestCase {
             DataDirectory.resolve(environment: ["RIMU_DATA": ""], applicationSupport: support).url.path,
             "/tmp/support/Rimu"
         )
-
-        let temp: URL = FileManager.default.temporaryDirectory.appendingPathComponent("rimu-dd-\(UUID().uuidString)")
-        defer { try? FileManager.default.removeItem(at: temp) }
-        try FileManager.default.createDirectory(at: temp, withIntermediateDirectories: true)
-        XCTAssertFalse(DataDirectory(url: temp).wantsSemanticSearch())
-        try FileManager.default.createDirectory(at: temp.appendingPathComponent("models"), withIntermediateDirectories: true)
-        XCTAssertTrue(DataDirectory(url: temp).wantsSemanticSearch())
     }
 
     /// Sender and subject placeholders and compact dates.

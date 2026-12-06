@@ -20,7 +20,8 @@ public final class RimuMailService: MailService {
     ///
     /// - Parameters:
     ///   - dataDirectory: The data directory (created if missing).
-    ///   - semantic: Whether to load the embedding model for semantic search.
+    ///   - semantic: Whether the core can search by meaning (it does only
+    ///     while the model is on disk and `setSearchByMeaning` says so).
     /// - Returns: The service.
     /// - Throws: `RimuError.Storage` when the directory is locked or broken.
     public static func open(dataDirectory: URL, semantic: Bool) throws -> RimuMailService {
@@ -92,6 +93,49 @@ public final class RimuMailService: MailService {
     /// - Returns: What was indexed and what is left.
     public func embedStep(maxMessages: UInt32) throws -> EmbedProgress {
         try core.embedStep(maxMessages: maxMessages)
+    }
+
+    /// Forwards to `Rimu.searchModelReady()`.
+    ///
+    /// - Returns: Whether the model is complete on disk.
+    public func searchModelReady() -> Bool {
+        core.searchModelReady()
+    }
+
+    /// Forwards to `Rimu.searchModelSize()`.
+    ///
+    /// - Returns: The model's size in bytes.
+    public func searchModelSize() -> UInt64 {
+        core.searchModelSize()
+    }
+
+    /// Forwards to `Rimu.downloadSearchModel(listener:)`.
+    ///
+    /// - Parameter progress: Called with the bytes on disk and the model's size.
+    /// - Returns: How the download ended.
+    /// - Throws: `RimuError` when it failed or one is already running.
+    public func downloadSearchModel(progress: @escaping @Sendable (UInt64, UInt64) -> Void) throws -> SearchModelDownload {
+        try core.downloadSearchModel(listener: SearchModelProgressListener(progress: progress))
+    }
+
+    /// Forwards to `Rimu.stopSearchModelDownload()`.
+    public func stopSearchModelDownload() {
+        core.stopSearchModelDownload()
+    }
+
+    /// Forwards to `Rimu.setSearchByMeaning(enabled:)`.
+    ///
+    /// - Parameter enabled: Whether the user wants it.
+    /// - Returns: Whether search by meaning is on afterwards.
+    public func setSearchByMeaning(enabled: Bool) -> Bool {
+        core.setSearchByMeaning(enabled: enabled)
+    }
+
+    /// Forwards to `Rimu.searchByMeaning()`.
+    ///
+    /// - Returns: Whether the core searches by meaning right now.
+    public func searchByMeaning() -> Bool {
+        core.searchByMeaning()
     }
 
     /// Forwards to `Rimu.trackerListInfo()`.
@@ -690,5 +734,27 @@ public final class RimuMailService: MailService {
     /// - Parameter messageIds: The dropped messages.
     public func forgetSystemSearchRemoved(messageIds: [UInt64]) throws {
         try core.forgetSystemSearchRemoved(messageIds: messageIds)
+    }
+}
+
+/// Hands the core's download progress to a closure.
+private final class SearchModelProgressListener: SearchModelListener {
+    /// Called with the bytes on disk and the model's size.
+    private let progress: @Sendable (UInt64, UInt64) -> Void
+
+    /// Create a listener.
+    ///
+    /// - Parameter progress: The closure to call.
+    init(progress: @escaping @Sendable (UInt64, UInt64) -> Void) {
+        self.progress = progress
+    }
+
+    /// See `SearchModelListener.onProgress(doneBytes:totalBytes:)`.
+    ///
+    /// - Parameters:
+    ///   - doneBytes: Bytes on disk.
+    ///   - totalBytes: The model's size.
+    func onProgress(doneBytes: UInt64, totalBytes: UInt64) {
+        progress(doneBytes, totalBytes)
     }
 }

@@ -7,7 +7,8 @@ import RimuCore
 /// step at a time on a low-priority thread (the model runs on that thread,
 /// on one core), a pause while the Mac is on battery, in Low Power Mode or
 /// hot, and progress for the Activity window. Searches go first: the core
-/// stops a step when one starts.
+/// stops a step when one starts. Each round first looks after the user's
+/// choice and the model (`searchModelRound`).
 extension AppModel {
     /// Messages per step: under a second of work, so pauses take effect quickly.
     static let meaningStepSize: UInt32 = 16
@@ -15,14 +16,29 @@ extension AppModel {
     /// (a few new messages after each sync are not worth a line).
     static let meaningLogThreshold: UInt64 = 100
 
-    /// Run one round: count what waits and, unless the Mac's power
-    /// conditions say to wait, index one step of it off the main thread.
+    /// Run one round: with search by meaning on and its model on disk
+    /// (downloaded first when wanted), count what waits and, unless the
+    /// Mac's power conditions say to wait, index one step of it off the main
+    /// thread.
     /// Updates the RUNNING card and logs a finished pass or a failure.
     ///
     /// - Parameter stepSize: The most messages to index in this round.
     /// - Returns: How the round ended, which decides the pause before the next.
     @discardableResult
     func meaningIndexRound(stepSize: UInt32 = AppModel.meaningStepSize) async -> MeaningRound {
+        // First the user's choice and the model: nothing is indexed while
+        // search by meaning is off or its model is still downloading.
+        switch await searchModelRound() {
+        case .ready:
+            break
+        case .off:
+            activity.meaning = nil
+            return .idle
+        case .busy:
+            return .yielded
+        case .failed:
+            return .failed
+        }
         let service: MailService = self.service
         let hold: PowerHold? = environment.power.hold()
         // A step of zero messages only counts; it does not load the model.

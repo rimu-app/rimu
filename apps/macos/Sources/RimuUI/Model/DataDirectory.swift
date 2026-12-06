@@ -1,11 +1,9 @@
 import Foundation
 
-/// Where the app keeps its data and how the core should be opened there.
+/// Where the app keeps its data.
 public struct DataDirectory: Equatable, Sendable {
     /// Environment variable that overrides the data directory.
     public static let environmentKey: String = "RIMU_DATA"
-    /// Directory of embedding models inside the data directory.
-    public static let modelsDirectory: String = "models"
 
     /// The data directory.
     public let url: URL
@@ -60,15 +58,5 @@ public struct DataDirectory: Equatable, Sendable {
             applicationSupport.appendingPathComponent($0.name, isDirectory: true)
         }
         return DataDirectory(url: adopt(current, legacy))
-    }
-
-    /// Whether to open the core with semantic search: true when `<dataDir>/models` exists.
-    ///
-    /// - Parameter fileManager: The file manager to ask.
-    /// - Returns: `true` when the models directory exists.
-    public func wantsSemanticSearch(fileManager: FileManager = .default) -> Bool {
-        var isDirectory: ObjCBool = false
-        let path: String = url.appendingPathComponent(Self.modelsDirectory, isDirectory: true).path
-        return fileManager.fileExists(atPath: path, isDirectory: &isDirectory) && isDirectory.boolValue
     }
 }

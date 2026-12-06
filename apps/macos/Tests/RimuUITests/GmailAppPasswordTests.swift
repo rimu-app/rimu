@@ -440,6 +440,9 @@ final class GmailAppPasswordTests: XCTestCase {
             switch state {
             case .googleFix:
                 XCTAssertEqual(onboarding.step, .google)
+            case .searchByMeaning:
+                XCTAssertEqual(onboarding.step, .meaning)
+                XCTAssertFalse(onboarding.isFinished)
             case .switchAppPassword:
                 XCTAssertTrue(onboarding.switchingToAppPassword)
                 XCTAssertTrue(onboarding.usesGmailGuide)

@@ -47,10 +47,14 @@ public final class ActivityLog {
     public internal(set) var indexing: IndexingProgress?
     /// Indexing for search by meaning, while messages wait for it.
     public internal(set) var meaning: MeaningProgress?
+    /// The search model's download, while it runs or after it failed.
+    public internal(set) var searchModel: SearchModelState?
     /// The store's statistics for the footer, once read.
     public internal(set) var storage: StorageStats?
     /// Development snapshots only: operations shown instead of the real ones.
     public internal(set) var snapshotOperations: [ActivityOperation]?
+    /// Development snapshots only: what the "Search by meaning" row shows instead of the real state.
+    public internal(set) var snapshotSearchByMeaning: SearchByMeaningRowState?
 
     /// Where entries are kept.
     @ObservationIgnored private let store: ActivityLogStorage

@@ -89,6 +89,8 @@ public enum ActivityTask: CaseIterable, Equatable, Sendable {
     case indexing
     /// Indexing messages for search by meaning (embedding them).
     case meaning
+    /// Downloading the model behind search by meaning.
+    case searchModel
 
     /// The task text, in the download banner's wording.
     public var title: String {
@@ -99,13 +101,15 @@ public enum ActivityTask: CaseIterable, Equatable, Sendable {
             return "Indexing"
         case .meaning:
             return "Indexing meaning"
+        case .searchModel:
+            return "Downloading search model"
         }
     }
 
     /// The verb of the first count ("18,204 downloaded").
     var doneWord: String {
         switch self {
-        case .downloading:
+        case .downloading, .searchModel:
             return "downloaded"
         case .indexing, .meaning:
             return "indexed"
@@ -115,7 +119,7 @@ public enum ActivityTask: CaseIterable, Equatable, Sendable {
 
 /// One operation in the RUNNING section (Figma "Activity progress").
 public struct ActivityOperation: Equatable, Identifiable, Sendable {
-    /// The account, or `nil` for work that belongs to none (indexing meaning).
+    /// The account, or `nil` for work that belongs to none (indexing meaning, the search model).
     public let accountID: Int64?
     /// The account's name, or `nil` without an account.
     public let accountName: String?
@@ -160,10 +164,14 @@ public struct ActivityOperation: Equatable, Identifiable, Sendable {
 
     /// "18,204 downloaded · 194,676 remaining"; a waiting operation says why
     /// in place of the done count ("Paused on battery · 194,676 remaining").
+    /// The search model's download counts bytes: "198 MB of 487 MB".
     ///
     /// - Parameter locale: The locale for the digit grouping.
     /// - Returns: The counts.
     public func counts(locale: Locale = .current) -> String {
+        if task == .searchModel {
+            return SearchModelText.counts(done: done, total: total)
+        }
         let remaining: UInt64 = total > done ? total - done : 0
         if let hold {
             return "\(hold) · \(ActivityFormat.count(remaining, locale: locale)) remaining"

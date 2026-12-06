@@ -127,8 +127,9 @@ extension AppModel {
                 accountID: accountID, accountName: accountName(accountID) ?? "", duration: duration, now: Date()))
     }
 
-    /// The RUNNING section: downloads in flight, indexing while sampled, then
-    /// indexing for search by meaning while messages wait for it.
+    /// The RUNNING section: downloads in flight, indexing while sampled, the
+    /// search model while it downloads, then indexing for search by meaning
+    /// while messages wait for it.
     public var activityOperations: [ActivityOperation] {
         if let pinned = activity.snapshotOperations {
             return pinned
@@ -136,6 +137,9 @@ extension AppModel {
         var operations: [ActivityOperation] = ActivityOperation.downloads(from: sync.progress)
         if let indexing = activity.indexing?.operation {
             operations.append(indexing)
+        }
+        if let download = activity.searchModel?.operation {
+            operations.append(download)
         }
         if let meaning = activity.meaning {
             operations.append(meaning.operation)

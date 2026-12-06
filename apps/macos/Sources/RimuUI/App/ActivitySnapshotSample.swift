@@ -25,6 +25,8 @@ public enum ActivitySnapshotSample {
         case meaning
         /// The same, with the card waiting on battery.
         case meaningPaused
+        /// The search model downloading (Figma 392:46123), with its log rows.
+        case searchModel
 
         /// The state for an environment value ("1" means `all`).
         ///
@@ -49,6 +51,8 @@ public enum ActivitySnapshotSample {
                 self = .meaning
             case "meaning-paused":
                 self = .meaningPaused
+            case "search-model":
+                self = .searchModel
             default:
                 // Deliberate fallback: anything else asks for no sample.
                 return nil
@@ -115,6 +119,16 @@ public enum ActivitySnapshotSample {
             let hold: PowerHold? = state == .meaningPaused ? .battery : nil
             log.snapshotOperations = [MeaningProgress(done: 12_480, total: 235_104, hold: hold).operation]
             log.filter = .all
+        case .searchModel:
+            let time: Date = Calendar.current.startOfDay(for: Date()).addingTimeInterval(9 * 3600 + 30 * 60)
+            log.showForSnapshot([
+                ActivityEvents.searchModelDownloaded(bytes: 487_352_505, now: time),
+                ActivityEvents.searchModelFailed(reason: "request failed: timed out", now: time.addingTimeInterval(-60)),
+            ])
+            log.snapshotOperations = [
+                SearchModelState.downloading(done: 198_400_000, total: 487_352_505).operation
+            ].compactMap { $0 }
+            log.filter = .running
         }
     }
 

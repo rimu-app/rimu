@@ -33,6 +33,8 @@ public final class OnboardingModel {
         case form
         /// Address and name, then sign in with Google in the browser.
         case google
+        /// After the account was added: whether to turn on search by meaning.
+        case meaning
     }
 
     /// The provider chosen on the welcome screen.
@@ -63,6 +65,9 @@ public final class OnboardingModel {
 
     /// Which screen shows.
     public internal(set) var step: Step
+    /// Whether the window should close: the account was added and, where
+    /// the "Search by meaning" step showed, the user answered it.
+    public internal(set) var isFinished: Bool = false
     /// The chosen provider. `.gmail` on the form means the Gmail layout (the app-password guide).
     public internal(set) var provider: Provider = .other
     /// The display name (one line: pasted line breaks are removed).
@@ -138,6 +143,11 @@ public final class OnboardingModel {
     @ObservationIgnored private let secrets: SecretStore
     /// Called after the account was added (or its password fixed), with its id.
     @ObservationIgnored var onAdded: (@MainActor (Int64) async -> Void)?
+    /// Asked once the account was added: whether to show the "Search by
+    /// meaning" step before the window closes. Not set when fixing a sign-in.
+    @ObservationIgnored var offersSearchByMeaning: (@MainActor () async -> Bool)?
+    /// Told the answer given on the "Search by meaning" step.
+    @ObservationIgnored var onSearchByMeaningChoice: (@MainActor (Bool) -> Void)?
     /// How long the last successful sign-in check took (the Activity log's "Signed in").
     @ObservationIgnored public private(set) var checkDuration: Duration?
     /// The pending server guess; exposed so tests can await it.
@@ -292,7 +302,7 @@ public final class OnboardingModel {
                 return fixingAccountID == nil
                     ? "You sign in on Google's page in your browser; Rimu never sees your Google password."
                     : "Google needs you to sign in again. You sign in on Google's page in your browser."
-            case .welcome, .form:
+            case .welcome, .form, .meaning:
                 return GmailSetup.subtitle
             }
         case .outlook:
@@ -468,8 +478,25 @@ public final class OnboardingModel {
             return nil
         }
         phase = .added(accountID: accountID)
+        if await offersSearchByMeaning?() == true {
+            step = .meaning
+        } else {
+            isFinished = true
+        }
         await onAdded?(accountID)
         return accountID
+    }
+
+    /// The answer on the "Search by meaning" step: hand it over and let the
+    /// window close.
+    ///
+    /// - Parameter enabled: `true` for "Turn on", `false` for "Not now".
+    public func chooseSearchByMeaning(_ enabled: Bool) {
+        guard step == .meaning, !isFinished else {
+            return
+        }
+        onSearchByMeaningChoice?(enabled)
+        isFinished = true
     }
 
     /// The servers from the form, or `nil` when a port is not a number.

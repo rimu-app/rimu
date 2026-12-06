@@ -23,6 +23,9 @@ import WebKit
 /// of the General pane (with `RIMU_SNAPSHOT_SETTINGS=general`); `signature`
 /// opens the signature's "In replies and forwards" menu of the selected
 /// account (with `RIMU_SNAPSHOT_SETTINGS=accounts`).
+/// `RIMU_SNAPSHOT_SEARCH_MODEL=off` (or `downloading`, `failed`, `on`) shows
+/// the General pane's "Search by meaning" row in that state, in memory only
+/// (`SearchModelSnapshotSample`).
 /// `RIMU_SNAPSHOT_SETTINGS_SCROLL=bottom` scrolls the Settings pane to its
 /// end before the pictures.
 /// With `RIMU_SNAPSHOT_SETTINGS=rules`, `RIMU_SNAPSHOT_RULE_HOVER=<n>`,
@@ -49,6 +52,8 @@ import WebKit
 /// `RIMU_SNAPSHOT_ACTIVITY_SAMPLE=all` (or `errors`, `running`, `idle`,
 /// `empty`) first fills the log, in memory only, with the Figma frame's
 /// example rows for that state.
+/// `RIMU_SNAPSHOT_ACTIVITY_SAMPLE=search-model` shows the search model's
+/// download card and its two log rows.
 /// `RIMU_SNAPSHOT_ONBOARDING=other` opens Add Account on the "Other IMAP"
 /// form with the frame's sample address and name (nothing is connected);
 /// `gmail` on the Gmail form with its app-password guide, `gmail-refused`
@@ -179,6 +184,9 @@ public enum DevSnapshot {
                 }
                 if environment["RIMU_SNAPSHOT_REMOVE_DIALOG"] == "1", let first = model?.sidebar.accounts.first {
                     model?.settings.askToRemove(first.id)
+                }
+                if let model {
+                    SearchModelSnapshotSample.apply(environment: environment, to: model)
                 }
                 switch environment["RIMU_SNAPSHOT_GENERAL_MENU"] {
                 case "account":

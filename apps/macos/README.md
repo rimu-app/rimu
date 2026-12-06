@@ -37,8 +37,9 @@ swift run Rimu
 The app opens the data directory `~/Library/Application Support/Rimu`, the
 same one the `rimu` CLI uses. Set `RIMU_DATA` to use another directory. Only
 one process can open a data directory at a time, so quit `rimu watch` first.
-If `<data dir>/models` exists, semantic search is turned on (see
-[Search by meaning](#search-by-meaning)).
+Search by meaning is the user's choice (see
+[Search by meaning](#search-by-meaning)); its model is kept in
+`<data dir>/models`.
 
 Add accounts in the app (File › Add Account…, or the window that opens
 when there is none) or with the CLI. The app syncs every account that has a
@@ -229,7 +230,38 @@ large sync the account's notification mark moves to the latest stored message.
 
 ### Search by meaning
 
-With semantic search on, the app indexes mail for "Similar in meaning" by
+Search by meaning is off until the user turns it on, and it needs a model
+of 487 MB that is downloaded only then.
+
+- The choice (`GeneralSettings.searchByMeaning`, unset at first): after an
+  account is added, while it is unset and the model is not on disk, the Add
+  Account window shows one more step, "Search by meaning", with "Turn on"
+  (Enter) and "Not now" (Figma 392:45981; `SearchByMeaningStepView`). Closing
+  the window without answering leaves it unset, so the step shows again
+  after the next account. Settings › General has the switch
+  (`SearchByMeaningRow`). An install that already has the model from before
+  the choice existed is taken as "on" at its next launch.
+- The download (`AppModel+SearchByMeaning`): once the user agreed, the
+  background loop below first fetches the model (`downloadSearchModel`, off
+  the main thread, whatever the power conditions), from addresses pinned to
+  one commit and checked against known hashes. It continues where it
+  stopped after a quit or a dropped connection. Meanwhile Activity shows a
+  "Downloading search model" card ("198 MB of 487 MB") and the switch's
+  caption reads "Downloading model · 198 MB of 487 MB". When it is done the
+  core is switched on (`setSearchByMeaning`) and Activity logs "Downloaded
+  the search model" · "487 MB".
+- A failed download shows "Couldn't download the model" with "Retry" under
+  the switch and logs "Couldn't download the search model" with the reason;
+  it is tried again after ten minutes, or at once with Retry.
+- Switching it off stops a running download (what it fetched is kept),
+  stops indexing, and searches match by words only. The model and the
+  vectors already made stay on disk, so switching it on again costs nothing.
+- `RIMU_SNAPSHOT_ONBOARDING=search-by-meaning` photographs the step;
+  `RIMU_SNAPSHOT_SEARCH_MODEL=off` (or `downloading`, `failed`, `on`, with
+  `RIMU_SNAPSHOT_SETTINGS=general`) the row in that state, in memory only;
+  `RIMU_SNAPSHOT_ACTIVITY_SAMPLE=search-model` the Activity card and rows.
+
+With search by meaning on, the app indexes mail for "Similar in meaning" by
 itself, in the background: the embedding model (multilingual-e5-small,
 local) reads each message's subject and about the first 700 characters,
 newest mail first. Nothing has to be started and nothing leaves the Mac.
@@ -296,8 +328,8 @@ in a snapshot run; `RIMU_SNAPSHOT_ACTIVITY_SAMPLE=all` (or `errors`,
 `running`, `idle`, `empty`) first fills the log, in memory only, with the
 Figma frame's example rows; `trackers` (or `tracker-details`, with the
 failure's details open) shows the two tracker list rows of Figma 201:24178.
-Rows that belong to no account (the tracker list, indexing meaning) have
-no dot slot: the text follows the status icon. RUNNING also shows
+Rows that belong to no account (the tracker list, indexing meaning, the
+search model) have no dot slot: the text follows the status icon. RUNNING also shows
 "Indexing meaning" while mail waits to be indexed for search by meaning
 (see [Search by meaning](#search-by-meaning)); the sample `meaning` (or
 `meaning-paused`) shows its card and log rows.
@@ -672,10 +704,10 @@ collapsed message from you in its place.
 | `Sources/RimuLegacySpotlight` | The tool that removes the Spotlight entries made as Kitte and Shide (see [Coming from Kitte or Shide](#coming-from-kitte-or-shide)) |
 | `Sources/Rimu/RimuApp.swift` | The `@main` app: the main window (hidden title bar), one compose window per draft (`WindowGroup(for: UUID.self)`), menu commands |
 | `Sources/RimuUI/App` | Launch (open the core), root view, main window layout, message window (`MessageWindow`, `WindowKeyObserver`), key monitor, window reader, traffic-light placement, menu commands, app delegate, `DevSnapshot` |
-| `Sources/RimuUI/Model` | Themes: `ThemeToken` and `BuiltInThemeData` (generated), `ThemeColor`, `Theme` (+ `ColorSet`, `ThemeResolution`), `BuiltInThemes`, `ThemeFile`, `ThemeLibrary`, `ThemeStyle`, `AppModel+Themes`; `MailService` (the bridge behind a protocol) and `RimuMailService`; `@MainActor @Observable` models: `AppModel` (+ `AppModel+Compose`, `AppModel+Attachments`), `SidebarModel` (+ `AccountExpansionStore`), `MessageListModel`, `ReaderModel` (+ `RemoteContentNote`), `TabsModel` and `MailTab` (+ `AppModel+Tabs`), `MessageWindowCenter` (+ `AppModel+MessageWindows`), `RowClick`, `UndoModel`, `SyncCoordinator`, `OutboxModel`, `ComposeCenter`, `ComposeModel` (+ `ComposeModel+Drafts`, `ComposeModel+Attachments`), `RecipientSuggester`, `OnboardingModel` (+ `OnboardingModel+Google`), `PaletteModel`, `PushCoordinator`, `SyncProgress`, `NewMailNotifier`, `NotificationSettings`, `BadgeController` (+ `AppModel+Live`, `AppModel+Palette`, `AppModel+Notifications`); `AppEnvironment`, `MailNotifications`, `CoreEventRelay`, `Deadline`, `ComposeDraft`, `InlineImages`, `QuotedInlineImages`, `ForwardedCaption`, `OutgoingBody`, `SenderLogoStore`, `LogoDecoder`, `GeneralSettings`, `SpotlightCoordinator` and `SystemSearchIndex` (+ `AppModel+Spotlight`; the Core Spotlight side is `App/SpotlightIndex`), `AvatarInitials`, `AddressList`, `RecipientTokens`, `AttachmentSession`, `AttachmentDragItem`, `RiskyFileTypes`, `SecretStore`, `SystemKeychain`, `DataDirectory`, `SyncStatus`, `MailCommand`, `KeyboardMap`, `KeymapPreset` (+ `KeymapSettings`), `KeyChord`, `Keymap`, `MailboxOrdering` |
+| `Sources/RimuUI/Model` | Themes: `ThemeToken` and `BuiltInThemeData` (generated), `ThemeColor`, `Theme` (+ `ColorSet`, `ThemeResolution`), `BuiltInThemes`, `ThemeFile`, `ThemeLibrary`, `ThemeStyle`, `AppModel+Themes`; `MailService` (the bridge behind a protocol) and `RimuMailService`; `@MainActor @Observable` models: `AppModel` (+ `AppModel+Compose`, `AppModel+Attachments`), `SidebarModel` (+ `AccountExpansionStore`), `MessageListModel`, `ReaderModel` (+ `RemoteContentNote`), `TabsModel` and `MailTab` (+ `AppModel+Tabs`), `MessageWindowCenter` (+ `AppModel+MessageWindows`), `RowClick`, `UndoModel`, `SyncCoordinator`, `OutboxModel`, `ComposeCenter`, `ComposeModel` (+ `ComposeModel+Drafts`, `ComposeModel+Attachments`), `RecipientSuggester`, `OnboardingModel` (+ `OnboardingModel+Google`), `PaletteModel`, `PushCoordinator`, `SyncProgress`, `NewMailNotifier`, `NotificationSettings`, `BadgeController` (+ `AppModel+Live`, `AppModel+Palette`, `AppModel+Notifications`); `AppEnvironment`, `MailNotifications`, `CoreEventRelay`, `Deadline`, `ComposeDraft`, `InlineImages`, `QuotedInlineImages`, `ForwardedCaption`, `OutgoingBody`, `SenderLogoStore`, `LogoDecoder`, `GeneralSettings`, `SearchModel` (+ `AppModel+SearchByMeaning`), `SpotlightCoordinator` and `SystemSearchIndex` (+ `AppModel+Spotlight`; the Core Spotlight side is `App/SpotlightIndex`), `AvatarInitials`, `AddressList`, `RecipientTokens`, `AttachmentSession`, `AttachmentDragItem`, `RiskyFileTypes`, `SecretStore`, `SystemKeychain`, `DataDirectory`, `SyncStatus`, `MailCommand`, `KeyboardMap`, `KeymapPreset` (+ `KeymapSettings`), `KeyChord`, `Keymap`, `MailboxOrdering` |
 | `Sources/RimuUI/Views` | Sidebar (account rows, items, section headers, status line), toolbar and search field, tab bar, message list and rows, sender avatars (`SenderAvatar`), reading pane, also used by mail tabs (thread header, From row, recipients, attachments, quick reply), undo bar, keycaps, icon buttons, empty states |
 | `Sources/RimuUI/Settings` | The Settings window: shell (pane sidebar, panel), General, Accounts, Shortcuts, Appearance and Notifications panes, settings rows |
-| `Sources/RimuUI/Onboarding` | The Add Account window: welcome screen, account and server form, checks box |
+| `Sources/RimuUI/Onboarding` | The Add Account window: welcome screen, account and server form, checks box, the "Search by meaning" step |
 | `Sources/RimuUI/Compose` | The compose window: title bar, fields with recipient chips and suggestions, Markdown editor (`NSTextView`, image paste, reference tokens), preview pane, attachment row, bottom bar, Zen view, compose key monitor, window handle |
 | `Sources/RimuUI/Web` | The message web view's security: `rimu-cid` scheme handler, navigation policy and guard, locked-down configuration, link cleaner, the isolated-world link hover script, the image context menu (`ImageMenuController`, `MessageImageActions`), the printer (`WebMessagePrinter`) |
 | `Sources/RimuUI/Design` | Palette (every Figma colour variable, resolved from `ActiveTheme`), avatar colours, typography, the icon set (`Icons/`), the zigzag unread mark, the aurora line, account icons, formatting |

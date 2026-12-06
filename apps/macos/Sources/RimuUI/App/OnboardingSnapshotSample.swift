@@ -24,6 +24,8 @@ enum OnboardingSnapshotSample {
         case googleFix = "google-fix"
         /// The form that switches that account to an app password.
         case switchAppPassword = "switch-app-password"
+        /// The "Search by meaning" step shown after an account was added.
+        case searchByMeaning = "search-by-meaning"
     }
 
     /// A sample account that signs in with Google; it exists in memory only.
@@ -41,7 +43,7 @@ enum OnboardingSnapshotSample {
     ///   - model: The window model.
     static func show(_ state: State, in model: AppModel) {
         switch state {
-        case .other, .gmail, .gmailRefused, .gmailRefusedAppPassword, .googleHosted:
+        case .other, .gmail, .gmailRefused, .gmailRefusedAppPassword, .googleHosted, .searchByMeaning:
             model.beginOnboarding()
         case .googleFix, .switchAppPassword:
             model.beginSignInFix(account: googleAccount)
@@ -77,7 +79,10 @@ enum OnboardingSnapshotSample {
         case .switchAppPassword:
             onboarding.useAppPasswordInstead()
             // Sixteen letters that are no one's app password, so Switch is enabled as in the frame.
-            onboarding.password = "abcdefghijklmnop"
+            onboarding.password = "abcdefghijklmnop"        case .searchByMeaning:
+            // The step alone: no account is added and no answer is stored.
+            onboarding.onSearchByMeaningChoice = nil
+            onboarding.step = .meaning
         }
     }
 
