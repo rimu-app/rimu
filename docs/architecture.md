@@ -13,8 +13,9 @@ what the code is built from and why. Update it when a choice changes.
 3. One library per job, one async runtime (Tokio), one TLS stack (rustls).
 4. Heavy dependencies sit behind a trait in their own crate, so they can be
    swapped or switched off (`rimu-embed`, `rimu-extract`).
-5. Search code is ported from an earlier mail search tool by the same author (MIT), not rewritten. It is copied in, because Rimu owns its
-   store and does not need the mbox scanning half.
+5. Search code is ported from an earlier mail search tool by the same author
+   (MIT), not rewritten. It is copied in, because Rimu owns its store and
+   does not need that tool's mbox scanning half.
 
 ## Shape
 
@@ -60,7 +61,7 @@ The UI never opens a socket, the database, or a message file. It calls
 | Rust to Swift | `uniffi` 0.33, proc-macro mode | Generates Swift async functions, records, enums, errors and callback interfaces from annotated Rust. Kotlin comes free if Android ever happens. Shipped as an XCFramework inside a local Swift package. | `swift-bridge` (little activity), hand-written C ABI |
 | Markdown | `pulldown-cmark` 0.13 (tables, strikethrough, task lists, footnotes) | Small pull parser; we own the HTML writer so output can carry email-safe inline styles. The plain-text part is the Markdown source itself. | `comrak`: full GFM but several times the size |
 | HTML sanitizing | `ammonia` 4 (html5ever) | Allow-list sanitizer on a real HTML5 parser, so it sees what a browser sees. See "Rendering" for the full defence. | `lol_html`: fast rewriter but not a sanitizer; regex stripping |
-| HTML to text | Own | 170 lines, only feeds the index and snippets. | `html2text` |
+| HTML to text | Own (ported from the earlier search tool) | 170 lines, only feeds the index and snippets. | `html2text` |
 | Secrets | `keyring` 4, `v1` API (Keychain on macOS, Secret Service on Linux) | One API for both platforms. Only the CLI links it today; the core takes the password as an argument, so the app can use the platform keychain directly. | Storing secrets in the database |
 | OAuth2 | Own PKCE + loopback redirect, HTTP via `ureq` 3 | Two requests (code exchange, refresh) for two providers. Access tokens are cached until their wall-clock expiry (the monotonic clock stops while a Mac sleeps); one a server still refuses is dropped and the login tried once more with a fresh one (`with_credential`), so only a refused refresh token or a second refusal reaches the user as "Sign-in expired". | `oauth2` crate + `reqwest` (large tree for two POSTs) |
 | Tracker list | Own line-based format, matched by host suffix and path prefix in `rimu-render`; seeded from Trocker (Apache 2.0) | Diff-friendly, parsed in ~150 lines with hard limits, no pattern language read from downloaded data. | Regex lists (a regex engine over untrusted patterns), Disconnect / Tracker Radar / AdGuard and other lists without a clear licence compatible with MIT bundling |
@@ -231,7 +232,8 @@ a mistake in the triggers; it is not part of a sync.
 - The embedding model is loaded on first use (`LazyEmbedder`), not when
   the core opens. A search over a store without vectors does not embed
   its query, so it never loads the model.
-- Query language, expansion weights, RRF and snippets follow the earlier search tool the code was ported from.
+- Query language, expansion weights, RRF and snippets follow the earlier
+  search tool the code was ported from.
 - Ranking by relevance has two strict groups: keyword hits (anything the
   keyword query matches, including typo expansions, also when found by
   meaning too) before meaning-only hits, with the RRF order (keyword rank

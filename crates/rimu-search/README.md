@@ -1,8 +1,7 @@
 # rimu-search
 
 Keyword index, query language and hybrid (keyword + semantic) search for Rimu.
-Tantivy 0.27 schema, query parser,
-fuzzy/prefix/stem term expansion, `DisjunctionMax` scoring, snippets, and RRF
+Tantivy 0.27 schema, query parser, fuzzy/prefix/stem term expansion, `DisjunctionMax` scoring, snippets, and RRF
 (k = 60) fusion with the `rimu-embed` vector store.
 
 Differences from `ts-index`:
@@ -62,8 +61,8 @@ restriction.
 | `in:all`, `in:anywhere`, `in:*` | `StateFilter::AllMailboxes` (include Trash/Spam). | store |
 | `is:unread`, `is:read`, `is:starred` (`is:flagged`), `-is:…` | `StateFilter::Is { flag, negated }`. | store |
 
-Unknown operators and invalid values are searched as text. The earlier search tool hid
-Trash/Junk by default; in Rimu that default belongs to the store.
+Unknown operators and invalid values are searched as text. Hiding Trash and
+Junk by default belongs to the store, not to the index.
 
 ## Limits
 

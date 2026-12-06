@@ -1,7 +1,6 @@
 //! Keyword index, query language and hybrid search for Rimu.
 //!
-//! One Tantivy document per message,
-//! written once; mutable state (mailboxes, flags) is not in the index.
+//! One Tantivy document per message, written once; mutable state (mailboxes, flags) is not in the index.
 //!
 //! - [`query`]: parse the user query syntax, including state filters.
 //! - [`build`]: turn a parsed query into Tantivy queries.
