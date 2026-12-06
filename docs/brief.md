@@ -55,7 +55,7 @@ Beyond the eight asks, v1 needs these to work as a daily client.
 | Notifications | New-mail alerts, dock badge with unread count, on or off per account |
 | Attachments | Inline preview (Quick Look on macOS), save, drag and drop in and out, searchable by name and content |
 | Replying to HTML mail | The reply is written in Markdown; the original is quoted below as it was sent, untouched |
-| Search languages | Stemming for English and Russian; other languages match by exact word, prefix and typo tolerance |
+| Search languages | Stemming for English only; other languages match by exact word, prefix and typo tolerance |
 | Distribution | Signed and notarized app for macOS; Flatpak for Linux; open source under the MIT license |
 
 ## Architecture direction

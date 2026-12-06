@@ -1,7 +1,8 @@
 //! Translate a [`ParsedQuery`] into a Tantivy query.
 //!
 //! Each word is expanded (see [`crate::expand`]) into concrete terms: the
-//! word itself, same-stem variants (`договорами` → `договор`, `договору`),
+//! word itself, same-stem variants (`lunches` → `lunch`, `lunching`; English
+//! only),
 //! completions of the word being typed, and typo corrections. Every expansion
 //! is a BM25-scored term query on the targeted fields, boosted by field and
 //! by expansion weight, so exact matches outrank corrections.
@@ -74,16 +75,18 @@ pub fn fuzzy_distance(chars: usize) -> u8 {
     }
 }
 
-/// Stem `token` with the Russian stemmer for Cyrillic words, English otherwise.
+/// Stem `token` with the English stemmer.
+///
+/// Only English is stemmed. A word with any letter outside ASCII (Cyrillic,
+/// Greek, CJK and so on) is returned as written, so it matches by exact
+/// word, prefix and typo tolerance only.
 ///
 /// Returns the stem (possibly equal to `token`).
 pub fn stem(token: &str) -> String {
-    let algo = if token.chars().any(|c| ('\u{0400}'..='\u{04FF}').contains(&c)) {
-        Algorithm::Russian
-    } else {
-        Algorithm::English
-    };
-    Stemmer::create(algo).stem(token).into_owned()
+    if !token.is_ascii() {
+        return token.to_owned();
+    }
+    Stemmer::create(Algorithm::English).stem(token).into_owned()
 }
 
 /// Options for query construction.
@@ -460,10 +463,10 @@ mod tests {
         assert_eq!(fuzzy_distance(9), 2);
     }
 
-    /// Russian and English words use their own stemmer.
+    /// English words are stemmed; Cyrillic words are returned as written.
     #[test]
-    fn stems_russian_and_english() {
-        assert_eq!(stem("договорами"), "договор");
+    fn stems_english_only() {
         assert_eq!(stem("invoices"), "invoic");
+        assert_eq!(stem("договорами"), "договорами");
     }
 }

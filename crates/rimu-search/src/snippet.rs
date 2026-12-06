@@ -347,10 +347,10 @@ mod tests {
     /// Exact, typo, prefix and stem matches are highlighted.
     #[test]
     fn highlights_exact_fuzzy_prefix_and_stem() {
-        let h = Highlighter::new("recieve договорами invo", true);
+        let h = Highlighter::new("recieve signing договорами invo", true);
         let text = "We will receive the invoices tomorrow according to the договору signed.";
         let s = render(&h.snippet(text, 200).unwrap());
-        assert_eq!(s, "We will [receive] the [invoices] tomorrow according to the [договору] signed.");
+        assert_eq!(s, "We will [receive] the [invoices] tomorrow according to the договору [signed].");
     }
 
     /// The window with most distinct matches is chosen, with ellipses.

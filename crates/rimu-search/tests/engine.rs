@@ -125,7 +125,8 @@ fn corpus() -> Vec<IndexDoc> {
     ]
 }
 
-/// Typos, last-word prefixes and Russian stems all match.
+/// Typos, last-word prefixes and English stems match; Cyrillic words are not
+/// stemmed, so only the word as written (or a typo or prefix of it) matches.
 #[test]
 fn typo_tolerant_prefix_and_stem_matching() {
     let fx = Fixture::new();
@@ -134,7 +135,9 @@ fn typo_tolerant_prefix_and_stem_matching() {
     assert_eq!(fx.ids("invoce -cheap"), vec![1], "one typo");
     assert_eq!(fx.ids("itinerery tokio"), vec![4], "typos in two words");
     assert_eq!(fx.ids("lunc"), vec![2], "prefix of last word");
-    assert_eq!(fx.ids("договорами"), vec![3], "Russian stem");
+    assert_eq!(fx.ids("lunches"), vec![2], "English stem");
+    assert_eq!(fx.ids("договоры"), vec![3], "Cyrillic word as written");
+    assert!(fx.ids("договорами").is_empty(), "no Russian stemming");
 }
 
 /// Hits carry highlighted fragments from the body or attachment text.
