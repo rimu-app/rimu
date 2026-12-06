@@ -12,6 +12,8 @@ final class AttachmentSafetyTests: XCTestCase {
     private struct BrokenQuarantine: FileQuarantine {
         /// Whether setting the mark throws (else it "succeeds" without effect).
         let markThrows: Bool
+        /// Whether the volume keeps extended attributes (else it provably cannot hold the mark).
+        var volumeHoldsAttributes: Bool = true
 
         /// Throw, or do nothing.
         ///
@@ -29,6 +31,14 @@ final class AttachmentSafetyTests: XCTestCase {
         /// - Returns: `false`.
         func isMarked(_ file: URL) -> Bool {
             false
+        }
+
+        /// The volume as configured.
+        ///
+        /// - Parameter file: The file.
+        /// - Returns: `volumeHoldsAttributes`.
+        func canHoldAttributes(_ file: URL) -> Bool {
+            volumeHoldsAttributes
         }
     }
 
@@ -141,9 +151,10 @@ final class AttachmentSafetyTests: XCTestCase {
     /// When the mark cannot be set, or is set without effect, nothing is
     /// opened or previewed, the error is reported and no file is left.
     func testOpenRefusesWhenTheQuarantineFails() async throws {
-        for markThrows in [true, false] {
+        for (markThrows, holds) in [(true, true), (false, true), (true, false), (false, false)] {
             let base: URL = try scratch()
-            let session: AttachmentSession = AttachmentSession(base: base, quarantine: BrokenQuarantine(markThrows: markThrows))
+            let session: AttachmentSession = AttachmentSession(
+                base: base, quarantine: BrokenQuarantine(markThrows: markThrows, volumeHoldsAttributes: holds))
             let opened: LockedBox<[URL]> = LockedBox([])
             let model: AppModel = makeModel(
                 [AttachmentFile(filename: "report.pdf", mime: "application/pdf", data: Data("%PDF".utf8))],
@@ -181,5 +192,148 @@ final class AttachmentSafetyTests: XCTestCase {
         XCTAssertFalse(notOK)
         XCTAssertTrue(broken.notice?.hasPrefix("Could not save the attachment") == true)
         XCTAssertFalse(FileManager.default.fileExists(atPath: failed.path))
+    }
+
+    /// The entries left in a folder, hidden ones included.
+    ///
+    /// - Parameter folder: The folder.
+    /// - Returns: Their names, sorted.
+    private func entries(in folder: URL) throws -> [String] {
+        try FileManager.default.contentsOfDirectory(atPath: folder.path).sorted()
+    }
+
+    /// An existing file with the given bytes and the execute bit.
+    ///
+    /// - Parameters:
+    ///   - folder: Where it goes.
+    ///   - name: Its name.
+    /// - Returns: The file.
+    private func existing(in folder: URL, named name: String) throws -> URL {
+        let file: URL = folder.appendingPathComponent(name)
+        try Data("original".utf8).write(to: file)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: file.path)
+        return file
+    }
+
+    /// Save As over an existing file whose new copy cannot be marked keeps the
+    /// original, reports the error and leaves nothing else behind.
+    func testFailedSaveAsKeepsTheOriginal() async throws {
+        let attachments: [AttachmentFile] = [AttachmentFile(filename: "report.pdf", mime: "application/pdf", data: Data("%PDF".utf8))]
+        for markThrows in [true, false] {
+            let folder: URL = try scratch()
+            let original: URL = try existing(in: folder, named: "report.pdf")
+            let model: AppModel = makeModel(
+                attachments, session: AttachmentSession(base: try scratch(), quarantine: BrokenQuarantine(markThrows: markThrows)),
+                opened: LockedBox([]))
+            let saved: Bool = await model.saveAttachment(messageID: 1, index: 0, to: original)
+            XCTAssertFalse(saved)
+            XCTAssertTrue(model.notice?.hasPrefix("Could not save the attachment") == true, model.notice ?? "no notice")
+            XCTAssertEqual(try Data(contentsOf: original), Data("original".utf8), "markThrows: \(markThrows)")
+            XCTAssertEqual(try entries(in: folder), ["report.pdf"])
+        }
+    }
+
+    /// Save As over an existing file ends with the new bytes, the quarantine
+    /// mark and no execute bit, and leaves nothing else behind; so does a new name.
+    func testSaveAsReplacesAndMarks() async throws {
+        let folder: URL = try scratch()
+        let original: URL = try existing(in: folder, named: "report.pdf")
+        let model: AppModel = makeModel(
+            [AttachmentFile(filename: "report.pdf", mime: "application/pdf", data: Data("%PDF".utf8))],
+            session: AttachmentSession(base: try scratch()), opened: LockedBox([]))
+        let replaced: Bool = await model.saveAttachment(messageID: 1, index: 0, to: original)
+        XCTAssertTrue(replaced)
+        XCTAssertEqual(try Data(contentsOf: original), Data("%PDF".utf8))
+        XCTAssertTrue(SystemQuarantine().isMarked(original))
+        let mode: Int = try XCTUnwrap(FileManager.default.attributesOfItem(atPath: original.path)[.posixPermissions] as? Int)
+        XCTAssertEqual(mode & 0o111, 0)
+
+        let fresh: URL = folder.appendingPathComponent("new name.pdf")
+        let created: Bool = await model.saveAttachment(messageID: 1, index: 0, to: fresh)
+        XCTAssertTrue(created)
+        XCTAssertEqual(try Data(contentsOf: fresh), Data("%PDF".utf8))
+        XCTAssertTrue(SystemQuarantine().isMarked(fresh))
+        XCTAssertEqual(try entries(in: folder), ["new name.pdf", "report.pdf"])
+    }
+
+    /// On a volume that provably cannot hold extended attributes the file is
+    /// saved without the mark, as browsers do; where it can, a mark that does
+    /// not take fails the save (see `testFailedSaveAsKeepsTheOriginal`).
+    func testSaveToAVolumeWithoutAttributes() async throws {
+        for markThrows in [true, false] {
+            let folder: URL = try scratch()
+            let model: AppModel = makeModel(
+                [AttachmentFile(filename: "report.pdf", mime: "application/pdf", data: Data("%PDF".utf8))],
+                session: AttachmentSession(
+                    base: try scratch(), quarantine: BrokenQuarantine(markThrows: markThrows, volumeHoldsAttributes: false)),
+                opened: LockedBox([]))
+            let destination: URL = folder.appendingPathComponent("report.pdf")
+            let saved: Bool = await model.saveAttachment(messageID: 1, index: 0, to: destination)
+            XCTAssertTrue(saved, model.notice ?? "")
+            XCTAssertEqual(try Data(contentsOf: destination), Data("%PDF".utf8))
+            XCTAssertEqual(try entries(in: folder), ["report.pdf"])
+        }
+    }
+
+    /// A dropped promise over an existing file whose copy cannot be marked
+    /// fails and keeps the original; with a working mark it is replaced and marked.
+    func testPromiseKeepsTheOriginalWhenTheMarkFails() async throws {
+        let attachments: [AttachmentFile] = [AttachmentFile(filename: "report.pdf", mime: "application/pdf", data: Data("%PDF".utf8))]
+        for working in [false, true] {
+            let folder: URL = try scratch()
+            let original: URL = try existing(in: folder, named: "report.pdf")
+            let session: AttachmentSession = working
+                ? AttachmentSession(base: try scratch())
+                : AttachmentSession(base: try scratch(), quarantine: BrokenQuarantine(markThrows: false))
+            let model: AppModel = makeModel(attachments, session: session, opened: LockedBox([]))
+            let provider: AttachmentPromiseProvider = AttachmentPromiseProvider.make(
+                model: model, item: AttachmentDragItem(source: .message(1), index: 0, filename: "report.pdf", mime: "application/pdf"))
+            let failure: Error? = await withCheckedContinuation { (continuation: CheckedContinuation<Error?, Never>) in
+                provider.filePromiseProvider(provider, writePromiseTo: original) { error in
+                    continuation.resume(returning: error)
+                }
+            }
+            XCTAssertEqual(failure == nil, working)
+            XCTAssertEqual(try Data(contentsOf: original), Data(working ? "%PDF".utf8 : "original".utf8))
+            XCTAssertEqual(SystemQuarantine().isMarked(original), working)
+            XCTAssertEqual(try entries(in: folder), ["report.pdf"])
+        }
+    }
+
+    /// Download Image takes a free name, marks the file and leaves nothing
+    /// else; a mark that fails or does not take saves nothing; a volume
+    /// without attributes saves the file unmarked.
+    func testDownloadImageIsMarkedOrNotSaved() throws {
+        let image: MessageImageFile = MessageImageFile(data: Data("png".utf8), mime: "image/png", filename: "photo.png")
+        let folder: URL = try scratch()
+        _ = try existing(in: folder, named: "photo.png")
+        let saved: URL = try MessageImageActions.save(image, in: folder, marking: AttachmentSession(base: try scratch()))
+        XCTAssertEqual(saved.lastPathComponent, "photo 2.png")
+        XCTAssertEqual(try Data(contentsOf: saved), Data("png".utf8))
+        XCTAssertTrue(SystemQuarantine().isMarked(saved))
+        XCTAssertEqual(try entries(in: folder), ["photo 2.png", "photo.png"])
+
+        for markThrows in [true, false] {
+            let empty: URL = try scratch()
+            let broken: AttachmentSession = AttachmentSession(base: try scratch(), quarantine: BrokenQuarantine(markThrows: markThrows))
+            XCTAssertThrowsError(try MessageImageActions.save(image, in: empty, marking: broken))
+            XCTAssertEqual(try entries(in: empty), [])
+
+            let other: URL = try scratch()
+            let unmarkable: AttachmentSession = AttachmentSession(
+                base: try scratch(), quarantine: BrokenQuarantine(markThrows: markThrows, volumeHoldsAttributes: false))
+            let plain: URL = try MessageImageActions.save(image, in: other, marking: unmarkable)
+            XCTAssertEqual(try entries(in: other), [plain.lastPathComponent])
+        }
+    }
+
+    /// The system's probe finds that a normal volume keeps extended attributes,
+    /// and leaves no test attribute behind.
+    func testTheSystemProbeSeesAttributes() throws {
+        let file: URL = try scratch().appendingPathComponent("probe")
+        try Data("x".utf8).write(to: file)
+        let before: Int = listxattr(file.path, nil, 0, XATTR_NOFOLLOW)
+        XCTAssertTrue(SystemQuarantine().canHoldAttributes(file))
+        XCTAssertEqual(listxattr(file.path, nil, 0, XATTR_NOFOLLOW), before)
     }
 }

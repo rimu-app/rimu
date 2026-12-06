@@ -8,10 +8,12 @@ double-clicked. Everything it knows about mail comes
 through the UniFFI bridge in `crates/rimu-ffi`; the app never touches SQLite,
 mail files or sockets itself.
 
-Requires macOS 14 and the Swift 5.10+ toolchain (Xcode 15.3 or newer) to
-build and run. `package.sh` also needs the full Xcode with an `actool` that
-reads Icon Composer files (`Packaging/Rimu.icon`); the command line tools
-alone are not enough.
+Runs on macOS 14 or newer. Building needs Xcode 16 or newer: the views use
+SwiftUI's `onGeometryChange`, which came with the Xcode 16 SDK (the package
+itself is written for the Swift 5.10 language). `package.sh` also needs the
+full Xcode 26 or newer, whose `actool` reads Icon Composer files
+(`Packaging/Rimu.icon`); the command line tools alone are not enough. Built
+and tested with Xcode 27.2.
 
 ## Build and run
 
@@ -246,6 +248,11 @@ of 487 MB that is downloaded only then.
   after the next account. Settings › General has the switch
   (`SearchByMeaningRow`). An install that already has the model from before
   the choice existed is taken as "on" at its next launch.
+- "On disk" means the pinned commit with every file matching its hash
+  (`searchModelReady`). A model an earlier build downloaded is hashed once
+  there, off the main thread (a second or two), and then used; a model of
+  another commit counts as not on disk, so with the switch on it is
+  downloaded again like any other download.
 - The download (`AppModel+SearchByMeaning`): once the user agreed, the
   background loop below first fetches the model (`downloadSearchModel`, off
   the main thread, whatever the power conditions), from addresses pinned to
@@ -1362,7 +1369,14 @@ workflows, Windows executables, web pages) are only offered Save As; see
 `RiskyFileTypes`. The type is judged from the name without control and
 invisible characters, and again from the file as written, so a name cannot
 pass the check and reach the disk as something else. A file that cannot be
-marked as quarantined is removed and not opened or saved.
+marked as quarantined, or whose mark does not read back, is removed and not
+opened or saved. Save As, a dropped attachment and "Download Image" write and
+mark the file in a hidden folder beside the destination and only then move it
+into place (replacing a file only with the new one's own permissions and
+mark), so a failed save leaves an existing file as it was. A volume that
+provably cannot hold extended attributes (a test attribute is refused as
+unsupported or not kept) gets the file without the mark, as browsers do;
+FAT and exFAT keep it.
 
 Dragging a chip out of the window copies the attachment to Finder or another
 app, in the reading pane, mail tabs and the Outbox. The drag is a file promise
@@ -1449,9 +1463,9 @@ until Retry works or another toast replaces them. Address fields take comma-sepa
 editor is plain Markdown in JetBrains Mono when installed (else the system
 monospaced font); the preview (`⌘P`) renders beside it, 150 ms after typing.
 
-Drafts are saved on this Mac (not on the server yet) one second after the
-last edit and when the window closes; an untouched new message is never
-saved. The bottom bar shows "Saved 09:51". Closing never asks; the trash
+Drafts are saved on this Mac one second after the last edit and when the
+window closes, and the next sync mirrors them to the server's Drafts folder;
+an untouched new message is never saved. The bottom bar shows "Saved 09:51". Closing never asks; the trash
 icon in the bottom bar discards the draft and closes the window, and the main
 window offers "Draft discarded" with Undo (`z`), which reopens it. Saved
 drafts are listed first under Drafts in the sidebar, marked "Local"; clicking

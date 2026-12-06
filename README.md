@@ -56,7 +56,8 @@ one commit and checked against known hashes.
 
 The headless CLI syncs an IMAP account into the local store and searches it.
 Downloading opens mailboxes read-only. A sync also sends whatever is waiting
-in the data directory: queued changes (flags, moves, labels), copies of sent
+in the data directory: mail queued in the outbox (over SMTP, to its
+recipients), queued changes (flags, moves, labels), copies of sent
 mail for the Sent folder, drafts for the server's Drafts folder, and the
 changes mail rules make. On a new data directory nothing is waiting, so the
 first sync only downloads; on one the app has used, a sync can change the
@@ -280,7 +281,9 @@ How rules are stored and run is in
 Rimu removes the trackers it knows: tracking pixels (remote images of 1 px or
 hidden) and anything on Rimu's list of known email trackers (images, table
 backgrounds and CSS images) are removed from every message, also after "Load
-once" and for senders whose remote content always loads. The list is bundled
+once" and for senders whose remote content always loads. One known gap: a
+tracker address written with CSS escapes inside a style is not recognised,
+so it can load once remote content is allowed. The list is bundled
 with the app (`crates/rimu-render/trackers/trackers.txt`, derived from
 [Trocker](https://github.com/trockerapp/trocker), Apache 2.0; see
 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)). Links you open from a

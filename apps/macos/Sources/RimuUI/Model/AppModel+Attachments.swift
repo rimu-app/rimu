@@ -135,9 +135,11 @@ extension AppModel {
 
     /// Save an attachment of a message or of the Outbox where the user chose
     /// (a save panel, or the place a dragged attachment was dropped), marked
-    /// as downloaded. When the mark cannot be set the save fails and the
-    /// written file is removed; the mark is not read back, since the file is
-    /// not handed to any app and some volumes do not keep it.
+    /// as downloaded. The file is written and marked beside the destination
+    /// and only then moved over it, so when the mark cannot be set or does
+    /// not take the save fails and an existing file there is left as it was.
+    /// On a volume that provably cannot hold the mark the file is saved
+    /// without it (see `AttachmentSession.saveMarked(_:in:install:)`).
     ///
     /// - Parameters:
     ///   - source: Where it comes from.
@@ -150,13 +152,9 @@ extension AppModel {
             let file: AttachmentFile = try await fetchAttachment(from: source, index: index)
             let data: Data = file.data
             let session: AttachmentSession = attachmentSession
-            try await Background.run {
-                try data.write(to: destination, options: [.atomic])
-                do {
-                    try session.mark(destination, verify: false)
-                } catch {
-                    try? FileManager.default.removeItem(at: destination)
-                    throw error
+            _ = try await Background.run {
+                try session.saveMarked(data, in: destination.deletingLastPathComponent()) { file in
+                    try AttachmentSession.install(file, replacing: destination)
                 }
             }
             return true

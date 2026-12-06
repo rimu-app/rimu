@@ -266,13 +266,14 @@ public final class MessageImageActions {
     }
 
     /// Write an image into a folder under a name not yet taken
-    /// (`photo.png`, then `photo 2.png`, …), quarantined. When the mark
-    /// cannot be set the written file is removed and the error thrown.
+    /// (`photo.png`, then `photo 2.png`, …), quarantined. The file is written
+    /// and marked in a hidden folder there and only then given its name, so
+    /// when the mark cannot be set or does not take nothing is left.
     ///
     /// - Parameters:
     ///   - image: The image.
     ///   - folder: The folder.
-    ///   - session: Marks the file as downloaded (see `AttachmentSession.mark(_:verify:)`).
+    ///   - session: Marks the file as downloaded (see `AttachmentSession.saveMarked(_:in:install:)`).
     /// - Returns: The written file.
     /// - Throws: File system errors, or the quarantine's error.
     nonisolated static func save(_ image: MessageImageFile, in folder: URL, marking session: AttachmentSession) throws -> URL {
@@ -280,22 +281,18 @@ public final class MessageImageActions {
         let name: NSString = safe as NSString
         let stem: String = name.deletingPathExtension
         let ext: String = name.pathExtension
-        for number in 1...999 {
-            let candidate: String = number == 1 ? stem : "\(stem) \(number)"
-            let file: URL = folder.appendingPathComponent(ext.isEmpty ? candidate : "\(candidate).\(ext)")
-            do {
-                try image.data.write(to: file, options: [.withoutOverwriting])
-            } catch let error as CocoaError where error.code == .fileWriteFileExists {
-                continue
-            }
-            do {
-                try session.mark(file, verify: false)
+        return try session.saveMarked(image.data, in: folder) { written in
+            for number in 1...999 {
+                let candidate: String = number == 1 ? stem : "\(stem) \(number)"
+                let file: URL = folder.appendingPathComponent(ext.isEmpty ? candidate : "\(candidate).\(ext)")
+                do {
+                    try AttachmentSession.install(written, at: file)
+                } catch let error as CocoaError where error.code == .fileWriteFileExists {
+                    continue
+                }
                 return file
-            } catch {
-                try? FileManager.default.removeItem(at: file)
-                throw error
             }
+            throw CocoaError(.fileWriteFileExists)
         }
-        throw CocoaError(.fileWriteFileExists)
     }
 }

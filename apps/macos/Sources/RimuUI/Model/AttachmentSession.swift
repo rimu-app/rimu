@@ -15,6 +15,14 @@ public protocol FileQuarantine: Sendable {
     /// - Parameter file: The file.
     /// - Returns: `true` when the mark is on the file.
     func isMarked(_ file: URL) -> Bool
+
+    /// Whether the file's volume keeps extended attributes, where the mark
+    /// lives. Volumes that cannot hold them (some network shares) are the
+    /// only place a saved file may stay unmarked.
+    ///
+    /// - Parameter file: A file on the volume, which may be written to.
+    /// - Returns: `false` only when the volume provably cannot hold them.
+    func canHoldAttributes(_ file: URL) -> Bool
 }
 
 /// The system's quarantine: the `com.apple.quarantine` attribute, set
@@ -44,6 +52,24 @@ public struct SystemQuarantine: FileQuarantine {
     /// - Returns: `true` when the attribute is present and not empty.
     public func isMarked(_ file: URL) -> Bool {
         getxattr(file.path, "com.apple.quarantine", nil, 0, 0, XATTR_NOFOLLOW) > 0
+    }
+
+    /// Whether the file's volume keeps extended attributes: a test attribute
+    /// is set, read back and removed. Only "not supported", or an attribute
+    /// accepted without being kept, counts as a volume that cannot; any other
+    /// error does not, so it never excuses a mark that should have taken.
+    ///
+    /// - Parameter file: A file on the volume (gets the test attribute briefly).
+    /// - Returns: `false` only when the volume provably cannot hold attributes.
+    public func canHoldAttributes(_ file: URL) -> Bool {
+        let name: String = "app.rimu.probe"
+        let value: [UInt8] = [1]
+        guard setxattr(file.path, name, value, value.count, 0, XATTR_NOFOLLOW) == 0 else {
+            let code: Int32 = errno
+            return code != ENOTSUP && code != EOPNOTSUPP
+        }
+        defer { removexattr(file.path, name, XATTR_NOFOLLOW) }
+        return getxattr(file.path, name, nil, 0, 0, XATTR_NOFOLLOW) == value.count
     }
 }
 
@@ -121,7 +147,7 @@ public final class AttachmentSession: @unchecked Sendable {
         do {
             try data.write(to: file, options: [.withoutOverwriting])
             try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
-            try mark(file, verify: true)
+            try mark(file, allowingVolumesWithoutAttributes: false)
         } catch {
             try? FileManager.default.removeItem(at: folder)
             throw error
@@ -129,18 +155,118 @@ public final class AttachmentSession: @unchecked Sendable {
         return file
     }
 
-    /// Mark a file as downloaded with this session's quarantine.
+    /// Mark a file as downloaded with this session's quarantine and read the
+    /// mark back.
     ///
     /// - Parameters:
     ///   - file: The file.
-    ///   - verify: Whether to read the mark back and fail when it is missing
-    ///     (some volumes accept the mark without keeping it).
-    /// - Throws: The quarantine's error, or `QuarantineError.notMarked`.
-    public func mark(_ file: URL, verify: Bool) throws {
-        try quarantine.mark(file)
-        if verify, !quarantine.isMarked(file) {
+    ///   - allowingVolumesWithoutAttributes: Whether a file on a volume that
+    ///     provably cannot hold extended attributes may stay unmarked (a file
+    ///     the user saves there, as browsers do); a file Rimu hands to an app
+    ///     never may.
+    /// - Throws: The quarantine's error, or `QuarantineError.notMarked` when
+    ///   the mark did not take.
+    public func mark(_ file: URL, allowingVolumesWithoutAttributes: Bool) throws {
+        do {
+            try quarantine.mark(file)
+        } catch {
+            if allowingVolumesWithoutAttributes, !quarantine.canHoldAttributes(file) {
+                return
+            }
+            throw error
+        }
+        if !quarantine.isMarked(file) {
+            if allowingVolumesWithoutAttributes, !quarantine.canHoldAttributes(file) {
+                return
+            }
             throw QuarantineError.notMarked
         }
+    }
+
+    /// Save bytes into a folder the user chose without ever leaving a broken
+    /// or unmarked file there: they are written to a hidden folder inside it
+    /// (same volume), readable by all and not executable, marked and checked
+    /// (see `mark(_:allowingVolumesWithoutAttributes:)`), and only then moved
+    /// into place by `install`. The hidden folder is always removed, so on any
+    /// failure the folder is as it was.
+    ///
+    /// - Parameters:
+    ///   - data: The bytes.
+    ///   - folder: The folder the file goes in.
+    ///   - install: Moves the marked file to its final place and returns it.
+    /// - Returns: What `install` returned.
+    /// - Throws: File system errors, the quarantine's error,
+    ///   `QuarantineError.notMarked`, or what `install` threw.
+    public func saveMarked(_ data: Data, in folder: URL, install: (URL) throws -> URL) throws -> URL {
+        let staging: URL = folder.appendingPathComponent(".rimu-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        defer { try? FileManager.default.removeItem(at: staging) }
+        let file: URL = staging.appendingPathComponent("download", isDirectory: false)
+        try data.write(to: file, options: [.withoutOverwriting])
+        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: file.path)
+        try mark(file, allowingVolumesWithoutAttributes: true)
+        return try install(file)
+    }
+
+    /// Put a marked file at a destination, replacing what is there (a choice
+    /// made in the save panel, or a drop). The replacement keeps only the new
+    /// file's metadata: the quarantine mark, and none of the old file's
+    /// attributes or permissions (such as an execute bit).
+    ///
+    /// - Parameters:
+    ///   - file: The marked file, on the destination's volume.
+    ///   - destination: Where it goes.
+    /// - Returns: `destination`.
+    /// - Throws: The file system's error; the destination is then unchanged.
+    public static func install(_ file: URL, replacing destination: URL) throws -> URL {
+        if (try? destination.checkResourceIsReachable()) == true {
+            _ = try FileManager.default.replaceItemAt(destination, withItemAt: file, backupItemName: nil, options: [.usingNewMetadataOnly])
+        } else {
+            try install(file, at: destination)
+        }
+        return destination
+    }
+
+    /// Move a file to a destination only if nothing is there: one atomic
+    /// rename that refuses a taken name, or, on volumes without that (FAT and
+    /// exFAT), the name is first claimed by creating an empty file there and
+    /// the file then renamed over it.
+    ///
+    /// - Parameters:
+    ///   - file: The file, on the destination's volume.
+    ///   - destination: Where it goes.
+    /// - Throws: `CocoaError(.fileWriteFileExists)` when the name is taken,
+    ///   or the file system's error.
+    public static func install(_ file: URL, at destination: URL) throws {
+        if renamex_np(file.path, destination.path, UInt32(RENAME_EXCL)) == 0 {
+            return
+        }
+        guard errno == ENOTSUP else {
+            throw fileError(errno, at: destination)
+        }
+        let claim: Int32 = open(destination.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0o600)
+        guard claim >= 0 else {
+            throw fileError(errno, at: destination)
+        }
+        close(claim)
+        guard rename(file.path, destination.path) == 0 else {
+            let code: Int32 = errno
+            unlink(destination.path)
+            throw fileError(code, at: destination)
+        }
+    }
+
+    /// The error for a failed system call on a destination.
+    ///
+    /// - Parameters:
+    ///   - code: The `errno` value.
+    ///   - destination: The destination.
+    /// - Returns: `CocoaError(.fileWriteFileExists)` for `EEXIST`, else the POSIX error.
+    private static func fileError(_ code: Int32, at destination: URL) -> Error {
+        if code == EEXIST {
+            return CocoaError(.fileWriteFileExists, userInfo: [NSFilePathErrorKey: destination.path])
+        }
+        return POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO)
     }
 
     /// Remove a file written by `write(_:filename:)`, with its folder.
