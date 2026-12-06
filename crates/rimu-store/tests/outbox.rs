@@ -248,3 +248,56 @@ fn signature_options_start_as_sign_everything_after_the_text_and_are_stored() {
     let missing = rimu_store::AccountId(account.0 + 100);
     assert!(matches!(store.set_signature_options(missing, &chosen), Err(StoreError::NotFound(_))));
 }
+
+/// The directory a stored file with these bytes lives in.
+///
+/// Inputs: the store directory and the bytes. Returns `messages/ab/cd`.
+fn blob_dir(store_dir: &std::path::Path, bytes: &[u8]) -> std::path::PathBuf {
+    let hex = rimu_store::ContentHash::of(bytes).to_hex();
+    store_dir.join("messages").join(&hex[0..2]).join(&hex[2..4])
+}
+
+/// Make a directory read-only (so the files in it cannot be deleted) or
+/// writable again.
+///
+/// Inputs: the directory and whether it may be written. Panics on failure.
+fn set_writable(dir: &std::path::Path, writable: bool) {
+    use std::os::unix::fs::PermissionsExt;
+    let mode = if writable { 0o700 } else { 0o500 };
+    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(mode)).unwrap();
+}
+
+/// Once the step that queues a message, cancels it or deletes a draft has
+/// committed, a file that cannot be deleted afterwards does not turn it
+/// into an error: the caller would otherwise try again and queue the
+/// message twice. The file just stays behind.
+#[test]
+fn a_cleanup_failure_after_the_commit_does_not_undo_the_reported_outcome() {
+    let (dir, store, account) = fixture();
+    let attachment_dir = blob_dir(dir.path(), b"attached bytes");
+    let raw = b"queued once, whatever the cleanup does";
+    assert_ne!(blob_dir(dir.path(), raw), attachment_dir, "the files are in different directories");
+
+    let draft = store.save_draft(None, &draft_content(account), 1).unwrap();
+    set_writable(&attachment_dir, false);
+    let queued = store.enqueue_outgoing_replacing(&mail(account, raw, &to(&["a@x.io"]), "Hi"), Some(draft), 0, 60);
+    set_writable(&attachment_dir, true);
+    let id = queued.expect("the message is queued although its draft's file could not be deleted");
+    assert_eq!(store.outbox(account).unwrap().len(), 1);
+    assert!(store.drafts().unwrap().is_empty());
+    assert!(attachment_dir.read_dir().unwrap().next().is_some(), "the unused file is left behind");
+
+    let raw_dir = blob_dir(dir.path(), raw);
+    set_writable(&raw_dir, false);
+    let cancelled = store.cancel_outgoing(id);
+    set_writable(&raw_dir, true);
+    assert!(cancelled.expect("the message is cancelled although its file could not be deleted"));
+    assert!(store.outbox(account).unwrap().is_empty());
+
+    let draft = store.save_draft(None, &draft_content(account), 2).unwrap();
+    set_writable(&attachment_dir, false);
+    let deleted = store.delete_draft(draft);
+    set_writable(&attachment_dir, true);
+    assert!(deleted.expect("the draft is deleted although its file could not be deleted"));
+    assert!(store.drafts().unwrap().is_empty());
+}

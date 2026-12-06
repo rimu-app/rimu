@@ -103,7 +103,9 @@ impl Store {
     /// its revision. A draft moved to another account leaves a tombstone
     /// for its copy on the old account's server and drops one the new
     /// account had for it (a move back), so it is uploaded afresh under the
-    /// same Message-ID and only the account it is on keeps a copy. Returns
+    /// same Message-ID and only the account it is on keeps a copy. Files
+    /// left unused go after the commit (the new ones too when the save
+    /// fails); a failure to delete one is logged, not returned. Returns
     /// the draft's id, or [`StoreError::NotFound`] when the given id does
     /// not exist (for example because it was sent).
     pub fn save_draft(&self, id: Option<DraftId>, content: &DraftContent, now: i64) -> Result<DraftId> {
@@ -111,9 +113,23 @@ impl Store {
         for attachment in &content.attachments {
             hashes.push(self.blobs.put(&attachment.data)?);
         }
-        let (draft, replaced) = self.write(|tx| write_draft(tx, id, content, &hashes, now))?;
+        let written = self.write(|tx| {
+            for (attachment, hash) in content.attachments.iter().zip(&hashes) {
+                self.blobs.put_hashed(hash, &attachment.data)?;
+            }
+            write_draft(tx, id, content, &hashes, now)
+        });
+        let (draft, replaced) = match written {
+            Ok(written) => written,
+            Err(e) => {
+                for hash in &hashes {
+                    self.discard_blob_if_unused(hash);
+                }
+                return Err(e);
+            }
+        };
         for hash in replaced {
-            self.remove_blob_if_unused(&hash)?;
+            self.discard_blob_if_unused(&hash);
         }
         Ok(draft)
     }
@@ -213,29 +229,48 @@ impl Store {
 
     /// Load a saved draft with its attachments.
     ///
-    /// Input: the draft id. Returns the content or [`StoreError::NotFound`].
+    /// Input: the draft id. The draft and its attachment list are read as
+    /// one version; when an attachment's file was deleted by a newer save
+    /// before it could be read, the newer version is read instead. Returns
+    /// the content or [`StoreError::NotFound`].
     pub fn draft(&self, id: DraftId) -> Result<DraftContent> {
-        let (content, _) = self.draft_revision(id, None)?.ok_or(StoreError::NotFound("draft"))?;
-        Ok(content)
+        loop {
+            let snapshot = self.draft_snapshot(id, None)?.ok_or(StoreError::NotFound("draft"))?;
+            if let Some((content, _)) = self.draft_with_files(snapshot)? {
+                return Ok(content);
+            }
+            // A file was gone: a newer version is committed by now, read that one.
+        }
     }
 
     /// Load a draft to upload to an account's server.
     ///
-    /// Inputs: the draft and the account being synced. Returns the content
-    /// and the revision it is, to pass to [`Store::mark_draft_uploaded`], or
-    /// `None` when the draft is gone or now belongs to another account.
+    /// Inputs: the draft and the account being synced. The draft, its
+    /// account and revision and its attachment list are read as one version.
+    /// Returns the content and the revision it is, to pass to
+    /// [`Store::mark_draft_uploaded`], or `None` when the draft is gone, now
+    /// belongs to another account, or was saved again or deleted while its
+    /// attachment files were read (a draft saved again stays marked for
+    /// upload, so it goes on the next sync).
     pub fn draft_to_upload(&self, id: DraftId, account: AccountId) -> Result<Option<(DraftContent, i64)>> {
-        self.draft_revision(id, Some(account))
+        let Some(snapshot) = self.draft_snapshot(id, Some(account))? else {
+            return Ok(None);
+        };
+        self.draft_with_files(snapshot)
     }
 
-    /// Load a draft with its attachments and its revision.
+    /// Read a draft's row and its attachment rows as one version.
     ///
     /// Inputs: the draft id and, optionally, the account it must belong to.
-    /// Returns the content and the revision, or `None` when there is no such
-    /// draft (on that account).
-    fn draft_revision(&self, id: DraftId, account: Option<AccountId>) -> Result<Option<(DraftContent, i64)>> {
-        let found = self.read(|conn| {
-            let content = conn
+    /// Both statements run in one read transaction: on its own each would
+    /// see the database as of its own start, so a save committed between
+    /// them would mix two versions (and the attachments of a draft moved to
+    /// another account could be read as the old account's). Returns the
+    /// snapshot, or `None` when there is no such draft (on that account).
+    fn draft_snapshot(&self, id: DraftId, account: Option<AccountId>) -> Result<Option<DraftSnapshot>> {
+        self.read(|conn| {
+            let tx = conn.unchecked_transaction()?;
+            let content = tx
                 .query_row(
                     "SELECT account_id, to_list, cc_list, bcc_list, subject, markdown, in_reply_to, from_address,
                             quoted_html, quoted_text, revision
@@ -266,10 +301,10 @@ impl Store {
                     },
                 )
                 .optional()?;
-            let Some(content) = content else {
+            let Some((content, revision)) = content else {
                 return Ok(None);
             };
-            let mut stmt = conn.prepare_cached(
+            let mut stmt = tx.prepare_cached(
                 "SELECT filename, mime, inline_cid, content_hash FROM draft_attachment WHERE draft_id = ?1 ORDER BY ord",
             )?;
             let parts = stmt
@@ -277,16 +312,42 @@ impl Store {
                     Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, Option<String>>(2)?, row.get::<_, Vec<u8>>(3)?))
                 })?
                 .collect::<rusqlite::Result<Vec<_>>>()?;
-            Ok(Some((content, parts)))
-        })?;
-        let Some(((mut content, revision), parts)) = found else {
-            return Ok(None);
-        };
+            Ok(Some(DraftSnapshot { id, content, revision, parts }))
+        })
+    }
+
+    /// Fill in the attachment bytes of a draft read with
+    /// [`Store::draft_snapshot`].
+    ///
+    /// Input: the snapshot. A file can be missing because a newer save (or
+    /// a delete) of the draft removed it after the snapshot was taken: the
+    /// draft's revision has moved on then, and the snapshot is out of date.
+    /// Returns the complete draft and its revision, `None` for an out of
+    /// date snapshot, or an error when a file cannot be read although the
+    /// draft is unchanged.
+    fn draft_with_files(&self, snapshot: DraftSnapshot) -> Result<Option<(DraftContent, i64)>> {
+        let DraftSnapshot { id, mut content, revision, parts } = snapshot;
         for (filename, mime, inline_cid, hash) in parts {
-            let data = self.blobs.get(&ContentHash::from_slice(&hash)?)?;
+            let data = match self.blobs.get(&ContentHash::from_slice(&hash)?) {
+                Ok(data) => data,
+                Err(e) if is_missing_file(&e) && self.draft_revision_now(id)? != Some(revision) => {
+                    return Ok(None);
+                }
+                Err(e) => return Err(e),
+            };
             content.attachments.push(DraftAttachment { filename, mime, inline_cid, data });
         }
         Ok(Some((content, revision)))
+    }
+
+    /// The revision a draft is at now.
+    ///
+    /// Input: the draft id. Returns the revision, or `None` when the draft
+    /// no longer exists.
+    fn draft_revision_now(&self, id: DraftId) -> Result<Option<i64>> {
+        self.read(|conn| {
+            Ok(conn.query_row("SELECT revision FROM draft WHERE id = ?1", [id.0], |row| row.get(0)).optional()?)
+        })
     }
 
     /// Saved drafts, most recently edited first.
@@ -329,14 +390,37 @@ impl Store {
 
     /// Delete a saved draft and its attachments.
     ///
-    /// Input: the draft id. Returns true if it existed.
+    /// Input: the draft id. Its files go too unless something else uses
+    /// them; a failure there is logged, not returned, as the draft is gone
+    /// by then. Returns true if it existed.
     pub fn delete_draft(&self, id: DraftId) -> Result<bool> {
         let (existed, hashes) = self.write(|tx| delete_draft_rows(tx, id))?;
         for hash in hashes {
-            self.remove_blob_if_unused(&hash)?;
+            self.discard_blob_if_unused(&hash);
         }
         Ok(existed)
     }
+}
+
+/// A draft as one read of the database found it, before its attachment
+/// files are read.
+struct DraftSnapshot {
+    /// The draft.
+    id: DraftId,
+    /// Its content, without attachments.
+    content: DraftContent,
+    /// The revision this content is.
+    revision: i64,
+    /// File name, MIME type, inline content id and stored content hash of
+    /// each attachment, in order.
+    parts: Vec<(String, String, Option<String>, Vec<u8>)>,
+}
+
+/// Whether an error is a stored file that does not exist.
+///
+/// Input: the error. Returns true for an I/O error of kind "not found".
+fn is_missing_file(error: &StoreError) -> bool {
+    matches!(error, StoreError::Io { source, .. } if source.kind() == std::io::ErrorKind::NotFound)
 }
 
 /// A draft waiting to be uploaded to the server.
@@ -553,4 +637,69 @@ fn attachment_hashes(tx: &Transaction<'_>, id: DraftId) -> Result<Vec<ContentHas
 /// Input: the stored text. Returns the non-empty lines.
 fn lines(text: &str) -> Vec<String> {
     text.lines().filter(|line| !line.is_empty()).map(String::from).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A draft with one attachment holding `data`.
+    fn content(account: AccountId, subject: &str, data: &[u8]) -> DraftContent {
+        DraftContent {
+            account,
+            from: None,
+            to: vec!["a@x.io".into()],
+            cc: Vec::new(),
+            bcc: Vec::new(),
+            subject: subject.into(),
+            markdown: "Hello".into(),
+            in_reply_to: None,
+            quoted: None,
+            attachments: vec![DraftAttachment {
+                filename: "a.txt".into(),
+                mime: "text/plain".into(),
+                inline_cid: None,
+                data: data.to_vec(),
+            }],
+        }
+    }
+
+    /// A save that replaces an attachment after a draft was read and before
+    /// its files were: that read is skipped for the upload, and the editor
+    /// reads the newer version, never a mix of the two.
+    #[test]
+    fn a_draft_saved_again_while_its_files_are_read_is_read_whole_or_skipped() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).unwrap();
+        let account = store.add_account("me@example.com", "Me").unwrap();
+        let id = store.save_draft(None, &content(account, "Old", b"old file"), 1).unwrap();
+
+        let stale = store.draft_snapshot(id, Some(account)).unwrap().unwrap();
+        store.save_draft(Some(id), &content(account, "New", b"new file"), 2).unwrap();
+        assert!(store.draft_with_files(stale).unwrap().is_none());
+
+        let stale = store.draft_snapshot(id, None).unwrap().unwrap();
+        store.save_draft(Some(id), &content(account, "Newer", b"newer file"), 3).unwrap();
+        assert!(store.draft_with_files(stale).unwrap().is_none());
+        let (uploaded, revision) = store.draft_to_upload(id, account).unwrap().unwrap();
+        assert_eq!((uploaded.subject.as_str(), uploaded.attachments[0].data.as_slice()), ("Newer", &b"newer file"[..]));
+        assert!(store.mark_draft_uploaded(id, revision).unwrap());
+        assert_eq!(store.draft(id).unwrap(), uploaded);
+
+        let stale = store.draft_snapshot(id, Some(account)).unwrap().unwrap();
+        assert!(store.delete_draft(id).unwrap());
+        assert!(store.draft_with_files(stale).unwrap().is_none());
+    }
+
+    /// A file missing from an unchanged draft is an error, not a skip.
+    #[test]
+    fn a_file_missing_from_an_unchanged_draft_is_an_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).unwrap();
+        let account = store.add_account("me@example.com", "Me").unwrap();
+        let id = store.save_draft(None, &content(account, "Hi", b"lost file"), 1).unwrap();
+        store.blobs.remove(&ContentHash::of(b"lost file")).unwrap();
+        assert!(matches!(store.draft_to_upload(id, account), Err(StoreError::Io { .. })));
+        assert!(matches!(store.draft(id), Err(StoreError::Io { .. })));
+    }
 }

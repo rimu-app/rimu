@@ -33,14 +33,34 @@ pub async fn sync_drafts<S: ImapStream>(
     account: AccountId,
     session: &mut Session<S>,
 ) -> Result<DraftsReport> {
+    sync_drafts_to(core, account, session, None).await
+}
+
+/// [`sync_drafts`] with the Drafts mailbox the server lists now.
+///
+/// Inputs: the core, the account, the session and the name the current
+/// folder list gives the Drafts role, if the caller has one. That mailbox
+/// is used when it is stored; a stored Drafts mailbox the server replaced
+/// (kept for work still queued on it) is used only when the list names
+/// none. Returns the counts.
+pub(crate) async fn sync_drafts_to<S: ImapStream>(
+    core: &Core,
+    account: AccountId,
+    session: &mut Session<S>,
+    listed_drafts: Option<&str>,
+) -> Result<DraftsReport> {
     let mut report = DraftsReport::default();
     let uploads = blocking(|| core.store().drafts_to_upload(account))?;
     let tombstones = blocking(|| core.store().draft_tombstones(account))?;
     if uploads.is_empty() && tombstones.is_empty() {
         return Ok(report);
     }
-    let drafts_box =
-        blocking(|| core.store().mailboxes(account))?.into_iter().find(|m| m.role == Some(MailboxRole::Drafts));
+    let stored: Vec<_> = blocking(|| core.store().mailboxes(account))?
+        .into_iter()
+        .filter(|m| m.role == Some(MailboxRole::Drafts))
+        .collect();
+    let listed = stored.iter().position(|m| Some(m.name.as_str()) == listed_drafts);
+    let drafts_box = stored.into_iter().nth(listed.unwrap_or(0));
     let Some(drafts_box) = drafts_box else {
         tracing::info!("no Drafts mailbox on the server; drafts stay local");
         return Ok(report);

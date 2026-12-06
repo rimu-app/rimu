@@ -4,7 +4,7 @@ use mail_send::smtp::message::Parameters;
 use mail_send::smtp::AssertReply;
 use mail_send::{Credentials, SmtpClient, SmtpClientBuilder};
 use rimu_core::Core;
-use rimu_store::{AccountId, OutboxId, OutboxItem, MAY_HAVE_BEEN_DELIVERED};
+use rimu_store::{AccountId, OutboxId, OutboxItem, StoreError, MAY_HAVE_BEEN_DELIVERED};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpStream;
 use tokio_rustls::client::TlsStream;
@@ -110,10 +110,13 @@ pub async fn connect_smtp_with(
 /// whether sent mail still needs a copy in the Sent mailbox (see
 /// [`SmtpServer::saves_sent_mail`]) and the current time in Unix seconds
 /// (messages inside their undo-send delay are skipped). Each message is
-/// claimed (queued to sending) right before it is handed over, and one that
-/// cannot be claimed (cancelled or taken back meanwhile) is skipped, so it
-/// is sent at most once. A message the server refuses stays in the outbox as
-/// failed; a temporary refusal leaves it queued; a connection that breaks
+/// claimed (queued to sending) before it is read and handed over, and one
+/// that cannot be claimed (cancelled or taken back since the listing) is
+/// skipped, so it is sent at most once. A claimed message whose stored file
+/// cannot be read fails on its own with the reason on it, and the pass goes
+/// on; a database failure while reading it puts it back in the queue and
+/// ends the pass with that error. A message the server refuses stays in the
+/// outbox as failed; a temporary refusal leaves it queued; a connection that breaks
 /// before the message data went out ends the pass with an error and leaves
 /// the message queued; one that breaks after that ends the pass with an
 /// error and parks the message as failed with an error text starting with
@@ -132,11 +135,31 @@ where
 {
     let mut report = SendReport::default();
     for item in blocking(|| core.store().due_outgoing(account, now))? {
-        let raw = blocking(|| core.store().outgoing_raw(item.id))?;
-        // Only the pass that moves it from queued to sending may send it.
+        // Only the pass that moves it from queued to sending may send it,
+        // and only a claimed message stays put while it is read.
         if !blocking(|| core.store().claim_outgoing(item.id))? {
             continue;
         }
+        let raw = match blocking(|| core.store().outgoing_raw(item.id)) {
+            Ok(raw) => raw,
+            Err(e) => match read_failure(&e) {
+                ReadFailure::Gone => continue,
+                ReadFailure::Unreadable => {
+                    tracing::warn!(outbox = item.id.0, error = %e, "could not read a queued message");
+                    let reason = format!("Could not read the message: {e}");
+                    settled(item.id, blocking(|| core.store().fail_outgoing(item.id, &reason, true))?);
+                    report.failed += 1;
+                    continue;
+                }
+                ReadFailure::Store => {
+                    // Nothing went out: it waits for the next pass.
+                    if let Err(requeue) = blocking(|| core.store().fail_outgoing(item.id, &e.to_string(), false)) {
+                        tracing::warn!(outbox = item.id.0, error = %requeue, "could not queue a message again");
+                    }
+                    return Err(e.into());
+                }
+            },
+        };
         match attempt(client, &item, &raw).await {
             Attempt::Sent => {
                 // The conversation shows it as delivered at once; a failure here only delays that until sync.
@@ -168,6 +191,27 @@ where
         }
     }
     Ok(report)
+}
+
+/// Why a claimed message could not be read for sending.
+enum ReadFailure {
+    /// Its outbox entry is gone (removed with its account): nothing to send.
+    Gone,
+    /// Its stored file is missing or damaged: it can never be sent as it is.
+    Unreadable,
+    /// The database failed: the pass cannot go on.
+    Store,
+}
+
+/// Classify an error from reading a claimed message.
+///
+/// Input: the store's error. Returns what it means for that message.
+fn read_failure(error: &StoreError) -> ReadFailure {
+    match error {
+        StoreError::NotFound(_) => ReadFailure::Gone,
+        StoreError::Io { .. } | StoreError::Corrupt(_) => ReadFailure::Unreadable,
+        StoreError::Sqlite(_) | StoreError::SchemaTooNew { .. } | StoreError::MovePending => ReadFailure::Store,
+    }
 }
 
 /// Log a send outcome that found its message no longer being sent.

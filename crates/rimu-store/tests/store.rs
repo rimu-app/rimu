@@ -151,8 +151,8 @@ fn a_move_keeps_the_message_and_an_expunge_purges_it() {
     // Delete: expunged and never seen again.
     store.remove_copy(inbox, 2).unwrap();
 
-    assert_eq!(store.purge_orphans().unwrap(), vec![gone.doc_id]);
-    assert!(store.purge_orphans().unwrap().is_empty());
+    assert_eq!(store.purge_orphans(store.mailbox(inbox).unwrap().account).unwrap(), vec![gone.doc_id]);
+    assert!(store.purge_orphans(store.mailbox(inbox).unwrap().account).unwrap().is_empty());
     assert_eq!(store.raw_message(msg.doc_id).unwrap(), b"moved");
     assert!(matches!(store.raw_message(gone.doc_id), Err(StoreError::NotFound(_))));
     assert!(store.thread_messages(gone.thread, None).unwrap().is_empty());
@@ -190,6 +190,33 @@ fn reset_mailbox_clears_copies_and_cursor() {
 }
 
 #[test]
+fn a_mailbox_generation_is_stored_before_its_copies_and_finished_by_the_cursor() {
+    let (_dir, store, inbox, archive) = fixture();
+    assert!(!store.mailbox(inbox).unwrap().download_finished());
+
+    // Nothing stored yet: recorded, and the download is unfinished until the cursor is written.
+    assert!(store.begin_mailbox_generation(inbox, 7, false).unwrap());
+    let started = store.mailbox(inbox).unwrap();
+    assert_eq!((started.uidvalidity, started.download_finished()), (Some(7), false));
+    assert!(store.begin_mailbox_generation(inbox, 7, false).unwrap(), "already this one");
+    assert!(!store.begin_mailbox_generation(inbox, 8, true).unwrap(), "another one is never written over");
+    store.ingest(&at(inbox, 1), b"1", &parsed("a@x", &[], "A", 1)).unwrap();
+    store.set_sync_cursor(inbox, SyncCursor { uidvalidity: Some(7), uidnext: Some(2), highestmodseq: None }).unwrap();
+    assert!(store.mailbox(inbox).unwrap().download_finished());
+    let no_uidnext = SyncCursor { uidvalidity: Some(7), uidnext: None, highestmodseq: None };
+    store.set_sync_cursor(inbox, no_uidnext).unwrap();
+    assert!(store.mailbox(inbox).unwrap().download_finished(), "a server without UIDNEXT still finishes");
+
+    // Copies stored without one (an earlier version's unfinished download): only adopted on purpose.
+    store.ingest(&at(archive, 5), b"2", &parsed("b@x", &[], "B", 2)).unwrap();
+    assert!(!store.begin_mailbox_generation(archive, 3, false).unwrap());
+    assert_eq!(store.mailbox(archive).unwrap().uidvalidity, None);
+    assert!(store.begin_mailbox_generation(archive, 3, true).unwrap());
+    assert_eq!(store.mailbox(archive).unwrap().uidvalidity, Some(3));
+    assert!(!store.begin_mailbox_generation(MailboxId(999), 3, true).unwrap(), "no such mailbox");
+}
+
+#[test]
 fn retiring_mailboxes_drops_their_copies_and_keeps_those_with_local_work() {
     let (_dir, store, inbox, archive) = fixture();
     let account = store.mailbox(inbox).unwrap().account;
@@ -212,7 +239,7 @@ fn retiring_mailboxes_drops_their_copies_and_keeps_those_with_local_work() {
     assert_eq!(store.mailbox_counts(old).unwrap(), (0, 0));
     assert_eq!(store.recount_counts().unwrap(), 0, "the sidebar counts follow");
     // The messages stay until the orphan purge, which takes only the one with no copy left.
-    assert_eq!(store.purge_orphans().unwrap(), vec![only]);
+    assert_eq!(store.purge_orphans(account).unwrap(), vec![only]);
     assert_eq!(store.list_mailbox(archive, 0, 10).unwrap()[0].doc_id, both);
 
     // Once the queued work is gone, they go too.
@@ -562,4 +589,48 @@ fn a_new_store_directory_is_private_and_an_open_one_can_be_made_so() {
     assert!(rimu_store::restrict_to_owner(&dir).unwrap());
     assert_eq!(mode(&dir), 0o700);
     assert!(!rimu_store::restrict_to_owner(&dir).unwrap(), "already private");
+}
+
+/// The orphan purge at the end of one account's pass, and the removal of
+/// an account, take only that account's messages: another account may be
+/// in the middle of its own pass, with a moved message expunged from one
+/// mailbox and not yet seen in the other.
+#[test]
+fn purging_and_removing_an_account_leave_other_accounts_mid_pass_messages_alone() {
+    let (_dir, store, inbox, _) = fixture();
+    let me = store.mailbox(inbox).unwrap().account;
+    let other = store.add_account("other@example.com", "Other").unwrap();
+    let other_inbox = store.upsert_mailbox(other, "INBOX", Some(MailboxRole::Inbox)).unwrap();
+    let other_archive = store.upsert_mailbox(other, "Archive", Some(MailboxRole::Archive)).unwrap();
+    let mine = store.ingest(&at(inbox, 1), b"mine", &parsed("mine@x", &[], "Mine", 1)).unwrap().doc_id;
+    let p = parsed("moving@x", &[], "Moving", 2);
+    let moving = store.ingest(&at(other_inbox, 1), b"moving", &p).unwrap().doc_id;
+
+    // The other account's pass sees the expunge in its inbox ...
+    store.remove_copy(other_inbox, 1).unwrap();
+    store.remove_copy(inbox, 1).unwrap();
+    // ... while this account's pass ends, and this account is removed.
+    assert_eq!(store.purge_orphans(me).unwrap(), vec![mine]);
+    store.remove_account(me).unwrap();
+    // ... then the other account's pass finds the message in its archive.
+    let moved = store.ingest(&at(other_archive, 7), b"moving", &p).unwrap();
+    assert_eq!((moved.doc_id, moved.is_new), (moving, false), "the message was kept, not downloaded again");
+    assert_eq!(store.raw_message(moving).unwrap(), b"moving");
+    assert!(store.purge_orphans(other).unwrap().is_empty());
+}
+
+/// A sync still running for an account that was removed cannot store
+/// anything for it, and leaves no file behind.
+#[test]
+fn a_sync_of_a_removed_account_stores_nothing() {
+    let (dir, store, inbox, _) = fixture();
+    let me = store.mailbox(inbox).unwrap().account;
+    store.ingest(&at(inbox, 1), b"before", &parsed("before@x", &[], "Before", 1)).unwrap();
+    assert_eq!(store.remove_account(me).unwrap().len(), 1);
+    assert_eq!(walk(dir.path().join("messages").as_path()), 0);
+
+    let late = store.ingest(&at(inbox, 2), b"after the removal", &parsed("after@x", &[], "After", 2));
+    assert!(matches!(late, Err(StoreError::NotFound(_))), "{late:?}");
+    assert!(store.upsert_mailbox(me, "Archive", None).is_err());
+    assert_eq!(walk(dir.path().join("messages").as_path()), 0, "the file written for it is gone again");
 }

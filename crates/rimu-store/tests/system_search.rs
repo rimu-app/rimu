@@ -91,7 +91,7 @@ fn purged_and_removed_mail_leaves_removal_notes_only_when_listed() {
 
     store.remove_copy(boxes.inbox, 1).unwrap();
     store.remove_copy(boxes.inbox, 2).unwrap();
-    let mut purged = store.purge_orphans().unwrap();
+    let mut purged = store.purge_orphans(store.accounts().unwrap()[0].id).unwrap();
     purged.sort_unstable();
     assert_eq!(purged, vec![listed, unlisted]);
     assert_eq!(store.system_search_removed(10).unwrap(), vec![listed]);
@@ -107,7 +107,7 @@ fn marking_a_message_deleted_meanwhile_leaves_a_removal_note() {
     let (_dir, store, boxes) = fixture();
     let id = add(&store, boxes.inbox, 1, "a@x", 100);
     store.remove_copy(boxes.inbox, 1).unwrap();
-    store.purge_orphans().unwrap();
+    store.purge_orphans(store.accounts().unwrap()[0].id).unwrap();
     assert!(store.system_search_removed(10).unwrap().is_empty());
 
     // The app had already handed it to the system index when it was purged.
@@ -123,7 +123,7 @@ fn reset_queues_everything_again_and_keeps_the_token() {
     let b = add(&store, boxes.inbox, 2, "b@x", 200);
     store.mark_system_search_listed(&[a, b]).unwrap();
     store.remove_copy(boxes.inbox, 1).unwrap();
-    store.purge_orphans().unwrap();
+    store.purge_orphans(store.accounts().unwrap()[0].id).unwrap();
     assert_eq!(store.system_search_removed(10).unwrap(), vec![a]);
 
     store.reset_system_search(Some("token-1")).unwrap();

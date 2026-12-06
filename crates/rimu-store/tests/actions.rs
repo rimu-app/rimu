@@ -66,7 +66,10 @@ fn a_move_shows_in_the_destination_at_once() {
     assert_eq!(store.list_mailbox(archive, 0, 10).unwrap()[0].subject, "Hi");
     assert!(store.mailbox_docs(archive).unwrap().contains(1));
     assert!(store.mailbox_copies(archive).unwrap().is_empty(), "the placeholder is invisible to sync");
-    assert!(store.purge_orphans().unwrap().is_empty(), "the placeholder keeps the message alive");
+    assert!(
+        store.purge_orphans(store.accounts().unwrap()[0].id).unwrap().is_empty(),
+        "the placeholder keeps the message alive"
+    );
 
     // The placeholder cannot be acted on until the server confirms the move.
     assert!(matches!(

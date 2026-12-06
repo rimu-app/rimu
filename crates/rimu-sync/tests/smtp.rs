@@ -255,3 +255,69 @@ async fn a_delivery_pass_recovers_a_message_left_sending() {
     assert!(item.last_error.unwrap().starts_with(MAY_HAVE_BEEN_DELIVERED));
     assert!(core.store().due_outgoing(account, i64::MAX / 2).unwrap().is_empty(), "not sent again by itself");
 }
+
+/// A message cancelled after the pass listed what is due and before it got
+/// to that message is skipped: the pass goes on and sends the next one.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_cancelled_during_the_pass_is_skipped_and_the_next_one_goes() {
+    let bag: Mailbag = Arc::new(Mutex::new(Vec::new()));
+    let gate = Arc::new(Gate::default());
+    let addr = fake_smtp::start_gated(bag.clone(), gate.clone()).await;
+    let (_dir, core, account) = core();
+    core.send(&draft(account, "anna@gated.example", "First"), Duration::ZERO).unwrap();
+    let cancelled = core.send(&draft(account, "bob@example.com", "Cancelled"), Duration::ZERO).unwrap();
+    core.send(&draft(account, "cleo@example.com", "Last"), Duration::ZERO).unwrap();
+
+    let user = async {
+        // The pass has listed all three and is sending the first.
+        gate.arrived.notified().await;
+        assert!(core.cancel_send(cancelled).unwrap());
+        gate.release.notify_one();
+    };
+    let (report, ()) = tokio::join!(send(&core, account, addr, false, unix_now()), user);
+    assert_eq!(report, SendReport { sent: 2, ..Default::default() });
+    let delivered: Vec<Vec<String>> = bag.lock().unwrap().iter().map(|d| d.rcpt_to.clone()).collect();
+    assert_eq!(delivered, vec![vec!["anna@gated.example".to_string()], vec!["cleo@example.com".to_string()]]);
+    assert!(core.store().outbox(account).unwrap().is_empty());
+}
+
+/// A message whose stored file is missing fails on its own, with the reason
+/// shown on it; the pass goes on and sends the next one.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_whose_file_is_missing_fails_alone() {
+    let bag: Mailbag = Arc::new(Mutex::new(Vec::new()));
+    let addr = fake_smtp::start(bag.clone()).await;
+    let (dir, core, account) = core();
+    let broken = core.send(&draft(account, "anna@example.com", "Broken"), Duration::ZERO).unwrap();
+    core.send(&draft(account, "bob@example.com", "Fine"), Duration::ZERO).unwrap();
+    let raw = core.store().outgoing_raw(broken).unwrap();
+    let name = format!("{}.eml.zst", rimu_store::ContentHash::of(&raw).to_hex());
+    remove_named_file(dir.path(), &name);
+
+    let report = send(&core, account, addr, false, unix_now()).await;
+    assert_eq!(report, SendReport { sent: 1, failed: 1, ..Default::default() });
+    assert_eq!(bag.lock().unwrap().len(), 1);
+    let left = core.store().outbox(account).unwrap();
+    assert_eq!((left.len(), left[0].id, left[0].state), (1, broken, OutboxState::Failed));
+    assert!(left[0].last_error.is_some());
+}
+
+/// Delete the one file with a given name anywhere under a directory.
+///
+/// Inputs: the directory and the file name. Panics unless exactly one was found.
+fn remove_named_file(dir: &std::path::Path, name: &str) {
+    fn find(dir: &std::path::Path, name: &str, found: &mut Vec<std::path::PathBuf>) {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                find(&path, name, found);
+            } else if path.file_name().and_then(|n| n.to_str()) == Some(name) {
+                found.push(path);
+            }
+        }
+    }
+    let mut found = Vec::new();
+    find(dir, name, &mut found);
+    assert_eq!(found.len(), 1, "{name}");
+    std::fs::remove_file(&found[0]).unwrap();
+}

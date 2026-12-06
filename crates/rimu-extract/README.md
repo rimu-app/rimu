@@ -11,7 +11,10 @@ if is_supported(mime, Some(filename)) {
 
 `extract_text` returns `None` for unsupported, oversized (default 30 MiB),
 encrypted, corrupt or empty input. Output is whitespace-normalized and
-truncated to `max_output_chars` (default 200,000).
+truncated to `max_output_chars` (default 200,000). `extract_attachment` takes the same
+arguments and returns an `Extraction`: `Text`, `NoText`, or for a PDF `TimedOut` (this file's
+parse overran: final) or `Busy` (the parser is still busy with an earlier file that overran: try
+again once `pdf_parser_busy()` is false).
 
 ## Supported formats
 
@@ -36,11 +39,14 @@ the text gathered so far is returned.
 
 PDF parsing cannot be interrupted: a parse that overruns its 30 s is abandoned by the caller but keeps
 running. At most one parser thread exists at a time, so callers take turns, and while an abandoned parse is
-still running every further PDF gets `None` at once instead of a new thread. The worst case is one busy core
-until that parse ends or the process quits. `pdf-extract` has no page or output limits; the input cap
-(`max_input_bytes`) applies before parsing and the output is truncated afterwards. A PDF refused this way is
-indexed without its text: `Core::index_pending` marks the message indexed whatever the extractor returns, and
-nothing re-indexes it later.
+still running every further PDF gets `Busy` (`None` from `extract_text`) at once instead of a new thread. The
+worst case is one busy core until that parse ends or the process quits. `pdf-extract` has no page or output
+limits; the input cap (`max_input_bytes`) applies before parsing and the output is truncated afterwards. A PDF
+that timed out is indexed without its text for good. A message with a PDF refused as `Busy` (and none of its
+own that timed out) is added to the index without that text but stays waiting: `Core::index_pending` skips it
+while the parser is busy and indexes it again, with the text, once the parser is free (or after a restart).
+`rimu-mime` also limits what one message hands to the extractor: at most 20 attachments that have a format,
+30 MiB of them together, and none once its 200,000 characters of attachment text are used up.
 
 ## Tests
 

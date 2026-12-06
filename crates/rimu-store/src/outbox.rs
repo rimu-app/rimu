@@ -133,7 +133,9 @@ impl Store {
     /// Inputs: the message with its envelope, the saved draft (or `None`;
     /// a draft that no longer exists is not an error), the current time in
     /// Unix seconds and the undo-send delay in seconds. The draft's
-    /// attachment files go after the commit unless something else uses them.
+    /// attachment files go after the commit unless something else uses them;
+    /// a failure to delete them is logged, not returned, since the message is
+    /// queued by then and a caller that saw an error would queue it again.
     /// Returns the outbox id, or [`StoreError::NotFound`] when there are no
     /// recipients.
     pub fn enqueue_outgoing_replacing(
@@ -149,6 +151,7 @@ impl Store {
         }
         let hash = self.blobs.put(raw)?;
         let queued = self.write(|tx| {
+            self.blobs.put_hashed(&hash, raw)?;
             tx.execute(
                 "INSERT INTO outbox (account_id, content_hash, mail_from, rcpt_to, subject, not_before, queued_at,
                                      thread_anchor, preview)
@@ -176,12 +179,12 @@ impl Store {
             Ok(queued) => queued,
             Err(e) => {
                 // Nothing was queued: the message file goes unless something else uses it.
-                self.remove_blob_if_unused(&hash)?;
+                self.discard_blob_if_unused(&hash);
                 return Err(e);
             }
         };
         for hash in replaced {
-            self.remove_blob_if_unused(&hash)?;
+            self.discard_blob_if_unused(&hash);
         }
         Ok(id)
     }
@@ -190,12 +193,13 @@ impl Store {
     ///
     /// Input: the outbox id. Returns true when the message was still queued
     /// (or failed) and is now gone, false when it is being sent or has
-    /// already been sent.
+    /// already been sent. Its file goes too unless something else uses it; a
+    /// failure there is logged, since the message is gone by then.
     pub fn cancel_outgoing(&self, id: OutboxId) -> Result<bool> {
         let hash = self.write(|tx| take_waiting(tx, id))?;
         match hash {
             Some(hash) => {
-                self.remove_blob_if_unused(&ContentHash::from_slice(&hash)?)?;
+                self.discard_stored_hash(&hash);
                 Ok(true)
             }
             None => Ok(false),
@@ -218,6 +222,8 @@ impl Store {
     /// the current time in Unix seconds. Returns the new draft's id, or
     /// `None` when the message is no longer queued or failed (being sent,
     /// sent or gone), in which case nothing is changed and no draft is left.
+    /// Files left unused afterwards are deleted; a failure there is logged,
+    /// not returned, as the outcome is committed by then.
     pub fn take_outgoing_as_draft(
         &self,
         id: OutboxId,
@@ -230,6 +236,9 @@ impl Store {
             hashes.push(self.blobs.put(&attachment.data)?);
         }
         let taken = self.write(|tx| {
+            for (attachment, hash) in content.attachments.iter().zip(&hashes) {
+                self.blobs.put_hashed(hash, &attachment.data)?;
+            }
             let Some(raw) = take_waiting(tx, id)? else {
                 return Ok(None);
             };
@@ -241,18 +250,18 @@ impl Store {
         });
         match taken {
             Ok(Some((draft, raw))) => {
-                self.remove_blob_if_unused(&ContentHash::from_slice(&raw)?)?;
+                self.discard_stored_hash(&raw);
                 Ok(Some(draft))
             }
             Ok(None) => {
                 for hash in &hashes {
-                    self.remove_blob_if_unused(hash)?;
+                    self.discard_blob_if_unused(hash);
                 }
                 Ok(None)
             }
             Err(e) => {
                 for hash in &hashes {
-                    self.remove_blob_if_unused(hash)?;
+                    self.discard_blob_if_unused(hash);
                 }
                 Err(e)
             }
@@ -350,7 +359,9 @@ impl Store {
     ///
     /// Inputs: the outbox id and whether a copy must still be put in the Sent
     /// mailbox (false for servers such as Gmail that keep one themselves).
-    /// Without a copy to make the entry is removed. Returns false, changing
+    /// Without a copy to make the entry is removed, and its file unless
+    /// something else uses it (a failure to delete the file is logged, not
+    /// returned: the message is recorded as sent by then). Returns false, changing
     /// nothing, when the message is not being sent (it was never claimed, or
     /// was parked by [`Store::recover_interrupted_outgoing`] meanwhile).
     pub fn mark_outgoing_sent(&self, id: OutboxId, needs_copy: bool) -> Result<bool> {
@@ -373,7 +384,7 @@ impl Store {
         })?;
         match hash {
             Some(hash) => {
-                self.remove_blob_if_unused(&ContentHash::from_slice(&hash)?)?;
+                self.discard_stored_hash(&hash);
                 Ok(true)
             }
             None => Ok(false),
@@ -383,7 +394,8 @@ impl Store {
     /// Remove an outbox entry whose work is done.
     ///
     /// Input: the outbox id. The raw file goes too unless a synced message
-    /// uses the same bytes. An unknown id is not an error.
+    /// uses the same bytes; a failure to delete it is logged, not returned,
+    /// as the entry is gone by then. An unknown id is not an error.
     pub fn finish_outgoing(&self, id: OutboxId) -> Result<()> {
         let hash: Option<Vec<u8>> = self.write(|tx| {
             Ok(tx
@@ -391,7 +403,7 @@ impl Store {
                 .optional()?)
         })?;
         if let Some(hash) = hash {
-            self.remove_blob_if_unused(&ContentHash::from_slice(&hash)?)?;
+            self.discard_stored_hash(&hash);
         }
         Ok(())
     }
@@ -435,21 +447,54 @@ impl Store {
     /// Delete a stored file unless a message, an outbox entry or a draft
     /// attachment still uses it.
     ///
-    /// Input: the content hash. Returns an error if the check or the delete fails.
+    /// Input: the content hash. The check and the delete happen under the
+    /// write lock, and every writer makes sure its file is there under that
+    /// lock before it commits a row that refers to it
+    /// ([`crate::blobs::BlobStore::put_hashed`]): so a file is never deleted
+    /// for a row that is being written, even one whose bytes were stored
+    /// before this check. Never call it from inside [`Store::write`].
+    /// Returns an error if the check or the delete fails.
     pub(crate) fn remove_blob_if_unused(&self, hash: &ContentHash) -> Result<()> {
-        let used: bool = self.read(|conn| {
-            Ok(conn.query_row(
+        self.write(|tx| {
+            let used: bool = tx.query_row(
                 "SELECT EXISTS (SELECT 1 FROM message WHERE content_hash = ?1)
                      OR EXISTS (SELECT 1 FROM outbox WHERE content_hash = ?1)
                      OR EXISTS (SELECT 1 FROM draft_attachment WHERE content_hash = ?1)",
                 [&hash.0[..]],
                 |row| row.get(0),
-            )?)
-        })?;
-        if !used {
-            self.blobs.remove(hash)?;
+            )?;
+            if !used {
+                self.blobs.remove(hash)?;
+            }
+            Ok(())
+        })
+    }
+
+    /// Delete a stored file that a committed change left unused, as
+    /// [`Store::remove_blob_if_unused`], logging a failure instead of
+    /// returning it.
+    ///
+    /// Input: the content hash. For cleanup after a commit: the change is
+    /// done by then, and an error would make the caller think it was not
+    /// (and, say, queue a message again). A file that cannot be deleted just
+    /// stays behind; nothing collects such files later, but the same bytes
+    /// stored again reuse it.
+    pub(crate) fn discard_blob_if_unused(&self, hash: &ContentHash) {
+        if let Err(e) = self.remove_blob_if_unused(hash) {
+            tracing::warn!(file = hash.to_hex(), error = %e, "could not delete an unused file; it stays behind");
         }
-        Ok(())
+    }
+
+    /// [`Store::discard_blob_if_unused`] for a content hash as read from the
+    /// database.
+    ///
+    /// Input: the stored hash bytes. One of the wrong length is logged and
+    /// left alone.
+    pub(crate) fn discard_stored_hash(&self, stored: &[u8]) {
+        match ContentHash::from_slice(stored) {
+            Ok(hash) => self.discard_blob_if_unused(&hash),
+            Err(e) => tracing::warn!(error = %e, "a removed row had an unreadable file hash"),
+        }
     }
 
     /// Select outbox entries matching a condition, oldest first.
@@ -552,5 +597,36 @@ mod tests {
         assert!(store.enqueue_outgoing_replacing(&message, Some(draft), 0, 0).is_err());
         assert!(store.outbox(account).unwrap().is_empty(), "nothing is queued");
         assert_eq!(store.draft(draft).unwrap().subject, "Hi", "the draft is kept");
+    }
+
+    /// A file is not deleted as unused while a row that refers to it is
+    /// being written: the check waits for that write to commit.
+    #[test]
+    fn a_file_is_kept_for_a_row_that_is_being_written() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).unwrap();
+        let account = store.add_account("me@example.com", "Me").unwrap();
+        let hash = store.blobs.put(b"stored before its row").unwrap();
+        let (checked, was_checked) = std::sync::mpsc::channel();
+        std::thread::scope(|scope| {
+            store
+                .write(|tx| {
+                    tx.execute(
+                        "INSERT INTO outbox (account_id, content_hash, mail_from, rcpt_to, not_before)
+                         VALUES (?1, ?2, 'me@example.com', 'a@x.io', 0)",
+                        params![account.0, &hash.0[..]],
+                    )?;
+                    let store = &store;
+                    scope.spawn(move || {
+                        store.remove_blob_if_unused(&hash).unwrap();
+                        checked.send(()).unwrap();
+                    });
+                    let early = was_checked.recv_timeout(std::time::Duration::from_millis(300)).is_ok();
+                    assert!(!early, "the check did not wait for the row being written");
+                    Ok(())
+                })
+                .unwrap();
+        });
+        assert_eq!(store.blobs.get(&hash).unwrap(), b"stored before its row");
     }
 }

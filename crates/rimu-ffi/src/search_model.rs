@@ -2,18 +2,20 @@
 //!
 //! The app opens the core able to search by meaning and decides with
 //! [`Rimu::set_search_by_meaning`] whether it is used. It is used only while
-//! the embedding model is complete on disk, so the model is never fetched
-//! behind the user's back: the app downloads it with
-//! [`Rimu::download_search_model`] after the user agreed, from addresses
-//! pinned to one commit (see `rimu_embed::E5_SMALL`), and switches search by
-//! meaning on when the download is done. See "Search model" in
-//! `docs/architecture.md`.
+//! the embedding model of the pinned commit is on disk with every file
+//! verified against its hash, so the model is never fetched behind the
+//! user's back and only checked bytes are loaded (from disk, never through
+//! `hf-hub`): the app downloads it with [`Rimu::download_search_model`]
+//! after the user agreed, from addresses pinned to one commit (see
+//! `rimu_embed::E5_SMALL`), and switches search by meaning on when the
+//! download is done. See "Search model" in `docs/architecture.md`.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 
 use rimu_embed::{
-    download_model, FetchReply, FetchSink, ModelDownloadError, ModelDownloadProgress, ModelFetch, ModelSpec, E5_SMALL,
+    verify_model_on_disk, verify_or_download_model, FetchReply, FetchSink, ModelDownloadError, ModelDownloadProgress,
+    ModelFetch, ModelSpec, E5_SMALL,
 };
 use rimu_net::{DownloadSink, UreqDownload};
 
@@ -107,7 +109,8 @@ impl Rimu {
         };
         self.model_download_stop.store(false, Ordering::SeqCst);
         let mut report = |progress: ModelDownloadProgress| listener.on_progress(progress.done, progress.total);
-        match download_model(spec, &models_dir(&self.data_dir), fetch, &self.model_download_stop, &mut report) {
+        let models = models_dir(&self.data_dir);
+        match verify_or_download_model(spec, &models, fetch, &self.model_download_stop, &mut report) {
             Ok(()) => Ok(SearchModelDownload::Ready),
             Err(ModelDownloadError::Cancelled) => Ok(SearchModelDownload::Stopped),
             Err(error) => {
@@ -116,15 +119,45 @@ impl Rimu {
             }
         }
     }
+
+    /// Whether a model is ready to load; the body of
+    /// [`Rimu::search_model_ready`], separate so tests can use a small model.
+    ///
+    /// Behavior: true when the pinned commit is
+    /// [verified](ModelSpec::is_verified). Otherwise, unless a download is
+    /// running (it is writing these files and verifies them itself), the
+    /// files of the pinned commit on disk are verified in place without any
+    /// network (`rimu_embed::verify_model_on_disk`): a complete, correct
+    /// model an earlier build downloaded is hashed once and recorded, a file
+    /// with the wrong content is removed, and a cache of another commit is
+    /// not used. Input: the model. Returns whether it is verified now.
+    pub(crate) fn model_ready_with(&self, spec: &ModelSpec) -> bool {
+        let models = models_dir(&self.data_dir);
+        if spec.is_verified(&models) {
+            return true;
+        }
+        let Ok(_idle) = self.model_download.try_lock() else { return false };
+        match verify_model_on_disk(spec, &models) {
+            Ok(verified) => verified,
+            Err(error) => {
+                tracing::warn!(%error, "could not check the search model on disk");
+                false
+            }
+        }
+    }
 }
 
 #[uniffi::export]
 impl Rimu {
-    /// Whether the embedding model is complete on disk.
+    /// Whether the embedding model is on disk and verified.
     ///
-    /// Returns true when search by meaning can run without a download.
+    /// The model must be the pinned commit with every file matching its
+    /// hash. Files an earlier build downloaded without recording that check
+    /// are hashed here once (a second or two, so call it off the main
+    /// thread); a cache of another commit does not count. Returns true when
+    /// search by meaning can run without a download.
     pub fn search_model_ready(&self) -> bool {
-        E5_SMALL.is_ready(&models_dir(&self.data_dir))
+        self.model_ready_with(&E5_SMALL)
     }
 
     /// Size of the embedding model.
@@ -141,8 +174,10 @@ impl Rimu {
     /// from where an earlier download stopped, and are checked against
     /// their known hashes before use. Nothing about the user or their mail
     /// is sent. Input: a listener told the progress (about every 256 KB).
-    /// Returns `Ready` when the model is complete (at once, without any
-    /// request, when it already was) or `Stopped` after
+    /// Only the pinned commit is accepted: files of it already on disk are
+    /// kept when their hashes match (without any request), a cache of
+    /// another commit is replaced. Returns `Ready` when the model is
+    /// complete and verified (at once when it already was) or `Stopped` after
     /// [`Rimu::stop_search_model_download`]; a `Network` error when the
     /// download failed after its retries, `Storage` when the disk did, and
     /// `Invalid` when a download is already running. Does not switch search
@@ -163,8 +198,9 @@ impl Rimu {
     /// Switch search by meaning on or off.
     ///
     /// Input: whether the user wants it. It is switched on only when the
-    /// model is complete on disk, so the model is never downloaded by a
-    /// search or by background indexing. Off, nothing is embedded and
+    /// model is on disk and verified ([`Rimu::search_model_ready`], which may
+    /// hash it once), so the model is never downloaded by a search or by
+    /// background indexing. Off, nothing is embedded and
     /// searches match by words only; vectors already made are kept. Returns
     /// whether search by meaning is on afterwards.
     pub fn set_search_by_meaning(&self, enabled: bool) -> bool {
@@ -250,8 +286,22 @@ mod tests {
         assert_eq!(rimu.search_model_size(), 487_352_505);
     }
 
-    /// With the model on disk the switch works both ways, and a core opened
-    /// later starts switched on.
+    /// Write the record of checked files for the files of `spec` as they
+    /// are now, as `rimu_embed` does after their hashes matched (format:
+    /// the commit, then `<path>\t<size>\t<seconds>.<nanoseconds>` per file).
+    /// Lets a test stand sparse files in for the real 487 MB model.
+    fn vouch_for(spec: &ModelSpec, models: &Path) {
+        let mut record = format!("{}\n", spec.revision);
+        for file in spec.files {
+            let meta = std::fs::metadata(spec.file_path(models, file)).unwrap();
+            let time = meta.modified().unwrap().duration_since(std::time::UNIX_EPOCH).unwrap();
+            record.push_str(&format!("{}\t{}\t{}.{:09}\n", file.path, meta.len(), time.as_secs(), time.subsec_nanos()));
+        }
+        std::fs::write(spec.marker_path(models), record).unwrap();
+    }
+
+    /// With the model on disk and verified the switch works both ways, and
+    /// a core opened later starts switched on.
     #[test]
     fn switches_with_the_model_on_disk() {
         let (dir, rimu) = open();
@@ -259,11 +309,13 @@ mod tests {
         for file in E5_SMALL.files {
             let path = E5_SMALL.file_path(&models, file);
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-            // Sparse: the size is what readiness checks, not the content.
+            // Sparse, and vouched for by a record written here: hashing is
+            // tested with a small model below.
             std::fs::File::create(&path).unwrap().set_len(file.size).unwrap();
         }
         std::fs::create_dir_all(E5_SMALL.ref_path(&models).parent().unwrap()).unwrap();
         std::fs::write(E5_SMALL.ref_path(&models), E5_SMALL.revision).unwrap();
+        vouch_for(&E5_SMALL, &models);
 
         assert!(rimu.search_model_ready());
         assert!(!rimu.search_by_meaning(), "not switched on by the files appearing");
@@ -339,6 +391,80 @@ mod tests {
         let step = rimu.embed_step(8).unwrap();
         println!("embedded {} (remaining {})", step.embedded, step.remaining);
         assert!(step.embedded >= 1, "the downloaded model loads and embeds");
+    }
+
+    /// Put `body` in place as the one file of `model` under `commit`, with
+    /// `refs/main` naming that commit, as an earlier build left it (no
+    /// record of checks).
+    fn place(model: &ModelSpec, models: &Path, commit: &str, body: &[u8]) {
+        let path = model.repo_path(models).join("snapshots").join(commit).join("onnx").join("model.onnx");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, body).unwrap();
+        std::fs::create_dir_all(model.ref_path(models).parent().unwrap()).unwrap();
+        std::fs::write(model.ref_path(models), commit).unwrap();
+    }
+
+    /// Readiness is the pinned commit with every file verified: complete,
+    /// correct files without a record are hashed once (no fetcher exists on
+    /// this path) and recorded; a same-size file with other content and a
+    /// cache of an older commit are not ready.
+    #[test]
+    fn readiness_needs_the_pinned_files_verified() {
+        let (dir, rimu) = open();
+        let models = models_dir(dir.path());
+        let model = spec(b"0123456789abcdef");
+        assert!(!rimu.model_ready_with(&model), "empty cache");
+
+        place(&model, &models, "old", b"0123456789abcdef");
+        assert!(model.is_ready(&models), "complete, of another commit");
+        assert!(!rimu.model_ready_with(&model), "an older commit is not used");
+
+        place(&model, &models, "rev1", b"0123456789abcdeX");
+        assert!(model.is_ready(&models), "the right size");
+        assert!(!rimu.model_ready_with(&model), "same size, other content");
+        assert!(!model.is_verified(&models));
+
+        place(&model, &models, "rev1", b"0123456789abcdef");
+        assert!(!model.is_verified(&models), "no record yet");
+        assert!(rimu.model_ready_with(&model), "hashed and found right");
+        assert!(model.is_verified(&models), "the record is written");
+        assert!(rimu.model_ready_with(&model));
+    }
+
+    /// While a download runs, readiness does not hash the files it is
+    /// writing: it answers from the record alone.
+    #[test]
+    fn readiness_waits_for_a_running_download() {
+        let (dir, rimu) = open();
+        let models = models_dir(dir.path());
+        let model = spec(b"0123456789abcdef");
+        place(&model, &models, "rev1", b"0123456789abcdef");
+        let running = rimu.model_download.lock().unwrap();
+        assert!(!rimu.model_ready_with(&model));
+        drop(running);
+        assert!(rimu.model_ready_with(&model));
+    }
+
+    /// The download replaces an older commit's cache with the pinned one,
+    /// and verifies complete files of the pinned commit without a request.
+    #[test]
+    fn the_download_fetches_the_pinned_commit_only_when_needed() {
+        let (dir, rimu) = open();
+        let models = models_dir(dir.path());
+        let model = spec(b"0123456789abcdef");
+        place(&model, &models, "old", b"0123456789abcdef");
+        let fetch = OneFile { body: b"0123456789abcdef", status: None, stop: None };
+        assert_eq!(rimu.download_model_with(&model, &fetch, &Seen::default()).unwrap(), SearchModelDownload::Ready);
+        assert!(model.is_verified(&models));
+        assert_eq!(std::fs::read_to_string(model.ref_path(&models)).unwrap(), "rev1");
+
+        let other = tempfile::tempdir().unwrap();
+        let rimu = Rimu::open(other.path().to_string_lossy().into_owned(), true).unwrap();
+        let models = models_dir(other.path());
+        place(&model, &models, "rev1", b"0123456789abcdef");
+        let refusing = OneFile { body: b"", status: Some(500), stop: None };
+        assert_eq!(rimu.download_model_with(&model, &refusing, &Seen::default()).unwrap(), SearchModelDownload::Ready);
+        assert!(model.is_verified(&models));
     }
 
     /// A failing server is a network error; nothing is switched on.

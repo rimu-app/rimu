@@ -7,13 +7,16 @@ Local semantic embeddings and an on-disk vector store.
   `FastEmbedder::with_options(cache_dir, FastEmbedOptions { batch_size, threads, max_length, auto_accelerator })`.
   Model id: `fastembed:intfloat/multilingual-e5-small`.
 - `LazyEmbedder::new(model_id, dim, loader)` announces an embedder and loads it on first use (a failed load
-  is retried by the next call); `FastEmbedder::lazy(cache_dir, options)` is that for the ONNX model, so a
-  process that never embeds anything never loads it.
+  is retried by the next call); `FastEmbedder::lazy(cache_dir, options)` is that for the ONNX model, loading
+  only through `from_verified_cache` (never `hf-hub`, never the network), so a process that never embeds
+  anything never loads it.
 - `FastEmbedder::from_verified_cache(cache_dir, options)` builds the model from the files of the pinned
-  commit when `E5_SMALL.is_verified(cache_dir)`, without `hf-hub` and without any network (the CLI uses it).
-- `E5_SMALL` names the pinned files; `download_model` fetches them for the app (a ready cache is taken as it
-  is) and `verify_or_download_model` for the CLI (pinned commit only, every file verified: hashed once and
-  recorded in `<repo>/rimu-verified` with its size and modification time, fetched again when it does not match).
+  commit when `E5_SMALL.is_verified(cache_dir)`, without `hf-hub` and without any network (the CLI and the
+  app use it).
+- `E5_SMALL` names the pinned files; `verify_or_download_model` fetches them for the app and the CLI (pinned
+  commit only, every file verified: hashed once and recorded in `<repo>/rimu-verified` with its size and
+  modification time, fetched again when it does not match); `verify_model_on_disk` does the same checks with
+  no network (the app's readiness check). `download_model` takes any ready cache as it is and is unused.
 - `chunks_for_message(subject, body, attachment_names, chunk_chars, max_chunks)`.
 - `VectorStore`: append-only log `vectors.seg`, int8 vectors with per-vector scale, all in RAM, rayon brute force.
 

@@ -158,6 +158,43 @@ pub fn verify_or_download_model(
     download_pinned(spec, cache_dir, fetch, cancel, progress)
 }
 
+/// Verify the pinned commit of a model from the files on disk, without
+/// any network.
+///
+/// Behavior: a model already [verified](ModelSpec::is_verified) is taken
+/// as it is (only metadata is read). Otherwise, when every file of the
+/// pinned commit is in the snapshot with its pinned size, each file the
+/// record of checked files does not vouch for is hashed; if all match,
+/// `refs/main` and the record are written, so the hashing happens once. A
+/// file with the pinned size and other content is removed, so it is not
+/// hashed again and a download fetches it. A cache of another commit or
+/// with files missing is left as it is. Hashing the real model (487 MB)
+/// takes a second or two: call it off the main thread.
+/// Inputs: the model and the cache directory. Returns whether the model is
+/// verified now, or a storage error when a file cannot be read, removed
+/// or recorded.
+pub fn verify_model_on_disk(spec: &ModelSpec, cache_dir: &Path) -> Result<bool, ModelDownloadError> {
+    if spec.is_verified(cache_dir) {
+        return Ok(true);
+    }
+    let complete = spec.files.iter().all(|file| {
+        std::fs::metadata(spec.file_path(cache_dir, file)).is_ok_and(|meta| meta.is_file() && meta.len() == file.size)
+    });
+    if !complete {
+        return Ok(false);
+    }
+    for file in spec.files {
+        let path = spec.file_path(cache_dir, file);
+        if !spec.marker_vouches(cache_dir, file) && hash_file(&path).map_err(storage)? != file.blake3 {
+            std::fs::remove_file(&path).map_err(storage)?;
+            return Ok(false);
+        }
+    }
+    write_ref(&spec.ref_path(cache_dir), spec.revision)?;
+    spec.write_marker(cache_dir).map_err(storage)?;
+    Ok(true)
+}
+
 /// Bring every file of the pinned commit into the snapshot, then write
 /// `refs/main` and the record of checked files.
 ///
@@ -977,6 +1014,54 @@ mod tests {
         assert_eq!(fetch.requests().len(), 2);
         assert_eq!(std::fs::read_to_string(spec.ref_path(dir.path())).unwrap(), "rev1");
         assert!(spec.is_verified(dir.path()));
+    }
+
+    /// Complete files of the pinned commit without a record are hashed and
+    /// recorded in place, with no fetcher at all; afterwards only the record
+    /// is read.
+    #[test]
+    fn complete_unrecorded_files_are_verified_on_disk() {
+        let spec = spec();
+        let dir = tempfile::tempdir().unwrap();
+        place_files(&spec, dir.path());
+        assert!(!spec.is_verified(dir.path()));
+        assert_eq!(verify_model_on_disk(&spec, dir.path()), Ok(true));
+        assert!(spec.is_verified(dir.path()));
+        assert_eq!(verify_model_on_disk(&spec, dir.path()), Ok(true));
+    }
+
+    /// A same-size file with other content is not verified, and is removed
+    /// so the next check does not hash it again and a download fetches it.
+    #[test]
+    fn a_same_size_wrong_file_fails_verification_on_disk() {
+        let spec = spec();
+        let dir = tempfile::tempdir().unwrap();
+        place_files(&spec, dir.path());
+        let path = spec.file_path(dir.path(), &spec.files[1]);
+        let mut wrong = BIG.to_vec();
+        wrong[5] = b'!';
+        std::fs::write(&path, &wrong).unwrap();
+        assert_eq!(verify_model_on_disk(&spec, dir.path()), Ok(false));
+        assert!(!path.exists());
+        assert!(!spec.is_verified(dir.path()));
+        assert_eq!(verify_model_on_disk(&spec, dir.path()), Ok(false));
+    }
+
+    /// A cache of another commit, or an incomplete one, is not verified and
+    /// is left as it is.
+    #[test]
+    fn another_commit_or_missing_files_fail_verification_on_disk() {
+        let spec = spec();
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(verify_model_on_disk(&spec, dir.path()), Ok(false), "empty cache");
+        let old = spec.repo_path(dir.path()).join("snapshots").join("old");
+        std::fs::create_dir_all(old.join("onnx")).unwrap();
+        std::fs::write(old.join("config.json"), SMALL).unwrap();
+        std::fs::write(old.join("onnx").join("model.onnx"), BIG).unwrap();
+        write_ref(&spec.ref_path(dir.path()), "old").unwrap();
+        assert!(spec.is_ready(dir.path()));
+        assert_eq!(verify_model_on_disk(&spec, dir.path()), Ok(false));
+        assert_eq!(std::fs::read_to_string(spec.ref_path(dir.path())).unwrap(), "old", "left as it was");
     }
 
     /// A stop requested before anything starts fetches nothing.

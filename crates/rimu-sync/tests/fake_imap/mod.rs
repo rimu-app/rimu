@@ -2,7 +2,7 @@
 //!
 //! It understands exactly the commands the sync engine sends: LOGIN, LIST,
 //! EXAMINE, SELECT, CAPABILITY, UID SEARCH ALL, UID FETCH, UID STORE,
-//! CREATE, UID MOVE, UID COPY, Gmail's UID STORE -X-GM-LABELS, UID SEARCH HEADER, UID EXPUNGE, STATUS, APPEND, IDLE and LOGOUT. Mailbox contents live in a
+//! CREATE, UID MOVE, UID COPY, Gmail's UID STORE -X-GM-LABELS, UID SEARCH HEADER, UID EXPUNGE, STATUS, APPEND, IDLE, NOOP and LOGOUT. Mailbox contents live in a
 //! shared [`Mailboxes`] map that tests change between sync passes.
 
 use std::collections::BTreeMap;
@@ -359,6 +359,8 @@ async fn serve(socket: TcpStream, mailboxes: Mailboxes, password: &'static str) 
                 }
             }
             "OK IDLE terminated".to_string()
+        } else if upper == "NOOP" {
+            "OK NOOP done".to_string()
         } else if upper == "LOGOUT" {
             out.extend(b"* BYE bye\r\n");
             "OK LOGOUT done".to_string()

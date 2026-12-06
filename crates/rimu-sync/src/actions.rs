@@ -22,15 +22,31 @@ pub struct FlushReport {
 
 /// Outcome of sending one action.
 enum Sent {
-    /// Accepted; for a move, the new UID if the server reported it.
-    Applied(Option<u32>),
+    /// Accepted; for a move or an added label, the destination copy if the
+    /// server reported it (`COPYUID`).
+    Applied(Option<CopiedUid>),
     /// Refused by the server with this explanation, or refused here
     /// because the copy's UID no longer names it on the server.
     Rejected(String),
+    /// Not sent, for this reason, and left queued for a later flush.
+    Held(&'static str),
+}
+
+/// The destination of a copy or move as `COPYUID` names it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct CopiedUid {
+    /// The destination mailbox's UIDVALIDITY the UID belongs to.
+    uidvalidity: u32,
+    /// The copy's UID there.
+    uid: u32,
 }
 
 /// Why an action on a renumbered mailbox is refused without being sent.
 const RENUMBERED: &str = "the mailbox was renumbered on the server";
+
+/// Why an action is held: its copy was stored by an earlier version of the
+/// app during a first download that did not finish, without the UIDVALIDITY.
+const NUMBERING_UNKNOWN: &str = "the mailbox's numbering is not known yet; it is checked by the next sync";
 
 /// One lock per account for applying actions, so two passes that overlap
 /// never apply the same queued action twice.
@@ -48,7 +64,10 @@ fn flush_lock(account: AccountId) -> std::sync::Arc<tokio::sync::Mutex<()>> {
 /// time in Unix seconds (actions inside their undo window are skipped). An
 /// action the server refuses (`NO` or `BAD`) is rolled back locally, and so
 /// is one whose mailbox the server renumbered (a new UIDVALIDITY) since its
-/// copy was downloaded, without any command being sent for it. A connection failure
+/// copy was downloaded, without any command being sent for it. One whose
+/// mailbox has no UIDVALIDITY stored stays queued, unsent (see [`send`]).
+/// A destination UID from `COPYUID` is recorded only under the UIDVALIDITY
+/// stored for that mailbox ([`uid_to_keep`]). A connection failure
 /// leaves the action queued and ends the flush with that error.
 /// The due actions are read after the account's flush lock is taken.
 /// Returns how many actions were applied and rejected.
@@ -81,8 +100,12 @@ pub async fn flush_actions<S: ImapStream>(
                 .await;
         tracing::debug!(action = action.id.0, kind = ?action.kind, elapsed = ?started.elapsed(), "action sent");
         match outcome {
-            Ok(Sent::Applied(new_uid)) => {
-                tracing::debug!(action = action.id.0, ?new_uid, "action applied");
+            Ok(Sent::Applied(copied)) => {
+                let new_uid = match copied {
+                    Some(copied) => uid_to_keep(core, &action, copied)?,
+                    None => None,
+                };
+                tracing::debug!(action = action.id.0, ?copied, ?new_uid, "action applied");
                 blocking(|| core.store().complete_action(action.id, new_uid))?;
                 report.applied += 1;
             }
@@ -91,6 +114,9 @@ pub async fn flush_actions<S: ImapStream>(
                 blocking(|| core.store().reject_action(action.id))?;
                 report.rejected += 1;
             }
+            Ok(Sent::Held(reason)) => {
+                tracing::info!(action = action.id.0, reason, "action not sent yet");
+            }
             Err(e) => {
                 blocking(|| core.store().retry_action_later(action.id, &e.to_string()))?;
                 return Err(e);
@@ -98,6 +124,25 @@ pub async fn flush_actions<S: ImapStream>(
         }
     }
     Ok(report)
+}
+
+/// The destination UID of an applied copy or move to record, if it can be trusted.
+///
+/// Inputs: the core, the applied action and what `COPYUID` said. The UID is
+/// kept only under the UIDVALIDITY stored for the destination, recorded now
+/// when none was and the destination holds no copy with a server UID yet
+/// ([`rimu_store::Store::begin_mailbox_generation`]). Otherwise (the server
+/// renumbered the destination since it was downloaded, or its numbering is
+/// unknown) the placeholder is dropped and the next sync of the destination
+/// finds the copy. Returns the UID to record, or `None`.
+fn uid_to_keep(core: &Core, action: &Action, copied: CopiedUid) -> Result<Option<u32>> {
+    let dest = match action.kind {
+        ActionKind::Move { dest } | ActionKind::AddLabel { label: dest } => dest,
+        // Neither copies a message, so neither gets a `COPYUID`.
+        ActionKind::SetFlags { .. } | ActionKind::RemoveLabel => return Ok(None),
+    };
+    let same = blocking(|| core.store().begin_mailbox_generation(dest, copied.uidvalidity, false))?;
+    Ok(same.then_some(copied.uid))
 }
 
 /// What the server can do, as far as sending actions cares.
@@ -119,13 +164,18 @@ struct Server {
 /// the UIDVALIDITY of the mailbox actually selected (for a removed Gmail
 /// label, the one holding the other copy) is compared with the one stored
 /// when its copies were downloaded: a different one means the stored UID
-/// may now name another message, so the action is refused unsent. None
-/// stored means the mailbox's first download (or the one after a
-/// renumbering, whose reset dropped the older actions) is still running:
-/// the copy acted on was downloaded in it, under the UIDVALIDITY the server
-/// has now, so the action is sent.
-/// Returns whether the server applied or refused it; other errors mean the
-/// connection is unusable.
+/// may now name another message, so the action is refused unsent. Sync
+/// stores the UIDVALIDITY before the first copy of a download (also one
+/// that does not finish), so the action is sent during an unfinished first
+/// download when the server still has that numbering. None stored while the
+/// server reports one means the copy was stored by an earlier version of
+/// the app, which kept it only at the end of a download, during one that
+/// did not finish: its numbering is unknown, so the action is held, unsent
+/// and queued, until the next sync of the mailbox has checked the copies
+/// and stored the UIDVALIDITY (or dropped them with their actions). A
+/// server that reports none gives nothing to compare, and the action is sent.
+/// Returns whether the server applied or refused it, or that it is held;
+/// other errors mean the connection is unusable.
 async fn send<S: ImapStream>(
     core: &Core,
     action: &Action,
@@ -171,8 +221,12 @@ async fn send<S: ImapStream>(
             validity
         }
     };
-    if stored.uidvalidity.is_some_and(|downloaded_under| server_validity != Some(downloaded_under)) {
-        return Ok(Sent::Rejected(RENUMBERED.into()));
+    match (stored.uidvalidity, server_validity) {
+        (Some(downloaded_under), now) if now != Some(downloaded_under) => {
+            return Ok(Sent::Rejected(RENUMBERED.into()));
+        }
+        (None, Some(_)) => return Ok(Sent::Held(NUMBERING_UNKNOWN)),
+        (Some(_), _) | (None, None) => {}
     }
     match action.kind {
         ActionKind::SetFlags { add, remove } => {
@@ -265,8 +319,8 @@ fn refusal(result: async_imap::error::Result<()>) -> Result<Option<String>> {
 ///
 /// Inputs: the session and the complete command text. async-imap's own
 /// `uid_mv` discards the `COPYUID` response code, so the responses are read
-/// here. Returns the outcome with the destination UID when the server has
-/// UIDPLUS.
+/// here. Returns the outcome with the destination UID and the UIDVALIDITY it
+/// belongs to when the server has UIDPLUS.
 async fn copy_command<S: ImapStream>(session: &mut Session<S>, command: String) -> Result<Sent> {
     let tag = session.run_command(&command).await?;
     let mut new_uid = None;
@@ -296,15 +350,19 @@ async fn copy_command<S: ImapStream>(session: &mut Session<S>, command: String) 
     }
 }
 
-/// The first destination UID of a `COPYUID` response code.
+/// The first destination UID of a `COPYUID` response code, with the
+/// destination's UIDVALIDITY it names.
 ///
-/// Input: the response code of a reply, if any. Returns the UID, or `None`
+/// Input: the response code of a reply, if any. Returns both, or `None`
 /// when the code is something else.
-fn copied_uid(code: Option<&ResponseCode<'_>>) -> Option<u32> {
+fn copied_uid(code: Option<&ResponseCode<'_>>) -> Option<CopiedUid> {
     match code {
-        Some(ResponseCode::CopyUid(_, _, dest)) => dest.first().map(|member| match member {
-            UidSetMember::Uid(uid) => *uid,
-            UidSetMember::UidRange(range) => *range.start(),
+        Some(ResponseCode::CopyUid(uidvalidity, _, dest)) => dest.first().map(|member| CopiedUid {
+            uidvalidity: *uidvalidity,
+            uid: match member {
+                UidSetMember::Uid(uid) => *uid,
+                UidSetMember::UidRange(range) => *range.start(),
+            },
         }),
         // Every other response code (and none at all) carries no UID.
         Some(_) | None => None,
@@ -355,7 +413,7 @@ mod tests {
     #[test]
     fn copyuid_gives_the_first_destination_uid() {
         let code = ResponseCode::CopyUid(1, vec![UidSetMember::Uid(5)], vec![UidSetMember::UidRange(42..=43)]);
-        assert_eq!(copied_uid(Some(&code)), Some(42));
+        assert_eq!(copied_uid(Some(&code)), Some(CopiedUid { uidvalidity: 1, uid: 42 }));
         assert_eq!(copied_uid(Some(&ResponseCode::ReadOnly)), None);
         assert_eq!(copied_uid(None), None);
     }

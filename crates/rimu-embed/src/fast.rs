@@ -53,15 +53,19 @@ impl FastEmbedder {
     /// The dimension every `FastEmbedder` reports, known without loading the model.
     pub const DIM: usize = E5_SMALL_DIM;
 
-    /// An embedder that loads the model (downloading it on first use) only
-    /// when text is first embedded.
+    /// An embedder that loads the model only when text is first embedded,
+    /// from the verified cache and never from the network.
     ///
+    /// Behavior: the load is [`FastEmbedder::from_verified_cache`], so a
+    /// cache that is not [verified](crate::ModelSpec::is_verified) makes the
+    /// embedding fail (and the next one try again) instead of downloading
+    /// anything; `hf-hub` is not used.
     /// Inputs: the model cache directory and the options. Returns the lazy
     /// wrapper; opening it costs nothing.
     pub fn lazy(cache_dir: &Path, opts: FastEmbedOptions) -> LazyEmbedder {
         let cache_dir = cache_dir.to_path_buf();
         LazyEmbedder::new(Self::MODEL_ID, Self::DIM, move || {
-            Ok(Box::new(Self::with_options(&cache_dir, opts)?) as Box<dyn Embedder>)
+            Ok(Box::new(Self::from_verified_cache(&cache_dir, opts)?) as Box<dyn Embedder>)
         })
     }
 
@@ -188,6 +192,45 @@ mod tests {
         let error = FastEmbedder::from_verified_cache(dir.path(), FastEmbedOptions::default()).err().unwrap();
         assert!(error.to_string().contains("not downloaded and verified"), "{error}");
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0, "nothing was written");
+    }
+
+    /// The lazy embedder loads only from the verified cache: with a cache
+    /// that is complete but not verified, the first embedding fails at once
+    /// and nothing is fetched or written.
+    #[test]
+    fn the_lazy_embedder_loads_only_a_verified_cache() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = dir.path();
+        for file in E5_SMALL.files {
+            let path = E5_SMALL.file_path(cache, file);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::File::create(&path).unwrap().set_len(file.size).unwrap();
+        }
+        std::fs::create_dir_all(E5_SMALL.ref_path(cache).parent().unwrap()).unwrap();
+        std::fs::write(E5_SMALL.ref_path(cache), E5_SMALL.revision).unwrap();
+        let before = listing(cache);
+        let lazy = FastEmbedder::lazy(cache, FastEmbedOptions::default());
+        let error = lazy.embed_query("flight").err().unwrap();
+        assert!(format!("{error:#}").contains("not downloaded and verified"), "{error:#}");
+        assert!(!lazy.is_loaded());
+        assert_eq!(listing(cache), before, "nothing was written");
+    }
+
+    /// Every path under a directory, sorted.
+    fn listing(dir: &Path) -> Vec<std::path::PathBuf> {
+        let mut paths = Vec::new();
+        let mut stack = vec![dir.to_path_buf()];
+        while let Some(next) = stack.pop() {
+            for entry in std::fs::read_dir(&next).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    stack.push(path.clone());
+                }
+                paths.push(path);
+            }
+        }
+        paths.sort();
+        paths
     }
 
     /// The model loaded from the verified cache embeds exactly as the one

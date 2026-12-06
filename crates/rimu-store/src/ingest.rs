@@ -2,10 +2,9 @@
 //! the server.
 
 use rimu_model::{DocId, ParsedMessage};
-use rusqlite::{params, OptionalExtension};
+use rusqlite::{params, OptionalExtension, Transaction};
 
 use crate::addresses::record_addresses;
-use crate::blobs::ContentHash;
 use crate::db::Store;
 use crate::error::{Result, StoreError};
 use crate::outgoing_threads::{adopt_local_sent, drop_local_sent_copies, only_filed_after_sending};
@@ -19,7 +18,9 @@ impl Store {
     /// Inputs: where the copy sits on the server, the raw bytes and their
     /// parsed form. The raw file is written first (idempotently), then one
     /// transaction records the message, its attachments, its thread and the
-    /// copy. If the same bytes are already stored for the account (the
+    /// copy, after making sure the file is still there. When that
+    /// transaction fails (say the mailbox was removed with its account
+    /// meanwhile) the file goes again unless something else uses it. If the same bytes are already stored for the account (the
     /// message sits in another mailbox too), only the copy is recorded.
     /// Returns the message id, its thread and whether the message is new.
     /// A message filed locally after sending (see `outgoing_threads`) is
@@ -70,6 +71,8 @@ impl Store {
         let hash = self.blobs.put(raw)?;
         let mut replaced: Option<Vec<u8>> = None;
         let ingested = self.write(|tx| {
+            // Deleted as unused since it was written? Then it is written again.
+            self.blobs.put_hashed(&hash, raw)?;
             let account: i64 = tx
                 .query_row("SELECT account_id FROM mailbox WHERE id = ?1", [mailbox.0], |row| row.get(0))
                 .optional()?
@@ -153,9 +156,16 @@ impl Store {
             }
             note_arrival(tx, mailbox, message, is_new || first_server_copy, arrival)?;
             Ok(Ingested { doc_id: message as DocId, thread, is_new })
-        })?;
+        });
+        let ingested = match ingested {
+            Ok(ingested) => ingested,
+            Err(e) => {
+                self.discard_blob_if_unused(&hash);
+                return Err(e);
+            }
+        };
         if let Some(old) = replaced {
-            self.remove_blob_if_unused(&ContentHash::from_slice(&old)?)?;
+            self.discard_stored_hash(&old);
         }
         Ok(ingested)
     }
@@ -276,50 +286,101 @@ impl Store {
         self.blobs.compress_plain(limit)
     }
 
-    /// Delete every message that no longer has a copy in any mailbox.
+    /// Delete every message of an account that no longer has a copy in any
+    /// mailbox.
     ///
-    /// Removes the rows, empty threads and the raw files. A deleted message
-    /// that is in the system's search index gets a removal note (see
+    /// Input: the account. Only its messages are looked at: another account
+    /// may be in the middle of its own sync pass, with a moved message
+    /// expunged from one mailbox and not yet seen in the other. Removes the
+    /// rows, the account's empty threads and the raw files (a file another
+    /// account, the outbox or a draft still uses is kept; one that cannot be
+    /// deleted is logged and left behind). A deleted message that is in the
+    /// system's search index gets a removal note (see
     /// [`Store::system_search_removed`]). Returns the ids of the deleted
     /// messages, which the caller must also remove from the search indexes.
-    pub fn purge_orphans(&self) -> Result<Vec<DocId>> {
-        let orphans: Vec<(i64, Vec<u8>, i64)> = self.write(|tx| {
-            let mut stmt = tx.prepare(
-                "DELETE FROM message
-                 WHERE NOT EXISTS (SELECT 1 FROM mailbox_message mm WHERE mm.message_id = message.id)
-                 RETURNING id, content_hash, account_id, system_search",
-            )?;
-            let deleted: Vec<(i64, Vec<u8>, i64, bool)> = stmt
-                .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)))?
-                .collect::<rusqlite::Result<Vec<_>>>()?;
-            drop(stmt);
-            let mut note = tx.prepare("INSERT OR IGNORE INTO system_search_removed (message_id) VALUES (?1)")?;
-            for (id, _, _, listed) in &deleted {
-                if *listed {
-                    note.execute([id])?;
-                }
-            }
-            drop(note);
-            let rows = deleted.into_iter().map(|(id, hash, account, _)| (id, hash, account)).collect();
-            tx.execute(
-                "DELETE FROM thread_ref WHERE thread_id IN
-                     (SELECT id FROM thread WHERE NOT EXISTS (SELECT 1 FROM message m WHERE m.thread_id = thread.id))",
-                [],
-            )?;
-            tx.execute(
-                "DELETE FROM thread WHERE NOT EXISTS (SELECT 1 FROM message m WHERE m.thread_id = thread.id)",
-                [],
-            )?;
-            Ok(rows)
-        })?;
-
+    pub fn purge_orphans(&self, account: AccountId) -> Result<Vec<DocId>> {
+        let orphans = self.write(|tx| delete_orphans(tx, account))?;
         let mut ids = Vec::with_capacity(orphans.len());
-        for (id, hash, _account) in &orphans {
-            let hash = ContentHash::from_slice(hash)?;
-            // Another account or the outbox may hold the same bytes; keep the file then.
-            self.remove_blob_if_unused(&hash)?;
+        for (id, hash) in &orphans {
+            self.discard_stored_hash(hash);
             ids.push(*id as DocId);
         }
         Ok(ids)
+    }
+}
+
+/// Delete an account's messages that have no copy left, in a transaction.
+///
+/// Inputs: the transaction and the account. Leaves removal notes for
+/// messages in the system's search index and deletes the account's threads
+/// left without messages. A message row and its first copy are always
+/// written in one transaction ([`Store::ingest_at`]), so a message being
+/// stored is never taken for an orphan. Returns the id and stored content
+/// hash of each deleted message; the caller deletes the files after the commit.
+pub(crate) fn delete_orphans(tx: &Transaction<'_>, account: AccountId) -> Result<Vec<(i64, Vec<u8>)>> {
+    let mut stmt = tx.prepare(
+        "DELETE FROM message
+         WHERE account_id = ?1
+           AND NOT EXISTS (SELECT 1 FROM mailbox_message mm WHERE mm.message_id = message.id)
+         RETURNING id, content_hash, system_search",
+    )?;
+    let deleted: Vec<(i64, Vec<u8>, bool)> = stmt
+        .query_map([account.0], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    drop(stmt);
+    let mut note = tx.prepare("INSERT OR IGNORE INTO system_search_removed (message_id) VALUES (?1)")?;
+    for (id, _, listed) in &deleted {
+        if *listed {
+            note.execute([id])?;
+        }
+    }
+    drop(note);
+    tx.execute(
+        "DELETE FROM thread_ref WHERE thread_id IN
+             (SELECT id FROM thread WHERE account_id = ?1
+                  AND NOT EXISTS (SELECT 1 FROM message m WHERE m.thread_id = thread.id))",
+        [account.0],
+    )?;
+    tx.execute(
+        "DELETE FROM thread WHERE account_id = ?1 AND NOT EXISTS (SELECT 1 FROM message m WHERE m.thread_id = thread.id)",
+        [account.0],
+    )?;
+    Ok(deleted.into_iter().map(|(id, hash, _)| (id, hash)).collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::types::MailboxRole;
+
+    /// A message whose file was deleted as unused after the ingest wrote it
+    /// and before its row was stored (another account's purge, say, of a
+    /// message with the same bytes) gets its file back: a stored message
+    /// never points at a missing file.
+    #[test]
+    fn a_file_deleted_before_its_row_is_stored_is_written_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).unwrap();
+        let account = store.add_account("me@example.com", "Me").unwrap();
+        let inbox = store.upsert_mailbox(account, "INBOX", Some(MailboxRole::Inbox)).unwrap();
+        let raw: &[u8] = b"Subject: shared\r\n\r\nthe same bytes in two accounts";
+        // Another account's copy of the same bytes is already stored.
+        let hash = store.blobs.put(raw).unwrap();
+        let location = Location { mailbox: inbox, uid: 1, flags: Flags::default(), modseq: None };
+        let parsed = ParsedMessage { message_id: "shared@x".into(), ..Default::default() };
+        let ingested = std::thread::scope(|scope| {
+            let ingesting = store
+                .write(|_| {
+                    let ingesting = scope.spawn(|| store.ingest(&location, raw, &parsed));
+                    // The ingest finds the file there and waits for the write lock ...
+                    std::thread::sleep(std::time::Duration::from_millis(200));
+                    // ... while the other account's purge deletes it as unused.
+                    store.blobs.remove(&hash)?;
+                    Ok(ingesting)
+                })
+                .unwrap();
+            ingesting.join().unwrap().unwrap()
+        });
+        assert_eq!(store.raw_message(ingested.doc_id).unwrap(), raw);
     }
 }

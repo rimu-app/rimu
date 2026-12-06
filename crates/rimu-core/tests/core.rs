@@ -88,7 +88,7 @@ fn moved_mail_is_found_in_its_new_folder_and_deleted_mail_is_gone() {
     )
     .unwrap();
     core.store().remove_copy(inbox, 2).unwrap();
-    assert_eq!(core.purge_deleted().unwrap().len(), 1);
+    assert_eq!(core.purge_deleted(core.store().mailbox(inbox).unwrap().account).unwrap().len(), 1);
     assert_eq!(core.index_pending(10).unwrap(), 0, "a move re-indexes nothing");
 
     assert!(subjects(&core, "invoice in:inbox").is_empty());
@@ -244,7 +244,7 @@ fn semantic_search_finds_what_keywords_miss_and_respects_folders() {
 
     // Deleting a message removes its vector.
     core.store().remove_copy(inbox, 1).unwrap();
-    assert_eq!(core.purge_deleted().unwrap().len(), 1);
+    assert_eq!(core.purge_deleted(account).unwrap().len(), 1);
     assert!(!subjects(&core, query).contains(&"Trip".to_string()));
 }
 
@@ -1053,7 +1053,7 @@ fn system_search_feed_hands_out_visible_mail_and_follows_trash_and_deletion() {
     // Deleting on the server leaves a removal note for a listed message.
     let lunch = docs.iter().find(|d| d.subject == "Lunch").unwrap().doc_id;
     core.store().remove_copy(inbox, 2).unwrap();
-    assert_eq!(core.purge_deleted().unwrap(), vec![lunch]);
+    assert_eq!(core.purge_deleted(core.store().mailbox(inbox).unwrap().account).unwrap(), vec![lunch]);
     assert_eq!(core.system_search_removed(10).unwrap(), vec![lunch]);
 }
 

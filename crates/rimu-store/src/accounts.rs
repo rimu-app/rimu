@@ -2,9 +2,9 @@
 
 use rusqlite::{params, OptionalExtension, Row};
 
-use crate::blobs::ContentHash;
 use crate::db::Store;
 use crate::error::{Result, StoreError};
+use crate::ingest::delete_orphans;
 use crate::types::{
     Account, AccountId, AuthKind, Mailbox, MailboxId, MailboxRole, SignatureOptions, SignaturePlacement, SyncCursor,
 };
@@ -15,6 +15,23 @@ const ACCOUNT_COLUMNS: &str = "id, email, display_name, imap_host, imap_port, sm
 
 /// Columns selected for a [`Mailbox`], in the order [`mailbox_from_row`] reads them.
 const MAILBOX_COLUMNS: &str = "id, account_id, name, role, uidvalidity, uidnext, highestmodseq";
+
+/// The `uidnext` kept while a download of a mailbox under its stored
+/// UIDVALIDITY has not run to the end (see [`Store::begin_mailbox_generation`]).
+/// A server never reports it: UIDNEXT is a number above zero.
+const UNFINISHED_UIDNEXT: u32 = 0;
+
+impl Mailbox {
+    /// Whether a download of this mailbox ran to the end under its stored UIDVALIDITY.
+    ///
+    /// False while no UIDVALIDITY is stored, and while the download that
+    /// [`Store::begin_mailbox_generation`] started has not ended with
+    /// [`Store::set_sync_cursor`] (its `uidnext` reads `Some(0)` meanwhile).
+    /// Mail a sync finds in a mailbox whose download finished is new mail.
+    pub fn download_finished(&self) -> bool {
+        self.uidvalidity.is_some() && self.uidnext != Some(UNFINISHED_UIDNEXT)
+    }
+}
 
 impl Store {
     /// Add an account, or update the display name of an existing one.
@@ -142,17 +159,22 @@ impl Store {
 
     /// Delete an account with everything that belongs to it.
     ///
-    /// Input: the account. Removes every copy of its messages first and
-    /// returns the ids of the messages deleted with it, which the caller must
-    /// also remove from the search indexes; their raw files are deleted here.
-    /// Mailboxes, queued actions, outbox, drafts and the address book go with
-    /// the account row (foreign keys cascade); the files of its outbox
-    /// entries and draft attachments are deleted after that, each unless a
-    /// message, outbox entry or draft attachment of another account still
-    /// uses the same bytes. Returns [`StoreError::NotFound`] if the account
-    /// does not exist.
+    /// Input: the account. One transaction removes every copy of its
+    /// messages, its messages (leaving removal notes for the system's search
+    /// index, as [`Store::purge_orphans`]) and the account row, with which
+    /// mailboxes, queued actions, outbox, drafts and the address book go
+    /// (foreign keys cascade). So a sync of the account still running
+    /// meanwhile cannot store a message in between that the removal misses,
+    /// and stores nothing for it afterwards. Other accounts' messages are not
+    /// looked at. After the commit the files of its messages, outbox entries
+    /// and draft attachments are deleted, each unless a message, outbox entry
+    /// or draft attachment of another account still uses the same bytes; a
+    /// file that cannot be deleted is logged and left behind, since the
+    /// account is gone by then. Returns the ids of the messages deleted with
+    /// it, which the caller must also remove from the search indexes, or
+    /// [`StoreError::NotFound`] if the account does not exist.
     pub fn remove_account(&self, account: AccountId) -> Result<Vec<rimu_model::DocId>> {
-        self.write(|tx| {
+        let (messages, files) = self.write(|tx| {
             let exists: bool =
                 tx.query_row("SELECT EXISTS (SELECT 1 FROM account WHERE id = ?1)", params![account.0], |row| {
                     row.get(0)
@@ -164,27 +186,28 @@ impl Store {
                 "DELETE FROM mailbox_message WHERE mailbox_id IN (SELECT id FROM mailbox WHERE account_id = ?1)",
                 params![account.0],
             )?;
-            Ok(())
-        })?;
-        // Deleting the orphans (rather than letting the cascade take the
-        // message rows) is what removes the raw files and reports the ids.
-        let removed = self.purge_orphans()?;
-        // Read with the delete, so nothing queued in between is missed; the
-        // files can only be checked once the cascade has dropped these rows.
-        let hashes: Vec<Vec<u8>> = self.write(|tx| {
+            // Deleting the messages here (rather than letting the cascade
+            // take them) is what reports the ids and the files.
+            let messages = delete_orphans(tx, account)?;
             let mut stmt = tx.prepare(
                 "SELECT content_hash FROM outbox WHERE account_id = ?1
                  UNION
                  SELECT a.content_hash FROM draft_attachment a JOIN draft d ON d.id = a.draft_id
                  WHERE d.account_id = ?1",
             )?;
-            let hashes = stmt.query_map(params![account.0], |row| row.get(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
+            let files =
+                stmt.query_map(params![account.0], |row| row.get(0))?.collect::<rusqlite::Result<Vec<Vec<u8>>>>()?;
             drop(stmt);
             tx.execute("DELETE FROM account WHERE id = ?1", params![account.0])?;
-            Ok(hashes)
+            Ok((messages, files))
         })?;
-        for hash in hashes {
-            self.remove_blob_if_unused(&ContentHash::from_slice(&hash)?)?;
+        let mut removed = Vec::with_capacity(messages.len());
+        for (id, hash) in &messages {
+            self.discard_stored_hash(hash);
+            removed.push(*id as rimu_model::DocId);
+        }
+        for hash in &files {
+            self.discard_stored_hash(hash);
         }
         Ok(removed)
     }
@@ -302,7 +325,9 @@ impl Store {
 
     /// Save the sync position of a mailbox.
     ///
-    /// Inputs: the mailbox and the cursor values to store. Returns
+    /// Inputs: the mailbox and the cursor values to store; sync writes them
+    /// once a download ran to the end, which finishes one started with
+    /// [`Store::begin_mailbox_generation`]. Returns
     /// [`StoreError::NotFound`] if the mailbox does not exist.
     pub fn set_sync_cursor(&self, mailbox: MailboxId, cursor: SyncCursor) -> Result<()> {
         self.write(|tx| {
@@ -314,6 +339,39 @@ impl Store {
                 return Err(StoreError::NotFound("mailbox"));
             }
             Ok(())
+        })
+    }
+
+    /// Record the UIDVALIDITY under which UIDs of a mailbox are about to be stored.
+    ///
+    /// Inputs: the mailbox, the UIDVALIDITY the server reports for it, and
+    /// whether copies with a server UID already stored there count as of that
+    /// numbering (`adopt_stored_copies`: the sync's call once it found nothing
+    /// against them). Nothing changes when a UIDVALIDITY is already stored,
+    /// nor, without `adopt_stored_copies`, when the mailbox holds a copy with
+    /// a server UID, because which numbering that one came from is unknown.
+    /// One recorded here marks the download as unfinished
+    /// ([`Mailbox::download_finished`]) until [`Store::set_sync_cursor`] writes
+    /// the whole cursor, so a sync interrupted before then leaves the
+    /// UIDVALIDITY its copies were stored under. Returns whether the stored
+    /// UIDVALIDITY is now `uidvalidity`; false for a mailbox that does not exist.
+    pub fn begin_mailbox_generation(
+        &self,
+        mailbox: MailboxId,
+        uidvalidity: u32,
+        adopt_stored_copies: bool,
+    ) -> Result<bool> {
+        self.write(|tx| {
+            tx.execute(
+                "UPDATE mailbox SET uidvalidity = ?2, uidnext = ?3, highestmodseq = NULL
+                 WHERE id = ?1 AND uidvalidity IS NULL
+                   AND (?4 OR NOT EXISTS (SELECT 1 FROM mailbox_message WHERE mailbox_id = ?1 AND uid > 0))",
+                params![mailbox.0, uidvalidity, UNFINISHED_UIDNEXT, adopt_stored_copies],
+            )?;
+            let stored: Option<Option<u32>> = tx
+                .query_row("SELECT uidvalidity FROM mailbox WHERE id = ?1", [mailbox.0], |row| row.get(0))
+                .optional()?;
+            Ok(stored.flatten() == Some(uidvalidity))
         })
     }
 

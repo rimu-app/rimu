@@ -13,6 +13,7 @@ mod text;
 mod zipio;
 
 pub use html::{decode_entities, html_to_text};
+pub use pdf::parser_busy as pdf_parser_busy;
 
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
@@ -30,6 +31,23 @@ impl Default for Limits {
     fn default() -> Self {
         Self { max_input_bytes: 30 * 1024 * 1024, max_output_chars: 200_000 }
     }
+}
+
+/// What [`extract_attachment`] made of an attachment.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Extraction {
+    /// The attachment's text, normalized, truncated and not empty.
+    Text(String),
+    /// No text, for good: the format is unsupported, the input too large,
+    /// the file encrypted, corrupt or empty.
+    NoText,
+    /// A PDF whose parse overran its time and was abandoned. Final as well:
+    /// trying the same file again would only tie up the parser again.
+    TimedOut,
+    /// A PDF that was not parsed because the parser is still busy with an
+    /// earlier file that overran. Not a verdict on this file: try it again
+    /// once [`pdf_parser_busy`] is false.
+    Busy,
 }
 
 /// The closed set of attachment formats that have an extractor.
@@ -108,18 +126,20 @@ impl Format {
     /// Run the extractor for this format.
     ///
     /// Inputs: the attachment bytes and limits. Returns the raw (not yet
-    /// normalized) text, or `None` if extraction failed.
-    fn extract(self, data: &[u8], limits: &Limits) -> Option<String> {
+    /// normalized) text as [`Extraction::Text`], [`Extraction::NoText`] if
+    /// extraction failed, or for a PDF also `TimedOut` or `Busy`.
+    fn extract(self, data: &[u8], limits: &Limits) -> Extraction {
+        let found = |text: Option<String>| text.map_or(Extraction::NoText, Extraction::Text);
         match self {
             Self::Pdf => pdf::extract_pdf(data),
-            Self::Docx => ooxml::extract_docx(data, limits),
-            Self::Xlsx => ooxml::extract_xlsx(data, limits),
-            Self::Pptx => ooxml::extract_pptx(data, limits),
-            Self::Odf => odf::extract_odf(data, limits),
-            Self::Html => Some(html::extract_html(data)),
-            Self::Rtf => Some(rtf::extract_rtf(data)),
-            Self::Calendar => Some(text::extract_ics(data)),
-            Self::PlainText => Some(text::extract_plain(data)),
+            Self::Docx => found(ooxml::extract_docx(data, limits)),
+            Self::Xlsx => found(ooxml::extract_xlsx(data, limits)),
+            Self::Pptx => found(ooxml::extract_pptx(data, limits)),
+            Self::Odf => found(odf::extract_odf(data, limits)),
+            Self::Html => Extraction::Text(html::extract_html(data)),
+            Self::Rtf => Extraction::Text(rtf::extract_rtf(data)),
+            Self::Calendar => Extraction::Text(text::extract_ics(data)),
+            Self::PlainText => Extraction::Text(text::extract_plain(data)),
         }
     }
 }
@@ -142,14 +162,38 @@ pub fn is_supported(mime: &str, filename: Option<&str>) -> bool {
 /// Returns `None` if the format is unsupported, the input exceeds
 /// `limits.max_input_bytes`, the file is encrypted or corrupt, the text is
 /// empty after trimming, or (PDF only) the parse timed out or an earlier PDF
-/// that timed out is still being parsed.
+/// that timed out is still being parsed. [`extract_attachment`] tells these
+/// apart.
 pub fn extract_text(data: &[u8], mime: &str, filename: Option<&str>, limits: &Limits) -> Option<String> {
-    if data.len() > limits.max_input_bytes {
-        return None;
+    match extract_attachment(data, mime, filename, limits) {
+        Extraction::Text(text) => Some(text),
+        Extraction::NoText | Extraction::TimedOut | Extraction::Busy => None,
     }
-    let format = Format::detect(mime, filename)?;
-    let raw = catch_unwind(AssertUnwindSafe(|| format.extract(data, limits))).ok().flatten()?;
+}
+
+/// Extract plain text from an attachment, saying why there is none.
+///
+/// Behavior: as [`extract_text`]. Inputs: the attachment bytes, its MIME
+/// type, optional file name and limits. Returns the text, or
+/// [`Extraction::NoText`] for every case [`extract_text`] lists except two
+/// PDF ones: [`Extraction::TimedOut`] when this file's parse overran (final)
+/// and [`Extraction::Busy`] when the parser was still busy with an earlier
+/// file that overran (try again later).
+pub fn extract_attachment(data: &[u8], mime: &str, filename: Option<&str>, limits: &Limits) -> Extraction {
+    if data.len() > limits.max_input_bytes {
+        return Extraction::NoText;
+    }
+    let Some(format) = Format::detect(mime, filename) else { return Extraction::NoText };
+    let raw = match catch_unwind(AssertUnwindSafe(|| format.extract(data, limits))) {
+        Ok(Extraction::Text(raw)) => raw,
+        Ok(other @ (Extraction::NoText | Extraction::TimedOut | Extraction::Busy)) => return other,
+        Err(_) => return Extraction::NoText,
+    };
     let cleaned = text::truncate_chars(text::normalize(&raw), limits.max_output_chars);
     let cleaned = cleaned.trim_end().to_owned();
-    (!cleaned.is_empty()).then_some(cleaned)
+    if cleaned.is_empty() {
+        Extraction::NoText
+    } else {
+        Extraction::Text(cleaned)
+    }
 }

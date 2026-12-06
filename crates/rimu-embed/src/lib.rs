@@ -20,8 +20,8 @@ mod store;
 
 pub use chunk::chunks_for_message;
 pub use download::{
-    download_model, verify_or_download_model, FetchReply, FetchSink, ModelDownloadError, ModelDownloadProgress,
-    ModelFetch,
+    download_model, verify_model_on_disk, verify_or_download_model, FetchReply, FetchSink, ModelDownloadError,
+    ModelDownloadProgress, ModelFetch,
 };
 pub use embedder::{l2_normalize, Embedder};
 pub use fast::{FastEmbedOptions, FastEmbedder};

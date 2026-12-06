@@ -15,9 +15,10 @@ files for everything else.
   allow-lists for `in:` and `is:` filters.
 - Threads are built at ingest from `Message-ID`, `References` and
   `In-Reply-To`; threads merge when a late message links them.
-- `remove_copy` only forgets a copy. `purge_orphans` deletes messages with no
-  copies left and returns their ids, so the caller can drop them from the
-  indexes. Run it at the end of a sync pass. `retire_mailboxes` deletes
+- `remove_copy` only forgets a copy. `purge_orphans(account)` deletes that
+  account's messages with no copies left and returns their ids, so the
+  caller can drop them from the indexes. Run it at the end of the account's
+  sync pass. `retire_mailboxes` deletes
   mailboxes the server no longer has with their copies (not one with queued
   work or a placeholder copy in it); their messages also wait for
   `purge_orphans`.

@@ -11,6 +11,13 @@ pub const MAX_BODY_CHARS: usize = 100_000;
 /// Maximum characters of extracted attachment text kept per message, across
 /// all attachments. Bounds index-writer memory for mail with many PDFs.
 pub const MAX_ATTACHMENT_TEXT_CHARS: usize = 200_000;
+/// Maximum attachments per message handed to the extractor, counting only
+/// those it has a format for. Bounds parser work for mail with many PDFs
+/// (each PDF parse may take up to 30 s).
+const MAX_EXTRACTED_ATTACHMENTS: usize = 20;
+/// Maximum bytes of attachments per message handed to the extractor,
+/// together; the most one attachment may have (`Limits::max_input_bytes`).
+const MAX_EXTRACTED_INPUT_BYTES: usize = 30 * 1024 * 1024;
 /// Maximum characters of the list preview.
 pub const PREVIEW_CHARS: usize = 200;
 
@@ -78,9 +85,9 @@ fn parse_with_cap(raw: &[u8], extract: Extractor<'_>, body_cap: Option<usize>) -
         truncate_chars(&mut body_text, cap);
     }
 
-    let mut attachments: Vec<ParsedAttachment> =
-        msg.attachments().filter_map(|part| attachment_of(&part, extract)).collect();
-    cap_attachment_text(&mut attachments, MAX_ATTACHMENT_TEXT_CHARS);
+    let mut budget = ExtractionBudget::per_message();
+    let attachments: Vec<ParsedAttachment> =
+        msg.attachments().filter_map(|part| attachment_of(&part, extract, &mut budget)).collect();
 
     Some(ParsedMessage {
         message_id,
@@ -142,12 +149,18 @@ fn addresses(list: Option<AddressList<'_>>) -> Vec<Address> {
 
 /// Describe one attachment part, extracting its text.
 ///
-/// Inputs: the MIME part and the text extractor. Nameless images without a
+/// Inputs: the MIME part, the text extractor and what is left of the
+/// message's extraction budget (the text is cut to it, and the extractor is
+/// not called once it is spent; the name is kept). Nameless images without a
 /// `Content-ID` (signature logos, tracking pixels) are skipped and yield
 /// `None`. Inline images that belong to the HTML body are not attachments at
 /// all; the renderer resolves their `cid:` references from the raw message. A nested message becomes a `message/rfc822` attachment whose
 /// text is its subject and body.
-fn attachment_of(part: &MessagePart<'_>, extract: Extractor<'_>) -> Option<ParsedAttachment> {
+fn attachment_of(
+    part: &MessagePart<'_>,
+    extract: Extractor<'_>,
+    budget: &mut ExtractionBudget,
+) -> Option<ParsedAttachment> {
     let mime = part
         .content_type()
         .map(|ct| match ct.subtype() {
@@ -169,13 +182,14 @@ fn attachment_of(part: &MessagePart<'_>, extract: Extractor<'_>) -> Option<Parse
                 text.push_str(&body);
             }
             truncate_chars(&mut text, MAX_BODY_CHARS);
+            let text = budget.keep(text);
             Some(ParsedAttachment {
                 filename: filename.or_else(|| Some(format!("{subject}.eml"))),
                 mime: "message/rfc822".to_string(),
                 size: part.decoded_len() as u64,
                 content_id,
                 inline,
-                text: Some(text),
+                text,
             })
         }
         PartKind::Text | PartKind::Html | PartKind::Binary | PartKind::InlineBinary | PartKind::Multipart => {
@@ -184,7 +198,7 @@ fn attachment_of(part: &MessagePart<'_>, extract: Extractor<'_>) -> Option<Parse
             }
             let data = part.decoded();
             Some(ParsedAttachment {
-                text: extract(&data, &mime, filename.as_deref()),
+                text: budget.extract(extract, &data, &mime, filename.as_deref()),
                 filename,
                 mime,
                 size: data.len() as u64,
@@ -195,21 +209,62 @@ fn attachment_of(part: &MessagePart<'_>, extract: Extractor<'_>) -> Option<Parse
     }
 }
 
-/// Keep the combined attachment text within `budget` characters.
-///
-/// Inputs: the attachments to trim in place and the shared budget. Attachments
-/// past the budget keep their name but lose their text. Returns nothing.
-fn cap_attachment_text(attachments: &mut [ParsedAttachment], budget: usize) {
-    let mut left = budget;
-    for att in attachments {
-        if let Some(text) = att.text.as_mut() {
-            if left == 0 {
-                att.text = None;
-                continue;
-            }
-            truncate_chars(text, left);
-            left -= text.chars().count();
+/// What is left of one message's allowance for attachment text, shared by
+/// its attachments in order.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ExtractionBudget {
+    /// Attachments with a known format the extractor may still be given.
+    files: usize,
+    /// Bytes the extractor may still be given, together.
+    bytes: usize,
+    /// Characters of attachment text still kept.
+    chars: usize,
+}
+
+impl ExtractionBudget {
+    /// The full allowance of one message.
+    ///
+    /// Returns [`MAX_EXTRACTED_ATTACHMENTS`] attachments,
+    /// [`MAX_EXTRACTED_INPUT_BYTES`] bytes and [`MAX_ATTACHMENT_TEXT_CHARS`]
+    /// characters.
+    fn per_message() -> Self {
+        Self { files: MAX_EXTRACTED_ATTACHMENTS, bytes: MAX_EXTRACTED_INPUT_BYTES, chars: MAX_ATTACHMENT_TEXT_CHARS }
+    }
+
+    /// Extract one attachment's text within the budget.
+    ///
+    /// Behavior: once the characters are spent the extractor is not called.
+    /// An attachment `rimu_extract` has a format for also needs one of the
+    /// remaining files and its size in remaining bytes, else it is skipped
+    /// (a smaller one later may still fit); one without a format costs
+    /// neither, since the extractor does no work for it.
+    /// Inputs: the extractor, the attachment bytes, its MIME type and file
+    /// name. Returns the text, cut to the characters left, or `None`.
+    fn extract(&mut self, extract: Extractor<'_>, data: &[u8], mime: &str, filename: Option<&str>) -> Option<String> {
+        if self.chars == 0 {
+            return None;
         }
+        if rimu_extract::is_supported(mime, filename) {
+            if self.files == 0 || data.len() > self.bytes {
+                return None;
+            }
+            self.files -= 1;
+            self.bytes -= data.len();
+        }
+        self.keep(extract(data, mime, filename)?)
+    }
+
+    /// Keep as much of a text as the remaining characters allow.
+    ///
+    /// Input: the text. Returns it, cut to the characters left (which it
+    /// uses up), or `None` when none were left.
+    fn keep(&mut self, mut text: String) -> Option<String> {
+        if self.chars == 0 {
+            return None;
+        }
+        truncate_chars(&mut text, self.chars);
+        self.chars -= text.chars().count();
+        Some(text)
     }
 }
 
@@ -328,10 +383,110 @@ iVBORw0KGgo=\r\n\
 
     #[test]
     fn attachment_text_budget_is_shared() {
-        let att = |t: &str| ParsedAttachment { text: Some(t.into()), ..Default::default() };
-        let mut atts = vec![att("aaaa"), att("bbbb"), att("cccc")];
-        cap_attachment_text(&mut atts, 6);
-        let texts: Vec<Option<&str>> = atts.iter().map(|a| a.text.as_deref()).collect();
-        assert_eq!(texts, vec![Some("aaaa"), Some("bb"), None]);
+        let mut budget = ExtractionBudget { files: 10, bytes: 100, chars: 6 };
+        let texts: Vec<Option<String>> = ["aaaa", "bbbb", "cccc"].iter().map(|t| budget.keep(t.to_string())).collect();
+        assert_eq!(texts, vec![Some("aaaa".to_string()), Some("bb".to_string()), None]);
+    }
+
+    /// A message with `count` attachments of `mime`, named `a<n>.<ext>`,
+    /// each holding the bytes `body`.
+    fn many_attachments(count: usize, mime: &str, ext: &str, body: &str) -> String {
+        let mut raw = String::from("Subject: many\r\nContent-Type: multipart/mixed; boundary=\"b\"\r\n\r\n");
+        raw.push_str("--b\r\nContent-Type: text/plain\r\n\r\nsee attached\r\n");
+        for index in 0..count {
+            raw.push_str(&format!(
+                "--b\r\nContent-Type: {mime}; name=\"a{index}.{ext}\"\r\n\
+                 Content-Disposition: attachment; filename=\"a{index}.{ext}\"\r\n\r\n{body}\r\n"
+            ));
+        }
+        raw.push_str("--b--\r\n");
+        raw
+    }
+
+    /// Counts its calls and answers each with `text`.
+    struct Counting {
+        /// Calls so far.
+        calls: std::sync::atomic::AtomicUsize,
+        /// The text every call returns.
+        text: String,
+    }
+
+    impl Counting {
+        /// A counter at zero that answers with `chars` copies of `x`.
+        fn new(chars: usize) -> Self {
+            Self { calls: std::sync::atomic::AtomicUsize::new(0), text: "x".repeat(chars) }
+        }
+
+        /// The extractor callback.
+        fn extract(&self, _: &[u8], _: &str, _: Option<&str>) -> Option<String> {
+            self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Some(self.text.clone())
+        }
+
+        /// Calls so far.
+        fn calls(&self) -> usize {
+            self.calls.load(std::sync::atomic::Ordering::SeqCst)
+        }
+    }
+
+    /// A mail with hundreds of small PDFs runs the extractor for at most
+    /// [`MAX_EXTRACTED_ATTACHMENTS`] of them; every one keeps its name.
+    #[test]
+    fn extraction_stops_after_the_attachment_count() {
+        let raw = many_attachments(300, "application/pdf", "pdf", "%PDF-1.4");
+        let counting = Counting::new(10);
+        let extract = |data: &[u8], mime: &str, name: Option<&str>| counting.extract(data, mime, name);
+        let msg = parse_message(raw.as_bytes(), &extract).unwrap();
+        assert_eq!(counting.calls(), MAX_EXTRACTED_ATTACHMENTS);
+        assert_eq!(msg.attachments.len(), 300);
+        assert!(msg.attachments.iter().enumerate().all(|(i, a)| a.filename == Some(format!("a{i}.pdf"))));
+        assert_eq!(msg.attachments.iter().filter(|a| a.text.is_some()).count(), MAX_EXTRACTED_ATTACHMENTS);
+    }
+
+    /// Once the message's attachment text budget is spent, no further
+    /// attachment is handed to the extractor.
+    #[test]
+    fn extraction_stops_when_the_text_budget_is_spent() {
+        let raw = many_attachments(5, "text/plain", "txt", "hello");
+        let counting = Counting::new(MAX_ATTACHMENT_TEXT_CHARS / 2 + 1);
+        let extract = |data: &[u8], mime: &str, name: Option<&str>| counting.extract(data, mime, name);
+        let msg = parse_message(raw.as_bytes(), &extract).unwrap();
+        assert_eq!(counting.calls(), 2, "the second text used the rest of the budget");
+        let total: usize = msg.attachments.iter().filter_map(|a| a.text.as_ref()).map(|t| t.chars().count()).sum();
+        assert_eq!(total, MAX_ATTACHMENT_TEXT_CHARS);
+        assert_eq!(msg.attachments.len(), 5, "names are kept");
+    }
+
+    /// Attachments without an extractor (images, archives) neither use up
+    /// the count nor stop a later document from being read.
+    #[test]
+    fn unsupported_attachments_do_not_use_the_count() {
+        let mut raw = many_attachments(MAX_EXTRACTED_ATTACHMENTS + 5, "image/jpeg", "jpg", "jpegbytes");
+        raw.truncate(raw.len() - "--b--\r\n".len());
+        raw.push_str(
+            "--b\r\nContent-Type: text/plain; name=\"notes.txt\"\r\n\
+                      Content-Disposition: attachment; filename=\"notes.txt\"\r\n\r\nnotes\r\n--b--\r\n",
+        );
+        let counting = Counting::new(5);
+        let extract = |data: &[u8], mime: &str, name: Option<&str>| counting.extract(data, mime, name);
+        let msg = parse_message(raw.as_bytes(), &extract).unwrap();
+        let notes = msg.attachments.last().unwrap();
+        assert_eq!(notes.filename.as_deref(), Some("notes.txt"));
+        assert!(notes.text.is_some(), "the document after the photos is still read");
+    }
+
+    /// The input bytes handed to extractors are bounded per message: an
+    /// attachment that does not fit what is left is skipped, a smaller later
+    /// one still fits.
+    #[test]
+    fn extraction_input_bytes_are_bounded_per_message() {
+        let counting = Counting::new(1);
+        let extract = |data: &[u8], mime: &str, name: Option<&str>| counting.extract(data, mime, name);
+        let mut budget = ExtractionBudget { files: 10, bytes: 10, chars: 100 };
+        assert!(budget.extract(&extract, &[0; 6], "text/plain", None).is_some());
+        assert!(budget.extract(&extract, &[0; 6], "text/plain", None).is_none(), "6 bytes do not fit in 4");
+        assert!(budget.extract(&extract, &[0; 4], "text/plain", None).is_some());
+        assert!(budget.extract(&extract, &[0; 1], "text/plain", None).is_none(), "nothing left");
+        assert_eq!(counting.calls(), 2);
     }
 }

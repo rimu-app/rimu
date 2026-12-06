@@ -273,8 +273,10 @@ impl Rimu {
     /// Inputs: the directory and whether the core should be able to search
     /// by meaning. With `semantic` the vector store is opened and search by
     /// meaning starts switched on only when the embedding model is already
-    /// complete on disk; the model is loaded when text is first embedded
-    /// and never downloaded here (see [`Rimu::download_search_model`] and
+    /// on disk and verified (a model not yet verified is checked later, off
+    /// the main thread, by [`Rimu::search_model_ready`]); the model is loaded
+    /// from those checked files when text is first embedded and never
+    /// downloaded here (see [`Rimu::download_search_model`] and
     /// [`Rimu::set_search_by_meaning`]). Without it, search by meaning
     /// cannot be switched on later. Returns the core or a storage error.
     #[uniffi::constructor]
@@ -285,7 +287,7 @@ impl Rimu {
             // once the mailbox has vectors, or by background embedding.
             let embedder = FastEmbedder::lazy(&dir.join(MODELS_DIR), embedding_options());
             let core = Core::open_with_embedder(dir, Box::new(embedder))?;
-            core.set_semantic_active(rimu_embed::E5_SMALL.is_ready(&search_model::models_dir(dir)));
+            core.set_semantic_active(rimu_embed::E5_SMALL.is_verified(&search_model::models_dir(dir)));
             core
         } else {
             Core::open(dir)?

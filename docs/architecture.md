@@ -57,7 +57,7 @@ The UI never opens a socket, the database, or a message file. It calls
 | Semantic search | `fastembed` 7 (ONNX Runtime) with multilingual-e5-small, behind the `Embedder` trait | Ported from the earlier search tool. Runs locally, covers English and Russian, 384 dims. The app downloads the model itself, pinned and verified, only after the user turned search by meaning on (see "Search model"). It is the heaviest dependency, so it is isolated in `rimu-embed` and can be compiled out. | candle (slower on CPU today), Apple NLEmbedding (macOS only, vectors would differ per platform) |
 | Vector store | Own int8 append-only log, brute-force scan (ported) | 1M messages is about 390 MB in RAM and scans in tens of milliseconds. Crash-safe, no index to rebuild. | `usearch` / HNSW, `sqlite-vec`: add when measurements ask for it |
 | Ranking | Reciprocal-rank fusion of keyword and semantic lists (ported) | Needs no score calibration. | Learned rankers |
-| Attachment text | `zip`, `quick-xml`, `pdf-extract` (ported) | Small, pure Rust, panic-isolated; a PDF parse that overruns 30 s cannot be stopped, so at most one parser thread runs and PDFs are refused while an overrun one is still busy (see `crates/rimu-extract/README.md`). | Tika, Pandoc |
+| Attachment text | `zip`, `quick-xml`, `pdf-extract` (ported) | Small, pure Rust, panic-isolated; a PDF parse that overruns 30 s cannot be stopped, so at most one parser thread runs and PDFs are refused while an overrun one is still busy; a message whose PDF was refused that way stays waiting for the index and is indexed again once the parser is free. One message hands the extractor at most 20 attachments, 30 MiB, and none after its 200,000 characters of text (see `crates/rimu-extract/README.md`). | Tika, Pandoc |
 | Rust to Swift | `uniffi` 0.33, proc-macro mode | Generates Swift async functions, records, enums, errors and callback interfaces from annotated Rust. Kotlin comes free if Android ever happens. Shipped as an XCFramework inside a local Swift package. | `swift-bridge` (little activity), hand-written C ABI |
 | Markdown | `pulldown-cmark` 0.13 (tables, strikethrough, task lists, footnotes) | Small pull parser; we own the HTML writer so output can carry email-safe inline styles. The plain-text part is the Markdown source itself. | `comrak`: full GFM but several times the size |
 | HTML sanitizing | `ammonia` 4 (html5ever) | Allow-list sanitizer on a real HTML5 parser, so it sees what a browser sees. See "Rendering" for the full defence. | `lol_html`: fast rewriter but not a sanitizer; regex stripping |
@@ -114,14 +114,23 @@ adds its name to the lists in `legacy.rs`, `db.rs`, `drafts.rs`,
   Undo before sending restores the rows; an action the server refuses is
   rolled back the same way. A moved message shows in its destination at once
   through a placeholder copy with a negative UID, replaced by the real UID
-  from `COPYUID`. Sync leaves copies with a queued action alone.
+  from `COPYUID` when the UIDVALIDITY `COPYUID` names is the one stored for
+  the destination (recorded then if the destination has none and no copy
+  with a server UID); otherwise the placeholder is dropped and the next sync
+  of the destination finds the copy. Sync leaves copies with a queued action
+  alone.
   An action is sent only while the mailbox it selects has the UIDVALIDITY
   stored when its copies were downloaded: after the server renumbers it, the
   action is rolled back as refused without any command, and the mailbox's
-  reset drops its queued actions in the same transaction. While no
-  UIDVALIDITY is stored (a first download, or the one after a renumbering,
-  not finished) the action is sent: its copy was downloaded under the
-  UIDVALIDITY the server has now.
+  reset drops its queued actions in the same transaction. Sync stores the
+  UIDVALIDITY before the first copy of a download, so this holds during a
+  first download that has not finished (or was interrupted), and actions on
+  its copies are sent. A mailbox with copies but no UIDVALIDITY was left by
+  an earlier version (which stored it only when a download finished) during
+  a first download that did not finish: its actions are held, queued and
+  unsent, until the next sync of the mailbox has checked the copies (see
+  "Sync") and stored the UIDVALIDITY or dropped them with their actions. A
+  server that reports no UIDVALIDITY gives nothing to check; actions are sent.
   On Gmail two more kinds work on labels: `add_label` keeps the copy acted on
   and puts a placeholder in the label's mailbox; `remove_label` acts on the
   copy in the label's mailbox and drops only that copy. Each is undone by the
@@ -135,7 +144,11 @@ adds its name to the lists in `legacy.rs`, `db.rs`, `drafts.rs`,
   within the same transaction (`enqueue_outgoing_replacing`, `send`'s
   `savedDraftId` across the bridge), and Edit or Cancel in the Outbox
   removes the entry and saves the draft in one transaction
-  (`take_outgoing_as_draft`): either both happen or neither. Cancel, Edit
+  (`take_outgoing_as_draft`): either both happen or neither. Files left
+  unused by such a step are deleted after its commit, and a failure there
+  is only logged: the step is done, and an error would have the app queue
+  the message again. Such a file stays behind (nothing collects it later).
+  Cancel, Edit
   and Retry act only on queued or failed entries. A reply or forward keeps `thread_anchor`, the
   Message-ID of its original, and `preview`, the start of its text; its
   conversation is looked up through `thread_ref` when read, so later thread
@@ -174,7 +187,11 @@ adds its name to the lists in `legacy.rs`, `db.rs`, `drafts.rs`,
   new account had, when it moves back), so its copy leaves the old server
   and the new account uploads it under the same Message-ID. An upload loads
   the draft for the account being synced only, so a draft moved after the
-  listing is skipped there.
+  listing is skipped there. The draft row and its attachment rows are read
+  in one read transaction, so they are always the same version; an
+  attachment file deleted by a newer save before it is read skips the draft
+  for this pass (it is marked for upload again anyway), and the editor
+  reads the newer version instead.
 - `address`: people seen in mail, with how often the user wrote to them and
   heard from them and when last. Recipient suggestions rank by those counts
   (sent weighs four times received), halved every 180 days of silence.
@@ -191,12 +208,28 @@ adds its name to the lists in `legacy.rs`, `db.rs`, `drafts.rs`,
   the mail the rules still have to look at and `message.quiet` the mail a
   rule said not to notify about. See "Rules".
 - `message.indexed` and `message.embedded` mark what the search indexes have
-  already taken in, so indexing resumes after a crash.
+  already taken in, so indexing resumes after a crash. A message whose PDF
+  found the parser busy is added to the index but keeps `indexed = 0`; the
+  core skips it (in memory) until the parser is free, then indexes it again.
 - `message.system_search`, `system_search_removed` and `system_search`: the
   books of the feed into the operating system's search. See "System search".
-- A message whose last copy was expunged is deleted only at the end of a sync
-  pass (`purge_orphans`), so a move seen as "expunge here, appear there" never
-  re-downloads or re-indexes. A mailbox the server no longer lists is
+- A message whose last copy was expunged is deleted only at the end of its
+  account's sync pass (`purge_orphans(account)`, which looks at that
+  account's messages only, since other accounts sync at the same time), so
+  a move seen as "expunge here, appear there" never re-downloads or
+  re-indexes. A message row and its first copy are written in one
+  transaction, so the purge never takes a message being stored.
+- A content-addressed file is deleted only when no message, outbox entry or
+  draft attachment uses it, checked and deleted under the write lock
+  (`remove_blob_if_unused`). A writer stores its file before the
+  transaction and makes sure it is still there inside it, before the row
+  that refers to it commits, so a file deleted as unused in between (another
+  account's purge of the same bytes) is written again.
+- Removing an account deletes its copies, its messages and the account row
+  (with everything that cascades from it) in one transaction, then the files
+  no one else uses. A sync of that account still running meanwhile finds
+  its mailboxes gone and fails (`NotFound`, or a foreign key error) without
+  storing anything; the app does not wait for it before removing. A mailbox the server no longer lists is
   deleted by the sync the same way: its copies first, its messages by that
   purge (see "Sync").
 
@@ -357,6 +390,20 @@ books and hands out work; the app moves messages into the system's index.
   not count time asleep, with nothing listening for the request.
 - First sync is newest-first across all folders, so recent mail is searchable
   within seconds. Full bodies are fetched with `BODY.PEEK[]`.
+- A mailbox's UIDVALIDITY is stored before the first copy of a download
+  (`Store::begin_mailbox_generation`, with `uidnext` 0 marking the download
+  unfinished, `Mailbox::download_finished`); the whole cursor is written
+  when the download ran to the end, after a `NOOP` has shown the connection
+  is still there (async-imap ends a FETCH answer cut off by a closed
+  connection as if it were complete). A later pass that finds another
+  UIDVALIDITY resets the mailbox (its copies and their queued actions go)
+  whether or not its download had finished, and an interrupted download
+  goes on without fetching again what it stored. Copies an earlier version
+  left without a UIDVALIDITY (an unfinished first download) are dropped the
+  same way when one has a UID at or above the server's UIDNEXT, and
+  otherwise taken as of the server's current UIDVALIDITY, which is then
+  stored; that unverifiable case closes after the first pass under this
+  version.
 - Resync uses QRESYNC when the server has it, CONDSTORE (`CHANGEDSINCE`) plus a
   UID list diff when it does not, and a flag scan as the last resort.
 - Gmail over IMAP: every label folder is still walked, but before a body is
@@ -405,12 +452,21 @@ books and hands out work; the app moves messages into the system's index.
   (`send(draft, savedDraftId, undoSeconds)` across the bridge; the app's
   "Undo send" setting, 0 for none), then SMTP (always
   encrypted: implicit TLS on 465, mandatory STARTTLS otherwise), then an
-  append to Sent unless the server does that itself (Gmail). Right before
+  append to Sent unless the server does that itself (Gmail). The append, at
+  the next sync pass, goes to the mailbox that pass's LIST gives the Sent
+  role (a stored Sent only when the listing has none), never to a stored
+  Sent the server replaced, which stays while its placeholder waits; a
+  refused append leaves the message waiting for the next pass and the pass
+  goes on. Right before
   its SMTP transaction a message is claimed: queued becomes sending in one
   `UPDATE ... WHERE state = 'queued'`, and only the pass whose claim changed
   the row sends it; Cancel, Edit (`CoreError::AlreadySending`, no draft
   left) and Retry no longer take it, and recording the outcome
   (`mark_outgoing_sent`, `fail_outgoing`) acts only on a row still sending.
+  The message is read only after the claim: one cancelled or taken back
+  since the pass listed what is due is skipped, one whose file cannot be
+  read fails on its own with the reason, and the pass goes on with the
+  next; only a database failure ends the pass (and the round).
   The envelope (MAIL FROM, RCPT TO, DATA) is sent apart from the message
   data. A 5xx reply parks the message as failed; a 4xx reply, or a broken
   connection before the data went out, puts it back to queued for a retry.
@@ -475,10 +531,10 @@ runs them is `rimu-core/src/rules.rs` with `matcher` (does a message match),
 
 When they run: once per message, when it first reaches the Inbox through
 sync. `sync_mailbox` stores what it downloads with an `Arrival`: `Existing`
-while the mailbox has no saved UIDVALIDITY (the sync cursor is written only
-when a sync of the mailbox ran to the end, so this covers the first
-download and one that was interrupted and resumes) or was renumbered,
-`New` afterwards. The transaction that stores a new message found as `New`
+until a download of the mailbox ran to the end under the UIDVALIDITY the
+server has (`Mailbox::download_finished`: the whole sync cursor is written
+only then, so this covers the first download and one that was interrupted
+and resumes) and after it was renumbered, `New` afterwards. The transaction that stores a new message found as `New`
 in the Inbox also sets `rules_state` to pending, so a crash before the rules
 ran only delays them. After every sync of the Inbox (the full pass and the
 IDLE watch alike, also when nothing was downloaded) `Core::run_pending_rules`
@@ -785,9 +841,14 @@ snapshots).
   most 3 redirects, each `https:`; 5 s per request; 512 KiB per image; a 2xx
   with an image type (`image/svg+xml` with an `<svg` tag in the first KiB
   for BIMI; ICO, PNG, SVG, GIF, JPEG, WebP for favicons). Before each
-  request the host is resolved and refused if any address is loopback,
-  private, carrier-grade NAT, link-local, unique-local, multicast, reserved,
-  or an IPv6 form embedding such an IPv4 address. `ureq` resolves the
+  request the host is resolved and refused if any address is not public
+  (`rimu_net::is_public`): every special-purpose range of the IANA IPv4 and
+  IPv6 registries (loopback, private, carrier-grade NAT, link-local,
+  documentation, benchmarking, IETF protocol assignments, multicast,
+  reserved), any IPv6 address outside global unicast 2000::/3, and an IPv4
+  address carried in IPv6 (mapped, NAT64 `64:ff9b::/96`, 6to4 `2002::/16`)
+  that is not public. NAT64 addresses of public IPv4 hosts pass, so
+  IPv6-only networks with DNS64 still work. `ureq` resolves the
   name again to connect; its resolver is wrapped so that only public
   addresses are connected to, which stops a DNS answer that changes between
   the check and the connection (DNS rebinding).
@@ -810,19 +871,18 @@ and never fetched unless the user asked for search by meaning.
   An address that names a commit always serves the same bytes; each file
   also has its size and BLAKE3 hash in the code. To move to another commit,
   change the commit, sizes and hashes together.
-- Download (`crates/rimu-embed/src/download.rs`, `download_model`): file by
+- Download (`crates/rimu-embed/src/download.rs`, `verify_or_download_model`; `download_model` is the looser variant described below, no longer used by the app or the CLI): file by
   file into `<models>/<repo>/downloads/<file>.part`, continued with HTTP
   `Range` from the bytes already there, three tries per file. A complete
   part is hashed and only then moved to `snapshots/<commit>/<file>`; a part
   with the wrong content is deleted. A file already in the snapshot is
   hashed too before it is kept. `refs/main` (the commit's name) is written
   last, so the model counts as ready (`ModelSpec::is_ready`) only when every
-  file is in place. That is the cache layout of `hf-hub`, which `fastembed`
-  loads through, so a ready model is loaded with no network at all; a cache
-  filled by an older build (fastembed's own download, possibly of another
-  commit) is ready too. Its content cannot be checked, since only the pinned
-  commit's hashes are known; it is accepted so those users do not download
-  487 MB again (treating it as absent is the stricter alternative).
+  file is in place. That is the cache layout of `hf-hub`. `is_ready` (and
+  `download_model`, which trusts it) also accepts a cache of another commit,
+  as fastembed's own download in an older build left it; neither the app nor
+  the CLI relies on it any more: both need the pinned commit verified, so a
+  cache of another commit is replaced by a download of the pinned one.
 - Record of checks (`<repo>/rimu-verified`, `ModelSpec::is_verified`): after
   every file matched its hash the download writes the commit and each file's
   size and modification time. A file that still has them is not hashed
@@ -838,10 +898,21 @@ and never fetched unless the user asked for search by meaning.
 - Switch (`Core::set_semantic_active`, `Rimu::set_search_by_meaning`): a
   core opened with an embedder can have semantic search switched off and on
   while open. Off, nothing is embedded and searches match by words only;
-  the vectors stay. The bridge switches it on only while the model is ready,
-  so the lazy embedder never falls back to fastembed's own, unpinned
-  download. The app opens the core able to search by meaning and decides by
-  the user's choice (see the app's README, "Search by meaning").
+  the vectors stay. The bridge switches it on only while the model is
+  verified (`Rimu::search_model_ready`). The app opens the core able to
+  search by meaning and decides by the user's choice (see the app's README,
+  "Search by meaning").
+- App (`crates/rimu-ffi/src/search_model.rs`): ready means verified. At open
+  only the record is read (`is_verified`). `search_model_ready`, which the app
+  calls off the main thread, verifies the pinned commit's files on disk when
+  no record vouches for them (`verify_model_on_disk`: no network, hashed once,
+  then recorded; a file with the wrong content is removed), so a model an
+  earlier build downloaded is checked in a second or two instead of fetched
+  again. A cache of another commit is not ready: the app's download, which
+  runs only after the user turned search by meaning on, uses
+  `verify_or_download_model` and fetches the pinned commit. The lazy embedder
+  (`FastEmbedder::lazy`) loads only with `FastEmbedder::from_verified_cache`;
+  nothing at run time goes through `hf-hub`.
 - CLI (`crates/rimu-cli/src/model.rs`): `--semantic` runs
   `verify_or_download_model`, which insists on the pinned commit with every
   file verified (a complete, unrecorded cache is hashed once without any
@@ -849,8 +920,10 @@ and never fetched unless the user asked for search by meaning.
   one), prints progress to stderr, and then loads the model with
   `FastEmbedder::from_verified_cache`, which builds it from the checked
   files' bytes, so `fastembed` and `hf-hub` never reach the network (nor
-  follow `HF_HOME` or `HF_ENDPOINT`). The app's lazy embedder still loads
-  through `hf-hub`, gated by `is_ready`.
+  follow `HF_HOME` or `HF_ENDPOINT`). The app's lazy embedder loads the same
+  way. `hf-hub` is still compiled in (fastembed's default features) for
+  `FastEmbedder::new`/`with_options`, which only the throughput test and a
+  comparison test use.
 
 ## Bridge
 

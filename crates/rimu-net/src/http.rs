@@ -276,13 +276,22 @@ pub fn check_url_shape(url: &Url) -> Result<String, HttpError> {
 
 /// Whether an address is on the public internet.
 ///
-/// Input: the address. Returns false for unspecified, "this network"
-/// (0.0.0.0/8), loopback, private (10/8, 172.16/12, 192.168/16), shared
-/// carrier-grade NAT (100.64/10), link-local (169.254/16, fe80::/10),
-/// reserved and broadcast (240/4), multicast, unique-local (fc00::/7)
-/// addresses, and for IPv6 forms that embed such an IPv4 address
-/// (IPv4-mapped `::ffff:a.b.c.d`, IPv4-compatible `::a.b.c.d`, NAT64
-/// `64:ff9b::a.b.c.d`). True otherwise.
+/// Input: the address. For IPv4 returns false for the special-purpose
+/// ranges of the IANA registry: "this network" (0.0.0.0/8), private (10/8,
+/// 172.16/12, 192.168/16), shared carrier-grade NAT (100.64/10), loopback,
+/// link-local (169.254/16), IETF protocol assignments (192.0.0.0/24),
+/// documentation (192.0.2.0/24, 198.51.100.0/24, 203.0.113.0/24), the
+/// deprecated 6to4 relay anycast (192.88.99.0/24), benchmarking
+/// (198.18.0.0/15), multicast, reserved (240/4) and broadcast. An IPv6
+/// address must be global unicast (2000::/3), which leaves out unspecified,
+/// loopback, IPv4-compatible, discard (100::/64), local-use NAT64
+/// (64:ff9b:1::/48), SRv6 (5f00::/16), unique-local, link-local, site-local
+/// and multicast addresses, and must not be in IETF protocol assignments
+/// (2001::/23, Teredo included), documentation (2001:db8::/32, 3fff::/20).
+/// Forms that carry an IPv4 address are judged by that address:
+/// IPv4-mapped `::ffff:a.b.c.d`, NAT64 `64:ff9b::a.b.c.d` (on IPv6-only
+/// networks every IPv4 host is reached this way) and 6to4 `2002:aabb:ccdd::`.
+/// True otherwise.
 pub fn is_public(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(v4) => is_public_v4(v4),
@@ -294,7 +303,7 @@ pub fn is_public(ip: IpAddr) -> bool {
 ///
 /// Input: the address. Returns whether it is public.
 fn is_public_v4(ip: Ipv4Addr) -> bool {
-    let [a, b, _, _] = ip.octets();
+    let [a, b, c, _] = ip.octets();
     let private = a == 0
         || a == 10
         || a == 127
@@ -302,6 +311,11 @@ fn is_public_v4(ip: Ipv4Addr) -> bool {
         || (a == 169 && b == 254)
         || (a == 172 && (16..32).contains(&b))
         || (a == 192 && b == 168)
+        || (a == 192 && b == 0 && (c == 0 || c == 2))
+        || (a == 192 && b == 88 && c == 99)
+        || (a == 198 && (b == 18 || b == 19))
+        || (a == 198 && b == 51 && c == 100)
+        || (a == 203 && b == 0 && c == 113)
         || a >= 224;
     !private
 }
@@ -311,20 +325,21 @@ fn is_public_v4(ip: Ipv4Addr) -> bool {
 /// Input: the address. Returns whether it is public.
 fn is_public_v6(ip: Ipv6Addr) -> bool {
     let segments = ip.segments();
-    if ip.is_unspecified() || ip.is_loopback() {
-        return false;
-    }
-    if segments[0] & 0xFFC0 == 0xFE80 || segments[0] & 0xFE00 == 0xFC00 || segments[0] & 0xFF00 == 0xFF00 {
-        return false;
-    }
     let embedded = |high: u16, low: u16| Ipv4Addr::new((high >> 8) as u8, high as u8, (low >> 8) as u8, low as u8);
     let mapped = segments[..5] == [0; 5] && segments[5] == 0xFFFF;
-    let compatible = segments[..6] == [0; 6];
     let nat64 = segments[..6] == [0x64, 0xFF9B, 0, 0, 0, 0];
-    if mapped || compatible || nat64 {
+    if mapped || nat64 {
         return is_public_v4(embedded(segments[6], segments[7]));
     }
-    true
+    if segments[0] == 0x2002 {
+        // 6to4: the IPv4 address of the site follows the prefix.
+        return is_public_v4(embedded(segments[1], segments[2]));
+    }
+    let global_unicast = segments[0] & 0xE000 == 0x2000;
+    let protocol_assignments = segments[0] == 0x2001 && segments[1] & 0xFE00 == 0;
+    let documentation =
+        (segments[0] == 0x2001 && segments[1] == 0x0DB8) || (segments[0] == 0x3FFF && segments[1] & 0xF000 == 0);
+    global_unicast && !protocol_assignments && !documentation
 }
 
 #[cfg(test)]
@@ -383,11 +398,70 @@ mod tests {
             "223.255.255.255",
             "2606:4700::1111",
             "2001:4860:4860::8888",
-            "fec0::1",
             "::ffff:8.8.8.8",
             "64:ff9b::808:808",
         ] {
             assert!(is_public(ip(text)), "{text}");
+        }
+    }
+
+    /// Every special-purpose range of the IANA IPv4 and IPv6 registries (and
+    /// the rest of the IPv6 space outside global unicast 2000::/3), with an
+    /// address just inside it, which is refused, and one just outside it,
+    /// which is public.
+    #[test]
+    fn special_purpose_ranges_are_refused_at_their_edges() {
+        let ranges: &[(&str, &str, &str)] = &[
+            // (range, just inside, just outside)
+            ("0.0.0.0/8 this network", "0.255.255.255", "1.0.0.0"),
+            ("10.0.0.0/8 private", "10.255.255.255", "11.0.0.0"),
+            ("100.64.0.0/10 shared CGN", "100.64.0.0", "100.63.255.255"),
+            ("100.64.0.0/10 shared CGN, top", "100.127.255.255", "100.128.0.0"),
+            ("127.0.0.0/8 loopback", "127.255.255.255", "128.0.0.0"),
+            ("169.254.0.0/16 link-local", "169.254.0.0", "169.253.255.255"),
+            ("172.16.0.0/12 private", "172.31.255.255", "172.32.0.0"),
+            ("192.0.0.0/24 IETF protocol assignments", "192.0.0.255", "192.0.1.0"),
+            ("192.0.2.0/24 TEST-NET-1", "192.0.2.0", "192.0.1.255"),
+            ("192.0.2.0/24 TEST-NET-1, top", "192.0.2.255", "192.0.3.0"),
+            ("192.88.99.0/24 6to4 relay anycast", "192.88.99.1", "192.88.100.0"),
+            ("192.168.0.0/16 private", "192.168.255.255", "192.169.0.0"),
+            ("198.18.0.0/15 benchmarking", "198.18.0.0", "198.17.255.255"),
+            ("198.18.0.0/15 benchmarking, top", "198.19.255.255", "198.20.0.0"),
+            ("198.51.100.0/24 TEST-NET-2", "198.51.100.255", "198.51.101.0"),
+            ("203.0.113.0/24 TEST-NET-3", "203.0.113.0", "203.0.112.255"),
+            ("224.0.0.0/4 multicast", "224.0.0.0", "223.255.255.255"),
+            ("240.0.0.0/4 reserved", "240.0.0.0", "223.255.255.255"),
+            ("255.255.255.255 broadcast", "255.255.255.255", "8.8.8.8"),
+            ("::/128 unspecified", "::", "2000::"),
+            ("::1/128 loopback", "::1", "2000::1"),
+            ("::/96 IPv4-compatible (deprecated)", "::808:808", "2000::808:808"),
+            ("::ffff:0:0/96 mapped, private IPv4", "::ffff:10.0.0.1", "::ffff:8.8.8.8"),
+            ("::ffff:0:0/96 mapped, TEST-NET IPv4", "::ffff:192.0.2.1", "::ffff:192.0.3.1"),
+            ("::ffff:0:0:0/96 IPv4-translated", "::ffff:0:808:808", "2000::808:808"),
+            ("64:ff9b::/96 NAT64, private IPv4", "64:ff9b::a00:1", "64:ff9b::808:808"),
+            ("64:ff9b::/96 NAT64, benchmarking IPv4", "64:ff9b::c612:1", "64:ff9b::c614:1"),
+            ("64:ff9b:1::/48 local-use NAT64", "64:ff9b:1::808:808", "64:ff9b::808:808"),
+            ("100::/64 discard-only", "100::1", "2000::1"),
+            ("100:0:0:1::/64 dummy prefix", "100:0:0:1::1", "2000::1"),
+            ("2001::/23 IETF protocol assignments", "2001:1ff:ffff::1", "2001:200::1"),
+            ("2001::/32 Teredo", "2001:0:4136:e378:8000:63bf:3fff:fdd2", "2001:200::1"),
+            ("2001:2::/48 benchmarking", "2001:2::1", "2001:200::1"),
+            ("2001:db8::/32 documentation", "2001:db8::1", "2001:db9::1"),
+            ("2001:db8::/32 documentation, bottom", "2001:db8::", "2001:db7:ffff:ffff:ffff:ffff:ffff:ffff"),
+            ("2002::/16 6to4 of a private IPv4", "2002:a00:1::1", "2002:808:808::1"),
+            ("2002::/16 6to4 of a TEST-NET IPv4", "2002:cb00:7101::1", "2002:cb00:7201::1"),
+            ("3fff::/20 documentation", "3fff:fff::1", "3fff:1000::1"),
+            ("4000::/3 and up, not global unicast", "4000::1", "3fff:1000::1"),
+            ("5f00::/16 SRv6 SIDs", "5f00::1", "2a00::1"),
+            ("fc00::/7 unique-local", "fdff::1", "2a00::1"),
+            ("fe80::/10 link-local", "febf::1", "2a00::1"),
+            ("fec0::/10 site-local (deprecated)", "fec0::1", "2a00::1"),
+            ("ff00::/8 multicast", "ff02::1", "2a00::1"),
+            ("1fff::/16 below global unicast", "1fff:ffff::1", "2000::1"),
+        ];
+        for (range, inside, outside) in ranges {
+            assert!(!is_public(ip(inside)), "{range}: {inside} must be refused");
+            assert!(is_public(ip(outside)), "{range}: {outside} must pass");
         }
     }
 

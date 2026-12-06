@@ -104,7 +104,7 @@ fn flags_changes_and_removals_are_followed() {
     assert_eq!(f.store.mailbox_counts(f.inbox).unwrap(), (0, 0));
 
     f.store.remove_copy(f.all, 1).unwrap();
-    f.store.purge_orphans().unwrap();
+    f.store.purge_orphans(f.account).unwrap();
     assert_in_step(&f.store, "purge_orphans");
     assert_eq!(smart(&f.store), [(0, 0); 4]);
 }

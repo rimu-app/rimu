@@ -12,6 +12,7 @@
 use std::fs;
 use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::error::{Result, StoreError};
 
@@ -91,12 +92,24 @@ impl BlobStore {
     /// hash of the raw bytes.
     pub fn put(&self, raw: &[u8]) -> Result<ContentHash> {
         let hash = ContentHash::of(raw);
-        let path = self.path_of(&hash);
-        if path.exists() || self.plain_path_of(&hash).exists() {
-            return Ok(hash);
-        }
-        write_compressed(&path, &hash, raw)?;
+        self.put_hashed(&hash, raw)?;
         Ok(hash)
+    }
+
+    /// Store a raw message whose hash is already known, unless its file is
+    /// there.
+    ///
+    /// Inputs: the hash [`BlobStore::put`] returned for the bytes, and the
+    /// bytes. A writer calls this again under the store's write lock right
+    /// before it commits a row that refers to the file: the file may have
+    /// been deleted as unused between [`BlobStore::put`] and that lock.
+    /// Returns an I/O error when the file cannot be written.
+    pub(crate) fn put_hashed(&self, hash: &ContentHash, raw: &[u8]) -> Result<()> {
+        let path = self.path_of(hash);
+        if path.exists() || self.plain_path_of(hash).exists() {
+            return Ok(());
+        }
+        write_compressed(&path, hash, raw)
     }
 
     /// Read a raw message.
@@ -179,7 +192,11 @@ impl BlobStore {
 fn write_compressed(path: &Path, hash: &ContentHash, raw: &[u8]) -> Result<()> {
     let dir = path.parent().expect("blob path has a parent");
     fs::create_dir_all(dir).map_err(|e| StoreError::io(dir, e))?;
-    let tmp = dir.join(format!(".{}.{}.tmp", hash.to_hex(), std::process::id()));
+    // Two threads may write the same bytes at once (one of them under the
+    // write lock, see `put_hashed`): each gets its own temporary file.
+    static WRITES: AtomicU64 = AtomicU64::new(0);
+    let tmp =
+        dir.join(format!(".{}.{}.{}.tmp", hash.to_hex(), std::process::id(), WRITES.fetch_add(1, Ordering::Relaxed)));
     let write = || -> std::io::Result<()> {
         let compressed = zstd::encode_all(raw, ZSTD_LEVEL)?;
         let mut file = fs::File::create(&tmp)?;

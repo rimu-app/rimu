@@ -18,13 +18,14 @@ mod rules;
 mod system_search;
 mod trackers;
 
+use std::collections::HashSet;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Mutex;
 use std::time::Instant;
 
 use rimu_embed::{Embedder, VectorStore};
-use rimu_extract::{extract_text, Limits};
+use rimu_extract::{extract_attachment, pdf_parser_busy, Extraction, Limits};
 use rimu_model::DocId;
 use rimu_search::{
     embed_step, parse_query_at, Fragment, HighlightScope, HighlightTerms, Highlighter, SearchIndex, SearchOptions,
@@ -51,6 +52,10 @@ const INDEX_DIR: &str = "index";
 const VECTORS_DIR: &str = "vectors";
 /// Messages per step of [`Core::embed_pending`].
 const EMBED_PENDING_STEP: usize = 32;
+
+/// Attachment text extractor used for indexing: `(bytes, mime, file name)`
+/// to what came of it, telling a busy PDF parser apart from "no text".
+type AttachmentExtractor<'a> = &'a (dyn Fn(&[u8], &str, Option<&str>) -> Extraction + Sync);
 
 /// One search result, ready for a list row.
 #[derive(Debug, Clone, PartialEq)]
@@ -136,6 +141,10 @@ pub struct Core {
     semantic: Option<SemanticIndex>,
     /// Known trackers, removed from rendered mail.
     trackers: std::sync::Arc<rimu_render::SharedTrackerList>,
+    /// Messages left waiting for the keyword index because the PDF parser
+    /// was busy; skipped until it is free. Kept in memory only: after a
+    /// restart they are simply waiting again.
+    deferred_index: Mutex<HashSet<DocId>>,
 }
 
 /// The semantic half of search.
@@ -192,7 +201,7 @@ impl Core {
             store.reset_indexed()?;
         }
         let trackers = trackers::load_tracker_list(&store)?;
-        let core = Self { store, index, semantic: None, trackers };
+        let core = Self { store, index, semantic: None, trackers, deferred_index: Mutex::new(HashSet::new()) };
         core.build_address_book_if_missing()?;
         Ok(core)
     }
@@ -341,25 +350,81 @@ impl Core {
     ///
     /// Each message is re-read from its raw file, parsed with attachment text
     /// extraction and added to the index. The index is committed before the
-    /// messages are marked, so a crash in between only repeats work. Returns
-    /// the number of messages indexed; zero means the queue is empty.
+    /// messages are marked, so a crash in between only repeats work. A
+    /// message with a PDF that found the parser busy (an earlier PDF overran
+    /// its time and is still being parsed) is added without that text but
+    /// left waiting, and skipped by later calls until the parser is free;
+    /// then it is indexed again with the text. Returns the number of
+    /// messages taken in by this call, deferred ones included; zero means
+    /// nothing is left that can be indexed now.
     pub fn index_pending(&self, batch: usize) -> Result<usize> {
-        let ids = self.store.unindexed(batch)?;
+        let limits = Limits::default();
+        let extract = |data: &[u8], mime: &str, name: Option<&str>| extract_attachment(data, mime, name, &limits);
+        self.index_pending_with(batch, &extract, &pdf_parser_busy)
+    }
+
+    /// The body of [`Core::index_pending`], with the attachment extractor
+    /// and the parser's busy check passed in so tests can stand in for the
+    /// PDF parser.
+    ///
+    /// Inputs: the most messages to take in, the extractor `(bytes, mime,
+    /// file name)`, and whether the PDF parser is busy. A message is put
+    /// aside when an attachment came back [`Extraction::Busy`] and none
+    /// [`Extraction::TimedOut`] (a message whose own PDF overran is final,
+    /// so a hostile file is not parsed again). Returns as
+    /// [`Core::index_pending`].
+    fn index_pending_with(
+        &self,
+        batch: usize,
+        extract: AttachmentExtractor<'_>,
+        parser_busy: &dyn Fn() -> bool,
+    ) -> Result<usize> {
+        let skip: HashSet<DocId> = {
+            let mut deferred = self.deferred_index.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            if !deferred.is_empty() && !parser_busy() {
+                deferred.clear();
+            }
+            deferred.clone()
+        };
+        let ids: Vec<DocId> =
+            self.store.unindexed(batch + skip.len())?.into_iter().filter(|id| !skip.contains(id)).take(batch).collect();
         if ids.is_empty() {
             return Ok(0);
         }
-        let limits = Limits::default();
-        let extract = |data: &[u8], mime: &str, name: Option<&str>| extract_text(data, mime, name, &limits);
+        let mut done = Vec::with_capacity(ids.len());
+        let mut deferred = Vec::new();
         for id in &ids {
+            let busy = AtomicBool::new(false);
+            let timed_out = AtomicBool::new(false);
+            let text_of = |data: &[u8], mime: &str, name: Option<&str>| match extract(data, mime, name) {
+                Extraction::Text(text) => Some(text),
+                Extraction::NoText => None,
+                Extraction::TimedOut => {
+                    timed_out.store(true, Ordering::SeqCst);
+                    None
+                }
+                Extraction::Busy => {
+                    busy.store(true, Ordering::SeqCst);
+                    None
+                }
+            };
             let raw = self.store.raw_message(*id)?;
             let account = self.store.account(self.store.message_account(*id)?)?;
             // A message that parsed at ingest parses again; skip it if the file changed underneath us.
-            if let Some(parsed) = rimu_mime::parse_message(&raw, &extract) {
+            if let Some(parsed) = rimu_mime::parse_message(&raw, &text_of) {
                 self.index.add(&parsed.to_index_doc(*id, &account.email)).map_err(CoreError::Search)?;
+            }
+            if busy.load(Ordering::SeqCst) && !timed_out.load(Ordering::SeqCst) {
+                deferred.push(*id);
+            } else {
+                done.push(*id);
             }
         }
         self.index.commit().map_err(CoreError::Search)?;
-        self.store.mark_indexed(&ids)?;
+        self.store.mark_indexed(&done)?;
+        if !deferred.is_empty() {
+            self.deferred_index.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).extend(deferred);
+        }
         Ok(ids.len())
     }
 
@@ -375,12 +440,14 @@ impl Core {
         Ok(ids.len())
     }
 
-    /// Delete messages that no longer exist on the server.
+    /// Delete an account's messages that no longer exist on the server.
     ///
-    /// Call at the end of a sync pass. Removes messages without copies from
-    /// the store and the index. Returns the ids removed.
-    pub fn purge_deleted(&self) -> Result<Vec<DocId>> {
-        let ids = self.store.purge_orphans()?;
+    /// Input: the account. Call at the end of its sync pass. Removes its
+    /// messages without copies from the store and the index; other accounts
+    /// may be in the middle of their own pass and are left alone. Returns the
+    /// ids removed.
+    pub fn purge_deleted(&self, account: rimu_store::AccountId) -> Result<Vec<DocId>> {
+        let ids = self.store.purge_orphans(account)?;
         self.forget_indexed(&ids)?;
         Ok(ids)
     }
@@ -517,5 +584,130 @@ mod tests {
         Core::open(&dir).unwrap();
         assert_eq!((mode(&dir), mode(&dir.join(STORE_DIR))), (0o700, 0o700));
         assert_eq!(mode(parent.path()), 0o755);
+    }
+}
+
+#[cfg(test)]
+mod index_tests {
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+    use rimu_extract::Extraction;
+    use rimu_store::{Flags, Location, MailboxRole};
+
+    use super::*;
+
+    /// A message with `pdfs` PDF attachments, `report<n>.pdf`.
+    fn with_pdfs(id: &str, subject: &str, pdfs: usize) -> Vec<u8> {
+        let mut raw = format!(
+            "Message-ID: <{id}>\r\nFrom: a@example.com\r\nSubject: {subject}\r\n\
+             Content-Type: multipart/mixed; boundary=\"b\"\r\n\r\n\
+             --b\r\nContent-Type: text/plain\r\n\r\nsee attached\r\n"
+        );
+        for n in 0..pdfs {
+            raw.push_str(&format!(
+                "--b\r\nContent-Type: application/pdf; name=\"report{n}.pdf\"\r\n\
+                 Content-Disposition: attachment; filename=\"report{n}.pdf\"\r\n\r\n%PDF-1.4\r\n"
+            ));
+        }
+        raw.push_str("--b--\r\n");
+        raw.into_bytes()
+    }
+
+    /// A plain message.
+    fn plain(id: &str, subject: &str) -> Vec<u8> {
+        format!("Message-ID: <{id}>\r\nFrom: a@example.com\r\nSubject: {subject}\r\n\r\nhello\r\n").into_bytes()
+    }
+
+    /// A core holding `messages` in an inbox, in order, none indexed yet.
+    fn core_with(messages: &[Vec<u8>]) -> (tempfile::TempDir, Core) {
+        let dir = tempfile::tempdir().unwrap();
+        let core = Core::open(dir.path()).unwrap();
+        let account = core.store().add_account("me@example.com", "Me").unwrap();
+        let inbox = core.store().upsert_mailbox(account, "INBOX", Some(MailboxRole::Inbox)).unwrap();
+        for (uid, raw) in messages.iter().enumerate() {
+            let location = Location { mailbox: inbox, uid: uid as u32 + 1, flags: Flags::default(), modseq: None };
+            core.ingest(&location, raw).unwrap();
+        }
+        (dir, core)
+    }
+
+    /// How many messages a search finds.
+    fn hits(core: &Core, query: &str) -> usize {
+        core.search(query, 10, 0).unwrap().rows.len()
+    }
+
+    /// Messages still waiting for the keyword index.
+    fn waiting(core: &Core) -> u64 {
+        core.store().message_counts().unwrap().1
+    }
+
+    /// A PDF the busy parser could not read leaves its message waiting (but
+    /// searchable by everything else) while the queue behind it moves on;
+    /// it is not tried again while the parser stays busy, and is indexed
+    /// with its text once the parser is free.
+    #[test]
+    fn a_busy_parser_defers_the_message_without_holding_up_the_queue() {
+        let (_dir, core) =
+            core_with(&[with_pdfs("1@x", "Quarterly numbers", 1), plain("2@x", "Lunch"), plain("3@x", "Dinner")]);
+        let busy = AtomicBool::new(true);
+        let calls = AtomicUsize::new(0);
+        let extract = |_: &[u8], mime: &str, _: Option<&str>| {
+            if mime != "application/pdf" {
+                return Extraction::NoText;
+            }
+            calls.fetch_add(1, Ordering::SeqCst);
+            if busy.load(Ordering::SeqCst) {
+                Extraction::Busy
+            } else {
+                Extraction::Text("zebra revenue".to_string())
+            }
+        };
+        let parser_busy = || busy.load(Ordering::SeqCst);
+
+        let mut slices = 0;
+        while core.index_pending_with(1, &extract, &parser_busy).unwrap() > 0 {
+            slices += 1;
+            assert!(slices < 10, "the queue does not spin");
+        }
+        assert_eq!(slices, 3, "the deferred message and both behind it");
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        assert_eq!(waiting(&core), 1, "the deferred message still waits");
+        assert_eq!(hits(&core, "lunch") + hits(&core, "dinner"), 2, "the queue behind it moved on");
+        assert_eq!(hits(&core, "quarterly"), 1, "searchable without the PDF's text meanwhile");
+        assert_eq!(hits(&core, "zebra"), 0);
+
+        assert_eq!(core.index_pending_with(10, &extract, &parser_busy).unwrap(), 0, "not retried while busy");
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+
+        busy.store(false, Ordering::SeqCst);
+        assert_eq!(core.index_pending_with(10, &extract, &parser_busy).unwrap(), 1, "retried once free");
+        assert_eq!(core.index_pending_with(10, &extract, &parser_busy).unwrap(), 0);
+        assert_eq!(waiting(&core), 0);
+        assert_eq!(hits(&core, "zebra"), 1, "indexed with the PDF's text");
+    }
+
+    /// A PDF whose own parse overran is final: the message is indexed
+    /// without its text and never tried again, also when a later PDF of the
+    /// same message found the parser busy because of it.
+    #[test]
+    fn a_timed_out_parse_is_final() {
+        let (_dir, core) = core_with(&[with_pdfs("1@x", "Hostile", 2), with_pdfs("2@x", "Next", 1)]);
+        let calls = AtomicUsize::new(0);
+        let extract = |_: &[u8], mime: &str, _: Option<&str>| {
+            if mime != "application/pdf" {
+                return Extraction::NoText;
+            }
+            match calls.fetch_add(1, Ordering::SeqCst) {
+                0 => Extraction::TimedOut,
+                _ => Extraction::Busy,
+            }
+        };
+        let busy = || true;
+        assert_eq!(core.index_pending_with(1, &extract, &busy).unwrap(), 1);
+        assert_eq!(waiting(&core), 1, "the hostile one is done, the next one waits");
+        assert_eq!(core.index_pending_with(10, &extract, &busy).unwrap(), 1, "deferred");
+        assert_eq!(core.index_pending_with(10, &extract, &busy).unwrap(), 0);
+        assert_eq!(calls.load(Ordering::SeqCst), 3, "the hostile message was parsed once");
+        assert_eq!(hits(&core, "hostile"), 1);
     }
 }

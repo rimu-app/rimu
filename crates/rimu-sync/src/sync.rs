@@ -15,8 +15,8 @@ use rimu_store::{AccountId, Arrival, Flags, Location, Mailbox, MailboxId, Mailbo
 
 use crate::actions::flush_actions;
 use crate::connect::ImapStream;
-use crate::drafts::sync_drafts;
-use crate::error::Result;
+use crate::drafts::sync_drafts_to;
+use crate::error::{Result, SyncError};
 use crate::roles::{archive_by_name, classify, Listing};
 use crate::timeout::{self, within};
 
@@ -200,14 +200,18 @@ pub async fn sync_account_with<S: ImapStream>(
         tracing::info!(mailbox = name, "mailbox no longer on the server, removed");
     }
     report.mailboxes_retired = retired.len();
+    // Sent mail is filed where the server says Sent is now: a stored Sent it
+    // replaced may still be here, kept for a copy waiting on it.
+    let listed_sent = listed.iter().find(|(_, role)| *role == Some(MailboxRole::Sent)).map(|(name, _)| *name);
+    let listed_drafts = listed.iter().find(|(_, role)| *role == Some(MailboxRole::Drafts)).map(|(name, _)| *name);
     let mut selectable = Vec::new();
     for (name, role) in listed {
         let mailbox = blocking(|| core.store().upsert_mailbox(account, name, role))?;
         selectable.push((sync_rank(role), mailbox, name));
     }
     selectable.sort_by_key(|(rank, mailbox, _)| (*rank, mailbox.0));
-    report.sent_copies = file_sent_mail(core, account, session).await?;
-    let drafts = sync_drafts(core, account, session).await?;
+    report.sent_copies = file_sent_mail(core, account, session, listed_sent).await?;
+    let drafts = sync_drafts_to(core, account, session, listed_drafts).await?;
     report.drafts_uploaded = drafts.uploaded;
     report.drafts_removed = drafts.removed;
     let gmail = is_gmail(session).await?;
@@ -256,7 +260,7 @@ pub async fn sync_account_with<S: ImapStream>(
         tracing::debug!(mailbox = name, elapsed = ?started.elapsed(), "mailbox synced");
         report.mailboxes += 1;
     }
-    report.deleted_messages = blocking(|| core.purge_deleted())?.len();
+    report.deleted_messages = blocking(|| core.purge_deleted(account))?.len();
     Ok(report)
 }
 
@@ -344,27 +348,48 @@ fn gone_from_listing(known: &[Mailbox], listed: &[(&str, Option<MailboxRole>)]) 
 
 /// Upload sent messages that still need a copy in the Sent mailbox.
 ///
-/// Inputs: the core, the account and the session. Servers such as Gmail file
-/// sent mail themselves and never have entries here. Without a Sent mailbox
-/// the entries are dropped, since the message itself has been delivered.
-/// Returns the number of copies uploaded.
-async fn file_sent_mail<S: ImapStream>(core: &Core, account: AccountId, session: &mut Session<S>) -> Result<usize> {
+/// Inputs: the core, the account, the session and the name of the mailbox
+/// this pass's LIST gave the Sent role, if any. That one is the target; a
+/// stored Sent mailbox only when the listing has none (one hidden from
+/// IMAP), never a stored one the server replaced, which stays in the store
+/// while its placeholder of sent mail waits for this copy. Servers such as
+/// Gmail file sent mail themselves and never have entries here. Without any
+/// Sent mailbox the entries are dropped, since the message itself has been
+/// delivered. An APPEND the server refuses (`NO`, `BAD`) leaves the entry
+/// waiting for the next pass and does not stop this one. Returns the number
+/// of copies uploaded.
+async fn file_sent_mail<S: ImapStream>(
+    core: &Core,
+    account: AccountId,
+    session: &mut Session<S>,
+    listed_sent: Option<&str>,
+) -> Result<usize> {
     let waiting = blocking(|| core.store().outgoing_awaiting_copy(account))?;
     if waiting.is_empty() {
         return Ok(0);
     }
-    let sent = blocking(|| core.store().mailboxes(account))?.into_iter().find(|m| m.role == Some(MailboxRole::Sent));
+    let sent: Option<String> = match listed_sent {
+        Some(name) => Some(name.to_string()),
+        None => blocking(|| core.store().mailboxes(account))?
+            .into_iter()
+            .find(|m| m.role == Some(MailboxRole::Sent))
+            .map(|m| m.name),
+    };
     let mut copied = 0;
     for item in waiting {
         if let Some(sent) = &sent {
             let raw = blocking(|| core.store().outgoing_raw(item.id))?;
-            within(
-                "copying a sent message",
-                timeout::TRANSFER,
-                session.append(&sent.name, Some("(\\Seen)"), None, &raw),
-            )
-            .await?;
-            copied += 1;
+            let appended =
+                within("copying a sent message", timeout::TRANSFER, session.append(sent, Some("(\\Seen)"), None, &raw))
+                    .await;
+            match appended {
+                Ok(()) => copied += 1,
+                Err(SyncError::Imap(async_imap::error::Error::No(reason) | async_imap::error::Error::Bad(reason))) => {
+                    tracing::warn!(outbox = item.id.0, mailbox = sent, reason, "the server refused the sent copy");
+                    continue;
+                }
+                Err(e) => return Err(e),
+            }
         } else {
             tracing::warn!(outbox = item.id.0, "no Sent mailbox; the sent message is not kept on the server");
         }
@@ -402,19 +427,43 @@ pub(crate) async fn sync_mailbox<S: ImapStream>(
 /// How a copy found by a sync of a mailbox is to be stored: as new mail, or
 /// as mail that was already there.
 ///
-/// Inputs: the UIDVALIDITY saved by the mailbox's last completed sync and
-/// the one the server reports now. A mailbox has a saved UIDVALIDITY only
-/// once a sync of it ran to the end (the cursor is written last), so
-/// without one this is its first download, or one that was interrupted and
-/// goes on: everything it finds was there before. The same holds after the
-/// server renumbered the mailbox and it is downloaded again. Returns
-/// [`Arrival::New`] only for a mailbox synced before with the same
-/// UIDVALIDITY.
-fn arrival_for(stored_uidvalidity: Option<u32>, server_uidvalidity: Option<u32>) -> Arrival {
-    if stored_uidvalidity.is_some() && stored_uidvalidity == server_uidvalidity {
+/// Inputs: the mailbox's stored UIDVALIDITY, whether a download of it ran to
+/// the end under that one ([`Mailbox::download_finished`]; the cursor is
+/// written last) and the UIDVALIDITY the server reports now. Without a
+/// finished download this is the mailbox's first one, or one that was
+/// interrupted and goes on: everything it finds was there before. The same
+/// holds after the server renumbered the mailbox and it is downloaded again.
+/// Returns [`Arrival::New`] only for a mailbox synced to the end before with
+/// the same UIDVALIDITY.
+fn arrival_for(stored_uidvalidity: Option<u32>, download_finished: bool, server_uidvalidity: Option<u32>) -> Arrival {
+    if download_finished && stored_uidvalidity.is_some() && stored_uidvalidity == server_uidvalidity {
         Arrival::New
     } else {
         Arrival::Existing
+    }
+}
+
+/// Whether the copies stored for a mailbox are of an earlier numbering of it.
+///
+/// Inputs: the stored UIDVALIDITY, the highest UID among the stored copies
+/// (none without copies) and the UIDVALIDITY and UIDNEXT the server reports
+/// now. With a UIDVALIDITY stored, any other one (or none) means the server
+/// renumbered the mailbox. Copies without one were left by an earlier version
+/// of the app, which stored it only at the end of a download: a first
+/// download that did not finish. Their numbering is unknown, and they are
+/// taken as renumbered only when one has a UID the server has not given out
+/// yet (at or above its UIDNEXT); otherwise they are kept as this numbering's,
+/// as the earlier version did. Returns true when the copies must go.
+fn renumbered(
+    stored_uidvalidity: Option<u32>,
+    highest_stored_uid: Option<u32>,
+    server_uidvalidity: Option<u32>,
+    server_uidnext: Option<u32>,
+) -> bool {
+    match (stored_uidvalidity, highest_stored_uid, server_uidnext) {
+        (Some(stored), _, _) => server_uidvalidity != Some(stored),
+        (None, Some(highest), Some(next)) => highest >= next,
+        (None, Some(_), None) | (None, None, _) => false,
     }
 }
 
@@ -422,8 +471,14 @@ fn arrival_for(stored_uidvalidity: Option<u32>, server_uidvalidity: Option<u32>)
 ///
 /// Inputs: as [`sync_mailbox`], with the mailbox's stored row in place of
 /// its id. Copies found by a later sync of a mailbox are stored as new mail
-/// ([`arrival_for`]), which is what marks Inbox mail for the rules. Returns
-/// an error on any server or store failure.
+/// ([`arrival_for`]), which is what marks Inbox mail for the rules. The
+/// server's UIDVALIDITY is stored before any copy is (see
+/// [`rimu_store::Store::begin_mailbox_generation`]), so a download that is
+/// interrupted leaves its copies with the numbering they belong to, and the
+/// next one drops them if the server has renumbered the mailbox since
+/// ([`renumbered`]). The cursor is written last, once the connection proved
+/// to be still there: async-imap ends a FETCH answer early, as if complete,
+/// when the connection closes. Returns an error on any server or store failure.
 async fn download_mailbox<S: ImapStream>(
     core: &Core,
     stored: &Mailbox,
@@ -435,16 +490,29 @@ async fn download_mailbox<S: ImapStream>(
 ) -> Result<()> {
     let mailbox = stored.id;
     let status = within("opening a mailbox", timeout::COMMAND, session.examine(name)).await?;
-    let arrival = arrival_for(stored.uidvalidity, status.uid_validity);
-    if stored.uidvalidity.is_some() && stored.uidvalidity != status.uid_validity {
+    if status.uid_validity.is_none() {
+        // Every server gives it; a connection that closed during EXAMINE
+        // reads as an empty answer, which must not pass for an empty mailbox.
+        return Err(SyncError::Protocol(format!("no UIDVALIDITY for the mailbox {name}")));
+    }
+    let arrival = arrival_for(stored.uidvalidity, stored.download_finished(), status.uid_validity);
+    let mut local: HashMap<u32, Flags> = blocking(|| core.store().mailbox_copies(mailbox))?.into_iter().collect();
+    let reset = renumbered(stored.uidvalidity, local.keys().max().copied(), status.uid_validity, status.uid_next);
+    if reset {
         // The server renumbered the mailbox: every stored UID is meaningless.
         tracing::info!(mailbox = name, "UIDVALIDITY changed, resyncing mailbox");
         blocking(|| core.store().reset_mailbox(mailbox))?;
+        local.clear();
+    }
+    let none_stored = stored.uidvalidity.is_none() || reset;
+    if let Some(uidvalidity) = status.uid_validity.filter(|_| none_stored) {
+        // Before any copy of this numbering is stored. Copies already here
+        // passed `renumbered`: they are taken as this numbering's.
+        blocking(|| core.store().begin_mailbox_generation(mailbox, uidvalidity, true))?;
     }
 
     // Copies with a queued action keep their local state until it is sent.
     let pending = blocking(|| core.store().pending_uids(mailbox))?;
-    let local: HashMap<u32, Flags> = blocking(|| core.store().mailbox_copies(mailbox))?.into_iter().collect();
     let cursor =
         SyncCursor { uidvalidity: status.uid_validity, uidnext: status.uid_next, highestmodseq: status.highest_modseq };
     let stored_cursor =
@@ -545,6 +613,9 @@ async fn download_mailbox<S: ImapStream>(
         tracker.advance(name, stored_in_batch);
     }
 
+    // A FETCH cut off by a closed connection looked complete above; only a
+    // connection still there shows that every answer was whole.
+    within("checking the connection", timeout::COMMAND, session.run_command_and_check_ok("NOOP")).await?;
     blocking(|| core.store().set_sync_cursor(mailbox, cursor))?;
     Ok(())
 }
@@ -662,12 +733,27 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_a_mailbox_synced_before_brings_new_mail() {
-        assert_eq!(arrival_for(None, Some(1)), Arrival::Existing, "first download, or one that was interrupted");
-        assert_eq!(arrival_for(Some(1), Some(1)), Arrival::New);
-        assert_eq!(arrival_for(Some(1), Some(2)), Arrival::Existing, "renumbered: downloaded again");
-        assert_eq!(arrival_for(Some(1), None), Arrival::Existing);
-        assert_eq!(arrival_for(None, None), Arrival::Existing);
+    fn only_a_mailbox_synced_to_the_end_before_brings_new_mail() {
+        assert_eq!(arrival_for(None, false, Some(1)), Arrival::Existing, "first download");
+        assert_eq!(arrival_for(Some(1), false, Some(1)), Arrival::Existing, "an interrupted one going on");
+        assert_eq!(arrival_for(Some(1), true, Some(1)), Arrival::New);
+        assert_eq!(arrival_for(Some(1), true, Some(2)), Arrival::Existing, "renumbered: downloaded again");
+        assert_eq!(arrival_for(Some(1), true, None), Arrival::Existing);
+        assert_eq!(arrival_for(None, false, None), Arrival::Existing);
+    }
+
+    #[test]
+    fn copies_are_of_an_earlier_numbering_when_the_uidvalidity_differs_or_their_uids_are_not_given_out_yet() {
+        assert!(!renumbered(Some(1), Some(120), Some(1), Some(121)));
+        assert!(renumbered(Some(1), Some(120), Some(2), Some(500)), "another UIDVALIDITY");
+        assert!(renumbered(Some(1), None, Some(2), None), "with or without copies");
+        assert!(renumbered(Some(1), Some(5), None, Some(6)), "none reported");
+        // Copies an earlier version stored without a UIDVALIDITY.
+        assert!(!renumbered(None, Some(120), Some(2), Some(121)), "nothing against them: kept");
+        assert!(renumbered(None, Some(120), Some(2), Some(61)), "a UID the server has not given out");
+        assert!(renumbered(None, Some(120), Some(2), Some(120)));
+        assert!(!renumbered(None, Some(120), Some(2), None), "no UIDNEXT to compare with");
+        assert!(!renumbered(None, None, Some(2), Some(1)), "nothing stored");
     }
 
     /// A stored mailbox with the given id, name and role.

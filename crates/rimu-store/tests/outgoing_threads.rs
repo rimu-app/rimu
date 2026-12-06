@@ -167,7 +167,7 @@ fn delivered_mail_is_filed_locally_and_merges_with_the_same_bytes() {
     assert_eq!((merged.doc_id, merged.is_new), (filed.doc_id, false));
     assert_eq!(f.store.thread_messages(f.thread, None).unwrap().len(), 2);
     assert_eq!(f.store.mailbox_copies(f.sent).unwrap().len(), 1);
-    assert!(f.store.purge_orphans().unwrap().is_empty());
+    assert!(f.store.purge_orphans(f.account).unwrap().is_empty());
 }
 
 #[test]
