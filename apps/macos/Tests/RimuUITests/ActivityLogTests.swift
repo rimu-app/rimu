@@ -194,6 +194,34 @@ final class ActivityLogTests: XCTestCase {
         XCTAssertNil(round(.synced(summary(sendFailures: 1)), sendErrors: ["x"]).first?.detail?.host)
     }
 
+    /// Mail that could not be handed to the outgoing server at all: an error
+    /// row with the core's text from the SMTP host, and the round still logs
+    /// its sync. A delivery pass logs the same row.
+    func testSendErrorIsLoggedWhileTheRoundGoesOn() {
+        var failing: SyncSummary = summary(new: 1)
+        failing.sendError = "SMTP: connection refused"
+        let entries: [ActivityEntry] = round(.synced(failing), servers: servers)
+        XCTAssertEqual(entries.map(\.text), ["Couldn't send", "Synced"])
+        XCTAssertEqual(entries.first?.status, .error)
+        XCTAssertEqual(
+            entries.first?.detail,
+            ActivityErrorDetail(host: "smtp.fastmail.com", message: "SMTP: connection refused", fixable: false))
+
+        var quietButFailing: SyncSummary = summary()
+        quietButFailing.sendError = "SMTP: connection refused"
+        XCTAssertFalse(ActivityEvents.isQuiet(quietButFailing))
+
+        let pass: [ActivityEntry] = ActivityEvents.delivery(
+            accountID: 1, accountName: "Work",
+            outcome: .delivered(
+                DeliverySummary(
+                    sent: 0, sendFailures: 0, actionsApplied: 1, actionsRejected: 0,
+                    sendError: "SMTP: connection refused")),
+            duration: .milliseconds(400), servers: servers, sendErrors: [], now: Date(timeIntervalSince1970: 0))
+        XCTAssertEqual(pass.map(\.text), ["Couldn't send"])
+        XCTAssertEqual(pass.first?.detail?.message, "SMTP: connection refused")
+    }
+
     /// Failures: an unreachable server names its host when known, else the
     /// status line's wording; details carry the IMAP host.
     func testSyncFailureWording() {

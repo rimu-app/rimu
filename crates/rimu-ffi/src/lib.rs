@@ -1201,6 +1201,8 @@ impl Rimu {
     ///
     /// Inputs: the account and its secret from the Keychain: the password, or
     /// for a Google account the refresh token (the core never stores either). Blocks until the round is done.
+    /// A failure to send the due mail does not fail the round: it comes back
+    /// in [`SyncSummary::send_error`].
     pub fn sync(&self, account_id: i64, secret: String) -> Result<SyncSummary> {
         let account = self.core.store().account(AccountId(account_id))?;
         let credentials = self.credential_source(account.auth.into(), secret)?;
@@ -1247,6 +1249,7 @@ impl Rimu {
             actions_applied: report.sync.actions_applied as u32,
             actions_rejected: report.sync.actions_rejected as u32,
             indexed: indexed as u32,
+            send_error: report.send_error,
         })
     }
 
@@ -1258,7 +1261,9 @@ impl Rimu {
     /// seconds after a message or an action is queued (their undo delay) and
     /// on its regular schedule. It is safe to call while a round of the same
     /// account is running. Inputs: the account and its secret. Blocks on the
-    /// network; call it off the main thread. Returns what was done.
+    /// network; call it off the main thread. Returns what was done; a
+    /// failure to send does not fail the pass but is in
+    /// [`DeliverySummary::send_error`].
     pub fn deliver(&self, account_id: i64, secret: String) -> Result<DeliverySummary> {
         let account = self.core.store().account(AccountId(account_id))?;
         let credentials = self.credential_source(account.auth.into(), secret)?;
@@ -1268,6 +1273,7 @@ impl Rimu {
             send_failures: report.sent.failed as u32,
             actions_applied: report.actions.applied as u32,
             actions_rejected: report.actions.rejected as u32,
+            send_error: report.send_error,
         })
     }
 

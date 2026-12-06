@@ -17,6 +17,7 @@ mod ingest;
 mod mailbox_name;
 mod outbox;
 mod outgoing_threads;
+mod private_dir;
 mod query;
 mod remote_senders;
 mod rule_queue;
@@ -38,6 +39,7 @@ pub use drafts::{DraftAttachment, DraftContent, DraftId, DraftSummary, DraftUplo
 pub use error::{Result, StoreError};
 pub use mailbox_name::{decode_mailbox_name, encode_mailbox_name};
 pub use outbox::{NewOutgoing, OutboxId, OutboxItem, OutboxState};
+pub use private_dir::{create_private_dir, restrict_to_owner};
 pub use rule_queue::{Arrival, InboxMessage};
 pub use rules::{
     MatchMode, Rule, RuleAction, RuleActionKind, RuleCondition, RuleDraft, RuleError, RuleField, RuleId, RuleProblem,

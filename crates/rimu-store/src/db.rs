@@ -44,11 +44,12 @@ pub struct Store {
 impl Store {
     /// Open the store in `dir`, creating and migrating it as needed.
     ///
-    /// Input: the store directory. Returns the handle, or an error when the
-    /// directory cannot be created, the database cannot be opened, or its
-    /// schema is newer than this build.
+    /// Input: the store directory, created when missing as one only its
+    /// owner can enter ([`crate::create_private_dir`]). Returns the handle,
+    /// or an error when the directory cannot be created, the database cannot
+    /// be opened, or its schema is newer than this build.
     pub fn open(dir: &Path) -> Result<Self> {
-        std::fs::create_dir_all(dir).map_err(|e| StoreError::io(dir, e))?;
+        crate::private_dir::create_private_dir(dir)?;
         adopt_legacy_database(dir)?;
         let db_path = dir.join(DB_NAME);
         let mut writer = Connection::open(&db_path)?;

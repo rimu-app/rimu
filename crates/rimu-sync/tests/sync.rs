@@ -7,9 +7,10 @@ use std::sync::{Arc, Mutex};
 
 use fake_imap::{FakeMailbox, FakeMessage, Mailboxes};
 use rimu_core::Core;
-use rimu_store::{AccountId, Flags, MailboxId, MailboxRole};
+use rimu_store::{AccountId, Flags, MailboxId, MailboxRole, SyncCursor};
 use rimu_sync::{
-    create_mailbox_on, login, sync_account, sync_account_with, watch_mailbox, SyncError, SyncProgress, SyncReport,
+    create_mailbox_on, flush_actions, login, sync_account, sync_account_with, watch_mailbox, SyncError, SyncProgress,
+    SyncReport,
 };
 use tokio::net::TcpStream;
 
@@ -332,6 +333,65 @@ async fn an_action_the_server_refuses_is_rolled_back() {
     let report = sync(&core, account, addr).await;
     assert_eq!((report.actions_applied, report.actions_rejected), (0, 1), "{report:?}");
     assert_eq!(found(&core, "lunch in:inbox"), vec!["Lunch"], "back where it was");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_queued_action_on_a_renumbered_mailbox_is_refused_without_touching_the_server() {
+    let state = server_state();
+    let addr = fake_imap::start(state.clone(), PASSWORD).await;
+    let (_dir, core, account) = core();
+    sync(&core, account, addr).await;
+    let (inbox, archive, _) = boxes(&core, account);
+    let invoice = doc(&core, inbox, "Invoice for November");
+    let lunch = doc(&core, inbox, "Lunch");
+    core.store().enqueue_set_flags(inbox, invoice, Flags::SEEN, Flags::default(), 0, 0).unwrap();
+    core.store().enqueue_move(inbox, lunch, archive, 0, 0).unwrap();
+
+    // The server renumbers the inbox: UIDs 1 and 2 now belong to other messages.
+    {
+        let mut boxes = state.lock().unwrap();
+        let inbox = boxes.get_mut("INBOX").unwrap();
+        inbox.uidvalidity = 2;
+        let old = std::mem::take(&mut inbox.messages);
+        inbox.messages.insert(1, message("", raw("new1@x", "Strangers", "Someone else.")));
+        inbox.messages.insert(2, message("", raw("new2@x", "Others", "Someone else again.")));
+        for (uid, msg) in old {
+            inbox.messages.insert(uid + 100, msg);
+        }
+    }
+    let report = sync(&core, account, addr).await;
+    assert_eq!((report.actions_applied, report.actions_rejected), (0, 2), "{report:?}");
+    {
+        let server = state.lock().unwrap();
+        assert_eq!(server["INBOX"].messages[&1].flags, "", "no STORE reached the renumbered UID");
+        assert_eq!(server["INBOX"].messages.len(), 4, "no MOVE took a message out");
+        assert_eq!(server["Archive"].messages.len(), 1);
+    }
+    assert!(core.store().due_actions(account, i64::MAX / 2).unwrap().is_empty());
+    assert_eq!(found(&core, "lunch in:inbox"), vec!["Lunch"], "shown where the server has it");
+    assert!(found(&core, "in:archive").iter().all(|subject| subject != "Lunch"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_action_is_sent_while_its_mailbox_has_no_stored_uidvalidity() {
+    let state = big_inbox(120);
+    let addr = fake_imap::start(state.clone(), PASSWORD).await;
+    let (_dir, core, account) = core();
+    sync(&core, account, addr).await;
+    let inbox = core.store().mailboxes(account).unwrap().into_iter().find(|m| m.name == "INBOX").unwrap();
+    // As a first download that has not finished yet leaves it: copies, but no cursor.
+    core.store().set_sync_cursor(inbox.id, SyncCursor::default()).unwrap();
+    let newest = doc(&core, inbox.id, "Message 120");
+    core.store().enqueue_set_flags(inbox.id, newest, Flags::SEEN, Flags::default(), 0, 0).unwrap();
+
+    // The copy was downloaded under the UIDVALIDITY the server has now, so the action goes out.
+    let stream = TcpStream::connect(addr).await.unwrap();
+    let mut session = login(stream, "me@example.com", PASSWORD).await.unwrap();
+    let flushed = flush_actions(&core, account, &mut session, i64::MAX / 2).await.unwrap();
+    session.logout().await.unwrap();
+    assert_eq!((flushed.applied, flushed.rejected), (1, 0), "{flushed:?}");
+    assert_eq!(state.lock().unwrap()["INBOX"].messages[&120].flags, "\\Seen");
+    assert!(!core.store().pending_uids(inbox.id).unwrap().contains(&120));
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -806,6 +866,45 @@ async fn gmail_labels_are_added_by_a_copy_and_removed_without_deleting() {
     }
     assert!(core.store().list_mailbox(clients, 0, 10).unwrap().is_empty());
     assert_eq!(found(&core, "labelled in:inbox"), vec!["Labelled"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn removing_a_label_checks_the_uidvalidity_of_the_mailbox_it_is_sent_from() {
+    let labelled = || FakeMessage {
+        flags: String::new(),
+        raw: raw("g1@x", "Labelled", "Same message."),
+        gmail_id: Some(1234567890123),
+    };
+    let mut boxes = BTreeMap::new();
+    for (name, attributes, uid) in [("INBOX", "", 4), ("[Gmail]/All Mail", "\\All", 90), ("Clients", "", 3)] {
+        let mut mailbox = FakeMailbox { attributes: attributes.into(), uidvalidity: 1, ..Default::default() };
+        mailbox.messages.insert(uid, labelled());
+        boxes.insert(name.to_string(), mailbox);
+    }
+    let state: Mailboxes = Arc::new(Mutex::new(boxes));
+    let addr = fake_imap::start(state.clone(), PASSWORD).await;
+    let (_dir, core, account) = core();
+    sync(&core, account, addr).await;
+    let clients = core.store().mailboxes(account).unwrap().into_iter().find(|m| m.name == "Clients").unwrap().id;
+    let message = doc(&core, clients, "Labelled");
+    core.store().enqueue_remove_label(clients, message, 0, 0).unwrap();
+
+    // The removal is sent from the copy in All Mail, which the server has
+    // renumbered: its old UID now names another message.
+    {
+        let mut boxes = state.lock().unwrap();
+        let all = boxes.get_mut("[Gmail]/All Mail").unwrap();
+        all.uidvalidity = 2;
+        all.messages.clear();
+        all.messages.insert(190, labelled());
+        let stranger =
+            FakeMessage { flags: String::new(), raw: raw("g2@x", "Stranger", "Another."), gmail_id: Some(42) };
+        all.messages.insert(90, stranger);
+    }
+    let report = sync(&core, account, addr).await;
+    assert_eq!((report.actions_applied, report.actions_rejected), (0, 1), "{report:?}");
+    assert_eq!(state.lock().unwrap()["Clients"].messages.len(), 1, "the label is still on the server");
+    assert_eq!(core.store().list_mailbox(clients, 0, 10).unwrap().len(), 1, "and shown again");
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -260,3 +260,27 @@ fn a_copy_in_another_mailbox_is_found_all_mail_first() {
     store.enqueue_add_label(inbox, 1, label, 0, 0).unwrap().unwrap();
     assert_eq!(store.copy_elsewhere(1, all).unwrap(), Some((inbox, 5)));
 }
+
+#[test]
+fn resetting_a_renumbered_mailbox_drops_the_actions_on_its_old_uids() {
+    let (_dir, store, inbox, archive) = fixture();
+    let account = store.accounts().unwrap()[0].id;
+    let parsed =
+        ParsedMessage { message_id: "b@x".into(), subject: "Kept".into(), date: Some(200), ..Default::default() };
+    store
+        .ingest(&Location { mailbox: archive, uid: 9, flags: Flags::default(), modseq: None }, b"other", &parsed)
+        .unwrap();
+    // From the inbox: a flag change and a move to the archive. Into the inbox: a move from the archive.
+    store.enqueue_set_flags(inbox, 1, Flags::SEEN, Flags::default(), 0, 0).unwrap().unwrap();
+    store.enqueue_move(inbox, 1, archive, 0, 0).unwrap();
+    let inward = store.enqueue_move(archive, 2, inbox, 0, 0).unwrap();
+    assert_eq!(store.list_mailbox(archive, 0, 10).unwrap().len(), 1, "the moved-in placeholder");
+
+    store.reset_mailbox(inbox).unwrap();
+    let due = store.due_actions(account, 0).unwrap();
+    assert_eq!(due.iter().map(|a| a.id).collect::<Vec<_>>(), vec![inward], "only the action on another mailbox's UID");
+    assert!(store.pending_uids(inbox).unwrap().is_empty());
+    assert!(store.list_mailbox(archive, 0, 10).unwrap().is_empty(), "no placeholder is left behind");
+    let left: Vec<String> = store.list_mailbox(inbox, 0, 10).unwrap().into_iter().map(|m| m.subject).collect();
+    assert_eq!(left, vec!["Kept"], "the old copies are gone until the next sync; the queued move's placeholder stays");
+}

@@ -24,9 +24,13 @@ pub struct FlushReport {
 enum Sent {
     /// Accepted; for a move, the new UID if the server reported it.
     Applied(Option<u32>),
-    /// Refused by the server with this explanation.
+    /// Refused by the server with this explanation, or refused here
+    /// because the copy's UID no longer names it on the server.
     Rejected(String),
 }
+
+/// Why an action on a renumbered mailbox is refused without being sent.
+const RENUMBERED: &str = "the mailbox was renumbered on the server";
 
 /// One lock per account for applying actions, so two passes that overlap
 /// never apply the same queued action twice.
@@ -42,8 +46,10 @@ fn flush_lock(account: AccountId) -> std::sync::Arc<tokio::sync::Mutex<()>> {
 ///
 /// Inputs: the core, the account, an authenticated session and the current
 /// time in Unix seconds (actions inside their undo window are skipped). An
-/// action the server refuses (`NO` or `BAD`) is rolled back locally; a
-/// connection failure leaves it queued and ends the flush with that error.
+/// action the server refuses (`NO` or `BAD`) is rolled back locally, and so
+/// is one whose mailbox the server renumbered (a new UIDVALIDITY) since its
+/// copy was downloaded, without any command being sent for it. A connection failure
+/// leaves the action queued and ends the flush with that error.
 /// The due actions are read after the account's flush lock is taken.
 /// Returns how many actions were applied and rejected.
 pub async fn flush_actions<S: ImapStream>(
@@ -66,7 +72,7 @@ pub async fn flush_actions<S: ImapStream>(
         has_uidplus: capabilities.has_str("UIDPLUS"),
         is_gmail: capabilities.has_str("X-GM-EXT-1"),
     };
-    let mut selected: Option<MailboxId> = None;
+    let mut selected: Option<(MailboxId, Option<u32>)> = None;
 
     for action in actions {
         let started = std::time::Instant::now();
@@ -108,14 +114,23 @@ struct Server {
 /// Send one action.
 ///
 /// Inputs: the core, the action, the session, the mailbox currently selected
-/// read-write (updated here), and what the server can do.
+/// read-write with the UIDVALIDITY the server reported for it (updated
+/// here), and what the server can do. Before any command for the action,
+/// the UIDVALIDITY of the mailbox actually selected (for a removed Gmail
+/// label, the one holding the other copy) is compared with the one stored
+/// when its copies were downloaded: a different one means the stored UID
+/// may now name another message, so the action is refused unsent. None
+/// stored means the mailbox's first download (or the one after a
+/// renumbering, whose reset dropped the older actions) is still running:
+/// the copy acted on was downloaded in it, under the UIDVALIDITY the server
+/// has now, so the action is sent.
 /// Returns whether the server applied or refused it; other errors mean the
 /// connection is unusable.
 async fn send<S: ImapStream>(
     core: &Core,
     action: &Action,
     session: &mut Session<S>,
-    selected: &mut Option<MailboxId>,
+    selected: &mut Option<(MailboxId, Option<u32>)>,
     server: Server,
 ) -> Result<Sent> {
     // The copy the command is sent for: the one acted on, except that Gmail
@@ -138,13 +153,26 @@ async fn send<S: ImapStream>(
             }
         }
     };
-    if *selected != Some(mailbox) {
-        let name = blocking(|| core.store().mailbox(mailbox))?.name;
-        *selected = None;
-        if let Some(reason) = refusal(session.select(&name).await.map(|_| ()))? {
-            return Ok(Sent::Rejected(reason));
+    let stored = blocking(|| core.store().mailbox(mailbox))?;
+    let server_validity = match *selected {
+        Some((open, validity)) if open == mailbox => validity,
+        Some(_) | None => {
+            *selected = None;
+            let validity = match session.select(&stored.name).await {
+                Ok(opened) => opened.uid_validity,
+                Err(async_imap::error::Error::No(reason) | async_imap::error::Error::Bad(reason)) => {
+                    return Ok(Sent::Rejected(reason))
+                }
+                // Everything else (network, protocol; the enum is
+                // non-exhaustive) leaves the connection unusable, as in `refusal`.
+                Err(e) => return Err(e.into()),
+            };
+            *selected = Some((mailbox, validity));
+            validity
         }
-        *selected = Some(mailbox);
+    };
+    if stored.uidvalidity.is_some_and(|downloaded_under| server_validity != Some(downloaded_under)) {
+        return Ok(Sent::Rejected(RENUMBERED.into()));
     }
     match action.kind {
         ActionKind::SetFlags { add, remove } => {

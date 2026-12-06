@@ -10,7 +10,7 @@ use mail_send::SmtpClientBuilder;
 use rimu_core::{Core, Draft};
 use rimu_model::Address;
 use rimu_store::{AccountId, OutboxState};
-use rimu_sync::{deliver_account, send_due, Credential, DeliveryReport, SendReport, SyncError};
+use rimu_sync::{deliver_account, send_due, Credential, DeliveryReport, SendReport};
 
 /// Open a core with one account.
 fn core() -> (tempfile::TempDir, Core, AccountId) {
@@ -133,10 +133,15 @@ async fn a_delivery_pass_contacts_no_server_when_nothing_is_due() {
     core.send(&draft(account, "anna@example.com", "Later"), Duration::from_secs(3600)).unwrap();
     assert_eq!(deliver_account(&core, &stored, &password).await.unwrap(), DeliveryReport::default());
 
-    // Due mail without an SMTP server is an error, and the message stays queued.
+    // Due mail without an SMTP server is reported, and the message stays queued with the reason.
     core.send(&draft(account, "anna@example.com", "Now"), Duration::ZERO).unwrap();
-    assert!(matches!(deliver_account(&core, &stored, &password).await, Err(SyncError::Smtp(_))));
-    assert_eq!(core.store().outbox(account).unwrap().len(), 2);
+    let report = deliver_account(&core, &stored, &password).await.unwrap();
+    let error = report.send_error.expect("the failure to send is reported");
+    assert!(error.contains("no SMTP server is configured"), "{error}");
+    let outbox = core.store().outbox(account).unwrap();
+    assert_eq!(outbox.len(), 2);
+    let now = outbox.iter().find(|item| item.subject == "Now").unwrap();
+    assert_eq!((now.state, now.attempts, now.last_error.as_deref()), (OutboxState::Queued, 1, Some(error.as_str())));
 }
 
 #[tokio::test(flavor = "multi_thread")]

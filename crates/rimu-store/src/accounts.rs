@@ -2,6 +2,7 @@
 
 use rusqlite::{params, OptionalExtension, Row};
 
+use crate::blobs::ContentHash;
 use crate::db::Store;
 use crate::error::{Result, StoreError};
 use crate::types::{
@@ -145,8 +146,11 @@ impl Store {
     /// returns the ids of the messages deleted with it, which the caller must
     /// also remove from the search indexes; their raw files are deleted here.
     /// Mailboxes, queued actions, outbox, drafts and the address book go with
-    /// the account row (foreign keys cascade). Returns
-    /// [`StoreError::NotFound`] if the account does not exist.
+    /// the account row (foreign keys cascade); the files of its outbox
+    /// entries and draft attachments are deleted after that, each unless a
+    /// message, outbox entry or draft attachment of another account still
+    /// uses the same bytes. Returns [`StoreError::NotFound`] if the account
+    /// does not exist.
     pub fn remove_account(&self, account: AccountId) -> Result<Vec<rimu_model::DocId>> {
         self.write(|tx| {
             let exists: bool =
@@ -165,10 +169,23 @@ impl Store {
         // Deleting the orphans (rather than letting the cascade take the
         // message rows) is what removes the raw files and reports the ids.
         let removed = self.purge_orphans()?;
-        self.write(|tx| {
+        // Read with the delete, so nothing queued in between is missed; the
+        // files can only be checked once the cascade has dropped these rows.
+        let hashes: Vec<Vec<u8>> = self.write(|tx| {
+            let mut stmt = tx.prepare(
+                "SELECT content_hash FROM outbox WHERE account_id = ?1
+                 UNION
+                 SELECT a.content_hash FROM draft_attachment a JOIN draft d ON d.id = a.draft_id
+                 WHERE d.account_id = ?1",
+            )?;
+            let hashes = stmt.query_map(params![account.0], |row| row.get(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
+            drop(stmt);
             tx.execute("DELETE FROM account WHERE id = ?1", params![account.0])?;
-            Ok(())
+            Ok(hashes)
         })?;
+        for hash in hashes {
+            self.remove_blob_if_unused(&ContentHash::from_slice(&hash)?)?;
+        }
         Ok(removed)
     }
 
@@ -302,12 +319,19 @@ impl Store {
 
     /// Forget every copy in a mailbox, for a UIDVALIDITY change.
     ///
-    /// Input: the mailbox. Its cursor is cleared and its copies are removed;
-    /// the messages themselves stay until [`Store::purge_orphans`]. Returns
-    /// the number of copies removed.
+    /// Input: the mailbox. Its cursor is cleared and its copies with a
+    /// server UID are removed; the messages themselves stay until
+    /// [`Store::purge_orphans`]. Queued actions on its old UIDs would hit
+    /// other messages after the renumbering, so they are dropped in the same
+    /// transaction, with their local change undone as for a refused action
+    /// (a placeholder they put elsewhere goes too). Local placeholders in the
+    /// mailbox (a queued move or label into it, sent mail waiting for its
+    /// server copy) carry no server UID and stay. Returns the number of
+    /// copies removed.
     pub fn reset_mailbox(&self, mailbox: MailboxId) -> Result<usize> {
         self.write(|tx| {
-            let removed = tx.execute("DELETE FROM mailbox_message WHERE mailbox_id = ?1", [mailbox.0])?;
+            crate::actions::drop_pending_actions_in(tx, mailbox)?;
+            let removed = tx.execute("DELETE FROM mailbox_message WHERE mailbox_id = ?1 AND uid > 0", [mailbox.0])?;
             tx.execute(
                 "UPDATE mailbox SET uidvalidity = NULL, uidnext = NULL, highestmodseq = NULL WHERE id = ?1",
                 [mailbox.0],

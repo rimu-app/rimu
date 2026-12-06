@@ -174,13 +174,19 @@ impl Drop for SearchInFlight<'_> {
 impl Core {
     /// Open the core's data directory, creating it as needed.
     ///
-    /// Input: the data directory. If the keyword index is new or was rebuilt
-    /// for a schema change, every message is queued for indexing again. The
-    /// tracker list in use is the stored download when it is newer than the
-    /// bundled one. Returns the core or the first error from the store or
-    /// the index.
+    /// Input: the data directory: the one Rimu owns (`…/Rimu`, or the one
+    /// given with `--data`), never a parent of it. It and its `store`
+    /// directory are created for their owner only and, on Unix, made so
+    /// when found open to other users ([`make_private`]). If the keyword
+    /// index is new or was rebuilt for a schema change, every message is
+    /// queued for indexing again. The tracker list in use is the stored
+    /// download when it is newer than the bundled one. Returns the core or
+    /// the first error from the store or the index.
     pub fn open(dir: &Path) -> Result<Self> {
+        rimu_store::create_private_dir(dir)?;
+        make_private(dir);
         let store = Store::open(&dir.join(STORE_DIR))?;
+        make_private(&dir.join(STORE_DIR));
         let index = SearchIndex::open(&dir.join(INDEX_DIR)).map_err(CoreError::Search)?;
         if index.is_fresh() {
             store.reset_indexed()?;
@@ -464,5 +470,52 @@ fn without_highlight(snippet: Vec<Fragment>) -> Vec<Fragment> {
         Vec::new()
     } else {
         vec![Fragment { text, hl: false }]
+    }
+}
+
+/// Make a directory of Rimu's own private to its owner, if it is not.
+///
+/// Input: the data directory or its `store` directory. A failure (a file
+/// system without Unix modes, a directory owned by another user) does not
+/// stop the core from opening: the mail stays usable, and the failure is
+/// logged. Returns nothing.
+fn make_private(dir: &Path) {
+    match rimu_store::restrict_to_owner(dir) {
+        Ok(true) => tracing::info!(dir = %dir.display(), "data directory made private to its owner"),
+        Ok(false) => {}
+        Err(e) => tracing::warn!(dir = %dir.display(), error = %e, "could not make the data directory private"),
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use std::os::unix::fs::PermissionsExt;
+
+    use super::*;
+
+    /// The permission bits of a directory.
+    fn mode(dir: &Path) -> u32 {
+        std::fs::metadata(dir).unwrap().permissions().mode() & 0o777
+    }
+
+    #[test]
+    fn a_new_data_directory_is_private() {
+        let parent = tempfile::tempdir().unwrap();
+        let dir = parent.path().join("Rimu");
+        Core::open(&dir).unwrap();
+        assert_eq!((mode(&dir), mode(&dir.join(STORE_DIR))), (0o700, 0o700));
+    }
+
+    #[test]
+    fn an_open_data_directory_is_made_private_and_its_parent_left_alone() {
+        let parent = tempfile::tempdir().unwrap();
+        let dir = parent.path().join("Rimu");
+        Core::open(&dir).unwrap();
+        for open in [&dir, &dir.join(STORE_DIR), &parent.path().to_path_buf()] {
+            std::fs::set_permissions(open, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        Core::open(&dir).unwrap();
+        assert_eq!((mode(&dir), mode(&dir.join(STORE_DIR))), (0o700, 0o700));
+        assert_eq!(mode(parent.path()), 0o755);
     }
 }

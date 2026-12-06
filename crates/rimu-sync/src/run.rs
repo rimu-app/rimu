@@ -2,13 +2,14 @@
 //! "deliver" pass that sends mail and applies queued actions without syncing.
 
 use std::collections::HashMap;
+use std::future::Future;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use rimu_core::Core;
 use rimu_store::{Account, AccountId};
 
 use crate::actions::{flush_actions, FlushReport};
-use crate::connect::{connect_tls, login_with, ImapServer};
+use crate::connect::{connect_tls, login_with, ImapServer, ImapStream};
 use crate::credential::{with_credential, Credential, CredentialSource};
 use crate::error::{Result, SyncError};
 use crate::smtp::{connect_smtp_with, send_due, SendReport, SmtpServer};
@@ -21,15 +22,22 @@ pub struct RunReport {
     pub sent: SendReport,
     /// IMAP results.
     pub sync: SyncReport,
+    /// Why the due mail could not be sent, when sending failed as a whole
+    /// (no SMTP server configured, no connection, login refused, the
+    /// connection broke); the mail stays queued and the IMAP part ran anyway.
+    pub send_error: Option<String>,
 }
 
 /// What a delivery pass did: see [`deliver_account`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct DeliveryReport {
     /// Outbox results.
     pub sent: SendReport,
     /// Queued actions applied on the server or refused by it.
     pub actions: FlushReport,
+    /// Why the due mail could not be sent, as in [`RunReport::send_error`];
+    /// the queued actions were applied anyway.
+    pub send_error: Option<String>,
 }
 
 /// One lock per account for sending, so a round and a delivery pass that
@@ -45,8 +53,11 @@ fn send_lock(account: AccountId) -> Arc<tokio::sync::Mutex<()>> {
 /// Inputs: the core, the account and its credential. Holds the account's
 /// send lock and reads the outbox only after taking it, so concurrent
 /// callers send each message once. Connects only when something is due.
-/// Returns the counts, or an error when mail is waiting and no SMTP server
-/// is configured or the connection fails.
+/// When no SMTP server is configured or the connection or login fails,
+/// every due message stays queued with the failure recorded on it (its
+/// attempt count, time and error, as the outbox shows them); it is tried
+/// again on the next round or delivery pass, not at once. Returns the
+/// counts, or that error.
 async fn send_outgoing(core: &Core, account: &Account, credential: &Credential) -> Result<SendReport> {
     let lock = send_lock(account.id);
     let _sending = lock.lock().await;
@@ -54,16 +65,71 @@ async fn send_outgoing(core: &Core, account: &Account, credential: &Credential) 
     if due.is_empty() {
         return Ok(SendReport::default());
     }
-    let (host, port) = account
-        .smtp
-        .clone()
-        .ok_or_else(|| SyncError::Smtp("mail is waiting but no SMTP server is configured".into()))?;
-    let server = SmtpServer { host, port };
-    let mut client = connect_smtp_with(&server, account.login_name(), credential).await?;
+    let connecting = async {
+        let (host, port) = account
+            .smtp
+            .clone()
+            .ok_or_else(|| SyncError::Smtp("mail is waiting but no SMTP server is configured".into()))?;
+        let server = SmtpServer { host, port };
+        let client = connect_smtp_with(&server, account.login_name(), credential).await?;
+        Ok::<_, SyncError>((server, client))
+    };
+    let (server, mut client) = match connecting.await {
+        Ok(connected) => connected,
+        Err(e) => {
+            let reason = e.to_string();
+            for item in &due {
+                tokio::task::block_in_place(|| core.store().fail_outgoing(item.id, &reason, false))?;
+            }
+            return Err(e);
+        }
+    };
     let report = send_due(core, account.id, &mut client, !server.saves_sent_mail(), unix_now()).await?;
     // A failed QUIT loses nothing: the messages are already accepted.
     let _ = client.quit().await;
     Ok(report)
+}
+
+/// Send an account's due mail, keeping a failure to send as data.
+///
+/// Inputs: the core, the account and its credential source. An OAuth
+/// access token the SMTP server refuses is replaced and sending tried once
+/// more ([`with_credential`]). A failure of the server or the connection
+/// (no SMTP server configured, no connection, login refused, a broken
+/// conversation) is logged and returned as its text next to empty counts,
+/// so the IMAP part of the caller still runs. Returns the counts and that
+/// text, or an error only when the local store fails.
+async fn send_reporting(
+    core: &Core,
+    account: &Account,
+    credentials: &dyn CredentialSource,
+) -> Result<(SendReport, Option<String>)> {
+    let sending =
+        with_credential(credentials, |credential| async move { send_outgoing(core, account, &credential).await });
+    match sending.await {
+        Ok(report) => Ok((report, None)),
+        Err(e @ SyncError::Core(_)) => Err(e),
+        Err(
+            e @ (SyncError::Io(_)
+            | SyncError::Tls(_)
+            | SyncError::Login(_)
+            | SyncError::Imap(_)
+            | SyncError::Timeout { .. }
+            | SyncError::Smtp(_)
+            | SyncError::Protocol(_)),
+        ) => {
+            tracing::warn!(account = account.id.0, error = %e, "could not send; the mail stays queued");
+            Ok((SendReport::default(), Some(e.to_string())))
+        }
+    }
+}
+
+/// Open a TLS connection to an IMAP server: how rounds and delivery passes
+/// reach the server outside tests.
+///
+/// Input: the server address. Returns the stream, as [`connect_tls`].
+async fn connect_imap(server: ImapServer) -> Result<tokio_rustls::client::TlsStream<tokio::net::TcpStream>> {
+    connect_tls(&server).await
 }
 
 /// Send an account's due mail and apply its due actions on the server,
@@ -72,43 +138,78 @@ async fn send_outgoing(core: &Core, account: &Account, credential: &Credential) 
 /// This is what keeps sending and archiving prompt while a long sync round
 /// is running: a round sends and applies actions only when it starts. Mail
 /// goes first. IMAP is contacted only when actions are due. Inputs: the
-/// core, the account and its credential source. Returns what was done; an
-/// error from sending still lets nothing else be lost (everything stays
-/// queued). An OAuth access token a server refuses is replaced and the round
-/// run once more ([`with_credential`]).
+/// core, the account and its credential source. Returns what was done. A
+/// failure to send does not stop the actions: it is in
+/// [`DeliveryReport::send_error`] and the mail stays queued. An OAuth access
+/// token a server refuses is replaced and that part run once more
+/// ([`with_credential`]).
 pub async fn deliver_account(
     core: &Core,
     account: &Account,
     credentials: &dyn CredentialSource,
 ) -> Result<DeliveryReport> {
-    with_credential(credentials, |credential| async move { deliver_once(core, account, &credential).await }).await
+    deliver_over(core, account, credentials, &connect_imap).await
 }
 
-/// One attempt of [`deliver_account`] with a given credential.
+/// [`deliver_account`] with the way to reach the IMAP server passed in.
 ///
-/// Inputs: the core, the account and the credential. Returns what was done.
-async fn deliver_once(core: &Core, account: &Account, credential: &Credential) -> Result<DeliveryReport> {
-    let mut report = DeliveryReport::default();
-    report.sent = send_outgoing(core, account, credential).await?;
+/// Inputs: as [`deliver_account`], plus the function that opens a stream to
+/// the IMAP server (tests use plain TCP). Returns what was done.
+async fn deliver_over<S, C, F>(
+    core: &Core,
+    account: &Account,
+    credentials: &dyn CredentialSource,
+    connect: &C,
+) -> Result<DeliveryReport>
+where
+    S: ImapStream,
+    C: Fn(ImapServer) -> F,
+    F: Future<Output = Result<S>>,
+{
+    let (sent, send_error) = send_reporting(core, account, credentials).await?;
     let due = tokio::task::block_in_place(|| core.store().due_actions(account.id, unix_now()))?;
-    if !due.is_empty() {
-        let (host, port) =
-            account.imap.clone().ok_or_else(|| SyncError::Protocol("no IMAP server configured".into()))?;
-        let stream = connect_tls(&ImapServer { host, port }).await?;
-        let mut session = login_with(stream, account.login_name(), credential).await?;
-        report.actions = flush_actions(core, account.id, &mut session, unix_now()).await?;
-        // A failed LOGOUT loses nothing: the actions are already applied.
-        let _ = session.logout().await;
-    }
-    Ok(report)
+    let actions = if due.is_empty() {
+        FlushReport::default()
+    } else {
+        with_credential(credentials, |credential| async move { flush_once(core, account, &credential, connect).await })
+            .await?
+    };
+    Ok(DeliveryReport { sent, actions, send_error })
+}
+
+/// One attempt at applying an account's due actions with a given credential.
+///
+/// Inputs: the core, the account, the credential and the function that
+/// opens a stream to the IMAP server. Returns what the flush did, or an
+/// error when no IMAP server is configured or the connection fails.
+async fn flush_once<S, C, F>(
+    core: &Core,
+    account: &Account,
+    credential: &Credential,
+    connect: &C,
+) -> Result<FlushReport>
+where
+    S: ImapStream,
+    C: Fn(ImapServer) -> F,
+    F: Future<Output = Result<S>>,
+{
+    let (host, port) = account.imap.clone().ok_or_else(|| SyncError::Protocol("no IMAP server configured".into()))?;
+    let stream = connect(ImapServer { host, port }).await?;
+    let mut session = login_with(stream, account.login_name(), credential).await?;
+    let flushed = flush_actions(core, account.id, &mut session, unix_now()).await?;
+    // A failed LOGOUT loses nothing: the actions are already applied.
+    let _ = session.logout().await;
+    Ok(flushed)
 }
 
 /// Send an account's due mail, then sync it over a fresh IMAP connection.
 ///
 /// Inputs: the core, the account (with its servers configured) and its
 /// password. Outgoing mail goes first, because it is what the user is waiting
-/// for. Indexing is left to the caller. Returns the combined report, or an
-/// error when a server is missing or a connection fails.
+/// for; a failure to send does not stop the sync (it is in
+/// [`RunReport::send_error`] and the mail stays queued). Indexing is left to
+/// the caller. Returns the combined report, or an error when the IMAP
+/// server is missing or its connection fails.
 pub async fn run_account(core: &Core, account: &Account, password: &str) -> Result<RunReport> {
     run_account_with(core, account, &Credential::Password(password.to_string()), &|_| {}).await
 }
@@ -119,34 +220,178 @@ pub async fn run_account(core: &Core, account: &Account, password: &str) -> Resu
 /// password (so an OAuth token can be refreshed first), plus a callback called after every batch
 /// of downloaded messages; see [`crate::sync_account_with`]. An OAuth access
 /// token a server refuses is replaced and the round run once more
-/// ([`with_credential`]).
+/// ([`with_credential`]), for sending and for syncing each.
 pub async fn run_account_with(
     core: &Core,
     account: &Account,
     credentials: &dyn CredentialSource,
     on_progress: &(dyn Fn(&SyncProgress) + Send + Sync),
 ) -> Result<RunReport> {
-    with_credential(credentials, |credential| async move { run_once(core, account, &credential, on_progress).await })
-        .await
+    run_over(core, account, credentials, on_progress, &connect_imap).await
 }
 
-/// One attempt of [`run_account_with`] with a given credential.
+/// [`run_account_with`] with the way to reach the IMAP server passed in.
 ///
-/// Inputs: the core, the account, the credential and the progress callback.
-/// Returns the combined report.
-async fn run_once(
+/// Inputs: as [`run_account_with`], plus the function that opens a stream
+/// to the IMAP server (tests use plain TCP). Returns the combined report.
+async fn run_over<S, C, F>(
+    core: &Core,
+    account: &Account,
+    credentials: &dyn CredentialSource,
+    on_progress: &(dyn Fn(&SyncProgress) + Send + Sync),
+    connect: &C,
+) -> Result<RunReport>
+where
+    S: ImapStream,
+    C: Fn(ImapServer) -> F,
+    F: Future<Output = Result<S>>,
+{
+    let (sent, send_error) = send_reporting(core, account, credentials).await?;
+    let sync = with_credential(credentials, |credential| async move {
+        sync_once(core, account, &credential, on_progress, connect).await
+    })
+    .await?;
+    Ok(RunReport { sent, sync, send_error })
+}
+
+/// One attempt at syncing an account with a given credential.
+///
+/// Inputs: the core, the account, the credential, the progress callback and
+/// the function that opens a stream to the IMAP server. Returns what the
+/// sync did, or an error when no IMAP server is configured or the
+/// connection fails.
+async fn sync_once<S, C, F>(
     core: &Core,
     account: &Account,
     credential: &Credential,
     on_progress: &(dyn Fn(&SyncProgress) + Send + Sync),
-) -> Result<RunReport> {
-    let mut report = RunReport::default();
-    report.sent = send_outgoing(core, account, credential).await?;
+    connect: &C,
+) -> Result<SyncReport>
+where
+    S: ImapStream,
+    C: Fn(ImapServer) -> F,
+    F: Future<Output = Result<S>>,
+{
     let (host, port) = account.imap.clone().ok_or_else(|| SyncError::Protocol("no IMAP server configured".into()))?;
-    let stream = connect_tls(&ImapServer { host, port }).await?;
+    let stream = connect(ImapServer { host, port }).await?;
     let mut session = login_with(stream, account.login_name(), credential).await?;
-    report.sync = sync_account_with(core, account.id, &mut session, on_progress).await?;
+    let report = sync_account_with(core, account.id, &mut session, on_progress).await?;
     // A failed LOGOUT loses nothing: the sync is already stored.
     let _ = session.logout().await;
     Ok(report)
+}
+
+/// The scripted IMAP server of the integration tests, for the tests below.
+#[cfg(test)]
+#[path = "../tests/fake_imap/mod.rs"]
+mod fake_imap;
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+    use std::time::Duration;
+
+    use rimu_core::Draft;
+    use rimu_model::Address;
+    use rimu_store::{Flags, OutboxState};
+
+    use super::fake_imap::{self, FakeMailbox, FakeMessage, Mailboxes};
+    use super::*;
+
+    /// Password the fake IMAP server accepts.
+    const PASSWORD: &str = "test-password";
+
+    /// A message as the fake server holds it.
+    fn message(id: &str, subject: &str) -> FakeMessage {
+        let raw = format!(
+            "Message-ID: <{id}>\r\nFrom: Anna <anna@example.com>\r\nSubject: {subject}\r\n\
+             Date: Mon, 16 Nov 2026 10:00:00 +0000\r\n\r\nHello.\r\n"
+        );
+        FakeMessage { flags: String::new(), raw: raw.into_bytes(), gmail_id: None }
+    }
+
+    /// Open a plain TCP connection: the fake server speaks no TLS.
+    ///
+    /// Input: the server address. Returns the stream.
+    async fn connect_plain(server: ImapServer) -> Result<tokio::net::TcpStream> {
+        Ok(tokio::net::TcpStream::connect((server.host.as_str(), server.port)).await?)
+    }
+
+    /// A local port nothing listens on, so SMTP connections to it are refused.
+    async fn refusing_port() -> u16 {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        listener.local_addr().unwrap().port()
+    }
+
+    /// A core whose account has the fake IMAP server (inbox: "First") and an
+    /// SMTP server that refuses connections, after one round has downloaded
+    /// the inbox. Then a second message arrives, "First" is marked read
+    /// locally and a message is queued to be sent.
+    async fn queued_with_broken_smtp() -> (tempfile::TempDir, Core, Account, Mailboxes) {
+        let mut inbox = FakeMailbox { uidvalidity: 1, ..Default::default() };
+        inbox.messages.insert(1, message("1@x", "First"));
+        let state: Mailboxes = Arc::new(Mutex::new(BTreeMap::from([("INBOX".to_string(), inbox)])));
+        let imap = fake_imap::start(state.clone(), PASSWORD).await;
+        let dir = tempfile::tempdir().unwrap();
+        let core = Core::open(dir.path()).unwrap();
+        let id = core.store().add_account("me@example.com", "Me").unwrap();
+        core.store().set_imap_server(id, "127.0.0.1", imap.port()).unwrap();
+        core.store().set_smtp_server(id, "127.0.0.1", refusing_port().await).unwrap();
+        let account = core.store().account(id).unwrap();
+        let password = Credential::Password(PASSWORD.into());
+        run_over(&core, &account, &password, &|_| {}, &connect_plain).await.unwrap();
+
+        state.lock().unwrap().get_mut("INBOX").unwrap().messages.insert(2, message("2@x", "Second"));
+        let inbox = core.store().mailboxes(id).unwrap()[0].id;
+        let first = core.store().list_mailbox(inbox, 0, 10).unwrap()[0].doc_id;
+        core.store().enqueue_set_flags(inbox, first, Flags::SEEN, Flags::default(), 0, 0).unwrap();
+        let draft = Draft {
+            account: id,
+            from: None,
+            to: vec![Address { name: None, email: Some("anna@example.com".into()) }],
+            cc: Vec::new(),
+            bcc: Vec::new(),
+            subject: "Waiting".into(),
+            markdown: "Hello.".into(),
+            in_reply_to: None,
+            forward_of: None,
+            quoted: None,
+            attachments: Vec::new(),
+        };
+        core.send(&draft, Duration::ZERO).unwrap();
+        (dir, core, account, state)
+    }
+
+    /// Check that the queued message is still waiting with the SMTP failure on it.
+    fn assert_still_queued_with_the_error(core: &Core, account: &Account) {
+        let outbox = core.store().outbox(account.id).unwrap();
+        assert_eq!(outbox.len(), 1);
+        assert_eq!((outbox[0].state, outbox[0].attempts), (OutboxState::Queued, 1));
+        assert!(outbox[0].last_error.as_deref().is_some_and(|e| e.contains("SMTP")), "{:?}", outbox[0].last_error);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_round_syncs_and_applies_actions_although_sending_fails() {
+        let (_dir, core, account, state) = queued_with_broken_smtp().await;
+        let password = Credential::Password(PASSWORD.into());
+        let report = run_over(&core, &account, &password, &|_| {}, &connect_plain).await.unwrap();
+
+        assert!(report.send_error.as_deref().is_some_and(|e| e.contains("SMTP")), "{report:?}");
+        assert_eq!(report.sent, SendReport::default());
+        assert_eq!((report.sync.downloaded, report.sync.actions_applied), (1, 1), "{report:?}");
+        assert_eq!(state.lock().unwrap()["INBOX"].messages[&1].flags, "\\Seen");
+        assert_still_queued_with_the_error(&core, &account);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_delivery_pass_applies_actions_although_sending_fails() {
+        let (_dir, core, account, state) = queued_with_broken_smtp().await;
+        let password = Credential::Password(PASSWORD.into());
+        let report = deliver_over(&core, &account, &password, &connect_plain).await.unwrap();
+
+        assert!(report.send_error.as_deref().is_some_and(|e| e.contains("SMTP")), "{report:?}");
+        assert_eq!(report.actions, FlushReport { applied: 1, rejected: 0 });
+        assert_eq!(state.lock().unwrap()["INBOX"].messages[&1].flags, "\\Seen");
+        assert_still_queued_with_the_error(&core, &account);
+    }
 }

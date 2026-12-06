@@ -70,6 +70,10 @@ public enum ActivityEvents {
                         .error, "Couldn't send \(ActivityFormat.messages(UInt64(summary.sendFailures), locale: locale))",
                         detail: detail))
             }
+            if let sendError = summary.sendError {
+                entries.append(
+                    make(.error, "Couldn't send", detail: sendDetail(sendError, servers: servers)))
+            }
             let new: String = ActivityFormat.count(UInt64(summary.newMessages), locale: locale)
             entries.append(make(.done, "Synced", result: "\(new) new · \(ActivityFormat.duration(duration))"))
             if summary.indexed > 0 {
@@ -127,6 +131,12 @@ public enum ActivityEvents {
                         text: "Couldn't send \(ActivityFormat.messages(UInt64(summary.sendFailures), locale: locale))",
                         result: nil, detail: detail))
             }
+            if let sendError = summary.sendError {
+                entries.append(
+                    ActivityEntry(
+                        time: now, accountID: accountID, accountName: accountName, status: .error,
+                        text: "Couldn't send", result: nil, detail: sendDetail(sendError, servers: servers)))
+            }
             return entries
         case .failed(let failure, let message):
             return syncRound(
@@ -136,13 +146,26 @@ public enum ActivityEvents {
     }
 
     /// Whether a successful round changed nothing: no mail in or out, no
-    /// queued action replayed or refused, nothing indexed.
+    /// queued action replayed or refused, nothing indexed, and no failure
+    /// to reach the outgoing server.
     ///
     /// - Parameter summary: The round's summary.
-    /// - Returns: `true` when every count is zero.
+    /// - Returns: `true` when every count is zero and sending did not fail.
     public static func isQuiet(_ summary: SyncSummary) -> Bool {
         summary.sent == 0 && summary.sendFailures == 0 && summary.newMessages == 0 && summary.actionsApplied == 0
-            && summary.actionsRejected == 0 && summary.indexed == 0
+            && summary.actionsRejected == 0 && summary.indexed == 0 && summary.sendError == nil
+    }
+
+    /// The details of a round's failure to send: the waiting mail could not
+    /// be handed over at all (no outgoing server, no connection, sign-in
+    /// refused), while the rest of the round went on.
+    ///
+    /// - Parameters:
+    ///   - message: The core's error text.
+    ///   - servers: The account's configured servers, if known.
+    /// - Returns: The detail, from the SMTP host when known.
+    static func sendDetail(_ message: String, servers: ServerInfo?) -> ActivityErrorDetail {
+        ActivityErrorDetail(host: servers.flatMap { host($0.smtpHost) }, message: message, fixable: false)
     }
 
     /// The text of a failure: "Couldn't reach <host>" for an unreachable

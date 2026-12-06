@@ -450,6 +450,29 @@ fn load_action(tx: &Transaction<'_>, id: ActionId) -> Result<Option<(Action, u32
     }
 }
 
+/// Drop the queued actions on copies in a mailbox, undoing their local change.
+///
+/// Inputs: the transaction and the mailbox. Used when the server renumbered
+/// the mailbox (a new UIDVALIDITY): the stored UIDs of these actions now
+/// name other messages, so they must never be sent. Each is reverted as a
+/// refused action is ([`revert`]); the copies this puts back in the mailbox
+/// carry old UIDs and are for the caller to remove. Returns the number of
+/// actions dropped.
+pub(crate) fn drop_pending_actions_in(tx: &Transaction<'_>, mailbox: MailboxId) -> Result<usize> {
+    let ids: Vec<i64> = {
+        let mut stmt =
+            tx.prepare_cached("SELECT id FROM action WHERE mailbox_id = ?1 AND state = 'pending' ORDER BY id DESC")?;
+        let rows = stmt.query_map([mailbox.0], |row| row.get(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        rows
+    };
+    for id in &ids {
+        if let Some((action, prev_flags)) = load_action(tx, ActionId(*id))? {
+            revert(tx, &action, prev_flags)?;
+        }
+    }
+    Ok(ids.len())
+}
+
 /// Put the local rows back to their state before an action and delete it.
 ///
 /// Inputs: the transaction, the action and the copy's flags before it.

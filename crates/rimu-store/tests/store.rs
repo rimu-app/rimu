@@ -1,7 +1,10 @@
 //! Integration tests for [`rimu_store::Store`].
 
 use rimu_model::{Address, ParsedAttachment, ParsedMessage};
-use rimu_store::{Flags, Location, MailboxId, MailboxRole, Scope, Store, StoreError, SyncCursor};
+use rimu_store::{
+    DraftAttachment, DraftContent, Flags, Location, MailboxId, MailboxRole, NewOutgoing, Scope, Store, StoreError,
+    SyncCursor,
+};
 
 /// Build a parsed message with the given ids, subject and date.
 fn parsed(message_id: &str, references: &[&str], subject: &str, date: i64) -> ParsedMessage {
@@ -453,4 +456,76 @@ fn an_account_sends_from_its_address_and_its_aliases() {
     store.set_default_sender(account, "alias@example.com").unwrap();
     store.set_default_sender(account, "me@example.com").unwrap();
     assert!(emails(&store)[0].2);
+}
+
+/// Count regular files under `dir`, recursively.
+fn files_under(dir: &std::path::Path) -> usize {
+    std::fs::read_dir(dir).map_or(0, |entries| {
+        entries.map(|e| e.unwrap().path()).map(|p| if p.is_dir() { files_under(&p) } else { 1 }).sum()
+    })
+}
+
+#[test]
+fn removing_an_account_deletes_its_outgoing_and_draft_files_but_keeps_shared_ones() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path()).unwrap();
+    let blobs = dir.path().join("messages");
+    let me = store.add_account("me@example.com", "Me").unwrap();
+    let other = store.add_account("other@example.com", "Other").unwrap();
+    let rcpt = vec!["anna@example.com".to_string()];
+    let outgoing = |account, raw| NewOutgoing {
+        account,
+        raw,
+        mail_from: "me@example.com",
+        rcpt_to: &rcpt,
+        subject: "Hi",
+        thread_anchor: None,
+        preview: "",
+    };
+    store.enqueue_outgoing(&outgoing(me, b"queued mail"), 0, 0).unwrap();
+    // A synced message with the same bytes as the queued one (its copy in Sent) shares the file.
+    let sent = store.upsert_mailbox(me, "Sent", Some(MailboxRole::Sent)).unwrap();
+    store.ingest(&at(sent, 1), b"queued mail", &parsed("q@x", &[], "Hi", 100)).unwrap();
+    let draft = DraftContent {
+        account: me,
+        from: None,
+        to: vec!["anna@example.com".into()],
+        cc: Vec::new(),
+        bcc: Vec::new(),
+        subject: "Plans".into(),
+        markdown: "See the file.".into(),
+        in_reply_to: None,
+        quoted: None,
+        attachments: vec![DraftAttachment {
+            filename: "plan.pdf".into(),
+            mime: "application/pdf".into(),
+            inline_cid: None,
+            data: vec![1, 2, 3],
+        }],
+    };
+    store.save_draft(None, &draft, 100).unwrap();
+    // The same bytes queued by both accounts are one file.
+    store.enqueue_outgoing(&outgoing(me, b"shared mail"), 0, 0).unwrap();
+    let kept = store.enqueue_outgoing(&outgoing(other, b"shared mail"), 0, 0).unwrap();
+    assert_eq!(files_under(&blobs), 3);
+
+    store.remove_account(me).unwrap();
+    assert_eq!(files_under(&blobs), 1, "only the file the other account still uses is left");
+    assert_eq!(store.outgoing_raw(kept).unwrap(), b"shared mail");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_new_store_directory_is_private_and_an_open_one_can_be_made_so() {
+    use std::os::unix::fs::PermissionsExt;
+    let mode = |dir: &std::path::Path| std::fs::metadata(dir).unwrap().permissions().mode() & 0o777;
+    let parent = tempfile::tempdir().unwrap();
+    let dir = parent.path().join("store");
+    Store::open(&dir).unwrap();
+    assert_eq!(mode(&dir), 0o700);
+
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(rimu_store::restrict_to_owner(&dir).unwrap());
+    assert_eq!(mode(&dir), 0o700);
+    assert!(!rimu_store::restrict_to_owner(&dir).unwrap(), "already private");
 }

@@ -862,7 +862,7 @@ pub enum CoreEvent {
 }
 
 /// What one delivery pass did: see [`crate::Rimu::deliver`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct DeliverySummary {
     /// Messages sent from the outbox.
     pub sent: u32,
@@ -872,6 +872,11 @@ pub struct DeliverySummary {
     pub actions_applied: u32,
     /// Queued actions the server refused (rolled back locally).
     pub actions_rejected: u32,
+    /// Why the due mail could not be sent at all (no SMTP server set, no
+    /// connection, sign-in refused), or `None`. The mail stays queued with
+    /// this error on it, and the actions were applied anyway.
+    #[uniffi(default = None)]
+    pub send_error: Option<String>,
 }
 
 /// The order of search results.
@@ -937,4 +942,9 @@ pub struct SyncSummary {
     /// the server during the round.
     #[uniffi(default = [])]
     pub rules: Vec<RuleRun>,
+    /// Why the due mail could not be sent at all (no SMTP server set, no
+    /// connection, sign-in refused), or `None`. The mail stays queued with
+    /// this error on it, and the rest of the round ran anyway.
+    #[uniffi(default = None)]
+    pub send_error: Option<String>,
 }
