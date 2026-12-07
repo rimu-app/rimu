@@ -12,6 +12,8 @@ final class FakeMailService: MailService, @unchecked Sendable {
     private let lock: NSLock = NSLock()
     /// The mail rules (see `FakeMailService+Rules.swift`).
     let ruleStore: FakeRuleStore = FakeRuleStore()
+    /// The saved searches (see `FakeMailService+SavedSearches.swift`).
+    let savedSearchStore: FakeSavedSearchStore = FakeSavedSearchStore()
 
     /// The accounts.
     private var accountList: [AccountInfo] = []

@@ -79,6 +79,8 @@ public enum MailCommand: CaseIterable, Equatable, Sendable {
     /// Open the selected conversation in a window of its own (`Cmd+O` with
     /// the Apple Mail and Outlook keys; a double-click everywhere).
     case openInNewWindow
+    /// Save the search on screen under a name, in the sidebar (`Cmd+S`).
+    case saveSearch
 
     /// The shortcut as shown to the user with the Gmail keys (see `shortcutLabel(in:)`).
     public var shortcutLabel: String {
@@ -117,6 +119,7 @@ public enum MailCommand: CaseIterable, Equatable, Sendable {
         case .label: return "L"
         case .print: return "⌘P"
         case .printConversation: return "⌥⌘P"
+        case .saveSearch: return "⌘S"
         case .toggleRead, .openInNewWindow: return ""
         }
     }
@@ -155,7 +158,7 @@ public enum MailCommand: CaseIterable, Equatable, Sendable {
             .compose, .reply, .replyAll, .forward, .nextInThread, .previousInThread, .lastInThread, .firstInThread,
             .openCommandPalette, .addAccount, .openInNewTab, .openConversation, .goToInbox, .showActivity,
             .toggleSelection, .extendSelectionDown, .extendSelectionUp, .move, .label, .print, .printConversation,
-            .toggleRead, .openInNewWindow:
+            .toggleRead, .openInNewWindow, .saveSearch:
             return ""
         }
     }

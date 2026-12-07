@@ -68,7 +68,7 @@ extension AppModel {
             return true
         case .next, .previous, .focusSearch, .clearSearch, .openCommandPalette, .openInNewTab, .openInNewWindow, .closeTab,
             .openConversation, .goToInbox, .toggleSelection, .extendSelectionDown, .extendSelectionUp, .selectAll,
-            .move, .label:
+            .move, .label, .saveSearch:
             return false
         }
     }

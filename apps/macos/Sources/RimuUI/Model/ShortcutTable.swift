@@ -110,6 +110,7 @@ public enum ShortcutTable {
                 chordRow("Receive mail", [.sync], preset),
                 chordRow("Search", [.focusSearch], preset),
                 ShortcutRow(label: "From search to results", keys: ["↓"], checks: [.leaveSearch]),
+                chordRow("Save search", [.saveSearch], preset),
                 chordRow("Command palette", [.openCommandPalette], preset),
             ]),
             ShortcutGroup(title: "Act", rows: [
@@ -169,6 +170,7 @@ public enum ShortcutTable {
             ShortcutRow(label: "Receive mail", keys: ["⌘R"], checks: [.menu(.sync, "r")]),
             ShortcutRow(label: "Search", keys: ["/"], checks: [.plain(characters: "/", command: .focusSearch)]),
             ShortcutRow(label: "From search to results", keys: ["↓"], checks: [.leaveSearch]),
+            ShortcutRow(label: "Save search", keys: ["⌘S"], checks: [.menu(.saveSearch, "s")]),
             ShortcutRow(label: "Command palette", keys: ["⌘K"], checks: [.menu(.openCommandPalette, "k")]),
         ]),
         ShortcutGroup(title: "Act", rows: [

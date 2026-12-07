@@ -8,6 +8,7 @@ mod account_work;
 mod error;
 mod logos;
 mod rules;
+mod saved_searches;
 mod search_model;
 mod system_search;
 mod trackers;
@@ -37,6 +38,7 @@ pub use rules::{
     rule_field_tests, RuleActionInfo, RuleActionKind, RuleConditionInfo, RuleDraftInfo, RuleError, RuleField, RuleInfo,
     RuleMatchMode, RuleProblem, RuleRun, RuleSkipReason, RuleTest,
 };
+pub use saved_searches::SavedSearchInfo;
 pub use system_search::SystemSearchMessage;
 pub use trackers::{
     clean_link, BlockedTracker, CleanedLink, TrackerListFailure, TrackerListInfo, TrackerListRefresh, TrackerListSource,

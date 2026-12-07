@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import RimuCore
 
 /// An action the user can still take back.
 public struct UndoOffer: Equatable, Sendable {
@@ -38,6 +39,8 @@ public struct UndoOffer: Equatable, Sendable {
         /// A mail rule was removed (Settings › Rules); undone by saving it
         /// again with the same content at the same place.
         case ruleRemoved(RemovedRule)
+        /// A saved search was removed from the sidebar; undo puts it back in its place.
+        case savedSearchRemoved(SavedSearchInfo)
     }
 
     /// Distinguishes offers that look alike, so an old timer never hides a new offer.
@@ -67,7 +70,8 @@ public struct UndoOffer: Equatable, Sendable {
         switch kind {
         case .send:
             return true
-        case .move, .flag, .remoteSender, .senderAddress, .outgoingCancelled, .draftDiscarded, .themeRemoved, .ruleRemoved:
+        case .move, .flag, .remoteSender, .senderAddress, .outgoingCancelled, .draftDiscarded, .themeRemoved, .ruleRemoved,
+            .savedSearchRemoved:
             return false
         }
     }
@@ -77,7 +81,8 @@ public struct UndoOffer: Equatable, Sendable {
         switch kind {
         case .move(_, let messageID), .flag(_, let messageID):
             return messageID
-        case .send, .remoteSender, .senderAddress, .outgoingCancelled, .draftDiscarded, .themeRemoved, .ruleRemoved:
+        case .send, .remoteSender, .senderAddress, .outgoingCancelled, .draftDiscarded, .themeRemoved, .ruleRemoved,
+            .savedSearchRemoved:
             return nil
         }
     }
@@ -307,7 +312,8 @@ public final class UndoModel {
                     dismiss()
                 }
                 return draftID
-            case .send, .move, .flag, .remoteSender, .senderAddress, .outgoingCancelled, .draftDiscarded, .themeRemoved, .ruleRemoved:
+            case .send, .move, .flag, .remoteSender, .senderAddress, .outgoingCancelled, .draftDiscarded, .themeRemoved, .ruleRemoved,
+            .savedSearchRemoved:
                 continue
             }
         }

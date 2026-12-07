@@ -23,6 +23,7 @@ mod query;
 mod remote_senders;
 mod rule_queue;
 mod rules;
+mod saved_searches;
 mod schema;
 mod sender_logos;
 mod senders;
@@ -47,6 +48,7 @@ pub use rules::{
     MatchMode, Rule, RuleAction, RuleActionKind, RuleCondition, RuleDraft, RuleError, RuleField, RuleId, RuleProblem,
     RuleTest,
 };
+pub use saved_searches::{SavedSearch, SavedSearchId, SavedSearchSort};
 pub use sender_logos::{CachedLogo, LogoSource};
 pub use senders::SenderAddress;
 pub use tracker_list::{CachedTrackerList, TrackerListCheck};

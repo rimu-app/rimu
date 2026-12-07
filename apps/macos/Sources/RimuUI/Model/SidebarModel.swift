@@ -65,7 +65,8 @@ public enum SidebarSelection: Hashable, Sendable {
 ///
 /// Mirrors the Figma "Sidebar": a Mailboxes group (unified across accounts),
 /// then an Accounts section where each account expands to its mailboxes and
-/// its folders or labels (Saved searches in Figma, not built yet).
+/// its folders or labels. The Saved searches section under them is
+/// `SavedSearchesModel`'s.
 @MainActor
 @Observable
 public final class SidebarModel {

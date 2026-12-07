@@ -124,10 +124,13 @@ struct RowMenuView: View {
 }
 
 /// The 2 pt accent ring on the row the open menu is for (Figma "Menu target
-/// ring"): inside the row's bounds, with the row's radius 8.
+/// ring"): inside the row's bounds, with the row's radius (8 in the list, 6
+/// in the sidebar).
 struct RowMenuRing: ViewModifier {
     /// Whether the ring shows.
     let isShown: Bool
+    /// The row's corner radius.
+    var cornerRadius: CGFloat = 8
 
     /// The row, ringed while its menu is open.
     ///
@@ -136,7 +139,7 @@ struct RowMenuRing: ViewModifier {
     func body(content: Content) -> some View {
         content.overlay {
             if isShown {
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                     .strokeBorder(Palette.accent, lineWidth: 2)
                     .allowsHitTesting(false)
             }

@@ -184,9 +184,12 @@ extension View {
     ///   - subject: The row.
     ///   - clicks: The list's right-click finder.
     ///   - ringed: Whether the open menu is for this row.
+    ///   - cornerRadius: The row's corner radius (8 in the list, 6 in the sidebar).
     /// - Returns: The row.
-    func rowMenu(_ subject: RowMenuSubject, clicks: RowRightClicks, ringed: Bool) -> some View {
+    func rowMenu(
+        _ subject: RowMenuSubject, clicks: RowRightClicks, ringed: Bool, cornerRadius: CGFloat = 8
+    ) -> some View {
         background(RowRightClickMarker(clicks: clicks, subject: subject))
-            .modifier(RowMenuRing(isShown: ringed))
+            .modifier(RowMenuRing(isShown: ringed, cornerRadius: cornerRadius))
     }
 }

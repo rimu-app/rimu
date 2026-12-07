@@ -77,7 +77,7 @@ extension AppModel {
             .selectAll, .move, .label, .print, .printConversation:
             return true
         case .focusSearch, .clearSearch, .undo, .sync, .compose, .openCommandPalette, .addAccount, .closeTab, .goToInbox,
-            .showActivity:
+            .showActivity, .saveSearch:
             return false
         }
     }

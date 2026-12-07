@@ -4,7 +4,8 @@ import SwiftUI
 /// the list and the reading pane under the toolbar, bg/window, padding
 /// 10/16, gap 6, a 1 pt border/subtle at the bottom. On the left the chips
 /// of the query (operators, then corrected words), a 1×16 border/subtle
-/// divider, the grey filters to add; the Sort chip pinned right. One line:
+/// divider, the grey filters to add; pinned right, "Save search" (while the
+/// search is not saved, Figma 414:47187) and the Sort chip. One line:
 /// grey chips drop from the end first, then the query chips scroll,
 /// clipped 10 before Sort (`FilterBarLayout`).
 struct SearchFilterBar: View {
@@ -12,7 +13,7 @@ struct SearchFilterBar: View {
     let model: AppModel
     /// The bar's width.
     @State private var barWidth: CGFloat = 0
-    /// The Sort chip's width.
+    /// The width of what is pinned right: the Sort chip, with "Save search" while it shows.
     @State private var sortWidth: CGFloat = 0
     /// Each chip's natural width, by chip id (measured off screen).
     @State private var chipWidths: [String: CGFloat] = [:]
@@ -42,9 +43,15 @@ struct SearchFilterBar: View {
                 }
                 Spacer(minLength: FilterBarLayout.sortGap)
             }
-            SortChip(model: model)
-                .fixedSize()
-                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { sortWidth = $0 }
+            // "Save search" and Sort stay pinned right; the chips make room for both.
+            HStack(spacing: FilterBarLayout.gap) {
+                if model.showsSaveSearch {
+                    SaveSearchLink(model: model)
+                }
+                SortChip(model: model)
+            }
+            .fixedSize()
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { sortWidth = $0 }
         }
         // Take the width offered, never the chips' natural width, so a narrow
         // window measures its real width (chips past it are clipped until the

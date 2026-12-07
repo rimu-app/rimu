@@ -94,6 +94,10 @@ public final class AppModel {
     public let remoteSenders: RemoteSendersModel
     /// The mail rules (Settings › Rules) and the open rule editor.
     public let rules: RulesModel
+    /// The saved searches in the sidebar and the name being typed for one.
+    public let savedSearches: SavedSearchesModel
+    /// Goes up when the sidebar has to be on screen (a search is being saved into it).
+    public internal(set) var sidebarRevealRequest: Int = 0
     /// The dock badge.
     @ObservationIgnored public let badge: BadgeController
     /// New-mail notifications.
@@ -264,6 +268,7 @@ public final class AppModel {
         self.spotlight = SpotlightCoordinator(service: service, index: environment.systemSearch, settings: general)
         self.remoteSenders = RemoteSendersModel(service: service)
         self.rules = RulesModel(service: service)
+        self.savedSearches = SavedSearchesModel(service: service)
         self.badge = BadgeController(dock: environment.dock)
         self.suggestionDebounce = suggestionDebounce
         self.autosaveDelay = autosaveDelay
@@ -311,6 +316,7 @@ public final class AppModel {
     /// Load the sidebar and the default selection (All inboxes).
     public func loadInitialState() async {
         await sidebar.load()
+        await savedSearches.load()
         if let selection = sidebar.defaultSelection {
             await select(selection)
         }
@@ -618,6 +624,8 @@ public final class AppModel {
             await printOpen(.message)
         case .printConversation:
             await printOpen(.conversation)
+        case .saveSearch:
+            beginSavingSearch()
         }
     }
 
@@ -632,7 +640,8 @@ public final class AppModel {
         case .next, .previous, .focusSearch, .clearSearch, .undo, .sync, .compose, .reply, .replyAll, .forward,
             .nextInThread, .previousInThread, .lastInThread, .firstInThread, .openCommandPalette, .addAccount,
             .openInNewTab, .openInNewWindow, .closeTab, .openConversation, .goToInbox, .showActivity, .toggleSelection,
-            .extendSelectionDown, .extendSelectionUp, .selectAll, .move, .label, .print, .printConversation:
+            .extendSelectionDown, .extendSelectionUp, .selectAll, .move, .label, .print, .printConversation,
+            .saveSearch:
             return false
         }
     }
@@ -712,6 +721,11 @@ public final class AppModel {
             return usesLabels(row) ? nil : "Gmail only"
         case .print, .printConversation:
             return printUnavailableReason
+        case .saveSearch:
+            if tabs.active != nil {
+                return Self.notInMailTab
+            }
+            return saveSearchUnavailableReason
         }
     }
 
@@ -1039,6 +1053,8 @@ public final class AppModel {
             restoreTheme(removed)
         case .ruleRemoved(let removed):
             await restoreRule(removed)
+        case .savedSearchRemoved(let removed):
+            await restoreSavedSearch(removed)
         }
     }
 

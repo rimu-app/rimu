@@ -110,6 +110,7 @@ final class RowMenuTests: XCTestCase {
             .markRead: ("Mark as Read", "⇧ I"), .markUnread: ("Mark as Unread", "⇧ U"), .star: ("Star", "S"),
             .unstar: ("Unstar", "S"), .archive: ("Archive", "E"), .trash: ("Move to Trash", "#"), .move: ("Move…", "V"),
             .label: ("Label…", "L"), .cancelSend: ("Cancel send", nil), .print: ("Print…", "⌘ P"),
+            .renameSavedSearch: ("Rename", nil), .removeSavedSearch: ("Remove", nil),
         ]
         for item in RowMenuItem.allCases {
             XCTAssertEqual(item.title, expected[item]?.0, "\(item)")

@@ -57,7 +57,7 @@ extension AppModel {
                 return
             }
             await printMessages([message], subjectOf: row, scope: .message, remoteAllowed: [])
-        case .selection, .outgoing:
+        case .selection, .outgoing, .savedSearch:
             return
         }
     }

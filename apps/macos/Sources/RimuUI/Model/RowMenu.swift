@@ -35,6 +35,10 @@ public enum RowMenuItem: CaseIterable, Equatable, Hashable, Sendable {
     case cancelSend
     /// Print the row's message.
     case print
+    /// Edit a saved search's name in the sidebar.
+    case renameSavedSearch
+    /// Remove a saved search from the sidebar.
+    case removeSavedSearch
 
     /// The item's text.
     public var title: String {
@@ -54,6 +58,8 @@ public enum RowMenuItem: CaseIterable, Equatable, Hashable, Sendable {
         case .label: return "Label…"
         case .cancelSend: return "Cancel send"
         case .print: return MailCommand.print.title
+        case .renameSavedSearch: return "Rename"
+        case .removeSavedSearch: return "Remove"
         }
     }
 
@@ -88,7 +94,7 @@ public enum RowMenuItem: CaseIterable, Equatable, Hashable, Sendable {
         case .move: label = MailCommand.move.shortcutLabel(in: preset)
         case .label: label = MailCommand.label.shortcutLabel(in: preset)
         case .print: return key
-        case .cancelSend: return nil
+        case .cancelSend, .renameSavedSearch, .removeSavedSearch: return nil
         }
         return label.isEmpty ? nil : label
     }
@@ -108,7 +114,7 @@ public enum RowMenuItem: CaseIterable, Equatable, Hashable, Sendable {
         case .move: return "V"
         case .label: return "L"
         case .print: return "⌘ P"
-        case .openInWindow, .cancelSend: return nil
+        case .openInWindow, .cancelSend, .renameSavedSearch, .removeSavedSearch: return nil
         }
     }
 }
@@ -129,6 +135,8 @@ public enum RowMenuSubject: Hashable, Sendable {
     case child(row: UInt64, message: UInt64)
     /// An Outbox row.
     case outgoing(Int64)
+    /// A saved search in the sidebar.
+    case savedSearch(Int64)
 }
 
 /// What the open menu acts on.
@@ -142,6 +150,8 @@ public enum RowMenuTarget: Equatable, Sendable {
     case selection([UInt64])
     /// A waiting message of the Outbox.
     case outgoing(Int64)
+    /// A saved search in the sidebar.
+    case savedSearch(Int64)
 }
 
 /// The open menu.
@@ -211,6 +221,11 @@ public enum RowMenu {
         ]
         return joined([flags, file])
     }
+
+    /// The lines for a saved search in the sidebar (Figma "Saved search, menu" 414:48060).
+    public static let savedSearch: [RowMenuEntry] = [
+        .item(.renameSavedSearch, enabled: true), .item(.removeSavedSearch, enabled: true),
+    ]
 
     /// The lines for a waiting Outbox message.
     public static let outgoing: [RowMenuEntry] = [.item(.cancelSend, enabled: true)]

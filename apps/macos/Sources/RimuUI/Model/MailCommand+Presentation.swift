@@ -53,6 +53,7 @@ extension MailCommand {
         case .printConversation: return "Print Conversation…"
         case .toggleRead: return "Mark as Read or Unread"
         case .openInNewWindow: return "Open in New Window"
+        case .saveSearch: return "Save Search"
         }
     }
 
@@ -65,7 +66,7 @@ extension MailCommand {
         case .trash: return .trash
         case .toggleStar: return .star
         case .markUnread, .markRead, .toggleRead: return .mail
-        case .focusSearch, .clearSearch: return .search
+        case .focusSearch, .clearSearch, .saveSearch: return .search
         case .undo: return .undo
         case .sync: return .refresh
         case .compose: return .compose
@@ -97,7 +98,8 @@ extension MailCommand {
         case .archive, .trash, .toggleStar, .markUnread, .markRead, .reply, .replyAll, .forward, .undo:
             return .message
         case .next, .previous, .nextInThread, .previousInThread, .lastInThread, .firstInThread, .focusSearch,
-            .clearSearch, .sync, .openInNewTab, .openInNewWindow, .closeTab, .openConversation, .goToInbox:
+            .clearSearch, .saveSearch, .sync, .openInNewTab, .openInNewWindow, .closeTab, .openConversation,
+            .goToInbox:
             return .navigation
         case .compose, .print, .printConversation:
             return .writing

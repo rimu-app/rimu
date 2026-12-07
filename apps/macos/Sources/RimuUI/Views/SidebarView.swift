@@ -3,17 +3,19 @@ import SwiftUI
 
 /// The sidebar, after the Figma "Sidebar" component: a 52 pt title bar row
 /// with the collapse button, the Mailboxes group (unified smart mailboxes),
-/// Accounts (each expanding to its mailboxes and folders or labels), then the
-/// aurora line and the sync status.
+/// Accounts (each expanding to its mailboxes and folders or labels), Saved
+/// searches (while there are any, or one is being named), then the aurora
+/// line and the sync status.
 ///
 /// Built from plain stacks of `SidebarItem` buttons rather than a sidebar
 /// `List`, so row height, insets and selection colour are exactly the design's.
-/// A seam for saved searches: another section after Accounts.
 struct SidebarView: View {
     /// The main window model.
     let model: AppModel
     /// Collapses the sidebar.
     let onCollapse: () -> Void
+    /// Finds the saved search under a right-click, for its menu.
+    @State private var rightClicks: RowRightClicks = RowRightClicks()
 
     /// The sidebar column.
     var body: some View {
@@ -26,6 +28,7 @@ struct SidebarView: View {
                     VStack(spacing: 1) {
                         mailboxes
                         accounts
+                        savedSearches
                     }
                 }
                 .scrollIndicators(.never)
@@ -47,8 +50,31 @@ struct SidebarView: View {
         .padding(.bottom, 12)
         .frame(maxHeight: .infinity, alignment: .top)
         .background(Palette.sidebar)
+        .background(RowRightClickArea(clicks: rightClicks))
         .overlay(alignment: .trailing) {
             Rectangle().fill(Palette.borderSubtle).frame(width: 1)
+        }
+        .onAppear(perform: watchRightClicks)
+    }
+
+    /// Open a saved search's menu for a right-click on its row. The menu
+    /// opens after every other click watcher has seen the click, so the
+    /// message list's "a right-click elsewhere closes the menu" does not
+    /// close this one.
+    private func watchRightClicks() {
+        let model: AppModel = self.model
+        rightClicks.onRow = { subject, point, window in
+            if let menu = model.rowMenu, RowMenu.frame(of: menu, in: window).contains(point) {
+                return
+            }
+            switch subject {
+            case .savedSearch(let id):
+                DispatchQueue.main.async {
+                    model.openSavedSearchMenu(id, at: point)
+                }
+            case .conversation, .child, .outgoing:
+                return
+            }
         }
     }
 
@@ -123,6 +149,55 @@ struct SidebarView: View {
                 }
             }
         }
+    }
+
+    /// The saved searches (Figma "Saved searches" in the Sidebar): a header
+    /// and one row per saved search with the search icon and no count, in
+    /// the order they were saved; a search being saved is one more row at
+    /// the end, as a name field. Hidden while there is nothing to show.
+    @ViewBuilder
+    private var savedSearches: some View {
+        let saved: SavedSearchesModel = model.savedSearches
+        if !saved.items.isEmpty || saved.newRow != nil {
+            SidebarSectionHeader(title: SavedSearchText.header)
+            VStack(spacing: 1) {
+                ForEach(saved.items, id: \.id) { item in
+                    if saved.renamedID == item.id {
+                        nameField(label: "Name of \(item.name)")
+                    } else {
+                        SidebarItem(
+                            title: item.name,
+                            count: 0,
+                            isSelected: model.activeSavedSearchID == item.id,
+                            tooltip: item.query,
+                            action: { Task { await model.openSavedSearch(item.id) } },
+                            leading: { IconView(.search) }
+                        )
+                        .rowMenu(
+                            .savedSearch(item.id), clicks: rightClicks,
+                            ringed: model.rowMenuRing == .savedSearch(item.id), cornerRadius: 6)
+                    }
+                }
+                if saved.newRow != nil {
+                    nameField(label: "Name of the saved search")
+                }
+            }
+        }
+    }
+
+    /// The row being named: a new saved search, or one being renamed.
+    ///
+    /// - Parameter label: What the field is called for assistive technology.
+    /// - Returns: The name field.
+    private func nameField(label: String) -> some View {
+        SidebarNameField(
+            text: Binding(get: { model.savedSearches.editText }, set: { model.savedSearches.editText = $0 }),
+            token: model.savedSearches.editToken,
+            label: label,
+            onCommit: { Task { await model.commitSavedSearchEdit() } },
+            onCancel: { model.cancelSavedSearchEdit() },
+            leading: { IconView(.search) }
+        )
     }
 
     /// An expanded account's items: its special mailboxes, then a "Folders" or

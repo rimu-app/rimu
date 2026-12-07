@@ -14,9 +14,26 @@ enum RowMenuSnapshotSample {
     /// A row's height.
     private static let rowHeight: CGFloat = 76
 
+    /// Where the environment asks for a right-click, from the window's
+    /// top-left corner: the centre of list row `RIMU_SNAPSHOT_RIGHT_CLICK=<n>`,
+    /// else the point `RIMU_SNAPSHOT_RIGHT_CLICK_AT=<x>,<y>` (for rows
+    /// outside the list, such as a saved search in the sidebar).
+    ///
+    /// - Parameter environment: The process environment.
+    /// - Returns: The point, or `nil` when no right-click is asked for.
+    static func spot(environment: [String: String]) -> CGPoint? {
+        if let index = environment["RIMU_SNAPSHOT_RIGHT_CLICK"].flatMap(Int.init), index >= 0 {
+            return CGPoint(x: rowCentreX, y: firstRowTop + rowHeight * CGFloat(index) + rowHeight / 2)
+        }
+        let parts: [Double] = (environment["RIMU_SNAPSHOT_RIGHT_CLICK_AT"] ?? "").split(separator: ",")
+            .compactMap { Double($0) }
+        return parts.count == 2 ? CGPoint(x: parts[0], y: parts[1]) : nil
+    }
+
     /// Post a right-click on a list row of the main window, if
     /// `RIMU_SNAPSHOT_RIGHT_CLICK=<n>` asks for it (0 is the first row; the
-    /// rows are taken to sit under one group header). The events go through
+    /// rows are taken to sit under one group header), or at the point
+    /// `RIMU_SNAPSHOT_RIGHT_CLICK_AT` gives. The events go through
     /// the application's queue, as a person's clicks do, after a short wait
     /// so that rows another snapshot option has just shown are on screen.
     ///
@@ -24,12 +41,11 @@ enum RowMenuSnapshotSample {
     ///   - environment: The process environment.
     ///   - window: The main window.
     static func apply(environment: [String: String], to window: NSWindow?) async {
-        guard let index = environment["RIMU_SNAPSHOT_RIGHT_CLICK"].flatMap(Int.init), index >= 0, let window else {
+        guard let window, let spot = spot(environment: environment) else {
             return
         }
         try? await Task.sleep(for: .milliseconds(500))
-        let fromTop: CGFloat = firstRowTop + rowHeight * CGFloat(index) + rowHeight / 2
-        let location: CGPoint = CGPoint(x: rowCentreX, y: window.frame.height - fromTop)
+        let location: CGPoint = CGPoint(x: spot.x, y: window.frame.height - spot.y)
         for type in [NSEvent.EventType.rightMouseDown, .rightMouseUp] {
             guard let event: NSEvent = NSEvent.mouseEvent(
                 with: type, location: location, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,

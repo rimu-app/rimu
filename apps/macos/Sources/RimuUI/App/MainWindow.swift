@@ -127,6 +127,12 @@ public struct MainWindow: View {
         .onChange(of: model.focusRequest) { _, request in
             applyFocusRequest(request)
         }
+        .onChange(of: model.sidebarRevealRequest) { _, _ in
+            // A search is being saved: its row is named in the sidebar.
+            if !sidebarVisible {
+                toggleSidebar()
+            }
+        }
         .onChange(of: model.compose.pendingOpen) { _, _ in
             openPendingComposeWindows()
         }

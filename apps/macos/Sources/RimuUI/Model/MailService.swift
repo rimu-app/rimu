@@ -8,7 +8,7 @@ import RimuCore
 /// must run them off the main thread, normally through `Background.run`.
 /// The records (`MessageRow`, `MailboxInfo` and so on) are the bridge's own
 /// plain value types.
-public protocol MailService: AnyObject, Sendable, RulesService {
+public protocol MailService: AnyObject, Sendable, RulesService, SavedSearchService {
     /// All accounts, in creation order.
     ///
     /// - Returns: The accounts.

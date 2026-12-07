@@ -42,6 +42,8 @@ extension AppModel {
             return .child(row: row, message: message)
         case .outgoing(let id):
             return .outgoing(id)
+        case .savedSearch(let id):
+            return .savedSearch(id)
         case .selection:
             return nil
         }
@@ -80,6 +82,9 @@ extension AppModel {
                 return nil
             }
             return (.outgoing(id), RowMenu.outgoing)
+        case .savedSearch:
+            // The sidebar opens its own menu (`openSavedSearchMenu`): it shows in a mail tab too.
+            return nil
         }
     }
 
@@ -173,11 +178,19 @@ extension AppModel {
             switch target {
             case .outgoing(let id):
                 await cancelOutgoing(id)
-            case .conversation, .child, .selection:
+            case .conversation, .child, .selection, .savedSearch:
                 return
             }
         case .print:
             await printRow(of: target)
+        case .renameSavedSearch:
+            if let id = savedSearchMenuTarget(target) {
+                renameSavedSearch(id)
+            }
+        case .removeSavedSearch:
+            if let id = savedSearchMenuTarget(target) {
+                await removeSavedSearch(id)
+            }
         }
     }
 
@@ -192,8 +205,21 @@ extension AppModel {
         case .selection(let ids):
             let wanted: Set<UInt64> = Set(ids)
             return list.rows.filter { wanted.contains($0.id) }
-        case .outgoing:
+        case .outgoing, .savedSearch:
             return []
+        }
+    }
+
+    /// The saved search a target stands for.
+    ///
+    /// - Parameter target: The menu's target.
+    /// - Returns: Its id, or `nil` for a list row's menu.
+    private func savedSearchMenuTarget(_ target: RowMenuTarget) -> Int64? {
+        switch target {
+        case .savedSearch(let id):
+            return id
+        case .conversation, .child, .selection, .outgoing:
+            return nil
         }
     }
 
@@ -206,7 +232,7 @@ extension AppModel {
         switch target {
         case .conversation(let id):
             return bulkTargets == nil && list.selection == .conversation(id) && reader.state.row?.id == id
-        case .child, .selection, .outgoing:
+        case .child, .selection, .outgoing, .savedSearch:
             return false
         }
     }
@@ -229,7 +255,7 @@ extension AppModel {
             messageID = id
         case .child(_, let message):
             messageID = message
-        case .selection, .outgoing:
+        case .selection, .outgoing, .savedSearch:
             return
         }
         guard !rows(of: target).isEmpty else {

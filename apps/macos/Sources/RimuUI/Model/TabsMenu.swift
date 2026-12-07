@@ -60,8 +60,10 @@ extension AppModel {
 
     /// Whether the main window's single-key shortcuts are off: while the
     /// command palette, the All tabs menu, the Move picker, the Sort menu or
-    /// the list's right-click menu is open (they take the keys).
+    /// a right-click menu is open (they take the keys), and while a saved
+    /// search is being named in the sidebar (Return and Esc are the field's).
     public var suspendsWindowShortcuts: Bool {
         palette.isOpen || tabs.isMenuOpen || movePicker != nil || sortMenu != nil || rowMenu != nil
+            || savedSearches.edit != nil
     }
 }

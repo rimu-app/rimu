@@ -234,6 +234,10 @@ adds its name to the lists in `legacy.rs`, `db.rs`, `drafts.rs`,
   as child rows whose kinds are stored by name. `message.rules_state` marks
   the mail the rules still have to look at and `message.quiet` the mail a
   rule said not to notify about. See "Rules".
+- `saved_search` (migration 0027): the searches the user named for the
+  sidebar: name, query as typed, the order of the results (stored by name)
+  and the sidebar position. One row per query and order (`UNIQUE (query,
+  sort)`), names free. Local only; nothing about it reaches a mail server.
 - `message.indexed` and `message.embedded` mark what the search indexes have
   already taken in, so indexing resumes after a crash. A message whose PDF
   found the parser busy is added to the index but keeps `indexed = 0`; the

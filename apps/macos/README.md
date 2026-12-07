@@ -904,6 +904,43 @@ Choosing a mailbox shows it; the toolbar reads "Work · Invoices".
 `RIMU_SNAPSHOT_LABELS=collapsed` (or `open`, `parent-collapsed`, `virtual`)
 shows the Figma sample labels in memory for a snapshot.
 
+### Saved searches
+
+Under the accounts the sidebar lists the saved searches (Figma "23 · Saved
+searches"; `SavedSearchesModel`, `AppModel+SavedSearches`, the core's
+`saved_search` table). The section shows only while there is at least one,
+or one is being named. A saved search is a query plus the order of its
+results, and that pair is what identifies it: the same query can be saved
+once for each order, and two saved searches may share a name (rename one to
+tell them apart). They are kept on this Mac only, in the order they were
+saved; rows have no count and cannot be dragged.
+
+- Save: while search results are shown for a search that is not saved in the
+  order on screen, the filter bar shows "Save search" with its key, left of
+  Sort (`Cmd+S`, also Mailbox › Save Search and the palette). It shows the
+  sidebar if hidden and adds a row at the end of the section as a name field
+  holding the query, all selected. Return keeps the name (an empty one
+  becomes the query), and so does the field losing the keyboard; Esc saves
+  nothing. Single-key shortcuts are off while the field is open.
+- Open: a click puts the query in the search field and shows its results in
+  its order. The row is selected whenever the query and order on screen are
+  its own, however the search was reached; changing Sort leaves it and
+  brings "Save search" back.
+- Right-click (or Control-click): the app's menu with Rename and Remove, a
+  2 pt accent ring on the row; the search is not opened. Rename turns the
+  row into the name field (an empty name keeps the old one). Remove shows
+  the toast "Removed <name>" with Undo, which puts the row back in its
+  place unless the same search was saved again meanwhile.
+
+`RIMU_SNAPSHOT_SAVED_SEARCH=save` (or `naming`, `opened`, `menu`,
+`renaming`, `removed`) with `RIMU_SNAPSHOT_SAVED_QUERY=<query>` shows the
+Figma states in memory for a snapshot; `RIMU_SNAPSHOT_SAVED_KEYS=<keys>`
+then types into the open name field (Return there stores the search for
+real), and `RIMU_SNAPSHOT_RIGHT_CLICK_AT=<x>,<y>` right-clicks a point of
+the window, such as a saved search's row. A snapshot run cannot press menu
+keys, so `Cmd+S` itself is covered by `SavedSearchesTests` and the menu
+listing in `5-menu-keys.txt`.
+
 ### Search field
 
 The field turns bg/surface with an accent outline and ring while it has the
@@ -1657,6 +1694,7 @@ Edit take its row away there, Retry updates it.
 | `Cmd+.` / `Cmd+P` | Zen mode / preview (in compose) |
 | `z` / `Cmd+Z` | Undo the last action; press again to step further back (the last 20 actions of this run) |
 | `Cmd+P` / `Option+Cmd+P` | Print the message a reply would answer / the whole conversation (not in compose, where `Cmd+P` is the preview) |
+| `Cmd+S` | Save the search on screen: name it in the sidebar's Saved searches |
 | `Cmd+R` | Receive mail: reconnect at once and sync every account |
 | `Cmd+K` | Command palette |
 | `Option+Cmd+0` | Activity window |
@@ -1721,8 +1759,7 @@ indeterminate); the inline-image thumbnail in the Markdown source and the
 collapsed-quote chip; Zen's hover header and full-screen presentation; the
 forwarded HTML original in the compose preview pane and in Zen, and a
 reply's quoted original as HTML (replies still quote as text); drafts
-on the server; saved searches; a full
+on the server; a full
 outbox view; expanding an "Outgoing message" row in its conversation (no
-Figma frame draws it yet). Seams:
-`MailCommand` takes new commands (menus and the palette follow),
-`SidebarView` takes a Saved searches section.
+Figma frame draws it yet). Seam:
+`MailCommand` takes new commands (menus and the palette follow).

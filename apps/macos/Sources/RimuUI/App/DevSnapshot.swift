@@ -121,6 +121,12 @@ import WebKit
 /// and saves its picture as `print-dialog.png` (nothing is printed).
 /// `RIMU_SNAPSHOT_RIGHT_CLICK=<n>` right-clicks the list's row n (0 is the
 /// first) after the keys, which opens its menu (see `RowMenuSnapshotSample`).
+/// `RIMU_SNAPSHOT_SAVED_SEARCH=save` (or `naming`, `opened`, `menu`,
+/// `renaming`, `removed`) searches for `RIMU_SNAPSHOT_SAVED_QUERY` and shows
+/// that state of the sidebar's saved searches, in memory, after the keys
+/// (see `SavedSearchSnapshotSample`); `RIMU_SNAPSHOT_SAVED_KEYS=<keys>`
+/// then types into the open name field (Return there stores the search in
+/// the data directory for real).
 /// `RIMU_SNAPSHOT_THEME=<name>`, `RIMU_SNAPSHOT_THEME_IMPORT=<file.json>`
 /// and `RIMU_SNAPSHOT_THEME_FAILED=<file>` pick, import and fail a theme
 /// (see `ThemeSnapshotSample.swift`).
@@ -258,6 +264,17 @@ public enum DevSnapshot {
             }
             if let model, let sample = environment["RIMU_SNAPSHOT_SEARCH_SAMPLE"] {
                 SearchSnapshotSample.apply(sample, to: model)
+            }
+            if let model {
+                await SavedSearchSnapshotSample.apply(environment: environment, to: model)
+            }
+            if let typed = environment["RIMU_SNAPSHOT_SAVED_KEYS"] {
+                // Typed into the saved search's name field once it has the keyboard.
+                try? await Task.sleep(for: .seconds(1))
+                for press: KeyPress in keyPresses(from: typed) {
+                    send(press)
+                    try? await Task.sleep(for: .seconds(0.5))
+                }
             }
             if let model {
                 TrackersSnapshotSample.apply(environment: environment, to: model)

@@ -97,6 +97,7 @@ public enum Keymap {
         case .showActivity: return [self.command("0", .option)]
         case .print: return [self.command("p")]
         case .printConversation: return [self.command("p", .option)]
+        case .saveSearch: return [self.command("s")]
         case .next, .previous, .archive, .trash, .toggleStar, .markUnread, .markRead, .toggleRead, .focusSearch,
             .clearSearch, .reply, .replyAll, .forward, .nextInThread, .previousInThread, .lastInThread, .firstInThread,
             .addAccount, .openInNewTab, .openInNewWindow, .closeTab, .openConversation, .goToInbox, .toggleSelection,
@@ -124,7 +125,7 @@ public enum Keymap {
         case .focusSearch: return [self.command("f", .option)]
         case .sync: return [self.command("n", .shift)]
         case .openInNewWindow: return [self.command("o")]
-        case .undo, .openCommandPalette, .showActivity, .print, .printConversation:
+        case .undo, .openCommandPalette, .showActivity, .print, .printConversation, .saveSearch:
             return gmailChords(command)
         case .next, .previous, .markUnread, .markRead, .clearSearch, .nextInThread, .previousInThread, .lastInThread,
             .firstInThread, .addAccount, .openInNewTab, .closeTab, .openConversation, .goToInbox, .toggleSelection,
@@ -155,7 +156,7 @@ public enum Keymap {
         case .focusSearch: return [self.command("f", .option)]
         case .sync: return [self.command("k", .control)]
         case .openInNewWindow: return [self.command("o")]
-        case .undo, .openCommandPalette, .showActivity, .print, .printConversation:
+        case .undo, .openCommandPalette, .showActivity, .print, .printConversation, .saveSearch:
             return gmailChords(command)
         case .toggleRead, .clearSearch, .nextInThread, .previousInThread, .lastInThread, .firstInThread, .addAccount,
             .openInNewTab, .closeTab, .openConversation, .goToInbox, .toggleSelection, .extendSelectionDown,
