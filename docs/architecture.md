@@ -773,6 +773,59 @@ defining `--rimu-text-primary`, `--rimu-border-strong`, `--rimu-bg-inset`,
 right before `</head>`; every use falls back to the built-in colour, so
 without it the document looks exactly as before.
 
+Dark appearance: the core only classifies (`ColorSupport` in
+`rimu-render/src/scheme.rs`); the app decides what to do with the verdict in
+one place (`BodyPaper.treatment` in the macOS app). Mail that declares dark
+support and mail without colours of its own are shown as they are. HTML that
+styles itself for a light page (`ColorSupport::LightOnly`) is darkened while
+the app's colour set is a dark one: after the document has loaded and before
+it is measured and shown, the app evaluates its own script (`DarkenScript`)
+in the web view. The script reads every element's computed colours under the
+light scheme the mail was written for, then writes inline overrides: white
+and light greys go onto a short dark ramp that starts at the pane's colour
+(white becomes the pane's colour and the root is made transparent, so the
+pane shows through; a light grey panel keeps a visible step above it), a
+pale tint (chroma of 0.012 or more: a light green "paid" note, a pale yellow
+notice) becomes a dark tint of the same hue 0.08 to 0.12 of OKLCH lightness
+above the darkened surface it lies on, with chroma 0.04 to 0.08, saturated,
+mid-tone and dark fills are kept, text on a changed surface is flipped (greys)
+or lifted only as far as contrast needs (colours, hue kept), light borders
+follow, and text on a kept fill or over a background picture keeps its
+colour. Blocked-image placeholders and search matches are left to the theme.
+The script is app-injected like the link hover script: it runs in an
+isolated content world of its own, page JavaScript stays off, and the
+Content-Security-Policy is not changed (the overrides are set through the
+CSSOM).
+
+Pictures in a darkened mail: transparent artwork with dark grey ink (a black
+logo, a dark wordmark beside a colour mark) has that ink lifted to light;
+photos, opaque pictures, light artwork, JPEGs and animations stay as they
+are. The rule: of about 20,000 sampled pixels more than 5% are transparent
+(alpha below 128) and at least 5% of the opaque ones are dark greys (the mean
+of the largest and smallest channel below 90, their difference below 60);
+then every pixel that is not fully transparent gets `weight × (255 − (max +
+min)) × 0.92` added to each channel, with `weight = clamp((110 − (max + min)
+/ 2) / 40) × clamp((70 − (max − min)) / 30)`. WebKit lets a script read the
+pixels of `data:` images only, so the script lifts those on a canvas and, for
+the rest, only names candidates: images on a darkened surface, loaded, drawn
+at least 24 × 24 CSS px, at most 4 megapixels, not `.jpg`/`.jpeg`, at most 40
+per mail. The app lifts those natively off the main thread (`ImageLifter`,
+`ImageLift`: ImageIO and Core Graphics, the same rule on un-premultiplied
+RGBA) and the script puts the result in as a `data:` PNG of the same pixel
+size and density, after the body is shown; the layout does not move. Bytes
+come from the core for `rimu-cid:` images (no network). A remote image is
+fetched a second time by the app, and only when the document shown already
+allows remote images (its Content-Security-Policy lists `https:` under
+`img-src`): one request per candidate, without cookies, cache or stored
+credentials, 10 s without data and 20 s in all, at most 5 MB. With remote
+content blocked nothing is fetched. Results (also "nothing to lift") are
+kept in memory for the life of the app by a hash of the image's bytes, and
+for remote images by address, so showing a mail again fetches and computes
+nothing. With darkening off (the Appearance setting "Darken light emails",
+on by default, or "Show Original" for one message, which lasts while the app
+runs) light-only mail is shown unchanged on a light "paper" card instead. Printing always uses the original document, and nothing is lifted
+on the paper card, in the light appearance or for print.
+
 The sanitizer also reports whether remote content was present and how many
 remote images there are, which drives the "remote content blocked" note.
 Remote content is blocked by default; it loads for one rendering ("Load

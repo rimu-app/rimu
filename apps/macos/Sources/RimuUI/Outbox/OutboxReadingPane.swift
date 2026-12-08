@@ -44,7 +44,8 @@ struct OutboxReadingPane: View {
                         if let message, loadedID == entry.id {
                             let parts: OutgoingBody = OutgoingBody(
                                 message: message,
-                                activeSet: ActiveTheme.shared.theme.set(for: colorScheme == .dark ? .dark : .light))
+                                activeSet: ActiveTheme.shared.theme.set(for: colorScheme == .dark ? .dark : .light),
+                                darkening: BodyPaper.darkening(setting: model.appearance.darkensLightEmails))
                             if let note = parts.note {
                                 FittedMessageBody(
                                     document: note, messageID: Self.bodyKey(entry.id),
@@ -56,13 +57,14 @@ struct OutboxReadingPane: View {
                                 ) {
                                     FittedMessageBody(
                                         document: quoted, messageID: Self.bodyKey(entry.id),
-                                        loader: model.outgoingImageLoader(entry.id), onPaper: parts.quotedOnPaper,
+                                        loader: model.outgoingImageLoader(entry.id), treatment: parts.quotedTreatment,
                                         drawsCard: false
                                     )
-                                    // A switch to or from paper starts a fresh layout.
+                                    // Another treatment (paper, darkened) starts a fresh layout.
                                     .id(
                                         BodyHeightCache.Key(
-                                            messageID: Self.bodyKey(entry.id), document: quoted, onPaper: parts.quotedOnPaper))
+                                            messageID: Self.bodyKey(entry.id), document: quoted,
+                                            treatment: parts.quotedTreatment))
                                 }
                             }
                             if !message.attachments.isEmpty {

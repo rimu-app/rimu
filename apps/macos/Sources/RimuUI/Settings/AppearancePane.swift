@@ -1,9 +1,10 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// The Appearance pane (Figma 16:1856, with themes 205:25198): the import
+/// The Appearance pane (Figma 16:1856, with themes 205:25198, "Darken light
+/// emails" 424:50908 and 424:51061): the import
 /// failure banner when there is one, Mode, the Theme picker, a divider, then
-/// the list options, 20 apart like every panel child.
+/// the list options and "Darken light emails", 20 apart like every panel child.
 /// Dropping a .json file on the pane imports it; leaving the pane clears the
 /// failure banner. The dock badge lives in the Notifications pane.
 struct AppearancePane: View {
@@ -30,7 +31,7 @@ struct AppearancePane: View {
             }
             ThemePickerView(model: model, library: model.themes, panels: panels)
             SettingsDivider()
-            // Figma: the three rows are 4 apart.
+            // Figma: the four rows are 4 apart.
             SettingsRows {
                 SettingsRow(
                     title: "Show snippets in the list", caption: "Two lines of preview under each subject",
@@ -39,6 +40,10 @@ struct AppearancePane: View {
                 SettingsRow(
                     title: "Sender avatars", caption: "Initials or the sender's logo in the list",
                     isOn: $appearance.showsSenderAvatars)
+                SettingsRow(
+                    title: "Darken light emails",
+                    caption: "In dark mode, show emails made for a white page in dark colors",
+                    isOn: $appearance.darkensLightEmails)
             }
         }
         .onDrop(of: [.fileURL], isTargeted: nil, perform: drop)

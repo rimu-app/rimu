@@ -1,7 +1,8 @@
 import SwiftUI
 
 /// The Figma "Icon button": a 16 pt icon in a 28x28 hit area, radius 6, with
-/// bg/hover under the pointer.
+/// bg/hover under the pointer. Its Active state (`isActive`, a toggle that is
+/// on) has a bg/selected fill.
 struct IconButton: View {
     /// The icon.
     let icon: Icon
@@ -13,6 +14,8 @@ struct IconButton: View {
     var color: Color = Palette.textSecondary
     /// The facet colour of the icon.
     var facetColor: Color = Palette.iconFacet
+    /// Whether the button shows its Active state (bg/selected).
+    var isActive: Bool = false
     /// What the button does.
     let action: () -> Void
 
@@ -21,15 +24,20 @@ struct IconButton: View {
     /// Whether the button is enabled (dims the icon when not).
     @Environment(\.isEnabled) private var isEnabled: Bool
 
-    /// The icon with its hover fill.
+    /// The fill under the icon: bg/selected when active, bg/hover under the pointer, else none.
+    private var fill: Color {
+        if isActive {
+            return Palette.selected
+        }
+        return hovering && isEnabled ? Palette.hover : Color.clear
+    }
+
+    /// The icon with its fill.
     var body: some View {
         Button(action: action) {
             IconView(icon, color: color, facetColor: facetColor)
                 .padding(6)
-                .background(
-                    hovering && isEnabled ? Palette.hover : Color.clear,
-                    in: RoundedRectangle(cornerRadius: 6, style: .continuous)
-                )
+                .background(fill, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
                 .contentShape(Rectangle())
                 .opacity(isEnabled ? 1 : 0.4)
         }
@@ -37,5 +45,6 @@ struct IconButton: View {
         .onHover { hovering = $0 }
         .help(tooltip ?? title)
         .accessibilityLabel(title)
+        .accessibilityAddTraits(isActive ? [.isSelected] : [])
     }
 }

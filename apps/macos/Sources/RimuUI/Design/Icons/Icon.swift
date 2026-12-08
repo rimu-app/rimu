@@ -118,6 +118,8 @@ public enum Icon: String, CaseIterable, Sendable {
     case bolt = "bolt"
     /// `icon/info`.
     case info = "info"
+    /// `icon/contrast`.
+    case contrast = "contrast"
     /// `icon/bold`.
     case bold = "bold"
     /// `icon/italic`.
@@ -424,6 +426,11 @@ public enum Icon: String, CaseIterable, Sendable {
             return IconGeometry(
                 facet: nil,
                 lines: IconLayer(x: 1.5, y: 1.5, paths: ["M 6.5 3.25 L 6.5 4.5 M 6.5 6 L 6.5 9.75 M 4 0 L 9 0 L 13 4 L 13 9 L 9 13 L 4 13 L 0 9 L 0 4 L 4 0 Z"])
+            )
+        case .contrast:
+            return IconGeometry(
+                facet: IconLayer(x: 8, y: 2.5, paths: ["M 0 0 C 1.459 0 2.858 0.579 3.889 1.611 C 4.921 2.642 5.5 4.041 5.5 5.5 C 5.5 6.959 4.921 8.358 3.889 9.389 C 2.858 10.421 1.459 11 0 11 L 0 0 Z"]),
+                lines: IconLayer(x: 2.5, y: 2.5, paths: ["M 5.5 0 C 4.041 0 2.642 0.579 1.611 1.611 C 0.579 2.642 0 4.041 0 5.5 C 0 6.959 0.579 8.358 1.611 9.389 C 2.642 10.421 4.041 11 5.5 11 M 5.5 0 C 6.959 0 8.358 0.579 9.389 1.611 C 10.421 2.642 11 4.041 11 5.5 C 11 6.959 10.421 8.358 9.389 9.389 C 8.358 10.421 6.959 11 5.5 11 M 5.5 0 L 5.5 11"])
             )
         case .bold:
             return IconGeometry(

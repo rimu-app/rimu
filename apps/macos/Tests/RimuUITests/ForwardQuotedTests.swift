@@ -232,15 +232,27 @@ final class ForwardQuotedTests: XCTestCase {
     }
 
     /// Which card a rendered original gets: paper only for light-only HTML
-    /// in a dark colour set; the compose window otherwise draws the
-    /// bordered card, the Outbox none.
+    /// in a dark colour set with darkening off; the compose window
+    /// otherwise draws the bordered card (also around a darkened original),
+    /// the Outbox none.
     func testForwardedOriginalStyles() {
         let dark: ColorSet = BuiltInThemes.arctic.dark
         let light: ColorSet = BuiltInThemes.arctic.light
-        XCTAssertEqual(ForwardedOriginalStyle.compose(activeSet: dark, needsLightPaper: true), .paper)
-        XCTAssertEqual(ForwardedOriginalStyle.compose(activeSet: dark, needsLightPaper: false), .bordered)
-        XCTAssertEqual(ForwardedOriginalStyle.compose(activeSet: light, needsLightPaper: true), .bordered)
-        XCTAssertEqual(ForwardedOriginalStyle.compose(activeSet: light, needsLightPaper: false), .bordered)
+        XCTAssertEqual(ForwardedOriginalStyle.compose(activeSet: dark, needsLightPaper: true, darkening: false), .paper)
+        XCTAssertEqual(ForwardedOriginalStyle.compose(activeSet: dark, needsLightPaper: true, darkening: true), .bordered)
+        XCTAssertEqual(ForwardedOriginalStyle.compose(activeSet: dark, needsLightPaper: false, darkening: false), .bordered)
+        XCTAssertEqual(ForwardedOriginalStyle.compose(activeSet: light, needsLightPaper: true, darkening: false), .bordered)
+        XCTAssertEqual(ForwardedOriginalStyle.compose(activeSet: light, needsLightPaper: false, darkening: false), .bordered)
+        for treatment: BodyTreatment in BodyTreatment.allCases {
+            let expected: ForwardedOriginalStyle
+            switch treatment {
+            case .paper:
+                expected = .paper
+            case .asIs, .darkened:
+                expected = .bordered
+            }
+            XCTAssertEqual(ForwardedOriginalStyle.compose(treatment: treatment), expected)
+        }
         XCTAssertEqual(ForwardedOriginalStyle.outbox(onPaper: true), .paper)
         XCTAssertEqual(ForwardedOriginalStyle.outbox(onPaper: false), .plain)
         for style in ForwardedOriginalStyle.allCases {
@@ -312,19 +324,20 @@ final class ForwardQuotedTests: XCTestCase {
     // MARK: Outbox pane
 
     /// The pane draws the user's text on the pane and the original under
-    /// it, on paper only in a dark colour set when the original is light-only.
+    /// it: in a dark colour set a light-only original is darkened, or on
+    /// paper with darkening off.
     func testOutgoingBodyParts() {
         let dark: ColorSet = BuiltInThemes.arctic.dark
         let light: ColorSet = BuiltInThemes.arctic.light
         let plain: OutgoingMessage = OutgoingMessage(document: "<p>Hi</p>", to: [], cc: [], bcc: [], attachments: [])
-        XCTAssertEqual(OutgoingBody(message: plain, activeSet: dark).note, "<p>Hi</p>")
-        XCTAssertNil(OutgoingBody(message: plain, activeSet: dark).quoted)
-        XCTAssertFalse(OutgoingBody(message: plain, activeSet: dark).quotedOnPaper)
+        XCTAssertEqual(OutgoingBody(message: plain, activeSet: dark, darkening: true).note, "<p>Hi</p>")
+        XCTAssertNil(OutgoingBody(message: plain, activeSet: dark, darkening: true).quoted)
+        XCTAssertEqual(OutgoingBody(message: plain, activeSet: dark, darkening: false).quotedTreatment, .asIs)
 
         let forward: OutgoingMessage = OutgoingMessage(
             document: "<p>Hi Mira</p>", to: [], cc: [], bcc: [], attachments: [], quotedDocument: "<p>Offer</p>",
             quotedNeedsLightPaper: true)
-        let onDark: OutgoingBody = OutgoingBody(message: forward, activeSet: dark)
+        let onDark: OutgoingBody = OutgoingBody(message: forward, activeSet: dark, darkening: false)
         XCTAssertEqual(onDark.note, "<p>Hi Mira</p>")
         XCTAssertEqual(onDark.quoted, "<p>Offer</p>")
         XCTAssertEqual(onDark.caption, "Forwarded message", "sender and date not known")
@@ -332,24 +345,33 @@ final class ForwardQuotedTests: XCTestCase {
         named.quotedSender = "Northside Roasters"
         named.quotedDate = 1_796_023_800
         XCTAssertEqual(
-            OutgoingBody(message: named, activeSet: dark).caption,
+            OutgoingBody(message: named, activeSet: dark, darkening: true).caption,
             "Forwarded message · Northside Roasters · \(MessageFormatting.dayAndTime(1_796_023_800))")
         XCTAssertTrue(onDark.quotedOnPaper)
-        XCTAssertFalse(OutgoingBody(message: forward, activeSet: light).quotedOnPaper, "the light appearance never uses the card")
+        XCTAssertEqual(onDark.quotedTreatment, .paper)
+        let darkened: OutgoingBody = OutgoingBody(message: forward, activeSet: dark, darkening: true)
+        XCTAssertEqual(darkened.quotedTreatment, .darkened)
+        XCTAssertFalse(darkened.quotedOnPaper, "a darkened original sits on the pane")
+        XCTAssertEqual(
+            OutgoingBody(message: forward, activeSet: light, darkening: false).quotedTreatment, .asIs,
+            "the light appearance never uses the card")
+        XCTAssertEqual(OutgoingBody(message: forward, activeSet: light, darkening: true).quotedTreatment, .asIs)
 
         var supported: OutgoingMessage = forward
         supported.quotedNeedsLightPaper = false
-        XCTAssertFalse(OutgoingBody(message: supported, activeSet: dark).quotedOnPaper, "an original with dark support")
+        XCTAssertEqual(
+            OutgoingBody(message: supported, activeSet: dark, darkening: false).quotedTreatment, .asIs, "an original with dark support")
+        XCTAssertEqual(OutgoingBody(message: supported, activeSet: dark, darkening: true).quotedTreatment, .asIs)
 
         var bare: OutgoingMessage = forward
         bare.document = "<html><head><style>p { margin: 0 }</style></head><body>\n <p>&nbsp;</p><br>\n</body></html>"
-        XCTAssertNil(OutgoingBody(message: bare, activeSet: dark).note, "an empty text leaves no gap")
-        XCTAssertEqual(OutgoingBody(message: bare, activeSet: dark).quoted, "<p>Offer</p>")
+        XCTAssertNil(OutgoingBody(message: bare, activeSet: dark, darkening: true).note, "an empty text leaves no gap")
+        XCTAssertEqual(OutgoingBody(message: bare, activeSet: dark, darkening: true).quoted, "<p>Offer</p>")
 
         var empty: OutgoingMessage = plain
         empty.document = "<html><body></body></html>"
         XCTAssertEqual(
-            OutgoingBody(message: empty, activeSet: dark).note, "<html><body></body></html>",
+            OutgoingBody(message: empty, activeSet: dark, darkening: true).note, "<html><body></body></html>",
             "without a quoted original the document is drawn as before")
     }
 
@@ -380,9 +402,11 @@ final class ForwardQuotedTests: XCTestCase {
         let message: OutgoingMessage = try XCTUnwrap(read)
         XCTAssertEqual(message.quotedDocument, "<html><body><div>Forwarded message</div><p>Body 1</p></body></html>")
         XCTAssertTrue(message.quotedNeedsLightPaper)
-        let parts: OutgoingBody = OutgoingBody(message: message, activeSet: BuiltInThemes.arctic.dark)
+        let parts: OutgoingBody = OutgoingBody(message: message, activeSet: BuiltInThemes.arctic.dark, darkening: true)
         XCTAssertEqual(parts.note, message.document)
         XCTAssertTrue(parts.caption.hasPrefix("Forwarded message · "), parts.caption)
-        XCTAssertTrue(parts.quotedOnPaper)
+        XCTAssertEqual(parts.quotedTreatment, .darkened)
+        XCTAssertTrue(
+            OutgoingBody(message: message, activeSet: BuiltInThemes.arctic.dark, darkening: false).quotedOnPaper)
     }
 }

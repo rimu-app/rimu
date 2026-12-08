@@ -8,8 +8,10 @@ public final class BodyHeightCache {
     public static let shared: BodyHeightCache = BodyHeightCache()
 
     /// What a height belongs to: a message, the exact document shown
-    /// (loading remote content changes the document, and its height) and
-    /// whether it sits on the paper card (narrower, so a different height).
+    /// (loading remote content changes the document, and its height),
+    /// whether it sits on the paper card (narrower, so a different height)
+    /// and whether it is darkened (so that a switch to or from darkening
+    /// starts a fresh layout where the key is a view's identity).
     public struct Key: Hashable, Sendable {
         /// The message.
         public let messageID: UInt64
@@ -17,6 +19,8 @@ public final class BodyHeightCache {
         public let documentHash: Int
         /// Whether the body is shown on the paper card.
         public let onPaper: Bool
+        /// Whether the body is darkened.
+        public let darkened: Bool
 
         /// Make a key.
         ///
@@ -24,10 +28,29 @@ public final class BodyHeightCache {
         ///   - messageID: The message.
         ///   - document: The rendered document.
         ///   - onPaper: Whether the body is shown on the paper card.
-        public init(messageID: UInt64, document: String, onPaper: Bool = false) {
+        ///   - darkened: Whether the body is darkened.
+        public init(messageID: UInt64, document: String, onPaper: Bool = false, darkened: Bool = false) {
             self.messageID = messageID
             self.documentHash = document.hashValue
             self.onPaper = onPaper
+            self.darkened = darkened
+        }
+
+        /// Make a key for a body shown with a treatment.
+        ///
+        /// - Parameters:
+        ///   - messageID: The message.
+        ///   - document: The rendered document.
+        ///   - treatment: How the body is shown.
+        public init(messageID: UInt64, document: String, treatment: BodyTreatment) {
+            switch treatment {
+            case .asIs:
+                self.init(messageID: messageID, document: document)
+            case .darkened:
+                self.init(messageID: messageID, document: document, darkened: true)
+            case .paper:
+                self.init(messageID: messageID, document: document, onPaper: true)
+            }
         }
     }
 
@@ -115,8 +138,10 @@ public struct BodyLayout: Equatable, Sendable {
 }
 
 /// A message body sized to its content without the layout jumping while it
-/// loads. On paper (`onPaper`) the web view renders with the light colour
-/// scheme inside the `BodyPaperCard`.
+/// loads. On paper (`BodyTreatment.paper`) the web view renders with the
+/// light colour scheme inside the `BodyPaperCard`; a darkened body
+/// (`BodyTreatment.darkened`) sits straight on the pane and has its colours
+/// remapped onto the pane's colour after it loads.
 struct FittedMessageBody: View {
     /// The sanitized HTML document.
     let document: String
@@ -124,8 +149,8 @@ struct FittedMessageBody: View {
     let messageID: UInt64
     /// Loads inline images.
     let loader: CIDSchemeHandler.Loader
-    /// Whether the body sits on the light paper card.
-    let onPaper: Bool
+    /// How the body is shown (`BodyPaper.treatment`).
+    let treatment: BodyTreatment
     /// Whether this view draws the paper card itself; `false` when the
     /// caller draws it around more than the body (`ForwardedOriginalCard`).
     let drawsCard: Bool
@@ -137,6 +162,8 @@ struct FittedMessageBody: View {
 
     /// The current layout.
     @State private var layout: BodyLayout
+    /// The appearance the body is drawn in (picks the pane colour a darkened body is mapped onto).
+    @Environment(\.colorScheme) private var colorScheme: ColorScheme
 
     /// Create the body view, reserving the height known from an earlier visit.
     ///
@@ -144,29 +171,29 @@ struct FittedMessageBody: View {
     ///   - document: The sanitized HTML document.
     ///   - messageID: The message.
     ///   - loader: Loads inline images.
-    ///   - onPaper: Whether the body sits on the light paper card.
+    ///   - treatment: How the body is shown.
     ///   - drawsCard: Whether this view draws that card itself.
     ///   - onLinkHover: Receives the hovered or focused link's address.
     ///   - onHeight: Receives the body's height once known.
     init(
-        document: String, messageID: UInt64, loader: @escaping CIDSchemeHandler.Loader, onPaper: Bool = false,
-        drawsCard: Bool = true, onLinkHover: (@MainActor (String?) -> Void)? = nil,
+        document: String, messageID: UInt64, loader: @escaping CIDSchemeHandler.Loader,
+        treatment: BodyTreatment = .asIs, drawsCard: Bool = true, onLinkHover: (@MainActor (String?) -> Void)? = nil,
         onHeight: (@MainActor (CGFloat) -> Void)? = nil
     ) {
         self.document = document
         self.messageID = messageID
         self.loader = loader
-        self.onPaper = onPaper
+        self.treatment = treatment
         self.drawsCard = drawsCard
         self.onLinkHover = onLinkHover
         self.onHeight = onHeight
         let cached: CGFloat? = BodyHeightCache.shared.height(
-            for: BodyHeightCache.Key(messageID: messageID, document: document, onPaper: onPaper))
+            for: BodyHeightCache.Key(messageID: messageID, document: document, treatment: treatment))
         _layout = State(initialValue: BodyLayout(cachedHeight: cached))
     }
 
-    /// The web view inside its reserved space (on the paper card when
-    /// `onPaper`); it takes its height once measured.
+    /// The web view inside its reserved space (on the paper card when the
+    /// treatment is `.paper`); it takes its height once measured.
     var body: some View {
         BodyPaperCard(isOn: onPaper && drawsCard) {
             fitted
@@ -175,6 +202,26 @@ struct FittedMessageBody: View {
             if layout.isReady || layout.shownHeight != BodyLayout.placeholderHeight {
                 onHeight?(layout.shownHeight)
             }
+        }
+    }
+
+    /// Whether the body sits on the light paper card.
+    private var onPaper: Bool {
+        switch treatment {
+        case .paper:
+            return true
+        case .asIs, .darkened:
+            return false
+        }
+    }
+
+    /// The pane colour a darkened body is mapped onto; `nil` for the other treatments.
+    private var darkenedPane: ThemeColor? {
+        switch treatment {
+        case .darkened:
+            return BodyPaper.paneColor(in: ActiveTheme.shared.theme.set(for: colorScheme == .dark ? .dark : .light))
+        case .asIs, .paper:
+            return nil
         }
     }
 
@@ -188,11 +235,12 @@ struct FittedMessageBody: View {
                 onContentHeight: { height in
                     if let measured: CGFloat = layout.report(height) {
                         BodyHeightCache.shared.store(
-                            measured, for: BodyHeightCache.Key(messageID: messageID, document: document, onPaper: onPaper))
+                            measured, for: BodyHeightCache.Key(messageID: messageID, document: document, treatment: treatment))
                         onHeight?(measured)
                     }
                 },
                 lightScheme: onPaper,
+                darkenedPane: darkenedPane,
                 onLinkHover: onLinkHover
             )
             .frame(maxWidth: .infinity)

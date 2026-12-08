@@ -99,6 +99,8 @@ import WebKit
 /// before the first picture (use it on a copy only; see `LogoSnapshotSample`),
 /// so the list can show logos without the network.
 /// `RIMU_SNAPSHOT_WINDOW_SIZE=1440x900` sizes the main window first;
+/// `RIMU_SNAPSHOT_ORIGINAL=1` presses "Show Original" for every message of
+/// the open conversation after the keys (in memory, like the button).
 /// `RIMU_SNAPSHOT_TRACKERS=1` opens the open message's trackers popover,
 /// `RIMU_SNAPSHOT_WHY=1` its (i) popover,
 /// `RIMU_SNAPSHOT_LINK_HOVER=<url>` shows the link destination label for
@@ -283,6 +285,11 @@ public enum DevSnapshot {
                 for press: KeyPress in keyPresses(from: typed) {
                     send(press)
                     try? await Task.sleep(for: .seconds(0.5))
+                }
+            }
+            if let model, environment["RIMU_SNAPSHOT_ORIGINAL"] == "1" {
+                for message in model.reader.state.messages where !model.originals.showsOriginal(message.id) {
+                    model.originals.toggle(message.id)
                 }
             }
             if let model {

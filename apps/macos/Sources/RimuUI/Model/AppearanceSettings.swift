@@ -40,8 +40,9 @@ extension ReadingAppearance {
     }
 }
 
-/// Appearance preferences, kept in the preference store: the Mode and the
-/// message list options (snippets, day groups, sender avatars). All apply live.
+/// Appearance preferences, kept in the preference store: the Mode, the
+/// message list options (snippets, day groups, sender avatars) and whether
+/// light emails are darkened. All apply live.
 /// The colour theme itself is `ThemeLibrary`.
 @MainActor
 @Observable
@@ -66,6 +67,13 @@ public final class AppearanceSettings {
         didSet { store.set(showsSenderAvatars, forKey: Keys.showsSenderAvatars) }
     }
 
+    /// Whether HTML mail made for a white page is darkened while the colour
+    /// set is a dark one ("Darken light emails"). Off, such mail is shown as
+    /// it was written on the light paper card (see `BodyPaper`).
+    public var darkensLightEmails: Bool {
+        didSet { store.set(darkensLightEmails, forKey: Keys.darkensLightEmails) }
+    }
+
     /// Where the preferences live.
     @ObservationIgnored private let store: PreferenceStore
 
@@ -79,10 +87,12 @@ public final class AppearanceSettings {
         static let groupsByDay: String = "appearance.groupsByDay"
         /// Whether sender avatars show.
         static let showsSenderAvatars: String = "appearance.senderAvatars"
+        /// Whether light emails are darkened.
+        static let darkensLightEmails: String = "appearance.darkensLightEmails"
     }
 
     /// Read the preferences (System, snippets on, grouped by day, sender
-    /// avatars on when unset).
+    /// avatars on, light emails darkened when unset).
     ///
     /// - Parameter store: Where they live.
     public init(store: PreferenceStore) {
@@ -91,6 +101,7 @@ public final class AppearanceSettings {
         self.showsSnippets = store.object(forKey: Keys.showsSnippets) as? Bool ?? true
         self.groupsByDay = store.object(forKey: Keys.groupsByDay) as? Bool ?? true
         self.showsSenderAvatars = store.object(forKey: Keys.showsSenderAvatars) as? Bool ?? true
+        self.darkensLightEmails = store.object(forKey: Keys.darkensLightEmails) as? Bool ?? true
     }
 
     /// Apply the Mode and a colour theme to the whole app: the theme becomes

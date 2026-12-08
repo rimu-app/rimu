@@ -471,7 +471,9 @@ pane's other parts (title, dividers, headers) stay 20 apart.
   unless `RIMU_SNAPSHOT_APPEARANCE` forces one), then Theme (see Themes),
   "Show snippets in the list"
   (off: rows without the snippet line) and "Group by day" (off: no day
-  headers) and "Sender avatars" (on by default; see Sender avatars).
+  headers), "Sender avatars" (on by default; see Sender avatars) and
+  "Darken light emails" (on by default; off, HTML mail made for a white page
+  is shown on the light paper card in a dark colour set; see Reading).
 - Rules (Figma "21 · Rules"; see [Rules](#rules) below): the mail rules of
   every account in one list, and the rule editor.
 - Notifications: "Message previews" (off: "New message from <sender>"
@@ -681,10 +683,11 @@ Plain text, Markdown mail, the compose preview and the blocked-image
 placeholders follow the theme: the web view inserts a `<style>` before the
 core document's `</head>` that defines the custom properties the core's
 stylesheet reads (`ThemeStyle`; the theme's light set, its dark set under
-`prefers-color-scheme: dark`). A body on the paper card gets Arctic's light
+`prefers-color-scheme: dark`). Light-only HTML mail is darkened onto the
+active set's bg/surface whenever that set is a dark one (see Reading). With
+darkening off it sits on the paper card, whose body gets Arctic's light
 set (the Figma paper frame binds its content to Arctic Light); the card
-itself is the same white in every theme, and it applies whenever the active
-set is a dark one.
+itself is the same white in every theme.
 
 `RIMU_SNAPSHOT_THEME=<name>` selects a theme for a snapshot run (in memory),
 `RIMU_SNAPSHOT_THEME_IMPORT=<file.json>` imports a file first (it is copied
@@ -747,7 +750,7 @@ collapsed message from you in its place.
 | `Sources/RimuUI/Settings` | The Settings window: shell (pane sidebar, panel), General, Accounts, Shortcuts, Appearance and Notifications panes, settings rows |
 | `Sources/RimuUI/Onboarding` | The Add Account window: welcome screen, account and server form, checks box, the "Search by meaning" step |
 | `Sources/RimuUI/Compose` | The compose window: title bar, fields with recipient chips and suggestions, Markdown editor (`NSTextView`, image paste, reference tokens), preview pane, attachment row, bottom bar, Zen view, compose key monitor, window handle |
-| `Sources/RimuUI/Web` | The message web view's security: `rimu-cid` scheme handler, navigation policy and guard, locked-down configuration, link cleaner, the isolated-world link hover script, the image context menu (`ImageMenuController`, `MessageImageActions`), the printer (`WebMessagePrinter`) |
+| `Sources/RimuUI/Web` | The message web view's security: `rimu-cid` scheme handler, navigation policy and guard, locked-down configuration, link cleaner, the isolated-world link hover script, the isolated-world script that darkens light-only mail (`DarkenScript`) and the native lifting of its dark logos (`ImageLifter`, `ImageLift`), the image context menu (`ImageMenuController`, `MessageImageActions`), the printer (`WebMessagePrinter`) |
 | `Sources/RimuUI/Design` | Palette (every Figma colour variable, resolved from `ActiveTheme`), avatar colours, typography, the icon set (`Icons/`), the zigzag unread mark, the aurora line, account icons, formatting |
 | `Packaging/` | `Info.plist` and the entitlements of the packaged app, and `Rimu.icon`, the app icon (see [App icon](#app-icon)) |
 | `scripts/` | `icons.json` (the icon geometry read from Figma) and `gen_icons.py`, which writes `Design/Icons/Icon.swift` |
@@ -1419,7 +1422,45 @@ colours sits on the card in both appearances with readable text, and mail
 that paints its own background keeps it.
 
 When the active colour set is a dark one, HTML mail that the core marks light-only
-(`RenderedBody.needsLightPaper`: no dark support declared) is shown on a
+(`RenderedBody.needsLightPaper`: no dark support declared) is darkened: it
+sits straight on the pane like other mail, the web view follows the window's
+appearance, and after each load (also the reload of "Load remote content")
+`DarkenScript` remaps the mail's colours before the body is measured and
+shown, so the light version is never seen. The script is the app's own, run
+in an isolated content world like `LinkHoverScript`; page JavaScript stays
+off and the CSP is untouched. It maps white to the active set's bg/surface
+(`BodyPaper.paneColor`) and leaves the root transparent, turns light greys
+and pale tints into dark ones, keeps saturated and dark fills, flips or
+lifts text for contrast and leaves text on kept fills and over background
+pictures alone; `docs/architecture.md` ("Rendering") has the rules. Pictures
+stay as they are, except transparent artwork with dark ink (a black logo),
+which is lifted to light: the script names the candidates, `ImageLifter`
+gets their bytes (inline images from the core; remote ones by one more
+request each, only when the mail's remote content is already loaded) and
+lifts them off the main thread (`ImageLift`), and the script swaps in the
+result after the body is shown. Results are cached for the life of the app.
+The decision
+is made in one place, `BodyPaper.treatment` (`.asIs`, `.darkened` or
+`.paper`), which the reading pane, mail tabs, message windows, the compose
+window's forwarded original and the Outbox all ask; its `darkening`
+argument is `BodyPaper.darkening(setting:showsOriginal:)`. The setting is
+Settings › Appearance › "Darken light emails" (`AppearanceSettings
+.darkensLightEmails`, on by default; off means the paper card everywhere).
+The per-message choice is the first button of an expanded message's actions,
+left of Reply (Figma "Reading view, HTML mail darkened — Dark" 424:50101 and
+"…, original shown — Dark" 424:50510; `icon/contrast`): it is there only
+where the body would be darkened (`BodyPaper.offersOriginal`: light-only
+HTML, a dark colour set, the setting on). Pressing it ("Show Original")
+shows that message as it was written on the paper card and gives the button
+its Active state (bg/selected); pressing again ("Show Darkened") darkens it
+again. The choice is per message, shared by the reading pane, mail tabs and
+message windows (`OriginalChoices` on the window model), and lasts while the
+app runs; it has no shortcut, menu item or palette entry. The compose
+window's forwarded original and the Outbox follow the setting and have no
+button. `RIMU_SNAPSHOT_ORIGINAL=1` presses the button for the open
+conversation in a snapshot run. Printing uses the original document.
+
+With darkening off, such mail is shown on a
 paper card (Figma "Reading view, HTML mail on paper — Dark"): white, radius
 8, the body inset 20 above and below and 24 at the sides, no border or
 shadow, the web view pinned to the light appearance (so
@@ -1429,7 +1470,8 @@ whole card dimmed to 90% brightness by a 10% black overlay (white reads as
 #E6E6E6). The From row, remote content note and attachments stay outside on
 the dark surface. Plain text, Markdown-authored mail and HTML with dark
 support are drawn straight on the pane as before; the light appearance never
-uses the card (`BodyPaper`). Body heights are cached per mode.
+darkens and never uses the card (`BodyPaper`). Body heights are cached per
+treatment.
 
 Each expanded body hugs its content: after a document loads, the web view is
 measured through WebKit's PDF export of the page (no JavaScript), first
@@ -1532,8 +1574,9 @@ an unknown part is left out) with "Remove" at the right, then the original as
 the core renders it (`MailService.renderQuoted`, kept in
 `ComposeModel.quotedRendering` and rendered again when the quoted HTML
 changes) in a message web view whose `rimu-cid:` images come from the
-draft. In a dark colour set a light-only original is on the paper card
-(`BodyPaperCard`, caption and link in the light colours); otherwise the card
+draft. In a dark colour set a light-only original is darkened inside the
+usual card (with darkening off it is on the paper card, `BodyPaperCard`,
+caption and link in the light colours); the usual card
 is bg/surface with a 1 pt border/subtle stroke. The editor keeps at least
 half of the space; a taller original scrolls inside the card. "Remove"
 (`ComposeModel.removeQuotedOriginal()`) drops the original together with the
@@ -1683,8 +1726,9 @@ forward with an HTML original (`OutgoingMessage.quotedDocument`; Figma
 straight on the pane and the original 14 below it, in a second web view
 under the caption "Forwarded message · <sender> · <date>" (`quotedSender`,
 `quotedDate`); when the active colour set is a dark one and the original is
-light-only (`quotedNeedsLightPaper`) caption and original sit on the paper
-card, the own text never does (`OutgoingBody`, `BodyPaper`,
+light-only (`quotedNeedsLightPaper`) the original is darkened on the pane
+(with darkening off, caption and original sit on the paper
+card; the own text never does) (`OutgoingBody`, `BodyPaper`,
 `ForwardedOriginalCard`). An own text with nothing to draw
 takes no space. Both web views get their inline images from the outbox
 entry. `j`

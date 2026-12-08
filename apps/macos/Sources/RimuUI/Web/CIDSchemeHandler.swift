@@ -28,6 +28,20 @@ public final class CIDSchemeHandler: NSObject, WKURLSchemeHandler {
         self.loader = loader
     }
 
+    /// Load the inline image a `rimu-cid:` URL names, for the message now
+    /// shown (the same bytes the web view gets).
+    ///
+    /// - Parameter url: A `rimu-cid:` URL from the document.
+    /// - Returns: The image, or `nil` for another URL, a missing image or
+    ///   a part that is not `image/*`.
+    public func image(for url: URL) async -> InlineImage? {
+        guard let contentID = CIDURL.contentID(from: url) else { return nil }
+        guard let image = try? await loader(messageID, contentID), image.mime.lowercased().hasPrefix("image/") else {
+            return nil
+        }
+        return image
+    }
+
     /// Start answering a request (called by WebKit).
     ///
     /// - Parameters:

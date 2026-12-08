@@ -76,6 +76,8 @@ public final class AppModel {
     public let notificationSettings: NotificationSettings
     /// Mode and list options.
     public let appearance: AppearanceSettings
+    /// The messages shown as their original instead of darkened (this run only).
+    public let originals: OriginalChoices = OriginalChoices()
     /// The colour themes and the selected one.
     public let themes: ThemeLibrary
     /// Company logos for sender avatars (memory cache over the core's).

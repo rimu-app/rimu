@@ -4,7 +4,9 @@ import SwiftUI
 /// The Figma "From" row of an expanded message: a 32 pt avatar (coloured, or
 /// the company logo, while sender avatars are on; else plain initials), the
 /// sender (Headline) with the address (Caption), the recipients below, the
-/// date, and the per-message actions (reply).
+/// date, and the per-message actions (Figma "Message actions", icon buttons
+/// 2 apart): "Show Original" first, where the body is one that gets darkened
+/// (Figma 424:50101, pressed 424:50510), then reply.
 struct MessageFromRow: View {
     /// The main window model.
     let model: AppModel
@@ -12,6 +14,10 @@ struct MessageFromRow: View {
     let row: MessageRow
     /// Its header details, once loaded.
     let details: MessageDetailsInfo?
+    /// Whether the message's original is shown instead of the darkened
+    /// version; `nil` when the body is not one that gets darkened, so the
+    /// "Show Original" button is not offered.
+    var showsOriginal: Bool?
 
     /// Avatar, who, date and actions, 10 apart.
     var body: some View {
@@ -46,9 +52,18 @@ struct MessageFromRow: View {
                 .font(Typography.caption)
                 .tracking(Typography.captionTracking)
                 .foregroundStyle(Palette.textTertiary)
-            IconButton(icon: .reply, title: "Reply", tooltip: "Reply to this message") {
-                let id: UInt64 = row.id
-                Task { await model.openQuickReply(.reply, to: id) }
+            HStack(spacing: 2) {
+                if let showsOriginal {
+                    IconButton(
+                        icon: .contrast, title: BodyPaper.toggleTitle(showsOriginal: showsOriginal), isActive: showsOriginal
+                    ) {
+                        model.originals.toggle(row.id)
+                    }
+                }
+                IconButton(icon: .reply, title: "Reply", tooltip: "Reply to this message") {
+                    let id: UInt64 = row.id
+                    Task { await model.openQuickReply(.reply, to: id) }
+                }
             }
         }
     }

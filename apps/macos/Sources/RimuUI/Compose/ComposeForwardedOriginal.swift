@@ -13,9 +13,11 @@ import SwiftUI
 struct ComposeForwardedOriginal: View {
     /// The draft.
     let model: ComposeModel
+    /// Whether a light-only original is darkened in a dark colour set (the Appearance setting).
+    var darkensLightEmails: Bool = true
     /// The most height the card may take (the editor keeps the rest).
     let maxHeight: CGFloat
-    /// The appearance the window is drawn in (decides the paper card).
+    /// The appearance the window is drawn in (decides darkening and the paper card).
     @Environment(\.colorScheme) private var colorScheme: ColorScheme
 
     /// The card's height without the original: its padding, the caption row and the gap.
@@ -39,16 +41,20 @@ struct ComposeForwardedOriginal: View {
     var body: some View {
         Group {
             if let rendering = model.shownQuotedRendering {
-                let style: ForwardedOriginalStyle = ForwardedOriginalStyle.compose(
+                let treatment: BodyTreatment = BodyPaper.treatment(
                     activeSet: ActiveTheme.shared.theme.set(for: colorScheme == .dark ? .dark : .light),
-                    needsLightPaper: rendering.rendered.needsLightPaper)
-                ForwardedOriginalCard(caption: rendering.caption, style: style, onRemove: { model.removeQuotedOriginal() }) {
+                    needsLightPaper: rendering.rendered.needsLightPaper,
+                    darkening: BodyPaper.darkening(setting: darkensLightEmails))
+                ForwardedOriginalCard(
+                    caption: rendering.caption, style: ForwardedOriginalStyle.compose(treatment: treatment),
+                    onRemove: { model.removeQuotedOriginal() }
+                ) {
                     ScrollingOriginal(
-                        document: rendering.rendered.document, onPaper: style.isPaper, loader: imageLoader,
+                        document: rendering.rendered.document, treatment: treatment, loader: imageLoader,
                         maxHeight: max(0, maxHeight - Self.chromeHeight)
                     )
-                    // A new document or a switch to or from paper starts a fresh layout.
-                    .id(BodyHeightCache.Key(messageID: Self.bodyKey, document: rendering.rendered.document, onPaper: style.isPaper))
+                    // A new document or another treatment (paper, darkened) starts a fresh layout.
+                    .id(BodyHeightCache.Key(messageID: Self.bodyKey, document: rendering.rendered.document, treatment: treatment))
                 }
             }
         }
@@ -71,8 +77,8 @@ struct ComposeForwardedOriginal: View {
 private struct ScrollingOriginal: View {
     /// The safe HTML document.
     let document: String
-    /// Whether it renders with the light colour scheme (on the paper card).
-    let onPaper: Bool
+    /// How it is shown (darkened, on the paper card, or as it is).
+    let treatment: BodyTreatment
     /// Loads inline images.
     let loader: CIDSchemeHandler.Loader
     /// The most height it may take.
@@ -84,8 +90,8 @@ private struct ScrollingOriginal: View {
     var body: some View {
         ScrollView(.vertical) {
             FittedMessageBody(
-                document: document, messageID: ComposeForwardedOriginal.bodyKey, loader: loader, onPaper: onPaper,
-                drawsCard: false, onHeight: { contentHeight = $0 })
+                document: document, messageID: ComposeForwardedOriginal.bodyKey, loader: loader,
+                treatment: treatment, drawsCard: false, onHeight: { contentHeight = $0 })
         }
         .frame(height: min(contentHeight, maxHeight))
     }

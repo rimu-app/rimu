@@ -4,9 +4,10 @@ import RimuCore
 /// What the Outbox reading pane draws for a waiting message's body (Figma
 /// "Outbox, forward with HTML original — Dark"): the user's own text
 /// straight on the pane, and under it the forwarded HTML original with its
-/// caption ("Forwarded message · <sender> · <date>"), which
-/// sit on the paper card when the active colour set is a dark one and the
-/// core marks the original light-only (`BodyPaper`). A message without a
+/// caption ("Forwarded message · <sender> · <date>"). When the active colour
+/// set is a dark one and the core marks the original light-only, the
+/// original is darkened, or with darkening off caption and original sit on
+/// the paper card (`BodyPaper`). A message without a
 /// quoted original is its one document, as before.
 public struct OutgoingBody: Equatable, Sendable {
     /// The user's own text as a document; `nil` when the message has a
@@ -14,8 +15,17 @@ public struct OutgoingBody: Equatable, Sendable {
     public let note: String?
     /// The forwarded original as a document; `nil` when the message has none.
     public let quoted: String?
+    /// How the original is shown (`BodyPaper.treatment`).
+    public let quotedTreatment: BodyTreatment
     /// Whether the original sits on the light paper card.
-    public let quotedOnPaper: Bool
+    public var quotedOnPaper: Bool {
+        switch quotedTreatment {
+        case .paper:
+            return true
+        case .asIs, .darkened:
+            return false
+        }
+    }
     /// The caption above the original: "Forwarded message · <sender> · <date>".
     public let caption: String
 
@@ -24,17 +34,20 @@ public struct OutgoingBody: Equatable, Sendable {
     /// - Parameters:
     ///   - message: The message as it will be sent.
     ///   - activeSet: The colour set the pane is drawn with.
-    public init(message: OutgoingMessage, activeSet: ColorSet) {
+    ///   - darkening: Whether a light-only original is darkened rather than
+    ///     put on the paper card (the Appearance setting).
+    public init(message: OutgoingMessage, activeSet: ColorSet, darkening: Bool) {
         guard let quoted = message.quotedDocument else {
             note = message.document
             self.quoted = nil
-            quotedOnPaper = false
+            quotedTreatment = .asIs
             caption = ""
             return
         }
         note = Self.isEmpty(document: message.document) ? nil : message.document
         self.quoted = quoted
-        quotedOnPaper = BodyPaper.usesPaper(activeSet: activeSet, needsLightPaper: message.quotedNeedsLightPaper)
+        quotedTreatment = BodyPaper.treatment(
+            activeSet: activeSet, needsLightPaper: message.quotedNeedsLightPaper, darkening: darkening)
         caption = ForwardedCaption.text(sender: message.quotedSender, date: message.quotedDate)
     }
 

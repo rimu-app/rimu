@@ -22,6 +22,9 @@ struct ComposeWindow: View {
     let center: ComposeCenter
     /// The shortcut preset in use (the Send key).
     var preset: KeymapPreset = .gmail
+    /// Whether a light-only forwarded original is darkened in a dark colour
+    /// set (Settings › Appearance › "Darken light emails").
+    var darkensLightEmails: Bool = true
     /// The field focus.
     @FocusState private var focus: ComposeFieldFocus?
     /// The window, to close it.
@@ -177,7 +180,7 @@ struct ComposeWindow: View {
                 }
                 if hasOriginal {
                     ComposeForwardedOriginal(
-                        model: model,
+                        model: model, darkensLightEmails: darkensLightEmails,
                         maxHeight: ComposeForwardedOriginal.maxHeight(inPane: height, withNote: model.showsSignatureNote))
                     if model.showsSignatureNote {
                         ComposeSignatureNote()
@@ -450,7 +453,10 @@ public struct ComposeRoot: View {
     /// The compose window or an empty view that closes itself.
     public var body: some View {
         if let id, let app = launcher.model, let model = app.compose.model(for: id) {
-            ComposeWindow(model: model, center: app.compose, preset: app.keymap.preset)
+            ComposeWindow(
+                model: model, center: app.compose, preset: app.keymap.preset,
+                darkensLightEmails: app.appearance.darkensLightEmails
+            )
                 .tint(Palette.accent)
         } else {
             Color.clear

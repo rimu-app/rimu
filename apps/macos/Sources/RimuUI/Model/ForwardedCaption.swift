@@ -25,8 +25,8 @@ public enum ForwardedCaption {
 /// How a "Forwarded original" card is drawn.
 public enum ForwardedOriginalStyle: Equatable, Sendable, CaseIterable {
     /// The light paper card (`BodyPaperCard`): the active colour set is a
-    /// dark one and the original is light-only. Its caption, link and
-    /// content use the light colours.
+    /// dark one, the original is light-only and darkening is off. Its
+    /// caption, link and content use the light colours.
     case paper
     /// A bg/surface card with a 1 pt inside border/subtle stroke (the
     /// compose window's card off paper).
@@ -40,9 +40,26 @@ public enum ForwardedOriginalStyle: Equatable, Sendable, CaseIterable {
     /// - Parameters:
     ///   - activeSet: The colour set the window is drawn with.
     ///   - needsLightPaper: The core's verdict that the original is light-only.
-    /// - Returns: `.paper` for light-only HTML in a dark set, else `.bordered`.
-    public static func compose(activeSet: ColorSet, needsLightPaper: Bool) -> ForwardedOriginalStyle {
-        BodyPaper.usesPaper(activeSet: activeSet, needsLightPaper: needsLightPaper) ? .paper : .bordered
+    ///   - darkening: Whether a light-only original is darkened rather than
+    ///     put on the paper card.
+    /// - Returns: `.paper` for an original shown on paper, else `.bordered`.
+    public static func compose(activeSet: ColorSet, needsLightPaper: Bool, darkening: Bool) -> ForwardedOriginalStyle {
+        compose(
+            treatment: BodyPaper.treatment(activeSet: activeSet, needsLightPaper: needsLightPaper, darkening: darkening))
+    }
+
+    /// The compose window's card style for an original shown with a treatment.
+    ///
+    /// - Parameter treatment: How the original is shown (`BodyPaper.treatment`).
+    /// - Returns: `.paper` on paper; `.bordered` for a darkened original
+    ///   and one shown as it is.
+    public static func compose(treatment: BodyTreatment) -> ForwardedOriginalStyle {
+        switch treatment {
+        case .paper:
+            return .paper
+        case .asIs, .darkened:
+            return .bordered
+        }
     }
 
     /// The Outbox pane's style.

@@ -18,6 +18,11 @@ import WebKit
 /// user script; the page's own JavaScript stays off) reports the link under
 /// the pointer or keyboard focus, for the link destination label.
 ///
+/// With `darkenedPane` set, the app's `DarkenScript` (run the same way)
+/// remaps a light-only mail's colours to dark ones after each load, before
+/// the document counts as finished: a fitted view is still collapsed for
+/// measuring then, so the light version is never seen.
+///
 /// The context menu's "Open Image in New Window" and "Download Image" are
 /// carried out by `imageActions` (see `ImageMenuController`): the image opens
 /// in its default app or is saved to Downloads.
@@ -35,6 +40,10 @@ struct MessageWebView: NSViewRepresentable {
     /// app's appearance (a body on the paper card), so `prefers-color-scheme`
     /// resolves to light and blocked-image placeholders use light tokens.
     var lightScheme: Bool = false
+    /// The colour of the surface under a light-only body that is darkened
+    /// (`BodyTreatment.darkened`): `DarkenScript` runs after every load and
+    /// maps the mail's white to it. `nil` leaves the document as it is.
+    var darkenedPane: ThemeColor?
     /// The active theme, read when the view is built so the parent re-renders
     /// on a theme change; its colours reach the page through `ThemeStyle`.
     var theme: Theme = ActiveTheme.shared.theme
@@ -94,7 +103,7 @@ struct MessageWebView: NSViewRepresentable {
 
     /// Pin the colour scheme (`lightScheme`), pass on the hover callback,
     /// and load the document, with the theme's style prelude, when it, the
-    /// theme or the message changed.
+    /// theme, the message or the darkening changed.
     ///
     /// - Parameters:
     ///   - webView: The web view.
@@ -108,7 +117,7 @@ struct MessageWebView: NSViewRepresentable {
         context.coordinator.linkHover?.onLinkHover = onLinkHover
         webView.passesScrollToParent = onContentHeight != nil
         let themed: String = ThemeStyle.inject(ThemeStyle.style(for: theme, onPaper: lightScheme), into: document)
-        context.coordinator.load(document: themed, messageID: messageID, into: webView)
+        context.coordinator.load(document: themed, messageID: messageID, darkenedPane: darkenedPane, into: webView)
     }
 
     /// The appearance the web view is pinned to.
@@ -225,9 +234,15 @@ struct MessageWebView: NSViewRepresentable {
         var onContentHeight: (@MainActor (CGFloat) -> Void)?
         /// The link hover script's handler, when hover reporting is on.
         var linkHover: LinkHoverMessageHandler?
-        /// The message id and document last loaded.
-        private var loaded: (messageID: UInt64?, document: String)?
-        /// Whether the current document finished loading.
+        /// Lifts the dark pictures of a darkened document.
+        var imageLifter: ImageLifter = .shared
+        /// The message id and document last loaded, and the pane colour it
+        /// is darkened onto (`nil` for a document shown as it is).
+        private var loaded: (messageID: UInt64?, document: String, darkenedPane: ThemeColor?)?
+        /// Counts loads, so work started for an earlier load can tell it is stale.
+        private var generation: Int = 0
+        /// Whether the current document finished loading (and, when it is
+        /// darkened, the script has run).
         private var finished: Bool = false
         /// Whether a measurement is due.
         private var needsMeasure: Bool = false
@@ -254,8 +269,7 @@ struct MessageWebView: NSViewRepresentable {
         func attach(_ webView: FittingWebView) {
             self.webView = webView
             navigationGuard.onFinish = { [weak self] _ in
-                self?.finished = true
-                self?.measureIfReady()
+                self?.didFinishLoading()
             }
             webView.onSizeChange = { [weak self] widthChanged in
                 if widthChanged {
@@ -266,22 +280,83 @@ struct MessageWebView: NSViewRepresentable {
             }
         }
 
-        /// Load a document unless it is already shown.
+        /// Load a document unless it is already shown the same way.
         ///
         /// - Parameters:
         ///   - document: The HTML document.
         ///   - messageID: Its message.
+        ///   - darkenedPane: The pane colour to darken the document onto
+        ///     once it has loaded; `nil` shows it as it is.
         ///   - webView: The web view to load into.
-        func load(document: String, messageID: UInt64?, into webView: WKWebView) {
-            if let loaded, loaded.messageID == messageID, loaded.document == document {
+        func load(document: String, messageID: UInt64?, darkenedPane: ThemeColor? = nil, into webView: WKWebView) {
+            if let loaded, loaded.messageID == messageID, loaded.document == document, loaded.darkenedPane == darkenedPane {
                 return
             }
-            loaded = (messageID, document)
+            loaded = (messageID, document, darkenedPane)
+            generation += 1
             finished = false
             schemeHandler.messageID = messageID
             navigationGuard.expectInitialLoad()
             requestMeasurement()
             webView.loadHTMLString(document, baseURL: nil)
+        }
+
+        /// Take a finished load: darken the document first when it is to be
+        /// darkened, then let it be measured; its dark pictures are lifted
+        /// after that, in the background. A load that was replaced meanwhile
+        /// is dropped.
+        private func didFinishLoading() {
+            guard let pane = loaded?.darkenedPane, let webView else {
+                finished = true
+                measureIfReady()
+                return
+            }
+            let generation: Int = self.generation
+            Task { @MainActor [weak self, weak webView] in
+                guard let webView else {
+                    return
+                }
+                let summary: DarkenScript.Summary? = await DarkenScript.run(in: webView, pane: pane)
+                guard let self, self.generation == generation else {
+                    return
+                }
+                self.finished = true
+                self.measureIfReady()
+                if let candidates = summary?.candidates, !candidates.isEmpty {
+                    self.lift(candidates, generation: generation)
+                }
+            }
+        }
+
+        /// Lift the dark pictures the darken script named and put each in
+        /// place as it is ready. The lifted picture has the same pixel
+        /// size, so the layout and the measured height stay. Remote
+        /// pictures are fetched only when the document shown allows remote
+        /// images; nothing is put into a document loaded later.
+        ///
+        /// - Parameters:
+        ///   - candidates: The pictures the script named.
+        ///   - generation: The load they belong to.
+        private func lift(_ candidates: [DarkenScript.Candidate], generation: Int) {
+            guard let document = loaded?.document else {
+                return
+            }
+            let allowsRemote: Bool = ImageLifter.allowsRemoteImages(in: document)
+            let lifter: ImageLifter = imageLifter
+            let schemeHandler: CIDSchemeHandler = self.schemeHandler
+            Task { @MainActor [weak self, weak webView] in
+                for candidate in candidates.prefix(ImageLifter.maxCandidates) {
+                    let dataURL: String? = await lifter.dataURL(for: candidate.source, allowsRemote: allowsRemote) { url in
+                        await schemeHandler.image(for: url)
+                    }
+                    guard let self, self.generation == generation, let webView else {
+                        return
+                    }
+                    if let dataURL {
+                        await DarkenScript.setLifted(index: candidate.index, dataURL: dataURL, in: webView)
+                    }
+                }
+            }
         }
 
         /// After the width settles, collapse and measure again.

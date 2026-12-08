@@ -501,8 +501,10 @@ struct CollapsedMessageRow: View {
 
 /// An expanded message of the conversation (Figma "Message (expanded)"):
 /// padding 16/16/20/16, 14 apart; the From row (clicking it collapses the
-/// message in a conversation), the remote content note, the fitted body (on
-/// the light paper card for light-only HTML in the dark appearance, see
+/// message in a conversation, and it has the "Show Original" button when the
+/// body is one that gets darkened), the remote content note, the fitted body
+/// (light-only HTML in the dark appearance is darkened, or on the light paper
+/// card when the setting is off or the original was asked for, see
 /// `BodyPaper`) and the attachments. Shown by the mailbox tab's reader and by mail tabs.
 struct ExpandedMessageView: View {
     /// The main window model.
@@ -513,13 +515,30 @@ struct ExpandedMessageView: View {
     let message: ThreadMessage
     /// Collapses the message (a click on its From row); `nil` where it cannot collapse.
     var onCollapse: (() -> Void)?
-    /// The pane's appearance (light-only HTML goes on paper in the dark one).
+    /// The pane's appearance (light-only HTML is darkened or on paper in the dark one).
     @Environment(\.colorScheme) private var colorScheme: ColorScheme
+
+    /// The colour set the pane is drawn with.
+    private var activeSet: ColorSet {
+        ActiveTheme.shared.theme.set(for: colorScheme == .dark ? .dark : .light)
+    }
+
+    /// Whether the message's original is shown, for the From row's "Show
+    /// Original" button; `nil` (no button) unless the body is loaded and is
+    /// one that gets darkened (`BodyPaper.offersOriginal`).
+    private var showsOriginal: Bool? {
+        guard case .loaded(let rendered) = message.body,
+            BodyPaper.offersOriginal(
+                activeSet: activeSet, needsLightPaper: rendered.needsLightPaper,
+                setting: model.appearance.darkensLightEmails)
+        else { return nil }
+        return model.originals.showsOriginal(message.id)
+    }
 
     /// The message's parts.
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            MessageFromRow(model: model, row: message.message, details: message.details)
+            MessageFromRow(model: model, row: message.message, details: message.details, showsOriginal: showsOriginal)
                 .contentShape(Rectangle())
                 .onTapGesture {
                     onCollapse?()
@@ -550,11 +569,14 @@ struct ExpandedMessageView: View {
                     // Above the body below it, which the open popover overlaps.
                     .zIndex(1)
                 }
-                let onPaper: Bool = BodyPaper.usesPaper(
-                    activeSet: ActiveTheme.shared.theme.set(for: colorScheme == .dark ? .dark : .light),
-                    needsLightPaper: rendered.needsLightPaper)
+                let treatment: BodyTreatment = BodyPaper.treatment(
+                    activeSet: activeSet, needsLightPaper: rendered.needsLightPaper,
+                    darkening: BodyPaper.darkening(
+                        setting: model.appearance.darkensLightEmails,
+                        showsOriginal: model.originals.showsOriginal(message.id)))
                 FittedMessageBody(
-                    document: rendered.document, messageID: message.id, loader: reader.inlineImageLoader, onPaper: onPaper,
+                    document: rendered.document, messageID: message.id, loader: reader.inlineImageLoader,
+                    treatment: treatment,
                     onLinkHover: { [linkHover = reader.linkHover] href in linkHover.report(href) }
                 )
                 // The pointer leaving the body hides the label even if the page missed it.
@@ -563,9 +585,9 @@ struct ExpandedMessageView: View {
                         reader.linkHover.report(nil)
                     }
                 }
-                // A new document (another message, remote content loaded) or a
-                // switch to or from paper starts a fresh layout.
-                .id(BodyHeightCache.Key(messageID: message.id, document: rendered.document, onPaper: onPaper))
+                // A new document (another message, remote content loaded) or
+                // another treatment (paper, darkened) starts a fresh layout.
+                .id(BodyHeightCache.Key(messageID: message.id, document: rendered.document, treatment: treatment))
                 if let attachments = message.details?.attachments, !attachments.isEmpty {
                     AttachmentsRow(attachments: attachments, actions: AttachmentActions(model: model, messageID: message.id))
                 }
