@@ -268,16 +268,6 @@ a:focus-visible {
   border-radius: 16px;
 }
 
-.kicker {
-  margin: 0 0 12px;
-  font-size: 12px;
-  font-weight: 600;
-  line-height: 16px;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--text-accent);
-}
-
 .row h2,
 .more h2 {
   margin: 0 0 12px;

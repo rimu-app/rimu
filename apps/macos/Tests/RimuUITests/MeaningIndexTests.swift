@@ -80,7 +80,7 @@ final class MeaningIndexTests: XCTestCase {
         XCTAssertEqual(round2, .idle)
         XCTAssertNil(model.activity.meaning)
         XCTAssertTrue(model.activityOperations.isEmpty)
-        XCTAssertEqual(model.activity.entries.map(\.text), ["Indexed meaning"])
+        XCTAssertEqual(model.activity.entries.map(\.text), ["Search by meaning is ready"])
         XCTAssertEqual(model.activity.entries.first?.result, "250 messages")
         XCTAssertNil(model.activity.entries.first?.accountID)
         let round3: MeaningRound = await model.meaningIndexRound(stepSize: 200)
@@ -142,7 +142,7 @@ final class MeaningIndexTests: XCTestCase {
         let first: MeaningRound = await model.meaningIndexRound(stepSize: 16)
         let second: MeaningRound = await model.meaningIndexRound(stepSize: 16)
         XCTAssertEqual([first, second], [.failed, .failed])
-        XCTAssertEqual(model.activity.entries.map(\.text), ["Couldn't index meaning"])
+        XCTAssertEqual(model.activity.entries.map(\.text), ["Couldn't prepare search by meaning"])
         XCTAssertEqual(model.activity.entries.first?.status, .error)
         XCTAssertEqual(model.activity.entries.first?.detail?.message, "could not load the model")
         XCTAssertNil(model.activity.entries.first?.accountID)
@@ -181,7 +181,7 @@ final class MeaningIndexTests: XCTestCase {
 
     /// The card's wording, for each reason to wait.
     func testWording() {
-        XCTAssertEqual(ActivityTask.meaning.title, "Indexing meaning")
+        XCTAssertEqual(ActivityTask.meaning.title, "Preparing search by meaning")
         for hold in PowerHold.allCases {
             let operation: ActivityOperation = MeaningProgress(done: 1_000, total: 3_500, hold: hold).operation
             XCTAssertEqual(operation.counts(locale: locale), "\(hold.text) · 2,500 remaining")
@@ -194,7 +194,7 @@ final class MeaningIndexTests: XCTestCase {
         XCTAssertEqual(running.counts(locale: locale), "1,000 indexed · 2,500 remaining")
         XCTAssertEqual(
             ActivityFormat.plainText(operations: [running], sections: [], locale: locale),
-            "RUNNING\nIndexing meaning  1,000 indexed · 2,500 remaining\n")
+            "RUNNING\nPreparing search by meaning  1,000 indexed · 2,500 remaining\n")
     }
 
     /// The system's conditions map to a reason to pause; plugged in and cool means run.

@@ -100,7 +100,7 @@ public enum ActivityTask: CaseIterable, Equatable, Sendable {
         case .indexing:
             return "Indexing"
         case .meaning:
-            return "Indexing meaning"
+            return "Preparing search by meaning"
         case .searchModel:
             return "Downloading search model"
         }

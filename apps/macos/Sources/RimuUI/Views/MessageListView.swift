@@ -90,7 +90,7 @@ struct MessageListView: View {
                             .padding(.top, 4)
                     }
                     if !localDrafts.isEmpty {
-                        groupHeader("Local drafts")
+                        groupHeader("Drafts on this Mac")
                         ForEach(localDrafts, id: \.id) { draft in
                             DraftRowView(draft: draft) {
                                 let id: Int64 = draft.id

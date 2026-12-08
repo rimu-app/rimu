@@ -24,7 +24,7 @@ struct DraftRowView: View {
                         .lineLimit(1)
                         .frame(height: 18)
                     Spacer(minLength: 6)
-                    Text("Local · \(MessageFormatting.listDate(draft.updatedAt))")
+                    Text("On this Mac · \(MessageFormatting.listDate(draft.updatedAt))")
                         .font(Typography.caption)
                         .tracking(Typography.captionTracking)
                         .foregroundStyle(Palette.textTertiary)
@@ -48,6 +48,6 @@ struct DraftRowView: View {
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
-        .help("A draft saved on this Mac; it is not on the server yet")
+        .help("Saved on this Mac only, not yet in your account's Drafts")
     }
 }

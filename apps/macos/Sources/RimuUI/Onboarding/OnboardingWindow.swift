@@ -147,7 +147,7 @@ struct WelcomeView: View {
             .padding(.top, 8)
             HStack(spacing: 6) {
                 IconView(.shield, size: 12, color: Palette.textTertiary)
-                Text("Passwords and tokens stay in Keychain. No telemetry, no Rimu servers.")
+                Text("Passwords stay in your Keychain. Rimu collects nothing.")
                     .font(Typography.caption)
                     .tracking(Typography.captionTracking)
                     .foregroundStyle(Palette.textTertiary)
@@ -477,12 +477,12 @@ struct OnboardingChecks: View {
             case .waitingForBrowser:
                 line(.refresh, "Finish signing in in your browser…", Palette.textSecondary)
             case .checking:
-                line(.refresh, "Checking the IMAP and SMTP login…", Palette.textTertiary)
+                line(.refresh, "Checking the sign-in…", Palette.textTertiary)
             case .adding:
-                line(.check, "Signed in to IMAP and SMTP", Palette.textSecondary)
-                line(.refresh, "Saving the sign-in in Keychain and adding the account…", Palette.textTertiary)
+                line(.check, "Signed in", Palette.textSecondary)
+                line(.refresh, "Adding the account…", Palette.textTertiary)
             case .added:
-                line(.check, "Account added. The first sync starts now.", Palette.textSecondary)
+                line(.check, "Account added. Downloading your mail.", Palette.textSecondary)
             case .failed(let error):
                 line(.alert, error.text, Palette.danger)
             }

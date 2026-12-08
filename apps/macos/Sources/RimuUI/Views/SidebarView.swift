@@ -4,8 +4,8 @@ import SwiftUI
 /// The sidebar, after the Figma "Sidebar" component: a 52 pt title bar row
 /// with the collapse button, the Mailboxes group (unified smart mailboxes),
 /// Accounts (each expanding to its mailboxes and folders or labels), Saved
-/// searches (while there are any, or one is being named), then the aurora
-/// line and the sync status.
+/// searches (while there are any, or one is being named), then the
+/// sync status.
 ///
 /// Built from plain stacks of `SidebarItem` buttons rather than a sidebar
 /// `List`, so row height, insets and selection colour are exactly the design's.

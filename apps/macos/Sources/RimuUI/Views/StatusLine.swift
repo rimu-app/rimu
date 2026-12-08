@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The bottom of the sidebar: the aurora line, then the Figma "Sync status"
+/// The bottom of the sidebar: the Figma "Sync status"
 /// row (26 high, padding 6/8, a 14 pt line icon in text/secondary for the
 /// state, gap 6, Caption text; no coloured dots), a quiet live
 /// update line when the connection dropped. Waiting mail lives in the
@@ -33,10 +33,9 @@ struct StatusLine: View {
     /// Receives mail now (reconnects at once); offered as "Retry" while offline.
     var onRetry: (() -> Void)?
 
-    /// Aurora line, sync or sign-in row and live-update row.
+    /// Sync or sign-in row and live-update row.
     var body: some View {
         VStack(alignment: .leading, spacing: 1) {
-            AuroraLine()
             if let signInAccount, let onFixSignIn {
                 opensActivity(signInRow(account: signInAccount, fix: onFixSignIn))
             } else {

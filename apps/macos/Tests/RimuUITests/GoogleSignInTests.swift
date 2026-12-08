@@ -122,7 +122,7 @@ final class GoogleSignInTests: XCTestCase {
             XCTAssertTrue(onboarding.usesGmailGuide)
             XCTAssertEqual(onboarding.title, "Gmail account")
             XCTAssertTrue(onboarding.subtitle.contains("app password"))
-            XCTAssertFalse(onboarding.subtitle.contains("not available in this build"))
+            XCTAssertFalse(onboarding.subtitle.contains("isn't available"))
             XCTAssertFalse(rig.service.calls.contains("signInWithGoogle"))
         }
     }

@@ -48,7 +48,7 @@ final class SettingsTests: XCTestCase {
 
     /// The subtitle names the server kind and sign-in.
     func testAccountSubtitle() {
-        XCTAssertEqual(AccountText.subtitle(of: account(.google, labels: true)), "me@example.com · Gmail · OAuth")
+        XCTAssertEqual(AccountText.subtitle(of: account(.google, labels: true)), "me@example.com · Gmail · Google sign-in")
         XCTAssertEqual(AccountText.subtitle(of: account(.password, labels: true)), "me@example.com · Gmail · app password")
         XCTAssertEqual(AccountText.subtitle(of: account(.password, labels: false)), "me@example.com · IMAP · app password")
         XCTAssertEqual(AccountText.name(of: account(.password, labels: false)), "me@example.com")

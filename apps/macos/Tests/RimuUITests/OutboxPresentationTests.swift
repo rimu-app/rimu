@@ -107,12 +107,12 @@ final class OutboxPresentationTests: XCTestCase {
     /// Row snippets and their tones.
     func testSnippets() {
         XCTAssertEqual(OutboxPresentation.snippet(.sending), "Sending…")
-        XCTAssertEqual(OutboxPresentation.snippet(.queued), "Queued · not tried yet")
+        XCTAssertEqual(OutboxPresentation.snippet(.queued), "Waiting to send")
         XCTAssertEqual(OutboxPresentation.snippet(.waiting(attempts: 2)), "Waiting for connection · tried 2 times")
-        XCTAssertEqual(OutboxPresentation.snippet(.waiting(attempts: 0)), "Waiting for connection · not tried yet")
+        XCTAssertEqual(OutboxPresentation.snippet(.waiting(attempts: 0)), "Waiting for connection")
         XCTAssertEqual(
             OutboxPresentation.snippet(.failed(short: "550 mailbox unavailable", plain: "", attempts: 3)),
-            "Failed · 550 mailbox unavailable · tried 3 times")
+            "Not sent · 550 mailbox unavailable · tried 3 times")
         XCTAssertEqual(OutboxPresentation.tried(1), "tried 1 time")
         XCTAssertEqual(OutboxPresentation.tone(.sending), .accent)
         XCTAssertEqual(OutboxPresentation.tone(.queued), .secondary)

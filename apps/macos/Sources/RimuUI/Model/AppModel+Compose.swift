@@ -20,7 +20,7 @@ extension AppModel {
     /// Open a compose window for a new message, starting with the account's signature.
     public func composeNew() {
         guard let account = composeAccount else {
-            notice = "Add an account with the `rimu` CLI before writing mail."
+            notice = "Add an account first"
             return
         }
         openCompose(ComposeDraft.new(from: account), focus: .to)

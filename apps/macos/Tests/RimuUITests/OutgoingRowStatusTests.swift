@@ -85,7 +85,7 @@ final class OutgoingRowStatusTests: XCTestCase {
     }
 
     /// Sending: queued past the window and online, whether its pass runs or
-    /// it was not tried yet (the Outbox's "Queued · not tried yet").
+    /// it was not tried yet (the Outbox's "Waiting to send").
     func testSendingCoversPassRunningAndNotTriedYet() {
         let due: OutboxEntry = entry(notBefore: now)
         XCTAssertEqual(OutgoingRowStatus.of(due, now: TimeInterval(now), offline: false, passRunning: true), .sending)

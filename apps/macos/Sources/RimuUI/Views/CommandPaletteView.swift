@@ -155,10 +155,6 @@ struct CommandPaletteView: View {
             hint("Return", "run")
             hint("Esc", "close")
             Spacer(minLength: 8)
-            Text("Every action has a shortcut. Fuzzy match on name.")
-                .font(Typography.caption)
-                .tracking(Typography.captionTracking)
-                .foregroundStyle(Palette.textTertiary)
         }
         .padding(.vertical, 8)
         .padding(.horizontal, 16)

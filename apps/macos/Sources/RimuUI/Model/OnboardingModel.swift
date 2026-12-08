@@ -312,7 +312,7 @@ public final class OnboardingModel {
             if filledGoogleServers {
                 return "\(domain) gets its mail through Google, so we filled in Gmail’s servers. Check the rest."
             }
-            return "Use an app password if your account allows it. Sign-in with Microsoft is not built yet."
+            return "Use an app password if your account allows it. Rimu can't sign in with Microsoft yet."
         case .other:
             if filledGoogleServers {
                 return "\(domain) gets its mail through Google, so we filled in Gmail’s servers. Check the rest."
@@ -635,7 +635,7 @@ public enum OnboardingError: Equatable, Sendable {
         case .googleRefused:
             return "Google sign-in did not complete: it was cancelled, or Google refused it. Try again."
         case .googleUnavailable:
-            return "Sign in with Google is not available in this build. Use an app password instead."
+            return "Sign in with Google isn't available. Use an app password instead."
         case .network(let detail):
             return "Could not reach the server: \(detail). Check the server names, ports and your connection."
         case .keychain(let detail):

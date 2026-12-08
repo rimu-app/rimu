@@ -97,7 +97,7 @@ public struct MeaningPauses: Equatable, Sendable {
 }
 
 extension ActivityEvents {
-    /// "Indexed meaning" · "235,104 messages" when a pass over a backlog is done. No account.
+    /// "Search by meaning is ready" · "235,104 messages" when a pass over a backlog is done. No account.
     ///
     /// - Parameters:
     ///   - messages: Messages the pass indexed.
@@ -106,11 +106,11 @@ extension ActivityEvents {
     /// - Returns: The entry.
     public static func meaningIndexed(messages: UInt64, now: Date, locale: Locale = .current) -> ActivityEntry {
         ActivityEntry(
-            time: now, accountID: nil, accountName: nil, status: .done, text: "Indexed meaning",
+            time: now, accountID: nil, accountName: nil, status: .done, text: "Search by meaning is ready",
             result: ActivityFormat.messages(messages, locale: locale), detail: nil)
     }
 
-    /// "Couldn't index meaning" with the reason as details. No account.
+    /// "Couldn't prepare search by meaning" with the reason as details. No account.
     ///
     /// - Parameters:
     ///   - reason: The core's message.
@@ -118,7 +118,7 @@ extension ActivityEvents {
     /// - Returns: The entry.
     public static func meaningFailed(reason: String, now: Date) -> ActivityEntry {
         ActivityEntry(
-            time: now, accountID: nil, accountName: nil, status: .error, text: "Couldn't index meaning", result: nil,
+            time: now, accountID: nil, accountName: nil, status: .error, text: "Couldn't prepare search by meaning", result: nil,
             detail: ActivityErrorDetail(host: nil, message: reason, fixable: false))
     }
 }

@@ -17,11 +17,11 @@ public enum OutboxPhase: Equatable, Sendable {
 public enum OutboxTone: Equatable, Sendable {
     /// text/accent ("Sending…").
     case accent
-    /// text/secondary ("Queued · not tried yet").
+    /// text/secondary ("Waiting to send").
     case secondary
     /// status/warning ("Waiting for connection · …").
     case warning
-    /// status/danger ("Failed · …").
+    /// status/danger ("Not sent · …").
     case danger
 }
 
@@ -131,11 +131,11 @@ public enum OutboxPresentation {
         case .sending:
             return "Sending…"
         case .queued:
-            return "Queued · not tried yet"
+            return "Waiting to send"
         case .waiting(let attempts):
-            return "Waiting for connection · \(attempts == 0 ? "not tried yet" : tried(attempts))"
+            return attempts == 0 ? "Waiting for connection" : "Waiting for connection · \(tried(attempts))"
         case .failed(let short, _, let attempts):
-            return "Failed · \(short) · \(tried(attempts))"
+            return "Not sent · \(short) · \(tried(attempts))"
         }
     }
 
