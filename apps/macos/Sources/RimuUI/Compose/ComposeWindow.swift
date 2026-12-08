@@ -283,7 +283,7 @@ struct ComposeTitleBar: View {
 /// The compose bottom bar: 50 high, padding 10/16/12/16, 4 pt gap; attach
 /// and Markdown icon buttons (Insert Image is in the formatting toolbar,
 /// `ComposeFormattingBar`) and Discard draft (trash: closes the
-/// window, the main window offers undo), a hint (or the send error), then the Preview toggle, Zen
+/// window, the main window offers undo), a line for an error, a notice or "Saved 09:51", then the Preview toggle, Zen
 /// and Send, each labelled with its shortcut.
 struct ComposeBottomBar: View {
     /// The draft.
@@ -291,7 +291,7 @@ struct ComposeBottomBar: View {
     /// The shortcut preset in use (the Send key).
     var preset: KeymapPreset = .gmail
 
-    /// Buttons, hint, actions.
+    /// Buttons, the text line, actions.
     var body: some View {
         HStack(spacing: 4) {
             IconButton(icon: .paperclip, title: "Attach Files", tooltip: "Attach files (or drop them on the window)") {
@@ -302,7 +302,7 @@ struct ComposeBottomBar: View {
             IconView(.markdown)
                 .padding(6)
                 .help("Write in Markdown; ⌘P shows the preview")
-            IconButton(icon: .trash, title: "Discard Draft", tooltip: "Discard this draft") {
+            IconButton(icon: .trash, title: "Discard Draft", tooltip: "Discard Draft") {
                 Task { await model.discard() }
             }
             Text(hint.text)
@@ -332,20 +332,33 @@ struct ComposeBottomBar: View {
         .frame(height: 50)
     }
 
-    /// The hint: the send error, a save error, an attachment note, or
-    /// "Markdown · paste or drop images into the text · Saved 09:51".
+    /// The line's text and colour: the send error, a save error, an
+    /// attachment note, or "Saved 09:51" (nothing before the first save).
     private var hint: (text: String, color: Color) {
-        if let error = model.sendError {
-            return (error, Palette.danger)
+        let text: String = Self.hintText(
+            sendError: model.sendError, saveError: model.saveError, attachmentNotice: model.attachmentNotice,
+            savedText: model.savedText)
+        if model.sendError != nil || model.saveError != nil {
+            return (text, Palette.danger)
         }
-        if let error = model.saveError {
-            return (error, Palette.danger)
+        if model.attachmentNotice != nil {
+            return (text, Palette.warning)
         }
-        if let note = model.attachmentNotice {
-            return (note, Palette.warning)
-        }
-        let base: String = "Markdown · paste or drop images into the text"
-        return (model.savedText.map { "\(base) · \($0)" } ?? base, Palette.textTertiary)
+        return (text, Palette.textTertiary)
+    }
+
+    /// The text of the bottom bar's line: the first of the send error, the
+    /// save error and the attachment notice that is present, else the saved
+    /// text.
+    ///
+    /// - Parameters:
+    ///   - sendError: Why the message could not be sent, if it could not.
+    ///   - saveError: Why the draft could not be saved, if it could not.
+    ///   - attachmentNotice: A note about an attachment, if there is one.
+    ///   - savedText: "Saved 09:51" once the draft has been saved.
+    /// - Returns: The text to show; empty when there is nothing to say.
+    static func hintText(sendError: String?, saveError: String?, attachmentNotice: String?, savedText: String?) -> String {
+        sendError ?? saveError ?? attachmentNotice ?? savedText ?? ""
     }
 }
 

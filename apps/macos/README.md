@@ -309,10 +309,10 @@ newest mail first. Nothing has to be started and nothing leaves the Mac.
 - The model is loaded only when it is needed: by the first step that has
   work, or by a search once the mailbox has vectors. A mailbox without
   vectors is searched by words only, without loading the model.
-- Activity shows an "Indexing meaning" card under RUNNING ("12,480 indexed ·
+- Activity shows a "Preparing search by meaning" card under RUNNING ("12,480 indexed ·
   222,624 remaining", or "Paused on battery · 222,624 remaining"), logs
-  "Indexed meaning" · "235,104 messages" when a pass of 100 messages or more
-  is done, and "Couldn't index meaning" with the reason when a step fails
+  "Search by meaning is ready" · "235,104 messages" when a pass of 100 messages or more
+  is done, and "Couldn't prepare search by meaning" with the reason when a step fails
   (it is tried again after ten minutes).
 
 ### Activity
@@ -359,7 +359,7 @@ Figma frame's example rows; `trackers` (or `tracker-details`, with the
 failure's details open) shows the two tracker list rows of Figma 201:24178.
 Rows that belong to no account (the tracker list, indexing meaning, the
 search model) have no dot slot: the text follows the status icon. RUNNING also shows
-"Indexing meaning" while mail waits to be indexed for search by meaning
+"Preparing search by meaning" while mail waits to be indexed for search by meaning
 (see [Search by meaning](#search-by-meaning)); the sample `meaning` (or
 `meaning-paused`) shows its card and log rows.
 
@@ -424,7 +424,7 @@ pane's other parts (title, dividers, headers) stay 20 apart.
   closes (`PopUpMenuHost`, shared with Accounts).
   `RIMU_SNAPSHOT_GENERAL_MENU=account` (or `undo`) opens one in a snapshot
   run.
-- Accounts: one row per account (name, "<email> · Gmail · OAuth" /
+- Accounts: one row per account (name, "<email> · Gmail · Google sign-in" /
   "· Gmail · app password" / "· IMAP · app password", and its sync status:
   "Sign-in expired" or "Sync failed" in red, else "Syncing…", "Offline",
   "Synced just now", "Synced N min ago", "Synced N h ago", "Synced
@@ -751,7 +751,7 @@ collapsed message from you in its place.
 | `Sources/RimuUI/Onboarding` | The Add Account window: welcome screen, account and server form, checks box, the "Search by meaning" step |
 | `Sources/RimuUI/Compose` | The compose window: title bar, fields with recipient chips and suggestions, Markdown editor (`NSTextView`, image paste, reference tokens), preview pane, attachment row, bottom bar, Zen view, compose key monitor, window handle |
 | `Sources/RimuUI/Web` | The message web view's security: `rimu-cid` scheme handler, navigation policy and guard, locked-down configuration, link cleaner, the isolated-world link hover script, the isolated-world script that darkens light-only mail (`DarkenScript`) and the native lifting of its dark logos (`ImageLifter`, `ImageLift`), the image context menu (`ImageMenuController`, `MessageImageActions`), the printer (`WebMessagePrinter`) |
-| `Sources/RimuUI/Design` | Palette (every Figma colour variable, resolved from `ActiveTheme`), avatar colours, typography, the icon set (`Icons/`), the zigzag unread mark, the aurora line, account icons, formatting |
+| `Sources/RimuUI/Design` | Palette (every Figma colour variable, resolved from `ActiveTheme`), avatar colours, typography, the icon set (`Icons/`), the zigzag unread mark, account icons, formatting |
 | `Packaging/` | `Info.plist` and the entitlements of the packaged app, and `Rimu.icon`, the app icon (see [App icon](#app-icon)) |
 | `scripts/` | `icons.json` (the icon geometry read from Figma) and `gen_icons.py`, which writes `Design/Icons/Icon.swift` |
 | `Tests/RimuUITests` | View model, compose, sidebar and icon tests over `FakeMailService`; web view security tests (one loads a hostile document into a real `WKWebView`); password, ordering, keyboard tests |
@@ -1710,8 +1710,8 @@ paperclip with attachments, and its state: "Sending…" while its account's
 delivery pass runs or while the core is handing it to the server
 (`OutboxStatus.sending`; Edit and Cancel then fail with "Could not take the
 message back: the message is already being sent" and change nothing),
-"Queued · not tried yet", "Waiting for connection · tried
-N times" while offline (with the "You are offline" banner), or "Failed ·
+"Waiting to send", "Waiting for connection" (then "· tried
+N times") while offline (with the "You are offline" banner), or "Not sent ·
 <reason> · tried N times" (a refusal such as "550 mailbox unavailable",
 "sign-in expired", "couldn't reach <host>", or "May have been delivered;
 check Sent before retrying" when the connection broke after the message
