@@ -15,6 +15,15 @@ import SwiftUI
 /// attributes, so the stored text stays plain Markdown. Markdown marker
 /// characters (`#`, `**`, backticks, `>`, list bullets, link punctuation) are
 /// drawn in text/tertiary the same way (see `MarkdownMarkers`).
+///
+/// With `stylesMarkdown` on (the compose window and Zen) the text also looks
+/// formatted while it is written: bold is semibold, italic is italic, struck
+/// text is struck, code and tables are monospaced and heading lines larger
+/// (see `MarkdownStyles` and `MarkdownEditorStyling.swift`). Those are fonts,
+/// so they are attributes of the text storage, never part of the string: the
+/// stored text stays plain Markdown and the markers stay in it. The same
+/// switch turns on the formatting shortcuts (`⌘B`, `⌘I`, `⌘K`) and the
+/// toolbar's actions (`formatRequest`).
 struct MarkdownEditor: NSViewRepresentable {
     /// The current text.
     let text: String
@@ -31,6 +40,12 @@ struct MarkdownEditor: NSViewRepresentable {
     var insertion: String?
     /// Called after `insertion` was inserted.
     var onInsertionHandled: (@MainActor () -> Void)?
+    /// Whether the text looks formatted while it is written and takes the
+    /// formatting shortcuts (the compose window and Zen).
+    var stylesMarkdown: Bool = false
+    /// A formatting action to apply to the selection (from the toolbar);
+    /// applied once per request id. Needs `stylesMarkdown`.
+    var formatRequest: MarkdownFormatRequest?
     /// Turns a pasted image into the Markdown to insert, or `nil` to refuse it.
     var onPasteImage: (@MainActor (IncomingFile) -> String?)?
     /// Handles files dropped on the text: image files to insert inline at the
@@ -52,6 +67,11 @@ struct MarkdownEditor: NSViewRepresentable {
     func makeCoordinator() -> Coordinator {
         let coordinator: Coordinator = Coordinator(onChange: onChange)
         coordinator.focusToken = focusToken
+        coordinator.font = font
+        coordinator.lineHeight = lineHeight
+        coordinator.stylesMarkdown = stylesMarkdown
+        // A request made before this editor existed (Zen was toggled since) is not applied again.
+        coordinator.handledFormatID = formatRequest?.id ?? 0
         return coordinator
     }
 
@@ -88,7 +108,9 @@ struct MarkdownEditor: NSViewRepresentable {
         textView.onDropFiles = onDropFiles
         textView.onFileDragChange = onFileDragChange
         textView.setAccessibilityLabel("Message body")
-        Self.styleTokens(in: textView)
+        textView.formatsMarkdown = stylesMarkdown
+        textView.textStorage?.delegate = context.coordinator
+        context.coordinator.restyle(textView, everything: true)
         if focusAtStart {
             DispatchQueue.main.async { [weak textView] in
                 guard let textView else {
@@ -117,16 +139,23 @@ struct MarkdownEditor: NSViewRepresentable {
         textView.onPasteImage = onPasteImage
         textView.onDropFiles = onDropFiles
         textView.onFileDragChange = onFileDragChange
+        textView.formatsMarkdown = stylesMarkdown
+        let restylesAll: Bool =
+            context.coordinator.font != font || context.coordinator.lineHeight != lineHeight
+            || context.coordinator.stylesMarkdown != stylesMarkdown || context.coordinator.styledTheme != theme
+        context.coordinator.font = font
+        context.coordinator.lineHeight = lineHeight
+        context.coordinator.stylesMarkdown = stylesMarkdown
         if textView.string != text {
             let selection: NSRange = textView.selectedRange()
             textView.string = text
             Self.style(textView, font: font, lineHeight: lineHeight)
             let location: Int = min(selection.location, (text as NSString).length)
             textView.setSelectedRange(NSRange(location: location, length: 0))
-            Self.styleTokens(in: textView)
-        } else if textView.font != font || context.coordinator.styledTheme != theme {
+            context.coordinator.restyle(textView, everything: true)
+        } else if restylesAll {
             Self.style(textView, font: font, lineHeight: lineHeight)
-            Self.styleTokens(in: textView)
+            context.coordinator.restyle(textView, everything: true)
         }
         context.coordinator.styledTheme = theme
         if context.coordinator.focusToken != focusToken {
@@ -137,6 +166,19 @@ struct MarkdownEditor: NSViewRepresentable {
                     return
                 }
                 textView.window?.makeFirstResponder(textView)
+            }
+        }
+        if let formatRequest, stylesMarkdown, context.coordinator.handledFormatID != formatRequest.id {
+            context.coordinator.handledFormatID = formatRequest.id
+            // After the current update: the edit reports the new text to the model.
+            DispatchQueue.main.async { [weak textView] in
+                MainActor.assumeIsolated {
+                    guard let textView else {
+                        return
+                    }
+                    textView.window?.makeFirstResponder(textView)
+                    textView.applyFormat(formatRequest.format)
+                }
             }
         }
         if let insertion, !context.coordinator.isInserting {
@@ -160,14 +202,8 @@ struct MarkdownEditor: NSViewRepresentable {
     ///   - font: The font.
     ///   - lineHeight: The line height.
     static func style(_ textView: NSTextView, font: NSFont, lineHeight: CGFloat) {
-        let paragraph: NSMutableParagraphStyle = NSMutableParagraphStyle()
-        paragraph.minimumLineHeight = lineHeight
-        paragraph.maximumLineHeight = lineHeight
-        let attributes: [NSAttributedString.Key: Any] = [
-            .font: font,
-            .foregroundColor: NSColor(Palette.textPrimary),
-            .paragraphStyle: paragraph,
-        ]
+        let attributes: [NSAttributedString.Key: Any] = bodyAttributes(font: font, lineHeight: lineHeight)
+        let paragraph: NSParagraphStyle = (attributes[.paragraphStyle] as? NSParagraphStyle) ?? NSParagraphStyle.default
         textView.font = font
         textView.textColor = NSColor(Palette.textPrimary)
         textView.insertionPointColor = NSColor(Palette.accent)
@@ -178,28 +214,55 @@ struct MarkdownEditor: NSViewRepresentable {
         }
     }
 
+    /// The attributes of body text, also the typing attributes.
+    ///
+    /// - Parameters:
+    ///   - font: The body font.
+    ///   - lineHeight: The fixed line height.
+    /// - Returns: Font, text/primary and the fixed-line-height paragraph style.
+    static func bodyAttributes(font: NSFont, lineHeight: CGFloat) -> [NSAttributedString.Key: Any] {
+        let paragraph: NSMutableParagraphStyle = NSMutableParagraphStyle()
+        paragraph.minimumLineHeight = lineHeight
+        paragraph.maximumLineHeight = lineHeight
+        return [
+            .font: font,
+            .foregroundColor: NSColor(Palette.textPrimary),
+            .paragraphStyle: paragraph,
+        ]
+    }
+
     /// Draw inline image references as tokens and Markdown marker characters
     /// in text/tertiary. Display only: both go through temporary layout
     /// attributes, so the text, undo stack, caret and selection are untouched.
     /// Skipped while an input method has marked text (restyled when it commits).
     ///
-    /// - Parameter textView: The text view.
-    static func styleTokens(in textView: NSTextView) {
+    /// - Parameters:
+    ///   - textView: The text view.
+    ///   - markers: The marker ranges when already scanned, else scanned here.
+    ///   - part: The part of the text to recolour (whole paragraphs); the
+    ///     whole text unless given. Colours outside it are left as they are.
+    static func styleTokens(in textView: NSTextView, markers: [NSRange]? = nil, part: NSRange? = nil) {
         guard let layout = textView.layoutManager, !textView.hasMarkedText() else {
             return
         }
         let whole: NSRange = NSRange(location: 0, length: (textView.string as NSString).length)
-        layout.removeTemporaryAttribute(.backgroundColor, forCharacterRange: whole)
-        layout.removeTemporaryAttribute(.foregroundColor, forCharacterRange: whole)
-        for range in InlineImages.referenceRanges(in: textView.string) {
+        let target: NSRange = part.map { NSIntersectionRange($0, whole) } ?? whole
+        layout.removeTemporaryAttribute(.backgroundColor, forCharacterRange: target)
+        layout.removeTemporaryAttribute(.foregroundColor, forCharacterRange: target)
+        for range in InlineImages.referenceRanges(in: textView.string) where NSIntersectionRange(range, target).length > 0 {
             layout.addTemporaryAttributes(
                 [.backgroundColor: NSColor(Palette.inset), .foregroundColor: NSColor(Palette.textSecondary)],
                 forCharacterRange: range
             )
         }
         let marker: NSColor = NSColor(Palette.textTertiary)
-        for range in MarkdownMarkers.ranges(in: textView.string) {
-            layout.addTemporaryAttribute(.foregroundColor, value: marker, forCharacterRange: range)
+        for range in markers ?? MarkdownMarkers.ranges(in: textView.string) {
+            if range.location >= NSMaxRange(target) {
+                break
+            }
+            if NSMaxRange(range) > target.location {
+                layout.addTemporaryAttribute(.foregroundColor, value: marker, forCharacterRange: range)
+            }
         }
     }
 
@@ -212,6 +275,26 @@ struct MarkdownEditor: NSViewRepresentable {
         var onDropFiles: (@MainActor (_ inline: [URL], _ attach: [URL]) -> Void)?
         /// Told whether a file drag is over the text.
         var onFileDragChange: (@MainActor (Bool) -> Void)?
+        /// Whether the formatting shortcuts and actions work here (see
+        /// `MarkdownEditorStyling.swift`).
+        var formatsMarkdown: Bool = false
+
+        /// A formatting shortcut (`⌘B`, `⌘I`, `⌘K`) while this text has the
+        /// keyboard formats the selection; every other key goes on as usual.
+        ///
+        /// - Parameter event: The key press.
+        /// - Returns: Whether it was used.
+        override func performKeyEquivalent(with event: NSEvent) -> Bool {
+            if formatsMarkdown, window?.firstResponder === self,
+                let format = MarkdownFormat.forShortcut(
+                    characters: [event.characters, event.charactersIgnoringModifiers],
+                    modifiers: event.modifierFlags.intersection(.deviceIndependentFlagsMask))
+            {
+                applyFormat(format)
+                return true
+            }
+            return super.performKeyEquivalent(with: event)
+        }
 
         /// The text view's own drag types plus file URLs and image data.
         override var acceptableDragTypes: [NSPasteboard.PasteboardType] {
@@ -355,9 +438,10 @@ struct MarkdownEditor: NSViewRepresentable {
         }
     }
 
-    /// Relays text changes to SwiftUI and restyles tokens.
+    /// Relays text changes to SwiftUI and restyles tokens and, with
+    /// `stylesMarkdown`, the formatted text (see `MarkdownEditorStyling.swift`).
     @MainActor
-    final class Coordinator: NSObject, NSTextViewDelegate {
+    final class Coordinator: NSObject, NSTextViewDelegate, NSTextStorageDelegate {
         /// Receives the new text.
         var onChange: @MainActor (String) -> Void
         /// Whether a pending insertion is scheduled (so it is inserted once).
@@ -366,6 +450,18 @@ struct MarkdownEditor: NSViewRepresentable {
         var styledTheme: Theme?
         /// The focus token already acted on.
         var focusToken: Int = 0
+        /// The body font.
+        var font: NSFont = Typography.messageEditorFont()
+        /// The fixed line height.
+        var lineHeight: CGFloat = Typography.messageEditorLineHeight
+        /// Whether the text looks formatted while it is written.
+        var stylesMarkdown: Bool = false
+        /// The id of the formatting request already applied.
+        var handledFormatID: Int = 0
+        /// The characters edited since the last restyle, if any.
+        var editedRange: NSRange?
+        /// The fence delimiters at the last restyle (`nil` before the first).
+        var styledFences: [Int]?
 
         /// Create a coordinator.
         ///
@@ -381,7 +477,7 @@ struct MarkdownEditor: NSViewRepresentable {
             guard let textView = notification.object as? NSTextView else {
                 return
             }
-            MarkdownEditor.styleTokens(in: textView)
+            restyle(textView, everything: false)
             onChange(textView.string)
         }
     }

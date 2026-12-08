@@ -114,6 +114,9 @@ public final class ComposeModel: Identifiable {
     public internal(set) var attachmentNotice: String?
     /// Markdown the editor should insert at the cursor; cleared once inserted.
     public internal(set) var pendingInsertion: String?
+    /// The formatting action the editor should apply to its selection (from
+    /// the toolbar); each request has a new id.
+    public private(set) var formatRequest: MarkdownFormatRequest?
     /// Whether Zen mode is on: only the draft text, chrome hidden.
     public private(set) var isZen: Bool = false
     /// Whether the Cc row is shown.
@@ -445,6 +448,14 @@ public final class ComposeModel: Identifiable {
         case .bcc:
             showsBcc = true
         }
+    }
+
+    /// Ask the editor to apply a formatting action to its selection (a
+    /// toolbar button); the editor takes the keyboard.
+    ///
+    /// - Parameter format: The action.
+    public func format(_ format: MarkdownFormat) {
+        formatRequest = MarkdownFormatRequest(format: format, id: (formatRequest?.id ?? 0) + 1)
     }
 
     /// Turn Zen mode on or off (`⌘.`).

@@ -2,7 +2,7 @@ import RimuCore
 import SwiftUI
 
 /// One compose window, after the Figma "Compose" frame: a 52 pt title bar
-/// (traffic lights, centred subject), the fields, the
+/// (traffic lights, centred subject), the fields, the formatting toolbar, the
 /// Markdown source (beside the live preview while Preview is on), and the
 /// bottom bar with the Preview, Zen and Send buttons. In Zen mode
 /// only a centred column with the subject and the text remains, with a faint
@@ -42,6 +42,7 @@ struct ComposeWindow: View {
             } else {
                 ComposeFields(model: model, focus: $focus)
                     .zIndex(1)
+                ComposeFormattingBar(model: model)
                 editorSplit
                 if !model.draft.listedAttachments.isEmpty {
                     ComposeAttachmentsRow(model: model)
@@ -164,6 +165,8 @@ struct ComposeWindow: View {
                     focusAtStart: model.initialFocus == .body,
                     insertion: model.pendingInsertion,
                     onInsertionHandled: { model.insertionHandled() },
+                    stylesMarkdown: true,
+                    formatRequest: model.formatRequest,
                     onPasteImage: { model.addInlineImage($0) },
                     onDropFiles: { inline, attach in
                         Task { await model.drop(inline: inline, attach: attach) }
@@ -274,8 +277,9 @@ struct ComposeTitleBar: View {
     }
 }
 
-/// The compose bottom bar: 50 high, padding 10/16/12/16, 4 pt gap; attach,
-/// image and Markdown icon buttons and Discard draft (trash: closes the
+/// The compose bottom bar: 50 high, padding 10/16/12/16, 4 pt gap; attach
+/// and Markdown icon buttons (Insert Image is in the formatting toolbar,
+/// `ComposeFormattingBar`) and Discard draft (trash: closes the
 /// window, the main window offers undo), a hint (or the send error), then the Preview toggle, Zen
 /// and Send, each labelled with its shortcut.
 struct ComposeBottomBar: View {
@@ -290,11 +294,6 @@ struct ComposeBottomBar: View {
             IconButton(icon: .paperclip, title: "Attach Files", tooltip: "Attach files (or drop them on the window)") {
                 ComposePanels.chooseFiles(imagesOnly: false) { urls in
                     Task { await model.attach(urls: urls) }
-                }
-            }
-            IconButton(icon: .image, title: "Insert Image", tooltip: "Insert an image into the text (or paste one)") {
-                ComposePanels.chooseFiles(imagesOnly: true) { urls in
-                    Task { await model.insertInlineImages(urls: urls) }
                 }
             }
             IconView(.markdown)
@@ -372,6 +371,8 @@ struct ZenComposeView: View {
                     lineHeight: 30,
                     insertion: model.pendingInsertion,
                     onInsertionHandled: { model.insertionHandled() },
+                    stylesMarkdown: true,
+                    formatRequest: model.formatRequest,
                     onPasteImage: { model.addInlineImage($0) },
                     onDropFiles: { inline, attach in
                         Task { await model.drop(inline: inline, attach: attach) }

@@ -118,6 +118,24 @@ public enum Icon: String, CaseIterable, Sendable {
     case bolt = "bolt"
     /// `icon/info`.
     case info = "info"
+    /// `icon/bold`.
+    case bold = "bold"
+    /// `icon/italic`.
+    case italic = "italic"
+    /// `icon/strikethrough`.
+    case strikethrough = "strikethrough"
+    /// `icon/heading`.
+    case heading = "heading"
+    /// `icon/link`.
+    case link = "link"
+    /// `icon/quote`.
+    case quote = "quote"
+    /// `icon/list-bulleted`.
+    case listBulleted = "list-bulleted"
+    /// `icon/list-numbered`.
+    case listNumbered = "list-numbered"
+    /// `icon/table`.
+    case table = "table"
 
     /// The icon's vectors in the 16x16 box: the optional tinted facet and the stroked lines.
     public var geometry: IconGeometry {
@@ -406,6 +424,51 @@ public enum Icon: String, CaseIterable, Sendable {
             return IconGeometry(
                 facet: nil,
                 lines: IconLayer(x: 1.5, y: 1.5, paths: ["M 6.5 3.25 L 6.5 4.5 M 6.5 6 L 6.5 9.75 M 4 0 L 9 0 L 13 4 L 13 9 L 9 13 L 4 13 L 0 9 L 0 4 L 4 0 Z"])
+            )
+        case .bold:
+            return IconGeometry(
+                facet: nil,
+                lines: IconLayer(x: 4.5, y: 2.5, paths: ["M 0 0 L 4.25 0 C 5.77 0 7 1.23 7 2.75 C 7 4.27 5.77 5.5 4.25 5.5 L 0 5.5 L 0 0 Z M 0 5.5 L 5 5.5 C 6.52 5.5 7.75 6.73 7.75 8.25 C 7.75 9.77 6.52 11 5 11 L 0 11 L 0 5.5 Z"])
+            )
+        case .italic:
+            return IconGeometry(
+                facet: nil,
+                lines: IconLayer(x: 4, y: 2.5, paths: ["M 2.5 0 L 8 0 M 0 11 L 5.5 11 M 5.75 0 L 2.25 11"])
+            )
+        case .strikethrough:
+            return IconGeometry(
+                facet: nil,
+                lines: IconLayer(x: 2, y: 2.5, paths: ["M 0 5.5 L 12 5.5 M 9.25 2.75 C 9.25 1.1 7.9 0 6 0 C 4.1 0 2.75 1.1 2.75 2.75 C 2.75 3.6 3.1 4.2 3.75 4.6 M 2.75 8.25 C 2.75 9.9 4.1 11 6 11 C 7.9 11 9.25 9.9 9.25 8.25 C 9.25 7.8 9.15 7.4 8.95 7.1"])
+            )
+        case .heading:
+            return IconGeometry(
+                facet: nil,
+                lines: IconLayer(x: 3.5, y: 2.5, paths: ["M 0 0 L 0 11 M 9 0 L 9 11 M 0 5.5 L 9 5.5"])
+            )
+        case .link:
+            return IconGeometry(
+                facet: nil,
+                lines: IconLayer(x: 2.5, y: 2.5, paths: ["M 4.4 6.6 C 5.4 7.6 7 7.6 8 6.6 L 10.25 4.35 C 11.25 3.35 11.25 1.75 10.25 0.75 C 9.25 -0.25 7.65 -0.25 6.65 0.75 L 5.75 1.65 M 6.6 4.4 C 5.6 3.4 4 3.4 3 4.4 L 0.75 6.65 C -0.25 7.65 -0.25 9.25 0.75 10.25 C 1.75 11.25 3.35 11.25 4.35 10.25 L 5.25 9.35"])
+            )
+        case .quote:
+            return IconGeometry(
+                facet: nil,
+                lines: IconLayer(x: 3, y: 3, paths: ["M 0 0 L 0 10 M 3.5 1.5 L 10.5 1.5 M 3.5 5 L 10.5 5 M 3.5 8.5 L 8 8.5"])
+            )
+        case .listBulleted:
+            return IconGeometry(
+                facet: nil,
+                lines: IconLayer(x: 2.5, y: 4, paths: ["M 4 0 L 11.5 0 M 4 4 L 11.5 4 M 4 8 L 11.5 8 M 0 0 L 1.5 0 M 0 4 L 1.5 4 M 0 8 L 1.5 8"])
+            )
+        case .listNumbered:
+            return IconGeometry(
+                facet: nil,
+                lines: IconLayer(x: 2.25, y: 2.5, paths: ["M 4.75 1.5 L 11.75 1.5 M 4.75 5.5 L 11.75 5.5 M 4.75 9.5 L 11.75 9.5 M 0.25 0.75 L 1.5 0 L 1.5 3.5 M 0 7.75 C 0 6.9 2.25 6.7 2.25 8 C 2.25 9 0 9.75 0 11 L 2.5 11"])
+            )
+        case .table:
+            return IconGeometry(
+                facet: nil,
+                lines: IconLayer(x: 2.5, y: 3, paths: ["M 0 3.5 L 11 3.5 M 0 6.75 L 11 6.75 M 5.5 3.5 L 5.5 10 M 0 0 L 11 0 L 11 10 L 0 10 L 0 0 Z"])
             )
         }
     }

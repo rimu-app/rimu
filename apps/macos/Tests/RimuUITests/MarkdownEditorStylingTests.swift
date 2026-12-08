@@ -1,0 +1,369 @@
+import AppKit
+import SwiftUI
+import XCTest
+
+@testable import RimuUI
+
+/// The compose editor draws Markdown formatted while it is written and
+/// applies the formatting actions, and the stored text stays plain Markdown.
+@MainActor
+final class MarkdownEditorStylingTests: XCTestCase {
+    /// What the hosted editor reads and reports.
+    @Observable
+    final class Draft {
+        /// The text given to the editor.
+        var text: String
+        /// The formatting request given to the editor.
+        var request: MarkdownFormatRequest?
+        /// Every text the editor reported.
+        var reported: [String] = []
+
+        /// Create a draft.
+        ///
+        /// - Parameter text: The starting text.
+        init(text: String) {
+            self.text = text
+        }
+    }
+
+    /// A text field above the editor (somewhere else for the keyboard to be).
+    struct Host: View {
+        /// The draft.
+        let draft: Draft
+        /// Whether the editor styles Markdown.
+        var styles: Bool = true
+        /// The field's text.
+        @State private var address: String = ""
+
+        /// The field and the editor.
+        var body: some View {
+            VStack {
+                TextField("", text: $address)
+                MarkdownEditor(
+                    text: draft.text, focusAtStart: false, stylesMarkdown: styles, formatRequest: draft.request,
+                    onChange: { text in
+                        draft.text = text
+                        draft.reported.append(text)
+                    })
+            }
+            .frame(width: 400, height: 300)
+        }
+    }
+
+    /// The windows opened by the test, closed afterwards.
+    private var windows: [NSWindow] = []
+
+    /// Close the test's windows.
+    override func tearDown() async throws {
+        for window in windows {
+            window.close()
+        }
+        windows = []
+    }
+
+    /// Host an editor in a window.
+    ///
+    /// - Parameters:
+    ///   - draft: The draft.
+    ///   - styles: Whether the editor styles Markdown.
+    /// - Returns: The editor's text view.
+    private func editor(_ draft: Draft, styles: Bool = true) throws -> MarkdownEditor.MarkdownTextView {
+        let window: NSWindow = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = NSHostingView(rootView: Host(draft: draft, styles: styles))
+        window.layoutIfNeeded()
+        windows.append(window)
+        Self.spin()
+        return try XCTUnwrap(Self.first(MarkdownEditor.MarkdownTextView.self, in: window.contentView))
+    }
+
+    /// The font at a character of the editor's text.
+    ///
+    /// - Parameters:
+    ///   - needle: Text whose first character is looked at.
+    ///   - textView: The editor.
+    /// - Returns: The font there.
+    private func font(at needle: String, in textView: NSTextView) throws -> NSFont {
+        let location: Int = (textView.string as NSString).range(of: needle).location
+        XCTAssertNotEqual(location, NSNotFound, needle)
+        return try XCTUnwrap(textView.textStorage?.attribute(.font, at: location, effectiveRange: nil) as? NSFont)
+    }
+
+    /// Whether a font is semibold or heavier.
+    ///
+    /// - Parameter font: The font.
+    /// - Returns: True for a bold-trait font.
+    private func isSemibold(_ font: NSFont) -> Bool {
+        font.fontDescriptor.symbolicTraits.contains(.bold)
+    }
+
+    /// The sample draws each style with its font and leaves the string alone.
+    func testFontsFollowTheMarkdown() throws {
+        let text: String =
+            "Plain **bold** *slanted* `code` ~~gone~~\n## Hours\n| Week | Hours |\n| ---- | ----- |\n```\nfenced\n```\nafter"
+        let draft: Draft = Draft(text: text)
+        let textView: MarkdownEditor.MarkdownTextView = try editor(draft)
+        let body: NSFont = Typography.messageEditorFont()
+
+        XCTAssertEqual(try font(at: "Plain", in: textView), body)
+        XCTAssertEqual(try font(at: "**bold", in: textView), body, "markers keep the body font")
+        let bold: NSFont = try font(at: "bold", in: textView)
+        XCTAssertTrue(isSemibold(bold))
+        XCTAssertEqual(bold.pointSize, 14)
+        let italic: NSFont = try font(at: "slanted", in: textView)
+        XCTAssertTrue(italic.fontDescriptor.symbolicTraits.contains(.italic))
+        XCTAssertFalse(isSemibold(italic))
+        for needle in ["code", "| Week", "| ----", "fenced", "```"] {
+            let mono: NSFont = try font(at: needle, in: textView)
+            XCTAssertEqual(mono.pointSize, 13, needle)
+            XCTAssertTrue(mono.isFixedPitch || mono.fontName.contains("Mono"), needle)
+        }
+        let heading: NSFont = try font(at: "## Hours", in: textView)
+        XCTAssertTrue(isSemibold(heading))
+        XCTAssertEqual(heading.pointSize, 17)
+        XCTAssertEqual(try font(at: "after", in: textView), body)
+
+        let struck: Int = (text as NSString).range(of: "gone").location
+        XCTAssertEqual(
+            textView.textStorage?.attribute(.strikethroughStyle, at: struck, effectiveRange: nil) as? Int,
+            NSUnderlineStyle.single.rawValue)
+        XCTAssertNil(textView.textStorage?.attribute(.strikethroughStyle, at: 0, effectiveRange: nil))
+
+        XCTAssertEqual(textView.string, text, "the stored text is the plain Markdown")
+        XCTAssertFalse(textView.isRichText)
+        XCTAssertEqual(draft.reported, [], "styling is not an edit")
+    }
+
+    /// The line height stays fixed on every line, the heading included.
+    func testLineHeightStaysFixed() throws {
+        let textView: MarkdownEditor.MarkdownTextView = try editor(Draft(text: "a\n## Heading\n`code`\n| t |"))
+        let storage: NSTextStorage = try XCTUnwrap(textView.textStorage)
+        storage.enumerateAttribute(.paragraphStyle, in: NSRange(location: 0, length: storage.length)) { value, _, _ in
+            let paragraph: NSParagraphStyle? = value as? NSParagraphStyle
+            XCTAssertEqual(paragraph?.minimumLineHeight, Typography.messageEditorLineHeight)
+            XCTAssertEqual(paragraph?.maximumLineHeight, Typography.messageEditorLineHeight)
+        }
+    }
+
+    /// Zen's larger body scales the heading (22 at 18) and the code (17 at 18).
+    func testFontsScaleWithTheBody() {
+        let zen: NSFont = Typography.zenEditorFont()
+        XCTAssertEqual(MarkdownEditor.font(for: .heading, body: zen).pointSize, 22)
+        XCTAssertEqual(MarkdownEditor.font(for: .code, body: zen).pointSize, 17)
+        XCTAssertEqual(MarkdownEditor.font(for: .table, body: zen).pointSize, 17)
+        XCTAssertEqual(MarkdownEditor.font(for: .bold, body: zen).pointSize, 18)
+        XCTAssertEqual(MarkdownEditor.font(for: [], body: zen), zen)
+        let both: NSFont = MarkdownEditor.font(for: [.bold, .italic], body: zen)
+        XCTAssertTrue(both.fontDescriptor.symbolicTraits.contains(.italic))
+        XCTAssertTrue(isSemibold(both))
+        XCTAssertTrue(isSemibold(MarkdownEditor.font(for: [.heading, .italic], body: zen)))
+    }
+
+    /// Typing restyles the paragraph: closing a bold pair makes the word
+    /// semibold, and text typed after it is body text again.
+    func testTypingRestylesAndKeepsBodyTypingAttributes() throws {
+        let draft: Draft = Draft(text: "first line\nsay **hi")
+        let textView: MarkdownEditor.MarkdownTextView = try editor(draft)
+        XCTAssertTrue(textView.window?.makeFirstResponder(textView) ?? false)
+        let body: NSFont = Typography.messageEditorFont()
+        XCTAssertEqual(try font(at: "hi", in: textView), body)
+
+        textView.setSelectedRange(NSRange(location: (textView.string as NSString).length, length: 0))
+        textView.insertText("**", replacementRange: textView.selectedRange())
+        XCTAssertTrue(isSemibold(try font(at: "hi", in: textView)))
+        XCTAssertEqual(textView.typingAttributes[.font] as? NSFont, body)
+
+        textView.insertText(" there", replacementRange: textView.selectedRange())
+        XCTAssertEqual(try font(at: " there", in: textView), body)
+        XCTAssertEqual(textView.string, "first line\nsay **hi** there")
+        XCTAssertEqual(draft.reported.last, "first line\nsay **hi** there")
+
+        // The cursor inside the bold word still types with the body's attributes.
+        textView.setSelectedRange(NSRange(location: (textView.string as NSString).range(of: "hi").location + 1, length: 0))
+        XCTAssertEqual(textView.typingAttributes[.font] as? NSFont, body)
+        XCTAssertNil(textView.typingAttributes[.strikethroughStyle])
+    }
+
+    /// An edit touches the fonts of its own paragraph only; opening a fence
+    /// restyles the lines after it.
+    func testRestyleIsLimitedToTheEditedParagraph() throws {
+        let textView: MarkdownEditor.MarkdownTextView = try editor(Draft(text: "one **b**\ntwo\nthree"))
+        let storage: NSTextStorage = try XCTUnwrap(textView.textStorage)
+        // A stray font on another paragraph shows whether that paragraph was restyled.
+        let stray: NSFont = NSFont.systemFont(ofSize: 31)
+        let third: NSRange = (textView.string as NSString).range(of: "three")
+        storage.addAttribute(.font, value: stray, range: third)
+
+        textView.setSelectedRange(NSRange(location: (textView.string as NSString).range(of: "two").location, length: 0))
+        textView.insertText("x", replacementRange: textView.selectedRange())
+        XCTAssertEqual(try font(at: "three", in: textView), stray, "another paragraph is left alone")
+        XCTAssertTrue(isSemibold(try font(at: "b**", in: textView)))
+
+        textView.setSelectedRange(NSRange(location: 0, length: 0))
+        textView.insertText("```\n", replacementRange: textView.selectedRange())
+        XCTAssertEqual(try font(at: "three", in: textView).pointSize, 13, "an opened fence reaches the last line")
+        XCTAssertEqual(try font(at: "b**", in: textView).pointSize, 13)
+    }
+
+    /// Pasting puts plain text in, styled by the scan and nothing else.
+    func testPasteStaysPlain() throws {
+        let draft: Draft = Draft(text: "")
+        let textView: MarkdownEditor.MarkdownTextView = try editor(draft)
+        XCTAssertTrue(textView.window?.makeFirstResponder(textView) ?? false)
+        let board: NSPasteboard = NSPasteboard.general
+        let saved: [NSPasteboardItem] = Self.copyItems(of: board)
+        defer {
+            board.clearContents()
+            board.writeObjects(saved)
+        }
+        let rich: NSAttributedString = NSAttributedString(
+            string: "pasted *text*", attributes: [.font: NSFont.boldSystemFont(ofSize: 40), .foregroundColor: NSColor.red])
+        board.clearContents()
+        board.writeObjects([rich])
+        textView.paste(nil)
+        XCTAssertEqual(textView.string, "pasted *text*")
+        XCTAssertEqual(try font(at: "pasted", in: textView), Typography.messageEditorFont())
+        XCTAssertTrue(try font(at: "text", in: textView).fontDescriptor.symbolicTraits.contains(.italic))
+        XCTAssertEqual(try font(at: "text", in: textView).pointSize, 14)
+    }
+
+    /// A toolbar request formats the selection as one edit, gives the editor
+    /// the keyboard, and one undo takes it back.
+    func testFormatRequestIsOneUndoableEdit() throws {
+        let draft: Draft = Draft(text: "say hello twice")
+        let textView: MarkdownEditor.MarkdownTextView = try editor(draft)
+        let field: NSTextField = try XCTUnwrap(Self.first(NSTextField.self, in: textView.window?.contentView))
+        textView.setSelectedRange((draft.text as NSString).range(of: "hello"))
+        XCTAssertTrue(textView.window?.makeFirstResponder(field) ?? false)
+
+        draft.request = MarkdownFormatRequest(format: .bold, id: 1)
+        Self.spin()
+        XCTAssertEqual(textView.string, "say **hello** twice")
+        XCTAssertEqual(draft.text, "say **hello** twice")
+        XCTAssertEqual(textView.selectedRange(), NSRange(location: 6, length: 5))
+        XCTAssertTrue(textView.window?.firstResponder === textView, "the editor has the keyboard")
+        XCTAssertTrue(isSemibold(try font(at: "hello", in: textView)))
+
+        // The same request again (a re-render) does nothing; a new id toggles it off.
+        Self.spin()
+        XCTAssertEqual(textView.string, "say **hello** twice")
+        draft.request = MarkdownFormatRequest(format: .bold, id: 2)
+        Self.spin()
+        XCTAssertEqual(textView.string, "say hello twice")
+        XCTAssertEqual(try font(at: "hello", in: textView), Typography.messageEditorFont())
+
+        textView.undoManager?.undo()
+        XCTAssertEqual(textView.string, "say **hello** twice")
+        XCTAssertTrue(isSemibold(try font(at: "hello", in: textView)), "undo restyles")
+        textView.undoManager?.undo()
+        XCTAssertEqual(textView.string, "say hello twice")
+        XCTAssertEqual(draft.text, "say hello twice")
+    }
+
+    /// `⌘B`, `⌘I` and `⌘K` format while the editor has the keyboard, and only then.
+    func testShortcutsFormatTheSelection() throws {
+        let draft: Draft = Draft(text: "word")
+        let textView: MarkdownEditor.MarkdownTextView = try editor(draft)
+        let field: NSTextField = try XCTUnwrap(Self.first(NSTextField.self, in: textView.window?.contentView))
+        textView.setSelectedRange(NSRange(location: 0, length: 4))
+
+        XCTAssertTrue(textView.window?.makeFirstResponder(field) ?? false)
+        XCTAssertFalse(textView.performKeyEquivalent(with: try Self.commandKey("b", in: textView)))
+        XCTAssertEqual(textView.string, "word", "not while a field has the keyboard")
+
+        XCTAssertTrue(textView.window?.makeFirstResponder(textView) ?? false)
+        textView.setSelectedRange(NSRange(location: 0, length: 4))
+        XCTAssertTrue(textView.performKeyEquivalent(with: try Self.commandKey("b", in: textView)))
+        XCTAssertEqual(textView.string, "**word**")
+        XCTAssertTrue(textView.performKeyEquivalent(with: try Self.commandKey("i", in: textView)))
+        XCTAssertEqual(textView.string, "***word***")
+        XCTAssertTrue(textView.performKeyEquivalent(with: try Self.commandKey("k", in: textView)))
+        XCTAssertEqual(textView.string, "***[word](url)***")
+        XCTAssertEqual((textView.string as NSString).substring(with: textView.selectedRange()), "url")
+        XCTAssertFalse(textView.performKeyEquivalent(with: try Self.commandKey("j", in: textView)))
+    }
+
+    /// Without `stylesMarkdown` (the quick reply, the signature editor) the
+    /// text keeps one font and the shortcuts are not taken.
+    func testPlainEditorIsUnchanged() throws {
+        let textView: MarkdownEditor.MarkdownTextView = try editor(Draft(text: "## Title **bold**"), styles: false)
+        XCTAssertEqual(try font(at: "Title", in: textView), Typography.messageEditorFont())
+        XCTAssertEqual(try font(at: "bold", in: textView), Typography.messageEditorFont())
+        XCTAssertTrue(textView.window?.makeFirstResponder(textView) ?? false)
+        textView.setSelectedRange(NSRange(location: 3, length: 5))
+        XCTAssertFalse(textView.performKeyEquivalent(with: try Self.commandKey("b", in: textView)))
+        XCTAssertEqual(textView.string, "## Title **bold**")
+    }
+
+    /// A long draft (900 lines) restyles one paragraph per keystroke quickly,
+    /// in an unoptimised build too.
+    func testTypingInALongDraftIsFast() throws {
+        let paragraph: String = "Some **bold** and *italic* text with `code` and ~~struck~~ words.\n## Heading\n| a | b |\n"
+        let textView: MarkdownEditor.MarkdownTextView = try editor(Draft(text: String(repeating: paragraph, count: 300)))
+        textView.setSelectedRange(NSRange(location: 10, length: 0))
+        let started: Date = Date()
+        for _ in 0..<20 {
+            textView.insertText("x", replacementRange: textView.selectedRange())
+        }
+        let perKey: TimeInterval = Date().timeIntervalSince(started) / 20
+        XCTAssertLessThan(perKey, 0.05, "900 lines: \(perKey * 1000) ms per keystroke")
+        print("900 lines: \(perKey * 1000) ms per keystroke")
+    }
+
+    /// A Command key press for the editor's window.
+    ///
+    /// - Parameters:
+    ///   - key: The letter.
+    ///   - textView: The editor.
+    /// - Returns: The event.
+    private static func commandKey(_ key: String, in textView: NSTextView) throws -> NSEvent {
+        try XCTUnwrap(
+            NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: [.command], timestamp: 0,
+                windowNumber: textView.window?.windowNumber ?? 0, context: nil, characters: key,
+                charactersIgnoringModifiers: key, isARepeat: false, keyCode: 0))
+    }
+
+    /// Copies of a pasteboard's items, to put back after a test.
+    ///
+    /// - Parameter board: The pasteboard.
+    /// - Returns: The copies.
+    private static func copyItems(of board: NSPasteboard) -> [NSPasteboardItem] {
+        (board.pasteboardItems ?? []).map { item in
+            let copy: NSPasteboardItem = NSPasteboardItem()
+            for type in item.types {
+                if let data = item.data(forType: type) {
+                    copy.setData(data, forType: type)
+                }
+            }
+            return copy
+        }
+    }
+
+    /// Let SwiftUI update and the main queue run.
+    private static func spin() {
+        RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+    }
+
+    /// The first subview of a type, depth first.
+    ///
+    /// - Parameters:
+    ///   - type: The view type.
+    ///   - view: The root.
+    /// - Returns: The view, or `nil`.
+    private static func first<T: NSView>(_ type: T.Type, in view: NSView?) -> T? {
+        guard let view else {
+            return nil
+        }
+        if let match = view as? T {
+            return match
+        }
+        for subview in view.subviews {
+            if let match = first(type, in: subview) {
+                return match
+            }
+        }
+        return nil
+    }
+}

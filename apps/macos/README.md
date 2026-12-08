@@ -1614,6 +1614,49 @@ text as its preview. A reply is anchored to its conversation by
 the app sends passes it).
 Esc or `Cmd+W` closes a compose window, keeping the draft.
 
+Formatting (the Figma "Compose, formatting toolbar" frames, light and dark):
+between the fields and the text the compose window has a toolbar of icon
+buttons (`ComposeFormattingBar`: 8 above, 18 at the sides, buttons 2 apart,
+groups parted by a 1x16 border/subtle line): Bold (`⌘B`), Italic (`⌘I`),
+Strikethrough | Heading, Quote, Code | Link (`⌘K`), Insert Image, Insert
+Table | Bulleted List, Numbered List. Insert Image moved here from the bottom
+bar. Zen has no toolbar; the three shortcuts work there too, while the text
+has the keyboard. The draft stays plain Markdown: an action only writes the
+markers. Bold, Italic, Strikethrough and Code wrap the selection (`**`, `*`,
+`~~`, a backtick) or unwrap it when it is already wrapped, and with nothing
+selected insert the pair with the cursor between; Heading (`## `), Quote
+(`> `) and the lists (`- `, `1. `, `2. `…) toggle the prefix of every selected
+line, one list kind replacing the other; Link writes `[selection](url)` with
+`url` selected (`[text](url)` with `text` selected when nothing is); Insert
+Table puts a three-column table with two empty rows on its own paragraph
+with the first header cell selected. The changes are pure functions of the
+text and the selection (`MarkdownFormatting`), given to the text view as one
+replacement (`TextReplacement`), so each is one step to undo.
+
+The compose and Zen editors also draw the Markdown formatted while it is
+written (`MarkdownEditor(stylesMarkdown: true)`; the quick reply and the
+signature editor do not): bold is semibold, italic is italic, `~~struck~~`
+is struck, inline and fenced code and pipe-table lines are in the monospaced
+font one point smaller (JetBrains Mono when installed), and a heading line
+is semibold at 17 pt (22 in Zen) on the same fixed line height. The markers
+stay visible in text/tertiary, now including `~~`, a table's `|` and the
+dashes of its separator row. `MarkdownStyles` finds the styled runs in the
+same scan as `MarkdownMarkers`; the fonts are attributes of the text storage
+(never of the stored string), applied to the edited paragraphs only, or to
+the whole text when a fenced block is opened or closed. Pasting stays plain
+and typing always starts in the body font.
+`RIMU_SNAPSHOT_COMPOSE_FORMATTING=1` opens a compose window with the
+frame's sample text in a snapshot run (use a copy of the data); `preview`
+instead of `1` also turns the preview on.
+
+A table in the preview and in the mail that is sent has grid lines: the core
+(`rimu-render`, `style_tables`) writes them as inline styles, because mail
+clients drop style blocks: collapsed borders, a 1px #c8ccd1 line and 6/10
+padding on every cell, header cells semibold and left-aligned unless the
+separator row gives the column an alignment (`:--`, `:-:`, `--:`), which
+body cells follow too. The lines survive when the sent message is read
+again, and do not make it count as mail with colours of its own.
+
 ### Outbox
 
 An "Outbox" row under Sent in the sidebar counts the messages waiting to be

@@ -1,15 +1,26 @@
 import Foundation
 
 /// Finds the Markdown *marker characters* in a draft (heading hashes, emphasis
-/// stars and underscores, backticks, quote and list markers, link and image
-/// punctuation) so the editor can draw them in text/tertiary. Pure and
+/// stars and underscores, strikethrough tildes, backticks, quote and list
+/// markers, link and image punctuation, table pipes and the dashes of a
+/// table's separator row) so the editor can draw them in text/tertiary. Pure and
 /// line-based; code spans and fenced code are never parsed for other markers.
+/// The same scan finds the styled spans (see `MarkdownStyles`).
 public enum MarkdownMarkers {
     /// The UTF-16 ranges of every marker, sorted and non-overlapping.
     ///
     /// - Parameter text: The Markdown source.
     /// - Returns: The marker ranges (UTF-16 offsets, as `NSRange`).
     public static func ranges(in text: String) -> [NSRange] {
+        scanner(for: text).ranges
+    }
+
+    /// Scan a whole text line by line.
+    ///
+    /// - Parameter text: The Markdown source.
+    /// - Returns: The scanner holding the marker ranges, the raw style spans
+    ///   and the fence delimiters found.
+    static func scanner(for text: String) -> LineScanner {
         let units: [UInt16] = Array(text.utf16)
         var line: LineScanner = LineScanner(units: units, ranges: [])
         var fence: Int? = nil
@@ -22,7 +33,7 @@ public enum MarkdownMarkers {
             fence = line.scan(from: lineStart, to: lineEnd, fence: fence)
             lineStart = lineEnd + 1
         }
-        return line.ranges
+        return line
     }
 
     /// `\n`.
@@ -35,6 +46,12 @@ struct LineScanner {
     let units: [UInt16]
     /// The ranges found so far (appended to).
     var ranges: [NSRange]
+    /// The style spans found so far, in scan order; spans may nest (bold
+    /// inside a heading). `MarkdownStyles` flattens them.
+    var spans: [MarkdownStyleRun] = []
+    /// The backtick counts of the fence delimiter lines met so far: positive
+    /// for a line that opens a fence, negative for one that closes it.
+    var fenceDelimiters: [Int] = []
 
     /// Whether a unit is the given ASCII character.
     ///
@@ -95,6 +112,18 @@ struct LineScanner {
         }
     }
 
+    /// Record a style span.
+    ///
+    /// - Parameters:
+    ///   - start: Start offset.
+    ///   - end: Exclusive end offset.
+    ///   - style: The style of the span.
+    private mutating func style(_ start: Int, _ end: Int, _ style: MarkdownTextStyle) {
+        if end > start {
+            spans.append(MarkdownStyleRun(range: NSRange(location: start, length: end - start), style: style))
+        }
+    }
+
     /// Scan one line.
     ///
     /// - Parameters:
@@ -113,19 +142,71 @@ struct LineScanner {
             while tail < end && isSpace(tail) {
                 tail += 1
             }
+            style(start, end, .code)
             if ticks >= open && tail == end {
                 mark(i, i + ticks)
+                fenceDelimiters.append(-ticks)
                 return nil
             }
             return open
         }
         if ticks >= 3 {
             mark(i, i + ticks)
+            style(start, end, .code)
+            fenceDelimiters.append(ticks)
             return ticks
         }
-        i = scanBlockPrefix(from: i, to: end)
-        scanInline(from: i, to: end)
+        if isChar(i, "|") && i < end {
+            scanTableRow(from: i, to: end, lineStart: start)
+            return nil
+        }
+        let content: Int = scanBlockPrefix(from: i, to: end)
+        scanInline(from: content, to: end)
         return nil
+    }
+
+    /// Scan a pipe-table line (one whose first character is `|`): the whole
+    /// line is a table span, every unescaped `|` is a marker, and in a
+    /// separator row (`| --- | :-: |`) so are the dashes and colons. Cells
+    /// are scanned for inline markers.
+    ///
+    /// - Parameters:
+    ///   - start: Position of the first `|`.
+    ///   - end: Line end.
+    ///   - lineStart: Line start (before any indent).
+    private mutating func scanTableRow(from start: Int, to end: Int, lineStart: Int) {
+        style(lineStart, end, .table)
+        var isSeparator: Bool = false
+        var hasDash: Bool = false
+        var probe: Int = start
+        while probe < end && (isChar(probe, "|") || isChar(probe, "-") || isChar(probe, ":") || isSpace(probe)) {
+            hasDash = hasDash || isChar(probe, "-")
+            probe += 1
+        }
+        isSeparator = probe == end && hasDash
+        var i: Int = start
+        var cell: Int = start
+        while i < end {
+            if isChar(i, "\\") {
+                i += 2
+            } else if isChar(i, "|") {
+                scanInline(from: cell, to: i)
+                mark(i, i + 1)
+                i += 1
+                cell = i
+            } else if isSeparator && (isChar(i, "-") || isChar(i, ":")) {
+                var j: Int = i
+                while j < end && (isChar(j, "-") || isChar(j, ":")) {
+                    j += 1
+                }
+                mark(i, j)
+                i = j
+                cell = i
+            } else {
+                i += 1
+            }
+        }
+        scanInline(from: cell, to: end)
     }
 
     /// Mark block markers (quotes, headings, list bullets) at the start of a line.
@@ -147,6 +228,7 @@ struct LineScanner {
         let hashes: Int = run(at: i, of: "#", to: end)
         if (1...6).contains(hashes) && i + hashes < end && isChar(i + hashes, " ") {
             mark(i, i + hashes + 1)
+            style(i, end, .heading)
             return i + hashes + 1
         }
         if i + 1 < end && (isChar(i, "-") || isChar(i, "*") || isChar(i, "+")) && isChar(i + 1, " ") {
@@ -217,6 +299,33 @@ struct LineScanner {
         return nil
     }
 
+    /// Find the `~~` closing a strikethrough span.
+    ///
+    /// - Parameters:
+    ///   - start: Where to start looking (after the opener).
+    ///   - end: Line end.
+    /// - Returns: The closer's start, or `nil`.
+    private func strikeClose(from start: Int, to end: Int) -> Int? {
+        var j: Int = start
+        while j < end {
+            if isChar(j, "`") {
+                let n: Int = run(at: j, of: "`", to: end)
+                j = codeClose(from: j, length: n, to: end).map { $0 + n } ?? j + n
+            } else if isChar(j, "\\") {
+                j += 2
+            } else if isChar(j, "~") {
+                let n: Int = run(at: j, of: "~", to: end)
+                if n == 2 && j > start && !isSpace(j - 1) {
+                    return j
+                }
+                j += n
+            } else {
+                j += 1
+            }
+        }
+        return nil
+    }
+
     /// Find a link's `]` and the `)` ending its destination.
     ///
     /// - Parameters:
@@ -276,6 +385,7 @@ struct LineScanner {
                 let n: Int = run(at: i, of: "`", to: end)
                 if let close = codeClose(from: i, length: n, to: end) {
                     mark(i, i + n)
+                    style(i + n, close, .code)
                     mark(close, close + n)
                     i = close + n
                 } else {
@@ -298,11 +408,23 @@ struct LineScanner {
                 let opens: Bool = !isSpace(i + n) && i + n < end && (char == "*" || !isWord(i - 1))
                 if opens, n <= 3, let close = emphasisClose(from: i + n, char: char, length: n, to: end) {
                     mark(i, i + n)
+                    style(i + n, close, n == 1 ? .italic : (n == 2 ? .bold : [.bold, .italic]))
                     scanInline(from: i + n, to: close)
                     mark(close, close + n)
                     i = close + n
                 } else {
                     i += max(length, n)
+                }
+            } else if isChar(i, "~") {
+                let n: Int = run(at: i, of: "~", to: end)
+                if n == 2, i + n < end, !isSpace(i + n), let close = strikeClose(from: i + n, to: end) {
+                    mark(i, i + n)
+                    style(i + n, close, .strikethrough)
+                    scanInline(from: i + n, to: close)
+                    mark(close, close + n)
+                    i = close + n
+                } else {
+                    i += n
                 }
             } else {
                 i += 1
