@@ -1,6 +1,8 @@
 //! HTML made safe to send on (the original of a forward).
 
-use rimu_render::{render_html, sanitize_for_sending, ContentPolicy, RemoteContent, TrackerList};
+use rimu_render::{
+    markdown_to_email, render_html, sanitize_for_sending, ColorSupport, ContentPolicy, RemoteContent, TrackerList,
+};
 
 #[test]
 fn sending_keeps_the_markup_and_drops_what_display_drops() {
@@ -56,4 +58,20 @@ fn sent_html_displays_like_the_original_when_rendered_again() {
     let again = render_html(&sent.html, &policy).document;
     assert!(again.contains("src=\"rimu-cid:a%40b\""), "{again}");
     assert_eq!(again, render_html(html, &policy).document);
+}
+
+/// A sent Markdown table keeps its grid lines when the message is read
+/// again (in Sent), and the lines do not make the mail count as setting
+/// colours of its own, so its text still follows the light or dark theme.
+#[test]
+fn a_sent_table_keeps_its_grid_lines_when_read_again() {
+    let sent = markdown_to_email("| a | b |\n| :-: | - |\n| 1 | 2 |\n").html;
+    let trackers = TrackerList::bundled();
+    let policy = ContentPolicy { remote_content: RemoteContent::Block, trackers: &trackers };
+    let read = render_html(&sent, &policy);
+    assert!(read.document.contains("<table style=\"border-collapse:collapse\">"), "{}", read.document);
+    assert!(read.document.contains("border:1px solid #c8ccd1;padding:6px 10px\">2</td>"), "{}", read.document);
+    assert!(read.document.contains("font-weight:600;text-align:left;text-align: center\">a</th>"), "{}", read.document);
+    assert_eq!(read.color_support, ColorSupport::Unstyled);
+    assert!(!read.has_remote_content);
 }

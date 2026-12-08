@@ -62,12 +62,48 @@ fn neutralize(event: Event<'_>) -> Event<'_> {
     event
 }
 
-/// Renders Markdown to an HTML fragment (no document wrapper).
+/// Inline style of a table: one line between neighbouring cells.
+const TABLE_STYLE: &str = "border-collapse:collapse";
+
+/// Inline style of every table cell: a 1px light grey line (readable on
+/// white and on dark backgrounds) and padding.
+const CELL_STYLE: &str = "border:1px solid #c8ccd1;padding:6px 10px";
+
+/// Inline style of a header cell: a cell, semibold, left-aligned unless the
+/// column's own alignment (written after it) says otherwise.
+const HEADER_CELL_STYLE: &str = "border:1px solid #c8ccd1;padding:6px 10px;font-weight:600;text-align:left";
+
+/// Gives the tables of a rendered fragment grid lines as inline styles.
+///
+/// Mail clients drop or ignore `<style>` blocks, so the lines travel on the
+/// elements themselves and look the same in the preview, in the mail that is
+/// sent and wherever it is read. Input: the HTML writer's output, where a
+/// table is `<table>` and a cell is `<th>`/`<td>`, or
+/// `<th style="text-align: …">`/`<td style="text-align: …">` for a column
+/// with an alignment in the separator row. Output: the fragment with
+/// [`TABLE_STYLE`] on each table and [`HEADER_CELL_STYLE`]/[`CELL_STYLE`] on
+/// each cell, in front of the column's alignment, which therefore wins.
+/// Only the writer produces these tags: the same characters typed as text or
+/// code are escaped (`&lt;table&gt;`) and never match.
+fn style_tables(fragment: String) -> String {
+    if !fragment.contains("<table>") {
+        return fragment;
+    }
+    fragment
+        .replace("<table>", &format!("<table style=\"{TABLE_STYLE}\">"))
+        .replace("<th style=\"", &format!("<th style=\"{HEADER_CELL_STYLE};"))
+        .replace("<td style=\"", &format!("<td style=\"{CELL_STYLE};"))
+        .replace("<th>", &format!("<th style=\"{HEADER_CELL_STYLE}\">"))
+        .replace("<td>", &format!("<td style=\"{CELL_STYLE}\">"))
+}
+
+/// Renders Markdown to an HTML fragment (no document wrapper); tables get
+/// their grid lines as inline styles (see [`style_tables`]).
 fn render_fragment(markdown: &str) -> String {
     let parser = Parser::new_ext(markdown, options()).map(neutralize);
     let mut out = String::new();
     html::push_html(&mut out, parser);
-    out
+    style_tables(out)
 }
 
 /// Converts Markdown into the two parts of an outgoing mail.
