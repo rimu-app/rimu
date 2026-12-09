@@ -15,7 +15,10 @@ use crate::sanitize::RemoteContent;
 /// Emitted inside `<style id="rimu-base">` before the message's own styles,
 /// so message CSS overrides it. It gives unstyled mail the system font and
 /// comfortable margins, follows the light or dark appearance for mail that
-/// sets no colours of its own, keeps wide images inside the pane, and styles
+/// sets no colours of its own, keeps wide images inside the pane, lets a
+/// long word or link wrap where it would overflow its box
+/// (`overflow-wrap:break-word`; not `anywhere`, which would also let a table
+/// squeeze its columns narrower than their words and cut them mid-word), and styles
 /// the placeholder of a blocked image (`.rimu-blocked`; the design's
 /// bg/inset, border/strong, text/tertiary and icon colours for both
 /// appearances). Each of those colours reads a `--rimu-*` custom property
@@ -29,7 +32,7 @@ use crate::sanitize::RemoteContent;
 pub const BASE_STYLE: &str = "\
 :root{color-scheme:light dark}\
 html,body{background:transparent}\
-body{font:15px/1.5 -apple-system,system-ui,sans-serif;margin:16px 20px;overflow-wrap:anywhere}\
+body{font:15px/1.5 -apple-system,system-ui,sans-serif;margin:16px 20px;overflow-wrap:break-word}\
 img{max-width:100%;height:auto}\
 pre,code{font:13px/1.45 ui-monospace,SFMono-Regular,Menlo,monospace}\
 blockquote{margin:0 0 0 12px;padding-left:12px;border-left:2px solid color-mix(in srgb,currentColor 25%,transparent)}\
@@ -172,6 +175,16 @@ mod tests {
             assert!(block.contains(&format!("{needle}{fallback})")), "{needle}{fallback}");
         }
         assert!(BASE_STYLE.contains(".rimu-text{color:var(--rimu-text-primary,CanvasText)}"));
+    }
+
+    #[test]
+    fn body_wraps_long_words_without_shrinking_table_columns() {
+        let body_rule =
+            BASE_STYLE.split('}').find(|rule| rule.starts_with("body{")).expect("the base style has a body rule");
+        assert!(body_rule.contains("overflow-wrap:break-word"), "{body_rule}");
+        assert!(!BASE_STYLE.contains("overflow-wrap:anywhere"));
+        // Plain text has no tables, so its own wrapper may break anywhere.
+        assert!(render_plain_text("x").contains("overflow-wrap: anywhere;"));
     }
 
     #[test]

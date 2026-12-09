@@ -1479,6 +1479,16 @@ collapsed to 1 pt because the export never reports less than the view's
 height. The pane then scrolls as one document; the fitted web view hands
 scroll-wheel events to it. Width changes re-measure after 200 ms.
 
+Mail laid out wider than the pane (a table with a fixed width) is zoomed out
+to fit: the same export gives the content's width at page zoom 1, and
+`BodyFit` turns it and the view's width into a page zoom between 0.6 and 1,
+set before the height is measured, so the height shown and cached is the
+zoomed one. Mail too wide even at 0.6 stays at 0.6 and scrolls sideways; a
+sideways scroll gesture then goes to the page, every other one to the pane
+(`SidewaysScrollLatch`). The fit is worked out again with every measurement
+(a load, a width change). The core's base style wraps long words with
+`overflow-wrap:break-word`, so table columns keep whole words.
+
 Attachments: clicking a chip shows it in Quick Look; the context menu offers
 Open and Save As…. Files are written to a private per-session directory under
 the temporary folder (sanitised names, one random subfolder each, owner-only,

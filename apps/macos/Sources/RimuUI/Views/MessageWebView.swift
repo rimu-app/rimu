@@ -14,6 +14,15 @@ import WebKit
 /// from JavaScript. Fitted views pass scroll-wheel events up to the enclosing
 /// scroll view.
 ///
+/// A fitted view also shrinks mail that is laid out wider than the view (a
+/// table with a fixed width) so that it fits: before the height is measured,
+/// the same export gives the content's width at page zoom 1, and `BodyFit`
+/// turns the two widths into a page zoom from 0.6 to 1. Mail too wide even
+/// at 0.6 stays at 0.6 and scrolls sideways (a sideways scroll gesture goes
+/// to the page, every other one to the enclosing scroll view). The fit is
+/// worked out again whenever the height is measured again: after a load and
+/// after the view's width changed.
+///
 /// With `onLinkHover` set, the app's `LinkHoverScript` (an isolated-world
 /// user script; the page's own JavaScript stays off) reports the link under
 /// the pointer or keyboard focus, for the link destination label.
@@ -180,6 +189,12 @@ struct MessageWebView: NSViewRepresentable {
         var onSizeChange: (@MainActor (_ widthChanged: Bool) -> Void)?
         /// Whether scroll-wheel events go to the enclosing scroll view.
         var passesScrollToParent: Bool = false
+        /// Whether the page is wider than a fitted view even at its smallest
+        /// scale (`BodyFit.scrollsSideways`), so that sideways scroll
+        /// gestures scroll the page instead of going to the parent.
+        var scrollsSideways: Bool = false
+        /// Sends each scroll gesture one way while `scrollsSideways` is set.
+        private var sidewaysLatch: SidewaysScrollLatch = SidewaysScrollLatch()
         /// Called with the context menu before it shows, to change it in place.
         var onWillOpenMenu: (@MainActor (NSMenu) -> Void)?
 
@@ -202,15 +217,34 @@ struct MessageWebView: NSViewRepresentable {
             onSizeChange?(widthChanged)
         }
 
-        /// Scroll the enclosing scroll view when fitted, else scroll the page.
+        /// Scroll the enclosing scroll view when fitted, else scroll the
+        /// page. A fitted page that scrolls sideways takes the gestures that
+        /// start sideways itself.
         ///
         /// - Parameter event: The scroll event.
         override func scrollWheel(with event: NSEvent) {
-            if passesScrollToParent, let next = nextResponder {
-                next.scrollWheel(with: event)
-            } else {
+            guard passesScrollToParent, let next = nextResponder else {
                 super.scrollWheel(with: event)
+                return
             }
+            if scrollsSideways, takesSideways(event) {
+                super.scrollWheel(with: event)
+            } else {
+                next.scrollWheel(with: event)
+            }
+        }
+
+        /// Whether a scroll event belongs to a gesture that scrolls the page
+        /// sideways (see `SidewaysScrollLatch`).
+        ///
+        /// - Parameter event: The scroll event.
+        /// - Returns: Whether the page takes the event.
+        private func takesSideways(_ event: NSEvent) -> Bool {
+            let startsGesture: Bool =
+                event.phase.contains(.began) || event.phase.contains(.mayBegin)
+                || (event.phase.isEmpty && event.momentumPhase.isEmpty)
+            return sidewaysLatch.takes(
+                deltaX: event.scrollingDeltaX, deltaY: event.scrollingDeltaY, startsGesture: startsGesture)
         }
     }
 
@@ -218,7 +252,9 @@ struct MessageWebView: NSViewRepresentable {
     ///
     /// Measuring: WebKit's export never reports less than the view's height,
     /// so before each measurement the view is collapsed to 1 pt (by reporting
-    /// 1), and the measurement runs once the collapse is laid out.
+    /// 1), and the measurement runs once the collapse is laid out. A
+    /// measurement first fits the page to the view's width (`fit`), so the
+    /// height reported is the height at the page zoom the body is shown at.
     @MainActor
     final class Coordinator {
         /// The view height while measuring.
@@ -297,6 +333,8 @@ struct MessageWebView: NSViewRepresentable {
             finished = false
             schemeHandler.messageID = messageID
             navigationGuard.expectInitialLoad()
+            // The new document starts unscaled; its own fit comes with its measurement.
+            Self.apply(.natural, to: webView)
             requestMeasurement()
             webView.loadHTMLString(document, baseURL: nil)
         }
@@ -402,16 +440,67 @@ struct MessageWebView: NSViewRepresentable {
             needsMeasure = false
             let document: String? = loaded?.document
             Task { @MainActor [weak self, weak webView] in
-                guard let webView else {
+                guard let self, let webView else {
                     return
                 }
-                let height: CGFloat? = await ContentHeight.measure(webView)
-                guard let self, self.loaded?.document == document, !self.needsMeasure else {
+                let height: CGFloat? = await self.fit(webView) { [weak self] in
+                    self?.loaded?.document == document && self?.needsMeasure == false
+                }
+                guard self.loaded?.document == document, !self.needsMeasure else {
                     return
                 }
                 // A failed export falls back to a comfortable height.
                 onContentHeight(height ?? 480)
             }
+        }
+
+        /// Fit the page to the view's width and measure its height.
+        ///
+        /// The page is first measured at page zoom 1. Content wider than the
+        /// view is zoomed out (`BodyFit.fit`) and measured again, which gives
+        /// the height at that zoom and tells whether it still overflows.
+        ///
+        /// - Parameters:
+        ///   - webView: The collapsed web view, with its document loaded.
+        ///   - isCurrent: Whether this measurement is still wanted; when it
+        ///     is not, the page is left for the measurement that replaced it.
+        /// - Returns: The content height at the page zoom now set, or `nil`
+        ///   when the export failed or the measurement was replaced.
+        private func fit(_ webView: FittingWebView, isCurrent: @MainActor () -> Bool) async -> CGFloat? {
+            Self.apply(.natural, to: webView)
+            guard let natural: CGSize = await ContentHeight.size(webView), isCurrent() else {
+                return nil
+            }
+            let viewWidth: CGFloat = webView.bounds.width
+            var fit: BodyFit = BodyFit.fit(contentWidth: natural.width, viewWidth: viewWidth)
+            guard fit.scale < 1 else {
+                return natural.height
+            }
+            Self.apply(fit, to: webView)
+            let scaled: CGSize? = await ContentHeight.size(webView)
+            guard isCurrent() else {
+                return nil
+            }
+            guard let scaled else {
+                return (natural.height * fit.scale).rounded(.up)
+            }
+            fit = fit.checked(scaledContentWidth: scaled.width, viewWidth: viewWidth)
+            Self.apply(fit, to: webView)
+            return scaled.height
+        }
+
+        /// Show a web view's page at a fit: its page zoom, and whether
+        /// sideways scroll gestures scroll the page.
+        ///
+        /// - Parameters:
+        ///   - fit: The fit.
+        ///   - webView: The web view; one that is not a `FittingWebView` only
+        ///     gets the page zoom.
+        static func apply(_ fit: BodyFit, to webView: WKWebView) {
+            if abs(webView.pageZoom - fit.scale) > 0.0001 {
+                webView.pageZoom = fit.scale
+            }
+            (webView as? FittingWebView)?.scrollsSideways = fit.scrollsSideways
         }
     }
 }
