@@ -19,7 +19,7 @@ import WebKit
 /// `notifications`) opens Settings on that pane before the keys, so it is
 /// saved with the other windows; `RIMU_SNAPSHOT_REMOVE_DIALOG=1` then opens
 /// the Remove dialog for the first account (it removes nothing).
-/// `RIMU_SNAPSHOT_GENERAL_MENU=account` (or `undo`) opens that pop-up menu
+/// `RIMU_SNAPSHOT_GENERAL_MENU=account` (or `undo`, `quoted`) opens that pop-up menu
 /// of the General pane (with `RIMU_SNAPSHOT_SETTINGS=general`); `signature`
 /// opens the signature's "In replies and forwards" menu of the selected
 /// account (with `RIMU_SNAPSHOT_SETTINGS=accounts`).
@@ -207,6 +207,8 @@ public enum DevSnapshot {
                     model?.settings.highlightGeneralMenuRow(1)
                 case "undo":
                     model?.toggleGeneralMenu(.undoSend)
+                case "quoted":
+                    model?.toggleGeneralMenu(.quotedMessages)
                 case "signature":
                     if let selected = model?.settings.selectedAccountID ?? model?.sidebar.accounts.first?.id {
                         model?.toggleGeneralMenu(.signaturePosition(accountID: selected))

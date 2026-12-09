@@ -78,9 +78,10 @@ extension AppModel {
         do {
             printed = try await Background.run {
                 try rows.map { row in
-                    // Rendered afresh: no search highlights on paper.
-                    let body: RenderedBody = try service.renderMessage(
+                    // Rendered afresh: no search highlights on paper, and every quoted message shown.
+                    var body: RenderedBody = try service.renderMessage(
                         messageId: row.id, allowRemote: remoteAllowed.contains(row.id))
+                    body.document = QuoteFolding.showing(.all, in: body.document)
                     let details: MessageDetailsInfo? = try? service.messageDetails(messageId: row.id)
                     return AppModel.printedMessage(row: row, body: body, details: details)
                 }

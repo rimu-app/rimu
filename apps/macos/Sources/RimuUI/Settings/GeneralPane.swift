@@ -2,7 +2,9 @@ import SwiftUI
 
 /// The General pane (Figma 241:36549): rows 36 high, 4 apart
 /// (`SettingsRows`). "New mail from" (a pop-up of the accounts; only with
-/// two or more), "Undo send" (a pop-up: Off, 5, 10, 20, 30 seconds) and
+/// two or more), "Undo send" (a pop-up: Off, 5, 10, 20, 30 seconds), "Show
+/// quoted messages" (a pop-up: None, 1 level, 2 levels, All; Figma
+/// 447:52134) and
 /// "Show mail in Spotlight" (a toggle), then "Search by meaning"
 /// (`SearchByMeaningRow`). An open pop-up's menu (Figma
 /// 243:32560, 243:32604) hangs under its row, right edges aligned
@@ -32,6 +34,12 @@ struct GeneralPane: View {
                     ) { model.toggleGeneralMenu(.undoSend) }
                 }
                 .popUpMenuAnchor(.undoSend)
+                GeneralRow(title: "Show quoted messages") {
+                    PopUpButton(
+                        title: model.general.shownQuotes.title, dotIndex: nil, isOpen: isOpen(.quotedMessages)
+                    ) { model.toggleGeneralMenu(.quotedMessages) }
+                }
+                .popUpMenuAnchor(.quotedMessages)
                 GeneralRow(title: "Show mail in Spotlight") {
                     RimuToggle(
                         isOn: Binding(

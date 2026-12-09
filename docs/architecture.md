@@ -826,6 +826,33 @@ on by default, or "Show Original" for one message, which lasts while the app
 runs) light-only mail is shown unchanged on a light "paper" card instead. Printing always uses the original document, and nothing is lifted
 on the paper card, in the light appearance or for print.
 
+Quoted earlier messages: for reading (`Core::render_message`), the renderer
+folds the messages a reply quotes below its own text
+(`rimu-render/src/quotes.rs`, `Quotes::Fold`). After sanitizing and marking
+search matches it scans the body and wraps each quoted message in a closed
+`<details class="rimu-quote" data-rimu-level="N">` with a three-dot
+`<summary>` the base style draws; N is the nesting depth, 1 for the message
+being answered. It knows Gmail's `div.gmail_quote`, the `blockquote
+type="cite"` of Apple Mail and Thunderbird (with Thunderbird's
+`moz-cite-prefix` line), Outlook's header block ("From:", then "Sent:" or
+"Date:", then "Subject:", in several languages; folded from the block to the end
+of the element holding it, since Outlook does not wrap the quoted text), and
+the containers of Yahoo, Proton and Outlook mobile. In plain text it folds
+the `>` lines at the end with their "wrote:" line, deeper `>>` runs, and
+everything from an "-----Original Message-----" line or a header block on.
+Left alone: a forward (known by "Forwarded message" before the quote, by no
+text of the sender's own before it, or by the mail's subject prefix, which
+the core passes as `is_forward`; the forwarded message stays and the ones
+quoted inside it are folded), and a quote with text after it (an answer
+between or below the quoted lines). A quote holding a search match is
+written open. The core does not know how many levels the user wants shown:
+the app adds `open` to the tags of those levels (`QuoteFolding` in the macOS
+app), the same split as for dark appearance. `data-rimu-level` cannot come
+from a mail, because the sanitizer drops every `data-*` attribute. Opening
+and closing needs no script (`<details>`), so page JavaScript stays off and
+the Content-Security-Policy is unchanged. The Outbox, the forwarded original
+in compose and outgoing mail are rendered with `Quotes::Keep`.
+
 The sanitizer also reports whether remote content was present and how many
 remote images there are, which drives the "remote content blocked" note.
 Remote content is blocked by default; it loads for one rendering ("Load

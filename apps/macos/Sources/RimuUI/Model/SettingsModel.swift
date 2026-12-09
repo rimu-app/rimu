@@ -56,13 +56,15 @@ public enum SettingsPane: CaseIterable, Hashable, Sendable {
     }
 }
 
-/// A pop-up menu of a Settings pane: General's two, and the signature's
+/// A pop-up menu of a Settings pane: General's three, and the signature's
 /// place in Accounts.
 public enum GeneralMenu: Hashable, Sendable {
     /// "New mail from": the accounts.
     case newMailAccount
     /// "Undo send": Off and the delays.
     case undoSend
+    /// "Show quoted messages": None, 1 level, 2 levels, All.
+    case quotedMessages
     /// "In replies and forwards": where an account's signature goes.
     case signaturePosition(accountID: Int64)
 }

@@ -287,7 +287,7 @@ public final class AppModel {
             service: service, expansion: AccountExpansionStore(preferences: environment.preferences),
             folders: SidebarFolderStore(preferences: environment.preferences))
         self.list = MessageListModel(service: service, pageSize: pageSize)
-        self.reader = ReaderModel(service: service)
+        self.reader = ReaderModel(service: service, shownQuotes: { general.shownQuotes })
         self.tabs = TabsModel()
         self.messageWindows = MessageWindowCenter()
         self.undo = undo

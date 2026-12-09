@@ -3,7 +3,8 @@
 //! * [`render_html`] sanitizes incoming HTML mail into a CSP-wrapped document.
 //! * [`render_plain_text`] wraps a plain-text body safely.
 //! * [`sanitize_for_sending`] makes received HTML safe to send on (a forward).
-//! * [`render_html_marked`] and [`render_plain_text_marked`] also mark search matches.
+//! * [`render_html_marked`] and [`render_plain_text_marked`] also mark search matches
+//!   and fold quoted earlier messages ([`Quotes`]).
 //! * [`markdown_to_email`] and [`markdown_preview`] render outgoing Markdown.
 //! * [`TrackerList`] holds known email trackers ([`trackers`]).
 //! * [`clean_link`] strips tracking parameters from a clicked link.
@@ -13,6 +14,7 @@ mod images;
 mod links;
 mod markdown;
 mod matches;
+mod quotes;
 mod remote;
 mod sanitize;
 mod scheme;
@@ -25,6 +27,7 @@ pub use document::{
 pub use links::{clean_link, CleanedLink, TRACKING_PARAMETERS, TRACKING_PARAMETER_PREFIXES};
 pub use markdown::{markdown_preview, markdown_to_email, EmailBody};
 pub use matches::MatchFinder;
+pub use quotes::{Quotes, QUOTE_CLOSE, QUOTE_OPEN_PREFIX, QUOTE_OPEN_SUFFIX, QUOTE_OPEN_SUFFIX_SHOWN};
 pub use sanitize::{
     render_html, render_html_marked, sanitize_for_sending, BlockedTracker, ContentPolicy, RemoteContent, RenderedHtml,
     SendableHtml,

@@ -254,7 +254,7 @@ public enum DarkenScript {
 
           // ---- the pass -----------------------------------------------------------
           // The app's own elements follow the theme already.
-          var APP_OWNED = '.rimu-blocked, mark.rimu-match';
+          var APP_OWNED = '.rimu-blocked, mark.rimu-match, details[data-rimu-level] > summary';
           var MAX_CANDIDATES = \#(ImageLifter.maxCandidates);
           // A picture the app may lift natively: one the canvas cannot read.
           function isCandidate(img, src) {

@@ -23,10 +23,12 @@ public final class MailTab: Identifiable {
     /// - Parameters:
     ///   - row: The list row (a conversation row or a search hit).
     ///   - service: The mail core.
-    public init(row: MessageRow, service: MailService) {
+    ///   - shownQuotes: How many levels of quoted messages a mail shows
+    ///     when it is opened (the General preference).
+    public init(row: MessageRow, service: MailService, shownQuotes: @escaping @MainActor () -> ShownQuotes = { .none }) {
         self.rowID = row.id
         self.threadID = row.threadId
-        self.reader = ReaderModel(service: service)
+        self.reader = ReaderModel(service: service, shownQuotes: shownQuotes)
     }
 
     /// The tab's title: the conversation's subject as its row gives it.

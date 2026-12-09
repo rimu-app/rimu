@@ -127,12 +127,18 @@ public final class ReaderModel {
 
     /// The mail core.
     @ObservationIgnored private let service: MailService
+    /// How many levels of quoted messages a mail shows when it is opened.
+    @ObservationIgnored private let shownQuotes: @MainActor () -> ShownQuotes
 
     /// Create a model.
     ///
-    /// - Parameter service: The mail core.
-    public init(service: MailService) {
+    /// - Parameters:
+    ///   - service: The mail core.
+    ///   - shownQuotes: How many levels of quoted messages a mail shows
+    ///     when it is opened (the General preference); read at each render.
+    public init(service: MailService, shownQuotes: @escaping @MainActor () -> ShownQuotes = { .none }) {
         self.service = service
+        self.shownQuotes = shownQuotes
     }
 
     /// Loads inline images for the web view's `rimu-cid:` handler, off the main thread.
@@ -640,7 +646,9 @@ public final class ReaderModel {
     }
 
     /// Render a message (and load its details) off the main thread and publish
-    /// the result if the same conversation is still shown. A details failure
+    /// the result if the same conversation is still shown. The quoted earlier
+    /// messages of the levels the user wants shown are opened
+    /// (`QuoteFolding`); the rest stay folded. A details failure
     /// does not fail the body.
     ///
     /// - Parameters:
@@ -651,13 +659,15 @@ public final class ReaderModel {
         let allowRemote: Bool = remoteAllowed.contains(id)
         let shownRow: UInt64? = state.row?.id
         let terms: [String] = highlight?.body ?? []
+        let shown: ShownQuotes = shownQuotes()
         update(id) { $0.body = .loading }
         do {
             let (body, details): (RenderedBody, MessageDetailsInfo?) = try await Background.run {
-                let body: RenderedBody =
+                var body: RenderedBody =
                     terms.isEmpty
                     ? try service.renderMessage(messageId: id, allowRemote: allowRemote)
                     : try service.renderMessageHighlighted(messageId: id, allowRemote: allowRemote, terms: terms)
+                body.document = QuoteFolding.showing(shown, in: body.document)
                 let details: MessageDetailsInfo? = withDetails ? try? service.messageDetails(messageId: id) : nil
                 return (body, details)
             }

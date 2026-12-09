@@ -415,15 +415,19 @@ pane's other parts (title, dividers, headers) stay 20 apart.
   pop-up of Off, 5, 10, 20 and 30 seconds (`general.undoSendSeconds`, 5 by
   default): how long a sent message waits in the outbox and can be taken
   back; it applies to the next send, a message already waiting keeps its
-  own delay. "Show mail in Spotlight" (on by default, the
+  own delay. "Show quoted messages", a pop-up of None, 1 level, 2 levels and
+  All (Figma 447:52134; `general.shownQuotes`, None by default): how many
+  of the earlier messages quoted inside a mail are shown when it is opened
+  (see Quoted messages); it applies to the next message opened. "Show mail
+  in Spotlight" (on by default, the
   `general.showsMailInSpotlight` preference; see Spotlight). A pop-up
   button (30 high, radius 6, bg/surface, border/strong, bg/selected while
   open) opens its menu under the row, right edges aligned (Figma 243:32560,
   243:32604: 180 wide, rows 28 high, a check on the current value): arrows
   move, Return or a click chooses, Esc, a click outside or on the button
   closes (`PopUpMenuHost`, shared with Accounts).
-  `RIMU_SNAPSHOT_GENERAL_MENU=account` (or `undo`) opens one in a snapshot
-  run.
+  `RIMU_SNAPSHOT_GENERAL_MENU=account` (or `undo`, `quoted`) opens one in a
+  snapshot run.
 - Accounts: one row per account (name, "<email> · Gmail · Google sign-in" /
   "· Gmail · app password" / "· IMAP · app password", and its sync status:
   "Sign-in expired" or "Sync failed" in red, else "Syncing…", "Offline",
@@ -1488,6 +1492,25 @@ sideways scroll gesture then goes to the page, every other one to the pane
 (`SidewaysScrollLatch`). The fit is worked out again with every measurement
 (a load, a width change). The core's base style wraps long words with
 `overflow-wrap:break-word`, so table columns keep whole words.
+
+Quoted messages (Figma "24 · Quoted messages", 447:51323 and 447:51724): the
+earlier messages a reply carries below its own text are folded. The core
+wraps each one in `<details class="rimu-quote" data-rimu-level="N">` behind a
+three-dot button (a 30 by 16 pill, radius 4, bg/inset, dots in
+text/secondary; tooltip "Show Quoted Text" / "Hide Quoted Text"): level 1 is
+the message being answered, level 2 the one quoted inside it, and so on. In
+an Outlook chain every "From / Sent or Date / To / Subject" block starts a
+level; Gmail, Apple Mail and Thunderbird quotes nest. A forwarded message,
+and a quote with an answer written between or below its lines, stay as they
+are; a quote holding a search match starts open. `QuoteFolding` opens the
+levels "Show quoted messages" (Settings › General) asks for before the
+document is shown, and all of them for print. A click on the button (or
+Return on it) opens or closes the quote with page scripts off, `<details>`
+does that by itself; the app's `QuoteToggleScript` (an isolated-world user
+script like the link hover one) reports how much taller the document became
+and the fitted view takes that height at once, measuring again only when the
+change is not known. The Outbox and the compose window's forwarded original
+are not folded.
 
 Attachments: clicking a chip shows it in Quick Look; the context menu offers
 Open and Save As…. Files are written to a private per-session directory under

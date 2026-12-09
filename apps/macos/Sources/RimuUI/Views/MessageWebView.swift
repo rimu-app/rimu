@@ -27,6 +27,11 @@ import WebKit
 /// user script; the page's own JavaScript stays off) reports the link under
 /// the pointer or keyboard focus, for the link destination label.
 ///
+/// The app's `QuoteToggleScript` (run the same way) reports when a folded
+/// quote is opened or closed by its three-dot button; a fitted view then
+/// takes its new height at once, without being collapsed and measured again
+/// (that happens only when the script could not tell the change).
+///
 /// With `darkenedPane` set, the app's `DarkenScript` (run the same way)
 /// remaps a light-only mail's colours to dark ones after each load, before
 /// the document counts as finished: a fitted view is still collapsed for
@@ -97,6 +102,9 @@ struct MessageWebView: NSViewRepresentable {
             LinkHoverScript.install(into: configuration, handler: handler)
             context.coordinator.linkHover = handler
         }
+        let quoteToggle: QuoteToggleMessageHandler = QuoteToggleMessageHandler()
+        QuoteToggleScript.install(into: configuration, handler: quoteToggle)
+        context.coordinator.quoteToggle = quoteToggle
         let webView: FittingWebView = FittingWebView(frame: .zero, configuration: configuration)
         webView.navigationDelegate = context.coordinator.navigationGuard
         let imageMenu: ImageMenuController = context.coordinator.imageMenu
@@ -167,6 +175,9 @@ struct MessageWebView: NSViewRepresentable {
         webView.uiDelegate = nil
         webView.onWillOpenMenu = nil
         webView.onSizeChange = nil
+        QuoteToggleScript.uninstall(from: webView.configuration.userContentController)
+        coordinator.quoteToggle?.onToggle = nil
+        coordinator.quoteToggle = nil
         if let linkHover = coordinator.linkHover {
             LinkHoverScript.uninstall(from: webView.configuration.userContentController)
             linkHover.onLinkHover?(nil)
@@ -270,6 +281,12 @@ struct MessageWebView: NSViewRepresentable {
         var onContentHeight: (@MainActor (CGFloat) -> Void)?
         /// The link hover script's handler, when hover reporting is on.
         var linkHover: LinkHoverMessageHandler?
+        /// The quote toggle script's handler.
+        var quoteToggle: QuoteToggleMessageHandler? {
+            didSet { quoteToggle?.onToggle = { [weak self] change in self?.quoteToggled(change: change) } }
+        }
+        /// The height last reported for the current document, once measured.
+        private var measuredHeight: CGFloat?
         /// Lifts the dark pictures of a darkened document.
         var imageLifter: ImageLifter = .shared
         /// The message id and document last loaded, and the pane colour it
@@ -331,6 +348,7 @@ struct MessageWebView: NSViewRepresentable {
             loaded = (messageID, document, darkenedPane)
             generation += 1
             finished = false
+            measuredHeight = nil
             schemeHandler.messageID = messageID
             navigationGuard.expectInitialLoad()
             // The new document starts unscaled; its own fit comes with its measurement.
@@ -450,8 +468,29 @@ struct MessageWebView: NSViewRepresentable {
                     return
                 }
                 // A failed export falls back to a comfortable height.
+                self.measuredHeight = height
                 onContentHeight(height ?? 480)
             }
+        }
+
+        /// Take a folded quote's opening or closing: give a fitted view its
+        /// new height from the change the script reported, or measure it
+        /// again when the change is not known or no measurement stands.
+        ///
+        /// - Parameter change: How much taller the document became, in CSS
+        ///   pixels; `nil` when the script could not tell.
+        private func quoteToggled(change: Double?) {
+            guard let onContentHeight, let webView else {
+                return
+            }
+            guard finished, !needsMeasure, let change, let measuredHeight,
+                let height = QuoteToggleScript.height(after: measuredHeight, change: change, pageZoom: webView.pageZoom)
+            else {
+                requestMeasurement()
+                return
+            }
+            self.measuredHeight = height
+            onContentHeight(height)
         }
 
         /// Fit the page to the view's width and measure its height.

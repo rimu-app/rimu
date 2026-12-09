@@ -1,16 +1,30 @@
 //! Shared helpers for integration tests.
 #![allow(dead_code)]
 
-use rimu_render::{render_html, ContentPolicy, RemoteContent, RenderedHtml, TrackerList};
+use rimu_render::{render_html, ContentPolicy, Quotes, RemoteContent, RenderedHtml, TrackerList};
 
 /// Renders `html` under the Block policy.
 pub fn block(html: &str) -> RenderedHtml {
-    render_html(html, &ContentPolicy { remote_content: RemoteContent::Block, trackers: &TrackerList::bundled() })
+    render_html(
+        html,
+        &ContentPolicy {
+            remote_content: RemoteContent::Block,
+            trackers: &TrackerList::bundled(),
+            quotes: Quotes::Keep,
+        },
+    )
 }
 
 /// Renders `html` under the Allow policy.
 pub fn allow(html: &str) -> RenderedHtml {
-    render_html(html, &ContentPolicy { remote_content: RemoteContent::Allow, trackers: &TrackerList::bundled() })
+    render_html(
+        html,
+        &ContentPolicy {
+            remote_content: RemoteContent::Allow,
+            trackers: &TrackerList::bundled(),
+            quotes: Quotes::Keep,
+        },
+    )
 }
 
 /// Returns only the `<body>` part of a rendered document, lowercased.

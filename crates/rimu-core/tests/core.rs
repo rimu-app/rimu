@@ -1211,3 +1211,32 @@ Content-Type: text/html; charset=utf-8\r\n\r\n\
     assert_eq!(by_sender.highlight.sender, vec!["vera".to_string()]);
     assert!(by_sender.highlight.body.is_empty() && by_sender.highlight.subject.is_empty());
 }
+
+/// An HTML message with the given subject whose body answers above an
+/// Outlook-style quoted message.
+fn chain_mail(id: &str, subject: &str) -> Vec<u8> {
+    format!(
+        "Message-ID: <{id}>\r\nFrom: Ingrid <ingrid@example.com>\r\nSubject: {subject}\r\n\
+         Content-Type: text/html; charset=utf-8\r\n\r\n\
+         <div><p>Thursday works.</p><hr><p><b>From:</b> Tomas<br><b>Sent:</b> Tuesday<br><b>To:</b> Ingrid<br>\
+         <b>Subject:</b> Visit</p><p>Could we move the visit?</p></div>\r\n"
+    )
+    .into_bytes()
+}
+
+#[test]
+fn a_reply_is_rendered_with_its_quoted_message_folded_and_a_forward_is_not() {
+    let (_dir, core, inbox, ..) = fixture();
+    let reply = core.ingest(&at(inbox, 70, Flags::default()), &chain_mail("q1@x", "RE: Visit")).unwrap().doc_id;
+    let forward = core.ingest(&at(inbox, 71, Flags::default()), &chain_mail("q2@x", "FW: Visit")).unwrap().doc_id;
+
+    let folded = core.render_message(reply, false).unwrap().document;
+    let quote = format!("{}1{}", rimu_render::QUOTE_OPEN_PREFIX, rimu_render::QUOTE_OPEN_SUFFIX);
+    let at_quote = folded.find(&quote).expect("the quoted message is folded");
+    assert!(folded.find("Thursday works.").unwrap() < at_quote);
+    assert!(folded.find("Could we move the visit?").unwrap() > at_quote);
+
+    let kept = core.render_message(forward, false).unwrap().document;
+    assert!(!kept.contains(rimu_render::QUOTE_OPEN_PREFIX), "a forwarded message stays shown");
+    assert!(kept.contains("Could we move the visit?"));
+}

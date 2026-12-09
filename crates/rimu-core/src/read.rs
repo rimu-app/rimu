@@ -6,7 +6,7 @@ use rimu_mime::{
 use rimu_model::{Address, DocId, ParsedAttachment};
 use rimu_render::markdown_preview;
 use rimu_render::{
-    render_html_marked, render_plain_text_marked, BlockedTracker, ColorSupport, ContentPolicy, MatchFinder,
+    render_html_marked, render_plain_text_marked, BlockedTracker, ColorSupport, ContentPolicy, MatchFinder, Quotes,
     RemoteContent,
 };
 use rimu_search::Highlighter;
@@ -105,6 +105,23 @@ enum CopyKind {
     Own,
     /// Anywhere else.
     Received,
+}
+
+/// Subject prefixes mail programs put on a forward, lower-case, without the
+/// colon (English, German, French, Spanish, Portuguese, Italian, Dutch,
+/// Swedish, Norwegian and Danish).
+const FORWARD_PREFIXES: &[&str] = &["fwd", "fw", "wg", "tr", "rv", "enc", "i", "doorst", "vb", "vs"];
+
+/// Whether a subject says the mail is a forward.
+///
+/// Input: the subject. Returns `true` when its first prefix is a forward
+/// prefix (`Fwd:`, `FW:`, `WG:` …); `Re: Fwd: …` is a reply.
+pub(crate) fn is_forward_subject(subject: &str) -> bool {
+    let Some((prefix, _)) = subject.trim_start().split_once(':') else {
+        return false;
+    };
+    let prefix = prefix.trim_end().to_lowercase();
+    FORWARD_PREFIXES.contains(&prefix.as_str())
 }
 
 /// Classify a mailbox for the remote content rule.
@@ -266,7 +283,13 @@ impl Core {
     /// not in Junk); otherwise it is blocked. Known trackers and tracking
     /// pixels are removed in every case, with "Load once" and "Always for
     /// this sender" too. HTML mail is
-    /// sanitized; plain text is escaped and wrapped. Returns the document and
+    /// sanitized; plain text is escaped and wrapped. The earlier messages
+    /// quoted in the body are folded: each sits in a closed
+    /// `<details class="rimu-quote" data-rimu-level="N">` behind a three-dot
+    /// button (`rimu_render::Quotes::Fold`), and the app opens the levels the
+    /// user wants shown. In a forward (a subject starting with `Fwd:`, `FW:`
+    /// and the like) the forwarded message itself stays as it is. Returns
+    /// the document and
     /// what was found, or [`CoreError::NotAMessage`] if the stored bytes have
     /// no displayable body.
     pub fn render_message(&self, doc_id: DocId, load_once: bool) -> Result<RenderedMessage> {
@@ -286,6 +309,8 @@ impl Core {
         let find = |text: &str| highlighter.ranges(text);
         let matches: Option<&MatchFinder<'_>> = if highlighter.is_empty() { None } else { Some(&find) };
         let raw = self.store().raw_message(doc_id)?;
+        let is_forward = parse_message(&raw, &no_extract).is_some_and(|parsed| is_forward_subject(&parsed.subject));
+        let quotes = Quotes::Fold { is_forward };
         match display_body(&raw).ok_or(CoreError::NotAMessage)? {
             DisplayBody::Html(html) => {
                 let SenderRule { sender, trust: sender_trust, always } = self.sender_rule(doc_id, &raw)?;
@@ -302,7 +327,7 @@ impl Core {
                 };
                 let (trackers, _) = self.tracker_lists().current();
                 let rendered =
-                    render_html_marked(&html, &ContentPolicy { remote_content, trackers: &trackers }, matches);
+                    render_html_marked(&html, &ContentPolicy { remote_content, trackers: &trackers, quotes }, matches);
                 Ok(RenderedMessage {
                     document: rendered.document,
                     has_remote_content: rendered.has_remote_content,
@@ -320,7 +345,7 @@ impl Core {
                 })
             }
             DisplayBody::Text(text) => Ok(RenderedMessage {
-                document: render_plain_text_marked(&text, matches),
+                document: render_plain_text_marked(&text, matches, quotes),
                 has_remote_content: false,
                 remote_images: 0,
                 trackers: 0,
@@ -364,5 +389,22 @@ impl Core {
     pub fn inline_image(&self, doc_id: DocId, content_id: &str) -> Result<Option<InlinePart>> {
         let raw = self.store().raw_message(doc_id)?;
         Ok(inline_part(&raw, content_id))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_forward_subject;
+
+    /// The first subject prefix decides: forwards in several languages are
+    /// forwards, a reply to a forward is a reply.
+    #[test]
+    fn forward_subjects_are_known_by_their_first_prefix() {
+        for subject in ["Fwd: Plan", "FW: Plan", "fw : Plan", "  WG: Plan", "TR: Plan", "RV: Plan", "I: Plan"] {
+            assert!(is_forward_subject(subject), "{subject}");
+        }
+        for subject in ["Plan", "Re: Plan", "Re: Fwd: Plan", "AW: WG: Plan", "Forward planning: notes", ""] {
+            assert!(!is_forward_subject(subject), "{subject}");
+        }
     }
 }

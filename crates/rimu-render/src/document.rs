@@ -8,6 +8,7 @@
 //! `https:` and `http:` for images; the message is not upgraded.
 
 use crate::matches::{mark_plain_text, MatchFinder};
+use crate::quotes::{fold_plain, Quotes};
 use crate::sanitize::RemoteContent;
 
 /// Base stylesheet of every rendered document.
@@ -27,8 +28,11 @@ use crate::sanitize::RemoteContent;
 /// `--rimu-text-primary`. A search match (`mark.rimu-match`) gets the
 /// design's highlight/match background (`--rimu-highlight-match`), 2px past
 /// the word on each side, radius 3, and keeps the text's own colour and
-/// weight. The app may define the properties in a `<style>` it inserts
-/// before `</head>`.
+/// weight. The button of a folded quote (`details[data-rimu-level]`, see
+/// [`crate::quotes`]) is the design's pill: 30 by 16, radius 4, bg/inset,
+/// three 3px dots in text/secondary, 14px from what is before and after the
+/// quote and 16px above an open quote's text, and it is not printed. The app may
+/// define the properties in a `<style>` it inserts before `</head>`.
 pub const BASE_STYLE: &str = "\
 :root{color-scheme:light dark}\
 html,body{background:transparent}\
@@ -50,8 +54,19 @@ text-overflow:ellipsis;white-space:nowrap}\
 .rimu-blocked .l{fill:none;stroke:var(--rimu-text-secondary,#4d6071);stroke-width:1.25}\
 .rimu-text{color:var(--rimu-text-primary,CanvasText)}\
 mark.rimu-match{background:var(--rimu-highlight-match,#c5ecdd);color:inherit;padding:0 2px;border-radius:3px}\
+details[data-rimu-level]{margin:14px 0}\
+details[data-rimu-level]>summary{display:flex;align-items:center;justify-content:center;gap:3px;\
+box-sizing:border-box;width:30px;height:16px;margin:0;padding:0;border-radius:4px;\
+background:var(--rimu-bg-inset,#e4ebf1);list-style:none;cursor:default;-webkit-user-select:none;user-select:none}\
+details[data-rimu-level]>summary::-webkit-details-marker{display:none}\
+details[data-rimu-level][open]>summary{margin-bottom:16px}\
+details[data-rimu-level]>summary>span{width:3px;height:3px;border-radius:50%;\
+background:var(--rimu-text-secondary,#4d6071)}\
+@media print{details[data-rimu-level]>summary{display:none}}\
 @media (prefers-color-scheme:dark){\
 mark.rimu-match{background:var(--rimu-highlight-match,#1e4a42)}\
+details[data-rimu-level]>summary{background:var(--rimu-bg-inset,#1c2631)}\
+details[data-rimu-level]>summary>span{background:var(--rimu-text-secondary,#9dafbf)}\
 .rimu-blocked{border-color:var(--rimu-border-strong,#34424f);background:var(--rimu-bg-inset,#1c2631);\
 color:var(--rimu-text-tertiary,#627587)}\
 .rimu-blocked .f{fill:var(--rimu-icon-facet,#24485d)}\
@@ -124,18 +139,22 @@ pub fn escape_html(text: &str) -> String {
 /// The text is escaped and shown with `white-space: pre-wrap` under the Block
 /// CSP. Bare URLs stay text. Input: the decoded body. Output: the document.
 pub fn render_plain_text(text: &str) -> String {
-    render_plain_text_marked(text, None)
+    render_plain_text_marked(text, None, Quotes::Keep)
 }
 
 /// [`render_plain_text`] with search matches marked.
 ///
-/// Inputs: the decoded body and the finder that says which parts of it
-/// matched the search (`None` marks nothing). Each match is wrapped in
-/// `<mark class="rimu-match">`. Output: the document.
-pub fn render_plain_text_marked(text: &str, matches: Option<&MatchFinder<'_>>) -> String {
-    let escaped = match matches {
-        Some(find) => mark_plain_text(text, find),
-        None => escape_html(text),
+/// Inputs: the decoded body, the finder that says which parts of it
+/// matched the search (`None` marks nothing) and what to do with quoted
+/// earlier messages. Each match is wrapped in `<mark class="rimu-match">`;
+/// under [`Quotes::Fold`] the quoted lines at the end of the text are
+/// wrapped in closed `<details class="rimu-quote">` elements (see
+/// [`crate::quotes`]). Output: the document.
+pub fn render_plain_text_marked(text: &str, matches: Option<&MatchFinder<'_>>, quotes: Quotes) -> String {
+    let escaped = match (quotes, matches) {
+        (Quotes::Fold { is_forward }, _) => fold_plain(text, matches, is_forward),
+        (Quotes::Keep, Some(find)) => mark_plain_text(text, find),
+        (Quotes::Keep, None) => escape_html(text),
     };
     let body =
         format!("<div class=\"rimu-plain\" style=\"white-space: pre-wrap; overflow-wrap: anywhere;\">{escaped}</div>");
@@ -190,10 +209,10 @@ mod tests {
     #[test]
     fn plain_text_matches_are_marked_and_styled() {
         let find = |text: &str| text.match_indices("q").map(|(i, _)| i..i + 1).collect::<Vec<_>>();
-        let doc = render_plain_text_marked("a <q> & q", Some(&find));
+        let doc = render_plain_text_marked("a <q> & q", Some(&find), Quotes::Keep);
         assert!(doc
             .contains("a &lt;<mark class=\"rimu-match\">q</mark>&gt; &amp; <mark class=\"rimu-match\">q</mark></div>"));
-        assert_eq!(render_plain_text_marked("a <q>", None), render_plain_text("a <q>"));
+        assert_eq!(render_plain_text_marked("a <q>", None, Quotes::Keep), render_plain_text("a <q>"));
         let (base, dark) = BASE_STYLE.split_once("@media (prefers-color-scheme:dark){").expect("dark block");
         assert!(base.contains(
             "mark.rimu-match{background:var(--rimu-highlight-match,#c5ecdd);color:inherit;padding:0 2px;border-radius:3px}"

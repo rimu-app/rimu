@@ -9,6 +9,7 @@ use ammonia::Builder;
 use crate::document::{csp_for, wrap_document, BodyText};
 use crate::images::strip_trackers;
 use crate::matches::{mark_body, MatchFinder};
+use crate::quotes::{fold_html, Quotes};
 use crate::remote::{srcset_is_remote, style_blocks_remote};
 use crate::scheme::{color_support, ColorSupport};
 use crate::trackers::TrackerList;
@@ -30,6 +31,8 @@ pub struct ContentPolicy<'a> {
     pub remote_content: RemoteContent,
     /// Known trackers, removed under either policy.
     pub trackers: &'a TrackerList,
+    /// Whether quoted earlier messages are folded behind a button.
+    pub quotes: Quotes,
 }
 
 /// One kind of tracker removed from a message: who and where.
@@ -88,6 +91,8 @@ const TABLE_ATTRS: &[(&str, &[&str])] = &[
     ("font", &["color", "face", "size"]),
     ("ol", &["start", "type"]),
     ("ul", &["type"]),
+    // Apple Mail and Thunderbird mark a quoted message with `type="cite"`.
+    ("blockquote", &["type"]),
 ];
 
 /// Sanitizes `html` and wraps it in a CSP document.
@@ -118,6 +123,8 @@ pub fn render_html(html: &str, policy: &ContentPolicy<'_>) -> RenderedHtml {
 /// Inputs: as [`render_html`], plus the finder that says which parts of a
 /// piece of the body's text matched the search (`None` marks nothing). Each
 /// match is wrapped in `<mark class="rimu-match">`; nothing else differs.
+/// Under [`Quotes::Fold`] the quoted earlier messages are then wrapped in
+/// closed `<details class="rimu-quote">` elements (see [`crate::quotes`]).
 /// Returns the rendered document and what was found.
 pub fn render_html_marked(html: &str, policy: &ContentPolicy<'_>, matches: Option<&MatchFinder<'_>>) -> RenderedHtml {
     let other_remote = Arc::new(AtomicBool::new(false));
@@ -126,6 +133,10 @@ pub fn render_html_marked(html: &str, policy: &ContentPolicy<'_>, matches: Optio
     let body = match matches {
         Some(find) => mark_body(&body, find),
         None => body,
+    };
+    let body = match policy.quotes {
+        Quotes::Keep => body,
+        Quotes::Fold { is_forward } => fold_html(&body, is_forward),
     };
     let has_remote_content =
         found.images > 0 || found.other_remote || other_remote.load(Ordering::Relaxed) || style_blocks_remote(&body);

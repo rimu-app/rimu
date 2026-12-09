@@ -262,11 +262,11 @@ pub(crate) fn tag_end(body: &str, start: usize) -> usize {
 
 /// One attribute of a serialized start tag.
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct Attribute {
+pub(crate) struct Attribute {
     /// Lower-case name.
-    name: String,
+    pub(crate) name: String,
     /// Unescaped value; empty for an attribute without one.
-    value: String,
+    pub(crate) value: String,
     /// Byte range of the whole attribute in the tag, from the whitespace
     /// before its name to the end of its value.
     span: (usize, usize),
@@ -278,7 +278,7 @@ struct Attribute {
 ///
 /// Input: the whole tag, `<name a="b" c>`. Returns each attribute with its
 /// lower-case name, unescaped value (empty when it has none) and positions.
-fn attributes_of(tag: &str) -> Vec<Attribute> {
+pub(crate) fn attributes_of(tag: &str) -> Vec<Attribute> {
     let inner_end = tag.strip_suffix('>').map_or(tag.len(), str::len);
     let inner_end = tag[..inner_end].strip_suffix('/').map_or(inner_end, str::len);
     let mut pos = tag.find(|c: char| c.is_ascii_whitespace()).unwrap_or(inner_end).min(inner_end);

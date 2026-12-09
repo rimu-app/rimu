@@ -1,0 +1,829 @@
+//! Folding the earlier messages quoted inside a mail.
+//!
+//! A reply usually carries the whole conversation below the new text. With
+//! [`Quotes::Fold`] each quoted message is wrapped in
+//! `<details class="rimu-quote" data-rimu-level="N">`, closed, with a small
+//! `<summary>` button the base stylesheet draws as three dots; `N` is 1 for
+//! the message being answered, 2 for the one quoted inside it, and so on.
+//! The app decides how many levels start open by adding `open` to the tags
+//! of those levels ([`QUOTE_OPEN_PREFIX`], [`QUOTE_OPEN_SUFFIX`]); page
+//! scripts are never needed, `<details>` opens and closes by itself. The
+//! `data-rimu-level` attribute cannot come from a mail: the sanitizer drops
+//! every `data-*` attribute.
+//!
+//! What counts as a quoted message (HTML):
+//!
+//! * Gmail: `div.gmail_quote` (and a bare `blockquote.gmail_quote`).
+//! * Apple Mail and Thunderbird: `blockquote type="cite"`, with
+//!   Thunderbird's `div.moz-cite-prefix` line before it.
+//! * Outlook (Windows, Mac, web, mobile): the header block `From:`, then
+//!   `Sent:` or `Date:`, then `Subject:` (also in German, French, Spanish,
+//!   Portuguese, Italian, Dutch, Russian and the Scandinavian languages),
+//!   from the block's first line (and the rule above it) to the end of the
+//!   element that holds it, because Outlook does not wrap the quoted text.
+//! * Yahoo (`div.yahoo_quoted`), Proton (`.protonmail_quote`) and Outlook
+//!   mobile (`#mail-editor-reference-message-container`).
+//!
+//! What is left alone: a forwarded message (the forwarded text is the mail;
+//! known by "Forwarded message" before it, by no text of the sender's own
+//! before it, or by [`Quotes::Fold`]'s `is_forward`), and a quote with text
+//! after it (an answer written between or below the quoted lines). Quotes
+//! inside a folded quote are always folded, one level deeper.
+//!
+//! Plain text: the `>` lines at the end of the mail with the "wrote:" line
+//! before them, deeper `>>` runs inside them, and everything from an
+//! `-----Original Message-----` line or an Outlook header block on.
+//!
+//! Like [`crate::images`], the HTML pass works on the sanitizer's output
+//! (well-formed serializer HTML), so a small scanner that builds a tree of
+//! byte ranges is enough.
+
+use crate::document::escape_html;
+use crate::images::{attributes_of, tag_end};
+use crate::matches::{mark_plain_text, MatchFinder};
+
+/// What the renderer does with quoted earlier messages.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Quotes {
+    /// Leave the body as the sender wrote it.
+    Keep,
+    /// Wrap each quoted message in a closed `<details class="rimu-quote">`.
+    Fold {
+        /// The mail is a forward: its first quoted message is the forwarded
+        /// one and stays as it is; the messages quoted inside it are folded.
+        is_forward: bool,
+    },
+}
+
+/// The start of a folded quote's opening tag, up to the level number.
+pub const QUOTE_OPEN_PREFIX: &str = "<details class=\"rimu-quote\" data-rimu-level=\"";
+
+/// The rest of a closed folded quote's opening markup, after the level
+/// number: the end of the tag and the three-dot button.
+pub const QUOTE_OPEN_SUFFIX: &str = "\"><summary class=\"rimu-quote-toggle\" title=\"Show Quoted Text\">\
+<span></span><span></span><span></span></summary>";
+
+/// As [`QUOTE_OPEN_SUFFIX`] for a quote that starts open.
+pub const QUOTE_OPEN_SUFFIX_SHOWN: &str = "\" open><summary class=\"rimu-quote-toggle\" title=\"Hide Quoted Text\">\
+<span></span><span></span><span></span></summary>";
+
+/// The closing tag of a folded quote.
+pub const QUOTE_CLOSE: &str = "</details>";
+
+/// The marker of a search match in a rendered body.
+const MATCH_MARK: &str = "class=\"rimu-match\"";
+
+/// The most levels folded in one mail; deeper quotes stay inside the last.
+const MAX_LEVELS: usize = 32;
+
+/// Elements that never have a closing tag.
+const VOID_ELEMENTS: &[&str] =
+    &["area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"];
+
+/// Parents a `<details>` cannot be put into without the parser moving it.
+const NO_DETAILS_PARENTS: &[&str] =
+    &["table", "thead", "tbody", "tfoot", "tr", "colgroup", "ul", "ol", "dl", "select", "p", "svg"];
+
+/// Elements a header block's start is never widened past.
+const CLIMB_STOPS: &[&str] = &["td", "th", "li", "blockquote", "table", "thead", "tbody", "tfoot", "tr"];
+
+/// "From" labels of an Outlook header block, lower-case, without the colon.
+const FROM_LABELS: &[&str] = &["from", "von", "de", "da", "van", "от", "fra", "från", "od"];
+
+/// "Sent" and "Date" labels, lower-case, without the colon.
+const DATE_LABELS: &[&str] = &[
+    "sent",
+    "date",
+    "gesendet",
+    "datum",
+    "envoyé",
+    "enviado el",
+    "enviado",
+    "enviada em",
+    "fecha",
+    "data",
+    "inviato",
+    "verzonden",
+    "отправлено",
+    "дата",
+    "sendt",
+    "skickat",
+];
+
+/// "Subject" labels, lower-case, without the colon.
+const SUBJECT_LABELS: &[&str] =
+    &["subject", "betreff", "objet", "asunto", "assunto", "oggetto", "onderwerp", "тема", "emne", "ämne"];
+
+/// Phrases that introduce a forwarded message, lower-case.
+const FORWARD_PHRASES: &[&str] = &[
+    "forwarded message",
+    "weitergeleitete nachricht",
+    "message transféré",
+    "mensaje reenviado",
+    "mensagem encaminhada",
+    "messaggio inoltrato",
+    "doorgestuurd bericht",
+    "пересылаемое сообщение",
+    "пересланное сообщение",
+];
+
+/// How many pieces of text after a "From" label may hold the other labels.
+const HEADER_LOOKAHEAD: usize = 24;
+
+/// One node of the scanned body.
+#[derive(Debug)]
+struct Node {
+    /// Lower-case element name; empty for text and for the root.
+    name: String,
+    /// The `class` attribute, lower-case (elements only).
+    class: String,
+    /// The `id` attribute (elements only).
+    id: String,
+    /// The `type` attribute, lower-case (elements only).
+    kind: String,
+    /// Index of the parent node; the root is its own parent.
+    parent: usize,
+    /// Where the node starts: its `<`, or the first byte of the text.
+    start: usize,
+    /// Just past the start tag (elements), or `start` (text).
+    open_end: usize,
+    /// Where the closing tag starts (elements), or `end` (text).
+    close_start: usize,
+    /// Just past the node.
+    end: usize,
+    /// Whether the node is text.
+    is_text: bool,
+    /// Whether a text node holds anything but white space.
+    has_text: bool,
+}
+
+/// The body as a tree of byte ranges; node 0 is the root.
+struct Tree<'a> {
+    /// The sanitized body.
+    body: &'a str,
+    /// Every node in document order.
+    nodes: Vec<Node>,
+}
+
+impl<'a> Tree<'a> {
+    /// Scans a sanitized body.
+    ///
+    /// Input: the sanitizer's output. Comments and the text of `<style>` make
+    /// no nodes; an element left open ends at the end of the body. Returns
+    /// the tree.
+    fn parse(body: &'a str) -> Tree<'a> {
+        let root = Node {
+            name: String::new(),
+            class: String::new(),
+            id: String::new(),
+            kind: String::new(),
+            parent: 0,
+            start: 0,
+            open_end: 0,
+            close_start: body.len(),
+            end: body.len(),
+            is_text: false,
+            has_text: false,
+        };
+        let mut nodes = vec![root];
+        let mut stack: Vec<usize> = vec![0];
+        let mut cursor = 0;
+        while cursor < body.len() {
+            let parent = *stack.last().unwrap_or(&0);
+            let Some(offset) = body[cursor..].find('<') else {
+                nodes.push(text_node(body, cursor, body.len(), parent));
+                break;
+            };
+            let start = cursor + offset;
+            if start > cursor {
+                nodes.push(text_node(body, cursor, start, parent));
+            }
+            let rest = &body[start..];
+            if rest.starts_with("<!--") {
+                cursor = rest.find("-->").map_or(body.len(), |i| start + i + 3);
+                continue;
+            }
+            let end = tag_end(body, start);
+            if let Some(closing) = rest.strip_prefix("</") {
+                let name = tag_name(closing);
+                if let Some(depth) = stack.iter().rposition(|&i| i != 0 && nodes[i].name == name) {
+                    for &open in &stack[depth + 1..] {
+                        nodes[open].close_start = start;
+                        nodes[open].end = start;
+                    }
+                    nodes[stack[depth]].close_start = start;
+                    nodes[stack[depth]].end = end;
+                    stack.truncate(depth);
+                }
+                cursor = end;
+                continue;
+            }
+            let name = tag_name(&rest[1..]);
+            if name.is_empty() {
+                // A stray `<`: text.
+                nodes.push(text_node(body, start, start + 1, parent));
+                cursor = start + 1;
+                continue;
+            }
+            let tag = &body[start..end];
+            let mut node = Node {
+                name: name.clone(),
+                class: String::new(),
+                id: String::new(),
+                kind: String::new(),
+                parent,
+                start,
+                open_end: end,
+                close_start: body.len(),
+                end: body.len(),
+                is_text: false,
+                has_text: false,
+            };
+            for attribute in attributes_of(tag) {
+                match attribute.name.as_str() {
+                    "class" => node.class = attribute.value.to_lowercase(),
+                    "id" => node.id = attribute.value.clone(),
+                    "type" => node.kind = attribute.value.to_lowercase(),
+                    // Attribute names are an open set; the rest do not matter here.
+                    _ => {}
+                }
+            }
+            let index = nodes.len();
+            if VOID_ELEMENTS.contains(&name.as_str()) || tag.ends_with("/>") {
+                node.close_start = end;
+                node.end = end;
+                nodes.push(node);
+                cursor = end;
+            } else if name == "style" {
+                let close = body[end..].to_ascii_lowercase().find("</style").map_or(body.len(), |i| end + i);
+                node.close_start = close;
+                node.end = tag_end(body, close);
+                cursor = node.end;
+                nodes.push(node);
+            } else {
+                nodes.push(node);
+                stack.push(index);
+                cursor = end;
+            }
+        }
+        Tree { body, nodes }
+    }
+
+    /// Whether any text that is not white space lies in a byte range.
+    ///
+    /// Inputs: the range's start and end. Returns `true` for visible text.
+    fn has_text(&self, from: usize, to: usize) -> bool {
+        self.nodes.iter().any(|n| n.is_text && n.has_text && n.start >= from && n.end <= to)
+    }
+
+    /// The visible text of a text node, lower-case, entities decoded far
+    /// enough to compare labels.
+    ///
+    /// Input: the node's index. Returns the trimmed text.
+    fn label_text(&self, index: usize) -> String {
+        let node = &self.nodes[index];
+        normalize(&self.body[node.start..node.end])
+    }
+
+    /// The first visible text inside a node, lower-case.
+    ///
+    /// Input: the node's index. Returns the text, or an empty string.
+    fn first_text_in(&self, index: usize) -> String {
+        let node = &self.nodes[index];
+        self.nodes
+            .iter()
+            .position(|n| n.is_text && n.has_text && n.start >= node.open_end && n.end <= node.close_start)
+            .map(|i| self.label_text(i))
+            .unwrap_or_default()
+    }
+
+    /// The last visible text that ends at or before a position, lower-case.
+    ///
+    /// Input: the position. Returns the text, or an empty string.
+    fn last_text_before(&self, position: usize) -> String {
+        self.nodes
+            .iter()
+            .rposition(|n| n.is_text && n.has_text && n.end <= position)
+            .map(|i| self.label_text(i))
+            .unwrap_or_default()
+    }
+
+    /// The element right before or after a node among its siblings, with
+    /// only white space between them.
+    ///
+    /// Inputs: the node's index and the direction. Returns the sibling's
+    /// index, or `None` when text or nothing lies that way.
+    fn sibling_element(&self, index: usize, forward: bool) -> Option<usize> {
+        let node = &self.nodes[index];
+        let siblings = self.nodes.iter().enumerate().filter(|(i, n)| *i != 0 && n.parent == node.parent);
+        let candidate = if forward {
+            siblings.filter(|(_, n)| n.start >= node.end).find(|(_, n)| !n.is_text || n.has_text)
+        } else {
+            siblings.filter(|(_, n)| n.end <= node.start).rfind(|(_, n)| !n.is_text || n.has_text)
+        };
+        candidate.filter(|(_, n)| !n.is_text).map(|(i, _)| i)
+    }
+
+    /// Whether a `<details>` may be put directly inside a node.
+    ///
+    /// Input: the would-be parent's index. Returns `false` when it or one of
+    /// its ancestors is a table part, a list, a paragraph or a drawing, where
+    /// the parser would move or drop the element.
+    fn accepts_details(&self, index: usize) -> bool {
+        if NO_DETAILS_PARENTS.contains(&self.nodes[index].name.as_str()) {
+            return false;
+        }
+        let mut at = index;
+        while at != 0 {
+            if matches!(self.nodes[at].name.as_str(), "p" | "svg" | "select") {
+                return false;
+            }
+            at = self.nodes[at].parent;
+        }
+        true
+    }
+}
+
+/// Makes a text node.
+///
+/// Inputs: the body, the text's byte range and its parent. Returns the node.
+fn text_node(body: &str, start: usize, end: usize, parent: usize) -> Node {
+    Node {
+        name: String::new(),
+        class: String::new(),
+        id: String::new(),
+        kind: String::new(),
+        parent,
+        start,
+        open_end: start,
+        close_start: end,
+        end,
+        is_text: true,
+        has_text: !normalize(&body[start..end]).is_empty(),
+    }
+}
+
+/// The lower-case name at the start of a tag's inside.
+///
+/// Input: the text after `<` or `</`. Returns the name, empty when the text
+/// does not start with a letter.
+fn tag_name(inside: &str) -> String {
+    if !inside.starts_with(|c: char| c.is_ascii_alphabetic()) {
+        return String::new();
+    }
+    inside
+        .chars()
+        .take_while(|c| !(c.is_ascii_whitespace() || *c == '>' || *c == '/'))
+        .collect::<String>()
+        .to_lowercase()
+}
+
+/// Text as a reader sees it, for comparing: common entities decoded,
+/// no-break and zero-width spaces dropped, trimmed, lower-case.
+///
+/// Input: escaped or raw text. Returns the normalized text.
+fn normalize(text: &str) -> String {
+    text.replace("&nbsp;", " ")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&amp;", "&")
+        .replace(['\u{a0}', '\u{200b}', '\u{feff}'], " ")
+        .trim()
+        .to_lowercase()
+}
+
+/// Whether text starts with one of the labels followed by a colon
+/// (`From:`, `Envoyé :`).
+///
+/// Inputs: normalized text and the labels. Returns `true` on a match.
+fn starts_with_label(text: &str, labels: &[&str]) -> bool {
+    labels.iter().any(|label| text.strip_prefix(label).is_some_and(|rest| rest.trim_start().starts_with(':')))
+}
+
+/// Whether text names a forwarded message.
+///
+/// Input: normalized text. Returns `true` when it holds a forward phrase.
+fn is_forward_phrase(text: &str) -> bool {
+    FORWARD_PHRASES.iter().any(|phrase| text.contains(phrase))
+}
+
+/// Whether a class attribute holds a class.
+///
+/// Inputs: the lower-case attribute value and the class. Returns `true`
+/// when the class is one of its words.
+fn has_class(classes: &str, class: &str) -> bool {
+    classes.split_ascii_whitespace().any(|c| c == class)
+}
+
+/// A quoted message found in the body: the bytes to wrap.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Span {
+    /// Where the wrapper opens.
+    start: usize,
+    /// Where it closes.
+    end: usize,
+}
+
+/// The quoted messages marked by the mail program's own markup.
+///
+/// Input: the tree. Returns each one's span and the indexes of the elements
+/// that hold them (a header block right at the start of one is the same
+/// quote, not a deeper one).
+fn element_quotes(tree: &Tree<'_>) -> (Vec<Span>, Vec<usize>) {
+    let mut spans = Vec::new();
+    let mut holders = Vec::new();
+    for (index, node) in tree.nodes.iter().enumerate().skip(1) {
+        if node.is_text || !tree.accepts_details(node.parent) {
+            continue;
+        }
+        let parent = &tree.nodes[node.parent];
+        let is_gmail = has_class(&node.class, "gmail_quote")
+            && (node.name == "div"
+                || (node.name == "blockquote" && !(parent.name == "div" && has_class(&parent.class, "gmail_quote"))));
+        let is_cite = node.name == "blockquote" && node.kind == "cite";
+        let is_other = has_class(&node.class, "yahoo_quoted")
+            || has_class(&node.class, "protonmail_quote")
+            || node.id == "mail-editor-reference-message-container";
+        let is_prefix = has_class(&node.class, "moz-cite-prefix");
+        if is_prefix {
+            if let Some(next) = tree.sibling_element(index, true).filter(|&i| tree.nodes[i].name == "blockquote") {
+                spans.push(Span { start: node.start, end: tree.nodes[next].end });
+                holders.push(next);
+            }
+            continue;
+        }
+        if !(is_gmail || is_cite || is_other) {
+            continue;
+        }
+        holders.push(index);
+        let after_prefix = is_cite
+            && tree.sibling_element(index, false).is_some_and(|i| has_class(&tree.nodes[i].class, "moz-cite-prefix"));
+        let forwarded =
+            is_forward_phrase(&tree.first_text_in(index)) || is_forward_phrase(&tree.last_text_before(node.start));
+        if !after_prefix && !forwarded {
+            spans.push(Span { start: node.start, end: node.end });
+        }
+    }
+    (spans, holders)
+}
+
+/// The quoted messages that start with an Outlook header block.
+///
+/// Inputs: the tree and the elements that already hold a quote. Each block
+/// runs from its first line (widened to the element that starts with it,
+/// and to a rule right above) to the end of the element holding it.
+/// Returns the spans.
+fn header_quotes(tree: &Tree<'_>, holders: &[usize]) -> Vec<Span> {
+    let texts: Vec<usize> =
+        tree.nodes.iter().enumerate().filter(|(_, n)| n.is_text && n.has_text).map(|(i, _)| i).collect();
+    let mut spans = Vec::new();
+    for (position, &text) in texts.iter().enumerate() {
+        if !starts_with_label(&tree.label_text(text), FROM_LABELS) {
+            continue;
+        }
+        let following: Vec<String> =
+            texts[position + 1..].iter().take(HEADER_LOOKAHEAD).map(|&i| tree.label_text(i)).collect();
+        let has_date = following.iter().any(|t| starts_with_label(t, DATE_LABELS));
+        let has_subject = following.iter().any(|t| starts_with_label(t, SUBJECT_LABELS));
+        if !has_date || !has_subject {
+            continue;
+        }
+        if position > 0 && is_forward_phrase(&tree.label_text(texts[position - 1])) {
+            continue;
+        }
+        let mut at = text;
+        loop {
+            let parent = tree.nodes[at].parent;
+            if parent == 0
+                || CLIMB_STOPS.contains(&tree.nodes[at].name.as_str())
+                || holders.contains(&at)
+                || tree.has_text(tree.nodes[parent].open_end, tree.nodes[at].start)
+            {
+                break;
+            }
+            at = parent;
+        }
+        let parent = tree.nodes[at].parent;
+        // The quote's own element already starts here: the same message.
+        let mut holder = parent;
+        let mut duplicate = holders.contains(&at);
+        while holder != 0 && !duplicate {
+            if holders.contains(&holder) || tree.nodes[holder].name == "blockquote" {
+                duplicate = !tree.has_text(tree.nodes[holder].open_end, tree.nodes[at].start);
+                break;
+            }
+            holder = tree.nodes[holder].parent;
+        }
+        if duplicate || !tree.accepts_details(parent) {
+            continue;
+        }
+        let start = tree
+            .sibling_element(at, false)
+            .filter(|&i| tree.nodes[i].name == "hr")
+            .map_or(tree.nodes[at].start, |i| tree.nodes[i].start);
+        spans.push(Span { start, end: tree.nodes[parent].close_start });
+    }
+    spans
+}
+
+/// Folds the quoted messages of a sanitized HTML body.
+///
+/// Inputs: the sanitizer's output (search matches may already be marked)
+/// and whether the mail is a forward. Each quoted message is wrapped in
+/// `<details class="rimu-quote" data-rimu-level="N">` with the three-dot
+/// `<summary>`; a quote holding a search match starts open. Nothing else in
+/// the body changes. Returns the body.
+pub(crate) fn fold_html(body: &str, is_forward: bool) -> String {
+    let tree = Tree::parse(body);
+    let (mut spans, holders) = element_quotes(&tree);
+    spans.extend(header_quotes(&tree, &holders));
+    spans.retain(|s| s.start < s.end);
+    spans.sort_by(|a, b| a.start.cmp(&b.start).then(b.end.cmp(&a.end)));
+    spans.dedup_by_key(|s| s.start);
+
+    let mut kept: Vec<(Span, usize)> = Vec::new();
+    let mut open: Vec<Span> = Vec::new();
+    let mut forward_left = is_forward;
+    for span in spans {
+        while open.last().is_some_and(|top| top.end <= span.start) {
+            open.pop();
+        }
+        if open.last().is_some_and(|top| span.end > top.end) || open.len() >= MAX_LEVELS {
+            continue;
+        }
+        if open.is_empty() {
+            // No words of the sender's own before it: a forward. Text after it: an answer below.
+            if !tree.has_text(0, span.start) || tree.has_text(span.end, body.len()) {
+                continue;
+            }
+            if forward_left {
+                forward_left = false;
+                continue;
+            }
+        }
+        open.push(span);
+        kept.push((span, open.len()));
+    }
+    if kept.is_empty() {
+        return body.to_string();
+    }
+
+    // Closing tags first at a shared position, inner before outer; then opening tags, outer first.
+    let mut inserts: Vec<(usize, u8, usize, String)> = Vec::new();
+    for (order, (span, level)) in kept.iter().enumerate() {
+        let shown = body[span.start..span.end].contains(MATCH_MARK);
+        inserts.push((span.start, 1, order, opening(*level, shown)));
+        inserts.push((span.end, 0, usize::MAX - order, QUOTE_CLOSE.to_string()));
+    }
+    inserts.sort_by_key(|insert| (insert.0, insert.1, insert.2));
+    let mut out = String::with_capacity(body.len() + inserts.len() * 160);
+    let mut cursor = 0;
+    for (position, _, _, text) in &inserts {
+        out.push_str(&body[cursor..*position]);
+        out.push_str(text);
+        cursor = *position;
+    }
+    out.push_str(&body[cursor..]);
+    out
+}
+
+/// The opening markup of a folded quote.
+///
+/// Inputs: the level (1 is the message being answered) and whether the
+/// quote starts open. Returns the `<details>` tag and its `<summary>`.
+fn opening(level: usize, shown: bool) -> String {
+    let suffix = if shown { QUOTE_OPEN_SUFFIX_SHOWN } else { QUOTE_OPEN_SUFFIX };
+    format!("{QUOTE_OPEN_PREFIX}{level}{suffix}")
+}
+
+/// One line of a plain-text body.
+struct Line<'a> {
+    /// Where the line starts in the text.
+    start: usize,
+    /// How many `>` quote marks it starts with.
+    depth: usize,
+    /// The line without its quote marks, trimmed.
+    text: &'a str,
+}
+
+/// Splits plain text into lines with their quote depth.
+///
+/// Input: the body. Returns the lines in order.
+fn plain_lines(text: &str) -> Vec<Line<'_>> {
+    let mut lines = Vec::new();
+    let mut start = 0;
+    for raw in text.split_inclusive('\n') {
+        let mut rest = raw.trim_end_matches(['\n', '\r']);
+        let mut depth = 0;
+        loop {
+            let trimmed = rest.strip_prefix(' ').unwrap_or(rest);
+            match trimmed.strip_prefix('>') {
+                Some(after) => {
+                    depth += 1;
+                    rest = after;
+                }
+                None => break,
+            }
+        }
+        lines.push(Line { start, depth, text: rest.trim() });
+        start += raw.len();
+    }
+    lines
+}
+
+/// Whether a plain-text line starts an Outlook quote: an "Original
+/// Message" rule, or a `From:` line with `Sent:`/`Date:` and `Subject:`
+/// lines close below it.
+///
+/// Inputs: the lines and the line's index. Returns `true` for a start that
+/// is not a forward.
+fn plain_header_at(lines: &[Line<'_>], index: usize) -> bool {
+    let text = lines[index].text.to_lowercase();
+    let dashes = text.starts_with("--") && text.ends_with("--");
+    if dashes && (text.contains("original message") || text.contains("ursprüngliche nachricht")) {
+        return true;
+    }
+    if !starts_with_label(&text, FROM_LABELS) {
+        return false;
+    }
+    let below: Vec<String> = lines[index + 1..].iter().take(6).map(|l| l.text.to_lowercase()).collect();
+    let complete = below.iter().any(|t| starts_with_label(t, DATE_LABELS))
+        && below.iter().any(|t| starts_with_label(t, SUBJECT_LABELS));
+    let forwarded = lines[..index]
+        .iter()
+        .rev()
+        .find(|l| !l.text.is_empty())
+        .is_some_and(|l| is_forward_phrase(&l.text.to_lowercase()));
+    complete && !forwarded
+}
+
+/// Where the run of quoted lines at the end of a plain text starts.
+///
+/// Inputs: the lines, the first line the run may start at and the least
+/// quote depth of its lines. The run reaches the end of the text (blank
+/// lines aside) and takes the "… wrote:" line before it, one level up.
+/// Returns the index of its first line, or `None` when the text does not
+/// end in such a run.
+fn plain_trailing_run(lines: &[Line<'_>], from: usize, depth: usize) -> Option<usize> {
+    let mut first = None;
+    for index in (from..lines.len()).rev() {
+        let line = &lines[index];
+        if line.depth >= depth {
+            first = Some(index);
+        } else if !(line.text.is_empty() && line.depth + 1 >= depth) {
+            break;
+        }
+    }
+    let mut first = first?;
+    let outer = |index: usize| lines[index].depth + 1 == depth && !lines[index].text.is_empty();
+    let mut before = first.checked_sub(1).filter(|&i| i >= from)?;
+    if lines[before].text.is_empty() && lines[before].depth + 1 == depth {
+        before = before.checked_sub(1).filter(|&i| i >= from)?;
+    }
+    if outer(before) && lines[before].text.ends_with(':') {
+        first = before;
+        if let Some(above) = before.checked_sub(1).filter(|&i| i >= from) {
+            if outer(above) && lines[above].text.starts_with("On ") && !lines[before].text.starts_with("On ") {
+                first = above;
+            }
+        }
+        return Some(first);
+    }
+    Some(first).filter(|&i| i > from || from == 0)
+}
+
+/// Escapes a plain-text body and folds its quoted messages.
+///
+/// Inputs: the decoded body, the search-match finder (`None` marks nothing)
+/// and whether the mail is a forward. Returns escaped HTML text, each
+/// quoted message inside `<details class="rimu-quote">` up to the end of
+/// the text; a quote holding a search match starts open.
+pub(crate) fn fold_plain(text: &str, matches: Option<&MatchFinder<'_>>, is_forward: bool) -> String {
+    let escape = |piece: &str| match matches {
+        Some(find) => mark_plain_text(piece, find),
+        None => escape_html(piece),
+    };
+    let lines = plain_lines(text);
+    let mut starts: Vec<usize> = Vec::new();
+    let mut from = 0;
+    let mut depth = 0;
+    let mut forward_left = is_forward;
+    while starts.len() < MAX_LEVELS && from < lines.len() {
+        let header = (from..lines.len()).find(|&i| plain_header_at(&lines, i));
+        let run = plain_trailing_run(&lines, from, depth + 1);
+        let (line, by_run) = match (header, run) {
+            (Some(h), Some(r)) if r <= h => (r, true),
+            (Some(h), _) => (h, false),
+            (None, Some(r)) => (r, true),
+            (None, None) => break,
+        };
+        if by_run {
+            depth += 1;
+        } else {
+            depth = depth.max(lines[line].depth);
+        }
+        from = line + 1;
+        if !by_run {
+            // An "Original Message" rule and the header block under it are one start.
+            let below = (from..lines.len()).find(|&i| !lines[i].text.is_empty());
+            if let Some(below) = below.filter(|&i| {
+                !starts_with_label(&lines[line].text.to_lowercase(), FROM_LABELS) && plain_header_at(&lines, i)
+            }) {
+                from = below + 1;
+            }
+        }
+        if starts.is_empty() {
+            let own_words = lines[..line].iter().any(|l| !l.text.is_empty());
+            if !own_words {
+                continue;
+            }
+            if forward_left {
+                forward_left = false;
+                continue;
+            }
+        }
+        starts.push(lines[line].start);
+    }
+    if starts.is_empty() {
+        return escape(text);
+    }
+    let mut pieces: Vec<String> = Vec::with_capacity(starts.len() + 1);
+    let mut cursor = 0;
+    for &start in &starts {
+        pieces.push(escape(&text[cursor..start]));
+        cursor = start;
+    }
+    pieces.push(escape(&text[cursor..]));
+    let mut out = pieces[0].clone();
+    for level in 1..pieces.len() {
+        let shown = pieces[level..].iter().any(|piece| piece.contains(MATCH_MARK));
+        out.push_str(&opening(level, shown));
+        out.push_str(&pieces[level]);
+    }
+    for _ in &starts {
+        out.push_str(QUOTE_CLOSE);
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The levels of the folded quotes in a body, in order.
+    fn levels(html: &str) -> Vec<u32> {
+        html.match_indices(QUOTE_OPEN_PREFIX)
+            .map(|(i, m)| html[i + m.len()..].chars().take_while(char::is_ascii_digit).collect::<String>())
+            .map(|digits| digits.parse().expect("a level"))
+            .collect()
+    }
+
+    #[test]
+    fn tree_scans_elements_text_voids_and_style() {
+        let body = "<style>p>a{}</style><div class=\"A b\" id=\"X\">one<br><p>two</p></div>&nbsp;";
+        let tree = Tree::parse(body);
+        let names: Vec<&str> = tree.nodes.iter().map(|n| n.name.as_str()).collect();
+        assert_eq!(names, ["", "style", "div", "", "br", "p", "", ""]);
+        let div = &tree.nodes[2];
+        assert_eq!((div.class.as_str(), div.id.as_str()), ("a b", "X"));
+        assert_eq!(&body[div.start..div.end], "<div class=\"A b\" id=\"X\">one<br><p>two</p></div>");
+        assert_eq!(&body[div.open_end..div.close_start], "one<br><p>two</p>");
+        assert!(!tree.nodes[7].has_text, "a no-break space is not text");
+        assert!(tree.has_text(0, body.len()));
+        assert!(!tree.has_text(div.end, body.len()));
+    }
+
+    #[test]
+    fn unterminated_markup_does_not_panic() {
+        for body in ["<p", "<div><blockquote type=\"cite\">x", "</div>", "<", "a<b", "<style>x", "<!-- x"] {
+            let _ = fold_html(body, false);
+        }
+    }
+
+    #[test]
+    fn a_quote_without_own_words_before_it_is_a_forward() {
+        let body = "<div class=\"gmail_quote\">On Monday A wrote:<blockquote>old</blockquote></div>";
+        assert_eq!(fold_html(body, false), body);
+        let folded = fold_html(&format!("<div>new</div>{body}"), false);
+        assert_eq!(levels(&folded), [1]);
+    }
+
+    #[test]
+    fn a_header_block_in_a_table_row_is_left_alone() {
+        let body = "<table><tbody><tr><td>new</td><td><b>From:</b> a<br><b>Sent:</b> b<br><b>Subject:</b> c<br>old</td></tr></tbody></table>";
+        assert_eq!(fold_html(body, false), body);
+    }
+
+    #[test]
+    fn a_header_block_inside_a_paragraph_is_left_alone() {
+        let body = "<p>new<br>From: a<br>Sent: b<br>Subject: c<br>old</p>";
+        assert_eq!(fold_html(body, false), body);
+    }
+
+    #[test]
+    fn plain_lines_know_their_depth() {
+        let lines = plain_lines("a\n> b\n>> c\n> > d\n>\n");
+        let seen: Vec<(usize, &str)> = lines.iter().map(|l| (l.depth, l.text)).collect();
+        assert_eq!(seen, [(0, "a"), (1, "b"), (2, "c"), (2, "d"), (1, "")]);
+    }
+}

@@ -13,8 +13,8 @@ public struct GeneralMenuRow: Equatable, Sendable {
     public var icon: Icon? = nil
 }
 
-/// Settings › General: the account for new mail, the undo-send delay and
-/// their pop-up menus.
+/// Settings › General: the account for new mail, the undo-send delay, the
+/// quoted messages shown and their pop-up menus.
 extension AppModel {
     /// The "New mail from" account: the chosen one while it exists, else
     /// the first account. New messages started in a view that spans
@@ -32,8 +32,8 @@ extension AppModel {
     /// The rows of a General pop-up menu, in order.
     ///
     /// - Parameter menu: Which menu.
-    /// - Returns: The accounts in sidebar order, Off and the delays, or the
-    ///   two places of a signature.
+    /// - Returns: The accounts in sidebar order, Off and the delays, the
+    ///   levels of quoted messages, or the two places of a signature.
     public func generalMenuRows(_ menu: GeneralMenu) -> [GeneralMenuRow] {
         switch menu {
         case .newMailAccount:
@@ -46,6 +46,10 @@ extension AppModel {
                 GeneralMenuRow(
                     title: GeneralSettings.undoSendTitle(seconds), dotIndex: nil,
                     isCurrent: seconds == general.undoSendSeconds)
+            }
+        case .quotedMessages:
+            return ShownQuotes.allCases.map { shown in
+                GeneralMenuRow(title: shown.title, dotIndex: nil, isCurrent: shown == general.shownQuotes)
             }
         case .signaturePosition(let accountID):
             let current: SignaturePosition? = sidebar.accounts.first { $0.id == accountID }?.signatureChoices.position
@@ -87,7 +91,8 @@ extension AppModel {
     }
 
     /// Choose a row of the open menu (a click, Return): store the value and
-    /// close the menu. The undo-send delay applies to the next send.
+    /// close the menu. The undo-send delay applies to the next send, the
+    /// quoted messages shown to the next message opened.
     ///
     /// - Parameter index: The row.
     public func chooseGeneralMenuRow(_ index: Int) {
@@ -103,6 +108,10 @@ extension AppModel {
         case .undoSend:
             if GeneralSettings.undoSendChoices.indices.contains(index) {
                 general.undoSendSeconds = GeneralSettings.undoSendChoices[index]
+            }
+        case .quotedMessages:
+            if ShownQuotes.allCases.indices.contains(index) {
+                general.shownQuotes = ShownQuotes.allCases[index]
             }
         case .signaturePosition(let accountID):
             if SignatureText.positions.indices.contains(index) {

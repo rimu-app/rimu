@@ -2,8 +2,8 @@ import Foundation
 import Observation
 
 /// General preferences kept in the preference store. Shown in Settings ›
-/// General ("New mail from", "Undo send", "Show mail in Spotlight", "Search
-/// by meaning").
+/// General ("New mail from", "Undo send", "Show quoted messages", "Show mail
+/// in Spotlight", "Search by meaning").
 @MainActor
 @Observable
 public final class GeneralSettings {
@@ -23,6 +23,12 @@ public final class GeneralSettings {
     /// back, in seconds; 0 sends at once. Applies to the next send.
     public var undoSendSeconds: Int {
         didSet { store.set(undoSendSeconds, forKey: Keys.undoSendSeconds) }
+    }
+
+    /// How many levels of quoted earlier messages a mail shows when it is
+    /// opened; the rest stay folded. Applies to the next message opened.
+    public var shownQuotes: ShownQuotes {
+        didSet { store.set(shownQuotes.rawValue, forKey: Keys.shownQuotes) }
     }
 
     /// Whether mail is listed in Spotlight. On by default.
@@ -46,6 +52,8 @@ public final class GeneralSettings {
         static let newMailAccount: String = "general.newMailAccount"
         /// The undo-send delay in seconds.
         static let undoSendSeconds: String = "general.undoSendSeconds"
+        /// How many levels of quoted messages start shown (`ShownQuotes.rawValue`).
+        static let shownQuotes: String = "general.shownQuotes"
         /// Whether mail is listed in Spotlight.
         static let showsMailInSpotlight: String = "general.showsMailInSpotlight"
         /// Whether the user wants search by meaning.
@@ -53,6 +61,7 @@ public final class GeneralSettings {
     }
 
     /// Read the preferences (no chosen account, 5 seconds of undo send,
+    /// no quoted messages shown,
     /// mail in Spotlight and no choice about search by meaning when unset; a
     /// stored delay that is not on offer counts as unset).
     ///
@@ -62,6 +71,8 @@ public final class GeneralSettings {
         self.newMailAccountID = (store.object(forKey: Keys.newMailAccount) as? NSNumber)?.int64Value
         let seconds: Int? = (store.object(forKey: Keys.undoSendSeconds) as? NSNumber)?.intValue
         self.undoSendSeconds = seconds.flatMap { Self.undoSendChoices.contains($0) ? $0 : nil } ?? Self.defaultUndoSendSeconds
+        self.shownQuotes =
+            (store.object(forKey: Keys.shownQuotes) as? NSNumber).flatMap { ShownQuotes(rawValue: $0.intValue) } ?? .none
         self.showsMailInSpotlight = store.object(forKey: Keys.showsMailInSpotlight) as? Bool ?? true
         self.searchByMeaning = store.object(forKey: Keys.searchByMeaning) as? Bool
     }
