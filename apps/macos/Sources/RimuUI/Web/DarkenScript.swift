@@ -337,6 +337,9 @@ public enum DarkenScript {
                 else if (targets.length < MAX_CANDIDATES && isCandidate(el, src)) targets.push({ el: el, src: src });
               }
             });
+            // A mail's own `transition: color 0.2s` would fade every override in from
+            // the light colours (and never finish in a view that is not drawn yet).
+            writes.forEach(function (w) { w[0].style.setProperty('transition', 'none', 'important'); });
             writes.forEach(function (w) { w[0].style.setProperty(w[1], w[2], 'important'); });
             root.style.setProperty('background-color', options && options.transparentRoot ? 'transparent' : css(pane, 1), 'important');
             root.style.setProperty('color-scheme', 'dark', 'important');

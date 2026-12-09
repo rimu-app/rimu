@@ -200,3 +200,17 @@ fn pixel_trackers_have_no_name() {
         rendered.blocked_trackers.iter().map(|b| (b.vendor.as_deref(), b.host.as_str())).collect();
     assert_eq!(blocked, [(None, "t.example"), (None, "u.example"), (Some("Mailchimp"), "us5.list-manage.com")]);
 }
+
+/// Allowing remote content does not change how a mail is shown in a dark
+/// app: a mail whose dark rule only swaps the logo and recolours links stays
+/// light-only (so the app darkens it and offers "Show Original") whether its
+/// remote images load or not.
+#[test]
+fn allowing_remote_content_keeps_the_colour_verdict() {
+    let html = "<style>.body{color:#333}@media (prefers-color-scheme: dark) { .dark-img { display:block !important } \
+                .light-img { display:none !important } .link { color:#ffffff !important } }</style>\
+                <table bgcolor=\"#FFFFFF\"><tr><td class=\"body\"><img class=\"light-img\" src=\"https://img.example/logo.png\">\
+                <img src=\"https://t.example/open.gif\" width=\"1\" height=\"1\">Dear customer</td></tr></table>";
+    assert_eq!(block(html).color_support, rimu_render::ColorSupport::LightOnly);
+    assert_eq!(allow(html).color_support, rimu_render::ColorSupport::LightOnly);
+}

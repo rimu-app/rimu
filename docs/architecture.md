@@ -781,7 +781,15 @@ without it the document looks exactly as before.
 Dark appearance: the core only classifies (`ColorSupport` in
 `rimu-render/src/scheme.rs`); the app decides what to do with the verdict in
 one place (`BodyPaper.treatment` in the macOS app). Mail that declares dark
-support and mail without colours of its own are shown as they are. HTML that
+support and mail without colours of its own are shown as they are. Dark
+support means a `color-scheme` meta tag or property that includes `dark`, or
+a `prefers-color-scheme: dark` rule that gives something a dark background
+(no channel of the colour above 110; a value that cannot be judged, such as a
+variable or a gradient, counts as dark). A dark rule that only swaps the logo
+or recolours links, borders and buttons leaves the mail's white page and dark
+text in place, so that mail is light-only and is darkened like the rest; its
+dark rule still applies in the web view, so its light logo is the one shown.
+HTML that
 styles itself for a light page (`ColorSupport::LightOnly`) is darkened while
 the app's colour set is a dark one: after the document has loaded and before
 it is measured and shown, the app evaluates its own script (`DarkenScript`)
@@ -796,7 +804,8 @@ above the darkened surface it lies on, with chroma 0.04 to 0.08, saturated,
 mid-tone and dark fills are kept, text on a changed surface is flipped (greys)
 or lifted only as far as contrast needs (colours, hue kept), light borders
 follow, and text on a kept fill or over a background picture keeps its
-colour. Blocked-image placeholders and search matches are left to the theme.
+colour. Every element that gets an override also gets `transition: none`, so
+a mail's own colour transition cannot fade the overrides in. Blocked-image placeholders and search matches are left to the theme.
 The script is app-injected like the link hover script: it runs in an
 isolated content world of its own, page JavaScript stays off, and the
 Content-Security-Policy is not changed (the overrides are set through the

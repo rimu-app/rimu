@@ -21,7 +21,11 @@ pub enum ColorSupport {
 /// Inputs: the raw HTML as received (a `color-scheme` meta tag is read here,
 /// before the sanitizer removes it) and the sanitized body. Dark support
 /// means a `color-scheme` meta tag or CSS property that includes `dark`, or
-/// any `prefers-color-scheme: dark` rule.
+/// a `prefers-color-scheme: dark` rule that gives something a dark
+/// background. A dark rule that only swaps a picture (shows a light logo,
+/// hides the dark one) or recolours links, buttons or borders leaves the
+/// mail's light page and dark text as they are, so such mail is still
+/// light-only and the app darkens it like any other.
 pub(crate) fn color_support(raw_html: &str, sanitized_body: &str) -> ColorSupport {
     if declares_dark(raw_html) {
         ColorSupport::DeclaresDark
@@ -35,7 +39,7 @@ pub(crate) fn color_support(raw_html: &str, sanitized_body: &str) -> ColorSuppor
 /// Whether the HTML says it supports a dark colour scheme.
 fn declares_dark(html: &str) -> bool {
     let compact: String = html.to_ascii_lowercase().chars().filter(|c| !c.is_whitespace()).collect();
-    if compact.contains("prefers-color-scheme:dark") {
+    if dark_media_rule_sets_dark_background(&compact) {
         return true;
     }
     // `color-scheme` as a meta name or a CSS property, with `dark` in its value.
@@ -58,6 +62,93 @@ fn declares_dark(html: &str) -> bool {
     false
 }
 
+/// Whether a `prefers-color-scheme: dark` media rule of the HTML gives
+/// something a dark background.
+///
+/// Input: the HTML in lower case with all whitespace removed. Returns `true`
+/// when the block of at least one such rule (up to its matching closing
+/// brace, or the end of the text when it is not closed) has a `background`
+/// or `background-color` declaration whose value is dark (see
+/// [`is_dark_background`]). A rule that only changes text, link or border
+/// colours, keeps a brand colour on a button or swaps a picture does not
+/// count: the page behind stays as light as the mail made it.
+fn dark_media_rule_sets_dark_background(compact: &str) -> bool {
+    const MARKER: &str = "prefers-color-scheme:dark";
+    let mut rest = compact;
+    while let Some(found) = rest.find(MARKER) {
+        let after = &rest[found + MARKER.len()..];
+        rest = after;
+        let Some(open) = after.find('{') else {
+            continue;
+        };
+        let mut depth: usize = 0;
+        let mut end = after.len();
+        for (index, byte) in after.bytes().enumerate().skip(open) {
+            if byte == b'{' {
+                depth += 1;
+            } else if byte == b'}' {
+                depth -= 1;
+                if depth == 0 {
+                    end = index;
+                    break;
+                }
+            }
+        }
+        let mut block = &after[open..end];
+        while let Some(at) = block.find("background") {
+            let tail = &block[at + "background".len()..];
+            block = tail;
+            let Some(value) = tail.strip_prefix("-color:").or_else(|| tail.strip_prefix(':')) else {
+                continue;
+            };
+            let value_end = value.find([';', '}']).unwrap_or(value.len());
+            if is_dark_background(&value[..value_end]) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Whether a `background` value (lower case, no whitespace) paints a dark
+/// surface.
+///
+/// A hex or `rgb()` colour is dark when none of its channels is above 110
+/// (a saturated brand colour is not a dark surface); `black` is dark. `transparent`, `none`, `inherit`,
+/// `initial`, `unset` and `white` are not. Anything else (a variable, a
+/// gradient, a picture, another colour name) cannot be judged here and counts
+/// as dark, so such mail keeps being trusted with its own dark version.
+fn is_dark_background(value: &str) -> bool {
+    let value = value.trim_end_matches("!important");
+    /// Whether sRGB bytes are a dark surface: no channel above 110, so a
+    /// saturated brand colour (a red button) is not one.
+    fn is_dark(rgb: [f64; 3]) -> bool {
+        rgb.iter().all(|channel| *channel <= 110.0)
+    }
+    if let Some(at) = value.find('#') {
+        let hex: String = value[at + 1..].chars().take_while(char::is_ascii_hexdigit).collect();
+        let digits: Vec<f64> = hex.chars().filter_map(|c| c.to_digit(16)).map(f64::from).collect();
+        let rgb = match digits.len() {
+            3 | 4 => [digits[0] * 17.0, digits[1] * 17.0, digits[2] * 17.0],
+            6 | 8 => [digits[0] * 16.0 + digits[1], digits[2] * 16.0 + digits[3], digits[4] * 16.0 + digits[5]],
+            _ => return true,
+        };
+        return is_dark(rgb);
+    }
+    if let Some(at) = value.find("rgb") {
+        let numbers: Vec<f64> = value[at..]
+            .split(|c: char| !c.is_ascii_digit() && c != '.')
+            .filter(|part| !part.is_empty())
+            .filter_map(|part| part.parse().ok())
+            .collect();
+        if numbers.len() >= 3 && !value[at..].contains('%') {
+            return is_dark([numbers[0], numbers[1], numbers[2]]);
+        }
+        return true;
+    }
+    !matches!(value, "transparent" | "none" | "inherit" | "initial" | "unset" | "white" | "")
+}
+
 /// Whether the sanitized body sets any colour or background of its own.
 fn sets_colors(body: &str) -> bool {
     let lower = body.to_ascii_lowercase();
@@ -73,8 +164,8 @@ mod tests {
         for html in [
             "<meta name=\"color-scheme\" content=\"light dark\"><p>x</p>",
             "<style>:root { color-scheme: light dark; }</style><p>x</p>",
-            "<style>@media (prefers-color-scheme: dark) { p { color: #fff } }</style><p>x</p>",
-            "<style>@media (prefers-color-scheme:DARK){p{color:#fff}}</style>",
+            "<style>@media (prefers-color-scheme: dark) { body { background: #111 } p { color: #fff } }</style><p>x</p>",
+            "<style>@media (prefers-color-scheme:DARK){td{background-color:rgb(20,20,24)!important}}</style>",
         ] {
             assert_eq!(color_support(html, html), ColorSupport::DeclaresDark, "{html}");
         }
@@ -87,6 +178,34 @@ mod tests {
             "<div style=\"background:#fff\">x</div>",
         ] {
             assert_eq!(color_support(html, html), ColorSupport::LightOnly, "{html}");
+        }
+    }
+
+    #[test]
+    fn a_dark_rule_without_a_dark_background_is_not_dark_support() {
+        for html in [
+            // Only a logo swap.
+            "<style>@media (prefers-color-scheme: dark) { .dark-img { display:block !important; width:auto !important } \
+             .light-img { display:none !important } }</style><table bgcolor=\"#ffffff\"><tr><td style=\"color:#333\">x</td></tr></table>",
+            // Links, a border and a brand-coloured button, but the white page and its dark text stay.
+            "<style>.body{color:#333}@media (prefers-color-scheme: dark) { .link { color:#ffffff !important } \
+             .secondary { border:1px solid #FFFFFF !important } .primary { background-color:#db0011 !important } }</style>\
+             <table bgcolor=\"#FFFFFF\"><tr><td class=\"body\">x</td></tr></table>",
+            "<style>@media (prefers-color-scheme: dark) { p { color: #fff } }</style><p>x</p>",
+            "<style>@media (prefers-color-scheme: dark) { td { background: #f3f3f3 } .a { background-color: transparent } }</style><p>x</p>",
+            "<style>@media (prefers-color-scheme: dark)</style><p style=\"color:#333\">x</p>",
+        ] {
+            assert_eq!(color_support(html, html), ColorSupport::LightOnly, "{html}");
+        }
+        for html in [
+            "<style>@media (prefers-color-scheme: dark) { .a { display:none } .b { background-color:#111 } }</style><p>x</p>",
+            "<style>@media (prefers-color-scheme: dark) { .a { display:none } } \
+             @media (prefers-color-scheme: dark) { body { background:#000 } }</style><p>x</p>",
+            "<style>@media (prefers-color-scheme: dark) { body { background: black",
+            "<style>@media (prefers-color-scheme: dark) { body { background: var(--page) } }</style><p>x</p>",
+            "<style>@media (prefers-color-scheme: dark) { body { background: linear-gradient(#000, #111) } }</style><p>x</p>",
+        ] {
+            assert_eq!(color_support(html, html), ColorSupport::DeclaresDark, "{html}");
         }
     }
 

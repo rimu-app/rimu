@@ -193,6 +193,57 @@ final class DarkenWebTests: XCTestCase {
         XCTAssertLessThan(try brightness(panel), 0.3, "and is dark: \(panel)")
     }
 
+    /// A mail with a partial dark stylesheet (it swaps the logo and recolours
+    /// links and buttons in dark mode, but keeps its white page and dark text)
+    /// is light-only for the core, so it is darkened and its text is readable.
+    func testMailWithAPartialDarkStylesheetIsDarkened() async throws {
+        let html: String = """
+            <html><head><style>.body{color:#333333}
+            @media (prefers-color-scheme: dark) { .dark-img { display:block !important } .light-img { display:none !important }
+            .link { color:#ffffff !important } .primary { background-color:#db0011 !important } }</style></head>
+            <body><table width="100%" bgcolor="#FFFFFF"><tr><td class="body" id="text">Dear customer, there is still time.
+            <a class="link" id="link" href="https://example.org/">Terms</a></td></tr>
+            <tr><td id="hero" bgcolor="#F3F3F3" style="color:#333333">A headline</td></tr></table></body></html>
+            """
+        let directory: URL = FileManager.default.temporaryDirectory.appendingPathComponent("rimu-darken-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let service: RimuMailService = try RimuMailService.open(dataDirectory: directory, semantic: false)
+        let rendered: QuotedDocument = try service.renderQuoted(html: html, forwardOf: nil)
+        XCTAssertTrue(rendered.needsLightPaper, "a dark rule without a dark background is not dark support")
+        let dark: ColorSet = BuiltInThemes.arctic.dark
+        XCTAssertEqual(BodyPaper.treatment(activeSet: dark, needsLightPaper: rendered.needsLightPaper, darkening: true), .darkened)
+        XCTAssertTrue(BodyPaper.offersOriginal(activeSet: dark, needsLightPaper: rendered.needsLightPaper, setting: true))
+
+        let stage: Stage = try await show(rendered.document, appearance: .darkAqua, darkenedPane: pane)
+        defer { stage.window.close() }
+        let page: String = "rgb(\(pane.red), \(pane.green), \(pane.blue))"
+        let text: String = try await style("color", of: "#text", in: stage.webView)
+        XCTAssertGreaterThanOrEqual(try contrast(text, page), 4.5, "body text is readable on the pane: \(text)")
+        let hero: String = try await style("backgroundColor", of: "#hero", in: stage.webView)
+        XCTAssertLessThan(try brightness(hero), 0.3, "the light grey panel is dark: \(hero)")
+        let heroText: String = try await style("color", of: "#hero", in: stage.webView)
+        XCTAssertGreaterThanOrEqual(try contrast(heroText, hero), 4.5, "and its text is readable: \(heroText)")
+        let link: String = try await style("color", of: "#link", in: stage.webView)
+        XCTAssertGreaterThanOrEqual(try contrast(link, page), 4.5, "the link is readable: \(link)")
+    }
+
+    /// A mail's own colour transition does not delay the overrides: the new
+    /// colour is there at once, not faded in from the light one.
+    func testOverridesAreNotSlowedByTheMailsTransitions() async throws {
+        let body: String = """
+            <style>a, p { transition: background-color 5s ease, color 5s ease; }</style>
+            <table width="100%" bgcolor="#ffffff"><tr><td><p id="text" style="color:#212121">Name</p>
+            <a id="link" style="color:#0015AF">site</a></td></tr></table>
+            """
+        let stage: Stage = try await show(try document(body: body), appearance: .darkAqua, darkenedPane: pane)
+        defer { stage.window.close() }
+        let page: String = "rgb(\(pane.red), \(pane.green), \(pane.blue))"
+        for selector: String in ["#text", "#link"] {
+            let color: String = try await style("color", of: selector, in: stage.webView)
+            XCTAssertGreaterThanOrEqual(try contrast(color, page), 4.5, "\(selector) is light at once: \(color)")
+        }
+    }
+
     /// A white mail with dark text is dark with light text by the time it is
     /// measured; its white is the pane's colour and the root is transparent.
     func testWhiteMailEndsDarkWithLightText() async throws {
