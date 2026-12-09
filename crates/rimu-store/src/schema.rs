@@ -33,6 +33,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0025_draft_revision.sql"),
     include_str!("../migrations/0026_action_generation.sql"),
     include_str!("../migrations/0027_saved_searches.sql"),
+    include_str!("../migrations/0028_account_label.sql"),
 ];
 
 /// Bring the database up to the newest schema version.
@@ -213,6 +214,30 @@ mod tests {
         }
         store.complete_action(due[0].id, None).unwrap();
         assert!(store.due_actions(crate::AccountId(1), 0).unwrap().is_empty());
+    }
+
+    /// Migration 28 adds the account label empty: an account saved before it
+    /// keeps its display name and is still shown by that name.
+    #[test]
+    fn accounts_saved_before_labels_keep_their_name() {
+        let dir = tempfile::tempdir().unwrap();
+        {
+            let mut conn = Connection::open(dir.path().join("rimu.db")).unwrap();
+            for script in &MIGRATIONS[..27] {
+                conn.execute_batch(script).unwrap();
+            }
+            conn.pragma_update(None, "user_version", 27).unwrap();
+            conn.execute_batch(
+                "INSERT INTO account (id, email, display_name) VALUES
+                     (1, 'me@example.com', 'Gleb'), (2, 'bare@example.com', '');",
+            )
+            .unwrap();
+            assert_eq!(migrate(&mut conn).unwrap(), MIGRATIONS.len() as u32);
+        }
+        let store = crate::Store::open(dir.path()).unwrap();
+        let accounts = store.accounts().unwrap();
+        assert_eq!((accounts[0].label.as_str(), accounts[0].display_name.as_str()), ("", "Gleb"));
+        assert_eq!((accounts[0].shown_name(), accounts[1].shown_name()), ("Gleb", "bare@example.com"));
     }
 
     #[test]

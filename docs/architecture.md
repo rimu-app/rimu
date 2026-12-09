@@ -101,7 +101,12 @@ adds its name to the lists in `legacy.rs`, `db.rs`, `drafts.rs`,
   An account also keeps its signature and the choices for it
   (`SignatureOptions`, migration 0023): a switch each for new mail, replies
   and forwards, and the place in a reply or forward (after the user's text,
-  or at the very end); see "Signatures".
+  or at the very end); see "Signatures". It has two names: `display_name`
+  is written into the From header of sent mail, and `label` (migration 0028,
+  empty by default) is what the app calls the account in its sidebar, lists,
+  pickers, notifications and Activity. With no label the app shows the
+  display name, else the address (`Account::shown_name`, `AccountText.name`
+  on the Mac), so accounts saved before the column look as they did.
 - `message`: one row per unique message (content hash, Message-ID, thread,
   date, from, subject, preview, size, has-attachment). Row ids are dense
   integers and are the document ids used by both search indexes.

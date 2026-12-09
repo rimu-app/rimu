@@ -525,10 +525,19 @@ impl Rimu {
         Ok(accounts)
     }
 
+    /// Change the name the app shows for an account.
+    ///
+    /// Inputs: the account and its label, trimmed before it is saved (empty
+    /// for none: the app then shows the display name, else the address).
+    /// The name on sent mail is not changed.
+    pub fn set_account_label(&self, account_id: i64, label: String) -> Result<()> {
+        Ok(self.core.store().set_label(AccountId(account_id), label.trim())?)
+    }
+
     /// Change an account's display name and signature.
     ///
-    /// Inputs: the account, the name shown in the app and on sent mail, and
-    /// the signature in Markdown (either may be empty).
+    /// Inputs: the account, the name written on sent mail, and the signature
+    /// in Markdown (either may be empty).
     pub fn update_account(&self, account_id: i64, display_name: String, signature: String) -> Result<()> {
         let store = self.core.store();
         store.set_display_name(AccountId(account_id), display_name.trim())?;

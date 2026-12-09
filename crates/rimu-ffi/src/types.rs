@@ -17,8 +17,12 @@ pub struct AccountInfo {
     pub email: String,
     /// The name it signs in with: the address unless another user name was set.
     pub username: String,
-    /// Display name; may be empty.
+    /// The name on sent mail (the From header); may be empty.
     pub display_name: String,
+    /// The name the app shows for the account; empty for none (the app then
+    /// shows the display name, else the address).
+    #[uniffi(default = "")]
+    pub label: String,
     /// Signature in Markdown; may be empty.
     pub signature: String,
     /// Whether new mail gets the signature.
@@ -159,6 +163,7 @@ impl From<Account> for AccountInfo {
             username: a.login_name().to_string(),
             email: a.email,
             display_name: a.display_name,
+            label: a.label,
             signature: a.signature,
             signature_on_new: a.signature_options.on_new,
             signature_on_replies: a.signature_options.on_replies,

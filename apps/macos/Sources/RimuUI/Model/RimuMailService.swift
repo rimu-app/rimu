@@ -162,6 +162,15 @@ public final class RimuMailService: MailService {
         try core.remoteSenders()
     }
 
+    /// Forwards to `Rimu.setAccountLabel(accountId:label:)`.
+    ///
+    /// - Parameters:
+    ///   - accountId: The account.
+    ///   - label: The label.
+    public func setAccountLabel(accountId: Int64, label: String) throws {
+        try core.setAccountLabel(accountId: accountId, label: label)
+    }
+
     /// Forwards to `Rimu.updateAccount(accountId:displayName:signature:)`.
     ///
     /// - Parameters:

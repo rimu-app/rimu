@@ -149,14 +149,17 @@ struct AccountRow: View {
 }
 
 /// The selected account's details, 12 apart (Figma 16:1629, 147:14892): the
-/// name as a header, Display name and Email, the Icon picker, the Addresses block, the signature and its options
+/// name as a header, the Label field (300 wide, alone in its row), the Icon picker, Name and Email, the Addresses
+/// block, the signature and its options
 /// (`SignatureOptionRows`), then Sign in again and Remove account…. Notifications per account live in the Notifications pane.
 struct AccountDetails: View {
     /// The window model.
     let model: AppModel
     /// The account's editable details.
     @Bindable var editor: AccountEditor
-    /// Whether the display name field has the keyboard.
+    /// Whether the Label field has the keyboard.
+    @FocusState private var labelFocused: Bool
+    /// Whether the Name field has the keyboard.
     @FocusState private var nameFocused: Bool
 
     /// The details.
@@ -176,8 +179,16 @@ struct AccountDetails: View {
                     Task { await model.retrySignatureChoices() }
                 }
             }
+            SettingsField(label: "Label") {
+                TextField("", text: $editor.label, prompt: Text(editor.labelPrompt).foregroundStyle(Palette.textTertiary))
+                    .textFieldStyle(.plain)
+                    .focused($labelFocused)
+                    .onSubmit { Task { await editor.commitLabel() } }
+            }
+            .frame(width: 300)
+            AccountIconField(accountID: editor.accountID)
             HStack(alignment: .top, spacing: 16) {
-                SettingsField(label: "Display name") {
+                SettingsField(label: "Name") {
                     TextField("", text: $editor.displayName)
                         .textFieldStyle(.plain)
                         .focused($nameFocused)
@@ -189,7 +200,6 @@ struct AccountDetails: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
-            AccountIconField(accountID: editor.accountID)
             if let account = model.sidebar.accounts.first(where: { $0.id == editor.accountID }) {
                 AddressesBlock(model: model, account: account)
             }
@@ -212,6 +222,11 @@ struct AccountDetails: View {
                 RimuButton(title: "Remove account…", kind: .ghost, isDestructive: true, action: removeAccountHook)
             }
         }
+        .onChange(of: labelFocused) { _, focused in
+            if !focused {
+                Task { await editor.commitLabel() }
+            }
+        }
         .onChange(of: nameFocused) { _, focused in
             if !focused {
                 Task { await editor.commitName() }
@@ -219,6 +234,7 @@ struct AccountDetails: View {
         }
         .onDisappear {
             Task {
+                await editor.commitLabel()
                 await editor.commitName()
                 await editor.commitSignature()
             }

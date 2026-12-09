@@ -34,6 +34,33 @@ fn fixture() -> (tempfile::TempDir, Store, MailboxId, MailboxId) {
     (dir, store, inbox, archive)
 }
 
+/// An account's label is kept apart from its display name: setting one leaves
+/// the other alone, and the shown name is the label, else the display name,
+/// else the address.
+#[test]
+fn account_label_is_separate_from_the_display_name() {
+    let (_dir, store, _, _) = fixture();
+    let id = store.accounts().unwrap()[0].id;
+    assert_eq!(store.account(id).unwrap().shown_name(), "Me");
+
+    store.set_label(id, "Work").unwrap();
+    let account = store.account(id).unwrap();
+    assert_eq!((account.label.as_str(), account.display_name.as_str(), account.shown_name()), ("Work", "Me", "Work"));
+    assert_eq!(store.sender_addresses(id).unwrap()[0].display_name, "Me", "the From name is not the label");
+
+    store.set_display_name(id, "").unwrap();
+    assert_eq!(store.account(id).unwrap().shown_name(), "Work");
+    store.set_label(id, "").unwrap();
+    assert_eq!(store.account(id).unwrap().shown_name(), "me@example.com");
+
+    store.add_account("me@example.com", "Again").unwrap();
+    store.set_label(id, "Work").unwrap();
+    store.add_account("me@example.com", "Once more").unwrap();
+    assert_eq!(store.account(id).unwrap().label, "Work", "adding the account again keeps its label");
+
+    assert!(matches!(store.set_label(rimu_store::AccountId(999), "x"), Err(StoreError::NotFound("account"))));
+}
+
 #[test]
 fn accounts_and_mailboxes_upsert() {
     let (_dir, store, inbox, _) = fixture();

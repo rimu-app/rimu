@@ -92,7 +92,7 @@ public final class SyncProgress {
     ///   - account: The account.
     ///   - isFirst: Whether it is the account's first sync (banner from the start).
     public func started(_ account: AccountInfo, isFirst: Bool) {
-        let name: String = account.displayName.isEmpty ? account.email : account.displayName
+        let name: String = AccountText.name(of: account)
         if var existing = accounts[account.id] {
             existing.phase = .running
             existing.sawEventThisSync = false

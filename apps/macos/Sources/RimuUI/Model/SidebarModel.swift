@@ -17,9 +17,9 @@ public struct AccountSection: Identifiable, Equatable, Sendable {
         mailboxes.first { $0.kind == .inbox }
     }
 
-    /// The account's name in the sidebar and titles: its display name, else its address.
+    /// The account's name in the sidebar and titles: its label, else its display name, else its address.
     public var name: String {
-        account.displayName.isEmpty ? account.email : account.displayName
+        AccountText.name(of: account)
     }
 
     /// The special mailboxes listed first under the expanded account (Inbox,

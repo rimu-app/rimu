@@ -86,11 +86,21 @@ public enum AccountStatus: Equatable, Sendable {
 
 /// The wording of accounts in the Settings window.
 public enum AccountText {
-    /// The account's name: its display name, else its address.
+    /// The account's name wherever the app shows one: its label, else its
+    /// display name (the name on sent mail), else its address.
     ///
     /// - Parameter account: The account.
     /// - Returns: The name.
     public static func name(of account: AccountInfo) -> String {
+        account.label.isEmpty ? labelPrompt(of: account) : account.label
+    }
+
+    /// What an account without a label is called, shown as the Label field's
+    /// placeholder: its display name, else its address.
+    ///
+    /// - Parameter account: The account.
+    /// - Returns: The name.
+    public static func labelPrompt(of account: AccountInfo) -> String {
         account.displayName.isEmpty ? account.email : account.displayName
     }
 

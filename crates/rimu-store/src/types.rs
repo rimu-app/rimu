@@ -145,8 +145,10 @@ pub struct Account {
     pub id: AccountId,
     /// The account's e-mail address; also its name in `account:` searches.
     pub email: String,
-    /// Name shown in the UI.
+    /// The name written into the From header of sent mail; empty for none.
     pub display_name: String,
+    /// The name the app shows for the account; empty for none (see [`Account::shown_name`]).
+    pub label: String,
     /// IMAP server host and port, once configured. The password is never
     /// stored here; it lives in the system keychain.
     pub imap: Option<(String, u16)>,
@@ -226,6 +228,12 @@ impl Account {
     /// user name, or the e-mail address when none is set.
     pub fn login_name(&self) -> &str {
         self.username.as_deref().unwrap_or(&self.email)
+    }
+
+    /// The name the app shows for the account: its label, else its display
+    /// name, else its e-mail address.
+    pub fn shown_name(&self) -> &str {
+        [&self.label, &self.display_name].into_iter().find(|name| !name.is_empty()).unwrap_or(&self.email)
     }
 }
 

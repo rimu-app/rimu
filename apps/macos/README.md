@@ -434,11 +434,16 @@ pane's other parts (title, dividers, headers) stay 20 apart.
   "Synced just now", "Synced N min ago", "Synced N h ago", "Synced
   yesterday", "Synced Nov 27", or "Not synced yet" before its first sync in
   this run), then Add account (the onboarding window). Without accounts the
-  pane shows "No accounts" and Add account. The selected account's Display
-  name saves on Return or when the field loses focus, its Signature 0.8 s
-  after the last edit (`updateAccount`; the name then shows everywhere); a
-  failed save shows "Couldn't save the display name" (or "… the signature")
-  with Retry, keeping the typed text. Under the signature (Figma 356:43451,
+  pane shows "No accounts" and Add account. The selected account's Label
+  and Name each save on Return or when the field loses focus, its Signature
+  0.8 s after the last edit (`setAccountLabel`, `updateAccount`). The Label
+  is what the app calls the account in the sidebar, lists, pickers,
+  notifications and Activity; the Name goes only into the From header of
+  sent mail. An empty Label field shows, as its grey placeholder, what the
+  app uses instead: the Name, else the address (`AccountText.name`,
+  Figma 444:50913 and 444:51047). A failed save shows "Couldn't save the
+  label" (or "… the name", "… the signature") with Retry, keeping the typed
+  text. Under the signature (Figma 356:43451,
   356:43685, 356:43808; `SignatureOptionRows`) are its options, rows like
   General's: the switches "Add to new mail", "Add to replies" and "Add to
   forwards" (all on at first), then "In replies and forwards" with a pop-up
@@ -879,7 +884,7 @@ heart, globe, cart, bank, flag, bolt, star and key (`AccountIcons.choices`).
 An account without an icon gets the first one no other account uses (mail
 when all are used); on the first run that gives the existing accounts their
 icons in sidebar order. Settings > Accounts has the "Icon" field between the
-Display name and Email row and Addresses (Figma 16:1629, "Icon field"): one
+Label field and the Name and Email row (Figma 444:50913, "Icon field"): one
 row of 28 pt cells; a click chooses and saves at once, and with the keyboard
 on the row the left and right arrows move the choice. The icons are kept in
 `UserDefaults` (`accounts.icons`, account id to icon name) by

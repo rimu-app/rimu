@@ -151,7 +151,7 @@ final class DesignGapTests: XCTestCase {
         editor.displayName = "Office"
         await editor.commitName()
         XCTAssertEqual(editor.saveFailure, .displayName)
-        XCTAssertEqual(editor.saveFailure?.banner.title, "Couldn't save the display name")
+        XCTAssertEqual(editor.saveFailure?.banner.title, "Couldn't save the name")
         XCTAssertEqual(editor.displayName, "Office", "the field keeps the typed text")
         XCTAssertEqual(rig.model.sidebar.sections.first?.name, "Work")
 

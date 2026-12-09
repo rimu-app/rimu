@@ -253,7 +253,7 @@ extension AppModel {
             await push.startIfNeeded(account)
         }
         if !fixed {
-            let name: String = account.displayName.isEmpty ? account.email : account.displayName
+            let name: String = AccountText.name(of: account)
             firstSync = FirstSyncState(accountID: accountID, accountName: name, isDone: false)
             if list.source == .none || sidebar.selection == nil, let selection = sidebar.defaultSelection {
                 await select(selection)

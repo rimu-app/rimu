@@ -67,15 +67,38 @@ extension AppModel {
             return nil
         }
         return AccountEditor(
-            accountID: account.id, email: account.email, displayName: account.displayName, signature: account.signature,
-            signatureDebounce: signatureDebounce
-        ) { [weak self] id, name, signature in
-            await self?.updateAccount(id, displayName: name, signature: signature) ?? false
+            accountID: account.id, email: account.email, label: account.label, displayName: account.displayName,
+            signature: account.signature, signatureDebounce: signatureDebounce,
+            saveLabel: { [weak self] id, label in
+                await self?.setAccountLabel(id, label: label) ?? false
+            },
+            save: { [weak self] id, name, signature in
+                await self?.updateAccount(id, displayName: name, signature: signature) ?? false
+            })
+    }
+
+    /// Save an account's label, then reload the lists so it shows everywhere
+    /// the account is named. A failure keeps the old label in the core.
+    ///
+    /// - Parameters:
+    ///   - accountID: The account.
+    ///   - label: The label (empty for none).
+    /// - Returns: Whether the core saved it.
+    func setAccountLabel(_ accountID: Int64, label: String) async -> Bool {
+        let service: MailService = self.service
+        do {
+            try await Background.run {
+                try service.setAccountLabel(accountId: accountID, label: label)
+            }
+        } catch {
+            return false
         }
+        await sidebar.load()
+        return true
     }
 
     /// Save an account's display name and signature, then reload the lists so
-    /// the name shows everywhere. A failure keeps the old values in the core.
+    /// the name shows where it is used. A failure keeps the old values in the core.
     ///
     /// - Parameters:
     ///   - accountID: The account.

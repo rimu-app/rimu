@@ -64,7 +64,7 @@ struct ThreadHeader: View {
         guard let account = model.sidebar.account(owning: mailboxID) else {
             return name + count
         }
-        let accountName: String = account.displayName.isEmpty ? account.email : account.displayName
+        let accountName: String = AccountText.name(of: account)
         return "\(accountName) · \(name)\(count)"
     }
 

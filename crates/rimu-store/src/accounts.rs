@@ -11,7 +11,7 @@ use crate::types::{
 
 /// Columns selected for an [`Account`], in the order [`account_from_row`] reads them.
 const ACCOUNT_COLUMNS: &str = "id, email, display_name, imap_host, imap_port, smtp_host, smtp_port, signature, auth, \
-     username, signature_on_new, signature_on_replies, signature_on_forwards, signature_at_end";
+     username, signature_on_new, signature_on_replies, signature_on_forwards, signature_at_end, label";
 
 /// Columns selected for a [`Mailbox`], in the order [`mailbox_from_row`] reads them.
 pub(crate) const MAILBOX_COLUMNS: &str = "id, account_id, name, role, uidvalidity, uidnext, highestmodseq";
@@ -142,7 +142,23 @@ impl Store {
         })
     }
 
-    /// Set the name shown for an account.
+    /// Set the name the app shows for an account.
+    ///
+    /// Inputs: the account and the new label (empty for none: the app then
+    /// shows the display name, else the address). The name on sent mail is
+    /// not changed. Returns [`StoreError::NotFound`] if the account does not
+    /// exist.
+    pub fn set_label(&self, account: AccountId, label: &str) -> Result<()> {
+        self.write(|tx| {
+            let changed = tx.execute("UPDATE account SET label = ?2 WHERE id = ?1", params![account.0, label])?;
+            if changed == 0 {
+                return Err(StoreError::NotFound("account"));
+            }
+            Ok(())
+        })
+    }
+
+    /// Set the name an account puts in the From header of sent mail.
     ///
     /// Inputs: the account and the new display name (empty for none).
     /// Returns [`StoreError::NotFound`] if the account does not exist.
@@ -466,6 +482,7 @@ fn account_from_row(row: &Row<'_>) -> rusqlite::Result<Account> {
         id: AccountId(row.get(0)?),
         email: row.get(1)?,
         display_name: row.get(2)?,
+        label: row.get(14)?,
         imap: host.zip(port),
         smtp: smtp_host.zip(smtp_port),
         signature: row.get(7)?,

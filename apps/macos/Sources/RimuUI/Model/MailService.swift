@@ -516,11 +516,19 @@ public protocol MailService: AnyObject, Sendable, RulesService, SavedSearchServi
     /// - Throws: `RimuError` when the store fails.
     func remoteSenders() throws -> [String]
 
+    /// Change the name the app shows for an account. The name on sent mail is not changed.
+    ///
+    /// - Parameters:
+    ///   - accountId: The account.
+    ///   - label: The new label (empty for none: the app then shows the display name, else the address).
+    /// - Throws: `RimuError` when the account is unknown or the store fails.
+    func setAccountLabel(accountId: Int64, label: String) throws
+
     /// Change an account's display name and signature.
     ///
     /// - Parameters:
     ///   - accountId: The account.
-    ///   - displayName: The new display name (may be empty).
+    ///   - displayName: The new display name, written on sent mail (may be empty).
     ///   - signature: The new signature in Markdown (may be empty).
     /// - Throws: `RimuError` when the account is unknown or the store fails.
     func updateAccount(accountId: Int64, displayName: String, signature: String) throws

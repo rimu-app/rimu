@@ -225,6 +225,8 @@ final class FakeMailService: MailService, @unchecked Sendable {
     private(set) var renderRequests: [(id: UInt64, allowRemote: Bool)] = []
     /// `setRemoteSender` calls, in order.
     private(set) var remoteSenderCalls: [(address: String, always: Bool)] = []
+    /// `setAccountLabel` calls, in order.
+    private(set) var labelUpdates: [(id: Int64, label: String)] = []
     /// `updateAccount` calls, in order.
     private(set) var accountUpdates: [(id: Int64, displayName: String, signature: String)] = []
     /// `setSignatureOptions` calls, in order.
@@ -644,6 +646,20 @@ final class FakeMailService: MailService, @unchecked Sendable {
     /// See `MailService.setDefaultSender(accountId:email:)`.
     func setDefaultSender(accountId: Int64, email: String) throws {
         record("setDefaultSender") { defaultSenders[accountId] = email }
+    }
+
+    /// See `MailService.setAccountLabel(accountId:label:)`. Fails like `updateAccount` after `failUpdate`.
+    func setAccountLabel(accountId: Int64, label: String) throws {
+        try recordThrowing("setAccountLabel") {
+            if let updateError {
+                throw updateError
+            }
+            guard let index = accountList.firstIndex(where: { $0.id == accountId }) else {
+                throw RimuError.NotFound(message: "no account \(accountId)")
+            }
+            accountList[index].label = label
+            labelUpdates.append((accountId, label))
+        }
     }
 
     /// See `MailService.updateAccount(accountId:displayName:signature:)`.

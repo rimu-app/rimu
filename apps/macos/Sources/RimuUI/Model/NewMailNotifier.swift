@@ -201,7 +201,7 @@ public final class NewMailNotifier {
             )
         }
         if rows.count > perEventCap {
-            let name: String = account.displayName.isEmpty ? account.email : account.displayName
+            let name: String = AccountText.name(of: account)
             result.append(
                 MailNotification(
                     identifier: "summary-\(account.id)-\(rows[0].id)",
