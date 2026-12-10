@@ -23,7 +23,7 @@ import WebKit
 /// of the General pane (with `RIMU_SNAPSHOT_SETTINGS=general`); `signature`
 /// opens the signature's "In replies and forwards" menu of the selected
 /// account (with `RIMU_SNAPSHOT_SETTINGS=accounts`).
-/// `translate-to` and `add-language` open the Translation pane's menus
+/// `translate-to`, `add-language` and `add-always-language` open the Translation pane's menus
 /// (with `RIMU_SNAPSHOT_SETTINGS=translation`).
 /// `RIMU_SNAPSHOT_TRANSLATION=translate` presses the translation note's
 /// first link on the shown message after the keys ("Translate", or
@@ -226,6 +226,8 @@ public enum DevSnapshot {
                     model?.toggleGeneralMenu(.translateTo)
                 case "add-language":
                     model?.toggleGeneralMenu(.addReadLanguage)
+                case "add-always-language":
+                    model?.toggleGeneralMenu(.addAlwaysLanguage)
                 default:
                     // Any other value, or none: no menu is opened.
                     break

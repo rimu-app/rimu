@@ -126,6 +126,9 @@ public final class ReaderModel {
     public private(set) var remoteAllowed: Set<UInt64> = []
     /// Messages shown translated ("Translate"), this session only.
     public private(set) var translatedIDs: Set<UInt64> = []
+    /// Messages the user wants as they were written ("Show original"), or
+    /// whose translation failed: "always translate" leaves them alone.
+    public private(set) var originalIDs: Set<UInt64> = []
     /// The words of the search the conversation was opened from: marked in
     /// its bodies and picked out in its subject, senders, previews and
     /// attachment names. `nil` when it was not opened from a search, was
@@ -158,6 +161,8 @@ public final class ReaderModel {
     @ObservationIgnored private let shownQuotes: @MainActor () -> ShownQuotes
     /// The language mail is translated into; `nil` when this build cannot translate.
     @ObservationIgnored private let translationTarget: @MainActor () -> String?
+    /// The languages whose mail opens translated (the Translation preference).
+    @ObservationIgnored private let alwaysTranslated: @MainActor () -> [String]
 
     /// Create a model.
     ///
@@ -165,16 +170,19 @@ public final class ReaderModel {
     ///   - service: The mail core.
     ///   - shownQuotes: How many levels of quoted messages a mail shows
     ///     when it is opened (the General preference); read at each render.
+    ///   - alwaysTranslated: The languages whose mail opens translated.
     ///   - translationTarget: The language mail is translated into (the
     ///     Translation preference), `nil` when this build cannot translate;
     ///     read at each render.
     public init(
         service: MailService, shownQuotes: @escaping @MainActor () -> ShownQuotes = { .none },
-        translationTarget: @escaping @MainActor () -> String? = { nil }
+        translationTarget: @escaping @MainActor () -> String? = { nil },
+        alwaysTranslated: @escaping @MainActor () -> [String] = { [] }
     ) {
         self.service = service
         self.shownQuotes = shownQuotes
         self.translationTarget = translationTarget
+        self.alwaysTranslated = alwaysTranslated
     }
 
     /// Loads inline images for the web view's `rimu-cid:` handler, off the main thread.
@@ -705,7 +713,12 @@ public final class ReaderModel {
             }
             // A translation that cannot be made must not hide the message:
             // show the original instead.
-            if translatedIDs.remove(id) != nil {
+            // That covers a message translated only because its language
+            // is always translated, so the first failure of any message is
+            // tried once more as the original while such languages exist.
+            let wasTranslated: Bool = translatedIDs.remove(id) != nil
+            let firstFailure: Bool = originalIDs.insert(id).inserted
+            if wasTranslated || (firstFailure && !alwaysTranslated().isEmpty) {
                 await render(id, withDetails: withDetails)
                 return
             }
@@ -728,7 +741,8 @@ public final class ReaderModel {
     }
 
     /// Render a message off the main thread: translated when it is one of
-    /// `translatedIDs`, with the search's words marked, the wanted quote
+    /// `translatedIDs` or its language is always translated (and it is not
+    /// one of `originalIDs`), with the search's words marked, the wanted quote
     /// levels open, and its language looked at.
     ///
     /// - Parameters:
@@ -743,7 +757,8 @@ public final class ReaderModel {
         let terms: [String] = highlight?.body ?? []
         let shown: ShownQuotes = shownQuotes()
         let target: String? = translationTarget()
-        let translated: Bool = translatedIDs.contains(id)
+        let asked: Bool = translatedIDs.contains(id)
+        let always: [String] = originalIDs.contains(id) ? [] : alwaysTranslated()
         return try await Background.run {
             let translatable: TranslatableMessage? = target.flatMap { target in
                 guard let language = try? service.messageLanguage(messageId: id), language != target,
@@ -755,6 +770,10 @@ public final class ReaderModel {
             }
             var body: RenderedBody
             var subject: String?
+            // Translated when the user asked for it, or when its language is
+            // always translated and its models are on this Mac.
+            let translated: Bool =
+                asked || translatable.map { always.contains($0.language) && $0.downloadBytes == 0 } == true
             if translated, let target, let translatable {
                 let result: TranslatedBody = try service.renderMessageTranslated(
                     messageId: id, allowRemote: allowRemote, terms: terms, from: translatable.language, to: target)
@@ -779,6 +798,9 @@ public final class ReaderModel {
     ///   - id: The message.
     ///   - withDetails: Whether the details were asked for.
     private func publish(_ result: RenderResult, for id: UInt64, withDetails: Bool) {
+        if result.subject != nil {
+            translatedIDs.insert(id)
+        }
         update(id) { message in
             message.body = .loaded(result.body)
             message.translatable = result.translatable
@@ -796,6 +818,7 @@ public final class ReaderModel {
     /// - Throws: The core's error when the translation could not be made;
     ///   the message then stays as it was written.
     public func translate(_ id: UInt64) async throws {
+        originalIDs.remove(id)
         translatedIDs.insert(id)
         update(id) { $0.translation = .translating }
         do {
@@ -825,6 +848,7 @@ public final class ReaderModel {
     ///
     /// - Parameter id: The message.
     public func showOriginal(_ id: UInt64) async {
+        originalIDs.insert(id)
         translatedIDs.remove(id)
         await render(id, withDetails: false)
     }

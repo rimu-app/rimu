@@ -6,6 +6,9 @@ public enum TranslationAction: Hashable, Sendable {
     case translate
     /// "Download and translate · 31 MB": fetch the language's models, then translate.
     case downloadAndTranslate
+    /// "Always translate Russian": translate this message and open later
+    /// mail in the language translated.
+    case alwaysTranslate
     /// "Never translate Russian": add the language to the ones the user reads.
     case neverTranslate
     /// "Cancel": stop the download.
@@ -55,21 +58,27 @@ public struct TranslationNote: Equatable, Sendable {
     public let language: String
     /// What the note shows.
     public let state: TranslationNoteState
+    /// Whether the language is always translated; the note then does not
+    /// offer "Always translate Russian".
+    public let isAlways: Bool
 
     /// The note of a message, or `nil` when it has none.
     ///
     /// - Parameters:
     ///   - message: The message.
     ///   - reads: Whether the user reads a language (such mail has no note).
+    ///   - always: Whether a language is always translated.
     ///   - download: The state of a download of a language's models, if one
     ///     runs or failed.
     public init?(
-        message: ThreadMessage, reads: (String) -> Bool, download: (String) -> TranslationDownloadState?
+        message: ThreadMessage, reads: (String) -> Bool, always: (String) -> Bool = { _ in false },
+        download: (String) -> TranslationDownloadState?
     ) {
         guard let translatable = message.translatable else {
             return nil
         }
         self.language = translatable.language
+        self.isAlways = always(translatable.language)
         switch message.translation {
         case .translated:
             self.state = .translated
@@ -98,9 +107,11 @@ public struct TranslationNote: Equatable, Sendable {
     /// - Parameters:
     ///   - language: The message's language.
     ///   - state: What the note shows.
-    public init(language: String, state: TranslationNoteState) {
+    ///   - isAlways: Whether the language is always translated.
+    public init(language: String, state: TranslationNoteState, isAlways: Bool = false) {
         self.language = language
         self.state = state
+        self.isAlways = isAlways
     }
 
     /// The language's name ("Russian").
@@ -124,21 +135,25 @@ public struct TranslationNote: Equatable, Sendable {
         }
     }
 
-    /// The links at the right, in order.
+    /// The links at the right, in order. "Always translate Russian" is
+    /// offered where the message can be or was translated, unless the
+    /// language is always translated already.
     public var links: [TranslationLink] {
         let never: TranslationLink = TranslationLink(title: "Never translate \(languageName)", action: .neverTranslate)
+        let always: [TranslationLink] =
+            isAlways ? [] : [TranslationLink(title: "Always translate \(languageName)", action: .alwaysTranslate)]
         switch state {
         case .offered:
-            return [TranslationLink(title: "Translate", action: .translate), never]
+            return [TranslationLink(title: "Translate", action: .translate)] + always + [never]
         case .downloadNeeded(let bytes):
             let title: String = "Download and translate · \(Self.megabytes(bytes)) MB"
-            return [TranslationLink(title: title, action: .downloadAndTranslate), never]
+            return [TranslationLink(title: title, action: .downloadAndTranslate)] + always + [never]
         case .downloading:
             return [TranslationLink(title: "Cancel", action: .cancelDownload)]
         case .translating:
             return []
         case .translated:
-            return [TranslationLink(title: "Show original", action: .showOriginal)]
+            return always + [TranslationLink(title: "Show original", action: .showOriginal)]
         case .failed:
             return [TranslationLink(title: "Try again", action: .tryAgain)]
         }

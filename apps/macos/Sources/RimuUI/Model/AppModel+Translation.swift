@@ -14,7 +14,8 @@ extension AppModel {
             return nil
         }
         return TranslationNote(
-            message: message, reads: { translation.settings.reads($0) }, download: { translation.downloads[$0] })
+            message: message, reads: { translation.settings.reads($0) },
+            always: { translation.settings.alwaysTranslates($0) }, download: { translation.downloads[$0] })
     }
 
     /// The subject a thread header shows: the translated subject while the
@@ -54,6 +55,13 @@ extension AppModel {
             }
             translationNeedChanged(language: language, downloadBytes: 0)
             await translate(messageID, in: reader)
+        case .alwaysTranslate:
+            translation.settings.addAlwaysLanguage(language)
+            let message: ThreadMessage? = reader.state.messages.first { $0.id == messageID }
+            if message?.translation == .original {
+                let needsDownload: Bool = (message?.translatable?.downloadBytes ?? 0) > 0
+                await translation(needsDownload ? .downloadAndTranslate : .translate, messageID: messageID, in: reader)
+            }
         case .neverTranslate:
             translation.settings.addReadLanguage(language)
         case .cancelDownload:

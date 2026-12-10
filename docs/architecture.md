@@ -1221,8 +1221,11 @@ Mail is translated on the device, never by a service.
   kept in memory, up to 8192, keyed by language pair and text. Nothing
   translated is written to disk, so there is no second copy of mail text.
 - Preferences are the app's (`TranslationSettings`): the language to
-  translate into (the system's first supported language) and the languages
-  the user reads (the system's languages); the core is told both per call.
+  translate into (the system's first supported language), the languages
+  the user reads (the system's languages) and the languages that are always
+  translated (none at first; the reader asks for a translated render of
+  such mail when its model is installed); the core is told the pair per
+  call.
 
 ## Bridge
 

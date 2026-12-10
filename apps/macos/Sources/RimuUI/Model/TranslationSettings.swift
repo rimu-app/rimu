@@ -36,8 +36,9 @@ public enum TranslationLanguage {
 }
 
 /// The Translation preferences (Settings › Translation): the language mail
-/// is translated into and the languages the user reads, which are never
-/// offered for translation.
+/// is translated into, the languages the user reads, which are never
+/// offered for translation, and the languages that are always translated.
+/// A language is in at most one of the two lists.
 @MainActor
 @Observable
 public final class TranslationSettings {
@@ -52,6 +53,12 @@ public final class TranslationSettings {
         didSet { store.set(readLanguages, forKey: Keys.readLanguages) }
     }
 
+    /// The languages whose mail opens translated ("Always translate
+    /// Russian"), in the order they were added.
+    public var alwaysLanguages: [String] {
+        didSet { store.set(alwaysLanguages, forKey: Keys.alwaysLanguages) }
+    }
+
     /// Where the preferences live.
     @ObservationIgnored private let store: PreferenceStore
 
@@ -61,11 +68,14 @@ public final class TranslationSettings {
         static let targetLanguage: String = "translation.targetLanguage"
         /// The languages the user reads.
         static let readLanguages: String = "translation.readLanguages"
+        /// The languages that are always translated.
+        static let alwaysLanguages: String = "translation.alwaysLanguages"
     }
 
     /// Read the preferences. Unset, mail is translated into the first of
     /// the system's languages it can be translated into (English when none
-    /// can), and the languages the user reads are the system's languages.
+    /// can), the languages the user reads are the system's languages, and
+    /// no language is always translated.
     ///
     /// - Parameters:
     ///   - store: Where they live.
@@ -82,7 +92,9 @@ public final class TranslationSettings {
         let storedTarget: String? = store.object(forKey: Keys.targetLanguage) as? String
         let target: String = storedTarget.flatMap { targets.contains($0) ? $0 : nil } ?? system.first ?? "en"
         self.targetLanguage = target
-        self.readLanguages = store.object(forKey: Keys.readLanguages) as? [String] ?? (system.isEmpty ? [target] : system)
+        let read: [String] = store.object(forKey: Keys.readLanguages) as? [String] ?? (system.isEmpty ? [target] : system)
+        self.readLanguages = read
+        self.alwaysLanguages = (store.object(forKey: Keys.alwaysLanguages) as? [String] ?? []).filter { !read.contains($0) }
     }
 
     /// Whether the user reads a language.
@@ -93,12 +105,42 @@ public final class TranslationSettings {
         readLanguages.contains(code)
     }
 
-    /// Add a language the user reads ("Never translate Russian", "Add language").
+    /// Add a language the user reads ("Never translate Russian", "Add
+    /// language"); it is no longer always translated.
     ///
     /// - Parameter code: The language; one already listed is left where it is.
     public func addReadLanguage(_ code: String) {
+        removeAlwaysLanguage(code)
         if !readLanguages.contains(code) {
             readLanguages.append(code)
+        }
+    }
+
+    /// Whether mail in a language opens translated.
+    ///
+    /// - Parameter code: The language.
+    /// - Returns: `true` for a language in `alwaysLanguages`.
+    public func alwaysTranslates(_ code: String) -> Bool {
+        alwaysLanguages.contains(code)
+    }
+
+    /// Always translate a language ("Always translate Russian", "Add
+    /// language"); it is no longer one the user reads.
+    ///
+    /// - Parameter code: The language; one already listed is left where it is.
+    public func addAlwaysLanguage(_ code: String) {
+        removeReadLanguage(code)
+        if !alwaysLanguages.contains(code) {
+            alwaysLanguages.append(code)
+        }
+    }
+
+    /// Stop always translating a language (its row's "Remove").
+    ///
+    /// - Parameter code: The language.
+    public func removeAlwaysLanguage(_ code: String) {
+        if alwaysLanguages.contains(code) {
+            alwaysLanguages.removeAll { $0 == code }
         }
     }
 
@@ -106,6 +148,8 @@ public final class TranslationSettings {
     ///
     /// - Parameter code: The language.
     public func removeReadLanguage(_ code: String) {
-        readLanguages.removeAll { $0 == code }
+        if readLanguages.contains(code) {
+            readLanguages.removeAll { $0 == code }
+        }
     }
 }

@@ -66,6 +66,10 @@ extension AppModel {
             return translation.addableLanguages.map { code in
                 GeneralMenuRow(title: TranslationLanguage.name(of: code), dotIndex: nil, isCurrent: false)
             }
+        case .addAlwaysLanguage:
+            return translation.addableAlwaysLanguages.map { code in
+                GeneralMenuRow(title: TranslationLanguage.name(of: code), dotIndex: nil, isCurrent: false)
+            }
         }
     }
 
@@ -137,6 +141,11 @@ extension AppModel {
             let choices: [String] = translation.addableLanguages
             if choices.indices.contains(index) {
                 translation.settings.addReadLanguage(choices[index])
+            }
+        case .addAlwaysLanguage:
+            let choices: [String] = translation.addableAlwaysLanguages
+            if choices.indices.contains(index) {
+                translation.settings.addAlwaysLanguage(choices[index])
             }
         }
         settings.closeGeneralMenu()

@@ -292,7 +292,8 @@ public final class AppModel {
         let translation: TranslationModel = TranslationModel(service: service, preferences: environment.preferences)
         self.translation = translation
         self.reader = ReaderModel(
-            service: service, shownQuotes: { general.shownQuotes }, translationTarget: { translation.target })
+            service: service, shownQuotes: { general.shownQuotes }, translationTarget: { translation.target },
+            alwaysTranslated: { translation.settings.alwaysLanguages })
         self.tabs = TabsModel()
         self.messageWindows = MessageWindowCenter()
         self.undo = undo

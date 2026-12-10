@@ -143,7 +143,7 @@ struct PopUpMenuPlacement: Equatable {
             self.overlap = 0
             self.maxVisibleRows = 8
             self.peek = 0
-        case .addReadLanguage:
+        case .addReadLanguage, .addAlwaysLanguage:
             // Figma 455:54428: 8 in from the list's left edge (7 from the
             // row inside its border), its top 4 above the row's bottom,
             // 246 high: eight rows and 12 pt of the ninth.

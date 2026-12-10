@@ -48,13 +48,16 @@ final class TranslationTests: XCTestCase {
             TranslationNote(language: "ru", state: state)
         }
         XCTAssertEqual(note(.offered).summary, "Russian")
-        XCTAssertEqual(note(.offered).links.map(\.title), ["Translate", "Never translate Russian"])
-        XCTAssertEqual(note(.offered).links.map(\.action), [.translate, .neverTranslate])
+        XCTAssertEqual(
+            note(.offered).links.map(\.title), ["Translate", "Always translate Russian", "Never translate Russian"])
+        XCTAssertEqual(note(.offered).links.map(\.action), [.translate, .alwaysTranslate, .neverTranslate])
 
         let needed: TranslationNote = note(.downloadNeeded(bytes: 31_200_000))
         XCTAssertEqual(needed.summary, "Russian")
-        XCTAssertEqual(needed.links.map(\.title), ["Download and translate · 31 MB", "Never translate Russian"])
-        XCTAssertEqual(needed.links.map(\.action), [.downloadAndTranslate, .neverTranslate])
+        XCTAssertEqual(
+            needed.links.map(\.title),
+            ["Download and translate · 31 MB", "Always translate Russian", "Never translate Russian"])
+        XCTAssertEqual(needed.links.map(\.action), [.downloadAndTranslate, .alwaysTranslate, .neverTranslate])
 
         let downloading: TranslationNote = note(.downloading(doneBytes: 12_000_000, totalBytes: 31_000_000))
         XCTAssertEqual(downloading.summary, "Downloading Russian · 12 of 31 MB")
@@ -64,10 +67,105 @@ final class TranslationTests: XCTestCase {
         XCTAssertEqual(note(.translating).links, [])
 
         XCTAssertEqual(note(.translated).summary, "Translated from Russian")
-        XCTAssertEqual(note(.translated).links, [TranslationLink(title: "Show original", action: .showOriginal)])
+        XCTAssertEqual(note(.translated).links.map(\.title), ["Always translate Russian", "Show original"])
+        XCTAssertEqual(note(.translated).links.map(\.action), [.alwaysTranslate, .showOriginal])
 
         XCTAssertEqual(note(.failed).summary, "Couldn't download Russian")
         XCTAssertEqual(note(.failed).links, [TranslationLink(title: "Try again", action: .tryAgain)])
+    }
+
+    /// A language that is always translated is not offered "Always
+    /// translate" again, in any state.
+    func testNoteOfAnAlwaysTranslatedLanguage() {
+        func titles(_ state: TranslationNoteState) -> [String] {
+            TranslationNote(language: "ru", state: state, isAlways: true).links.map(\.title)
+        }
+        XCTAssertEqual(titles(.offered), ["Translate", "Never translate Russian"])
+        XCTAssertEqual(titles(.downloadNeeded(bytes: 31_000_000)), ["Download and translate · 31 MB", "Never translate Russian"])
+        XCTAssertEqual(titles(.translated), ["Show original"])
+    }
+
+    /// A language is read or always translated, never both, and the
+    /// always-translated ones are stored.
+    func testAlwaysLanguagesAreStoredAndExcludeReadOnes() {
+        let store: MemoryPreferences = MemoryPreferences()
+        let targets: [String] = ["de", "en", "fr", "ru"]
+        let settings: TranslationSettings = TranslationSettings(store: store, targets: targets, systemLanguages: ["en", "ru"])
+        XCTAssertEqual(settings.alwaysLanguages, [])
+        settings.addAlwaysLanguage("fr")
+        settings.addAlwaysLanguage("fr")
+        settings.addAlwaysLanguage("ru")
+        XCTAssertEqual(settings.alwaysLanguages, ["fr", "ru"])
+        XCTAssertEqual(settings.readLanguages, ["en"], "an always-translated language is no longer read")
+        XCTAssertTrue(settings.alwaysTranslates("ru"))
+
+        settings.addReadLanguage("fr")
+        XCTAssertEqual(settings.alwaysLanguages, ["ru"], "a read language is no longer always translated")
+        let again: TranslationSettings = TranslationSettings(store: store, targets: targets, systemLanguages: ["en"])
+        XCTAssertEqual(again.alwaysLanguages, ["ru"])
+        again.removeAlwaysLanguage("ru")
+        XCTAssertEqual(again.alwaysLanguages, [])
+    }
+
+    /// Mail in an always-translated language opens translated when its
+    /// models are on this Mac; "Show original" holds for that message, and
+    /// without the models nothing is translated or downloaded.
+    func testAlwaysTranslatedMailOpensTranslated() async throws {
+        let service: FakeMailService = service()
+        var always: [String] = ["ru"]
+        let reader: ReaderModel = ReaderModel(service: service, translationTarget: { "en" }, alwaysTranslated: { always })
+        await reader.show(FakeMailService.row(id: 1, read: true), conversation: false)
+        XCTAssertEqual(try message(reader).translation, .original, "the models are not downloaded")
+        XCTAssertEqual(try message(reader).translatable?.downloadBytes, FakeMailService.translationModelBytes)
+
+        service.installedTranslationModels = ["ru-en": 31_000_000]
+        await reader.show(FakeMailService.row(id: 1, read: true), conversation: false)
+        XCTAssertEqual(try message(reader).translation, .translated(subject: "Translated subject"))
+        XCTAssertTrue(try document(reader).hasPrefix("[ru>en]"))
+
+        await reader.showOriginal(1)
+        XCTAssertEqual(try message(reader).translation, .original)
+        await reader.show(FakeMailService.row(id: 1, read: true), conversation: false)
+        XCTAssertEqual(try message(reader).translation, .original, "Show original holds for the message")
+
+        try await reader.translate(1)
+        XCTAssertEqual(try message(reader).translation, .translated(subject: "Translated subject"))
+
+        always = []
+        await reader.show(FakeMailService.row(id: 2, read: true), conversation: false)
+        XCTAssertEqual(try message(reader).translation, .original)
+    }
+
+    /// "Always translate Russian" in the note: downloads the models when
+    /// they are missing, translates the message, lists the language, and
+    /// the note no longer offers it.
+    func testAlwaysTranslateThroughTheWindowModel() async throws {
+        let service: FakeMailService = service()
+        let model: AppModel = await QuickReplyFixtures.makeModel(service)
+        model.translation.settings.targetLanguage = "en"
+        model.translation.settings.readLanguages = ["en"]
+        model.translation.settings.alwaysLanguages = []
+        let reader: ReaderModel = model.reader
+        await reader.show(FakeMailService.row(id: 1, read: true), conversation: false)
+        XCTAssertEqual(model.translationNote(for: try message(reader))?.links.map(\.action).contains(.alwaysTranslate), true)
+
+        await model.translation(.alwaysTranslate, messageID: 1, in: reader)
+        XCTAssertEqual(model.translation.settings.alwaysLanguages, ["ru"])
+        XCTAssertEqual(model.translation.downloaded.map(\.code), ["ru"])
+        let note: TranslationNote = try XCTUnwrap(model.translationNote(for: try message(reader)))
+        XCTAssertEqual(note.state, .translated)
+        XCTAssertEqual(note.links.map(\.title), ["Show original"])
+
+        XCTAssertEqual(model.generalMenuRows(.addAlwaysLanguage).map(\.title), ["French", "German"])
+        model.toggleGeneralMenu(.addAlwaysLanguage)
+        model.chooseGeneralMenuRow(1)
+        XCTAssertEqual(model.translation.settings.alwaysLanguages, ["ru", "de"])
+        XCTAssertEqual(PopUpMenuPlacement(menu: .addAlwaysLanguage), PopUpMenuPlacement(menu: .addReadLanguage))
+
+        await model.translation(.showOriginal, messageID: 1, in: reader)
+        await model.translation(.neverTranslate, messageID: 1, in: reader)
+        XCTAssertEqual(model.translation.settings.alwaysLanguages, ["de"])
+        XCTAssertEqual(model.translation.settings.readLanguages, ["en", "ru"])
     }
 
     /// Sizes are whole megabytes, never "0 MB" for something to download.

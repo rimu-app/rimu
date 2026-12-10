@@ -70,6 +70,13 @@ public final class TranslationModel {
         }
     }
 
+    /// The languages that can still be added to the ones always
+    /// translated: every language of the catalog that is neither listed,
+    /// nor read, nor the one mail is translated into, by name.
+    public var addableAlwaysLanguages: [String] {
+        addableLanguages.filter { !settings.alwaysTranslates($0) && $0 != settings.targetLanguage }
+    }
+
     /// The languages mail can be translated into, by name (the "Translate
     /// to" menu).
     public var targetChoices: [String] {

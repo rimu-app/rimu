@@ -120,7 +120,8 @@ extension AppModel {
         notice = nil
         let tab: MailTab = MailTab(
             row: row, service: service, shownQuotes: { [general] in general.shownQuotes },
-            translationTarget: { [translation] in translation.target })
+            translationTarget: { [translation] in translation.target },
+            alwaysTranslated: { [translation] in translation.settings.alwaysLanguages })
         tabs.append(tab)
         let hit: UInt64? = list.showsConversations ? nil : row.id
         await markExpandedRead(await tab.load(row, expanding: hit, highlight: searchHighlight(for: row)), in: tab.reader)

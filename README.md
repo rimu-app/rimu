@@ -217,8 +217,9 @@ the download; the model and what was indexed stay on disk. Details in
 ## Translation and privacy
 
 Mail in a language you do not read gets a note above it that offers to
-translate it; Settings › Translation holds the language to translate into,
-the languages you read and the downloaded languages. Translation runs on
+translate it, once or always for that language; Settings › Translation
+holds the language to translate into, the languages you read, the ones
+always translated and the downloaded languages. Translation runs on
 your Mac with the Bergamot engine (the one in Firefox): no message text is
 sent anywhere. Nothing is downloaded until you press "Download and
 translate" for a language; that fetches its model, about 20 to 50 MB, from

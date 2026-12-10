@@ -62,7 +62,7 @@ public enum SettingsPane: CaseIterable, Hashable, Sendable {
 }
 
 /// A pop-up menu of a Settings pane: General's three, the signature's
-/// place in Accounts, and Translation's two.
+/// place in Accounts, and Translation's three.
 public enum GeneralMenu: Hashable, Sendable {
     /// "New mail from": the accounts.
     case newMailAccount
@@ -76,6 +76,8 @@ public enum GeneralMenu: Hashable, Sendable {
     case translateTo
     /// "Add language": the languages not yet among the ones the user reads.
     case addReadLanguage
+    /// "Add language" of "ALWAYS TRANSLATE": the languages not yet always translated.
+    case addAlwaysLanguage
 }
 
 /// A change of an account's signature choices that failed: the Danger

@@ -5,7 +5,8 @@ import SwiftUI
 /// to" with its pop-up button, "LANGUAGES I READ" over a bordered list
 /// (radius 10, 1 pt border/subtle) of the languages with "Remove" and the
 /// row "Add language" (Body, text/accent), whose menu opens over the row's
-/// lower edge (455:54428); then "DOWNLOADED" over the list of the languages
+/// lower edge (455:54428); "ALWAYS TRANSLATE" over the same kind of list
+/// (461:54597); then "DOWNLOADED" over the list of the languages
 /// whose models are on this Mac, each with its size (Caption,
 /// text/tertiary) and "Remove". Without downloaded languages that section
 /// is not shown.
@@ -31,6 +32,8 @@ struct TranslationPane: View {
             .popUpMenuAnchor(.translateTo)
             section("LANGUAGES I READ")
             readLanguages
+            section("ALWAYS TRANSLATE")
+            alwaysLanguages
             if !translation.downloaded.isEmpty {
                 section("DOWNLOADED")
                 downloaded
@@ -68,6 +71,29 @@ struct TranslationPane: View {
             if canAdd {
                 AddLanguageRow { model.toggleGeneralMenu(.addReadLanguage) }
                     .popUpMenuAnchor(.addReadLanguage)
+            }
+        }
+        .padding(1)
+        .frame(width: 616)
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Palette.borderSubtle, lineWidth: 1))
+    }
+
+    /// The languages that are always translated, each with "Remove", then
+    /// "Add language" (not shown once no language is left to add).
+    private var alwaysLanguages: some View {
+        let codes: [String] = translation.settings.alwaysLanguages
+        let canAdd: Bool = !translation.addableAlwaysLanguages.isEmpty
+        return VStack(spacing: 0) {
+            ForEach(Array(codes.enumerated()), id: \.element) { index, code in
+                TranslationLanguageRow(
+                    name: TranslationLanguage.name(of: code), size: nil, isLast: !canAdd && index == codes.count - 1
+                ) {
+                    translation.settings.removeAlwaysLanguage(code)
+                }
+            }
+            if canAdd {
+                AddLanguageRow { model.toggleGeneralMenu(.addAlwaysLanguage) }
+                    .popUpMenuAnchor(.addAlwaysLanguage)
             }
         }
         .padding(1)

@@ -27,13 +27,17 @@ public final class MailTab: Identifiable {
     ///     when it is opened (the General preference).
     ///   - translationTarget: The language mail is translated into (the
     ///     Translation preference); `nil` when this build cannot translate.
+    ///   - alwaysTranslated: The languages whose mail opens translated.
     public init(
         row: MessageRow, service: MailService, shownQuotes: @escaping @MainActor () -> ShownQuotes = { .none },
-        translationTarget: @escaping @MainActor () -> String? = { nil }
+        translationTarget: @escaping @MainActor () -> String? = { nil },
+        alwaysTranslated: @escaping @MainActor () -> [String] = { [] }
     ) {
         self.rowID = row.id
         self.threadID = row.threadId
-        self.reader = ReaderModel(service: service, shownQuotes: shownQuotes, translationTarget: translationTarget)
+        self.reader = ReaderModel(
+            service: service, shownQuotes: shownQuotes, translationTarget: translationTarget,
+            alwaysTranslated: alwaysTranslated)
     }
 
     /// The tab's title: the conversation's subject as its row gives it.
