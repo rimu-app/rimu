@@ -3,7 +3,8 @@ import SwiftUI
 
 /// The "Recipients" row (39:152): padding 8/12/8/8, a 1 pt border/subtle
 /// bottom line; the mode button, "To" with its chips, "Cc" with its chips
-/// when there are Cc recipients (or its input is open), the "+" that turns
+/// when there are Cc recipients (or its input is open), "Bcc" with its
+/// chips when there are Bcc recipients (459:54489), the "+" that turns
 /// into an address input, the "Cc" link (Callout, text/accent) while there
 /// is no Cc, and the From control at the right end of the first line. Items
 /// are 8 apart and wrap onto further lines 6 apart (`RecipientsRowLayout`).
@@ -20,7 +21,7 @@ struct QuickReplyRecipientsRow: View {
     /// The row.
     var body: some View {
         let compose: ComposeModel = quick.compose
-        let showsCc: Bool = !compose.chips(in: .cc).isEmpty || quick.addressInput == .cc
+        let showsCc: Bool = quick.showsRecipients(.cc)
         RecipientsRowLayout {
             // Raised so the menus and suggestions they open draw over the
             // items placed after them (chips wrapped onto the next line).
@@ -43,6 +44,14 @@ struct QuickReplyRecipientsRow: View {
                 chips(.cc)
                 if quick.addressInput == .cc {
                     QuickReplyAddressInput(quick: quick, field: .cc)
+                        .zIndex(1)
+                }
+            }
+            if quick.showsRecipients(.bcc) {
+                label("Bcc")
+                chips(.bcc)
+                if quick.addressInput == .bcc {
+                    QuickReplyAddressInput(quick: quick, field: .bcc)
                         .zIndex(1)
                 }
             }
@@ -114,7 +123,7 @@ struct QuickReplyRecipientsRow: View {
         .accessibilityLabel("Mode: \(quick.mode.label)")
     }
 
-    /// A field label ("To", "Cc"): Callout, text/tertiary (To turns
+    /// A field label ("To", "Cc", "Bcc"): Callout, text/tertiary (To turns
     /// status/danger while a recipient is missing).
     ///
     /// - Parameters:

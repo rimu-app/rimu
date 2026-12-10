@@ -175,6 +175,20 @@ public final class QuickReplyModel {
         modeMenu?.highlight(mode)
     }
 
+    /// Whether the recipients row shows a field's label and chips: To
+    /// always; Cc and Bcc while they have recipients or their input is open.
+    ///
+    /// - Parameter field: The field.
+    /// - Returns: `true` when the field is shown.
+    public func showsRecipients(_ field: AddressField) -> Bool {
+        switch field {
+        case .to:
+            return true
+        case .cc, .bcc:
+            return !compose.chips(in: field).isEmpty || addressInput == field
+        }
+    }
+
     /// Give the address input the keyboard (after a send without recipients).
     public func requestRecipientFocus() {
         recipientFocusRequests += 1

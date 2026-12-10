@@ -26,6 +26,8 @@ enum QuickReplySnapshotSample {
         case addingCompose = "adding-compose"
         /// A reply with five more To recipients, wrapping, and the "Cc" link.
         case ccWrap = "cc-wrap"
+        /// A reply all with two Cc recipients and one Bcc recipient.
+        case ccBcc = "cc-bcc"
         /// A reply with its From menu open.
         case fromMenu = "from-menu"
         /// A forward with text, saved and closed: the idle field shows the draft.
@@ -82,6 +84,12 @@ enum QuickReplySnapshotSample {
             for address: String in ["mira@chen.example", "anna@petrova.studio", "olga@ivanova.example", "andrew@lin.example", "a.koval@work.example"] {
                 model.activeReader.quickReply?.compose.typeAddress(address + ",", in: .to)
             }
+        case .ccBcc:
+            await model.openQuickReply(.replyAll)
+            for address: String in ["mira@chen.example", "anna@petrova.studio"] {
+                model.activeReader.quickReply?.compose.typeAddress(address + ",", in: .cc)
+            }
+            model.activeReader.quickReply?.compose.typeAddress("olga@ivanova.example,", in: .bcc)
         case .fromMenu:
             await model.openQuickReply(.reply)
             model.activeReader.quickReply?.compose.openFromMenu()

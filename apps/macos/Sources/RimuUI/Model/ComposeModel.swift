@@ -81,6 +81,15 @@ public final class ComposeModel: Identifiable {
     /// The draft being written; every change schedules an autosave.
     public internal(set) var draft: ComposeDraft {
         didSet {
+            // Recipients the draft gains later (a quick reply switched to
+            // reply all, an address typed in the box) show their rows too;
+            // a shown row stays when its last recipient is removed.
+            if !draft.cc.isEmpty {
+                showsCc = true
+            }
+            if !draft.bcc.isEmpty {
+                showsBcc = true
+            }
             if draft != oldValue {
                 draftDidChange()
             }
@@ -119,9 +128,11 @@ public final class ComposeModel: Identifiable {
     public private(set) var formatRequest: MarkdownFormatRequest?
     /// Whether Zen mode is on: only the draft text, chrome hidden.
     public private(set) var isZen: Bool = false
-    /// Whether the Cc row is shown.
+    /// Whether the Cc row is shown: from the moment the draft has Cc
+    /// recipients or the row was revealed.
     public private(set) var showsCc: Bool
-    /// Whether the Bcc row is shown.
+    /// Whether the Bcc row is shown: from the moment the draft has Bcc
+    /// recipients or the row was revealed.
     public private(set) var showsBcc: Bool
     /// Display names of addresses picked from suggestions, by lowercased address.
     public private(set) var knownNames: [String: String] = [:]

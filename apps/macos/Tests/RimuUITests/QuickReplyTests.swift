@@ -235,6 +235,40 @@ final class QuickReplyTests: XCTestCase {
         XCTAssertEqual(compose.draft.markdown, "Hi\n\n-- \nGleb, Work\n\n> quoted 1")
     }
 
+    /// A reply switched to reply all in the box has Cc recipients the
+    /// compose model did not start with: the compose window shows its Cc row.
+    func testFullEditorShowsCcGainedInTheBox() async throws {
+        let model: AppModel = await makeModel(makeService())
+        await model.perform(.reply)
+        let quick: QuickReplyModel = try openBox(model)
+        XCTAssertFalse(quick.compose.showsCc, "a reply to one person has no Cc row")
+        await model.setQuickReplyMode(.replyAll)
+        XCTAssertEqual(quick.compose.chips(in: .cc).map(\.label), ["carl@example.com"])
+
+        XCTAssertTrue(model.handleQuickReplyKey(.fullEditor))
+
+        XCTAssertTrue(quick.compose.showsCc)
+        XCTAssertFalse(quick.compose.showsBcc, "no Bcc recipients, no Bcc row")
+    }
+
+    /// Recipients added to Cc or Bcc after the draft was opened show their
+    /// rows, and a row stays once its last recipient is removed.
+    func testCcAndBccRowsFollowTheirRecipients() async throws {
+        let model: AppModel = await makeModel(makeService())
+        await model.perform(.reply)
+        let compose: ComposeModel = try openBox(model).compose
+
+        compose.typeAddress("dora@example.com,", in: .cc)
+        XCTAssertTrue(compose.showsCc)
+        XCTAssertFalse(compose.showsBcc)
+        compose.typeAddress("erin@example.com,", in: .bcc)
+        XCTAssertTrue(compose.showsBcc)
+
+        compose.removeChip(at: 0, in: .bcc)
+        XCTAssertTrue(compose.chips(in: .bcc).isEmpty)
+        XCTAssertTrue(compose.showsBcc, "the row does not vanish under the cursor")
+    }
+
     /// Esc closes the box and saves the text as a draft of the conversation;
     /// the idle row shows its first line, and opening restores exactly the
     /// user's part (also after the conversation was opened again).

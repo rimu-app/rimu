@@ -38,6 +38,24 @@ final class QuickReplyRecipientsTests: XCTestCase {
         XCTAssertEqual(quick.addressInput, .to, "the input stays ready")
     }
 
+    /// The row always shows To; Cc and Bcc show while they have recipients
+    /// or their input is open, for every address field.
+    func testCcAndBccShowWhileTheyHaveRecipients() async throws {
+        let (_, quick) = try await openReply(QuickReplyFixtures.makeService())
+        XCTAssertEqual(AddressField.allCases.filter(quick.showsRecipients), [.to])
+
+        quick.compose.typeAddress("erin@example.com,", in: .bcc)
+        XCTAssertEqual(AddressField.allCases.filter(quick.showsRecipients), [.to, .bcc])
+        quick.compose.typeAddress("dora@example.com,", in: .cc)
+        XCTAssertEqual(AddressField.allCases.filter(quick.showsRecipients), [.to, .cc, .bcc])
+
+        quick.compose.removeChip(at: 0, in: .bcc)
+        quick.compose.removeChip(at: 0, in: .cc)
+        XCTAssertEqual(AddressField.allCases.filter(quick.showsRecipients), [.to])
+        quick.openAddressInput(.cc)
+        XCTAssertEqual(AddressField.allCases.filter(quick.showsRecipients), [.to, .cc])
+    }
+
     /// A comma after a valid address makes a chip; after an invalid one it is dropped.
     func testCommaFinishesAValidAddress() async throws {
         let (_, quick) = try await openReply(QuickReplyFixtures.makeService())

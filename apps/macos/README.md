@@ -736,7 +736,7 @@ keys, so its message window is photographed with the other windows.
 into a Figma "Quick reply · states" state after the keys: `no-recipients`,
 `save-failed`, `discard`, `mode-menu`, `markers`, `markers-compose`,
 `adding` (types `RIMU_SNAPSHOT_TYPED`, default `sa`), `adding-compose`
-(the same in a new compose window's To), `cc-wrap`,
+(the same in a new compose window's To), `cc-wrap`, `cc-bcc`,
 `from-menu`, `saved-forward` or `attachments` (use a data copy: drafts are
 saved).
 `RIMU_SNAPSHOT_OUTGOING=undo` (or `sending`, `waiting`, `failed`,
@@ -1358,7 +1358,7 @@ the newest; the mode button, whose menu (200 wide, under the button) lists
 Reply, Reply all and Forward with their keycaps, the current one selected
 (Up/Down, Return or a click, Esc or a click away closes; changing the mode
 takes the core's recipients and subject for that mode); then To and Cc chips
-(x removes) and the From control at the right end of the first line; chips
+(x removes), Bcc chips after a "Bcc" label when the draft has Bcc recipients, and the From control at the right end of the first line; chips
 wrap onto further lines. "+" turns into an address input with the people
 suggestions under it (up to six, the first selected); Return, Tab or a comma
 make the selected suggestion or a valid typed address a chip (an invalid
@@ -1554,7 +1554,8 @@ drag (4 pt) and shows the file type's icon under the pointer.
 
 The compose window follows the Figma "Compose" frame: a 52 pt title bar with
 the subject, From/To/Subject rows (Cc and
-Bcc appear from the To row's toggles), recipient chips, the Markdown source
+Bcc appear from the To row's toggles, and are shown whenever the draft has
+Cc or Bcc recipients, also ones it gained in the quick reply), recipient chips, the Markdown source
 (JetBrains Mono 12.5 on a 20 pt line), and a bottom bar with the attach,
 image, Markdown and Discard draft (trash) icons, then "Preview ⌘ P",
 "Zen ⌘ ." and "Send ⌘ Enter". Preview is a toggle, off in a new window: on,
