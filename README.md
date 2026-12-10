@@ -25,6 +25,8 @@ in the core during sync and are set up in the app's Settings (see
 | `rimu-embed` | Embedding model, its pinned download, and vector store | working |
 | `rimu-search` | Tantivy index, query language, hybrid ranking | working |
 | `rimu-render` | HTML sanitizer, content policy, Markdown to HTML | working |
+| `rimu-translate` | Translation on the device: the pinned model catalog, model downloads, language detection | working |
+| `rimu-bergamot` | The Bergamot translation engine behind a small C interface, built only with the `engine` feature | working |
 | `rimu-sync` | IMAP sync, IDLE push for the inbox, replay of queued actions (flags, moves, Gmail labels), creating folders, SMTP sending from the outbox, Google sign-in (OAuth) | started |
 | `rimu-logo` | Sender avatars: company logos from BIMI DNS records and favicons, cached in the store | working |
 | `rimu-net` | The one-hop HTTPS GET with destination checks used by `rimu-logo` and `rimu-trackers`, and the streamed one that downloads the search model | working |
@@ -44,6 +46,15 @@ cargo test --workspace
 
 ```bash
 cargo clippy --workspace --all-targets -- -D warnings
+```
+
+The translation engine is not part of a plain `cargo build` or `cargo test`:
+it is built only with the `engine` feature (`apps/macos/build-core.sh` turns
+it on), which needs `cmake` and the engine's sources. Those are git
+submodules under `crates/rimu-bergamot/vendor`; get them once with
+
+```bash
+git submodule update --init --filter=blob:none
 ```
 
 The first build downloads ONNX Runtime for `rimu-embed`. The embedding model
@@ -202,6 +213,20 @@ user agent and nothing about you or your mail. The model then runs on your
 Mac: no message text is sent anywhere. Turning it off stops indexing and
 the download; the model and what was indexed stay on disk. Details in
 [architecture](docs/architecture.md#search-model).
+
+## Translation and privacy
+
+Mail in a language you do not read gets a note above it that offers to
+translate it; Settings › Translation holds the language to translate into,
+the languages you read and the downloaded languages. Translation runs on
+your Mac with the Bergamot engine (the one in Firefox): no message text is
+sent anywhere. Nothing is downloaded until you press "Download and
+translate" for a language; that fetches its model, about 20 to 50 MB, from
+Rimu's mirror of Mozilla's models (release files of
+`github.com/rimu-app/translation-models`), each file checked against a
+pinned SHA-256. The requests carry a generic user agent and
+nothing about you or your mail. Translations are kept in memory only.
+Details in [architecture](docs/architecture.md#translation).
 
 ## Themes
 

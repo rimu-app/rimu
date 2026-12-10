@@ -1,9 +1,11 @@
 import SwiftUI
 
-/// Shows the open pop-up menu of a Settings pane over the pane: the menu
-/// hangs under its row, right edges aligned (Figma 243:32560, 243:32604,
-/// 356:43685); a click outside closes it, and while it is open the arrows,
-/// Return and Esc go to it. Rows mark themselves with `popUpMenuAnchor(_:)`.
+/// Shows the open pop-up menu of a Settings pane over the pane, placed by
+/// `PopUpMenuPlacement`: under its row, right edges aligned (Figma
+/// 243:32560, 243:32604, 356:43685), or for "Add language" left-aligned
+/// over the row's lower edge (455:54428); a click outside closes it, and
+/// while it is open the arrows, Return and Esc go to it. Rows mark
+/// themselves with `popUpMenuAnchor(_:)`.
 struct PopUpMenuHost: ViewModifier {
     /// The window model (the open menu, its rows, the choice).
     let model: AppModel
@@ -19,7 +21,7 @@ struct PopUpMenuHost: ViewModifier {
             .overlayPreferenceValue(GeneralRowBounds.self) { bounds in
                 GeometryReader { proxy in
                     if let state = model.settings.generalMenu, let anchor = bounds[state.menu] {
-                        menuLayer(state, row: proxy[anchor])
+                        menuLayer(state, row: proxy[anchor], paneHeight: proxy.size.height)
                     }
                 }
             }
@@ -37,23 +39,27 @@ struct PopUpMenuHost: ViewModifier {
             }
     }
 
-    /// The click-outside area and the open menu under its row.
+    /// The click-outside area and the open menu at its row.
     ///
     /// - Parameters:
     ///   - state: The open menu.
     ///   - row: Its row's frame in the pane.
+    ///   - paneHeight: The pane's height, for a menu that does not fit below its row.
     /// - Returns: The layer.
-    private func menuLayer(_ state: GeneralMenuState, row: CGRect) -> some View {
-        ZStack(alignment: .topLeading) {
+    private func menuLayer(_ state: GeneralMenuState, row: CGRect, paneHeight: CGFloat) -> some View {
+        let rows: [GeneralMenuRow] = model.generalMenuRows(state.menu)
+        let placement: PopUpMenuPlacement = PopUpMenuPlacement(menu: state.menu)
+        let origin: CGPoint = placement.origin(row: row, rowCount: rows.count, paneHeight: paneHeight)
+        return ZStack(alignment: .topLeading) {
             Color.clear
                 .contentShape(Rectangle())
                 .onTapGesture { model.settings.closeGeneralMenu() }
             PopUpMenu(
-                rows: model.generalMenuRows(state.menu), highlighted: state.highlighted,
+                rows: rows, highlighted: state.highlighted, maxVisibleRows: placement.maxVisibleRows, peek: placement.peek,
                 onHover: { model.settings.highlightGeneralMenuRow($0) },
                 onChoose: { model.chooseGeneralMenuRow($0) }
             )
-            .offset(x: row.maxX - PopUpMenu.width, y: row.maxY)
+            .offset(x: origin.x, y: origin.y)
         }
     }
 
@@ -106,5 +112,62 @@ struct GeneralRowBounds: PreferenceKey {
     ///   - nextValue: More rows.
     static func reduce(value: inout [GeneralMenu: Anchor<CGRect>], nextValue: () -> [GeneralMenu: Anchor<CGRect>]) {
         value.merge(nextValue()) { _, new in new }
+    }
+}
+
+/// Where a Settings pop-up menu sits relative to its row, and how many rows
+/// it shows before it scrolls.
+struct PopUpMenuPlacement: Equatable {
+    /// How far the menu's left edge is from the row's left edge; `nil`
+    /// aligns the right edges.
+    let leadingInset: CGFloat?
+    /// How far the menu's top overlaps the row's bottom edge.
+    let overlap: CGFloat
+    /// The most rows shown at once; more scroll. `nil` shows every row.
+    let maxVisibleRows: Int?
+    /// How much of the next row shows while the menu scrolls.
+    let peek: CGFloat
+
+    /// The placement of a menu.
+    ///
+    /// - Parameter menu: Which menu.
+    init(menu: GeneralMenu) {
+        switch menu {
+        case .newMailAccount, .undoSend, .quotedMessages, .signaturePosition:
+            self.leadingInset = nil
+            self.overlap = 0
+            self.maxVisibleRows = nil
+            self.peek = 0
+        case .translateTo:
+            self.leadingInset = nil
+            self.overlap = 0
+            self.maxVisibleRows = 8
+            self.peek = 0
+        case .addReadLanguage:
+            // Figma 455:54428: 8 in from the list's left edge (7 from the
+            // row inside its border), its top 4 above the row's bottom,
+            // 246 high: eight rows and 12 pt of the ninth.
+            self.leadingInset = 7
+            self.overlap = 4
+            self.maxVisibleRows = 8
+            self.peek = 12
+        }
+    }
+
+    /// The menu's top-left corner in the pane.
+    ///
+    /// - Parameters:
+    ///   - row: The row's frame in the pane.
+    ///   - rowCount: How many rows the menu has.
+    ///   - paneHeight: The pane's height.
+    /// - Returns: Under the row; above it when the menu would run past the
+    ///   pane's bottom and fits above.
+    func origin(row: CGRect, rowCount: Int, paneHeight: CGFloat) -> CGPoint {
+        let height: CGFloat = PopUpMenu.height(rowCount: rowCount, maxVisibleRows: maxVisibleRows, peek: peek)
+        let x: CGFloat = leadingInset.map { row.minX + $0 } ?? row.maxX - PopUpMenu.width
+        let below: CGFloat = row.maxY - overlap
+        let above: CGFloat = row.minY + overlap - height
+        let y: CGFloat = below + height > paneHeight && above >= 0 ? above : below
+        return CGPoint(x: x, y: y)
     }
 }

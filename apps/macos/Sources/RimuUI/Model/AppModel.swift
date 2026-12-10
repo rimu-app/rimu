@@ -94,6 +94,8 @@ public final class AppModel {
     @ObservationIgnored public let spotlight: SpotlightCoordinator
     /// The senders whose remote content always loads (Settings › Remote content).
     public let remoteSenders: RemoteSendersModel
+    /// Translation: the preferences, the model downloads and the downloaded languages.
+    public let translation: TranslationModel
     /// The mail rules (Settings › Rules) and the open rule editor.
     public let rules: RulesModel
     /// The saved searches in the sidebar and the name being typed for one.
@@ -287,7 +289,10 @@ public final class AppModel {
             service: service, expansion: AccountExpansionStore(preferences: environment.preferences),
             folders: SidebarFolderStore(preferences: environment.preferences))
         self.list = MessageListModel(service: service, pageSize: pageSize)
-        self.reader = ReaderModel(service: service, shownQuotes: { general.shownQuotes })
+        let translation: TranslationModel = TranslationModel(service: service, preferences: environment.preferences)
+        self.translation = translation
+        self.reader = ReaderModel(
+            service: service, shownQuotes: { general.shownQuotes }, translationTarget: { translation.target })
         self.tabs = TabsModel()
         self.messageWindows = MessageWindowCenter()
         self.undo = undo

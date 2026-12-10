@@ -1,0 +1,20 @@
+[package]
+name = "rimu-bergamot"
+description = "The Bergamot translation engine (Mozilla's Marian-based C++ engine behind Firefox Translations), built from pinned source and wrapped for Rimu"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+build = "build.rs"
+links = "rimu_bergamot"
+
+[features]
+# Fetch, patch and compile the C++ engine and link it in. Without this the
+# crate compiles to a stub whose `Engine::shared` reports that the engine is
+# not built, so the rest of the workspace builds without cmake or a network.
+engine = []
+
+[dependencies]
+thiserror.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

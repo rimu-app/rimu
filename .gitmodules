@@ -1,0 +1,21 @@
+[submodule "crates/rimu-bergamot/vendor/translations"]
+	path = crates/rimu-bergamot/vendor/translations
+	url = https://github.com/mozilla/translations.git
+[submodule "crates/rimu-bergamot/vendor/ssplit-cpp"]
+	path = crates/rimu-bergamot/vendor/ssplit-cpp
+	url = https://github.com/browsermt/ssplit-cpp
+[submodule "crates/rimu-bergamot/vendor/sentencepiece"]
+	path = crates/rimu-bergamot/vendor/sentencepiece
+	url = https://github.com/browsermt/sentencepiece
+[submodule "crates/rimu-bergamot/vendor/intgemm"]
+	path = crates/rimu-bergamot/vendor/intgemm
+	url = https://github.com/kpu/intgemm
+[submodule "crates/rimu-bergamot/vendor/ruy"]
+	path = crates/rimu-bergamot/vendor/ruy
+	url = https://github.com/google/ruy
+[submodule "crates/rimu-bergamot/vendor/cpuinfo"]
+	path = crates/rimu-bergamot/vendor/cpuinfo
+	url = https://github.com/pytorch/cpuinfo
+[submodule "crates/rimu-bergamot/vendor/simd_utils"]
+	path = crates/rimu-bergamot/vendor/simd_utils
+	url = https://github.com/browsermt/simd_utils.git

@@ -1,0 +1,42 @@
+diff --git a/inference/marian-fork/CMakeLists.txt b/inference/marian-fork/CMakeLists.txt
+index e22af91..b51f83b 100644
+--- a/inference/marian-fork/CMakeLists.txt
++++ b/inference/marian-fork/CMakeLists.txt
+@@ -322,7 +322,7 @@ else(MSVC)
+   set(DISABLE_GLOBALLY "-Wno-unused-result ${CLANG_IGNORE_UNKNOWN_CUDA} ${CLANG_IGNORE_UNUSED_VALUES} ${CLANG_IGNORE_CONSTEXPR_CONVERSION} ${ARM_WARNINGS}") # This needs to appear here as well to appease clang11+ on linux
+ 
+   # These are used in src/CMakeLists.txt on a per-target basis
+-  list(APPEND ALL_WARNINGS -Wall; -Werror; -Wextra; -Wno-unused-result; -Wno-deprecated;
++  list(APPEND ALL_WARNINGS -Wall; -Wextra; -Wno-unused-result; -Wno-deprecated;
+     -Wno-pragmas; -Wno-unused-parameter; -Wno-unused-function;
+     -Wno-unused-value; -Wno-unknown-pragmas; -Wno-sign-compare;
+     -Wno-missing-field-initializers; -Wno-use-after-free; -Wno-restrict; ${CLANG_IGNORE_UNUSED_PRIVATE_FIELD})
+diff --git a/inference/marian-fork/src/3rd_party/zlib/zutil.h b/inference/marian-fork/src/3rd_party/zlib/zutil.h
+index b079ea6..5bc18d3 100644
+--- a/inference/marian-fork/src/3rd_party/zlib/zutil.h
++++ b/inference/marian-fork/src/3rd_party/zlib/zutil.h
+@@ -135,10 +135,6 @@ extern z_const char * const z_errmsg[10]; /* indexed by 2-zlib_error */
+ #  ifndef Z_SOLO
+ #    if defined(__MWERKS__) && __dest_os != __be_os && __dest_os != __win32_os
+ #      include <unix.h> /* for fdopen */
+-#    else
+-#      ifndef fdopen
+-#        define fdopen(fd,mode) NULL /* No fdopen() */
+-#      endif
+ #    endif
+ #  endif
+ #endif
+diff --git a/inference/src/translator/CMakeLists.txt b/inference/src/translator/CMakeLists.txt
+index df8d814..0c029d6 100644
+--- a/inference/src/translator/CMakeLists.txt
++++ b/inference/src/translator/CMakeLists.txt
+@@ -48,3 +48,9 @@ endif()
+ target_include_directories(bergamot-translator-source
+     PUBLIC ${PROJECT_SOURCE_DIR}
+            ${PROJECT_SOURCE_DIR}/src)
++
++# Rimu: marian-fork sets these per directory, so they do not reach this target.
++if(${CMAKE_SYSTEM_PROCESSOR} MATCHES "arm|aarch64")
++  target_compile_definitions(bergamot-translator-source PUBLIC ARM FMA SSE)
++  target_compile_options(bergamot-translator-source PUBLIC -flax-vector-conversions -fno-strict-aliasing)
++endif()

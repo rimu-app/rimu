@@ -56,6 +56,16 @@ extension AppModel {
             return SignatureText.positions.map { position in
                 GeneralMenuRow(title: SignatureText.title(of: position), dotIndex: nil, isCurrent: position == current)
             }
+        case .translateTo:
+            return translation.targetChoices.map { code in
+                GeneralMenuRow(
+                    title: TranslationLanguage.name(of: code), dotIndex: nil,
+                    isCurrent: code == translation.settings.targetLanguage)
+            }
+        case .addReadLanguage:
+            return translation.addableLanguages.map { code in
+                GeneralMenuRow(title: TranslationLanguage.name(of: code), dotIndex: nil, isCurrent: false)
+            }
         }
     }
 
@@ -117,6 +127,16 @@ extension AppModel {
             if SignatureText.positions.indices.contains(index) {
                 let position: SignaturePosition = SignatureText.positions[index]
                 Task { await changeSignatureChoices(of: accountID) { $0.position = position } }
+            }
+        case .translateTo:
+            let choices: [String] = translation.targetChoices
+            if choices.indices.contains(index) {
+                translation.settings.targetLanguage = choices[index]
+            }
+        case .addReadLanguage:
+            let choices: [String] = translation.addableLanguages
+            if choices.indices.contains(index) {
+                translation.settings.addReadLanguage(choices[index])
             }
         }
         settings.closeGeneralMenu()

@@ -105,6 +105,8 @@ public struct SettingsView: View {
             NotificationsPane(model: model, settings: model.notificationSettings)
         case .remoteContent:
             RemoteContentPane(model: model, senders: model.remoteSenders)
+        case .translation:
+            TranslationPane(model: model, translation: model.translation)
         }
     }
 }

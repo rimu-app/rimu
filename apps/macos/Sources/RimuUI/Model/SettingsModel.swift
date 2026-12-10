@@ -18,6 +18,9 @@ public enum SettingsPane: CaseIterable, Hashable, Sendable {
     case notifications
     /// Remote content: the senders whose remote content always loads.
     case remoteContent
+    /// Translation: the language mail is translated into, the languages
+    /// the user reads and the downloaded languages.
+    case translation
 
     /// The sidebar label and pane title.
     public var title: String {
@@ -29,6 +32,7 @@ public enum SettingsPane: CaseIterable, Hashable, Sendable {
         case .appearance: return "Appearance"
         case .notifications: return "Notifications"
         case .remoteContent: return "Remote content"
+        case .translation: return "Translation"
         }
     }
 
@@ -42,6 +46,7 @@ public enum SettingsPane: CaseIterable, Hashable, Sendable {
         case .appearance: return .sun
         case .notifications: return .bell
         case .remoteContent: return .shield
+        case .translation: return .globe
         }
     }
 
@@ -56,8 +61,8 @@ public enum SettingsPane: CaseIterable, Hashable, Sendable {
     }
 }
 
-/// A pop-up menu of a Settings pane: General's three, and the signature's
-/// place in Accounts.
+/// A pop-up menu of a Settings pane: General's three, the signature's
+/// place in Accounts, and Translation's two.
 public enum GeneralMenu: Hashable, Sendable {
     /// "New mail from": the accounts.
     case newMailAccount
@@ -67,6 +72,10 @@ public enum GeneralMenu: Hashable, Sendable {
     case quotedMessages
     /// "In replies and forwards": where an account's signature goes.
     case signaturePosition(accountID: Int64)
+    /// "Translate to": the languages mail can be translated into.
+    case translateTo
+    /// "Add language": the languages not yet among the ones the user reads.
+    case addReadLanguage
 }
 
 /// A change of an account's signature choices that failed: the Danger

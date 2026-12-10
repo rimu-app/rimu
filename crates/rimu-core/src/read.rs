@@ -6,8 +6,8 @@ use rimu_mime::{
 use rimu_model::{Address, DocId, ParsedAttachment};
 use rimu_render::markdown_preview;
 use rimu_render::{
-    render_html_marked, render_plain_text_marked, BlockedTracker, ColorSupport, ContentPolicy, MatchFinder, Quotes,
-    RemoteContent,
+    render_html_translated, render_plain_text_marked, translate_plain_text, BlockedTracker, ColorSupport,
+    ContentPolicy, FragmentTranslator, MatchFinder, Quotes, RemoteContent,
 };
 use rimu_search::Highlighter;
 use rimu_store::{MailboxId, MailboxRole};
@@ -15,6 +15,15 @@ use rimu_store::{MailboxId, MailboxRole};
 use crate::error::{CoreError, Result};
 use crate::sender_trust::sender_verified;
 use crate::Core;
+
+/// The words of a message, for telling its language.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MessageText {
+    /// The subject line.
+    pub subject: String,
+    /// The body as text.
+    pub body: String,
+}
 
 /// A message body ready for the web view.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -305,6 +314,51 @@ impl Core {
     /// the document's base style draws as a background. Returns the document
     /// and what was found.
     pub fn render_message_marked(&self, doc_id: DocId, load_once: bool, terms: &[String]) -> Result<RenderedMessage> {
+        self.render_message_with(doc_id, load_once, terms, None)
+    }
+
+    /// [`Core::render_message_marked`] with the body's text translated.
+    ///
+    /// Inputs: as [`Core::render_message_marked`], plus the translator: it
+    /// is given the body's text as fragments (a paragraph each, with the
+    /// inline tags inside it for HTML mail, escaped text for plain mail)
+    /// and returns their translations in order. Everything else is as in
+    /// an untranslated render: the markup, links and images stay, remote
+    /// content and trackers are blocked the same way, quoted earlier
+    /// messages are folded and matched words are marked, both in the
+    /// translated text. A fragment whose translation changes its markup is
+    /// shown untranslated. Returns the document and what was found.
+    pub fn render_message_translated(
+        &self,
+        doc_id: DocId,
+        load_once: bool,
+        terms: &[String],
+        translate: &FragmentTranslator<'_>,
+    ) -> Result<RenderedMessage> {
+        self.render_message_with(doc_id, load_once, terms, Some(translate))
+    }
+
+    /// The text of a message that says what language it is written in.
+    ///
+    /// Input: the message. Returns its subject and the text of its body
+    /// (HTML mail as extracted text), or [`CoreError::NotAMessage`] when
+    /// the stored bytes are not a message.
+    pub fn message_text(&self, doc_id: DocId) -> Result<MessageText> {
+        let raw = self.store().raw_message(doc_id)?;
+        let parsed = parse_message(&raw, &no_extract).ok_or(CoreError::NotAMessage)?;
+        Ok(MessageText { subject: parsed.subject, body: parsed.body_text })
+    }
+
+    /// Renders a message, translated when a translator is given; the body
+    /// of [`Core::render_message_marked`] and
+    /// [`Core::render_message_translated`].
+    fn render_message_with(
+        &self,
+        doc_id: DocId,
+        load_once: bool,
+        terms: &[String],
+        translate: Option<&FragmentTranslator<'_>>,
+    ) -> Result<RenderedMessage> {
         let highlighter = Highlighter::from_term_list(terms);
         let find = |text: &str| highlighter.ranges(text);
         let matches: Option<&MatchFinder<'_>> = if highlighter.is_empty() { None } else { Some(&find) };
@@ -326,8 +380,8 @@ impl Core {
                     RemoteState::LoadedOnce | RemoteState::AlwaysForSender => RemoteContent::Allow,
                 };
                 let (trackers, _) = self.tracker_lists().current();
-                let rendered =
-                    render_html_marked(&html, &ContentPolicy { remote_content, trackers: &trackers, quotes }, matches);
+                let policy = ContentPolicy { remote_content, trackers: &trackers, quotes };
+                let rendered = render_html_translated(&html, &policy, matches, translate);
                 Ok(RenderedMessage {
                     document: rendered.document,
                     has_remote_content: rendered.has_remote_content,
@@ -345,7 +399,12 @@ impl Core {
                 })
             }
             DisplayBody::Text(text) => Ok(RenderedMessage {
-                document: render_plain_text_marked(&text, matches, quotes),
+                document: match translate {
+                    Some(translate) => {
+                        render_plain_text_marked(&translate_plain_text(&text, translate), matches, quotes)
+                    }
+                    None => render_plain_text_marked(&text, matches, quotes),
+                },
                 has_remote_content: false,
                 remote_images: 0,
                 trackers: 0,

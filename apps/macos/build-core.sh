@@ -7,12 +7,16 @@ here="$(cd "$(dirname "$0")" && pwd)"
 root="$(cd "$here/../.." && pwd)"
 cd "$root"
 
-cargo build --release -p rimu-ffi
+# The "engine" feature compiles the translation engine in. Its C++ sources
+# are git submodules (crates/rimu-bergamot/vendor), so get them first:
+#   git submodule update --init --filter=blob:none
+# The first build takes several minutes; it needs git and cmake.
+cargo build --release -p rimu-ffi --features engine
 
 generated="$here/Generated"
 rm -rf "$generated"
 mkdir -p "$generated"
-cargo run --release -p rimu-ffi --bin uniffi-bindgen -- generate \
+cargo run --release -p rimu-ffi --features engine --bin uniffi-bindgen -- generate \
     --library "$root/target/release/librimu_ffi.dylib" \
     --language swift \
     --out-dir "$generated"

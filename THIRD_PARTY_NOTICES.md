@@ -19,3 +19,31 @@ list (`DEFAULT_OPEN_TRACKERS` in `chrome/tracker-data.js`) of Trocker,
   `scripts/trackers/seed_from_trocker.py`; only open trackers (images) are
   kept; Trocker's vendor codes are replaced by display names chosen for
   Rimu; match patterns are reduced to a host suffix plus a path prefix.
+
+## Bergamot translation engine
+
+With the cargo feature `engine` (the macOS app is built with it), Rimu
+links the Bergamot translator: the `inference` directory of
+<https://github.com/mozilla/translations>, commit
+`69c16b73f5e907466799d79e14b8df2241479c41`. Its source and the libraries
+below are not copied into this repository: they are git submodules under
+`crates/rimu-bergamot/vendor`, each pinned to one commit.
+
+- Copyright: the Mozilla Foundation and the Bergamot project contributors.
+- Licence: Mozilla Public License 2.0. A copy is in
+  [`LICENSES/MPL-2.0.txt`](LICENSES/MPL-2.0.txt), also at
+  <https://www.mozilla.org/MPL/2.0/>.
+- Changes: the two patches in `crates/rimu-bergamot/patches/`, applied to
+  a copy at build time; the files they change stay under their licences.
+- Built in with it, each under its own licence: Marian (MIT),
+  SentencePiece (Apache-2.0, with its bundled protobuf-lite, BSD-3-Clause),
+  ssplit-cpp (Apache-2.0), intgemm (MIT), ruy (Apache-2.0), cpuinfo
+  (BSD-2-Clause), simd_utils (BSD-2-Clause), PCRE2 (BSD-3-Clause), and
+  the small libraries Marian carries in `src/3rd_party` (MIT or BSD).
+
+## Translation models
+
+The translation models are not bundled. The app downloads the ones the user
+asks for from <https://github.com/rimu-app/translation-models>, an
+unchanged copy of Mozilla's Firefox Translations models, which are under
+the Mozilla Public License 2.0.

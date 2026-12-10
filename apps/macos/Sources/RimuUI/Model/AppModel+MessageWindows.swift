@@ -48,7 +48,9 @@ extension AppModel {
             return
         }
         notice = nil
-        let window: MailTab = MailTab(row: row, service: service, shownQuotes: { [general] in general.shownQuotes })
+        let window: MailTab = MailTab(
+            row: row, service: service, shownQuotes: { [general] in general.shownQuotes },
+            translationTarget: { [translation] in translation.target })
         messageWindows.open(window)
         let hit: UInt64? = list.showsConversations ? nil : row.id
         await markExpandedRead(await window.load(row, expanding: hit, highlight: searchHighlight(for: row)), in: window.reader)

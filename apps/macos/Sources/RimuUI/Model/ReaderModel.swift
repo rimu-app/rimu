@@ -24,9 +24,34 @@ public struct ThreadMessage: Equatable, Identifiable, Sendable {
     public var body: BodyState
     /// Its header details, once loaded.
     public var details: MessageDetailsInfo?
+    /// What can be translated of it, once its body was rendered; `nil` when
+    /// nothing can (its language is unknown, is the language mail is
+    /// translated into, or has no models).
+    public var translatable: TranslatableMessage?
+    /// Whether it is shown translated.
+    public var translation: TranslationPhase = .original
 
     /// The message id.
     public var id: UInt64 { message.id }
+}
+
+/// A message that can be translated: its language and what that needs.
+public struct TranslatableMessage: Equatable, Sendable {
+    /// The language it is written in, as the core's code.
+    public let language: String
+    /// Bytes of models to download before it can be translated; 0 when
+    /// they are on this Mac.
+    public let downloadBytes: UInt64
+}
+
+/// Whether a message is shown translated.
+public enum TranslationPhase: Equatable, Sendable {
+    /// As it was written.
+    case original
+    /// Being translated; the original is shown meanwhile.
+    case translating
+    /// Translated, with its translated subject.
+    case translated(subject: String)
 }
 
 /// An end of a thread, for the jumps `Shift+P` and `Shift+N`.
@@ -99,6 +124,8 @@ public final class ReaderModel {
     public private(set) var foldedIDs: [UInt64] = []
     /// Messages the user loaded remote content for once ("Load once"), this session only.
     public private(set) var remoteAllowed: Set<UInt64> = []
+    /// Messages shown translated ("Translate"), this session only.
+    public private(set) var translatedIDs: Set<UInt64> = []
     /// The words of the search the conversation was opened from: marked in
     /// its bodies and picked out in its subject, senders, previews and
     /// attachment names. `nil` when it was not opened from a search, was
@@ -129,6 +156,8 @@ public final class ReaderModel {
     @ObservationIgnored private let service: MailService
     /// How many levels of quoted messages a mail shows when it is opened.
     @ObservationIgnored private let shownQuotes: @MainActor () -> ShownQuotes
+    /// The language mail is translated into; `nil` when this build cannot translate.
+    @ObservationIgnored private let translationTarget: @MainActor () -> String?
 
     /// Create a model.
     ///
@@ -136,9 +165,16 @@ public final class ReaderModel {
     ///   - service: The mail core.
     ///   - shownQuotes: How many levels of quoted messages a mail shows
     ///     when it is opened (the General preference); read at each render.
-    public init(service: MailService, shownQuotes: @escaping @MainActor () -> ShownQuotes = { .none }) {
+    ///   - translationTarget: The language mail is translated into (the
+    ///     Translation preference), `nil` when this build cannot translate;
+    ///     read at each render.
+    public init(
+        service: MailService, shownQuotes: @escaping @MainActor () -> ShownQuotes = { .none },
+        translationTarget: @escaping @MainActor () -> String? = { nil }
+    ) {
         self.service = service
         self.shownQuotes = shownQuotes
+        self.translationTarget = translationTarget
     }
 
     /// Loads inline images for the web view's `rimu-cid:` handler, off the main thread.
@@ -655,36 +691,153 @@ public final class ReaderModel {
     ///   - id: The message.
     ///   - withDetails: Whether to load the header details too.
     private func render(_ id: UInt64, withDetails: Bool) async {
+        let shownRow: UInt64? = state.row?.id
+        update(id) { $0.body = .loading }
+        do {
+            let result: RenderResult = try await rendered(id, withDetails: withDetails)
+            guard state.row?.id == result.shownRow else {
+                return
+            }
+            publish(result, for: id, withDetails: withDetails)
+        } catch {
+            guard state.row?.id == shownRow else {
+                return
+            }
+            // A translation that cannot be made must not hide the message:
+            // show the original instead.
+            if translatedIDs.remove(id) != nil {
+                await render(id, withDetails: withDetails)
+                return
+            }
+            update(id) { $0.body = .failed(ErrorText.describe(error)) }
+        }
+    }
+
+    /// What one render produced.
+    private struct RenderResult: Sendable {
+        /// The row that was shown when the render started.
+        let shownRow: UInt64?
+        /// The document.
+        let body: RenderedBody
+        /// The header details, when asked for.
+        let details: MessageDetailsInfo?
+        /// The translated subject, for a translated render.
+        let subject: String?
+        /// What can be translated of the message.
+        let translatable: TranslatableMessage?
+    }
+
+    /// Render a message off the main thread: translated when it is one of
+    /// `translatedIDs`, with the search's words marked, the wanted quote
+    /// levels open, and its language looked at.
+    ///
+    /// - Parameters:
+    ///   - id: The message.
+    ///   - withDetails: Whether to load the header details too.
+    /// - Returns: What was rendered.
+    /// - Throws: The core's error.
+    private func rendered(_ id: UInt64, withDetails: Bool) async throws -> RenderResult {
         let service: MailService = self.service
         let allowRemote: Bool = remoteAllowed.contains(id)
         let shownRow: UInt64? = state.row?.id
         let terms: [String] = highlight?.body ?? []
         let shown: ShownQuotes = shownQuotes()
-        update(id) { $0.body = .loading }
-        do {
-            let (body, details): (RenderedBody, MessageDetailsInfo?) = try await Background.run {
-                var body: RenderedBody =
+        let target: String? = translationTarget()
+        let translated: Bool = translatedIDs.contains(id)
+        return try await Background.run {
+            let translatable: TranslatableMessage? = target.flatMap { target in
+                guard let language = try? service.messageLanguage(messageId: id), language != target,
+                    let need = try? service.translationNeed(from: language, to: target)
+                else {
+                    return nil
+                }
+                return TranslatableMessage(language: language, downloadBytes: need.downloadBytes)
+            }
+            var body: RenderedBody
+            var subject: String?
+            if translated, let target, let translatable {
+                let result: TranslatedBody = try service.renderMessageTranslated(
+                    messageId: id, allowRemote: allowRemote, terms: terms, from: translatable.language, to: target)
+                body = result.body
+                subject = result.subject
+            } else {
+                body =
                     terms.isEmpty
                     ? try service.renderMessage(messageId: id, allowRemote: allowRemote)
                     : try service.renderMessageHighlighted(messageId: id, allowRemote: allowRemote, terms: terms)
-                body.document = QuoteFolding.showing(shown, in: body.document)
-                let details: MessageDetailsInfo? = withDetails ? try? service.messageDetails(messageId: id) : nil
-                return (body, details)
             }
-            guard state.row?.id == shownRow else {
+            body.document = QuoteFolding.showing(shown, in: body.document)
+            let details: MessageDetailsInfo? = withDetails ? try? service.messageDetails(messageId: id) : nil
+            return RenderResult(shownRow: shownRow, body: body, details: details, subject: subject, translatable: translatable)
+        }
+    }
+
+    /// Show what a render produced.
+    ///
+    /// - Parameters:
+    ///   - result: The render.
+    ///   - id: The message.
+    ///   - withDetails: Whether the details were asked for.
+    private func publish(_ result: RenderResult, for id: UInt64, withDetails: Bool) {
+        update(id) { message in
+            message.body = .loaded(result.body)
+            message.translatable = result.translatable
+            message.translation = result.subject.map { .translated(subject: $0) } ?? .original
+            if withDetails {
+                message.details = result.details
+            }
+        }
+    }
+
+    /// Show a message translated (the note's "Translate"). The original
+    /// stays on screen while the translation is made.
+    ///
+    /// - Parameter id: The message.
+    /// - Throws: The core's error when the translation could not be made;
+    ///   the message then stays as it was written.
+    public func translate(_ id: UInt64) async throws {
+        translatedIDs.insert(id)
+        update(id) { $0.translation = .translating }
+        do {
+            let result: RenderResult = try await rendered(id, withDetails: false)
+            guard state.row?.id == result.shownRow else {
                 return
             }
-            update(id) { message in
-                message.body = .loaded(body)
-                if withDetails {
-                    message.details = details
-                }
+            if result.subject == nil {
+                translatedIDs.remove(id)
             }
+            publish(result, for: id, withDetails: false)
         } catch {
-            guard state.row?.id == shownRow else {
-                return
-            }
-            update(id) { $0.body = .failed(ErrorText.describe(error)) }
+            translatedIDs.remove(id)
+            update(id) { $0.translation = .original }
+            throw error
+        }
+    }
+
+    /// Development snapshots only: show a message's note as "Translating".
+    ///
+    /// - Parameter id: The message.
+    func showTranslatingForSnapshot(_ id: UInt64) {
+        update(id) { $0.translation = .translating }
+    }
+
+    /// Show a translated message as it was written (the note's "Show original").
+    ///
+    /// - Parameter id: The message.
+    public func showOriginal(_ id: UInt64) async {
+        translatedIDs.remove(id)
+        await render(id, withDetails: false)
+    }
+
+    /// The models of a language were downloaded or removed: look again at
+    /// what the shown messages in that language need.
+    ///
+    /// - Parameters:
+    ///   - language: The language.
+    ///   - downloadBytes: What translating it needs now.
+    public func translationNeedChanged(language: String, downloadBytes: UInt64) {
+        for message in state.messages where message.translatable?.language == language {
+            update(message.id) { $0.translatable = TranslatableMessage(language: language, downloadBytes: downloadBytes) }
         }
     }
 }

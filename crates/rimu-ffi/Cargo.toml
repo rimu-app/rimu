@@ -12,6 +12,11 @@ crate-type = ["lib", "staticlib", "cdylib"]
 name = "uniffi-bindgen"
 path = "src/bin/uniffi-bindgen.rs"
 
+[features]
+# Compile the translation engine in (see crates/rimu-bergamot). The app's
+# core is built with it; without it translation reports itself unavailable.
+engine = ["rimu-translate/engine"]
+
 [dependencies]
 tracing.workspace = true
 rimu-core.workspace = true
@@ -23,6 +28,7 @@ rimu-render.workspace = true
 rimu-trackers.workspace = true
 rimu-model.workspace = true
 rimu-embed.workspace = true
+rimu-translate.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 uniffi = { version = "0.33", features = ["cli"] }
@@ -31,3 +37,6 @@ uniffi = { version = "0.33", features = ["cli"] }
 tempfile.workspace = true
 # Hashes of the small test model in the search model tests.
 blake3.workspace = true
+# A small gzipped, hashed model for the translation download tests.
+flate2 = "1"
+sha2 = "0.10"

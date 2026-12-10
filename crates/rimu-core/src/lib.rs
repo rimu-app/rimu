@@ -39,7 +39,7 @@ pub use compose::Draft;
 pub use error::{CoreError, Result};
 pub use outbox::OutgoingView;
 pub use quoted::QuotedDocument;
-pub use read::{DarkModeBody, MessageDetails, RemoteState, RenderedMessage, SenderTrust};
+pub use read::{DarkModeBody, MessageDetails, MessageText, RemoteState, RenderedMessage, SenderTrust};
 pub use rimu_mime::OutgoingAttachment;
 pub use rimu_mime::{AttachmentData, InlinePart};
 pub use rules::{ActionActivity, RuleActivity, RuleSkip, RulesReport};

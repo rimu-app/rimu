@@ -18,7 +18,10 @@ and tested with Xcode 27.2.
 ## Build and run
 
 The app links the core as a dynamic library from `../../target/release`.
-Build it and generate the Swift bindings first (needs Rust via rustup):
+Build it and generate the Swift bindings first (needs Rust via rustup, and
+for the translation engine `cmake` and the engine's sources, which are git
+submodules: run `git submodule update --init --filter=blob:none` in the
+repository root once; the engine's first build takes several minutes):
 
 ```bash
 export PATH="$HOME/.cargo/bin:$PATH"
@@ -314,6 +317,31 @@ newest mail first. Nothing has to be started and nothing leaves the Mac.
   "Search by meaning is ready" · "235,104 messages" when a pass of 100 messages or more
   is done, and "Couldn't prepare search by meaning" with the reason when a step fails
   (it is tried again after ten minutes).
+
+### Translation
+
+An expanded message in a language the user does not read shows the
+translation note (Figma "Translation note", `TranslationBar`) between its
+From row and its body: the language, then "Translate" or, while the
+language's model is not on this Mac, "Download and translate · 25 MB", and
+"Never translate Russian", which adds the language to the ones the user
+reads. During a download it says "Downloading Russian · 12 of 31 MB" with
+"Cancel", then "Translating", then "Translated from Russian" with "Show
+original"; a failed download says "Couldn't download Russian" with "Try
+again". A translated message also shows its subject translated in the
+thread header. Loading remote content or opening quoted messages keeps the
+translation. Nothing is stored: after a restart the message is shown as
+written again.
+
+Settings › Translation (`TranslationPane`) has "Translate to", "LANGUAGES I
+READ" (with "Add language", whose menu scrolls) and "DOWNLOADED" with each
+language's size and "Remove"; that section is not shown while nothing is
+downloaded. The models live in `<data>/translation`.
+
+The note needs the engine, which `build-core.sh` builds in (see Build and
+run); a core built without it shows no note. `RIMU_SNAPSHOT_TRANSLATION` and
+`RIMU_SNAPSHOT_GENERAL_MENU=add-language` photograph the states
+(`DevSnapshot`).
 
 ### Activity
 

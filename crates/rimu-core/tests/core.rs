@@ -334,6 +334,38 @@ fn messages_render_as_safe_documents() {
 }
 
 #[test]
+fn a_translated_render_changes_the_words_and_nothing_else() {
+    let (_dir, core, inbox, ..) = fixture();
+    let html_mail = "Message-ID: <t@x>\r\nSubject: Привет\r\nContent-Type: text/html; charset=utf-8\r\n\r\n\
+<p onclick=\"evil()\">Доброе <b>утро</b></p><img src=\"https://tracker.example/p.gif\">\r\n";
+    let news = core.ingest(&at(inbox, 60, Flags::default()), html_mail.as_bytes()).unwrap();
+    let upper = |fragments: &[&str]| -> Vec<String> {
+        fragments.iter().map(|f| f.replace("Доброе", "Good").replace("утро", "morning")).collect()
+    };
+
+    let translated = core.render_message_translated(news.doc_id, false, &[], &upper).unwrap();
+    assert!(translated.document.contains("Good <b>morning</b>"), "{}", translated.document);
+    assert!(!translated.document.contains("onclick"));
+    let original = core.render_message(news.doc_id, false).unwrap();
+    assert!(original.document.contains("Доброе <b>утро</b>"));
+    assert_eq!(translated.has_remote_content, original.has_remote_content);
+    assert_eq!(translated.remote, original.remote);
+
+    let marked = core.render_message_translated(news.doc_id, false, &["morning".to_string()], &upper).unwrap();
+    assert!(marked.document.contains("<mark class=\"rimu-match\">morning</mark>"), "{}", marked.document);
+
+    let text = core.message_text(news.doc_id).unwrap();
+    assert_eq!(text.subject, "Привет");
+    assert!(text.body.contains("Доброе"));
+
+    let plain = core.store().list_mailbox(inbox, 0, 10).unwrap().into_iter().find(|m| m.subject == "Lunch").unwrap();
+    let pizza =
+        |fragments: &[&str]| -> Vec<String> { fragments.iter().map(|f| f.replace("Pizza", "Пицца")).collect() };
+    let lunch = core.render_message_translated(plain.doc_id, false, &[], &pizza).unwrap();
+    assert!(lunch.document.contains("Пицца?"), "{}", lunch.document);
+}
+
+#[test]
 fn replies_address_the_right_people_and_quote_the_original() {
     let (_dir, core, inbox, archive, trash) = fixture();
     let raw =

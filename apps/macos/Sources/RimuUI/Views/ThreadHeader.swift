@@ -11,12 +11,18 @@ struct ThreadHeader: View {
     let row: MessageRow
     /// Messages in the conversation shown.
     var messageCount: Int = 1
+    /// The subject translated, while a message of the thread is shown
+    /// translated; shown in place of the row's subject.
+    var translatedSubject: String? = nil
 
     /// Title block and actions, 16 apart, with 16 below.
     var body: some View {
         HStack(alignment: .top, spacing: 16) {
             VStack(alignment: .leading, spacing: 6) {
-                MatchedText(text: MessageFormatting.subject(of: row), place: row.subject.isEmpty ? nil : .subject, font: Typography.title)
+                MatchedText(
+                    text: translatedSubject ?? MessageFormatting.subject(of: row),
+                    place: row.subject.isEmpty || translatedSubject != nil ? nil : .subject, font: Typography.title
+                )
                     .tracking(Typography.titleTracking)
                     .foregroundStyle(Palette.textPrimary)
                     .lineLimit(3)

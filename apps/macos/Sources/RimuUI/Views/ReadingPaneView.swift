@@ -177,7 +177,9 @@ struct ReadingPaneView: View {
         return ScrollViewReader { proxy in
             ScrollView(.vertical) {
                 VStack(alignment: .leading, spacing: 0) {
-                    ThreadHeader(model: model, row: row, messageCount: count)
+                    ThreadHeader(
+                        model: model, row: row, messageCount: count,
+                        translatedSubject: model.translatedSubject(in: reader))
                     VStack(alignment: .leading, spacing: 0) {
                         rows
                     }
@@ -502,7 +504,8 @@ struct CollapsedMessageRow: View {
 /// An expanded message of the conversation (Figma "Message (expanded)"):
 /// padding 16/16/20/16, 14 apart; the From row (clicking it collapses the
 /// message in a conversation, and it has the "Show Original" button when the
-/// body is one that gets darkened), the remote content note, the fitted body
+/// body is one that gets darkened), the remote content note, the translation
+/// note (mail in a language the user does not read), the fitted body
 /// (light-only HTML in the dark appearance is darkened, or on the light paper
 /// card when the setting is off or the original was asked for, see
 /// `BodyPaper`) and the attachments. Shown by the mailbox tab's reader and by mail tabs.
@@ -568,6 +571,12 @@ struct ExpandedMessageView: View {
                     }
                     // Above the body below it, which the open popover overlaps.
                     .zIndex(1)
+                }
+                if let translation = model.translationNote(for: message) {
+                    TranslationBar(note: translation) { action in
+                        let id: UInt64 = message.id
+                        Task { await model.translation(action, messageID: id, in: reader) }
+                    }
                 }
                 let treatment: BodyTreatment = BodyPaper.treatment(
                     activeSet: activeSet, needsLightPaper: rendered.needsLightPaper,

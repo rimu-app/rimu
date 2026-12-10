@@ -23,6 +23,14 @@ import WebKit
 /// of the General pane (with `RIMU_SNAPSHOT_SETTINGS=general`); `signature`
 /// opens the signature's "In replies and forwards" menu of the selected
 /// account (with `RIMU_SNAPSHOT_SETTINGS=accounts`).
+/// `translate-to` and `add-language` open the Translation pane's menus
+/// (with `RIMU_SNAPSHOT_SETTINGS=translation`).
+/// `RIMU_SNAPSHOT_TRANSLATION=translate` presses the translation note's
+/// first link on the shown message after the keys ("Translate", or
+/// "Download and translate", which fetches the language's models into the
+/// data directory) and waits for it; `downloading`, `translating` and
+/// `failed` show the note in that state, in memory only (see
+/// `TranslationSnapshotSample`).
 /// `RIMU_SNAPSHOT_SEARCH_MODEL=off` (or `downloading`, `failed`, `on`) shows
 /// the General pane's "Search by meaning" row in that state, in memory only
 /// (`SearchModelSnapshotSample`).
@@ -214,6 +222,10 @@ public enum DevSnapshot {
                         model?.toggleGeneralMenu(.signaturePosition(accountID: selected))
                         model?.settings.highlightGeneralMenuRow(1)
                     }
+                case "translate-to":
+                    model?.toggleGeneralMenu(.translateTo)
+                case "add-language":
+                    model?.toggleGeneralMenu(.addReadLanguage)
                 default:
                     // Any other value, or none: no menu is opened.
                     break
@@ -293,6 +305,9 @@ public enum DevSnapshot {
                 for message in model.reader.state.messages where !model.originals.showsOriginal(message.id) {
                     model.originals.toggle(message.id)
                 }
+            }
+            if let model {
+                await TranslationSnapshotSample.apply(environment: environment, to: model)
             }
             if let model {
                 TrackersSnapshotSample.apply(environment: environment, to: model)

@@ -164,6 +164,9 @@ struct PopUpMenu: View {
     var width: CGFloat = PopUpMenu.width
     /// The most rows shown at once; more scroll. `nil` shows every row.
     var maxVisibleRows: Int? = nil
+    /// How much of the next row shows under the last whole one while the
+    /// menu scrolls (Figma 455:54428 shows 12 pt of the ninth row).
+    var peek: CGFloat = 0
     /// The pointer moved over a row.
     let onHover: (Int) -> Void
     /// A row was clicked.
@@ -174,9 +177,11 @@ struct PopUpMenu: View {
     /// - Parameters:
     ///   - rowCount: How many rows it has.
     ///   - maxVisibleRows: The most rows shown at once, if limited.
+    ///   - peek: How much of the next row shows while the menu scrolls.
     /// - Returns: The card's height, border and padding included.
-    static func height(rowCount: Int, maxVisibleRows: Int?) -> CGFloat {
-        CGFloat(min(rowCount, maxVisibleRows ?? rowCount)) * rowHeight + 2 * inset
+    static func height(rowCount: Int, maxVisibleRows: Int?, peek: CGFloat = 0) -> CGFloat {
+        let shown: Int = min(rowCount, maxVisibleRows ?? rowCount)
+        return CGFloat(shown) * rowHeight + (shown < rowCount ? peek : 0) + 2 * inset
     }
 
     /// The menu card.
@@ -187,7 +192,7 @@ struct PopUpMenu: View {
                     ScrollView(.vertical) {
                         rowList
                     }
-                    .frame(height: CGFloat(maxVisibleRows) * Self.rowHeight)
+                    .frame(height: CGFloat(maxVisibleRows) * Self.rowHeight + peek)
                     .onChange(of: highlighted, initial: true) { _, index in
                         proxy.scrollTo(index)
                     }

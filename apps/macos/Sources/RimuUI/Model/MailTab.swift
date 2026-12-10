@@ -25,10 +25,15 @@ public final class MailTab: Identifiable {
     ///   - service: The mail core.
     ///   - shownQuotes: How many levels of quoted messages a mail shows
     ///     when it is opened (the General preference).
-    public init(row: MessageRow, service: MailService, shownQuotes: @escaping @MainActor () -> ShownQuotes = { .none }) {
+    ///   - translationTarget: The language mail is translated into (the
+    ///     Translation preference); `nil` when this build cannot translate.
+    public init(
+        row: MessageRow, service: MailService, shownQuotes: @escaping @MainActor () -> ShownQuotes = { .none },
+        translationTarget: @escaping @MainActor () -> String? = { nil }
+    ) {
         self.rowID = row.id
         self.threadID = row.threadId
-        self.reader = ReaderModel(service: service, shownQuotes: shownQuotes)
+        self.reader = ReaderModel(service: service, shownQuotes: shownQuotes, translationTarget: translationTarget)
     }
 
     /// The tab's title: the conversation's subject as its row gives it.

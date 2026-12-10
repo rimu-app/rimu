@@ -39,7 +39,9 @@ extension AppModel {
             await markExpandedRead(await existing.reader.expand(messageID), in: existing.reader)
             return
         }
-        let tab: MailTab = MailTab(row: row, service: service, shownQuotes: { [general] in general.shownQuotes })
+        let tab: MailTab = MailTab(
+            row: row, service: service, shownQuotes: { [general] in general.shownQuotes },
+            translationTarget: { [translation] in translation.target })
         tabs.append(tab)
         await markExpandedRead(await tab.load(row, expanding: messageID), in: tab.reader)
     }

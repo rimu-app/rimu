@@ -5,6 +5,8 @@
 //! * [`sanitize_for_sending`] makes received HTML safe to send on (a forward).
 //! * [`render_html_marked`] and [`render_plain_text_marked`] also mark search matches
 //!   and fold quoted earlier messages ([`Quotes`]).
+//! * [`render_html_translated`] and [`translate_plain_text`] also translate the text
+//!   through a [`FragmentTranslator`], leaving the markup to the sender.
 //! * [`markdown_to_email`] and [`markdown_preview`] render outgoing Markdown.
 //! * [`TrackerList`] holds known email trackers ([`trackers`]).
 //! * [`clean_link`] strips tracking parameters from a clicked link.
@@ -19,6 +21,7 @@ mod remote;
 mod sanitize;
 mod scheme;
 pub mod trackers;
+mod translate;
 mod url;
 
 pub use document::{
@@ -29,9 +32,10 @@ pub use markdown::{markdown_preview, markdown_to_email, EmailBody};
 pub use matches::MatchFinder;
 pub use quotes::{Quotes, QUOTE_CLOSE, QUOTE_OPEN_PREFIX, QUOTE_OPEN_SUFFIX, QUOTE_OPEN_SUFFIX_SHOWN};
 pub use sanitize::{
-    render_html, render_html_marked, sanitize_for_sending, BlockedTracker, ContentPolicy, RemoteContent, RenderedHtml,
-    SendableHtml,
+    render_html, render_html_marked, render_html_translated, sanitize_for_sending, BlockedTracker, ContentPolicy,
+    RemoteContent, RenderedHtml, SendableHtml,
 };
 pub use scheme::ColorSupport;
 pub use trackers::{ListError, ListSource, SharedTrackerList, TrackerList};
+pub use translate::{translate_plain_text, FragmentTranslator};
 pub use url::CID_SCHEME;

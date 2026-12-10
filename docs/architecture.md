@@ -31,6 +31,8 @@ rimu-core       facade: commands, queries, change events, wiring
    |-- rimu-embed    embedding model + vector store
    |-- rimu-extract  attachment text (PDF, OOXML, ODF, RTF, HTML)
    |-- rimu-render   HTML sanitizer, content policy, Markdown to HTML
+   |-- rimu-translate model catalog, model downloads, language detection (used by rimu-ffi)
+   |     `-- rimu-bergamot  the Bergamot engine behind a C interface (feature `engine`)
    |-- rimu-logo     sender avatars: BIMI and favicon lookup, cached
    |-- rimu-trackers daily refresh of the known-tracker list
    |-- rimu-net      one-hop HTTPS GET with destination checks (logos, tracker list, search model)
@@ -1163,6 +1165,64 @@ and never fetched unless the user asked for search by meaning.
   way. `hf-hub` is still compiled in (fastembed's default features) for
   `FastEmbedder::new`/`with_options`, which only the throughput test and a
   comparison test use.
+
+## Translation
+
+Mail is translated on the device, never by a service.
+
+- Engine (`crates/rimu-bergamot`): Bergamot, the Marian-based translator
+  Firefox uses, from the `inference` directory of `mozilla/translations`.
+  It and the six libraries it is built with are git submodules under
+  `vendor/`, each pinned to one commit. It is behind the cargo feature `engine`, off by
+  default, so `cargo build` and `cargo test` need neither a C++ toolchain
+  nor a network; without it `Engine::shared` answers `NotBuilt` and the app
+  shows no translation UI. With it, the build copies the submodules' tracked
+  files into `target/bergamot/<recipe>-<arch>/src` in the layout the engine
+  expects, applies `patches/` to that copy (the submodules stay clean), and
+  builds it with CMake together with `native/shim.cpp`, a C interface of six
+  functions. A moved pin makes the copy anew. Needs `git`, `cmake` and the
+  submodules checked out (`git submodule update --init --filter=blob:none`);
+  no cross-compiling.
+- Sealing: the engine brings its own protobuf-lite (inside SentencePiece),
+  and ONNX Runtime (search by meaning) has another protobuf. Linked as plain
+  static libraries the two merge and the search model crashes while loading.
+  So on macOS the build merges the engine's libraries into one relocatable
+  object that exports only `rimu_bergamot_*` (`build.rs`, `seal`).
+- One engine per process (`Engine::shared`): Marian keeps a global logger,
+  so a second engine fails. At most four models stay loaded.
+- Models (`crates/rimu-translate/catalog.json`, written by
+  `make-catalog.py` from Mozilla's model registry): 118 language pairs, each
+  to or from English; another pair goes through English (`Catalog::route`).
+  Every file has its path in Mozilla's storage (`baseUrl`), its packed and
+  unpacked size and SHA-256 for both. The app does not download from
+  Mozilla: `mirrorUrl` names a release of the public repository
+  `rimu-app/translation-models` that holds every file unchanged under its
+  own name (`Catalog::url`), so the addresses stay the same for as long as
+  a build is in use. To move to newer models: regenerate the catalog, make
+  a release named after the registry's date, copy the files there with
+  `mirror-models.py`, and put the release's address in `mirrorUrl`.
+- Download (`download.rs`): file by file, continued with HTTP `Range`,
+  unpacked from gzip, both hashes checked, into
+  `<data>/translation/<from>-<to>/`; the marker `rimu-verified` is written
+  last and is what makes a model count as installed. The app's fetcher
+  (`NetFetch` in `crates/rimu-ffi/src/translation.rs`) follows up to three
+  redirects, each as a request of its own with the usual destination checks,
+  because a release file on GitHub answers with one to its storage host.
+  Nothing is fetched until the user asks for a language.
+- Language of a message (`detect.rs`): `whatlang` on the message's text;
+  only a reliable answer counts, anything else means no note.
+- Rendering (`crates/rimu-render/src/translate.rs`,
+  `Core::render_message_translated`): the translator is handed to the
+  sanitizer, which gives it the text of each block as an HTML fragment and
+  puts the answer back, so everything else (policy, trackers, quote folding,
+  search marks, dark mode) is the same pass as for the original. The engine
+  keeps inline tags in place (`Markup::Html`).
+- Cache (`crates/rimu-ffi/src/translation.rs`): translated fragments are
+  kept in memory, up to 8192, keyed by language pair and text. Nothing
+  translated is written to disk, so there is no second copy of mail text.
+- Preferences are the app's (`TranslationSettings`): the language to
+  translate into (the system's first supported language) and the languages
+  the user reads (the system's languages); the core is told both per call.
 
 ## Bridge
 

@@ -24,8 +24,9 @@ final class SettingsTests: XCTestCase {
         XCTAssertEqual(settings.pane, .general)
         XCTAssertEqual(
             SettingsPane.allCases.map(\.title),
-            ["General", "Accounts", "Rules", "Shortcuts", "Appearance", "Notifications", "Remote content"])
-        XCTAssertEqual(SettingsPane.allCases.map(\.icon), [.settings, .mail, .bolt, .keyboard, .sun, .bell, .shield])
+            ["General", "Accounts", "Rules", "Shortcuts", "Appearance", "Notifications", "Remote content", "Translation"])
+        XCTAssertEqual(
+            SettingsPane.allCases.map(\.icon), [.settings, .mail, .bolt, .keyboard, .sun, .bell, .shield, .globe])
         XCTAssertEqual(SettingsPane(snapshotName: "rules"), .rules)
         XCTAssertEqual(SettingsPane(snapshotName: "general"), .general)
         XCTAssertEqual(SettingsPane(snapshotName: "appearance"), .appearance)

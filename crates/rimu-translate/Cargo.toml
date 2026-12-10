@@ -1,0 +1,25 @@
+[package]
+name = "rimu-translate"
+description = "On-device translation for Rimu: the pinned model catalog, model downloads, language detection and the translator the renderer calls"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+# Compile the Bergamot engine in (see crates/rimu-bergamot). Off by default,
+# so the workspace builds without cmake; the app's core is built with it on.
+engine = ["rimu-bergamot/engine"]
+
+[dependencies]
+rimu-bergamot.workspace = true
+thiserror.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+# Model files are served gzipped and pinned by SHA-256 (the hash Mozilla's registry publishes).
+flate2 = "1"
+sha2 = "0.10"
+# Language detection from trigrams: small, no model files, about 70 languages.
+whatlang = "0.16"
+
+[dev-dependencies]
+tempfile.workspace = true

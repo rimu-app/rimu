@@ -12,6 +12,7 @@ mod saved_searches;
 mod search_model;
 mod system_search;
 mod trackers;
+mod translation;
 mod types;
 
 use std::collections::HashMap;
@@ -42,6 +43,9 @@ pub use saved_searches::SavedSearchInfo;
 pub use system_search::SystemSearchMessage;
 pub use trackers::{
     clean_link, BlockedTracker, CleanedLink, TrackerListFailure, TrackerListInfo, TrackerListRefresh, TrackerListSource,
+};
+pub use translation::{
+    InstalledTranslationModel, TranslatedBody, TranslationDownload, TranslationDownloadListener, TranslationNeed,
 };
 pub use types::{
     AccountInfo, AttachmentFile, AttachmentInfo, AuthMethod, CoreEvent, DeliverySummary, DraftEntry, DraftFile,
@@ -270,6 +274,8 @@ pub struct Rimu {
     model_download: Mutex<()>,
     /// Set to stop the running search model download.
     model_download_stop: std::sync::atomic::AtomicBool,
+    /// Translation: the model catalog, the engine and what it translated.
+    translation: translation::TranslationState,
 }
 
 #[uniffi::export]
@@ -318,6 +324,7 @@ impl Rimu {
             trackers: trackers::tracker_refresher(),
             model_download: Mutex::new(()),
             model_download_stop: std::sync::atomic::AtomicBool::new(false),
+            translation: translation::TranslationState::new(dir),
         }))
     }
 

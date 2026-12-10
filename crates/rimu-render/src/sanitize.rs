@@ -13,6 +13,7 @@ use crate::quotes::{fold_html, Quotes};
 use crate::remote::{srcset_is_remote, style_blocks_remote};
 use crate::scheme::{color_support, ColorSupport};
 use crate::trackers::TrackerList;
+use crate::translate::{translate_body, FragmentTranslator};
 use crate::url::{cid_for_sending, cid_to_local, is_cid_url, is_data_image, is_remote_url, scheme_of};
 
 /// Whether remote content (images from the network) may load.
@@ -127,9 +128,30 @@ pub fn render_html(html: &str, policy: &ContentPolicy<'_>) -> RenderedHtml {
 /// closed `<details class="rimu-quote">` elements (see [`crate::quotes`]).
 /// Returns the rendered document and what was found.
 pub fn render_html_marked(html: &str, policy: &ContentPolicy<'_>, matches: Option<&MatchFinder<'_>>) -> RenderedHtml {
+    render_html_translated(html, policy, matches, None)
+}
+
+/// [`render_html_marked`] with the text translated.
+///
+/// Inputs: as [`render_html_marked`], plus the translator (`None`
+/// translates nothing). The text is translated after sanitizing and before
+/// matches are marked and quotes folded, so both work on the text that is
+/// shown; markup, images and styles are the sender's (see
+/// [`crate::translate`] for what a translation may change). Returns the
+/// rendered document and what was found.
+pub fn render_html_translated(
+    html: &str,
+    policy: &ContentPolicy<'_>,
+    matches: Option<&MatchFinder<'_>>,
+    translate: Option<&FragmentTranslator<'_>>,
+) -> RenderedHtml {
     let other_remote = Arc::new(AtomicBool::new(false));
     let sanitized = build_sanitizer(Arc::clone(&other_remote), CidImages::Local).clean(html).to_string();
     let (body, found) = strip_trackers(&sanitized, policy.remote_content, policy.trackers);
+    let body = match translate {
+        Some(translate) => translate_body(&body, translate),
+        None => body,
+    };
     let body = match matches {
         Some(find) => mark_body(&body, find),
         None => body,

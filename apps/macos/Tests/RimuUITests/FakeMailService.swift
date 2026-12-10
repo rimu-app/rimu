@@ -2516,6 +2516,177 @@ final class FakeMailService: MailService, @unchecked Sendable {
         return row
     }
 
+    // MARK: Translation
+
+    /// Whether the fake core can translate; tests switch it off for a build without the engine.
+    var translationIsBuilt: Bool = true
+    /// The languages mail can be translated into.
+    var translationTargetCodes: [String] = ["de", "en", "fr", "ru"]
+    /// The language of each message; a message without an entry has none.
+    var languagesByMessage: [UInt64: String] = [:]
+    /// The downloaded models, each as "from-to", with their sizes on disk.
+    var installedTranslationModels: [String: UInt64] = [:]
+    /// The download size of a model that is not installed.
+    static let translationModelBytes: UInt64 = 31_000_000
+    /// The progress steps the next translation download reports.
+    var translationDownloadSteps: [UInt64] = [12_000_000]
+    /// The error the next translation download throws, if any.
+    var translationDownloadError: RimuError?
+    /// Whether the next translation download ends stopped.
+    var translationDownloadStops: Bool = false
+    /// Holds a translation download until signalled, if set.
+    var translationDownloadGate: DispatchSemaphore?
+    /// The error the next translated render throws, if any.
+    var translatedRenderError: RimuError?
+    /// The translated renders made, each as message, source and target.
+    private(set) var translatedRenders: [(UInt64, String, String)] = []
+
+    /// See `TranslationService.translationBuilt()`.
+    ///
+    /// - Returns: `translationIsBuilt`.
+    func translationBuilt() -> Bool {
+        translationIsBuilt
+    }
+
+    /// See `TranslationService.translationTargets()`.
+    ///
+    /// - Returns: `translationTargetCodes`.
+    func translationTargets() -> [String] {
+        translationTargetCodes
+    }
+
+    /// See `TranslationService.messageLanguage(messageId:)`.
+    ///
+    /// - Parameter messageId: The message.
+    /// - Returns: Its entry in `languagesByMessage`.
+    func messageLanguage(messageId: UInt64) throws -> String? {
+        record("messageLanguage") { languagesByMessage[messageId] }
+    }
+
+    /// The models a pair needs: one to or from English, else two through it.
+    ///
+    /// - Parameters:
+    ///   - from: The source language.
+    ///   - to: The target language.
+    /// - Returns: The model keys, in order.
+    private static func translationRoute(from: String, to: String) -> [String] {
+        from == "en" || to == "en" ? ["\(from)-\(to)"] : ["\(from)-en", "en-\(to)"]
+    }
+
+    /// See `TranslationService.translationNeed(from:to:)`.
+    ///
+    /// - Parameters:
+    ///   - from: The source language.
+    ///   - to: The target language.
+    /// - Returns: The models of the pair that are not installed, 31 MB each.
+    /// - Throws: `RimuError.Invalid` for a language that is not a target.
+    func translationNeed(from: String, to: String) throws -> TranslationNeed {
+        try recordThrowing("translationNeed") {
+            guard translationTargetCodes.contains(from), translationTargetCodes.contains(to), from != to else {
+                throw RimuError.Invalid(message: "there is no translation from \(from) to \(to)")
+            }
+            let missing: [String] = Self.translationRoute(from: from, to: to).filter { installedTranslationModels[$0] == nil }
+            return TranslationNeed(missing: missing, downloadBytes: UInt64(missing.count) * Self.translationModelBytes)
+        }
+    }
+
+    /// See `TranslationService.downloadTranslationModels(from:to:progress:)`:
+    /// reports the scripted steps, waits at the gate if one is set, then
+    /// throws the scripted error, stops, or installs the pair's models.
+    ///
+    /// - Parameters:
+    ///   - from: The source language.
+    ///   - to: The target language.
+    ///   - progress: Called with each scripted step.
+    /// - Returns: `.ready`, or `.stopped` when scripted.
+    /// - Throws: `translationDownloadError` when set.
+    func downloadTranslationModels(
+        from: String, to: String, progress: @escaping @Sendable (UInt64, UInt64) -> Void
+    ) throws -> TranslationDownload {
+        let (steps, gate): ([UInt64], DispatchSemaphore?) = record("downloadTranslationModels") {
+            (translationDownloadSteps, translationDownloadGate)
+        }
+        for step in steps {
+            progress(step, Self.translationModelBytes)
+        }
+        gate?.wait()
+        return try locked {
+            if let translationDownloadError {
+                self.translationDownloadError = nil
+                throw translationDownloadError
+            }
+            if translationDownloadStops {
+                translationDownloadStops = false
+                return .stopped
+            }
+            for key in Self.translationRoute(from: from, to: to) {
+                installedTranslationModels[key] = Self.translationModelBytes
+            }
+            return .ready
+        }
+    }
+
+    /// See `TranslationService.stopTranslationDownload()`: a download held
+    /// at the gate ends stopped.
+    func stopTranslationDownload() {
+        let gate: DispatchSemaphore? = record("stopTranslationDownload") {
+            translationDownloadStops = true
+            return translationDownloadGate
+        }
+        gate?.signal()
+    }
+
+    /// See `TranslationService.translationModels()`.
+    ///
+    /// - Returns: `installedTranslationModels`, by key.
+    func translationModels() -> [InstalledTranslationModel] {
+        record("translationModels") {
+            installedTranslationModels.keys.sorted().map { key in
+                let parts: [Substring] = key.split(separator: "-")
+                return InstalledTranslationModel(
+                    from: String(parts[0]), to: String(parts[1]), bytes: installedTranslationModels[key] ?? 0)
+            }
+        }
+    }
+
+    /// See `TranslationService.removeTranslationModel(from:to:)`.
+    ///
+    /// - Parameters:
+    ///   - from: The model's source language.
+    ///   - to: The model's target language.
+    func removeTranslationModel(from: String, to: String) throws {
+        record("removeTranslationModel") { installedTranslationModels["\(from)-\(to)"] = nil }
+    }
+
+    /// See `TranslationService.renderMessageTranslated(messageId:allowRemote:terms:from:to:)`.
+    ///
+    /// - Parameters:
+    ///   - messageId: The message.
+    ///   - allowRemote: Whether remote content loads.
+    ///   - terms: The words to mark.
+    ///   - from: The source language.
+    ///   - to: The target language.
+    /// - Returns: The plain rendering with "[from>to]" before the body, and
+    ///   the subject "Translated subject".
+    /// - Throws: `translatedRenderError` when set; `RimuError.NotFound`
+    ///   when a model of the pair is not installed.
+    func renderMessageTranslated(
+        messageId: UInt64, allowRemote: Bool, terms: [String], from: String, to: String
+    ) throws -> TranslatedBody {
+        var body: RenderedBody = try renderMessage(messageId: messageId, allowRemote: allowRemote)
+        try locked {
+            if let translatedRenderError {
+                throw translatedRenderError
+            }
+            guard Self.translationRoute(from: from, to: to).allSatisfy({ installedTranslationModels[$0] != nil }) else {
+                throw RimuError.NotFound(message: "the \(from)-\(to) model is not downloaded")
+            }
+            translatedRenders.append((messageId, from, to))
+        }
+        body.document = "[\(from)>\(to)]" + body.document
+        return TranslatedBody(body: body, subject: "Translated subject")
+    }
+
     /// Run `body` under the lock.
     ///
     /// - Parameter body: The work.
