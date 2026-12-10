@@ -3,7 +3,8 @@ import Foundation
 /// Development snapshots of the translation note (see `DevSnapshot`):
 /// `RIMU_SNAPSHOT_TRANSLATION=translate` presses the note's first link on
 /// the shown message and waits for the result; `downloading`, `translating`
-/// and `failed` show the note in that state, in memory only.
+/// and `failed` show the note in that state, in memory only; `menu` opens
+/// the chevron's menu of a note that shares the remote content note's line.
 @MainActor
 enum TranslationSnapshotSample {
     /// Apply the state the environment asks for (after the keys).
@@ -30,6 +31,8 @@ enum TranslationSnapshotSample {
             model.translation.downloads[translatable.language] = .failed
         case "translating":
             model.reader.showTranslatingForSnapshot(message.id)
+        case "menu":
+            model.reader.toggleTranslationMenu(for: message.id)
         default:
             // Any other value: the note stays as it is.
             break

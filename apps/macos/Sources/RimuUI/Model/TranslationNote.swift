@@ -159,6 +159,47 @@ public struct TranslationNote: Equatable, Sendable {
         }
     }
 
+    /// The text after the globe where the note shares the remote content
+    /// note's line (Figma "Message notes, one line", 462:54648): the
+    /// summary, or `nil` while the message is only offered for translation
+    /// (the language is then named in the menu).
+    public var compactSummary: String? {
+        switch state {
+        case .offered, .downloadNeeded:
+            return nil
+        case .downloading, .translating, .translated, .failed:
+            return summary
+        }
+    }
+
+    /// The one link shown on the shared line: the state's links without
+    /// "Always translate Russian" and "Never translate Russian".
+    public var compactLinks: [TranslationLink] {
+        links.filter { link in
+            switch link.action {
+            case .alwaysTranslate, .neverTranslate:
+                return false
+            case .translate, .downloadAndTranslate, .cancelDownload, .showOriginal, .tryAgain:
+                return true
+            }
+        }
+    }
+
+    /// The rows of the chevron's menu on the shared line: "Always translate
+    /// Russian" (unless the language is always translated) and "Never
+    /// translate Russian", where the message can be or was translated;
+    /// empty in the other states, which have no chevron.
+    public var menuLinks: [TranslationLink] {
+        switch state {
+        case .offered, .downloadNeeded, .translated:
+            let always: [TranslationLink] =
+                isAlways ? [] : [TranslationLink(title: "Always translate \(languageName)", action: .alwaysTranslate)]
+            return always + [TranslationLink(title: "Never translate \(languageName)", action: .neverTranslate)]
+        case .downloading, .translating, .failed:
+            return []
+        }
+    }
+
     /// A size in whole megabytes, at least 1 for anything above nothing.
     ///
     /// - Parameter bytes: The size.

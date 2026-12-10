@@ -202,6 +202,22 @@ public struct RemoteContentNote: Equatable, Sendable {
         }
     }
 
+    /// The trackers link without the vendor names ("3 trackers"; "3
+    /// trackers blocked" once remote content loaded): what a note too
+    /// narrow for the names shows where it shares its line with the
+    /// translation note. `nil` when there is no trackers link.
+    public var trackersCountLink: String? {
+        guard trackersLink != nil, let count = Self.count(trackers, "tracker", "trackers") else {
+            return nil
+        }
+        switch remote {
+        case .blocked:
+            return count
+        case .loadedOnce, .alwaysForSender:
+            return "\(count) blocked"
+        }
+    }
+
     /// The items after the flexible space, in order. "Always for this
     /// sender" (or, where it cannot apply, the (i) button) follows "Load
     /// once" while blocked and comes before "Block again" once loaded.

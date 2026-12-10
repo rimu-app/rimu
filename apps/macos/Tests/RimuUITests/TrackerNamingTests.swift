@@ -38,6 +38,8 @@ final class TrackerNamingTests: XCTestCase {
     func testLoadedNamesTheTrackers() {
         XCTAssertEqual(note(.loadedOnce).summary, "Loaded for this message ·")
         XCTAssertEqual(note(.loadedOnce).trackersLink, "3 trackers blocked: Mailchimp, HubSpot +1")
+        XCTAssertEqual(note(.blocked).trackersCountLink, "3 trackers", "the short form of a narrow line")
+        XCTAssertEqual(note(.loadedOnce).trackersCountLink, "3 trackers blocked")
         XCTAssertEqual(note(.alwaysForSender).summary, "Always loaded for hello@northside.example ·")
         XCTAssertEqual(note(.alwaysForSender).trackersLink, "3 trackers blocked: Mailchimp, HubSpot +1")
     }

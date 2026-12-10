@@ -168,6 +168,69 @@ final class TranslationTests: XCTestCase {
         XCTAssertEqual(model.translation.settings.readLanguages, ["en", "ru"])
     }
 
+    /// On the line shared with the remote content note: one link, the
+    /// language's links in the chevron's menu, and no summary before translating.
+    func testCompactNoteKeepsOneLinkAndMovesTheRestIntoTheMenu() {
+        func note(_ state: TranslationNoteState, isAlways: Bool = false) -> TranslationNote {
+            TranslationNote(language: "fr", state: state, isAlways: isAlways)
+        }
+        let menu: [String] = ["Always translate French", "Never translate French"]
+        XCTAssertNil(note(.offered).compactSummary)
+        XCTAssertEqual(note(.offered).compactLinks.map(\.title), ["Translate"])
+        XCTAssertEqual(note(.offered).menuLinks.map(\.title), menu)
+        XCTAssertEqual(note(.offered).menuLinks.map(\.action), [.alwaysTranslate, .neverTranslate])
+
+        let needed: TranslationNote = note(.downloadNeeded(bytes: 29_000_000))
+        XCTAssertNil(needed.compactSummary)
+        XCTAssertEqual(needed.compactLinks.map(\.title), ["Download and translate · 29 MB"])
+        XCTAssertEqual(needed.menuLinks.map(\.title), menu)
+
+        XCTAssertEqual(note(.translated).compactSummary, "Translated from French")
+        XCTAssertEqual(note(.translated).compactLinks.map(\.title), ["Show original"])
+        XCTAssertEqual(note(.translated).menuLinks.map(\.title), menu)
+        XCTAssertEqual(note(.translated, isAlways: true).menuLinks.map(\.title), ["Never translate French"])
+
+        let downloading: TranslationNote = note(.downloading(doneBytes: 12_000_000, totalBytes: 29_000_000))
+        XCTAssertEqual(downloading.compactSummary, "Downloading French · 12 of 29 MB")
+        XCTAssertEqual(downloading.compactLinks.map(\.title), ["Cancel"])
+        XCTAssertEqual(downloading.menuLinks, [])
+        XCTAssertEqual(note(.translating).compactSummary, "Translating")
+        XCTAssertEqual(note(.translating).compactLinks, [])
+        XCTAssertEqual(note(.translating).menuLinks, [])
+        XCTAssertEqual(note(.failed).compactSummary, "Couldn't download French")
+        XCTAssertEqual(note(.failed).compactLinks.map(\.title), ["Try again"])
+        XCTAssertEqual(note(.failed).menuLinks, [])
+    }
+
+    /// The translation menu is open for one message at a time and never
+    /// with the note's other popovers.
+    func testTranslationMenuOpensOneAtATime() async {
+        let reader: ReaderModel = ReaderModel(service: service(), translationTarget: { "en" })
+        reader.toggleTranslationMenu(for: 1)
+        XCTAssertEqual(reader.translationMenu, 1)
+        reader.toggleTranslationMenu(for: 2)
+        XCTAssertEqual(reader.translationMenu, 2)
+        reader.toggleTranslationMenu(for: 2)
+        XCTAssertNil(reader.translationMenu)
+
+        reader.toggleTrackers(for: 1)
+        reader.toggleTranslationMenu(for: 1)
+        XCTAssertNil(reader.trackersPopover)
+        reader.toggleWhy(for: 1)
+        XCTAssertNil(reader.translationMenu)
+        reader.toggleTranslationMenu(for: 1)
+        XCTAssertNil(reader.whyPopover)
+        reader.toggleTrackers(for: 1)
+        XCTAssertNil(reader.translationMenu)
+
+        reader.toggleTranslationMenu(for: 1)
+        await reader.show(FakeMailService.row(id: 2, read: true), conversation: false)
+        XCTAssertNil(reader.translationMenu, "another conversation closes it")
+        reader.toggleTranslationMenu(for: 2)
+        reader.closeTranslationMenu()
+        XCTAssertNil(reader.translationMenu)
+    }
+
     /// Sizes are whole megabytes, never "0 MB" for something to download.
     func testMegabytes() {
         XCTAssertEqual(TranslationNote.megabytes(0), 0)

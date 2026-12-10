@@ -9,6 +9,13 @@ import SwiftUI
 /// space, then the links as ghost buttons; for a sender that is not
 /// verified, or a message in Junk, the (i) button in the place of "Always
 /// for this sender", its popover 4 below it, right-aligned with it.
+///
+/// For a message that also has a translation note, that note's part
+/// follows the links on the same line (Figma "Message notes, one line",
+/// 462:54648; see `TranslationSegment`), and a line too narrow for the
+/// trackers link's vendor names shows the count alone ("3 trackers"); one
+/// still too narrow drops the translation part's summary and keeps its
+/// link.
 struct RemoteContentBar: View {
     /// What the note says and offers.
     let note: RemoteContentNote
@@ -24,6 +31,17 @@ struct RemoteContentBar: View {
     var onWhy: () -> Void = {}
     /// Closes the (i) popover (Esc, a click away).
     var onCloseWhy: @MainActor () -> Void = {}
+    /// The message's translation note, shown on the same line; `nil` for
+    /// a message without one.
+    var translation: TranslationNote? = nil
+    /// Whether the translation menu is open.
+    var showsTranslationMenu: Bool = false
+    /// Opens or closes the translation menu (a click on the chevron).
+    var onTranslationMenu: () -> Void = {}
+    /// Closes the translation menu (Esc, a click away, a chosen row).
+    var onCloseTranslationMenu: @MainActor () -> Void = {}
+    /// Called with the translation link or menu row the user chose.
+    var onTranslation: (TranslationAction) -> Void = { _ in }
     /// Called with the link the user chose.
     let onAction: (RemoteContentAction) -> Void
 
@@ -32,8 +50,37 @@ struct RemoteContentBar: View {
     /// The (i) button's frame (global), for the popover's outside clicks.
     @State private var whyFrame: CGRect = .zero
 
-    /// The note.
+    /// The note: with a translation part, the widest of three lines that
+    /// fits: everything, then the trackers count without the vendor names,
+    /// then that without the translation part's summary (which shortens
+    /// like the plain note when even it is too wide).
     var body: some View {
+        Group {
+            if translation != nil {
+                ViewThatFits(in: .horizontal) {
+                    line(trackers: note.trackersLink, translationSummary: true)
+                    line(trackers: note.trackersCountLink, translationSummary: true)
+                    line(trackers: note.trackersCountLink, translationSummary: false)
+                }
+            } else {
+                line(trackers: note.trackersLink, translationSummary: true)
+            }
+        }
+        .padding(.top, 6)
+        .padding(.trailing, 6)
+        .padding(.bottom, 6)
+        .padding(.leading, 12)
+        .frame(height: 40)
+        .background(Palette.window, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+    }
+
+    /// The note's line.
+    ///
+    /// - Parameters:
+    ///   - trackers: The trackers link's text, or `nil` for none.
+    ///   - translationSummary: Whether the translation part shows its summary.
+    /// - Returns: The icon, summary, trackers link, links and translation part.
+    private func line(trackers: String?, translationSummary: Bool) -> some View {
         HStack(spacing: 4) {
             IconView(note.icon, size: 14, color: note.isSuccess ? Palette.success : Palette.textSecondary)
                 .frame(width: 14, height: 14)
@@ -47,8 +94,8 @@ struct RemoteContentBar: View {
                 // Whole before the trackers link and the flexible space take room; in a
                 // note too narrow for both, the link's names shorten first.
                 .layoutPriority(2)
-            if let link = note.trackersLink {
-                trackersLink(link)
+            if let trackers {
+                trackersLink(trackers)
             }
             Spacer(minLength: 0)
             ForEach(note.items, id: \.self) { item in
@@ -59,13 +106,13 @@ struct RemoteContentBar: View {
                     whyButton
                 }
             }
+            if let translation {
+                TranslationSegment(
+                    note: translation, showsSummary: translationSummary, showsMenu: showsTranslationMenu,
+                    onMenu: onTranslationMenu,
+                    onCloseMenu: onCloseTranslationMenu, onAction: onTranslation)
+            }
         }
-        .padding(.top, 6)
-        .padding(.trailing, 6)
-        .padding(.bottom, 6)
-        .padding(.leading, 12)
-        .frame(height: 40)
-        .background(Palette.window, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
     }
 
     /// The (i) button and, while open, its popover 4 below it, right-aligned

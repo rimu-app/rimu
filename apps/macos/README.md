@@ -338,7 +338,17 @@ when it is missing, and from then on mail in that language opens translated
 note then has only "Show original", which holds for that message. Mail whose
 model is not on this Mac is never downloaded for by itself: its note offers
 "Download and translate" as before. A language is either read or always
-translated, never both. Loading remote content or opening quoted messages keeps the
+translated, never both.
+
+A message that also has the remote content note shows both on one line
+(`RemoteContentBar` with a `TranslationSegment`): after the remote content
+links come a divider, the globe, the state's summary where it has one, its
+one link ("Translate", "Download and translate · 25 MB", "Show original",
+"Cancel", "Try again") and a chevron whose menu (`TranslationMenu`,
+`ReaderModel.translationMenu`) holds "Always translate Russian" and "Never
+translate Russian". A line too narrow shows the trackers link as its count
+alone ("3 trackers"), then drops the translation summary.
+`RIMU_SNAPSHOT_TRANSLATION=menu` photographs the open menu. Loading remote content or opening quoted messages keeps the
 translation. Nothing is stored: after a restart the message is shown as
 written again.
 

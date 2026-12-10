@@ -1,8 +1,9 @@
 import SwiftUI
 
 /// The Figma "Translation note" (453:399) inside an expanded message in a
-/// language the user does not read, between the From row (or the remote
-/// content note) and the body: 40 high, bg/window, radius 8, padding
+/// language the user does not read and without a remote content note
+/// (with one, the two share a line; see `TranslationSegment`), between the
+/// From row and the body: 40 high, bg/window, radius 8, padding
 /// 6/6/6/12, 4 apart, centred. A 14 pt globe (text/tertiary), a 4 pt gap,
 /// the summary (Callout, text/secondary), flexible space, then the state's
 /// links as ghost buttons.

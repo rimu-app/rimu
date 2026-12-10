@@ -557,6 +557,7 @@ struct ExpandedMessageView: View {
                     .frame(minHeight: 120)
             case .loaded(let rendered):
                 let note: RemoteContentNote = RemoteContentNote(body: rendered)
+                let translation: TranslationNote? = model.translationNote(for: message)
                 if note.isShown {
                     RemoteContentBar(
                         note: note, showsTrackers: reader.trackersPopover == message.id,
@@ -564,15 +565,23 @@ struct ExpandedMessageView: View {
                         onCloseTrackers: { reader.closeTrackers() },
                         showsWhy: reader.whyPopover == message.id,
                         onWhy: { reader.toggleWhy(for: message.id) },
-                        onCloseWhy: { reader.closeWhy() }
+                        onCloseWhy: { reader.closeWhy() },
+                        translation: translation,
+                        showsTranslationMenu: reader.translationMenu == message.id,
+                        onTranslationMenu: { reader.toggleTranslationMenu(for: message.id) },
+                        onCloseTranslationMenu: { reader.closeTranslationMenu() },
+                        onTranslation: { action in
+                            let id: UInt64 = message.id
+                            Task { await model.translation(action, messageID: id, in: reader) }
+                        }
                     ) { action in
                         let id: UInt64 = message.id
                         Task { await model.remoteContent(action, messageID: id, in: reader) }
                     }
                     // Above the body below it, which the open popover overlaps.
                     .zIndex(1)
-                }
-                if let translation = model.translationNote(for: message) {
+                } else if let translation {
+                    // Alone, the translation note keeps its own line and all its links.
                     TranslationBar(note: translation) { action in
                         let id: UInt64 = message.id
                         Task { await model.translation(action, messageID: id, in: reader) }
