@@ -214,7 +214,7 @@ extension AppModel {
     /// The onboarding window closed; forget its model (and any password in
     /// it), abandoning a Google sign-in still waiting for the browser.
     public func onboardingClosed() {
-        onboarding?.cancelGoogleSignIn()
+        onboarding?.cancelBrowserSignIn()
         onboarding?.password = ""
         onboarding = nil
     }

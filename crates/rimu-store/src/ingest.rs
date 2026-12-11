@@ -7,7 +7,9 @@ use rusqlite::{params, OptionalExtension, Transaction};
 use crate::addresses::record_addresses;
 use crate::db::Store;
 use crate::error::{Result, StoreError};
-use crate::outgoing_threads::{adopt_local_sent, drop_local_sent_copies, only_filed_after_sending};
+use crate::outgoing_threads::{
+    adopt_local_sent, drop_local_sent_copies, only_filed_after_sending, original_message_id, rename_adopted,
+};
 use crate::rule_queue::{note_arrival, Arrival};
 use crate::threading::assign_thread;
 use crate::types::{AccountId, CopyIdentity, Flags, Ingested, Location, MailboxId, ThreadId};
@@ -55,8 +57,9 @@ impl Store {
     /// Inputs: the mailbox, the UID, the copy's flags and MODSEQ, the raw
     /// bytes, their parsed form and how the copy was come across (see
     /// [`Store::ingest_as`]). A positive UID (a server copy) adopts a
-    /// locally filed sent message with the same Message-ID and drops its
-    /// placeholders. Returns the message id, its thread and whether it is new.
+    /// locally filed sent message with the same Message-ID (or, where the
+    /// server gave the copy an id of its own, the one it names as the
+    /// original) and drops its placeholders. Returns the message id, its thread and whether it is new.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn ingest_at(
         &self,
@@ -91,6 +94,15 @@ impl Store {
                 {
                     existing = Some((id, thread));
                     replaced = Some(old_hash);
+                } else if let Some(original) = original_message_id(raw) {
+                    // The server filed it under an id of its own (Outlook).
+                    if let Some((id, thread, old_hash)) =
+                        adopt_local_sent(tx, AccountId(account), &original, &hash.0[..], raw.len())?
+                    {
+                        let thread = rename_adopted(tx, AccountId(account), id, thread, &parsed.message_id)?;
+                        existing = Some((id, thread));
+                        replaced = Some(old_hash);
+                    }
                 }
             }
 

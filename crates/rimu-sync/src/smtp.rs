@@ -29,11 +29,15 @@ pub struct SmtpServer {
 impl SmtpServer {
     /// Whether the server files sent mail in the Sent mailbox itself.
     ///
-    /// Gmail does; copying the message there again would duplicate it.
-    /// Returns true when no copy must be uploaded over IMAP.
+    /// Gmail and Microsoft (Outlook.com and Microsoft 365) do; copying the
+    /// message there again would duplicate it. Returns true when no copy
+    /// must be uploaded over IMAP.
     pub fn saves_sent_mail(&self) -> bool {
         let host = self.host.to_ascii_lowercase();
-        host.ends_with(".gmail.com") || host.ends_with(".googlemail.com")
+        host.ends_with(".gmail.com")
+            || host.ends_with(".googlemail.com")
+            || host == "smtp-mail.outlook.com"
+            || host == "smtp.office365.com"
     }
 }
 
@@ -318,5 +322,13 @@ mod tests {
         assert!(server("SMTP.GoogleMail.com").saves_sent_mail());
         assert!(!server("smtp.fastmail.com").saves_sent_mail());
         assert!(!server("notgmail.com").saves_sent_mail());
+    }
+
+    #[test]
+    fn microsoft_keeps_its_own_sent_copy() {
+        let server = |host: &str| SmtpServer { host: host.into(), port: 587 };
+        assert!(server("smtp-mail.outlook.com").saves_sent_mail());
+        assert!(server("SMTP.Office365.com").saves_sent_mail());
+        assert!(!server("smtp.outlook.example").saves_sent_mail());
     }
 }

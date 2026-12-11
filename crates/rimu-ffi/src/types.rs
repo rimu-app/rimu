@@ -77,7 +77,8 @@ impl From<rimu_store::SenderAddress> for SenderAddressInfo {
 /// Whether an account's folders are Gmail labels.
 ///
 /// Inputs: how it signs in and its IMAP host, if configured. Returns true for
-/// Google sign-in and for Gmail's IMAP hosts.
+/// Google sign-in and for Gmail's IMAP hosts; an account that signs in with
+/// Microsoft has folders.
 pub(crate) fn uses_labels(auth: AuthKind, imap_host: Option<&str>) -> bool {
     let gmail_host = imap_host.is_some_and(|host| {
         let host = host.to_ascii_lowercase();
@@ -86,6 +87,7 @@ pub(crate) fn uses_labels(auth: AuthKind, imap_host: Option<&str>) -> bool {
     match auth {
         AuthKind::Google => true,
         AuthKind::Password => gmail_host,
+        AuthKind::Microsoft => false,
     }
 }
 
@@ -96,6 +98,9 @@ pub enum AuthMethod {
     Password,
     /// Sign in with Google; the secret passed to sync is the refresh token.
     Google,
+    /// Sign in with Microsoft (Outlook.com and Microsoft 365); the secret
+    /// passed to sync is the refresh token.
+    Microsoft,
 }
 
 impl From<AuthKind> for AuthMethod {
@@ -104,6 +109,7 @@ impl From<AuthKind> for AuthMethod {
         match kind {
             AuthKind::Password => AuthMethod::Password,
             AuthKind::Google => AuthMethod::Google,
+            AuthKind::Microsoft => AuthMethod::Microsoft,
         }
     }
 }
@@ -114,6 +120,7 @@ impl From<AuthMethod> for AuthKind {
         match method {
             AuthMethod::Password => AuthKind::Password,
             AuthMethod::Google => AuthKind::Google,
+            AuthMethod::Microsoft => AuthKind::Microsoft,
         }
     }
 }

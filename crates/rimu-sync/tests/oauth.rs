@@ -79,14 +79,30 @@ fn browser(tamper: impl FnOnce(&str) -> String + Send + 'static) -> impl FnOnce(
 
 /// The test client.
 fn client() -> OAuthClient {
-    OAuthClient { client_id: "client-id".into(), client_secret: "client-secret".into() }
+    OAuthClient { client_id: "client-id".into(), client_secret: Some("client-secret".into()) }
+}
+
+/// A public client: an id and no secret (Microsoft).
+fn public_client() -> OAuthClient {
+    OAuthClient { client_id: "public-id".into(), client_secret: None }
+}
+
+/// A provider with test endpoints and Google's kind of redirect.
+fn endpoints(auth_url: &str, token_url: String, scope: &str) -> OAuthProvider {
+    OAuthProvider {
+        auth_url: auth_url.into(),
+        token_url,
+        scope: scope.into(),
+        redirect_host: "127.0.0.1".into(),
+        authorize_params: Vec::new(),
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn sign_in_exchanges_the_code_with_the_pkce_verifier() {
     let (token_url, bodies, _) =
         token_endpoint(200, r#"{"access_token":"good-token","expires_in":3599,"refresh_token":"refresh-1"}"#).await;
-    let provider = OAuthProvider { auth_url: "https://example.test/auth".into(), token_url, scope: "mail".into() };
+    let provider = endpoints("https://example.test/auth", token_url, "mail");
     let challenge = Arc::new(Mutex::new(String::new()));
     let seen = challenge.clone();
     let open = move |url: &str| {
@@ -115,7 +131,7 @@ async fn sign_in_exchanges_the_code_with_the_pkce_verifier() {
 async fn a_refused_consent_or_a_rejected_code_is_a_login_error() {
     let (token_url, _, hits) =
         token_endpoint(400, r#"{"error":"invalid_grant","error_description":"Bad Request"}"#).await;
-    let provider = OAuthProvider { auth_url: "https://example.test/auth".into(), token_url, scope: "mail".into() };
+    let provider = endpoints("https://example.test/auth", token_url, "mail");
 
     let denied = sign_in(&provider, &client(), "", browser(|state| format!("error=access_denied&state={state}"))).await;
     assert!(matches!(&denied, Err(SyncError::Login(reason)) if reason.contains("access_denied")), "{denied:?}");
@@ -129,7 +145,7 @@ async fn a_refused_consent_or_a_rejected_code_is_a_login_error() {
 #[tokio::test(flavor = "multi_thread")]
 async fn access_tokens_are_cached_and_refreshed_from_the_refresh_token() {
     let (token_url, bodies, hits) = token_endpoint(200, r#"{"access_token":"fresh-token","expires_in":3600}"#).await;
-    let provider = OAuthProvider { auth_url: String::new(), token_url, scope: String::new() };
+    let provider = endpoints("", token_url, "");
     let source = OAuthCredentials::new(provider.clone(), client(), "refresh-1".into());
 
     let first = tokio::task::block_in_place(|| source.credential()).unwrap();
@@ -192,7 +208,7 @@ async fn a_cached_token_the_server_refuses_is_replaced_and_the_login_tried_once_
     // computer slept), but the server no longer accepts it.
     let addr = fake_imap::start(Arc::new(Mutex::new(BTreeMap::new())), "unused").await;
     let (token_url, _, hits) = token_endpoint(200, r#"{"access_token":"good-token","expires_in":3600}"#).await;
-    let provider = OAuthProvider { auth_url: String::new(), token_url, scope: String::new() };
+    let provider = endpoints("", token_url, "");
     let source =
         OAuthCredentials::new(provider, client(), "refresh-1".into()).with_access_token("stale-token".into(), 3600);
     let attempts = AtomicUsize::new(0);
@@ -211,7 +227,7 @@ async fn a_refused_login_is_retried_once_at_most_and_never_for_a_password() {
     let addr = fake_imap::start(Arc::new(Mutex::new(BTreeMap::new())), "right").await;
     // Fresh tokens are refused too: the sign-in really is no longer valid.
     let (token_url, _, hits) = token_endpoint(200, r#"{"access_token":"also-bad","expires_in":3600}"#).await;
-    let provider = OAuthProvider { auth_url: String::new(), token_url, scope: String::new() };
+    let provider = endpoints("", token_url, "");
     let source =
         OAuthCredentials::new(provider, client(), "refresh-1".into()).with_access_token("stale-token".into(), 3600);
     let attempts = AtomicUsize::new(0);
@@ -243,4 +259,55 @@ async fn a_connection_lost_while_logging_in_is_not_a_refused_login() {
         let err = login_with(stream, "me@example.com", &credential).await.err().unwrap();
         assert!(!matches!(err, SyncError::Login(_)), "{err:?}");
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_public_client_signs_in_on_a_localhost_redirect_without_a_secret() {
+    let (token_url, bodies, _) =
+        token_endpoint(200, r#"{"access_token":"ms-token","expires_in":3599,"refresh_token":"ms-refresh-1"}"#).await;
+    // Microsoft's shape: the redirect names `localhost`, the listener is still on 127.0.0.1.
+    let provider = OAuthProvider { token_url, ..OAuthProvider::microsoft() };
+    let redirect = Arc::new(Mutex::new(String::new()));
+    let seen = redirect.clone();
+    let open = move |url: &str| {
+        *seen.lock().unwrap() = param(url, "redirect_uri").to_string();
+        browser(|state| format!("code=ms-code&state={state}"))(url)
+    };
+    let tokens = sign_in(&provider, &public_client(), "me@outlook.com", open).await.unwrap();
+    assert_eq!((tokens.refresh_token.as_str(), tokens.access_token.as_str()), ("ms-refresh-1", "ms-token"));
+    assert!(redirect.lock().unwrap().starts_with("http%3A%2F%2Flocalhost%3A"), "{redirect:?}");
+
+    let body = bodies.lock().unwrap()[0].clone();
+    assert_eq!(param(&body, "grant_type"), "authorization_code");
+    assert_eq!(param(&body, "client_id"), "public-id");
+    assert_eq!(param(&body, "redirect_uri"), *redirect.lock().unwrap(), "the same redirect is sent with the code");
+    assert!(!body.contains("client_secret"), "a public client sends no secret, not even an empty one: {body}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_refresh_token_the_provider_replaces_is_kept_and_used_from_then_on() {
+    let (token_url, bodies, _) =
+        token_endpoint(200, r#"{"access_token":"ms-token","expires_in":3600,"refresh_token":"ms-refresh-2"}"#).await;
+    let source = OAuthCredentials::new(endpoints("", token_url, ""), public_client(), "ms-refresh-1".into())
+        .with_access_token("old".into(), 0);
+    assert_eq!(source.refresh_token(), "ms-refresh-1");
+
+    assert_eq!(tokio::task::block_in_place(|| source.credential()).unwrap(), Credential::OAuthToken("ms-token".into()));
+    assert_eq!(source.refresh_token(), "ms-refresh-2", "the replacement is what the app must store");
+    let first = bodies.lock().unwrap()[0].clone();
+    assert_eq!((param(&first, "grant_type"), param(&first, "refresh_token")), ("refresh_token", "ms-refresh-1"));
+    assert!(!first.contains("client_secret"), "{first}");
+
+    // The next refresh sends the replacement.
+    assert!(source.refused(&Credential::OAuthToken("ms-token".into())));
+    tokio::task::block_in_place(|| source.credential()).unwrap();
+    assert_eq!(param(&bodies.lock().unwrap()[1], "refresh_token"), "ms-refresh-2");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_refresh_without_a_new_refresh_token_keeps_the_old_one() {
+    let (token_url, _, _) = token_endpoint(200, r#"{"access_token":"fresh-token","expires_in":3600}"#).await;
+    let source = OAuthCredentials::new(endpoints("", token_url, ""), client(), "refresh-1".into());
+    tokio::task::block_in_place(|| source.credential()).unwrap();
+    assert_eq!(source.refresh_token(), "refresh-1");
 }

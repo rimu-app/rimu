@@ -112,17 +112,21 @@ pub enum AuthKind {
     Password,
     /// Google OAuth: a refresh token is exchanged for access tokens.
     Google,
+    /// Microsoft OAuth (Outlook.com and Microsoft 365): a refresh token is
+    /// exchanged for access tokens.
+    Microsoft,
 }
 
 impl AuthKind {
     /// Every kind, for iteration in tests.
-    pub const ALL: [AuthKind; 2] = [AuthKind::Password, AuthKind::Google];
+    pub const ALL: [AuthKind; 3] = [AuthKind::Password, AuthKind::Google, AuthKind::Microsoft];
 
     /// The kind's name as stored in the database.
     pub fn as_str(self) -> &'static str {
         match self {
             AuthKind::Password => "password",
             AuthKind::Google => "google",
+            AuthKind::Microsoft => "microsoft",
         }
     }
 

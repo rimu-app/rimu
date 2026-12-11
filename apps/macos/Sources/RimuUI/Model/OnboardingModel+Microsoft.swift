@@ -1,9 +1,9 @@
 import Foundation
 import RimuCore
 
-/// What the form knows about Microsoft (Figma "Onboarding · Microsoft
-/// address"): Outlook.com and Microsoft 365 no longer take a password over
-/// IMAP, and Rimu has no sign-in with Microsoft yet.
+/// What the onboarding knows about Microsoft (Figma "27 · Sign in with
+/// Microsoft"): Outlook.com and Microsoft 365 take no password over IMAP;
+/// the user signs in on Microsoft's page in the browser.
 public enum MicrosoftSetup {
     /// Microsoft's own IMAP hosts, lower case.
     static let imapHosts: Set<String> = ["outlook.office365.com", "outlook.office.com", "imap-mail.outlook.com"]
@@ -11,8 +11,17 @@ public enum MicrosoftSetup {
     /// Host suffixes (with the leading dot) under which every host is Microsoft's.
     static let hostSuffixes: [String] = [".office365.com", ".outlook.com"]
 
+    /// The title of the Microsoft step when adding an account.
+    public static let title: String = "Sign in with Outlook"
+
+    /// The line under the Microsoft step's title.
+    public static let subtitle: String = "You sign in on Microsoft’s page in your browser. Rimu never sees your password."
+
+    /// The button that opens Microsoft's page.
+    public static let continueTitle: String = "Continue with Microsoft"
+
     /// The notice shown in the checks box's place while the IMAP host is Microsoft's.
-    public static let notice: String = "Outlook and Microsoft 365 need sign-in with Microsoft, which Rimu doesn’t have yet."
+    public static let notice: String = "Outlook and Microsoft 365 sign in on Microsoft’s page, not with a password here."
 
     /// An address whose server guess is Outlook.com's, for filling in the
     /// servers of a domain whose mail turned out to be Microsoft's.
@@ -30,29 +39,122 @@ public enum MicrosoftSetup {
     }
 }
 
-/// Microsoft addresses in the "Other IMAP account" form: the notice and a
-/// disabled Connect while the IMAP host is Microsoft's.
+/// Signing in with Microsoft: on the Microsoft step ("Sign in with Outlook",
+/// and "Sign in again" for an account that signs in with Microsoft) and in
+/// the "Other IMAP account" form while its IMAP host is Microsoft's, where
+/// the password field is dimmed, the notice shows and "Continue with
+/// Microsoft" takes Connect's place. The browser step, cancelling and
+/// handing the refresh token to the shared check → Keychain → add sequence
+/// work as for Google.
 extension OnboardingModel {
-    /// Whether the notice "Outlook and Microsoft 365 need sign-in with
-    /// Microsoft…" shows in the checks box's place, and Connect is disabled:
-    /// the IMAP host field holds a Microsoft host, on a form that is not
-    /// Gmail's, while adding an account ("Sign in again" has no such notice)
-    /// and no attempt is running.
+    /// Whether the form signs in with Microsoft instead of a password: its
+    /// IMAP host field holds a Microsoft host, on a form that is not Gmail's,
+    /// while adding an account ("Sign in again" for a password account keeps
+    /// the password form).
+    public var usesMicrosoftSignIn: Bool {
+        step == .form && fixingAccountID == nil && !usesGmailGuide && MicrosoftSetup.isMicrosoftHost(imapHost)
+    }
+
+    /// Whether the notice "Outlook and Microsoft 365 sign in on Microsoft’s
+    /// page…" shows in the checks box's place: the form signs in with
+    /// Microsoft and is being filled in (the checks box takes the place
+    /// while an attempt runs and after it failed).
     public var showsMicrosoftNotice: Bool {
-        guard step == .form, fixingAccountID == nil, !usesGmailGuide, MicrosoftSetup.isMicrosoftHost(imapHost) else {
+        guard usesMicrosoftSignIn else {
             return false
         }
         switch phase {
-        case .editing, .failed:
+        case .editing:
             return true
-        case .waitingForBrowser, .checking, .adding, .added:
+        case .waitingForBrowser, .checking, .adding, .added, .failed:
             return false
         }
     }
 
     /// Whether Connect can be pressed: nothing is missing, no attempt runs
-    /// and the Microsoft notice does not show.
+    /// and the form does not sign in with Microsoft.
     public var canConnect: Bool {
-        connectBlocker == nil && !isBusy && !showsMicrosoftNotice
+        connectBlocker == nil && !isBusy && !usesMicrosoftSignIn
+    }
+
+    /// Why "Continue with Microsoft" is not possible yet, if it is not: the
+    /// address is missing or malformed, or, in the form, a server is.
+    /// A password is not asked for.
+    public var microsoftBlocker: String? {
+        if !AddressList.isValid(FormText.used(email)) {
+            return "Enter your e-mail address."
+        }
+        switch step {
+        case .form:
+            if FormText.used(imapHost).isEmpty || FormText.used(smtpHost).isEmpty {
+                return "Enter the IMAP and SMTP servers."
+            }
+            if servers == nil {
+                return "Ports are numbers, such as 993 and 587."
+            }
+            return nil
+        case .welcome, .google, .microsoft, .meaning:
+            return nil
+        }
+    }
+
+    /// Whether "Continue with Microsoft" can be pressed.
+    public var canContinueWithMicrosoft: Bool {
+        microsoftBlocker == nil && !isBusy
+    }
+
+    /// Sign in with Microsoft in the browser (off the main thread), then
+    /// check, store and add the account like the password path, with the
+    /// refresh token as the secret. The form's servers and user name are
+    /// used as typed; the Microsoft step uses the servers of the account
+    /// being fixed, else Outlook's (`microsoftServers`). A typed password is
+    /// dropped unused. A cancelled attempt's late result is ignored.
+    ///
+    /// - Returns: The account id on success.
+    @discardableResult
+    public func continueWithMicrosoft() async -> Int64? {
+        guard canContinueWithMicrosoft else {
+            return nil
+        }
+        let typed: ServerInfo?
+        switch step {
+        case .form:
+            guard usesMicrosoftSignIn, let servers else {
+                return nil
+            }
+            typed = servers
+        case .microsoft:
+            typed = nil
+        case .welcome, .google, .meaning:
+            return nil
+        }
+        password = ""
+        let service: MailService = mailService
+        let opener: UrlOpener = self.opener
+        let address: String = FormText.used(email)
+        let hint: String = FormText.used(username).isEmpty ? address : FormText.used(username)
+        guard let token = await browserSignIn(auth: .microsoft, { try service.signInWithMicrosoft(loginHint: hint, opener: opener) })
+        else {
+            return nil
+        }
+        let servers: ServerInfo
+        if let typed {
+            servers = typed
+        } else {
+            let fixing: Int64? = fixingAccountID
+            servers = await Background.value {
+                if let fixing, let kept = try? service.accountServers(accountId: fixing), !kept.imapHost.isEmpty {
+                    return kept
+                }
+                return service.microsoftServers()
+            }
+        }
+        return await finish(secret: token, auth: .microsoft, servers: servers)
+    }
+
+    /// Abandon the browser step: the UI returns to editing at once; the
+    /// blocked bridge call times out in the background and its result is ignored.
+    public func cancelMicrosoftSignIn() {
+        cancelBrowserSignIn()
     }
 }

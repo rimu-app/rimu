@@ -6,6 +6,13 @@
 //! one-shot listener on `127.0.0.1`, and the code is exchanged for a refresh
 //! token (kept in the Keychain by the app) and short-lived access tokens
 //! (kept in memory only).
+//!
+//! Two providers: Google, whose installed-app client has a secret that is
+//! sent along, and Microsoft (Outlook.com and Microsoft 365), a public
+//! client that sends none. Microsoft's redirect names the listener
+//! `http://localhost:<port>` (its portal registers `http://localhost` and
+//! ignores the port; it refuses `http://127.0.0.1`), and it hands out a new
+//! refresh token with every refresh, which replaces the old one.
 
 use std::path::Path;
 use std::sync::Mutex;
@@ -23,6 +30,8 @@ use crate::error::{Result, SyncError};
 
 /// File in the data directory that may hold the Google OAuth client.
 const GOOGLE_CLIENT_FILE: &str = "google-oauth-client.json";
+/// File in the data directory that may hold the Microsoft OAuth client.
+const MICROSOFT_CLIENT_FILE: &str = "microsoft-oauth-client.json";
 /// How long the user has to finish signing in in the browser.
 const SIGN_IN_TIMEOUT: Duration = Duration::from_secs(300);
 /// Limit for one request to the token endpoint.
@@ -39,6 +48,11 @@ pub struct OAuthProvider {
     pub token_url: String,
     /// The scope that grants IMAP and SMTP access.
     pub scope: String,
+    /// The host in the loopback redirect URI (`http://<host>:<port>`). The
+    /// listener is on `127.0.0.1` either way.
+    pub redirect_host: String,
+    /// Further parameters of the authorization request, as (name, value).
+    pub authorize_params: Vec<(String, String)>,
 }
 
 impl OAuthProvider {
@@ -48,6 +62,27 @@ impl OAuthProvider {
             auth_url: "https://accounts.google.com/o/oauth2/v2/auth".into(),
             token_url: "https://oauth2.googleapis.com/token".into(),
             scope: "https://mail.google.com/".into(),
+            redirect_host: "127.0.0.1".into(),
+            // Ask for a refresh token, and ask again even if access was granted before.
+            authorize_params: vec![("access_type".into(), "offline".into()), ("prompt".into(), "consent".into())],
+        }
+    }
+
+    /// Microsoft (Outlook.com and Microsoft 365), for any tenant and for
+    /// personal accounts (`common`).
+    ///
+    /// The scopes are the ones Microsoft documents for IMAP and SMTP AUTH
+    /// with the Outlook resource, plus `offline_access`, without which no
+    /// refresh token is given. The redirect is `http://localhost:<port>`:
+    /// Microsoft matches a registered `http://localhost` whatever the port.
+    pub fn microsoft() -> Self {
+        Self {
+            auth_url: "https://login.microsoftonline.com/common/oauth2/v2.0/authorize".into(),
+            token_url: "https://login.microsoftonline.com/common/oauth2/v2.0/token".into(),
+            scope: "https://outlook.office.com/IMAP.AccessAsUser.All https://outlook.office.com/SMTP.Send offline_access"
+                .into(),
+            redirect_host: "localhost".into(),
+            authorize_params: Vec::new(),
         }
     }
 }
@@ -57,9 +92,10 @@ impl OAuthProvider {
 pub struct OAuthClient {
     /// Client id.
     pub client_id: String,
-    /// Client secret. For installed apps Google does not treat it as
-    /// confidential, but it is still kept out of logs and out of the repository.
-    pub client_secret: String,
+    /// Client secret, if the client has one. For installed apps Google does
+    /// not treat it as confidential, but it is still kept out of logs and out
+    /// of the repository. A public client (Microsoft) has none, and none is sent.
+    pub client_secret: Option<String>,
 }
 
 impl std::fmt::Debug for OAuthClient {
@@ -90,7 +126,7 @@ impl OAuthClient {
         }
         match (option_env!("RIMU_GOOGLE_CLIENT_ID"), option_env!("RIMU_GOOGLE_CLIENT_SECRET")) {
             (Some(id), Some(secret)) if !id.is_empty() => {
-                Some(Self { client_id: id.to_string(), client_secret: secret.to_string() })
+                Some(Self { client_id: id.to_string(), client_secret: Some(secret.to_string()) })
             }
             (Some(_), Some(_)) | (Some(_), None) | (None, Some(_)) | (None, None) => None,
         }
@@ -113,7 +149,46 @@ impl OAuthClient {
         }
         let text = std::fs::read_to_string(path).ok()?;
         let file: File = serde_json::from_str(&text).ok()?;
-        Some(Self { client_id: file.installed.client_id, client_secret: file.installed.client_secret })
+        Some(Self { client_id: file.installed.client_id, client_secret: Some(file.installed.client_secret) })
+    }
+
+    /// The Microsoft OAuth client configured for this installation, if any.
+    ///
+    /// Input: the data directory. Looked up in this order: the file named by
+    /// the environment variable `RIMU_MICROSOFT_OAUTH_FILE`; the file
+    /// `microsoft-oauth-client.json` in the data directory (both
+    /// `{"client_id": …}`); then the value compiled in from
+    /// `RIMU_MICROSOFT_CLIENT_ID` at build time. The client is a public one:
+    /// it has an id (the "Application (client) ID" of the app registration)
+    /// and no secret.
+    pub fn microsoft(data_dir: &Path) -> Option<Self> {
+        if let Some(path) = std::env::var_os("RIMU_MICROSOFT_OAUTH_FILE") {
+            if let Some(client) = Self::from_microsoft_file(Path::new(&path)) {
+                return Some(client);
+            }
+        }
+        if let Some(client) = Self::from_microsoft_file(&data_dir.join(MICROSOFT_CLIENT_FILE)) {
+            return Some(client);
+        }
+        match option_env!("RIMU_MICROSOFT_CLIENT_ID") {
+            Some(id) if !id.trim().is_empty() => Some(Self { client_id: id.trim().to_string(), client_secret: None }),
+            Some(_) | None => None,
+        }
+    }
+
+    /// Read a Microsoft client from a JSON file (`{"client_id": …}`).
+    ///
+    /// Input: the file path. Returns the client, or `None` when the file is
+    /// missing, is not such a file or holds an empty id.
+    pub fn from_microsoft_file(path: &Path) -> Option<Self> {
+        #[derive(Deserialize)]
+        struct File {
+            client_id: String,
+        }
+        let text = std::fs::read_to_string(path).ok()?;
+        let file: File = serde_json::from_str(&text).ok()?;
+        let client_id = file.client_id.trim().to_string();
+        (!client_id.is_empty()).then_some(Self { client_id, client_secret: None })
     }
 }
 
@@ -224,10 +299,8 @@ fn authorization_url(
         ("code_challenge", challenge),
         ("code_challenge_method", "S256"),
         ("state", state),
-        // Ask for a refresh token, and ask again even if access was granted before.
-        ("access_type", "offline"),
-        ("prompt", "consent"),
     ];
+    params.extend(provider.authorize_params.iter().map(|(key, value)| (key.as_str(), value.as_str())));
     if !login_hint.is_empty() {
         params.push(("login_hint", login_hint));
     }
@@ -294,8 +367,10 @@ fn browser_page(message: &str) -> String {
 ///
 /// Inputs: the provider, the registered client, the address to pre-fill on
 /// the provider's page, and a callback that opens a URL in the user's
-/// browser. A listener on a free `127.0.0.1` port receives the redirect; the
-/// attempt is abandoned after five minutes. Returns the tokens, or
+/// browser. A listener on a free `127.0.0.1` port receives the redirect
+/// (named `http://<provider.redirect_host>:<port>` to the provider); the
+/// attempt is abandoned after five minutes. A client secret is sent with the
+/// code only when the client has one. Returns the tokens, or
 /// [`SyncError::Login`] when the user refuses or the provider rejects the
 /// exchange.
 pub async fn sign_in(
@@ -305,7 +380,7 @@ pub async fn sign_in(
     open_url: impl FnOnce(&str),
 ) -> Result<OAuthTokens> {
     let listener = TcpListener::bind("127.0.0.1:0").await?;
-    let redirect_uri = format!("http://127.0.0.1:{}", listener.local_addr()?.port());
+    let redirect_uri = format!("http://{}:{}", provider.redirect_host, listener.local_addr()?.port());
     let pkce = {
         let verifier = random_token(48)?;
         Pkce { challenge: pkce_challenge(&verifier), verifier }
@@ -355,14 +430,16 @@ pub async fn sign_in(
         }
     };
 
-    let form = vec![
+    let mut form = vec![
         ("grant_type", "authorization_code".to_string()),
         ("code", code),
         ("client_id", client.client_id.clone()),
-        ("client_secret", client.client_secret.clone()),
         ("redirect_uri", redirect_uri),
         ("code_verifier", pkce.verifier),
     ];
+    if let Some(secret) = &client.client_secret {
+        form.push(("client_secret", secret.clone()));
+    }
     let token_url = provider.token_url.clone();
     let reply = tokio::task::spawn_blocking(move || token_request(&token_url, &form))
         .await
@@ -383,7 +460,8 @@ struct TokenReply {
     /// Seconds until it expires.
     #[serde(default = "default_expiry")]
     expires_in: u64,
-    /// The refresh token; present on the first exchange.
+    /// The refresh token: present on the first exchange, and on a refresh
+    /// when the provider replaces the one that was sent (Microsoft).
     refresh_token: Option<String>,
 }
 
@@ -442,8 +520,9 @@ pub struct OAuthCredentials {
     provider: OAuthProvider,
     /// The registered client.
     client: OAuthClient,
-    /// The account's refresh token.
-    refresh_token: String,
+    /// The account's refresh token: the one it was created with until the
+    /// provider hands out a newer one with a refresh.
+    refresh_token: Mutex<String>,
     /// The current access token and when to stop using it. Wall-clock time:
     /// a token keeps ageing while the computer sleeps, which the monotonic
     /// clock (`Instant`) does not count on macOS.
@@ -455,7 +534,15 @@ impl OAuthCredentials {
     ///
     /// Inputs: the provider, the client and the account's refresh token.
     pub fn new(provider: OAuthProvider, client: OAuthClient, refresh_token: String) -> Self {
-        Self { provider, client, refresh_token, cached: Mutex::new(None) }
+        Self { provider, client, refresh_token: Mutex::new(refresh_token), cached: Mutex::new(None) }
+    }
+
+    /// The account's newest refresh token: the one this source was created
+    /// with, or the one the provider last replaced it with. The app stores
+    /// a replacement in the Keychain, since the older one stops working
+    /// after a while.
+    pub fn refresh_token(&self) -> String {
+        self.refresh_token.lock().unwrap_or_else(|p| p.into_inner()).clone()
     }
 
     /// Start with an access token that is already known, e.g. right after sign-in.
@@ -472,7 +559,10 @@ impl CredentialSource for OAuthCredentials {
     /// The cached access token, or a fresh one from the token endpoint.
     ///
     /// Blocks on the network when a refresh is needed. A refresh token the
-    /// provider no longer accepts gives [`SyncError::Login`].
+    /// provider no longer accepts gives [`SyncError::Login`]. When the reply
+    /// carries a new refresh token, it replaces the one held here (see
+    /// [`OAuthCredentials::refresh_token`]). A client secret is sent only
+    /// when the client has one.
     fn credential(&self) -> Result<Credential> {
         let mut cached = self.cached.lock().unwrap_or_else(|p| p.into_inner());
         if let Some((token, until)) = cached.as_ref() {
@@ -480,13 +570,18 @@ impl CredentialSource for OAuthCredentials {
                 return Ok(Credential::OAuthToken(token.clone()));
             }
         }
-        let form = vec![
+        let mut form = vec![
             ("grant_type", "refresh_token".to_string()),
-            ("refresh_token", self.refresh_token.clone()),
+            ("refresh_token", self.refresh_token()),
             ("client_id", self.client.client_id.clone()),
-            ("client_secret", self.client.client_secret.clone()),
         ];
+        if let Some(secret) = &self.client.client_secret {
+            form.push(("client_secret", secret.clone()));
+        }
         let reply = token_request(&self.provider.token_url, &form)?;
+        if let Some(newer) = reply.refresh_token.filter(|token| !token.is_empty()) {
+            *self.refresh_token.lock().unwrap_or_else(|p| p.into_inner()) = newer;
+        }
         let until = SystemTime::now() + Duration::from_secs(reply.expires_in).saturating_sub(EXPIRY_MARGIN);
         *cached = Some((reply.access_token.clone(), until));
         Ok(Credential::OAuthToken(reply.access_token))
@@ -530,7 +625,7 @@ mod tests {
 
     #[test]
     fn authorization_url_carries_every_parameter_encoded() {
-        let client = OAuthClient { client_id: "id.apps".into(), client_secret: "s3cret".into() };
+        let client = OAuthClient { client_id: "id.apps".into(), client_secret: Some("s3cret".into()) };
         let url = authorization_url(
             &OAuthProvider::google(),
             &client,
@@ -547,12 +642,60 @@ mod tests {
             "code_challenge_method=S256",
             "state=st8",
             "access_type=offline",
+            "prompt=consent",
             "login_hint=me%40gmail.com",
         ] {
             assert!(url.contains(part), "{part} missing in {url}");
         }
         assert!(!url.contains("s3cret"), "the secret never goes to the browser");
         assert!(!format!("{client:?}").contains("s3cret"));
+    }
+
+    #[test]
+    fn microsoft_asks_for_imap_smtp_and_a_refresh_token_on_a_localhost_redirect() {
+        let provider = OAuthProvider::microsoft();
+        assert_eq!(provider.token_url, "https://login.microsoftonline.com/common/oauth2/v2.0/token");
+        assert_eq!(provider.redirect_host, "localhost");
+        assert_eq!(OAuthProvider::google().redirect_host, "127.0.0.1", "Google's redirect is unchanged");
+        let client = OAuthClient { client_id: "0000-app".into(), client_secret: None };
+        let url = authorization_url(&provider, &client, "http://localhost:5000", "chal", "st8", "me@outlook.com");
+        assert!(
+            url.starts_with("https://login.microsoftonline.com/common/oauth2/v2.0/authorize?client_id=0000-app&"),
+            "{url}"
+        );
+        for part in [
+            "redirect_uri=http%3A%2F%2Flocalhost%3A5000",
+            "response_type=code",
+            "scope=https%3A%2F%2Foutlook.office.com%2FIMAP.AccessAsUser.All%20\
+             https%3A%2F%2Foutlook.office.com%2FSMTP.Send%20offline_access",
+            "code_challenge=chal",
+            "code_challenge_method=S256",
+            "state=st8",
+            "login_hint=me%40outlook.com",
+        ] {
+            assert!(url.contains(part), "{part} missing in {url}");
+        }
+        // Google's own parameters are not sent to Microsoft.
+        assert!(!url.contains("access_type") && !url.contains("prompt="), "{url}");
+    }
+
+    #[test]
+    fn microsoft_client_files_are_read_and_bad_ones_ignored() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("client.json");
+        std::fs::write(&file, r#"{"client_id":" 1b2c-app "}"#).unwrap();
+        let client = OAuthClient::from_microsoft_file(&file).unwrap();
+        assert_eq!((client.client_id.as_str(), client.client_secret), ("1b2c-app", None), "a public client");
+        for bad in [r#"{"client_id":"  "}"#, "{}", "not json"] {
+            std::fs::write(&file, bad).unwrap();
+            assert!(OAuthClient::from_microsoft_file(&file).is_none(), "{bad}");
+        }
+        assert!(OAuthClient::from_microsoft_file(&dir.path().join("missing.json")).is_none());
+        // The data directory's file is found by its fixed name.
+        std::fs::write(dir.path().join(MICROSOFT_CLIENT_FILE), r#"{"client_id":"from-data-dir"}"#).unwrap();
+        if std::env::var_os("RIMU_MICROSOFT_OAUTH_FILE").is_none() {
+            assert_eq!(OAuthClient::microsoft(dir.path()).unwrap().client_id, "from-data-dir");
+        }
     }
 
     #[test]
@@ -578,7 +721,7 @@ mod tests {
         let good = dir.path().join("client.json");
         std::fs::write(&good, r#"{"installed":{"client_id":"abc","client_secret":"xyz","token_uri":"t"}}"#).unwrap();
         let client = OAuthClient::from_google_file(&good).unwrap();
-        assert_eq!((client.client_id.as_str(), client.client_secret.as_str()), ("abc", "xyz"));
+        assert_eq!((client.client_id.as_str(), client.client_secret.as_deref()), ("abc", Some("xyz")));
         std::fs::write(&good, "{}").unwrap();
         assert!(OAuthClient::from_google_file(&good).is_none());
         assert!(OAuthClient::from_google_file(&dir.path().join("missing.json")).is_none());

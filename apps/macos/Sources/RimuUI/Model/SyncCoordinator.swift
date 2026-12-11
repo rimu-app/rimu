@@ -278,11 +278,14 @@ public final class SyncCoordinator {
         let secrets: SecretStore = self.secrets
         let accountID: Int64 = account.id
         let email: String = account.email
+        let auth: AuthMethod = account.auth
         do {
             let summary: SyncSummary? = try await Background.run { () throws -> SyncSummary? in
                 guard let secret = secrets.secret(for: email) else {
                     return nil
                 }
+                // Whatever the round's outcome: a refresh token replaced during it goes to the Keychain.
+                defer { SecretRotation.keep(secret, auth: auth, for: email, service: service, secrets: secrets) }
                 return try service.sync(accountId: accountID, secret: secret)
             }
             guard let summary else {

@@ -485,6 +485,13 @@ public final class RimuMailService: MailService {
         core.mailHostedByGoogle(email: email)
     }
 
+    /// Forwards to the bridge's `microsoftServers()`.
+    ///
+    /// - Returns: Outlook's servers.
+    public func microsoftServers() -> ServerInfo {
+        RimuCore.microsoftServers()
+    }
+
     /// Forwards to `Rimu.mailHostedByMicrosoft(email:)`.
     ///
     /// - Parameter email: The address.
@@ -529,6 +536,31 @@ public final class RimuMailService: MailService {
     /// - Returns: The refresh token.
     public func signInWithGoogle(loginHint: String, opener: UrlOpener) throws -> String {
         try core.signInWithGoogle(loginHint: loginHint, opener: opener)
+    }
+
+    /// Forwards to `Rimu.microsoftSignInAvailable()`.
+    ///
+    /// - Returns: Whether a Microsoft client id is configured.
+    public func microsoftSignInAvailable() -> Bool {
+        core.microsoftSignInAvailable()
+    }
+
+    /// Forwards to `Rimu.signInWithMicrosoft(loginHint:opener:)`.
+    ///
+    /// - Parameters:
+    ///   - loginHint: The address to pre-fill.
+    ///   - opener: Opens the sign-in URL.
+    /// - Returns: The refresh token.
+    public func signInWithMicrosoft(loginHint: String, opener: UrlOpener) throws -> String {
+        try core.signInWithMicrosoft(loginHint: loginHint, opener: opener)
+    }
+
+    /// Forwards to `Rimu.rotatedSecret(secret:)`.
+    ///
+    /// - Parameter secret: The secret the app holds.
+    /// - Returns: The refresh token that replaced it, if any.
+    public func rotatedSecret(secret: String) -> String? {
+        core.rotatedSecret(secret: secret)
     }
 
     /// Forwards to `Rimu.stopPush(accountId:)`.

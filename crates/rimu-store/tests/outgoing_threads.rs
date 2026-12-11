@@ -188,6 +188,48 @@ fn a_server_copy_with_other_bytes_merges_by_message_id() {
 }
 
 #[test]
+fn a_server_copy_with_a_new_message_id_merges_by_the_original_one() {
+    let f = fixture();
+    let reply = f.queue(b"my reply", Some("a@x"), 500);
+    let mine = parsed("r@me", &["a@x"], 500, "Yes, Friday works.");
+    let filed = f.store.file_sent_locally(f.account, reply, b"my reply", &mine).unwrap().unwrap();
+    assert!(f.store.claim_outgoing(reply).unwrap());
+    assert!(f.store.mark_outgoing_sent(reply, false).unwrap());
+
+    // Outlook files its own copy under a Message-ID of its own and names ours in a header.
+    let theirs = parsed("srv@outlook", &["a@x"], 500, "Yes, Friday works.");
+    let raw = b"Message-ID: <srv@outlook>\r\nSubject: Re: Plans\r\nX-Microsoft-Original-Message-ID:\r\n <r@me>\r\n\r\nmy reply";
+    let copy = Location { mailbox: f.sent, uid: 3, flags: Flags::SEEN, modseq: None };
+    let merged = f.store.ingest(&copy, raw, &theirs).unwrap();
+    assert_eq!((merged.doc_id, merged.is_new, merged.thread), (filed.doc_id, false, f.thread));
+    assert_eq!(f.store.thread_messages(f.thread, None).unwrap().len(), 2, "never shown twice");
+    assert_eq!(f.store.mailbox_copies(f.sent).unwrap().len(), 1);
+    assert_eq!(f.store.raw_message(filed.doc_id).unwrap(), raw);
+
+    // An answer names the server's id and joins the conversation.
+    let answer = Location { mailbox: f.inbox, uid: 2, flags: Flags::default(), modseq: None };
+    let joined = f.store.ingest(&answer, b"anna's answer", &parsed("b@x", &["srv@outlook"], 600, "Great")).unwrap();
+    assert_eq!(joined.thread, f.thread);
+}
+
+#[test]
+fn an_original_message_id_in_the_body_or_of_other_mail_adopts_nothing() {
+    let f = fixture();
+    let reply = f.queue(b"my reply", Some("a@x"), 500);
+    let mine = parsed("r@me", &["a@x"], 500, "Yes, Friday works.");
+    let filed = f.store.file_sent_locally(f.account, reply, b"my reply", &mine).unwrap().unwrap();
+
+    let body = b"Message-ID: <o@x>\r\n\r\nX-Microsoft-Original-Message-ID: <r@me>\r\n";
+    let other = Location { mailbox: f.inbox, uid: 2, flags: Flags::default(), modseq: None };
+    let stored = f.store.ingest(&other, body, &parsed("o@x", &[], 600, "Other")).unwrap();
+    assert!(stored.is_new && stored.doc_id != filed.doc_id);
+
+    let unknown = b"Message-ID: <p@x>\r\nX-Microsoft-Original-Message-ID: <nobody@me>\r\n\r\nhello";
+    let third = Location { mailbox: f.inbox, uid: 3, flags: Flags::default(), modseq: None };
+    assert!(f.store.ingest(&third, unknown, &parsed("p@x", &[], 700, "Third")).unwrap().is_new);
+}
+
+#[test]
 fn no_sent_mailbox_files_nothing() {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::open(dir.path()).unwrap();

@@ -104,7 +104,8 @@ public enum AccountText {
         account.displayName.isEmpty ? account.email : account.displayName
     }
 
-    /// "<email> · Gmail · Google sign-in", "<email> · Gmail · app password" or "<email> · IMAP · app password".
+    /// "<email> · Gmail · Google sign-in", "<email> · Outlook · Microsoft sign-in",
+    /// "<email> · Gmail · app password" or "<email> · IMAP · app password".
     ///
     /// - Parameter account: The account.
     /// - Returns: The subtitle.
@@ -112,6 +113,8 @@ public enum AccountText {
         switch account.auth {
         case .google:
             return "\(account.email) · Gmail · Google sign-in"
+        case .microsoft:
+            return "\(account.email) · Outlook · Microsoft sign-in"
         case .password:
             return "\(account.email) · \(account.usesLabels ? "Gmail" : "IMAP") · app password"
         }

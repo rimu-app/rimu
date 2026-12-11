@@ -27,7 +27,7 @@ in the core during sync and are set up in the app's Settings (see
 | `rimu-render` | HTML sanitizer, content policy, Markdown to HTML | working |
 | `rimu-translate` | Translation on the device: the pinned model catalog, model downloads, language detection | working |
 | `rimu-bergamot` | The Bergamot translation engine behind a small C interface, built only with the `engine` feature | working |
-| `rimu-sync` | IMAP sync, IDLE push for the inbox, replay of queued actions (flags, moves, Gmail labels), creating folders, SMTP sending from the outbox, Google sign-in (OAuth) | started |
+| `rimu-sync` | IMAP sync, IDLE push for the inbox, replay of queued actions (flags, moves, Gmail labels), creating folders, SMTP sending from the outbox, sign-in with Google and with Microsoft (OAuth) | started |
 | `rimu-logo` | Sender avatars: company logos from BIMI DNS records and favicons, cached in the store | working |
 | `rimu-net` | The one-hop HTTPS GET with destination checks used by `rimu-logo` and `rimu-trackers`, and the streamed one that downloads the search model | working |
 | `rimu-trackers` | Daily refresh of the known-tracker list: download, validate, store, swap in | working (no URL yet) |
@@ -84,7 +84,11 @@ cargo build --release -p rimu-cli
 
 The command asks for the password (for Gmail, an app password) without
 echoing it and saves it in the system keychain; Rimu never writes it to its
-own files. Then:
+own files. An Outlook.com or Microsoft 365 account signs in on Microsoft's
+page in the browser instead (`--microsoft`, with `--host
+outlook.office365.com --smtp-host smtp-mail.outlook.com --smtp-port 587`);
+that needs the client id of an app registration, as `{"client_id": "…"}` in
+`microsoft-oauth-client.json` in the data directory. Then:
 
 ```bash
 ./target/release/rimu sync

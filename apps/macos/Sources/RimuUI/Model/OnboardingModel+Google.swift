@@ -2,7 +2,7 @@ import AppKit
 import Foundation
 import RimuCore
 
-/// Opens URLs for the core (Google sign-in); called on a background thread.
+/// Opens URLs for the core (Google and Microsoft sign-in); called on a background thread.
 public final class BrowserURLOpener: UrlOpener, @unchecked Sendable {
     /// Opens one URL.
     private let open: @Sendable (String) -> Void
@@ -53,26 +53,11 @@ extension OnboardingModel {
         guard !isBusy, googleBlocker == nil else {
             return nil
         }
-        let attempt: UUID = UUID()
-        signInAttempt = attempt
-        phase = .waitingForBrowser
         let service: MailService = mailService
         let opener: UrlOpener = self.opener
         let hint: String = email.trimmingCharacters(in: .whitespaces)
-        let outcome: Result<String, Error> = await Self.run {
-            try service.signInWithGoogle(loginHint: hint, opener: opener)
-        }
-        guard signInAttempt == attempt else {
-            // Cancelled (or superseded) while the browser step ran: drop the result.
-            return nil
-        }
-        signInAttempt = nil
-        let token: String
-        switch outcome {
-        case .success(let value):
-            token = value
-        case .failure(let error):
-            phase = .failed(OnboardingError.classify(error, auth: .google))
+        guard let token = await browserSignIn(auth: .google, { try service.signInWithGoogle(loginHint: hint, opener: opener) })
+        else {
             return nil
         }
         // Every Google sign-in account uses Gmail's servers, Workspace domains included.
@@ -80,9 +65,41 @@ extension OnboardingModel {
         return await finish(secret: token, auth: .google, servers: servers)
     }
 
+    /// Run a provider's browser sign-in off the main thread while the phase
+    /// is `waitingForBrowser`. A failure becomes the phase; the result of an
+    /// attempt that was cancelled (or superseded) meanwhile is dropped.
+    ///
+    /// - Parameters:
+    ///   - auth: The sign-in method, for wording a failure.
+    ///   - signIn: The blocking bridge call that returns the refresh token.
+    /// - Returns: The refresh token, or `nil` when the attempt failed or was cancelled.
+    func browserSignIn(auth: AuthMethod, _ signIn: @escaping @Sendable () throws -> String) async -> String? {
+        let attempt: UUID = UUID()
+        signInAttempt = attempt
+        phase = .waitingForBrowser
+        let outcome: Result<String, Error> = await Self.run(signIn)
+        guard signInAttempt == attempt else {
+            return nil
+        }
+        signInAttempt = nil
+        switch outcome {
+        case .success(let token):
+            return token
+        case .failure(let error):
+            phase = .failed(OnboardingError.classify(error, auth: auth))
+            return nil
+        }
+    }
+
     /// Abandon the browser step: the UI returns to editing at once; the
     /// blocked bridge call times out in the background and its result is ignored.
     public func cancelGoogleSignIn() {
+        cancelBrowserSignIn()
+    }
+
+    /// Abandon a running browser sign-in, Google's or Microsoft's; nothing
+    /// happens when none runs.
+    func cancelBrowserSignIn() {
         guard signInAttempt != nil else {
             return
         }

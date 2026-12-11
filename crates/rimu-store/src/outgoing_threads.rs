@@ -135,6 +135,76 @@ pub(crate) fn adopt_local_sent(
     Ok(Some((id, ThreadId(thread), old_hash)))
 }
 
+/// The Message-ID a message was sent with, when the server replaced it.
+///
+/// Outlook.com files sent mail under a Message-ID of its own and keeps the
+/// sender's in `X-Microsoft-Original-Message-ID`. Input: the raw message.
+/// Returns that header's value without angle brackets (read from the header
+/// block only, a folded value included), or `None` when there is none.
+pub(crate) fn original_message_id(raw: &[u8]) -> Option<String> {
+    const NAME: &[u8] = b"x-microsoft-original-message-id:";
+    let mut value: Option<Vec<u8>> = None;
+    for line in raw.split(|&b| b == b'\n') {
+        let line = line.strip_suffix(b"\r").unwrap_or(line);
+        if line.is_empty() {
+            break;
+        }
+        let continues = line[0] == b' ' || line[0] == b'\t';
+        match &mut value {
+            Some(found) if continues => found.extend_from_slice(line),
+            Some(_) => break,
+            None if !continues && line.len() >= NAME.len() && line[..NAME.len()].eq_ignore_ascii_case(NAME) => {
+                value = Some(line[NAME.len()..].to_vec());
+            }
+            None => {}
+        }
+    }
+    let text = String::from_utf8(value?).ok()?;
+    let id = text.trim().trim_start_matches('<').trim_end_matches('>').trim();
+    (!id.is_empty()).then(|| id.to_string())
+}
+
+/// Give a message adopted by its original Message-ID the server's one.
+///
+/// Inputs: the transaction, the account, the message, its thread and the
+/// Message-ID the server filed it under. The id is stored on the message
+/// and made a reference of the thread, so answers naming it join the
+/// conversation; a thread already known by that id (the copy delivered to
+/// oneself arrived first) is merged into the older of the two. Returns the
+/// thread the message is in afterwards.
+pub(crate) fn rename_adopted(
+    tx: &Transaction<'_>,
+    account: AccountId,
+    message: i64,
+    thread: ThreadId,
+    server_id: &str,
+) -> Result<ThreadId> {
+    tx.execute("UPDATE message SET message_id = ?2 WHERE id = ?1", params![message, server_id])?;
+    let known: Option<i64> = tx
+        .query_row(
+            "SELECT thread_id FROM thread_ref WHERE account_id = ?1 AND ref = ?2",
+            params![account.0, server_id],
+            |row| row.get(0),
+        )
+        .optional()?;
+    let kept = match known {
+        Some(other) if other != thread.0 => {
+            let (kept, gone) = (other.min(thread.0), other.max(thread.0));
+            tx.execute("UPDATE message SET thread_id = ?1 WHERE thread_id = ?2", params![kept, gone])?;
+            tx.execute("UPDATE thread_ref SET thread_id = ?1 WHERE thread_id = ?2", params![kept, gone])?;
+            tx.execute("DELETE FROM thread WHERE id = ?1", [gone])?;
+            kept
+        }
+        Some(_) | None => thread.0,
+    };
+    tx.execute(
+        "INSERT INTO thread_ref (account_id, ref, thread_id) VALUES (?1, ?2, ?3)
+         ON CONFLICT (account_id, ref) DO UPDATE SET thread_id = excluded.thread_id",
+        params![account.0, server_id, kept],
+    )?;
+    Ok(ThreadId(kept))
+}
+
 /// Drop the local placeholder copies of a message once the server holds a copy.
 ///
 /// Inputs: the transaction and the message row id. Returns an error if the delete fails.

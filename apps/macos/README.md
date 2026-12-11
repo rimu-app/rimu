@@ -74,8 +74,8 @@ refreshes, notification mark, outbox and Activity rows follow as soon as its
 own round ends. The status line reads "Syncing" while any account syncs; once
 all are idle it shows the first failed account's problem, else the latest
 sync time. With several large downloads the list's banner follows the account
-whose mailbox is shown, else the first; Activity shows one card per account. It reads the account's secret (a password, or for Google accounts a
-refresh token) from the Keychain (service `app.rimu.mail`, account = the
+whose mailbox is shown, else the first; Activity shows one card per account. It reads the account's secret (a password, or for accounts that sign in with
+Google or Microsoft a refresh token) from the Keychain (service `app.rimu.mail`, account = the
 e-mail address) or, for development, from `<data dir>/dev-secrets/<email>`.
 It never logs or shows the secret.
 
@@ -132,10 +132,7 @@ those ids are stored and thread the mail already there.
 ### Adding an account
 
 The "Add Account" window follows the Figma "Onboarding" frames: a welcome
-screen (Sign in with Gmail, Other IMAP account…; the Figma frame's "Sign in
-with Outlook" is left out until sign-in with Microsoft is built, because
-Microsoft no longer takes a password over IMAP for Outlook.com and
-Microsoft 365 mail), then
+screen (Sign in with Gmail, Sign in with Outlook, Other IMAP account…), then
 one form with the account (name, address, password) beside the servers,
 which are guessed from the address (`guessServers`) until you edit them,
 and the user name, which follows the address until you edit it (clearing it
@@ -163,20 +160,63 @@ Gmail's, the password field is labelled "App password", and a notice with
 "How to get one" shows in the checks box's place; the button switches to the
 Gmail form, keeping what was typed.
 
-Outlook.com and Microsoft 365 no longer take a password over IMAP, and Rimu
-has no sign-in with Microsoft yet. While the form's IMAP server is
-Microsoft's (`outlook.office365.com`, `outlook.office.com`,
-`imap-mail.outlook.com`, or any host under `office365.com` or
-`outlook.com`), a notice takes the checks box's place, "Outlook and Microsoft
-365 need sign-in with Microsoft, which Rimu doesn’t have yet." (Figma
-"Onboarding · Microsoft address"), and Connect is disabled; another server
-brings Connect back. An outlook.com, hotmail.com, live.com or msn.com address
-gets those servers from the guess. A custom domain is looked up at the same
-time as Google's (`mailHostedByMicrosoft`: MX records under `outlook.com`);
-when it is Microsoft's, unedited servers become Outlook's, so the notice
-shows. "Sign in again" has no such notice and no such lookup.
+Outlook.com and Microsoft 365 no longer take a password over IMAP: the user
+signs in on Microsoft's page in the browser (Figma "27 · Sign in with
+Microsoft"). "Sign in with Outlook" opens the Microsoft step ("Onboarding ·
+Sign in with Microsoft"): the title "Sign in with Outlook", "You sign in on
+Microsoft’s page in your browser. Rimu never sees your password.", Name and
+Email, Back and "Continue with Microsoft". Continue opens Microsoft's page
+("Finish signing in in your browser…", with Cancel), and the core returns a
+refresh token, which the app treats like Google's: it is checked (`checkLogin`
+with `.microsoft`), stored in the Keychain item of the address, the account is
+added with `auth: .microsoft`, and sync and push pass it as the secret. The
+step uses Outlook's servers (`microsoftServers`: `outlook.office365.com:993`,
+`smtp-mail.outlook.com:587` with STARTTLS), whatever the address's domain, and
+the address as the user name. A sign-in that was cancelled or refused says
+"Microsoft sign-in did not complete: it was cancelled, or Microsoft refused
+it. Try again."; a build without a Microsoft client id says "Sign in with
+Microsoft isn’t available in this build of Rimu." and opens no page.
+
+The "Other IMAP account…" form offers the same sign-in while its IMAP server
+is Microsoft's (`outlook.office365.com`, `outlook.office.com`,
+`imap-mail.outlook.com`, or any host under `office365.com` or `outlook.com`;
+Figma "Onboarding · Microsoft address, sign-in offered"): the password field
+is dimmed and takes no input, a notice takes the checks box's place, "Outlook
+and Microsoft 365 sign in on Microsoft’s page, not with a password here.",
+and "Continue with Microsoft" takes Connect's place. It needs no password and
+runs the same flow with the servers and the user name as the form holds them
+(the user name is also what Microsoft's page is pre-filled with); another
+server brings the password field and Connect back. An outlook.com,
+hotmail.com, live.com or msn.com address gets those servers from the guess. A
+custom domain is looked up at the same time as Google's
+(`mailHostedByMicrosoft`: MX records under `outlook.com`); when it is
+Microsoft's, unedited servers become Outlook's, so the form offers the
+sign-in. "Sign in again" for a password account has no such notice and no
+such lookup.
+
+"Sign in again" for an account that signs in with Microsoft is the Microsoft
+step under the title "Sign in again", with the address fixed and no Back; it
+keeps the account's own servers and user name.
+
+Microsoft replaces the refresh token whenever an access token is fetched and
+expects the older one to be discarded. The core keeps the newer one in memory
+(`rotatedSecret`); the app stores it in the Keychain right after the sign-in
+check and after every sync round of an account that signs in with Microsoft
+(`SecretRotation`), so the Keychain's token does not age out.
+
+Sign-in with Microsoft needs the client id of an app registration (Microsoft
+Entra, "Mobile and desktop applications" platform with the redirect URI
+`http://localhost`, accounts in any organisation and personal accounts; it is
+a public client, so there is no secret). For development, put
+`{"client_id": "…"}` in the data directory as `microsoft-oauth-client.json`;
+`package.sh` compiles one in from `Packaging/microsoft-oauth-client.local.json`
+(git-ignored) when that file exists. No client id is in this repository.
+
 `RIMU_SNAPSHOT_ONBOARDING=microsoft` shows the form for an outlook.com
-address in a snapshot run.
+address in a snapshot run, `microsoft-sign-in` the Microsoft step,
+`microsoft-waiting` and `microsoft-refused` its browser wait and its failure,
+`microsoft-fix` "Sign in again" for a sample account that signs in with
+Microsoft, and `welcome` the welcome screen.
 
 Browser sign-in with Google is kept for accounts that already use it:
 "Sign in again" for such an account asks for nothing but "Continue with
@@ -219,7 +259,8 @@ saved sign-in (sync or live updates), the status line shows one row of two
 lines (a status naming an account is always two lines; the others stay one):
 a red alert icon, the account's name (cut at the end when long), under it
 "Sign-in expired", and "Fix" at the right, which reopens the Google
-step (Google accounts) or the password form for that account (its user name
+step (Google accounts), the Microsoft step (accounts that sign in with
+Microsoft) or the password form for that account (its user name
 prefilled and editable); success replaces the Keychain item and restarts sync and
 live updates.
 
@@ -520,7 +561,8 @@ pane's other parts (title, dividers, headers) stay 20 apart.
   `RIMU_SNAPSHOT_GENERAL_MENU=account` (or `undo`, `quoted`) opens one in a
   snapshot run.
 - Accounts: one row per account (name, "<email> · Gmail · Google sign-in" /
-  "· Gmail · app password" / "· IMAP · app password", and its sync status:
+  "· Outlook · Microsoft sign-in" / "· Gmail · app password" /
+  "· IMAP · app password", and its sync status:
   "Sign-in expired" or "Sync failed" in red, else "Syncing…", "Offline",
   "Synced just now", "Synced N min ago", "Synced N h ago", "Synced
   yesterday", "Synced Nov 27", or "Not synced yet" before its first sync in
@@ -853,7 +895,7 @@ collapsed message from you in its place.
 | `Sources/RimuLegacySpotlight` | The tool that removes the Spotlight entries made as Kitte and Shide (see [Coming from Kitte or Shide](#coming-from-kitte-or-shide)) |
 | `Sources/Rimu/RimuApp.swift` | The `@main` app: the main window (hidden title bar), one compose window per draft (`WindowGroup(for: UUID.self)`), menu commands |
 | `Sources/RimuUI/App` | Launch (open the core), root view, main window layout, message window (`MessageWindow`, `WindowKeyObserver`), key monitor, window reader, traffic-light placement, menu commands, app delegate, `DevSnapshot` |
-| `Sources/RimuUI/Model` | Themes: `ThemeToken` and `BuiltInThemeData` (generated), `ThemeColor`, `Theme` (+ `ColorSet`, `ThemeResolution`), `BuiltInThemes`, `ThemeFile`, `ThemeLibrary`, `ThemeStyle`, `AppModel+Themes`; `MailService` (the bridge behind a protocol) and `RimuMailService`; `@MainActor @Observable` models: `AppModel` (+ `AppModel+Compose`, `AppModel+Attachments`), `SidebarModel` (+ `AccountExpansionStore`), `MessageListModel`, `ReaderModel` (+ `RemoteContentNote`), `TabsModel` and `MailTab` (+ `AppModel+Tabs`), `MessageWindowCenter` (+ `AppModel+MessageWindows`), `RowClick`, `UndoModel`, `SyncCoordinator`, `OutboxModel`, `ComposeCenter`, `ComposeModel` (+ `ComposeModel+Drafts`, `ComposeModel+Attachments`), `RecipientSuggester`, `OnboardingModel` (+ `OnboardingModel+Google`), `PaletteModel`, `PushCoordinator`, `SyncProgress`, `NewMailNotifier`, `NotificationSettings`, `BadgeController` (+ `AppModel+Live`, `AppModel+Palette`, `AppModel+Notifications`); `AppEnvironment`, `MailNotifications`, `CoreEventRelay`, `Deadline`, `ComposeDraft`, `InlineImages`, `QuotedInlineImages`, `ForwardedCaption`, `OutgoingBody`, `SenderLogoStore`, `LogoDecoder`, `GeneralSettings`, `SearchModel` (+ `AppModel+SearchByMeaning`), `SpotlightCoordinator` and `SystemSearchIndex` (+ `AppModel+Spotlight`; the Core Spotlight side is `App/SpotlightIndex`), `AvatarInitials`, `AddressList`, `RecipientTokens`, `AttachmentSession`, `AttachmentDragItem`, `RiskyFileTypes`, `SecretStore`, `SystemKeychain`, `DataDirectory`, `SyncStatus`, `MailCommand`, `KeyboardMap`, `KeymapPreset` (+ `KeymapSettings`), `KeyChord`, `Keymap`, `MailboxOrdering` |
+| `Sources/RimuUI/Model` | Themes: `ThemeToken` and `BuiltInThemeData` (generated), `ThemeColor`, `Theme` (+ `ColorSet`, `ThemeResolution`), `BuiltInThemes`, `ThemeFile`, `ThemeLibrary`, `ThemeStyle`, `AppModel+Themes`; `MailService` (the bridge behind a protocol) and `RimuMailService`; `@MainActor @Observable` models: `AppModel` (+ `AppModel+Compose`, `AppModel+Attachments`), `SidebarModel` (+ `AccountExpansionStore`), `MessageListModel`, `ReaderModel` (+ `RemoteContentNote`), `TabsModel` and `MailTab` (+ `AppModel+Tabs`), `MessageWindowCenter` (+ `AppModel+MessageWindows`), `RowClick`, `UndoModel`, `SyncCoordinator`, `OutboxModel`, `ComposeCenter`, `ComposeModel` (+ `ComposeModel+Drafts`, `ComposeModel+Attachments`), `RecipientSuggester`, `OnboardingModel` (+ `OnboardingModel+Google`, `OnboardingModel+Microsoft`), `SecretRotation`, `PaletteModel`, `PushCoordinator`, `SyncProgress`, `NewMailNotifier`, `NotificationSettings`, `BadgeController` (+ `AppModel+Live`, `AppModel+Palette`, `AppModel+Notifications`); `AppEnvironment`, `MailNotifications`, `CoreEventRelay`, `Deadline`, `ComposeDraft`, `InlineImages`, `QuotedInlineImages`, `ForwardedCaption`, `OutgoingBody`, `SenderLogoStore`, `LogoDecoder`, `GeneralSettings`, `SearchModel` (+ `AppModel+SearchByMeaning`), `SpotlightCoordinator` and `SystemSearchIndex` (+ `AppModel+Spotlight`; the Core Spotlight side is `App/SpotlightIndex`), `AvatarInitials`, `AddressList`, `RecipientTokens`, `AttachmentSession`, `AttachmentDragItem`, `RiskyFileTypes`, `SecretStore`, `SystemKeychain`, `DataDirectory`, `SyncStatus`, `MailCommand`, `KeyboardMap`, `KeymapPreset` (+ `KeymapSettings`), `KeyChord`, `Keymap`, `MailboxOrdering` |
 | `Sources/RimuUI/Views` | Sidebar (account rows, items, section headers, status line), toolbar and search field, tab bar, message list and rows, sender avatars (`SenderAvatar`), reading pane, also used by mail tabs (thread header, From row, recipients, attachments, quick reply), undo bar, keycaps, icon buttons, empty states |
 | `Sources/RimuUI/Settings` | The Settings window: shell (pane sidebar, panel), General, Accounts, Shortcuts, Appearance, Reading and Notifications panes, settings rows |
 | `Sources/RimuUI/Onboarding` | The Add Account window: welcome screen, account and server form, checks box, the "Search by meaning" step |
@@ -2018,8 +2060,7 @@ below (the row above when it was the last). A row whose mailbox the core does no
 
 ## Not built yet
 
-Sign-in with Microsoft (OAuth);
-first-sync progress counts (the bridge reports none, so the banner is
+First-sync progress counts (the bridge reports none, so the banner is
 indeterminate); the inline-image thumbnail in the Markdown source and the
 collapsed-quote chip; Zen's hover header and full-screen presentation; the
 forwarded HTML original in the compose preview pane and in Zen, and a

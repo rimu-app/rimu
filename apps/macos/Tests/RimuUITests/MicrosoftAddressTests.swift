@@ -5,9 +5,10 @@ import XCTest
 @testable import RimuUI
 
 /// Microsoft addresses in the "Other IMAP account" form (Figma "Onboarding ·
-/// Microsoft address — Light"): the notice in the checks box's place and a
-/// disabled Connect while the IMAP host is Microsoft's, and the MX lookup for
-/// a custom domain on Microsoft 365. All fakes: no network, no Keychain.
+/// Microsoft address, sign-in offered — Light"): the notice in the checks
+/// box's place and "Continue with Microsoft" in Connect's while the IMAP host
+/// is Microsoft's, and the MX lookup for a custom domain on Microsoft 365.
+/// All fakes: no network, no Keychain.
 @MainActor
 final class MicrosoftAddressTests: XCTestCase {
     /// A fake core and an onboarding model on the "Other IMAP account" form,
@@ -57,9 +58,10 @@ final class MicrosoftAddressTests: XCTestCase {
     }
 
     /// An outlook.com address gets the core's Outlook servers, then the
-    /// notice; the subtitle and the password label stay as usual. Connect is
-    /// disabled and refuses; editing the host away brings Connect back.
-    func testOutlookAddressShowsTheNoticeAndBlocksConnect() async {
+    /// notice; the subtitle and the password label stay as usual. The form
+    /// signs in with Microsoft: Connect refuses, and "Continue with
+    /// Microsoft" needs no password. Editing the host away brings Connect back.
+    func testOutlookAddressShowsTheNoticeAndOffersMicrosoftSignIn() async {
         let (service, model): (FakeMailService, OnboardingModel) = makeForm()
         XCTAssertFalse(model.showsMicrosoftNotice)
 
@@ -74,12 +76,17 @@ final class MicrosoftAddressTests: XCTestCase {
         XCTAssertEqual(model.smtpPort, "587")
         XCTAssertTrue(model.showsMicrosoftNotice)
         XCTAssertFalse(model.showsGoogleNotice)
+        XCTAssertTrue(model.usesMicrosoftSignIn)
         XCTAssertFalse(model.canConnect)
-        XCTAssertNil(model.connectBlocker, "nothing is missing: the notice alone disables Connect")
+        XCTAssertNil(model.connectBlocker, "nothing is missing: Microsoft sign-in alone replaces Connect")
+        XCTAssertTrue(model.canContinueWithMicrosoft)
+        model.password = ""
+        XCTAssertTrue(model.canContinueWithMicrosoft, "no password is asked for")
+        model.password = "secret"
         XCTAssertEqual(model.subtitle, "We filled in what we could find for outlook.com. Check the rest.")
         XCTAssertEqual(model.passwordLabel, "Password or app password")
         XCTAssertEqual(
-            MicrosoftSetup.notice, "Outlook and Microsoft 365 need sign-in with Microsoft, which Rimu doesn’t have yet.")
+            MicrosoftSetup.notice, "Outlook and Microsoft 365 sign in on Microsoft’s page, not with a password here.")
 
         let refused: Int64? = await model.connect()
         XCTAssertNil(refused)
@@ -89,6 +96,7 @@ final class MicrosoftAddressTests: XCTestCase {
 
         model.imapHost = "mail.example.org"
         XCTAssertFalse(model.showsMicrosoftNotice)
+        XCTAssertFalse(model.usesMicrosoftSignIn)
         XCTAssertTrue(model.canConnect)
         let added: Int64? = await model.connect()
         XCTAssertNotNil(added)
@@ -160,8 +168,8 @@ final class MicrosoftAddressTests: XCTestCase {
     }
 
     /// "Sign in again" for a password account keeps working as before: no
-    /// Microsoft lookup and no notice (the design shows the notice only in
-    /// the "Other IMAP account" form).
+    /// Microsoft lookup, no notice and the password form (the design offers
+    /// sign-in with Microsoft only in the "Other IMAP account" form).
     func testSignInFixIsUnchanged() async {
         let service: FakeMailService = FakeMailService()
         service.addAccount(id: 1, email: "gleb@outlook.com")
@@ -181,6 +189,7 @@ final class MicrosoftAddressTests: XCTestCase {
 
         XCTAssertEqual(model.imapHost, "outlook.office365.com")
         XCTAssertFalse(model.showsMicrosoftNotice)
+        XCTAssertFalse(model.usesMicrosoftSignIn)
         XCTAssertTrue(service.microsoftLookupAddresses.isEmpty)
         model.password = "secret"
         XCTAssertTrue(model.canConnect)

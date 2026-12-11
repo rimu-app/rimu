@@ -13,6 +13,7 @@ xcuserdata/
 # Local secrets (OAuth clients and the like) never go into the repository
 *.local.json
 google-oauth-client.json
+microsoft-oauth-client.json
 .env
 .env.*
 dev-secrets/

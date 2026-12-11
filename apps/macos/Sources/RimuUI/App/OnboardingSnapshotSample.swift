@@ -20,8 +20,21 @@ enum OnboardingSnapshotSample {
         /// Gmail's servers and the "How to get one" notice.
         case googleHosted = "google-hosted"
         /// The "Other IMAP account" form for an outlook.com address: the
-        /// core's Outlook servers, the Microsoft notice, Connect disabled.
+        /// core's Outlook servers, the dimmed password field, the Microsoft
+        /// notice and "Continue with Microsoft".
         case microsoft
+        /// The Microsoft step opened by "Sign in with Outlook", with the
+        /// frame's sample name and address.
+        case microsoftSignIn = "microsoft-sign-in"
+        /// The Microsoft step while the browser sign-in runs: the checks
+        /// line and Cancel.
+        case microsoftWaiting = "microsoft-waiting"
+        /// The Microsoft step after a sign-in that did not complete.
+        case microsoftRefused = "microsoft-refused"
+        /// "Sign in again" for an account that signs in with Microsoft.
+        case microsoftFix = "microsoft-fix"
+        /// The welcome screen with its three provider buttons.
+        case welcome
         /// "Sign in again" for an account that signs in with Google, with
         /// "Use an app password instead" at the bottom left.
         case googleFix = "google-fix"
@@ -36,6 +49,11 @@ enum OnboardingSnapshotSample {
         id: -1, email: "gleb@gmail.com", username: "gleb@gmail.com", displayName: name, signature: "", canSync: true,
         auth: .google, usesLabels: true, addresses: [])
 
+    /// A sample account that signs in with Microsoft; it exists in memory only.
+    private static let microsoftAccount: AccountInfo = AccountInfo(
+        id: -2, email: "gleb@outlook.com", username: "gleb@outlook.com", displayName: name, signature: "", canSync: true,
+        auth: .microsoft, usesLabels: false, addresses: [])
+
     /// The sample name of the frames.
     private static let name: String = "Gleb Vodovozov"
 
@@ -46,10 +64,13 @@ enum OnboardingSnapshotSample {
     ///   - model: The window model.
     static func show(_ state: State, in model: AppModel) {
         switch state {
-        case .other, .gmail, .gmailRefused, .gmailRefusedAppPassword, .googleHosted, .microsoft, .searchByMeaning:
+        case .other, .gmail, .gmailRefused, .gmailRefusedAppPassword, .googleHosted, .microsoft, .searchByMeaning,
+            .microsoftSignIn, .microsoftWaiting, .microsoftRefused, .welcome:
             model.beginOnboarding()
         case .googleFix, .switchAppPassword:
             model.beginSignInFix(account: googleAccount)
+        case .microsoftFix:
+            model.beginSignInFix(account: microsoftAccount)
         }
         guard let onboarding: OnboardingModel = model.onboarding else {
             return
@@ -81,8 +102,16 @@ enum OnboardingSnapshotSample {
             onboarding.name = name
             // The core's guess and lookup for outlook.com need no network.
             onboarding.setEmail("gleb@outlook.com")
-        case .googleFix:
-            // The model opens on the Google step for this account.
+        case .microsoftSignIn:
+            showMicrosoft(onboarding)
+        case .microsoftWaiting:
+            showMicrosoft(onboarding)
+            onboarding.phase = .waitingForBrowser
+        case .microsoftRefused:
+            showMicrosoft(onboarding)
+            onboarding.phase = .failed(.microsoftRefused(""))
+        case .googleFix, .microsoftFix, .welcome:
+            // The model opens on the right step: the provider's for the account, or the welcome screen.
             return
         case .switchAppPassword:
             onboarding.useAppPasswordInstead()
@@ -92,6 +121,15 @@ enum OnboardingSnapshotSample {
             onboarding.onSearchByMeaningChoice = nil
             onboarding.step = .meaning
         }
+    }
+
+    /// The Microsoft step with the sample name and address.
+    ///
+    /// - Parameter onboarding: The onboarding model.
+    private static func showMicrosoft(_ onboarding: OnboardingModel) {
+        onboarding.choose(.outlook)
+        onboarding.name = name
+        onboarding.setEmail("gleb@outlook.com")
     }
 
     /// The Gmail form with the sample name and address.

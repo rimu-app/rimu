@@ -173,6 +173,22 @@ impl async_imap::Authenticator for XOAuth2 {
     }
 }
 
+/// Classify a login the server answered with NO or BAD.
+///
+/// Input: the IMAP error. Outlook answers "User is authenticated but not
+/// connected." when it accepted the credential and could not open the
+/// mailbox just then; that is returned as an IMAP error, to be tried again
+/// later. Every other refusal is [`SyncError::Login`], the server's verdict
+/// on the credential.
+fn refused_login(e: async_imap::error::Error) -> SyncError {
+    let text = e.to_string();
+    if text.to_ascii_lowercase().contains("authenticated but not connected") {
+        SyncError::Imap(e)
+    } else {
+        SyncError::Login(text)
+    }
+}
+
 /// Read the greeting and log in with a password or an OAuth token.
 ///
 /// Inputs: a fresh stream, the user name and the credential. A password uses
@@ -196,7 +212,7 @@ pub async fn login_with<S: ImapStream>(stream: S, username: &str, credential: &C
             }
         }
         .map_err(|(e, _client)| match e {
-            async_imap::error::Error::No(_) | async_imap::error::Error::Bad(_) => SyncError::Login(e.to_string()),
+            async_imap::error::Error::No(_) | async_imap::error::Error::Bad(_) => refused_login(e),
             async_imap::error::Error::Io(io) => SyncError::Io(io),
             // Deliberate fallback: the enum is non-exhaustive, and everything
             // else (connection lost, an unreadable reply) is not the server's
@@ -205,4 +221,19 @@ pub async fn login_with<S: ImapStream>(stream: S, username: &str, credential: &C
         })
     };
     within("logging in", timeout::CONNECT, login).await
+}
+
+#[cfg(test)]
+mod login_tests {
+    use super::*;
+    use async_imap::error::Error as ImapError;
+
+    #[test]
+    fn a_mailbox_outlook_could_not_open_is_not_a_refused_credential() {
+        let busy = ImapError::No("User is authenticated but not connected.".into());
+        assert!(matches!(refused_login(busy), SyncError::Imap(_)));
+        let wrong = ImapError::No("AUTHENTICATE failed.".into());
+        assert!(matches!(refused_login(wrong), SyncError::Login(_)));
+        assert!(matches!(refused_login(ImapError::Bad("no".into())), SyncError::Login(_)));
+    }
 }

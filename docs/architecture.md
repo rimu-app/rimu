@@ -65,7 +65,7 @@ The UI never opens a socket, the database, or a message file. It calls
 | HTML sanitizing | `ammonia` 4 (html5ever) | Allow-list sanitizer on a real HTML5 parser, so it sees what a browser sees. See "Rendering" for the full defence. | `lol_html`: fast rewriter but not a sanitizer; regex stripping |
 | HTML to text | Own (ported from the earlier search tool) | 170 lines, only feeds the index and snippets. | `html2text` |
 | Secrets | `keyring` 4, `v1` API (Keychain on macOS, Secret Service on Linux) | One API for both platforms. Only the CLI links it today; the core takes the password as an argument, so the app can use the platform keychain directly. | Storing secrets in the database |
-| OAuth2 | Own PKCE + loopback redirect, HTTP via `ureq` 3 | Two requests (code exchange, refresh) for two providers. Access tokens are cached until their wall-clock expiry (the monotonic clock stops while a Mac sleeps); one a server still refuses is dropped and the login tried once more with a fresh one (`with_credential`), so only a refused refresh token or a second refusal reaches the user as "Sign-in expired". | `oauth2` crate + `reqwest` (large tree for two POSTs) |
+| OAuth2 | Own PKCE + loopback redirect, HTTP via `ureq` 3 | Two requests (code exchange, refresh) for two providers, Google and Microsoft (`OAuthProvider::google`, `::microsoft`). Google's installed-app client has a secret, which is sent along; Microsoft's is a public client (an id, no secret, and none is sent), its endpoints are the `common` tenant's (`login.microsoftonline.com/common/oauth2/v2.0`), so personal Outlook.com and work accounts both sign in, and its scopes are `https://outlook.office.com/IMAP.AccessAsUser.All`, `https://outlook.office.com/SMTP.Send` and `offline_access`. The listener is on `127.0.0.1` for both; the redirect names it `http://127.0.0.1:<port>` to Google and `http://localhost:<port>` to Microsoft, whose portal registers `http://localhost`, ignores the port and refuses `http://127.0.0.1`. Access tokens are cached until their wall-clock expiry (the monotonic clock stops while a Mac sleeps); one a server still refuses is dropped and the login tried once more with a fresh one (`with_credential`), so only a refused refresh token or a second refusal reaches the user as "Sign-in expired". Microsoft returns a new refresh token with every refresh and expects the old one to be discarded: the source keeps the newer one (`OAuthCredentials::refresh_token`), the bridge tells it when asked (`Rimu::rotated_secret`), and the app stores it in the Keychain after the sign-in check and after every sync round. The client ids come from a file in the data directory (`google-oauth-client.json`, `microsoft-oauth-client.json`) or are compiled in at packaging (`RIMU_GOOGLE_CLIENT_ID` / `_SECRET`, `RIMU_MICROSOFT_CLIENT_ID`); none is in the repository. | `oauth2` crate + `reqwest` (large tree for two POSTs) |
 | Tracker list | Own line-based format, matched by host suffix and path prefix in `rimu-render`; seeded from Trocker (Apache 2.0) | Diff-friendly, parsed in ~150 lines with hard limits, no pattern language read from downloaded data. | Regex lists (a regex engine over untrusted patterns), Disconnect / Tracker Radar / AdGuard and other lists without a clear licence compatible with MIT bundling |
 | Sender logos | Own DNS TXT client over UDP (`rimu-logo`), HTTPS via `ureq` 3 (shared with the tracker list in `rimu-net`) | One question type (TXT) and one HTTPS GET per hop; about 250 tested lines of DNS beat a resolver framework, and `ureq` is already used for OAuth. | `hickory-resolver` (large async tree for one TXT query), `reqwest` (large tree, follows redirects itself) |
 | MX lookup | The own DNS client in `rimu-logo` (`UdpResolver::mx`), called from `rimu-sync` on a blocking thread | Recognises Google-hosted and Microsoft-hosted domains during account setup: one MX question per provider to the system's nameservers, 3 s limit, any failure means "no". MX was about 40 lines on top of the TXT client, and no crate is added. | `hickory-resolver` (14 more crates for one question type); a second DNS client in `rimu-sync` (duplicate code) |
@@ -189,7 +189,10 @@ adds its name to the lists in `legacy.rs`, `db.rs`, `drafts.rs`,
   below `-2^40` (`-(2^40 + outbox id)`, apart from the `-action id`
   placeholders of moves; sync ignores both). The server's copy takes over
   when downloaded: the same bytes join that message, other bytes with the
-  same Message-ID replace its file (Gmail's own Sent copy); the placeholder
+  same Message-ID replace its file (Gmail's own Sent copy), and so does a
+  copy the server filed under a Message-ID of its own that names ours in
+  `X-Microsoft-Original-Message-ID` (Outlook.com; the message then takes the
+  server's id, which also becomes a reference of its thread); the placeholder
   is then dropped, so it is shown once. Mail that starts a conversation has
   no anchor and shows only in the Outbox until delivered.
 - `draft` and `draft_attachment`: drafts being written, saved locally as the
@@ -554,7 +557,8 @@ books and hands out work; the app moves messages into the system's index.
   (`send(draft, savedDraftId, undoSeconds)` across the bridge; the app's
   "Undo send" setting, 0 for none), then SMTP (always
   encrypted: implicit TLS on 465, mandatory STARTTLS otherwise), then an
-  append to Sent unless the server does that itself (Gmail). The append, at
+  append to Sent unless the server does that itself (Gmail, and Microsoft's
+  `smtp-mail.outlook.com` and `smtp.office365.com`). The append, at
   the next sync pass, goes to the mailbox that pass's LIST gives the Sent
   role, never to a stored Sent the listing lacks (replaced, deleted or
   hidden; it stays while its placeholder waits): without a listed Sent the

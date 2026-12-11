@@ -59,6 +59,17 @@ pub fn google_servers() -> ServerSettings {
     }
 }
 
+/// The servers of an account that signs in with Microsoft (Outlook.com or
+/// Microsoft 365).
+///
+/// The hosts Microsoft publishes for Outlook.com with OAuth: IMAP on
+/// `outlook.office365.com:993` and SMTP on `smtp-mail.outlook.com:587` with
+/// STARTTLS. They are the guess for an outlook.com address, and the address's
+/// own domain is not consulted, so a Microsoft 365 domain gets them too.
+pub fn microsoft_servers() -> ServerSettings {
+    guess_servers("you@outlook.com")
+}
+
 /// Check that an account's servers accept its credentials.
 ///
 /// Inputs: the servers, the user name and the password or OAuth token. Logs in to IMAP and
@@ -83,6 +94,14 @@ mod tests {
     fn google_accounts_use_gmail_hosts_whatever_their_domain() {
         assert_eq!(google_servers(), guess_servers("someone@gmail.com"));
         assert_ne!(google_servers(), guess_servers("someone@workspace.example"));
+    }
+
+    #[test]
+    fn microsoft_accounts_use_outlook_hosts_whatever_their_domain() {
+        let servers = microsoft_servers();
+        assert_eq!((servers.imap.host.as_str(), servers.imap.port), ("outlook.office365.com", 993));
+        assert_eq!((servers.smtp.host.as_str(), servers.smtp.port), ("smtp-mail.outlook.com", 587), "STARTTLS");
+        assert_eq!(servers, guess_servers("someone@hotmail.com"));
     }
 
     #[test]

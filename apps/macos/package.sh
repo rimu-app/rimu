@@ -33,6 +33,20 @@ if [ -f "$oauth_file" ]; then
     touch "$root/crates/rimu-sync/src/oauth.rs"
 fi
 
+# Sign in with Microsoft needs the client id of an app registration (a
+# public client: there is no secret). For a build that should carry one, put
+# {"client_id": "…"} at Packaging/microsoft-oauth-client.local.json
+# (git-ignored); the id is compiled into the core. Without the file the build
+# still works and looks for microsoft-oauth-client.json in the data directory
+# at run time.
+microsoft_oauth_file="$here/Packaging/microsoft-oauth-client.local.json"
+if [ -f "$microsoft_oauth_file" ]; then
+    RIMU_MICROSOFT_CLIENT_ID="$(/usr/bin/python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["client_id"])' "$microsoft_oauth_file")"
+    export RIMU_MICROSOFT_CLIENT_ID
+    # Read with option_env! too: rebuild the crate that holds it.
+    touch "$root/crates/rimu-sync/src/oauth.rs"
+fi
+
 ./build-core.sh
 swift build -c release --product Rimu
 swift build -c release --product rimu-legacy-spotlight

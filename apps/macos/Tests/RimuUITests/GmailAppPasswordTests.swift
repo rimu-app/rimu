@@ -301,10 +301,10 @@ final class GmailAppPasswordTests: XCTestCase {
         let rig: Rig = makeRig()
         rig.service.setGoogleHostedDomains(["acme.example"])
         rig.service.failLogin(with: RimuError.Login(message: "no"))
-        let model: OnboardingModel = makeForm(rig, .outlook)
+        let model: OnboardingModel = makeForm(rig, .other)
         model.setEmail("gleb@acme.example")
         await settle(model)
-        XCTAssertTrue(model.showsGoogleNotice, "the Outlook form checks the domain too")
+        XCTAssertTrue(model.showsGoogleNotice)
         XCTAssertEqual(
             model.subtitle, "acme.example gets its mail through Google, so we filled in Gmail’s servers. Check the rest.")
 
@@ -468,7 +468,24 @@ final class GmailAppPasswordTests: XCTestCase {
                 XCTAssertEqual(onboarding.imapHost, "outlook.office365.com")
                 XCTAssertTrue(onboarding.showsMicrosoftNotice)
                 XCTAssertFalse(onboarding.canConnect)
+                XCTAssertTrue(onboarding.canContinueWithMicrosoft)
+            case .microsoftSignIn:
+                XCTAssertEqual(onboarding.step, .microsoft)
+                XCTAssertEqual(onboarding.title, "Sign in with Outlook")
+                XCTAssertTrue(onboarding.canContinueWithMicrosoft)
+            case .microsoftWaiting:
+                XCTAssertEqual(onboarding.step, .microsoft)
+                XCTAssertEqual(onboarding.phase, .waitingForBrowser)
+            case .microsoftRefused:
+                XCTAssertEqual(onboarding.step, .microsoft)
+                XCTAssertEqual(onboarding.phase, .failed(.microsoftRefused("")))
+            case .microsoftFix:
+                XCTAssertEqual(onboarding.step, .microsoft)
+                XCTAssertEqual(onboarding.title, "Sign in again")
+            case .welcome:
+                XCTAssertEqual(onboarding.step, .welcome)
             }
+            XCTAssertFalse(rig.service.calls.contains("signInWithMicrosoft"), state.rawValue)
             XCTAssertFalse(rig.service.calls.contains("checkLogin"), state.rawValue)
             XCTAssertFalse(rig.service.calls.contains("addAccount"), state.rawValue)
         }

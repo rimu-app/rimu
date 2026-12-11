@@ -10,18 +10,21 @@ import RimuCore
 /// to getting an app password in place of the servers, which are always
 /// Gmail's there (`OnboardingModel+Gmail.swift`). The Google step (address
 /// and name, then "Continue with Google" in the browser) is reached only
-/// when fixing an account that signs in with Google.
-/// Both paths run, in order and off the main thread: `checkLogin`, the
+/// when fixing an account that signs in with Google. "Sign in with Outlook"
+/// opens the Microsoft step (address and name, then "Continue with
+/// Microsoft" in the browser), which also fixes an account that signs in
+/// with Microsoft; the form offers the same sign-in while its IMAP server
+/// is Microsoft's (`OnboardingModel+Microsoft.swift`).
+/// Every path runs, in order and off the main thread: `checkLogin`, the
 /// Keychain write, `addAccount` (with the sign-in method). Only then does the
-/// app sync and start live updates (`onAdded`). Google sign-in comes first
-/// on its path and yields a refresh token, which is treated exactly like a
+/// app sync and start live updates (`onAdded`). Browser sign-in comes first
+/// on its paths and yields a refresh token, which is treated exactly like a
 /// password.
 ///
 /// The password lives in `password` only while the form is being filled in,
 /// and a refresh token only in local variables of one attempt; both are
 /// cleared as soon as an attempt ends, successful or not, and are never put
 /// in an error message, logged or written anywhere but the Keychain.
-/// Microsoft sign-in is not built: Outlook uses an app password.
 @MainActor
 @Observable
 public final class OnboardingModel {
@@ -33,6 +36,8 @@ public final class OnboardingModel {
         case form
         /// Address and name, then sign in with Google in the browser.
         case google
+        /// Address and name, then sign in with Microsoft in the browser.
+        case microsoft
         /// After the account was added: whether to turn on search by meaning.
         case meaning
     }
@@ -41,7 +46,7 @@ public final class OnboardingModel {
     public enum Provider: Equatable, Sendable {
         /// Gmail (app password).
         case gmail
-        /// Outlook / Microsoft 365 (app password where the account allows it).
+        /// Outlook.com / Microsoft 365 (sign-in with Microsoft in the browser).
         case outlook
         /// Any IMAP account.
         case other
@@ -164,9 +169,9 @@ public final class OnboardingModel {
     /// How long an address must stay unchanged before its domain is looked
     /// up, so half-typed domains are not; tests set it to zero.
     @ObservationIgnored var hostingDelay: Duration = .milliseconds(400)
-    /// Opens the Google sign-in page and Google's app-password pages in the browser.
+    /// Opens the Google and Microsoft sign-in pages and Google's app-password pages in the browser.
     @ObservationIgnored let opener: UrlOpener
-    /// Identifies the running Google sign-in; a late result of a cancelled one is ignored.
+    /// Identifies the running browser sign-in (Google or Microsoft); a late result of a cancelled one is ignored.
     @ObservationIgnored var signInAttempt: UUID?
     /// The mail core, for the Google extension.
     @ObservationIgnored var mailService: MailService { service }
@@ -190,8 +195,9 @@ public final class OnboardingModel {
     }
 
     /// Start fixing an account's sign-in, with its address fixed: the Google
-    /// step for a Google account, the password form otherwise (in the Gmail
-    /// layout once the account's IMAP server turns out to be Google's).
+    /// step for a Google account, the Microsoft step for one that signs in
+    /// with Microsoft, the password form otherwise (in the Gmail layout once
+    /// the account's IMAP server turns out to be Google's).
     ///
     /// - Parameters:
     ///   - account: The account.
@@ -213,6 +219,9 @@ public final class OnboardingModel {
         case .google:
             self.step = .google
             self.provider = .gmail
+        case .microsoft:
+            self.step = .microsoft
+            self.provider = .outlook
         case .password:
             self.step = .form
         }
@@ -223,14 +232,20 @@ public final class OnboardingModel {
 
     // MARK: Steps
 
-    /// Choose a provider and show its form (servers guessed from the
-    /// address). Gmail gets the app-password form too, whether or not this
+    /// Choose a provider and show its screen: the form (servers guessed from
+    /// the address) for Gmail and other IMAP accounts, the Microsoft step for
+    /// Outlook. Gmail gets the app-password form too, whether or not this
     /// build can sign in with Google.
     ///
     /// - Parameter provider: The provider.
     public func choose(_ provider: Provider) {
         self.provider = provider
-        step = .form
+        switch provider {
+        case .gmail, .other:
+            step = .form
+        case .outlook:
+            step = .microsoft
+        }
         updateHosting(after: .zero)
         updateGuess()
     }
@@ -249,7 +264,7 @@ public final class OnboardingModel {
         guard fixingAccountID == nil else {
             return
         }
-        cancelGoogleSignIn()
+        cancelBrowserSignIn()
         step = .welcome
         password = ""
         phase = .editing
@@ -305,14 +320,11 @@ public final class OnboardingModel {
                 return fixingAccountID == nil
                     ? "You sign in on Google's page in your browser; Rimu never sees your Google password."
                     : "Google needs you to sign in again. You sign in on Google's page in your browser."
-            case .welcome, .form, .meaning:
+            case .welcome, .form, .microsoft, .meaning:
                 return GmailSetup.subtitle
             }
         case .outlook:
-            if filledGoogleServers {
-                return "\(domain) gets its mail through Google, so we filled in Gmail’s servers. Check the rest."
-            }
-            return "Use an app password if your account allows it. Rimu can't sign in with Microsoft yet."
+            return MicrosoftSetup.subtitle
         case .other:
             if filledGoogleServers {
                 return "\(domain) gets its mail through Google, so we filled in Gmail’s servers. Check the rest."
@@ -338,7 +350,7 @@ public final class OnboardingModel {
         case .gmail:
             return step == .google ? "Sign in with Google" : "Gmail account"
         case .outlook:
-            return "Outlook account"
+            return MicrosoftSetup.title
         case .other:
             return "Other IMAP account"
         }
@@ -383,7 +395,8 @@ public final class OnboardingModel {
     /// connects to Gmail's servers (`googleServers`), whatever the form's
     /// hidden server fields hold. Refused, changing nothing, while Connect
     /// is disabled (`canConnect`: something is missing, an attempt runs, or
-    /// the IMAP host is Microsoft's).
+    /// the IMAP host is Microsoft's, where "Continue with Microsoft" takes
+    /// Connect's place).
     ///
     /// - Returns: The account id on success, `nil` when refused or failed.
     @discardableResult
@@ -424,6 +437,7 @@ public final class OnboardingModel {
         let displayName: String = FormText.used(name)
         // Google (sign-in or the Gmail layout) always signs in with the address;
         // otherwise the user name, or the address when it is blank.
+        let typedLogin: String = FormText.used(username).isEmpty ? address : FormText.used(username)
         let login: String
         let secret: String
         // For a password sent to a Google host: whether it had an app password's shape. Never the secret itself.
@@ -433,8 +447,12 @@ public final class OnboardingModel {
             login = address
             secret = FormText.used(rawSecret)
             appPasswordShape = nil
+        case .microsoft:
+            login = typedLogin
+            secret = FormText.used(rawSecret)
+            appPasswordShape = nil
         case .password:
-            login = usesGmailGuide || FormText.used(username).isEmpty ? address : FormText.used(username)
+            login = usesGmailGuide ? address : typedLogin
             if GmailSetup.isGoogleHost(servers.imapHost) {
                 secret = FormText.appPassword(rawSecret)
                 appPasswordShape = FormText.looksLikeAppPassword(rawSecret)
@@ -462,7 +480,8 @@ public final class OnboardingModel {
             // The Keychain key stays the address, so secrets saved before keep working.
             replaced = try await Background.run {
                 let previous: String? = switching ? secrets.secret(for: address) : nil
-                try secrets.store(secret, for: address)
+                // The check may already have traded a refresh token for a newer one: keep that one.
+                try secrets.store(SecretRotation.newest(of: secret, auth: auth, service: service), for: address)
                 return previous
             }
         } catch {
@@ -519,12 +538,19 @@ public final class OnboardingModel {
 
     /// Guess the servers for the address off the main thread, unless the user
     /// edited them. Not on the Google sign-in step: Google accounts always use
-    /// Gmail's servers (`googleServers`), whatever their domain. A guess is
+    /// Gmail's servers (`googleServers`), whatever their domain; nor on the
+    /// Microsoft step, which uses Outlook's (`microsoftServers`). A guess is
     /// dropped when the domain's mail turned out to be Google's or
     /// Microsoft's meanwhile (`googleHosted`, `microsoftHosted`): their
     /// servers are filled in then.
     private func updateGuess() {
-        guard !serversEdited, step != .google else {
+        switch step {
+        case .google, .microsoft:
+            return
+        case .welcome, .form, .meaning:
+            break
+        }
+        guard !serversEdited else {
             return
         }
         guessTask?.cancel()
@@ -584,6 +610,10 @@ public enum OnboardingError: Equatable, Sendable {
     case googleRefused(String)
     /// This build has no Google client configured.
     case googleUnavailable
+    /// Microsoft sign-in was cancelled or refused, or Microsoft no longer accepts the sign-in.
+    case microsoftRefused(String)
+    /// This build has no Microsoft client id configured.
+    case microsoftUnavailable
     /// A server could not be reached: the core's sentences on what went wrong and what to check.
     case network(String)
     /// The Keychain refused to store the password; the account was not added.
@@ -614,6 +644,10 @@ public enum OnboardingError: Equatable, Sendable {
             return .googleRefused(message)
         case (.Invalid, .google):
             return .googleUnavailable
+        case (.Login(let message), .microsoft):
+            return .microsoftRefused(message)
+        case (.Invalid, .microsoft):
+            return .microsoftUnavailable
         case (.Network(let message), _):
             return .network(message)
         case (.NotFound(let message), _), (.Invalid(let message), .password), (.Storage(let message), _):
@@ -636,6 +670,10 @@ public enum OnboardingError: Equatable, Sendable {
             return "Google sign-in did not complete: it was cancelled, or Google refused it. Try again."
         case .googleUnavailable:
             return "Sign in with Google isn't available. Use an app password instead."
+        case .microsoftRefused:
+            return "Microsoft sign-in did not complete: it was cancelled, or Microsoft refused it. Try again."
+        case .microsoftUnavailable:
+            return "Sign in with Microsoft isn’t available in this build of Rimu."
         case .network(let detail):
             return detail
         case .keychain(let detail):

@@ -7,6 +7,7 @@
 mod account_work;
 mod error;
 mod logos;
+mod oauth_sources;
 mod rules;
 mod saved_searches;
 mod search_model;
@@ -113,6 +114,11 @@ fn not_configured() -> RimuError {
     RimuError::Invalid { message: "Sign in with Google is not set up in this build of Rimu.".to_string() }
 }
 
+/// The error for Microsoft sign-in without a configured client.
+fn microsoft_not_configured() -> RimuError {
+    RimuError::Invalid { message: "Sign in with Microsoft is not set up in this build of Rimu.".to_string() }
+}
+
 /// Opens a URL in the user's default browser. Called on a background thread.
 #[uniffi::export(callback_interface)]
 pub trait UrlOpener: Send + Sync {
@@ -202,6 +208,14 @@ pub fn google_servers() -> ServerInfo {
     server_info(rimu_sync::google_servers())
 }
 
+/// The servers of an account that signs in with Microsoft: Outlook's hosts
+/// (`outlook.office365.com:993`, `smtp-mail.outlook.com:587` with STARTTLS),
+/// whatever the address's domain (Microsoft 365 accounts included).
+#[uniffi::export]
+pub fn microsoft_servers() -> ServerInfo {
+    server_info(rimu_sync::microsoft_servers())
+}
+
 /// Convert server settings for the bridge.
 fn server_info(settings: rimu_sync::ServerSettings) -> ServerInfo {
     ServerInfo {
@@ -260,8 +274,9 @@ pub struct Rimu {
     /// Each account's running sync rounds, delivery passes and live
     /// connection, which removing the account stops and waits for.
     work: Arc<account_work::AccountWork>,
-    /// Access-token sources for Google accounts, by refresh token (memory only).
-    google_tokens: Mutex<HashMap<String, Arc<dyn CredentialSource>>>,
+    /// Access-token sources for accounts that sign in with Google or
+    /// Microsoft, by refresh token (memory only).
+    oauth_sources: oauth_sources::OAuthSources,
     /// The data directory, for diagnostics.
     data_dir: PathBuf,
     /// Runtime that drives network work during [`Rimu::sync`].
@@ -317,7 +332,7 @@ impl Rimu {
             observer: Arc::new(Mutex::new(None)),
             pushes: Mutex::new(HashMap::new()),
             work: Arc::new(account_work::AccountWork::default()),
-            google_tokens: Mutex::new(HashMap::new()),
+            oauth_sources: oauth_sources::OAuthSources::default(),
             data_dir: dir.to_path_buf(),
             runtime,
             logos: logos::sender_logos(),
@@ -358,8 +373,8 @@ impl Rimu {
     }
 
     /// Check that servers accept a user name and its secret (a password, or
-    /// for Google a refresh token from [`Rimu::sign_in_with_google`]),
-    /// without storing anything.
+    /// a refresh token from [`Rimu::sign_in_with_google`] or
+    /// [`Rimu::sign_in_with_microsoft`]), without storing anything.
     ///
     /// Logs in to IMAP and SMTP and out again. Returns a `Login` error for
     /// refused credentials and a `Network` error when a server cannot be reached.
@@ -368,7 +383,7 @@ impl Rimu {
             imap: ImapServer { host: servers.imap_host.trim().to_string(), port: servers.imap_port },
             smtp: SmtpServer { host: servers.smtp_host.trim().to_string(), port: servers.smtp_port },
         };
-        // For Google the secret is a refresh token: trade it for an access token first.
+        // For Google and Microsoft the secret is a refresh token: trade it for an access token first.
         let credential = self.credential_source(auth, secret)?.credential()?;
         Ok(self.runtime.block_on(rimu_sync::check_login(&settings, username.trim(), &credential))?)
     }
@@ -392,8 +407,8 @@ impl Rimu {
 
     /// Whether an address's domain gets its mail through Microsoft
     /// (Outlook.com or Microsoft 365: its MX records point at
-    /// `outlook.com`), so the account needs sign-in with Microsoft, which
-    /// Rimu does not have yet.
+    /// `outlook.com`), so the account signs in with Microsoft
+    /// ([`Rimu::sign_in_with_microsoft`]), not with a password.
     ///
     /// `outlook.com`, `hotmail.com`, `live.com` and `msn.com` are true
     /// without a lookup. Any failure (no network, no records, a malformed
@@ -420,6 +435,47 @@ impl Rimu {
             opener.open_url(url.to_string())
         }))?;
         Ok(tokens.refresh_token)
+    }
+
+    /// Whether "Sign in with Microsoft" can be offered: a Microsoft OAuth
+    /// client id is configured (see [`OAuthClient::microsoft`]).
+    pub fn microsoft_sign_in_available(&self) -> bool {
+        self.microsoft_client().is_some()
+    }
+
+    /// Sign in with Microsoft (Outlook.com or Microsoft 365) in the user's
+    /// browser.
+    ///
+    /// Inputs: the address to pre-fill on Microsoft's page and an object
+    /// that opens a URL in the default browser. Blocks until the user
+    /// finishes (up to five minutes). The user types their password only on
+    /// Microsoft's page; Rimu receives a refresh token, which the app must
+    /// store in the Keychain and pass as the secret to
+    /// [`Rimu::check_login`], [`Rimu::sync`] and [`Rimu::start_push`].
+    /// Microsoft replaces the refresh token as it is used: see
+    /// [`Rimu::rotated_secret`]. Returns an `Invalid` error when no
+    /// Microsoft client id is configured and a `Login` error when the user
+    /// cancels or Microsoft refuses.
+    pub fn sign_in_with_microsoft(&self, login_hint: String, opener: Box<dyn UrlOpener>) -> Result<String> {
+        let client = self.microsoft_client().ok_or_else(microsoft_not_configured)?;
+        let provider = OAuthProvider::microsoft();
+        let tokens = self.runtime.block_on(rimu_sync::sign_in(&provider, &client, login_hint.trim(), |url| {
+            opener.open_url(url.to_string())
+        }))?;
+        Ok(tokens.refresh_token)
+    }
+
+    /// The refresh token that replaced the one the app holds, if any.
+    ///
+    /// A provider may hand out a new refresh token whenever an access token
+    /// is fetched (Microsoft does; the older one stops working after a
+    /// while). Input: the secret the app passed to [`Rimu::check_login`],
+    /// [`Rimu::sync`], [`Rimu::deliver`] or [`Rimu::start_push`]. Returns
+    /// the newer refresh token for the app to store in the Keychain in its
+    /// place, or `None` when the app's secret is current (always for a
+    /// password). Never blocks on the network.
+    pub fn rotated_secret(&self, secret: String) -> Option<String> {
+        self.oauth_sources.newest(&secret)
     }
 
     /// Set or clear who is told about background changes.
@@ -1425,26 +1481,25 @@ impl Rimu {
     /// Where connections for an account get their credential.
     ///
     /// Inputs: how the account signs in and its secret from the Keychain (a
-    /// password, or a Google refresh token). Returns a fixed password, or a
-    /// source that trades the refresh token for access tokens and caches
-    /// them; an `Invalid` error when Google sign-in is not configured.
+    /// password, or a Google or Microsoft refresh token). Returns a fixed
+    /// password, or a source that trades the refresh token for access tokens
+    /// and caches them (one source per sign-in, so access tokens are reused
+    /// across calls); an `Invalid` error when the provider's sign-in is not
+    /// configured.
     fn credential_source(&self, auth: AuthMethod, secret: String) -> Result<Arc<dyn CredentialSource>> {
-        match auth {
-            AuthMethod::Password => Ok(Arc::new(Credential::Password(secret))),
-            AuthMethod::Google => {
-                let client = self.google_client().ok_or_else(not_configured)?;
-                let mut cache = lock(&self.google_tokens);
-                // One cached source per refresh token, so access tokens are reused across calls.
-                if let Some(source) = cache.get(&secret) {
-                    return Ok(source.clone());
-                }
-                let source: Arc<dyn CredentialSource> =
-                    Arc::new(OAuthCredentials::new(OAuthProvider::google(), client, secret.clone()));
-                cache.clear();
-                cache.insert(secret, source.clone());
-                Ok(source)
+        let (provider, client) = match auth {
+            AuthMethod::Password => return Ok(Arc::new(Credential::Password(secret))),
+            AuthMethod::Google => (OAuthProvider::google(), self.google_client().ok_or_else(not_configured)?),
+            AuthMethod::Microsoft => {
+                (OAuthProvider::microsoft(), self.microsoft_client().ok_or_else(microsoft_not_configured)?)
             }
-        }
+        };
+        Ok(self.oauth_sources.source(auth, &secret, || OAuthCredentials::new(provider, client, secret.clone())))
+    }
+
+    /// The Microsoft OAuth client, if one is configured (see [`OAuthClient::microsoft`]).
+    fn microsoft_client(&self) -> Option<OAuthClient> {
+        OAuthClient::microsoft(&self.data_dir)
     }
 
     /// Set or clear one flag on a message.
@@ -1918,9 +1973,33 @@ mod tests {
         assert_eq!(rimu.accounts().unwrap()[0].auth, AuthMethod::Password);
         // Without a configured client, Google sign-in is unavailable and says so.
         if !rimu.google_sign_in_available() {
-            let refused = rimu.check_login(unreachable, "me@example.com".into(), "refresh".into(), AuthMethod::Google);
+            let refused =
+                rimu.check_login(unreachable.clone(), "me@example.com".into(), "refresh".into(), AuthMethod::Google);
             assert!(matches!(refused, Err(RimuError::Invalid { .. })), "{refused:?}");
         }
+        // The same for Microsoft, in its own words.
+        if !rimu.microsoft_sign_in_available() {
+            let refused =
+                rimu.check_login(unreachable, "me@outlook.com".into(), "refresh".into(), AuthMethod::Microsoft);
+            assert!(
+                matches!(&refused, Err(RimuError::Invalid { message }) if message.contains("Microsoft")),
+                "{refused:?}"
+            );
+            struct NoBrowser;
+            impl UrlOpener for NoBrowser {
+                fn open_url(&self, _url: String) {
+                    panic!("no page is opened without a client id");
+                }
+            }
+            let refused = rimu.sign_in_with_microsoft("me@outlook.com".into(), Box::new(NoBrowser));
+            assert!(matches!(refused, Err(RimuError::Invalid { .. })), "{refused:?}");
+        }
+        assert_eq!(rimu.rotated_secret("pw".into()), None, "a password is never replaced");
+        let outlook = microsoft_servers();
+        assert_eq!(
+            (outlook.imap_host.as_str(), outlook.imap_port, outlook.smtp_host.as_str(), outlook.smtp_port),
+            ("outlook.office365.com", 993, "smtp-mail.outlook.com", 587)
+        );
 
         let (events, seen) = std::sync::mpsc::channel();
         rimu.set_observer(Some(Box::new(Collect(events))));

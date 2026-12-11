@@ -469,6 +469,12 @@ public protocol MailService: AnyObject, Sendable, RulesService, SavedSearchServi
     /// - Returns: `true` when the mail is Google's.
     func mailHostedByGoogle(email: String) -> Bool
 
+    /// Outlook's servers, for an account that signs in with Microsoft
+    /// (Outlook.com and Microsoft 365 domains alike).
+    ///
+    /// - Returns: The servers.
+    func microsoftServers() -> ServerInfo
+
     /// Whether an address's domain gets its mail through Microsoft
     /// (Outlook.com or Microsoft 365: its MX records point at outlook.com),
     /// so the account needs sign-in with Microsoft. outlook.com, hotmail.com,
@@ -484,7 +490,7 @@ public protocol MailService: AnyObject, Sendable, RulesService, SavedSearchServi
     /// - Parameters:
     ///   - servers: The servers.
     ///   - username: The name to sign in with (usually the address).
-    ///   - secret: The password, or for Google the refresh token.
+    ///   - secret: The password, or for Google and Microsoft the refresh token.
     ///   - auth: How the account signs in.
     /// - Throws: `RimuError.Login` for refused credentials, `.Network` when unreachable.
     func checkLogin(servers: ServerInfo, username: String, secret: String, auth: AuthMethod) throws
@@ -589,6 +595,27 @@ public protocol MailService: AnyObject, Sendable, RulesService, SavedSearchServi
     /// - Returns: The refresh token, to be stored in the Keychain.
     /// - Throws: `.Invalid` when not configured, `.Login` when cancelled or refused, `.Network` on connection problems.
     func signInWithGoogle(loginHint: String, opener: UrlOpener) throws -> String
+
+    /// Whether "Sign in with Microsoft" can be offered (a Microsoft OAuth client id is configured).
+    ///
+    /// - Returns: `true` when available.
+    func microsoftSignInAvailable() -> Bool
+
+    /// Sign in with Microsoft in the user's browser; blocks (up to five minutes).
+    ///
+    /// - Parameters:
+    ///   - loginHint: The address to pre-fill on Microsoft's page.
+    ///   - opener: Opens the sign-in URL in the default browser (called on a background thread).
+    /// - Returns: The refresh token, to be stored in the Keychain.
+    /// - Throws: `.Invalid` when not configured, `.Login` when cancelled or refused, `.Network` on connection problems.
+    func signInWithMicrosoft(loginHint: String, opener: UrlOpener) throws -> String
+
+    /// The refresh token that replaced one the app holds, if the provider
+    /// replaced it while it was used (Microsoft does). Never blocks on the network.
+    ///
+    /// - Parameter secret: The secret the app passed to `checkLogin`, `sync`, `deliver` or `startPush`.
+    /// - Returns: The newer refresh token, to be stored in the Keychain in its place; `nil` when the secret is current.
+    func rotatedSecret(secret: String) -> String?
 
     /// Stop an account's live connection, if running.
     ///

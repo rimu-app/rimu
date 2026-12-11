@@ -175,6 +175,16 @@ final class FakeMailService: MailService, @unchecked Sendable {
     private var signInDelay: TimeInterval = 0
     /// Login hints received by `signInWithGoogle`.
     private(set) var signInHints: [String] = []
+    /// Whether Microsoft sign-in is configured.
+    private var microsoftAvailable: Bool = false
+    /// Scripted Microsoft sign-in results, in order.
+    private var microsoftResults: [Result<String, Error>] = []
+    /// Seconds a Microsoft sign-in blocks.
+    private var microsoftDelay: TimeInterval = 0
+    /// Login hints received by `signInWithMicrosoft`.
+    private(set) var microsoftHints: [String] = []
+    /// Refresh tokens the fake provider replaced, by the token that was used.
+    private var rotations: [String: String] = [:]
     /// Servers received by `checkLogin`, in order.
     private(set) var checkedServers: [ServerInfo] = []
     /// User names received by `checkLogin`, in order.
@@ -187,6 +197,9 @@ final class FakeMailService: MailService, @unchecked Sendable {
     private(set) var checkedAuth: [AuthMethod] = []
     /// The URL the fake sign-in opens.
     static let signInURL: String = "https://accounts.google.com/o/oauth2/v2/auth?client_id=fake&login_hint=x"
+    /// The URL the fake Microsoft sign-in opens.
+    static let microsoftSignInURL: String =
+        "https://login.microsoftonline.com/common/oauth2/v2.0/authorize?client_id=fake&login_hint=x"
     /// Accounts with a running push.
     private(set) var pushing: Set<Int64> = []
     /// Accounts passed to `refreshPush`, in order.
@@ -2131,6 +2144,75 @@ final class FakeMailService: MailService, @unchecked Sendable {
             signInDelay = delay
             googleAvailable = available
         }
+    }
+
+    /// See `MailService.microsoftServers()`.
+    ///
+    /// - Returns: Outlook's servers.
+    func microsoftServers() -> ServerInfo {
+        record("microsoftServers") { Self.outlookServerInfo }
+    }
+
+    /// See `MailService.microsoftSignInAvailable()`.
+    ///
+    /// - Returns: `microsoftAvailable`.
+    func microsoftSignInAvailable() -> Bool {
+        record("microsoftSignInAvailable") { microsoftAvailable }
+    }
+
+    /// See `MailService.signInWithMicrosoft(loginHint:opener:)`; fake, no browser.
+    ///
+    /// Opens `microsoftSignInURL` through the opener, waits the scripted
+    /// delay (outside the lock) and returns or throws the next scripted result.
+    ///
+    /// - Returns: The scripted refresh token.
+    func signInWithMicrosoft(loginHint: String, opener: UrlOpener) throws -> String {
+        let delay: TimeInterval = locked {
+            callLog.append("signInWithMicrosoft")
+            if Thread.isMainThread {
+                mainThreadCalls += 1
+            }
+            microsoftHints.append(loginHint)
+            return microsoftDelay
+        }
+        opener.openUrl(url: Self.microsoftSignInURL)
+        Thread.sleep(forTimeInterval: delay)
+        return try locked {
+            guard !microsoftResults.isEmpty else {
+                throw RimuError.Login(message: "no scripted result")
+            }
+            return try microsoftResults.removeFirst().get()
+        }
+    }
+
+    /// Script Microsoft sign-in.
+    ///
+    /// - Parameters:
+    ///   - results: Results in order (a token or an error).
+    ///   - delay: Seconds each sign-in blocks.
+    ///   - available: Whether sign-in is configured.
+    func scriptMicrosoft(_ results: [Result<String, Error>], delay: TimeInterval = 0, available: Bool = true) {
+        locked {
+            microsoftResults = results
+            microsoftDelay = delay
+            microsoftAvailable = available
+        }
+    }
+
+    /// See `MailService.rotatedSecret(secret:)`.
+    ///
+    /// - Returns: The scripted replacement of the secret, if any.
+    func rotatedSecret(secret: String) -> String? {
+        record("rotatedSecret") { rotations[secret] }
+    }
+
+    /// Script the provider replacing a refresh token.
+    ///
+    /// - Parameters:
+    ///   - secret: The token the app holds.
+    ///   - newer: Its replacement, or `nil` for none.
+    func rotate(_ secret: String, to newer: String?) {
+        locked { rotations[secret] = newer }
     }
 
     /// See `MailService.storageStats()`.

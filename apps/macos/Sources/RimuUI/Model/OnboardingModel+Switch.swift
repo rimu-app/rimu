@@ -36,7 +36,7 @@ extension OnboardingModel {
         switch fixingAuth {
         case .google:
             return true
-        case .password:
+        case .password, .microsoft:
             return false
         }
     }

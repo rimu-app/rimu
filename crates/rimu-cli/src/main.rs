@@ -197,6 +197,10 @@ enum AccountCommand {
         /// Sign in with Google in the browser instead of typing a password.
         #[arg(long)]
         google: bool,
+        /// Sign in with Microsoft (Outlook.com or Microsoft 365) in the
+        /// browser instead of typing a password.
+        #[arg(long, conflicts_with = "google")]
+        microsoft: bool,
         /// Development only: keep the password in a private file under the
         /// data directory instead of the system keychain. Use it where the
         /// keychain cannot prompt, such as a remote shell.
@@ -275,14 +279,16 @@ fn main() -> anyhow::Result<()> {
             smtp_host,
             smtp_port,
             google,
+            microsoft,
             password_file,
         }) => {
             let smtp_host = smtp_host.unwrap_or_else(|| default_smtp_host(&host));
-            add_account(
-                &core,
-                dir,
-                &NewAccount { email, host, port, name, smtp_host, smtp_port, google, password_file },
-            )
+            let auth = match (google, microsoft) {
+                (true, _) => AuthKind::Google,
+                (false, true) => AuthKind::Microsoft,
+                (false, false) => AuthKind::Password,
+            };
+            add_account(&core, dir, &NewAccount { email, host, port, name, smtp_host, smtp_port, auth, password_file })
         }
         Command::Account(AccountCommand::List) => list_accounts(&core),
         Command::Sync => tokio::runtime::Builder::new_multi_thread().enable_all().build()?.block_on(sync(&core, dir)),
@@ -331,8 +337,8 @@ struct NewAccount {
     smtp_host: String,
     /// SMTP server port.
     smtp_port: u16,
-    /// Sign in with Google instead of asking for a password.
-    google: bool,
+    /// How the account signs in: a typed password, or Google or Microsoft in the browser.
+    auth: AuthKind,
     /// Keep the secret in a private file instead of the keychain.
     password_file: bool,
 }
@@ -356,18 +362,20 @@ fn default_smtp_host(imap_host: &str) -> String {
 /// or the store fails.
 fn add_account(core: &Core, data_dir: &Path, new: &NewAccount) -> anyhow::Result<()> {
     let email = new.email.as_str();
-    let password: String = if new.google {
-        google_refresh_token(data_dir, email)?
-    } else {
-        let password = rpassword::prompt_password(format!("Password (or app password) for {email}: "))?;
-        if password.trim().is_empty() {
-            bail!("no password entered");
-        }
-        // App passwords are often shown in groups; the spaces are not part of them.
-        if new.host.ends_with("gmail.com") {
-            password.split_whitespace().collect()
-        } else {
-            password
+    let password: String = match new.auth {
+        AuthKind::Google => google_refresh_token(data_dir, email)?,
+        AuthKind::Microsoft => microsoft_refresh_token(data_dir, email)?,
+        AuthKind::Password => {
+            let password = rpassword::prompt_password(format!("Password (or app password) for {email}: "))?;
+            if password.trim().is_empty() {
+                bail!("no password entered");
+            }
+            // App passwords are often shown in groups; the spaces are not part of them.
+            if new.host.ends_with("gmail.com") {
+                password.split_whitespace().collect()
+            } else {
+                password
+            }
         }
     };
     let place = if new.password_file {
@@ -378,9 +386,13 @@ fn add_account(core: &Core, data_dir: &Path, new: &NewAccount) -> anyhow::Result
     };
     let account = core.store().add_account(email, &new.name)?;
     core.store().set_imap_server(account, &new.host, new.port)?;
-    core.store().set_account_auth(account, if new.google { AuthKind::Google } else { AuthKind::Password })?;
+    core.store().set_account_auth(account, new.auth)?;
     core.store().set_smtp_server(account, &new.smtp_host, new.smtp_port)?;
-    let what = if new.google { "Google sign-in token" } else { "password" };
+    let what = match new.auth {
+        AuthKind::Google => "Google sign-in token",
+        AuthKind::Microsoft => "Microsoft sign-in token",
+        AuthKind::Password => "password",
+    };
     println!("Saved {email} ({}:{}). The {what} is in {place}.", new.host, new.port);
     Ok(())
 }
@@ -394,29 +406,63 @@ fn google_refresh_token(data_dir: &Path, email: &str) -> anyhow::Result<String> 
     let client = OAuthClient::google(data_dir).context(
         "Google sign-in is not set up: put the client JSON from Google's console at google-oauth-client.json in the data directory",
     )?;
+    browser_refresh_token(&OAuthProvider::google(), &client, email, "Google")
+}
+
+/// Sign in with Microsoft in the browser and return the refresh token.
+///
+/// Inputs: the data directory (where the Microsoft client id may be
+/// configured) and the address to pre-fill. Opens the default browser and
+/// waits for the sign-in to finish. Returns the refresh token, never printed.
+fn microsoft_refresh_token(data_dir: &Path, email: &str) -> anyhow::Result<String> {
+    let client = OAuthClient::microsoft(data_dir).context(
+        "Microsoft sign-in is not set up: put {\"client_id\": \"…\"} at microsoft-oauth-client.json in the data directory",
+    )?;
+    browser_refresh_token(&OAuthProvider::microsoft(), &client, email, "Microsoft")
+}
+
+/// Run a browser sign-in and return the refresh token.
+///
+/// Inputs: the provider, its client, the address to pre-fill and the
+/// provider's name for the messages. Opens the default browser and waits
+/// for the sign-in to finish. Returns the refresh token, never printed.
+fn browser_refresh_token(
+    provider: &OAuthProvider,
+    client: &OAuthClient,
+    email: &str,
+    name: &str,
+) -> anyhow::Result<String> {
     let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build()?;
     let open = |url: &str| {
-        println!("Opening your browser to sign in with Google…");
+        println!("Opening your browser to sign in with {name}…");
         if std::process::Command::new("open").arg(url).status().map_or(true, |status| !status.success()) {
             println!("Could not open the browser. Open this address yourself:\n{url}");
         }
     };
-    let tokens = runtime.block_on(rimu_sync::sign_in(&OAuthProvider::google(), &client, email, open))?;
+    let tokens = runtime.block_on(rimu_sync::sign_in(provider, client, email, open))?;
     Ok(tokens.refresh_token)
 }
 
 /// The credential to log in with now, from an account's stored secret.
 ///
 /// Inputs: the data directory, the account and its secret (a password, or a
-/// Google refresh token, which is traded for an access token here). Returns
-/// the credential, or an error when Google sign-in is not set up or the
-/// token is no longer accepted.
+/// Google or Microsoft refresh token, which is traded for an access token
+/// here). Returns the credential, or an error when the provider's sign-in is
+/// not set up or the token is no longer accepted. A refresh token Microsoft
+/// replaces meanwhile is not saved: the stored one keeps working for its
+/// lifetime (90 days), and the app, which does save it, is the place for an
+/// account in daily use.
 fn credential_for(data_dir: &Path, account: &Account, secret: String) -> anyhow::Result<Credential> {
     match account.auth {
         AuthKind::Password => Ok(Credential::Password(secret)),
         AuthKind::Google => {
             let client = OAuthClient::google(data_dir).context("Google sign-in is not set up on this machine")?;
             let source = OAuthCredentials::new(OAuthProvider::google(), client, secret);
+            Ok(tokio::task::block_in_place(|| source.credential())?)
+        }
+        AuthKind::Microsoft => {
+            let client = OAuthClient::microsoft(data_dir).context("Microsoft sign-in is not set up on this machine")?;
+            let source = OAuthCredentials::new(OAuthProvider::microsoft(), client, secret);
             Ok(tokio::task::block_in_place(|| source.credential())?)
         }
     }

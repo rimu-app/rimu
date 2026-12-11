@@ -224,6 +224,13 @@ fn smtp_settings_are_stored() {
     assert_eq!(store.account(account).unwrap().auth, rimu_store::AuthKind::Password);
     store.set_account_auth(account, rimu_store::AuthKind::Google).unwrap();
     assert_eq!(store.account(account).unwrap().auth, rimu_store::AuthKind::Google);
+    // Every kind is stored under its own name and read back.
+    for kind in rimu_store::AuthKind::ALL {
+        store.set_account_auth(account, kind).unwrap();
+        assert_eq!(store.account(account).unwrap().auth, kind);
+        assert_eq!(rimu_store::AuthKind::parse(kind.as_str()).unwrap(), kind);
+    }
+    assert_eq!(rimu_store::AuthKind::Microsoft.as_str(), "microsoft");
     store.set_signature(account, "Best,\nMe").unwrap();
     assert_eq!(store.account(account).unwrap().signature, "Best,\nMe");
 }

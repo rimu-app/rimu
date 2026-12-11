@@ -65,6 +65,8 @@ public struct OnboardingWindow: View {
                 AccountFormView(model: onboarding)
             case .google:
                 GoogleSignInView(model: onboarding)
+            case .microsoft:
+                MicrosoftSignInView(model: onboarding)
             case .meaning:
                 SearchByMeaningStepView(
                     modelSize: launcher.model?.searchModelSize ?? 0,
@@ -141,6 +143,7 @@ struct WelcomeView: View {
             VStack(spacing: 8) {
                 RimuButton(title: "Sign in with Gmail", kind: .secondary, stretches: true) { model.choose(.gmail) }
                     .help("Uses an app password; Rimu shows how to get one")
+                RimuButton(title: "Sign in with Outlook", kind: .secondary, stretches: true) { model.choose(.outlook) }
                 RimuButton(title: "Other IMAP account…", kind: .ghost, stretches: true) { model.choose(.other) }
             }
             .frame(width: 300)
@@ -166,7 +169,8 @@ struct WelcomeView: View {
 /// When another domain's mail turns out to be Google's, a notice takes the
 /// checks box's place while the form is being filled in; while the IMAP host
 /// is Microsoft's, the Microsoft notice does (Figma "Onboarding · Microsoft
-/// address") and Connect is disabled.
+/// address, sign-in offered"), the password field is dimmed and "Continue
+/// with Microsoft" takes Connect's place.
 struct AccountFormView: View {
     /// The onboarding model.
     @Bindable var model: OnboardingModel
@@ -202,6 +206,7 @@ struct AccountFormView: View {
                     serversColumn
                 }
             }
+            .disabled(model.isBusy)
             if model.showsMicrosoftNotice {
                 MicrosoftHostNotice()
             } else if model.showsGoogleNotice {
@@ -220,22 +225,25 @@ struct AccountFormView: View {
                         .disabled(model.isBusy)
                 }
                 Spacer()
-                if model.isBusy {
-                    ProgressView().controlSize(.small)
+                if model.usesMicrosoftSignIn {
+                    MicrosoftContinueButtons(model: model)
+                } else {
+                    if model.isBusy {
+                        ProgressView().controlSize(.small)
+                    }
+                    RimuButton(title: model.connectTitle, shortcut: "Enter", kind: .primary) {
+                        Task { await model.connect() }
+                    }
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(!model.canConnect)
+                    .help(model.connectBlocker ?? model.connectHelp)
                 }
-                RimuButton(title: model.connectTitle, shortcut: "Enter", kind: .primary) {
-                    Task { await model.connect() }
-                }
-                .keyboardShortcut(.defaultAction)
-                .disabled(!model.canConnect)
-                .help(model.connectBlocker ?? model.connectHelp)
             }
         }
         .padding(.top, 8)
         .padding(.horizontal, 48)
         .padding(.bottom, 28)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .disabled(model.isBusy)
         .onAppear {
             focused = model.fixingAccountID == nil ? .email : .password
         }
@@ -261,6 +269,9 @@ struct AccountFormView: View {
                     .lineLimit(1)
                     .focused($focused, equals: .password)
             }
+            // Microsoft takes no password here: the field is dimmed (35 %) and takes no input.
+            .opacity(model.usesMicrosoftSignIn ? 0.35 : 1)
+            .disabled(model.usesMicrosoftSignIn)
         }
         .frame(maxWidth: .infinity)
     }
@@ -389,7 +400,7 @@ struct GoogleHostedNotice: View {
 }
 
 /// The notice in the checks box's place while the IMAP host is Microsoft's
-/// (Figma "Onboarding · Microsoft address"; built like the Google notice:
+/// (Figma "Onboarding · Microsoft address, sign-in offered"; built like the Google notice:
 /// radius 8, bg/window, padding 10/12): the info icon and the text, no button.
 struct MicrosoftHostNotice: View {
     /// Icon, then the text.
@@ -451,8 +462,10 @@ struct OnboardingChecks: View {
         switch model.step {
         case .google:
             return model.googleBlocker
+        case .microsoft:
+            return model.microsoftBlocker
         case .welcome, .form, .meaning:
-            return model.connectBlocker
+            return model.usesMicrosoftSignIn ? model.microsoftBlocker : model.connectBlocker
         }
     }
 
