@@ -584,7 +584,7 @@ public enum OnboardingError: Equatable, Sendable {
     case googleRefused(String)
     /// This build has no Google client configured.
     case googleUnavailable
-    /// A server could not be reached.
+    /// A server could not be reached: the core's sentences on what went wrong and what to check.
     case network(String)
     /// The Keychain refused to store the password; the account was not added.
     case keychain(String)
@@ -637,7 +637,7 @@ public enum OnboardingError: Equatable, Sendable {
         case .googleUnavailable:
             return "Sign in with Google isn't available. Use an app password instead."
         case .network(let detail):
-            return "Could not reach the server: \(detail). Check the server names, ports and your connection."
+            return detail
         case .keychain(let detail):
             return "\(detail) The account was not added."
         case .other(let detail):

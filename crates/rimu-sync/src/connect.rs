@@ -4,16 +4,17 @@ use std::fmt::Debug;
 use std::sync::Arc;
 
 use async_imap::{Client, Session};
-use rustls::pki_types::ServerName;
-use rustls::ClientConfig;
-use rustls_platform_verifier::BuilderVerifierExt;
+use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
+use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
+use rustls::{CertificateError, ClientConfig, DigitallySignedStruct, SignatureScheme};
+use rustls_platform_verifier::Verifier;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpStream;
 use tokio_rustls::client::TlsStream;
 use tokio_rustls::TlsConnector;
 
 use crate::credential::{xoauth2_response, Credential};
-use crate::error::{Result, SyncError};
+use crate::error::{ConnectProblem, Result, SyncError};
 use crate::timeout::{self, within};
 
 /// Address of an IMAP server that speaks implicit TLS.
@@ -29,6 +30,81 @@ pub struct ImapServer {
 pub trait ImapStream: AsyncRead + AsyncWrite + Unpin + Debug + Send {}
 impl<T: AsyncRead + AsyncWrite + Unpin + Debug + Send> ImapStream for T {}
 
+/// The operating system's certificate check, with a fuller error when the
+/// certificate is for another name.
+///
+/// The platform says only that the name does not match; this adds the names
+/// the certificate is for, so the user can be told them. Nothing about what
+/// is accepted changes.
+#[derive(Debug)]
+struct NamingVerifier {
+    /// The platform's verifier, which makes every decision.
+    platform: Verifier,
+}
+
+impl ServerCertVerifier for NamingVerifier {
+    /// Check the certificate as the platform does; on a name mismatch,
+    /// return the error with the certificate's names.
+    fn verify_server_cert(
+        &self,
+        end_entity: &CertificateDer<'_>,
+        intermediates: &[CertificateDer<'_>],
+        server_name: &ServerName<'_>,
+        ocsp_response: &[u8],
+        now: UnixTime,
+    ) -> std::result::Result<ServerCertVerified, rustls::Error> {
+        self.platform.verify_server_cert(end_entity, intermediates, server_name, ocsp_response, now).map_err(
+            |e| match e {
+                rustls::Error::InvalidCertificate(CertificateError::NotValidForName) => {
+                    rustls::Error::InvalidCertificate(CertificateError::NotValidForNameContext {
+                        expected: server_name.to_owned(),
+                        presented: certificate_names(end_entity),
+                    })
+                }
+                // Deliberate fallback: every other verdict is passed on as it is.
+                other => other,
+            },
+        )
+    }
+
+    /// As the platform's verifier.
+    fn verify_tls12_signature(
+        &self,
+        message: &[u8],
+        cert: &CertificateDer<'_>,
+        dss: &DigitallySignedStruct,
+    ) -> std::result::Result<HandshakeSignatureValid, rustls::Error> {
+        self.platform.verify_tls12_signature(message, cert, dss)
+    }
+
+    /// As the platform's verifier.
+    fn verify_tls13_signature(
+        &self,
+        message: &[u8],
+        cert: &CertificateDer<'_>,
+        dss: &DigitallySignedStruct,
+    ) -> std::result::Result<HandshakeSignatureValid, rustls::Error> {
+        self.platform.verify_tls13_signature(message, cert, dss)
+    }
+
+    /// As the platform's verifier.
+    fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
+        self.platform.supported_verify_schemes()
+    }
+}
+
+/// The DNS names a certificate is for.
+///
+/// Input: the certificate. Returns the DNS names of its subject alternative
+/// names, wildcards included; empty when it has none or cannot be read. Only
+/// for telling the user: it decides nothing.
+fn certificate_names(certificate: &CertificateDer<'_>) -> Vec<String> {
+    match webpki::EndEntityCert::try_from(certificate) {
+        Ok(parsed) => parsed.valid_dns_names().map(str::to_string).collect(),
+        Err(_) => Vec::new(),
+    }
+}
+
 /// Build the TLS client configuration shared by IMAP and SMTP.
 ///
 /// Certificates are checked against the operating system's trust store.
@@ -36,11 +112,12 @@ impl<T: AsyncRead + AsyncWrite + Unpin + Debug + Send> ImapStream for T {}
 /// be built.
 pub(crate) fn tls_connector() -> Result<TlsConnector> {
     let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let platform = Verifier::new(Arc::clone(&provider)).map_err(|e| SyncError::Tls(e.to_string()))?;
     let config = ClientConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()
         .map_err(|e| SyncError::Tls(e.to_string()))?
-        .with_platform_verifier()
-        .map_err(|e| SyncError::Tls(e.to_string()))?
+        .dangerous()
+        .with_custom_certificate_verifier(Arc::new(NamingVerifier { platform }))
         .with_no_client_auth();
     Ok(TlsConnector::from(Arc::new(config)))
 }
@@ -50,18 +127,25 @@ pub(crate) fn tls_connector() -> Result<TlsConnector> {
 /// Input: the server address. The certificate is checked against the
 /// operating system's trust store; plain-text and STARTTLS connections are
 /// not offered. Returns the encrypted stream, positioned before the server
-/// greeting.
+/// greeting, or [`SyncError::Connect`] with the host and what went wrong.
 pub async fn connect_tls(server: &ImapServer) -> Result<TlsStream<TcpStream>> {
+    let located = |e: SyncError| e.while_connecting(&server.host, server.port);
     let connector = tls_connector()?;
-    let name = ServerName::try_from(server.host.clone()).map_err(|e| SyncError::Tls(e.to_string()))?;
+    let name = ServerName::try_from(server.host.clone()).map_err(|e| SyncError::Connect {
+        host: server.host.clone(),
+        port: server.port,
+        problem: ConnectProblem::NoSuchHost,
+        detail: e.to_string(),
+    })?;
     let tcp = within(
         "connecting to the IMAP server",
         timeout::CONNECT,
         TcpStream::connect((server.host.as_str(), server.port)),
     )
-    .await?;
+    .await
+    .map_err(located)?;
     tcp.set_nodelay(true)?;
-    within("setting up TLS", timeout::CONNECT, connector.connect(name, tcp)).await
+    within("setting up TLS", timeout::CONNECT, connector.connect(name, tcp)).await.map_err(located)
 }
 
 /// Read the greeting and log in with a user name and password.

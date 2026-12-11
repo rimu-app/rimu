@@ -268,6 +268,7 @@ pub(crate) fn refusal<T>(result: Result<T>) -> Result<std::result::Result<T, Str
         Err(
             e @ (SyncError::Io(_)
             | SyncError::Tls(_)
+            | SyncError::Connect { .. }
             | SyncError::Login(_)
             | SyncError::Imap(_)
             | SyncError::Timeout { .. }

@@ -120,6 +120,7 @@ async fn send_reporting(
         Err(
             e @ (SyncError::Io(_)
             | SyncError::Tls(_)
+            | SyncError::Connect { .. }
             | SyncError::Login(_)
             | SyncError::Imap(_)
             | SyncError::Timeout { .. }
@@ -391,7 +392,11 @@ mod tests {
         let outbox = core.store().outbox(account.id).unwrap();
         assert_eq!(outbox.len(), 1);
         assert_eq!((outbox[0].state, outbox[0].attempts), (OutboxState::Queued, 1));
-        assert!(outbox[0].last_error.as_deref().is_some_and(|e| e.contains("SMTP")), "{:?}", outbox[0].last_error);
+        assert!(
+            outbox[0].last_error.as_deref().is_some_and(|e| e.starts_with("network error: ")),
+            "{:?}",
+            outbox[0].last_error
+        );
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -400,7 +405,7 @@ mod tests {
         let password = Credential::Password(PASSWORD.into());
         let report = run_over(&core, &account, &password, &|_| {}, &connect_plain).await.unwrap();
 
-        assert!(report.send_error.as_deref().is_some_and(|e| e.contains("SMTP")), "{report:?}");
+        assert!(report.send_error.as_deref().is_some_and(|e| e.starts_with("network error: ")), "{report:?}");
         assert_eq!(report.sent, SendReport::default());
         assert_eq!((report.sync.downloaded, report.sync.actions_applied), (1, 1), "{report:?}");
         assert_eq!(state.lock().unwrap()["INBOX"].messages[&1].flags, "\\Seen");
@@ -413,7 +418,7 @@ mod tests {
         let password = Credential::Password(PASSWORD.into());
         let report = deliver_over(&core, &account, &password, &connect_plain).await.unwrap();
 
-        assert!(report.send_error.as_deref().is_some_and(|e| e.contains("SMTP")), "{report:?}");
+        assert!(report.send_error.as_deref().is_some_and(|e| e.starts_with("network error: ")), "{report:?}");
         assert_eq!(report.actions, FlushReport { applied: 1, rejected: 0 });
         assert_eq!(state.lock().unwrap()["INBOX"].messages[&1].flags, "\\Seen");
         assert_still_queued_with_the_error(&core, &account);

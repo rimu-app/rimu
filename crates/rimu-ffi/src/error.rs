@@ -74,12 +74,14 @@ impl From<CoreError> for RimuError {
 impl From<SyncError> for RimuError {
     /// Group a sync error.
     fn from(e: SyncError) -> Self {
-        let message = e.to_string();
+        // Plain words for the user; the raw text is in the log.
+        let message = e.plain_text();
         match e {
             SyncError::Core(core) => core.into(),
             SyncError::Login(_) => RimuError::Login { message },
             SyncError::Io(_)
             | SyncError::Tls(_)
+            | SyncError::Connect { .. }
             | SyncError::Imap(_)
             | SyncError::Timeout { .. }
             | SyncError::Smtp(_)

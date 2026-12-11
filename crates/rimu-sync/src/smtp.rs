@@ -11,7 +11,7 @@ use tokio_rustls::client::TlsStream;
 
 use crate::connect::tls_connector;
 use crate::credential::Credential;
-use crate::error::{Result, SyncError};
+use crate::error::{ConnectProblem, Result, SyncError};
 use crate::timeout;
 
 /// Port on which SMTP submission speaks TLS from the first byte.
@@ -70,7 +70,8 @@ enum Attempt {
 /// Inputs: the server, the user name and the password. The connection is
 /// always encrypted: implicit TLS on port 465, mandatory STARTTLS elsewhere.
 /// Returns the client, [`SyncError::Login`] when the credentials are refused,
-/// or another error when the connection fails.
+/// [`SyncError::Connect`] when the connection cannot be opened, or another
+/// error when the conversation fails.
 pub async fn connect_smtp(
     server: &SmtpServer,
     username: &str,
@@ -98,9 +99,28 @@ pub async fn connect_smtp_with(
         .timeout(timeout::COMMAND)
         .connect()
         .await
-        .map_err(|e| match e {
-            mail_send::Error::AuthenticationFailed(reply) => SyncError::Login(reply.to_string()),
-            other => SyncError::Smtp(other.to_string()),
+        .map_err(|e| {
+            let failed = |problem: ConnectProblem, detail: String| SyncError::Connect {
+                host: server.host.clone(),
+                port: server.port,
+                problem,
+                detail,
+            };
+            match e {
+                mail_send::Error::AuthenticationFailed(reply) => SyncError::Login(reply.to_string()),
+                mail_send::Error::Io(io) => SyncError::Io(io).while_connecting(&server.host, server.port),
+                mail_send::Error::Tls(tls) => failed(ConnectProblem::from_tls(&tls), tls.to_string()),
+                mail_send::Error::Timeout => failed(ConnectProblem::NoAnswer, "timed out".to_string()),
+                mail_send::Error::InvalidTLSName => {
+                    failed(ConnectProblem::NoSuchHost, "invalid server name".to_string())
+                }
+                mail_send::Error::MissingStartTls => {
+                    failed(ConnectProblem::NotSecure, "STARTTLS is not offered".to_string())
+                }
+                // Deliberate fallback: the rest are replies the server sent
+                // or that could not be read, kept with their text.
+                other => SyncError::Smtp(other.to_string()),
+            }
         })
 }
 
