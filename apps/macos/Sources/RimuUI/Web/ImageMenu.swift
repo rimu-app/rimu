@@ -79,6 +79,13 @@ public final class ImageMenuController: NSObject, WKUIDelegate {
         self.now = now
     }
 
+    /// Forget the menu last adapted and anything asked from it, before the
+    /// web view is handed to another message.
+    public func reset() {
+        opener = nil
+        pending = nil
+    }
+
     /// Adapt a context menu WebKit is about to show: remove the items that
     /// cannot work and point the two image items at this controller. Without
     /// WebKit's open-image item there is no way to learn the image's address,

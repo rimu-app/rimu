@@ -807,7 +807,7 @@ collapsed message from you in its place.
 | `Sources/RimuUI/Settings` | The Settings window: shell (pane sidebar, panel), General, Accounts, Shortcuts, Appearance and Notifications panes, settings rows |
 | `Sources/RimuUI/Onboarding` | The Add Account window: welcome screen, account and server form, checks box, the "Search by meaning" step |
 | `Sources/RimuUI/Compose` | The compose window: title bar, fields with recipient chips and suggestions, Markdown editor (`NSTextView`, image paste, reference tokens), preview pane, attachment row, bottom bar, Zen view, compose key monitor, window handle |
-| `Sources/RimuUI/Web` | The message web view's security: `rimu-cid` scheme handler, navigation policy and guard, locked-down configuration, link cleaner, the isolated-world link hover script, the isolated-world script that darkens light-only mail (`DarkenScript`) and the native lifting of its dark logos (`ImageLifter`, `ImageLift`), the image context menu (`ImageMenuController`, `MessageImageActions`), the printer (`WebMessagePrinter`) |
+| `Sources/RimuUI/Web` | The message web view's security: `rimu-cid` scheme handler, navigation policy and guard, locked-down configuration, the pool of reusable message web views (`MessageWebViewPool`), link cleaner, the isolated-world link hover script, the isolated-world script that darkens light-only mail (`DarkenScript`) and the native lifting of its dark logos (`ImageLifter`, `ImageLift`), the image context menu (`ImageMenuController`, `MessageImageActions`), the printer (`WebMessagePrinter`) |
 | `Sources/RimuUI/Design` | Palette (every Figma colour variable, resolved from `ActiveTheme`), avatar colours, typography, the icon set (`Icons/`), the zigzag unread mark, account icons, formatting |
 | `Packaging/` | `Info.plist` and the entitlements of the packaged app, and `Rimu.icon`, the app icon (see [App icon](#app-icon)) |
 | `scripts/` | `icons.json` (the icon geometry read from Figma) and `gen_icons.py`, which writes `Design/Icons/Icon.swift` |
@@ -819,6 +819,39 @@ main thread. Tests use the fake service only: they never open the real data
 directory, never sync and never send mail.
 
 ### Message rendering
+
+Message web views are reused (`MessageWebViewPool`): building a view and
+starting its content process took about 100 ms per message, and 350 to 500 ms
+for the first message after launch. A body takes a kit from the pool (the web
+view with its configuration, its own non-persistent data store, the scheme
+handler, the navigation guard, the image menu and the handlers of the two
+user scripts) and gives it back when its view goes away. The app keeps up to
+two spare kits, builds the first one at launch and builds missing ones a
+moment after one was taken; with no spare (a thread with many open messages)
+a kit is built on the spot, as before. Nothing of one mail reaches the next:
+what belongs to a message (what is loaded, the measuring, the callbacks) is
+kept in `MessageWebView.Coordinator`, which is new for every message and
+lets go of the view before it is given back, so its late work (darkening,
+lifting pictures, measuring) is dropped; the returned kit loses its
+callbacks, image loader, message, page zoom and appearance at once, then
+loads an empty document and, once that finished, has its data store emptied
+(cookies, caches, every kind of website data). Only then can another message
+get it. A kit whose cleaning fails or takes more than 5 seconds, or whose
+content process ended, is dropped. So is a kit whose mail was allowed remote
+content (its Content-Security-Policy names a network source, or it has no
+policy): its data store talked to the mail's servers, and WebKit's public
+interface cannot remove everything a store remembers about a server, so
+such a view shows that one mail only. `MessageWebViewPool.reusesKits` set to
+`false` does that for every mail: each view shows one mail, and the pool
+only saves the wait for a new view (measured as fast as reuse while
+messages are opened more than about half a second apart). A coordinator
+counts only the finish of the load it started itself. `WebViewReuseTests`
+checks all of this on real web views, `HostedBodyReuseTests` in a SwiftUI
+hierarchy with the app's pool, `HostedBodySwitchTests` quick switching
+between three mails there (pool reusing, only prewarming, and off),
+`MessageWebViewPoolTests` the pool's bookkeeping. Unit tests that
+show a message get a new view each time: the app's pool keeps nothing until
+`RimuAppDelegate` starts it. Printing (`MessagePrinter`) builds its own view.
 
 The core returns a sanitized HTML document with a Content-Security-Policy.
 The web view adds its own layers: JavaScript off, a non-persistent data store,
@@ -876,8 +909,9 @@ handler registered in that world alone. The mail's own JavaScript stays off
 (`allowsContentJavaScript` does not cover user scripts), its
 Content-Security-Policy is unchanged, the page cannot see the script or
 its handler, and the app accepts only a bounded string from that world's
-main frame (tested in a real web view by `LinkHoverWebTests`). The compose
-preview installs no script.
+main frame (tested in a real web view by `LinkHoverWebTests`). Every message
+web view has the script; in the compose preview it has nobody to report to,
+so nothing is shown.
 
 The context menu is WebKit's own, adapted by `ImageMenuController` before it
 shows. On an image, "Open Image in New Window" opens the image in its
@@ -1534,7 +1568,13 @@ Each expanded body hugs its content: after a document loads, the web view is
 measured through WebKit's PDF export of the page (no JavaScript), first
 collapsed to 1 pt because the export never reports less than the view's
 height. The pane then scrolls as one document; the fitted web view hands
-scroll-wheel events to it. Width changes re-measure after 200 ms.
+scroll-wheel events to it. Width changes re-measure after 200 ms. A body is
+measured only once its view is in the window and has a width: a view from
+the pool can finish loading before SwiftUI has laid it out, and at no width
+a mail measures many times too tall. A body with no height 3 seconds after
+its load began (a remote picture that does not come) is shown as far as it
+got and measured again when the load does end
+(`MessageWebView.Coordinator.patience`).
 
 Mail laid out wider than the pane (a table with a fixed width) is zoomed out
 to fit: the same export gives the content's width at page zoom 1, and

@@ -16,8 +16,10 @@ public final class CIDSchemeHandler: NSObject, WKURLSchemeHandler {
     /// The message whose images are served; set before each document load.
     public var messageID: UInt64?
 
-    /// The image loader.
-    private let loader: Loader
+    /// The image loader; set again when the web view is handed to another
+    /// message (`MessageWebViewPool`). A request already being answered
+    /// keeps the loader and the message it started with.
+    public var loader: Loader
     /// Tasks started and not yet stopped; WebKit forbids answering a stopped task.
     private var activeTasks: Set<ObjectIdentifier> = []
 

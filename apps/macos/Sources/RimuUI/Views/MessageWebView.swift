@@ -1,4 +1,5 @@
 import AppKit
+import RimuCore
 import SwiftUI
 import WebKit
 
@@ -40,6 +41,13 @@ import WebKit
 /// The context menu's "Open Image in New Window" and "Download Image" are
 /// carried out by `imageActions` (see `ImageMenuController`): the image opens
 /// in its default app or is saved to Downloads.
+///
+/// The web view itself is not built here: it is borrowed from `pool`
+/// (`MessageWebViewPool`) as a kit and given back when this view goes away,
+/// so a kit shows one message after another. What belongs to one message
+/// (what is loaded, the measuring, the callbacks) is kept in the
+/// `Coordinator`, which is new for every message and lets go of the kit
+/// before it is given back.
 struct MessageWebView: NSViewRepresentable {
     /// The sanitized HTML document from the core.
     let document: String
@@ -67,54 +75,55 @@ struct MessageWebView: NSViewRepresentable {
     var onLinkHover: (@MainActor (String?) -> Void)?
     /// Opens and saves images chosen from the context menu.
     var imageActions: MessageImageActions = .live
+    /// Lends the web view and takes it back.
+    var pool: MessageWebViewPool = .shared
 
-    /// Create the coordinator holding the scheme handler, the navigation
-    /// guard and the image menu, whose choices go to `imageActions` with the
-    /// message then shown.
+    /// Create the coordinator on a kit taken from the pool: the kit's scheme
+    /// handler gets this message's image loader, and its image menu sends
+    /// its choices to `imageActions` with the message then shown.
     ///
     /// - Parameter context: Unused.
     /// - Returns: The coordinator.
     func makeCoordinator() -> Coordinator {
-        let schemeHandler: CIDSchemeHandler = CIDSchemeHandler(loader: loader)
-        let imageMenu: ImageMenuController = ImageMenuController()
+        let kit: MessageWebViewKit = pool.take()
+        let schemeHandler: CIDSchemeHandler = kit.schemeHandler
         let loader: CIDSchemeHandler.Loader = self.loader
         let actions: MessageImageActions = imageActions
-        imageMenu.onImage = { [weak schemeHandler] intent, url in
+        schemeHandler.loader = loader
+        kit.imageMenu.onImage = { [weak schemeHandler] intent, url in
             let messageID: UInt64? = schemeHandler?.messageID
             Task { @MainActor in
                 await actions.perform(intent, url: url, messageID: messageID, loader: loader)
             }
         }
-        return Coordinator(schemeHandler: schemeHandler, navigationGuard: NavigationGuard(), imageMenu: imageMenu)
+        return Coordinator(kit: kit, pool: pool)
     }
 
-    /// Create the web view with the locked-down configuration, pinned to the
-    /// light appearance when `lightScheme` is set, with the link hover script
-    /// when `onLinkHover` is set.
+    /// Hand out the kit's web view (built with the locked-down
+    /// configuration and both scripts), pinned to the light appearance when
+    /// `lightScheme` is set and reporting hovered links when `onLinkHover`
+    /// is set.
     ///
     /// - Parameter context: Carries the coordinator.
     /// - Returns: The web view.
     func makeNSView(context: Context) -> FittingWebView {
-        let configuration: WKWebViewConfiguration =
-            MessageWebViewConfiguration.make(schemeHandler: context.coordinator.schemeHandler)
-        if onLinkHover != nil {
-            let handler: LinkHoverMessageHandler = LinkHoverMessageHandler(onLinkHover: onLinkHover)
-            LinkHoverScript.install(into: configuration, handler: handler)
-            context.coordinator.linkHover = handler
+        makeWebView(coordinator: context.coordinator)
+    }
+
+    /// What `makeNSView` does, for a coordinator from `makeCoordinator`.
+    ///
+    /// - Parameter coordinator: The coordinator, holding its kit.
+    /// - Returns: The kit's web view, wired to the coordinator.
+    func makeWebView(coordinator: Coordinator) -> FittingWebView {
+        guard let kit: MessageWebViewKit = coordinator.kit else {
+            preconditionFailure("makeCoordinator always borrows a kit")
         }
-        let quoteToggle: QuoteToggleMessageHandler = QuoteToggleMessageHandler()
-        QuoteToggleScript.install(into: configuration, handler: quoteToggle)
-        context.coordinator.quoteToggle = quoteToggle
-        let webView: FittingWebView = FittingWebView(frame: .zero, configuration: configuration)
-        webView.navigationDelegate = context.coordinator.navigationGuard
-        let imageMenu: ImageMenuController = context.coordinator.imageMenu
-        webView.uiDelegate = imageMenu
-        webView.onWillOpenMenu = { [weak imageMenu] menu in imageMenu?.adapt(menu) }
-        webView.allowsBackForwardNavigationGestures = false
-        webView.allowsLinkPreview = false
-        Self.makeTransparent(webView)
+        kit.linkHover.onLinkHover = onLinkHover
+        coordinator.linkHover = kit.linkHover
+        coordinator.quoteToggle = kit.quoteToggle
+        let webView: FittingWebView = kit.webView
         webView.appearance = Self.schemeAppearance(lightScheme: lightScheme)
-        context.coordinator.attach(webView)
+        coordinator.attach(webView)
         return webView
     }
 
@@ -126,15 +135,24 @@ struct MessageWebView: NSViewRepresentable {
     ///   - webView: The web view.
     ///   - context: Carries the coordinator.
     func updateNSView(_ webView: FittingWebView, context: Context) {
+        update(webView, coordinator: context.coordinator)
+    }
+
+    /// What `updateNSView` does.
+    ///
+    /// - Parameters:
+    ///   - webView: The web view.
+    ///   - coordinator: Its coordinator.
+    func update(_ webView: FittingWebView, coordinator: Coordinator) {
         let appearance: NSAppearance? = Self.schemeAppearance(lightScheme: lightScheme)
         if webView.appearance?.name != appearance?.name {
             webView.appearance = appearance
         }
-        context.coordinator.onContentHeight = onContentHeight
-        context.coordinator.linkHover?.onLinkHover = onLinkHover
+        coordinator.onContentHeight = onContentHeight
+        coordinator.linkHover?.onLinkHover = onLinkHover
         webView.passesScrollToParent = onContentHeight != nil
         let themed: String = ThemeStyle.inject(ThemeStyle.style(for: theme, onPaper: lightScheme), into: document)
-        context.coordinator.load(document: themed, messageID: messageID, darkenedPane: darkenedPane, into: webView)
+        coordinator.load(document: themed, messageID: messageID, darkenedPane: darkenedPane, into: webView)
     }
 
     /// The appearance the web view is pinned to.
@@ -163,27 +181,16 @@ struct MessageWebView: NSViewRepresentable {
         webView.underPageBackgroundColor = .clear
     }
 
-    /// Stop loading, detach the delegate and remove the link hover handler
-    /// (telling it nothing is hovered any more) when the view goes away.
+    /// When the view goes away: tell the hover callback nothing is hovered
+    /// any more, let the coordinator go of the web view and give the kit
+    /// back to the pool, which stops the load and cleans the kit.
     ///
     /// - Parameters:
     ///   - webView: The web view.
     ///   - coordinator: The coordinator.
     static func dismantleNSView(_ webView: FittingWebView, coordinator: Coordinator) {
-        webView.stopLoading()
-        webView.navigationDelegate = nil
-        webView.uiDelegate = nil
-        webView.onWillOpenMenu = nil
-        webView.onSizeChange = nil
-        QuoteToggleScript.uninstall(from: webView.configuration.userContentController)
-        coordinator.quoteToggle?.onToggle = nil
-        coordinator.quoteToggle = nil
-        if let linkHover = coordinator.linkHover {
-            LinkHoverScript.uninstall(from: webView.configuration.userContentController)
-            linkHover.onLinkHover?(nil)
-            linkHover.onLinkHover = nil
-            coordinator.linkHover = nil
-        }
+        coordinator.linkHover?.onLinkHover?(nil)
+        coordinator.release()
     }
 
     /// A web view that reports width changes, can hand scrolling to its
@@ -198,6 +205,8 @@ struct MessageWebView: NSViewRepresentable {
 
         /// Called after every size change, with whether the width changed.
         var onSizeChange: (@MainActor (_ widthChanged: Bool) -> Void)?
+        /// Called after the view was put into a window or taken out of one.
+        var onWindowChange: (@MainActor () -> Void)?
         /// Whether scroll-wheel events go to the enclosing scroll view.
         var passesScrollToParent: Bool = false
         /// Whether the page is wider than a fitted view even at its smallest
@@ -209,6 +218,19 @@ struct MessageWebView: NSViewRepresentable {
         /// Called with the context menu before it shows, to change it in place.
         var onWillOpenMenu: (@MainActor (NSMenu) -> Void)?
 
+        /// Put back what a message set on the view, before the view is
+        /// handed to another message: no size callback, scrolling as in a
+        /// new view, shown and opaque.
+        func resetForReuse() {
+            onSizeChange = nil
+            onWindowChange = nil
+            passesScrollToParent = false
+            scrollsSideways = false
+            sidewaysLatch = SidewaysScrollLatch()
+            isHidden = false
+            alphaValue = 1
+        }
+
         /// Let the menu be adapted before it shows (called by AppKit).
         ///
         /// - Parameters:
@@ -217,6 +239,12 @@ struct MessageWebView: NSViewRepresentable {
         override func willOpenMenu(_ menu: NSMenu, with event: NSEvent) {
             super.willOpenMenu(menu, with: event)
             onWillOpenMenu?(menu)
+        }
+
+        /// Report the move into or out of a window (called by AppKit).
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            onWindowChange?()
         }
 
         /// Report size changes.
@@ -266,10 +294,20 @@ struct MessageWebView: NSViewRepresentable {
     /// 1), and the measurement runs once the collapse is laid out. A
     /// measurement first fits the page to the view's width (`fit`), so the
     /// height reported is the height at the page zoom the body is shown at.
+    ///
+    /// A coordinator serves one message. When its view goes away it lets go
+    /// of the web view (`detach`), and work it started before that (the
+    /// darkening, the lifting of pictures, a measurement, the wait after a
+    /// width change) does nothing to the view any more: the view may be
+    /// showing another message by then.
     @MainActor
     final class Coordinator {
         /// The view height while measuring.
         static let collapsedHeight: CGFloat = 1
+
+        /// How long a document may take to load and be measured before it
+        /// is shown as far as it got (`outOfPatience`).
+        var patience: Duration = .seconds(3)
 
         /// Serves `rimu-cid:` images.
         let schemeHandler: CIDSchemeHandler
@@ -296,15 +334,34 @@ struct MessageWebView: NSViewRepresentable {
         private var generation: Int = 0
         /// Whether the current document finished loading (and, when it is
         /// darkened, the script has run).
-        private var finished: Bool = false
+        private(set) var finished: Bool = false
+        /// Whether the work that follows a load's end has started for the
+        /// current document (`finishLoad`).
+        private var finishing: Bool = false
+        /// Whether a height was reported for the current document.
+        private var reportedHeight: Bool = false
+        /// Ends the wait for a document that takes too long (`outOfPatience`).
+        private var patienceTask: Task<Void, Never>?
         /// Whether a measurement is due.
         private var needsMeasure: Bool = false
         /// The debounced re-measure after width changes.
         private var widthTask: Task<Void, Never>?
         /// The web view.
         private weak var webView: FittingWebView?
+        /// The navigation of the document last loaded; only its finish counts.
+        private var navigation: WKNavigation?
+        /// Whether the coordinator let go of the web view (`detach`).
+        private(set) var isDetached: Bool = false
+        /// Whether a document loaded here was allowed remote content; the
+        /// web view is then not handed to another message.
+        private(set) var allowedRemoteContent: Bool = false
+        /// The kit the web view comes from, until it is given back; `nil`
+        /// for a coordinator built on its own parts.
+        private(set) var kit: MessageWebViewKit?
+        /// Where the kit goes back to.
+        private let pool: MessageWebViewPool?
 
-        /// Create a coordinator.
+        /// Create a coordinator on its own parts.
         ///
         /// - Parameters:
         ///   - schemeHandler: The inline image handler.
@@ -314,6 +371,21 @@ struct MessageWebView: NSViewRepresentable {
             self.schemeHandler = schemeHandler
             self.navigationGuard = navigationGuard
             self.imageMenu = imageMenu
+            self.kit = nil
+            self.pool = nil
+        }
+
+        /// Create a coordinator on a kit's parts.
+        ///
+        /// - Parameters:
+        ///   - kit: A kit taken from the pool.
+        ///   - pool: The pool the kit goes back to in `release`.
+        init(kit: MessageWebViewKit, pool: MessageWebViewPool) {
+            self.schemeHandler = kit.schemeHandler
+            self.navigationGuard = kit.navigationGuard
+            self.imageMenu = kit.imageMenu
+            self.kit = kit
+            self.pool = pool
         }
 
         /// Wire the web view's callbacks to this coordinator.
@@ -331,6 +403,52 @@ struct MessageWebView: NSViewRepresentable {
                     self?.measureIfReady()
                 }
             }
+            webView.onWindowChange = { [weak self] in
+                self?.measureIfReady()
+            }
+        }
+
+        /// Let go of the web view: no callback of the view or its parts
+        /// reaches this coordinator any more, nothing is reported to the
+        /// caller, and work already started for the document shown is
+        /// dropped when it comes back. The web view itself is left to
+        /// whoever has it next.
+        func detach() {
+            guard !isDetached else {
+                // The web view may be another message's by now.
+                return
+            }
+            isDetached = true
+            generation += 1
+            widthTask?.cancel()
+            widthTask = nil
+            patienceTask?.cancel()
+            patienceTask = nil
+            onContentHeight = nil
+            loaded = nil
+            navigation = nil
+            finished = false
+            finishing = false
+            reportedHeight = false
+            needsMeasure = false
+            measuredHeight = nil
+            navigationGuard.onFinish = nil
+            webView?.onSizeChange = nil
+            webView?.onWindowChange = nil
+            webView = nil
+            quoteToggle?.onToggle = nil
+            quoteToggle = nil
+            linkHover = nil
+        }
+
+        /// Let go of the web view and give the kit back to its pool. Does
+        /// nothing the second time.
+        func release() {
+            detach()
+            if let kit, let pool {
+                self.kit = nil
+                pool.giveBack(kit, reusable: !allowedRemoteContent)
+            }
         }
 
         /// Load a document unless it is already shown the same way.
@@ -342,26 +460,57 @@ struct MessageWebView: NSViewRepresentable {
         ///     once it has loaded; `nil` shows it as it is.
         ///   - webView: The web view to load into.
         func load(document: String, messageID: UInt64?, darkenedPane: ThemeColor? = nil, into webView: WKWebView) {
+            guard !isDetached else {
+                return
+            }
             if let loaded, loaded.messageID == messageID, loaded.document == document, loaded.darkenedPane == darkenedPane {
                 return
             }
             loaded = (messageID, document, darkenedPane)
+            if MessageWebViewPool.mayReachTheNetwork(document) {
+                allowedRemoteContent = true
+            }
             generation += 1
             finished = false
+            finishing = false
+            reportedHeight = false
             measuredHeight = nil
+            startPatience()
             schemeHandler.messageID = messageID
             navigationGuard.expectInitialLoad()
             // The new document starts unscaled; its own fit comes with its measurement.
             Self.apply(.natural, to: webView)
             requestMeasurement()
-            webView.loadHTMLString(document, baseURL: nil)
+            navigation = webView.loadHTMLString(document, baseURL: nil)
         }
 
         /// Take a finished load: darken the document first when it is to be
         /// darkened, then let it be measured; its dark pictures are lifted
         /// after that, in the background. A load that was replaced meanwhile
-        /// is dropped.
+        /// is dropped, and so is the finish of any load but the last one
+        /// started here (a late finish of an earlier document, or of the
+        /// empty document a reused view held).
         private func didFinishLoading() {
+            guard !isDetached, loaded != nil else {
+                return
+            }
+            if let navigation, navigationGuard.lastFinishedNavigation !== navigation {
+                return
+            }
+            if finishing {
+                // Shown early (`outOfPatience`): what arrived since may have changed its height.
+                if finished {
+                    requestMeasurement()
+                }
+                return
+            }
+            finishLoad()
+        }
+
+        /// Do what follows the end of a load: darken the document when it is
+        /// to be darkened, then let it be measured and lift its dark pictures.
+        private func finishLoad() {
+            finishing = true
             guard let pane = loaded?.darkenedPane, let webView else {
                 finished = true
                 measureIfReady()
@@ -369,11 +518,11 @@ struct MessageWebView: NSViewRepresentable {
             }
             let generation: Int = self.generation
             Task { @MainActor [weak self, weak webView] in
-                guard let webView else {
+                guard let self, self.generation == generation, let webView else {
                     return
                 }
                 let summary: DarkenScript.Summary? = await DarkenScript.run(in: webView, pane: pane)
-                guard let self, self.generation == generation else {
+                guard self.generation == generation else {
                     return
                 }
                 self.finished = true
@@ -381,6 +530,44 @@ struct MessageWebView: NSViewRepresentable {
                 if let candidates = summary?.candidates, !candidates.isEmpty {
                     self.lift(candidates, generation: generation)
                 }
+            }
+        }
+
+        /// Start the wait that ends in `outOfPatience` for the document
+        /// being loaded. Only a view whose height is wanted waits.
+        private func startPatience() {
+            patienceTask?.cancel()
+            patienceTask = nil
+            guard onContentHeight != nil else {
+                return
+            }
+            let generation: Int = self.generation
+            let patience: Duration = self.patience
+            patienceTask = Task { @MainActor [weak self] in
+                do {
+                    try await Task.sleep(for: patience)
+                } catch {
+                    return
+                }
+                self?.outOfPatience(generation: generation)
+            }
+        }
+
+        /// Stop waiting for a document that has no height yet: one still
+        /// loading (a remote picture that does not come) is treated as
+        /// loaded and shown as far as it got, and is measured again when the
+        /// load does end; one whose measurement did not come back is
+        /// measured again.
+        ///
+        /// - Parameter generation: The load the wait was started for.
+        private func outOfPatience(generation: Int) {
+            guard self.generation == generation, !isDetached, !reportedHeight else {
+                return
+            }
+            if finished {
+                requestMeasurement()
+            } else if !finishing {
+                finishLoad()
             }
         }
 
@@ -399,11 +586,13 @@ struct MessageWebView: NSViewRepresentable {
             }
             let allowsRemote: Bool = ImageLifter.allowsRemoteImages(in: document)
             let lifter: ImageLifter = imageLifter
-            let schemeHandler: CIDSchemeHandler = self.schemeHandler
             Task { @MainActor [weak self, weak webView] in
                 for candidate in candidates.prefix(ImageLifter.maxCandidates) {
-                    let dataURL: String? = await lifter.dataURL(for: candidate.source, allowsRemote: allowsRemote) { url in
-                        await schemeHandler.image(for: url)
+                    guard self?.generation == generation else {
+                        return
+                    }
+                    let dataURL: String? = await lifter.dataURL(for: candidate.source, allowsRemote: allowsRemote) { [weak self] url in
+                        await self?.inlineImage(for: url, generation: generation)
                     }
                     guard let self, self.generation == generation, let webView else {
                         return
@@ -413,6 +602,22 @@ struct MessageWebView: NSViewRepresentable {
                     }
                 }
             }
+        }
+
+        /// Load an inline image for the lifting of a document's pictures,
+        /// as long as that document is still the one shown here: the scheme
+        /// handler serves whatever message its web view shows now.
+        ///
+        /// - Parameters:
+        ///   - url: A `rimu-cid:` URL from the document.
+        ///   - generation: The load the picture belongs to.
+        /// - Returns: The image, or `nil` when there is none or the load
+        ///   was replaced or let go of.
+        private func inlineImage(for url: URL, generation: Int) async -> InlineImage? {
+            guard self.generation == generation else {
+                return nil
+            }
+            return await schemeHandler.image(for: url)
         }
 
         /// After the width settles, collapse and measure again.
@@ -443,22 +648,29 @@ struct MessageWebView: NSViewRepresentable {
             needsMeasure = true
             // Reported asynchronously: this can run during a SwiftUI view update.
             Task { @MainActor [weak self] in
+                guard let self, !self.isDetached else {
+                    return
+                }
                 onContentHeight(Coordinator.collapsedHeight)
-                self?.measureIfReady()
+                self.measureIfReady()
             }
         }
 
-        /// Measure when the document finished loading and the view is collapsed.
+        /// Measure when the document finished loading and the view is
+        /// collapsed, in its window and has a width. A view taken from the
+        /// pool can finish loading before it is laid out; measured then, at
+        /// no width, a document comes out far too tall.
         private func measureIfReady() {
             guard needsMeasure, finished, let webView, let onContentHeight,
-                webView.frame.height <= Coordinator.collapsedHeight + 0.5
+                webView.frame.height <= Coordinator.collapsedHeight + 0.5,
+                webView.window != nil, webView.frame.width >= 1
             else {
                 return
             }
             needsMeasure = false
             let document: String? = loaded?.document
             Task { @MainActor [weak self, weak webView] in
-                guard let self, let webView else {
+                guard let self, let webView, self.loaded?.document == document, !self.needsMeasure else {
                     return
                 }
                 let height: CGFloat? = await self.fit(webView) { [weak self] in
@@ -469,6 +681,7 @@ struct MessageWebView: NSViewRepresentable {
                 }
                 // A failed export falls back to a comfortable height.
                 self.measuredHeight = height
+                self.reportedHeight = true
                 onContentHeight(height ?? 480)
             }
         }

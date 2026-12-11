@@ -44,12 +44,16 @@ public final class RimuAppDelegate: NSObject, NSApplicationDelegate {
         return .terminateCancel
     }
 
-    /// Become a regular app and come to the front.
+    /// Become a regular app and come to the front, and start keeping
+    /// message web views ready (`MessageWebViewPool`), the first of them
+    /// built now so that the first message opened does not wait for WebKit
+    /// to start.
     ///
     /// - Parameter notification: Unused.
     public func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
         NSApp.activate()
+        MessageWebViewPool.shared.start()
         Task { @MainActor in DevSnapshot.runIfRequested() }
     }
 

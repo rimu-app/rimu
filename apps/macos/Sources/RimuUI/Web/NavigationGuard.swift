@@ -45,6 +45,17 @@ public final class NavigationGuard: NSObject, WKNavigationDelegate {
 
     /// Called when a document (with its images) finished loading.
     public var onFinish: (@MainActor (WKWebView) -> Void)?
+    /// The navigation whose finish was reported last, so that a listener
+    /// can tell its own load's finish from a late one of an earlier load.
+    public private(set) weak var lastFinishedNavigation: WKNavigation?
+    /// Called when the web view's content process ended (a crash, or the
+    /// system took it); the view shows nothing from then on.
+    public var onProcessTerminated: (@MainActor () -> Void)?
+
+    /// Called when a main-frame navigation that no link click started was
+    /// cancelled: a load of the app's own document that was not announced,
+    /// or whose announcement an earlier, stopped load used up.
+    public var onCancelledLoad: (@MainActor () -> Void)?
 
     /// Report a finished load (called by WebKit).
     ///
@@ -52,12 +63,27 @@ public final class NavigationGuard: NSObject, WKNavigationDelegate {
     ///   - webView: The web view.
     ///   - navigation: The navigation.
     public func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        lastFinishedNavigation = navigation
         onFinish?(webView)
+    }
+
+    /// Report that the content process ended (called by WebKit).
+    ///
+    /// - Parameter webView: The web view.
+    public func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        onProcessTerminated?()
     }
 
     /// Announce that the next main-frame load of `about:blank` is the app's own document.
     public func expectInitialLoad() {
         pendingInitialLoads += 1
+    }
+
+    /// Forget announced loads that never came to a decision (a load that
+    /// was stopped first), so that they cannot let a later navigation
+    /// through. Called before a web view is handed to another message.
+    public func forgetAnnouncedLoads() {
+        pendingInitialLoads = 0
     }
 
     /// Decide a navigation with `NavigationPolicy`; an allowed one uses up
@@ -101,6 +127,9 @@ public final class NavigationGuard: NSObject, WKNavigationDelegate {
             decisionHandler(.allow)
         case .cancel:
             decisionHandler(.cancel)
+            if navigationAction.navigationType != .linkActivated, navigationAction.targetFrame?.isMainFrame ?? false {
+                onCancelledLoad?()
+            }
         case .openExternally(let url):
             decisionHandler(.cancel)
             openClickedLink(url)
