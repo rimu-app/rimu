@@ -10,8 +10,9 @@ import SwiftUI
 struct FirstSyncBanner: View {
     /// The progress of every downloading account, added up.
     let progress: CombinedSyncProgress
-    /// Animation phase of the indeterminate bar.
-    @State private var phase: CGFloat = 0
+    /// Where the indeterminate bar's segment rests in turn: at the left end
+    /// (0) and at the right end (1), moving 1.2 s each way.
+    private static let slidePhases: [CGFloat] = [0, 1]
 
     /// Title line, bar and caption.
     var body: some View {
@@ -82,14 +83,17 @@ struct FirstSyncBanner: View {
                         .fill(progress.phase == .paused ? Palette.textTertiary : Palette.accent)
                         .frame(width: max(4, proxy.size.width * fraction))
                 } else {
+                    // A phase animator, not a `repeatForever` animation started in
+                    // `onAppear`: the list's lazy stack keeps a removed banner's
+                    // views, and that animation went on in them, redrawing the
+                    // window on every frame. This one ends with the view.
                     RoundedRectangle(cornerRadius: 2)
                         .fill(Palette.accent)
                         .frame(width: proxy.size.width * 0.25)
-                        .offset(x: phase * proxy.size.width * 0.75)
-                        .onAppear {
-                            withAnimation(.easeInOut(duration: 1.2).repeatForever(autoreverses: true)) {
-                                phase = 1
-                            }
+                        .phaseAnimator(Self.slidePhases) { segment, phase in
+                            segment.offset(x: phase * proxy.size.width * 0.75)
+                        } animation: { _ in
+                            .easeInOut(duration: 1.2)
                         }
                 }
             }
