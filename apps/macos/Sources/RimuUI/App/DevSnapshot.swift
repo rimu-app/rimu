@@ -16,7 +16,7 @@ import WebKit
 /// shortcut preset for the pictures and puts the stored one back after them.
 /// Every run also writes `5-menu-keys.txt`: the menu bar's key equivalents.
 /// `RIMU_SNAPSHOT_SETTINGS=accounts` (or `shortcuts`, `appearance`,
-/// `notifications`) opens Settings on that pane before the keys, so it is
+/// `reading`, `notifications`) opens Settings on that pane before the keys, so it is
 /// saved with the other windows; `RIMU_SNAPSHOT_REMOVE_DIALOG=1` then opens
 /// the Remove dialog for the first account (it removes nothing).
 /// `RIMU_SNAPSHOT_GENERAL_MENU=account` (or `undo`, `quoted`) opens that pop-up menu
@@ -25,6 +25,11 @@ import WebKit
 /// account (with `RIMU_SNAPSHOT_SETTINGS=accounts`).
 /// `translate-to`, `add-language` and `add-always-language` open the Translation pane's menus
 /// (with `RIMU_SNAPSHOT_SETTINGS=translation`).
+/// `RIMU_SNAPSHOT_READING_MENU=font` (or `size`) opens the Reading pane's
+/// "Email font" (or "Text size") menu (with `RIMU_SNAPSHOT_SETTINGS=reading`).
+/// `RIMU_SNAPSHOT_SIMPLIFY=1` shows the open messages simplified after the
+/// keys, as their "Simplify" button does; `RIMU_SNAPSHOT_READING_STYLE=<family>:<size>`
+/// (`Georgia:18`, `System:13`) draws mail in that font and size, in memory only.
 /// `RIMU_SNAPSHOT_TRANSLATION=translate` presses the translation note's
 /// first link on the shown message after the keys ("Translate", or
 /// "Download and translate", which fetches the language's models into the
@@ -232,6 +237,15 @@ public enum DevSnapshot {
                     // Any other value, or none: no menu is opened.
                     break
                 }
+                switch environment["RIMU_SNAPSHOT_READING_MENU"] {
+                case "font":
+                    model?.toggleGeneralMenu(.emailFont)
+                case "size":
+                    model?.toggleGeneralMenu(.textSize)
+                default:
+                    // Any other value, or none: no menu is opened.
+                    break
+                }
                 openSettings()
                 try? await Task.sleep(for: .seconds(2))
                 if environment["RIMU_SNAPSHOT_SETTINGS_SCROLL"] == "bottom" {
@@ -301,6 +315,18 @@ public enum DevSnapshot {
                 for press: KeyPress in keyPresses(from: typed) {
                     send(press)
                     try? await Task.sleep(for: .seconds(0.5))
+                }
+            }
+            if let font = environment["RIMU_SNAPSHOT_READING_STYLE"] {
+                let parts: [Substring] = font.split(separator: ":", maxSplits: 1)
+                let family: String? = parts.first.map(String.init).flatMap { $0 == "System" ? nil : $0 }
+                let size: Int = parts.count > 1 ? Int(parts[1]) ?? ReadingSettings.defaultTextSize : ReadingSettings.defaultTextSize
+                ActiveReadingStyle.shared.apply(ReadingStyle(fontFamily: family, textSize: size))
+            }
+            if let model, environment["RIMU_SNAPSHOT_SIMPLIFY"] == "1" {
+                for message in model.reader.state.messages where !model.simplified.isSimplified(message.id) {
+                    model.simplified.toggle(message.id)
+                    await model.reader.renderAgain(message.id)
                 }
             }
             if let model, environment["RIMU_SNAPSHOT_ORIGINAL"] == "1" {
@@ -525,7 +551,8 @@ public enum DevSnapshot {
         try? bitmap.representation(using: .png, properties: [:])?.write(to: url)
     }
 
-    /// Save every web view of every visible window as `5-web-<n>.png`, in
+    /// Save every web view of every visible window as `5-web-<n>.png` (and
+    /// their frames, one line each, as `5-web-frames.txt`), in
     /// window and view order (for example the forwarded original under an
     /// Outbox message's own text, or the one in a compose window's card):
     /// web views draw out of process and are missing from the window pictures.
@@ -533,6 +560,15 @@ public enum DevSnapshot {
     /// - Parameter directory: Where to write the PNGs.
     private static func saveOtherWebViews(to directory: URL) async {
         let webViews: [WKWebView] = NSApp.windows.filter(\.isVisible).compactMap(\.contentView).flatMap(webViews(in:))
+        // Where each one sits in its window's picture (points from the top
+        // left: x y width height), so a picture can be laid over the window's.
+        let frames: [String] = webViews.map { webView in
+            let frame: CGRect = webView.convert(webView.bounds, to: nil)
+            let top: CGFloat = (webView.window?.contentView?.bounds.height ?? frame.maxY) - frame.maxY
+            return "\(Int(frame.minX.rounded())) \(Int(top.rounded())) \(Int(frame.width.rounded())) \(Int(frame.height.rounded()))"
+        }
+        try? frames.joined(separator: "\n").write(
+            to: directory.appendingPathComponent("5-web-frames.txt"), atomically: true, encoding: .utf8)
         for (index, webView) in webViews.enumerated() {
             let image: NSImage? = try? await webView.takeSnapshot(configuration: nil)
             guard let tiff: Data = image?.tiffRepresentation, let bitmap: NSBitmapImageRep = NSBitmapImageRep(data: tiff)

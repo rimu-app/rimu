@@ -1,7 +1,7 @@
 //! Shared helpers for integration tests.
 #![allow(dead_code)]
 
-use rimu_render::{render_html, ContentPolicy, Quotes, RemoteContent, RenderedHtml, TrackerList};
+use rimu_render::{render_html, ContentPolicy, Layout, Quotes, RemoteContent, RenderedHtml, TrackerList};
 
 /// Renders `html` under the Block policy.
 pub fn block(html: &str) -> RenderedHtml {
@@ -11,6 +11,7 @@ pub fn block(html: &str) -> RenderedHtml {
             remote_content: RemoteContent::Block,
             trackers: &TrackerList::bundled(),
             quotes: Quotes::Keep,
+            layout: Layout::AsSent,
         },
     )
 }
@@ -23,6 +24,7 @@ pub fn allow(html: &str) -> RenderedHtml {
             remote_content: RemoteContent::Allow,
             trackers: &TrackerList::bundled(),
             quotes: Quotes::Keep,
+            layout: Layout::AsSent,
         },
     )
 }

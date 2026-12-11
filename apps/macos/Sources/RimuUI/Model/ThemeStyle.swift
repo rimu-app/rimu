@@ -2,7 +2,7 @@ import Foundation
 
 /// The style prelude that themes the core's documents: a `<style>` defining
 /// the CSS custom properties the core's base stylesheet reads (plain-text and
-/// Markdown text, blocked-image placeholders, the background of a search match), inserted right before the
+/// Markdown text, blocked-image placeholders, the background of a search match, the links of a simplified mail), inserted right before the
 /// document's `</head>`, after the core's CSP and base style. HTML mail's own
 /// colours are untouched (the core only themes text in documents without
 /// colours of their own). Inline styles are already allowed by the core's
@@ -14,6 +14,7 @@ public enum ThemeStyle {
         ("--rimu-text-primary", .textPrimary),
         ("--rimu-text-secondary", .textSecondary),
         ("--rimu-text-tertiary", .textTertiary),
+        ("--rimu-text-accent", .textAccent),
         ("--rimu-bg-inset", .bgInset),
         ("--rimu-border-strong", .borderStrong),
         ("--rimu-icon-facet", .iconFacet),

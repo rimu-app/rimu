@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use rimu_core::{Core, CoreError, RemoteState, SenderTrust, DEFAULT_UNDO_WINDOW};
+use rimu_core::{Core, CoreError, DarkModeBody, Layout, RemoteState, SenderTrust, DEFAULT_UNDO_WINDOW};
 use rimu_store::{Flags, Location, MailboxId, MailboxRole};
 
 /// Build a small raw message.
@@ -343,7 +343,7 @@ fn a_translated_render_changes_the_words_and_nothing_else() {
         fragments.iter().map(|f| f.replace("Доброе", "Good").replace("утро", "morning")).collect()
     };
 
-    let translated = core.render_message_translated(news.doc_id, false, &[], &upper).unwrap();
+    let translated = core.render_message_translated(news.doc_id, false, &[], Layout::AsSent, &upper).unwrap();
     assert!(translated.document.contains("Good <b>morning</b>"), "{}", translated.document);
     assert!(!translated.document.contains("onclick"));
     let original = core.render_message(news.doc_id, false).unwrap();
@@ -351,7 +351,8 @@ fn a_translated_render_changes_the_words_and_nothing_else() {
     assert_eq!(translated.has_remote_content, original.has_remote_content);
     assert_eq!(translated.remote, original.remote);
 
-    let marked = core.render_message_translated(news.doc_id, false, &["morning".to_string()], &upper).unwrap();
+    let marked =
+        core.render_message_translated(news.doc_id, false, &["morning".to_string()], Layout::AsSent, &upper).unwrap();
     assert!(marked.document.contains("<mark class=\"rimu-match\">morning</mark>"), "{}", marked.document);
 
     let text = core.message_text(news.doc_id).unwrap();
@@ -361,8 +362,38 @@ fn a_translated_render_changes_the_words_and_nothing_else() {
     let plain = core.store().list_mailbox(inbox, 0, 10).unwrap().into_iter().find(|m| m.subject == "Lunch").unwrap();
     let pizza =
         |fragments: &[&str]| -> Vec<String> { fragments.iter().map(|f| f.replace("Pizza", "Пицца")).collect() };
-    let lunch = core.render_message_translated(plain.doc_id, false, &[], &pizza).unwrap();
+    let lunch = core.render_message_translated(plain.doc_id, false, &[], Layout::AsSent, &pizza).unwrap();
     assert!(lunch.document.contains("Пицца?"), "{}", lunch.document);
+}
+
+#[test]
+fn a_simplified_render_drops_the_layout_and_keeps_what_was_found() {
+    let (_dir, core, inbox, ..) = fixture();
+    let html_mail = "Message-ID: <s@x>\r\nSubject: Digest\r\nContent-Type: text/html; charset=utf-8\r\n\r\n\
+<div style=\"display:none\">Preheader</div><table bgcolor=\"#ffffff\"><tr><td style=\"color:#333\">Hello <b>there</b></td></tr></table>\
+<img src=\"https://cdn.example/hero.png\" width=\"600\" height=\"200\">\r\n";
+    let news = core.ingest(&at(inbox, 60, Flags::default()), html_mail.as_bytes()).unwrap();
+
+    let as_sent = core.render_message(news.doc_id, false).unwrap();
+    assert!(as_sent.is_html && !as_sent.simplified);
+    assert_eq!(as_sent.dark_mode, DarkModeBody::LightPaper);
+    assert_eq!(core.render_message_laid_out(news.doc_id, false, &[], Layout::AsSent).unwrap(), as_sent);
+
+    let simple = core.render_message_laid_out(news.doc_id, false, &["there".to_string()], Layout::Simplified).unwrap();
+    assert!(simple.is_html && simple.simplified);
+    assert_eq!(simple.dark_mode, DarkModeBody::FollowsApp);
+    assert!(simple.document.contains("<body class=\"rimu-text rimu-simple\">"), "{}", simple.document);
+    assert!(simple.document.contains("Hello <b><mark class=\"rimu-match\">there</mark></b>"), "{}", simple.document);
+    assert!(!simple.document.contains("Preheader") && !simple.document.contains("<table"));
+    assert_eq!(simple.has_remote_content, as_sent.has_remote_content);
+    assert_eq!(simple.remote_images, as_sent.remote_images);
+    assert_eq!(simple.remote, as_sent.remote);
+
+    // Plain text is the same in both layouts and cannot be simplified.
+    let plain = core.store().list_mailbox(inbox, 0, 10).unwrap().into_iter().find(|m| m.subject == "Lunch").unwrap();
+    let text = core.render_message_laid_out(plain.doc_id, false, &[], Layout::Simplified).unwrap();
+    assert!(!text.is_html && !text.simplified);
+    assert_eq!(text, core.render_message(plain.doc_id, false).unwrap());
 }
 
 #[test]

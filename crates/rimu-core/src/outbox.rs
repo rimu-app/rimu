@@ -5,7 +5,7 @@ use rimu_mime::{
     DisplayBody, InlinePart,
 };
 use rimu_model::{Address, ParsedAttachment};
-use rimu_render::{render_html, render_plain_text, ContentPolicy, Quotes, RemoteContent};
+use rimu_render::{render_html, render_plain_text, ContentPolicy, Layout, Quotes, RemoteContent};
 use rimu_store::{DraftAttachment, DraftContent, DraftId, OutboxId, OutboxState};
 
 use crate::actions::unix_now;
@@ -53,8 +53,12 @@ impl Core {
         let (document, quoted) = match display_body(&raw).ok_or(CoreError::NotAMessage)? {
             DisplayBody::Html(html) => {
                 let (trackers, _) = self.tracker_lists().current();
-                let policy =
-                    ContentPolicy { remote_content: RemoteContent::Block, trackers: &trackers, quotes: Quotes::Keep };
+                let policy = ContentPolicy {
+                    remote_content: RemoteContent::Block,
+                    trackers: &trackers,
+                    quotes: Quotes::Keep,
+                    layout: Layout::AsSent,
+                };
                 let (note, original) = split_html(&html);
                 (render_html(note, &policy).document, original.map(|original| quoted_document(original, &policy)))
             }

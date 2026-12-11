@@ -504,7 +504,9 @@ struct CollapsedMessageRow: View {
 /// An expanded message of the conversation (Figma "Message (expanded)"):
 /// padding 16/16/20/16, 14 apart; the From row (clicking it collapses the
 /// message in a conversation, and it has the "Show Original" button when the
-/// body is one that gets darkened), the remote content note, the translation
+/// body is one that gets darkened and the "Simplify" button for HTML mail;
+/// a message whose document is not the one its choice asks for, simplified
+/// or as sent, is rendered again), the remote content note, the translation
 /// note (mail in a language the user does not read), the fitted body
 /// (light-only HTML in the dark appearance is darkened, or on the light paper
 /// card when the setting is off or the original was asked for, see
@@ -528,9 +530,11 @@ struct ExpandedMessageView: View {
 
     /// Whether the message's original is shown, for the From row's "Show
     /// Original" button; `nil` (no button) unless the body is loaded and is
-    /// one that gets darkened (`BodyPaper.offersOriginal`).
+    /// one that gets darkened (`BodyPaper.offersOriginal`); never for a
+    /// message shown simplified, which is in the app's own colours.
     private var showsOriginal: Bool? {
         guard case .loaded(let rendered) = message.body,
+            SimplifiedChoices.buttonState(body: rendered, wantsSimplified: wantsSimplified) != true,
             BodyPaper.offersOriginal(
                 activeSet: activeSet, needsLightPaper: rendered.needsLightPaper,
                 setting: model.appearance.darkensLightEmails)
@@ -538,10 +542,39 @@ struct ExpandedMessageView: View {
         return model.originals.showsOriginal(message.id)
     }
 
+    /// The message's loaded body, or `nil` while there is none.
+    private var loadedBody: RenderedBody? {
+        guard case .loaded(let rendered) = message.body else { return nil }
+        return rendered
+    }
+
+    /// Whether the message should be shown simplified: its own choice, else
+    /// the Reading preference (`SimplifiedChoices`).
+    private var wantsSimplified: Bool {
+        model.simplified.isSimplified(message.id)
+    }
+
+    /// Whether the message is shown simplified, for the From row's
+    /// "Simplify" button; `nil` (no button) unless the body is loaded and
+    /// is HTML. It follows the choice at once; the document follows when
+    /// it has been rendered again.
+    private var isSimplified: Bool? {
+        SimplifiedChoices.buttonState(body: loadedBody, wantsSimplified: wantsSimplified)
+    }
+
+    /// Whether the loaded document is not the one the choice asks for: an
+    /// HTML message whose document is simplified when it should be as sent,
+    /// or the other way round.
+    private var needsOtherLayout: Bool {
+        SimplifiedChoices.needsOtherLayout(body: loadedBody, wantsSimplified: wantsSimplified)
+    }
+
     /// The message's parts.
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            MessageFromRow(model: model, row: message.message, details: message.details, showsOriginal: showsOriginal)
+            MessageFromRow(
+                model: model, row: message.message, details: message.details, showsOriginal: showsOriginal,
+                isSimplified: isSimplified)
                 .contentShape(Rectangle())
                 .onTapGesture {
                     onCollapse?()
@@ -614,5 +647,12 @@ struct ExpandedMessageView: View {
         .padding(.top, 16)
         .padding(.horizontal, 16)
         .padding(.bottom, 20)
+        // The message's button or the Reading preference changed how it is
+        // shown (here or in another view of the message): render it again.
+        .task(id: needsOtherLayout) {
+            if needsOtherLayout {
+                await reader.renderAgain(message.id)
+            }
+        }
     }
 }

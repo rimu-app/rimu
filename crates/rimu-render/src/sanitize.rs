@@ -12,6 +12,7 @@ use crate::matches::{mark_body, MatchFinder};
 use crate::quotes::{fold_html, Quotes};
 use crate::remote::{srcset_is_remote, style_blocks_remote};
 use crate::scheme::{color_support, ColorSupport};
+use crate::simplify::simplify;
 use crate::trackers::TrackerList;
 use crate::translate::{translate_body, FragmentTranslator};
 use crate::url::{cid_for_sending, cid_to_local, is_cid_url, is_data_image, is_remote_url, scheme_of};
@@ -34,6 +35,18 @@ pub struct ContentPolicy<'a> {
     pub trackers: &'a TrackerList,
     /// Whether quoted earlier messages are folded behind a button.
     pub quotes: Quotes,
+    /// Whether the mail keeps the sender's layout or is simplified.
+    pub layout: Layout,
+}
+
+/// How much of the sender's design a rendered mail keeps.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Layout {
+    /// The mail as the sender designed it.
+    AsSent,
+    /// The sender's text, links, lists and pictures without the layout and
+    /// styles, in the reader's font and colours (see [`crate::simplify`]).
+    Simplified,
 }
 
 /// One kind of tracker removed from a message: who and where.
@@ -136,7 +149,10 @@ pub fn render_html_marked(html: &str, policy: &ContentPolicy<'_>, matches: Optio
 /// Inputs: as [`render_html_marked`], plus the translator (`None`
 /// translates nothing). The text is translated after sanitizing and before
 /// matches are marked and quotes folded, so both work on the text that is
-/// shown; markup, images and styles are the sender's (see
+/// shown. Under [`Layout::Simplified`] the body is simplified right after
+/// the trackers are removed, before all of that, and reports
+/// [`ColorSupport::Unstyled`]; what is reported about remote content and
+/// trackers is the same in both layouts; markup, images and styles are the sender's (see
 /// [`crate::translate`] for what a translation may change). Returns the
 /// rendered document and what was found.
 pub fn render_html_translated(
@@ -148,6 +164,13 @@ pub fn render_html_translated(
     let other_remote = Arc::new(AtomicBool::new(false));
     let sanitized = build_sanitizer(Arc::clone(&other_remote), CidImages::Local).clean(html).to_string();
     let (body, found) = strip_trackers(&sanitized, policy.remote_content, policy.trackers);
+    // Remote CSS is looked for while the sender's styles are still there, so
+    // a simplified mail reports the same remote content as the mail as sent.
+    let style_remote = style_blocks_remote(&body);
+    let body = match policy.layout {
+        Layout::AsSent => body,
+        Layout::Simplified => simplify(&body),
+    };
     let body = match translate {
         Some(translate) => translate_body(&body, translate),
         None => body,
@@ -161,17 +184,22 @@ pub fn render_html_translated(
         Quotes::Fold { is_forward } => fold_html(&body, is_forward),
     };
     let has_remote_content =
-        found.images > 0 || found.other_remote || other_remote.load(Ordering::Relaxed) || style_blocks_remote(&body);
+        found.images > 0 || found.other_remote || other_remote.load(Ordering::Relaxed) || style_remote;
     let mut tracker_names: Vec<String> = Vec::new();
     for vendor in found.blocked.iter().filter_map(|blocked| blocked.vendor.as_ref()) {
         if !tracker_names.contains(vendor) {
             tracker_names.push(vendor.clone());
         }
     }
-    let color_support = color_support(html, &body);
-    let body_text = match color_support {
-        ColorSupport::Unstyled => BodyText::Themed,
-        ColorSupport::DeclaresDark | ColorSupport::LightOnly => BodyText::Own,
+    // A simplified mail has no colours of its own left: it follows the app.
+    let color_support = match policy.layout {
+        Layout::AsSent => color_support(html, &body),
+        Layout::Simplified => ColorSupport::Unstyled,
+    };
+    let body_text = match (policy.layout, color_support) {
+        (Layout::Simplified, _) => BodyText::Simplified,
+        (Layout::AsSent, ColorSupport::Unstyled) => BodyText::Themed,
+        (Layout::AsSent, ColorSupport::DeclaresDark | ColorSupport::LightOnly) => BodyText::Own,
     };
     RenderedHtml {
         document: wrap_document(&body, csp_for(policy.remote_content), body_text),

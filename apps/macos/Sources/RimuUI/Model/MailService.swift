@@ -65,6 +65,19 @@ public protocol MailService: AnyObject, Sendable, RulesService, SavedSearchServi
     /// - Throws: `RimuError.NotFound` when the message is gone.
     func renderMessageHighlighted(messageId: UInt64, allowRemote: Bool, terms: [String]) throws -> RenderedBody
 
+    /// Render a message body in a layout, with the words a search matched marked in it.
+    ///
+    /// - Parameters:
+    ///   - messageId: The message.
+    ///   - allowRemote: Whether remote content loads for this rendering ("load once").
+    ///   - terms: The words to mark (`SearchHighlight.body`); empty marks nothing.
+    ///   - layout: `.asSent`, or `.simplified` for HTML mail without the
+    ///     sender's layout and styles, in the user's font and colours.
+    /// - Returns: As `renderMessageHighlighted`; `simplified` says which
+    ///   document it is and `isHtml` whether the mail can be simplified at all.
+    /// - Throws: `RimuError.NotFound` when the message is gone.
+    func renderMessageLaidOut(messageId: UInt64, allowRemote: Bool, terms: [String], layout: MessageLayout) throws -> RenderedBody
+
     /// Always load, or stop always loading, remote content from a sender.
     ///
     /// - Parameters:

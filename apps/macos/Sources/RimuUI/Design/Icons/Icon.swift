@@ -138,6 +138,8 @@ public enum Icon: String, CaseIterable, Sendable {
     case listNumbered = "list-numbered"
     /// `icon/table`.
     case table = "table"
+    /// `icon/reader`.
+    case reader = "reader"
 
     /// The icon's vectors in the 16x16 box: the optional tinted facet and the stroked lines.
     public var geometry: IconGeometry {
@@ -476,6 +478,11 @@ public enum Icon: String, CaseIterable, Sendable {
             return IconGeometry(
                 facet: nil,
                 lines: IconLayer(x: 2.5, y: 3, paths: ["M 0 3.5 L 11 3.5 M 0 6.75 L 11 6.75 M 5.5 3.5 L 5.5 10 M 0 0 L 11 0 L 11 10 L 0 10 L 0 0 Z"])
+            )
+        case .reader:
+            return IconGeometry(
+                facet: IconLayer(x: 2.5, y: 2.5, paths: ["M 2 0 L 9 0 C 10.105 0 11 0.895 11 2 L 11 9 C 11 10.105 10.105 11 9 11 L 2 11 C 0.895 11 0 10.105 0 9 L 0 2 C 0 0.895 0.895 0 2 0 Z"]),
+                lines: IconLayer(x: 2.5, y: 2.5, paths: ["M 3 3.5 L 8 3.5 M 3 5.5 L 8 5.5 M 3 7.5 L 6 7.5 M 2 0 L 9 0 C 9.53 0 10.039 0.211 10.414 0.586 C 10.789 0.961 11 1.47 11 2 L 11 9 C 11 9.53 10.789 10.039 10.414 10.414 C 10.039 10.789 9.53 11 9 11 L 2 11 C 1.47 11 0.961 10.789 0.586 10.414 C 0.211 10.039 0 9.53 0 9 L 0 2 C 0 1.47 0.211 0.961 0.586 0.586 C 0.961 0.211 1.47 0 2 0 Z"])
             )
         }
     }

@@ -49,10 +49,10 @@ pub use translation::{
 };
 pub use types::{
     AccountInfo, AttachmentFile, AttachmentInfo, AuthMethod, CoreEvent, DeliverySummary, DraftEntry, DraftFile,
-    DraftInfo, EmbedProgress, InlineImage, MailboxInfo, MailboxKind, MessageCounts, MessageDetailsInfo, MessageRow,
-    OutboxEntry, OutboxStatus, OutgoingMessage, Person, QuotedDocument, RenderedBody, SearchCorrection, SearchResults,
-    SearchSort, SenderAddressInfo, SenderTrust, ServerInfo, SignatureChoices, SignaturePosition, SmartMailbox,
-    SmartMailboxInfo, SnippetPart, StorageStats, SyncSummary,
+    DraftInfo, EmbedProgress, InlineImage, MailboxInfo, MailboxKind, MessageCounts, MessageDetailsInfo, MessageLayout,
+    MessageRow, OutboxEntry, OutboxStatus, OutgoingMessage, Person, QuotedDocument, RenderedBody, SearchCorrection,
+    SearchResults, SearchSort, SenderAddressInfo, SenderTrust, ServerInfo, SignatureChoices, SignaturePosition,
+    SmartMailbox, SmartMailboxInfo, SnippetPart, StorageStats, SyncSummary,
 };
 
 uniffi::setup_scaffolding!();
@@ -794,6 +794,26 @@ impl Rimu {
         terms: Vec<String>,
     ) -> Result<RenderedBody> {
         Ok(self.core.render_message_marked(message_id, allow_remote, &terms)?.into())
+    }
+
+    /// [`Rimu::render_message_highlighted`] in a chosen layout.
+    ///
+    /// Inputs: as [`Rimu::render_message_highlighted`], plus the layout.
+    /// With [`MessageLayout::Simplified`] an HTML message is shown without the
+    /// sender's layout, styles and hidden text: its text, links, lists,
+    /// data tables and pictures in the reader's font and the app's colours
+    /// (`needs_light_paper` is then false and `simplified` true). Remote
+    /// content, trackers, folded quotes and marked words are as in the mail
+    /// as sent. A plain-text message is the same in both layouts
+    /// (`is_html` false). Returns the document and what was found.
+    pub fn render_message_laid_out(
+        &self,
+        message_id: u64,
+        allow_remote: bool,
+        terms: Vec<String>,
+        layout: MessageLayout,
+    ) -> Result<RenderedBody> {
+        Ok(self.core.render_message_laid_out(message_id, allow_remote, &terms, layout.into())?.into())
     }
 
     /// How many messages are stored and how many still wait for the search

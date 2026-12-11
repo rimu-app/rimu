@@ -7,8 +7,8 @@
 //! names and text. They are also loaded by the macOS app's tests.
 
 use rimu_render::{
-    render_html, render_html_marked, render_plain_text_marked, ContentPolicy, Quotes, RemoteContent, TrackerList,
-    BASE_STYLE, QUOTE_CLOSE, QUOTE_OPEN_PREFIX, QUOTE_OPEN_SUFFIX, QUOTE_OPEN_SUFFIX_SHOWN,
+    render_html, render_html_marked, render_plain_text_marked, ContentPolicy, Layout, Quotes, RemoteContent,
+    TrackerList, BASE_STYLE, QUOTE_CLOSE, QUOTE_OPEN_PREFIX, QUOTE_OPEN_SUFFIX, QUOTE_OPEN_SUFFIX_SHOWN,
 };
 
 const OUTLOOK_MAC: &str = include_str!("fixtures/quotes/outlook_mac.html");
@@ -23,7 +23,12 @@ const THUNDERBIRD: &str = include_str!("fixtures/quotes/thunderbird.html");
 
 /// Renders `html` with the given quote handling and returns the `<body>` part.
 fn body_with(html: &str, quotes: Quotes) -> String {
-    let policy = ContentPolicy { remote_content: RemoteContent::Block, trackers: &TrackerList::bundled(), quotes };
+    let policy = ContentPolicy {
+        remote_content: RemoteContent::Block,
+        trackers: &TrackerList::bundled(),
+        quotes,
+        layout: Layout::AsSent,
+    };
     let document = render_html(html, &policy).document;
     let tag = document.find("<body").expect("body");
     let start = tag + document[tag..].find('>').expect("body tag end") + 1;
@@ -287,6 +292,7 @@ fn a_quote_holding_a_search_match_starts_open() {
         remote_content: RemoteContent::Block,
         trackers: &TrackerList::bundled(),
         quotes: Quotes::Fold { is_forward: false },
+        layout: Layout::AsSent,
     };
     let document = render_html_marked(GMAIL, &policy, Some(&find)).document;
     let quotes = quotes_in(&document);

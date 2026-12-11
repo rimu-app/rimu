@@ -245,6 +245,41 @@ final class BodyFitWebTests: XCTestCase {
         XCTAssertLessThan(narrowHeight, natural * BodyFit.minimumScale + 20)
     }
 
+    /// Simplified mail reads in a 640 px column at page zoom 1, also in a
+    /// narrow pane: a picture drawn wider than the pane shrinks, a long
+    /// preformatted line wraps and a table of figures keeps whole words.
+    /// Only a table too wide for the pane is zoomed out, like any wide mail.
+    func testSimplifiedMailFitsWithoutZoom() async throws {
+        let row: String = "<tr><td>Ethiopia Guji, 340 g</td><td>2</td><td>$36.00</td></tr>"
+        let body: String =
+            "<h1>Receipt</h1><p><img id=\"wide\" width=\"1100\" height=\"200\" src=\"data:image/gif;base64,R0lGODlhAQABAAAAACw=\"></p>"
+            + "<table id=\"figures\"><tr><th>Item</th><th>Qty</th><th>Price</th></tr>\(row)\(row)</table>"
+            + "<pre>\(String(repeating: "x", count: 400))</pre>"
+        let simplified: String = try document(body: body, bodyTag: "<body class=\"rimu-text rimu-simple\">")
+        for width: CGFloat in [360, 900] {
+            let stage: Stage = try await show(simplified, width: width)
+            defer { stage.window.close() }
+            XCTAssertEqual(stage.webView.pageZoom, 1, "\(width)")
+            XCTAssertFalse(stage.webView.scrollsSideways, "\(width)")
+            let overflow: Double = try await number(
+                "document.documentElement.scrollWidth - document.documentElement.clientWidth", in: stage.webView)
+            XCTAssertLessThanOrEqual(overflow, 1, "\(width)")
+            let column: Double = try await number("document.body.getBoundingClientRect().width", in: stage.webView)
+            XCTAssertEqual(column, min(640, Double(width)), accuracy: 1, "\(width)")
+            let cell: Double = try await number("document.querySelector('#figures th').getBoundingClientRect().height", in: stage.webView)
+            XCTAssertLessThan(cell, 32, "a word is never broken, \(width)")
+        }
+
+        let wide: String = "<tr>" + String(repeating: "<td>Commission 1,234.00</td>", count: 8) + "</tr>"
+        let statement: String = try document(
+            body: "<table id=\"figures\">\(wide)\(wide)</table>", bodyTag: "<body class=\"rimu-text rimu-simple\">")
+        let stage: Stage = try await show(statement, width: 700)
+        defer { stage.window.close() }
+        XCTAssertLessThan(stage.webView.pageZoom, 1, "a table wider than the pane is zoomed out, not broken inside words")
+        let cell: Double = try await number("document.querySelector('#figures td').getBoundingClientRect().height", in: stage.webView)
+        XCTAssertLessThan(cell, 54, "two lines of whole words at most")
+    }
+
     /// The ratings table keeps whole words in its header: every header cell
     /// is one line high, at page zoom 1 and zoomed out in a narrower pane.
     func testRatingsTableKeepsWholeWords() async throws {

@@ -33,7 +33,8 @@ extension AppModel {
     ///
     /// - Parameter menu: Which menu.
     /// - Returns: The accounts in sidebar order, Off and the delays, the
-    ///   levels of quoted messages, or the two places of a signature.
+    ///   levels of quoted messages, the two places of a signature, the
+    ///   reading fonts or text sizes, or languages.
     public func generalMenuRows(_ menu: GeneralMenu) -> [GeneralMenuRow] {
         switch menu {
         case .newMailAccount:
@@ -56,6 +57,10 @@ extension AppModel {
             return SignatureText.positions.map { position in
                 GeneralMenuRow(title: SignatureText.title(of: position), dotIndex: nil, isCurrent: position == current)
             }
+        case .emailFont:
+            return readingFontMenuRows()
+        case .textSize:
+            return readingTextSizeMenuRows()
         case .translateTo:
             return translation.targetChoices.map { code in
                 GeneralMenuRow(
@@ -74,13 +79,17 @@ extension AppModel {
     }
 
     /// Open a General pop-up menu with its current value highlighted, or
-    /// close it when it is the open one (a click on its button).
+    /// close it when it is the open one (a click on its button). Opening
+    /// "Email font" reads the installed font families again.
     ///
     /// - Parameter menu: Which menu.
     public func toggleGeneralMenu(_ menu: GeneralMenu) {
         if settings.generalMenu?.menu == menu {
             settings.closeGeneralMenu()
             return
+        }
+        if menu == .emailFont {
+            reading.reloadFontMenuFamilies()
         }
         let rows: [GeneralMenuRow] = generalMenuRows(menu)
         settings.openGeneralMenu(menu, highlighted: rows.firstIndex(where: \.isCurrent) ?? 0)
@@ -132,6 +141,10 @@ extension AppModel {
                 let position: SignaturePosition = SignatureText.positions[index]
                 Task { await changeSignatureChoices(of: accountID) { $0.position = position } }
             }
+        case .emailFont:
+            chooseReadingFont(index)
+        case .textSize:
+            chooseReadingTextSize(index)
         case .translateTo:
             let choices: [String] = translation.targetChoices
             if choices.indices.contains(index) {

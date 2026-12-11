@@ -3,7 +3,7 @@
 mod common;
 
 use common::body_lower;
-use rimu_render::{render_html_translated, ContentPolicy, Quotes, RemoteContent, RenderedHtml, TrackerList};
+use rimu_render::{render_html_translated, ContentPolicy, Layout, Quotes, RemoteContent, RenderedHtml, TrackerList};
 
 /// A translator that upper-cases the text of each fragment and keeps its
 /// tags and character references.
@@ -30,7 +30,12 @@ fn shout(fragments: &[&str]) -> Vec<String> {
 fn translated(html: &str, quotes: Quotes, translate: &dyn Fn(&[&str]) -> Vec<String>) -> RenderedHtml {
     render_html_translated(
         html,
-        &ContentPolicy { remote_content: RemoteContent::Block, trackers: &TrackerList::bundled(), quotes },
+        &ContentPolicy {
+            remote_content: RemoteContent::Block,
+            trackers: &TrackerList::bundled(),
+            quotes,
+            layout: Layout::AsSent,
+        },
         None,
         Some(translate),
     )

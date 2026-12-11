@@ -20,7 +20,7 @@ use rimu_net::{DownloadSink, UreqDownload};
 use rimu_translate::download::{self, DownloadError, DownloadProgress, Fetch, FetchSink};
 use rimu_translate::{detect_language, Catalog, CatalogModel, Markup, TextTranslator, TranslateError, Translator};
 
-use crate::types::RenderedBody;
+use crate::types::{MessageLayout, RenderedBody};
 use crate::{Result, Rimu, RimuError};
 
 /// Folder of translation models inside a data directory.
@@ -407,7 +407,9 @@ impl Rimu {
     /// [`Rimu::render_message_highlighted`] with the message translated.
     ///
     /// Inputs: as [`Rimu::render_message_highlighted`], plus the language
-    /// the message is in and the language to show it in. The body's text
+    /// the message is in, the language to show it in and the layout (see
+    /// [`Rimu::render_message_laid_out`]; a simplified mail is translated
+    /// after it was simplified). The body's text
     /// and the subject are translated on this machine; markup, links,
     /// images, blocked remote content, folded quotes and marked matches are
     /// as in the untranslated document. Blocks while translating (a second
@@ -423,6 +425,7 @@ impl Rimu {
         terms: Vec<String>,
         from: String,
         to: String,
+        layout: MessageLayout,
     ) -> Result<TranslatedBody> {
         let state = &self.translation;
         let failure: RefCell<Option<RimuError>> = RefCell::new(None);
@@ -438,7 +441,8 @@ impl Rimu {
                 }
             }
         };
-        let rendered = self.core.render_message_translated(message_id, allow_remote, &terms, &translate)?;
+        let rendered =
+            self.core.render_message_translated(message_id, allow_remote, &terms, layout.into(), &translate)?;
         if let Some(error) = failure.into_inner() {
             return Err(error);
         }
@@ -517,13 +521,17 @@ Content-Type: text/html; charset=utf-8\r\n\r\n<p>Привет! Скинула <b
         let swap = Arc::new(Swap::default());
         rimu.set_translator(swap.clone());
 
-        let first = rimu.render_message_translated(doc, false, Vec::new(), "ru".into(), "en".into()).unwrap();
+        let first = rimu
+            .render_message_translated(doc, false, Vec::new(), "ru".into(), "en".into(), MessageLayout::AsSent)
+            .unwrap();
         assert!(first.body.document.contains("Hello! Скинула <b>photos</b>"), "{}", first.body.document);
         assert_eq!(first.subject, "Photos с дачи");
         let made = swap.fragments.load(Ordering::SeqCst);
         assert_eq!(made, 3, "two paragraphs and the subject");
 
-        let again = rimu.render_message_translated(doc, true, Vec::new(), "ru".into(), "en".into()).unwrap();
+        let again = rimu
+            .render_message_translated(doc, true, Vec::new(), "ru".into(), "en".into(), MessageLayout::AsSent)
+            .unwrap();
         assert_eq!(again.subject, first.subject);
         assert_eq!(swap.fragments.load(Ordering::SeqCst), made, "the second render came from memory");
 
@@ -535,7 +543,8 @@ Content-Type: text/html; charset=utf-8\r\n\r\n<p>Привет! Скинула <b
     fn a_translation_that_fails_is_an_error_not_an_untranslated_body() {
         let (_dir, rimu, doc) = with_russian_mail();
         rimu.set_translator(Arc::new(Swap { fail: true, ..Swap::default() }));
-        let result = rimu.render_message_translated(doc, false, Vec::new(), "ru".into(), "en".into());
+        let result =
+            rimu.render_message_translated(doc, false, Vec::new(), "ru".into(), "en".into(), MessageLayout::AsSent);
         assert!(matches!(result, Err(RimuError::NotFound { .. })), "{result:?}");
     }
 
@@ -554,7 +563,14 @@ Content-Type: text/html; charset=utf-8\r\n\r\n<p>Привет! Скинула <b
         #[cfg(not(feature = "engine"))]
         {
             assert!(!rimu.translation_built());
-            let result = rimu.render_message_translated(_doc, false, Vec::new(), "ru".into(), "en".into());
+            let result = rimu.render_message_translated(
+                _doc,
+                false,
+                Vec::new(),
+                "ru".into(),
+                "en".into(),
+                MessageLayout::AsSent,
+            );
             assert!(matches!(result, Err(RimuError::Invalid { .. })), "{result:?}");
         }
     }
@@ -686,7 +702,9 @@ Content-Type: text/html; charset=utf-8\r\n\r\n<p>Привет! Скинула <b
         let ended = rimu.download_translation_models("ru".into(), "en".into(), seen).unwrap();
         assert_eq!(ended, TranslationDownload::Ready);
         assert_eq!(rimu.translation_models().len(), 1);
-        let translated = rimu.render_message_translated(doc, false, Vec::new(), "ru".into(), "en".into()).unwrap();
+        let translated = rimu
+            .render_message_translated(doc, false, Vec::new(), "ru".into(), "en".into(), MessageLayout::AsSent)
+            .unwrap();
         let document = translated.body.document.to_lowercase();
         assert!(document.contains("<b>") && document.contains("photo"), "{}", translated.body.document);
         assert!(document.contains("apples"), "{}", translated.body.document);

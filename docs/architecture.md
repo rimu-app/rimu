@@ -946,6 +946,55 @@ While remote content is blocked, the same pass replaces every other remote
 declared pixel size when both dimensions are declared, otherwise full width
 and 48 px, captioned `<file name> · blocked from <host>`. WebKitGTK honours the same CSP on Linux.
 
+### Simplified layout and the reader's font
+
+`ContentPolicy::layout` (`Layout::AsSent` or `Layout::Simplified`) chooses
+between the mail as its sender designed it and a plain reading version. The
+simplify pass (`rimu-render/src/simplify.rs`) runs in
+`render_html_translated` right after the tracker pass and before
+translation, match marking and quote folding, so those work on its output
+as on any body, and remote content and tracker counts are the same in both
+layouts (remote CSS is looked for before the styles are dropped). It parses
+the sanitizer's output into a small owned tree (no DOM dependency; nesting
+deeper than 200 is flattened) and:
+
+- removes what the sender hid, before any style is dropped: `display:none`,
+  `visibility:hidden`, `opacity:0`, `mso-hide:all`, zero height or width
+  with hidden overflow, zero font size, and elements whose class or id a
+  top-level rule of the mail's own `<style>` hides (rules inside `@media`
+  are not read, so the copy for small screens stays hidden);
+- drops `<style>` elements, `style` and the presentation attributes
+  (`bgcolor`, `align`, `width`, `face`, `border` and the like), and unwraps
+  `<font>` and `<center>`; `class` and `id` stay, so quote folding still
+  recognises a quote;
+- removes spacer images (3 px or less in a dimension) and keeps the size of
+  every other picture; a blocked picture's placeholder is kept as it is;
+- turns layout tables into blocks, one `div.rimu-cell` per cell, and keeps
+  tables of figures: a table with a border, or header cells, or at least two
+  rows of the same width in which at least two rows have two filled cells
+  and no cell holds blocks or long text;
+- keeps headings, paragraphs, lists, links, block quotes and `<pre>`; text
+  the sender set large (20 px or more) or bold gets `rimu-h` or `rimu-b`,
+  so a heading made of a styled table cell still reads as one; a link never
+  does (a button becomes a plain link).
+
+The document's body is `<body class="rimu-text rimu-simple">`: the base
+stylesheet draws it in the app's text colour, links in
+`--rimu-text-accent`, in a column of at most 640 px with 12 px between
+blocks. It reports `ColorSupport::Unstyled`, so it is never darkened or put
+on the paper card. Cells of a kept table keep whole words; a table wider
+than the pane is zoomed out by the app like any wide mail. Plain-text mail
+is the same in both layouts (`RenderedMessage::is_html` is false and
+`simplified` stays false). In the core the layout is an argument of
+`Core::render_message_laid_out` and `render_message_translated`; the bridge
+has `MessageLayout`, `Rimu::render_message_laid_out` and
+`RenderedBody.is_html` / `.simplified`.
+
+The base stylesheet's body rule reads `--rimu-font` and `--rimu-font-size`
+(fallbacks: the system font and 15 px), which the app defines in a `<style>`
+it inserts before `</head>`, beside its colours. A mail that sets its own
+font keeps it; `pre` and `code` stay monospaced.
+
 ## Tracker list
 
 Known email trackers come from a list in Rimu's own format, read by

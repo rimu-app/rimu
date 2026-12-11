@@ -42,6 +42,8 @@ pub use quoted::QuotedDocument;
 pub use read::{DarkModeBody, MessageDetails, MessageText, RemoteState, RenderedMessage, SenderTrust};
 pub use rimu_mime::OutgoingAttachment;
 pub use rimu_mime::{AttachmentData, InlinePart};
+/// How much of the sender's design a rendered message keeps.
+pub use rimu_render::Layout;
 pub use rules::{ActionActivity, RuleActivity, RuleSkip, RulesReport};
 pub use system_search::SystemSearchDoc;
 

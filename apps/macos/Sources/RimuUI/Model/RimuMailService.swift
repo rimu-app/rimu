@@ -235,6 +235,21 @@ public final class RimuMailService: MailService {
         try core.renderMessageHighlighted(messageId: messageId, allowRemote: allowRemote, terms: terms)
     }
 
+    /// Forwards to `Rimu.renderMessageLaidOut(messageId:allowRemote:terms:layout:)`.
+    ///
+    /// - Parameters:
+    ///   - messageId: The message.
+    ///   - allowRemote: Whether remote content loads for this rendering.
+    ///   - terms: The words of a search to mark.
+    ///   - layout: As sent or simplified.
+    /// - Returns: The document and what was found.
+    /// - Throws: `RimuError.NotFound` when the message is gone.
+    public func renderMessageLaidOut(
+        messageId: UInt64, allowRemote: Bool, terms: [String], layout: MessageLayout
+    ) throws -> RenderedBody {
+        try core.renderMessageLaidOut(messageId: messageId, allowRemote: allowRemote, terms: terms, layout: layout)
+    }
+
     /// Forwards to `Rimu.setRemoteSender(address:always:)`.
     ///
     /// - Parameters:

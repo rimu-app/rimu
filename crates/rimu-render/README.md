@@ -11,6 +11,17 @@ Pure, I/O-free rendering for the Rimu core.
   The policy carries the `TrackerList`; known trackers and tracking pixels are
   removed under either policy and reported (`trackers`, `tracker_names`,
   `blocked_trackers`).
+- `ContentPolicy::layout` is `Layout::AsSent` or `Layout::Simplified`. A
+  simplified rendering keeps what the sender wrote (text, links, lists,
+  headings, quotes, preformatted text, pictures and tables of figures) and
+  drops how it was laid out and dressed: `<style>` blocks, `style` and the
+  presentation attributes, `<font>` and `<center>`, layout tables (their cells
+  become blocks), spacer images and everything the sender hid (a preheader,
+  the copy for other screen sizes). The body is `<body class="rimu-text
+  rimu-simple">`, drawn by the base stylesheet in the reader's font and the
+  app's colours; `color_support` is then `Unstyled`, so nothing is darkened.
+  Remote content and tracker counts are the same in both layouts. Plain text
+  has no layout to drop.
 - `TrackerList::parse(text)` / `TrackerList::bundled()` read Rimu's tracker
   list format (`src/trackers/parse.rs` documents it; the bundled list is
   `trackers/trackers.txt`, derived from Trocker, see `THIRD_PARTY_NOTICES.md`).
@@ -39,16 +50,21 @@ The app may insert a `<style>` defining custom properties right before
 blocked-image placeholders, `--rimu-border-strong`, `--rimu-bg-inset`,
 `--rimu-text-tertiary`, `--rimu-icon-facet`, `--rimu-text-secondary`; and
 `--rimu-highlight-match`, the background of a search match
-(`mark.rimu-match`: padding 0 2px, radius 3, the text's own colour). Every
-use has today's colour as fallback, so without the `<style>` nothing changes.
-The CSP is untouched.
+(`mark.rimu-match`: padding 0 2px, radius 3, the text's own colour). `--rimu-text-accent`
+colours the links of a simplified mail. Two more set the reader's type:
+`--rimu-font` (a `font-family` list) and `--rimu-font-size` (a length) give
+the body's font and size (`pre` and `code` stay monospaced, 2 px smaller),
+so they reach plain text, Markdown, simplified mail and HTML mail that sets
+no font of its own. Every use has today's value as fallback, so without the
+`<style>` nothing changes. The CSP is untouched.
 
 ## Modules
 
 `sanitize` (ammonia config and attribute filter), `document` (wrapper, CSP,
 plain text), `remote` (remote-content scan), `images` (trackers, image
 placeholders), `trackers` (list format, matching, CSS URLs, the shared list),
-`links` (link cleaning), `matches` (search match marks), `markdown`, `url` (scheme helpers).
+`simplify` (the simplified layout: a small tree of the sanitized body, what is
+hidden, which tables hold figures), `links` (link cleaning), `matches` (search match marks), `markdown`, `url` (scheme helpers).
 
 ## Security model
 

@@ -78,6 +78,9 @@ public final class AppModel {
     public let appearance: AppearanceSettings
     /// The messages shown as their original instead of darkened (this run only).
     public let originals: OriginalChoices = OriginalChoices()
+    /// The messages shown simplified or as sent by their own button, over
+    /// the Reading preference "Simplify emails" (this run only).
+    public let simplified: SimplifiedChoices
     /// The colour themes and the selected one.
     public let themes: ThemeLibrary
     /// Company logos for sender avatars (memory cache over the core's).
@@ -88,6 +91,8 @@ public final class AppModel {
     public let privacy: PrivacySettings
     /// General preferences (the account for new mail, undo send, mail in Spotlight).
     public let general: GeneralSettings
+    /// Reading preferences (the email font, the text size, simplified emails).
+    public let reading: ReadingSettings
     /// The shortcut preset (Gmail, Apple Mail or Outlook keys).
     public let keymap: KeymapSettings
     /// Keeps Spotlight in step with the stored mail.
@@ -268,6 +273,10 @@ public final class AppModel {
         self.privacy = PrivacySettings(store: environment.preferences)
         let general: GeneralSettings = GeneralSettings(store: environment.preferences)
         self.general = general
+        let reading: ReadingSettings = ReadingSettings(store: environment.preferences)
+        self.reading = reading
+        let simplified: SimplifiedChoices = SimplifiedChoices(simplifiesByDefault: { reading.simplifiesEmails })
+        self.simplified = simplified
         self.keymap = KeymapSettings(store: environment.preferences)
         self.spotlight = SpotlightCoordinator(service: service, index: environment.systemSearch, settings: general)
         self.remoteSenders = RemoteSendersModel(service: service)
@@ -293,7 +302,8 @@ public final class AppModel {
         self.translation = translation
         self.reader = ReaderModel(
             service: service, shownQuotes: { general.shownQuotes }, translationTarget: { translation.target },
-            alwaysTranslated: { translation.settings.alwaysLanguages })
+            alwaysTranslated: { translation.settings.alwaysLanguages },
+            simplifies: { simplified.isSimplified($0) })
         self.tabs = TabsModel()
         self.messageWindows = MessageWindowCenter()
         self.undo = undo

@@ -101,6 +101,8 @@ public struct SettingsView: View {
             ShortcutsPane(model: model)
         case .appearance:
             AppearancePane(model: model)
+        case .reading:
+            ReadingPane(model: model)
         case .notifications:
             NotificationsPane(model: model, settings: model.notificationSettings)
         case .remoteContent:

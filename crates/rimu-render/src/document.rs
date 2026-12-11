@@ -31,14 +31,25 @@ use crate::sanitize::RemoteContent;
 /// weight. The button of a folded quote (`details[data-rimu-level]`, see
 /// [`crate::quotes`]) is the design's pill: 30 by 16, radius 4, bg/inset,
 /// three 3px dots in text/secondary, 14px from what is before and after the
-/// quote and 16px above an open quote's text, and it is not printed. The app may
+/// quote and 16px above an open quote's text, and it is not printed. The
+/// body's font and size read `--rimu-font` and `--rimu-font-size` (the
+/// reader's choice; the system font at 15px without them), so they reach
+/// mail that sets no font of its own; `pre` and `code` stay monospaced, 2px
+/// smaller than the text. A simplified mail (`body.rimu-simple`, see
+/// [`crate::simplify`]) has no margin at the sides, lines of at most 640px,
+/// 12px between its blocks, links in the design's text/accent
+/// (`--rimu-text-accent`), headings and text the sender set large
+/// (`.rimu-h`) a third larger and semibold or as bold as the sender made
+/// them (`.rimu-b`), and plain data tables whose cells wrap anywhere so a
+/// table never runs wider than the text. The app may
 /// define the properties in a `<style>` it inserts before `</head>`.
 pub const BASE_STYLE: &str = "\
 :root{color-scheme:light dark}\
 html,body{background:transparent}\
-body{font:15px/1.5 -apple-system,system-ui,sans-serif;margin:16px 20px;overflow-wrap:break-word}\
+body{font:var(--rimu-font-size,15px)/1.5 var(--rimu-font,-apple-system,system-ui,sans-serif);\
+margin:16px 20px;overflow-wrap:break-word}\
 img{max-width:100%;height:auto}\
-pre,code{font:13px/1.45 ui-monospace,SFMono-Regular,Menlo,monospace}\
+pre,code{font:calc(var(--rimu-font-size,15px) - 2px)/1.45 ui-monospace,SFMono-Regular,Menlo,monospace}\
 blockquote{margin:0 0 0 12px;padding-left:12px;border-left:2px solid color-mix(in srgb,currentColor 25%,transparent)}\
 .rimu-blocked{display:inline-block;position:relative;box-sizing:border-box;width:100%;height:48px;\
 max-width:100%;overflow:hidden;vertical-align:top;\
@@ -63,7 +74,22 @@ details[data-rimu-level][open]>summary{margin-bottom:16px}\
 details[data-rimu-level]>summary>span{width:3px;height:3px;border-radius:50%;\
 background:var(--rimu-text-secondary,#4d6071)}\
 @media print{details[data-rimu-level]>summary{display:none}}\
+.rimu-simple{margin:4px 0;max-width:640px;line-height:1.4667}\
+.rimu-simple a{color:var(--rimu-text-accent,#1b6a8f)}\
+.rimu-simple p,.rimu-simple ul,.rimu-simple ol,.rimu-simple pre,.rimu-simple blockquote,.rimu-simple table,\
+.rimu-simple .rimu-cell{margin-top:0;margin-bottom:12px}\
+.rimu-simple h1,.rimu-simple h2,.rimu-simple h3,.rimu-simple h4,.rimu-simple h5,.rimu-simple h6{\
+margin:0 0 12px;font-size:1em;font-weight:600}\
+.rimu-simple h1,.rimu-simple h2,.rimu-simple .rimu-h{font-size:1.3333em;line-height:1.3}\
+.rimu-simple .rimu-b{font-weight:600}\
+.rimu-simple table{border-collapse:collapse}\
+.rimu-simple td,.rimu-simple th{padding:3px 16px 3px 0;text-align:left;vertical-align:top}\
+.rimu-simple th{font-weight:600}\
+.rimu-simple pre{white-space:pre-wrap}\
+.rimu-simple>:last-child,.rimu-simple>:last-child>:last-child,\
+.rimu-simple>:last-child>:last-child>:last-child{margin-bottom:0}\
 @media (prefers-color-scheme:dark){\
+.rimu-simple a{color:var(--rimu-text-accent,#7fcbea)}\
 mark.rimu-match{background:var(--rimu-highlight-match,#1e4a42)}\
 details[data-rimu-level]>summary{background:var(--rimu-bg-inset,#1c2631)}\
 details[data-rimu-level]>summary>span{background:var(--rimu-text-secondary,#9dafbf)}\
@@ -95,6 +121,9 @@ pub(crate) enum BodyText {
     Themed,
     /// The message's own styles decide: a bare `<body>`.
     Own,
+    /// A simplified mail: themed text in the simplified style,
+    /// `<body class="rimu-text rimu-simple">`.
+    Simplified,
 }
 
 /// Wraps an already-safe body fragment in a complete HTML document.
@@ -102,12 +131,14 @@ pub(crate) enum BodyText {
 /// The head holds `<meta charset>`, the CSP `<meta http-equiv>` (first, before
 /// any content) and the base style placeholder. `body` is inserted verbatim and
 /// must already be sanitized or escaped. `csp` must not contain `"`. `text`
-/// picks `<body class="rimu-text">` ([`BodyText::Themed`]) or `<body>`
-/// ([`BodyText::Own`]). Returns the document.
+/// picks `<body class="rimu-text">` ([`BodyText::Themed`]), `<body>`
+/// ([`BodyText::Own`]) or `<body class="rimu-text rimu-simple">`
+/// ([`BodyText::Simplified`]). Returns the document.
 pub(crate) fn wrap_document(body: &str, csp: &str, text: BodyText) -> String {
     let body_tag = match text {
         BodyText::Themed => "<body class=\"rimu-text\">",
         BodyText::Own => "<body>",
+        BodyText::Simplified => "<body class=\"rimu-text rimu-simple\">",
     };
     format!(
         "<!DOCTYPE html>\n<html>\n<head>\n<meta charset=\"utf-8\">\n\
@@ -202,6 +233,11 @@ mod tests {
             BASE_STYLE.split('}').find(|rule| rule.starts_with("body{")).expect("the base style has a body rule");
         assert!(body_rule.contains("overflow-wrap:break-word"), "{body_rule}");
         assert!(!BASE_STYLE.contains("overflow-wrap:anywhere"));
+        // The last block ends the body: no gap under it.
+        assert!(BASE_STYLE.contains(".rimu-simple>:last-child>:last-child>:last-child{margin-bottom:0}"));
+        // A table of figures keeps whole words; one too wide is zoomed out by the app.
+        assert!(BASE_STYLE
+            .contains(".rimu-simple td,.rimu-simple th{padding:3px 16px 3px 0;text-align:left;vertical-align:top}"));
         // Plain text has no tables, so its own wrapper may break anywhere.
         assert!(render_plain_text("x").contains("overflow-wrap: anywhere;"));
     }
@@ -221,6 +257,15 @@ mod tests {
     }
 
     #[test]
+    fn font_and_size_read_custom_properties_with_todays_values() {
+        assert!(BASE_STYLE
+            .contains("body{font:var(--rimu-font-size,15px)/1.5 var(--rimu-font,-apple-system,system-ui,sans-serif);"));
+        assert!(BASE_STYLE.contains(
+            "pre,code{font:calc(var(--rimu-font-size,15px) - 2px)/1.45 ui-monospace,SFMono-Regular,Menlo,monospace}"
+        ));
+    }
+
+    #[test]
     fn plain_text_body_is_themed() {
         assert!(render_plain_text("x").contains("<body class=\"rimu-text\">"));
     }
@@ -229,6 +274,9 @@ mod tests {
     fn wrap_document_body_class_follows_body_text() {
         assert!(wrap_document("x", CSP_BLOCK, BodyText::Themed).contains("<body class=\"rimu-text\">\n"));
         assert!(wrap_document("x", CSP_BLOCK, BodyText::Own).contains("<body>\n"));
+        assert!(
+            wrap_document("x", CSP_BLOCK, BodyText::Simplified).contains("<body class=\"rimu-text rimu-simple\">\n")
+        );
     }
 
     #[test]

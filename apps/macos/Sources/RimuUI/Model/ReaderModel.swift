@@ -167,6 +167,8 @@ public final class ReaderModel {
     @ObservationIgnored private let translationTarget: @MainActor () -> String?
     /// The languages whose mail opens translated (the Translation preference).
     @ObservationIgnored private let alwaysTranslated: @MainActor () -> [String]
+    /// Whether a message is shown simplified (`SimplifiedChoices`).
+    @ObservationIgnored private let simplifies: @MainActor (UInt64) -> Bool
 
     /// Create a model.
     ///
@@ -178,12 +180,16 @@ public final class ReaderModel {
     ///   - translationTarget: The language mail is translated into (the
     ///     Translation preference), `nil` when this build cannot translate;
     ///     read at each render.
+    ///   - simplifies: Whether a message is shown simplified (its own
+    ///     choice, else the Reading preference); read at each render.
     public init(
         service: MailService, shownQuotes: @escaping @MainActor () -> ShownQuotes = { .none },
         translationTarget: @escaping @MainActor () -> String? = { nil },
-        alwaysTranslated: @escaping @MainActor () -> [String] = { [] }
+        alwaysTranslated: @escaping @MainActor () -> [String] = { [] },
+        simplifies: @escaping @MainActor (UInt64) -> Bool = { _ in false }
     ) {
         self.service = service
+        self.simplifies = simplifies
         self.shownQuotes = shownQuotes
         self.translationTarget = translationTarget
         self.alwaysTranslated = alwaysTranslated
@@ -749,7 +755,8 @@ public final class ReaderModel {
     /// Render a message off the main thread: translated when it is one of
     /// `translatedIDs` or its language is always translated (and it is not
     /// one of `originalIDs`), with the search's words marked, the wanted quote
-    /// levels open, and its language looked at.
+    /// levels open, simplified when `simplifies` says so, and its language
+    /// looked at.
     ///
     /// - Parameters:
     ///   - id: The message.
@@ -765,6 +772,7 @@ public final class ReaderModel {
         let target: String? = translationTarget()
         let asked: Bool = translatedIDs.contains(id)
         let always: [String] = originalIDs.contains(id) ? [] : alwaysTranslated()
+        let layout: MessageLayout = simplifies(id) ? .simplified : .asSent
         return try await Background.run {
             let translatable: TranslatableMessage? = target.flatMap { target in
                 guard let language = try? service.messageLanguage(messageId: id), language != target,
@@ -782,14 +790,21 @@ public final class ReaderModel {
                 asked || translatable.map { always.contains($0.language) && $0.downloadBytes == 0 } == true
             if translated, let target, let translatable {
                 let result: TranslatedBody = try service.renderMessageTranslated(
-                    messageId: id, allowRemote: allowRemote, terms: terms, from: translatable.language, to: target)
+                    messageId: id, allowRemote: allowRemote, terms: terms, from: translatable.language, to: target,
+                    layout: layout)
                 body = result.body
                 subject = result.subject
             } else {
-                body =
-                    terms.isEmpty
-                    ? try service.renderMessage(messageId: id, allowRemote: allowRemote)
-                    : try service.renderMessageHighlighted(messageId: id, allowRemote: allowRemote, terms: terms)
+                switch layout {
+                case .asSent:
+                    body =
+                        terms.isEmpty
+                        ? try service.renderMessage(messageId: id, allowRemote: allowRemote)
+                        : try service.renderMessageHighlighted(messageId: id, allowRemote: allowRemote, terms: terms)
+                case .simplified:
+                    body = try service.renderMessageLaidOut(
+                        messageId: id, allowRemote: allowRemote, terms: terms, layout: layout)
+                }
             }
             body.document = QuoteFolding.showing(shown, in: body.document)
             let details: MessageDetailsInfo? = withDetails ? try? service.messageDetails(messageId: id) : nil
@@ -815,6 +830,25 @@ public final class ReaderModel {
                 message.details = result.details
             }
         }
+    }
+
+    /// Render a loaded message again, keeping what is on screen until the
+    /// new document is there: after its "Simplify" / "Show Original" button
+    /// or the Reading preference changed how it is shown. A message that is
+    /// not loaded, or is loading, is left alone (its render reads the
+    /// current choice).
+    ///
+    /// - Parameter id: The message.
+    public func renderAgain(_ id: UInt64) async {
+        guard let message: ThreadMessage = state.messages.first(where: { $0.id == id }), case .loaded = message.body
+        else {
+            return
+        }
+        guard let result: RenderResult = try? await rendered(id, withDetails: false), state.row?.id == result.shownRow
+        else {
+            return
+        }
+        publish(result, for: id, withDetails: false)
     }
 
     /// Show a message translated (the note's "Translate"). The original

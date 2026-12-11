@@ -318,6 +318,49 @@ newest mail first. Nothing has to be started and nothing leaves the Mac.
   is done, and "Couldn't prepare search by meaning" with the reason when a step fails
   (it is tried again after ten minutes).
 
+### Reading font and simplified emails
+
+The font and text size of Settings › Reading reach a message as a
+`<style id="rimu-reading">` that `MessageWebView` inserts before the
+document's `</head>`, after the colours (`ReadingStyle.style`: `--rimu-font`
+and `--rimu-font-size`, which the core's base stylesheet reads; nothing is
+inserted for System at 15). `ReadingSettings` applies its values to
+`ActiveReadingStyle.shared`, which every message web view reads, so a
+change reloads the bodies on screen; pooled web views need nothing more,
+the style being part of the document. The font applies to plain text,
+Markdown, simplified mail and HTML mail that sets no font of its own; `pre`
+and `code` stay monospaced. "New York" is the system serif (`ui-serif`).
+The compose preview and the Outbox use the same style.
+
+HTML mail can be shown simplified: the sender's text, links, lists,
+pictures and tables of figures in the reader's font and the app's colours,
+without the sender's layout (the core's `MessageLayout.simplified`, see
+`docs/architecture.md`, "Simplified layout and the reader's font"). An
+expanded HTML message has a "Simplify" button left of Reply
+(`icon/reader`; Figma "Reading view · email as sent" 467:54819 and "email
+simplified" 467:55315, dark 467:55809): pressed, the message is rendered
+again simplified and the button is in its Active state with the title "Show
+Original". The button switches that message only, whatever "Simplify
+emails" says, in every view of the message, while the app runs
+(`SimplifiedChoices`, modelled on `OriginalChoices`); the setting is the
+default for every message without a choice of its own. Plain-text mail has
+no button (`RenderedBody.isHtml`), and a simplified message has no "Show
+Original" contrast button: it is in the app's colours and is never darkened
+or put on the paper card. `ExpandedMessageView` asks `ReaderModel
+.renderAgain` whenever the loaded document is not the one the choice asks
+for, keeping the old body on screen until the new one is there. Search
+marks, folded quotes, translation, the remote content note and tracker
+counts are the same in both layouts.
+
+Print follows the screen: a message shown simplified prints simplified, and
+the page uses the reading font (not its size: sizes on paper are the
+print's own).
+
+`RIMU_SNAPSHOT_SIMPLIFY=1` photographs the open messages simplified and
+`RIMU_SNAPSHOT_READING_STYLE=Georgia:18` draws mail in that font and size
+(in memory only); `RIMU_SNAPSHOT_READING_MENU=font` (or `size`) opens a
+Reading pane menu.
+
 ### Translation
 
 An expanded message in a language the user does not read shows the
@@ -447,7 +490,7 @@ they stopped.
 
 Settings (`⌘,`, a 900x620 window after the Figma "Settings" frames) has a
 sidebar of panes: General, Accounts (selected first), Rules, Shortcuts,
-Appearance, Notifications and Remote content.
+Appearance, Reading, Notifications, Remote content and Translation.
 
 Consecutive setting rows of a pane sit in a `SettingsRows` group, 4 apart
 (14 for the 26 pt Notifications rows), so one-line rows repeat every 40; the
@@ -531,6 +574,14 @@ pane's other parts (title, dividers, headers) stay 20 apart.
   headers), "Sender avatars" (on by default; see Sender avatars) and
   "Darken light emails" (on by default; off, HTML mail made for a white page
   is shown on the light paper card in a dark colour set; see Reading).
+- Reading (Figma "Settings · Reading" 466:54718, `ReadingPane`,
+  `ReadingSettings`): "Email font" ("For emails that don't choose their own
+  font": System, then New York and the Mac's installed font families in a
+  scrolling menu of eight rows), "Text size" (13 to 20, 15 by default) and
+  "Simplify emails" (off by default; "Show every email in your font and
+  colors, without the sender's layout"). All three apply at once to the
+  messages on screen. See [Reading font and simplified
+  emails](#reading-font-and-simplified-emails).
 - Rules (Figma "21 · Rules"; see [Rules](#rules) below): the mail rules of
   every account in one list, and the rule editor.
 - Notifications: "Message previews" (off: "New message from <sender>"
@@ -804,7 +855,7 @@ collapsed message from you in its place.
 | `Sources/RimuUI/App` | Launch (open the core), root view, main window layout, message window (`MessageWindow`, `WindowKeyObserver`), key monitor, window reader, traffic-light placement, menu commands, app delegate, `DevSnapshot` |
 | `Sources/RimuUI/Model` | Themes: `ThemeToken` and `BuiltInThemeData` (generated), `ThemeColor`, `Theme` (+ `ColorSet`, `ThemeResolution`), `BuiltInThemes`, `ThemeFile`, `ThemeLibrary`, `ThemeStyle`, `AppModel+Themes`; `MailService` (the bridge behind a protocol) and `RimuMailService`; `@MainActor @Observable` models: `AppModel` (+ `AppModel+Compose`, `AppModel+Attachments`), `SidebarModel` (+ `AccountExpansionStore`), `MessageListModel`, `ReaderModel` (+ `RemoteContentNote`), `TabsModel` and `MailTab` (+ `AppModel+Tabs`), `MessageWindowCenter` (+ `AppModel+MessageWindows`), `RowClick`, `UndoModel`, `SyncCoordinator`, `OutboxModel`, `ComposeCenter`, `ComposeModel` (+ `ComposeModel+Drafts`, `ComposeModel+Attachments`), `RecipientSuggester`, `OnboardingModel` (+ `OnboardingModel+Google`), `PaletteModel`, `PushCoordinator`, `SyncProgress`, `NewMailNotifier`, `NotificationSettings`, `BadgeController` (+ `AppModel+Live`, `AppModel+Palette`, `AppModel+Notifications`); `AppEnvironment`, `MailNotifications`, `CoreEventRelay`, `Deadline`, `ComposeDraft`, `InlineImages`, `QuotedInlineImages`, `ForwardedCaption`, `OutgoingBody`, `SenderLogoStore`, `LogoDecoder`, `GeneralSettings`, `SearchModel` (+ `AppModel+SearchByMeaning`), `SpotlightCoordinator` and `SystemSearchIndex` (+ `AppModel+Spotlight`; the Core Spotlight side is `App/SpotlightIndex`), `AvatarInitials`, `AddressList`, `RecipientTokens`, `AttachmentSession`, `AttachmentDragItem`, `RiskyFileTypes`, `SecretStore`, `SystemKeychain`, `DataDirectory`, `SyncStatus`, `MailCommand`, `KeyboardMap`, `KeymapPreset` (+ `KeymapSettings`), `KeyChord`, `Keymap`, `MailboxOrdering` |
 | `Sources/RimuUI/Views` | Sidebar (account rows, items, section headers, status line), toolbar and search field, tab bar, message list and rows, sender avatars (`SenderAvatar`), reading pane, also used by mail tabs (thread header, From row, recipients, attachments, quick reply), undo bar, keycaps, icon buttons, empty states |
-| `Sources/RimuUI/Settings` | The Settings window: shell (pane sidebar, panel), General, Accounts, Shortcuts, Appearance and Notifications panes, settings rows |
+| `Sources/RimuUI/Settings` | The Settings window: shell (pane sidebar, panel), General, Accounts, Shortcuts, Appearance, Reading and Notifications panes, settings rows |
 | `Sources/RimuUI/Onboarding` | The Add Account window: welcome screen, account and server form, checks box, the "Search by meaning" step |
 | `Sources/RimuUI/Compose` | The compose window: title bar, fields with recipient chips and suggestions, Markdown editor (`NSTextView`, image paste, reference tokens), preview pane, attachment row, bottom bar, Zen view, compose key monitor, window handle |
 | `Sources/RimuUI/Web` | The message web view's security: `rimu-cid` scheme handler, navigation policy and guard, locked-down configuration, the pool of reusable message web views (`MessageWebViewPool`), link cleaner, the isolated-world link hover script, the isolated-world script that darkens light-only mail (`DarkenScript`) and the native lifting of its dark logos (`ImageLifter`, `ImageLift`), the image context menu (`ImageMenuController`, `MessageImageActions`), the printer (`WebMessagePrinter`) |

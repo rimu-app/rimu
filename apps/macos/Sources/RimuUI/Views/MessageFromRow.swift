@@ -5,8 +5,11 @@ import SwiftUI
 /// the company logo, while sender avatars are on; else plain initials), the
 /// sender (Headline) with the address (Caption), the recipients below, the
 /// date, and the per-message actions (Figma "Message actions", icon buttons
-/// 2 apart): "Show Original" first, where the body is one that gets darkened
-/// (Figma 424:50101, pressed 424:50510), then reply.
+/// 2 apart): the contrast button "Show Original" first, where the body is
+/// one that gets darkened (Figma 424:50101, pressed 424:50510), then for
+/// HTML mail the reader button, "Simplify" while the mail is shown as sent
+/// and "Show Original" in the Active state while it is simplified (Figma
+/// 467:55296, 467:55356), then reply.
 struct MessageFromRow: View {
     /// The main window model.
     let model: AppModel
@@ -18,6 +21,10 @@ struct MessageFromRow: View {
     /// version; `nil` when the body is not one that gets darkened, so the
     /// "Show Original" button is not offered.
     var showsOriginal: Bool?
+    /// Whether the message is shown simplified; `nil` when it cannot be
+    /// simplified (plain text, or its body is not loaded), so the
+    /// "Simplify" button is not offered.
+    var isSimplified: Bool?
 
     /// Avatar, who, date and actions, 10 apart.
     var body: some View {
@@ -58,6 +65,14 @@ struct MessageFromRow: View {
                         icon: .contrast, title: BodyPaper.toggleTitle(showsOriginal: showsOriginal), isActive: showsOriginal
                     ) {
                         model.originals.toggle(row.id)
+                    }
+                }
+                if let isSimplified {
+                    IconButton(
+                        icon: .reader, title: SimplifiedChoices.toggleTitle(isSimplified: isSimplified),
+                        isActive: isSimplified
+                    ) {
+                        model.simplified.toggle(row.id)
                     }
                 }
                 IconButton(icon: .reply, title: "Reply", tooltip: "Reply to this message") {

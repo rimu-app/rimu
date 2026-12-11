@@ -7,7 +7,7 @@ use rimu_model::{Address, DocId, ParsedAttachment};
 use rimu_render::markdown_preview;
 use rimu_render::{
     render_html_translated, render_plain_text_marked, translate_plain_text, BlockedTracker, ColorSupport,
-    ContentPolicy, FragmentTranslator, MatchFinder, Quotes, RemoteContent,
+    ContentPolicy, FragmentTranslator, Layout, MatchFinder, Quotes, RemoteContent,
 };
 use rimu_search::Highlighter;
 use rimu_store::{MailboxId, MailboxRole};
@@ -55,6 +55,12 @@ pub struct RenderedMessage {
     pub sender_trust: SenderTrust,
     /// How the body is shown when the app is dark.
     pub dark_mode: DarkModeBody,
+    /// Whether the message's body is HTML (it can be simplified); `false`
+    /// for a plain-text body.
+    pub is_html: bool,
+    /// Whether the document is the simplified one ([`Layout::Simplified`]).
+    /// Always `false` for a plain-text body.
+    pub simplified: bool,
 }
 
 /// How a message body is shown when the app is in dark appearance. In light
@@ -314,12 +320,32 @@ impl Core {
     /// the document's base style draws as a background. Returns the document
     /// and what was found.
     pub fn render_message_marked(&self, doc_id: DocId, load_once: bool, terms: &[String]) -> Result<RenderedMessage> {
-        self.render_message_with(doc_id, load_once, terms, None)
+        self.render_message_with(doc_id, load_once, terms, Layout::AsSent, None)
+    }
+
+    /// [`Core::render_message_marked`] in a chosen layout.
+    ///
+    /// Inputs: as [`Core::render_message_marked`], plus the layout. With
+    /// [`Layout::Simplified`] an HTML body loses the sender's layout and
+    /// styles and what the sender hid, keeps its text, links, lists, data
+    /// tables and pictures, follows the app's colours
+    /// ([`DarkModeBody::FollowsApp`]) and is shown in the reader's font;
+    /// remote content, trackers, folded quotes and marked words are as in
+    /// the mail as sent. A plain-text body is the same in both layouts.
+    /// Returns the document and what was found.
+    pub fn render_message_laid_out(
+        &self,
+        doc_id: DocId,
+        load_once: bool,
+        terms: &[String],
+        layout: Layout,
+    ) -> Result<RenderedMessage> {
+        self.render_message_with(doc_id, load_once, terms, layout, None)
     }
 
     /// [`Core::render_message_marked`] with the body's text translated.
     ///
-    /// Inputs: as [`Core::render_message_marked`], plus the translator: it
+    /// Inputs: as [`Core::render_message_laid_out`], plus the translator: it
     /// is given the body's text as fragments (a paragraph each, with the
     /// inline tags inside it for HTML mail, escaped text for plain mail)
     /// and returns their translations in order. Everything else is as in
@@ -333,9 +359,10 @@ impl Core {
         doc_id: DocId,
         load_once: bool,
         terms: &[String],
+        layout: Layout,
         translate: &FragmentTranslator<'_>,
     ) -> Result<RenderedMessage> {
-        self.render_message_with(doc_id, load_once, terms, Some(translate))
+        self.render_message_with(doc_id, load_once, terms, layout, Some(translate))
     }
 
     /// The text of a message that says what language it is written in.
@@ -349,14 +376,15 @@ impl Core {
         Ok(MessageText { subject: parsed.subject, body: parsed.body_text })
     }
 
-    /// Renders a message, translated when a translator is given; the body
-    /// of [`Core::render_message_marked`] and
+    /// Renders a message in a layout, translated when a translator is given; the body
+    /// of [`Core::render_message_laid_out`] and
     /// [`Core::render_message_translated`].
     fn render_message_with(
         &self,
         doc_id: DocId,
         load_once: bool,
         terms: &[String],
+        layout: Layout,
         translate: Option<&FragmentTranslator<'_>>,
     ) -> Result<RenderedMessage> {
         let highlighter = Highlighter::from_term_list(terms);
@@ -380,7 +408,7 @@ impl Core {
                     RemoteState::LoadedOnce | RemoteState::AlwaysForSender => RemoteContent::Allow,
                 };
                 let (trackers, _) = self.tracker_lists().current();
-                let policy = ContentPolicy { remote_content, trackers: &trackers, quotes };
+                let policy = ContentPolicy { remote_content, trackers: &trackers, quotes, layout };
                 let rendered = render_html_translated(&html, &policy, matches, translate);
                 Ok(RenderedMessage {
                     document: rendered.document,
@@ -395,6 +423,11 @@ impl Core {
                     dark_mode: match rendered.color_support {
                         ColorSupport::DeclaresDark | ColorSupport::Unstyled => DarkModeBody::FollowsApp,
                         ColorSupport::LightOnly => DarkModeBody::LightPaper,
+                    },
+                    is_html: true,
+                    simplified: match layout {
+                        Layout::AsSent => false,
+                        Layout::Simplified => true,
                     },
                 })
             }
@@ -414,6 +447,8 @@ impl Core {
                 sender: None,
                 sender_trust: SenderTrust::NoSender,
                 dark_mode: DarkModeBody::FollowsApp,
+                is_html: false,
+                simplified: false,
             }),
         }
     }

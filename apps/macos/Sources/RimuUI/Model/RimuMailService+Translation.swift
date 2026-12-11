@@ -73,7 +73,7 @@ extension RimuMailService {
         try core.removeTranslationModel(from: from, to: to)
     }
 
-    /// Forwards to `Rimu.renderMessageTranslated(messageId:allowRemote:terms:from:to:)`.
+    /// Forwards to `Rimu.renderMessageTranslated(messageId:allowRemote:terms:from:to:layout:)`.
     ///
     /// - Parameters:
     ///   - messageId: The message.
@@ -81,12 +81,14 @@ extension RimuMailService {
     ///   - terms: The words of a search to mark.
     ///   - from: The language the message is in.
     ///   - to: The language to show it in.
+    ///   - layout: As sent or simplified.
     /// - Returns: The translated document and subject.
     /// - Throws: `RimuError` when the translation could not be made.
     public func renderMessageTranslated(
-        messageId: UInt64, allowRemote: Bool, terms: [String], from: String, to: String
+        messageId: UInt64, allowRemote: Bool, terms: [String], from: String, to: String, layout: MessageLayout
     ) throws -> TranslatedBody {
-        try core.renderMessageTranslated(messageId: messageId, allowRemote: allowRemote, terms: terms, from: from, to: to)
+        try core.renderMessageTranslated(
+            messageId: messageId, allowRemote: allowRemote, terms: terms, from: from, to: to, layout: layout)
     }
 }
 

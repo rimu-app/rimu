@@ -802,6 +802,45 @@ final class FakeMailService: MailService, @unchecked Sendable {
         return body
     }
 
+    /// `renderMessageLaidOut` calls, in order.
+    private(set) var laidOutRenders: [(id: UInt64, terms: [String], layout: MessageLayout)] = []
+    /// The messages that are plain text: `isHtml` is false and they are never simplified.
+    private var plainTextIDs: Set<UInt64> = []
+
+    /// Make a message plain text, so it cannot be simplified.
+    ///
+    /// - Parameter id: The message.
+    func setPlainText(_ id: UInt64) {
+        locked { _ = plainTextIDs.insert(id) }
+    }
+
+    /// See `MailService.renderMessageLaidOut(messageId:allowRemote:terms:layout:)`.
+    ///
+    /// - Parameters:
+    ///   - messageId: The message.
+    ///   - allowRemote: Whether remote content loads.
+    ///   - terms: The words to mark.
+    ///   - layout: The layout asked for.
+    /// - Returns: The plain rendering; an HTML message asked for simplified
+    ///   has "[simple]" before its body and `simplified` set.
+    func renderMessageLaidOut(messageId: UInt64, allowRemote: Bool, terms: [String], layout: MessageLayout) throws -> RenderedBody {
+        var body: RenderedBody = try renderMessage(messageId: messageId, allowRemote: allowRemote)
+        let isPlain: Bool = locked {
+            laidOutRenders.append((messageId, terms, layout))
+            return plainTextIDs.contains(messageId)
+        }
+        switch layout {
+        case .asSent:
+            body.simplified = false
+        case .simplified:
+            body.simplified = !isPlain
+            if !isPlain {
+                body.document = "[simple]" + body.document
+            }
+        }
+        return body
+    }
+
     /// See `MailService.renderMessage(messageId:allowRemote:)`.
     ///
     /// - Returns: A tiny document with the message's remote content counts; an
@@ -823,7 +862,8 @@ final class FakeMailService: MailService, @unchecked Sendable {
             return RenderedBody(
                 document: documentsByID[messageId] ?? "<p>Body \(messageId)</p>", hasRemoteContent: remote.images > 0, remoteImages: remote.images,
                 trackers: remote.trackers, trackerNames: [], blockedTrackers: [], remote: state, sender: remote.sender,
-                senderTrust: trust, needsLightPaper: lightPaperIDs.contains(messageId))
+                senderTrust: trust, needsLightPaper: lightPaperIDs.contains(messageId),
+                isHtml: !plainTextIDs.contains(messageId))
         }
     }
 
@@ -2666,14 +2706,16 @@ final class FakeMailService: MailService, @unchecked Sendable {
     ///   - terms: The words to mark.
     ///   - from: The source language.
     ///   - to: The target language.
-    /// - Returns: The plain rendering with "[from>to]" before the body, and
+    ///   - layout: The layout asked for.
+    /// - Returns: The rendering in that layout with "[from>to]" before the body, and
     ///   the subject "Translated subject".
     /// - Throws: `translatedRenderError` when set; `RimuError.NotFound`
     ///   when a model of the pair is not installed.
     func renderMessageTranslated(
-        messageId: UInt64, allowRemote: Bool, terms: [String], from: String, to: String
+        messageId: UInt64, allowRemote: Bool, terms: [String], from: String, to: String, layout: MessageLayout
     ) throws -> TranslatedBody {
-        var body: RenderedBody = try renderMessage(messageId: messageId, allowRemote: allowRemote)
+        var body: RenderedBody = try renderMessageLaidOut(
+            messageId: messageId, allowRemote: allowRemote, terms: terms, layout: layout)
         try locked {
             if let translatedRenderError {
                 throw translatedRenderError

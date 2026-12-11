@@ -85,6 +85,15 @@ struct CoreDocumentParts: Equatable {
     /// Whether the app themes the body text (`<body class="rimu-text">`:
     /// plain text and Markdown), else the mail's own styles decide.
     var isThemed: Bool
+    /// Whether the body is the simplified one (`rimu-simple` beside `rimu-text`).
+    var isSimplified: Bool
+    /// The classes the printed body carries, or `nil` for a mail with its own styles.
+    var bodyClass: String? {
+        guard isThemed else {
+            return nil
+        }
+        return isSimplified ? "rimu-text rimu-simple" : "rimu-text"
+    }
     /// The sanitized body fragment.
     var fragment: String
 
@@ -112,6 +121,7 @@ struct CoreDocumentParts: Equatable {
             csp: String(document[cspStart.upperBound..<cspEnd.lowerBound]),
             baseStyle: String(document[styleStart.upperBound..<styleEnd.lowerBound]),
             isThemed: bodyTag.contains("rimu-text"),
+            isSimplified: bodyTag.contains("rimu-simple"),
             fragment: String(document[bodyTagEnd.upperBound..<bodyClose.lowerBound])
         )
     }
@@ -160,6 +170,7 @@ public enum PrintDocument {
         html{print-color-adjust:exact;-webkit-print-color-adjust:exact}\
         html,body{margin:0!important}\
         body.rimu-text{font-size:11pt;line-height:17pt}\
+        .rimu-simple{margin:0!important;max-width:none!important}\
         pre{white-space:pre-wrap!important;overflow-wrap:anywhere}\
         #rimu-print-header{margin-bottom:14pt}
         """
@@ -168,16 +179,21 @@ public enum PrintDocument {
     /// base stylesheet: the wrapper stands in for `body`.
     static let bodyHostStyle: String = """
         :host{all:initial;display:block;print-color-adjust:exact;-webkit-print-color-adjust:exact}\
-        .rimu-print-body{font:15px/1.5 -apple-system,system-ui,sans-serif;overflow-wrap:anywhere;color:#000}\
+        .rimu-print-body{font:15px/1.5 var(--rimu-font,-apple-system,system-ui,sans-serif);overflow-wrap:anywhere;color:#000}\
         .rimu-print-body.rimu-text{font-size:11pt;line-height:17pt}\
+        .rimu-simple{margin:0!important;max-width:none!important}\
         pre{white-space:pre-wrap!important;overflow-wrap:anywhere}
         """
 
     /// The print's custom properties for the core's stylesheet: Arctic's
-    /// light set in both colour schemes, with black text.
+    /// light set in both colour schemes, with black text, and the reading
+    /// font (its family only: sizes on paper are the print's own).
     static var themeStyle: String {
         let light: ColorSet = BuiltInThemes.arctic.light
+        let font: ReadingStyle = ReadingStyle(
+            fontFamily: ActiveReadingStyle.shared.style.fontFamily, textSize: ReadingStyle.standard.textSize)
         return ThemeStyle.style(light: light, dark: light) + "<style>:root{--rimu-text-primary:#000000}</style>"
+            + font.style
     }
 
     /// Build the job for a print.
@@ -234,7 +250,7 @@ public enum PrintDocument {
             + "<div class=\"rule\" style=\"margin-bottom:0\"></div>"
         let body: String =
             "<div id=\"rimu-print-header\">\(shadow(style: chromeStyle, content: header))</div>\n\(parts.fragment)"
-        return page(csp: parts.csp, baseStyle: parts.baseStyle, bodyClass: parts.isThemed ? "rimu-text" : nil, body: body)
+        return page(csp: parts.csp, baseStyle: parts.baseStyle, bodyClass: parts.bodyClass, body: body)
     }
 
     /// The document for a conversation: the subject and count, then per
@@ -267,7 +283,7 @@ public enum PrintDocument {
             let chrome: String =
                 "<div class=\"rule\"></div>"
                 + "<div class=\"p rows message\">\(rows(of: message, dateText: dateText))</div>"
-            let wrapperClass: String = parts.isThemed ? "rimu-print-body rimu-text" : "rimu-print-body"
+            let wrapperClass: String = parts.bodyClass.map { "rimu-print-body \($0)" } ?? "rimu-print-body"
             let mail: String = "<div class=\"\(wrapperClass)\">\(parts.fragment)</div>"
             body += "<div>\(shadow(style: chromeStyle, content: chrome))</div>\n"
             body += "<div>\(shadow(style: parts.baseStyle + bodyHostStyle, content: mail))</div>\n"

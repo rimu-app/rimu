@@ -5,7 +5,7 @@
 use rimu_mime::DisplayBody;
 use rimu_model::{Address, DocId, ParsedMessage, QuotedOriginal};
 use rimu_render::{
-    escape_html, markdown_to_email, render_html, sanitize_for_sending, ColorSupport, ContentPolicy, Quotes,
+    escape_html, markdown_to_email, render_html, sanitize_for_sending, ColorSupport, ContentPolicy, Layout, Quotes,
     RemoteContent, TrackerList,
 };
 
@@ -352,7 +352,10 @@ impl Core {
         };
         let remote_content = if always { RemoteContent::Allow } else { RemoteContent::Block };
         let (trackers, _) = self.tracker_lists().current();
-        Ok(quoted_document(html, &ContentPolicy { remote_content, trackers: &trackers, quotes: Quotes::Keep }))
+        Ok(quoted_document(
+            html,
+            &ContentPolicy { remote_content, trackers: &trackers, quotes: Quotes::Keep, layout: Layout::AsSent },
+        ))
     }
 }
 
@@ -409,7 +412,12 @@ mod tests {
             &TrackerList::bundled(),
         );
         let trackers = TrackerList::bundled();
-        let policy = ContentPolicy { remote_content: RemoteContent::Block, trackers: &trackers, quotes: Quotes::Keep };
+        let policy = ContentPolicy {
+            remote_content: RemoteContent::Block,
+            trackers: &trackers,
+            quotes: Quotes::Keep,
+            layout: Layout::AsSent,
+        };
         let shown = quoted_document(&original.quoted.html, &policy);
         // The name ends where the address starts, so this odd name is cut at its own " <".
         assert_eq!((shown.sender.as_str(), shown.date), ("Anna", Some(0)));

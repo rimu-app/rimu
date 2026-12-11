@@ -16,8 +16,7 @@ const WIDE_TABLE: &str = include_str!("fixtures/wide_table.html");
 
 #[test]
 fn base_style_does_not_break_words_anywhere() {
-    assert!(BASE_STYLE
-        .contains("body{font:15px/1.5 -apple-system,system-ui,sans-serif;margin:16px 20px;overflow-wrap:break-word}"));
+    assert!(BASE_STYLE.contains("margin:16px 20px;overflow-wrap:break-word}"));
     assert!(!BASE_STYLE.contains("overflow-wrap:anywhere"));
 }
 

@@ -14,6 +14,8 @@ public enum SettingsPane: CaseIterable, Hashable, Sendable {
     case shortcuts
     /// Appearance: theme and list options.
     case appearance
+    /// Reading: the email font, the text size, simplified emails.
+    case reading
     /// Notifications: previews, dock badge, per account.
     case notifications
     /// Remote content: the senders whose remote content always loads.
@@ -30,6 +32,7 @@ public enum SettingsPane: CaseIterable, Hashable, Sendable {
         case .rules: return "Rules"
         case .shortcuts: return "Shortcuts"
         case .appearance: return "Appearance"
+        case .reading: return "Reading"
         case .notifications: return "Notifications"
         case .remoteContent: return "Remote content"
         case .translation: return "Translation"
@@ -44,6 +47,7 @@ public enum SettingsPane: CaseIterable, Hashable, Sendable {
         case .rules: return .bolt
         case .shortcuts: return .keyboard
         case .appearance: return .sun
+        case .reading: return .book
         case .notifications: return .bell
         case .remoteContent: return .shield
         case .translation: return .globe
@@ -62,7 +66,7 @@ public enum SettingsPane: CaseIterable, Hashable, Sendable {
 }
 
 /// A pop-up menu of a Settings pane: General's three, the signature's
-/// place in Accounts, and Translation's three.
+/// place in Accounts, Reading's two and Translation's three.
 public enum GeneralMenu: Hashable, Sendable {
     /// "New mail from": the accounts.
     case newMailAccount
@@ -72,6 +76,10 @@ public enum GeneralMenu: Hashable, Sendable {
     case quotedMessages
     /// "In replies and forwards": where an account's signature goes.
     case signaturePosition(accountID: Int64)
+    /// "Email font": System, New York and the installed families.
+    case emailFont
+    /// "Text size": the sizes in points.
+    case textSize
     /// "Translate to": the languages mail can be translated into.
     case translateTo
     /// "Add language": the languages not yet among the ones the user reads.

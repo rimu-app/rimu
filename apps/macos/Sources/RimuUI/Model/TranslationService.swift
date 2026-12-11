@@ -77,12 +77,13 @@ public protocol TranslationService: AnyObject, Sendable {
     ///   - terms: The words of a search to mark; empty marks nothing.
     ///   - from: The language the message is in.
     ///   - to: The language to show it in.
-    /// - Returns: The document, as `renderMessageHighlighted` returns it
+    ///   - layout: As sent or simplified (see `renderMessageLaidOut`).
+    /// - Returns: The document, as `renderMessageLaidOut` returns it
     ///   with the body's text translated, and the translated subject.
     /// - Throws: `RimuError.NotFound` when a model the pair needs is not
     ///   downloaded or the message is gone, `RimuError.Invalid` when the
     ///   pair cannot be translated, `RimuError.Storage` when the engine failed.
     func renderMessageTranslated(
-        messageId: UInt64, allowRemote: Bool, terms: [String], from: String, to: String
+        messageId: UInt64, allowRemote: Bool, terms: [String], from: String, to: String, layout: MessageLayout
     ) throws -> TranslatedBody
 }

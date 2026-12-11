@@ -133,10 +133,17 @@ struct PopUpMenuPlacement: Equatable {
     /// - Parameter menu: Which menu.
     init(menu: GeneralMenu) {
         switch menu {
-        case .newMailAccount, .undoSend, .quotedMessages, .signaturePosition:
+        case .newMailAccount, .undoSend, .quotedMessages, .signaturePosition, .textSize:
             self.leadingInset = nil
             self.overlap = 0
             self.maxVisibleRows = nil
+            self.peek = 0
+        case .emailFont:
+            // Figma 466:54887: 2 below the 42 pt row (8 under its button),
+            // right edges aligned, eight rows (234 high) then it scrolls.
+            self.leadingInset = nil
+            self.overlap = -2
+            self.maxVisibleRows = 8
             self.peek = 0
         case .translateTo:
             self.leadingInset = nil

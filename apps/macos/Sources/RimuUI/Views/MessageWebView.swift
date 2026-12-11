@@ -69,6 +69,10 @@ struct MessageWebView: NSViewRepresentable {
     /// The active theme, read when the view is built so the parent re-renders
     /// on a theme change; its colours reach the page through `ThemeStyle`.
     var theme: Theme = ActiveTheme.shared.theme
+    /// The reader's font and text size (Settings › Reading), read when the
+    /// view is built so the parent re-renders when they change; they reach
+    /// the page through `ReadingStyle`.
+    var reading: ReadingStyle = ActiveReadingStyle.shared.style
     /// Receives the address of the link under the pointer or keyboard focus
     /// (`nil` when there is none); `nil` installs no hover reporting (the
     /// compose preview).
@@ -128,8 +132,9 @@ struct MessageWebView: NSViewRepresentable {
     }
 
     /// Pin the colour scheme (`lightScheme`), pass on the hover callback,
-    /// and load the document, with the theme's style prelude, when it, the
-    /// theme, the message or the darkening changed.
+    /// and load the document, with the theme's and the reading style's
+    /// preludes, when it, the theme, the font or text size, the message or
+    /// the darkening changed.
     ///
     /// - Parameters:
     ///   - webView: The web view.
@@ -151,7 +156,8 @@ struct MessageWebView: NSViewRepresentable {
         coordinator.onContentHeight = onContentHeight
         coordinator.linkHover?.onLinkHover = onLinkHover
         webView.passesScrollToParent = onContentHeight != nil
-        let themed: String = ThemeStyle.inject(ThemeStyle.style(for: theme, onPaper: lightScheme), into: document)
+        let themed: String = ThemeStyle.inject(
+            ThemeStyle.style(for: theme, onPaper: lightScheme) + reading.style, into: document)
         coordinator.load(document: themed, messageID: messageID, darkenedPane: darkenedPane, into: webView)
     }
 

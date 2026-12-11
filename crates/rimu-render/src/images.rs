@@ -212,6 +212,41 @@ fn blocked_placeholder(src: &str, alt: Option<&str>, width: Option<&str>, height
     format!("<div class=\"rimu-blocked\"{size}><div>{icon}{caption}</div></div>")
 }
 
+/// The length of the blocked-image placeholder that `html` starts with.
+///
+/// Input: serialized HTML. Returns the byte length of the placeholder when
+/// `html` starts with exactly what [`blocked_placeholder`] writes (its box
+/// with one of the two size styles, then the optional icon and the optional
+/// caption of plain text), else `None`. A mail cannot pass for one by
+/// writing the class itself: any other style or content does not match.
+pub(crate) fn placeholder_at(html: &str) -> Option<usize> {
+    let rest = html.strip_prefix("<div class=\"rimu-blocked\" style=\"")?;
+    let (style, rest) = rest.split_once('"')?;
+    let sized = || {
+        let (width, height) = style.strip_prefix("width:")?.split_once("px;height:")?;
+        let height = height.strip_suffix("px")?;
+        let digits = |text: &str| !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit());
+        (digits(width) && digits(height)).then_some(())
+    };
+    if style != "min-width:48px" && sized().is_none() {
+        return None;
+    }
+    let rest = rest.strip_prefix("><div>")?;
+    let rest = rest.strip_prefix(BLOCKED_ICON).unwrap_or(rest);
+    let rest = match rest.strip_prefix("<span>") {
+        Some(caption) => {
+            let (text, after) = caption.split_once("</span>")?;
+            if text.contains('<') {
+                return None;
+            }
+            after
+        }
+        None => rest,
+    };
+    let rest = rest.strip_prefix("</div></div>")?;
+    Some(html.len() - rest.len())
+}
+
 /// The file name and the host of an image URL.
 ///
 /// Input: an `http(s)` URL. Returns the last path segment (without query or

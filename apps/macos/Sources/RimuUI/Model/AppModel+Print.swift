@@ -74,13 +74,16 @@ extension AppModel {
         async
     {
         let service: MailService = self.service
+        let simplifiedIDs: Set<UInt64> = Set(rows.map(\.id).filter { simplified.isSimplified($0) })
         let printed: [PrintedMessage]
         do {
             printed = try await Background.run {
                 try rows.map { row in
-                    // Rendered afresh: no search highlights on paper, and every quoted message shown.
-                    var body: RenderedBody = try service.renderMessage(
-                        messageId: row.id, allowRemote: remoteAllowed.contains(row.id))
+                    // Rendered afresh: no search highlights on paper, and every quoted message shown;
+                    // in the layout the message has on screen.
+                    var body: RenderedBody = try service.renderMessageLaidOut(
+                        messageId: row.id, allowRemote: remoteAllowed.contains(row.id), terms: [],
+                        layout: simplifiedIDs.contains(row.id) ? .simplified : .asSent)
                     body.document = QuoteFolding.showing(.all, in: body.document)
                     let details: MessageDetailsInfo? = try? service.messageDetails(messageId: row.id)
                     return AppModel.printedMessage(row: row, body: body, details: details)

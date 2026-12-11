@@ -1,7 +1,7 @@
 //! HTML made safe to send on (the original of a forward).
 
 use rimu_render::{
-    markdown_to_email, render_html, sanitize_for_sending, ColorSupport, ContentPolicy, Quotes, RemoteContent,
+    markdown_to_email, render_html, sanitize_for_sending, ColorSupport, ContentPolicy, Layout, Quotes, RemoteContent,
     TrackerList,
 };
 
@@ -54,7 +54,12 @@ fn sending_removes_trackers_and_leaves_other_remote_images_alone() {
 fn sent_html_displays_like_the_original_when_rendered_again() {
     let html = "<div style=\"color:#111\"><img src=\"cid:a@b\"><p>Body</p></div>";
     let trackers = TrackerList::bundled();
-    let policy = ContentPolicy { remote_content: RemoteContent::Block, trackers: &trackers, quotes: Quotes::Keep };
+    let policy = ContentPolicy {
+        remote_content: RemoteContent::Block,
+        trackers: &trackers,
+        quotes: Quotes::Keep,
+        layout: Layout::AsSent,
+    };
     let sent = sanitize_for_sending(html, &trackers);
     let again = render_html(&sent.html, &policy).document;
     assert!(again.contains("src=\"rimu-cid:a%40b\""), "{again}");
@@ -68,7 +73,12 @@ fn sent_html_displays_like_the_original_when_rendered_again() {
 fn a_sent_table_keeps_its_grid_lines_when_read_again() {
     let sent = markdown_to_email("| a | b |\n| :-: | - |\n| 1 | 2 |\n").html;
     let trackers = TrackerList::bundled();
-    let policy = ContentPolicy { remote_content: RemoteContent::Block, trackers: &trackers, quotes: Quotes::Keep };
+    let policy = ContentPolicy {
+        remote_content: RemoteContent::Block,
+        trackers: &trackers,
+        quotes: Quotes::Keep,
+        layout: Layout::AsSent,
+    };
     let read = render_html(&sent, &policy);
     assert!(read.document.contains("<table style=\"border-collapse:collapse\">"), "{}", read.document);
     assert!(read.document.contains("border:1px solid #c8ccd1;padding:6px 10px\">2</td>"), "{}", read.document);

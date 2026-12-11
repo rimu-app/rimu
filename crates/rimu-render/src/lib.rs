@@ -7,6 +7,8 @@
 //!   and fold quoted earlier messages ([`Quotes`]).
 //! * [`render_html_translated`] and [`translate_plain_text`] also translate the text
 //!   through a [`FragmentTranslator`], leaving the markup to the sender.
+//! * [`Layout::Simplified`] drops the sender's layout and styles, so the mail is
+//!   shown in the reader's font and colours.
 //! * [`markdown_to_email`] and [`markdown_preview`] render outgoing Markdown.
 //! * [`TrackerList`] holds known email trackers ([`trackers`]).
 //! * [`clean_link`] strips tracking parameters from a clicked link.
@@ -20,6 +22,7 @@ mod quotes;
 mod remote;
 mod sanitize;
 mod scheme;
+mod simplify;
 pub mod trackers;
 mod translate;
 mod url;
@@ -33,7 +36,7 @@ pub use matches::MatchFinder;
 pub use quotes::{Quotes, QUOTE_CLOSE, QUOTE_OPEN_PREFIX, QUOTE_OPEN_SUFFIX, QUOTE_OPEN_SUFFIX_SHOWN};
 pub use sanitize::{
     render_html, render_html_marked, render_html_translated, sanitize_for_sending, BlockedTracker, ContentPolicy,
-    RemoteContent, RenderedHtml, SendableHtml,
+    Layout, RemoteContent, RenderedHtml, SendableHtml,
 };
 pub use scheme::ColorSupport;
 pub use trackers::{ListError, ListSource, SharedTrackerList, TrackerList};

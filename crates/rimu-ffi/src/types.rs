@@ -511,6 +511,35 @@ pub struct RenderedBody {
     /// light page and does not declare dark support. False for plain text,
     /// unstyled mail and mail that declares dark support, which follow the app.
     pub needs_light_paper: bool,
+    /// True when the message's body is HTML, which can be shown simplified;
+    /// false for a plain-text body.
+    #[uniffi(default = false)]
+    pub is_html: bool,
+    /// True when the document is the simplified one
+    /// ([`MessageLayout::Simplified`]): the sender's text, links, lists, data
+    /// tables and pictures without the layout and styles.
+    #[uniffi(default = false)]
+    pub simplified: bool,
+}
+
+/// How much of the sender's design a rendered message keeps.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum MessageLayout {
+    /// The mail as the sender designed it.
+    AsSent,
+    /// Without the sender's layout, styles and hidden text, in the reader's
+    /// font and the app's colours.
+    Simplified,
+}
+
+impl From<MessageLayout> for rimu_core::Layout {
+    /// Convert to the core's layout.
+    fn from(layout: MessageLayout) -> Self {
+        match layout {
+            MessageLayout::AsSent => rimu_core::Layout::AsSent,
+            MessageLayout::Simplified => rimu_core::Layout::Simplified,
+        }
+    }
 }
 
 /// Whether a rendered message loads remote content.
@@ -589,6 +618,8 @@ impl From<rimu_core::RenderedMessage> for RenderedBody {
                 rimu_core::DarkModeBody::FollowsApp => false,
                 rimu_core::DarkModeBody::LightPaper => true,
             },
+            is_html: rendered.is_html,
+            simplified: rendered.simplified,
         }
     }
 }
