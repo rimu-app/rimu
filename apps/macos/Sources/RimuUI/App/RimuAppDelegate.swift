@@ -15,6 +15,12 @@ public final class RimuAppDelegate: NSObject, NSApplicationDelegate {
     }
     /// A result picked before the core was open (the pick launched the app).
     @MainActor private static var pendingSpotlightItem: String?
+    /// Opens a compose window for a `mailto:` link; set once the core is open.
+    @MainActor public static var openMailtoLink: (@MainActor (MailtoLink) -> Void)? {
+        didSet { deliverPendingMailtoLinks() }
+    }
+    /// Links opened before the core was open (a link launched the app).
+    @MainActor private static var pendingMailtoLinks: [MailtoLink] = []
     /// Whether a quit is already waiting for `prepareForQuit`.
     @MainActor private var isQuitting: Bool = false
     /// Whether `prepareForQuit` has finished, so the next quit goes through.
@@ -97,6 +103,57 @@ public final class RimuAppDelegate: NSObject, NSApplicationDelegate {
         }
         pendingSpotlightItem = nil
         open(identifier)
+    }
+
+    /// URLs another app asked Rimu to open: `mailto:` links, as the Mac's
+    /// mail app or picked with "Open With". Anything else is ignored.
+    ///
+    /// - Parameters:
+    ///   - application: The application.
+    ///   - urls: The URLs.
+    public func application(_ application: NSApplication, open urls: [URL]) {
+        MainActor.assumeIsolated {
+            for url in urls {
+                Self.open(url)
+            }
+        }
+    }
+
+    /// Route a URL the system handed over.
+    ///
+    /// - Parameter url: The URL.
+    /// - Returns: `true` when it was a `mailto:` link and a compose window
+    ///   opens for it (now, or once the core is open).
+    @MainActor
+    @discardableResult
+    public static func open(_ url: URL) -> Bool {
+        guard let link = MailtoLink.parse(url) else {
+            return false
+        }
+        open(link)
+        return true
+    }
+
+    /// Open a compose window for a link, or keep it until the core is open.
+    ///
+    /// - Parameter link: The link's content.
+    @MainActor
+    public static func open(_ link: MailtoLink) {
+        pendingMailtoLinks.append(link)
+        deliverPendingMailtoLinks()
+    }
+
+    /// Hand the kept links to the app, if it is ready.
+    @MainActor
+    private static func deliverPendingMailtoLinks() {
+        guard let open = openMailtoLink, !pendingMailtoLinks.isEmpty else {
+            return
+        }
+        let links: [MailtoLink] = pendingMailtoLinks
+        pendingMailtoLinks = []
+        for link in links {
+            open(link)
+        }
     }
 
     /// Remove the attachments written for Quick Look and Open this session.

@@ -84,11 +84,16 @@ public final class AppLauncher {
             RimuAppDelegate.openSpotlightItem = { [weak model] identifier in
                 Task { await model?.openSpotlightItem(identifier) }
             }
+            RimuAppDelegate.openMailtoLink = { [weak model] link in
+                model?.compose(mailto: link)
+            }
             // What was connected before the sleep is usually dead after it: check everything at once.
             wakeObserver = WakeObserver { [weak model] in
                 Task { await model?.receiveMail() }
             }
             await model.start()
+            // Links that arrived before the accounts were read.
+            model.openPendingMailtoLinks()
         } catch {
             state = .failed("Could not open \(directory.url.path): \(ErrorText.describe(error))")
         }

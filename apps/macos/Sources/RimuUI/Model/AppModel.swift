@@ -150,6 +150,9 @@ public final class AppModel {
     /// The core's tracker list facts (Settings › Remote content), once read
     /// (`loadTrackerListInfo`).
     public internal(set) var trackerList: TrackerListInfo?
+    /// `mailto:` links that arrived while there was no account to write
+    /// from; opened once there is one (`openPendingMailtoLinks`).
+    @ObservationIgnored var pendingMailtoLinks: [MailtoLink] = []
     /// A short transient message (an action failed, undo came too late).
     public internal(set) var notice: String?
     /// A designed failure with a Retry (the Error toast), if one is shown.

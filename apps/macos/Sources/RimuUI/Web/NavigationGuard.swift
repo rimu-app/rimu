@@ -24,12 +24,13 @@ public final class NavigationGuard: NSObject, WKNavigationDelegate {
     /// Create a guard.
     ///
     /// - Parameters:
-    ///   - openExternally: Opens a URL in the default browser or mail app;
-    ///     defaults to `NSWorkspace.shared.open`.
+    ///   - openExternally: Opens a URL outside the message; defaults to
+    ///     `ExternalLinks.open` (the default browser, and Rimu's own compose
+    ///     window for a `mailto:` link).
     ///   - cleanLink: Removes tracking parameters from a clicked link;
     ///     defaults to the core's `LinkCleaner.clean`.
     public init(
-        openExternally: @escaping @MainActor (URL) -> Void = { NSWorkspace.shared.open($0) },
+        openExternally: @escaping @MainActor (URL) -> Void = { ExternalLinks.open($0) },
         cleanLink: @escaping @MainActor (URL) -> URL = { LinkCleaner.clean($0) }
     ) {
         self.cleanLink = cleanLink

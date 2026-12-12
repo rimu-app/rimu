@@ -6,7 +6,8 @@ public enum NavigationDecision: Equatable, Sendable {
     case allow
     /// Refuse it.
     case cancel
-    /// Refuse it and open the URL in the default browser or mail app.
+    /// Refuse it and open the URL outside the message: in the default
+    /// browser, or for `mailto:` in Rimu's compose window (`ExternalLinks`).
     case openExternally(URL)
 }
 
@@ -14,7 +15,8 @@ public enum NavigationDecision: Equatable, Sendable {
 ///
 /// Only the document loaded with `loadHTMLString(_:baseURL: nil)` (which
 /// navigates to `about:blank`) may load, and only once per document. Clicked
-/// `http`, `https` and `mailto` links go to the system; everything else
+/// `http`, `https` and `mailto` links leave the message (`ExternalLinks`:
+/// the browser, or Rimu's own compose window); everything else
 /// (redirects, meta refresh, other schemes, frames) is cancelled.
 public enum NavigationPolicy {
     /// Schemes that clicked links may open outside the app.

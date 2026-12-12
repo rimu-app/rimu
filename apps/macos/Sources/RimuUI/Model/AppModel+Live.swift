@@ -244,6 +244,8 @@ extension AppModel {
         if let duration = onboarding?.checkDuration {
             logSignedIn(accountID, duration: duration)
         }
+        // A link that launched the app before it had an account can be written now.
+        openPendingMailtoLinks()
         if notificationSettings.notifies(accountID) {
             // The first account added: ask now (later ones find the answer remembered).
             await notifier.requestAuthorizationIfNeeded()

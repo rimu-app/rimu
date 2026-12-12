@@ -953,9 +953,11 @@ show a message get a new view each time: the app's pool keeps nothing until
 The core returns a sanitized HTML document with a Content-Security-Policy.
 The web view adds its own layers: JavaScript off, a non-persistent data store,
 a navigation delegate that allows only the app's own `loadHTMLString` and opens
-clicked `http`, `https` and `mailto` links in the default app (web links first
+clicked `http` and `https` links in the default browser (web links first
 lose known tracking parameters such as `utm_*`, `fbclid` and `mc_eid`, through
-the core's `cleanLink`; nothing else in the link changes), and a handler
+the core's `cleanLink`; nothing else in the link changes) and a clicked
+`mailto` link in Rimu's own compose window, whichever app is the Mac's mail
+app (`ExternalLinks`; see "mailto links"), and a handler
 for `rimu-cid:` URLs that serves inline images (`image/*` only) from the core.
 Trackers are always stripped by the core: tracking pixels and known trackers
 from the core's tracker list, also after "Load once" and for always-allowed
@@ -2062,6 +2064,44 @@ changes keep it. Mail is read from the bottom of the list up: after archive or
 trash the row above opens while any row above is unread, otherwise the row
 below (the row above when it was the last). A row whose mailbox the core does not know cannot be changed.
 
+### mailto links
+
+Rimu opens `mailto:` links: the packaged app declares the scheme
+(`CFBundleURLTypes` in `Packaging/Info.plist`), so it can be chosen as the
+Mac's mail app (today in Mail › Settings › General › "Default email
+reader") or with "Open With". A link opens a compose window for a new
+message with To, Cc, Bcc, the subject and the body as the link gives them,
+the account's signature under the body, written from the account `c` would
+write from; the cursor starts in the body when the link names a recipient,
+else in To. This works when the link launches the app; with no account yet
+the link is kept and its window opens once the first account is added. A
+`mailto:` link clicked in a message goes the same way without leaving Rimu.
+
+`MailtoLink` reads the link (RFC 6068): the addresses of the path and of
+`to`, `cc` and `bcc` fields (lists split at commas before percent-decoding,
+so `%2C` stays inside an address), the first `subject` and the first `body`,
+UTF-8, `+` as a plus sign, `%0D%0A` as a line break. Every other field
+(`from`, `attach`, `in-reply-to`, …) is ignored, so a link cannot attach a
+file or set a header. Line breaks in an address or the subject become
+spaces, control characters and the characters that hide or reorder text are
+removed, a value that is not valid UTF-8 is dropped, at most 100 addresses
+are kept per field and a link over 64 KB is refused. The body is put into
+the Markdown source as it is.
+
+`RimuAppDelegate.application(_:open:)` receives the links and keeps them
+until the core is open (`openMailtoLink`); `AppModel.compose(mailto:)` opens
+the window. `DefaultMailApp` (with `MailHandlerRegistry` over `NSWorkspace`)
+knows whether Rimu is the Mac's mail app and can ask the system to make it
+so. Settings › General starts with the row "Default mail app"
+(`DefaultMailAppRow`; Figma 477:56104, 477:56197): the button "Make Rimu
+the Default" while another app opens the links (macOS asks the user to
+confirm), the plain text "Rimu is the default" once Rimu does; the state is
+read again whenever the app comes forward. A development run (`swift run`)
+has no bundle, so the system never sends it links and it cannot be the
+default: the button is shown disabled there. Links clicked inside its own
+messages still open its compose window. A snapshot run uses a registry in
+memory and shows "Rimu is the default" with `RIMU_SNAPSHOT_DEFAULT_MAIL=1`.
+
 ### Updates
 
 The packaged app updates itself with Sparkle 2. Its feed is
@@ -2096,6 +2136,20 @@ and `Updater.app` and then the framework before the app (never with
 `RIMU_SPARKLE_PUBLIC_KEY`, else from the first line of
 `Packaging/sparkle-public-key.txt` (a public key, so the file may be
 committed). Without a key the build says so and does not look for updates.
+
+### Installing a build on this Mac
+
+```bash
+./install.sh
+```
+
+builds the app, signs it with the first "Developer ID Application"
+certificate in the Keychain, has Apple notarize it (notarytool profile
+`rimu`), quits the Rimu running from `~/Applications` or from `build/`
+(waiting for it to save open drafts), replaces `~/Applications/Rimu.app`
+with the new build and opens it. `RIMU_SIGN_IDENTITY`, `RIMU_NOTARY_PROFILE`,
+`RIMU_INSTALL_DIR`, `RIMU_INSTALL_OPEN=0` and `RIMU_PACKAGE_DIR` change the
+certificate, the profile, the folder, whether it opens, and where it builds.
 
 ### Releasing
 

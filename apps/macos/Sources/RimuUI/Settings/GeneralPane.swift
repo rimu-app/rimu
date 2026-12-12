@@ -1,7 +1,8 @@
 import SwiftUI
 
 /// The General pane (Figma 241:36549): rows 36 high, 4 apart
-/// (`SettingsRows`). "New mail from" (a pop-up of the accounts; only with
+/// (`SettingsRows`). "Default mail app" (`DefaultMailAppRow`; Figma
+/// 477:56104, 477:56197), "New mail from" (a pop-up of the accounts; only with
 /// two or more), "Undo send" (a pop-up: Off, 5, 10, 20, 30 seconds), "Show
 /// quoted messages" (a pop-up: None, 1 level, 2 levels, All; Figma
 /// 447:52134) and
@@ -13,6 +14,8 @@ import SwiftUI
 struct GeneralPane: View {
     /// The window model (the preferences, the accounts, the Spotlight feed).
     let model: AppModel
+    /// Whether Rimu is the Mac's mail app (the first row).
+    var mailApp: DefaultMailApp = .shared
     /// The app's updates (the last two rows).
     var updates: UpdatesModel = .shared
 
@@ -20,6 +23,7 @@ struct GeneralPane: View {
     var body: some View {
         SettingsPanel(title: SettingsPane.general.title) {
             SettingsRows {
+                DefaultMailAppRow(mailApp: mailApp)
                 if model.showsNewMailAccountRow, let account = model.newMailAccount {
                     GeneralRow(title: "New mail from") {
                         PopUpButton(
