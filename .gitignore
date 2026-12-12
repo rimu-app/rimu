@@ -19,3 +19,5 @@ microsoft-oauth-client.json
 dev-secrets/
 # A data directory kept inside the checkout (for example `--data ./rimu-data`)
 /rimu-data/
+# The private key that signs updates never goes into the repository
+sparkle-private-key*
