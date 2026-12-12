@@ -175,7 +175,9 @@ extension AppModel {
     /// Open onboarding to add an account (or bring it forward if open).
     public func beginOnboarding() {
         if onboarding == nil {
-            let model: OnboardingModel = OnboardingModel(service: service, secrets: secrets, opener: environment.urlOpener)
+            let model: OnboardingModel = OnboardingModel(
+                service: service, secrets: secrets, opener: environment.urlOpener,
+                suggestedName: SuggestedName.forNewAccount(accounts: sidebar.accounts, userFullName: environment.userFullName()))
             model.onAdded = { [weak self] id in await self?.accountAdded(id, fixed: false) }
             model.offersSearchByMeaning = { [weak self] in await self?.shouldOfferSearchByMeaning() ?? false }
             model.onSearchByMeaningChoice = { [weak self] enabled in self?.setSearchByMeaning(enabled) }

@@ -10,8 +10,8 @@ import SwiftUI
 struct MicrosoftSignInView: View {
     /// The onboarding model.
     @Bindable var model: OnboardingModel
-    /// Whether the address field has the focus.
-    @FocusState private var emailFocused: Bool
+    /// The field with the cursor.
+    @FocusState private var focused: OnboardingFocus?
 
     /// Padding 8/48/28/48, 18 apart, like the form.
     var body: some View {
@@ -29,10 +29,11 @@ struct MicrosoftSignInView: View {
             VStack(alignment: .leading, spacing: 12) {
                 OnboardingField(label: "Name") {
                     TextField("", text: $model.name, prompt: Text("Your name"))
+                        .focused($focused, equals: .name)
                 }
                 OnboardingField(label: "Email") {
                     TextField("", text: Binding(get: { model.email }, set: { model.setEmail($0) }), prompt: Text("you@outlook.com"))
-                        .focused($emailFocused)
+                        .focused($focused, equals: .email)
                         .disabled(model.fixingAccountID != nil)
                 }
             }
@@ -53,7 +54,7 @@ struct MicrosoftSignInView: View {
         .padding(.bottom, 28)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .onAppear {
-            emailFocused = model.fixingAccountID == nil
+            focused = model.initialFocus
         }
     }
 }

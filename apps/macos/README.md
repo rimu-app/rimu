@@ -137,6 +137,10 @@ one form with the account (name, address, password) beside the servers,
 which are guessed from the address (`guessServers`) until you edit them,
 and the user name, which follows the address until you edit it (clearing it
 follows the address again; Google sign-in always uses the address).
+Name starts as the name of the first account that has one, else as the
+Mac user's full name (`SuggestedName`), and each of these screens opens with
+the cursor in the first empty field: Name, then the address, then the
+password (`OnboardingModel.initialFocus`).
 `checkLogin` and `addAccount` get the user name; the Keychain item stays
 keyed by the address. Fields are one line: pasted line breaks and tabs are
 removed as they are set, a pasted password loses whitespace at both ends,

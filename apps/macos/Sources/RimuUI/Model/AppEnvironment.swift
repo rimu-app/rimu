@@ -26,6 +26,8 @@ public struct AppEnvironment {
 
     /// The clock (new-mail notifications skip mail older than a day).
     public let now: @MainActor () -> Date
+    /// The full name of the Mac's user (Add Account's Name starts as it); empty when unknown.
+    public let userFullName: @MainActor () -> String
 
     /// Create an environment.
     ///
@@ -40,6 +42,7 @@ public struct AppEnvironment {
     ///   - power: Whether heavy background work should wait (never, unless given).
     ///   - printer: Prints messages (nothing, unless given).
     ///   - now: The clock.
+    ///   - userFullName: The full name of the Mac's user (none, unless given).
     public init(
         preferences: PreferenceStore,
         dock: DockBadge,
@@ -50,9 +53,11 @@ public struct AppEnvironment {
         systemSearch: SystemSearchIndex? = nil,
         power: PowerConditions = NoPowerHold(),
         printer: MailPrinting = NoPrinter(),
-        now: @escaping @MainActor () -> Date = { Date() }
+        now: @escaping @MainActor () -> Date = { Date() },
+        userFullName: @escaping @MainActor () -> String = { "" }
     ) {
         self.now = now
+        self.userFullName = userFullName
         self.urlOpener = urlOpener
         self.systemSearch = systemSearch
         self.power = power
@@ -78,7 +83,8 @@ public struct AppEnvironment {
     /// The app's: `UserDefaults`, the dock tile, system notifications when
     /// the process has a bundle (else none), `NSApp` activation, Spotlight
     /// for the packaged app on its own data directory, the Mac's power state,
-    /// the system's print dialog (a PDF file in a snapshot run that prints).
+    /// the system's print dialog (a PDF file in a snapshot run that prints),
+    /// the full name of the Mac's user.
     public static func live() -> AppEnvironment {
         AppEnvironment(
             preferences: UserDefaults.standard,
@@ -89,7 +95,8 @@ public struct AppEnvironment {
             urlOpener: BrowserURLOpener(),
             systemSearch: SpotlightIndex.makeIfWanted(),
             power: SystemPowerConditions(),
-            printer: WebMessagePrinter(destination: DevSnapshot.printDestination() ?? .dialog)
+            printer: WebMessagePrinter(destination: DevSnapshot.printDestination() ?? .dialog),
+            userFullName: { NSFullUserName() }
         )
     }
 }

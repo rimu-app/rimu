@@ -174,16 +174,8 @@ struct WelcomeView: View {
 struct AccountFormView: View {
     /// The onboarding model.
     @Bindable var model: OnboardingModel
-    /// The first field to focus.
-    @FocusState private var focused: FormField?
-
-    /// The fields that can take focus first.
-    enum FormField: Hashable {
-        /// The address.
-        case email
-        /// The password.
-        case password
-    }
+    /// The field with the cursor.
+    @FocusState private var focused: OnboardingFocus?
 
     /// Padding 8/48/28/48, 18 apart.
     var body: some View {
@@ -245,7 +237,7 @@ struct AccountFormView: View {
         .padding(.bottom, 28)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .onAppear {
-            focused = model.fixingAccountID == nil ? .email : .password
+            focused = model.initialFocus
         }
     }
 
@@ -255,6 +247,7 @@ struct AccountFormView: View {
             OnboardingColumnHeader(title: "Account")
             OnboardingField(label: "Name") {
                 TextField("", text: $model.name, prompt: Text("Your name"))
+                    .focused($focused, equals: .name)
             }
             OnboardingField(label: model.usesGmailGuide ? "Gmail address" : "Email") {
                 TextField(
@@ -531,6 +524,8 @@ struct OnboardingChecks: View {
 struct GoogleSignInView: View {
     /// The onboarding model.
     @Bindable var model: OnboardingModel
+    /// The field with the cursor.
+    @FocusState private var focused: OnboardingFocus?
 
     /// Padding 8/48/28/48, 18 apart, like the form.
     var body: some View {
@@ -548,9 +543,11 @@ struct GoogleSignInView: View {
             VStack(alignment: .leading, spacing: 12) {
                 OnboardingField(label: "Name") {
                     TextField("", text: $model.name, prompt: Text("Your name"))
+                        .focused($focused, equals: .name)
                 }
                 OnboardingField(label: "Gmail address") {
                     TextField("", text: Binding(get: { model.email }, set: { model.setEmail($0) }), prompt: Text("you@gmail.com"))
+                        .focused($focused, equals: .email)
                         .disabled(model.fixingAccountID != nil)
                 }
             }
@@ -587,5 +584,8 @@ struct GoogleSignInView: View {
         .padding(.horizontal, 48)
         .padding(.bottom, 28)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .onAppear {
+            focused = model.initialFocus
+        }
     }
 }

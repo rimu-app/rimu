@@ -184,7 +184,9 @@ public final class OnboardingModel {
     ///   - service: The mail core.
     ///   - secrets: Where the secret is stored.
     ///   - opener: Opens the Google sign-in page in the browser.
-    public init(service: MailService, secrets: SecretStore, opener: UrlOpener) {
+    ///   - suggestedName: What Name starts as (`SuggestedName.forNewAccount`); empty for none.
+    public init(service: MailService, secrets: SecretStore, opener: UrlOpener, suggestedName: String = "") {
+        self.name = FormText.oneLine(suggestedName)
         self.service = service
         self.secrets = secrets
         self.opener = opener
