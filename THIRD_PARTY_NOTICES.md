@@ -41,6 +41,18 @@ below are not copied into this repository: they are git submodules under
   (BSD-2-Clause), simd_utils (BSD-2-Clause), PCRE2 (BSD-3-Clause), and
   the small libraries Marian carries in `src/3rd_party` (MIT or BSD).
 
+## Sparkle (updates of the macOS app)
+
+The macOS app carries Sparkle, <https://github.com/sparkle-project/Sparkle>,
+as an unchanged binary framework (`Contents/Frameworks/Sparkle.framework`,
+without its two XPC services), fetched by the Swift package manager at the
+version in `apps/macos/Package.resolved`.
+
+- Copyright: Andy Matuschak, the Sparkle Project contributors and the
+  authors of the code it includes, as listed in its licence file.
+- Licence: MIT, with the licences of the code Sparkle includes. A copy is in
+  [`LICENSES/Sparkle.txt`](LICENSES/Sparkle.txt).
+
 ## Translation models
 
 The translation models are not bundled. The app downloads the ones the user

@@ -2062,6 +2062,90 @@ changes keep it. Mail is read from the bottom of the list up: after archive or
 trash the row above opens while any row above is unread, otherwise the row
 below (the row above when it was the last). A row whose mailbox the core does not know cannot be changed.
 
+### Updates
+
+The packaged app updates itself with Sparkle 2. Its feed is
+`https://rimu.email/appcast.xml` (`SUFeedURL` in `Packaging/Info.plist`); an
+update is accepted only if it is signed with the EdDSA key whose public half
+is in the build (`SUPublicEDKey`) and, like the app, with the same Developer
+ID. By default the app looks once a day and downloads and installs what it
+finds without asking (`SUEnableAutomaticChecks`, `SUAutomaticallyUpdate`,
+`SUScheduledCheckInterval` 86400); the new version runs from the next start.
+
+- Rimu › Check for Updates… (under About) looks now. What it finds, and any
+  prompt, is Sparkle's own standard window.
+- Settings › General ends with two rows (Figma 474:56000, `UpdateRows`):
+  "Update automatically", a switch that turns both the scheduled check and
+  the unattended install on or off, and the version with the last check,
+  "Rimu 1.0 (160) · Last checked today at 14:05" (the date as the Mac
+  formats it, a relative day in lower case; nothing after the build number
+  before the first check), with a "Check for Updates" button.
+
+The app talks to Sparkle through `UpdateService` (`SparkleUpdateService`),
+and `UpdatesModel` holds what the menu item and the rows show. An updater is
+started only in a packaged app whose Info.plist has a feed and a public key
+(`UpdateFeed.isConfigured`): a development run (`swift run`, the tests) and a
+build packaged without the key never check, and both controls are disabled
+there. A snapshot run shows a fixed sample (version 1.0, build 160, checked
+today at 14:05) and starts no updater.
+
+`package.sh` copies `Sparkle.framework` into `Contents/Frameworks` without
+its two XPC services (they are for sandboxed apps), signs its `Autoupdate`
+and `Updater.app` and then the framework before the app (never with
+`--deep`), and writes the public key into Info.plist from
+`RIMU_SPARKLE_PUBLIC_KEY`, else from the first line of
+`Packaging/sparkle-public-key.txt` (a public key, so the file may be
+committed). Without a key the build says so and does not look for updates.
+
+### Releasing
+
+The version is `version` in the root `Cargo.toml`
+(`CFBundleShortVersionString`); the build number is the number of commits
+(`git rev-list --count HEAD`, `CFBundleVersion`). Sparkle compares build
+numbers, so a release must be built from a commit later than the last
+release's.
+
+Once, before the first release:
+
+1. Make the update signing key with Sparkle's tool (after a `swift build`):
+   `.build/artifacts/sparkle/Sparkle/bin/generate_keys`. It puts the private
+   key in the login Keychain and prints the public key; save that line as
+   `Packaging/sparkle-public-key.txt`. Keep a copy of the private key
+   somewhere safe (`generate_keys -x file` exports it): without it no
+   installed copy of Rimu accepts another update.
+2. Have a "Developer ID Application" certificate in the Keychain and a
+   notary profile (`xcrun notarytool store-credentials <profile>`).
+3. The archives are assets of releases of this repository,
+   `rimu-app/rimu`, so it must be public before the first release:
+   downloads from a private repository's releases need a sign-in.
+
+For each release, from this directory:
+
+```bash
+RIMU_SIGN_IDENTITY="Developer ID Application: Name (TEAMID)" RIMU_NOTARY_PROFILE=profile ./release.sh
+```
+
+It runs `package.sh` (signed, notarized, stapled), zips the app as
+`build/updates/Rimu-<version>-<build>.zip`, signs the archive and adds it to
+`site/public/appcast.xml` (older entries are kept), with the download
+address
+`https://github.com/rimu-app/rimu/releases/download/v<version>-<build>/Rimu-<version>-<build>.zip`.
+`RIMU_RELEASE_NOTES=notes.md` puts release notes into the update window. It
+uploads nothing. Then:
+
+1. Push the commit, then create the release `v<version>-<build>` (a tag on
+   that commit) in `rimu-app/rimu` with the
+   zip as its asset (the tag and the file name must be exactly these).
+2. Publish the site, so that the new `appcast.xml` is at
+   `https://rimu.email/appcast.xml`. Do this after the asset is up: apps
+   start downloading as soon as the feed names it.
+
+`RIMU_RELEASE_UNSIGNED=1` with `RIMU_PACKAGE_DIR`, `RIMU_RELEASE_SITE`,
+`RIMU_SPARKLE_PUBLIC_KEY` and `RIMU_SPARKLE_KEY_FILE` tries the script with
+an ad-hoc signed build and a throwaway key, away from `build/Rimu.app` and
+the site; such a build must not be published. The build is for Apple
+silicon only, as `package.sh` builds for the Mac it runs on.
+
 ## Not built yet
 
 First-sync progress counts (the bridge reports none, so the banner is

@@ -6,12 +6,15 @@ import SwiftUI
 /// quoted messages" (a pop-up: None, 1 level, 2 levels, All; Figma
 /// 447:52134) and
 /// "Show mail in Spotlight" (a toggle), then "Search by meaning"
-/// (`SearchByMeaningRow`). An open pop-up's menu (Figma
+/// (`SearchByMeaningRow`), then "Update automatically" and the version with
+/// "Check for Updates" (`UpdateRows`; Figma 474:56000). An open pop-up's menu (Figma
 /// 243:32560, 243:32604) hangs under its row, right edges aligned
 /// (`PopUpMenuHost`).
 struct GeneralPane: View {
     /// The window model (the preferences, the accounts, the Spotlight feed).
     let model: AppModel
+    /// The app's updates (the last two rows).
+    var updates: UpdatesModel = .shared
 
     /// The pane, with the open menu over it.
     var body: some View {
@@ -48,6 +51,7 @@ struct GeneralPane: View {
                         ), label: "Show mail in Spotlight")
                 }
                 SearchByMeaningRow(model: model)
+                UpdateRows(updates: updates)
             }
         }
         .popUpMenuHost(model)

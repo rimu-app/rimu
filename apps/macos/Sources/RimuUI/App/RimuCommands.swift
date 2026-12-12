@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// The menus, built from `MailCommand` so they match the palette and keys:
-/// File (New Message, Add Account…, and Print… with Print Conversation…), Edit › Undo and Redo (which go to the
+/// Rimu › Check for Updates… (under About), File (New Message, Add Account…, and Print… with Print Conversation…), Edit › Undo and Redo (which go to the
 /// text being edited while one has the keyboard), a Message menu and a
 /// Mailbox menu. Only shortcuts with Command are menu key equivalents;
 /// single-key shortcuts are handled by the main window (so they never take
@@ -25,6 +25,9 @@ public struct RimuCommands: Commands {
 
     /// The menus.
     public var body: some Commands {
+        CommandGroup(after: .appInfo) {
+            CheckForUpdatesMenuItem()
+        }
         CommandGroup(replacing: .appSettings) {
             SettingsMenuItem()
         }
@@ -144,6 +147,21 @@ struct SettingsMenuItem: View {
             openWindow(id: SettingsView.sceneID)
         }
         .keyboardShortcut(",", modifiers: .command)
+    }
+}
+
+/// Rimu › Check for Updates…, under About: looks for a new version now.
+/// Disabled while a check runs and where the app cannot update itself.
+struct CheckForUpdatesMenuItem: View {
+    /// The app's updates.
+    private let updates: UpdatesModel = .shared
+
+    /// The menu item.
+    var body: some View {
+        Button("Check for Updates…") {
+            updates.check()
+        }
+        .disabled(!updates.canCheck)
     }
 }
 

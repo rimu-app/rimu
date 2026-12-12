@@ -7,6 +7,8 @@
 #                                     signed with the hardened runtime, ready to notarize
 #   RIMU_NOTARY_PROFILE=profile ...  also notarize and staple; the profile is one stored
 #                                     with `xcrun notarytool store-credentials profile`
+#   RIMU_PACKAGE_DIR=dir ...         put Rimu.app in dir instead of ./build
+#   RIMU_SPARKLE_PUBLIC_KEY=key ...  the public key updates are checked with (see below)
 #
 # Requires Xcode (its actool compiles the icon) and the Rust toolchain.
 set -eu
@@ -47,17 +49,38 @@ if [ -f "$microsoft_oauth_file" ]; then
     touch "$root/crates/rimu-sync/src/oauth.rs"
 fi
 
+# Updates (Sparkle) are checked against an EdDSA public key in Info.plist.
+# It comes from RIMU_SPARKLE_PUBLIC_KEY, else from the first line of
+# Packaging/sparkle-public-key.txt (a public key: it may be committed).
+# Without one the build works and never looks for updates.
+sparkle_key="${RIMU_SPARKLE_PUBLIC_KEY:-}"
+sparkle_key_file="$here/Packaging/sparkle-public-key.txt"
+if [ -z "$sparkle_key" ] && [ -f "$sparkle_key_file" ]; then
+    sparkle_key="$(head -1 "$sparkle_key_file" | tr -d '[:space:]')"
+fi
+case "$sparkle_key" in
+    *[!A-Za-z0-9+/=]*)
+        echo "The Sparkle public key is not base64: $sparkle_key" >&2
+        exit 1
+        ;;
+esac
+
 ./build-core.sh
 swift build -c release --product Rimu
 swift build -c release --product rimu-legacy-spotlight
 bin_dir="$(swift build -c release --show-bin-path)"
 
-app="$here/build/Rimu.app"
+app="${RIMU_PACKAGE_DIR:-$here/build}/Rimu.app"
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Frameworks" "$app/Contents/Resources" "$app/Contents/Helpers"
 
 cp "$bin_dir/Rimu" "$app/Contents/MacOS/Rimu"
 cp "$root/target/release/librimu_ffi.dylib" "$app/Contents/Frameworks/librimu_ffi.dylib"
+# Sparkle, which updates the app. Its symlinks are kept as they are (cp -R).
+# The two XPC services are only for sandboxed apps, which Rimu is not.
+sparkle="$app/Contents/Frameworks/Sparkle.framework"
+cp -R "$bin_dir/Sparkle.framework" "$sparkle"
+rm -rf "$sparkle/Versions/B/XPCServices" "$sparkle/XPCServices"
 # Removes the Spotlight entries the app made while it was called Kitte and Shide.
 # Spotlight lets only the identity that indexed them delete them, and that
 # identity is the code-signing identifier, so one copy of the tool per former
@@ -70,7 +93,8 @@ done
 for bundle in "$bin_dir"/*.bundle; do
     [ -e "$bundle" ] && cp -R "$bundle" "$app/Contents/Resources/"
 done
-sed -e "s/__VERSION__/$version/" -e "s/__BUILD__/$build_number/" Packaging/Info.plist > "$app/Contents/Info.plist"
+sed -e "s/__VERSION__/$version/" -e "s/__BUILD__/$build_number/" -e "s|__SPARKLE_PUBLIC_KEY__|$sparkle_key|" \
+    Packaging/Info.plist > "$app/Contents/Info.plist"
 
 # Point the executable at the embedded core instead of the build directory.
 old_name="$(otool -D "$app/Contents/Frameworks/librimu_ffi.dylib" | tail -1)"
@@ -107,13 +131,20 @@ cp "$root/LICENSE" "$root/THIRD_PARTY_NOTICES.md" "$app/Contents/Resources/"
 cp -R "$root/LICENSES" "$app/Contents/Resources/LICENSES"
 
 # Sign inside out. An ad-hoc signature ("-") runs on this Mac only.
+# Sparkle's helpers are signed one by one, as its documentation says, never with --deep.
 if [ "$identity" = "-" ]; then
+    codesign --force --sign - "$sparkle/Versions/B/Autoupdate"
+    codesign --force --sign - "$sparkle/Versions/B/Updater.app"
+    codesign --force --sign - "$sparkle"
     codesign --force --sign - "$app/Contents/Frameworks/librimu_ffi.dylib"
     for legacy_name in $legacy_names; do
         codesign --force --sign - --identifier "app.$legacy_name.mail" "$app/Contents/Helpers/rimu-legacy-spotlight-$legacy_name"
     done
     codesign --force --sign - --entitlements Packaging/Rimu.entitlements "$app"
 else
+    codesign --force --timestamp --options runtime --sign "$identity" "$sparkle/Versions/B/Autoupdate"
+    codesign --force --timestamp --options runtime --sign "$identity" "$sparkle/Versions/B/Updater.app"
+    codesign --force --timestamp --options runtime --sign "$identity" "$sparkle"
     codesign --force --timestamp --options runtime --sign "$identity" "$app/Contents/Frameworks/librimu_ffi.dylib"
     for legacy_name in $legacy_names; do
         codesign --force --timestamp --options runtime --sign "$identity" --identifier "app.$legacy_name.mail" \
@@ -136,4 +167,7 @@ if [ -n "${RIMU_NOTARY_PROFILE:-}" ]; then
     rm -f "$zip"
 fi
 
+if [ -z "$sparkle_key" ]; then
+    echo "No Sparkle public key: this build does not look for updates."
+fi
 echo "Built $app (version $version, build $build_number, signed with: $identity)"

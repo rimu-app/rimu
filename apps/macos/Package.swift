@@ -17,6 +17,10 @@ let package = Package(
         .library(name: "RimuCore", targets: ["RimuCore"]),
         .library(name: "RimuUI", targets: ["RimuUI"]),
     ],
+    dependencies: [
+        // Updates of the packaged app (the appcast, the download, the install); see docs/architecture.md.
+        .package(url: "https://github.com/sparkle-project/Sparkle", from: "2.10.1"),
+    ],
     targets: [
         // C module with the UniFFI scaffolding header (generated).
         .target(name: "rimu_ffiFFI", path: "Sources/rimu_ffiFFI"),
@@ -31,7 +35,12 @@ let package = Package(
             ]
         ),
         // Models, views and the web view wrapper of the app; importable by tests.
-        .target(name: "RimuUI", dependencies: ["RimuCore"], path: "Sources/RimuUI", swiftSettings: strictSettings),
+        .target(
+            name: "RimuUI",
+            dependencies: ["RimuCore", .product(name: "Sparkle", package: "Sparkle")],
+            path: "Sources/RimuUI",
+            swiftSettings: strictSettings
+        ),
         // The SwiftUI app entry point; kept tiny.
         .executableTarget(name: "Rimu", dependencies: ["RimuUI"], path: "Sources/Rimu", swiftSettings: strictSettings),
         // Removes the Spotlight entries of the app's former identity; see package.sh.
