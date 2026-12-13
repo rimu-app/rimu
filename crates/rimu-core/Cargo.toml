@@ -13,6 +13,9 @@ rimu-extract.workspace = true
 rimu-search.workspace = true
 rimu-embed.workspace = true
 rimu-render.workspace = true
+# Only the URL shape check and the one-click POST trait: the core sends
+# nothing itself, the caller passes the client in.
+rimu-net.workspace = true
 anyhow.workspace = true
 thiserror.workspace = true
 tracing.workspace = true

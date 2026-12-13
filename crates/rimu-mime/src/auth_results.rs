@@ -7,6 +7,8 @@
 //! and parses them. `ARC-Authentication-Results` is a different field and
 //! is never read here.
 
+use crate::header_fields::header_values;
+
 /// One parsed `Authentication-Results` field.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AuthResults {
@@ -42,49 +44,16 @@ impl MethodResult {
     }
 }
 
-/// The largest header block searched, in bytes. Real header blocks are a few
-/// kilobytes; this only bounds the work on a hostile message.
-const MAX_HEADER_BYTES: usize = 1 << 20;
-
 /// The values of every `Authentication-Results` field of a message, top
 /// first.
 ///
 /// Input: the raw message. Only the header block (up to the first empty
-/// line) is read; folded lines are joined. Fields whose value is not valid
-/// UTF-8 are read lossily. Returns the unfolded values in the order they
-/// appear, the most recently added first; an empty list when there are
-/// none.
+/// line, at most the first megabyte) is read; folded lines are joined.
+/// Fields whose value is not valid UTF-8 are read lossily. Returns the
+/// unfolded values in the order they appear, the most recently added first;
+/// an empty list when there are none.
 pub fn authentication_results(raw: &[u8]) -> Vec<String> {
-    let block = &raw[..raw.len().min(MAX_HEADER_BYTES)];
-    let mut fields: Vec<Vec<u8>> = Vec::new();
-    let mut current: Option<Vec<u8>> = None;
-    for line in block.split(|&byte| byte == b'\n') {
-        let line = line.strip_suffix(b"\r").unwrap_or(line);
-        if line.is_empty() {
-            break;
-        }
-        if line[0] == b' ' || line[0] == b'\t' {
-            if let Some(field) = current.as_mut() {
-                field.push(b' ');
-                field.extend_from_slice(line);
-            }
-            continue;
-        }
-        fields.extend(current.take());
-        current = Some(line.to_vec());
-    }
-    fields.extend(current);
-    fields
-        .into_iter()
-        .filter_map(|field| {
-            let colon = field.iter().position(|&byte| byte == b':')?;
-            let name = field[..colon].trim_ascii();
-            if !name.eq_ignore_ascii_case(b"authentication-results") {
-                return None;
-            }
-            Some(String::from_utf8_lossy(field[colon + 1..].trim_ascii()).into_owned())
-        })
-        .collect()
+    header_values(raw, "Authentication-Results")
 }
 
 /// A lexical piece of a field value.

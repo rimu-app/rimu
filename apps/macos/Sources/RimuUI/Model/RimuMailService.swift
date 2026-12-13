@@ -418,6 +418,31 @@ public final class RimuMailService: MailService {
         try core.setSenderBlocked(address: address, blocked: blocked)
     }
 
+    /// Forwards to `Rimu.unsubscribeOffer(messageId:)`.
+    public func unsubscribeOffer(messageId: UInt64) throws -> UnsubscribeOffer? {
+        try core.unsubscribeOffer(messageId: messageId)
+    }
+
+    /// Forwards to `Rimu.unsubscribeOneClick(messageId:)`.
+    public func unsubscribeOneClick(messageId: UInt64) throws {
+        try core.unsubscribeOneClick(messageId: messageId)
+    }
+
+    /// Forwards to `Rimu.unsubscribeEmail(messageId:undoSeconds:)`.
+    public func unsubscribeEmail(messageId: UInt64, undoSeconds: UInt32) throws -> Int64 {
+        try core.unsubscribeEmail(messageId: messageId, undoSeconds: undoSeconds)
+    }
+
+    /// Forwards to `Rimu.setUnsubscribeRequested(address:requested:)`.
+    public func setUnsubscribeRequested(address: String, requested: Bool) throws {
+        try core.setUnsubscribeRequested(address: address, requested: requested)
+    }
+
+    /// Forwards to `Rimu.unsubscribeRequestedSenders()`.
+    public func unsubscribeRequestedSenders() throws -> [String] {
+        try core.unsubscribeRequestedSenders()
+    }
+
     /// Forwards to `Rimu.spam(mailboxId:messageId:)`.
     ///
     /// - Returns: The undoable action id.

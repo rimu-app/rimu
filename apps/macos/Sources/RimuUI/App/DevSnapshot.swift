@@ -59,6 +59,10 @@ import WebKit
 /// `RIMU_SNAPSHOT_SPAM_TOAST=spam` (or `inbox`, `blocked`, `unblocked`)
 /// shows the undo bar of "Move to Spam", "Not Spam" or a blocked sender
 /// without changing anything (see `SpamSnapshotSample`).
+/// `RIMU_SNAPSHOT_UNSUBSCRIBE=link` (or `one-click`, `email`, `page`,
+/// `requested`, `request-sent`, `email-sent`) gives the open message an
+/// "Unsubscribe" offer in memory and shows that state; nothing is sent
+/// (see `UnsubscribeSnapshotSample`).
 /// `RIMU_SNAPSHOT_SENDERS=many` (or `filtering`, `no-matches`, `short`)
 /// fills Settings › Remote content's "ALWAYS LOAD FOR" with the Figma
 /// sample senders and filter text, in memory only, after the keys (use it
@@ -352,6 +356,9 @@ public enum DevSnapshot {
             }
             if let model {
                 SpamSnapshotSample.apply(environment: environment, to: model)
+            }
+            if let model {
+                UnsubscribeSnapshotSample.apply(environment: environment, to: model)
             }
             if let model, let name = environment["RIMU_SNAPSHOT_SENDERS"],
                let state = RemoteSendersSnapshotSample.State(name: name) {

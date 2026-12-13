@@ -66,7 +66,14 @@ impl From<CoreError> for RimuError {
             | CoreError::DifferentAccounts
             | CoreError::NoRecipients
             | CoreError::NotAMessage
-            | CoreError::AlreadySending => RimuError::Invalid { message },
+            | CoreError::AlreadySending
+            | CoreError::NoUnsubscribe => RimuError::Invalid { message },
+            // A refused link will be refused again; a failed request or a
+            // status other than 2xx may work later, like a failed download.
+            CoreError::Unsubscribe(post) => match post {
+                rimu_net::PostError::Refused(_) => RimuError::Invalid { message },
+                rimu_net::PostError::Status(_) | rimu_net::PostError::Network(_) => RimuError::Network { message },
+            },
         }
     }
 }

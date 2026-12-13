@@ -573,11 +573,16 @@ struct ExpandedMessageView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             MessageFromRow(
-                model: model, row: message.message, details: message.details, showsOriginal: showsOriginal,
-                isSimplified: isSimplified)
+                model: model, reader: reader, row: message.message, details: message.details,
+                showsOriginal: showsOriginal, isSimplified: isSimplified)
                 .contentShape(Rectangle())
                 .onTapGesture {
                     onCollapse?()
+                }
+                // Above the note and the body, which its "Unsubscribe" popover hangs over.
+                .zIndex(2)
+                .task(id: message.message.id) {
+                    await model.unsubscribe.loadOffer(for: message.message.id)
                 }
                 .help(onCollapse != nil && reader.state.messages.count > 1 ? "Click to collapse" : "")
             switch message.body {

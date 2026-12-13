@@ -8,7 +8,9 @@
 mod auth_results;
 mod compose;
 mod display;
+mod header_fields;
 mod ids;
+mod list_unsubscribe;
 mod parse;
 mod text;
 
@@ -18,6 +20,10 @@ pub use compose::{
 };
 pub use display::{attachment_data, display_body, inline_part, AttachmentData, DisplayBody, InlinePart};
 pub use ids::{normalize_message_id, synthetic_message_id};
+pub use list_unsubscribe::{
+    list_unsubscribe, parse_list_unsubscribe, ListUnsubscribe, UnsubscribeMail, MAX_UNSUBSCRIBE_URIS,
+    MAX_UNSUBSCRIBE_URI_BYTES,
+};
 pub use parse::{
     no_extract, parse_message, parse_message_uncapped, Extractor, MAX_ATTACHMENT_TEXT_CHARS, MAX_BODY_CHARS,
     PREVIEW_CHARS,

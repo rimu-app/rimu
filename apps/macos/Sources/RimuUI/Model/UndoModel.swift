@@ -27,6 +27,14 @@ public struct UndoOffer: Equatable, Sendable {
         /// Settings › Rules, where `inSettings` is set and the bar shows in
         /// that window); undone by putting it back as it was.
         case senderBlock(address: String, wasBlocked: Bool, inSettings: Bool)
+        /// An unsubscribe email was queued for a list's sender; like a send,
+        /// it can only be cancelled within its undo-send window, which also
+        /// shows the sender row's "Unsubscribe" link again.
+        case unsubscribeEmail(outboxID: Int64, sender: String)
+        /// Something was done that cannot be taken back (a one-click
+        /// unsubscribe request): the bar says so, without "Undo", and the
+        /// offer never enters the history (`UndoModel.announce`).
+        case done
         /// A sender address was removed from an account (Settings › Accounts);
         /// undone by adding it again with its name, and making it the default
         /// again when it was.
@@ -72,10 +80,10 @@ public struct UndoOffer: Equatable, Sendable {
     /// Whether the offer is a send (cancellable only within its window).
     public var isSend: Bool {
         switch kind {
-        case .send:
+        case .send, .unsubscribeEmail:
             return true
         case .move, .flag, .remoteSender, .senderBlock, .senderAddress, .outgoingCancelled, .draftDiscarded, .themeRemoved, .ruleRemoved,
-            .savedSearchRemoved:
+            .savedSearchRemoved, .done:
             return false
         }
     }
@@ -86,7 +94,7 @@ public struct UndoOffer: Equatable, Sendable {
         case .move(_, let messageID), .flag(_, let messageID):
             return messageID
         case .send, .remoteSender, .senderBlock, .senderAddress, .outgoingCancelled, .draftDiscarded, .themeRemoved, .ruleRemoved,
-            .savedSearchRemoved:
+            .savedSearchRemoved, .unsubscribeEmail, .done:
             return nil
         }
     }
@@ -271,6 +279,30 @@ public final class UndoModel {
         }
     }
 
+    /// Show a bar that only says something was done (`Kind.done`): it
+    /// replaces any earlier bar, goes after the usual time, and is not
+    /// added to the history, so `z` / `⌘Z` never reach it.
+    ///
+    /// - Parameter offer: The bar's offer.
+    public func announce(_ offer: UndoOffer) {
+        expiryTask?.cancel()
+        self.offer = offer
+        onPresent?()
+        let window: Duration = self.window
+        let sleep: @Sendable (Duration) async throws -> Void = self.sleep
+        expiryTask = Task { @MainActor [weak self] in
+            do {
+                try await sleep(window)
+            } catch {
+                return
+            }
+            guard let self, self.offer == offer else {
+                return
+            }
+            self.offer = nil
+        }
+    }
+
     /// Remove the offer on screen (and its history entry) and hand it to the
     /// caller, who undoes it: the bar's Undo.
     ///
@@ -317,7 +349,7 @@ public final class UndoModel {
                 }
                 return draftID
             case .send, .move, .flag, .remoteSender, .senderBlock, .senderAddress, .outgoingCancelled, .draftDiscarded, .themeRemoved, .ruleRemoved,
-            .savedSearchRemoved:
+            .savedSearchRemoved, .unsubscribeEmail, .done:
                 continue
             }
         }

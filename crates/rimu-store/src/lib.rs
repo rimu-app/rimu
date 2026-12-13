@@ -32,6 +32,7 @@ mod system_search;
 mod threading;
 mod tracker_list;
 mod types;
+mod unsubscribe_requests;
 
 pub use actions::{Action, ActionId, ActionKind, ActionTarget, ToSend};
 pub use addresses::AddressSuggestion;

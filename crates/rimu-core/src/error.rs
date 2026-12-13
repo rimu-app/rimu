@@ -27,6 +27,14 @@ pub enum CoreError {
     /// longer be taken back.
     #[error("the message is already being sent")]
     AlreadySending,
+    /// The message offers no unsubscribe method of the kind asked for, or
+    /// it does not qualify for an unsubscribe offer at all.
+    #[error("the message offers no way to unsubscribe like this")]
+    NoUnsubscribe,
+    /// The one-click unsubscribe request was refused or failed; nothing was
+    /// recorded.
+    #[error("unsubscribing failed: {0}")]
+    Unsubscribe(#[source] rimu_net::PostError),
 }
 
 /// Result alias used across the core.

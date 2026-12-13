@@ -42,7 +42,7 @@ struct UndoToastStyle: Equatable {
     init(offer: UndoOffer) {
         switch offer.kind {
         case .remoteSender, .senderBlock, .senderAddress, .draftDiscarded, .themeRemoved, .ruleRemoved,
-            .savedSearchRemoved:
+            .savedSearchRemoved, .unsubscribeEmail, .done:
             icon = .check
             iconColor = Palette.success
         case .send:
@@ -51,6 +51,21 @@ struct UndoToastStyle: Equatable {
         case .move, .flag, .outgoingCancelled:
             icon = nil
             iconColor = Palette.textSecondary
+        }
+    }
+
+    /// Whether an offer's bar has "Undo" and its keycap: every offer but one
+    /// that only says something was done.
+    ///
+    /// - Parameter offer: The offer.
+    /// - Returns: `false` for `Kind.done`.
+    static func offersUndo(_ offer: UndoOffer) -> Bool {
+        switch offer.kind {
+        case .done:
+            return false
+        case .move, .flag, .send, .remoteSender, .senderBlock, .senderAddress, .outgoingCancelled, .draftDiscarded,
+            .themeRemoved, .ruleRemoved, .savedSearchRemoved, .unsubscribeEmail:
+            return true
         }
     }
 
@@ -65,7 +80,7 @@ struct UndoToastStyle: Equatable {
             return true
         case .senderBlock(_, _, let inSettings):
             return inSettings
-        case .move, .flag, .send, .outgoingCancelled, .draftDiscarded, .savedSearchRemoved:
+        case .move, .flag, .send, .outgoingCancelled, .draftDiscarded, .savedSearchRemoved, .unsubscribeEmail, .done:
             return false
         }
     }

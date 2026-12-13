@@ -1,6 +1,6 @@
 [package]
 name = "rimu-net"
-description = "Rimu's one-hop HTTPS GET with destination checks, shared by logo lookups, the tracker list refresh and the search model download"
+description = "Rimu's one-hop HTTPS requests with destination checks: the GET shared by logo lookups, the tracker list refresh and the search model download, and the one-click unsubscribe POST"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

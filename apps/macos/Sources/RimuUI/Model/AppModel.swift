@@ -101,6 +101,9 @@ public final class AppModel {
     public let remoteSenders: RemoteSendersModel
     /// The blocked senders (Settings › Rules, the row menu's sender line).
     public let blockedSenders: BlockedSendersModel
+    /// What opened messages offer for leaving their mailing list, and the
+    /// senders a request was sent to (the sender row's "Unsubscribe").
+    public let unsubscribe: UnsubscribeModel
     /// Translation: the preferences, the model downloads and the downloaded languages.
     public let translation: TranslationModel
     /// The mail rules (Settings › Rules) and the open rule editor.
@@ -211,6 +214,8 @@ public final class AppModel {
     @ObservationIgnored let attachmentSession: AttachmentSession
     /// Opens a file with its default app (injected for tests).
     @ObservationIgnored let openFile: @MainActor (URL) -> Void
+    /// Opens a web page in the browser (injected for tests).
+    @ObservationIgnored let openURL: @MainActor (URL) -> Void
     /// The pending post-send sync; exposed so tests can await it.
     @ObservationIgnored public internal(set) var sendFollowUpTask: Task<Void, Never>?
     /// The refresh that shows a just-queued message in its conversation and
@@ -237,6 +242,7 @@ public final class AppModel {
     ///   - autosaveDelay: Delay between the last compose edit and the autosave.
     ///   - attachmentSession: Where attachments are written for Quick Look and Open.
     ///   - openFile: Opens a file with its default app.
+    ///   - openURL: Opens a web page in the browser (a list's unsubscribe page).
     ///   - progressRefreshInterval: Least time between refreshes driven by sync progress.
     ///   - environment: Preferences, dock and notifications (inert unless the app passes `.live()`).
     ///   - activityStorage: Where the Activity log is kept (memory unless the app passes a file).
@@ -254,6 +260,7 @@ public final class AppModel {
         autosaveDelay: Duration = ComposeModel.defaultAutosaveDelay,
         attachmentSession: AttachmentSession = .shared,
         openFile: @escaping @MainActor (URL) -> Void = { NSWorkspace.shared.open($0) },
+        openURL: @escaping @MainActor (URL) -> Void = { NSWorkspace.shared.open($0) },
         progressRefreshInterval: Duration = .seconds(1),
         environment: AppEnvironment = .inert(),
         activityStorage: ActivityLogStorage = MemoryActivityLogStorage(),
@@ -286,6 +293,7 @@ public final class AppModel {
         self.spotlight = SpotlightCoordinator(service: service, index: environment.systemSearch, settings: general)
         self.remoteSenders = RemoteSendersModel(service: service)
         self.blockedSenders = BlockedSendersModel(service: service)
+        self.unsubscribe = UnsubscribeModel(service: service)
         self.rules = RulesModel(service: service)
         self.savedSearches = SavedSearchesModel(service: service)
         self.badge = BadgeController(dock: environment.dock)
@@ -293,6 +301,7 @@ public final class AppModel {
         self.autosaveDelay = autosaveDelay
         self.attachmentSession = attachmentSession
         self.openFile = openFile
+        self.openURL = openURL
         self.service = service
         self.searchDebounce = searchDebounce
         self.sendSyncDelay = sendSyncDelay
@@ -342,6 +351,7 @@ public final class AppModel {
         await sidebar.load()
         await savedSearches.load()
         await blockedSenders.load()
+        await unsubscribe.load()
         if let selection = sidebar.defaultSelection {
             await select(selection)
         }
@@ -1086,6 +1096,11 @@ public final class AppModel {
             await restoreRule(removed)
         case .savedSearchRemoved(let removed):
             await restoreSavedSearch(removed)
+        case .unsubscribeEmail(let outboxID, let sender):
+            await undoUnsubscribeEmail(outboxID: outboxID, sender: sender)
+        case .done:
+            // Nothing to take back: the bar only said that something was done.
+            break
         }
     }
 

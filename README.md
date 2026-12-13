@@ -29,7 +29,7 @@ in the core during sync and are set up in the app's Settings (see
 | `rimu-bergamot` | The Bergamot translation engine behind a small C interface, built only with the `engine` feature | working |
 | `rimu-sync` | IMAP sync, IDLE push for the inbox, replay of queued actions (flags, moves, Gmail labels), creating folders, SMTP sending from the outbox, sign-in with Google and with Microsoft (OAuth) | started |
 | `rimu-logo` | Sender avatars: company logos from BIMI DNS records and favicons, cached in the store | working |
-| `rimu-net` | The one-hop HTTPS GET with destination checks used by `rimu-logo` and `rimu-trackers`, and the streamed one that downloads the search model | working |
+| `rimu-net` | The one-hop HTTPS GET with destination checks used by `rimu-logo` and `rimu-trackers`, the streamed one that downloads the search model, and the one-click unsubscribe POST | working |
 | `rimu-trackers` | Daily refresh of the known-tracker list: download, validate, store, swap in | working (no URL yet) |
 | `rimu-core` | Facade: ingest, index, keyword and semantic search, actions, sending, mail rules | working |
 | `rimu-cli` | Headless `rimu` binary: accounts, sync, search | working |

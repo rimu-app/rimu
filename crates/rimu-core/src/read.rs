@@ -113,7 +113,7 @@ pub enum SenderTrust {
 
 /// What a message's copy in a mailbox says about it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum CopyKind {
+pub(crate) enum CopyKind {
     /// In Junk: never loads remote content by itself.
     Junk,
     /// In Sent or Drafts: written by the user.
@@ -139,10 +139,11 @@ pub(crate) fn is_forward_subject(subject: &str) -> bool {
     FORWARD_PREFIXES.contains(&prefix.as_str())
 }
 
-/// Classify a mailbox for the remote content rule.
+/// Classify a mailbox for the remote content rule (and the unsubscribe
+/// offer, which uses the same sender check).
 ///
 /// Input: the mailbox role. Returns what a copy there says about the message.
-fn copy_kind(role: Option<MailboxRole>) -> CopyKind {
+pub(crate) fn copy_kind(role: Option<MailboxRole>) -> CopyKind {
     match role {
         Some(MailboxRole::Junk) => CopyKind::Junk,
         Some(MailboxRole::Sent) | Some(MailboxRole::Drafts) => CopyKind::Own,

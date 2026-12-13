@@ -147,6 +147,45 @@ public protocol MailService: AnyObject, Sendable, RulesService, SavedSearchServi
     /// - Throws: `RimuError` on failure; nothing changed then.
     func setSenderBlocked(address: String, blocked: Bool) throws
 
+    /// What a message offers for leaving its mailing list.
+    ///
+    /// - Parameter messageId: The message.
+    /// - Returns: The offer, or `nil` when the message has no usable
+    ///   List-Unsubscribe header, its sender is not verified or is the user,
+    ///   or it is in Spam, Sent or Drafts.
+    /// - Throws: `RimuError` on failure.
+    func unsubscribeOffer(messageId: UInt64) throws -> UnsubscribeOffer?
+
+    /// Ask the list's server to unsubscribe (RFC 8058 one-click) and, when
+    /// it accepts, remember the sender as requested.
+    ///
+    /// - Parameter messageId: The message whose stored header names the server.
+    /// - Throws: `RimuError` when the request fails or is refused; nothing is remembered then.
+    func unsubscribeOneClick(messageId: UInt64) throws
+
+    /// Queue the list's unsubscribe email through the outbox and remember the sender as requested.
+    ///
+    /// - Parameters:
+    ///   - messageId: The message whose stored header names the address.
+    ///   - undoSeconds: The undo-send delay; 0 sends at the next delivery.
+    /// - Returns: The outbox id, for `cancelSend`.
+    /// - Throws: `RimuError` on failure; nothing is queued or remembered then.
+    func unsubscribeEmail(messageId: UInt64, undoSeconds: UInt32) throws -> Int64
+
+    /// Remember, or forget, that an unsubscribe request went to a sender.
+    ///
+    /// - Parameters:
+    ///   - address: The sender's address (case does not matter).
+    ///   - requested: Whether a request is out.
+    /// - Throws: `RimuError` on failure.
+    func setUnsubscribeRequested(address: String, requested: Bool) throws
+
+    /// The senders an unsubscribe request was sent to.
+    ///
+    /// - Returns: Their lower-cased addresses.
+    /// - Throws: `RimuError` on failure.
+    func unsubscribeRequestedSenders() throws -> [String]
+
     /// Move a message to its account's Spam folder ("Move to Spam").
     ///
     /// - Parameters:

@@ -10,9 +10,15 @@ import SwiftUI
 /// HTML mail the reader button, "Simplify" while the mail is shown as sent
 /// and "Show Original" in the Active state while it is simplified (Figma
 /// 467:55296, 467:55356), then reply.
+///
+/// After the address, for a message that offers it: "·" and the
+/// "Unsubscribe" link with its confirmation popover, or "· Unsubscribe
+/// requested" once a request went to that sender (`UnsubscribeLink`).
 struct MessageFromRow: View {
     /// The main window model.
     let model: AppModel
+    /// The reader showing the message (its popover state); `nil` shows no "Unsubscribe".
+    var reader: ReaderModel?
     /// The message.
     let row: MessageRow
     /// Its header details, once loaded.
@@ -41,6 +47,16 @@ struct MessageFromRow: View {
                             .font(Typography.caption)
                             .tracking(Typography.captionTracking)
                             .foregroundStyle(Palette.textTertiary)
+                    }
+                    if let reader, let state = model.unsubscribe.state(for: row.id) {
+                        UnsubscribeLink(
+                            state: state, isOpen: reader.unsubscribePopover == row.id,
+                            onToggle: { reader.toggleUnsubscribe(for: row.id) },
+                            onClose: { reader.closeUnsubscribe() },
+                            onConfirm: {
+                                let row: MessageRow = row
+                                Task { await model.unsubscribe(from: row, in: reader) }
+                            })
                     }
                 }
                 .lineLimit(1)

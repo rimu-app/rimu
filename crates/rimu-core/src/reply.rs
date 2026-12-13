@@ -118,7 +118,10 @@ impl Core {
     }
 
     /// Every address an account can send from, lower-cased.
-    fn own_addresses(&self, account: rimu_store::AccountId) -> Result<Vec<String>> {
+    ///
+    /// Input: the account. Returns its own address and its aliases, or
+    /// a not-found error when the account does not exist.
+    pub(crate) fn own_addresses(&self, account: rimu_store::AccountId) -> Result<Vec<String>> {
         Ok(self
             .store()
             .sender_addresses(account)?
@@ -195,7 +198,7 @@ impl Core {
 /// Inputs: the user's addresses (lower-cased) and the original's `To` then
 /// `Cc`. Returns `None` when the original was sent to none of them (a
 /// mailing list, a Bcc), which means the account's default.
-fn addressed_to<'a>(mine: &[String], recipients: impl Iterator<Item = &'a Address>) -> Option<String> {
+pub(crate) fn addressed_to<'a>(mine: &[String], recipients: impl Iterator<Item = &'a Address>) -> Option<String> {
     recipients
         .filter_map(|address| address.email.as_deref())
         .map(|email| email.trim().to_lowercase())

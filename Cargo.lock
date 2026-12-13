@@ -3817,6 +3817,7 @@ dependencies = [
  "rimu-extract",
  "rimu-mime",
  "rimu-model",
+ "rimu-net",
  "rimu-render",
  "rimu-search",
  "rimu-store",

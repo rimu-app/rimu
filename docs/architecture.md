@@ -35,7 +35,7 @@ rimu-core       facade: commands, queries, change events, wiring
    |     `-- rimu-bergamot  the Bergamot engine behind a C interface (feature `engine`)
    |-- rimu-logo     sender avatars: BIMI and favicon lookup, cached
    |-- rimu-trackers daily refresh of the known-tracker list
-   |-- rimu-net      one-hop HTTPS GET with destination checks (logos, tracker list, search model)
+   |-- rimu-net      one-hop HTTPS GET with destination checks (logos, tracker list, search model) and the one-click unsubscribe POST
 rimu-model      plain shared types, no I/O
 rimu-cli        headless `rimu` binary: add account, sync, search (dev tool)
 ```
@@ -713,6 +713,87 @@ in the bridge, over `move_to_role` and `move_thread_to_role`); no `$Junk`
 or `$NotJunk` keyword is set and nothing is reported to the server beyond
 the move.
 
+### Unsubscribe
+
+A message's unsubscribe links are read from its raw file when the app asks
+(`Core::unsubscribe_offer`, `rimu-core/src/unsubscribe.rs`); nothing is
+stored per message, so there is no backfill and mail stored before this
+feature is offered the same way. `rimu-mime/src/list_unsubscribe.rs` reads
+`List-Unsubscribe` (RFC 2369) and `List-Unsubscribe-Post` (RFC 8058) from
+the header block (unfolded, at most the first megabyte, like
+`Authentication-Results`): each link inside `<...>`, comma-separated,
+whitespace ignored, text outside the brackets ignored, the first 16 links
+over all fields, a link over 2048 bytes dropped. Only `https:` and
+`mailto:` links are kept; `http:` and every other scheme are ignored. An
+`https:` link counts only when it is plain (`rimu_net::plain_https_url`: a
+host name rather than an IP literal, no user name or password, the default
+port). From a `mailto:` link only the first address of the path is taken
+(`to`, `cc`, `bcc` and further addresses are ignored; one `@`, no spaces,
+no characters with a meaning in an address header) with the first
+`subject` and `body`, percent-decoded as UTF-8 (`+` stays a plus sign),
+control and invisible or bidirectional formatting characters removed, line
+breaks in the subject turned into spaces, the subject capped at 998
+characters and the body at 16 KiB.
+
+The method, in order: one-click when `List-Unsubscribe-Post` is exactly
+`List-Unsubscribe=One-Click` (ignoring case and surrounding spaces) and
+there is a plain `https:` link (the first one); else the first `mailto:`
+link; else the first plain `https:` link as a web page for the browser;
+else nothing.
+
+Eligibility: an offer is made only when the message has exactly one `From`
+address, no copy in Junk, Sent or Drafts, a sender the account's provider
+vouches for by the same check that guards remote images (see "Sender
+check" under Rendering), applied whatever the body type, plain text
+included, and a sender that is none of the user's addresses (any
+account's address or alias). The offer names the sender (lower-cased),
+the user's own address the message was sent to (the first `To` or `Cc`
+address that belongs to the holding account), or that account's default
+`From`, and the method. The bridge passes the app the one-click host, the
+e-mail address, or the page's URL and host; the one-click URL and the
+message's subject and body stay in the core.
+
+Acting never takes a link from the app: `Core::unsubscribe_one_click` and
+`Core::unsubscribe_email` work the offer out again from the stored message
+and refuse (`CoreError::NoUnsubscribe`) when it is not of their kind.
+
+- One-click (`rimu-net/src/post.rs`, `UreqOneClick`): one POST with the
+  body `List-Unsubscribe=One-Click` as
+  `application/x-www-form-urlencoded`, under the rules of the GET client:
+  `https:` only, the host resolved first and refused when any address is
+  not public, the connection made through the public-only resolver,
+  redirects not followed, no cookies, no `Referer` or credentials, no
+  proxy, a generic user agent, 5 seconds, the platform's certificate
+  verifier. A `2xx` answer is success; a redirect or any other status is
+  an error carrying the status (`PostError::Status`), and a refused link
+  or a network failure an error too. Only on success is the sender
+  recorded. The bridge maps a failed request or status to
+  `RimuError::Network` and a refused link to `RimuError::Invalid`.
+- E-mail: the message goes through the outbox (`Core::send`, with the
+  app's undo delay) from the holding account and the offer's own address,
+  to the link's address only, no Cc or Bcc, no signature, the link's
+  subject (`unsubscribe` when it gives none) and its body as the draft's
+  Markdown. The plain-text part, which list software reads, is the body
+  exactly; in the HTML part raw HTML shows as text and unsafe link schemes
+  are blanked, and with no attachments a `cid:` image has nothing to show,
+  so a link's body can add formatting at most, in a message that only the
+  list's own address receives. The sender is recorded when the message is
+  queued; undoing the send is the app's `cancel_send` followed by
+  `set_unsubscribe_requested(address, false)`.
+
+Recorded senders are kept in `unsubscribe_request` (migration 30,
+`rimu-store/src/unsubscribe_requests.rs`): trimmed, lower-cased addresses
+with the time, global rather than per account, the first time kept.
+
+RFC 8058 says a one-click request should be made only when a valid DKIM
+signature covers the `List-Unsubscribe` and `List-Unsubscribe-Post`
+fields. That is not checked in this round: Rimu does not read
+`DKIM-Signature` or verify DKIM itself, and relies on the account
+provider's `Authentication-Results` verdict about the sender instead
+(DMARC passed, or an aligned DKIM pass for Yandex), which says the
+message comes from the `From` domain but not which header fields the
+signature covered.
+
 ## Signatures
 
 One signature per account, in Markdown, with the account's choices
@@ -957,7 +1038,9 @@ believed when the provider writes none of its own and does not remove it
 `Authentication-Results` at all never verifies; a provider whose receiving
 servers are named under a different domain than its IMAP host never
 verifies. Each provider entry has a switch to accept a `dkim=pass` aligned
-with the `From` domain when there is no DMARC result; it is off for all.
+with the `From` domain when there is no DMARC result (or `dmarc=none`); it
+is on only for Yandex, which writes no DMARC result, and off for every
+other provider.
 
 Trackers never load. A pass over the sanitized body (`images.rs`) removes,
 under either policy and so also after "Load once" and for "Always for this

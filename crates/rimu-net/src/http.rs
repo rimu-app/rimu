@@ -274,6 +274,28 @@ pub fn check_url_shape(url: &Url) -> Result<String, HttpError> {
     }
 }
 
+/// A URL that passed [`check_url_shape`], as written back by the URL parser.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlainHttpsUrl {
+    /// The whole URL, normalized (lower-case scheme and host, `:443`
+    /// dropped, spaces and other unsafe characters percent-encoded).
+    pub url: String,
+    /// Its host name, lower-case (international names in their `xn--` form).
+    pub host: String,
+}
+
+/// Parse a URL from text and check the parts that need no lookup.
+///
+/// Input: the text of the URL. Returns the normalized URL and its host when
+/// it parses and passes [`check_url_shape`] (`https`, default port, no
+/// credentials, a host name); otherwise [`HttpError::Refused`]. Nothing is
+/// resolved or contacted.
+pub fn plain_https_url(text: &str) -> Result<PlainHttpsUrl, HttpError> {
+    let parsed = Url::parse(text).map_err(|e| HttpError::Refused(format!("{text}: {e}")))?;
+    let host = check_url_shape(&parsed)?.to_lowercase();
+    Ok(PlainHttpsUrl { url: parsed.into(), host })
+}
+
 /// Whether an address is on the public internet.
 ///
 /// Input: the address. For IPv4 returns false for the special-purpose
@@ -479,6 +501,17 @@ mod tests {
             "https://[::1]/a",
         ] {
             assert!(matches!(shape(refused), Err(HttpError::Refused(_))), "{refused}");
+        }
+    }
+
+    #[test]
+    fn plain_urls_are_normalized_with_their_host() {
+        assert_eq!(
+            plain_https_url("HTTPS://News.Example.COM:443/u?id=1"),
+            Ok(PlainHttpsUrl { url: "https://news.example.com/u?id=1".into(), host: "news.example.com".into() })
+        );
+        for refused in ["http://example.com/a", "https://10.0.0.1/a", "https://a@example.com/", "not a url"] {
+            assert!(matches!(plain_https_url(refused), Err(HttpError::Refused(_))), "{refused}");
         }
     }
 

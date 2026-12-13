@@ -942,6 +942,60 @@ impl Rimu {
         Ok(self.core.restore_blocked_sender(&address, added_at)?)
     }
 
+    /// What unsubscribing from a message's sender would do.
+    ///
+    /// Input: the message. Returns the offer (from the message's
+    /// `List-Unsubscribe` links: one-click, else a message, else a web
+    /// page), or `None` when the message has no usable link, is in Junk,
+    /// Sent or Drafts, comes from one of the user's own addresses, or its
+    /// sender is not verified by the account's provider. Errors only when
+    /// the store fails.
+    pub fn unsubscribe_offer(&self, message_id: u64) -> Result<Option<types::UnsubscribeOffer>> {
+        Ok(self.core.unsubscribe_offer(message_id)?.map(types::UnsubscribeOffer::from))
+    }
+
+    /// Unsubscribe with a one-click request (blocks for up to 5 seconds;
+    /// call it off the main thread).
+    ///
+    /// Input: the message; the link is read again from it. Sends
+    /// `List-Unsubscribe=One-Click` to the link with the guarded HTTPS
+    /// client and records the sender only when the server answers `2xx`.
+    /// Returns `Ok(())`; [`RimuError::Invalid`] when the message has no
+    /// one-click offer or its link is refused; [`RimuError::Network`] when
+    /// the request failed or the server answered another status (nothing
+    /// is recorded).
+    pub fn unsubscribe_one_click(&self, message_id: u64) -> Result<()> {
+        Ok(self.core.unsubscribe_one_click(message_id, &rimu_net::UreqOneClick::new())?)
+    }
+
+    /// Unsubscribe by e-mail: queue the message the message's `mailto:`
+    /// link asks for and record the sender.
+    ///
+    /// Inputs: the message and the undo-send delay in seconds. The message
+    /// goes from the offer's `own_address` to the link's address only.
+    /// Returns the outbox id for [`Rimu::cancel_send`]; after cancelling,
+    /// clear the mark with [`Rimu::set_unsubscribe_requested`].
+    /// [`RimuError::Invalid`] when the message has no e-mail offer.
+    pub fn unsubscribe_email(&self, message_id: u64, undo_seconds: u32) -> Result<i64> {
+        let id = self.core.unsubscribe_email(message_id, Duration::from_secs(u64::from(undo_seconds)))?;
+        Ok(id.0)
+    }
+
+    /// Record or forget that the user unsubscribed from a sender.
+    ///
+    /// Inputs: the sender's address (case and surrounding spaces do not
+    /// matter) and whether it is unsubscribed. Returns a storage error on
+    /// failure.
+    pub fn set_unsubscribe_requested(&self, address: String, requested: bool) -> Result<()> {
+        Ok(self.core.set_unsubscribe_requested(&address, requested)?)
+    }
+
+    /// The senders the user unsubscribed from, lower-cased, ordered by
+    /// address. Returns the list, or a storage error.
+    pub fn unsubscribe_requested_senders(&self) -> Result<Vec<String>> {
+        Ok(self.core.unsubscribe_requested_senders()?)
+    }
+
     /// Header details of a message: people, attachments, mailbox to act on.
     pub fn message_details(&self, message_id: u64) -> Result<MessageDetailsInfo> {
         Ok(self.core.message_details(message_id)?.into())
@@ -1883,6 +1937,58 @@ mod tests {
         assert!(!rimu.is_sender_blocked("zed@example.com".into()).unwrap());
         rimu.restore_blocked_sender(removed.address.clone(), removed.added_at).unwrap();
         assert_eq!(rimu.blocked_senders().unwrap(), listed, "undo puts the entry back with its time");
+    }
+
+    #[test]
+    fn unsubscribing_crosses_the_bridge() {
+        let dir = tempfile::tempdir().unwrap();
+        let rimu = Rimu::open(dir.path().to_string_lossy().into_owned(), false).unwrap();
+        let store = rimu.core.store();
+        let account = store.add_account("me@example.org", "Me").unwrap();
+        store.set_imap_server(account, "imap.gmail.com", 993).unwrap();
+        let inbox = store.upsert_mailbox(account, "INBOX", Some(MailboxRole::Inbox)).unwrap();
+        let newsletter = |uid: u32, links: &str| {
+            let raw = format!(
+                "Authentication-Results: mx.google.com; dmarc=pass header.from=news.example.com\r\n{links}\
+                 Message-ID: <{uid}@news.example.com>\r\nFrom: News <news@news.example.com>\r\nTo: me@example.org\r\n\
+                 Subject: News\r\n\r\nNews.\r\n"
+            );
+            let location = Location { mailbox: inbox, uid, flags: Flags::default(), modseq: None };
+            rimu.core.ingest(&location, raw.as_bytes()).unwrap().doc_id
+        };
+        let by_mail = newsletter(1, "List-Unsubscribe: <mailto:leave@news.example.com?subject=stop>\r\n");
+        let one_click = newsletter(
+            2,
+            "List-Unsubscribe: <https://news.example.com/u?secret=1>\r\nList-Unsubscribe-Post: List-Unsubscribe=One-Click\r\n",
+        );
+        let page = newsletter(3, "List-Unsubscribe: <https://news.example.com/page>\r\n");
+        let none = newsletter(4, "");
+
+        let offer = |id: u64| rimu.unsubscribe_offer(id).unwrap().map(|offer| offer.method);
+        assert_eq!(offer(by_mail), Some(types::UnsubscribeMethod::Email { address: "leave@news.example.com".into() }));
+        assert_eq!(offer(one_click), Some(types::UnsubscribeMethod::OneClick { host: "news.example.com".into() }));
+        assert_eq!(
+            offer(page),
+            Some(types::UnsubscribeMethod::WebPage {
+                url: "https://news.example.com/page".into(),
+                host: "news.example.com".into()
+            })
+        );
+        assert_eq!(rimu.unsubscribe_offer(none).unwrap(), None);
+        let full = rimu.unsubscribe_offer(by_mail).unwrap().unwrap();
+        assert_eq!((full.sender.as_str(), full.own_address.as_str()), ("news@news.example.com", "me@example.org"));
+
+        // Neither asks the network: the offers are of another kind.
+        assert!(matches!(rimu.unsubscribe_one_click(by_mail), Err(RimuError::Invalid { .. })));
+        assert!(matches!(rimu.unsubscribe_email(one_click, 0), Err(RimuError::Invalid { .. })));
+
+        let outbox_id = rimu.unsubscribe_email(by_mail, 30).unwrap();
+        assert_eq!(rimu.unsubscribe_requested_senders().unwrap(), ["news@news.example.com"]);
+        assert!(rimu.cancel_send(outbox_id).unwrap());
+        rimu.set_unsubscribe_requested("News@news.example.com".into(), false).unwrap();
+        assert!(rimu.unsubscribe_requested_senders().unwrap().is_empty());
+        rimu.set_unsubscribe_requested("news@news.example.com".into(), true).unwrap();
+        assert_eq!(rimu.unsubscribe_requested_senders().unwrap(), ["news@news.example.com"]);
     }
 
     /// Mail a blocked sender's mail moved to Junk changes the lists, even

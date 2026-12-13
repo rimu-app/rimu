@@ -1056,3 +1056,62 @@ impl From<rimu_store::BlockedSender> for BlockedSenderInfo {
         Self { address: sender.email, added_at: sender.added_at }
     }
 }
+
+/// How a message lets the user unsubscribe. The one-click link and the
+/// subject and body of an unsubscribe message stay in the core, which
+/// reads them again from the message when asked to act.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+pub enum UnsubscribeMethod {
+    /// A one-click request ([`crate::Rimu::unsubscribe_one_click`]).
+    OneClick {
+        /// The host the request goes to, lower-case.
+        host: String,
+    },
+    /// A message to this address ([`crate::Rimu::unsubscribe_email`]).
+    Email {
+        /// The recipient.
+        address: String,
+    },
+    /// A web page to open in the browser.
+    WebPage {
+        /// The page, an `https:` URL with a host name.
+        url: String,
+        /// Its host, lower-case.
+        host: String,
+    },
+}
+
+impl From<rimu_core::UnsubscribeMethod> for UnsubscribeMethod {
+    /// Carry the core's method across the bridge, leaving out the one-click
+    /// URL and the message's subject and body.
+    ///
+    /// Input: the core's method. Returns the bridge's.
+    fn from(method: rimu_core::UnsubscribeMethod) -> Self {
+        match method {
+            rimu_core::UnsubscribeMethod::OneClick { url: _, host } => Self::OneClick { host },
+            rimu_core::UnsubscribeMethod::Email { address, subject: _, body: _ } => Self::Email { address },
+            rimu_core::UnsubscribeMethod::WebPage { url, host } => Self::WebPage { url, host },
+        }
+    }
+}
+
+/// What unsubscribing from a message's sender would do.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct UnsubscribeOffer {
+    /// The sender's address, lower-cased.
+    pub sender: String,
+    /// The user's address the message was sent to, or the account's
+    /// default; an unsubscribe message is sent from it.
+    pub own_address: String,
+    /// The method to use.
+    pub method: UnsubscribeMethod,
+}
+
+impl From<rimu_core::UnsubscribeOffer> for UnsubscribeOffer {
+    /// Carry the core's offer across the bridge.
+    ///
+    /// Input: the core's offer. Returns the record.
+    fn from(offer: rimu_core::UnsubscribeOffer) -> Self {
+        Self { sender: offer.sender, own_address: offer.own_address, method: offer.method.into() }
+    }
+}

@@ -793,6 +793,43 @@ For snapshots, `RIMU_SNAPSHOT_SPAM_TOAST=spam` (or `inbox`, `blocked`,
 `unblocked`) shows the undo bar without changing anything
 (`SpamSnapshotSample`).
 
+### Unsubscribe
+
+A message from a mailing list has "Unsubscribe" at the end of its sender
+line in the reader, after the address (Figma "31 · Unsubscribe";
+`UnsubscribeLink`, `UnsubscribeModel`, `AppModel+Unsubscribe`). The core
+decides which messages offer it (`unsubscribeOffer`): the message has a
+List-Unsubscribe header Rimu can use, its sender passes the check that
+guards remote images, is not one of the user's own addresses, and the
+message is not in Spam, Sent or Drafts.
+
+The link opens a small popover, "UNSUBSCRIBE", that says what will happen
+and has one button; nothing is sent before the button is pressed, and Esc
+or a click outside closes it. The list is left the first way it offers:
+
+- One-click (the list declares it and gives an https address): "Rimu will
+  ask <host> to stop sending this list to <your address>.", button
+  "Unsubscribe". The core sends the request RFC 8058 describes to that
+  address and nothing else; the bar then reads "Unsubscribe request sent",
+  with no Undo.
+- Email: "Rimu will send an unsubscribe email to <address> from <your
+  address>.", button "Send Email". The email goes through the Outbox like
+  any message, from the account that holds the message, and is kept in
+  Sent. The bar reads "Unsubscribe email sent" with Undo while the
+  undo-send delay runs; Undo cancels the email and brings the link back.
+- Web page only: "This list can only be left on its web page at <host>. It
+  opens in your browser.", button "Open Page". Nothing is marked.
+
+After a request the link is replaced by "Unsubscribe requested", for every
+message from that sender's address, on every account; "requested" means
+the request was sent, not that the list confirmed it. A request that fails
+marks nothing and shows "Unsubscribe failed: …". Addresses that are not
+https are ignored.
+
+For snapshots, `RIMU_SNAPSHOT_UNSUBSCRIBE=link` (or `one-click`, `email`,
+`page`, `requested`, `request-sent`, `email-sent`) shows a state on the
+open message without sending anything (`UnsubscribeSnapshotSample`).
+
 ### Spotlight
 
 Stored mail is listed in Spotlight (Core Spotlight, index `mail`, one item

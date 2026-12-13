@@ -19,6 +19,7 @@ mod rules;
 mod sender_trust;
 mod system_search;
 mod trackers;
+mod unsubscribe;
 
 use std::collections::HashSet;
 use std::path::Path;
@@ -47,6 +48,7 @@ pub use rimu_mime::{AttachmentData, InlinePart};
 pub use rimu_render::Layout;
 pub use rules::{ActionActivity, RuleActivity, RuleSkip, RulesReport};
 pub use system_search::SystemSearchDoc;
+pub use unsubscribe::{UnsubscribeMethod, UnsubscribeOffer, DEFAULT_UNSUBSCRIBE_SUBJECT};
 
 /// Directory of the store inside the data directory.
 const STORE_DIR: &str = "store";

@@ -92,16 +92,18 @@ struct UndoBar: View {
                 .foregroundStyle(Palette.textPrimary)
                 .lineLimit(1)
                 .frame(height: 18)
-            Button {
-                Task { await model.undoFromBar() }
-            } label: {
-                Text("Undo")
-                    .font(Typography.bodyMedium)
-                    .foregroundStyle(Palette.textAccent)
-                    .frame(height: 18)
+            if UndoToastStyle.offersUndo(offer) {
+                Button {
+                    Task { await model.undoFromBar() }
+                } label: {
+                    Text("Undo")
+                        .font(Typography.bodyMedium)
+                        .foregroundStyle(Palette.textAccent)
+                        .frame(height: 18)
+                }
+                .buttonStyle(.plain)
+                Keycap(text: UndoToastStyle.key(in: model.keymap.preset))
             }
-            .buttonStyle(.plain)
-            Keycap(text: UndoToastStyle.key(in: model.keymap.preset))
         }
         .padding(.top, 8)
         .padding(.trailing, 10)

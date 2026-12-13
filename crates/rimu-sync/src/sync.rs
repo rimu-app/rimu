@@ -867,7 +867,9 @@ async fn download_mailbox<S: ImapStream>(
                     | rimu_core::CoreError::NoSuchRole(_)
                     | rimu_core::CoreError::DifferentAccounts
                     | rimu_core::CoreError::NoRecipients
-                    | rimu_core::CoreError::AlreadySending),
+                    | rimu_core::CoreError::AlreadySending
+                    | rimu_core::CoreError::NoUnsubscribe
+                    | rimu_core::CoreError::Unsubscribe(_)),
                 ) => return Err(e.into()),
             }
         }

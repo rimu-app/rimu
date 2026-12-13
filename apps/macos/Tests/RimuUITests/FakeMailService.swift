@@ -257,6 +257,14 @@ final class FakeMailService: MailService, @unchecked Sendable {
     private var blockedSenderSet: Set<String> = []
     /// The error `blockedSenders` and `setSenderBlocked` throw, if set.
     private var blockedSenderError: Error?
+    /// What each message offers for leaving its list.
+    private var unsubscribeOffers: [UInt64: UnsubscribeOffer] = [:]
+    /// The senders an unsubscribe request was sent to, lower-cased.
+    private var unsubscribeRequested: Set<String> = []
+    /// The error `unsubscribeOneClick` and `unsubscribeEmail` throw, if set.
+    private var unsubscribeError: Error?
+    /// The undo-send delays `unsubscribeEmail` was called with.
+    private var unsubscribeEmailDelays: [UInt32] = []
     /// The error `forwardDraft` throws, if set.
     private var forwardError: Error?
     /// The error `removeAccount` throws, if set.
@@ -451,6 +459,32 @@ final class FakeMailService: MailService, @unchecked Sendable {
     /// - Parameter error: The error, or `nil` to succeed again.
     func failRemoteSender(with error: Error?) {
         locked { remoteSenderError = error }
+    }
+
+    /// Give a message an unsubscribe offer.
+    ///
+    /// - Parameters:
+    ///   - offer: The offer, or `nil` for none.
+    ///   - id: The message.
+    func setUnsubscribeOffer(_ offer: UnsubscribeOffer?, for id: UInt64) {
+        locked { unsubscribeOffers[id] = offer }
+    }
+
+    /// Make `unsubscribeOneClick` and `unsubscribeEmail` throw.
+    ///
+    /// - Parameter error: The error, or `nil` to succeed again.
+    func failUnsubscribe(with error: Error?) {
+        locked { unsubscribeError = error }
+    }
+
+    /// The senders an unsubscribe request was sent to, A to Z.
+    var unsubscribeRequestedList: [String] {
+        locked { unsubscribeRequested.sorted() }
+    }
+
+    /// The undo-send delays `unsubscribeEmail` was called with.
+    var unsubscribeDelays: [UInt32] {
+        locked { unsubscribeEmailDelays }
     }
 
     /// Make `blockedSenders` and `setSenderBlocked` throw.
@@ -1626,6 +1660,69 @@ final class FakeMailService: MailService, @unchecked Sendable {
             }
             return try moveThread(mailboxId: mailboxId, threadId: threadId)
         }
+    }
+
+    /// See `MailService.unsubscribeOffer(messageId:)`.
+    ///
+    /// - Returns: The offer set with `setUnsubscribeOffer`, if any.
+    func unsubscribeOffer(messageId: UInt64) throws -> UnsubscribeOffer? {
+        record("unsubscribeOffer") { unsubscribeOffers[messageId] }
+    }
+
+    /// See `MailService.unsubscribeOneClick(messageId:)`: remembers the
+    /// offer's sender, or throws `unsubscribeError`.
+    func unsubscribeOneClick(messageId: UInt64) throws {
+        try recordThrowing("unsubscribeOneClick") {
+            if let unsubscribeError {
+                throw unsubscribeError
+            }
+            guard let offer = unsubscribeOffers[messageId] else {
+                throw RimuError.NotFound(message: "no offer")
+            }
+            unsubscribeRequested.insert(offer.sender.lowercased())
+        }
+    }
+
+    /// See `MailService.unsubscribeEmail(messageId:undoSeconds:)`: queues an
+    /// outbox entry to the offer's address and remembers the sender, or
+    /// throws `unsubscribeError`.
+    ///
+    /// - Returns: The new outbox id (900 and up).
+    func unsubscribeEmail(messageId: UInt64, undoSeconds: UInt32) throws -> Int64 {
+        try recordThrowing("unsubscribeEmail") {
+            if let unsubscribeError {
+                throw unsubscribeError
+            }
+            guard let offer = unsubscribeOffers[messageId], case .email(let address) = offer.method else {
+                throw RimuError.NotFound(message: "no email offer")
+            }
+            unsubscribeEmailDelays.append(undoSeconds)
+            let id: Int64 = 900 + Int64(unsubscribeEmailDelays.count)
+            let entry: OutboxEntry = OutboxEntry(
+                id: id, accountId: 1, fromAddress: offer.ownAddress, subject: "unsubscribe", recipients: [address],
+                status: .queued, error: nil, attempts: 0, queuedAt: 1_700_000_000, notBefore: 1_700_000_000, lastAttempt: nil)
+            outboxEntries.append((1, entry))
+            unsubscribeRequested.insert(offer.sender.lowercased())
+            return id
+        }
+    }
+
+    /// See `MailService.setUnsubscribeRequested(address:requested:)`.
+    func setUnsubscribeRequested(address: String, requested: Bool) throws {
+        record("setUnsubscribeRequested") {
+            if requested {
+                unsubscribeRequested.insert(address.lowercased())
+            } else {
+                unsubscribeRequested.remove(address.lowercased())
+            }
+        }
+    }
+
+    /// See `MailService.unsubscribeRequestedSenders()`.
+    ///
+    /// - Returns: The senders, A to Z.
+    func unsubscribeRequestedSenders() throws -> [String] {
+        record("unsubscribeRequestedSenders") { unsubscribeRequested.sorted() }
     }
 
     /// See `MailService.blockedSenders()`.

@@ -14,6 +14,7 @@ extension ReaderModel {
     /// - Parameter messageID: The message whose chevron was clicked.
     public func toggleTranslationMenu(for messageID: UInt64) {
         translationMenu = translationMenu == messageID ? nil : messageID
+        unsubscribePopover = nil
         trackersPopover = nil
         whyPopover = nil
     }
