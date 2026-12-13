@@ -31,6 +31,10 @@ public enum RowMenuItem: CaseIterable, Equatable, Hashable, Sendable {
     case spam
     /// Move from Spam to the Inbox.
     case notSpam
+    /// Open the Snooze menu where this menu was.
+    case snooze
+    /// Bring a snoozed conversation back to the Inbox.
+    case unsnooze
     /// Open the Move picker.
     case move
     /// Open the Label picker (Gmail).
@@ -64,6 +68,8 @@ public enum RowMenuItem: CaseIterable, Equatable, Hashable, Sendable {
         case .trash: return MailCommand.trash.title
         case .spam: return SpamAction.moveToSpam.title
         case .notSpam: return SpamAction.notSpam.title
+        case .snooze: return SnoozeAction.snooze.title
+        case .unsnooze: return SnoozeAction.unsnooze.title
         case .blockSender: return "Block Sender"
         case .unblockSender: return "Unblock Sender"
         case .move: return "Move…"
@@ -104,6 +110,7 @@ public enum RowMenuItem: CaseIterable, Equatable, Hashable, Sendable {
         case .archive: label = MailCommand.archive.shortcutLabel(in: preset)
         case .trash: label = MailCommand.trash.shortcutLabel(in: preset)
         case .spam, .notSpam: label = MailCommand.spam.shortcutLabel(in: preset)
+        case .snooze, .unsnooze: label = MailCommand.snooze.shortcutLabel(in: preset)
         case .move: label = MailCommand.move.shortcutLabel(in: preset)
         case .label: label = MailCommand.label.shortcutLabel(in: preset)
         case .print: return key
@@ -125,6 +132,7 @@ public enum RowMenuItem: CaseIterable, Equatable, Hashable, Sendable {
         case .archive: return "E"
         case .trash: return "#"
         case .spam, .notSpam: return "!"
+        case .snooze, .unsnooze: return "B"
         case .move: return "V"
         case .label: return "L"
         case .print: return "⌘ P"
@@ -217,13 +225,16 @@ public enum RowMenu {
     /// - Returns: The lines.
     public static func conversation(
         isRead: Bool, isStarred: Bool, usesLabels: Bool, spam: SpamAction = .moveToSpam, spamEnabled: Bool = true,
-        sender: SenderBlockItem? = nil
+        snooze: SnoozeAction = .snooze, snoozeEnabled: Bool = true, sender: SenderBlockItem? = nil
     ) -> [RowMenuEntry] {
         /// An enabled line.
         func on(_ item: RowMenuItem) -> RowMenuEntry {
             .item(item, enabled: true)
         }
-        var file: [RowMenuEntry] = [on(.archive), on(.trash), .item(spamItem(spam), enabled: spamEnabled), on(.move)]
+        var file: [RowMenuEntry] = [
+            on(.archive), on(.trash), .item(spamItem(spam), enabled: spamEnabled),
+            .item(snoozeItem(snooze), enabled: snoozeEnabled), on(.move),
+        ]
         if usesLabels {
             file.append(on(.label))
         }
@@ -256,6 +267,17 @@ public enum RowMenu {
         }
     }
 
+    /// The menu item of a snooze action.
+    ///
+    /// - Parameter action: What the command does to the rows.
+    /// - Returns: "Snooze" or "Unsnooze".
+    private static func snoozeItem(_ action: SnoozeAction) -> RowMenuItem {
+        switch action {
+        case .snooze: return .snooze
+        case .unsnooze: return .unsnooze
+        }
+    }
+
     /// The lines for several selected conversations: state and file, by the
     /// Bulk actions' rules (Move… and Label… need one account).
     ///
@@ -266,10 +288,12 @@ public enum RowMenu {
     ///   - spamEnabled: Whether that can be done for all of them.
     /// - Returns: The lines.
     public static func selection(
-        _ state: BulkActionsState, showsLabel: Bool, spam: SpamAction = .moveToSpam, spamEnabled: Bool = true
+        _ state: BulkActionsState, showsLabel: Bool, spam: SpamAction = .moveToSpam, spamEnabled: Bool = true,
+        snooze: SnoozeAction = .snooze, snoozeEnabled: Bool = true
     ) -> [RowMenuEntry] {
         var file: [RowMenuEntry] = [
             .item(.archive, enabled: true), .item(.trash, enabled: true), .item(spamItem(spam), enabled: spamEnabled),
+            .item(snoozeItem(snooze), enabled: snoozeEnabled),
             .item(.move, enabled: state.moveEnabled),
         ]
         if showsLabel {
@@ -298,7 +322,7 @@ public enum RowMenu {
         switch phase {
         case .sending:
             return false
-        case .queued, .waiting, .failed:
+        case .queued, .scheduled, .waiting, .failed:
             return true
         }
     }

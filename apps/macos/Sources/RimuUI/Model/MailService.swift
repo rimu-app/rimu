@@ -147,6 +147,62 @@ public protocol MailService: AnyObject, Sendable, RulesService, SavedSearchServi
     /// - Throws: `RimuError` on failure; nothing changed then.
     func setSenderBlocked(address: String, blocked: Bool) throws
 
+    /// Hide a conversation from the Inbox until a time (local to this Mac).
+    ///
+    /// - Parameters:
+    ///   - threadId: The conversation.
+    ///   - until: When it returns (Unix seconds).
+    /// - Throws: `RimuError` when the conversation is in no Inbox, or on failure.
+    func snoozeThread(threadId: Int64, until: Int64) throws
+
+    /// Bring a snoozed conversation back at once, without the "Returned" mark.
+    ///
+    /// - Parameter threadId: The conversation.
+    /// - Returns: The time it was snoozed until, or `nil` when it was not snoozed.
+    /// - Throws: `RimuError` on failure.
+    func unsnoozeThread(threadId: Int64) throws -> Int64?
+
+    /// Bring back every snoozed conversation whose time has come.
+    ///
+    /// - Returns: One row per returned conversation.
+    /// - Throws: `RimuError` on failure.
+    func returnDueSnoozes() throws -> [MessageRow]
+
+    /// When the next snoozed conversation returns.
+    ///
+    /// - Returns: The earliest time (Unix seconds), or `nil` when nothing is snoozed.
+    /// - Throws: `RimuError` on failure.
+    func nextSnoozeDue() throws -> Int64?
+
+    /// Take the "Returned" mark off a conversation (it was opened).
+    ///
+    /// - Parameter threadId: The conversation.
+    /// - Throws: `RimuError` on failure.
+    func clearReturned(threadId: Int64) throws
+
+    /// Queue a message to be sent at a chosen time ("Send Later").
+    ///
+    /// - Parameters:
+    ///   - draft: The message.
+    ///   - savedDraftId: The saved draft it replaces, if any.
+    ///   - sendAt: When to send it (Unix seconds).
+    /// - Returns: The outbox id.
+    /// - Throws: `RimuError` on failure.
+    func sendScheduled(draft: DraftInfo, savedDraftId: Int64?, sendAt: Int64) throws -> Int64
+
+    /// Make a scheduled message due now ("Send Now").
+    ///
+    /// - Parameter outboxId: The outbox entry.
+    /// - Returns: Whether it was still waiting.
+    /// - Throws: `RimuError` on failure.
+    func sendNow(outboxId: Int64) throws -> Bool
+
+    /// When the next waiting message is due.
+    ///
+    /// - Returns: The earliest future time (Unix seconds), or `nil` when none waits for a time.
+    /// - Throws: `RimuError` on failure.
+    func nextOutgoingDue() throws -> Int64?
+
     /// What a message offers for leaving its mailing list.
     ///
     /// - Parameter messageId: The message.

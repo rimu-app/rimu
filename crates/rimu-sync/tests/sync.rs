@@ -2313,3 +2313,28 @@ async fn an_older_unfinished_first_download_whose_check_is_refused_is_left_for_t
     let flushed = flush(&core, account, addr).await;
     assert_eq!((flushed.applied, flushed.rejected), (1, 0), "{flushed:?}");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn new_mail_in_a_snoozed_conversation_ends_the_snooze_and_a_quiet_sync_keeps_it() {
+    let state = server_state();
+    let addr = fake_imap::start(state.clone(), PASSWORD).await;
+    let (_dir, core, account) = core();
+    sync(&core, account, addr).await;
+    let inbox = core.store().mailboxes_with_role(MailboxRole::Inbox).unwrap()[0];
+    let rows = core.store().list_conversations(rimu_store::Scope::Mailbox(inbox), 0, 10).unwrap();
+    let invoice = rows.iter().find(|row| row.newest.subject == "Invoice for November").unwrap().newest.thread;
+    core.snooze_thread(invoice, i64::MAX).unwrap();
+
+    // A sync that brings nothing new leaves the snooze alone.
+    sync(&core, account, addr).await;
+    assert_eq!(core.store().snooze_state(invoice).unwrap(), (Some(i64::MAX), None));
+
+    let reply =
+        b"Message-ID: <reply@x>\r\nIn-Reply-To: <1@x>\r\nReferences: <1@x>\r\nFrom: Anna <anna@example.com>\r\n\
+                  Subject: Re: Invoice for November\r\nDate: Tue, 17 Nov 2026 10:00:00 +0000\r\n\r\nPaid?\r\n";
+    state.lock().unwrap().get_mut("INBOX").unwrap().messages.insert(3, message("", reply.to_vec()));
+    sync(&core, account, addr).await;
+    assert_eq!(core.store().snooze_state(invoice).unwrap(), (None, None), "new mail ends the snooze");
+    let rows = core.store().list_conversations(rimu_store::Scope::Mailbox(inbox), 0, 10).unwrap();
+    assert_eq!(rows[0].newest.thread, invoice, "back in the Inbox with its new mail on top");
+}

@@ -170,7 +170,8 @@ pub(crate) fn original_message_id(raw: &[u8]) -> Option<String> {
 /// Message-ID the server filed it under. The id is stored on the message
 /// and made a reference of the thread, so answers naming it join the
 /// conversation; a thread already known by that id (the copy delivered to
-/// oneself arrived first) is merged into the older of the two. Returns the
+/// oneself arrived first) is merged into the older of the two, taking a
+/// snooze of the merged thread along. Returns the
 /// thread the message is in afterwards.
 pub(crate) fn rename_adopted(
     tx: &Transaction<'_>,
@@ -192,6 +193,7 @@ pub(crate) fn rename_adopted(
             let (kept, gone) = (other.min(thread.0), other.max(thread.0));
             tx.execute("UPDATE message SET thread_id = ?1 WHERE thread_id = ?2", params![kept, gone])?;
             tx.execute("UPDATE thread_ref SET thread_id = ?1 WHERE thread_id = ?2", params![kept, gone])?;
+            crate::snooze::follow_thread_merge(tx, kept, gone)?;
             tx.execute("DELETE FROM thread WHERE id = ?1", [gone])?;
             kept
         }

@@ -127,6 +127,36 @@ public final class NewMailNotifier {
         return notifications
     }
 
+    /// Notify conversations that came back from Snoozed, in the style of
+    /// new mail: whatever their age or read state, for accounts that
+    /// notify, when the system allows it.
+    ///
+    /// - Parameters:
+    ///   - rows: The returned conversations (their newest message).
+    ///   - account: Finds the account and Inbox of a row's mailbox.
+    /// - Returns: The notifications posted.
+    @discardableResult
+    public func returned(
+        _ rows: [MessageRow], account: @MainActor (Int64) -> (account: AccountInfo, inboxID: Int64)?
+    ) async -> [MailNotification] {
+        var posted: [MailNotification] = []
+        for row in rows {
+            guard let mailbox = row.mailboxId, let owner = account(mailbox), settings.notifies(owner.account.id) else {
+                continue
+            }
+            guard await isAuthorized() else {
+                return posted
+            }
+            let notifications: [MailNotification] = Self.notifications(
+                for: [row], account: owner.account, inboxID: owner.inboxID, showsPreview: settings.showsPreview)
+            for notification in notifications {
+                await poster.post(notification)
+            }
+            posted += notifications
+        }
+        return posted
+    }
+
     /// Consider everything stored so far as seen: move the account's mark to
     /// `latestMessageId()` (after a first or large sync, so the import never
     /// notifies, and when an account without a mark turns notifications on).

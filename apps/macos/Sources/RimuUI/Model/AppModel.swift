@@ -138,6 +138,13 @@ public final class AppModel {
     public internal(set) var sortMenu: SortMenuState?
     /// The message list's right-click menu, while it is open.
     public internal(set) var rowMenu: RowMenuState?
+    /// The open Snooze menu, if any (see `AppModel+Snooze`).
+    public internal(set) var snoozePicker: SnoozePickerState?
+    /// The frame (global) of the reading pane's Snooze button, as last laid out (kept when the
+    /// bar is rebuilt for another conversation, whose bar reports the same place).
+    @ObservationIgnored public var snoozeButtonFrame: CGRect?
+    /// Waits for the next time a snoozed conversation returns or a scheduled message is due.
+    @ObservationIgnored let dueTimer: DueTimer = DueTimer()
     /// Reads the field editor's caret while the search field is edited (set by the view).
     @ObservationIgnored public var searchCaretReader: (@MainActor () -> Int?)?
     /// People suggested for the `from:`/`to:`/`cc:` value being typed.
@@ -372,6 +379,8 @@ public final class AppModel {
         spotlight.schedule()
         // Queued mail and actions go out at once, even while a long first download runs.
         deliverAll()
+        // Conversations whose snooze ended while Rimu was closed return now.
+        await armDueTimer()
         sync.startSchedule(every: Self.syncInterval) { [weak self] in
             self?.deliverForSyncingAccounts()
             await self?.outbox.refresh()
@@ -401,6 +410,9 @@ public final class AppModel {
     /// its inbox again), waiting mail of accounts mid-round goes out, and a
     /// round starts for every idle account.
     public func receiveMail() async {
+        // A time that passed while the Mac slept is due now.
+        deliverAll()
+        await armDueTimer()
         await push.checkNow()
         deliverForSyncingAccounts()
         await syncNow()
@@ -578,6 +590,8 @@ public final class AppModel {
             )
         case .spam:
             await performSpam()
+        case .snooze:
+            await performSnooze()
         case .toggleStar:
             guard let row = actionRow else { return }
             let starred: Bool = !row.isStarred
@@ -678,7 +692,7 @@ public final class AppModel {
             .nextInThread, .previousInThread, .lastInThread, .firstInThread, .openCommandPalette, .addAccount,
             .openInNewTab, .openInNewWindow, .closeTab, .openConversation, .goToInbox, .showActivity, .toggleSelection,
             .extendSelectionDown, .extendSelectionUp, .selectAll, .move, .label, .print, .printConversation,
-            .saveSearch:
+            .saveSearch, .snooze:
             return false
         }
     }
@@ -707,6 +721,8 @@ public final class AppModel {
             return row.mailboxId == nil ? Self.noMailboxForActions : nil
         case .spam:
             return spamUnavailableReason
+        case .snooze:
+            return snoozeUnavailableReason
         case .next, .previous:
             if tabs.active != nil {
                 return Self.notInMailTab
@@ -814,6 +830,7 @@ public final class AppModel {
         if markRead {
             await markExpandedRead(expanded)
         }
+        await clearReturned(row)
         await list.loadMoreIfNeeded(near: id)
     }
 
@@ -1098,6 +1115,12 @@ public final class AppModel {
             await restoreSavedSearch(removed)
         case .unsubscribeEmail(let outboxID, let sender):
             await undoUnsubscribeEmail(outboxID: outboxID, sender: sender)
+        case .snooze(let threadIDs):
+            await undoSnooze(threadIDs: threadIDs)
+        case .unsnooze(let records):
+            await undoUnsnooze(records)
+        case .scheduledSend(let outboxID):
+            await undoScheduledSend(outboxID: outboxID)
         case .done:
             // Nothing to take back: the bar only said that something was done.
             break

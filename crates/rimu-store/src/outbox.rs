@@ -91,6 +91,11 @@ pub struct OutboxItem {
     pub last_attempt: Option<i64>,
     /// The start of its text, shown in its thread and conversation row while it waits.
     pub preview: String,
+    /// Whether it waits for a time the user chose ("Send Later") rather than
+    /// out its undo-send delay. Cleared when it is claimed for sending, made
+    /// due with [`Store::send_outgoing_now`] or retried, so a message that
+    /// failed or is due reads as any other.
+    pub scheduled: bool,
 }
 
 /// A message to put in the outbox.
@@ -115,7 +120,7 @@ pub struct NewOutgoing<'a> {
 
 /// Columns selected for an [`OutboxItem`], in the order [`item_from_row`] reads them.
 const ITEM_COLUMNS: &str = "id, account_id, mail_from, rcpt_to, subject, state, attempts, last_error, queued_at, \
-     not_before, last_attempt, preview";
+     not_before, last_attempt, preview, scheduled";
 
 impl Store {
     /// Queue a message for sending.
@@ -145,6 +150,42 @@ impl Store {
         now: i64,
         delay: i64,
     ) -> Result<OutboxId> {
+        self.enqueue(message, draft, now, now + delay, false)
+    }
+
+    /// Queue a message to be sent at a time the user chose ("Send Later")
+    /// and delete the saved draft it was written in, in one transaction.
+    ///
+    /// Inputs: the message with its envelope, the saved draft (or `None`),
+    /// the current time and the time to send it, Unix seconds. A time in the
+    /// past makes it due at once. The entry is marked scheduled. Otherwise
+    /// as [`Store::enqueue_outgoing_replacing`]. Returns the outbox id, or
+    /// [`StoreError::NotFound`] when there are no recipients.
+    pub fn enqueue_outgoing_scheduled(
+        &self,
+        message: &NewOutgoing<'_>,
+        draft: Option<DraftId>,
+        now: i64,
+        send_at: i64,
+    ) -> Result<OutboxId> {
+        self.enqueue(message, draft, now, send_at, true)
+    }
+
+    /// The body of [`Store::enqueue_outgoing_replacing`] and
+    /// [`Store::enqueue_outgoing_scheduled`].
+    ///
+    /// Inputs: the message, the saved draft to delete (or `None`), the
+    /// current time, the time before which it is not sent, Unix seconds, and
+    /// whether that time is the user's choice. Returns the outbox id, or
+    /// [`StoreError::NotFound`] when there are no recipients.
+    fn enqueue(
+        &self,
+        message: &NewOutgoing<'_>,
+        draft: Option<DraftId>,
+        now: i64,
+        not_before: i64,
+        scheduled: bool,
+    ) -> Result<OutboxId> {
         let NewOutgoing { account, raw, mail_from, rcpt_to, subject, thread_anchor, preview } = *message;
         if rcpt_to.is_empty() {
             return Err(StoreError::NotFound("recipient"));
@@ -154,18 +195,19 @@ impl Store {
             self.blobs.put_hashed(&hash, raw)?;
             tx.execute(
                 "INSERT INTO outbox (account_id, content_hash, mail_from, rcpt_to, subject, not_before, queued_at,
-                                     thread_anchor, preview)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                                     thread_anchor, preview, scheduled, date_on_send)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?10)",
                 params![
                     account.0,
                     &hash.0[..],
                     mail_from,
                     rcpt_to.join("\n"),
                     subject,
-                    now + delay,
+                    not_before,
                     now,
                     thread_anchor,
-                    preview
+                    preview,
+                    scheduled
                 ],
             )?;
             let id = OutboxId(tx.last_insert_rowid());
@@ -280,14 +322,49 @@ impl Store {
     /// Put a queued or failed message at the front of the line: it becomes
     /// due at once and a permanent failure is cleared for another attempt.
     ///
-    /// Input: the outbox id. Returns false when the message is no longer
-    /// waiting (being sent, already sent or cancelled).
+    /// Input: the outbox id. A scheduled message is no longer scheduled.
+    /// Returns false when the message is no longer waiting (being sent,
+    /// already sent or cancelled).
     pub fn retry_outgoing(&self, id: OutboxId) -> Result<bool> {
         self.write(|tx| {
             Ok(tx.execute(
-                "UPDATE outbox SET state = 'queued', not_before = 0 WHERE id = ?1 AND state IN ('queued', 'failed')",
+                "UPDATE outbox SET state = 'queued', not_before = 0, scheduled = 0
+                 WHERE id = ?1 AND state IN ('queued', 'failed')",
                 [id.0],
             )? > 0)
+        })
+    }
+
+    /// Send a queued message at the next delivery instead of at its time
+    /// ("Send now" on a scheduled message, or on one inside its undo-send
+    /// delay): it becomes due at once and is no longer scheduled.
+    ///
+    /// Input: the outbox id. A failed message is left alone (that is
+    /// [`Store::retry_outgoing`]). Returns true when the message was queued
+    /// and is now due, false when it is not queued (being sent, sent,
+    /// failed or gone).
+    pub fn send_outgoing_now(&self, id: OutboxId) -> Result<bool> {
+        self.write(|tx| {
+            Ok(tx.execute(
+                "UPDATE outbox SET not_before = 0, scheduled = 0 WHERE id = ?1 AND state = 'queued'",
+                [id.0],
+            )? > 0)
+        })
+    }
+
+    /// The next time a queued message falls due, across accounts.
+    ///
+    /// Input: the current time, Unix seconds. Returns the earliest
+    /// `not_before` after `now` among queued messages (scheduled ones and
+    /// those inside their undo-send delay), or `None` when nothing waits for
+    /// a time. The app sets its delivery timer by it.
+    pub fn next_outgoing_due(&self, now: i64) -> Result<Option<i64>> {
+        self.read(|conn| {
+            Ok(conn.query_row(
+                "SELECT min(not_before) FROM outbox WHERE state = 'queued' AND not_before > ?1",
+                [now],
+                |row| row.get(0),
+            )?)
         })
     }
 
@@ -310,9 +387,14 @@ impl Store {
     /// Input: the outbox id. Returns true when this call moved it from
     /// queued to sending; false when it is not queued (cancelled, taken back
     /// as a draft, or claimed by another pass), and then it must not be sent.
+    /// A scheduled message's time has come by then: the claim clears the
+    /// mark, so a message that fails or is queued again reads as any other.
     pub fn claim_outgoing(&self, id: OutboxId) -> Result<bool> {
         self.write(|tx| {
-            Ok(tx.execute("UPDATE outbox SET state = 'sending' WHERE id = ?1 AND state = 'queued'", [id.0])? > 0)
+            Ok(tx.execute(
+                "UPDATE outbox SET state = 'sending', scheduled = 0 WHERE id = ?1 AND state = 'queued'",
+                [id.0],
+            )? > 0)
         })
     }
 
@@ -352,6 +434,53 @@ impl Store {
                 .ok_or(StoreError::NotFound("outbox entry"))
         })?;
         self.blobs.get(&ContentHash::from_slice(&hash)?)
+    }
+
+    /// Whether a queued message's `Date` header is set again when it is
+    /// handed to the server (one queued with "Send Later").
+    ///
+    /// Input: the outbox id. Returns false for an ordinary message and for
+    /// an unknown id.
+    pub fn outgoing_dated_on_send(&self, id: OutboxId) -> Result<bool> {
+        self.read(|conn| {
+            Ok(conn
+                .query_row("SELECT date_on_send FROM outbox WHERE id = ?1", [id.0], |row| row.get(0))
+                .optional()?
+                .unwrap_or(false))
+        })
+    }
+
+    /// Replace the raw bytes of a message claimed with
+    /// [`Store::claim_outgoing`] (its `Date` set for the moment it goes
+    /// out), so that the copy filed in Sent is the message that was sent.
+    ///
+    /// Inputs: the outbox id and the new bytes. The old file goes unless
+    /// something else uses it. Returns false, changing nothing, when the
+    /// message is not being sent.
+    pub fn replace_outgoing_raw(&self, id: OutboxId, raw: &[u8]) -> Result<bool> {
+        let hash = self.blobs.put(raw)?;
+        let old: Option<Vec<u8>> = self.write(|tx| {
+            self.blobs.put_hashed(&hash, raw)?;
+            let old: Option<Vec<u8>> = tx
+                .query_row("SELECT content_hash FROM outbox WHERE id = ?1 AND state = 'sending'", [id.0], |row| row.get(0))
+                .optional()?;
+            if old.is_some() {
+                tx.execute("UPDATE outbox SET content_hash = ?2 WHERE id = ?1", params![id.0, &hash.0[..]])?;
+            }
+            Ok(old)
+        })?;
+        match old {
+            Some(old) => {
+                if old[..] != hash.0[..] {
+                    self.discard_stored_hash(&old);
+                }
+                Ok(true)
+            }
+            None => {
+                self.discard_blob_if_unused(&hash);
+                Ok(false)
+            }
+        }
     }
 
     /// Record that the SMTP server accepted a message claimed with
@@ -548,6 +677,7 @@ fn item_from_row(row: &Row<'_>) -> rusqlite::Result<Result<OutboxItem>> {
         not_before: row.get(9)?,
         last_attempt: row.get(10)?,
         preview: row.get(11)?,
+        scheduled: row.get(12)?,
     }))
 }
 

@@ -164,7 +164,7 @@ where
         if !blocking(|| core.store().claim_outgoing(item.id))? {
             continue;
         }
-        let raw = match blocking(|| core.store().outgoing_raw(item.id)) {
+        let mut raw = match blocking(|| core.store().outgoing_raw(item.id)) {
             Ok(raw) => raw,
             Err(e) => match read_failure(&e) {
                 ReadFailure::Gone => continue,
@@ -184,6 +184,15 @@ where
                 }
             },
         };
+        // A message queued with "Send Later" was built when it was queued:
+        // it is dated now, when it really goes, and stored so, so that the
+        // copy in Sent is the message that went out. If that cannot be
+        // stored it goes as it was built, the two still agreeing.
+        match blocking(|| core.date_for_sending(item.id, &raw, now)) {
+            Ok(Some(dated)) => raw = dated,
+            Ok(None) => {}
+            Err(e) => tracing::warn!(outbox = item.id.0, error = %e, "could not date a scheduled message"),
+        }
         match attempt(client, &item, &raw).await {
             Attempt::Sent => {
                 // The conversation shows it as delivered at once; a failure here only delays that until sync.

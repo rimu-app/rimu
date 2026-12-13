@@ -98,11 +98,12 @@ struct SidebarView: View {
     /// The smart mailboxes, unified across accounts; no header.
     private var mailboxes: some View {
         VStack(spacing: 1) {
-            ForEach(model.sidebar.smart, id: \.kind) { smart in
+            // "Snoozed" shows only while something is snoozed, with how many (Figma 496:60188).
+            ForEach(model.sidebar.smart.filter { $0.kind != .snoozed || $0.total > 0 }, id: \.kind) { smart in
                 let selection: SidebarSelection = .smart(smart.kind)
                 SidebarItem(
                     title: SmartMailboxText.title(of: smart.kind),
-                    count: smart.unread,
+                    count: smart.kind == .snoozed ? smart.total : smart.unread,
                     isSelected: model.sidebar.selection == selection,
                     action: { choose(selection) },
                     leading: { IconView(SmartMailboxText.icon(of: smart.kind)) }

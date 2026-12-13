@@ -179,13 +179,13 @@ final class SpamTests: XCTestCase {
             items(outside),
             [
                 .reply, .replyAll, .forward, nil, .openInNewTab, .openInWindow, nil, .markUnread, .star, nil, .archive, .trash,
-                .spam, .move, nil, .print, nil, .blockSender,
+                .spam, .snooze, .move, nil, .print, nil, .blockSender,
             ])
         XCTAssertEqual(disabled(outside), [])
 
         let inside: [RowMenuEntry] = RowMenu.conversation(
             isRead: true, isStarred: false, usesLabels: true, spam: .notSpam, spamEnabled: true, sender: .unblock)
-        XCTAssertEqual(Array(items(inside)[10...]), [.archive, .trash, .notSpam, .move, .label, nil, .print, nil, .unblockSender])
+        XCTAssertEqual(Array(items(inside)[10...]), [.archive, .trash, .notSpam, .snooze, .move, .label, nil, .print, nil, .unblockSender])
 
         let own: [RowMenuEntry] = RowMenu.conversation(isRead: true, isStarred: false, usesLabels: false, sender: nil)
         XCTAssertEqual(items(own).last, .print, "no sender line for the user's own mail")
@@ -197,7 +197,7 @@ final class SpamTests: XCTestCase {
         let rows: [MessageRow] = [FakeMailService.row(id: 1, read: false), FakeMailService.row(id: 2, read: true)]
         let several: [RowMenuEntry] = RowMenu.selection(
             BulkActionsState(rows: rows, accountCount: 1), showsLabel: true, spam: .moveToSpam, spamEnabled: true)
-        XCTAssertEqual(items(several), [.markRead, .star, nil, .archive, .trash, .spam, .move, .label])
+        XCTAssertEqual(items(several), [.markRead, .star, nil, .archive, .trash, .spam, .snooze, .move, .label])
         XCTAssertFalse(items(several).contains(.blockSender), "no sender line for several conversations")
 
         XCTAssertEqual(RowMenuItem.spam.title, "Move to Spam")

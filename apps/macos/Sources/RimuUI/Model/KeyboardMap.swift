@@ -22,6 +22,7 @@ public enum KeyboardMap {
         case "e": return .archive
         case "#": return .trash
         case "!": return .spam
+        case "b": return .snooze
         case "s": return .toggleStar
         case "U": return .markUnread
         case "I": return .markRead

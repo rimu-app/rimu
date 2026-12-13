@@ -163,7 +163,10 @@ adds its name to the lists in `legacy.rs`, `db.rs`, `drafts.rs`,
   and puts a placeholder in the label's mailbox; `remove_label` acts on the
   copy in the label's mailbox and drops only that copy. Each is undone by the
   other once sent.
-- `outbox`: mail waiting to be sent, with its undo-send delay. The raw
+- `snooze` (migration 0031): the conversations snoozed on this device and
+  those back from a snooze; see "Snooze".
+- `outbox`: mail waiting to be sent, with its undo-send delay or a time the
+  user chose (`scheduled`, migration 0032; see "Scheduled send"). The raw
   message sits in the same content-addressed files. States: queued, sending
   (claimed by a send pass, see "Sending"), sent (awaiting its copy in Sent),
   failed (refused by the server, or possibly delivered, kept for the user to
@@ -331,6 +334,9 @@ roles or flags without a counter still falls back to scanning the copies.
 `INSERT OR REPLACE` fires its delete trigger. A mailbox's copies are removed
 by a trigger before the mailbox row goes, while its role can still be read;
 a changed role re-derives the kinds of the messages in that mailbox.
+
+The counts of Inbox mail leave out snoozed conversations: their copies are
+subtracted when the counters are read, not by the triggers (see "Snooze").
 
 `Store::recount_counts` works everything out again from the copies and
 repairs only the rows that differ. The app runs it once at launch on a
@@ -556,7 +562,8 @@ books and hands out work; the app moves messages into the system's index.
   `References` / `In-Reply-To` (own code).
 - Sending goes through the outbox with an undo delay chosen by the caller
   (`send(draft, savedDraftId, undoSeconds)` across the bridge; the app's
-  "Undo send" setting, 0 for none), then SMTP (always
+  "Undo send" setting, 0 for none) or at a time the user chose
+  (`send_scheduled`, see "Scheduled send"), then SMTP (always
   encrypted: implicit TLS on 465, mandatory STARTTLS otherwise), then an
   append to Sent unless the server does that itself (Gmail, and Microsoft's
   `smtp-mail.outlook.com` and `smtp.office365.com`). The append, at
@@ -793,6 +800,124 @@ provider's `Authentication-Results` verdict about the sender instead
 (DMARC passed, or an aligned DKIM pass for Yandex), which says the
 message comes from the `From` domain but not which header fields the
 signature covered.
+
+### Snooze
+
+Snoozing takes a conversation out of the Inbox until a time the user
+chose, then puts it back at the top of the Inbox with a marker. It is
+local to this Mac: nothing moves or changes on the server, and another
+mail program keeps showing the mail in its Inbox.
+
+- `snooze` (migration 31, `rimu-store/src/snooze.rs`): one row per
+  conversation, keyed by `thread_id` (`ON DELETE CASCADE` from `thread`),
+  with `until` (Unix seconds) and `returned_at`. `returned_at` NULL means
+  snoozed; set, it means the conversation came back and keeps its marker.
+  The row is deleted when the conversation becomes ordinary again.
+- Only a conversation with a copy of a message in a mailbox with the Inbox
+  role can be snoozed (`Core::snooze_thread`, `CoreError::NotInInbox`,
+  `Invalid` across the bridge). Snoozing a snoozed or returned
+  conversation sets the new time.
+- Hiding works on copies: while a conversation is snoozed, the copies of
+  its messages in Inbox mailboxes are invisible to Inbox lists and counts
+  (`NOT_SNOOZED_INBOX_COPY`), so it leaves "All inboxes", each account's
+  Inbox, the message list of All inboxes (`list_roles`) and a mailbox
+  selection that includes an Inbox. Its other copies are listed as before:
+  Archive and All Mail, labels, Starred, search, the Spotlight feed.
+- Counts: the sidebar counters (see "Sidebar counts") stay as the
+  triggers keep them, and the hidden copies are subtracted when they are
+  read: for an Inbox mailbox the snoozed copies in it
+  (`snoozed_in_mailbox`), for All inboxes the `smart_member` rows of the
+  Inbox kind whose message is in a snoozed conversation
+  (`snoozed_in_kind`). The subtraction starts from the few snoozed
+  conversations, so it costs little, and it is right after every change
+  (new mail, moves, flags, deletions, snoozing itself) without a trigger
+  knowing about snoozes; `recount_counts` is unchanged. A role set
+  without a counter is counted from the copies with the same condition.
+- The Snoozed smart mailbox (`SmartMailbox::Snoozed`, after Starred):
+  `Scope::Snoozed` lists the Inbox copies of snoozed conversations,
+  soonest back first; it counts conversations (`snoozed_counts`: total,
+  and those with an unread Inbox copy), not messages.
+- Coming back: `return_due_snoozes(now)` marks every snooze with
+  `until <= now` as returned at `now` and returns those conversations as
+  Inbox rows (newest Inbox message and its mailbox) for a notification.
+  The app calls it on a timer set from `next_snooze_due` and at launch,
+  which brings back at once whatever fell due while it was closed. A
+  conversation that has no Inbox copy left by then (archived by another
+  mail program) does not come back and its row is deleted. In lists that
+  show Inbox mail, conversations with the marker sort first, latest back
+  first, then everything by the usual date order; the marker is computed
+  only for a conversation listed through an Inbox copy, so Starred and
+  Archive keep their order. `clear_returned` deletes the marker when the
+  user opens the conversation.
+- New mail: when a message becomes pending for the rules (new mail reaching
+  the Inbox through sync, `note_arrival`; on Gmail also when its Inbox copy
+  follows the All Mail one), the snooze or marker of its conversation is
+  deleted in the same transaction, so the conversation is ordinary new mail
+  again and is notified about as such. Mail stored as already there
+  (`Arrival::Existing`), the user's own sent copy and drafts do not count.
+- Moves: `enqueue_move` deletes the row of the moved message's
+  conversation in the same transaction, so archiving, Move to Trash, Move
+  to Spam and the Move picker end a snooze. Undoing the move does not
+  snooze it again.
+- Unsnooze (`unsnooze_thread`) deletes a snooze and returns its `until`,
+  for the app's undo (which snoozes again with it).
+- Thread ids never change in place and are never reused (`AUTOINCREMENT`).
+  Two threads are merged in `assign_thread` (a message naming both) and in
+  `rename_adopted` (Outlook's server id); there `follow_thread_merge`
+  hands the snooze of the thread that goes to the one that stays, unless
+  that one has its own. A purged thread takes its row with it.
+- Across the bridge: `snooze_thread`, `unsnooze_thread`,
+  `return_due_snoozes`, `next_snooze_due`, `clear_returned`
+  (`rimu-ffi/src/snooze.rs`), and on every conversation row
+  `MessageRow.snoozed_until` (while snoozed, in any conversation list) and
+  `MessageRow.returned_at` (while the marker is on, in lists of Inbox
+  mail). Message lists and search results leave both `None`.
+
+### Scheduled send
+
+"Send Later" is the outbox with a time the user chose instead of the
+undo-send delay: `not_before` is that time, and `outbox.scheduled`
+(migration 32) tells it apart from a message that only waits out its undo
+delay.
+
+- `Core::send_at(draft, saved, send_at, now)` builds and queues the
+  message as `send` does (same validation, threading, deletion of the
+  saved draft in the same transaction, copy in Sent) through
+  `enqueue_outgoing_scheduled`. The message is dated with its send time,
+  or with now when that time is already past (then it is simply due). Its
+  conversation row and thread show it while it waits, as any queued reply.
+- Delivery is unchanged: `due_outgoing` takes queued messages whose
+  `not_before` has passed, so a scheduled message is not sent before its
+  time, and one whose time passed while the app was closed goes at the
+  next delivery pass.
+- "Send now" (`send_outgoing_now`, `Core::send_now`) makes a queued message
+  due at once (`not_before = 0`) and clears `scheduled`; it leaves a failed
+  message alone (that is Retry). Edit (`outgoing_to_draft`) and Cancel act
+  on a scheduled message as on any queued one.
+- `scheduled` is cleared when the message is claimed for sending, made due
+  by Send now, or retried: from then on it is an ordinary outgoing message,
+  so a failure, a retry after a 4xx and a parked "may have been delivered"
+  read as for any other.
+- The `Date` header of a scheduled message is the time it is handed to
+  the server, never the time it was scheduled for or written. Messages
+  are built when they are queued, so the bytes of one queued with "Send
+  Later" (`outbox.date_on_send`, set with `scheduled` and never cleared)
+  are given a new `Date` right after the delivery pass claims them
+  (`Core::date_for_sending`, `rimu_mime::redate`: only that header
+  changes) and stored in place of the old ones
+  (`replace_outgoing_raw`), before SMTP. This covers a send at its time,
+  an early one with Send now, a late one after the app was closed, and a
+  retry, which is dated again. The local Sent row and the copy uploaded
+  to Sent are made from the stored bytes, so they show the same date. If
+  the new bytes cannot be stored the message goes as it was built. An
+  ordinary message is not touched: it keeps the date it was written,
+  which is before its undo-send delay.
+- `next_outgoing_due(now)`: the earliest `not_before` after `now` among
+  queued messages of all accounts (scheduled or inside the undo delay),
+  for the app's delivery timer.
+- Across the bridge (`rimu-ffi/src/scheduled_send.rs`): `send_scheduled`,
+  `send_now`, `next_outgoing_due`, and `OutboxEntry.scheduled`, which also
+  reaches a conversation's waiting rows (`thread_outgoing`).
 
 ## Signatures
 

@@ -7,6 +7,8 @@ public enum OutboxPhase: Equatable, Sendable {
     case sending
     /// Waiting for its first attempt (also inside the undo-send delay).
     case queued
+    /// Held until a time the user chose ("Send Later"), Unix seconds.
+    case scheduled(until: Int64)
     /// Offline: it goes out when the connection returns.
     case waiting(attempts: UInt32)
     /// The last attempt failed: refused for good, or failed and waiting for a retry.
@@ -33,12 +35,16 @@ public enum SendStatusKind: Equatable, Sendable {
     case offline
     /// bg/window, icon/clock, text/secondary text ("Queued" or "Sending…").
     case pending
+    /// Held until a chosen time: a clock, neutral.
+    case scheduled
 }
 
 /// A text link of the strip.
 public enum SendStatusLink: Equatable, Sendable {
     /// Try again now.
     case retry
+    /// Send a scheduled message at once.
+    case sendNow
     /// Take it back into compose.
     case edit
     /// Take it back to Drafts.
@@ -49,6 +55,8 @@ public enum SendStatusLink: Equatable, Sendable {
         switch self {
         case .retry:
             return "Retry"
+        case .sendNow:
+            return "Send Now"
         case .edit:
             return "Edit"
         case .cancel:
@@ -101,6 +109,10 @@ public enum OutboxPresentation {
         case .sending:
             return .sending
         case .queued, .sent:
+            // A message the user scheduled says when it goes, whatever the connection.
+            if entry.scheduled && entry.notBefore > now {
+                return .scheduled(until: entry.notBefore)
+            }
             if offline {
                 return .waiting(attempts: entry.attempts)
             }
@@ -132,6 +144,8 @@ public enum OutboxPresentation {
             return "Sending…"
         case .queued:
             return "Waiting to send"
+        case .scheduled(let until):
+            return "Sends \(LaterTimes.label(Date(timeIntervalSince1970: TimeInterval(until))))"
         case .waiting(let attempts):
             return attempts == 0 ? "Waiting for connection" : "Waiting for connection · \(tried(attempts))"
         case .failed(let short, _, let attempts):
@@ -147,7 +161,7 @@ public enum OutboxPresentation {
         switch phase {
         case .sending:
             return .accent
-        case .queued:
+        case .queued, .scheduled:
             return .secondary
         case .waiting:
             return .warning
@@ -167,6 +181,12 @@ public enum OutboxPresentation {
             return SendStatusStripState(kind: .pending, text: "Sending…", links: [.cancel])
         case .queued:
             return SendStatusStripState(kind: .pending, text: "Queued", links: all)
+        case .scheduled(let until):
+            // Figma 496:60245: when it goes, and that Rimu has to be open for it.
+            return SendStatusStripState(
+                kind: .scheduled,
+                text: "Sends \(LaterTimes.full(Date(timeIntervalSince1970: TimeInterval(until)))), only while Rimu is open",
+                links: [.sendNow, .edit, .cancel])
         case .waiting:
             return SendStatusStripState(
                 kind: .offline, text: "Waiting for connection · sends when you are back online", links: all)

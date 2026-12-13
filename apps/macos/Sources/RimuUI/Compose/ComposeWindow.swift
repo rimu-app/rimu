@@ -325,6 +325,7 @@ struct ComposeBottomBar: View {
                 _ = model.handle(.send)
             }
             .disabled(model.phase != .editing)
+            SendLaterButton(model: model)
         }
         .padding(.top, 10)
         .padding(.horizontal, 16)

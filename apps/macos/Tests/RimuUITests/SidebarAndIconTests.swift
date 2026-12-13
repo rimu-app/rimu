@@ -72,7 +72,7 @@ final class SidebarAndIconTests: XCTestCase {
         let model: AppModel = await makeModel(makeService())
         XCTAssertEqual(
             model.sidebar.smart.map(\.kind),
-            [.allInboxes, .starred, .drafts, .sent, .archive, .spam, .trash]
+            [.allInboxes, .starred, .snoozed, .drafts, .sent, .archive, .spam, .trash]
         )
         XCTAssertEqual(model.sidebar.selection, .smart(.allInboxes))
         XCTAssertEqual(model.list.rows.map(\.id), [1, 2, 3], "all inboxes across accounts")

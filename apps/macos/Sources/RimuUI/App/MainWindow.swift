@@ -98,6 +98,11 @@ public struct MainWindow: View {
             }
         }
         .overlay {
+            if let picker = model.snoozePicker {
+                SnoozePickerOverlay(model: model, picker: picker)
+            }
+        }
+        .overlay {
             if let picker = model.movePicker {
                 MovePickerView(model: model, picker: picker)
             }

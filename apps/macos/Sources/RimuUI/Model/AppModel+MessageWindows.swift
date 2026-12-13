@@ -70,7 +70,7 @@ extension AppModel {
             .previousInThread, .lastInThread, .firstInThread, .undo, .sync, .compose, .reply, .replyAll, .forward, .addAccount,
             .showActivity, .print, .printConversation:
             return true
-        case .next, .previous, .focusSearch, .clearSearch, .openCommandPalette, .openInNewTab, .openInNewWindow, .closeTab,
+        case .next, .previous, .snooze, .focusSearch, .clearSearch, .openCommandPalette, .openInNewTab, .openInNewWindow, .closeTab,
             .openConversation, .goToInbox, .toggleSelection, .extendSelectionDown, .extendSelectionUp, .selectAll,
             .move, .label, .saveSearch:
             return false

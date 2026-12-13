@@ -10,7 +10,9 @@ mod logos;
 mod oauth_sources;
 mod rules;
 mod saved_searches;
+mod scheduled_send;
 mod search_model;
+mod snooze;
 mod system_search;
 mod trackers;
 mod translation;
@@ -66,9 +68,10 @@ const MAIL_DIRS: [&str; 3] = ["store", "index", "vectors"];
 const INDEX_BATCH: usize = 500;
 
 /// The smart mailboxes in sidebar order.
-const SMART_MAILBOXES: [SmartMailbox; 7] = [
+const SMART_MAILBOXES: [SmartMailbox; 8] = [
     SmartMailbox::AllInboxes,
     SmartMailbox::Starred,
+    SmartMailbox::Snoozed,
     SmartMailbox::Drafts,
     SmartMailbox::Sent,
     SmartMailbox::Archive,
@@ -88,24 +91,36 @@ fn embedding_options() -> FastEmbedOptions {
     FastEmbedOptions { batch_size: 1, threads: Some(1), ..FastEmbedOptions::default() }
 }
 
-/// The mailbox roles a smart mailbox gathers.
+/// What a smart mailbox gathers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SmartSource {
+    /// The mail in every mailbox with one of these roles.
+    Roles(&'static [MailboxRole]),
+    /// Starred mail outside Trash and Spam.
+    Starred,
+    /// The snoozed conversations.
+    Snoozed,
+}
+
+/// What a smart mailbox gathers.
 ///
-/// Input: the smart mailbox. Returns its roles, or `None` for Starred, which
-/// is defined by a flag instead.
-fn smart_roles(kind: SmartMailbox) -> Option<&'static [MailboxRole]> {
+/// Input: the smart mailbox. Returns its roles, or that it is Starred
+/// (defined by a flag) or Snoozed (defined by the snoozes).
+fn smart_source(kind: SmartMailbox) -> SmartSource {
     match kind {
-        SmartMailbox::AllInboxes => Some(&[MailboxRole::Inbox]),
-        SmartMailbox::Starred => None,
-        SmartMailbox::Drafts => Some(&[MailboxRole::Drafts]),
-        SmartMailbox::Sent => Some(&[MailboxRole::Sent]),
-        SmartMailbox::Archive => Some(&[MailboxRole::Archive, MailboxRole::All]),
-        SmartMailbox::Spam => Some(&[MailboxRole::Junk]),
-        SmartMailbox::Trash => Some(&[MailboxRole::Trash]),
+        SmartMailbox::AllInboxes => SmartSource::Roles(&[MailboxRole::Inbox]),
+        SmartMailbox::Starred => SmartSource::Starred,
+        SmartMailbox::Snoozed => SmartSource::Snoozed,
+        SmartMailbox::Drafts => SmartSource::Roles(&[MailboxRole::Drafts]),
+        SmartMailbox::Sent => SmartSource::Roles(&[MailboxRole::Sent]),
+        SmartMailbox::Archive => SmartSource::Roles(&[MailboxRole::Archive, MailboxRole::All]),
+        SmartMailbox::Spam => SmartSource::Roles(&[MailboxRole::Junk]),
+        SmartMailbox::Trash => SmartSource::Roles(&[MailboxRole::Trash]),
     }
 }
 
 /// The current time as Unix seconds (zero if the clock is before 1970).
-fn unix_now() -> i64 {
+pub(crate) fn unix_now() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)
 }
 
@@ -684,13 +699,18 @@ impl Rimu {
     }
 
     /// The smart mailboxes with their counts, in sidebar order.
+    ///
+    /// All inboxes leaves out snoozed conversations; Snoozed counts
+    /// conversations (total, and those with unread Inbox mail), every other
+    /// one messages.
     pub fn smart_mailboxes(&self) -> Result<Vec<SmartMailboxInfo>> {
         let store = self.core.store();
         let mut out = Vec::new();
         for kind in SMART_MAILBOXES {
-            let (total, unread) = match smart_roles(kind) {
-                Some(roles) => store.role_counts(roles)?,
-                None => store.flagged_counts(Flags::FLAGGED)?,
+            let (total, unread) = match smart_source(kind) {
+                SmartSource::Roles(roles) => store.role_counts(roles)?,
+                SmartSource::Starred => store.flagged_counts(Flags::FLAGGED)?,
+                SmartSource::Snoozed => store.snoozed_counts()?,
             };
             out.push(SmartMailboxInfo { kind, total, unread });
         }
@@ -700,12 +720,15 @@ impl Rimu {
     /// One window of a smart mailbox's messages, newest first.
     ///
     /// Inputs: the smart mailbox, the number of rows to skip and the number
-    /// to return. Each row names the real mailbox to act on.
+    /// to return. Each row names the real mailbox to act on. Snoozed, which
+    /// is made of conversations, gives its conversation rows (as
+    /// [`Rimu::smart_conversations`]).
     pub fn smart_messages(&self, kind: SmartMailbox, offset: u32, limit: u32) -> Result<Vec<MessageRow>> {
         let store = self.core.store();
-        let rows = match smart_roles(kind) {
-            Some(roles) => store.list_roles(roles, offset as usize, limit as usize)?,
-            None => store.list_flagged(Flags::FLAGGED, offset as usize, limit as usize)?,
+        let rows = match smart_source(kind) {
+            SmartSource::Roles(roles) => store.list_roles(roles, offset as usize, limit as usize)?,
+            SmartSource::Starred => store.list_flagged(Flags::FLAGGED, offset as usize, limit as usize)?,
+            SmartSource::Snoozed => return self.conversations(Scope::Snoozed, offset, limit),
         };
         Ok(rows
             .into_iter()
@@ -731,13 +754,16 @@ impl Rimu {
         self.conversations(Scope::Mailboxes(&ids), offset, limit)
     }
 
-    /// One window of a smart mailbox's conversations, newest first.
+    /// One window of a smart mailbox's conversations, newest first; All
+    /// inboxes puts conversations back from a snooze first and leaves out
+    /// snoozed ones, and Snoozed lists those soonest back first.
     ///
     /// Inputs: the smart mailbox, the number of rows to skip and the number to return.
     pub fn smart_conversations(&self, kind: SmartMailbox, offset: u32, limit: u32) -> Result<Vec<MessageRow>> {
-        match smart_roles(kind) {
-            Some(roles) => self.conversations(Scope::Roles(roles), offset, limit),
-            None => self.conversations(Scope::Flagged(Flags::FLAGGED), offset, limit),
+        match smart_source(kind) {
+            SmartSource::Roles(roles) => self.conversations(Scope::Roles(roles), offset, limit),
+            SmartSource::Starred => self.conversations(Scope::Flagged(Flags::FLAGGED), offset, limit),
+            SmartSource::Snoozed => self.conversations(Scope::Snoozed, offset, limit),
         }
     }
 
@@ -1313,35 +1339,7 @@ impl Rimu {
     /// saved draft deleted in one step: on an error neither happened. If the
     /// send is undone with [`Rimu::cancel_send`], save the draft again.
     pub fn send(&self, draft: DraftInfo, saved_draft_id: Option<i64>, undo_seconds: u32) -> Result<i64> {
-        let addresses =
-            |list: Vec<String>| list.into_iter().map(|email| Address { name: None, email: Some(email) }).collect();
-        let forward_of = match (draft.forward_of, saved_draft_id) {
-            (Some(source), _) => Some(source),
-            (None, Some(id)) => self.saved_forward_of(id)?,
-            (None, None) => None,
-        };
-        let draft = Draft {
-            account: AccountId(draft.account_id),
-            from: draft.from_address,
-            to: addresses(draft.to),
-            cc: addresses(draft.cc),
-            bcc: addresses(draft.bcc),
-            subject: draft.subject,
-            markdown: draft.markdown,
-            in_reply_to: draft.in_reply_to,
-            forward_of,
-            quoted: draft.quoted.map(Into::into),
-            attachments: draft
-                .attachments
-                .into_iter()
-                .map(|f| OutgoingAttachment {
-                    filename: f.filename,
-                    mime: f.mime,
-                    data: f.data,
-                    inline_cid: f.inline_cid,
-                })
-                .collect(),
-        };
+        let draft = self.core_draft(draft, saved_draft_id)?;
         let undo = Duration::from_secs(u64::from(undo_seconds));
         Ok(self.core.send_replacing(&draft, undo, saved_draft_id.map(DraftId))?.0)
     }
@@ -1570,15 +1568,50 @@ impl Rimu {
         Ok(drafts.into_iter().find(|d| d.id == DraftId(draft_id)).and_then(|d| d.forward_of))
     }
 
+    /// Turn a draft from the app into the core's, for sending.
+    ///
+    /// Inputs: the draft and its saved draft id, through which a forward
+    /// started from a message keeps that message when the app does not
+    /// name it. Returns the core draft, or a storage error.
+    fn core_draft(&self, draft: DraftInfo, saved_draft_id: Option<i64>) -> Result<Draft> {
+        let addresses =
+            |list: Vec<String>| list.into_iter().map(|email| Address { name: None, email: Some(email) }).collect();
+        let forward_of = match (draft.forward_of, saved_draft_id) {
+            (Some(source), _) => Some(source),
+            (None, Some(id)) => self.saved_forward_of(id)?,
+            (None, None) => None,
+        };
+        let draft = Draft {
+            account: AccountId(draft.account_id),
+            from: draft.from_address,
+            to: addresses(draft.to),
+            cc: addresses(draft.cc),
+            bcc: addresses(draft.bcc),
+            subject: draft.subject,
+            markdown: draft.markdown,
+            in_reply_to: draft.in_reply_to,
+            forward_of,
+            quoted: draft.quoted.map(Into::into),
+            attachments: draft
+                .attachments
+                .into_iter()
+                .map(|f| OutgoingAttachment {
+                    filename: f.filename,
+                    mime: f.mime,
+                    data: f.data,
+                    inline_cid: f.inline_cid,
+                })
+                .collect(),
+        };
+        Ok(draft)
+    }
+
     /// List conversations in a scope as rows.
     ///
     /// Inputs: the scope, the offset and the limit. Returns one row per thread.
     fn conversations(&self, scope: Scope<'_>, offset: u32, limit: u32) -> Result<Vec<MessageRow>> {
         let rows = self.core.store().list_conversations(scope, offset as usize, limit as usize)?;
-        Ok(rows
-            .into_iter()
-            .map(|c| MessageRow { mailbox_id: Some(c.mailbox.0), thread_count: c.count, ..MessageRow::from(c.newest) })
-            .collect())
+        Ok(rows.into_iter().map(MessageRow::from).collect())
     }
 
     /// Move a conversation's messages in a mailbox to the mailbox with a role.
@@ -2119,7 +2152,8 @@ mod tests {
         assert_eq!((inbox_info.total, inbox_info.unread), (1, 1));
 
         let smart = rimu.smart_mailboxes().unwrap();
-        assert_eq!((smart.len(), smart[0].kind, smart[0].total, smart[0].unread), (7, SmartMailbox::AllInboxes, 1, 1));
+        assert_eq!((smart.len(), smart[0].kind, smart[0].total, smart[0].unread), (8, SmartMailbox::AllInboxes, 1, 1));
+        assert_eq!(smart.iter().map(|m| m.kind).collect::<Vec<_>>(), SMART_MAILBOXES);
         assert_eq!(rimu.smart_messages(SmartMailbox::AllInboxes, 0, 10).unwrap()[0].mailbox_id, Some(inbox.0));
         assert!(rimu.smart_messages(SmartMailbox::Starred, 0, 10).unwrap().is_empty());
         let conversations = rimu.mailbox_conversations(inbox.0, 0, 10).unwrap();

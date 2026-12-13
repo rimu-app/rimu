@@ -48,6 +48,15 @@ pub struct Draft {
     pub attachments: Vec<OutgoingAttachment>,
 }
 
+/// When a queued message may be sent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SendTime {
+    /// Once its undo-send delay has passed.
+    AfterUndo(Duration),
+    /// At a time the user chose, Unix seconds (scheduled).
+    At(i64),
+}
+
 impl Core {
     /// Put a draft in the outbox.
     ///
@@ -75,10 +84,73 @@ impl Core {
     /// `None`; one that no longer exists is not an error). Otherwise as
     /// [`Core::send`]. Returns the outbox id, or [`CoreError::NoRecipients`].
     pub fn send_replacing(&self, draft: &Draft, undo_window: Duration, saved: Option<DraftId>) -> Result<OutboxId> {
+        self.queue(draft, saved, SendTime::AfterUndo(undo_window), unix_now())
+    }
+
+    /// Put a draft in the outbox to be sent at a time the user chose ("Send
+    /// Later"), deleting the saved draft it was written in in the same
+    /// store transaction.
+    ///
+    /// Inputs: the draft, the saved draft's id (or `None`), the time to send
+    /// it and the current time, Unix seconds. A time in the past makes it
+    /// due at once. The entry is marked scheduled and the message is dated
+    /// with its send time (or now, when that is past) while it waits; the
+    /// date is set again when it goes out ([`Core::date_for_sending`]). Validation, threading
+    /// and the copy in Sent are as for [`Core::send`]. Returns the outbox id,
+    /// or [`CoreError::NoRecipients`].
+    pub fn send_at(&self, draft: &Draft, saved: Option<DraftId>, send_at: i64, now: i64) -> Result<OutboxId> {
+        self.queue(draft, saved, SendTime::At(send_at), now)
+    }
+
+    /// Make a queued message due at once ("Send now"), scheduled or inside
+    /// its undo-send delay; it is no longer scheduled.
+    ///
+    /// Input: the outbox id. Returns true when it was queued and is now due,
+    /// false when it is being sent, sent, failed (use Retry) or gone.
+    pub fn send_now(&self, id: OutboxId) -> Result<bool> {
+        Ok(self.store().send_outgoing_now(id)?)
+    }
+
+    /// Date a claimed message for the moment it is handed to the server, if
+    /// it was queued with "Send Later": such a message was built when it
+    /// was queued, and goes at its time, earlier ("Send now") or later (the
+    /// app was closed).
+    ///
+    /// Inputs: the outbox id, the message's bytes and the current time, Unix
+    /// seconds. The new bytes replace the stored ones, so the copy filed in
+    /// Sent is the message that went out. Returns the new bytes, or `None`
+    /// for an ordinary message (dated when it was written) and for one that
+    /// is not being sent.
+    pub fn date_for_sending(&self, id: OutboxId, raw: &[u8], now: i64) -> Result<Option<Vec<u8>>> {
+        if !self.store().outgoing_dated_on_send(id)? {
+            return Ok(None);
+        }
+        let dated = rimu_mime::redate(raw, now);
+        Ok(self.store().replace_outgoing_raw(id, &dated)?.then_some(dated))
+    }
+
+    /// The next time a queued message of any account falls due.
+    ///
+    /// Input: the current time, Unix seconds. Returns the earliest such time
+    /// after `now`, or `None` when nothing waits for a time.
+    pub fn next_outgoing_due(&self, now: i64) -> Result<Option<i64>> {
+        Ok(self.store().next_outgoing_due(now)?)
+    }
+
+    /// The body of [`Core::send_replacing`] and [`Core::send_at`].
+    ///
+    /// Inputs: the draft, the saved draft to delete (or `None`), when to send
+    /// it and the current time, Unix seconds. Returns the outbox id, or
+    /// [`CoreError::NoRecipients`].
+    fn queue(&self, draft: &Draft, saved: Option<DraftId>, when: SendTime, now: i64) -> Result<OutboxId> {
         let sender = self.store().sender_for(draft.account, draft.from.as_deref())?;
-        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
-        let message_id = new_message_id(&sender.email, now.as_nanos());
-        let message = self.outgoing_message(draft, message_id)?;
+        let clock = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
+        let message_id = new_message_id(&sender.email, clock.as_nanos());
+        let date = match when {
+            SendTime::AfterUndo(_) => now,
+            SendTime::At(at) => at.max(now),
+        };
+        let message = self.outgoing_message(draft, message_id, date)?;
         let recipients = envelope_recipients(&message);
         if recipients.is_empty() {
             return Err(CoreError::NoRecipients);
@@ -99,7 +171,13 @@ impl Core {
             thread_anchor: anchor.as_deref(),
             preview: &preview,
         };
-        Ok(self.store().enqueue_outgoing_replacing(&outgoing, saved, unix_now(), undo_window.as_secs() as i64)?)
+        let queued = match when {
+            SendTime::AfterUndo(undo_window) => {
+                self.store().enqueue_outgoing_replacing(&outgoing, saved, now, undo_window.as_secs() as i64)?
+            }
+            SendTime::At(at) => self.store().enqueue_outgoing_scheduled(&outgoing, saved, now, at)?,
+        };
+        Ok(queued)
     }
 
     /// Build the message for a draft.
@@ -110,8 +188,8 @@ impl Core {
     /// part after a blank line; the account's signature follows the original
     /// when it is placed at the very end (see
     /// [`Core::signature_after_quoted`]). A reply gets its threading headers from the
-    /// original. Returns the message, dated now.
-    fn outgoing_message(&self, draft: &Draft, message_id: String) -> Result<OutgoingMessage> {
+    /// original. Returns the message, with `date` (Unix seconds) as its date.
+    fn outgoing_message(&self, draft: &Draft, message_id: String, date: i64) -> Result<OutgoingMessage> {
         let sender = self.store().sender_for(draft.account, draft.from.as_deref())?;
         let (in_reply_to, references) = match draft.in_reply_to {
             Some(doc_id) => {
@@ -136,7 +214,7 @@ impl Core {
         };
         Ok(OutgoingMessage {
             message_id,
-            date: unix_now(),
+            date,
             from: Address {
                 name: Some(sender.display_name.clone()).filter(|name| !name.is_empty()),
                 email: Some(sender.email.clone()),
@@ -222,7 +300,8 @@ impl Core {
                 })
                 .collect(),
         };
-        Ok(Some((build_draft_message(&self.outgoing_message(&draft, message_id.to_string())?), revision)))
+        let message = self.outgoing_message(&draft, message_id.to_string(), unix_now())?;
+        Ok(Some((build_draft_message(&message), revision)))
     }
 
     /// Take a message back out of the outbox (undo send).

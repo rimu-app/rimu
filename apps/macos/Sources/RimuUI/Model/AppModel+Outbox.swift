@@ -72,7 +72,7 @@ extension AppModel {
                 await cancelOutgoing(id)
             }
             return true
-        case .archive, .spam, .toggleStar, .markUnread, .markRead, .toggleRead, .reply, .replyAll, .forward, .nextInThread,
+        case .archive, .spam, .snooze, .toggleStar, .markUnread, .markRead, .toggleRead, .reply, .replyAll, .forward, .nextInThread,
             .previousInThread, .lastInThread, .firstInThread, .openInNewTab, .openInNewWindow, .openConversation, .toggleSelection, .extendSelectionDown, .extendSelectionUp,
             .selectAll, .move, .label, .print, .printConversation:
             return true
@@ -104,6 +104,36 @@ extension AppModel {
     /// Edit: take the message out of the queue and open it in compose.
     ///
     /// - Parameter id: The outbox id.
+    /// "Send Now" on a scheduled message: it is due at once and a delivery pass starts.
+    ///
+    /// - Parameter id: The outbox id.
+    public func sendOutgoingNow(_ id: Int64) async {
+        guard let entry = outbox.entries.first(where: { $0.id == id }) else {
+            return
+        }
+        let service: MailService = self.service
+        do {
+            _ = try await Background.run { try service.sendNow(outboxId: id) }
+            delivery.deliver(entry.accountId)
+            await outbox.refresh()
+            await reloadOutgoingRows()
+            await armDueTimer()
+        } catch {
+            notice = "Send Now failed: \(ErrorText.describe(error))"
+        }
+    }
+
+    /// Take back a "Send Later": the message leaves the Outbox and opens
+    /// in a compose window again.
+    ///
+    /// - Parameter outboxID: The scheduled message.
+    func undoScheduledSend(outboxID: Int64) async {
+        await editOutgoing(outboxID)
+        await outbox.refresh()
+        await reloadOutgoingRows()
+        await armDueTimer()
+    }
+
     public func editOutgoing(_ id: Int64) async {
         guard let draftID = await takeOutOfQueue(id) else {
             return

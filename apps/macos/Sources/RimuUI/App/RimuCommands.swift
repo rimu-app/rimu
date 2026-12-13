@@ -119,8 +119,17 @@ struct MailCommandMenuItem: View {
     /// The shortcut preset in use.
     let preset: KeymapPreset
 
-    /// The item.
+    /// The item; "Snooze" is a submenu of the times (`SnoozeSubmenu`), "Unsnooze" a plain item.
     var body: some View {
+        if command == .snooze, let model = launcher.model, model.snoozeState.action == .snooze {
+            SnoozeSubmenu(model: model)
+        } else {
+            plain
+        }
+    }
+
+    /// The plain item.
+    @ViewBuilder private var plain: some View {
         let title: String = launcher.model?.currentTitle(of: command) ?? command.title
         let button = Button(command.menuTitle(in: preset, title: title)) {
             guard let model = launcher.model else {
@@ -134,6 +143,31 @@ struct MailCommandMenuItem: View {
         } else {
             button
         }
+    }
+}
+
+/// Message › Snooze: the Snooze menu's times as a submenu, each with its
+/// time after the title, then "Pick Date and Time…", which opens the
+/// popover in the window. Disabled where Snooze is.
+struct SnoozeSubmenu: View {
+    /// The window model.
+    let model: AppModel
+
+    /// The submenu.
+    var body: some View {
+        Menu(SnoozeAction.snooze.title) {
+            let now: Date = Date()
+            ForEach(LaterTimes.snoozeChoices(now: now), id: \.title) { choice in
+                Button("\(choice.title)  (\(LaterTimes.label(choice.date, now: now)))") {
+                    Task { await model.snoozeTargets(until: choice.date) }
+                }
+            }
+            Divider()
+            Button("Pick Date and Time…") {
+                Task { await model.pickSnoozeTime() }
+            }
+        }
+        .disabled(!model.canPerform(.snooze))
     }
 }
 

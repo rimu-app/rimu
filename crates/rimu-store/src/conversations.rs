@@ -6,6 +6,7 @@ use crate::db::Store;
 use crate::error::Result;
 use crate::outgoing_threads::OUTBOX_THREAD;
 use crate::query::{hidden_from_threads, summary_from_row, SUMMARY_COLUMNS};
+use crate::snooze::{NOT_SNOOZED_INBOX_COPY, SNOOZED_INBOX_COPY};
 use crate::types::{Flags, MailboxId, MailboxRole, MessageSummary};
 
 /// Which messages a conversation list is built from.
@@ -20,6 +21,9 @@ pub enum Scope<'a> {
     Roles(&'a [MailboxRole]),
     /// Every message carrying all of these flags, outside Trash and Junk.
     Flagged(Flags),
+    /// The snoozed conversations, by their Inbox copies, soonest back first
+    /// (the Snoozed smart mailbox).
+    Snoozed,
 }
 
 /// One row of a conversation list.
@@ -36,13 +40,55 @@ pub struct Conversation {
     /// too, not only the ones inside the scope), plus its replies and
     /// forwards still waiting in the outbox.
     pub count: u32,
+    /// When the conversation comes back, Unix seconds, while it is snoozed.
+    pub snoozed_until: Option<i64>,
+    /// When the conversation came back from a snooze, Unix seconds, while
+    /// it keeps the returned marker; set only in lists that show Inbox mail
+    /// (every scope but [`Scope::Flagged`] and [`Scope::Snoozed`]) and only
+    /// for a conversation listed by an Inbox copy.
+    pub returned_at: Option<i64>,
+}
+
+/// How the rows of a list are put in order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Order {
+    /// Conversations back from a snooze first (latest back first), then
+    /// newest first.
+    Newest,
+    /// Soonest back from its snooze first (the Snoozed list).
+    SoonestBack,
+}
+
+/// What a conversation list is built from, worked out from a [`Scope`] or
+/// made by the store itself.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Listing {
+    /// The SQL condition over `mm` (copy) and `b` (mailbox), built only from
+    /// numbers and role names, never from user text.
+    pub(crate) condition: String,
+    /// Whether the list shows Inbox mail as the Inbox does: conversations
+    /// back from a snooze carry their marker and come first.
+    pub(crate) inbox_view: bool,
+    /// The order of the rows.
+    pub(crate) order: Order,
+}
+
+impl Listing {
+    /// The listing of conversations that just came back from a snooze.
+    ///
+    /// Input: the condition picking their Inbox copies. Returns a listing
+    /// shown as the Inbox shows them.
+    pub(crate) fn returned(condition: String) -> Self {
+        Self { condition, inbox_view: true, order: Order::Newest }
+    }
 }
 
 impl Scope<'_> {
-    /// The SQL condition over `mm` (copy) and `b` (mailbox) for this scope.
+    /// The SQL condition over `mm` (copy) and `b` (mailbox) for this scope,
+    /// before snoozed conversations are taken out.
     ///
     /// Built only from numbers and role names, never from user text.
-    fn condition(&self) -> String {
+    fn base_condition(&self) -> String {
         match self {
             Scope::Mailbox(id) => format!("mm.mailbox_id = {}", id.0),
             Scope::Mailboxes([]) => "0".to_string(),
@@ -57,6 +103,26 @@ impl Scope<'_> {
             Scope::Flagged(flags) => {
                 format!("mm.flags & {0} = {0} AND (b.role IS NULL OR b.role NOT IN ('trash', 'junk'))", flags.0)
             }
+            Scope::Snoozed => SNOOZED_INBOX_COPY.to_string(),
+        }
+    }
+
+    /// What a list of this scope is built from. Mailbox and role lists
+    /// leave out the Inbox copies of snoozed conversations (their copies
+    /// elsewhere stay); Starred shows them, and so does the Snoozed list,
+    /// which is made of nothing else.
+    ///
+    /// Returns the listing.
+    pub(crate) fn listing(&self) -> Listing {
+        let base = self.base_condition();
+        match self {
+            Scope::Mailbox(_) | Scope::Mailboxes(_) | Scope::Roles(_) => Listing {
+                condition: format!("({base}) AND {NOT_SNOOZED_INBOX_COPY}"),
+                inbox_view: true,
+                order: Order::Newest,
+            },
+            Scope::Flagged(_) => Listing { condition: base, inbox_view: false, order: Order::Newest },
+            Scope::Snoozed => Listing { condition: base, inbox_view: false, order: Order::SoonestBack },
         }
     }
 }
@@ -120,12 +186,35 @@ impl Store {
     /// messages and drafts outside the scope are not counted (see
     /// [`Store::thread_messages`]).
     /// Returns the rows.
+    ///
+    /// Snoozed conversations are left out of lists of Inbox mail (see
+    /// [`Scope::listing`]), and in those lists a conversation back from a
+    /// snooze comes first, latest back first. [`Scope::Snoozed`] lists the
+    /// snoozed conversations soonest back first.
     pub fn list_conversations(&self, scope: Scope<'_>, offset: usize, limit: usize) -> Result<Vec<Conversation>> {
-        let condition = scope.condition();
+        self.list_with(&scope.listing(), offset, limit)
+    }
+
+    /// One window of a conversation list built from a [`Listing`]; the body
+    /// of [`Store::list_conversations`].
+    ///
+    /// Inputs: the listing, the number of conversations to skip and the
+    /// number to return. Returns the rows.
+    pub(crate) fn list_with(&self, listing: &Listing, offset: usize, limit: usize) -> Result<Vec<Conversation>> {
+        let condition = &listing.condition;
+        let returned = if listing.inbox_view { "CASE WHEN agg.in_inbox THEN z.returned_at END" } else { "NULL" };
+        let order = match listing.order {
+            Order::Newest => format!(
+                "({returned}) IS NULL, ({returned}) DESC,
+                 max(agg.newest, coalesce(og.sent_at, 0), coalesce(st.sent_at, 0)) DESC, agg.thread_id DESC"
+            ),
+            Order::SoonestBack => "z.until, agg.thread_id".to_string(),
+        };
         self.read(|conn| {
             let sql = format!(
                 "WITH scope AS (
-                     SELECT mm.message_id, mm.mailbox_id, mm.flags, m.thread_id, coalesce(m.date, 0) AS date
+                     SELECT mm.message_id, mm.mailbox_id, mm.flags, m.thread_id, coalesce(m.date, 0) AS date,
+                            b.role IS 'inbox' AS in_inbox
                      FROM mailbox_message mm
                      JOIN mailbox b ON b.id = mm.mailbox_id
                      JOIN message m ON m.id = mm.message_id
@@ -135,7 +224,7 @@ impl Store {
                        AND m.message_id NOT IN (SELECT message_id FROM draft_tombstone)),
                  agg AS (
                      SELECT thread_id, min(flags & {seen}) AS all_seen,
-                            max(flags & {flagged}) AS any_flagged, max(date) AS newest
+                            max(flags & {flagged}) AS any_flagged, max(date) AS newest, max(in_inbox) AS in_inbox
                      FROM scope GROUP BY thread_id),
                  waiting AS (
                      SELECT o.id, o.queued_at, o.preview, {OUTBOX_THREAD} AS thread_id
@@ -156,14 +245,17 @@ impl Store {
                         og.sent_at,
                         (SELECT w.preview FROM waiting w WHERE w.thread_id = agg.thread_id
                          ORDER BY w.queued_at DESC, w.id DESC LIMIT 1),
-                        st.sent_at
+                        st.sent_at,
+                        CASE WHEN z.returned_at IS NULL THEN z.until END,
+                        {returned}
                  FROM agg
                  LEFT JOIN outgoing og ON og.thread_id = agg.thread_id
                  LEFT JOIN sent st ON st.thread_id = agg.thread_id
+                 LEFT JOIN snooze z ON z.thread_id = agg.thread_id
                  JOIN scope s ON s.thread_id = agg.thread_id AND s.date = agg.newest
                  JOIN message m ON m.id = s.message_id
                  GROUP BY agg.thread_id
-                 ORDER BY max(agg.newest, coalesce(og.sent_at, 0), coalesce(st.sent_at, 0)) DESC, agg.thread_id DESC
+                 ORDER BY {order}
                  LIMIT ?1 OFFSET ?2",
                 seen = Flags::SEEN.0,
                 flagged = Flags::FLAGGED.0,
@@ -194,7 +286,13 @@ impl Store {
                     let waiting: (Option<i64>, Option<String>) = (row.get(11)?, row.get(12)?);
                     let delivered_at: Option<i64> = row.get(13)?;
                     Ok((
-                        Conversation { newest, mailbox: MailboxId(row.get(9)?), count: row.get(10)? },
+                        Conversation {
+                            newest,
+                            mailbox: MailboxId(row.get(9)?),
+                            count: row.get(10)?,
+                            snoozed_until: row.get(14)?,
+                            returned_at: row.get(15)?,
+                        },
                         waiting,
                         delivered_at,
                     ))

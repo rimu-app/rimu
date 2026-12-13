@@ -228,7 +228,7 @@ struct MessageRowView: View {
             if let accountIndex {
                 AccountIconView(index: accountIndex)
             }
-            Text(MessageFormatting.listDate(row.date))
+            Text(SnoozeText.rowTime(of: row) ?? MessageFormatting.listDate(row.date))
                 .font(Typography.caption)
                 .tracking(Typography.captionTracking)
                 .monospacedDigit()

@@ -308,3 +308,62 @@ fn a_cleanup_failure_after_the_commit_does_not_undo_the_reported_outcome() {
     assert!(deleted.expect("the draft is deleted although its file could not be deleted"));
     assert!(store.drafts().unwrap().is_empty());
 }
+
+#[test]
+fn a_scheduled_message_waits_for_its_time_and_is_marked_until_claimed() {
+    let (_dir, store, account) = fixture();
+    let draft = store.save_draft(None, &draft_content(account), 1).unwrap();
+    let later = store
+        .enqueue_outgoing_scheduled(&mail(account, b"later", &to(&["a@x.io"]), "Later"), Some(draft), 100, 5_000)
+        .unwrap();
+    assert!(store.draft(draft).is_err(), "the saved draft goes in the same step");
+    let undoable = store.enqueue_outgoing(&mail(account, b"soon", &to(&["a@x.io"]), "Soon"), 100, 10).unwrap();
+    let item = store.outgoing(later).unwrap().unwrap();
+    assert_eq!((item.state, item.not_before, item.queued_at, item.scheduled), (OutboxState::Queued, 5_000, 100, true));
+    assert!(!store.outgoing(undoable).unwrap().unwrap().scheduled, "inside its undo delay only");
+
+    assert_eq!(store.next_outgoing_due(100).unwrap(), Some(110));
+    assert_eq!(store.next_outgoing_due(110).unwrap(), Some(5_000), "due ones do not count");
+    assert!(store.due_outgoing(account, 4_999).unwrap().iter().all(|i| i.id != later), "not sent early");
+    // Time passed (the app was closed): due on the next look.
+    let due: Vec<_> = store.due_outgoing(account, 90_000).unwrap().into_iter().map(|i| i.id).collect();
+    assert_eq!(due, vec![later, undoable]);
+
+    assert!(store.claim_outgoing(later).unwrap());
+    assert!(!store.outgoing(later).unwrap().unwrap().scheduled, "its time has come");
+    assert!(store.fail_outgoing(later, "mailbox full", true).unwrap());
+    let failed = store.outgoing(later).unwrap().unwrap();
+    assert_eq!((failed.state, failed.scheduled), (OutboxState::Failed, false), "fails as any other");
+    assert!(!store.send_outgoing_now(later).unwrap(), "a failed message is retried, not sent now");
+    assert!(store.retry_outgoing(later).unwrap());
+    assert_eq!(store.due_outgoing(account, 0).unwrap()[0].id, later);
+}
+
+#[test]
+fn a_scheduled_message_can_be_sent_now_edited_or_cancelled() {
+    let (_dir, store, account) = fixture();
+    let schedule = |raw: &'static [u8]| {
+        store.enqueue_outgoing_scheduled(&mail(account, raw, &to(&["a@x.io"]), "Later"), None, 100, 5_000).unwrap()
+    };
+    let now = schedule(b"one");
+    assert!(store.send_outgoing_now(now).unwrap());
+    let item = store.outgoing(now).unwrap().unwrap();
+    assert_eq!((item.not_before, item.scheduled, item.state), (0, false, OutboxState::Queued));
+    assert_eq!(store.due_outgoing(account, 100).unwrap()[0].id, now);
+    assert_eq!(store.next_outgoing_due(100).unwrap(), None);
+    assert!(store.claim_outgoing(now).unwrap());
+    assert!(!store.send_outgoing_now(now).unwrap(), "being sent");
+
+    let edited = schedule(b"two");
+    assert!(store.take_outgoing_as_draft(edited, &draft_content(account), None, 200).unwrap().is_some());
+    assert!(store.outgoing(edited).unwrap().is_none());
+
+    let cancelled = schedule(b"three");
+    assert!(store.cancel_outgoing(cancelled).unwrap());
+    assert!(store.outgoing(cancelled).unwrap().is_none());
+    assert!(!store.send_outgoing_now(cancelled).unwrap(), "gone");
+
+    let past =
+        store.enqueue_outgoing_scheduled(&mail(account, b"four", &to(&["a@x.io"]), "Past"), None, 100, 50).unwrap();
+    assert!(store.due_outgoing(account, 100).unwrap().iter().any(|i| i.id == past), "a time in the past is due now");
+}

@@ -418,6 +418,46 @@ public final class RimuMailService: MailService {
         try core.setSenderBlocked(address: address, blocked: blocked)
     }
 
+    /// Forwards to `Rimu.snoozeThread(threadId:until:)`.
+    public func snoozeThread(threadId: Int64, until: Int64) throws {
+        try core.snoozeThread(threadId: threadId, until: until)
+    }
+
+    /// Forwards to `Rimu.unsnoozeThread(threadId:)`.
+    public func unsnoozeThread(threadId: Int64) throws -> Int64? {
+        try core.unsnoozeThread(threadId: threadId)
+    }
+
+    /// Forwards to `Rimu.returnDueSnoozes()`.
+    public func returnDueSnoozes() throws -> [MessageRow] {
+        try core.returnDueSnoozes()
+    }
+
+    /// Forwards to `Rimu.nextSnoozeDue()`.
+    public func nextSnoozeDue() throws -> Int64? {
+        try core.nextSnoozeDue()
+    }
+
+    /// Forwards to `Rimu.clearReturned(threadId:)`.
+    public func clearReturned(threadId: Int64) throws {
+        try core.clearReturned(threadId: threadId)
+    }
+
+    /// Forwards to `Rimu.sendScheduled(draft:savedDraftId:sendAt:)`.
+    public func sendScheduled(draft: DraftInfo, savedDraftId: Int64?, sendAt: Int64) throws -> Int64 {
+        try core.sendScheduled(draft: draft, savedDraftId: savedDraftId, sendAt: sendAt)
+    }
+
+    /// Forwards to `Rimu.sendNow(outboxId:)`.
+    public func sendNow(outboxId: Int64) throws -> Bool {
+        try core.sendNow(outboxId: outboxId)
+    }
+
+    /// Forwards to `Rimu.nextOutgoingDue()`.
+    public func nextOutgoingDue() throws -> Int64? {
+        try core.nextOutgoingDue()
+    }
+
     /// Forwards to `Rimu.unsubscribeOffer(messageId:)`.
     public func unsubscribeOffer(messageId: UInt64) throws -> UnsubscribeOffer? {
         try core.unsubscribeOffer(messageId: messageId)

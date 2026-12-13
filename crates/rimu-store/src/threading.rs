@@ -4,12 +4,14 @@
 //! `References` and its `In-Reply-To`) maps to one thread. A new message joins
 //! the thread of any id it mentions; if it mentions ids of several threads
 //! (a reply that arrives before the message linking two branches), those
-//! threads are merged into the oldest.
+//! threads are merged into the oldest (a snooze of a merged thread goes
+//! along, see `snooze::follow_thread_merge`).
 
 use rimu_model::ParsedMessage;
 use rusqlite::{params, Transaction};
 
 use crate::error::Result;
+use crate::snooze::follow_thread_merge;
 use crate::types::{AccountId, ThreadId};
 
 /// Find or create the thread for `parsed` and record its ids.
@@ -42,6 +44,7 @@ pub(crate) fn assign_thread(tx: &Transaction<'_>, account: AccountId, parsed: &P
             for &other in others {
                 tx.execute("UPDATE message SET thread_id = ?1 WHERE thread_id = ?2", params![oldest, other])?;
                 tx.execute("UPDATE thread_ref SET thread_id = ?1 WHERE thread_id = ?2", params![oldest, other])?;
+                follow_thread_merge(tx, oldest, other)?;
                 tx.execute("DELETE FROM thread WHERE id = ?1", [other])?;
             }
             oldest

@@ -94,9 +94,11 @@ extension AppModel {
     /// - Returns: The lines.
     private func conversationEntries(_ row: MessageRow) -> [RowMenuEntry] {
         let spam: (action: SpamAction, enabled: Bool) = SpamAction.resolve(rows: [row], in: sidebar.sections)
+        let snooze: (action: SnoozeAction, enabled: Bool) = SnoozeAction.resolve(rows: [row], in: sidebar.sections)
         return RowMenu.conversation(
             isRead: row.isRead, isStarred: row.isStarred, usesLabels: usesLabels(row), spam: spam.action,
-            spamEnabled: spam.enabled, sender: senderBlockItem(for: row))
+            spamEnabled: spam.enabled, snooze: snooze.action, snoozeEnabled: snooze.enabled,
+            sender: senderBlockItem(for: row))
     }
 
     /// The lines for several selected conversations.
@@ -105,8 +107,10 @@ extension AppModel {
     /// - Returns: The lines.
     private func selectionEntries(_ selected: [MessageRow]) -> [RowMenuEntry] {
         let spam: (action: SpamAction, enabled: Bool) = SpamAction.resolve(rows: selected, in: sidebar.sections)
+        let snooze: (action: SnoozeAction, enabled: Bool) = SnoozeAction.resolve(rows: selected, in: sidebar.sections)
         return RowMenu.selection(
-            bulkState, showsLabel: selected.contains(where: usesLabels), spam: spam.action, spamEnabled: spam.enabled)
+            bulkState, showsLabel: selected.contains(where: usesLabels), spam: spam.action, spamEnabled: spam.enabled,
+            snooze: snooze.action, snoozeEnabled: snooze.enabled)
     }
 
     // MARK: Keys
@@ -189,6 +193,9 @@ extension AppModel {
             } else {
                 await performBulkSpam(on: rows(of: target))
             }
+        case .snooze, .unsnooze:
+            // The Snooze menu opens where this menu was.
+            await performSnooze(on: rows(of: target), place: .point(menu.point))
         case .blockSender:
             if let row = rows(of: target).first, let address = blockableSender(of: row) {
                 await setSenderBlocked(address, blocked: true)

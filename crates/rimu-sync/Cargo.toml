@@ -29,6 +29,8 @@ serde.workspace = true
 serde_json.workspace = true
 
 [dev-dependencies]
+# Reads the Date of messages the fake SMTP server received.
+rimu-mime.workspace = true
 tempfile.workspace = true
 rimu-model.workspace = true
 tokio = { workspace = true, features = ["test-util"] }

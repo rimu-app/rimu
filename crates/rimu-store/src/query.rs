@@ -6,6 +6,7 @@ use rusqlite::{params, Connection, OptionalExtension, Row};
 use crate::blobs::ContentHash;
 use crate::db::Store;
 use crate::error::{Result, StoreError};
+use crate::snooze::NOT_SNOOZED_INBOX_COPY;
 use crate::types::{AccountId, Flags, MailboxId, MailboxRole, MessageSummary, ThreadId};
 
 /// A server copy of a message in another mailbox, as [`copy_elsewhere_in`] finds it.
@@ -173,7 +174,8 @@ impl Store {
     /// Inputs: the roles (for example inbox, for "All inboxes"), the number
     /// of rows to skip and the number to return. A message with copies in
     /// several matching mailboxes is listed once. Returns each summary with
-    /// the mailbox of the listed copy, which is the one to act on.
+    /// the mailbox of the listed copy, which is the one to act on. The Inbox
+    /// copies of snoozed conversations are left out.
     pub fn list_roles(
         &self,
         roles: &[MailboxRole],
@@ -181,7 +183,7 @@ impl Store {
         limit: usize,
     ) -> Result<Vec<(MessageSummary, MailboxId)>> {
         let role_list = roles.iter().map(|r| format!("'{}'", r.as_str())).collect::<Vec<_>>().join(",");
-        self.list_where(&format!("b.role IN ({role_list})"), offset, limit)
+        self.list_where(&format!("b.role IN ({role_list}) AND {NOT_SNOOZED_INBOX_COPY}"), offset, limit)
     }
 
     /// One window of the messages carrying all of `flags` in any mailbox
@@ -200,13 +202,14 @@ impl Store {
     /// Input: the roles. Returns `(total, unread)`, counting each message
     /// once. Read from a counter when the roles are those of a counted kind
     /// (every smart mailbox is); any other set of roles is counted from the
-    /// copies, which scans them all.
+    /// copies, which scans them all. The Inbox copies of snoozed
+    /// conversations are not counted.
     pub fn role_counts(&self, roles: &[MailboxRole]) -> Result<(u32, u32)> {
         if let Some(counts) = self.read(|conn| crate::counts::role_counter(conn, roles))? {
             return Ok(counts);
         }
         let role_list = roles.iter().map(|r| format!("'{}'", r.as_str())).collect::<Vec<_>>().join(",");
-        self.count_where(&format!("b.role IN ({role_list})"))
+        self.count_where(&format!("b.role IN ({role_list}) AND {NOT_SNOOZED_INBOX_COPY}"))
     }
 
     /// Total and unread counts of the messages listed by [`Store::list_flagged`].
@@ -355,7 +358,8 @@ impl Store {
 
     /// Message counts of a mailbox, for the sidebar.
     ///
-    /// Input: the mailbox. Returns `(total, unread)`, read from its counter.
+    /// Input: the mailbox. Returns `(total, unread)`, read from its counter;
+    /// in an Inbox, the copies of snoozed conversations are not counted.
     pub fn mailbox_counts(&self, mailbox: MailboxId) -> Result<(u32, u32)> {
         self.read(|conn| crate::counts::mailbox_counter(conn, mailbox))
     }

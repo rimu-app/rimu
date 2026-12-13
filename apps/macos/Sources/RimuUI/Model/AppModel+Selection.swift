@@ -320,6 +320,8 @@ extension AppModel {
             await runBulk(.trash, on: rows)
         case .spam:
             await performBulkSpam(on: rows)
+        case .snooze:
+            await performSnooze()
         case .markRead:
             await runBulk(.markRead, on: rows)
         case .markUnread:

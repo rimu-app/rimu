@@ -334,7 +334,8 @@ struct MessageGroup: Identifiable {
     let id: UInt64
 
     /// Split rows into runs with the same group label, or keep them in one
-    /// group without a header.
+    /// group without a header. A conversation back from a snooze is grouped
+    /// by the day it came back, not by its last message's day.
     ///
     /// - Parameters:
     ///   - rows: The list rows.
@@ -349,7 +350,8 @@ struct MessageGroup: Identifiable {
         var currentTitle: String?
         var current: [MessageRow] = []
         for row in rows {
-            let title: String = MessageFormatting.groupLabel(row.date, now: now)
+            // A conversation back from a snooze sits at the top, under the day it came back.
+            let title: String = MessageFormatting.groupLabel(row.returnedAt ?? row.date, now: now)
             if title != currentTitle, let currentTitle, let first = current.first {
                 groups.append(MessageGroup(title: currentTitle, rows: current, id: first.id))
                 current = []

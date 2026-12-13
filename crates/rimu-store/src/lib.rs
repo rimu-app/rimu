@@ -28,6 +28,7 @@ mod saved_searches;
 mod schema;
 mod sender_logos;
 mod senders;
+mod snooze;
 mod system_search;
 mod threading;
 mod tracker_list;

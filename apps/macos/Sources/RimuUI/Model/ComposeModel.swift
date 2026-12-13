@@ -152,6 +152,8 @@ public final class ComposeModel: Identifiable {
     @ObservationIgnored var undoSendSeconds: @MainActor () -> Int = { GeneralSettings.defaultUndoSendSeconds }
     /// The undo-send delay the last sent message was queued with.
     @ObservationIgnored public private(set) var sentUndoSeconds: Int = GeneralSettings.defaultUndoSendSeconds
+    /// The time the last send was scheduled for ("Send Later"), or `nil` for an ordinary send.
+    @ObservationIgnored public private(set) var sentScheduledFor: Date?
     /// Called after the saved draft was created, updated or deleted.
     @ObservationIgnored var onDraftsChanged: (@MainActor () -> Void)?
     /// Called after a save failed (`saveError` holds why).
@@ -654,9 +656,10 @@ public final class ComposeModel: Identifiable {
     /// On success the phase becomes `.sent` (the window closes) and `onSent`
     /// runs; on failure the error is kept and the window stays open.
     ///
+    /// - Parameter scheduled: When to send it ("Send Later"); `nil` sends now, after the undo-send delay.
     /// - Returns: The outbox id, or `nil` when validation or sending failed.
     @discardableResult
-    public func send() async -> Int64? {
+    public func send(at scheduled: Date? = nil) async -> Int64? {
         guard phase == .editing else {
             return nil
         }
@@ -679,9 +682,15 @@ public final class ComposeModel: Identifiable {
         let undoSeconds: Int = max(0, undoSendSeconds())
         do {
             let outboxID: Int64 = try await Background.run {
-                try service.send(draft: info, savedDraftId: savedID, undoSeconds: UInt32(undoSeconds))
+                if let scheduled {
+                    // "Send Later": held in the Outbox until the time, with no undo-send window.
+                    return try service.sendScheduled(
+                        draft: info, savedDraftId: savedID, sendAt: Int64(scheduled.timeIntervalSince1970.rounded(.up)))
+                }
+                return try service.send(draft: info, savedDraftId: savedID, undoSeconds: UInt32(undoSeconds))
             }
-            sentUndoSeconds = undoSeconds
+            sentUndoSeconds = scheduled == nil ? undoSeconds : 0
+            sentScheduledFor = scheduled
             // The core deleted the saved draft once the message was queued.
             savedDraftID = nil
             lastSavedAt = nil

@@ -117,6 +117,8 @@ struct OutboxReadingPane: View {
         switch link {
         case .retry:
             Task { await model.retryOutgoing(id) }
+        case .sendNow:
+            Task { await model.sendOutgoingNow(id) }
         case .edit:
             Task { await model.editOutgoing(id) }
         case .cancel:

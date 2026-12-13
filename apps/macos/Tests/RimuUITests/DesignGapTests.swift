@@ -205,7 +205,7 @@ final class DesignGapTests: XCTestCase {
                 "Open in a new tab", "Switch tab", "Close tab", "Go to Inbox", "Receive mail", "Search",
                 "From search to results", "Save search",
                 "Command palette",
-                "Archive", "Delete", "Move to Spam / Not Spam", "Reply / reply all / forward", "Compose", "Star", "Select",
+                "Archive", "Delete", "Move to Spam / Not Spam", "Snooze / Unsnooze", "Reply / reply all / forward", "Compose", "Star", "Select",
                 "Extend selection",
                 "Select all", "Move", "Label", "Mark read / unread", "Print / print conversation", "Undo",
                 "Send", "Preview", "Zen mode",
@@ -222,7 +222,7 @@ final class DesignGapTests: XCTestCase {
         XCTAssertEqual(groups[0].rows[3].keys, ["⇧ N", "⇧ P"])
         XCTAssertEqual(groups[1].rows.last?.keys, ["z", "⌘Z"])
         XCTAssertEqual(
-            groups[1].rows.dropFirst(6).dropLast().map(\.keys),
+            groups[1].rows.dropFirst(7).dropLast().map(\.keys),
             [["x"], ["⇧ j", "⇧ k"], ["⌘A"], ["v"], ["l"], ["⇧ I", "⇧ U"], ["⌘P", "⌥⌘P"]])
         XCTAssertTrue(KeyCommandMonitor.selectsAll(characters: "a", modifiers: [.command], isTyping: false))
         XCTAssertFalse(KeyCommandMonitor.selectsAll(characters: "a", modifiers: [.command], isTyping: true), "text fields keep ⌘A")

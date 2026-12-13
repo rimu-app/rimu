@@ -23,6 +23,7 @@ extension MailCommand {
         case .archive: return "Archive"
         case .trash: return "Move to Trash"
         case .spam: return "Move to Spam"
+        case .snooze: return "Snooze"
         case .toggleStar: return "Star or Unstar"
         case .markUnread: return "Mark as Unread"
         case .markRead: return "Mark as Read"
@@ -66,6 +67,7 @@ extension MailCommand {
         case .archive: return .archive
         case .trash: return .trash
         case .spam: return .spam
+        case .snooze: return .clock
         case .toggleStar: return .star
         case .markUnread, .markRead, .toggleRead: return .mail
         case .focusSearch, .clearSearch, .saveSearch: return .search
@@ -97,7 +99,7 @@ extension MailCommand {
     /// Where the command is listed.
     public var group: CommandGroupKind {
         switch self {
-        case .archive, .trash, .spam, .toggleStar, .markUnread, .markRead, .reply, .replyAll, .forward, .undo:
+        case .archive, .trash, .spam, .snooze, .toggleStar, .markUnread, .markRead, .reply, .replyAll, .forward, .undo:
             return .message
         case .next, .previous, .nextInThread, .previousInThread, .lastInThread, .firstInThread, .focusSearch,
             .clearSearch, .saveSearch, .sync, .openInNewTab, .openInNewWindow, .closeTab, .openConversation,

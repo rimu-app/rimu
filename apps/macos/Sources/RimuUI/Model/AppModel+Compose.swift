@@ -139,6 +139,34 @@ extension AppModel {
         return model
     }
 
+    /// A message was scheduled ("Send Later"): the bar reads "Scheduled
+    /// for Wed 08:00" with Undo, which takes the message back into a
+    /// compose window; the Outbox shows it, its compose window is dropped,
+    /// and the due timer waits for its time.
+    ///
+    /// - Parameters:
+    ///   - model: The compose window's model.
+    ///   - outboxID: The queued message.
+    ///   - scheduled: When it is sent.
+    func handleScheduled(_ model: ComposeModel, outboxID: Int64, for scheduled: Date) {
+        undo.present(
+            UndoOffer(
+                kind: .scheduledSend(outboxID: outboxID),
+                label: "Scheduled for \(LaterTimes.label(scheduled, now: environment.now()))"))
+        let draftID: UUID = model.id
+        queuedRefreshTask = Task { @MainActor [weak self] in
+            await self?.showQueuedMessage()
+            guard let self else {
+                return
+            }
+            if let sent = self.compose.model(for: draftID), sent.phase != .editing {
+                self.compose.remove(draftID)
+            }
+            await self.outbox.refresh()
+            await self.armDueTimer()
+        }
+    }
+
     /// After the core queued a message: offer undo for as long as its
     /// undo-send delay (no offer when undo send is off), show it in the
     /// outbox, its conversation (an "Outgoing message" row) and the list at
@@ -150,6 +178,10 @@ extension AppModel {
     ///   - model: The sent draft (its window closes itself).
     ///   - outboxID: The outbox id for `cancelSend`.
     func handleSent(_ model: ComposeModel, outboxID: Int64) {
+        if let scheduled = model.sentScheduledFor {
+            handleScheduled(model, outboxID: outboxID, for: scheduled)
+            return
+        }
         let undoSeconds: Int = model.sentUndoSeconds
         if undoSeconds > 0 {
             undo.present(

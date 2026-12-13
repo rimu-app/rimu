@@ -4,8 +4,8 @@ use crate::rules::RuleRun;
 use rimu_core::{MessageDetails, SearchRow};
 use rimu_model::Address;
 use rimu_store::{
-    Account, AuthKind, Flags, Mailbox, MailboxRole, MessageSummary, OutboxItem, OutboxState, SignatureOptions,
-    SignaturePlacement,
+    Account, AuthKind, Conversation, Flags, Mailbox, MailboxRole, MessageSummary, OutboxItem, OutboxState,
+    SignatureOptions, SignaturePlacement,
 };
 
 /// An account, as shown in the sidebar and settings.
@@ -232,6 +232,8 @@ pub enum SmartMailbox {
     AllInboxes,
     /// Starred mail from anywhere but Trash and Spam.
     Starred,
+    /// Snoozed conversations, soonest back first; counted in conversations.
+    Snoozed,
     /// Every account's drafts.
     Drafts,
     /// Every account's sent mail.
@@ -321,6 +323,16 @@ pub struct MessageRow {
     pub thread_count: u32,
     /// Search only: found by meaning alone, not by any keyword; false in mailbox lists.
     pub meaning_only: bool,
+    /// Conversation lists only: when the conversation comes back, Unix
+    /// seconds, while it is snoozed. `None` in other lists.
+    #[uniffi(default = None)]
+    pub snoozed_until: Option<i64>,
+    /// Conversation lists of Inbox mail (and [`crate::Rimu::return_due_snoozes`]):
+    /// when the conversation came back from a snooze, Unix seconds, while it
+    /// keeps the returned marker (until opened or new mail arrives). `None`
+    /// elsewhere.
+    #[uniffi(default = None)]
+    pub returned_at: Option<i64>,
 }
 
 /// A piece of a search excerpt.
@@ -350,6 +362,22 @@ impl From<MessageSummary> for MessageRow {
             mailbox_id: None,
             thread_count: 1,
             meaning_only: false,
+            snoozed_until: None,
+            returned_at: None,
+        }
+    }
+}
+
+impl From<Conversation> for MessageRow {
+    /// Convert a conversation list row: its newest message, the mailbox to
+    /// act on, the number of messages it stands for and its snooze state.
+    fn from(c: Conversation) -> Self {
+        Self {
+            mailbox_id: Some(c.mailbox.0),
+            thread_count: c.count,
+            snoozed_until: c.snoozed_until,
+            returned_at: c.returned_at,
+            ..MessageRow::from(c.newest)
         }
     }
 }
@@ -813,6 +841,12 @@ pub struct OutboxEntry {
     /// The start of its text (the thread's "Outgoing message" row, the list row's snippet).
     #[uniffi(default = "")]
     pub preview: String,
+    /// Whether it waits for a time the user chose ("Send Later"; that time
+    /// is `not_before`) rather than out its undo-send delay. Cleared once it
+    /// is being sent, made due with [`crate::Rimu::send_now`] or retried, so
+    /// a failed message reads as any other.
+    #[uniffi(default = false)]
+    pub scheduled: bool,
 }
 
 impl From<OutboxItem> for OutboxEntry {
@@ -837,6 +871,7 @@ impl From<OutboxItem> for OutboxEntry {
             not_before: item.not_before,
             last_attempt: item.last_attempt,
             preview: item.preview,
+            scheduled: item.scheduled,
         }
     }
 }

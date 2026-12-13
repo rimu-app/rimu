@@ -28,6 +28,8 @@ public enum OutgoingRowLink: Equatable, Sendable, CaseIterable {
 public enum OutgoingRowStatus: Equatable, Sendable {
     /// Queued and still inside the undo-send window: "Sending in N s".
     case undoWindow(secondsLeft: Int)
+    /// Held until a time the user chose ("Send Later"), Unix seconds.
+    case scheduled(until: Int64)
     /// Queued past the window while online (due, or its account's pass running): "Sending…".
     case sending
     /// Queued while the app is offline: "Waiting for connection".
@@ -53,6 +55,9 @@ public enum OutgoingRowStatus: Equatable, Sendable {
         switch entry.status {
         case .queued:
             let left: TimeInterval = TimeInterval(entry.notBefore) - now
+            if left > 0 && entry.scheduled {
+                return .scheduled(until: entry.notBefore)
+            }
             if left > 0 {
                 return .undoWindow(secondsLeft: Int(left.rounded(.up)))
             }
@@ -60,7 +65,7 @@ public enum OutgoingRowStatus: Equatable, Sendable {
             break
         }
         switch phase {
-        case .sending, .queued:
+        case .sending, .queued, .scheduled:
             return .sending
         case .waiting:
             return .waiting
@@ -88,6 +93,8 @@ public enum OutgoingRowStatus: Equatable, Sendable {
         switch self {
         case .undoWindow(let secondsLeft):
             return "Sending in \(secondsLeft) s"
+        case .scheduled(let until):
+            return "Sends \(LaterTimes.label(Date(timeIntervalSince1970: TimeInterval(until))))"
         case .sending:
             return "Sending…"
         case .waiting:
@@ -100,7 +107,7 @@ public enum OutgoingRowStatus: Equatable, Sendable {
     /// The 14 pt status icon: clock, cloud-off or alert.
     public var icon: Icon {
         switch self {
-        case .undoWindow, .sending:
+        case .undoWindow, .sending, .scheduled:
             return .clock
         case .waiting:
             return .cloudOff
@@ -114,6 +121,8 @@ public enum OutgoingRowStatus: Equatable, Sendable {
         switch self {
         case .undoWindow, .sending:
             return .accent
+        case .scheduled:
+            return .secondary
         case .waiting:
             return .warning
         case .failed:
@@ -126,7 +135,7 @@ public enum OutgoingRowStatus: Equatable, Sendable {
         switch self {
         case .undoWindow:
             return [.undo]
-        case .sending, .waiting:
+        case .sending, .waiting, .scheduled:
             return []
         case .failed:
             return [.retry, .openInOutbox]
@@ -138,7 +147,7 @@ public enum OutgoingRowStatus: Equatable, Sendable {
         switch self {
         case .undoWindow:
             return true
-        case .sending, .waiting, .failed:
+        case .sending, .waiting, .failed, .scheduled:
             return false
         }
     }

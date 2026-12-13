@@ -12,6 +12,7 @@ mod header_fields;
 mod ids;
 mod list_unsubscribe;
 mod parse;
+mod redate;
 mod text;
 
 pub use auth_results::{authentication_results, parse_authentication_results, AuthResults, MethodResult};
@@ -28,3 +29,4 @@ pub use parse::{
     no_extract, parse_message, parse_message_uncapped, Extractor, MAX_ATTACHMENT_TEXT_CHARS, MAX_BODY_CHARS,
     PREVIEW_CHARS,
 };
+pub use redate::redate;

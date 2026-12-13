@@ -1,0 +1,260 @@
+import CoreGraphics
+import Foundation
+import RimuCore
+
+/// The open Snooze menu: the conversations it is for and where it shows.
+public struct SnoozePickerState: Equatable, Sendable {
+    /// Where the menu hangs.
+    public enum Place: Equatable, Sendable {
+        /// Under the reading pane's Snooze button.
+        case toolbar
+        /// At a point of the window (the right-click menu's place).
+        case point(CGPoint)
+        /// At the top of the window, centred (the key, with no button on screen).
+        case window
+    }
+
+    /// The conversations to snooze.
+    public let rows: [MessageRow]
+    /// Where the menu hangs.
+    public let place: Place
+    /// The time the presets were worked out at.
+    public let now: Date
+    /// Whether it opens at "Pick Date and Time…" (snapshots).
+    public var opensAtPick: Bool = false
+}
+
+/// "Snooze" and "Unsnooze": one command (`MailCommand.snooze`) that hides
+/// Inbox conversations until a chosen time, on this Mac only, and reads
+/// "Unsnooze" for conversations that are snoozed (Figma "32 · Snooze and
+/// send later").
+extension AppModel {
+    /// What the Snooze command would do now and whether it can run: on the
+    /// selection when several conversations are selected, else on the open one.
+    public var snoozeState: (action: SnoozeAction, enabled: Bool) {
+        let rows: [MessageRow] = bulkTargets ?? actionRow.map { [$0] } ?? []
+        return SnoozeAction.resolve(rows: rows, in: sidebar.sections)
+    }
+
+    /// The Snooze command's title now: "Snooze", or "Unsnooze" for snoozed conversations.
+    public var snoozeTitle: String {
+        snoozeState.action.title
+    }
+
+    /// Why the Snooze command cannot run now, or `nil` when it can.
+    var snoozeUnavailableReason: String? {
+        guard bulkTargets != nil || actionRow != nil else {
+            return "Open a message first"
+        }
+        return snoozeState.enabled ? nil : SnoozeAction.onlyInInbox
+    }
+
+    /// Carry out `MailCommand.snooze`: open the Snooze menu for the
+    /// selection or the open conversation (under the reading pane's button
+    /// when it is on screen), or bring snoozed conversations back at once.
+    func performSnooze() async {
+        let rows: [MessageRow] = bulkTargets ?? actionRow.map { [$0] } ?? []
+        let place: SnoozePickerState.Place = bulkTargets == nil && detached == nil && snoozeButtonFrame != nil ? .toolbar : .window
+        await performSnooze(on: rows, place: place)
+    }
+
+    /// Snooze or unsnooze some conversations: the menu opens for the first,
+    /// the second happens at once. Nothing happens where the command is disabled.
+    ///
+    /// - Parameters:
+    ///   - rows: The conversations.
+    ///   - place: Where the menu shows.
+    func performSnooze(on rows: [MessageRow], place: SnoozePickerState.Place) async {
+        let state: (action: SnoozeAction, enabled: Bool) = SnoozeAction.resolve(rows: rows, in: sidebar.sections)
+        guard state.enabled else {
+            return
+        }
+        switch state.action {
+        case .snooze:
+            snoozePicker = SnoozePickerState(rows: rows, place: place, now: environment.now())
+        case .unsnooze:
+            await unsnooze(rows)
+        }
+    }
+
+    /// Snooze the selection or the open conversation until a time chosen
+    /// in the menu bar's Snooze submenu.
+    ///
+    /// - Parameter date: When they return.
+    public func snoozeTargets(until date: Date) async {
+        let rows: [MessageRow] = bulkTargets ?? actionRow.map { [$0] } ?? []
+        let state: (action: SnoozeAction, enabled: Bool) = SnoozeAction.resolve(rows: rows, in: sidebar.sections)
+        guard state.enabled, state.action == .snooze else {
+            return
+        }
+        await snooze(rows, until: date)
+    }
+
+    /// Open "Pick Date and Time…" for the selection or the open
+    /// conversation (the menu bar's Snooze submenu).
+    public func pickSnoozeTime() async {
+        await performSnooze()
+        snoozePicker?.opensAtPick = true
+    }
+
+    /// Close the Snooze menu without snoozing.
+    public func closeSnoozePicker() {
+        snoozePicker = nil
+    }
+
+    /// A time was chosen in the Snooze menu: snooze its conversations.
+    ///
+    /// - Parameter date: When they return.
+    public func chooseSnooze(until date: Date) async {
+        guard let picker = snoozePicker else {
+            return
+        }
+        snoozePicker = nil
+        await snooze(picker.rows, until: date)
+    }
+
+    /// Hide conversations until a time and offer Undo ("Snoozed until …").
+    ///
+    /// - Parameters:
+    ///   - rows: The conversations.
+    ///   - date: When they return.
+    func snooze(_ rows: [MessageRow], until date: Date) async {
+        let service: MailService = self.service
+        let until: Int64 = Int64(date.timeIntervalSince1970.rounded(.up))
+        var done: [MessageRow] = []
+        var failure: String?
+        for row in rows {
+            let threadID: Int64 = row.threadId
+            do {
+                try await Background.run { try service.snoozeThread(threadId: threadID, until: until) }
+                done.append(row)
+            } catch {
+                failure = failure ?? ErrorText.describe(error)
+            }
+        }
+        if let failure {
+            notice = "Snooze failed: \(failure)"
+        }
+        guard !done.isEmpty else {
+            return
+        }
+        undo.present(
+            UndoOffer(
+                kind: .snooze(threadIDs: done.map(\.threadId)),
+                label: SnoozeText.snoozed(count: done.count, until: date, now: environment.now())))
+        await leaveList(done, among: rows)
+        await armDueTimer()
+    }
+
+    /// Bring snoozed conversations back to the Inbox at once and offer Undo ("Moved back to Inbox").
+    ///
+    /// - Parameter rows: The conversations.
+    func unsnooze(_ rows: [MessageRow]) async {
+        let service: MailService = self.service
+        var done: [MessageRow] = []
+        var records: [SnoozeRecord] = []
+        var failure: String?
+        for row in rows {
+            let threadID: Int64 = row.threadId
+            do {
+                let until: Int64? = try await Background.run { try service.unsnoozeThread(threadId: threadID) }
+                done.append(row)
+                if let until {
+                    records.append(SnoozeRecord(threadID: threadID, until: until))
+                }
+            } catch {
+                failure = failure ?? ErrorText.describe(error)
+            }
+        }
+        if let failure {
+            notice = "Unsnooze failed: \(failure)"
+        }
+        guard !done.isEmpty else {
+            return
+        }
+        if !records.isEmpty {
+            undo.present(UndoOffer(kind: .unsnooze(records), label: SnoozeText.unsnoozed(count: done.count)))
+        }
+        await leaveList(done, among: rows)
+        await armDueTimer()
+    }
+
+    /// Take back a snooze: the conversations are in the Inbox again.
+    ///
+    /// - Parameter threadIDs: The conversations.
+    func undoSnooze(threadIDs: [Int64]) async {
+        let service: MailService = self.service
+        do {
+            try await Background.run {
+                for threadID in threadIDs {
+                    _ = try service.unsnoozeThread(threadId: threadID)
+                }
+            }
+        } catch {
+            notice = "Undo failed: \(ErrorText.describe(error))"
+        }
+        await refreshAfterChange()
+        await armDueTimer()
+    }
+
+    /// Take back an "Unsnooze": the conversations are snoozed again until the time they had.
+    ///
+    /// - Parameter records: The conversations with their times.
+    func undoUnsnooze(_ records: [SnoozeRecord]) async {
+        let service: MailService = self.service
+        do {
+            try await Background.run {
+                for record in records {
+                    try service.snoozeThread(threadId: record.threadID, until: record.until)
+                }
+            }
+        } catch {
+            notice = "Undo failed: \(ErrorText.describe(error))"
+        }
+        await refreshAfterChange()
+        await armDueTimer()
+    }
+
+    /// After conversations were snoozed or unsnoozed: the open one gives
+    /// way to the next in a list that no longer shows it, a mail tab on it
+    /// closes, a selection is cleared, and the list and counts are read again.
+    ///
+    /// - Parameters:
+    ///   - done: The conversations changed.
+    ///   - rows: The conversations the command was for.
+    private func leaveList(_ done: [MessageRow], among rows: [MessageRow]) async {
+        if let tab = detached, done.contains(where: { $0.id == tab.rowID }) {
+            closeDetached(tab)
+            await refreshAfterChange()
+            return
+        }
+        if Set(rows.map(\.id)) == list.multi.ids {
+            list.multi.clear()
+        }
+        if listHidesChanged, done.count == 1, done[0].id == list.selectedID {
+            let next: UInt64? = list.remove(done[0].id)
+            await show(next, markRead: true)
+            await sidebar.load()
+            return
+        }
+        await refreshAfterChange()
+    }
+
+    /// Whether the list on screen drops a conversation whose snooze just
+    /// changed: an Inbox (it hides snoozed mail) or Snoozed (it shows nothing else).
+    private var listHidesChanged: Bool {
+        switch list.source {
+        case .smart(let kind):
+            switch kind {
+            case .allInboxes, .snoozed:
+                return true
+            case .starred, .drafts, .sent, .archive, .spam, .trash:
+                return false
+            }
+        case .mailbox(let id):
+            return sidebar.sections.flatMap(\.mailboxes).first { $0.id == id }?.kind == .inbox
+        case .mailboxes, .none, .outbox, .search:
+            return false
+        }
+    }
+}

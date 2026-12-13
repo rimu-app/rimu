@@ -17,6 +17,7 @@ mod read;
 mod reply;
 mod rules;
 mod sender_trust;
+mod snooze;
 mod system_search;
 mod trackers;
 mod unsubscribe;

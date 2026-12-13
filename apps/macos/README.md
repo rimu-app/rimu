@@ -830,6 +830,80 @@ For snapshots, `RIMU_SNAPSHOT_UNSUBSCRIBE=link` (or `one-click`, `email`,
 `page`, `requested`, `request-sent`, `email-sent`) shows a state on the
 open message without sending anything (`UnsubscribeSnapshotSample`).
 
+### Snooze
+
+A conversation in an Inbox can be hidden until a chosen time (Figma "32 ·
+Snooze and send later"; `AppModel+Snooze`, `SnoozeAction`, `LaterTimes`,
+`LaterPicker`). Snoozing is kept on this Mac only: nothing moves on the
+server, so the conversation stays in the Inbox on other devices.
+
+The command (`MailCommand.snooze`) is the clock button after Spam in the
+reading pane, a line after the Spam line in the right-click menus of one
+conversation and of a selection, "Snooze" in the Message menu (a submenu
+of the times) and in the command palette, and the key `b` with the Gmail
+keys or `Ctrl+B` with the Apple Mail and Outlook keys. It opens a menu:
+
+| Row | Time |
+| --- | --- |
+| Later Today | 18:00, or three hours from now once it is past 15:00; left out when that is tomorrow |
+| Tomorrow | 08:00 |
+| This Weekend | Saturday 08:00; left out on Saturday and Sunday |
+| Next Week | Monday 08:00 (a week ahead on a Monday) |
+| Pick Date and Time… | a popover with a date field, a time field and "Snooze"; it starts at tomorrow 08:00 and a time in the past disables the button |
+
+Each row shows its time at the right in the Mac's formats ("18:00", "Wed
+08:00"). The menu hangs under the button; chosen from a right-click menu
+it opens where that menu was; opened by its key with no button on screen
+(several conversations selected) it opens at the top of the window.
+
+A snoozed conversation leaves the Inbox and All inboxes lists and their
+unread counts and is listed under "Snoozed" in the sidebar (a clock, with
+the number snoozed), which shows only while something is snoozed; its rows
+read "Until Wed 08:00" where the time normally is. It stays in every other
+mailbox and in search and Spotlight. The bar reads "Snoozed until Wed
+08:00" ("Snoozed 3 conversations until …") with Undo.
+
+The command is disabled for mail that is not in an Inbox (Spam, Trash,
+Sent, Drafts, the Outbox) and for a selection that mixes snoozed and other
+conversations. For snoozed conversations it reads "Unsnooze" and brings
+them back at once, with the bar "Moved back to Inbox" and Undo.
+
+At its time the conversation is back at the top of the Inbox with
+"Returned 08:00" where the time normally is, until it is opened or another
+message arrives in it, and a notification is posted in the style of new
+mail. A new message in a snoozed conversation brings it back at once, and
+archiving, deleting or moving it ends its snooze. Rimu has to be running:
+a time that passed while it was closed or the Mac asleep is handled at the
+next launch or wake (`AppModel+Due`, `DueTimer`: one timer for the next
+time anything is due, armed at launch, on wake and after each change).
+
+### Send later
+
+The compose window has a small chevron button after Send, "Send Later"
+(`SendLaterButton`; not in quick reply or Zen, which have no Send button
+of this kind). Its menu, which opens above the button:
+
+| Row | Time |
+| --- | --- |
+| Tomorrow Morning | 08:00 |
+| Tomorrow Afternoon | 13:00 |
+| Monday Morning | Monday 08:00; left out when tomorrow is that Monday |
+| Pick Date and Time… | the same popover, with the button "Schedule" |
+
+and the line "Sends only while Rimu is open": no mail server holds the
+message, Rimu sends it itself. A chosen time queues the message in the
+Outbox, marked as scheduled, with no undo-send delay; the bar reads
+"Scheduled for Wed 08:00" with Undo, which takes the message back into a
+compose window.
+
+In the Outbox a scheduled message's row reads "Sends Wed 08:00"; opened,
+its status line reads "Sends Wed 2 Dec, 08:00, only while Rimu is open"
+with "Send Now", "Edit" and "Cancel". A scheduled reply shown in its
+conversation reads "Sends Wed 08:00" instead of "Sending in N s". At its time
+the message is sent by the same timer as a snooze's return; one whose
+time passed while Rimu was closed is sent at the next launch without
+asking, and a failure is retried and shown like any other message's.
+
 ### Spotlight
 
 Stored mail is listed in Spotlight (Core Spotlight, index `mail`, one item
@@ -2068,6 +2142,7 @@ Edit take its row away there, Retry updates it.
 | `e` | Archive |
 | `#` | Move to Trash (in the Outbox: Cancel, back to Drafts) |
 | `!` | Move to Spam (in a Spam folder: Not Spam, back to the Inbox) |
+| `b` | Snooze: opens the menu of times (in Snoozed: Unsnooze, back to the Inbox at once) |
 | `s` | Star or unstar |
 | `Shift+U` / `Shift+I` | Mark unread / read |
 | `/` | Search |
@@ -2107,6 +2182,7 @@ from Microsoft's "Keyboard shortcuts in Outlook for Mac").
 | Archive | `Ctrl+Cmd+A` | `Ctrl+E` |
 | Move to Trash | Delete, `Cmd+Delete` | Delete, `Cmd+Delete` |
 | Move to Spam / Not Spam | `Shift+Cmd+J` | `Shift+Cmd+J` |
+| Snooze / Unsnooze | `Ctrl+B` | `Ctrl+B` (neither app has a key for it; this follows the Gmail keys' `b`) |
 | Star or unstar | `Shift+Cmd+L` | `Ctrl+5` (Outlook's "flag with no due date") |
 | Mark read / unread | `Shift+Cmd+U` (toggles) | `Cmd+T` / `Shift+Cmd+T` |
 | Move | `Ctrl+Cmd+M` (Mail's "Move to Predicted Mailbox") | `Shift+Cmd+M` |

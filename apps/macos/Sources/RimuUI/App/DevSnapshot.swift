@@ -59,6 +59,10 @@ import WebKit
 /// `RIMU_SNAPSHOT_SPAM_TOAST=spam` (or `inbox`, `blocked`, `unblocked`)
 /// shows the undo bar of "Move to Spam", "Not Spam" or a blocked sender
 /// without changing anything (see `SpamSnapshotSample`).
+/// `RIMU_SNAPSHOT_LATER=snooze-menu` (or `snooze-pick`, `snoozed-toast`,
+/// `unsnoozed-toast`, `scheduled-toast`, `send-later-menu`,
+/// `send-later-pick`, `outbox`) shows a state of "Snooze" or "Send Later"
+/// without snoozing, scheduling or sending (see `LaterSnapshotSample`).
 /// `RIMU_SNAPSHOT_UNSUBSCRIBE=link` (or `one-click`, `email`, `page`,
 /// `requested`, `request-sent`, `email-sent`) gives the open message an
 /// "Unsubscribe" offer in memory and shows that state; nothing is sent
@@ -356,6 +360,9 @@ public enum DevSnapshot {
             }
             if let model {
                 SpamSnapshotSample.apply(environment: environment, to: model)
+            }
+            if let model {
+                await LaterSnapshotSample.apply(environment: environment, to: model)
             }
             if let model {
                 UnsubscribeSnapshotSample.apply(environment: environment, to: model)

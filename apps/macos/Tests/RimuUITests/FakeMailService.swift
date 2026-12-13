@@ -257,6 +257,14 @@ final class FakeMailService: MailService, @unchecked Sendable {
     private var blockedSenderSet: Set<String> = []
     /// The error `blockedSenders` and `setSenderBlocked` throw, if set.
     private var blockedSenderError: Error?
+    /// Snoozed conversations: thread id to the time they return.
+    private var snoozes: [Int64: Int64] = [:]
+    /// Returned conversations still marked: thread id to the time they came back.
+    private var returnedThreads: [Int64: Int64] = [:]
+    /// The time `returnDueSnoozes` reads (Unix seconds).
+    private var snoozeClock: Int64 = 0
+    /// The times `sendScheduled` was called with.
+    private var scheduledSends: [Int64] = []
     /// What each message offers for leaving its list.
     private var unsubscribeOffers: [UInt64: UnsubscribeOffer] = [:]
     /// The senders an unsubscribe request was sent to, lower-cased.
@@ -459,6 +467,28 @@ final class FakeMailService: MailService, @unchecked Sendable {
     /// - Parameter error: The error, or `nil` to succeed again.
     func failRemoteSender(with error: Error?) {
         locked { remoteSenderError = error }
+    }
+
+    /// Set the time `returnDueSnoozes` reads.
+    ///
+    /// - Parameter now: Unix seconds.
+    func setSnoozeClock(_ now: Int64) {
+        locked { snoozeClock = now }
+    }
+
+    /// The snoozed conversations with their times.
+    var snoozedThreads: [Int64: Int64] {
+        locked { snoozes }
+    }
+
+    /// The returned conversations still marked.
+    var returnedMarks: [Int64: Int64] {
+        locked { returnedThreads }
+    }
+
+    /// The times `sendScheduled` was called with.
+    var scheduledTimes: [Int64] {
+        locked { scheduledSends }
     }
 
     /// Give a message an unsubscribe offer.
@@ -1557,7 +1587,7 @@ final class FakeMailService: MailService, @unchecked Sendable {
     /// - Returns: All seven smart mailboxes with counts from the fake's mailboxes.
     func smartMailboxes() throws -> [SmartMailboxInfo] {
         record("smartMailboxes") {
-            let kinds: [SmartMailbox] = [.allInboxes, .starred, .drafts, .sent, .archive, .spam, .trash]
+            let kinds: [SmartMailbox] = [.allInboxes, .starred, .snoozed, .drafts, .sent, .archive, .spam, .trash]
             return kinds.map { kind in
                 let ids: [UInt64] = smartIDs(kind)
                 let unread: Int = ids.filter { messagesByID[$0]?.isRead == false }.count
@@ -1659,6 +1689,98 @@ final class FakeMailService: MailService, @unchecked Sendable {
                 throw actionError
             }
             return try moveThread(mailboxId: mailboxId, threadId: threadId)
+        }
+    }
+
+    /// See `MailService.snoozeThread(threadId:until:)`.
+    func snoozeThread(threadId: Int64, until: Int64) throws {
+        record("snoozeThread") {
+            snoozes[threadId] = until
+            returnedThreads[threadId] = nil
+        }
+    }
+
+    /// See `MailService.unsnoozeThread(threadId:)`.
+    ///
+    /// - Returns: The time it was snoozed until, if it was.
+    func unsnoozeThread(threadId: Int64) throws -> Int64? {
+        record("unsnoozeThread") { snoozes.removeValue(forKey: threadId) }
+    }
+
+    /// See `MailService.returnDueSnoozes()`: against `snoozeClock`.
+    ///
+    /// - Returns: The first message of each returned conversation.
+    func returnDueSnoozes() throws -> [MessageRow] {
+        record("returnDueSnoozes") {
+            let due: [Int64] = snoozes.filter { $0.value <= snoozeClock }.keys.sorted()
+            for thread in due {
+                snoozes[thread] = nil
+                returnedThreads[thread] = snoozeClock
+            }
+            return due.compactMap { thread in
+                guard var row = messagesByID.values.filter({ $0.threadId == thread }).min(by: { $0.id < $1.id }) else {
+                    return nil
+                }
+                row.mailboxId = mailboxContaining(row.id)
+                row.returnedAt = snoozeClock
+                return row
+            }
+        }
+    }
+
+    /// See `MailService.nextSnoozeDue()`.
+    ///
+    /// - Returns: The earliest time, if anything is snoozed.
+    func nextSnoozeDue() throws -> Int64? {
+        record("nextSnoozeDue") { snoozes.values.min() }
+    }
+
+    /// See `MailService.clearReturned(threadId:)`.
+    func clearReturned(threadId: Int64) throws {
+        record("clearReturned") { returnedThreads[threadId] = nil }
+    }
+
+    /// See `MailService.sendScheduled(draft:savedDraftId:sendAt:)`: queues a
+    /// scheduled entry, like `send` does a plain one.
+    ///
+    /// - Returns: The new outbox id (700 and up).
+    func sendScheduled(draft: DraftInfo, savedDraftId: Int64?, sendAt: Int64) throws -> Int64 {
+        try recordThrowing("sendScheduled") {
+            if let sendError {
+                throw sendError
+            }
+            scheduledSends.append(sendAt)
+            let id: Int64 = 700 + Int64(scheduledSends.count)
+            let entry: OutboxEntry = OutboxEntry(
+                id: id, accountId: draft.accountId, fromAddress: draft.fromAddress ?? "", subject: draft.subject,
+                recipients: draft.to, status: .queued, error: nil, attempts: 0, queuedAt: 1_700_000_000, notBefore: sendAt,
+                lastAttempt: nil, preview: "", scheduled: true)
+            outboxEntries.append((draft.accountId, entry))
+            outboxDrafts[id] = draft
+            return id
+        }
+    }
+
+    /// See `MailService.sendNow(outboxId:)`.
+    ///
+    /// - Returns: Whether the entry was waiting.
+    func sendNow(outboxId: Int64) throws -> Bool {
+        record("sendNow") {
+            guard let index = outboxEntries.firstIndex(where: { $0.entry.id == outboxId && $0.entry.status == .queued }) else {
+                return false
+            }
+            outboxEntries[index].entry.notBefore = 0
+            outboxEntries[index].entry.scheduled = false
+            return true
+        }
+    }
+
+    /// See `MailService.nextOutgoingDue()`.
+    ///
+    /// - Returns: The earliest time a scheduled entry waits for.
+    func nextOutgoingDue() throws -> Int64? {
+        record("nextOutgoingDue") {
+            outboxEntries.map(\.entry).filter { $0.status == .queued && $0.scheduled }.map(\.notBefore).min()
         }
     }
 
@@ -2777,6 +2899,8 @@ final class FakeMailService: MailService, @unchecked Sendable {
             head.threadCount = UInt32(members.count)
             head.isRead = members.allSatisfy(\.isRead)
             head.isStarred = members.contains(where: \.isStarred)
+            head.snoozedUntil = snoozes[thread]
+            head.returnedAt = returnedThreads[thread]
             return head
         }
     }
@@ -2812,7 +2936,8 @@ final class FakeMailService: MailService, @unchecked Sendable {
             all.filter { kinds.contains($0.kind) }.flatMap { contents[$0.id] ?? [] }
         }
         switch kind {
-        case .allInboxes: return ids([.inbox])
+        case .allInboxes: return ids([.inbox]).filter { id in messagesByID[id].map { snoozes[$0.threadId] == nil } ?? true }
+        case .snoozed: return ids([.inbox]).filter { id in messagesByID[id].map { snoozes[$0.threadId] != nil } ?? false }
         case .starred: return all.flatMap { contents[$0.id] ?? [] }.filter { messagesByID[$0]?.isStarred == true }
         case .drafts: return ids([.drafts])
         case .sent: return ids([.sent])

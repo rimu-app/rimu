@@ -33,7 +33,8 @@ enum RelevanceGroups {
 
 extension MessageGroup {
     /// The groups a list shows: relevance groups for results by relevance,
-    /// day groups (or one plain group) otherwise.
+    /// day groups (or one plain group) otherwise; Snoozed, which is in
+    /// order of return, has no day headings.
     ///
     /// - Parameters:
     ///   - rows: The list rows.
@@ -50,7 +51,15 @@ extension MessageGroup {
             case .newestFirst, .oldestFirst:
                 return group(rows, now: now, byDay: byDay)
             }
-        case .mailbox, .mailboxes, .smart, .outbox, .none:
+        case .smart(let kind):
+            switch kind {
+            case .snoozed:
+                // In order of return, not of date: day headings would repeat and mislead.
+                return group(rows, now: now, byDay: false)
+            case .allInboxes, .starred, .drafts, .sent, .archive, .spam, .trash:
+                return group(rows, now: now, byDay: byDay)
+            }
+        case .mailbox, .mailboxes, .outbox, .none:
             return group(rows, now: now, byDay: byDay)
         }
     }

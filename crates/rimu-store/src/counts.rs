@@ -10,6 +10,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 
 use crate::db::Store;
 use crate::error::Result;
+use crate::snooze::{snoozed_in_kind, snoozed_in_mailbox};
 use crate::types::{Flags, MailboxId, MailboxRole};
 
 /// Which copies belong to a rule: the copy `mm` in mailbox `b` against the
@@ -87,33 +88,52 @@ impl Store {
     }
 }
 
-/// The counter of a mailbox.
+/// The counter of a mailbox, less the copies hidden by snoozes.
 ///
-/// Inputs: a connection and the mailbox. Returns `(total, unread)`, zeros
-/// for a mailbox without a counter row.
+/// Inputs: a connection and the mailbox. The counter counts every copy;
+/// the Inbox copies of snoozed conversations are subtracted (see
+/// `snooze.rs`). Returns `(total, unread)`, zeros for a mailbox without a
+/// counter row.
 pub(crate) fn mailbox_counter(conn: &Connection, mailbox: MailboxId) -> Result<(u32, u32)> {
-    let row = conn
+    let row: Option<(u32, u32)> = conn
         .query_row("SELECT total, unread FROM mailbox_count WHERE mailbox_id = ?1", [mailbox.0], |row| {
             Ok((row.get(0)?, row.get(1)?))
         })
         .optional()?;
-    Ok(row.unwrap_or((0, 0)))
+    let (total, unread) = row.unwrap_or((0, 0));
+    let (hidden_total, hidden_unread) = snoozed_in_mailbox(conn, mailbox)?;
+    Ok((total.saturating_sub(hidden_total), unread.saturating_sub(hidden_unread)))
 }
 
-/// The counter of the messages in mailboxes with exactly the given roles.
+/// The counter of the messages in mailboxes with exactly the given roles,
+/// less the messages hidden by snoozes.
 ///
-/// Inputs: a connection and the roles. Returns `(total, unread)`, or `None`
-/// when no counted kind gathers exactly these roles (the caller then counts
-/// the copies).
+/// Inputs: a connection and the roles. When the roles include the Inbox,
+/// the messages of snoozed conversations counted by the kind are
+/// subtracted: every copy they have in an Inbox is hidden, and for a kind of
+/// the Inbox alone that is every copy the kind counts. Returns `(total,
+/// unread)`, or `None` when no counted kind gathers exactly these roles (the
+/// caller then counts the copies).
 pub(crate) fn role_counter(conn: &Connection, roles: &[MailboxRole]) -> Result<Option<(u32, u32)>> {
     let wanted = roles.iter().map(|r| format!("'{}'", r.as_str())).collect::<Vec<_>>().join(",");
     let sql = format!(
-        "SELECT c.total, c.unread FROM smart_count c
+        "SELECT c.kind, c.total, c.unread FROM smart_count c
          WHERE (SELECT count(*) FROM smart_rule r WHERE r.kind = c.kind) = ?1
            AND (SELECT count(*) FROM smart_rule r
                 WHERE r.kind = c.kind AND r.flags = 0 AND r.role IN ({wanted})) = ?1"
     );
-    Ok(conn.query_row(&sql, [roles.len() as i64], |row| Ok((row.get(0)?, row.get(1)?))).optional()?)
+    let found: Option<(String, u32, u32)> =
+        conn.query_row(&sql, [roles.len() as i64], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?))).optional()?;
+    let Some((kind, total, unread)) = found else {
+        return Ok(None);
+    };
+    if roles == [MailboxRole::Inbox] {
+        let (hidden_total, hidden_unread) = snoozed_in_kind(conn, &kind)?;
+        return Ok(Some((total.saturating_sub(hidden_total), unread.saturating_sub(hidden_unread))));
+    }
+    // Only the Inbox alone is a counted kind with the Inbox role; any other
+    // set of roles holding it has no counter and is counted from the copies.
+    Ok(Some((total, unread)))
 }
 
 /// The counter of the messages with a copy carrying all of `flags` outside

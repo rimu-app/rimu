@@ -16,6 +16,9 @@ public enum MailCommand: CaseIterable, Equatable, Sendable {
     /// Move the open message to Spam, or out of it to the Inbox when it is
     /// in a Spam folder, where the command reads "Not Spam" (`!`).
     case spam
+    /// Hide the conversation until a chosen time ("Snooze"), or bring a
+    /// snoozed one back at once ("Unsnooze" in Snoozed).
+    case snooze
     /// Star or unstar the open message (`s`).
     case toggleStar
     /// Mark the open message unread (`Shift+U`).
@@ -93,6 +96,7 @@ public enum MailCommand: CaseIterable, Equatable, Sendable {
         case .archive: return "E"
         case .trash: return "#"
         case .spam: return "!"
+        case .snooze: return "B"
         case .toggleStar: return "S"
         case .markUnread: return "⇧U"
         case .markRead: return "⇧I"
@@ -158,7 +162,7 @@ public enum MailCommand: CaseIterable, Equatable, Sendable {
         switch self {
         case .clearSearch, .closeTab, .selectAll:
             return shortcutLabel
-        case .next, .previous, .archive, .trash, .spam, .toggleStar, .markUnread, .markRead, .focusSearch, .undo,
+        case .next, .previous, .archive, .trash, .spam, .snooze, .toggleStar, .markUnread, .markRead, .focusSearch, .undo,
             .sync, .compose, .reply, .replyAll, .forward, .nextInThread, .previousInThread, .lastInThread, .firstInThread,
             .openCommandPalette, .addAccount, .openInNewTab, .openConversation, .goToInbox, .showActivity,
             .toggleSelection, .extendSelectionDown, .extendSelectionUp, .move, .label, .print, .printConversation,

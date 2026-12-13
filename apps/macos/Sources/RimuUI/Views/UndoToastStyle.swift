@@ -42,7 +42,7 @@ struct UndoToastStyle: Equatable {
     init(offer: UndoOffer) {
         switch offer.kind {
         case .remoteSender, .senderBlock, .senderAddress, .draftDiscarded, .themeRemoved, .ruleRemoved,
-            .savedSearchRemoved, .unsubscribeEmail, .done:
+            .savedSearchRemoved, .unsubscribeEmail, .snooze, .unsnooze, .scheduledSend, .done:
             icon = .check
             iconColor = Palette.success
         case .send:
@@ -64,7 +64,7 @@ struct UndoToastStyle: Equatable {
         case .done:
             return false
         case .move, .flag, .send, .remoteSender, .senderBlock, .senderAddress, .outgoingCancelled, .draftDiscarded,
-            .themeRemoved, .ruleRemoved, .savedSearchRemoved, .unsubscribeEmail:
+            .themeRemoved, .ruleRemoved, .savedSearchRemoved, .unsubscribeEmail, .snooze, .unsnooze, .scheduledSend:
             return true
         }
     }
@@ -80,7 +80,8 @@ struct UndoToastStyle: Equatable {
             return true
         case .senderBlock(_, _, let inSettings):
             return inSettings
-        case .move, .flag, .send, .outgoingCancelled, .draftDiscarded, .savedSearchRemoved, .unsubscribeEmail, .done:
+        case .move, .flag, .send, .outgoingCancelled, .draftDiscarded, .savedSearchRemoved, .unsubscribeEmail, .snooze,
+            .unsnooze, .scheduledSend, .done:
             return false
         }
     }

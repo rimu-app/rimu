@@ -492,6 +492,7 @@ public enum SmartMailboxText {
         switch kind {
         case .allInboxes: return "All inboxes"
         case .starred: return "Starred"
+        case .snoozed: return "Snoozed"
         case .drafts: return "Drafts"
         case .sent: return "Sent"
         case .archive: return "Archive"
@@ -508,6 +509,7 @@ public enum SmartMailboxText {
         switch kind {
         case .allInboxes: return .inbox
         case .starred: return .star
+        case .snoozed: return .clock
         case .drafts: return .draft
         case .sent: return .send
         case .archive: return .archive

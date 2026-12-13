@@ -25,6 +25,8 @@ extension AppModel {
         switch command {
         case .spam:
             return spamTitle
+        case .snooze:
+            return snoozeTitle
         case .next, .previous, .archive, .trash, .toggleStar, .markUnread, .markRead, .focusSearch, .clearSearch, .undo,
             .sync, .compose, .reply, .replyAll, .forward, .nextInThread, .previousInThread, .lastInThread, .firstInThread,
             .openCommandPalette, .addAccount, .openInNewTab, .closeTab, .openConversation, .goToInbox, .showActivity,

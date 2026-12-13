@@ -176,8 +176,9 @@ impl Store {
     /// Inputs: the source mailbox, the message, the destination mailbox (same
     /// account), the current time in Unix seconds and the undo window in
     /// seconds. The copy leaves the source at once and a placeholder appears
-    /// in the destination. Returns the action id, or the same errors as
-    /// [`Store::enqueue_set_flags`]; a different-account or identical
+    /// in the destination, and a snooze of the message's conversation (or
+    /// its returned marker) ends. Returns the action id, or the same errors
+    /// as [`Store::enqueue_set_flags`]; a different-account or identical
     /// destination is [`StoreError::NotFound`].
     pub fn enqueue_move(
         &self,
@@ -203,6 +204,9 @@ impl Store {
             let action = tx.last_insert_rowid();
             tx.execute("DELETE FROM mailbox_message WHERE mailbox_id = ?1 AND uid = ?2", params![mailbox.0, copy.uid])?;
             insert_copy(tx, dest, -action, doc_id, copy.flags)?;
+            // A moved conversation is no longer snoozed (undoing the move
+            // does not snooze it again).
+            crate::snooze::end_snooze_of_message(tx, doc_id as i64)?;
             Ok(ActionId(action))
         })
     }

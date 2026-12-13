@@ -25,6 +25,7 @@ use rusqlite::{params, OptionalExtension, Transaction};
 
 use crate::db::Store;
 use crate::error::Result;
+use crate::snooze::end_snooze_of_message;
 use crate::types::{AccountId, MailboxId, MailboxRole, ThreadId};
 
 /// `rules_state` of a message the rules will not run on by themselves.
@@ -74,8 +75,10 @@ pub struct InboxMessage {
 /// message, whether the message itself is new to the store and how sync came
 /// across the copy. A new message becomes pending in the Inbox and fresh
 /// elsewhere; a fresh message whose copy reaches the Inbox becomes pending;
-/// an [`Arrival::Existing`] copy changes nothing. Returns an error if a
-/// statement fails.
+/// an [`Arrival::Existing`] copy changes nothing. A message that becomes
+/// pending is new mail in the Inbox: it ends the snooze (or removes the
+/// returned marker) of its conversation. Returns an error if a statement
+/// fails.
 pub(crate) fn note_arrival(
     tx: &Transaction<'_>,
     mailbox: MailboxId,
@@ -91,14 +94,22 @@ pub(crate) fn note_arrival(
                 .optional()?
                 .flatten();
             let in_inbox = role.as_deref() == Some(MailboxRole::Inbox.as_str());
-            if is_new {
+            let reached_inbox = if is_new {
                 let state = if in_inbox { PENDING } else { FRESH };
                 tx.execute("UPDATE message SET rules_state = ?2 WHERE id = ?1", params![message, state])?;
+                in_inbox
             } else if in_inbox {
                 tx.execute(
                     "UPDATE message SET rules_state = ?2 WHERE id = ?1 AND rules_state = ?3",
                     params![message, PENDING, FRESH],
-                )?;
+                )? > 0
+            } else {
+                false
+            };
+            // New mail in a snoozed conversation ends the snooze, as new
+            // mail would (and takes a returned marker off).
+            if reached_inbox {
+                end_snooze_of_message(tx, message)?;
             }
             Ok(())
         }

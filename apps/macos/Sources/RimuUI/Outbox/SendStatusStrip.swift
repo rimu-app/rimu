@@ -44,7 +44,7 @@ struct SendStatusStrip: View {
             return .alert
         case .offline:
             return .cloudOff
-        case .pending:
+        case .pending, .scheduled:
             return .clock
         }
     }
@@ -58,6 +58,8 @@ struct SendStatusStrip: View {
             return Palette.warning
         case .pending:
             return Palette.textSecondary
+        case .scheduled:
+            return Palette.textTertiary
         }
     }
 
@@ -68,7 +70,7 @@ struct SendStatusStrip: View {
             return Palette.dangerSoft
         case .offline:
             return Palette.warningSoft
-        case .pending:
+        case .pending, .scheduled:
             return Palette.window
         }
     }

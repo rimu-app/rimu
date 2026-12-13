@@ -35,6 +35,9 @@ pub enum CoreError {
     /// recorded.
     #[error("unsubscribing failed: {0}")]
     Unsubscribe(#[source] rimu_net::PostError),
+    /// Only a conversation with mail in an Inbox can be snoozed.
+    #[error("only a conversation in the Inbox can be snoozed")]
+    NotInInbox,
 }
 
 /// Result alias used across the core.

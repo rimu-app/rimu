@@ -321,3 +321,52 @@ fn remove_named_file(dir: &std::path::Path, name: &str) {
     assert_eq!(found.len(), 1, "{name}");
     std::fs::remove_file(&found[0]).unwrap();
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_scheduled_message_goes_at_its_time_and_not_before() {
+    let bag: Mailbag = Arc::new(Mutex::new(Vec::new()));
+    let addr = fake_smtp::start(bag.clone()).await;
+    let (_dir, core, account) = core();
+    let now = unix_now();
+    let at = now + 3_600;
+    let id = core.send_at(&draft(account, "anna@example.com", "Later"), None, at, now).unwrap();
+
+    assert_eq!(send(&core, account, addr, true, now).await, SendReport::default(), "not before its time");
+    assert_eq!(send(&core, account, addr, true, at - 1).await, SendReport::default());
+    assert!(bag.lock().unwrap().is_empty());
+    // The app was closed past the time: the message is simply due next time.
+    assert_eq!(send(&core, account, addr, true, at + 86_400).await.sent, 1);
+    let delivered = bag.lock().unwrap();
+    assert_eq!(delivered.len(), 1);
+    assert!(delivered[0].data.contains("Subject: Later"));
+    let item = core.store().outgoing(id).unwrap().unwrap();
+    assert_eq!((item.state, item.scheduled), (OutboxState::Sent, false), "awaits its copy in Sent as any other");
+    // Sent a day late: dated when it went, in the bytes sent and in the copy kept for Sent.
+    let sent_at = rimu_mime::parse_message(delivered[0].data.as_bytes(), &rimu_mime::no_extract).unwrap().date;
+    assert_eq!(sent_at, Some(at + 86_400));
+    let kept = core.store().outgoing_raw(id).unwrap();
+    assert_eq!(rimu_mime::parse_message(&kept, &rimu_mime::no_extract).unwrap().date, Some(at + 86_400));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_scheduled_message_sent_early_is_dated_when_it_goes_and_an_ordinary_one_when_queued() {
+    let bag: Mailbag = Arc::new(Mutex::new(Vec::new()));
+    let addr = fake_smtp::start(bag.clone()).await;
+    let (_dir, core, account) = core();
+    let now = unix_now();
+    let later = core.send_at(&draft(account, "anna@example.com", "Later"), None, now + 86_400, now).unwrap();
+    core.send(&draft(account, "anna@example.com", "Plain"), Duration::ZERO).unwrap();
+    assert!(core.send_now(later).unwrap());
+
+    assert_eq!(send(&core, account, addr, true, now + 600).await.sent, 2);
+
+    let delivered = bag.lock().unwrap();
+    let date = |subject: &str| {
+        let message = delivered.iter().find(|m| m.data.contains(&format!("Subject: {subject}"))).unwrap();
+        rimu_mime::parse_message(message.data.as_bytes(), &rimu_mime::no_extract).unwrap().date.unwrap()
+    };
+    assert_eq!(date("Later"), now + 600, "never the future time it was scheduled for");
+    assert!((now..=now + 5).contains(&date("Plain")), "an ordinary message keeps the date it was written");
+    let kept = core.store().outgoing_raw(later).unwrap();
+    assert_eq!(rimu_mime::parse_message(&kept, &rimu_mime::no_extract).unwrap().date, Some(now + 600));
+}

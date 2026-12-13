@@ -77,13 +77,13 @@ final class RowMenuTests: XCTestCase {
             items(RowMenu.conversation(isRead: false, isStarred: false, usesLabels: true)),
             [
                 .reply, .replyAll, .forward, nil, .openInNewTab, .openInWindow, nil, .markRead, .star, nil, .archive, .trash,
-                .spam, .move, .label, nil, .print,
+                .spam, .snooze, .move, .label, nil, .print,
             ])
         XCTAssertEqual(
             items(RowMenu.conversation(isRead: true, isStarred: true, usesLabels: false)),
             [
                 .reply, .replyAll, .forward, nil, .openInNewTab, .openInWindow, nil, .markUnread, .unstar, nil, .archive, .trash,
-                .spam, .move, nil, .print,
+                .spam, .snooze, .move, nil, .print,
             ])
         XCTAssertEqual(disabled(RowMenu.conversation(isRead: true, isStarred: true, usesLabels: true)), [])
     }
@@ -95,10 +95,10 @@ final class RowMenuTests: XCTestCase {
         let one: BulkActionsState = BulkActionsState(rows: [unread, read], accountCount: 1)
         XCTAssertEqual(
             items(RowMenu.selection(one, showsLabel: true)),
-            [.markRead, .star, nil, .archive, .trash, .spam, .move, .label])
+            [.markRead, .star, nil, .archive, .trash, .spam, .snooze, .move, .label])
         XCTAssertEqual(disabled(RowMenu.selection(one, showsLabel: true)), [])
         XCTAssertEqual(
-            items(RowMenu.selection(one, showsLabel: false)), [.markRead, .star, nil, .archive, .trash, .spam, .move])
+            items(RowMenu.selection(one, showsLabel: false)), [.markRead, .star, nil, .archive, .trash, .spam, .snooze, .move])
         let allRead: BulkActionsState = BulkActionsState(rows: [read], accountCount: 1)
         XCTAssertEqual(items(RowMenu.selection(allRead, showsLabel: false)).first, .markUnread)
         let across: BulkActionsState = BulkActionsState(rows: [unread, read], accountCount: 2)
@@ -112,6 +112,7 @@ final class RowMenuTests: XCTestCase {
             .openInNewTab: ("Open in New Tab", "⇧ O"), .openInWindow: ("Open in New Window", nil),
             .markRead: ("Mark as Read", "⇧ I"), .markUnread: ("Mark as Unread", "⇧ U"), .star: ("Star", "S"),
             .unstar: ("Unstar", "S"), .archive: ("Archive", "E"), .trash: ("Move to Trash", "#"), .move: ("Move…", "V"),
+            .snooze: ("Snooze", "B"), .unsnooze: ("Unsnooze", "B"),
             .spam: ("Move to Spam", "!"), .notSpam: ("Not Spam", "!"), .blockSender: ("Block Sender", nil),
             .unblockSender: ("Unblock Sender", nil),
             .label: ("Label…", "L"), .cancelSend: ("Cancel send", nil), .print: ("Print…", "⌘ P"),
@@ -129,7 +130,7 @@ final class RowMenuTests: XCTestCase {
     func testSizeAndPlacement() {
         let entries: [RowMenuEntry] = RowMenu.conversation(isRead: false, isStarred: false, usesLabels: true)
         let size: CGSize = RowMenu.size(of: entries)
-        XCTAssertEqual(size, CGSize(width: 228, height: 13 * 28 + 4 * 9 + 10))
+        XCTAssertEqual(size, CGSize(width: 228, height: 14 * 28 + 4 * 9 + 10))
         let window: CGSize = CGSize(width: 1440, height: 900)
         XCTAssertEqual(RowMenu.origin(click: CGPoint(x: 400, y: 200), size: size, in: window), CGPoint(x: 400, y: 200))
         XCTAssertEqual(

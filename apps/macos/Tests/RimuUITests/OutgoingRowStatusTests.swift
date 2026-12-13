@@ -35,6 +35,10 @@ final class OutgoingRowStatusTests: XCTestCase {
         switch status {
         case .undoWindow:
             return (entry(notBefore: now + 5), TimeInterval(now), false, false)
+        case .scheduled(let until):
+            var scheduled: OutboxEntry = entry(notBefore: until)
+            scheduled.scheduled = true
+            return (scheduled, TimeInterval(now), false, false)
         case .sending:
             return (entry(notBefore: now - 1), TimeInterval(now), false, false)
         case .waiting:
@@ -48,15 +52,17 @@ final class OutgoingRowStatusTests: XCTestCase {
     /// Every status comes out of its inputs and has its Figma words, icon,
     /// colour and links (adding a case fails `inputs(for:)` to compile).
     func testEveryStatus() {
-        let all: [OutgoingRowStatus] = [.undoWindow(secondsLeft: 5), .sending, .waiting, .failed]
+        let later: Int64 = now + 86_400
+        let all: [OutgoingRowStatus] = [.undoWindow(secondsLeft: 5), .sending, .waiting, .failed, .scheduled(until: later)]
         for status in all {
             let (entry, time, offline, running): (OutboxEntry, TimeInterval, Bool, Bool) = inputs(for: status)
             XCTAssertEqual(OutgoingRowStatus.of(entry, now: time, offline: offline, passRunning: running), status)
         }
-        XCTAssertEqual(all.map(\.text), ["Sending in 5 s", "Sending…", "Waiting for connection", "Not sent"])
-        XCTAssertEqual(all.map(\.icon), [.clock, .clock, .cloudOff, .alert])
-        XCTAssertEqual(all.map(\.tone), [.accent, .accent, .warning, .danger])
-        XCTAssertEqual(all.map(\.links), [[.undo], [], [], [.retry, .openInOutbox]])
+        let sends: String = "Sends \(LaterTimes.label(Date(timeIntervalSince1970: TimeInterval(later))))"
+        XCTAssertEqual(all.map(\.text), ["Sending in 5 s", "Sending…", "Waiting for connection", "Not sent", sends])
+        XCTAssertEqual(all.map(\.icon), [.clock, .clock, .cloudOff, .alert, .clock])
+        XCTAssertEqual(all.map(\.tone), [.accent, .accent, .warning, .danger, .secondary])
+        XCTAssertEqual(all.map(\.links), [[.undo], [], [], [.retry, .openInOutbox], []])
         XCTAssertEqual(OutgoingRowLink.allCases.map(\.title), ["Undo", "Retry", "Open in Outbox"])
     }
 

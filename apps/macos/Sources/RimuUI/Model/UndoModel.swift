@@ -31,6 +31,12 @@ public struct UndoOffer: Equatable, Sendable {
         /// it can only be cancelled within its undo-send window, which also
         /// shows the sender row's "Unsubscribe" link again.
         case unsubscribeEmail(outboxID: Int64, sender: String)
+        /// Conversations were snoozed; Undo brings them back to the Inbox.
+        case snooze(threadIDs: [Int64])
+        /// Snoozed conversations were brought back; Undo snoozes them again until their times.
+        case unsnooze([SnoozeRecord])
+        /// A message was scheduled ("Send Later"); Undo takes it back into a compose window.
+        case scheduledSend(outboxID: Int64)
         /// Something was done that cannot be taken back (a one-click
         /// unsubscribe request): the bar says so, without "Undo", and the
         /// offer never enters the history (`UndoModel.announce`).
@@ -83,7 +89,7 @@ public struct UndoOffer: Equatable, Sendable {
         case .send, .unsubscribeEmail:
             return true
         case .move, .flag, .remoteSender, .senderBlock, .senderAddress, .outgoingCancelled, .draftDiscarded, .themeRemoved, .ruleRemoved,
-            .savedSearchRemoved, .done:
+            .savedSearchRemoved, .snooze, .unsnooze, .scheduledSend, .done:
             return false
         }
     }
@@ -94,7 +100,7 @@ public struct UndoOffer: Equatable, Sendable {
         case .move(_, let messageID), .flag(_, let messageID):
             return messageID
         case .send, .remoteSender, .senderBlock, .senderAddress, .outgoingCancelled, .draftDiscarded, .themeRemoved, .ruleRemoved,
-            .savedSearchRemoved, .unsubscribeEmail, .done:
+            .savedSearchRemoved, .unsubscribeEmail, .snooze, .unsnooze, .scheduledSend, .done:
             return nil
         }
     }
@@ -349,7 +355,7 @@ public final class UndoModel {
                 }
                 return draftID
             case .send, .move, .flag, .remoteSender, .senderBlock, .senderAddress, .outgoingCancelled, .draftDiscarded, .themeRemoved, .ruleRemoved,
-            .savedSearchRemoved, .unsubscribeEmail, .done:
+            .savedSearchRemoved, .unsubscribeEmail, .snooze, .unsnooze, .scheduledSend, .done:
                 continue
             }
         }

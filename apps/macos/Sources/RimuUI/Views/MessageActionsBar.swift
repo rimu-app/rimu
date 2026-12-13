@@ -3,7 +3,8 @@ import SwiftUI
 
 /// The thread actions at the right of the thread header: archive, trash,
 /// spam ("Move to Spam", or "Not Spam" in a Spam folder; Figma 481:56284),
-/// star and mark unread, as 28 pt icon buttons 2 apart.
+/// snooze ("Snooze", or "Unsnooze" for a snoozed conversation; a clock,
+/// Figma 496:59631, whose menu hangs under it), star and mark unread, as 28 pt icon buttons 2 apart.
 ///
 /// The actions go through the row's own mailbox; when the core knows none,
 /// the buttons are disabled and their tooltip says why.
@@ -19,6 +20,8 @@ struct MessageActionsBar: View {
             button(.archive, title: "Archive", icon: .archive)
             button(.trash, title: "Move to Trash", icon: .trash)
             button(.spam, title: model.spamTitle, icon: .spam)
+            button(.snooze, title: model.snoozeTitle, icon: .clock)
+                .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) { model.snoozeButtonFrame = $0 }
             button(
                 .toggleStar,
                 title: row.isStarred ? "Unstar" : "Star",
