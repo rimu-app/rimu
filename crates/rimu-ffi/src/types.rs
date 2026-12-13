@@ -1037,3 +1037,22 @@ pub struct SyncSummary {
     #[uniffi(default = None)]
     pub send_error: Option<String>,
 }
+
+/// A sender whose new Inbox mail goes to Junk without a notification.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct BlockedSenderInfo {
+    /// The address, trimmed and lower-cased.
+    pub address: String,
+    /// When it was blocked, Unix seconds; pass it to
+    /// [`crate::Rimu::restore_blocked_sender`] to undo an unblock.
+    pub added_at: i64,
+}
+
+impl From<rimu_store::BlockedSender> for BlockedSenderInfo {
+    /// Carry a stored blocked sender across the bridge.
+    ///
+    /// Input: the store's entry. Returns the record with the same address and time.
+    fn from(sender: rimu_store::BlockedSender) -> Self {
+        Self { address: sender.email, added_at: sender.added_at }
+    }
+}

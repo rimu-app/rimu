@@ -41,7 +41,8 @@ struct UndoToastStyle: Equatable {
     /// - Parameter offer: The offer.
     init(offer: UndoOffer) {
         switch offer.kind {
-        case .remoteSender, .senderAddress, .draftDiscarded, .themeRemoved, .ruleRemoved, .savedSearchRemoved:
+        case .remoteSender, .senderBlock, .senderAddress, .draftDiscarded, .themeRemoved, .ruleRemoved,
+            .savedSearchRemoved:
             icon = .check
             iconColor = Palette.success
         case .send:
@@ -62,6 +63,8 @@ struct UndoToastStyle: Equatable {
         switch offer.kind {
         case .remoteSender, .senderAddress, .themeRemoved, .ruleRemoved:
             return true
+        case .senderBlock(_, _, let inSettings):
+            return inSettings
         case .move, .flag, .send, .outgoingCancelled, .draftDiscarded, .savedSearchRemoved:
             return false
         }

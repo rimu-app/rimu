@@ -20,7 +20,7 @@ use crate::commands::{self, refusal, Fetched};
 use crate::connect::ImapStream;
 use crate::drafts::sync_drafts_to;
 use crate::error::{Result, SyncError};
-use crate::roles::{archive_by_name, classify, Listing};
+use crate::roles::{archive_by_name, classify, junk_by_name, Listing};
 use crate::timeout::{self, within};
 
 /// Most messages downloaded per FETCH command.
@@ -213,6 +213,11 @@ pub(crate) async fn sync_fenced<S: ImapStream>(
     // when it has a folder called Archive or Archives.
     if let Some(found) = archive_by_name(&listed) {
         listed[found].1 = Some(MailboxRole::Archive);
+    }
+    // Likewise for spam: a server that marks no junk folder still gets one
+    // when it has a folder called Spam, Junk, Junk Email or Bulk Mail.
+    if let Some(found) = junk_by_name(&listed) {
+        listed[found].1 = Some(MailboxRole::Junk);
     }
     // Mailboxes deleted or renamed elsewhere go now, before any mailbox is
     // synced, so this pass's rules already see their folder gone and the

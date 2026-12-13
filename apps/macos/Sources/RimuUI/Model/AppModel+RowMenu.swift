@@ -64,7 +64,7 @@ extension AppModel {
                 let selected: [MessageRow] = list.selectedRows
                 return (
                     .selection(selected.map(\.id)),
-                    RowMenu.selection(bulkState, showsLabel: selected.contains(where: usesLabels))
+                    selectionEntries(selected)
                 )
             }
             return (.conversation(id), conversationEntries(row))
@@ -93,7 +93,20 @@ extension AppModel {
     /// - Parameter row: The row.
     /// - Returns: The lines.
     private func conversationEntries(_ row: MessageRow) -> [RowMenuEntry] {
-        RowMenu.conversation(isRead: row.isRead, isStarred: row.isStarred, usesLabels: usesLabels(row))
+        let spam: (action: SpamAction, enabled: Bool) = SpamAction.resolve(rows: [row], in: sidebar.sections)
+        return RowMenu.conversation(
+            isRead: row.isRead, isStarred: row.isStarred, usesLabels: usesLabels(row), spam: spam.action,
+            spamEnabled: spam.enabled, sender: senderBlockItem(for: row))
+    }
+
+    /// The lines for several selected conversations.
+    ///
+    /// - Parameter selected: The selected rows.
+    /// - Returns: The lines.
+    private func selectionEntries(_ selected: [MessageRow]) -> [RowMenuEntry] {
+        let spam: (action: SpamAction, enabled: Bool) = SpamAction.resolve(rows: selected, in: sidebar.sections)
+        return RowMenu.selection(
+            bulkState, showsLabel: selected.contains(where: usesLabels), spam: spam.action, spamEnabled: spam.enabled)
     }
 
     // MARK: Keys
@@ -170,6 +183,20 @@ extension AppModel {
             await act(.archive, command: .archive, on: target)
         case .trash:
             await act(.trash, command: .trash, on: target)
+        case .spam, .notSpam:
+            if isOpenRow(target) {
+                await perform(.spam)
+            } else {
+                await performBulkSpam(on: rows(of: target))
+            }
+        case .blockSender:
+            if let row = rows(of: target).first, let address = blockableSender(of: row) {
+                await setSenderBlocked(address, blocked: true)
+            }
+        case .unblockSender:
+            if let row = rows(of: target).first, let address = blockableSender(of: row) {
+                await setSenderBlocked(address, blocked: false)
+            }
         case .move:
             openMovePicker(for: rows(of: target))
         case .label:

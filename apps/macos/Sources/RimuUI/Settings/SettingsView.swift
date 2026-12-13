@@ -96,7 +96,7 @@ public struct SettingsView: View {
         case .accounts:
             AccountsPane(model: model)
         case .rules:
-            RulesPane(model: model, rules: model.rules)
+            RulesPane(model: model, rules: model.rules, blocked: model.blockedSenders)
         case .shortcuts:
             ShortcutsPane(model: model)
         case .appearance:

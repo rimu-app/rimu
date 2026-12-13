@@ -3,13 +3,15 @@
 //!
 //! The rules themselves are kept by the store (`rimu_store::Rule`). This
 //! module runs them: on the messages sync marked as new in the Inbox
-//! ([`Core::run_pending_rules`]), or one rule on everything in the Inbox at
+//! ([`Core::run_pending_rules`], after mail from blocked senders is moved
+//! to Junk by `blocked`), or one rule on everything in the Inbox at
 //! the user's request ([`Core::apply_rule_to_inbox`]), and it counts what a
 //! rule being edited would match ([`Core::count_matching_in_inbox`]).
 //! `matcher` decides what matches, `apply` carries the actions out through
 //! the action queue and `report` says what was done.
 
 mod apply;
+mod blocked;
 mod matcher;
 mod report;
 
@@ -24,6 +26,7 @@ pub use report::{ActionActivity, RuleActivity, RuleSkip, RulesReport};
 use crate::actions::unix_now;
 use crate::error::Result;
 use crate::rules::apply::{carry_out, resolve, Step};
+use crate::rules::blocked::screen_blocked;
 use crate::rules::matcher::{matches, verdict_from_rows, MessageFacts};
 use crate::rules::report::Tally;
 use crate::Core;
@@ -185,27 +188,40 @@ impl Core {
     /// Run the account's rules on the mail that is waiting for them: the
     /// messages sync stored as new in the Inbox since the last run.
     ///
-    /// Input: the account. Every enabled rule that matches a message runs,
-    /// in position order: flags, labels and "don't notify" add up, and of
-    /// the moves the first wins. Each message stops waiting once handled,
-    /// so a run that is interrupted continues with the rest next time and
-    /// no message is handled twice. A rule that needs a mailbox which is
-    /// not there is skipped and reported. Returns what was done; the empty
-    /// report when nothing was waiting or the account has no enabled rule.
+    /// Input: the account. Mail from a blocked sender is handled first: it
+    /// is marked "don't notify" and moved to Junk, and the rules leave it
+    /// out (without a Junk mailbox it stays in the Inbox, quiet, and the
+    /// rules still run on it). Then every enabled rule that matches a
+    /// message runs, in position order: flags, labels and "don't notify"
+    /// add up, and of the moves the first wins. Each message stops waiting
+    /// once handled, so a run that is interrupted continues with the rest
+    /// next time and no message is handled twice. A rule that needs a
+    /// mailbox which is not there is skipped and reported. Returns what was
+    /// done; the empty report when nothing was waiting, or only the count
+    /// of blocked mail when the account has no enabled rule.
     pub fn run_pending_rules(&self, account: AccountId) -> Result<RulesReport> {
         self.store().drop_rules_pending_outside_inbox(account)?;
         let pending = self.store().rules_pending(account)?;
         if pending.is_empty() {
             return Ok(RulesReport::default());
         }
+        let mailboxes = self.store().mailboxes(account)?;
+        let screened = screen_blocked(self.store(), pending, &mailboxes, unix_now())?;
+        let blocked = RulesReport { blocked: screened.moved, ..RulesReport::default() };
+        let pending = screened.rest;
+        if pending.is_empty() {
+            return Ok(blocked);
+        }
         let rules: Vec<Rule> = self.store().rules(Some(account))?.into_iter().filter(|rule| rule.enabled).collect();
         if rules.is_empty() {
             // Nothing to try: the mail just stops waiting.
             let ids: Vec<DocId> = pending.iter().map(|message| message.doc_id).collect();
             self.store().finish_rules(&ids)?;
-            return Ok(RulesReport::default());
+            return Ok(blocked);
         }
-        self.run_rules(account, &rules, &pending, Finish::Pending)
+        let mut report = self.run_rules(account, &rules, &pending, Finish::Pending)?;
+        report.absorb(blocked);
+        Ok(report)
     }
 
     /// Try rules on messages and carry out the ones that match.

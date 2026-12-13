@@ -253,6 +253,10 @@ final class FakeMailService: MailService, @unchecked Sendable {
     private var removalGate: DispatchSemaphore?
     /// The error `setRemoteSender` throws, if set.
     private var remoteSenderError: Error?
+    /// The blocked senders, lower-cased.
+    private var blockedSenderSet: Set<String> = []
+    /// The error `blockedSenders` and `setSenderBlocked` throw, if set.
+    private var blockedSenderError: Error?
     /// The error `forwardDraft` throws, if set.
     private var forwardError: Error?
     /// The error `removeAccount` throws, if set.
@@ -447,6 +451,18 @@ final class FakeMailService: MailService, @unchecked Sendable {
     /// - Parameter error: The error, or `nil` to succeed again.
     func failRemoteSender(with error: Error?) {
         locked { remoteSenderError = error }
+    }
+
+    /// Make `blockedSenders` and `setSenderBlocked` throw.
+    ///
+    /// - Parameter error: The error, or `nil` to succeed again.
+    func failBlockedSenders(with error: Error?) {
+        locked { blockedSenderError = error }
+    }
+
+    /// The blocked senders, A to Z.
+    var blockedSenderList: [String] {
+        locked { blockedSenderSet.sorted() }
     }
 
     /// Make `forwardDraft` throw.
@@ -1609,6 +1625,99 @@ final class FakeMailService: MailService, @unchecked Sendable {
                 throw actionError
             }
             return try moveThread(mailboxId: mailboxId, threadId: threadId)
+        }
+    }
+
+    /// See `MailService.blockedSenders()`.
+    ///
+    /// - Returns: The blocked addresses, A to Z.
+    func blockedSenders() throws -> [String] {
+        try recordThrowing("blockedSenders") {
+            if let blockedSenderError {
+                throw blockedSenderError
+            }
+            return blockedSenderSet.sorted()
+        }
+    }
+
+    /// See `MailService.setSenderBlocked(address:blocked:)`: keeps the
+    /// lower-cased address in a set, or throws `blockedSenderError`.
+    func setSenderBlocked(address: String, blocked: Bool) throws {
+        try recordThrowing("setSenderBlocked") {
+            if let blockedSenderError {
+                throw blockedSenderError
+            }
+            if blocked {
+                blockedSenderSet.insert(address.lowercased())
+            } else {
+                blockedSenderSet.remove(address.lowercased())
+            }
+        }
+    }
+
+    /// See `MailService.spam(mailboxId:messageId:)`: moves the message into
+    /// its account's Spam folder.
+    ///
+    /// - Returns: The action id.
+    func spam(mailboxId: Int64, messageId: UInt64) throws -> Int64 {
+        try recordThrowing("spam") { try moveToKind(.junk, mailboxId: mailboxId, messageIDs: [messageId])[0] }
+    }
+
+    /// See `MailService.notSpam(mailboxId:messageId:)`: moves the message
+    /// into its account's Inbox.
+    ///
+    /// - Returns: The action id.
+    func notSpam(mailboxId: Int64, messageId: UInt64) throws -> Int64 {
+        try recordThrowing("notSpam") { try moveToKind(.inbox, mailboxId: mailboxId, messageIDs: [messageId])[0] }
+    }
+
+    /// See `MailService.spamThread(mailboxId:threadId:)`.
+    ///
+    /// - Returns: One action id per message moved.
+    func spamThread(mailboxId: Int64, threadId: Int64) throws -> [Int64] {
+        try recordThrowing("spamThread") {
+            try moveToKind(.junk, mailboxId: mailboxId, messageIDs: threadIDs(in: mailboxId, threadId: threadId))
+        }
+    }
+
+    /// See `MailService.notSpamThread(mailboxId:threadId:)`.
+    ///
+    /// - Returns: One action id per message moved.
+    func notSpamThread(mailboxId: Int64, threadId: Int64) throws -> [Int64] {
+        try recordThrowing("notSpamThread") {
+            try moveToKind(.inbox, mailboxId: mailboxId, messageIDs: threadIDs(in: mailboxId, threadId: threadId))
+        }
+    }
+
+    /// Move messages from a mailbox into the mailbox of a kind in the same
+    /// account; undo moves each back. Caller holds the lock.
+    ///
+    /// - Parameters:
+    ///   - kind: The destination's kind (Spam or Inbox).
+    ///   - mailboxId: The mailbox the messages are in.
+    ///   - messageIDs: The messages.
+    /// - Returns: One action id per message.
+    /// - Throws: `actionError` when set; `RimuError.NotFound` when the account has no such mailbox.
+    private func moveToKind(_ kind: MailboxKind, mailboxId: Int64, messageIDs: [UInt64]) throws -> [Int64] {
+        if let actionError {
+            throw actionError
+        }
+        let account: [MailboxInfo]? = mailboxList.values.first { $0.contains { $0.id == mailboxId } }
+        guard let destinationId = account?.first(where: { $0.kind == kind })?.id else {
+            throw RimuError.NotFound(message: "the account has no such mailbox")
+        }
+        return messageIDs.map { messageID in
+            let index: Int = contents[mailboxId]?.firstIndex(of: messageID) ?? 0
+            contents[mailboxId]?.removeAll { $0 == messageID }
+            contents[destinationId, default: []].insert(messageID, at: 0)
+            let actionID: Int64 = nextActionID
+            nextActionID += 1
+            undoActions[actionID] = { [unowned self] in
+                contents[destinationId]?.removeAll { $0 == messageID }
+                let count: Int = contents[mailboxId]?.count ?? 0
+                contents[mailboxId]?.insert(messageID, at: min(index, count))
+            }
+            return actionID
         }
     }
 

@@ -6,6 +6,7 @@
 //! UI and the sync engine talk to this crate, never to the parts directly.
 
 mod actions;
+mod blocked_senders;
 mod compose;
 mod error;
 mod filters;

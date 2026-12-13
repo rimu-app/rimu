@@ -22,6 +22,7 @@ extension MailCommand {
         case .previous: return "Previous Conversation"
         case .archive: return "Archive"
         case .trash: return "Move to Trash"
+        case .spam: return "Move to Spam"
         case .toggleStar: return "Star or Unstar"
         case .markUnread: return "Mark as Unread"
         case .markRead: return "Mark as Read"
@@ -64,6 +65,7 @@ extension MailCommand {
         case .previous: return .arrowLeft
         case .archive: return .archive
         case .trash: return .trash
+        case .spam: return .spam
         case .toggleStar: return .star
         case .markUnread, .markRead, .toggleRead: return .mail
         case .focusSearch, .clearSearch, .saveSearch: return .search
@@ -95,7 +97,7 @@ extension MailCommand {
     /// Where the command is listed.
     public var group: CommandGroupKind {
         switch self {
-        case .archive, .trash, .toggleStar, .markUnread, .markRead, .reply, .replyAll, .forward, .undo:
+        case .archive, .trash, .spam, .toggleStar, .markUnread, .markRead, .reply, .replyAll, .forward, .undo:
             return .message
         case .next, .previous, .nextInThread, .previousInThread, .lastInThread, .firstInThread, .focusSearch,
             .clearSearch, .saveSearch, .sync, .openInNewTab, .openInNewWindow, .closeTab, .openConversation,
@@ -141,6 +143,18 @@ extension MailCommand {
     /// - Parameter preset: The preset in use.
     /// - Returns: The title.
     public func menuTitle(in preset: KeymapPreset) -> String {
+        menuTitle(in: preset, title: title)
+    }
+
+    /// The menu title in a preset for a command whose wording follows the
+    /// state ("Not Spam" for the Spam command in a Spam folder), with a
+    /// shortcut that is not a key equivalent appended.
+    ///
+    /// - Parameters:
+    ///   - preset: The preset in use.
+    ///   - title: The wording now.
+    /// - Returns: The title.
+    public func menuTitle(in preset: KeymapPreset, title: String) -> String {
         let label: String = shortcutLabel(in: preset)
         guard menuShortcut(in: preset) == nil, !label.isEmpty else {
             return title

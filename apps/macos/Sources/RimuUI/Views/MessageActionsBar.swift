@@ -2,6 +2,7 @@ import RimuCore
 import SwiftUI
 
 /// The thread actions at the right of the thread header: archive, trash,
+/// spam ("Move to Spam", or "Not Spam" in a Spam folder; Figma 481:56284),
 /// star and mark unread, as 28 pt icon buttons 2 apart.
 ///
 /// The actions go through the row's own mailbox; when the core knows none,
@@ -17,6 +18,7 @@ struct MessageActionsBar: View {
         HStack(spacing: 2) {
             button(.archive, title: "Archive", icon: .archive)
             button(.trash, title: "Move to Trash", icon: .trash)
+            button(.spam, title: model.spamTitle, icon: .spam)
             button(
                 .toggleStar,
                 title: row.isStarred ? "Unstar" : "Star",
@@ -39,9 +41,14 @@ struct MessageActionsBar: View {
         -> some View
     {
         let key: String = command.shortcutLabel(in: model.keymap.preset)
-        let tooltip: String = row.mailboxId == nil
-            ? AppModel.noMailboxForActions
-            : (key.isEmpty ? title : "\(title) (\(key))")
+        let named: String = key.isEmpty ? title : "\(title) (\(key))"
+        let tooltip: String
+        if row.mailboxId == nil {
+            tooltip = AppModel.noMailboxForActions
+        } else {
+            // A command that cannot run on this message says why ("This account has no Spam folder").
+            tooltip = model.canPerform(command) ? named : (model.unavailableReason(command) ?? named)
+        }
         return IconButton(icon: icon, title: title, tooltip: tooltip, color: color) {
             Task { await model.perform(command) }
         }

@@ -133,6 +133,56 @@ public protocol MailService: AnyObject, Sendable, RulesService, SavedSearchServi
     /// - Throws: `RimuError` on failure.
     func trash(mailboxId: Int64, messageId: UInt64) throws -> Int64
 
+    /// The blocked senders: new mail from them goes to Spam when Rimu receives it.
+    ///
+    /// - Returns: Their lower-cased addresses.
+    /// - Throws: `RimuError` on failure.
+    func blockedSenders() throws -> [String]
+
+    /// Block or unblock a sender, for every account.
+    ///
+    /// - Parameters:
+    ///   - address: The sender's address (case does not matter).
+    ///   - blocked: Whether its new mail goes to Spam from now on.
+    /// - Throws: `RimuError` on failure; nothing changed then.
+    func setSenderBlocked(address: String, blocked: Bool) throws
+
+    /// Move a message to its account's Spam folder ("Move to Spam").
+    ///
+    /// - Parameters:
+    ///   - mailboxId: The mailbox the message is viewed in.
+    ///   - messageId: The message.
+    /// - Returns: The undoable action id.
+    /// - Throws: `RimuError` on failure, for example when the account has no Spam folder.
+    func spam(mailboxId: Int64, messageId: UInt64) throws -> Int64
+
+    /// Move a message from the Spam folder to its account's Inbox ("Not Spam").
+    ///
+    /// - Parameters:
+    ///   - mailboxId: The mailbox the message is viewed in.
+    ///   - messageId: The message.
+    /// - Returns: The undoable action id.
+    /// - Throws: `RimuError` on failure.
+    func notSpam(mailboxId: Int64, messageId: UInt64) throws -> Int64
+
+    /// Move a conversation as seen in a mailbox to its account's Spam folder.
+    ///
+    /// - Parameters:
+    ///   - mailboxId: The mailbox.
+    ///   - threadId: The thread.
+    /// - Returns: One action id per message moved.
+    /// - Throws: `RimuError` on failure, for example when the account has no Spam folder.
+    func spamThread(mailboxId: Int64, threadId: Int64) throws -> [Int64]
+
+    /// Move a conversation as seen in a mailbox (the Spam folder) to its account's Inbox.
+    ///
+    /// - Parameters:
+    ///   - mailboxId: The mailbox.
+    ///   - threadId: The thread.
+    /// - Returns: One action id per message moved.
+    /// - Throws: `RimuError` on failure.
+    func notSpamThread(mailboxId: Int64, threadId: Int64) throws -> [Int64]
+
     /// Undo an action that has not reached the server yet.
     ///
     /// - Parameter actionId: An id returned by one of the action methods.

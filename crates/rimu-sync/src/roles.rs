@@ -71,9 +71,52 @@ pub(crate) fn archive_by_name(mailboxes: &[(&str, Option<MailboxRole>)]) -> Opti
     None
 }
 
+/// Folder names taken as the spam folder when the server marks none, in order of preference.
+const JUNK_NAMES: [&str; 5] = ["Spam", "Junk", "Junk Email", "Junk E-mail", "Bulk Mail"];
+
+/// Pick a spam mailbox by name for a server that declares none.
+///
+/// Input: every selectable mailbox with its declared role. When no mailbox
+/// has the junk role (`\Junk` always wins), a mailbox with no role whose
+/// name, or last path part after `/` or `.`, is "Spam" is chosen, then
+/// "Junk", "Junk Email", "Junk E-mail" and "Bulk Mail" (case does not
+/// matter; a top-level folder wins over a nested one, so "[Gmail]/Spam" is
+/// found by its last part). Returns its position, or `None` when the server
+/// has a spam folder already or no such folder.
+pub(crate) fn junk_by_name(mailboxes: &[(&str, Option<MailboxRole>)]) -> Option<usize> {
+    if mailboxes.iter().any(|(_, role)| *role == Some(MailboxRole::Junk)) {
+        return None;
+    }
+    let leaf = |name: &'_ str| name.rsplit(['/', '.']).next().unwrap_or(name).to_string();
+    for wanted in JUNK_NAMES {
+        let exact = mailboxes.iter().position(|(name, role)| role.is_none() && name.eq_ignore_ascii_case(wanted));
+        let nested =
+            || mailboxes.iter().position(|(name, role)| role.is_none() && leaf(name).eq_ignore_ascii_case(wanted));
+        if let Some(found) = exact.or_else(nested) {
+            return Some(found);
+        }
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_spam_folder_is_found_by_name_only_when_none_is_declared() {
+        let inbox = ("INBOX", Some(MailboxRole::Inbox));
+        for name in ["Spam", "spam", "Junk", "Junk Email", "Junk E-mail", "junk e-mail", "Bulk Mail", "BULK MAIL"] {
+            assert_eq!(junk_by_name(&[inbox, ("Work", None), (name, None)]), Some(2), "{name}");
+        }
+        assert_eq!(junk_by_name(&[inbox, ("[Gmail]/Spam", None)]), Some(1), "the last path part counts");
+        assert_eq!(junk_by_name(&[inbox, ("INBOX.Junk", None)]), Some(1));
+        assert_eq!(junk_by_name(&[inbox, ("Junk", None), ("Spam", None)]), Some(2), "Spam is preferred over Junk");
+        assert_eq!(junk_by_name(&[("Work/Spam", None), ("Spam", None)]), Some(1), "top level wins");
+        assert_eq!(junk_by_name(&[("Filtered", Some(MailboxRole::Junk)), ("Spam", None)]), None, "a declared one wins");
+        assert_eq!(junk_by_name(&[("Spam", Some(MailboxRole::Trash)), ("Work", None)]), None, "a folder with a role is left");
+        assert_eq!(junk_by_name(&[inbox, ("Spam reports", None), ("Not Junk", None)]), None, "whole names only");
+    }
 
     #[test]
     fn an_archive_folder_is_found_by_name_only_when_none_is_declared() {

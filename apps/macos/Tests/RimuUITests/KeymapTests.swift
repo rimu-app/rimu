@@ -197,7 +197,8 @@ final class KeymapTests: XCTestCase {
                 "Next / previous conversation", "Expand / collapse conversation", "Open in a new window",
                 "Open in a new tab", "Switch tab", "Close tab", "Receive mail", "Search", "From search to results",
                 "Save search", "Command palette",
-                "Archive", "Delete", "Reply / reply all / forward", "Compose", "Star", "Extend selection", "Select all",
+                "Archive", "Delete", "Move to Spam / Not Spam", "Reply / reply all / forward", "Compose", "Star",
+                "Extend selection", "Select all",
                 "Move", "Mark read / unread", "Print / print conversation", "Undo",
                 "Send", "Preview", "Zen mode",
             ])
@@ -205,7 +206,7 @@ final class KeymapTests: XCTestCase {
             apple.flatMap(\.rows).map(\.keys),
             [
                 ["↓", "↑"], ["→", "←"], ["⌘O"], ["⌘ Enter"], ["⌘1–9"], ["⌘W"], ["⇧⌘N"], ["⌥⌘F"], ["↓"], ["⌘S"], ["⌘K"],
-                ["⌃⌘A"], ["Delete", "⌘ Delete"], ["⌘R", "⇧⌘R", "⇧⌘F"], ["⌘N"], ["⇧⌘L"], ["⇧ ↓", "⇧ ↑"], ["⌘A"],
+                ["⌃⌘A"], ["Delete", "⌘ Delete"], ["⇧⌘J"], ["⌘R", "⇧⌘R", "⇧⌘F"], ["⌘N"], ["⇧⌘L"], ["⇧ ↓", "⇧ ↑"], ["⌘A"],
                 ["⌃⌘M"], ["⇧⌘U"], ["⌘P", "⌥⌘P"], ["⌘Z"],
                 ["⇧⌘D"], ["⌘ P"], ["⌘ ."],
             ])
@@ -216,7 +217,7 @@ final class KeymapTests: XCTestCase {
             [
                 ["↓", "↑", "⌃ ]", "⌃ ["], ["→", "←"], ["⌘O"], ["⌘ Enter"], ["⌘1–9"], ["⌘W"], ["⌃⌘K"], ["⌥⌘F"], ["↓"],
                 ["⌘S"], ["⌘K"],
-                ["⌃E"], ["Delete", "⌘ Delete"], ["⌘R", "⇧⌘R", "⌘J"], ["⌘N"], ["⌃5"], ["⇧ ↓", "⇧ ↑"], ["⌘A"],
+                ["⌃E"], ["Delete", "⌘ Delete"], ["⇧⌘J"], ["⌘R", "⇧⌘R", "⌘J"], ["⌘N"], ["⌃5"], ["⇧ ↓", "⇧ ↑"], ["⌘A"],
                 ["⇧⌘M"], ["⌘T", "⇧⌘T"], ["⌘P", "⌥⌘P"], ["⌘Z"],
                 ["⌘ Enter"], ["⌘ P"], ["⌘ ."],
             ])

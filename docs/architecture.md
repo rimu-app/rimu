@@ -680,6 +680,39 @@ attachments from the store's rows and open a message's raw file only for a
 condition on the recipients or the body, and only when the other conditions
 have not already decided (`verdict_from_rows`).
 
+### Blocked senders
+
+A blocked sender is an address in the `blocked_sender` table (migration 29,
+`rimu-store/src/blocked_senders.rs`): trimmed and lower-cased, with the time
+it was blocked, and global rather than per account. Unblocking returns the
+removed entry and blocking again with its `added_at` puts it back as it was,
+which is how the app undoes a removal (`Core::restore_blocked_sender`).
+
+Blocking acts on arrival only, in the rules step and before the rules
+(`rimu-core/src/rules/blocked.rs`): `Core::run_pending_rules` first takes the
+pending messages whose `From` address (the address alone, ignoring case; the
+display name never counts) is blocked, marks them quiet and queues a move of
+the Inbox copy to the account's Junk mailbox, the same queued move with no
+undo delay as the rule action "mark as spam". Those messages stop waiting
+and the rules never see them. They are counted in `RulesReport::blocked`,
+which `applied` includes, so a full pass sends the move right after the
+Inbox and a live sync announces changed mail. An account without a Junk
+mailbox keeps the message in the Inbox, quiet, and the rules still run on
+it. Mail already stored is never moved by blocking, and
+`Core::apply_rule_to_inbox` does not look at the list.
+
+### The Spam folder
+
+An account's Junk mailbox is the one the server lists with `\Junk`. When no
+mailbox has that role, `junk_by_name` (`rimu-sync/src/roles.rs`) gives it to
+the first roleless mailbox named Spam, Junk, Junk Email, Junk E-mail or Bulk
+Mail, ignoring case, by its whole name first and then by the last part of
+its path. "Move to Spam" and "Not Spam" are ordinary queued moves to the
+Junk and Inbox roles (`spam`, `not_spam`, `spam_thread`, `not_spam_thread`
+in the bridge, over `move_to_role` and `move_thread_to_role`); no `$Junk`
+or `$NotJunk` keyword is set and nothing is reported to the server beyond
+the move.
+
 ## Signatures
 
 One signature per account, in Markdown, with the account's choices

@@ -155,6 +155,10 @@ extension AppModel {
                         return try service.archiveThread(mailboxId: mailbox, threadId: threadID)
                     case .trash:
                         return try service.trashThread(mailboxId: mailbox, threadId: threadID)
+                    case .spam:
+                        return try service.spamThread(mailboxId: mailbox, threadId: threadID)
+                    case .notSpam:
+                        return try service.notSpamThread(mailboxId: mailbox, threadId: threadID)
                     case .move:
                         guard let destination else {
                             return []
@@ -243,7 +247,7 @@ extension AppModel {
                         changed.isStarred = true
                     case .unstar:
                         changed.isStarred = false
-                    case .archive, .trash, .move, .addLabel, .removeLabel:
+                    case .archive, .trash, .spam, .notSpam, .move, .addLabel, .removeLabel:
                         break
                     }
                 }
@@ -285,6 +289,14 @@ extension AppModel {
                         duration: duration, now: Date()))
                 return
             }
+        case .spam, .notSpam:
+            if rows.count == 1 {
+                activity.record(
+                    ActivityEvents.moved(
+                        action == .spam ? .spam : .notSpam, conversation: true, accountID: accountID, accountName: name,
+                        duration: duration, now: Date()))
+                return
+            }
         case .move, .markRead, .markUnread, .star, .unstar, .addLabel, .removeLabel:
             break
         }
@@ -306,6 +318,8 @@ extension AppModel {
             await runBulk(.archive, on: rows)
         case .trash:
             await runBulk(.trash, on: rows)
+        case .spam:
+            await performBulkSpam(on: rows)
         case .markRead:
             await runBulk(.markRead, on: rows)
         case .markUnread:

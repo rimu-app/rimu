@@ -788,7 +788,11 @@ mod tests {
         let mut ran = skipped(vec![rimu_store::RuleAction::Star]);
         ran.skipped = None;
         ran.acted = 2;
-        let report = RulesReport { checked: 3, rules: vec![ran, skipped(vec![rimu_store::RuleAction::MoveTo(None)])] };
+        let report = RulesReport {
+            checked: 3,
+            rules: vec![ran, skipped(vec![rimu_store::RuleAction::MoveTo(None)])],
+            blocked: 0,
+        };
         assert_eq!(
             rule_runs(&report, &mailboxes),
             vec![

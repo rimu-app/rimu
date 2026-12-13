@@ -23,6 +23,10 @@ public struct UndoOffer: Equatable, Sendable {
         /// A sender's always-load rule was removed (Settings › Remote content);
         /// undone by setting it again.
         case remoteSender(address: String)
+        /// A sender was blocked or unblocked (a conversation's menu, or
+        /// Settings › Rules, where `inSettings` is set and the bar shows in
+        /// that window); undone by putting it back as it was.
+        case senderBlock(address: String, wasBlocked: Bool, inSettings: Bool)
         /// A sender address was removed from an account (Settings › Accounts);
         /// undone by adding it again with its name, and making it the default
         /// again when it was.
@@ -70,7 +74,7 @@ public struct UndoOffer: Equatable, Sendable {
         switch kind {
         case .send:
             return true
-        case .move, .flag, .remoteSender, .senderAddress, .outgoingCancelled, .draftDiscarded, .themeRemoved, .ruleRemoved,
+        case .move, .flag, .remoteSender, .senderBlock, .senderAddress, .outgoingCancelled, .draftDiscarded, .themeRemoved, .ruleRemoved,
             .savedSearchRemoved:
             return false
         }
@@ -81,7 +85,7 @@ public struct UndoOffer: Equatable, Sendable {
         switch kind {
         case .move(_, let messageID), .flag(_, let messageID):
             return messageID
-        case .send, .remoteSender, .senderAddress, .outgoingCancelled, .draftDiscarded, .themeRemoved, .ruleRemoved,
+        case .send, .remoteSender, .senderBlock, .senderAddress, .outgoingCancelled, .draftDiscarded, .themeRemoved, .ruleRemoved,
             .savedSearchRemoved:
             return nil
         }
@@ -312,7 +316,7 @@ public final class UndoModel {
                     dismiss()
                 }
                 return draftID
-            case .send, .move, .flag, .remoteSender, .senderAddress, .outgoingCancelled, .draftDiscarded, .themeRemoved, .ruleRemoved,
+            case .send, .move, .flag, .remoteSender, .senderBlock, .senderAddress, .outgoingCancelled, .draftDiscarded, .themeRemoved, .ruleRemoved,
             .savedSearchRemoved:
                 continue
             }

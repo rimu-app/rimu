@@ -312,7 +312,7 @@ final class PrintTests: XCTestCase {
         let (_, printer, model) = await makeApp()
         await model.open(1)
         model.openRowMenu(.conversation(2), at: CGPoint(x: 10, y: 10))
-        XCTAssertEqual(model.rowMenu?.entries.last, .item(.print, enabled: true))
+        XCTAssertTrue(model.rowMenu?.entries.contains(.item(.print, enabled: true)) ?? false)
         await model.chooseRowMenu(.print)
         XCTAssertNil(model.rowMenu)
         XCTAssertEqual(printer.jobs.last?.messageIDs, [2])

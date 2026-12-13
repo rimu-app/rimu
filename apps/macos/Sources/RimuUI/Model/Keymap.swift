@@ -98,8 +98,8 @@ public enum Keymap {
         case .print: return [self.command("p")]
         case .printConversation: return [self.command("p", .option)]
         case .saveSearch: return [self.command("s")]
-        case .next, .previous, .archive, .trash, .toggleStar, .markUnread, .markRead, .toggleRead, .focusSearch,
-            .clearSearch, .reply, .replyAll, .forward, .nextInThread, .previousInThread, .lastInThread, .firstInThread,
+        case .next, .previous, .archive, .trash, .spam, .toggleStar, .markUnread, .markRead, .toggleRead,
+            .focusSearch, .clearSearch, .reply, .replyAll, .forward, .nextInThread, .previousInThread, .lastInThread, .firstInThread,
             .addAccount, .openInNewTab, .openInNewWindow, .closeTab, .openConversation, .goToInbox, .toggleSelection,
             .extendSelectionDown, .extendSelectionUp, .selectAll, .move, .label:
             return []
@@ -118,6 +118,8 @@ public enum Keymap {
         case .compose: return [self.command("n")]
         case .archive: return [self.command("a", .control)]
         case .trash: return [KeyChord(key: KeyChord.deleteKey), self.command(KeyChord.deleteKey)]
+        // Mail's "Move to Junk"; the same key says "Not Junk" in the Junk mailbox.
+        case .spam: return [self.command("j", .shift)]
         case .toggleStar: return [self.command("l", .shift)]
         case .toggleRead: return [self.command("u", .shift)]
         // Mail has no "Move to…" key; this is its "Move to Predicted Mailbox".
@@ -148,6 +150,8 @@ public enum Keymap {
         case .compose: return [self.command("n")]
         case .archive: return [KeyChord(key: "e", modifiers: .control)]
         case .trash: return [KeyChord(key: KeyChord.deleteKey), self.command(KeyChord.deleteKey)]
+        // Outlook's "Mark as Junk".
+        case .spam: return [self.command("j", .shift)]
         // Outlook has no plain flag toggle; this is its "flag with no due date".
         case .toggleStar: return [KeyChord(key: "5", modifiers: .control)]
         case .markRead: return [self.command("t")]

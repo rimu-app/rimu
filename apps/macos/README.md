@@ -758,6 +758,41 @@ so under `swift run` notifications are off (a no-op poster); the dock badge
 works either way. The packaged app (bundle id `app.rimu.mail`) gets the
 system notifications.
 
+### Spam and blocked senders
+
+"Move to Spam" (Figma "30 · Spam and blocked senders"; `SpamAction`,
+`AppModel+Spam`) moves the conversation to its account's Spam folder, as
+Archive and Move to Trash move it, and offers undo with "Moved to Spam"
+("Moved 3 conversations to Spam" for several). It only moves the mail:
+nothing is reported to anyone. It is in the Message menu after Move to
+Trash, in the reading pane's toolbar after the Trash button (the sidebar's
+Spam icon), in the right-click menus and the command palette, on `!` with
+the Gmail keys and `Shift+Cmd+J` with the Apple Mail and Outlook keys. In a
+Spam folder the same command, key and button read "Not Spam", move the
+conversation to the Inbox and say "Moved to Inbox". An account with no Spam
+folder has the command disabled ("This account has no Spam folder"), and so
+has a selection that mixes Spam with other mail or spans an account
+without the folder. The Spam folder is the one the server marks as Junk,
+else a folder named Spam, Junk, Junk Email, Junk E-mail or Bulk Mail (also
+as the last part of a path, in any case).
+
+"Block Sender" in a conversation's right-click menu (`AppModel+BlockedSenders`,
+`BlockedSendersModel`) blocks the address of the row's sender for every
+account: new Inbox mail from it goes to Spam when Rimu receives it, without
+a notification, before the rules run. Mail already here stays where it is,
+and an account with no Spam folder keeps the mail in the Inbox, still
+without a notification. The undo bar reads "Blocked <address>"; the line
+reads "Unblock Sender" for a blocked sender ("Unblocked <address>").
+Settings › Rules lists the blocked addresses under "BLOCKED SENDERS", A to
+Z, each with "Remove" (at once, with undo in that window; a failure shows
+"Couldn't remove <address>" with Retry), a "Filter senders" field above 8
+of them, and the caption "Mail from these addresses goes to Spam when Rimu
+receives it."; with nothing blocked the section is not shown.
+
+For snapshots, `RIMU_SNAPSHOT_SPAM_TOAST=spam` (or `inbox`, `blocked`,
+`unblocked`) shows the undo bar without changing anything
+(`SpamSnapshotSample`).
+
 ### Spotlight
 
 Stored mail is listed in Spotlight (Core Spotlight, index `mail`, one item
@@ -1356,10 +1391,14 @@ single-key shortcuts as keycaps and follows the theme.
 - One conversation, a search result or a child row of an expanded
   conversation: Reply, Reply All, Forward | Open in New Tab, Open in New
   Window | Mark as Read or Mark as Unread, Star or Unstar | Archive, Move to
-  Trash, Move…, and Label… on Gmail accounts | Print….
+  Trash, Move to Spam (Not Spam in a Spam folder), Move…, and Label… on
+  Gmail accounts | Print… | Block Sender, or Unblock Sender for a sender
+  already blocked (no such line when the row's sender is unknown or one of
+  the user's own addresses).
 - Several selected, when the click is inside the selection: Mark as Read or
-  Unread, Star or Unstar | Archive, Move to Trash, Move…, Label…, by the
-  Bulk actions' rules (Move… and Label… are disabled across accounts).
+  Unread, Star or Unstar | Archive, Move to Trash, Move to Spam (or Not
+  Spam), Move…, Label…, by the Bulk actions' rules (Move… and Label… are
+  disabled across accounts). There is no sender line.
 - An Outbox row that is not going out yet: Cancel send, which moves the
   message to Drafts as the pane's Cancel does. A row that reads "Sending…"
   has no menu. Drafts have none either.
@@ -1991,6 +2030,7 @@ Edit take its row away there, Retry updates it.
 | `Cmd+W` | Close the mail tab (on the mailbox tab: close the window) |
 | `e` | Archive |
 | `#` | Move to Trash (in the Outbox: Cancel, back to Drafts) |
+| `!` | Move to Spam (in a Spam folder: Not Spam, back to the Inbox) |
 | `s` | Star or unstar |
 | `Shift+U` / `Shift+I` | Mark unread / read |
 | `/` | Search |
@@ -2029,6 +2069,7 @@ from Microsoft's "Keyboard shortcuts in Outlook for Mac").
 | New message | `Cmd+N` | `Cmd+N` |
 | Archive | `Ctrl+Cmd+A` | `Ctrl+E` |
 | Move to Trash | Delete, `Cmd+Delete` | Delete, `Cmd+Delete` |
+| Move to Spam / Not Spam | `Shift+Cmd+J` | `Shift+Cmd+J` |
 | Star or unstar | `Shift+Cmd+L` | `Ctrl+5` (Outlook's "flag with no due date") |
 | Mark read / unread | `Shift+Cmd+U` (toggles) | `Cmd+T` / `Shift+Cmd+T` |
 | Move | `Ctrl+Cmd+M` (Mail's "Move to Predicted Mailbox") | `Shift+Cmd+M` |

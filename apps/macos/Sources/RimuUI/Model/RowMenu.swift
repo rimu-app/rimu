@@ -27,6 +27,10 @@ public enum RowMenuItem: CaseIterable, Equatable, Hashable, Sendable {
     case archive
     /// Move to Trash.
     case trash
+    /// Move to Spam.
+    case spam
+    /// Move from Spam to the Inbox.
+    case notSpam
     /// Open the Move picker.
     case move
     /// Open the Label picker (Gmail).
@@ -39,6 +43,10 @@ public enum RowMenuItem: CaseIterable, Equatable, Hashable, Sendable {
     case renameSavedSearch
     /// Remove a saved search from the sidebar.
     case removeSavedSearch
+    /// Block the row's sender: their new mail goes to Spam.
+    case blockSender
+    /// Take the row's sender off the blocked list.
+    case unblockSender
 
     /// The item's text.
     public var title: String {
@@ -54,6 +62,10 @@ public enum RowMenuItem: CaseIterable, Equatable, Hashable, Sendable {
         case .unstar: return "Unstar"
         case .archive: return MailCommand.archive.title
         case .trash: return MailCommand.trash.title
+        case .spam: return SpamAction.moveToSpam.title
+        case .notSpam: return SpamAction.notSpam.title
+        case .blockSender: return "Block Sender"
+        case .unblockSender: return "Unblock Sender"
         case .move: return "Move…"
         case .label: return "Label…"
         case .cancelSend: return "Cancel send"
@@ -91,10 +103,11 @@ public enum RowMenuItem: CaseIterable, Equatable, Hashable, Sendable {
         case .star, .unstar: label = MailCommand.toggleStar.shortcutLabel(in: preset)
         case .archive: label = MailCommand.archive.shortcutLabel(in: preset)
         case .trash: label = MailCommand.trash.shortcutLabel(in: preset)
+        case .spam, .notSpam: label = MailCommand.spam.shortcutLabel(in: preset)
         case .move: label = MailCommand.move.shortcutLabel(in: preset)
         case .label: label = MailCommand.label.shortcutLabel(in: preset)
         case .print: return key
-        case .cancelSend, .renameSavedSearch, .removeSavedSearch: return nil
+        case .cancelSend, .renameSavedSearch, .removeSavedSearch, .blockSender, .unblockSender: return nil
         }
         return label.isEmpty ? nil : label
     }
@@ -111,12 +124,22 @@ public enum RowMenuItem: CaseIterable, Equatable, Hashable, Sendable {
         case .star, .unstar: return "S"
         case .archive: return "E"
         case .trash: return "#"
+        case .spam, .notSpam: return "!"
         case .move: return "V"
         case .label: return "L"
         case .print: return "⌘ P"
-        case .openInWindow, .cancelSend, .renameSavedSearch, .removeSavedSearch: return nil
+        case .openInWindow, .cancelSend, .renameSavedSearch, .removeSavedSearch, .blockSender, .unblockSender:
+            return nil
         }
     }
+}
+
+/// The last line of a conversation's menu: what can be done about its sender.
+public enum SenderBlockItem: Equatable, Sendable {
+    /// "Block Sender": the sender is not blocked.
+    case block
+    /// "Unblock Sender": the sender is blocked.
+    case unblock
 }
 
 /// A line of the menu: an item, or the hairline between two groups.
@@ -179,26 +202,58 @@ public enum RowMenu {
     /// The least distance kept from the window's edges.
     public static let margin: CGFloat = 8
 
-    /// The lines for one conversation: write, open, state, file, print.
+    /// The lines for one conversation: write, open, state, file, print,
+    /// and its sender (Figma "30 · Spam and blocked senders" 481:56675, 481:56771).
     ///
     /// - Parameters:
     ///   - isRead: Whether the row is read ("Mark as Unread"), else "Mark as Read".
     ///   - isStarred: Whether it is starred ("Unstar"), else "Star".
     ///   - usesLabels: Whether its account has labels (Gmail): adds "Label…".
+    ///   - spam: "Move to Spam" or, in a Spam folder, "Not Spam".
+    ///   - spamEnabled: Whether that can be done (the account has the folder).
+    ///   - sender: "Block Sender" or "Unblock Sender" as the last line;
+    ///     `nil` leaves the line out (the sender is one of the user's own
+    ///     addresses, or unknown).
     /// - Returns: The lines.
-    public static func conversation(isRead: Bool, isStarred: Bool, usesLabels: Bool) -> [RowMenuEntry] {
-        var file: [RowMenuItem] = [.archive, .trash, .move]
-        if usesLabels {
-            file.append(.label)
+    public static func conversation(
+        isRead: Bool, isStarred: Bool, usesLabels: Bool, spam: SpamAction = .moveToSpam, spamEnabled: Bool = true,
+        sender: SenderBlockItem? = nil
+    ) -> [RowMenuEntry] {
+        /// An enabled line.
+        func on(_ item: RowMenuItem) -> RowMenuEntry {
+            .item(item, enabled: true)
         }
-        let groups: [[RowMenuItem]] = [
-            [.reply, .replyAll, .forward],
-            [.openInNewTab, .openInWindow],
-            [isRead ? .markUnread : .markRead, isStarred ? .unstar : .star],
+        var file: [RowMenuEntry] = [on(.archive), on(.trash), .item(spamItem(spam), enabled: spamEnabled), on(.move)]
+        if usesLabels {
+            file.append(on(.label))
+        }
+        var groups: [[RowMenuEntry]] = [
+            [on(.reply), on(.replyAll), on(.forward)],
+            [on(.openInNewTab), on(.openInWindow)],
+            [on(isRead ? .markUnread : .markRead), on(isStarred ? .unstar : .star)],
             file,
-            [.print],
+            [on(.print)],
         ]
-        return joined(groups.map { $0.map { RowMenuEntry.item($0, enabled: true) } })
+        if let sender {
+            switch sender {
+            case .block:
+                groups.append([on(.blockSender)])
+            case .unblock:
+                groups.append([on(.unblockSender)])
+            }
+        }
+        return joined(groups)
+    }
+
+    /// The menu item for a spam action.
+    ///
+    /// - Parameter action: The action.
+    /// - Returns: "Move to Spam" or "Not Spam".
+    private static func spamItem(_ action: SpamAction) -> RowMenuItem {
+        switch action {
+        case .moveToSpam: return .spam
+        case .notSpam: return .notSpam
+        }
     }
 
     /// The lines for several selected conversations: state and file, by the
@@ -207,10 +262,15 @@ public enum RowMenu {
     /// - Parameters:
     ///   - state: The selection's bulk state.
     ///   - showsLabel: Whether any selected conversation's account has labels.
+    ///   - spam: "Move to Spam" or, when all are in a Spam folder, "Not Spam".
+    ///   - spamEnabled: Whether that can be done for all of them.
     /// - Returns: The lines.
-    public static func selection(_ state: BulkActionsState, showsLabel: Bool) -> [RowMenuEntry] {
+    public static func selection(
+        _ state: BulkActionsState, showsLabel: Bool, spam: SpamAction = .moveToSpam, spamEnabled: Bool = true
+    ) -> [RowMenuEntry] {
         var file: [RowMenuEntry] = [
-            .item(.archive, enabled: true), .item(.trash, enabled: true), .item(.move, enabled: state.moveEnabled),
+            .item(.archive, enabled: true), .item(.trash, enabled: true), .item(spamItem(spam), enabled: spamEnabled),
+            .item(.move, enabled: state.moveEnabled),
         ]
         if showsLabel {
             file.append(.item(.label, enabled: state.moveEnabled))

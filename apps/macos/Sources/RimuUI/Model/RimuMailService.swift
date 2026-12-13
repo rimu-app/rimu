@@ -406,6 +406,46 @@ public final class RimuMailService: MailService {
         try core.archiveThread(mailboxId: mailboxId, threadId: threadId)
     }
 
+    /// Forwards to `Rimu.blockedSenders()`.
+    ///
+    /// - Returns: The blocked addresses.
+    public func blockedSenders() throws -> [String] {
+        try core.blockedSenders().map(\.address)
+    }
+
+    /// Forwards to `Rimu.setSenderBlocked(address:blocked:)`.
+    public func setSenderBlocked(address: String, blocked: Bool) throws {
+        try core.setSenderBlocked(address: address, blocked: blocked)
+    }
+
+    /// Forwards to `Rimu.spam(mailboxId:messageId:)`.
+    ///
+    /// - Returns: The undoable action id.
+    public func spam(mailboxId: Int64, messageId: UInt64) throws -> Int64 {
+        try core.spam(mailboxId: mailboxId, messageId: messageId)
+    }
+
+    /// Forwards to `Rimu.notSpam(mailboxId:messageId:)`.
+    ///
+    /// - Returns: The undoable action id.
+    public func notSpam(mailboxId: Int64, messageId: UInt64) throws -> Int64 {
+        try core.notSpam(mailboxId: mailboxId, messageId: messageId)
+    }
+
+    /// Forwards to `Rimu.spamThread`.
+    ///
+    /// - Returns: One action id per message moved.
+    public func spamThread(mailboxId: Int64, threadId: Int64) throws -> [Int64] {
+        try core.spamThread(mailboxId: mailboxId, threadId: threadId)
+    }
+
+    /// Forwards to `Rimu.notSpamThread`.
+    ///
+    /// - Returns: One action id per message moved.
+    public func notSpamThread(mailboxId: Int64, threadId: Int64) throws -> [Int64] {
+        try core.notSpamThread(mailboxId: mailboxId, threadId: threadId)
+    }
+
     /// Forwards to `Rimu.trashThread`.
     ///
     /// - Returns: The action ids.

@@ -56,6 +56,9 @@ import WebKit
 /// `RIMU_SNAPSHOT_TABS_MENU=1` opens the All tabs menu after the keys.
 /// `RIMU_SNAPSHOT_ALWAYS_SENDER=<address>` stores an always-load rule for
 /// that sender in the data directory first (use it on a copy only).
+/// `RIMU_SNAPSHOT_SPAM_TOAST=spam` (or `inbox`, `blocked`, `unblocked`)
+/// shows the undo bar of "Move to Spam", "Not Spam" or a blocked sender
+/// without changing anything (see `SpamSnapshotSample`).
 /// `RIMU_SNAPSHOT_SENDERS=many` (or `filtering`, `no-matches`, `short`)
 /// fills Settings › Remote content's "ALWAYS LOAD FOR" with the Figma
 /// sample senders and filter text, in memory only, after the keys (use it
@@ -346,6 +349,9 @@ public enum DevSnapshot {
             }
             if let model {
                 LiveSnapshotSample.apply(environment: environment, to: model)
+            }
+            if let model {
+                SpamSnapshotSample.apply(environment: environment, to: model)
             }
             if let model, let name = environment["RIMU_SNAPSHOT_SENDERS"],
                let state = RemoteSendersSnapshotSample.State(name: name) {

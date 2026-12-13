@@ -7,6 +7,10 @@ public enum BulkAction: Equatable, Sendable {
     case archive
     /// Move to Trash (`#`).
     case trash
+    /// Move to Spam (`!`).
+    case spam
+    /// Move from Spam to the Inbox (`!` in a Spam folder).
+    case notSpam
     /// Move to a folder or label (`v`).
     case move(folder: String)
     /// Add a Gmail label, keeping the conversations where they are (`l`).
@@ -36,6 +40,10 @@ public enum BulkAction: Equatable, Sendable {
             return plural ? "Archived \(count) conversations" : "Archived"
         case .trash:
             return plural ? "Moved \(count) conversations to Trash" : "Moved to Trash"
+        case .spam:
+            return plural ? "Moved \(count) conversations to Spam" : SpamAction.moveToSpam.doneLabel
+        case .notSpam:
+            return plural ? "Moved \(count) conversations to Inbox" : SpamAction.notSpam.doneLabel
         case .move(let folder):
             return plural ? "Moved \(count) conversations to \(folder)" : "Moved to \(folder)"
         case .addLabel(let name):
@@ -60,6 +68,10 @@ public enum BulkAction: Equatable, Sendable {
             return MailCommand.archive.title
         case .trash:
             return MailCommand.trash.title
+        case .spam:
+            return SpamAction.moveToSpam.title
+        case .notSpam:
+            return SpamAction.notSpam.title
         case .move:
             return MailCommand.move.title
         case .addLabel, .removeLabel:
@@ -78,7 +90,7 @@ public enum BulkAction: Equatable, Sendable {
     /// Whether the conversations leave the list.
     public var removesRows: Bool {
         switch self {
-        case .archive, .trash, .move:
+        case .archive, .trash, .spam, .notSpam, .move:
             return true
         case .removeLabel(_, let leavesList):
             return leavesList

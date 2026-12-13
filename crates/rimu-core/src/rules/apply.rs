@@ -125,7 +125,7 @@ fn count_acted(matched: &[(usize, &[Step])], acted: &[bool], tally: &mut Tally) 
 /// Input: the result of queueing an action. Returns `None` when the message
 /// has no confirmed copy in the mailbox any more or the action's mailbox
 /// just went away, the value on success, and any other error unchanged.
-fn still_there<T>(queued: rimu_store::Result<T>) -> Result<Option<T>> {
+pub(crate) fn still_there<T>(queued: rimu_store::Result<T>) -> Result<Option<T>> {
     match queued {
         Ok(value) => Ok(Some(value)),
         Err(StoreError::NotFound(_) | StoreError::MovePending) => Ok(None),

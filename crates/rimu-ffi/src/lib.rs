@@ -908,6 +908,40 @@ impl Rimu {
         Ok(self.core.set_remote_sender(&address, always)?)
     }
 
+    /// The blocked senders, ordered by address, each with when it was blocked.
+    ///
+    /// Returns the list, or a storage error.
+    pub fn blocked_senders(&self) -> Result<Vec<types::BlockedSenderInfo>> {
+        Ok(self.core.blocked_senders()?.into_iter().map(types::BlockedSenderInfo::from).collect())
+    }
+
+    /// Block a sender, or unblock it.
+    ///
+    /// Inputs: the sender's address (case and surrounding spaces do not
+    /// matter; no display name) and whether it should be blocked. New Inbox
+    /// mail from a blocked sender is moved to Junk and not announced; mail
+    /// already stored stays where it is. Returns a storage error on failure.
+    pub fn set_sender_blocked(&self, address: String, blocked: bool) -> Result<()> {
+        Ok(self.core.set_sender_blocked(&address, blocked)?)
+    }
+
+    /// Whether a sender is blocked.
+    ///
+    /// Input: the sender's address (case does not matter). Returns the
+    /// answer, or a storage error.
+    pub fn is_sender_blocked(&self, address: String) -> Result<bool> {
+        Ok(self.core.is_sender_blocked(&address)?)
+    }
+
+    /// Undo an unblock: block the sender again with its original time.
+    ///
+    /// Inputs: the address and the `added_at` of the
+    /// [`types::BlockedSenderInfo`] that was removed. Returns a storage
+    /// error on failure.
+    pub fn restore_blocked_sender(&self, address: String, added_at: i64) -> Result<()> {
+        Ok(self.core.restore_blocked_sender(&address, added_at)?)
+    }
+
     /// Header details of a message: people, attachments, mailbox to act on.
     pub fn message_details(&self, message_id: u64) -> Result<MessageDetailsInfo> {
         Ok(self.core.message_details(message_id)?.into())
@@ -1019,6 +1053,35 @@ impl Rimu {
     /// Returns one action id per message moved; undo them with [`Rimu::undo_all`].
     pub fn trash_thread(&self, mailbox_id: i64, thread_id: i64) -> Result<Vec<i64>> {
         self.move_thread(mailbox_id, thread_id, MailboxRole::Trash)
+    }
+
+    /// Move a message to the account's Spam folder ("Move to Spam").
+    /// Returns the action id for [`Rimu::undo`]; an error when the account
+    /// has no Spam folder.
+    pub fn spam(&self, mailbox_id: i64, message_id: u64) -> Result<i64> {
+        self.move_to(mailbox_id, message_id, MailboxRole::Junk)
+    }
+
+    /// Move a message to the account's Inbox ("Not Spam", from the Spam
+    /// folder). Returns the action id for [`Rimu::undo`].
+    pub fn not_spam(&self, mailbox_id: i64, message_id: u64) -> Result<i64> {
+        self.move_to(mailbox_id, message_id, MailboxRole::Inbox)
+    }
+
+    /// Move a whole conversation as seen in a mailbox to the account's Spam folder.
+    ///
+    /// Returns one action id per message moved; undo them with
+    /// [`Rimu::undo_all`]. An error when the account has no Spam folder.
+    pub fn spam_thread(&self, mailbox_id: i64, thread_id: i64) -> Result<Vec<i64>> {
+        self.move_thread(mailbox_id, thread_id, MailboxRole::Junk)
+    }
+
+    /// Move a whole conversation as seen in a mailbox (the Spam folder) to
+    /// the account's Inbox.
+    ///
+    /// Returns one action id per message moved; undo them with [`Rimu::undo_all`].
+    pub fn not_spam_thread(&self, mailbox_id: i64, thread_id: i64) -> Result<Vec<i64>> {
+        self.move_thread(mailbox_id, thread_id, MailboxRole::Inbox)
     }
 
     /// Move a whole conversation to another mailbox of the same account.
@@ -1634,6 +1697,7 @@ mod tests {
                     actions: vec![ActionActivity { action: RuleAction::Star, applied: acted, overridden: 0 }],
                     skipped: None,
                 }],
+                blocked: 0,
             }
         }
         let run = |acted: u32| RuleRun { rule_id: 4, name: "GitHub".into(), matched: 2, acted, skipped: None };
@@ -1803,6 +1867,37 @@ mod tests {
     }
 
     #[test]
+    fn blocked_senders_cross_the_bridge() {
+        let dir = tempfile::tempdir().unwrap();
+        let rimu = Rimu::open(dir.path().to_string_lossy().into_owned(), false).unwrap();
+        assert!(rimu.blocked_senders().unwrap().is_empty());
+        rimu.set_sender_blocked(" Zed@Example.com ".into(), true).unwrap();
+        rimu.set_sender_blocked("anna@example.com".into(), true).unwrap();
+        assert!(rimu.is_sender_blocked("ZED@example.com".into()).unwrap());
+        let listed = rimu.blocked_senders().unwrap();
+        let addresses: Vec<&str> = listed.iter().map(|sender| sender.address.as_str()).collect();
+        assert_eq!(addresses, ["anna@example.com", "zed@example.com"]);
+
+        let removed = listed[1].clone();
+        rimu.set_sender_blocked("zed@example.com".into(), false).unwrap();
+        assert!(!rimu.is_sender_blocked("zed@example.com".into()).unwrap());
+        rimu.restore_blocked_sender(removed.address.clone(), removed.added_at).unwrap();
+        assert_eq!(rimu.blocked_senders().unwrap(), listed, "undo puts the entry back with its time");
+    }
+
+    /// Mail a blocked sender's mail moved to Junk changes the lists, even
+    /// when no rule ran.
+    #[test]
+    fn a_live_sync_that_only_moved_blocked_mail_is_announced() {
+        let report =
+            rimu_sync::SyncReport { rules: RulesReport { blocked: 1, ..Default::default() }, ..Default::default() };
+        assert_eq!(
+            synced_events(1, &report, Vec::new()),
+            vec![CoreEvent::MailChanged { account_id: 1, new_messages: 0 }]
+        );
+    }
+
+    #[test]
     fn sender_trust_crosses_the_bridge() {
         let dir = tempfile::tempdir().unwrap();
         let rimu = Rimu::open(dir.path().to_string_lossy().into_owned(), false).unwrap();
@@ -1838,6 +1933,63 @@ mod tests {
             (types::RemoteLoading::Blocked, SenderTrust::Junk)
         );
         assert_eq!(rimu.render_message(forged, true).unwrap().remote, types::RemoteLoading::LoadedOnce);
+    }
+
+    #[test]
+    fn mail_moves_to_spam_and_back_to_the_inbox() {
+        let dir = tempfile::tempdir().unwrap();
+        let rimu = Rimu::open(dir.path().to_string_lossy().into_owned(), false).unwrap();
+        let store = rimu.core.store();
+        let account = store.add_account("me@example.com", "Me").unwrap();
+        let inbox = store.upsert_mailbox(account, "INBOX", Some(MailboxRole::Inbox)).unwrap();
+        for (uid, id) in [(1, "1@x"), (2, "2@x")] {
+            let raw = format!(
+                "Message-ID: <{id}>\r\nFrom: Anna <anna@example.com>\r\nSubject: Offer\r\n\
+                 References: <1@x>\r\n\r\nBuy now.\r\n"
+            );
+            let at = Location { mailbox: inbox, uid, flags: Flags::default(), modseq: None };
+            rimu.core.ingest(&at, raw.as_bytes()).unwrap();
+        }
+        let thread = rimu.mailbox_conversations(inbox.0, 0, 10).unwrap()[0].thread_id;
+        let first = rimu.messages(inbox.0, 0, 10).unwrap()[0].id;
+
+        // An account without a Spam folder has nowhere to move to.
+        assert!(rimu.spam(inbox.0, first).is_err());
+        assert!(rimu.spam_thread(inbox.0, thread).is_err());
+        assert_eq!(rimu.messages(inbox.0, 0, 10).unwrap().len(), 2);
+
+        let junk = store.upsert_mailbox(account, "Spam", Some(MailboxRole::Junk)).unwrap();
+        let moved = rimu.spam_thread(inbox.0, thread).unwrap();
+        assert_eq!(moved.len(), 2, "one action per message of the conversation");
+        assert!(rimu.messages(inbox.0, 0, 10).unwrap().is_empty());
+        assert_eq!(rimu.messages(junk.0, 0, 10).unwrap().len(), 2);
+        assert!(rimu.undo_all(moved).unwrap());
+        assert_eq!(rimu.messages(inbox.0, 0, 10).unwrap().len(), 2, "undo puts the conversation back");
+
+        let one = rimu.spam(inbox.0, first).unwrap();
+        assert_eq!((rimu.messages(inbox.0, 0, 10).unwrap().len(), rimu.messages(junk.0, 0, 10).unwrap().len()), (1, 1));
+        assert!(rimu.undo(one).unwrap());
+
+        // Mail the server filed under Spam goes back to the Inbox. (A copy
+        // moved a moment ago is not on the server yet and cannot move again
+        // until it is, as with every move.)
+        for (uid, id) in [(7, "7@x"), (8, "8@x")] {
+            let raw = format!(
+                "Message-ID: <{id}>\r\nFrom: Ben <ben@example.com>\r\nSubject: Hello\r\n\
+                 References: <7@x>\r\n\r\nNot spam at all.\r\n"
+            );
+            let at = Location { mailbox: junk, uid, flags: Flags::default(), modseq: None };
+            rimu.core.ingest(&at, raw.as_bytes()).unwrap();
+        }
+        let filed = rimu.mailbox_conversations(junk.0, 0, 10).unwrap()[0].thread_id;
+        let back = rimu.not_spam_thread(junk.0, filed).unwrap();
+        assert_eq!(back.len(), 2);
+        assert!(rimu.messages(junk.0, 0, 10).unwrap().is_empty());
+        assert_eq!(rimu.messages(inbox.0, 0, 10).unwrap().len(), 4);
+        assert!(rimu.undo_all(back).unwrap());
+        let one_back = rimu.messages(junk.0, 0, 10).unwrap()[0].id;
+        rimu.not_spam(junk.0, one_back).unwrap();
+        assert_eq!((rimu.messages(inbox.0, 0, 10).unwrap().len(), rimu.messages(junk.0, 0, 10).unwrap().len()), (3, 1));
     }
 
     #[test]

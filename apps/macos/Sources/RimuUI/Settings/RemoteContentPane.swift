@@ -14,7 +14,7 @@ struct RemoteContentPane: View {
     /// The window model (removal and undo).
     let model: AppModel
     /// The senders.
-    let senders: RemoteSendersModel
+    @Bindable var senders: RemoteSendersModel
 
     /// The pane.
     var body: some View {
@@ -42,7 +42,7 @@ struct RemoteContentPane: View {
             } else {
                 VStack(alignment: .leading, spacing: 8) {
                     if senders.showsFilterField {
-                        SendersFilterField(senders: senders)
+                        SendersFilterField(text: $senders.filterText, focusToken: senders.filterFocusToken)
                     }
                     list
                 }

@@ -116,6 +116,7 @@ public enum ShortcutTable {
             ShortcutGroup(title: "Act", rows: [
                 chordRow("Archive", [.archive], preset),
                 chordRow("Delete", [.trash], preset),
+                chordRow("Move to Spam / Not Spam", [.spam], preset),
                 chordRow("Reply / reply all / forward", [.reply, .replyAll, .forward], preset),
                 chordRow("Compose", [.compose], preset),
                 chordRow("Star", [.toggleStar], preset),
@@ -176,6 +177,7 @@ public enum ShortcutTable {
         ShortcutGroup(title: "Act", rows: [
             ShortcutRow(label: "Archive", keys: ["e"], checks: [.plain(characters: "e", command: .archive)]),
             ShortcutRow(label: "Delete", keys: ["#"], checks: [.plain(characters: "#", command: .trash)]),
+            ShortcutRow(label: "Move to Spam / Not Spam", keys: ["!"], checks: [.plain(characters: "!", command: .spam)]),
             ShortcutRow(
                 label: "Reply / reply all / forward", keys: ["r", "a", "f"],
                 checks: [

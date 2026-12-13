@@ -99,6 +99,8 @@ public final class AppModel {
     @ObservationIgnored public let spotlight: SpotlightCoordinator
     /// The senders whose remote content always loads (Settings › Remote content).
     public let remoteSenders: RemoteSendersModel
+    /// The blocked senders (Settings › Rules, the row menu's sender line).
+    public let blockedSenders: BlockedSendersModel
     /// Translation: the preferences, the model downloads and the downloaded languages.
     public let translation: TranslationModel
     /// The mail rules (Settings › Rules) and the open rule editor.
@@ -283,6 +285,7 @@ public final class AppModel {
         self.keymap = KeymapSettings(store: environment.preferences)
         self.spotlight = SpotlightCoordinator(service: service, index: environment.systemSearch, settings: general)
         self.remoteSenders = RemoteSendersModel(service: service)
+        self.blockedSenders = BlockedSendersModel(service: service)
         self.rules = RulesModel(service: service)
         self.savedSearches = SavedSearchesModel(service: service)
         self.badge = BadgeController(dock: environment.dock)
@@ -338,6 +341,7 @@ public final class AppModel {
     public func loadInitialState() async {
         await sidebar.load()
         await savedSearches.load()
+        await blockedSenders.load()
         if let selection = sidebar.defaultSelection {
             await select(selection)
         }
@@ -562,6 +566,8 @@ public final class AppModel {
                 message: { service, mailbox, message in try service.trash(mailboxId: mailbox, messageId: message) },
                 thread: { service, mailbox, thread in try service.trashThread(mailboxId: mailbox, threadId: thread) }
             )
+        case .spam:
+            await performSpam()
         case .toggleStar:
             guard let row = actionRow else { return }
             let starred: Bool = !row.isStarred
@@ -656,7 +662,7 @@ public final class AppModel {
     /// - Returns: `true` for archive, trash and flag changes.
     static func actsThroughMailbox(_ command: MailCommand) -> Bool {
         switch command {
-        case .archive, .trash, .toggleStar, .markUnread, .markRead, .toggleRead:
+        case .archive, .trash, .spam, .toggleStar, .markUnread, .markRead, .toggleRead:
             return true
         case .next, .previous, .focusSearch, .clearSearch, .undo, .sync, .compose, .reply, .replyAll, .forward,
             .nextInThread, .previousInThread, .lastInThread, .firstInThread, .openCommandPalette, .addAccount,
@@ -689,6 +695,8 @@ public final class AppModel {
                 return "Open a message first"
             }
             return row.mailboxId == nil ? Self.noMailboxForActions : nil
+        case .spam:
+            return spamUnavailableReason
         case .next, .previous:
             if tabs.active != nil {
                 return Self.notInMailTab
@@ -902,7 +910,7 @@ public final class AppModel {
     ///   - failure: The action named as a command, for "<failure> failed: …".
     ///   - message: The per-message bridge call (service, mailbox, message) to an action id.
     ///   - thread: The per-thread bridge call (service, mailbox, thread) to action ids.
-    private func move(
+    func move(
         _ kind: ActivityMove,
         label: String,
         failure: String,
@@ -1064,6 +1072,8 @@ public final class AppModel {
             await undoSend(outboxID: outboxID, draftID: draftID)
         case .remoteSender(let address):
             await restoreRemoteSender(address)
+        case .senderBlock(let address, let wasBlocked, _):
+            await restoreSenderBlock(address, blocked: wasBlocked)
         case .senderAddress(let accountID, let email, let displayName, let wasDefault):
             await restoreSenderAddress(email, displayName: displayName, wasDefault: wasDefault, account: accountID)
         case .outgoingCancelled(let draftID, let accountID):

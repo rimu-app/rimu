@@ -15,6 +15,10 @@ public enum ActivityMove: Sendable {
     case archive
     /// Move to Trash (`#`).
     case trash
+    /// To the Spam folder.
+    case spam
+    /// From the Spam folder to the Inbox.
+    case notSpam
 }
 
 /// Turns what the app observes into log entries, in the design's wording:
@@ -273,6 +277,10 @@ public enum ActivityEvents {
             text = "Archived \(what)"
         case .trash:
             text = "Moved \(what) to Trash"
+        case .spam:
+            text = "Moved \(what) to Spam"
+        case .notSpam:
+            text = "Moved \(what) to Inbox"
         }
         return ActivityEntry(
             time: now, accountID: accountID, accountName: accountName, status: .done, text: text,

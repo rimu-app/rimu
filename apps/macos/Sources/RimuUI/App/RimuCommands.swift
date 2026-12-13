@@ -121,7 +121,8 @@ struct MailCommandMenuItem: View {
 
     /// The item.
     var body: some View {
-        let button = Button(command.menuTitle(in: preset)) {
+        let title: String = launcher.model?.currentTitle(of: command) ?? command.title
+        let button = Button(command.menuTitle(in: preset, title: title)) {
             guard let model = launcher.model else {
                 return
             }

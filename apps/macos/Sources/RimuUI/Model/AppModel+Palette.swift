@@ -17,7 +17,7 @@ extension AppModel {
         var entries: [PaletteEntry] = MailCommand.allCases.filter { $0.group != .selection }.map { command in
             PaletteEntry(
                 id: "command.\(command)",
-                title: command.title,
+                title: currentTitle(of: command),
                 icon: command.icon,
                 shortcut: command.shortcutLabel(in: keymap.preset).isEmpty ? nil : command.shortcutLabel(in: keymap.preset),
                 section: Self.paletteSection(of: command),

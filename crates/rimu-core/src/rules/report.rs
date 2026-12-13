@@ -55,13 +55,17 @@ pub struct RulesReport {
     pub checked: usize,
     /// The rules that matched at least one message, in running order.
     pub rules: Vec<RuleActivity>,
+    /// Messages from blocked senders that this run moved to Junk (queued
+    /// for the server). They are not in `checked`: the rules skip them.
+    pub blocked: usize,
 }
 
 impl RulesReport {
-    /// How many times an action changed a message in this run. Every one of
-    /// them except "don't notify" is in the action queue for the server.
+    /// How many times an action changed a message in this run, counting
+    /// the moves of mail from blocked senders to Junk. Every one of them
+    /// except "don't notify" is in the action queue for the server.
     pub fn applied(&self) -> usize {
-        self.rules.iter().flat_map(|rule| &rule.actions).map(|action| action.applied).sum()
+        self.rules.iter().flat_map(|rule| &rule.actions).map(|action| action.applied).sum::<usize>() + self.blocked
     }
 
     /// Add another run's results to this one.
@@ -71,6 +75,7 @@ impl RulesReport {
     /// between); other rules are appended.
     pub fn absorb(&mut self, other: RulesReport) {
         self.checked += other.checked;
+        self.blocked += other.blocked;
         for theirs in other.rules {
             match self.rules.iter_mut().find(|ours| ours.rule == theirs.rule) {
                 Some(ours) => {
@@ -155,7 +160,11 @@ impl Tally {
 
     /// Finish counting. Returns the report, without the rules that matched nothing.
     pub(crate) fn finish(self) -> RulesReport {
-        RulesReport { checked: self.checked, rules: self.entries.into_iter().filter(|rule| rule.matched > 0).collect() }
+        RulesReport {
+            checked: self.checked,
+            rules: self.entries.into_iter().filter(|rule| rule.matched > 0).collect(),
+            blocked: 0,
+        }
     }
 }
 
@@ -177,15 +186,15 @@ mod tests {
 
     #[test]
     fn reports_add_up_per_rule() {
-        let mut total = RulesReport { checked: 2, rules: vec![activity(1, 2, 1)] };
-        total.absorb(RulesReport { checked: 3, rules: vec![activity(2, 1, 1), activity(1, 3, 2)] });
-        assert_eq!(total, RulesReport { checked: 5, rules: vec![activity(1, 5, 3), activity(2, 1, 1)] });
-        assert_eq!(total.applied(), 4);
+        let mut total = RulesReport { checked: 2, rules: vec![activity(1, 2, 1)], blocked: 0 };
+        total.absorb(RulesReport { checked: 3, rules: vec![activity(2, 1, 1), activity(1, 3, 2)], blocked: 1 });
+        assert_eq!(total, RulesReport { checked: 5, rules: vec![activity(1, 5, 3), activity(2, 1, 1)], blocked: 1 });
+        assert_eq!(total.applied(), 5, "the blocked sender's move counts");
 
         // The rule was edited between the runs: the per-action counts start over.
         let mut edited = activity(1, 1, 1);
         edited.actions[0].action = RuleAction::MarkRead;
-        total.absorb(RulesReport { checked: 1, rules: vec![edited] });
+        total.absorb(RulesReport { checked: 1, rules: vec![edited], blocked: 0 });
         assert_eq!((total.rules[0].matched, total.rules[0].acted), (6, 4));
         assert_eq!(
             total.rules[0].actions,
