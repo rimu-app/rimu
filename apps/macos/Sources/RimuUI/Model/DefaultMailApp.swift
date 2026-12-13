@@ -9,8 +9,9 @@ protocol MailHandlerRegistry: AnyObject {
     /// - Returns: Its bundle's location, or `nil` when no app is registered.
     func defaultMailApp() -> URL?
 
-    /// Make an app the one that opens `mailto:` links. macOS may ask the
-    /// user to confirm; a refusal is an error.
+    /// Make an app the one that opens `mailto:` links. macOS changes the
+    /// mail app without asking (seen on macOS 27; it confirms a change of
+    /// browser, not of mail app); should it ask and be refused, that is an error.
     ///
     /// - Parameter app: The app's bundle.
     func makeDefaultMailApp(_ app: URL) async throws
@@ -108,7 +109,7 @@ final class DefaultMailApp {
     }
 
     /// Ask the system to open `mailto:` links with Rimu, then read the
-    /// record again. macOS may ask the user to confirm; if they refuse, or
+    /// record again. Should macOS ask the user to confirm and they refuse, or
     /// the request fails, Rimu simply stays not the default.
     func makeDefault() async {
         guard let app, canMakeDefault else {

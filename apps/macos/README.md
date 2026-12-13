@@ -2088,14 +2088,17 @@ removed, a value that is not valid UTF-8 is dropped, at most 100 addresses
 are kept per field and a link over 64 KB is refused. The body is put into
 the Markdown source as it is.
 
-`RimuAppDelegate.application(_:open:)` receives the links and keeps them
-until the core is open (`openMailtoLink`); `AppModel.compose(mailto:)` opens
+`RimuAppDelegate` takes the system's "open this URL" events itself
+(`applicationWillFinishLaunching`, `openURLEvent`), before SwiftUI sees
+them: left to SwiftUI, a link also showed the main window anew, a flash
+behind the compose window. It keeps the links until the core is open
+(`openMailtoLink`); `AppModel.compose(mailto:)` opens
 the window. `DefaultMailApp` (with `MailHandlerRegistry` over `NSWorkspace`)
 knows whether Rimu is the Mac's mail app and can ask the system to make it
 so. Settings › General starts with the row "Default mail app"
 (`DefaultMailAppRow`; Figma 477:56104, 477:56197): the button "Make Rimu
-the Default" while another app opens the links (macOS asks the user to
-confirm), the plain text "Rimu is the default" once Rimu does; the state is
+the Default" while another app opens the links (the change takes effect at
+once; macOS does not ask), the plain text "Rimu is the default" once Rimu does; the state is
 read again whenever the app comes forward. A development run (`swift run`)
 has no bundle, so the system never sends it links and it cannot be the
 default: the button is shown disabled there. Links clicked inside its own
@@ -2147,7 +2150,9 @@ builds the app, signs it with the first "Developer ID Application"
 certificate in the Keychain, has Apple notarize it (notarytool profile
 `rimu`), quits the Rimu running from `~/Applications` or from `build/`
 (waiting for it to save open drafts), replaces `~/Applications/Rimu.app`
-with the new build and opens it. `RIMU_SIGN_IDENTITY`, `RIMU_NOTARY_PROFILE`,
+with the new build and opens it. The new copy is put beside the old one and
+swapped in, and the old one goes to the Trash: macOS does not let another
+program change files inside an installed app. `RIMU_SIGN_IDENTITY`, `RIMU_NOTARY_PROFILE`,
 `RIMU_INSTALL_DIR`, `RIMU_INSTALL_OPEN=0` and `RIMU_PACKAGE_DIR` change the
 certificate, the profile, the folder, whether it opens, and where it builds.
 

@@ -52,9 +52,39 @@ for running in "$installed" "$built"; do
     fi
 done
 
-mkdir -p "$installed"
-rsync -a --delete "$built/" "$installed/"
+# Put a whole new copy beside the installed one and swap them: macOS does
+# not let another program change the files inside an installed app ("App
+# Management"), so the copy is never updated in place. The old copy goes
+# to the Trash.
+mkdir -p "$install_dir"
+incoming="$install_dir/.Rimu.app.installing"
+rm -rf "$incoming"
+if ! ditto "$built" "$incoming" || ! codesign --verify --deep --strict "$incoming"; then
+    rm -rf "$incoming"
+    echo "Could not make a good copy of $built in $install_dir; the installed Rimu was not touched." >&2
+    exit 1
+fi
+old=""
+if [ -e "$installed" ]; then
+    old="$HOME/.Trash/Rimu $(date +%Y-%m-%d-%H%M%S).app"
+    if ! mv "$installed" "$old"; then
+        rm -rf "$incoming"
+        echo "Could not move $installed to the Trash; it was not touched. Allow your terminal under System Settings > Privacy & Security > App Management, or drag Rimu to the Trash, and run this again." >&2
+        exit 1
+    fi
+    echo "Moved the old copy to the Trash: $old"
+fi
+if ! mv "$incoming" "$installed"; then
+    # Never leave the Mac without the app: put the old copy back.
+    if [ -n "$old" ] && mv "$old" "$installed"; then
+        echo "Could not put the new copy in place; the old copy is back at $installed." >&2
+    else
+        echo "Could not put the new copy in place. The new copy is at $incoming${old:+ and the old one at $old}." >&2
+    fi
+    exit 1
+fi
 codesign --verify --deep --strict "$installed"
+spctl --assess --type execute "$installed"
 echo "Installed $installed"
 
 if [ "${RIMU_INSTALL_OPEN:-1}" != "0" ]; then

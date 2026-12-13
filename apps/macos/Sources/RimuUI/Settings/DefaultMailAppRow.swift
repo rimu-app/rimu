@@ -4,7 +4,7 @@ import SwiftUI
 /// The first row of the General pane, "Default mail app": the button "Make
 /// Rimu the Default" while another app opens `mailto:` links (Figma
 /// 477:56192), the plain text "Rimu is the default" once Rimu does (Figma
-/// 477:56285). macOS asks the user to confirm the change itself. The state
+/// 477:56285). The change takes effect at once: macOS does not ask. The state
 /// is read again whenever the app comes forward, as the default can be
 /// changed elsewhere. In a run without a bundle (`swift run`) the button is
 /// shown disabled: the system has nothing to register.

@@ -105,7 +105,40 @@ public final class RimuAppDelegate: NSObject, NSApplicationDelegate {
         open(identifier)
     }
 
-    /// URLs another app asked Rimu to open: `mailto:` links, as the Mac's
+    /// Take the system's "open this URL" events before SwiftUI sees them.
+    /// Left to SwiftUI, a link is also given to the first scene that
+    /// accepts external events, which shows that window anew: the main
+    /// window faded out and came back behind the compose window, and with
+    /// the main scene declining, the next one (Add Account) opened instead.
+    ///
+    /// - Parameter notification: The launch notification.
+    public func applicationWillFinishLaunching(_ notification: Notification) {
+        NSAppleEventManager.shared().setEventHandler(
+            self,
+            andSelector: #selector(openURLEvent(_:reply:)),
+            forEventClass: AEEventClass(kInternetEventClass),
+            andEventID: AEEventID(kAEGetURL)
+        )
+    }
+
+    /// An "open this URL" event from the system: a `mailto:` link opens a
+    /// compose window; anything else is ignored.
+    ///
+    /// - Parameters:
+    ///   - event: The event; its direct object is the URL's text.
+    ///   - reply: The reply, left empty.
+    @objc private func openURLEvent(_ event: NSAppleEventDescriptor, reply: NSAppleEventDescriptor) {
+        guard let text = event.paramDescriptor(forKeyword: keyDirectObject)?.stringValue,
+              let url = URL(string: text) else {
+            return
+        }
+        MainActor.assumeIsolated {
+            _ = Self.open(url)
+        }
+    }
+
+    /// URLs handed over through AppKit instead of the event above (kept for
+    /// a path that bypasses it): `mailto:` links, as the Mac's
     /// mail app or picked with "Open With". Anything else is ignored.
     ///
     /// - Parameters:
