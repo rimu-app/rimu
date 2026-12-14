@@ -88,10 +88,10 @@ const NO_DETAILS_PARENTS: &[&str] =
 const CLIMB_STOPS: &[&str] = &["td", "th", "li", "blockquote", "table", "thead", "tbody", "tfoot", "tr"];
 
 /// "From" labels of an Outlook header block, lower-case, without the colon.
-const FROM_LABELS: &[&str] = &["from", "von", "de", "da", "van", "от", "fra", "från", "od"];
+pub const FROM_LABELS: &[&str] = &["from", "von", "de", "da", "van", "от", "fra", "från", "od"];
 
 /// "Sent" and "Date" labels, lower-case, without the colon.
-const DATE_LABELS: &[&str] = &[
+pub const DATE_LABELS: &[&str] = &[
     "sent",
     "date",
     "gesendet",
@@ -111,11 +111,11 @@ const DATE_LABELS: &[&str] = &[
 ];
 
 /// "Subject" labels, lower-case, without the colon.
-const SUBJECT_LABELS: &[&str] =
+pub const SUBJECT_LABELS: &[&str] =
     &["subject", "betreff", "objet", "asunto", "assunto", "oggetto", "onderwerp", "тема", "emne", "ämne"];
 
 /// Phrases that introduce a forwarded message, lower-case.
-const FORWARD_PHRASES: &[&str] = &[
+pub const FORWARD_PHRASES: &[&str] = &[
     "forwarded message",
     "weitergeleitete nachricht",
     "message transféré",

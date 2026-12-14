@@ -185,6 +185,11 @@ import WebKit
 /// `0`) draws the list's current row as with the list focused (or focus
 /// elsewhere), since a snapshot app has no key window (see
 /// `ContrastSnapshotSample.swift`).
+/// `RIMU_SNAPSHOT_ATTACHMENT_WARNING=compose-hint` (or `compose-refused`,
+/// `compose-schedule-refused`, `quick-hint`, `quick-refused`, `settings`)
+/// shows a state of the missing attachment warning in memory, nothing sent
+/// and the core not asked; `RIMU_SNAPSHOT_REDUCE_MOTION=1` draws a refusal
+/// as with Reduce Motion on (see `AttachmentWarningSnapshotSample.swift`).
 @MainActor
 public enum DevSnapshot {
     /// Seconds to wait for launch, sync and rendering before each picture.
@@ -208,6 +213,7 @@ public enum DevSnapshot {
         let directory: URL = URL(fileURLWithPath: path, isDirectory: true)
         let keys: String = environment["RIMU_SNAPSHOT_KEYS"] ?? ""
         NSApp.appearance = appearance(named: environment["RIMU_SNAPSHOT_APPEARANCE"])
+        AttachmentWarningSnapshotSample.configure(environment: environment)
         Task { @MainActor in
             try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             var restoreKeymap: (@MainActor () -> Void)?
@@ -385,6 +391,9 @@ public enum DevSnapshot {
             }
             if let model {
                 await LaterSnapshotSample.apply(environment: environment, to: model)
+            }
+            if let model {
+                await AttachmentWarningSnapshotSample.apply(environment: environment, to: model)
             }
             if let model {
                 UnsubscribeSnapshotSample.apply(environment: environment, to: model)

@@ -125,7 +125,7 @@ pub(crate) enum CopyKind {
 /// Subject prefixes mail programs put on a forward, lower-case, without the
 /// colon (English, German, French, Spanish, Portuguese, Italian, Dutch,
 /// Swedish, Norwegian and Danish).
-const FORWARD_PREFIXES: &[&str] = &["fwd", "fw", "wg", "tr", "rv", "enc", "i", "doorst", "vb", "vs"];
+pub(crate) const FORWARD_PREFIXES: &[&str] = &["fwd", "fw", "wg", "tr", "rv", "enc", "i", "doorst", "vb", "vs"];
 
 /// Whether a subject says the mail is a forward.
 ///

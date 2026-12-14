@@ -551,7 +551,9 @@ pane's other parts (title, dividers, headers) stay 20 apart.
   pop-up of Off, 5, 10, 20 and 30 seconds (`general.undoSendSeconds`, 5 by
   default): how long a sent message waits in the outbox and can be taken
   back; it applies to the next send, a message already waiting keeps its
-  own delay. "Show quoted messages", a pop-up of None, 1 level, 2 levels and
+  own delay. "Warn about missing attachments", a switch (on by default,
+  `general.warnsAboutMissingAttachments`; see Missing attachment warning).
+  "Show quoted messages", a pop-up of None, 1 level, 2 levels and
   All (Figma 447:52134; `general.shownQuotes`, None by default): how many
   of the earlier messages quoted inside a mail are shown when it is opened
   (see Quoted messages); it applies to the next message opened. "Show mail
@@ -966,6 +968,54 @@ conversation reads "Sends Wed 08:00" instead of "Sending in N s". At its time
 the message is sent by the same timer as a snooze's return; one whose
 time passed while Rimu was closed is sent at the next launch without
 asking, and a failure is retried and shown like any other message's.
+
+### Missing attachment warning
+
+A draft that says a file is attached when none is gets a warning (Figma
+"36 · Missing attachment warning"). The core reads the subject and the
+user's own text for the words people use for an attachment
+(`attachmentMention`, `AttachmentWarning`); the signature is named to it
+so it can be left out, and in a quick reply only what was typed in the
+box is read, not the quote. Any attached file counts, forwarded files
+included; an image pasted into the text, or one only the quoted original
+shows, does not, and one whose reference was deleted from the text does
+(`ComposeDraft.hasAttachedFile`).
+
+- **While writing.** About a second after typing stops the check runs off
+  the main thread (an answer for text that has changed since is dropped).
+  If it finds a word and no file, the line You wrote “attached”, but no
+  file is attached. (status/warning, caption) shows in the compose
+  window's bottom bar in place of "Saved 09:51", and in the quick reply
+  where the signature note sits. A send error, a save error and the
+  attachment size note come before it. Attaching a file or removing the
+  word hides it. Zen shows no line.
+- **At Send.** Send, ⌘Return, ⇧⌘D, Zen's key and a Send Later time all
+  check again at once, so a word typed just before is still caught. With
+  a word and no file, nothing is sent: the button reads "Send Anyway" (or
+  "Schedule Anyway" after a Send Later pick, which keeps its time), the
+  compose window shakes once sideways (0.4 s, three swings of 9 pt,
+  `WindowShake`) and the quick reply's outline turns status/warning (2 pt)
+  and glows once (`QuickReplyOutline`, `QuickReplyGlow`). Pressing it, or
+  ⌘Return again, sends. Editing the text or subject, or adding a file,
+  puts the button back to "Send". A repeat of a held Send key is ignored,
+  and a second press less than 0.4 s after the refusal does not send.
+- **Reduce Motion.** No shake and no glow; the line gets a
+  status/warning-soft background instead.
+- **VoiceOver** reads the line when it appears and again when Send is
+  refused; the button's label follows its title.
+- **Setting.** Settings › General › "Warn about missing attachments" (on
+  by default). Off hides the line at once and sends without the check;
+  turned back on, open drafts are checked again.
+- **Not checked:** the unsubscribe email, an invitation's answer, and
+  Outbox Retry, Send Now and the Undo of Cancel, which send what was
+  already sent or written by the app.
+
+For snapshots, `RIMU_SNAPSHOT_ATTACHMENT_WARNING=compose-hint` (or
+`compose-refused`, `compose-schedule-refused`, `quick-hint`,
+`quick-refused`; `settings` is `RIMU_SNAPSHOT_SETTINGS=general`) shows the
+state from a sample in memory, calling nothing on the server; the quick
+states need `RIMU_SNAPSHOT_KEYS=j`. `RIMU_SNAPSHOT_REDUCE_MOTION=1` acts as
+if Reduce Motion were on. The glow is held at its peak in a snapshot.
 
 ### Spotlight
 

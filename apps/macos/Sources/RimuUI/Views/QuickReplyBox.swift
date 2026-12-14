@@ -3,7 +3,9 @@ import RimuCore
 import SwiftUI
 
 /// The open "Quick reply" (State=Focused, 39:151): a card (radius 10,
-/// bg/surface, 1 pt accent/default border and a 3 pt accent ring at 22%)
+/// bg/surface, 1 pt accent/default border and a 3 pt accent ring at 22%;
+/// after a Send held back by the missing attachment warning a 2 pt
+/// status/warning border and a glow, `QuickReplyOutline`)
 /// with the context row (only when answering an earlier message), the
 /// recipients row, the Markdown body, the attachments and the actions row.
 struct QuickReplyBox: View {
@@ -35,19 +37,11 @@ struct QuickReplyBox: View {
             }
             QuickReplyActionsRow(model: model, quick: quick)
         }
-        // The rows sit inside the 1 pt border (as in Figma), so the border
+        // The rows sit inside the border (1 pt, 2 pt while the missing
+        // attachment warning holds a Send back, as in Figma), so the border
         // can be drawn underneath and popovers from the rows cover it.
-        .padding(1)
-        .background(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(Palette.surface)
-                .strokeBorder(Palette.accent, lineWidth: 1)
-        )
-        .background(
-            RoundedRectangle(cornerRadius: 13, style: .continuous)
-                .fill(Palette.accent.opacity(0.22))
-                .padding(-3)
-        )
+        .padding(quick.compose.attachmentWarning.isRefused ? 2 : 1)
+        .modifier(QuickReplyOutline(warning: quick.compose.attachmentWarning))
     }
 
     /// "Replying to <sender> · <date>" for the answered message.
@@ -144,8 +138,10 @@ struct QuickReplyContextRow: View {
 
 /// The "Actions" row (39:185): padding 6/8/8/8, 4 apart; attach, image and
 /// "Discard draft" (trash) icon buttons, "Signature added on send" (Caption, text/tertiary, 8 from
-/// the left) when the sending account has a signature, then the Ghost
-/// "Full editor ⌘ O" and the Primary "Send ⌘ Enter".
+/// the left) when the sending account has a signature, or in its place the
+/// missing attachment line (`AttachmentWarningLine`), then the Ghost
+/// "Full editor ⌘ O" and the Primary "Send ⌘ Enter" ("Send Anyway" after
+/// the warning held a Send back).
 struct QuickReplyActionsRow: View {
     /// The main window model.
     let model: AppModel
@@ -169,7 +165,10 @@ struct QuickReplyActionsRow: View {
             IconButton(icon: .trash, title: "Discard draft", tooltip: "Discard draft") {
                 Task { await model.discardQuickReply() }
             }
-            if quick.showsSignatureNote {
+            if let line = compose.attachmentWarning.line {
+                // The missing attachment line takes the note's place (Figma 530:66821).
+                AttachmentWarningLine(text: line, highlighted: compose.attachmentWarning.showsHighlight, inset: 8)
+            } else if quick.showsSignatureNote {
                 ComposeSignatureNote()
                     .padding(.leading, 8)
             }
@@ -177,7 +176,10 @@ struct QuickReplyActionsRow: View {
             RimuButton(title: "Full editor", shortcut: "⌘ O", kind: .ghost) {
                 model.openQuickReplyInFullEditor()
             }
-            RimuButton(title: "Send", shortcut: ComposeKey.sendLabel(in: model.keymap.preset), kind: .primary) {
+            RimuButton(
+                title: compose.attachmentWarning.sendTitle, shortcut: ComposeKey.sendLabel(in: model.keymap.preset),
+                kind: .primary
+            ) {
                 Task { await model.sendQuickReply() }
             }
         }

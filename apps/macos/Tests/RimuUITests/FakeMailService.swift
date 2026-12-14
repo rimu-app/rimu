@@ -14,6 +14,8 @@ final class FakeMailService: MailService, @unchecked Sendable {
     let ruleStore: FakeRuleStore = FakeRuleStore()
     /// The saved searches (see `FakeMailService+SavedSearches.swift`).
     let savedSearchStore: FakeSavedSearchStore = FakeSavedSearchStore()
+    /// The missing attachment check (see `FakeMailService+AttachmentMention.swift`).
+    let attachmentMentions: FakeAttachmentMentionStore = FakeAttachmentMentionStore()
 
     /// The accounts.
     private var accountList: [AccountInfo] = []

@@ -73,6 +73,10 @@ final class KeyCommandMonitor {
                     else {
                         return false
                     }
+                    if case .compose(let composeKey) = key, ComposeKey.isRepeatedSend(composeKey, isARepeat: event.isARepeat) {
+                        // A held Send key: swallowed, never a second Send.
+                        return true
+                    }
                     return self?.quickReplyKey?(key) ?? false
                 }
                 if KeyCommandMonitor.opensResultInTab(characters: event.characters ?? "", modifiers: modifiers), resultInTab() {

@@ -2,8 +2,8 @@ import Foundation
 import Observation
 
 /// General preferences kept in the preference store. Shown in Settings ›
-/// General ("New mail from", "Undo send", "Show quoted messages", "Show mail
-/// in Spotlight", "Search by meaning").
+/// General ("New mail from", "Undo send", "Warn about missing attachments",
+/// "Show quoted messages", "Show mail in Spotlight", "Search by meaning").
 @MainActor
 @Observable
 public final class GeneralSettings {
@@ -36,6 +36,12 @@ public final class GeneralSettings {
         didSet { store.set(showsMailInSpotlight, forKey: Keys.showsMailInSpotlight) }
     }
 
+    /// Whether a draft that mentions a file it does not carry shows the
+    /// missing attachment line and has its first Send held back. On by default.
+    public var warnsAboutMissingAttachments: Bool {
+        didSet { store.set(warnsAboutMissingAttachments, forKey: Keys.warnsAboutMissingAttachments) }
+    }
+
     /// Whether the user wants search by meaning; `nil` until they chose (in
     /// onboarding or with the switch). An install that already had the
     /// model before the choice existed is taken as "on" at its next launch.
@@ -58,10 +64,12 @@ public final class GeneralSettings {
         static let showsMailInSpotlight: String = "general.showsMailInSpotlight"
         /// Whether the user wants search by meaning.
         static let searchByMeaning: String = "general.searchByMeaning"
+        /// Whether the missing attachment warning is on.
+        static let warnsAboutMissingAttachments: String = "general.warnsAboutMissingAttachments"
     }
 
     /// Read the preferences (no chosen account, 5 seconds of undo send,
-    /// no quoted messages shown,
+    /// no quoted messages shown, the missing attachment warning on,
     /// mail in Spotlight and no choice about search by meaning when unset; a
     /// stored delay that is not on offer counts as unset).
     ///
@@ -75,6 +83,7 @@ public final class GeneralSettings {
             (store.object(forKey: Keys.shownQuotes) as? NSNumber).flatMap { ShownQuotes(rawValue: $0.intValue) } ?? .none
         self.showsMailInSpotlight = store.object(forKey: Keys.showsMailInSpotlight) as? Bool ?? true
         self.searchByMeaning = store.object(forKey: Keys.searchByMeaning) as? Bool
+        self.warnsAboutMissingAttachments = store.object(forKey: Keys.warnsAboutMissingAttachments) as? Bool ?? true
     }
 
     /// The label of an undo-send delay: "Off", "5 seconds".

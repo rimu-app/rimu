@@ -1182,6 +1182,101 @@ apart from the text the user types.
   light paper card in dark appearance.
 - The drafts list preview is the Markdown followed by the start of `text`.
 
+## Missing attachment warning
+
+The compose window warns when the user's text says a file is attached and
+none is. The core finds the word; the app decides when to ask and shows
+"You wrote “<word>”, but no file is attached."
+
+- One pure call: `rimu_core::attachment_mention(subject, markdown,
+  signature)` (`crates/rimu-core/src/attachment_mention/`), bridged as
+  `Rimu.attachment_mention` (Swift `attachmentMention(subject:markdown:signature:)
+  -> String?`). No store, no network. It returns the earliest word or phrase
+  found in the body's own text, else in the subject, exactly as written
+  ("Attached", "во вложении", "pièce jointe"), or `None`.
+- Own text (`own_text.rs`). The draft's Markdown is read line by line and
+  these are left out:
+  - quoted lines: a line whose first character after spaces is `>`, at any
+    depth;
+  - the attribution above a quote: a line ending with ":" whose next
+    non-blank line is quoted and that has a "wrote" word ("wrote",
+    "schrieb", "a écrit", "escribió", "escreveu", "ha scritto", "schreef",
+    "написал", "пишет", and a few more) or an `@` (Gmail's Russian
+    attribution has only the date and the address). A colon line above a
+    quote without either ("See the list:") stays the user's;
+  - the signature: a line that is `--` (the `-- ` delimiter, trailing
+    whitespace ignored) followed by the account's signature lines as the
+    app wrote them marks just those lines, so text typed after the
+    signature is read; a delimiter followed by anything else (the user
+    edited the signature, or none was given) cuts to the next quote,
+    attribution or forwarded header, or to the end; the signature's lines
+    found as they are without the delimiter are left out too;
+  - a forwarded message: a line that is, without the dashes and other
+    decoration around it, one of the "Forwarded message" phrases the quote
+    folding uses (`rimu_render::header_labels`), an Outlook "Original
+    Message" line or Apple Mail's "Begin forwarded message" (in the same
+    languages, a best effort), or an Outlook-style "From:" line with a
+    "Date:", "Sent:" or "Subject:" line within the next six (the labels are
+    the quote folding's); that line and everything after it;
+  - inside the lines that are left: image references whole (`![name](…)`,
+    `![name][id]`: a pasted image's name is not the user's words), link
+    targets (the link's text is kept), and words that are web addresses
+    (`://`, `www.`, `mailto:`, `cid:`, `file:`, `data:`, `tel:`) or e-mail
+    addresses. Code spans and blocks are read like any text.
+- Subject (`subject.rs`): read only for new mail. A subject whose first
+  prefix is a reply or forward prefix (Re, AW, SV, Antw, Réf, Rif, R, Res,
+  Odp, Отв, Ответ and counters like "Re[2]"; the reader's forward prefixes
+  and Пересл) repeats someone else's subject and is not read.
+- Words (`words.rs`, one table per language with its choices in comments):
+  English, Russian, German, French, Spanish, Portuguese, Italian and Dutch,
+  all scanned on every text, no language detection. Whole words only:
+  letters, digits, `_` or a combining mark next to the match mean no match
+  ("detached", "attaché", "Anhänger"); hyphens and apostrophes separate
+  words ("PDF-Anhang", "l'allegato"); `/ \ @ =` on either side, `# & % + ~ $`
+  before, or a dot between a letter and the word also mean no match
+  (paths, tags, "file.attachment"). Letter case is ignored (Unicode lower
+  case) except for "PJ" and "PFA", which match in capitals only; Russian
+  "ё" reads as "е"; nothing else is folded. A space in a phrase takes any
+  run of whitespace, a hyphen a hyphen or whitespace ("ci joint"). At a
+  place the longest phrase wins ("en pièce jointe", "во вложении"), and the
+  earliest place wins over a longer phrase later. Words that mostly mean
+  something else are left out ("Anlage" alone, "приложение" alone,
+  "приложить", "joint" alone, "toegevoegd") or kept only in a phrase
+  ("вложенный файл", "in der Anlage"); some ambiguous ones are kept because
+  they were asked for ("attached", "вложения", "вложил", "в приложении").
+- Cost: one pass over the lines and one over the characters, with the
+  entries grouped by their first two characters; 500 KB takes a few tens of
+  milliseconds in a release build (a test bounds every pathological shape).
+- Limits: an attribution wrapped over two lines leaves its first line in
+  the user's text; a quote typed without `>` is read; separable verbs
+  ("hänge … an", "voeg … bij") and words split across lines are not found;
+  a line that is just `--` in the user's own text ends it like a signature;
+  a forwarded header without one of the phrases or labels is read; no
+  stemming, so an inflected form missing from a table is not found; the
+  word lists have not been checked against real mail.
+- The app side. `ComposeModel` holds an `AttachmentWarning` for the compose
+  window, Zen and the quick reply. About a second after typing stops it asks
+  the core off the main thread (the whole draft with the account's signature
+  in a compose window, only what was typed in the quick reply) and drops an
+  answer the text has outrun. A draft has a file when it has any attachment
+  that is not an image shown in the text, so a file a forward carries counts
+  and a pasted image does not. While a word is found and there is no file,
+  an amber line names the word; Send is unchanged. `ComposeModel.send(at:)`
+  asks again on the current text before it queues anything, so a word typed
+  within that second is caught, and refuses the first press: the window
+  shakes (`WindowShake`) or the quick reply's outline glows
+  (`QuickReplyGlow`), the button reads "Send Anyway" ("Schedule Anyway",
+  keeping the picked time), and a second press sends. A repeated key, a
+  press within 400 ms of the refusal and a second task started by the same
+  press do not count as that second press; editing the draft or adding a
+  file ends the refusal. With Reduce Motion there is no shake or glow and
+  the line has a soft background; the line is spoken when it appears and
+  when Send is refused. The switch is "Warn about missing attachments" in
+  Settings › General (`general.warnsAboutMissingAttachments`, on by
+  default). Sends that do not pass through `ComposeModel.send` are not
+  checked: invitation answers, the unsubscribe email, and Retry, Send Now
+  and the undo of Cancel in the Outbox.
+
 ## Rendering
 
 Mail HTML is hostile input. Three layers, any one of which is enough to stop

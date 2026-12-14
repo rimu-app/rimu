@@ -91,7 +91,7 @@ public final class ComposeModel: Identifiable {
                 showsBcc = true
             }
             if draft != oldValue {
-                draftDidChange()
+                draftDidChange(from: oldValue)
             }
         }
     }
@@ -138,6 +138,8 @@ public final class ComposeModel: Identifiable {
     public private(set) var knownNames: [String: String] = [:]
     /// Recipient autocomplete.
     public let suggester: RecipientSuggester
+    /// The missing attachment warning (`ComposeModel+AttachmentWarning`).
+    public let attachmentWarning: AttachmentWarning = AttachmentWarning()
 
     /// The mail core.
     @ObservationIgnored private let service: MailService
@@ -654,13 +656,18 @@ public final class ComposeModel: Identifiable {
     /// shows it in that conversation.
     ///
     /// On success the phase becomes `.sent` (the window closes) and `onSent`
-    /// runs; on failure the error is kept and the window stays open.
+    /// runs; on failure the error is kept and the window stays open. A
+    /// draft whose text mentions a file it does not carry is held back once
+    /// (`AttachmentWarning.decide`): nothing is queued, and the next press
+    /// sends it, at the Send Later time first picked unless a new one is given.
     ///
-    /// - Parameter scheduled: When to send it ("Send Later"); `nil` sends now, after the undo-send delay.
+    /// - Parameter scheduled: When to send it ("Send Later"); `nil` sends now, after the undo-send delay
+    ///   (or at the time a held-back Send Later pick chose).
     /// - Returns: The outbox id, or `nil` when validation or sending failed.
     @discardableResult
     public func send(at scheduled: Date? = nil) async -> Int64? {
-        guard phase == .editing else {
+        // A Send already being checked for a missing attachment counts as this one.
+        guard phase == .editing, !attachmentWarning.isChecking else {
             return nil
         }
         sendAttempted = true
@@ -669,6 +676,9 @@ public final class ComposeModel: Identifiable {
             return nil
         }
         sendError = nil
+        guard case .send(let sendAt) = await attachmentDecision(scheduled: scheduled), phase == .editing else {
+            return nil
+        }
         phase = .sending
         autosaveTask?.cancel()
         await saveChain?.value
@@ -682,15 +692,15 @@ public final class ComposeModel: Identifiable {
         let undoSeconds: Int = max(0, undoSendSeconds())
         do {
             let outboxID: Int64 = try await Background.run {
-                if let scheduled {
+                if let sendAt {
                     // "Send Later": held in the Outbox until the time, with no undo-send window.
                     return try service.sendScheduled(
-                        draft: info, savedDraftId: savedID, sendAt: Int64(scheduled.timeIntervalSince1970.rounded(.up)))
+                        draft: info, savedDraftId: savedID, sendAt: Int64(sendAt.timeIntervalSince1970.rounded(.up)))
                 }
                 return try service.send(draft: info, savedDraftId: savedID, undoSeconds: UInt32(undoSeconds))
             }
-            sentUndoSeconds = scheduled == nil ? undoSeconds : 0
-            sentScheduledFor = scheduled
+            sentUndoSeconds = sendAt == nil ? undoSeconds : 0
+            sentScheduledFor = sendAt
             // The core deleted the saved draft once the message was queued.
             savedDraftID = nil
             lastSavedAt = nil
@@ -712,10 +722,14 @@ public final class ComposeModel: Identifiable {
         sendError = nil
     }
 
-    /// React to a change of the draft: re-render the preview and schedule an autosave.
-    private func draftDidChange() {
+    /// React to a change of the draft: re-render the preview, schedule an
+    /// autosave and check again for a missing attachment.
+    ///
+    /// - Parameter old: The draft before the change.
+    private func draftDidChange(from old: ComposeDraft) {
         schedulePreview()
         scheduleAutosave()
+        attachmentDraftChanged(from: old)
     }
 
     /// The send error when the draft has no recipient at all.

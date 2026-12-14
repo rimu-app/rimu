@@ -136,6 +136,7 @@ extension AppModel {
             self?.handleSent(model, outboxID: outboxID)
         }
         wireDraftCallbacks(model)
+        wireAttachmentWarning(model)
         return model
     }
 

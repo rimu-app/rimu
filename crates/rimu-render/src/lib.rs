@@ -35,6 +35,15 @@ pub use links::{clean_link, CleanedLink, TRACKING_PARAMETERS, TRACKING_PARAMETER
 pub use markdown::{markdown_preview, markdown_to_email, EmailBody};
 pub use matches::MatchFinder;
 pub use quotes::{Quotes, QUOTE_CLOSE, QUOTE_OPEN_PREFIX, QUOTE_OPEN_SUFFIX, QUOTE_OPEN_SUFFIX_SHOWN};
+
+/// The labels and phrases that mark a forwarded or quoted header block
+/// ("From:", "Date:", "Subject:", "Forwarded message" in several
+/// languages), lower-case and without the colon. The quote folding uses them
+/// on received mail; the core's missing-attachment check uses them to leave
+/// such a block in a draft out of the user's own text.
+pub mod header_labels {
+    pub use crate::quotes::{DATE_LABELS, FORWARD_PHRASES, FROM_LABELS, SUBJECT_LABELS};
+}
 pub use sanitize::{
     render_html, render_html_marked, render_html_translated, sanitize_for_sending, BlockedTracker, ContentPolicy,
     Layout, RemoteContent, RenderedHtml, SendableHtml,

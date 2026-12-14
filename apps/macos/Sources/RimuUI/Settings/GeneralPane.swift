@@ -3,7 +3,8 @@ import SwiftUI
 /// The General pane (Figma 241:36549): rows 36 high, 4 apart
 /// (`SettingsRows`). "Default mail app" (`DefaultMailAppRow`; Figma
 /// 477:56104, 477:56197), "New mail from" (a pop-up of the accounts; only with
-/// two or more), "Undo send" (a pop-up: Off, 5, 10, 20, 30 seconds), "Show
+/// two or more), "Undo send" (a pop-up: Off, 5, 10, 20, 30 seconds), "Warn about
+/// missing attachments" (a toggle; Figma 530:67774), "Show
 /// quoted messages" (a pop-up: None, 1 level, 2 levels, All; Figma
 /// 447:52134) and
 /// "Show mail in Spotlight" (a toggle), then "Search by meaning"
@@ -42,6 +43,14 @@ struct GeneralPane: View {
                     ) { model.toggleGeneralMenu(.undoSend) }
                 }
                 .popUpMenuAnchor(.undoSend)
+                // Figma 530:67774, after "Undo send"; no caption.
+                GeneralRow(title: "Warn about missing attachments") {
+                    RimuToggle(
+                        isOn: Binding(
+                            get: { model.general.warnsAboutMissingAttachments },
+                            set: { model.setWarnsAboutMissingAttachments($0) }
+                        ), label: "Warn about missing attachments")
+                }
                 GeneralRow(title: "Show quoted messages") {
                     PopUpButton(
                         title: model.general.shownQuotes.title, dotIndex: nil, isOpen: isOpen(.quotedMessages),

@@ -121,6 +121,10 @@ final class ComposeKeyMonitor {
                 else {
                     return false
                 }
+                if ComposeKey.isRepeatedSend(key, isARepeat: event.isARepeat) {
+                    // A held Send key: swallowed, never a second Send.
+                    return true
+                }
                 return handler(key)
             }
             return handled ? nil : event

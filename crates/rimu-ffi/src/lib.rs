@@ -5,6 +5,7 @@
 //! sockets: it asks for rows and bodies, issues actions, and triggers sync.
 
 mod account_work;
+mod attachment_mention;
 mod error;
 mod folders;
 mod invite;

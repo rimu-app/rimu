@@ -13,8 +13,10 @@ import SwiftUI
 /// arrows/Return/Tab drive the suggestion list.
 ///
 /// Drafts save themselves a second after the last edit and when the window
-/// closes, so closing never asks; "Discard draft" deletes it after a
-/// confirmation. Files dropped on the window are attached.
+/// closes, so closing never asks; "Discard draft" deletes it at once (the
+/// main window offers undo). Files dropped on the window are attached. A
+/// Send held back by the missing attachment warning shakes the window
+/// (`AttachmentWarningShake`).
 struct ComposeWindow: View {
     /// The draft.
     @Bindable var model: ComposeModel
@@ -107,6 +109,7 @@ struct ComposeWindow: View {
                 center.windowClosed(model.id)
             }
         }
+        .modifier(AttachmentWarningShake(warning: model.attachmentWarning, handle: windowHandle))
         .onChange(of: model.phase) { _, phase in
             switch phase {
             case .sent:
@@ -283,8 +286,10 @@ struct ComposeTitleBar: View {
 /// The compose bottom bar: 50 high, padding 10/16/12/16, 4 pt gap; attach
 /// and Markdown icon buttons (Insert Image is in the formatting toolbar,
 /// `ComposeFormattingBar`) and Discard draft (trash: closes the
-/// window, the main window offers undo), a line for an error, a notice or "Saved 09:51", then the Preview toggle, Zen
-/// and Send, each labelled with its shortcut.
+/// window, the main window offers undo), a line for an error, a notice, the
+/// missing attachment warning or "Saved 09:51", then the Preview toggle, Zen
+/// and Send ("Send Anyway" or "Schedule Anyway" after the warning held a
+/// Send back), each labelled with its shortcut.
 struct ComposeBottomBar: View {
     /// The draft.
     let model: ComposeModel
@@ -305,12 +310,16 @@ struct ComposeBottomBar: View {
             IconButton(icon: .trash, title: "Discard Draft", tooltip: "Discard Draft") {
                 Task { await model.discard() }
             }
-            Text(hint.text)
-                .font(Typography.caption)
-                .tracking(Typography.captionTracking)
-                .foregroundStyle(hint.color)
-                .lineLimit(2)
-                .padding(.leading, 6)
+            if showsAttachmentLine, let line = model.attachmentWarning.line {
+                AttachmentWarningLine(text: line, highlighted: model.attachmentWarning.showsHighlight, inset: 6)
+            } else {
+                Text(hint.text)
+                    .font(Typography.caption)
+                    .tracking(Typography.captionTracking)
+                    .foregroundStyle(hint.color)
+                    .lineLimit(2)
+                    .padding(.leading, 6)
+            }
             Spacer(minLength: 8)
             if model.phase == .sending {
                 ProgressView().controlSize(.small)
@@ -321,7 +330,7 @@ struct ComposeBottomBar: View {
             RimuButton(title: "Zen", shortcut: "⌘ .", kind: .ghost) {
                 model.toggleZen()
             }
-            RimuButton(title: "Send", shortcut: ComposeKey.sendLabel(in: preset), kind: .primary) {
+            RimuButton(title: model.attachmentWarning.sendTitle, shortcut: ComposeKey.sendLabel(in: preset), kind: .primary) {
                 _ = model.handle(.send)
             }
             .disabled(model.phase != .editing)
@@ -333,33 +342,46 @@ struct ComposeBottomBar: View {
         .frame(height: Metrics.scaled(50))
     }
 
+    /// Whether the line is the missing attachment warning: nothing that
+    /// comes before it (`hintText`) has anything to say.
+    private var showsAttachmentLine: Bool {
+        model.sendError == nil && model.saveError == nil && model.attachmentNotice == nil
+            && model.attachmentWarning.line != nil
+    }
+
     /// The line's text and colour: the send error, a save error, an
-    /// attachment note, or "Saved 09:51" (nothing before the first save).
+    /// attachment note, the missing attachment warning (drawn by
+    /// `AttachmentWarningLine`), or "Saved 09:51" (nothing before the first save).
     private var hint: (text: String, color: Color) {
         let text: String = Self.hintText(
             sendError: model.sendError, saveError: model.saveError, attachmentNotice: model.attachmentNotice,
-            savedText: model.savedText)
+            attachmentWarning: model.attachmentWarning.line, savedText: model.savedText)
         if model.sendError != nil || model.saveError != nil {
             return (text, Palette.danger)
         }
-        if model.attachmentNotice != nil {
+        if model.attachmentNotice != nil || model.attachmentWarning.line != nil {
             return (text, Palette.warning)
         }
         return (text, Palette.textTertiary)
     }
 
     /// The text of the bottom bar's line: the first of the send error, the
-    /// save error and the attachment notice that is present, else the saved
-    /// text.
+    /// save error, the attachment notice and the missing attachment warning
+    /// that is present, else the saved text (Figma "Attachment warning ·
+    /// states": the warning takes the place of "Saved 09:51").
     ///
     /// - Parameters:
     ///   - sendError: Why the message could not be sent, if it could not.
     ///   - saveError: Why the draft could not be saved, if it could not.
     ///   - attachmentNotice: A note about an attachment, if there is one.
+    ///   - attachmentWarning: The missing attachment line, if it shows.
     ///   - savedText: "Saved 09:51" once the draft has been saved.
     /// - Returns: The text to show; empty when there is nothing to say.
-    static func hintText(sendError: String?, saveError: String?, attachmentNotice: String?, savedText: String?) -> String {
-        sendError ?? saveError ?? attachmentNotice ?? savedText ?? ""
+    static func hintText(
+        sendError: String?, saveError: String?, attachmentNotice: String?, attachmentWarning: String? = nil,
+        savedText: String?
+    ) -> String {
+        sendError ?? saveError ?? attachmentNotice ?? attachmentWarning ?? savedText ?? ""
     }
 }
 

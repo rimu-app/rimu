@@ -6,6 +6,7 @@
 //! UI and the sync engine talk to this crate, never to the parts directly.
 
 mod actions;
+mod attachment_mention;
 mod blocked_senders;
 mod compose;
 mod error;
@@ -40,6 +41,7 @@ pub use rimu_search::{DayClock, EmbedStep, SortOrder};
 use rimu_store::{AddressSuggestion, Arrival, Ingested, Location, MessageSummary, Store};
 
 pub use actions::DEFAULT_UNDO_WINDOW;
+pub use attachment_mention::attachment_mention;
 pub use compose::Draft;
 pub use error::{CoreError, Result};
 pub use invite::{InviteAnswer, InviteCard, InviteReply, InviteState, InviteTime, StoredInviteAnswer};
