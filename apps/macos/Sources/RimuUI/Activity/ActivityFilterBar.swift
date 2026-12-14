@@ -60,12 +60,12 @@ struct ActivityFilterBar: View {
             }
         }
         .padding(2)
-        .frame(height: 30)
+        .frame(height: Metrics.scaled(30))
         .background(Palette.inset, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
     }
 
     /// "All accounts" or the account's name with a chevron (padding 5/8/5/10,
-    /// 6 apart, a 1 pt border/strong outline, radius 6), opening the standard menu.
+    /// 6 apart, a 1 pt border/control outline, radius 6), opening the standard menu.
     private var accountFilter: some View {
         Menu {
             Button("All accounts") {
@@ -82,15 +82,15 @@ struct ActivityFilterBar: View {
                     .font(Typography.body)
                     .foregroundStyle(Palette.textPrimary)
                     .lineLimit(1)
-                IconView(.chevronDown, size: 14, color: Palette.textTertiary)
+                IconView(.chevronDown, size: Metrics.scaled(14), color: Palette.textTertiary)
             }
             .padding(.top, 5)
             .padding(.bottom, 5)
             .padding(.leading, 10)
             .padding(.trailing, 8)
-            .frame(height: 30)
+            .frame(height: Metrics.scaled(30))
             .overlay(
-                RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Palette.borderStrong, lineWidth: 1)
+                RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Palette.borderControl, lineWidth: 1)
             )
             .contentShape(Rectangle())
         }

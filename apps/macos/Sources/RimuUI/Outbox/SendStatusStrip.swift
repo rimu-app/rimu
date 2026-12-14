@@ -15,8 +15,8 @@ struct SendStatusStrip: View {
     /// The strip.
     var body: some View {
         HStack(spacing: 10) {
-            IconView(icon, size: 14, color: tint)
-                .frame(width: 14, height: 14)
+            IconView(icon, size: Metrics.scaled(14), color: tint)
+                .frame(width: Metrics.scaled(14), height: Metrics.scaled(14))
             Text(state.text)
                 .font(Typography.callout)
                 .foregroundStyle(tint)
@@ -33,7 +33,7 @@ struct SendStatusStrip: View {
         }
         .padding(.vertical, 8)
         .padding(.horizontal, 12)
-        .frame(height: 34)
+        .frame(height: Metrics.scaled(34))
         .background(fill, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
     }
 

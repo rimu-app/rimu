@@ -88,14 +88,14 @@ struct GeneralRow<Control: View>: View {
                 .foregroundStyle(Palette.textPrimary)
                 .lineLimit(1)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .frame(height: 18)
+                .frame(height: Metrics.scaled(18))
             control()
         }
-        .frame(height: 36)
+        .frame(height: Metrics.scaled(36))
     }
 }
 
-/// A pop-up button (Figma 243:32540): 30 high with its 1 pt border/strong,
+/// A pop-up button (Figma 243:32540): 30 high with its 1 pt border/control,
 /// radius 6, bg/surface (bg/selected while its menu is open), padding 10
 /// left and 8 right inside the border, 6 apart: an optional account icon or
 /// 14 pt icon, the value (Body, text/primary) and a 12 pt chevron-down. In
@@ -114,7 +114,7 @@ struct PopUpButton: View {
     /// Whether the button fills the width it is given (else it hugs its value).
     var fillsWidth: Bool = false
     /// The button's height.
-    var height: CGFloat = 30
+    var height: CGFloat = Metrics.scaled(30)
     /// The setting's name, which VoiceOver reads as the button's label
     /// with the value as its value; `nil` reads the value alone.
     var accessibilityName: String? = nil
@@ -134,23 +134,23 @@ struct PopUpButton: View {
                     AccountIconView(index: dotIndex)
                 }
                 if let icon {
-                    IconView(icon, size: 14, color: Palette.textSecondary)
-                        .frame(width: 14, height: 14)
+                    IconView(icon, size: Metrics.scaled(14), color: Palette.textSecondary)
+                        .frame(width: Metrics.scaled(14), height: Metrics.scaled(14))
                 }
                 Text(title)
                     .font(Typography.body)
                     .foregroundStyle(Palette.textPrimary)
                     .lineLimit(1)
                     .frame(maxWidth: fillsWidth ? .infinity : nil, alignment: .leading)
-                    .frame(height: 18)
-                IconView(.chevronDown, size: 12, color: Palette.textSecondary)
-                    .frame(width: 12, height: 12)
+                    .frame(height: Metrics.scaled(18))
+                IconView(.chevronDown, size: Metrics.scaled(12), color: Palette.textSecondary)
+                    .frame(width: Metrics.scaled(12), height: Metrics.scaled(12))
             }
             .padding(.leading, 11)
             .padding(.trailing, 9)
             .frame(height: height)
             .background(isOpen ? Palette.selected : Palette.surface, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Palette.borderStrong, lineWidth: 1))
+            .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Palette.borderControl, lineWidth: 1))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -169,10 +169,10 @@ struct PopUpButton: View {
 /// (Figma 367:44483, 370:44928) have their own widths, and its list of
 /// labels or folders scrolls after `maxVisibleRows` rows.
 struct PopUpMenu: View {
-    /// The usual width of a menu.
-    static let width: CGFloat = 180
-    /// The height of a row.
-    static let rowHeight: CGFloat = 28
+    /// The usual width of a menu (180 at Default, scaled with the text size).
+    static var width: CGFloat { Metrics.scaled(180) }
+    /// The height of a row (28 at Default, scaled with the text size).
+    static var rowHeight: CGFloat { Metrics.scaled(28) }
     /// The padding around the rows, the 1 pt border included.
     static let inset: CGFloat = 5
 
@@ -244,17 +244,17 @@ struct PopUpMenu: View {
                             AccountIconView(index: dotIndex)
                         }
                         if let icon = row.icon {
-                            IconView(icon, size: 14, color: Palette.textSecondary)
-                                .frame(width: 14, height: 14)
+                            IconView(icon, size: Metrics.scaled(14), color: Palette.textSecondary)
+                                .frame(width: Metrics.scaled(14), height: Metrics.scaled(14))
                         }
                         Text(row.title)
                             .font(Typography.body)
                             .foregroundStyle(Palette.textPrimary)
                             .lineLimit(1)
-                            .frame(maxWidth: .infinity, minHeight: 18, alignment: .leading)
+                            .frame(maxWidth: .infinity, minHeight: Metrics.scaled(18), alignment: .leading)
                         if row.isCurrent {
-                            IconView(.check, size: 14, color: Palette.textSecondary)
-                                .frame(width: 14, height: 14)
+                            IconView(.check, size: Metrics.scaled(14), color: Palette.textSecondary)
+                                .frame(width: Metrics.scaled(14), height: Metrics.scaled(14))
                         }
                     }
                     .padding(.horizontal, 8)

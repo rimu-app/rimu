@@ -39,7 +39,7 @@ struct UndoBar: View {
                     Button {
                         model.dismissNotice()
                     } label: {
-                        IconView(.x, size: 12, color: Palette.textTertiary)
+                        IconView(.x, size: Metrics.scaled(12), color: Palette.textTertiary)
                             // A 24 pt target; the layout frame stays 12 pt.
                             .contentShape(Rectangle().inset(by: -6))
                     }
@@ -90,13 +90,13 @@ struct UndoBar: View {
         return HStack(spacing: 12) {
             if let icon = style.icon {
                 IconView(icon, color: style.iconColor)
-                    .frame(width: 16, height: 16)
+                    .frame(width: Metrics.scaled(16), height: Metrics.scaled(16))
             }
             Text(offer.label)
                 .font(Typography.body)
                 .foregroundStyle(Palette.textPrimary)
                 .lineLimit(1)
-                .frame(height: 18)
+                .frame(height: Metrics.scaled(18))
             if UndoToastStyle.offersUndo(offer) {
                 Button {
                     Task { await model.undoFromBar() }
@@ -104,7 +104,7 @@ struct UndoBar: View {
                     Text("Undo")
                         .font(Typography.bodyMedium)
                         .foregroundStyle(Palette.textAccent)
-                        .frame(height: 18)
+                        .frame(height: Metrics.scaled(18))
                 }
                 .buttonStyle(.plain)
                 Keycap(text: UndoToastStyle.key(in: model.keymap.preset))
@@ -133,19 +133,19 @@ struct UndoBar: View {
     private func errorToast(_ failure: ErrorToast) -> some View {
         HStack(spacing: 12) {
             IconView(.alert, color: Palette.danger)
-                .frame(width: 16, height: 16)
+                .frame(width: Metrics.scaled(16), height: Metrics.scaled(16))
             Text(failure.message)
                 .font(Typography.body)
                 .foregroundStyle(Palette.textPrimary)
                 .lineLimit(1)
-                .frame(height: 18)
+                .frame(height: Metrics.scaled(18))
             Button {
                 Task { await model.retryErrorToast() }
             } label: {
                 Text(failure.action)
                     .font(Typography.bodyMedium)
                     .foregroundStyle(Palette.textAccent)
-                    .frame(height: 18)
+                    .frame(height: Metrics.scaled(18))
             }
             .buttonStyle(.plain)
         }

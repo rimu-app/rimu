@@ -1554,6 +1554,19 @@ that is not listed fails it. SwiftUI builds no accessibility tree for a
 hosted view in a test run, so the tests cover the pure parts (labels, the
 action lists, spoken text) and the rest needs a person with VoiceOver.
 
+Contrast is a property of the theme data, not of the views: the built-in
+sets were brought to WCAG 2 targets by shifting OKLCH lightness only, hue
+and chroma kept (`scripts/themes/contrast_fix.py`), and `ThemeContrastTests`
+asserts every target for every set. Two tokens exist only for contrast:
+`border/control` separates control outlines and the switch's off track (3:1)
+from the decorative `border/strong`, and `accent/button` lets a primary
+button's fill be darker than `accent/default`, which also draws selection
+bars, focus rings, the switch's on track and the caret; theme files that
+predate them copy `border/strong` and `accent/default` (`ThemeFile`). A
+row's faint text takes `text/secondary` on a selection fill
+(`Palette.faintText`), since `text/tertiary` reaches 4.5:1 only on the
+unselected surfaces.
+
 ## Calendar invites
 
 A meeting invitation gets a card in the reader with its details and,

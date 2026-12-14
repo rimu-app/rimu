@@ -19,7 +19,8 @@ struct TabsMenuView: View {
                 .contentShape(Rectangle())
                 .onTapGesture { model.tabs.closeMenu() }
             menu
-                .padding(.top, 94)
+                // Under the toolbar (52) and the tab bar (38 and its 1 pt border), 3 below.
+                .padding(.top, Metrics.scaled(52) + Metrics.scaled(38) + 1 + 3)
                 .padding(.trailing, 12)
         }
         // Measured from the window's top edge, like the toolbar and tab bar.
@@ -40,6 +41,7 @@ struct TabsMenuView: View {
                             model.tabs.chooseMenuRow(row.id)
                         } label: {
                             PaletteRowView(icon: row.icon, title: row.title, key: row.key, state: state(of: row))
+                                .frame(height: TabsMenuLayout.rowHeight(scale: Metrics.factor))
                         }
                         .buttonStyle(.plain)
                         .onHover { inside in
@@ -60,7 +62,9 @@ struct TabsMenuView: View {
                 proxy.scrollTo(focus)
             }
         }
-        .frame(width: TabsMenuLayout.width, height: TabsMenuLayout.height(rows: rows.count))
+        .frame(
+            width: TabsMenuLayout.width(scale: Metrics.factor),
+            height: TabsMenuLayout.height(rows: rows.count, scale: Metrics.factor))
         .background(Palette.elevated, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
         .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Palette.borderSubtle, lineWidth: 1))

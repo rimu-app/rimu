@@ -19,7 +19,7 @@ struct SaveSearchLink: View {
                 Text(SavedSearchText.save)
                     .font(Typography.callout)
                     .foregroundStyle(Palette.textAccent)
-                    .frame(height: 16)
+                    .frame(height: Metrics.scaled(16))
                 Keycap(text: MailCommand.saveSearch.shortcutLabel(in: model.keymap.preset))
             }
             .padding(.top, 1)

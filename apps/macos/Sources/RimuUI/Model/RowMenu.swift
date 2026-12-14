@@ -335,20 +335,40 @@ public enum RowMenu {
         Array(groups.joined(separator: [.separator]))
     }
 
+    /// The menu's width at a text size's factor (`width` at 1).
+    ///
+    /// - Parameter scale: The text size's factor.
+    /// - Returns: The width.
+    public static func width(scale: CGFloat) -> CGFloat {
+        TextScale.scaled(width, by: scale)
+    }
+
+    /// An item's height at a text size's factor (`rowHeight` at 1); the
+    /// separators and the padding keep their size.
+    ///
+    /// - Parameter scale: The text size's factor.
+    /// - Returns: The height.
+    public static func rowHeight(scale: CGFloat) -> CGFloat {
+        TextScale.scaled(rowHeight, by: scale)
+    }
+
     /// The menu card's size.
     ///
-    /// - Parameter entries: Its lines.
+    /// - Parameters:
+    ///   - entries: Its lines.
+    ///   - scale: The text size's factor (1 at Default).
     /// - Returns: The size.
-    public static func size(of entries: [RowMenuEntry]) -> CGSize {
+    public static func size(of entries: [RowMenuEntry], scale: CGFloat = 1) -> CGSize {
+        let item: CGFloat = rowHeight(scale: scale)
         let height: CGFloat = entries.reduce(2 * padding) { sum, entry in
             switch entry {
             case .item:
-                return sum + rowHeight
+                return sum + item
             case .separator:
                 return sum + separatorHeight
             }
         }
-        return CGSize(width: width, height: height)
+        return CGSize(width: width(scale: scale), height: height)
     }
 
     /// Where the card's top-left corner goes: at the click, opening
@@ -377,9 +397,10 @@ public enum RowMenu {
     /// - Parameters:
     ///   - menu: The open menu.
     ///   - window: The window's size.
+    ///   - scale: The text size's factor (1 at Default).
     /// - Returns: The card's frame, in the window's coordinates.
-    public static func frame(of menu: RowMenuState, in window: CGSize) -> CGRect {
-        let size: CGSize = size(of: menu.entries)
+    public static func frame(of menu: RowMenuState, in window: CGSize, scale: CGFloat = 1) -> CGRect {
+        let size: CGSize = size(of: menu.entries, scale: scale)
         return CGRect(origin: origin(click: menu.point, size: size, in: window), size: size)
     }
 

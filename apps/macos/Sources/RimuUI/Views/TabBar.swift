@@ -18,7 +18,8 @@ struct TabBar: View {
     var body: some View {
         VStack(spacing: 0) {
             GeometryReader { proxy in
-                let layout: TabBarLayout = TabBarLayout(available: proxy.size.width - 24, count: model.tabs.tabs.count + 1)
+                let layout: TabBarLayout = TabBarLayout(
+                    available: proxy.size.width - 24, count: model.tabs.tabs.count + 1, scale: Metrics.factor)
                 HStack(spacing: TabBarLayout.gap) {
                     tabs(layout)
                     if layout.showsMenu {
@@ -27,12 +28,12 @@ struct TabBar: View {
                 }
                 .padding(.vertical, 4)
                 .padding(.horizontal, 12)
-                .frame(width: proxy.size.width, height: 38, alignment: .leading)
+                .frame(width: proxy.size.width, height: Metrics.scaled(38), alignment: .leading)
             }
-            .frame(height: 38)
+            .frame(height: Metrics.scaled(38))
             Rectangle().fill(Palette.borderSubtle).frame(height: 1)
         }
-        .frame(height: 39)
+        .frame(height: Metrics.scaled(38) + 1)
         .frame(maxWidth: .infinity)
         .background(Palette.window)
     }
@@ -68,7 +69,7 @@ struct TabBar: View {
                         .id(tab.id)
                     }
                 }
-                .frame(height: 30)
+                .frame(height: Metrics.scaled(30))
             }
             .scrollIndicators(.never)
             .scrollDisabled(!layout.scrolls)
@@ -91,9 +92,9 @@ struct TabBar: View {
                 model.tabs.openMenu()
             }
         } label: {
-            IconView(.chevronDown)
+            IconView(.chevronDown, size: Metrics.scaled(16))
                 .padding(6)
-                .frame(width: 28, height: 28)
+                .frame(width: Metrics.scaled(28), height: Metrics.scaled(28))
                 .background(
                     model.tabs.isMenuOpen ? Palette.selected : Color.clear,
                     in: RoundedRectangle(cornerRadius: 6, style: .continuous)
@@ -136,26 +137,26 @@ struct TabBarItem: View {
     /// The tab.
     var body: some View {
         HStack(spacing: 8) {
-            IconView(icon, size: 14)
-                .frame(width: 14, height: 14)
+            IconView(icon, size: Metrics.scaled(14))
+                .frame(width: Metrics.scaled(14), height: Metrics.scaled(14))
             Text(title)
                 .font(isActive ? Typography.bodyMedium : Typography.body)
                 .foregroundStyle(isActive ? Palette.textPrimary : Palette.textSecondary)
                 .lineLimit(1)
                 .truncationMode(.tail)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .frame(height: 18)
+                .frame(height: Metrics.scaled(18))
             if let key, layout.showsKeys {
                 Text(key)
                     .font(Typography.caption)
                     .tracking(Typography.captionTracking)
                     .foregroundStyle(Palette.textTertiary)
-                    .frame(height: 14)
+                    .frame(height: Metrics.scaled(14))
             }
             if let onClose, layout.showsClose(isActive: isActive, isHovered: hovering) {
                 Button(action: onClose) {
-                    IconView(.x, size: 12, color: Palette.textTertiary)
-                        .frame(width: 12, height: 12)
+                    IconView(.x, size: Metrics.scaled(12), color: Palette.textTertiary)
+                        .frame(width: Metrics.scaled(12), height: Metrics.scaled(12))
                         // A 24 pt target; the layout frame stays 12 pt.
                         .contentShape(Rectangle().inset(by: -6))
                 }
@@ -167,7 +168,7 @@ struct TabBarItem: View {
         .padding(.trailing, 6)
         .padding(.bottom, 5)
         .padding(.leading, 10)
-        .frame(width: layout.tabWidth, height: isActive ? 30 : 28)
+        .frame(width: layout.tabWidth, height: Metrics.scaled(isActive ? 30 : 28))
         .background(isActive ? Palette.surface : Color.clear, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
         .overlay {
             if isActive {

@@ -36,7 +36,7 @@ struct MessageListView: View {
     private func watchRightClicks() {
         let model: AppModel = self.model
         rightClicks.onRow = { subject, point, window in
-            if let menu = model.rowMenu, RowMenu.frame(of: menu, in: window).contains(point) {
+            if let menu = model.rowMenu, RowMenu.frame(of: menu, in: window, scale: Metrics.factor).contains(point) {
                 return
             }
             model.openRowMenu(subject, at: point)
@@ -119,6 +119,7 @@ struct MessageListView: View {
                                     isCursor: model.list.selection == .conversation(row.id), inSelection: model.list.multi.contains(row.id),
                                     selecting: !model.list.multi.isEmpty),
                                 isSearchResult: model.list.isSearch,
+                                outline: outline(isCursor: model.list.selection == .conversation(row.id)),
                                 accountIndex: showDots ? accountIndex(of: row) : nil,
                                 accountName: showDots ? accountName(of: row) : nil,
                                 showsSnippet: model.appearance.showsSnippets,
@@ -211,7 +212,8 @@ struct MessageListView: View {
                 message: message,
                 isDraft: message.mailboxId.flatMap { model.sidebar.mailbox(id: $0) }?.kind == .drafts,
                 isSelected: model.list.selection == .child(row: row.id, message: message.id),
-                ownAddresses: own
+                ownAddresses: own,
+                outline: outline(isCursor: model.list.selection == .child(row: row.id, message: message.id))
             )
             .rowMenu(
                 .child(row: row.id, message: message.id), clicks: rightClicks,
@@ -236,6 +238,19 @@ struct MessageListView: View {
         }
     }
 
+    /// A row's outline (`RowLook.outline`): the list counts as focused while
+    /// it holds the window's keyboard focus and no menu or popover of the
+    /// window is open (a menu takes the keys while it shows).
+    ///
+    /// - Parameter isCursor: Whether the row is the current row.
+    /// - Returns: The outline, or `nil` for none.
+    private func outline(isCursor: Bool) -> RowLook.Outline? {
+        RowLook.outline(
+            isCursor: isCursor,
+            listFocused: DevSnapshot.listFocusOverride ?? (focus.wrappedValue == .list && !model.suspendsWindowShortcuts),
+            increasedContrast: DisplayContrast.shared.isIncreased)
+    }
+
     /// What the click being handled does, from the mouse event's click count
     /// and the modifier keys held.
     ///
@@ -249,7 +264,8 @@ struct MessageListView: View {
         model.sidebar.selection == .smart(.drafts) ? model.drafts : []
     }
 
-    /// The Figma group header: Section style, padding 12 top, 6 bottom, 12 left.
+    /// The Figma group header: Section style, padding 12 top, 6 bottom, 12
+    /// left, all growing with the text size like the rows.
     ///
     /// - Parameter title: "Today", "Yesterday" or a month.
     /// - Returns: The header.
@@ -258,10 +274,10 @@ struct MessageListView: View {
             .font(Typography.section)
             .tracking(Typography.sectionTracking)
             .foregroundStyle(Palette.textTertiary)
-            .frame(height: 14)
-            .padding(.top, 12)
-            .padding(.bottom, 6)
-            .padding(.leading, 12)
+            .frame(height: Metrics.scaled(14))
+            .padding(.top, Metrics.scaled(12))
+            .padding(.bottom, Metrics.scaled(6))
+            .padding(.leading, Metrics.scaled(12))
             .accessibilityAddTraits(.isHeader)
     }
 
@@ -326,7 +342,7 @@ struct MessageListView: View {
     /// The quiet note under search results during a download.
     private var incompleteNote: some View {
         HStack(spacing: 6) {
-            IconView(.refresh, size: 12, color: Palette.textTertiary)
+            IconView(.refresh, size: Metrics.scaled(12), color: Palette.textTertiary)
             Text(Self.incompleteText)
                 .font(Typography.caption)
                 .tracking(Typography.captionTracking)
@@ -342,7 +358,7 @@ struct MessageListView: View {
     /// - Returns: The banner.
     private func errorBanner(_ message: String) -> some View {
         HStack(spacing: 6) {
-            IconView(.alert, color: Palette.danger)
+            IconView(.alert, size: Metrics.scaled(16), color: Palette.danger)
             Text(message)
                 .lineLimit(2)
         }

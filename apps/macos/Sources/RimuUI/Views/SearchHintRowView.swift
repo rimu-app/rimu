@@ -56,9 +56,9 @@ struct SearchHintRowView: View {
         if let person = row.person {
             HStack(spacing: 10) {
                 Text(MessageFromRow.initials(of: person.name))
-                    .font(.system(size: 8.25, weight: .medium))
+                    .font(.system(size: Typography.size(8.25), weight: .medium))
                     .foregroundStyle(Palette.textSecondary)
-                    .frame(width: 24, height: 24)
+                    .frame(width: Metrics.scaled(24), height: Metrics.scaled(24))
                     .background(Palette.inset, in: Circle())
                 Text(person.name)
                     .font(Typography.body)
@@ -68,13 +68,13 @@ struct SearchHintRowView: View {
                 Text(person.email)
                     .font(Typography.caption)
                     .tracking(Typography.captionTracking)
-                    .foregroundStyle(Palette.textTertiary)
+                    .foregroundStyle(Palette.faintText(isSelected: isSelected))
                     .lineLimit(1)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             .padding(.vertical, 6)
             .padding(.horizontal, 10)
-            .frame(height: 36)
+            .frame(height: Metrics.scaled(36))
         } else {
             HStack(spacing: 10) {
                 HStack(spacing: 6) {
@@ -82,7 +82,7 @@ struct SearchHintRowView: View {
                         CodeChip(text: chip)
                     }
                 }
-                .frame(width: 250, alignment: .leading)
+                .frame(width: Metrics.scaled(250), alignment: .leading)
                 if let detail = row.detail {
                     Text(detail)
                         .font(Typography.body)
@@ -92,7 +92,7 @@ struct SearchHintRowView: View {
             }
             .padding(.vertical, 5)
             .padding(.horizontal, 10)
-            .frame(height: 32)
+            .frame(height: Metrics.scaled(32))
         }
     }
 }
@@ -110,7 +110,7 @@ struct CodeChip: View {
             .foregroundStyle(Palette.textPrimary)
             .lineLimit(1)
             .fixedSize()
-            .frame(height: 20)
+            .frame(height: Metrics.scaled(20))
             .padding(.vertical, 1)
             .padding(.horizontal, 6)
             .background(Palette.inset, in: RoundedRectangle(cornerRadius: 4, style: .continuous))

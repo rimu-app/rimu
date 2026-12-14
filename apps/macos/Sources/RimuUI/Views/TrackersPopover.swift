@@ -48,7 +48,7 @@ struct NotePopoverCard<Content: View>: View {
     @State private var clicks: OutsideClickMonitor = OutsideClickMonitor()
 
     /// The card's width.
-    static var width: CGFloat { 300 }
+    static var width: CGFloat { Metrics.scaled(300) }
 
     /// The card.
     var body: some View {
@@ -106,7 +106,7 @@ struct NotePopoverHeading: View {
             .font(Typography.section)
             .tracking(Typography.sectionTracking)
             .foregroundStyle(Palette.textTertiary)
-            .frame(height: 14)
+            .frame(height: Metrics.scaled(14))
             .padding(.top, 6)
             .padding(.bottom, 4)
             .padding(.leading, 10)
@@ -130,7 +130,7 @@ struct TrackersPopoverRow: View {
                 .lineLimit(1)
                 .truncationMode(.middle)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .frame(height: 18)
+                .frame(height: Metrics.scaled(18))
             if let host = row.host {
                 Text(host)
                     .font(Typography.caption)
@@ -138,7 +138,7 @@ struct TrackersPopoverRow: View {
                     .foregroundStyle(Palette.textTertiary)
                     .lineLimit(1)
                     .fixedSize()
-                    .frame(height: 14)
+                    .frame(height: Metrics.scaled(14))
             }
         }
         .padding(.vertical, 6)

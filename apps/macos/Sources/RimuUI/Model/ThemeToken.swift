@@ -37,8 +37,12 @@ public enum ThemeToken: String, CaseIterable, Sendable, Codable {
     case borderSubtle = "border/subtle"
     /// border/strong
     case borderStrong = "border/strong"
+    /// border/control
+    case borderControl = "border/control"
     /// accent/default
     case accentDefault = "accent/default"
+    /// accent/button
+    case accentButton = "accent/button"
     /// accent/soft
     case accentSoft = "accent/soft"
     /// highlight/match

@@ -30,10 +30,10 @@ struct TranslationSegment: View {
         HStack(spacing: 4) {
             Rectangle()
                 .fill(Palette.borderSubtle)
-                .frame(width: 1, height: 16)
+                .frame(width: 1, height: Metrics.scaled(16))
             Color.clear.frame(width: 8, height: 1)
-            IconView(.globe, size: 14, color: Palette.textTertiary)
-                .frame(width: 14, height: 14)
+            IconView(.globe, size: Metrics.scaled(14), color: Palette.textTertiary)
+                .frame(width: Metrics.scaled(14), height: Metrics.scaled(14))
             if showsSummary, let summary = note.compactSummary {
                 Color.clear.frame(width: 4, height: 1)
                 Text(summary)
@@ -41,7 +41,7 @@ struct TranslationSegment: View {
                     .foregroundStyle(Palette.textSecondary)
                     .lineLimit(1)
                     .fixedSize()
-                    .frame(height: 16)
+                    .frame(height: Metrics.scaled(16))
             }
             ForEach(note.compactLinks, id: \.self) { link in
                 RemoteContentLink(title: link.title) { onAction(link.action) }
@@ -87,8 +87,8 @@ struct TranslationMenuButton: View {
     /// The button.
     var body: some View {
         Button(action: action) {
-            IconView(.chevronDown, size: 16, color: Palette.textAccent)
-                .frame(width: 24, height: 28)
+            IconView(.chevronDown, size: Metrics.scaled(16), color: Palette.textAccent)
+                .frame(width: Metrics.scaled(24), height: Metrics.scaled(28))
                 .background(
                     hovering || isOpen ? Palette.hover : Color.clear, in: RoundedRectangle(cornerRadius: 6, style: .continuous)
                 )
@@ -108,7 +108,7 @@ struct TranslationMenuButton: View {
 /// closes it.
 struct TranslationMenu: View {
     /// The menu's width.
-    static let width: CGFloat = 190
+    static var width: CGFloat { Metrics.scaled(190) }
 
     /// The rows.
     let links: [TranslationLink]

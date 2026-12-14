@@ -18,7 +18,7 @@ struct FirstSyncBanner: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
-                IconView(progress.phase == .paused ? .cloudOff : .refresh, size: 14)
+                IconView(progress.phase == .paused ? .cloudOff : .refresh, size: Metrics.scaled(14))
                 Text(title)
                     .font(Typography.bodyMedium)
                     .foregroundStyle(Palette.textPrimary)
@@ -129,7 +129,7 @@ struct NewestMailReadyView: View {
                 .font(Typography.body)
                 .foregroundStyle(Palette.textSecondary)
                 .multilineTextAlignment(.center)
-                .frame(maxWidth: 380)
+                .frame(maxWidth: Metrics.scaled(380))
             HStack(spacing: 14) {
                 hint(MailCommand.focusSearch.keycap(in: preset), "search")
                 hint(stepKeys.next, "next")

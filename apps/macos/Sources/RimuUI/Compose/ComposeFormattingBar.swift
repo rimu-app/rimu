@@ -39,7 +39,7 @@ struct ComposeFormattingBar: View {
         }
         .padding(.top, 8)
         .padding(.horizontal, 18)
-        .frame(height: 36)
+        .frame(height: Metrics.scaled(36))
         .background(Palette.surface)
     }
 
@@ -57,7 +57,7 @@ struct ComposeFormattingBar: View {
     private var divider: some View {
         Rectangle()
             .fill(Palette.borderSubtle)
-            .frame(width: 1, height: 16)
+            .frame(width: 1, height: Metrics.scaled(16))
             .padding(.horizontal, 6)
     }
 }

@@ -35,7 +35,7 @@ struct AddAddressDialog: View {
                 .font(Typography.headline)
                 .foregroundStyle(Palette.textPrimary)
                 .lineLimit(1)
-                .frame(height: 18)
+                .frame(height: Metrics.scaled(18))
             SettingsField(label: "Email") {
                 TextField("", text: Binding(get: { form.email }, set: { model.settings.addressForm?.setEmail($0) }))
                     .textFieldStyle(.plain)
@@ -60,7 +60,7 @@ struct AddAddressDialog: View {
         .padding(.top, 20)
         .padding(.horizontal, 20)
         .padding(.bottom, 16)
-        .frame(width: 380, alignment: .leading)
+        .frame(width: Metrics.scaled(380), alignment: .leading)
         .background(Palette.elevated, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Palette.borderSubtle, lineWidth: 1))
         .popoverShadow()

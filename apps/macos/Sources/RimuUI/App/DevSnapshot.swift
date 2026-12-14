@@ -168,6 +168,15 @@ import WebKit
 /// `RIMU_SNAPSHOT_THEME=<name>`, `RIMU_SNAPSHOT_THEME_IMPORT=<file.json>`
 /// and `RIMU_SNAPSHOT_THEME_FAILED=<file>` pick, import and fail a theme
 /// (see `ThemeSnapshotSample.swift`).
+/// `RIMU_SNAPSHOT_TEXT_SIZE=small` (or `default`, `large`, `larger`) sets the
+/// text size for the run, in memory (see `TextSizeSnapshotSample.swift`).
+/// `RIMU_SNAPSHOT_INCREASE_CONTRAST=1` draws the run as with the Mac's
+/// Increase Contrast on, in memory; `RIMU_SNAPSHOT_THEME_FOCUS=1` gives the
+/// active theme's card in Settings › Appearance keyboard focus (use it with
+/// `RIMU_SNAPSHOT_SETTINGS=appearance`); `RIMU_SNAPSHOT_LIST_FOCUS=1` (or
+/// `0`) draws the list's current row as with the list focused (or focus
+/// elsewhere), since a snapshot app has no key window (see
+/// `ContrastSnapshotSample.swift`).
 @MainActor
 public enum DevSnapshot {
     /// Seconds to wait for launch, sync and rendering before each picture.

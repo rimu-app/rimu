@@ -18,9 +18,9 @@ struct RecipientSuggestionsView: View {
     let onPick: (Int) -> Void
 
     /// The popover's width.
-    static let width: CGFloat = 320
+    static var width: CGFloat { Metrics.scaled(320) }
     /// A row's height.
-    static let rowHeight: CGFloat = 36
+    static var rowHeight: CGFloat { Metrics.scaled(36) }
     /// The padding around the rows.
     static let padding: CGFloat = 6
 

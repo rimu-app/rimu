@@ -57,8 +57,10 @@ public enum ThemeFileError: Error, Equatable, Sendable {
 /// "light": { "bg/window": "#FAF4ED", … }, "dark": { … } }`.
 /// The name is 1 to 40 characters (trimmed). `light` and `dark` map token
 /// names (all except traffic/*) to colours; at least one must be present,
-/// and a lone one is used for both modes. A missing token takes Arctic's
-/// value for the same mode; unknown keys (traffic/* included) are ignored;
+/// and a lone one is used for both modes. A missing `border/control` takes
+/// the section's `border/strong` and a missing `accent/button` its
+/// `accent/default` (files made before those tokens existed); any other
+/// missing token takes Arctic's value for the same mode; unknown keys (traffic/* included) are ignored;
 /// an invalid colour of a known token fails the whole file.
 public enum ThemeFile {
     /// The only format version.
@@ -148,7 +150,8 @@ public enum ThemeFile {
     /// - Parameters:
     ///   - object: The file's top-level object.
     ///   - key: "light" or "dark".
-    /// - Returns: The known tokens' colours, or `nil` when the section is absent.
+    /// - Returns: The known tokens' colours with the derived tokens filled in
+    ///   (`withDerivedTokens`), or `nil` when the section is absent.
     /// - Throws: `sectionNotAnObject` or `invalidColour`.
     private static func section(_ object: [String: Any], _ key: String) throws -> [ThemeToken: ThemeColor]? {
         guard let value = object[key], !(value is NSNull) else { return nil }
@@ -161,7 +164,31 @@ public enum ThemeFile {
             }
             colours[token] = colour
         }
-        return colours
+        return withDerivedTokens(colours)
+    }
+
+    /// The tokens added after theme files existed, each with the token of the
+    /// same file it copies when the file does not give it: a control outline
+    /// is the file's strong border, a primary button's fill its accent.
+    static let derivedTokens: [(token: ThemeToken, source: ThemeToken)] = [
+        (.borderControl, .borderStrong),
+        (.accentButton, .accentDefault),
+    ]
+
+    /// A section's colours with each derived token the section lacks copied
+    /// from its source token, when the section gives that one; anything
+    /// still missing later takes Arctic's value.
+    ///
+    /// - Parameter colours: The colours a section gives.
+    /// - Returns: The colours with the derived tokens filled in where possible.
+    static func withDerivedTokens(_ colours: [ThemeToken: ThemeColor]) -> [ThemeToken: ThemeColor] {
+        var completed: [ThemeToken: ThemeColor] = colours
+        for (token, source) in derivedTokens where completed[token] == nil {
+            if let value = colours[source] {
+                completed[token] = value
+            }
+        }
+        return completed
     }
 
     /// A set's colours as file entries.

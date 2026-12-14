@@ -62,7 +62,7 @@ struct ForwardedOriginalCard<Content: View>: View {
                         .fixedSize()
                 }
             }
-            .frame(height: 14)
+            .frame(height: Metrics.scaled(14))
             content()
         }
         .frame(maxWidth: .infinity, alignment: .leading)

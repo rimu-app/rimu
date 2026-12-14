@@ -169,7 +169,7 @@ final class RecipientAndAttachmentTests: XCTestCase {
         XCTAssertEqual(on.label, Palette.textPrimary)
         XCTAssertEqual(on.shortcut, Palette.textSecondary)
         let send: RimuButton.Style = RimuButton.Style(kind: .primary, isSelected: false)
-        XCTAssertEqual(send.fill, Palette.accent)
+        XCTAssertEqual(send.fill, Palette.accentButton)
         XCTAssertEqual(send.label, Palette.textOnAccent)
         XCTAssertEqual(send.shortcut, Palette.textOnAccent)
         XCTAssertEqual(send.opacity, 1)

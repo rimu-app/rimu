@@ -9,7 +9,10 @@ import SwiftUI
 /// the sender (88 wide; Body, Semibold when unread; "You" for the user's own
 /// messages; "Draft" in text/accent for a message in a Drafts mailbox), the
 /// snippet (Callout, text/secondary, filling) and the time (Caption,
-/// text/tertiary). Selected: bg/selected with a 2 pt accent bar.
+/// text/tertiary). Selected: bg/selected with the current row's outline
+/// (`RowLook.outline`: a 2 pt accent ring with the list focused, else 1 pt
+/// border/control), drawn inside; with Increase Contrast every row has an
+/// outline. The outline is drawn over the row and moves nothing.
 struct ThreadChildRow: View {
     /// What the sender position shows.
     enum SenderLabel: Equatable {
@@ -27,49 +30,50 @@ struct ThreadChildRow: View {
     let isSelected: Bool
     /// The user's own addresses, lower-cased (their messages read "You").
     let ownAddresses: Set<String>
+    /// The row's outline (`RowLook.outline`), or `nil` for none.
+    var outline: RowLook.Outline?
 
     /// Whether the pointer is over the row.
     @State private var hovering: Bool = false
 
     /// The row.
     var body: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: Metrics.scaled(6)) {
             if !message.isRead {
                 ZigzagMark(size: .small)
+                    .scaleEffect(Metrics.factor)
+                    .frame(width: Metrics.scaled(6), height: Metrics.scaled(11))
             }
             senderText
                 .lineLimit(1)
                 .truncationMode(.tail)
-                .frame(width: 88, alignment: .leading)
+                .frame(width: Metrics.scaled(88), alignment: .leading)
             Text(message.preview)
                 .font(Typography.callout)
                 .foregroundStyle(Palette.textSecondary)
                 .lineLimit(1)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .frame(height: 16)
+                .frame(height: Metrics.scaled(16))
             Text(MessageFormatting.listDate(message.date))
                 .font(Typography.caption)
                 .tracking(Typography.captionTracking)
                 .monospacedDigit()
-                .foregroundStyle(Palette.textTertiary)
-                .frame(height: 14)
+                .foregroundStyle(Palette.faintText(isSelected: isSelected))
+                .frame(height: Metrics.scaled(14))
         }
-        .padding(.leading, 10)
-        .padding(.vertical, 6)
+        .padding(.leading, Metrics.scaled(10))
+        .padding(.vertical, Metrics.scaled(6))
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .overlay(alignment: .leading) {
             Rectangle().fill(Palette.borderStrong).frame(width: 1)
         }
-        .padding(.leading, 22)
-        .padding(.trailing, 12)
-        .frame(height: 28)
-        .background(background, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-        .overlay(alignment: .leading) {
-            if isSelected {
-                Rectangle().fill(Palette.accent).frame(width: 2)
-            }
-        }
-        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .padding(.leading, Metrics.scaled(22))
+        .padding(.trailing, Metrics.scaled(12))
+        .padding(RowLook.inset(outline))
+        .frame(height: Metrics.scaled(28) + 2 * RowLook.inset(outline))
+        .background(background, in: RoundedRectangle(cornerRadius: Metrics.scaled(8), style: .continuous))
+        .rowOutline(outline, cornerRadius: Metrics.scaled(8))
+        .clipShape(RoundedRectangle(cornerRadius: Metrics.scaled(8), style: .continuous))
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
         // One element with one composed label.

@@ -40,7 +40,7 @@ struct InviteCardView: View {
                     .font(Typography.headline)
                     .foregroundStyle(Palette.textPrimary)
                     .lineLimit(1)
-                    .frame(height: 18)
+                    .frame(height: Metrics.scaled(18))
             }
             line(InviteText.when(start: card.start, end: card.end), font: Typography.body, color: Palette.textPrimary)
             if let repeatLine = card.repeatLine {
@@ -75,7 +75,7 @@ struct InviteCardView: View {
             .foregroundStyle(color)
             .lineLimit(1)
             .truncationMode(.tail)
-            .frame(height: 22)
+            .frame(height: Metrics.scaled(22))
     }
 
     /// The actions row for the card's state, 6 below the lines (none for a cancelled event).
@@ -94,7 +94,7 @@ struct InviteCardView: View {
                     .font(Typography.body)
                     .foregroundStyle(Palette.textPrimary)
                     .lineLimit(1)
-                    .frame(height: 22)
+                    .frame(height: Metrics.scaled(22))
                 changeLink
                 InviteLink(title: InviteText.addToCalendar, action: onAddToCalendar)
             }
@@ -153,7 +153,7 @@ struct InviteLink: View {
                 .foregroundStyle(Palette.textAccent)
                 .lineLimit(1)
                 .fixedSize()
-                .frame(height: 18)
+                .frame(height: Metrics.scaled(18))
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

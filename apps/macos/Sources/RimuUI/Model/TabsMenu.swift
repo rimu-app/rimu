@@ -28,12 +28,31 @@ public enum TabsMenuLayout {
     /// Rows shown before the list scrolls.
     public static let maxVisibleRows: Int = 12
 
+    /// The menu's width at a text size's factor (`width` at 1).
+    ///
+    /// - Parameter scale: The text size's factor.
+    /// - Returns: The width.
+    public static func width(scale: CGFloat) -> CGFloat {
+        TextScale.scaled(width, by: scale)
+    }
+
+    /// A row's height at a text size's factor (`rowHeight` at 1): the
+    /// keycap grows with the text, its 8 pt padding does not.
+    ///
+    /// - Parameter scale: The text size's factor.
+    /// - Returns: The height.
+    public static func rowHeight(scale: CGFloat) -> CGFloat {
+        scale == 1 ? rowHeight : 2 * 8 + TextScale.scaled(18.5, by: scale)
+    }
+
     /// The menu's height for a number of rows.
     ///
-    /// - Parameter rows: The rows.
+    /// - Parameters:
+    ///   - rows: The rows.
+    ///   - scale: The text size's factor (1 at Default); the padding keeps its size.
     /// - Returns: The height, padding included.
-    public static func height(rows: Int) -> CGFloat {
-        CGFloat(min(rows, maxVisibleRows)) * rowHeight + 2 * padding
+    public static func height(rows: Int, scale: CGFloat = 1) -> CGFloat {
+        CGFloat(min(rows, maxVisibleRows)) * rowHeight(scale: scale) + 2 * padding
     }
 
     /// Whether the list scrolls.

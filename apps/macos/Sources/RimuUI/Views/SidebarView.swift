@@ -64,7 +64,7 @@ struct SidebarView: View {
     private func watchRightClicks() {
         let model: AppModel = self.model
         rightClicks.onRow = { subject, point, window in
-            if let menu = model.rowMenu, RowMenu.frame(of: menu, in: window).contains(point) {
+            if let menu = model.rowMenu, RowMenu.frame(of: menu, in: window, scale: Metrics.factor).contains(point) {
                 return
             }
             switch subject {
@@ -92,7 +92,7 @@ struct SidebarView: View {
             Spacer(minLength: 0)
             IconButton(icon: .sidebar, title: "Hide Sidebar", tooltip: "Hide sidebar", action: onCollapse)
         }
-        .frame(height: 52)
+        .frame(height: Metrics.scaled(52))
     }
 
     /// The smart mailboxes, unified across accounts; no header.

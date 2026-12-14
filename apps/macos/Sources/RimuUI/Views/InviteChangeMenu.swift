@@ -8,7 +8,7 @@ import SwiftUI
 /// (and outside the link) closes it.
 struct InviteChangeMenu: View {
     /// The menu's width.
-    static let width: CGFloat = 228
+    static var width: CGFloat { Metrics.scaled(228) }
 
     /// The link's frame (global), where a click is not "outside".
     let anchor: CGRect

@@ -42,49 +42,89 @@ final class ThemeContrastTests: XCTestCase {
         XCTAssertEqual(Contrast.ratio(ThemeColor(rgba: 0x767676FF), white), 4.54, accuracy: 0.01)
     }
 
-    /// Text, status and accent pairs below AA, printed as a table (not asserted).
-    func testPrintsPairsBelowAA() {
-        let foregrounds: [(String, ThemeToken)] = [
-            ("textPrimary", .textPrimary), ("textSecondary", .textSecondary), ("textTertiary", .textTertiary),
-            ("textAccent", .textAccent), ("danger", .statusDanger), ("warning", .statusWarning),
-            ("success", .statusSuccess),
-        ]
-        let backgrounds: [(String, ThemeToken)] = [
-            ("window", .bgWindow), ("surface", .bgSurface), ("elevated", .bgElevated), ("selected", .bgSelected),
-        ]
+    /// One contrast target: a foreground token on background tokens.
+    struct Target {
+        /// The foreground.
+        let foreground: ThemeToken
+        /// The backgrounds it must stand against.
+        let backgrounds: [ThemeToken]
+        /// The lowest ratio allowed.
+        let ratio: Double
+    }
+
+    /// bg/window, bg/surface and bg/elevated.
+    static let mainSurfaces: [ThemeToken] = [.bgWindow, .bgSurface, .bgElevated]
+
+    /// The accessibility targets (Figma "34 · Accessibility, visible fixes"),
+    /// the same as `scripts/themes/contrast_fix.py audit` checks.
+    static let targets: [Target] = [
+        Target(foreground: .textTertiary, backgrounds: mainSurfaces + [.bgInset], ratio: 4.5),
+        Target(
+            foreground: .textSecondary, backgrounds: mainSurfaces + [.bgInset, .bgSelected, .bgSelectedAccent], ratio: 4.5),
+        Target(foreground: .statusSuccess, backgrounds: mainSurfaces, ratio: 4.5),
+        Target(foreground: .statusWarning, backgrounds: mainSurfaces, ratio: 4.5),
+        Target(foreground: .statusDanger, backgrounds: mainSurfaces, ratio: 4.5),
+        Target(foreground: .textAccent, backgrounds: mainSurfaces, ratio: 4.5),
+        Target(foreground: .textOnAccent, backgrounds: [.accentButton], ratio: 4.5),
+        Target(foreground: .borderControl, backgrounds: mainSurfaces, ratio: 3),
+    ]
+
+    /// Every pair of every built-in set that misses its target, one line each.
+    ///
+    /// - Returns: "theme | mode | pair | ratio | needed" lines; empty when all pass.
+    static func misses() -> [String] {
         var lines: [String] = []
-        for theme in BuiltInThemes.all {
+        for theme: Theme in BuiltInThemes.all {
             for (mode, set) in [("light", theme.light), ("dark", theme.dark)] {
-                for (foregroundName, foreground) in foregrounds {
-                    for (backgroundName, background) in backgrounds {
-                        let value: Double = Contrast.ratio(set[foreground], set[background])
-                        if value < 4.5 {
-                            lines.append(row(theme.name, mode, "\(foregroundName) on \(backgroundName)", value, "4.5"))
+                for target: Target in targets {
+                    for background: ThemeToken in target.backgrounds {
+                        let value: Double = Contrast.ratio(set[target.foreground], set[background])
+                        if value < target.ratio {
+                            lines.append(
+                                "\(theme.name) | \(mode) | \(target.foreground.rawValue) \(set[target.foreground].hex) on "
+                                    + "\(background.rawValue) \(set[background].hex) | \(String(format: "%.2f", value)) | "
+                                    + "\(target.ratio)")
                         }
                     }
                 }
-                let onAccent: Double = Contrast.ratio(set[.textOnAccent], set[.accentDefault])
-                if onAccent < 4.5 {
-                    lines.append(row(theme.name, mode, "textOnAccent on accent", onAccent, "4.5"))
-                }
             }
         }
-        print("Contrast pairs below AA (theme, mode, pair, ratio, needed):")
-        lines.forEach { print($0) }
-        print("\(lines.count) pairs below 4.5:1")
+        return lines
     }
 
-    /// Formats one table line.
-    ///
-    /// - Parameters:
-    ///   - theme: The theme's name.
-    ///   - mode: "light" or "dark".
-    ///   - pair: What is on what.
-    ///   - ratio: The contrast ratio.
-    ///   - needed: The ratio AA asks for.
-    /// - Returns: The line.
-    private func row(_ theme: String, _ mode: String, _ pair: String, _ ratio: Double, _ needed: String) -> String {
-        "\(theme) | \(mode) | \(pair) | \(String(format: "%.2f", ratio)) | \(needed)"
+    /// Every built-in set meets every target; a failure names theme, mode, pair and ratio.
+    func testBuiltInSetsMeetTheAccessibilityTargets() {
+        let lines: [String] = Self.misses()
+        XCTAssertTrue(lines.isEmpty, "Pairs below target (theme | mode | pair | ratio | needed):\n" + lines.joined(separator: "\n"))
+    }
+
+    /// The targets cover every theme and mode: 6 themes, 2 modes, 26 pairs each.
+    func testTargetsCoverEveryPair() {
+        let pairs: Int = Self.targets.reduce(0) { $0 + $1.backgrounds.count }
+        XCTAssertEqual(pairs, 26)
+        XCTAssertEqual(BuiltInThemes.all.count, 6)
+    }
+
+    /// Every built-in set defines every token itself (from the generated table, not a fallback).
+    func testEveryBuiltInSetDefinesEveryToken() {
+        let tables: [(String, [ThemeToken: ThemeColor])] = [
+            ("Arctic Light", BuiltInThemeData.arcticLight), ("Arctic Dark", BuiltInThemeData.arcticDark),
+            ("Rimu Light", BuiltInThemeData.rimuLight), ("Rimu Dark", BuiltInThemeData.rimuDark),
+            ("Solarized Light", BuiltInThemeData.solarizedLight), ("Solarized Dark", BuiltInThemeData.solarizedDark),
+            ("Catppuccin Latte", BuiltInThemeData.catppuccinLight), ("Catppuccin Mocha", BuiltInThemeData.catppuccinDark),
+            ("Monokai Light", BuiltInThemeData.monokaiLight), ("Monokai Dark", BuiltInThemeData.monokaiDark),
+            ("Mono Light", BuiltInThemeData.monoLight), ("Mono Dark", BuiltInThemeData.monoDark),
+        ]
+        for (name, table) in tables {
+            let missing: [String] = ThemeToken.allCases.filter { table[$0] == nil }.map(\.rawValue)
+            XCTAssertEqual(missing, [], name)
+        }
+    }
+
+    /// A row's faint text is text/tertiary, and text/secondary on a selection fill.
+    func testFaintTextOnSelectionIsSecondary() {
+        XCTAssertEqual(Palette.faintTextColor(isSelected: false), .textTertiary)
+        XCTAssertEqual(Palette.faintTextColor(isSelected: true), .textSecondary)
     }
 
     /// Regression guard: primary text reads at 4.5:1 on window, surface and elevated in every theme and mode.

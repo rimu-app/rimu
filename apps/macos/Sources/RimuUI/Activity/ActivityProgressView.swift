@@ -47,7 +47,7 @@ struct ActivityProgressView: View {
                     .lineLimit(1)
                     .fixedSize()
             }
-            .frame(height: 18)
+            .frame(height: Metrics.scaled(18))
             GeometryReader { proxy in
                 ZStack(alignment: .leading) {
                     RoundedRectangle(cornerRadius: 2, style: .continuous).fill(Palette.inset)
@@ -61,7 +61,7 @@ struct ActivityProgressView: View {
         .padding(.top, 10)
         .padding(.horizontal, 12)
         .padding(.bottom, 12)
-        .frame(height: 60, alignment: .top)
+        .frame(height: Metrics.scaled(60), alignment: .top)
         .background(Palette.surface, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Palette.borderSubtle, lineWidth: 1)

@@ -61,7 +61,7 @@ struct CommandPaletteView: View {
             results
             footer
         }
-        .frame(width: 640)
+        .frame(width: Metrics.scaled(640))
         .background(Palette.elevated, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Palette.borderSubtle, lineWidth: 1))
         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
@@ -72,11 +72,11 @@ struct CommandPaletteView: View {
     /// Icon, query, context and the Esc keycap (padding 14/12/14/16, 10 apart).
     private var inputRow: some View {
         HStack(spacing: 10) {
-            IconView(.command)
+            IconView(.command, size: Metrics.scaled(16))
             TextField("", text: Binding(get: { model.palette.query }, set: { model.palette.query = $0 }),
                 prompt: Text("Type a command or a mailbox").foregroundStyle(Palette.textTertiary))
                 .textFieldStyle(.plain)
-                .font(.system(size: 17))
+                .font(.system(size: Typography.size(17)))
                 .tracking(Typography.titleTracking)
                 .foregroundStyle(Palette.textPrimary)
                 .focused($queryFocused)
@@ -88,7 +88,7 @@ struct CommandPaletteView: View {
                     .tracking(Typography.captionTracking)
                     .foregroundStyle(Palette.textTertiary)
                     .lineLimit(1)
-                    .frame(maxWidth: 220, alignment: .trailing)
+                    .frame(maxWidth: Metrics.scaled(220), alignment: .trailing)
             }
             Keycap(text: "Esc")
         }
@@ -128,7 +128,7 @@ struct CommandPaletteView: View {
                 .padding(.horizontal, 8)
                 .padding(.bottom, 8)
             }
-            .frame(maxHeight: 320)
+            .frame(maxHeight: Metrics.scaled(320))
             .onChange(of: model.palette.highlighted) { _, index in
                 if list.indices.contains(index) {
                     proxy.scrollTo(list[index].id)

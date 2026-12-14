@@ -78,17 +78,17 @@ struct AccountList: View {
                 model.beginOnboarding()
             } label: {
                 HStack(spacing: 8) {
-                    IconView(.plus, size: 14)
-                        .frame(width: 14, height: 14)
+                    IconView(.plus, size: Metrics.scaled(14))
+                        .frame(width: Metrics.scaled(14), height: Metrics.scaled(14))
                     Text("Add account")
                         .font(Typography.body)
                         .foregroundStyle(Palette.textSecondary)
-                        .frame(height: 18)
+                        .frame(height: Metrics.scaled(18))
                     Spacer(minLength: 0)
                 }
                 .padding(.vertical, 8)
                 .padding(.leading, 12)
-                .frame(height: 34)
+                .frame(height: Metrics.scaled(34))
             }
             .buttonStyle(SettingsRowButtonStyle(normal: Palette.window, isSelected: false))
         }
@@ -122,12 +122,12 @@ struct AccountRow: View {
                     Text(AccountText.name(of: account))
                         .font(Typography.bodyMedium)
                         .foregroundStyle(Palette.textPrimary)
-                        .frame(height: 18)
+                        .frame(height: Metrics.scaled(18))
                     Text(AccountText.subtitle(of: account))
                         .font(Typography.caption)
                         .tracking(Typography.captionTracking)
-                        .foregroundStyle(Palette.textTertiary)
-                        .frame(height: 14)
+                        .foregroundStyle(Palette.faintText(isSelected: isSelected))
+                        .frame(height: Metrics.scaled(14))
                 }
                 .lineLimit(1)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -135,13 +135,13 @@ struct AccountRow: View {
                     Text(status.text)
                         .font(Typography.caption)
                         .tracking(Typography.captionTracking)
-                        .foregroundStyle(status.isProblem ? Palette.danger : Palette.textTertiary)
+                        .foregroundStyle(status.isProblem ? Palette.danger : Palette.faintText(isSelected: isSelected))
                 }
             }
             .padding(.vertical, 10)
             .padding(.leading, 12)
             .padding(.trailing, 14)
-            .frame(height: 53)
+            .frame(height: Metrics.scaled(53))
         }
         .buttonStyle(SettingsRowButtonStyle(normal: Color.clear, isSelected: isSelected))
         .accessibilityAddTraits(isSelected ? [.isSelected] : [])
@@ -169,7 +169,7 @@ struct AccountDetails: View {
                 .font(Typography.section)
                 .tracking(Typography.sectionTracking)
                 .foregroundStyle(Palette.textTertiary)
-                .frame(height: 14)
+                .frame(height: Metrics.scaled(14))
             if let failure = editor.saveFailure {
                 StatusBanner(content: failure.banner) {
                     Task { await editor.retrySave() }
@@ -185,7 +185,7 @@ struct AccountDetails: View {
                     .focused($labelFocused)
                     .onSubmit { Task { await editor.commitLabel() } }
             }
-            .frame(width: 300)
+            .frame(width: Metrics.scaled(300))
             AccountIconField(accountID: editor.accountID)
             HStack(alignment: .top, spacing: 16) {
                 SettingsField(label: "Name") {
@@ -208,9 +208,9 @@ struct AccountDetails: View {
                 MarkdownEditor(text: editor.signature, focusAtStart: false) { editor.setSignature($0) }
                     .padding(.vertical, 8)
                     .padding(.horizontal, 10)
-                    .frame(height: 78)
+                    .frame(height: Metrics.scaled(78))
                     .background(Palette.surface, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Palette.borderStrong, lineWidth: 1))
+                    .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Palette.borderControl, lineWidth: 1))
             }
             if let account = model.sidebar.accounts.first(where: { $0.id == editor.accountID }) {
                 SignatureOptionRows(model: model, accountID: account.id, choices: account.signatureChoices)
@@ -254,7 +254,7 @@ struct AccountDetails: View {
 }
 
 /// A labelled field: the label (Callout, text/secondary), 6 below it the
-/// 32 pt input (padding 6/10, radius 6, bg/surface, 1 pt border/strong,
+/// 32 pt input (padding 6/10, radius 6, bg/surface, 1 pt border/control,
 /// Body text/primary).
 struct SettingsField<Input: View>: View {
     /// The label.
@@ -271,9 +271,9 @@ struct SettingsField<Input: View>: View {
                 .foregroundStyle(Palette.textPrimary)
                 .padding(.vertical, 6)
                 .padding(.horizontal, 10)
-                .frame(height: 32)
+                .frame(height: Metrics.scaled(32))
                 .background(Palette.surface, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Palette.borderStrong, lineWidth: 1))
+                .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Palette.borderControl, lineWidth: 1))
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -289,7 +289,7 @@ struct SettingsFieldLabel: View {
         Text(text)
             .font(Typography.callout)
             .foregroundStyle(Palette.textSecondary)
-            .frame(height: 16)
+            .frame(height: Metrics.scaled(16))
     }
 }
 
@@ -338,14 +338,14 @@ struct NoAccountsView: View {
     /// The empty state, filling the panel below the title (522 pt).
     var body: some View {
         VStack(spacing: 10) {
-            IconView(.mail, size: 22, color: Palette.textTertiary)
-                .frame(width: 22, height: 22)
+            IconView(.mail, size: Metrics.scaled(22), color: Palette.textTertiary)
+                .frame(width: Metrics.scaled(22), height: Metrics.scaled(22))
                 .frame(width: 48, height: 48)
                 .background(Palette.inset, in: Circle())
             Text("No accounts")
                 .font(Typography.headline)
                 .foregroundStyle(Palette.textPrimary)
-                .frame(height: 18)
+                .frame(height: Metrics.scaled(18))
             RimuButton(title: "Add account", kind: .primary, action: onAdd)
         }
         .frame(maxWidth: .infinity)

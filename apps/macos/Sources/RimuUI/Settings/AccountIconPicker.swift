@@ -66,8 +66,8 @@ struct AccountIconCell: View {
     var body: some View {
         Button(action: onChoose) {
             HoverReader { hovering in
-                IconView(icon, size: 16, color: isChosen ? Palette.textAccent : Palette.textSecondary)
-                    .frame(width: 28, height: 28)
+                IconView(icon, size: Metrics.scaled(16), color: isChosen ? Palette.textAccent : Palette.textSecondary)
+                    .frame(width: Metrics.scaled(28), height: Metrics.scaled(28))
                     .background(fill(hovering: hovering), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
                     .overlay {
                         if isChosen {

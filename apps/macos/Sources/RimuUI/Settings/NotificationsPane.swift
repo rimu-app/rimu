@@ -45,7 +45,7 @@ struct NotificationsPane: View {
                 .font(Typography.section)
                 .tracking(Typography.sectionTracking)
                 .foregroundStyle(Palette.textTertiary)
-                .frame(height: 14)
+                .frame(height: Metrics.scaled(14))
             SettingsRows(spacing: 14) {
                 ForEach(Array(model.sidebar.accounts.enumerated()), id: \.element.id) { index, account in
                     ToggleRow(
@@ -86,7 +86,7 @@ struct ToggleRow: View {
                 .foregroundStyle(Palette.textPrimary)
                 .lineLimit(1)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .frame(height: 18)
+                .frame(height: Metrics.scaled(18))
             RimuToggle(isOn: $isOn, label: title)
         }
         .padding(.vertical, 4)

@@ -43,13 +43,14 @@ struct ActivityErrorDetailsView: View {
         .padding(.leading, 118)
     }
 
-    /// The Figma Mono style: JetBrains Mono 12.5 when installed.
-    private static let monoFont: NSFont = Typography.markdownEditorFont()
+    /// The Figma Mono style: JetBrains Mono 12.5 when installed, at the text size.
+    @MainActor private static var monoFont: NSFont { Typography.markdownEditorFont() }
 
-    /// Extra space between lines for the 20 pt line height.
-    private static var monoLineSpacing: CGFloat {
-        let natural: CGFloat = monoFont.ascender - monoFont.descender + monoFont.leading
-        return max(0, 20 - natural)
+    /// Extra space between lines for the 20 pt line height (at the text size).
+    @MainActor private static var monoLineSpacing: CGFloat {
+        let font: NSFont = monoFont
+        let natural: CGFloat = font.ascender - font.descender + font.leading
+        return max(0, Metrics.scaled(20) - natural)
     }
 
     /// A text link.
@@ -63,7 +64,7 @@ struct ActivityErrorDetailsView: View {
             Text(title)
                 .font(Typography.bodyMedium)
                 .foregroundStyle(Palette.textAccent)
-                .frame(height: 18)
+                .frame(height: Metrics.scaled(18))
         }
         .buttonStyle(.plain)
     }

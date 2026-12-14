@@ -24,7 +24,7 @@ struct EmptyStateView: View {
     /// Icon, title and detail, centred in the available space.
     var body: some View {
         VStack(spacing: 8) {
-            IconView(icon, size: 24, color: Palette.textTertiary)
+            IconView(icon, size: Metrics.scaled(24), color: Palette.textTertiary)
             Text(title)
                 .font(Typography.bodyMedium)
                 .foregroundStyle(Palette.textSecondary)

@@ -160,12 +160,12 @@ struct AttachmentChip: View {
                     place: attachment.filename.isEmpty ? nil : .attachmentName, font: Typography.bodyMedium)
                     .foregroundStyle(Palette.textPrimary)
                     .lineLimit(1)
-                    .frame(height: 18)
+                    .frame(height: Metrics.scaled(18))
                 Text(AttachmentFormatting.meta(mime: attachment.mime, filename: attachment.filename, size: attachment.size))
                     .font(Typography.caption)
                     .tracking(Typography.captionTracking)
                     .foregroundStyle(Palette.textTertiary)
-                    .frame(height: 14)
+                    .frame(height: Metrics.scaled(14))
             }
         }
         .padding(.top, 8)

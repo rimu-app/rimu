@@ -14,13 +14,15 @@ public enum QuickReplyLayout {
     /// - Parameters:
     ///   - textHeight: The laid-out height of the text.
     ///   - paneHeight: The reading pane's visible height (0 before it is known).
+    ///   - scale: The text size factor the smallest height grows with (1 at Default).
     /// - Returns: The body height.
-    public static func bodyHeight(textHeight: CGFloat, paneHeight: CGFloat) -> CGFloat {
-        let wanted: CGFloat = max(minimumBodyHeight, textHeight + 2 * bodyVerticalPadding)
+    public static func bodyHeight(textHeight: CGFloat, paneHeight: CGFloat, scale: CGFloat = 1) -> CGFloat {
+        let minimum: CGFloat = TextScale.scaled(minimumBodyHeight, by: scale)
+        let wanted: CGFloat = max(minimum, textHeight + 2 * bodyVerticalPadding)
         guard paneHeight > 0 else {
             return wanted
         }
-        return min(wanted, max(minimumBodyHeight, paneHeight / 2))
+        return min(wanted, max(minimum, paneHeight / 2))
     }
 
     /// The context row's text: "Replying to Mira Chen · Nov 26".

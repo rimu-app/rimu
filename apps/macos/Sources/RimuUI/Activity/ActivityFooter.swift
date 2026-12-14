@@ -28,7 +28,7 @@ struct ActivityFooter: View {
             }
             .buttonStyle(.plain)
         }
-        .frame(height: 14)
+        .frame(height: Metrics.scaled(14))
         .padding(.top, 8)
         .padding(.horizontal, 20)
         .padding(.bottom, 10)

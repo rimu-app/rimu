@@ -133,13 +133,13 @@ struct StatusLine: View {
     /// The state line under the account's name when its sign-in was refused.
     static let signInState: String = "Sign-in expired"
     /// The height of one Caption line (Figma line height 14).
-    static let captionLineHeight: CGFloat = 14
+    static var captionLineHeight: CGFloat { Metrics.scaled(14) }
     /// The size of the alert icon in a row naming an account.
-    static let accountIconSize: CGFloat = 14
+    static var accountIconSize: CGFloat { Metrics.scaled(14) }
     /// The gap between the account's name and its state.
     static let accountLineGap: CGFloat = 1
     /// The height of a row naming an account: padding 6, two lines 1 apart, padding 6.
-    static let accountRowHeight: CGFloat = 6 + captionLineHeight * 2 + accountLineGap + 6
+    static var accountRowHeight: CGFloat { 6 + captionLineHeight * 2 + accountLineGap + 6 }
 
     /// What the two-line account row says as one phrase, for the tooltip
     /// (the name may be cut) and for VoiceOver.
@@ -234,11 +234,11 @@ struct StatusLine: View {
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 6)
-        .frame(height: 26)
+        .frame(height: Metrics.scaled(26))
     }
 
     /// The size of a one-line row's icon.
-    static let statusIconSize: CGFloat = 14
+    static var statusIconSize: CGFloat { Metrics.scaled(14) }
 
     /// The icon of a one-line sync row: a check when up to date, refresh
     /// (not spinning) while syncing and before the first round, cloud-off

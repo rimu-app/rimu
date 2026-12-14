@@ -40,7 +40,7 @@ struct ThreadHeader: View {
                             LabelChip(title: label)
                         }
                     }
-                    .frame(height: 16)
+                    .frame(height: Metrics.scaled(16))
                 }
             }
             Spacer(minLength: 0)

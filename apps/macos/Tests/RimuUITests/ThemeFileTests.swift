@@ -45,7 +45,7 @@ final class ThemeFileTests: XCTestCase {
         XCTAssertEqual(BuiltInThemes.catppuccin.dark[.textOnAccent].hex, "#1E1E2E")
         XCTAssertEqual(BuiltInThemes.arctic.light[.bgOverlay].hex, "#0F1B2647")
         XCTAssertFalse(ThemeToken.allCases.contains { $0.rawValue.hasPrefix("traffic/") })
-        XCTAssertEqual(ThemeToken.allCases.count, 48)
+        XCTAssertEqual(ThemeToken.allCases.count, 50)
         for theme: Theme in BuiltInThemes.all {
             XCTAssertEqual(theme.light.colors.count, ThemeToken.allCases.count, theme.name)
             XCTAssertEqual(theme.dark.colors.count, ThemeToken.allCases.count, theme.name)
@@ -86,6 +86,35 @@ final class ThemeFileTests: XCTestCase {
         XCTAssertEqual(dark.light.scheme, .dark)
         XCTAssertEqual(dark.light[.textPrimary], BuiltInThemes.arctic.dark[.textPrimary])
         XCTAssertTrue(dark.hasSingleSet)
+    }
+
+    /// A file made before border/control and accent/button existed takes them
+    /// from its own border/strong and accent/default, per section.
+    func testNewTokensFallBackToTheFilesOwnTokens() throws {
+        let theme: Theme = try parse(
+            ##"{"rimu_theme":1,"name":"Old","light":{"border/strong":"#112233","accent/default":"#445566"},"##
+                + ##""dark":{"border/strong":"#778899"}}"##)
+        XCTAssertEqual(theme.light[.borderControl].hex, "#112233")
+        XCTAssertEqual(theme.light[.accentButton].hex, "#445566")
+        XCTAssertEqual(theme.dark[.borderControl].hex, "#778899")
+        // No accent/default in the dark section: Arctic's accent/button for that mode.
+        XCTAssertEqual(theme.dark[.accentButton], BuiltInThemes.arctic.dark[.accentButton])
+    }
+
+    /// A file that gives border/control and accent/button keeps them.
+    func testNewTokensGivenAreKept() throws {
+        let theme: Theme = try parse(
+            ##"{"rimu_theme":1,"name":"New","light":{"border/strong":"#112233","border/control":"#010101","##
+                + ##""accent/default":"#445566","accent/button":"#020202"}}"##)
+        XCTAssertEqual(theme.light[.borderControl].hex, "#010101")
+        XCTAssertEqual(theme.light[.accentButton].hex, "#020202")
+    }
+
+    /// A file with neither the new tokens nor their sources takes Arctic's values.
+    func testNewTokensWithoutSourcesTakeArctic() throws {
+        let theme: Theme = try parse(##"{"rimu_theme":1,"name":"Bare","light":{}}"##)
+        XCTAssertEqual(theme.light[.borderControl], BuiltInThemes.arctic.light[.borderControl])
+        XCTAssertEqual(theme.light[.accentButton], BuiltInThemes.arctic.light[.accentButton])
     }
 
     /// Unknown keys are ignored, traffic/* included, whatever their values.

@@ -27,18 +27,18 @@ struct RemoteContentPane: View {
             Text("Blocked by default. Trackers are always blocked.")
                 .font(Typography.body)
                 .foregroundStyle(Palette.textSecondary)
-                .frame(height: 18)
+                .frame(height: Metrics.scaled(18))
             TrackerListRow(model: model, privacy: model.privacy)
             Text("ALWAYS LOAD FOR")
                 .font(Typography.section)
                 .tracking(Typography.sectionTracking)
                 .foregroundStyle(Palette.textTertiary)
-                .frame(height: 14)
+                .frame(height: Metrics.scaled(14))
             if senders.addresses.isEmpty && !senders.showsFilterField {
                 Text("No senders")
                     .font(Typography.body)
                     .foregroundStyle(Palette.textTertiary)
-                    .frame(height: 18)
+                    .frame(height: Metrics.scaled(18))
             } else {
                 VStack(alignment: .leading, spacing: 8) {
                     if senders.showsFilterField {

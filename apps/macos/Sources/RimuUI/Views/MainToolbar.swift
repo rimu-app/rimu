@@ -25,9 +25,9 @@ struct MainToolbar: View {
                     .font(Typography.headline)
                     .foregroundStyle(Palette.textPrimary)
                     .lineLimit(1)
-                    .frame(height: 18)
+                    .frame(height: Metrics.scaled(18))
             }
-            .frame(width: 200, alignment: .leading)
+            .frame(width: Metrics.scaled(200), alignment: .leading)
             Spacer(minLength: 8)
             SearchField(model: model, focus: focus)
             Spacer(minLength: 8)
@@ -50,11 +50,11 @@ struct MainToolbar: View {
                 }
                 .disabled(!model.canPerform(.compose))
             }
-            .frame(width: 200)
+            .frame(width: Metrics.scaled(200))
         }
         .padding(.leading, sidebarHidden ? 80 : 16)
         .padding(.trailing, 12)
-        .frame(height: 52)
+        .frame(height: Metrics.scaled(52))
         .background(Palette.window)
         .overlay(alignment: .bottom) {
             Rectangle().fill(Palette.borderSubtle).frame(height: 1)

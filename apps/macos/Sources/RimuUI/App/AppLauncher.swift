@@ -74,9 +74,13 @@ public final class AppLauncher {
                 activityStorage: activityStorage,
                 themesFolder: ThemeLibrary.folder(in: directory)
             )
+            // Increase Contrast, read before the first window draws and followed live.
+            DisplayContrast.shared.followSystem()
+            DevSnapshot.seedContrast()
             state = .ready(model)
             DevSnapshot.model = model
             DevSnapshot.seedThemes(model)
+            DevSnapshot.seedTextSize(model)
             model.applyAppearance()
             RimuAppDelegate.prepareForQuit = { [weak model] in
                 _ = await model?.prepareForQuit(timeout: RimuAppDelegate.quitTimeout)

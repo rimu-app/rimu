@@ -60,7 +60,7 @@ struct QuickReplyIdleDraft: Equatable {
 /// radius 8, padding 7/8/7/10, 8 apart: the reply icon in text/tertiary, the
 /// placeholder "Write a reply…" in Body text/tertiary, and the "r" keycap),
 /// then the "Reply all" and "Forward" buttons (bg/surface, 1 pt
-/// border/strong, radius 8, padding 6/8/6/10, icon, Body Medium label,
+/// border/control, radius 8, padding 6/8/6/10, icon, Body Medium label,
 /// keycap). With a draft (Figma 173:22516) the field shows the draft's mode
 /// icon (text/tertiary), its first line (Body, text/secondary, one line),
 /// "Draft" (Caption, text/tertiary) and the "r" keycap, and the two buttons
@@ -84,7 +84,7 @@ struct QuickReplyIdleRow: View {
                         .foregroundStyle(draft?.line == nil ? Palette.textTertiary : Palette.textSecondary)
                         .lineLimit(1)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .frame(height: 18)
+                        .frame(height: Metrics.scaled(18))
                     if draft != nil {
                         Text("Draft")
                             .font(Typography.caption)
@@ -130,7 +130,7 @@ struct QuickReplyIdleRow: View {
                 Text(title)
                     .font(Typography.bodyMedium)
                     .foregroundStyle(Palette.textPrimary)
-                    .frame(height: 18)
+                    .frame(height: Metrics.scaled(18))
                 Keycap(text: command.keycap(in: model.keymap.preset))
             }
             .padding(.top, 6)
@@ -138,7 +138,7 @@ struct QuickReplyIdleRow: View {
             .padding(.leading, 10)
             .padding(.trailing, 8)
             .background(Palette.surface, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Palette.borderStrong, lineWidth: 1))
+            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Palette.borderControl, lineWidth: 1))
             .opacity(enabled ? 1 : 0.5)
             .contentShape(Rectangle())
         }

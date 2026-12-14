@@ -22,7 +22,7 @@ struct SearchByMeaningRow: View {
                     .font(Typography.body)
                     .foregroundStyle(Palette.textPrimary)
                     .lineLimit(1)
-                    .frame(height: 18)
+                    .frame(height: Metrics.scaled(18))
                 if let caption {
                     HStack(spacing: 8) {
                         Text(caption)
@@ -39,7 +39,7 @@ struct SearchByMeaningRow: View {
                                 .foregroundStyle(Palette.textAccent)
                         }
                     }
-                    .frame(height: 14)
+                    .frame(height: Metrics.scaled(14))
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -49,6 +49,6 @@ struct SearchByMeaningRow: View {
                     set: { model.setSearchByMeaning($0) }
                 ), label: SearchModelText.title)
         }
-        .frame(height: caption == nil ? 36 : 42)
+        .frame(height: Metrics.scaled(caption == nil ? 36 : 42))
     }
 }

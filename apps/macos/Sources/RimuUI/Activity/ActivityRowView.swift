@@ -25,7 +25,7 @@ struct ActivityRowView: View {
                 .tracking(Typography.captionTracking)
                 .monospacedDigit()
                 .foregroundStyle(Palette.textTertiary)
-                .frame(width: 52, height: 14, alignment: .leading)
+                .frame(width: Metrics.scaled(52), height: Metrics.scaled(14), alignment: .leading)
             statusIcon
             dot
             Text(entry.text)
@@ -38,7 +38,7 @@ struct ActivityRowView: View {
         }
         .padding(.vertical, 6)
         .padding(.horizontal, 12)
-        .frame(height: 30)
+        .frame(height: Metrics.scaled(30))
         .background(isExpanded ? Palette.hover : Color.clear, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
     }
 
@@ -59,11 +59,11 @@ struct ActivityRowView: View {
     private var statusIcon: some View {
         switch entry.status {
         case .done:
-            IconView(.check, size: 14, color: Palette.success)
+            IconView(.check, size: Metrics.scaled(14), color: Palette.success)
         case .running:
-            IconView(.refresh, size: 14, color: Palette.textAccent)
+            IconView(.refresh, size: Metrics.scaled(14), color: Palette.textAccent)
         case .error:
-            IconView(.alert, size: 14, color: Palette.danger)
+            IconView(.alert, size: Metrics.scaled(14), color: Palette.danger)
         }
     }
 

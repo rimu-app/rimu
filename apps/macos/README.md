@@ -557,7 +557,7 @@ pane's other parts (title, dividers, headers) stay 20 apart.
   (see Quoted messages); it applies to the next message opened. "Show mail
   in Spotlight" (on by default, the
   `general.showsMailInSpotlight` preference; see Spotlight). A pop-up
-  button (30 high, radius 6, bg/surface, border/strong, bg/selected while
+  button (30 high, radius 6, bg/surface, border/control, bg/selected while
   open) opens its menu under the row, right edges aligned (Figma 243:32560,
   243:32604: 180 wide, rows 28 high, a check on the current value): arrows
   move, Return or a click chooses, Esc, a click outside or on the button
@@ -614,7 +614,29 @@ pane's other parts (title, dividers, headers) stay 20 apart.
   preset for a snapshot run; every snapshot run also writes the menu bar's
   key equivalents to `5-menu-keys.txt`.
 - Appearance: Mode (System, Light, Dark; applies at once and at launch,
-  unless `RIMU_SNAPSHOT_APPEARANCE` forces one), then Theme (see Themes),
+  unless `RIMU_SNAPSHOT_APPEARANCE` forces one), then "Text size" (Small,
+  Default, Large, Larger in the Mode control's look, Default at first; the
+  `appearance.textSize` preference; caption "Changes the size of text in
+  Rimu. Email bodies follow Settings › Reading."; VoiceOver reads it as
+  "Text size" with the chosen size). It applies at once to every window
+  (main, message windows, compose and Zen, Settings, onboarding, Activity):
+  `TextScale` holds the size as `ActiveTheme` holds the colours, every
+  `Typography` font is made at the designed size times the factor (Small
+  0.92, Default 1, Large 1.15, Larger 1.30), rounded to half a point, and
+  the fixed lengths that hold text (line heights, row, bar, field and menu
+  heights, menu and popover widths, keycaps, the icons beside text) go
+  through `Metrics.scaled`, so rows and controls grow with their text; in
+  the message list the whole row scales (padding, gaps, radius, unread
+  mark, avatar, icons), as in the Figma frame. The layout calculators
+  (`RowMenu`, `TabsMenuLayout`, `TabBarLayout`, `LaterPicker.size`,
+  `QuickReplyLayout`, `MessageRowView.minimumHeight`) take the factor as an
+  argument. Default draws exactly as before. Not scaled: email bodies (the
+  web view, plain text and Markdown mail alike, and the compose preview),
+  hairlines and row outlines, window sizes, the Settings and onboarding
+  column widths, and the theme cards. Small takes 13 pt text to 12 and
+  keeps 11 pt captions at 10; Larger takes 13 pt to 17.
+  `RIMU_SNAPSHOT_TEXT_SIZE=small` (or `default`, `large`, `larger`) sets it
+  for a snapshot run, in memory. Then Theme (see Themes),
   "Show snippets in the list"
   (off: rows without the snippet line) and "Group by day" (off: no day
   headers), "Sender avatars" (on by default; see Sender avatars) and
@@ -1018,7 +1040,11 @@ API) dumps the variables to `scripts/themes/theme-tokens.json`, and
 `python3 scripts/themes/gen_themes.py` (which also reads the hand-kept
 `scripts/themes/theme-tokens-local.json`: Mono is not a Figma mode, the
 collection is limited to 10) writes `Model/ThemeToken.swift` and
-`Model/BuiltInThemeData.swift`.
+`Model/BuiltInThemeData.swift`. The built-in sets meet the contrast targets
+listed under Accessibility; `python3 scripts/themes/contrast_fix.py audit`
+checks them in the JSON and proposes the smallest OKLCH-lightness change for
+a miss (`contrast_fix.py fix <colour> <backgrounds…> --ratio 4.5` for one
+colour), and `ThemeContrastTests` asserts the same targets.
 
 Plain text, Markdown mail, the compose preview and the blocked-image
 placeholders follow the theme: the web view inserts a `<style>` before the
@@ -1486,8 +1512,9 @@ cursor row, `Shift+J`/`Shift+K` and Shift+Down/Up extend or shrink from the
 anchor, and `Cmd+A` selects every conversation (loading the rest of the list
 first). Esc clears and keeps the cursor; a plain click, `j`/`k`, changing
 mailbox, searching or reloading also clear it. A selected row has the
-bg/selected fill without the bar; the cursor keeps its bar (and its fill only
-while selected). With two or more selected the reading pane shows
+bg/selected fill and a 32 pt accent circle with a check in place of its
+avatar (rows without avatars show neither); the cursor keeps its outline
+(see Accessibility) and its fill only while selected. With two or more selected the reading pane shows
 "N conversations selected", the bulk buttons (Archive `e`, Delete `#`,
 Move `v`, Mark read `Shift+I` or Mark unread `Shift+U` when all are read,
 Star `s` or Unstar when all are starred) and an "esc clear" hint; the mail
@@ -2194,10 +2221,42 @@ What VoiceOver and the keyboard get, none of it drawn:
 - **Reduce Motion** stops the app's own slides and fades (`Motion`).
 - **Targets.** The small controls (a tab's close button, the toggle, the
   notice's dismiss button) take clicks in a larger area than they draw.
+- **Text size** (Settings › Appearance): Small, Default, Large, Larger
+  scale the app's own text and what holds it; email bodies keep their own
+  size (Settings › Reading). See Settings.
+- **Selection.** In a multiple selection each selected row shows a check in
+  an accent circle where its avatar was, so a selection is not told by its
+  fill alone (`RowLook.leading`, `SelectionCheck`); a single open row keeps
+  its avatar.
+- **Keyboard focus.** The current row of the list (and of the Outbox, and an
+  open child row) has a 2 pt accent ring while the list has keyboard focus,
+  and keeps its fill with a 1 pt `border/control` outline while focus is
+  elsewhere (the message, search, an open menu or popover). The outline
+  replaces the old accent bar and is drawn inside the row without moving
+  its content, so the row keeps its height (`RowLook.outline`, `rowOutline`). Theme cards in Settings ›
+  Appearance are reached with Tab, chosen with Space, and the focused card
+  has a 2 pt accent ring 3 pt outside its preview.
+- **Increase Contrast** (System Settings › Accessibility › Display), read at
+  launch and followed live (`DisplayContrast`): faint text
+  (`text/tertiary`) is drawn in `text/secondary` and `text/secondary` in
+  `text/primary`, in one place (`Palette`); every list row has a 1 pt
+  `border/control` outline and the current row a `text/primary` one (2 pt
+  with the list focused, 1 pt otherwise); buttons and switches have a 1 pt
+  `text/primary` outline. `RIMU_SNAPSHOT_INCREASE_CONTRAST=1` draws a
+  snapshot run this way; `RIMU_SNAPSHOT_LIST_FOCUS=1` (or `0`) and
+  `RIMU_SNAPSHOT_THEME_FOCUS=1` show the focus looks, since a snapshot app
+  has no key window.
 
-Not done yet: colour contrast (`ThemeContrastTests` prints every pair of
-the built-in themes under 4.5:1), Increase Contrast, text size, a focus
-ring in the list and on theme cards, and speaking the undo bar and notices.
+- **Contrast.** In every built-in set: `text/tertiary` reads at 4.5:1 on
+  bg/window, bg/surface, bg/elevated and bg/inset; `text/secondary` on those
+  and on bg/selected and bg/selected-accent; status success, warning and
+  danger and `text/accent` on the first three; a primary button's label
+  (`text/on-accent` on `accent/button`) at 4.5:1; control outlines and a
+  switched-off toggle (`border/control`) at 3:1 on the first three
+  (`ThemeContrastTests`). A row's faint text (dates, counts, previews) takes
+  `text/secondary` while the row is selected (`Palette.faintText`). Under
+  Increase Contrast the remapped colours meet the same targets in every
+  built-in set (`SelectionFocusContrastTests`).
 
 ## Shortcuts
 

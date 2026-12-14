@@ -14,7 +14,7 @@ struct SearchGroupHeader: View {
             .font(Typography.section)
             .tracking(Typography.sectionTracking)
             .foregroundStyle(Palette.textTertiary)
-            .frame(height: 14)
+            .frame(height: Metrics.scaled(14))
             .padding(.top, 10)
             .padding(.bottom, 6)
             .padding(.horizontal, 14)

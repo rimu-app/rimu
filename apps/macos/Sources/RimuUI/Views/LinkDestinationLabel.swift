@@ -14,7 +14,7 @@ struct LinkDestinationLabel: View {
     let destination: LinkDestination
 
     /// The widest the address may be.
-    static let maxTextWidth: CGFloat = 480
+    static var maxTextWidth: CGFloat { Metrics.scaled(480) }
 
     /// The label.
     var body: some View {
@@ -34,7 +34,7 @@ struct LinkDestinationLabel: View {
                     .fixedSize()
             }
         }
-        .frame(height: 14)
+        .frame(height: Metrics.scaled(14))
         .padding(.vertical, 4)
         .padding(.horizontal, 8)
         .background(Palette.elevated, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
@@ -53,13 +53,13 @@ struct LinkDestinationLabel: View {
         LinkDestinationText.truncate(text) { width(of: $0) <= maxTextWidth }
     }
 
-    /// The width of a text in the Caption style (11 pt system font, its tracking).
+    /// The width of a text in the Caption style (11 pt system font at the active text size, its tracking).
     ///
     /// - Parameter text: The text.
     /// - Returns: Its width in points.
     static func width(of text: String) -> CGFloat {
         let attributes: [NSAttributedString.Key: Any] = [
-            .font: NSFont.systemFont(ofSize: 11), .kern: Typography.captionTracking,
+            .font: Typography.nsSystemFont(11), .kern: Typography.captionTracking,
         ]
         return ceil(NSAttributedString(string: text, attributes: attributes).size().width)
     }

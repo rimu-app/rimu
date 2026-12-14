@@ -19,10 +19,10 @@ struct QuickReplyAddressInput: View {
     /// Bumped to give the input the keyboard (on appearing and on request).
     @State private var focusToken: Int = 0
 
-    /// The input's smallest width.
-    static let minimumWidth: CGFloat = 120
-    /// The input's text font (Body).
-    static let font: NSFont = NSFont.systemFont(ofSize: 13)
+    /// The input's smallest width at the active text size (120 at Default).
+    static var minimumWidth: CGFloat { Metrics.scaled(120) }
+    /// The input's text font (Body, at the active text size).
+    static var font: NSFont { Typography.nsSystemFont(13) }
 
     /// The input and its suggestions.
     var body: some View {
@@ -32,7 +32,7 @@ struct QuickReplyAddressInput: View {
             .font(Typography.body)
             .foregroundStyle(Palette.textPrimary)
             .tint(Palette.accent)
-            .frame(width: Self.width(for: compose.typing(in: field)), height: 18)
+            .frame(width: Self.width(for: compose.typing(in: field)), height: Metrics.scaled(18))
             .background(TextFieldFocuser(token: focusToken))
             .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) { frame in
                 clicks.insideFrames = [frame]

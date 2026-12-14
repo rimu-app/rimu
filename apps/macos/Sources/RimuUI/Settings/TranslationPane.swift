@@ -22,7 +22,7 @@ struct TranslationPane: View {
             Text("Mail is translated on this Mac.")
                 .font(Typography.body)
                 .foregroundStyle(Palette.textSecondary)
-                .frame(height: 18)
+                .frame(height: Metrics.scaled(18))
             GeneralRow(title: "Translate to") {
                 PopUpButton(
                     title: TranslationLanguage.name(of: translation.settings.targetLanguage), dotIndex: nil,
@@ -53,7 +53,7 @@ struct TranslationPane: View {
             .font(Typography.section)
             .tracking(Typography.sectionTracking)
             .foregroundStyle(Palette.textTertiary)
-            .frame(height: 14)
+            .frame(height: Metrics.scaled(14))
     }
 
     /// The languages the user reads, each with "Remove", then "Add
@@ -143,19 +143,19 @@ struct TranslationLanguageRow: View {
                 .foregroundStyle(Palette.textPrimary)
                 .lineLimit(1)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .frame(height: 18)
+                .frame(height: Metrics.scaled(18))
             if let size {
                 Text(size)
                     .font(Typography.caption)
                     .tracking(Typography.captionTracking)
                     .foregroundStyle(Palette.textTertiary)
-                    .frame(height: 14)
+                    .frame(height: Metrics.scaled(14))
             }
             Button(action: onRemove) {
                 Text("Remove")
                     .font(Typography.bodyMedium)
                     .foregroundStyle(Palette.textAccent)
-                    .frame(height: 18)
+                    .frame(height: Metrics.scaled(18))
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -188,7 +188,7 @@ struct AddLanguageRow: View {
                 .foregroundStyle(Palette.textAccent)
                 .lineLimit(1)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .frame(height: 18)
+                .frame(height: Metrics.scaled(18))
                 .padding(.vertical, 10)
                 .padding(.trailing, 14)
                 .padding(.leading, 12)

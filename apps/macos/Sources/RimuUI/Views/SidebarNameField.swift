@@ -31,13 +31,14 @@ struct SidebarNameField<Leading: View>: View {
     var body: some View {
         HStack(spacing: 8) {
             leading()
-                .frame(width: 16, height: 16)
+                .scaleEffect(Metrics.factor)
+                .frame(width: Metrics.scaled(16), height: Metrics.scaled(16))
             TextField("", text: $text)
                 .textFieldStyle(.plain)
                 .font(Typography.body)
                 .foregroundStyle(Palette.textPrimary)
                 .tint(Palette.accent)
-                .frame(height: 18)
+                .frame(height: Metrics.scaled(18))
                 .onSubmit(onCommit)
                 .onExitCommand(perform: onCancel)
                 .background(TextFieldFocuser(token: focusToken))
@@ -53,7 +54,7 @@ struct SidebarNameField<Leading: View>: View {
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 5)
-        .frame(height: 28)
+        .frame(height: Metrics.scaled(28))
         .background(Palette.surface, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
         .overlay {
             RoundedRectangle(cornerRadius: 6, style: .continuous)

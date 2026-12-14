@@ -158,7 +158,7 @@ struct PopUpMenuPlacement: Equatable {
             self.leadingInset = 7
             self.overlap = 4
             self.maxVisibleRows = 8
-            self.peek = 12
+            self.peek = Metrics.scaled(12)
         }
     }
 

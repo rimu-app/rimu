@@ -15,15 +15,15 @@ struct DraftRowView: View {
     /// The three lines.
     var body: some View {
         Button(action: onOpen) {
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 6) {
-                    IconView(.draft, size: 12, color: Palette.textTertiary)
+            VStack(alignment: .leading, spacing: Metrics.scaled(2)) {
+                HStack(spacing: Metrics.scaled(6)) {
+                    IconView(.draft, size: Metrics.scaled(12), color: Palette.textTertiary)
                     Text(draft.to.isEmpty ? "No recipients" : draft.to.joined(separator: ", "))
                         .font(Typography.body)
                         .foregroundStyle(Palette.textPrimary)
                         .lineLimit(1)
-                        .frame(height: 18)
-                    Spacer(minLength: 6)
+                        .frame(height: Metrics.scaled(18))
+                    Spacer(minLength: Metrics.scaled(6))
                     Text("On this Mac · \(MessageFormatting.listDate(draft.updatedAt))")
                         .font(Typography.caption)
                         .tracking(Typography.captionTracking)
@@ -33,17 +33,17 @@ struct DraftRowView: View {
                     .font(Typography.body)
                     .foregroundStyle(Palette.textPrimary)
                     .lineLimit(1)
-                    .frame(height: 18)
+                    .frame(height: Metrics.scaled(18))
                 Text(draft.preview)
                     .font(Typography.callout)
                     .foregroundStyle(Palette.textSecondary)
                     .lineLimit(1)
-                    .frame(height: 16)
+                    .frame(height: Metrics.scaled(16))
             }
-            .padding(.vertical, 10)
-            .padding(.horizontal, 12)
-            .frame(maxWidth: .infinity, minHeight: 76, alignment: .topLeading)
-            .background(hovering ? Palette.hover : Color.clear, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .padding(.vertical, Metrics.scaled(10))
+            .padding(.horizontal, Metrics.scaled(12))
+            .frame(maxWidth: .infinity, minHeight: Metrics.scaled(76), alignment: .topLeading)
+            .background(hovering ? Palette.hover : Color.clear, in: RoundedRectangle(cornerRadius: Metrics.scaled(8), style: .continuous))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

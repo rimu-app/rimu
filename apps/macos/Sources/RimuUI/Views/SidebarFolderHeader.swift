@@ -23,27 +23,27 @@ struct SidebarFolderHeader: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 4) {
-                IconView(isExpanded ? .chevronDown : .chevronRight, size: 12, color: Palette.textTertiary)
-                    .frame(width: 12, height: 12)
+                IconView(isExpanded ? .chevronDown : .chevronRight, size: Metrics.scaled(12), color: Palette.textTertiary)
+                    .frame(width: Metrics.scaled(12), height: Metrics.scaled(12))
                 Text(title)
                     .font(Typography.section)
                     .tracking(Typography.sectionTracking)
                     .foregroundStyle(hovering ? Palette.textSecondary : Palette.textTertiary)
                     .lineLimit(1)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .frame(height: 14)
+                    .frame(height: Metrics.scaled(14))
                 if !isExpanded {
                     Text("\(count)")
                         .font(Typography.caption)
                         .tracking(Typography.captionTracking)
                         .monospacedDigit()
                         .foregroundStyle(Palette.textTertiary)
-                        .frame(height: 14)
+                        .frame(height: Metrics.scaled(14))
                 }
             }
             .padding(.leading, 4)
             .padding(.trailing, 8)
-            .frame(height: 24)
+            .frame(height: Metrics.scaled(24))
             .background(hovering ? Palette.hover : Color.clear, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
             .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
         }

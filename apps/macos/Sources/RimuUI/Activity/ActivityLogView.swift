@@ -95,7 +95,7 @@ struct ActivityLogView: View {
             .font(Typography.section)
             .tracking(Typography.sectionTracking)
             .foregroundStyle(Palette.textTertiary)
-            .frame(height: 14)
+            .frame(height: Metrics.scaled(14))
     }
 
     /// A quiet line: Body text/tertiary, padding 4/0/4/12.
@@ -108,7 +108,7 @@ struct ActivityLogView: View {
             .foregroundStyle(Palette.textTertiary)
             .padding(.vertical, 4)
             .padding(.leading, 12)
-            .frame(height: 26)
+            .frame(height: Metrics.scaled(26))
     }
 
     /// The 8 pt "Gap" between sections.

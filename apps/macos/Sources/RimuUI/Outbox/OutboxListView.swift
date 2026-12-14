@@ -40,7 +40,12 @@ struct OutboxListView: View {
                                 phase: model.outboxPhase(entry),
                                 isSelected: model.outbox.selectedID == entry.id,
                                 accountIndex: model.sidebar.sections.count > 1 ? model.accountIndex(entry.accountId) : nil,
-                                accountName: model.sidebar.sections.count > 1 ? accountName(entry.accountId) : nil
+                                accountName: model.sidebar.sections.count > 1 ? accountName(entry.accountId) : nil,
+                                outline: RowLook.outline(
+                                    isCursor: model.outbox.selectedID == entry.id,
+                                    listFocused: DevSnapshot.listFocusOverride
+                                        ?? (focus.wrappedValue == .list && !model.suspendsWindowShortcuts),
+                                    increasedContrast: DisplayContrast.shared.isIncreased)
                             )
                             .rowMenu(.outgoing(entry.id), clicks: rightClicks, ringed: model.rowMenuRing == .outgoing(entry.id))
                             .id(entry.id)

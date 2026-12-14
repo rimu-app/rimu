@@ -167,7 +167,7 @@ struct SettingsPanel<Content: View>: View {
                     .font(Typography.title)
                     .tracking(Typography.titleTracking)
                     .foregroundStyle(Palette.textPrimary)
-                    .frame(height: 22)
+                    .frame(height: Metrics.scaled(22))
                 content()
             }
             .frame(width: 616, alignment: .leading)

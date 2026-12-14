@@ -264,15 +264,20 @@ A theme file is UTF-8 JSON, at most 64 KB:
   `bg/window`, `bg/sidebar`, `bg/surface`, `bg/elevated`, `bg/hover`,
   `bg/selected`, `bg/selected-accent`, `bg/inset`, `bg/overlay`,
   `text/primary`, `text/secondary`, `text/tertiary`, `text/on-accent`,
-  `text/accent`, `border/subtle`, `border/strong`, `accent/default`,
-  `accent/soft`, `highlight/match`, `status/success`, `status/warning`,
+  `text/accent`, `border/subtle`, `border/strong`, `border/control` (the
+  outline of buttons, pop-up buttons and text fields, and a switched-off
+  toggle's track), `accent/default`, `accent/button` (the fill of a primary
+  button, under `text/on-accent`), `accent/soft`, `highlight/match`, `status/success`, `status/warning`,
   `status/warning-soft`, `status/danger`, `status/danger-soft`,
   `account/personal`, `account/work`, `account/oss`, `aurora/green`,
   `aurora/blue`, `aurora/violet`, `icon/facet`, `avatar/<blue, teal,
   green, amber, coral, pink, violet, slate>-<bg, fg>` and `toggle/knob-on`
   (the knob of a switched-on toggle: white in the built-in light sets, the
   window background in the dark ones).
-- A missing token takes Arctic's value for the same mode. Unknown keys are
+- A missing `border/control` takes the same section's `border/strong`, and a
+  missing `accent/button` its `accent/default` (files from before those
+  tokens); any other missing token, or one of those two whose source is also
+  missing, takes Arctic's value for the same mode. Unknown keys are
   ignored. An invalid colour fails the whole file.
 
 Export writes every token of each set, so the file imports back to the same

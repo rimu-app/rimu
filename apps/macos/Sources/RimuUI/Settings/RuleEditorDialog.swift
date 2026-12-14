@@ -51,7 +51,7 @@ struct RuleEditorDialog: View {
                 .font(Typography.headline)
                 .foregroundStyle(Palette.textPrimary)
                 .lineLimit(1)
-                .frame(height: 18)
+                .frame(height: Metrics.scaled(18))
             fields
             if scrolls {
                 ScrollView(.vertical) {
@@ -74,7 +74,7 @@ struct RuleEditorDialog: View {
         .padding(.top, 21)
         .padding(.horizontal, 21)
         .padding(.bottom, 17)
-        .frame(width: 520, alignment: .leading)
+        .frame(width: Metrics.scaled(520), alignment: .leading)
         .background(Palette.elevated, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Palette.borderSubtle, lineWidth: 1))
         // One shadow for the panel as a whole, not one per control inside it.
@@ -95,7 +95,7 @@ struct RuleEditorDialog: View {
                 SettingsFieldLabel(text: "Account")
                 PopUpButton(
                     title: editor.account?.name ?? "", dotIndex: editor.accountIndex,
-                    isOpen: editor.openMenu?.menu == .account, height: 32,
+                    isOpen: editor.openMenu?.menu == .account, height: Metrics.scaled(32),
                     accessibilityName: RuleEditorMenu.account.accessibilityName
                 ) { editor.toggleMenu(.account) }
                 .ruleEditorMenuAnchor(.account)
@@ -112,13 +112,13 @@ struct RuleEditorDialog: View {
                 Text("Apply to mail already in the Inbox")
                     .font(Typography.body)
                     .foregroundStyle(Palette.textPrimary)
-                    .frame(height: 18)
+                    .frame(height: Metrics.scaled(18))
                 if let caption = editor.countCaption {
                     Text(caption)
                         .font(Typography.caption)
                         .tracking(Typography.captionTracking)
                         .foregroundStyle(Palette.textTertiary)
-                        .frame(height: 14)
+                        .frame(height: Metrics.scaled(14))
                 }
             }
             .lineLimit(1)

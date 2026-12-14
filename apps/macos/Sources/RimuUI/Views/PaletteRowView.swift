@@ -34,8 +34,8 @@ struct PaletteRowView: View {
     /// The row.
     var body: some View {
         HStack(spacing: 10) {
-            IconView(icon, color: state == .selected ? Palette.textPrimary : Palette.textSecondary)
-                .frame(width: 16, height: 16)
+            IconView(icon, size: Metrics.scaled(16), color: state == .selected ? Palette.textPrimary : Palette.textSecondary)
+                .frame(width: Metrics.scaled(16), height: Metrics.scaled(16))
             Text(title)
                 .font(Typography.body)
                 .foregroundStyle(Palette.textPrimary)
@@ -46,15 +46,15 @@ struct PaletteRowView: View {
                 Text(detail)
                     .font(Typography.caption)
                     .tracking(Typography.captionTracking)
-                    .foregroundStyle(Palette.textTertiary)
+                    .foregroundStyle(Palette.faintText(isSelected: state == .selected))
                     .lineLimit(1)
             }
             if let key {
                 Keycap(text: key)
             }
             if checked {
-                IconView(.check, color: Palette.textAccent)
-                    .frame(width: 16, height: 16)
+                IconView(.check, size: Metrics.scaled(16), color: Palette.textAccent)
+                    .frame(width: Metrics.scaled(16), height: Metrics.scaled(16))
                     .accessibilityLabel("Assigned")
             }
         }

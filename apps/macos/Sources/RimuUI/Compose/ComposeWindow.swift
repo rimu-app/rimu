@@ -244,7 +244,7 @@ struct ComposePane<Content: View>: View {
                 .font(Typography.section)
                 .tracking(Typography.sectionTracking)
                 .foregroundStyle(Palette.textTertiary)
-                .frame(height: 14)
+                .frame(height: Metrics.scaled(14))
             content()
         }
         .padding(.top, 20)
@@ -272,7 +272,7 @@ struct ComposeTitleBar: View {
                 .padding(.horizontal, 120)
         }
         .frame(maxWidth: .infinity)
-        .frame(height: 52)
+        .frame(height: Metrics.scaled(52))
         .background(Palette.window)
         .overlay(alignment: .bottom) {
             Rectangle().fill(Palette.borderSubtle).frame(height: 1)
@@ -330,7 +330,7 @@ struct ComposeBottomBar: View {
         .padding(.top, 10)
         .padding(.horizontal, 16)
         .padding(.bottom, 12)
-        .frame(height: 50)
+        .frame(height: Metrics.scaled(50))
     }
 
     /// The line's text and colour: the send error, a save error, an
@@ -378,14 +378,14 @@ struct ZenComposeView: View {
         VStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 28) {
                 Text(model.draft.subject.isEmpty ? "No subject" : model.draft.subject)
-                    .font(.system(size: 15))
+                    .font(.system(size: Typography.size(15)))
                     .foregroundStyle(Palette.textTertiary)
-                    .frame(height: 20)
+                    .frame(height: Metrics.scaled(20))
                 MarkdownEditor(
                     text: model.draft.markdown,
                     focusAtStart: true,
                     font: Typography.zenEditorFont(),
-                    lineHeight: 30,
+                    lineHeight: Metrics.scaled(30),
                     insertion: model.pendingInsertion,
                     onInsertionHandled: { model.insertionHandled() },
                     stylesMarkdown: true,
@@ -488,7 +488,7 @@ struct ComposeDropHighlight: View {
     var body: some View {
         HStack(spacing: 8) {
             IconView(.paperclip, color: Palette.textAccent)
-                .frame(width: 16, height: 16)
+                .frame(width: Metrics.scaled(16), height: Metrics.scaled(16))
             Text("Drop to add")
                 .font(Typography.bodyMedium)
                 .foregroundStyle(Palette.textAccent)

@@ -1,6 +1,7 @@
 import SwiftUI
 
-/// The Figma "Icon button": a 16 pt icon in a 28x28 hit area, radius 6, with
+/// The Figma "Icon button": a 16 pt icon (growing with the text size) in a
+/// 28x28 hit area, radius 6, with
 /// bg/hover under the pointer. Its Active state (`isActive`, a toggle that is
 /// on) has a bg/selected fill.
 struct IconButton: View {
@@ -35,7 +36,7 @@ struct IconButton: View {
     /// The icon with its fill.
     var body: some View {
         Button(action: action) {
-            IconView(icon, color: color, facetColor: facetColor)
+            IconView(icon, size: Metrics.scaled(16), color: color, facetColor: facetColor)
                 .padding(6)
                 .background(fill, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
                 .contentShape(Rectangle())

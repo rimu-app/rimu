@@ -22,6 +22,9 @@ public enum Palette {
     public static var borderSubtle: Color { color(.borderSubtle) }
     /// Stronger outlines, used sparingly.
     public static var borderStrong: Color { color(.borderStrong) }
+    /// border/control: the outline of a control (buttons, pop-up buttons,
+    /// text fields) and the switch's off track, at 3:1 on the main surfaces.
+    public static var borderControl: Color { color(.borderControl) }
     /// Main text.
     public static var textPrimary: Color { color(.textPrimary) }
     /// Secondary text: previews, metadata.
@@ -56,6 +59,9 @@ public enum Palette {
     public static var dangerSoft: Color { color(.dangerSoft) }
     /// status/warning-soft: the Outbox's offline strip.
     public static var warningSoft: Color { color(.warningSoft) }
+    /// accent/button: the fill of a primary button (accent/default unless that
+    /// is too light for its text/on-accent label).
+    public static var accentButton: Color { color(.accentButton) }
     /// text/on-accent: text and icons on accent fills (dark in Catppuccin Mocha).
     public static var textOnAccent: Color { color(.textOnAccent) }
     /// bg/overlay: the scrim behind the command palette (translucent).
@@ -108,21 +114,47 @@ public enum Palette {
         return colors[((index % colors.count) + colors.count) % colors.count]
     }
 
-    /// A Palette colour from the active theme (observed by SwiftUI).
+    /// The faint text of a row (dates, counts, previews): text/tertiary, or
+    /// text/secondary while the row sits on a selection or highlight fill
+    /// (bg/selected, bg/selected-accent), where text/tertiary is too faint.
+    ///
+    /// - Parameter isSelected: Whether the row is drawn on a selection or highlight fill.
+    /// - Returns: The colour.
+    public static func faintText(isSelected: Bool) -> Color {
+        // Already resolved for Increase Contrast: drawn as is, not remapped again.
+        ActiveTheme.shared.color(
+            faintTextColor(isSelected: isSelected, increasedContrast: DisplayContrast.shared.isIncreased).token)
+    }
+
+    /// The Palette colour `faintText(isSelected:)` draws with.
+    ///
+    /// - Parameters:
+    ///   - isSelected: Whether the row is drawn on a selection or highlight fill.
+    ///   - increasedContrast: Whether Increase Contrast is on: faint text then
+    ///     takes the medium colour on every row (Figma "With Increase Contrast on").
+    /// - Returns: `.textSecondary` when selected or with Increase Contrast, else `.textTertiary`.
+    static func faintTextColor(isSelected: Bool, increasedContrast: Bool = false) -> PaletteColor {
+        isSelected || increasedContrast ? .textSecondary : .textTertiary
+    }
+
+    /// A Palette colour from the active theme (observed by SwiftUI), after
+    /// the Increase Contrast remap (`DisplayContrast.resolved`).
     ///
     /// - Parameter paletteColor: The colour.
     /// - Returns: The dynamic colour of its token.
     static func color(_ paletteColor: PaletteColor) -> Color {
-        ActiveTheme.shared.color(paletteColor.token)
+        ActiveTheme.shared.color(
+            DisplayContrast.resolved(paletteColor, increased: DisplayContrast.shared.isIncreased).token)
     }
 
-    /// A Palette colour for AppKit drawing; re-read it after
-    /// `ActiveTheme.didChangeNotification`.
+    /// A Palette colour for AppKit drawing, after the Increase Contrast
+    /// remap; re-read it after `ActiveTheme.didChangeNotification`.
     ///
     /// - Parameter paletteColor: The colour.
     /// - Returns: The dynamic colour of its token.
     static func nsColor(_ paletteColor: PaletteColor) -> NSColor {
-        ActiveTheme.shared.nsColor(paletteColor.token)
+        ActiveTheme.shared.nsColor(
+            DisplayContrast.resolved(paletteColor, increased: DisplayContrast.shared.isIncreased).token)
     }
 }
 
@@ -139,6 +171,7 @@ public enum PaletteColor: CaseIterable, Sendable {
     case avatarVioletBackground, avatarVioletForeground, avatarSlateBackground, avatarSlateForeground
     case accountPersonal, accountWork, accountOSS
     case toggleKnobOn
+    case borderControl, accentButton
 
     /// The Figma token each Palette colour is drawn with: the one mapping table.
     public var token: ThemeToken {
@@ -191,6 +224,8 @@ public enum PaletteColor: CaseIterable, Sendable {
         case .accountWork: return .accountWork
         case .accountOSS: return .accountOss
         case .toggleKnobOn: return .toggleKnobOn
+        case .borderControl: return .borderControl
+        case .accentButton: return .accentButton
         }
     }
 }

@@ -45,7 +45,7 @@ struct OutgoingMessageRow: View {
             Rectangle().fill(Palette.borderSubtle).frame(height: 1)
             HStack(spacing: 10) {
                 SenderAvatar(
-                    sender: sender, size: 24,
+                    sender: sender, size: Metrics.scaled(24),
                     style: coloredAvatar ? .colored : .plain(MessageFromRow.initials(of: Self.youLabel)))
                 Text(Self.youLabel)
                     .font(Typography.bodyMedium)
@@ -57,8 +57,8 @@ struct OutgoingMessageRow: View {
                     .foregroundStyle(Palette.textTertiary)
                     .lineLimit(1)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                IconView(status.icon, size: 14, color: OutboxRowView.color(status.tone))
-                    .frame(width: 14, height: 14)
+                IconView(status.icon, size: Metrics.scaled(14), color: OutboxRowView.color(status.tone))
+                    .frame(width: Metrics.scaled(14), height: Metrics.scaled(14))
                 Text(status.text)
                     .font(Typography.caption)
                     .tracking(Typography.captionTracking)
@@ -76,7 +76,7 @@ struct OutgoingMessageRow: View {
             }
             .padding(.vertical, 10)
             .padding(.horizontal, 16)
-            .frame(height: 44)
+            .frame(height: Metrics.scaled(44))
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("\(Self.youLabel), \(Self.snippet(of: entry)), \(status.text)")

@@ -37,7 +37,7 @@ struct SystemDateField: NSViewRepresentable {
         picker.isBordered = false
         picker.drawsBackground = false
         picker.focusRingType = .none
-        picker.font = NSFont.systemFont(ofSize: 13)
+        picker.font = Typography.nsSystemFont(13)
         picker.textColor = NSColor(Palette.textPrimary)
         picker.dateValue = date
         picker.target = context.coordinator
@@ -47,7 +47,7 @@ struct SystemDateField: NSViewRepresentable {
         return picker
     }
 
-    /// Show the bound time and the theme's text colour.
+    /// Show the bound time, the theme's text colour and the font at the text size.
     ///
     /// - Parameters:
     ///   - picker: The field.
@@ -56,6 +56,10 @@ struct SystemDateField: NSViewRepresentable {
         context.coordinator.date = $date
         if picker.dateValue != date {
             picker.dateValue = date
+        }
+        let font: NSFont = Typography.nsSystemFont(13)
+        if picker.font != font {
+            picker.font = font
         }
         picker.textColor = NSColor(Palette.textPrimary)
     }

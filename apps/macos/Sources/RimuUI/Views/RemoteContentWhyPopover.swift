@@ -14,9 +14,9 @@ struct RemoteContentWhyButton: View {
     /// The button.
     var body: some View {
         Button(action: action) {
-            IconView(.info, size: 14, color: Palette.textSecondary)
-                .frame(width: 14, height: 14)
-                .frame(width: 28, height: 28)
+            IconView(.info, size: Metrics.scaled(14), color: Palette.textSecondary)
+                .frame(width: Metrics.scaled(14), height: Metrics.scaled(14))
+                .frame(width: Metrics.scaled(28), height: Metrics.scaled(28))
                 .background(hovering ? Palette.hover : Color.clear, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
                 .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
         }

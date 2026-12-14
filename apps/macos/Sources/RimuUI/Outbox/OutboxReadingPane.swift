@@ -31,7 +31,7 @@ struct OutboxReadingPane: View {
                             .font(Typography.title)
                             .tracking(Typography.titleTracking)
                             .foregroundStyle(Palette.textPrimary)
-                            .frame(minHeight: 22)
+                            .frame(minHeight: Metrics.scaled(22))
                         SendStatusStrip(state: OutboxPresentation.strip(model.outboxPhase(entry))) { link in
                             perform(link, on: entry.id)
                         }
@@ -40,7 +40,7 @@ struct OutboxReadingPane: View {
                             .tracking(Typography.captionTracking)
                             .foregroundStyle(Palette.textTertiary)
                             .lineLimit(1)
-                            .frame(height: 14)
+                            .frame(height: Metrics.scaled(14))
                         if let message, loadedID == entry.id {
                             let parts: OutgoingBody = OutgoingBody(
                                 message: message,

@@ -30,7 +30,7 @@ struct RuleEditorSections: View {
                     ) { editor.toggleMenu(.mode) }
                     .ruleEditorMenuAnchor(.mode)
                 }
-                .frame(height: 30)
+                .frame(height: Metrics.scaled(30))
                 ForEach(editor.conditions) { condition in
                     conditionRow(condition)
                 }
@@ -63,7 +63,7 @@ struct RuleEditorSections: View {
             .font(Typography.section)
             .tracking(Typography.sectionTracking)
             .foregroundStyle(Palette.textTertiary)
-            .frame(height: 14)
+            .frame(height: Metrics.scaled(14))
     }
 
     /// A text link under a section's rows: Body Medium, text/accent.
@@ -77,7 +77,7 @@ struct RuleEditorSections: View {
             Text(title)
                 .font(Typography.bodyMedium)
                 .foregroundStyle(Palette.textAccent)
-                .frame(height: 18)
+                .frame(height: Metrics.scaled(18))
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -109,10 +109,10 @@ struct RuleEditorSections: View {
                     .onSubmit(onSubmit)
                     .padding(.horizontal, 11)
                     .frame(maxWidth: .infinity)
-                    .frame(height: 30)
+                    .frame(height: Metrics.scaled(30))
                     .background(Palette.surface, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
                     .overlay(
-                        RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Palette.borderStrong, lineWidth: 1))
+                        RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Palette.borderControl, lineWidth: 1))
             } else {
                 Color.clear.frame(maxWidth: .infinity).frame(height: 1)
             }
@@ -120,7 +120,7 @@ struct RuleEditorSections: View {
                 editor.removeCondition(condition.id)
             }
         }
-        .frame(height: 30)
+        .frame(height: Metrics.scaled(30))
     }
 
     /// One action row.
@@ -150,7 +150,7 @@ struct RuleEditorSections: View {
                 editor.removeAction(action.id)
             }
         }
-        .frame(height: 30)
+        .frame(height: Metrics.scaled(30))
     }
 
     /// A row's remove button: a 14 pt icon/x (text/secondary) in a 24 pt
@@ -165,14 +165,14 @@ struct RuleEditorSections: View {
     private func removeButton(shown: Bool, label: String, action: @escaping () -> Void) -> some View {
         if shown {
             Button(action: action) {
-                IconView(.x, size: 14, color: Palette.textSecondary)
-                    .frame(width: 24, height: 24)
+                IconView(.x, size: Metrics.scaled(14), color: Palette.textSecondary)
+                    .frame(width: Metrics.scaled(24), height: Metrics.scaled(24))
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel(label)
         } else {
-            Color.clear.frame(width: 24, height: 24)
+            Color.clear.frame(width: Metrics.scaled(24), height: Metrics.scaled(24))
         }
     }
 }

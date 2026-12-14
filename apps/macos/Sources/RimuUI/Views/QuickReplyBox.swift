@@ -86,7 +86,7 @@ struct QuickReplyBox: View {
             textWidth = width
             textHeight = QuickReplyBox.textHeight(quick.userText, width: width)
         }
-        .frame(height: QuickReplyLayout.bodyHeight(textHeight: textHeight, paneHeight: paneHeight))
+        .frame(height: QuickReplyLayout.bodyHeight(textHeight: textHeight, paneHeight: paneHeight, scale: Metrics.factor))
     }
 
     /// The laid-out height of the body text at a width.
@@ -134,7 +134,7 @@ struct QuickReplyContextRow: View {
                 .font(Typography.callout)
                 .foregroundStyle(Palette.textAccent)
         }
-        .frame(height: 16)
+        .frame(height: Metrics.scaled(16))
         .padding(.vertical, 6)
         .padding(.horizontal, 12)
         .background(Palette.inset)

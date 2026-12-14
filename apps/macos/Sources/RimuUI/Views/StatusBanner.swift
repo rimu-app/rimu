@@ -18,26 +18,26 @@ struct StatusBanner: View {
         let style: BannerStyle = BannerStyle(kind: content.kind)
         HStack(alignment: .top, spacing: 10) {
             IconView(icon ?? style.icon, color: style.iconColor)
-                .frame(width: 16, height: 16)
+                .frame(width: Metrics.scaled(16), height: Metrics.scaled(16))
             VStack(alignment: .leading, spacing: 2) {
                 Text(content.title)
                     .font(Typography.bodyMedium)
                     .foregroundStyle(style.title)
-                    .frame(height: 18)
+                    .frame(height: Metrics.scaled(18))
                 Text(content.detail)
                     .font(Typography.caption)
                     .tracking(Typography.captionTracking)
                     .foregroundStyle(Palette.textSecondary)
-                    .frame(height: 14)
+                    .frame(height: Metrics.scaled(14))
             }
             .lineLimit(1)
             .frame(maxWidth: .infinity, alignment: .leading)
             if !content.action.isEmpty {
                 Button(action: action) {
                     Text(content.action)
-                        .font(.system(size: 12, weight: .semibold))
+                        .font(.system(size: Typography.size(12), weight: .semibold))
                         .foregroundStyle(style.action)
-                        .frame(height: 16)
+                        .frame(height: Metrics.scaled(16))
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)

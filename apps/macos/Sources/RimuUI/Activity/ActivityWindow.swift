@@ -51,7 +51,7 @@ public struct ActivityWindow: View {
             .font(Typography.headline)
             .foregroundStyle(Palette.textPrimary)
             .frame(maxWidth: .infinity)
-            .frame(height: 44)
+            .frame(height: Metrics.scaled(44))
     }
 
     /// Copy what the window shows as plain text.

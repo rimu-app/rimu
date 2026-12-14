@@ -16,9 +16,9 @@ struct QuickReplyChip: View {
                 .font(Typography.callout)
                 .foregroundStyle(chip.isValid ? Palette.textPrimary : Palette.danger)
                 .lineLimit(1)
-                .frame(height: 16)
+                .frame(height: Metrics.scaled(16))
             Button(action: onRemove) {
-                IconView(.x, size: 12, color: Palette.textTertiary)
+                IconView(.x, size: Metrics.scaled(12), color: Palette.textTertiary)
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Remove \(chip.label)")

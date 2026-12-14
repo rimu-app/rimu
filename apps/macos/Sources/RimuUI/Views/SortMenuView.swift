@@ -29,7 +29,7 @@ struct SortMenuView: View {
     }
 
     /// The menu's width.
-    static let width: CGFloat = 200
+    static var width: CGFloat { Metrics.scaled(200) }
 
     /// The menu card.
     private var menu: some View {
@@ -42,15 +42,15 @@ struct SortMenuView: View {
                         Text(sort.title)
                             .font(Typography.body)
                             .foregroundStyle(Palette.textPrimary)
-                            .frame(maxWidth: .infinity, minHeight: 18, alignment: .leading)
+                            .frame(maxWidth: .infinity, minHeight: Metrics.scaled(18), alignment: .leading)
                         if sort == model.searchSort {
-                            IconView(.check, size: 14, color: Palette.textAccent)
-                                .frame(width: 14, height: 14)
+                            IconView(.check, size: Metrics.scaled(14), color: Palette.textAccent)
+                                .frame(width: Metrics.scaled(14), height: Metrics.scaled(14))
                         }
                     }
                     .padding(.vertical, 6)
                     .padding(.horizontal, 10)
-                    .frame(height: 30)
+                    .frame(height: Metrics.scaled(30))
                     .background(
                         model.sortMenu?.highlighted == sort ? Palette.hover : Color.clear,
                         in: RoundedRectangle(cornerRadius: 8, style: .continuous))

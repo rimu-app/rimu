@@ -22,7 +22,7 @@ struct AddressesBlock: View {
                 .font(Typography.section)
                 .tracking(Typography.sectionTracking)
                 .foregroundStyle(Palette.textTertiary)
-                .frame(height: 14)
+                .frame(height: Metrics.scaled(14))
             VStack(spacing: 0) {
                 ForEach(SenderAddresses.all(of: account), id: \.email) { address in
                     AddressRow(
@@ -34,17 +34,17 @@ struct AddressesBlock: View {
                     model.beginAddAddress(for: account.id)
                 } label: {
                     HStack(spacing: 8) {
-                        IconView(.plus, size: 14)
-                            .frame(width: 14, height: 14)
+                        IconView(.plus, size: Metrics.scaled(14))
+                            .frame(width: Metrics.scaled(14), height: Metrics.scaled(14))
                         Text("Add address")
                             .font(Typography.body)
                             .foregroundStyle(Palette.textSecondary)
-                            .frame(height: 18)
+                            .frame(height: Metrics.scaled(18))
                         Spacer(minLength: 0)
                     }
                     .padding(.vertical, 8)
                     .padding(.leading, 12)
-                    .frame(height: 34)
+                    .frame(height: Metrics.scaled(34))
                 }
                 .buttonStyle(SettingsRowButtonStyle(normal: Palette.window, isSelected: false))
             }
@@ -89,7 +89,7 @@ struct AddressRow: View {
                 .font(Typography.body)
                 .foregroundStyle(Palette.textPrimary)
                 .lineLimit(1)
-                .frame(height: 18)
+                .frame(height: Metrics.scaled(18))
             Text(displayName)
                 .font(Typography.caption)
                 .tracking(Typography.captionTracking)
@@ -113,7 +113,7 @@ struct AddressRow: View {
         .padding(.vertical, 9)
         .padding(.leading, 12)
         .padding(.trailing, 14)
-        .frame(height: 37)
+        .frame(height: Metrics.scaled(37))
         .background(hovering && !address.isDefault ? Palette.hover : Color.clear)
         .overlay(alignment: .bottom) {
             Rectangle().fill(Palette.borderSubtle).frame(height: 1)

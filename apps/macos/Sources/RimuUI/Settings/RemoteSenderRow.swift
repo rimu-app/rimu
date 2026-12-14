@@ -20,12 +20,12 @@ struct RemoteSenderRow: View {
                 .lineLimit(1)
                 .truncationMode(.middle)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .frame(height: 18)
+                .frame(height: Metrics.scaled(18))
             Button(action: onRemove) {
                 Text("Remove")
                     .font(Typography.bodyMedium)
                     .foregroundStyle(Palette.textAccent)
-                    .frame(height: 18)
+                    .frame(height: Metrics.scaled(18))
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -53,7 +53,7 @@ struct RemoteSenderNoMatchesRow: View {
             .foregroundStyle(Palette.textTertiary)
             .lineLimit(1)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .frame(height: 18)
+            .frame(height: Metrics.scaled(18))
             .padding(.top, 10)
             .padding(.trailing, 14)
             .padding(.bottom, 10)

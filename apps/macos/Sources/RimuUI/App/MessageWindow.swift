@@ -76,7 +76,7 @@ struct MessageWindowTitleBar: View {
             .lineLimit(1)
             .padding(.horizontal, 120)
             .frame(maxWidth: .infinity)
-            .frame(height: 52)
+            .frame(height: Metrics.scaled(52))
             .background(Palette.window)
             .overlay(alignment: .bottom) {
                 Rectangle().fill(Palette.borderSubtle).frame(height: 1)

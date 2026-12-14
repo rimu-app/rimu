@@ -105,10 +105,10 @@ struct MessageFromRow: View {
     private var avatar: some View {
         if model.appearance.showsSenderAvatars {
             let own: Bool = row.fromEmail.map { model.ownAddresses.contains($0.lowercased()) } ?? false
-            SenderAvatar(sender: AvatarSender(name: row.fromName, email: row.fromEmail, isOwn: own), size: 32, logos: model.logos)
+            SenderAvatar(sender: AvatarSender(name: row.fromName, email: row.fromEmail, isOwn: own), size: Metrics.scaled(32), logos: model.logos)
         } else {
             SenderAvatar(
-                sender: AvatarSender(name: row.fromName, email: row.fromEmail), size: 32,
+                sender: AvatarSender(name: row.fromName, email: row.fromEmail), size: Metrics.scaled(32),
                 style: .plain(Self.initials(of: MessageFormatting.sender(of: row))))
         }
     }

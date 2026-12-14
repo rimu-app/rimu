@@ -2,8 +2,9 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 /// The Appearance pane (Figma 16:1856, with themes 205:25198, "Darken light
-/// emails" 424:50908 and 424:51061): the import
-/// failure banner when there is one, Mode, the Theme picker, a divider, then
+/// emails" 424:50908 and 424:51061, "Text size" in "34 · Accessibility,
+/// visible fixes"): the import failure banner when there is one, Mode, Text
+/// size, the Theme picker, a divider, then
 /// the list options and "Darken light emails", 20 apart like every panel child.
 /// Dropping a .json file on the pane imports it; leaving the pane clears the
 /// failure banner. The dock badge lives in the Notifications pane.
@@ -28,6 +29,19 @@ struct AppearancePane: View {
                 ModePicker(selection: appearance.mode) { mode in
                     model.setAppearanceMode(mode)
                 }
+            }
+            // Figma "Text size": the label, the control and the caption, 8 apart.
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Text size")
+                    .font(Typography.body)
+                    .foregroundStyle(Palette.textPrimary)
+                TextSizePicker(selection: appearance.textSize) { size in
+                    model.setTextSize(size)
+                }
+                Text("Changes the size of text in Rimu. Email bodies follow Settings › Reading.")
+                    .font(Typography.caption)
+                    .tracking(Typography.captionTracking)
+                    .foregroundStyle(Palette.textTertiary)
             }
             ThemePickerView(model: model, library: model.themes, panels: panels)
             SettingsDivider()
@@ -78,7 +92,24 @@ struct ModePicker: View {
     }
 }
 
-/// A segmented control (Appearance "Mode", Shortcuts "Preset"): 30 high,
+/// The Text size segmented control (see `SegmentPicker`), read by
+/// VoiceOver as "Text size" with the selected size.
+struct TextSizePicker: View {
+    /// The selected size.
+    let selection: TextSize
+    /// Called with the chosen size.
+    let onSelect: (TextSize) -> Void
+
+    /// The segments.
+    var body: some View {
+        SegmentPicker(options: TextSize.allCases, selection: selection, title: \.title, onSelect: onSelect)
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("Text size")
+            .accessibilityValue(selection.title)
+    }
+}
+
+/// A segmented control (Appearance "Mode" and "Text size", Shortcuts "Preset"): 30 high,
 /// padding 2, segments 2 apart, radius 8, bg/inset; segments 26 high,
 /// padding 4/14, radius 6; the selected one bg/surface with Body Medium
 /// text/primary, the others Body text/secondary (text/primary under the
@@ -109,7 +140,7 @@ struct SegmentPicker<Option: Hashable>: View {
             }
         }
         .padding(2)
-        .frame(height: 30)
+        .frame(height: Metrics.scaled(30))
         .background(Palette.inset, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
     }
 }
@@ -129,7 +160,7 @@ struct ModeSegmentStyle: ButtonStyle {
                 .foregroundStyle(isSelected || hovering || configuration.isPressed ? Palette.textPrimary : Palette.textSecondary)
                 .padding(.vertical, 4)
                 .padding(.horizontal, 14)
-                .frame(height: 26)
+                .frame(height: Metrics.scaled(26))
                 .background(
                     fill(pressed: configuration.isPressed),
                     in: RoundedRectangle(cornerRadius: 6, style: .continuous)

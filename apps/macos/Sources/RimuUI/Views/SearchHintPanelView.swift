@@ -19,7 +19,7 @@ struct SearchHintPanelView: View {
                     .font(Typography.section)
                     .tracking(Typography.sectionTracking)
                     .foregroundStyle(Palette.textTertiary)
-                    .frame(height: 14)
+                    .frame(height: Metrics.scaled(14))
                     .padding(.top, 6)
                     .padding(.bottom, 4)
                     .padding(.leading, 10)

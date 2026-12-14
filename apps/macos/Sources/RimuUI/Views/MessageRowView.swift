@@ -2,31 +2,45 @@ import RimuCore
 import SwiftUI
 
 /// One message in the list, after the Figma "Message row": 76 high, radius 8,
-/// padding 10/12, three lines 2 apart. Selected rows get bg/selected and a
-/// 2 pt accent bar on the left edge. With several rows selected, rows in the
-/// selection have bg/selected without the bar ("In selection"); the cursor
-/// row keeps the bar, without fill when it was toggled out. A conversation of several messages shows
+/// padding 10/12, three lines 2 apart. The selected (current) row gets
+/// bg/selected and an outline (`RowLook.outline`): a 2 pt accent ring while
+/// the list has keyboard focus, a 1 pt border/control outline while focus is
+/// elsewhere; with Increase Contrast every row has the 1 pt outline and the
+/// current row's is text/primary. The outline is drawn inside, over the row, and
+/// moves nothing: the row keeps its height when focus moves. With several
+/// rows selected, rows in the selection have bg/selected ("In selection") and
+/// a 32 pt accent circle with a check in place of the avatar; the current row
+/// keeps its outline, without fill when it was toggled out. A conversation of several messages shows
 /// a 12 pt disclosure chevron after its count; clicking it expands or
 /// collapses the conversation without selecting the row. A mailbox row leads
 /// with the 10x32 "Unread slot" (the zigzag when unread, empty when read, so
 /// avatars line up), then the 32 pt avatar when sender avatars are on, then
 /// the text (Figma "Message row" 6:78). Search results keep their own row
 /// (Figma "Search result" 6:101): padding 12, the mark by the sender.
+/// Everything in the row (text, line heights, padding, gaps, radius, the
+/// slot, avatar and icons) grows with the text size (Figma "Text size",
+/// the list at Large); the outline keeps its width.
 struct MessageRowView: View {
     /// The leading metrics of a mailbox row (Figma "Message row" 6:78).
     enum SlotLayout {
         /// Padding before the slot.
         static let leadingPadding: CGFloat = 6
-        /// The cursor row's accent bar, which the slot sits inside: Figma's
-        /// inside stroke takes part in the layout, so a barred row's content is 2 further right.
-        static let barWidth: CGFloat = 2
 
-        /// The padding before the slot.
+        /// The padding before the slot, plus an inset for the outline; the
+        /// inset is 0 today (`RowLook.inset`), the outline being drawn over the row.
         ///
-        /// - Parameter hasBar: Whether the row draws the 2 pt accent bar.
-        /// - Returns: 6, or 8 behind the bar.
-        static func leading(hasBar: Bool) -> CGFloat {
-            hasBar ? leadingPadding + barWidth : leadingPadding
+        /// - Parameter outlineWidth: The row's outline width (0 without one).
+        /// - Returns: 6, plus the outline's width.
+        static func leading(outlineWidth: CGFloat) -> CGFloat {
+            leadingPadding + outlineWidth
+        }
+
+        /// The padding before the slot at the active text size (the outline keeps its width).
+        ///
+        /// - Parameter outlineWidth: The row's outline width (0 without one).
+        /// - Returns: The scaled 6, plus the outline's width.
+        static func scaledLeading(outlineWidth: CGFloat) -> CGFloat {
+            Metrics.scaled(leadingPadding) + outlineWidth
         }
         /// Padding after the content.
         static let trailingPadding: CGFloat = 12
@@ -61,12 +75,9 @@ struct MessageRowView: View {
         var filled: Bool {
             selecting ? inSelection : isCursor
         }
-
-        /// Whether the row has the 2 pt accent bar (the cursor row).
-        var hasBar: Bool {
-            isCursor
-        }
     }
+    /// The row's outline (`RowLook.outline`), or `nil` for none.
+    var outline: RowLook.Outline?
     /// The account's position for its icon, or `nil` to hide the icon (one account).
     let accountIndex: Int?
     /// The account's name, read by VoiceOver where the row shows the account's icon.
@@ -89,18 +100,18 @@ struct MessageRowView: View {
 
     /// The leading part (the unread slot and avatar for a mailbox row, the
     /// avatar alone for a search result), then the top line, subject and
-    /// preview (or search snippet), framed, filled and barred.
+    /// preview (or search snippet), framed, filled and outlined.
     var body: some View {
+        let inset: CGFloat = RowLook.inset(outline)
         content
-        .padding(.vertical, 10)
-        .frame(maxWidth: .infinity, minHeight: Self.minimumHeight(showsSnippet: showsSnippet), alignment: .topLeading)
-        .background(background, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-        .overlay(alignment: .leading) {
-            if hasBar {
-                Rectangle().fill(Palette.accent).frame(width: 2)
-            }
-        }
-        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .padding(.vertical, Metrics.scaled(10) + inset)
+        .frame(
+            maxWidth: .infinity,
+            minHeight: Self.minimumHeight(showsSnippet: showsSnippet, scale: Metrics.factor) + 2 * inset,
+            alignment: .topLeading)
+        .background(background, in: RoundedRectangle(cornerRadius: Metrics.scaled(8), style: .continuous))
+        .rowOutline(outline, cornerRadius: Metrics.scaled(8))
+        .clipShape(RoundedRectangle(cornerRadius: Metrics.scaled(8), style: .continuous))
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
         // One element with one composed label, so the fragments and icons inside do not matter.
@@ -116,31 +127,42 @@ struct MessageRowView: View {
     /// the avatar when given (10 before the text), the text.
     @ViewBuilder
     private var content: some View {
+        let inset: CGFloat = RowLook.inset(outline)
         if isSearchResult {
-            HStack(alignment: .top, spacing: 10) {
-                if let avatar {
-                    SenderAvatar(sender: avatar, size: 32, logos: logos)
-                }
+            HStack(alignment: .top, spacing: Metrics.scaled(10)) {
+                leadingMark
                 lines
             }
-            .padding(.horizontal, 12)
+            .padding(.horizontal, Metrics.scaled(12) + inset)
         } else {
-            HStack(alignment: .top, spacing: SlotLayout.gap) {
+            HStack(alignment: .top, spacing: Metrics.scaled(SlotLayout.gap)) {
                 unreadSlot
-                if let avatar {
-                    SenderAvatar(sender: avatar, size: 32, logos: logos)
-                }
+                leadingMark
                 lines
-                    .padding(.leading, SlotLayout.contentInset)
+                    .padding(.leading, Metrics.scaled(SlotLayout.contentInset))
             }
-            .padding(.leading, SlotLayout.leading(hasBar: hasBar))
-            .padding(.trailing, SlotLayout.trailingPadding)
+            .padding(.leading, SlotLayout.scaledLeading(outlineWidth: inset))
+            .padding(.trailing, Metrics.scaled(SlotLayout.trailingPadding) + inset)
         }
     }
 
-    /// Whether the row draws the 2 pt accent bar on its left edge (the cursor row).
-    private var hasBar: Bool {
-        selectionLook?.hasBar ?? isSelected
+    /// The avatar, or the check in its place for a row in a multiple
+    /// selection (`RowLook.leading`), or nothing.
+    @ViewBuilder
+    private var leadingMark: some View {
+        let look: SelectionLook? = selectionLook
+        switch RowLook.leading(
+            hasAvatar: avatar != nil, inSelection: look?.inSelection ?? false, selecting: look?.selecting ?? false)
+        {
+        case .avatar:
+            if let avatar {
+                SenderAvatar(sender: avatar, size: Metrics.scaled(32), logos: logos)
+            }
+        case .check:
+            SelectionCheck(size: Metrics.scaled(32))
+        case .none:
+            EmptyView()
+        }
     }
 
     /// The "Unread slot": 10x32, the large zigzag centred when unread, empty when read.
@@ -148,20 +170,21 @@ struct MessageRowView: View {
         ZStack {
             if !row.isRead {
                 ZigzagMark(size: .large)
+                    .scaleEffect(Metrics.factor)
             }
         }
-        .frame(width: SlotLayout.slotSize.width, height: SlotLayout.slotSize.height)
+        .frame(width: Metrics.scaled(SlotLayout.slotSize.width), height: Metrics.scaled(SlotLayout.slotSize.height))
     }
 
     /// Top line, subject and preview (or search snippet), 2 apart.
     private var lines: some View {
-        VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: Metrics.scaled(2)) {
             topLine
             // Sender leads: the subject is Body, text/primary when unread, text/secondary when read.
             MatchedText(text: MessageFormatting.subject(of: row), place: row.subject.isEmpty ? nil : .subject, font: Typography.body)
                 .foregroundStyle(row.isRead && !isSearchResult ? Palette.textSecondary : Palette.textPrimary)
                 .lineLimit(1)
-                .frame(height: 18)
+                .frame(height: Metrics.scaled(18))
             if showsSnippet {
                 excerpt
             }
@@ -178,17 +201,26 @@ struct MessageRowView: View {
     }
 
     /// The row height: 76 with the snippet line; without it, the padding and
-    /// the two 18 pt lines 2 apart (58).
+    /// the two 18 pt lines 2 apart (58). Each part grows with the text size.
     ///
-    /// - Parameter showsSnippet: Whether the snippet line shows.
+    /// - Parameters:
+    ///   - showsSnippet: Whether the snippet line shows.
+    ///   - scale: The text size's factor (1 at Default).
     /// - Returns: The minimum height.
-    static func minimumHeight(showsSnippet: Bool) -> CGFloat {
-        showsSnippet ? 76 : 10 + 18 + 2 + 18 + 10
+    static func minimumHeight(showsSnippet: Bool, scale: CGFloat = 1) -> CGFloat {
+        /// A part at the factor.
+        func part(_ value: CGFloat) -> CGFloat { TextScale.scaled(value, by: scale) }
+        return showsSnippet ? part(76) : part(10) + part(18) + part(2) + part(18) + part(10)
+    }
+
+    /// Whether the row is drawn on bg/selected (its faint text then takes text/secondary).
+    private var isFilled: Bool {
+        selectionLook?.filled ?? isSelected
     }
 
     /// bg/selected when selected, bg/hover under the pointer.
     private var background: Color {
-        if selectionLook?.filled ?? isSelected {
+        if isFilled {
             return Palette.selected
         }
         return hovering ? Palette.hover : Color.clear
@@ -197,51 +229,55 @@ struct MessageRowView: View {
     /// Sender (after the unread zigzag in a search result only), thread
     /// count, disclosure chevron, attachment, star, account icon and time, 6 apart.
     private var topLine: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: Metrics.scaled(6)) {
             if isSearchResult && !row.isRead {
                 ZigzagMark()
+                    .scaleEffect(Metrics.factor)
+                    .frame(width: Metrics.scaled(8), height: Metrics.scaled(14))
             }
             MatchedText(
                 text: MessageFormatting.sender(of: row), place: Self.hasSender(row) ? .sender : nil,
                 font: row.isRead || isSearchResult ? Typography.headline : Typography.headlineBold)
                 .foregroundStyle(Palette.textPrimary)
                 .lineLimit(1)
-                .frame(height: 18)
-            Spacer(minLength: 6)
+                .frame(height: Metrics.scaled(18))
+            Spacer(minLength: Metrics.scaled(6))
             if row.threadCount > 1 {
                 Text("\(row.threadCount)")
                     .font(Typography.caption)
                     .tracking(Typography.captionTracking)
                     .monospacedDigit()
-                    .foregroundStyle(Palette.textTertiary)
+                    .foregroundStyle(Palette.faintText(isSelected: isFilled))
                     .accessibilityLabel("\(row.threadCount) messages")
             }
             if let isExpanded {
-                IconView(isExpanded ? .chevronDown : .chevronRight, size: 12, color: Palette.textTertiary)
-                    .frame(width: 12, height: 12)
+                IconView(isExpanded ? .chevronDown : .chevronRight, size: Metrics.scaled(12), color: Palette.textTertiary)
+                    .frame(width: Metrics.scaled(12), height: Metrics.scaled(12))
                     .contentShape(Rectangle())
                     .highPriorityGesture(TapGesture().onEnded { onToggle?() })
                     .accessibilityHidden(true)
             }
             if row.hasAttachments {
-                IconView(.paperclip, size: 12, color: Palette.textTertiary)
+                IconView(.paperclip, size: Metrics.scaled(12), color: Palette.textTertiary)
                     .accessibilityLabel("Has attachments")
             }
             if row.isStarred {
-                IconView(.star, size: 12, color: Palette.warning, facetColor: Palette.warning.opacity(0.35))
+                IconView(.star, size: Metrics.scaled(12), color: Palette.warning, facetColor: Palette.warning.opacity(0.35))
                     .accessibilityLabel("Starred")
             }
             if let accountIndex {
                 AccountIconView(index: accountIndex)
+                    .scaleEffect(Metrics.factor)
+                    .frame(width: Metrics.scaled(16), height: Metrics.scaled(16))
             }
             Text(SnoozeText.rowTime(of: row) ?? MessageFormatting.listDate(row.date))
                 .font(Typography.caption)
                 .tracking(Typography.captionTracking)
                 .monospacedDigit()
-                .foregroundStyle(Palette.textTertiary)
-                .frame(height: 14)
+                .foregroundStyle(Palette.faintText(isSelected: isFilled))
+                .frame(height: Metrics.scaled(14))
         }
-        .frame(height: 18)
+        .frame(height: Metrics.scaled(18))
     }
 
     /// The highlighted search snippet when there is one, else the body preview.
@@ -250,13 +286,13 @@ struct MessageRowView: View {
         if row.snippet.isEmpty {
             Text(row.preview)
                 .font(Typography.callout)
-                .foregroundStyle(isSearchResult ? Palette.textSecondary : Palette.textTertiary)
+                .foregroundStyle(isSearchResult ? Palette.textSecondary : Palette.faintText(isSelected: isFilled))
                 .lineLimit(1)
-                .frame(height: 16)
+                .frame(height: Metrics.scaled(16))
         } else {
             SnippetText(parts: row.snippet)
                 .lineLimit(1)
-                .frame(height: 16)
+                .frame(height: Metrics.scaled(16))
         }
     }
 }

@@ -42,7 +42,7 @@ struct FromMenuView: View {
                         .tracking(Typography.sectionTracking)
                         .foregroundStyle(Palette.textTertiary)
                         .lineLimit(1)
-                        .frame(height: 14)
+                        .frame(height: Metrics.scaled(14))
                 }
                 .padding(.top, 8)
                 .padding(.bottom, 4)
@@ -53,7 +53,7 @@ struct FromMenuView: View {
             }
         }
         .padding(6)
-        .frame(width: 400, alignment: .leading)
+        .frame(width: Metrics.scaled(400), alignment: .leading)
         .background(Palette.elevated, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Palette.borderSubtle, lineWidth: 1))
         .popoverShadow()
@@ -77,7 +77,7 @@ struct FromMenuView: View {
                     .font(Typography.body)
                     .foregroundStyle(Palette.textPrimary)
                     .lineLimit(1)
-                    .frame(height: 18)
+                    .frame(height: Metrics.scaled(18))
                 Text(item.displayName)
                     .font(Typography.caption)
                     .tracking(Typography.captionTracking)
@@ -85,14 +85,14 @@ struct FromMenuView: View {
                     .lineLimit(1)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 if item.isCurrent {
-                    IconView(.check, size: 14, color: Palette.textAccent)
-                        .frame(width: 14, height: 14)
+                    IconView(.check, size: Metrics.scaled(14), color: Palette.textAccent)
+                        .frame(width: Metrics.scaled(14), height: Metrics.scaled(14))
                 }
             }
             .padding(.vertical, 7)
             .padding(.leading, 12)
             .padding(.trailing, 10)
-            .frame(height: 32)
+            .frame(height: Metrics.scaled(32))
             .background(
                 menu.highlighted == item ? Palette.hover : Color.clear,
                 in: RoundedRectangle(cornerRadius: 8, style: .continuous)

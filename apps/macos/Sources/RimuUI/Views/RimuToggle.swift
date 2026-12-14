@@ -1,9 +1,11 @@
 import SwiftUI
 
 /// The Figma "Toggle": 28×16, radius 8, accent/default when on and
-/// border/strong when off, a 12 pt knob: white when off, toggle/knob-on when
+/// border/control when off, a 12 pt knob: white when off, toggle/knob-on when
 /// on (white in every light set, bg/window in every dark set, where accents
-/// are light and a white knob can vanish).
+/// are light and a white knob can vanish). With Increase Contrast on, the
+/// track has a 1 pt text/primary outline drawn inside (Figma "With Increase
+/// Contrast on").
 struct RimuToggle: View {
     /// The value.
     @Binding var isOn: Bool
@@ -19,7 +21,12 @@ struct RimuToggle: View {
         } label: {
             ZStack(alignment: isOn ? .trailing : .leading) {
                 Capsule()
-                    .fill(isOn ? Palette.accent : Palette.borderStrong)
+                    .fill(isOn ? Palette.accent : Palette.borderControl)
+                    .overlay {
+                        if let outline = Self.outline(increasedContrast: DisplayContrast.shared.isIncreased) {
+                            Capsule().strokeBorder(Palette.color(outline), lineWidth: 1)
+                        }
+                    }
                     .frame(width: 28, height: 16)
                 Circle()
                     .fill(Self.knob(isOn: isOn).map(Palette.color) ?? Color.white)
@@ -33,6 +40,14 @@ struct RimuToggle: View {
         .accessibilityLabel(label)
         .accessibilityValue(isOn ? "On" : "Off")
         .accessibilityAddTraits(.isButton)
+    }
+
+    /// The track's 1 pt outline colour.
+    ///
+    /// - Parameter increasedContrast: Whether Increase Contrast is on.
+    /// - Returns: `.textPrimary` with Increase Contrast, else `nil` (no outline).
+    static func outline(increasedContrast: Bool) -> PaletteColor? {
+        increasedContrast ? .textPrimary : nil
     }
 
     /// The knob's palette colour.

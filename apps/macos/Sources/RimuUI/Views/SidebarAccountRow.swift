@@ -26,9 +26,11 @@ struct SidebarAccountRow: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 4) {
-                IconView(isExpanded ? .chevronDown : .chevronRight, size: 12)
-                    .frame(width: 12, height: 12)
+                IconView(isExpanded ? .chevronDown : .chevronRight, size: Metrics.scaled(12))
+                    .frame(width: Metrics.scaled(12), height: Metrics.scaled(12))
                 AccountIconView(index: index)
+                    .scaleEffect(Metrics.factor)
+                    .frame(width: Metrics.scaled(16), height: Metrics.scaled(16))
                 Color.clear.frame(width: 2, height: 1)
                 Text(title)
                     .font(Typography.body)
@@ -36,19 +38,19 @@ struct SidebarAccountRow: View {
                     .lineLimit(1)
                     .truncationMode(.tail)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .frame(height: 18)
+                    .frame(height: Metrics.scaled(18))
                 if count > 0 {
                     Text("\(count)")
                         .font(Typography.caption)
                         .tracking(Typography.captionTracking)
                         .monospacedDigit()
                         .foregroundStyle(Palette.textTertiary)
-                        .frame(height: 14)
+                        .frame(height: Metrics.scaled(14))
                 }
             }
             .padding(.leading, 2)
             .padding(.trailing, 8)
-            .frame(height: 28)
+            .frame(height: Metrics.scaled(28))
             .background(hovering ? Palette.hover : Color.clear, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
             .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
         }

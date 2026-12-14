@@ -341,7 +341,7 @@ struct ReadingPaneView: View {
     static let cardRadius: CGFloat = 10
 
     /// The height of a message's top that `n`/`p` keep visible (its From row with padding).
-    static let headerScrollHeight: CGFloat = 56
+    static var headerScrollHeight: CGFloat { Metrics.scaled(56) }
 
     /// How long the layout must stay unchanged after `n`/`p` before bodies
     /// loading or growing stop pulling the focused header back into view.
@@ -467,7 +467,7 @@ struct CollapsedMessageRow: View {
                     sender: AvatarSender(
                         name: message.fromName, email: message.fromEmail,
                         isOwn: message.fromEmail.map { ownAddresses.contains($0.lowercased()) } ?? false),
-                    size: 24,
+                    size: Metrics.scaled(24),
                     style: coloredAvatar
                         ? .colored
                         : .plain(MessageFromRow.initials(of: MessageFormatting.sender(of: message, ownAddresses: ownAddresses))))

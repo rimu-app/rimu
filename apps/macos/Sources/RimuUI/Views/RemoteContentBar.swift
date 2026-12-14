@@ -70,7 +70,7 @@ struct RemoteContentBar: View {
         .padding(.trailing, 6)
         .padding(.bottom, 6)
         .padding(.leading, 12)
-        .frame(height: 40)
+        .frame(height: Metrics.scaled(40))
         .background(Palette.window, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
     }
 
@@ -82,15 +82,15 @@ struct RemoteContentBar: View {
     /// - Returns: The icon, summary, trackers link, links and translation part.
     private func line(trackers: String?, translationSummary: Bool) -> some View {
         HStack(spacing: 4) {
-            IconView(note.icon, size: 14, color: note.isSuccess ? Palette.success : Palette.textSecondary)
-                .frame(width: 14, height: 14)
+            IconView(note.icon, size: Metrics.scaled(14), color: note.isSuccess ? Palette.success : Palette.textSecondary)
+                .frame(width: Metrics.scaled(14), height: Metrics.scaled(14))
             Color.clear.frame(width: 4, height: 1)
             Text(note.summary)
                 .font(Typography.callout)
                 .foregroundStyle(Palette.textSecondary)
                 .lineLimit(1)
                 .truncationMode(.middle)
-                .frame(height: 16)
+                .frame(height: Metrics.scaled(16))
                 // Whole before the trackers link and the flexible space take room; in a
                 // note too narrow for both, the link's names shorten first.
                 .layoutPriority(2)
@@ -141,7 +141,7 @@ struct RemoteContentBar: View {
                 .foregroundStyle(Palette.textAccent)
                 .lineLimit(1)
                 .truncationMode(.tail)
-                .frame(height: 16)
+                .frame(height: Metrics.scaled(16))
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -177,10 +177,10 @@ struct RemoteContentLink: View {
                 .foregroundStyle(Palette.textAccent)
                 .lineLimit(1)
                 .fixedSize()
-                .frame(height: 18)
+                .frame(height: Metrics.scaled(18))
                 .padding(.vertical, 5)
                 .padding(.horizontal, 8)
-                .frame(height: 28)
+                .frame(height: Metrics.scaled(28))
                 .background(hovering ? Palette.hover : Color.clear, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
                 .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
         }

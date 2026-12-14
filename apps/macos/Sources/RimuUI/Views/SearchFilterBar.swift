@@ -37,7 +37,7 @@ struct SearchFilterBar: View {
                 HStack(spacing: FilterBarLayout.gap) {
                     row(chips.query)
                     if FilterBarLayout.showsDivider(queryCount: chips.query.count, suggestionCount: suggestions.count) {
-                        Rectangle().fill(Palette.borderSubtle).frame(width: FilterBarLayout.dividerWidth, height: 16)
+                        Rectangle().fill(Palette.borderSubtle).frame(width: FilterBarLayout.dividerWidth, height: Metrics.scaled(16))
                     }
                     row(suggestions)
                 }
@@ -121,13 +121,13 @@ struct SortChip: View {
         } label: {
             HStack(spacing: 4) {
                 Text("Sort:")
-                    .foregroundStyle(Palette.textTertiary)
+                    .foregroundStyle(Palette.faintText(isSelected: model.sortMenu != nil))
                 Text(model.searchSort.title)
                     .foregroundStyle(Palette.textPrimary)
-                IconView(.chevronDown, size: 12, color: Palette.textTertiary)
+                IconView(.chevronDown, size: Metrics.scaled(12), color: Palette.textTertiary)
             }
             .font(Typography.callout)
-            .frame(height: 16)
+            .frame(height: Metrics.scaled(16))
             .padding(.top, 3)
             .padding(.bottom, 3)
             .padding(.leading, 8)

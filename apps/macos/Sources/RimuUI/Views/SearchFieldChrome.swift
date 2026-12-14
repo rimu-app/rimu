@@ -25,7 +25,7 @@ struct SearchFieldChrome: ViewModifier {
             .padding(.bottom, 6)
             .padding(.leading, 10)
             .padding(.trailing, 8)
-            .frame(height: 32)
+            .frame(height: Metrics.scaled(32))
             .frame(minWidth: minWidth, idealWidth: idealWidth, maxWidth: maxWidth)
             .background(style.fill, in: RoundedRectangle(cornerRadius: SearchFieldStyle.cornerRadius, style: .continuous))
             .overlay {

@@ -15,7 +15,7 @@ struct SearchField: View {
     /// Search icon, text field, and a `/` keycap or a clear button.
     var body: some View {
         HStack(spacing: 8) {
-            IconView(.search, color: Palette.textTertiary)
+            IconView(.search, size: Metrics.scaled(16), color: Palette.textTertiary)
             TextField("", text: text, prompt: Text("Search mail").foregroundStyle(Palette.textTertiary))
                 .textFieldStyle(.plain)
                 .font(Typography.body)
@@ -43,20 +43,20 @@ struct SearchField: View {
                 Button {
                     Task { await model.clearSearch() }
                 } label: {
-                    IconView(.x, size: 16, color: Palette.textTertiary)
+                    IconView(.x, size: Metrics.scaled(16), color: Palette.textTertiary)
                 }
                 .buttonStyle(.plain)
                 .help("Clear search (Esc)")
                 .accessibilityLabel("Clear search")
             }
         }
-        .searchFieldChrome(style, minWidth: 240, idealWidth: 560, maxWidth: 560)
+        .searchFieldChrome(style, minWidth: Metrics.scaled(240), idealWidth: 560, maxWidth: 560)
         .overlay(alignment: .topLeading) {
             // The hint panel, 6 below the field, as wide as it.
             if model.showsSearchHints, let list = model.searchHints.list {
                 SearchHintPanelView(model: model, list: list)
                     .fixedSize(horizontal: false, vertical: true)
-                    .offset(y: 32 + 6)
+                    .offset(y: Metrics.scaled(32) + 6)
             }
         }
     }

@@ -28,7 +28,7 @@ struct UpdateRows: View {
 }
 
 /// A button in a settings row (Figma 474:56087): 30 high with its 1 pt
-/// border/strong, radius 6, bg/surface, padding 10 left and 8 right inside
+/// border/control, radius 6, bg/surface, padding 10 left and 8 right inside
 /// the border, the title in Body, text/primary. A pop-up button without
 /// the chevron.
 struct SettingsButton: View {
@@ -44,12 +44,12 @@ struct SettingsButton: View {
                 .font(Typography.body)
                 .foregroundStyle(Palette.textPrimary)
                 .lineLimit(1)
-                .frame(height: 18)
+                .frame(height: Metrics.scaled(18))
                 .padding(.leading, 11)
                 .padding(.trailing, 9)
-                .frame(height: 30)
+                .frame(height: Metrics.scaled(30))
                 .background(Palette.surface, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Palette.borderStrong, lineWidth: 1))
+                .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Palette.borderControl, lineWidth: 1))
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

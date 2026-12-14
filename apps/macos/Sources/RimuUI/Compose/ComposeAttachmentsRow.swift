@@ -53,12 +53,12 @@ struct ComposeAttachmentChip: View {
                     .font(Typography.bodyMedium)
                     .foregroundStyle(Palette.textPrimary)
                     .lineLimit(1)
-                    .frame(height: 18)
+                    .frame(height: Metrics.scaled(18))
                 Text(inline ? "\(meta) · shown in the text" : meta)
                     .font(Typography.caption)
                     .tracking(Typography.captionTracking)
                     .foregroundStyle(Palette.textTertiary)
-                    .frame(height: 14)
+                    .frame(height: Metrics.scaled(14))
             }
             IconButton(icon: .x, title: "Remove \(attachment.filename)") {
                 if let onRemove {

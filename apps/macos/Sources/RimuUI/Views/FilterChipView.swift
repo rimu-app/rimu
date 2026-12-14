@@ -29,18 +29,18 @@ struct FilterChipView: View {
         Button(action: onClick) {
             HStack(spacing: 2) {
                 Text(chip.operatorLabel)
-                    .foregroundStyle(chip.isActive ? Palette.textAccent : Palette.textTertiary)
+                    .foregroundStyle(chip.isActive ? Palette.textAccent : Palette.faintText(isSelected: isHovered))
                 Text(chip.value)
                     .foregroundStyle(chip.isActive ? Palette.textAccent : Palette.textPrimary)
                 if chip.isActive {
                     // The 4 gap and the x's 12 pt box; the x itself is overlaid.
-                    Color.clear.frame(width: 4 + 12, height: 12)
+                    Color.clear.frame(width: 4 + Metrics.scaled(12), height: Metrics.scaled(12))
                 }
             }
             .font(Typography.callout)
             .lineLimit(1)
             .fixedSize()
-            .frame(height: 16)
+            .frame(height: Metrics.scaled(16))
             .padding(.top, 3)
             .padding(.bottom, 3)
             .padding(.leading, 8)
@@ -66,8 +66,8 @@ struct FilterChipView: View {
             ZStack {
                 Circle()
                     .fill(isRemoveHovered ? Palette.accent : Color.clear)
-                    .frame(width: 16, height: 16)
-                IconView(.x, size: 12, color: isRemoveHovered ? Palette.textOnAccent : Palette.textAccent)
+                    .frame(width: Metrics.scaled(16), height: Metrics.scaled(16))
+                IconView(.x, size: Metrics.scaled(12), color: isRemoveHovered ? Palette.textOnAccent : Palette.textAccent)
             }
             .contentShape(Rectangle())
         }

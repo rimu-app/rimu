@@ -34,14 +34,14 @@ struct RulesPane: View {
             Text("Run on new mail in the Inbox while Rimu is open.")
                 .font(Typography.body)
                 .foregroundStyle(Palette.textSecondary)
-                .frame(height: 18)
+                .frame(height: Metrics.scaled(18))
             list
             if !blocked.addresses.isEmpty {
                 Text("BLOCKED SENDERS")
                     .font(Typography.section)
                     .tracking(Typography.sectionTracking)
                     .foregroundStyle(Palette.textTertiary)
-                    .frame(height: 14)
+                    .frame(height: Metrics.scaled(14))
                 VStack(alignment: .leading, spacing: 8) {
                     if blocked.showsFilterField {
                         SendersFilterField(text: $blocked.filterText)
@@ -52,7 +52,7 @@ struct RulesPane: View {
                     .font(Typography.caption)
                     .tracking(Typography.captionTracking)
                     .foregroundStyle(Palette.textTertiary)
-                    .frame(height: 14)
+                    .frame(height: Metrics.scaled(14))
             }
         }
         .task {
@@ -95,17 +95,17 @@ struct RulesPane: View {
                 model.beginAddRule()
             } label: {
                 HStack(spacing: 8) {
-                    IconView(.plus, size: 14)
-                        .frame(width: 14, height: 14)
+                    IconView(.plus, size: Metrics.scaled(14))
+                        .frame(width: Metrics.scaled(14), height: Metrics.scaled(14))
                     Text("Add rule")
                         .font(Typography.body)
                         .foregroundStyle(Palette.textSecondary)
-                        .frame(height: 18)
+                        .frame(height: Metrics.scaled(18))
                     Spacer(minLength: 0)
                 }
                 .padding(.vertical, 8)
                 .padding(.leading, 12)
-                .frame(height: 34)
+                .frame(height: Metrics.scaled(34))
             }
             .buttonStyle(SettingsRowButtonStyle(normal: Palette.window, isSelected: false))
         }
@@ -150,12 +150,12 @@ struct RuleRow: View {
                 Text(row.rule.name)
                     .font(Typography.bodyMedium)
                     .foregroundStyle(row.rule.enabled ? Palette.textPrimary : Palette.textSecondary)
-                    .frame(height: 18)
+                    .frame(height: Metrics.scaled(18))
                 Text(row.summary)
                     .font(Typography.caption)
                     .tracking(Typography.captionTracking)
                     .foregroundStyle(Palette.textTertiary)
-                    .frame(height: 14)
+                    .frame(height: Metrics.scaled(14))
             }
             .lineLimit(1)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -169,7 +169,7 @@ struct RuleRow: View {
         .padding(.bottom, 11)
         .padding(.leading, 12)
         .padding(.trailing, 14)
-        .frame(height: 54)
+        .frame(height: Metrics.scaled(54))
         .background(highlighted ? Palette.hover : Color.clear)
         .overlay(alignment: .bottom) {
             Rectangle().fill(Palette.borderSubtle).frame(height: 1)
@@ -190,7 +190,7 @@ struct RuleRow: View {
             Text(title)
                 .font(Typography.bodyMedium)
                 .foregroundStyle(Palette.textAccent)
-                .frame(height: 18)
+                .frame(height: Metrics.scaled(18))
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

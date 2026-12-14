@@ -25,7 +25,7 @@ struct OlderMessagesRow: View {
                 HStack(spacing: -6) {
                     ForEach(Array(zip(summary.avatarInitials, summary.avatarSenders).enumerated()), id: \.offset) {
                         _, pair in
-                        SenderAvatar(sender: pair.1, size: 22, style: coloredAvatars ? .colored : .plain(pair.0))
+                        SenderAvatar(sender: pair.1, size: Metrics.scaled(22), style: coloredAvatars ? .colored : .plain(pair.0))
                             .overlay(Circle().strokeBorder(Palette.window, lineWidth: 2))
                     }
                 }
@@ -34,20 +34,20 @@ struct OlderMessagesRow: View {
                     .foregroundStyle(Palette.textSecondary)
                     .lineLimit(1)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .frame(height: 16)
+                    .frame(height: Metrics.scaled(16))
                 if let range = summary.dateRange {
                     Text(range)
                         .font(Typography.caption)
                         .tracking(Typography.captionTracking)
                         .foregroundStyle(Palette.textTertiary)
-                        .frame(height: 14)
+                        .frame(height: Metrics.scaled(14))
                 }
-                IconView(.chevronDown, size: 14, color: Palette.textTertiary)
-                    .frame(width: 14, height: 14)
+                IconView(.chevronDown, size: Metrics.scaled(14), color: Palette.textTertiary)
+                    .frame(width: Metrics.scaled(14), height: Metrics.scaled(14))
             }
             .padding(.vertical, 9)
             .padding(.horizontal, 16)
-            .frame(height: 40)
+            .frame(height: Metrics.scaled(40))
             // The row is the card's first child, so its fill follows the card's 10 pt top corners.
             .background(
                 Palette.window,

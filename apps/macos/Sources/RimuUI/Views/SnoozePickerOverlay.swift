@@ -18,7 +18,7 @@ struct SnoozePickerOverlay: View {
             let stage: LaterPicker.Stage = picker.opensAtPick ? .pick : .menu
             let origin: CGPoint = Self.origin(
                 place: picker.place, button: model.snoozeButtonFrame,
-                size: LaterPicker.size(of: stage, purpose: .snooze, now: picker.now), in: frame)
+                size: LaterPicker.size(of: stage, purpose: .snooze, now: picker.now, scale: Metrics.factor), in: frame)
             LaterPicker(
                 purpose: .snooze, anchor: anchor, now: picker.now, opensAt: stage,
                 onChoose: { date in Task { await model.chooseSnooze(until: date) } },

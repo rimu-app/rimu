@@ -34,7 +34,7 @@ struct RuleEditorMenuPlacement: Equatable {
             alignsTrailing = false
             maxVisibleRows = nil
         case .test:
-            width = 160
+            width = Metrics.scaled(160)
             alignsTrailing = false
             maxVisibleRows = nil
         case .mailbox:

@@ -72,7 +72,7 @@ struct QuickReplyRecipientsRow: View {
             }
             QuickReplyFromControl(quick: quick)
         }
-        .frame(minHeight: 26)
+        .frame(minHeight: Metrics.scaled(26))
         .padding(.top, 8)
         .padding(.bottom, 8)
         .padding(.leading, 8)
@@ -100,7 +100,7 @@ struct QuickReplyRecipientsRow: View {
                 Text(quick.mode.label)
                     .font(Typography.bodyMedium)
                     .foregroundStyle(Palette.textPrimary)
-                    .frame(height: 18)
+                    .frame(height: Metrics.scaled(18))
                 IconView(.chevronDown, color: Palette.textTertiary)
             }
             .padding(.top, 4)
@@ -206,7 +206,7 @@ struct QuickReplyFromControl: View {
                         .foregroundStyle(Palette.textPrimary)
                         .lineLimit(1)
                         .truncationMode(.middle)
-                        .frame(height: 18)
+                        .frame(height: Metrics.scaled(18))
                     IconView(.chevronDown, color: Palette.textTertiary)
                 }
                 .contentShape(Rectangle())

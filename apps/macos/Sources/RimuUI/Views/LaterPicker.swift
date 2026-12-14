@@ -90,17 +90,19 @@ struct LaterPicker: View {
     ///   - stage: The step.
     ///   - purpose: What the time is for.
     ///   - now: The current time.
+    ///   - scale: The text size's factor (1 at Default): the rows, the
+    ///     width and the date popover grow with the text.
     /// - Returns: The card's size.
-    static func size(of stage: Stage, purpose: LaterPurpose, now: Date) -> CGSize {
+    static func size(of stage: Stage, purpose: LaterPurpose, now: Date, scale: CGFloat = 1) -> CGSize {
         switch stage {
         case .menu:
             let rows: Int = purpose.choices(now: now).count + 1 + (purpose.note == nil ? 0 : 1)
             let separators: Int = purpose.note == nil ? 1 : 2
             return CGSize(
-                width: RowMenu.width,
-                height: CGFloat(rows) * RowMenu.rowHeight + CGFloat(separators) * 9 + 2 * RowMenu.padding)
+                width: RowMenu.width(scale: scale),
+                height: CGFloat(rows) * RowMenu.rowHeight(scale: scale) + CGFloat(separators) * 9 + 2 * RowMenu.padding)
         case .pick:
-            return CGSize(width: 300, height: 122)
+            return CGSize(width: TextScale.scaled(300, by: scale), height: TextScale.scaled(122, by: scale))
         }
     }
 }
@@ -153,13 +155,13 @@ struct LaterMenuCard: View {
                     .font(Typography.body)
                     .foregroundStyle(Palette.textTertiary)
                     .lineLimit(1)
-                    .frame(maxWidth: .infinity, minHeight: 18, alignment: .leading)
+                    .frame(maxWidth: .infinity, minHeight: Metrics.scaled(18), alignment: .leading)
                     .padding(.horizontal, 8)
-                    .frame(height: RowMenu.rowHeight)
+                    .frame(height: RowMenu.rowHeight(scale: Metrics.factor))
             }
         }
         .padding(RowMenu.padding)
-        .frame(width: RowMenu.width)
+        .frame(width: RowMenu.width(scale: Metrics.factor))
         .background(Palette.elevated, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Palette.borderSubtle, lineWidth: 1))
         // One layer, so the shadow falls around the card only.
@@ -208,7 +210,7 @@ struct LaterMenuCard: View {
                     .font(Typography.body)
                     .foregroundStyle(Palette.textPrimary)
                     .lineLimit(1)
-                    .frame(maxWidth: .infinity, minHeight: 18, alignment: .leading)
+                    .frame(maxWidth: .infinity, minHeight: Metrics.scaled(18), alignment: .leading)
                 if let time {
                     Text(time)
                         .font(Typography.body)
@@ -218,7 +220,7 @@ struct LaterMenuCard: View {
                 }
             }
             .padding(.horizontal, 8)
-            .frame(height: RowMenu.rowHeight)
+            .frame(height: RowMenu.rowHeight(scale: Metrics.factor))
             .background(
                 highlighted == index ? Palette.hover : Color.clear,
                 in: RoundedRectangle(cornerRadius: 5, style: .continuous))
@@ -264,7 +266,7 @@ struct LaterMenuCard: View {
 /// "Pick Date and Time…" (Figma 496:60134, 496:60148): the note popover
 /// card with the heading "PICK DATE AND TIME", a date field and a time
 /// field side by side (the system's fields, each in a 30 pt box, radius 6,
-/// bg/surface, border/strong; padding 4/10/8/10, 8 apart) and one button,
+/// bg/surface, border/control; padding 4/10/8/10, 8 apart) and one button,
 /// "Snooze" or "Schedule" (padding 4/10/8/10). It starts at tomorrow
 /// 08:00; a time that is not in the future disables the button.
 struct DateTimePopover: View {
@@ -329,8 +331,8 @@ struct DateTimePopover: View {
         SystemDateField(parts: parts, date: date)
             .padding(.leading, 6)
             .padding(.trailing, 6)
-            .frame(height: 30)
+            .frame(height: Metrics.scaled(30))
             .background(Palette.surface, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Palette.borderStrong, lineWidth: 1))
+            .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Palette.borderControl, lineWidth: 1))
     }
 }

@@ -23,7 +23,7 @@ struct RowMenuView: View {
             let frame: CGRect = proxy.frame(in: .global)
             let origin: CGPoint = RowMenu.origin(
                 click: CGPoint(x: menu.point.x - frame.minX, y: menu.point.y - frame.minY),
-                size: RowMenu.size(of: menu.entries), in: frame.size)
+                size: RowMenu.size(of: menu.entries, scale: Metrics.factor), in: frame.size)
             ZStack(alignment: .topLeading) {
                 Color.clear
                     .contentShape(Rectangle())
@@ -55,7 +55,7 @@ struct RowMenuView: View {
             }
         }
         .padding(RowMenu.padding)
-        .frame(width: RowMenu.width)
+        .frame(width: RowMenu.width(scale: Metrics.factor))
         .background(Palette.elevated, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Palette.borderSubtle, lineWidth: 1))
         // One layer, so the shadow falls around the card only.
@@ -93,13 +93,13 @@ struct RowMenuView: View {
                     .font(Typography.body)
                     .foregroundStyle(Palette.textPrimary)
                     .lineLimit(1)
-                    .frame(maxWidth: .infinity, minHeight: 18, alignment: .leading)
+                    .frame(maxWidth: .infinity, minHeight: Metrics.scaled(18), alignment: .leading)
                 if let key {
                     Keycap(text: key)
                 }
             }
             .padding(.horizontal, 8)
-            .frame(height: RowMenu.rowHeight)
+            .frame(height: RowMenu.rowHeight(scale: Metrics.factor))
             .background(
                 menu.highlighted == index ? Palette.hover : Color.clear,
                 in: RoundedRectangle(cornerRadius: 5, style: .continuous))

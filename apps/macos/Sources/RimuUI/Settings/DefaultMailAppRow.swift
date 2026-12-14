@@ -20,7 +20,7 @@ struct DefaultMailAppRow: View {
                     .font(Typography.body)
                     .foregroundStyle(Palette.textPrimary)
                     .lineLimit(1)
-                    .frame(height: 18)
+                    .frame(height: Metrics.scaled(18))
             } else {
                 SettingsButton(title: "Make Rimu the Default") {
                     Task { await mailApp.makeDefault() }

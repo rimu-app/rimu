@@ -32,21 +32,22 @@ struct SidebarItem<Leading: View>: View {
         Button(action: action) {
             HStack(spacing: 8) {
                 leading()
-                    .frame(width: 16, height: 16)
+                    .scaleEffect(Metrics.factor)
+                    .frame(width: Metrics.scaled(16), height: Metrics.scaled(16))
                 Text(title)
                     .font(isSelected ? Typography.bodyMedium : Typography.body)
                     .foregroundStyle(Palette.textPrimary)
                     .lineLimit(1)
                     .truncationMode(.tail)
-                    .frame(height: 18)
+                    .frame(height: Metrics.scaled(18))
                 Spacer(minLength: 4)
                 if count > 0 {
                     Text("\(count)")
                         .font(Typography.caption)
                         .tracking(Typography.captionTracking)
                         .monospacedDigit()
-                        .foregroundStyle(Palette.textTertiary)
-                        .frame(height: 14)
+                        .foregroundStyle(Palette.faintText(isSelected: isSelected))
+                        .frame(height: Metrics.scaled(14))
                 }
                 if hasChevron {
                     // The chevron's place; the chevron itself is its own button on top.
@@ -55,7 +56,7 @@ struct SidebarItem<Leading: View>: View {
             }
             .padding(.horizontal, 8)
             .padding(.vertical, 5)
-            .frame(height: 28)
+            .frame(height: Metrics.scaled(28))
             .background(background, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
             .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
         }
@@ -65,8 +66,8 @@ struct SidebarItem<Leading: View>: View {
                 Button {
                     onDisclosure?()
                 } label: {
-                    IconView(disclosure.isExpanded ? .chevronDown : .chevronRight, size: 12, color: Palette.textTertiary)
-                        .frame(width: 12, height: 12)
+                    IconView(disclosure.isExpanded ? .chevronDown : .chevronRight, size: Metrics.scaled(12), color: Palette.textTertiary)
+                        .frame(width: Metrics.scaled(12), height: Metrics.scaled(12))
                         .padding(4)
                         // A 24 pt target (20 drawn frame + 2 each side).
                         .contentShape(Rectangle().inset(by: -2))
@@ -147,7 +148,7 @@ struct SidebarSectionHeader: View {
             .font(Typography.section)
             .tracking(Typography.sectionTracking)
             .foregroundStyle(Palette.textTertiary)
-            .frame(height: 14)
+            .frame(height: Metrics.scaled(14))
             .padding(.top, topPadding)
             .padding(.bottom, 4)
             .padding(.leading, 8)

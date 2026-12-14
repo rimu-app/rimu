@@ -26,7 +26,7 @@ struct ShortcutsPane: View {
                         .font(Typography.section)
                         .tracking(Typography.sectionTracking)
                         .foregroundStyle(Palette.textTertiary)
-                        .frame(height: 14)
+                        .frame(height: Metrics.scaled(14))
                         .padding(.top, 12)
                         .padding(.bottom, 4)
                     ForEach(group.rows, id: \.label) { row in
@@ -51,7 +51,7 @@ struct ShortcutRowView: View {
                 .font(Typography.body)
                 .foregroundStyle(Palette.textPrimary)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .frame(height: 18)
+                .frame(height: Metrics.scaled(18))
             ForEach(row.keys, id: \.self) { key in
                 Keycap(text: key)
             }

@@ -54,9 +54,9 @@ struct ComposeFields: View {
                     Text(model.currentFrom.map(SenderAddresses.fromText) ?? "Choose an account")
                         .font(Typography.body)
                         .foregroundStyle(Palette.textPrimary)
-                        .frame(height: 18)
+                        .frame(height: Metrics.scaled(18))
                     if model.canChooseFrom {
-                        IconView(.chevronDown, size: 14, color: Palette.textTertiary)
+                        IconView(.chevronDown, size: Metrics.scaled(14), color: Palette.textTertiary)
                     }
                 }
                 .contentShape(Rectangle())
@@ -90,12 +90,12 @@ struct ComposeRow<Content: View>: View {
             Text(label)
                 .font(Typography.body)
                 .foregroundStyle(Palette.textTertiary)
-                .frame(width: 56, height: 18, alignment: .leading)
+                .frame(width: Metrics.scaled(56), height: Metrics.scaled(18), alignment: .leading)
             content()
             Spacer(minLength: 0)
         }
         .padding(.vertical, verticalPadding)
-        .frame(minHeight: 35)
+        .frame(minHeight: Metrics.scaled(35))
         .overlay(alignment: .bottom) {
             Rectangle().fill(Palette.borderSubtle).frame(height: 1)
         }
@@ -201,18 +201,18 @@ struct RecipientChipView: View {
     var body: some View {
         HStack(spacing: 6) {
             Text(MessageFromRow.initials(of: chip.label))
-                .font(.system(size: 6.2, weight: .medium))
+                .font(.system(size: Typography.size(6.2), weight: .medium))
                 .foregroundStyle(Palette.textSecondary)
-                .frame(width: 18, height: 18)
+                .frame(width: Metrics.scaled(18), height: Metrics.scaled(18))
                 .background(Palette.inset, in: Circle())
             Text(chip.label)
                 .font(Typography.body)
                 .foregroundStyle(chip.isValid ? Palette.textPrimary : Palette.danger)
                 .lineLimit(1)
-                .frame(height: 18)
+                .frame(height: Metrics.scaled(18))
             if hovering {
                 Button(action: onRemove) {
-                    IconView(.x, size: 10, color: Palette.textTertiary)
+                    IconView(.x, size: Metrics.scaled(10), color: Palette.textTertiary)
                         // A 22 pt target (not 24: the chip is 22 high); the layout frame stays 10 pt.
                         .contentShape(Rectangle().inset(by: -6))
                 }

@@ -15,7 +15,7 @@ struct Keycap: View {
             .padding(.horizontal, 5)
             .padding(.top, 1)
             .padding(.bottom, 1.5)
-            .frame(minWidth: 18, minHeight: 18.5)
+            .frame(minWidth: Metrics.scaled(18), minHeight: Metrics.scaled(18.5))
             .background(Palette.surface, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 4, style: .continuous)

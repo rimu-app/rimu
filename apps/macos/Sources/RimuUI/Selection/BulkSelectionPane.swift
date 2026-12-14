@@ -15,7 +15,7 @@ struct BulkSelectionPane: View {
                 .font(Typography.title)
                 .tracking(Typography.titleTracking)
                 .foregroundStyle(Palette.textPrimary)
-                .frame(height: 22)
+                .frame(height: Metrics.scaled(22))
             BulkActionsRow(model: model, state: model.bulkState)
             HStack(spacing: 5) {
                 Keycap(text: "esc")
@@ -32,7 +32,7 @@ struct BulkSelectionPane: View {
 }
 
 /// The Figma "Bulk actions" (153:322): buttons 8 apart, each bg/surface with
-/// a 1 pt border/strong outline, radius 8, padding 6/8/6/10, 8 apart inside:
+/// a 1 pt border/control outline, radius 8, padding 6/8/6/10, 8 apart inside:
 /// a 16 pt icon, the label (Body Medium) and its keycap. Move is at 40 %
 /// opacity and does nothing across accounts.
 struct BulkActionsRow: View {
@@ -68,11 +68,11 @@ struct BulkActionsRow: View {
             Task { await model.perform(command) }
         } label: {
             HStack(spacing: 8) {
-                IconView(icon)
+                IconView(icon, size: Metrics.scaled(16))
                 Text(title)
                     .font(Typography.bodyMedium)
                     .foregroundStyle(Palette.textPrimary)
-                    .frame(height: 18)
+                    .frame(height: Metrics.scaled(18))
                 Keycap(text: key)
             }
             .padding(.top, 6)
@@ -80,7 +80,7 @@ struct BulkActionsRow: View {
             .padding(.leading, 10)
             .padding(.trailing, 8)
             .background(Palette.surface, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Palette.borderStrong, lineWidth: 1))
+            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Palette.borderControl, lineWidth: 1))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

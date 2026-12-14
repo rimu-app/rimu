@@ -12,9 +12,10 @@ final class UnreadSlotTests: XCTestCase {
         XCTAssertEqual(MessageRowView.SlotLayout.gap, 6)
         XCTAssertEqual(MessageRowView.SlotLayout.contentInset, 4)
         XCTAssertEqual(MessageRowView.SlotLayout.trailingPadding, 12)
-        // The selected variants' inside stroke takes part in the layout: the slot sits inside the bar.
-        XCTAssertEqual(MessageRowView.SlotLayout.leading(hasBar: false), 6)
-        XCTAssertEqual(MessageRowView.SlotLayout.leading(hasBar: true), 8)
+        // The outline's inside stroke takes part in the layout: the slot sits inside it.
+        XCTAssertEqual(MessageRowView.SlotLayout.leading(outlineWidth: 0), 6)
+        XCTAssertEqual(MessageRowView.SlotLayout.leading(outlineWidth: 1), 7)
+        XCTAssertEqual(MessageRowView.SlotLayout.leading(outlineWidth: 2), 8)
     }
 
     /// The slot's zigzag is the list mark scaled 1.25: 5x15 in 10x17.5, stroke 2.25.

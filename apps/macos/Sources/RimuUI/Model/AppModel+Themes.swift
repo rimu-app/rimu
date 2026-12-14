@@ -47,6 +47,15 @@ extension AppModel {
         applyAppearance()
     }
 
+    /// Choose the text size (Small, Default, Large, Larger) and apply it to
+    /// every window at once.
+    ///
+    /// - Parameter size: The text size.
+    public func setTextSize(_ size: TextSize) {
+        appearance.textSize = size
+        applyAppearance()
+    }
+
     /// Apply a theme (a click on its card).
     ///
     /// - Parameter name: The theme's name.

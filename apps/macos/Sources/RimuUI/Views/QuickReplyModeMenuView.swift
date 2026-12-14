@@ -22,7 +22,7 @@ struct QuickReplyModeMenuView: View {
     @State private var clicks: OutsideClickMonitor = OutsideClickMonitor()
 
     /// The menu's width.
-    static let width: CGFloat = 200
+    static var width: CGFloat { Metrics.scaled(200) }
 
     /// The popover card.
     var body: some View {
@@ -68,7 +68,7 @@ struct QuickReplyModeMenuView: View {
                 Text(mode.label)
                     .font(Typography.body)
                     .foregroundStyle(Palette.textPrimary)
-                    .frame(maxWidth: .infinity, minHeight: 18, alignment: .leading)
+                    .frame(maxWidth: .infinity, minHeight: Metrics.scaled(18), alignment: .leading)
                 Keycap(text: mode.key(in: model.keymap.preset))
             }
             .padding(.top, 6)

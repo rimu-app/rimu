@@ -16,15 +16,15 @@ struct TranslationBar: View {
     /// The note.
     var body: some View {
         HStack(spacing: 4) {
-            IconView(.globe, size: 14, color: Palette.textTertiary)
-                .frame(width: 14, height: 14)
+            IconView(.globe, size: Metrics.scaled(14), color: Palette.textTertiary)
+                .frame(width: Metrics.scaled(14), height: Metrics.scaled(14))
             Color.clear.frame(width: 4, height: 1)
             Text(note.summary)
                 .font(Typography.callout)
                 .foregroundStyle(Palette.textSecondary)
                 .lineLimit(1)
                 .truncationMode(.tail)
-                .frame(height: 16)
+                .frame(height: Metrics.scaled(16))
                 .layoutPriority(1)
             Spacer(minLength: 0)
             ForEach(note.links, id: \.self) { link in
@@ -35,7 +35,7 @@ struct TranslationBar: View {
         .padding(.trailing, 6)
         .padding(.bottom, 6)
         .padding(.leading, 12)
-        .frame(height: 40)
+        .frame(height: Metrics.scaled(40))
         .background(Palette.window, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
         .accessibilityElement(children: .contain)
     }

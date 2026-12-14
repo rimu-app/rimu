@@ -89,11 +89,11 @@ struct SearchByMeaningStepView: View {
     /// Centred column, 20 apart, 44 from the bottom.
     var body: some View {
         VStack(spacing: 20) {
-            IconView(.sparkles, size: 40, color: Palette.textSecondary)
-                .frame(width: 40, height: 40)
+            IconView(.sparkles, size: Metrics.scaled(40), color: Palette.textSecondary)
+                .frame(width: Metrics.scaled(40), height: Metrics.scaled(40))
             VStack(spacing: 8) {
                 Text(SearchModelText.title)
-                    .font(.system(size: 26, weight: .bold))
+                    .font(.system(size: Typography.size(26), weight: .bold))
                     .tracking(-0.4)
                     .foregroundStyle(Palette.textPrimary)
                 Text(SearchModelText.pitch)
@@ -105,10 +105,10 @@ struct SearchByMeaningStepView: View {
                     .keyboardShortcut(.defaultAction)
                 RimuButton(title: "Not now", kind: .ghost, stretches: true) { onChoice(false) }
             }
-            .frame(width: 300)
+            .frame(width: Metrics.scaled(300))
             .padding(.top, 8)
             HStack(spacing: 6) {
-                IconView(.shield, size: 12, color: Palette.textTertiary)
+                IconView(.shield, size: Metrics.scaled(12), color: Palette.textTertiary)
                 Text(SearchModelText.note(total: modelSize))
                     .font(Typography.caption)
                     .tracking(Typography.captionTracking)
@@ -133,7 +133,7 @@ struct WelcomeView: View {
             RimuMark(size: 56)
             VStack(spacing: 8) {
                 Text("Welcome to Rimu")
-                    .font(.system(size: 26, weight: .bold))
+                    .font(.system(size: Typography.size(26), weight: .bold))
                     .tracking(-0.4)
                     .foregroundStyle(Palette.textPrimary)
                 Text("All your mail, kept on this Mac. Search is instant and works offline.")
@@ -146,10 +146,10 @@ struct WelcomeView: View {
                 RimuButton(title: "Sign in with Outlook", kind: .secondary, stretches: true) { model.choose(.outlook) }
                 RimuButton(title: "Other IMAP account…", kind: .ghost, stretches: true) { model.choose(.other) }
             }
-            .frame(width: 300)
+            .frame(width: Metrics.scaled(300))
             .padding(.top, 8)
             HStack(spacing: 6) {
-                IconView(.shield, size: 12, color: Palette.textTertiary)
+                IconView(.shield, size: Metrics.scaled(12), color: Palette.textTertiary)
                 Text("Passwords stay in your Keychain. Rimu collects nothing.")
                     .font(Typography.caption)
                     .tracking(Typography.captionTracking)
@@ -301,7 +301,7 @@ struct AccountFormView: View {
             TextField("", text: host, prompt: Text("imap.example.org"))
             Text("·").foregroundStyle(Palette.textTertiary)
             TextField("", text: port)
-                .frame(width: 40)
+                .frame(width: Metrics.scaled(40))
             Text("· \(security)").foregroundStyle(Palette.textTertiary)
         }
     }
@@ -318,7 +318,7 @@ struct OnboardingColumnHeader: View {
             .font(Typography.section)
             .tracking(Typography.sectionTracking)
             .foregroundStyle(Palette.textTertiary)
-            .frame(height: 14)
+            .frame(height: Metrics.scaled(14))
     }
 }
 
@@ -377,7 +377,7 @@ struct GoogleHostedNotice: View {
     /// Icon, text, then the button at the trailing edge.
     var body: some View {
         HStack(spacing: 8) {
-            IconView(.key, size: 14, color: Palette.textSecondary)
+            IconView(.key, size: Metrics.scaled(14), color: Palette.textSecondary)
             Text(GmailSetup.hostedNotice)
                 .font(Typography.callout)
                 .foregroundStyle(Palette.textSecondary)
@@ -399,7 +399,7 @@ struct MicrosoftHostNotice: View {
     /// Icon, then the text.
     var body: some View {
         HStack(spacing: 8) {
-            IconView(.info, size: 14, color: Palette.textSecondary)
+            IconView(.info, size: Metrics.scaled(14), color: Palette.textSecondary)
             Text(MicrosoftSetup.notice)
                 .font(Typography.callout)
                 .foregroundStyle(Palette.textSecondary)
@@ -414,7 +414,7 @@ struct MicrosoftHostNotice: View {
 }
 
 /// The Figma "Text field": a label (Regular 12/16, text/secondary) over a
-/// 32 pt input (radius 6, bg/surface, border/strong, padding 6/10), 6 apart.
+/// 32 pt input (radius 6, bg/surface, border/control, padding 6/10), 6 apart.
 struct OnboardingField<Content: View>: View {
     /// The label.
     let label: String
@@ -427,7 +427,7 @@ struct OnboardingField<Content: View>: View {
             Text(label)
                 .font(Typography.callout)
                 .foregroundStyle(Palette.textSecondary)
-                .frame(height: 16)
+                .frame(height: Metrics.scaled(16))
             content()
                 .textFieldStyle(.plain)
                 .lineLimit(1)
@@ -436,9 +436,9 @@ struct OnboardingField<Content: View>: View {
                 .foregroundStyle(Palette.textPrimary)
                 .padding(.vertical, 6)
                 .padding(.horizontal, 10)
-                .frame(height: 32)
+                .frame(height: Metrics.scaled(32))
                 .background(Palette.surface, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Palette.borderStrong, lineWidth: 1))
+                .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Palette.borderControl, lineWidth: 1))
                 .accessibilityLabel(label)
         }
     }
@@ -508,7 +508,7 @@ struct OnboardingChecks: View {
     /// - Returns: The line.
     private func line(_ icon: Icon, _ text: String, _ color: Color) -> some View {
         HStack(alignment: .top, spacing: 8) {
-            IconView(icon, size: 14, color: color)
+            IconView(icon, size: Metrics.scaled(14), color: color)
             Text(text)
                 .font(Typography.callout)
                 .foregroundStyle(color)

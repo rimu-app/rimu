@@ -67,10 +67,10 @@ struct MovePickerView: View {
     private var card: some View {
         VStack(spacing: 0) {
             HStack(spacing: 10) {
-                IconView(inputIcon)
+                IconView(inputIcon, size: Metrics.scaled(16))
                 TextField("", text: $picker.query, prompt: Text(picker.prompt).foregroundStyle(Palette.textTertiary))
                     .textFieldStyle(.plain)
-                    .font(.system(size: 17))
+                    .font(.system(size: Typography.size(17)))
                     .tracking(Typography.titleTracking)
                     .foregroundStyle(Palette.textPrimary)
                     .focused($queryFocused)
@@ -88,7 +88,7 @@ struct MovePickerView: View {
             destinations
             footer
         }
-        .frame(width: 560)
+        .frame(width: Metrics.scaled(560))
         .background(Palette.elevated, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Palette.borderSubtle, lineWidth: 1))
         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
@@ -128,7 +128,7 @@ struct MovePickerView: View {
                             .font(Typography.section)
                             .tracking(Typography.sectionTracking)
                             .foregroundStyle(Palette.textTertiary)
-                            .frame(height: 14)
+                            .frame(height: Metrics.scaled(14))
                     }
                     .padding(.top, 8)
                     .padding(.bottom, 4)
@@ -166,7 +166,7 @@ struct MovePickerView: View {
                 .padding(.horizontal, 8)
                 .padding(.bottom, 8)
             }
-            .frame(maxHeight: 320)
+            .frame(maxHeight: Metrics.scaled(320))
             .fixedSize(horizontal: false, vertical: true)
             .onChange(of: picker.highlighted) { _, index in
                 if list.indices.contains(index) {

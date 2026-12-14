@@ -41,7 +41,7 @@ extension ReadingAppearance {
 }
 
 /// Appearance preferences, kept in the preference store: the Mode, the
-/// message list options (snippets, day groups, sender avatars) and whether
+/// text size, the message list options (snippets, day groups, sender avatars) and whether
 /// light emails are darkened. All apply live.
 /// The colour theme itself is `ThemeLibrary`.
 @MainActor
@@ -51,6 +51,16 @@ public final class AppearanceSettings {
     public var mode: AppearanceMode {
         didSet { store.set(mode.rawValue, forKey: Keys.mode) }
     }
+    /// The text size of the app's own text (not email bodies).
+    public var textSize: TextSize {
+        didSet {
+            guard persistsTextSize else { return }
+            store.set(textSize.rawValue, forKey: Keys.textSize)
+        }
+    }
+    /// Whether `textSize` changes are written to the store (`false` in a
+    /// snapshot run that sets the size in memory).
+    @ObservationIgnored public var persistsTextSize: Bool = true
     /// Whether message rows show their snippet line.
     public var showsSnippets: Bool {
         didSet { store.set(showsSnippets, forKey: Keys.showsSnippets) }
@@ -81,6 +91,8 @@ public final class AppearanceSettings {
     enum Keys {
         /// The Mode's raw value (the key predates themes, when the Mode was called Theme).
         static let mode: String = "appearance.theme"
+        /// The text size's raw value.
+        static let textSize: String = "appearance.textSize"
         /// Whether snippets show.
         static let showsSnippets: String = "appearance.showsSnippets"
         /// Whether the list is grouped by day.
@@ -91,21 +103,23 @@ public final class AppearanceSettings {
         static let darkensLightEmails: String = "appearance.darkensLightEmails"
     }
 
-    /// Read the preferences (System, snippets on, grouped by day, sender
+    /// Read the preferences (System, Default text size, snippets on, grouped by day, sender
     /// avatars on, light emails darkened when unset).
     ///
     /// - Parameter store: Where they live.
     public init(store: PreferenceStore) {
         self.store = store
         self.mode = (store.object(forKey: Keys.mode) as? String).flatMap(AppearanceMode.init(rawValue:)) ?? .system
+        self.textSize = (store.object(forKey: Keys.textSize) as? String).flatMap(TextSize.init(rawValue:)) ?? .default
         self.showsSnippets = store.object(forKey: Keys.showsSnippets) as? Bool ?? true
         self.groupsByDay = store.object(forKey: Keys.groupsByDay) as? Bool ?? true
         self.showsSenderAvatars = store.object(forKey: Keys.showsSenderAvatars) as? Bool ?? true
         self.darkensLightEmails = store.object(forKey: Keys.darkensLightEmails) as? Bool ?? true
     }
 
-    /// Apply the Mode and a colour theme to the whole app: the theme becomes
-    /// the one every Palette colour resolves from, and the app's appearance
+    /// Apply the Mode, the text size and a colour theme to the whole app: the
+    /// theme becomes the one every Palette colour resolves from, the text
+    /// size the one every `Typography` font does, and the app's appearance
     /// follows the Mode (a single-set theme forces its set's appearance; see
     /// `ThemeResolution`).
     ///
@@ -115,6 +129,7 @@ public final class AppearanceSettings {
     ///     a snapshot run forces one).
     public func apply(theme: Theme, forcesAppearance: Bool = true) {
         ActiveTheme.shared.apply(theme)
+        TextScale.shared.apply(textSize)
         guard forcesAppearance else { return }
         let forced: ReadingAppearance? = ThemeResolution.forcedAppearance(mode: mode, theme: theme)
         NSApp?.appearance = forced.flatMap { NSAppearance(named: $0.appearanceName) }

@@ -5,6 +5,9 @@
 // Rimu Light 314:0, Rimu Dark 314:1;
 // 51 tokens per mode (bg/*, text/*, border/*, accent/*, highlight/match, status/*, account/*, traffic/*, aurora/*,
 // icon/facet, avatar/*-bg and -fg), plus toggle/knob-on since 2026-12-05.
+// border/control and accent/button were added to theme-tokens.json by hand on 2026-12-14 (contrast fixes, Figma
+// section "34 · Accessibility, visible fixes"), with the new values of that section: the collection must have them
+// (and those values) before the next dump replaces the file, or check the dump with contrast_fix.py audit.
 const cols = await figma.variables.getLocalVariableCollectionsAsync();
 const out = {};
 for (const c of cols) {

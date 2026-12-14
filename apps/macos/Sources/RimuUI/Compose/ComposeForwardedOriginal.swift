@@ -21,7 +21,7 @@ struct ComposeForwardedOriginal: View {
     @Environment(\.colorScheme) private var colorScheme: ColorScheme
 
     /// The card's height without the original: its padding, the caption row and the gap.
-    static let chromeHeight: CGFloat = 2 * BodyPaper.verticalPadding + 14 + 10
+    static var chromeHeight: CGFloat { 2 * BodyPaper.verticalPadding + Metrics.scaled(14) + 10 }
 
     /// The most height the card may take in a source pane: the editor
     /// keeps at least half of the space the two share.
@@ -34,7 +34,7 @@ struct ComposeForwardedOriginal: View {
         // Pane padding 20 above and 16 below, the 14 pt header and two 12 pt
         // gaps; the note is 14 high after another 12 pt gap.
         let note: CGFloat = withNote ? ComposeSignatureNote.height + 12 : 0
-        return max(0, (paneHeight - 20 - 14 - 12 - 12 - 16 - note) / 2)
+        return max(0, (paneHeight - 20 - Metrics.scaled(14) - 12 - 12 - 16 - note) / 2)
     }
 
     /// The card, once the original is rendered.
@@ -104,7 +104,7 @@ private struct ScrollingOriginal: View {
 /// same note in its actions row.
 struct ComposeSignatureNote: View {
     /// The note's height.
-    static let height: CGFloat = 14
+    static var height: CGFloat { Metrics.scaled(14) }
 
     /// The note.
     var body: some View {
