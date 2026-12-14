@@ -8,48 +8,67 @@ import RimuCore
 extension AppModel {
     /// The popover's button: leave the list the way the message offers.
     ///
-    /// - One-click: the core asks the list's server; then the link reads
-    ///   "Unsubscribe requested" and the bar says "Unsubscribe request sent".
-    /// - Email: the core queues the email like any message; the bar says
-    ///   "Unsubscribe email sent" with Undo while the undo-send delay runs.
-    /// - Web page: the page opens in the browser; nothing is marked.
-    ///
-    /// A request that fails marks nothing and shows "Unsubscribe failed: …".
+    /// - One-click: the popover stays open and its button reads
+    ///   "Unsubscribing…" while the core asks the list's server. Then the
+    ///   popover closes, the link reads "Unsubscribe requested" and the bar
+    ///   says "Unsubscribe request sent"; or, when the request failed, the
+    ///   popover says so and offers "Try Again", and nothing is marked.
+    /// - Email: the popover closes and the core queues the email like any
+    ///   message; the bar says "Unsubscribe email sent" with Undo while the
+    ///   undo-send delay runs. A failure shows "Unsubscribe failed: …".
+    /// - Web page: the popover closes and the page opens in the browser;
+    ///   nothing is marked.
     ///
     /// - Parameters:
     ///   - row: The message.
-    ///   - reader: The reader showing it, whose popover closes.
+    ///   - reader: The reader showing it, which holds the popover.
     public func unsubscribe(from row: MessageRow, in reader: ReaderModel) async {
-        reader.closeUnsubscribe()
         guard case .link(let offer)? = unsubscribe.state(for: row.id), !unsubscribe.sending.contains(row.id) else {
+            if !unsubscribe.sending.contains(row.id) {
+                reader.closeUnsubscribe()
+            }
             return
         }
         switch offer.method {
         case .oneClick:
-            await requestOneClick(row.id, sender: offer.sender)
+            await requestOneClick(row.id, sender: offer.sender, in: reader)
         case .email:
+            reader.closeUnsubscribe()
             await sendUnsubscribeEmail(row, sender: offer.sender)
         case .webPage(let url, _):
+            reader.closeUnsubscribe()
             if let page = URL(string: url), page.scheme?.lowercased() == "https" {
                 openURL(page)
             }
         }
     }
 
-    /// Send the one-click request and report it.
+    /// Send the one-click request and report it: in the popover while it
+    /// is still open for the message, else (it was closed meanwhile) a
+    /// failure goes to the notice bar.
     ///
     /// - Parameters:
     ///   - messageID: The message.
     ///   - sender: Its sender's address.
-    private func requestOneClick(_ messageID: UInt64, sender: String) async {
+    ///   - reader: The reader holding the popover.
+    private func requestOneClick(_ messageID: UInt64, sender: String, in reader: ReaderModel) async {
         let service: MailService = self.service
+        reader.unsubscribeFailed = false
         unsubscribe.sending.insert(messageID)
         defer { unsubscribe.sending.remove(messageID) }
         do {
             try await Background.run { try service.unsubscribeOneClick(messageId: messageID) }
         } catch {
-            notice = "\(UnsubscribeText.link) failed: \(ErrorText.describe(error))"
+            if reader.unsubscribePopover == messageID, case .oneClick(let host)? = unsubscribe.offers[messageID]?.method {
+                reader.unsubscribeFailed = true
+                Announcer.say(UnsubscribeText.failed(host: host))
+            } else {
+                notice = "\(UnsubscribeText.link) failed: \(ErrorText.describe(error))"
+            }
             return
+        }
+        if reader.unsubscribePopover == messageID {
+            reader.closeUnsubscribe()
         }
         unsubscribe.mark(sender, requested: true)
         undo.announce(UndoOffer(kind: .done, label: UnsubscribeText.requestSent))

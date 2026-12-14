@@ -51,6 +51,7 @@ struct MessageFromRow: View {
                     if let reader, let state = model.unsubscribe.state(for: row.id) {
                         UnsubscribeLink(
                             state: state, isOpen: reader.unsubscribePopover == row.id,
+                            phase: model.unsubscribe.popoverPhase(for: row.id, failed: reader.unsubscribeFailed),
                             onToggle: { reader.toggleUnsubscribe(for: row.id) },
                             onClose: { reader.closeUnsubscribe() },
                             onConfirm: {

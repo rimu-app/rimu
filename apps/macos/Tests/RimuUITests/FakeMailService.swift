@@ -281,6 +281,8 @@ final class FakeMailService: MailService, @unchecked Sendable {
     private var unsubscribeError: Error?
     /// The undo-send delays `unsubscribeEmail` was called with.
     private var unsubscribeEmailDelays: [UInt32] = []
+    /// A gate holding `unsubscribeOneClick` open, if set.
+    private var unsubscribeGate: DispatchSemaphore?
     /// Each message's invitation card.
     private var inviteCards: [UInt64: RimuUI.InviteCard] = [:]
     /// Each message's invitation file.
@@ -540,6 +542,20 @@ final class FakeMailService: MailService, @unchecked Sendable {
     /// - Parameter error: The error, or `nil` to succeed again.
     func failUnsubscribe(with error: Error?) {
         locked { unsubscribeError = error }
+    }
+
+    /// Hold the next `unsubscribeOneClick` open until `releaseUnsubscribe`.
+    func holdUnsubscribe() {
+        locked { unsubscribeGate = DispatchSemaphore(value: 0) }
+    }
+
+    /// Let a held `unsubscribeOneClick` finish.
+    func releaseUnsubscribe() {
+        let gate: DispatchSemaphore? = locked {
+            defer { unsubscribeGate = nil }
+            return unsubscribeGate
+        }
+        gate?.signal()
     }
 
     /// The senders an unsubscribe request was sent to, A to Z.
@@ -1873,9 +1889,12 @@ final class FakeMailService: MailService, @unchecked Sendable {
         record("unsubscribeOffer") { unsubscribeOffers[messageId] }
     }
 
-    /// See `MailService.unsubscribeOneClick(messageId:)`: remembers the
-    /// offer's sender, or throws `unsubscribeError`.
+    /// See `MailService.unsubscribeOneClick(messageId:)`: waits while held
+    /// (`holdUnsubscribe`), then remembers the offer's sender, or throws
+    /// `unsubscribeError`.
     func unsubscribeOneClick(messageId: UInt64) throws {
+        let gate: DispatchSemaphore? = locked { unsubscribeGate }
+        gate?.wait()
         try recordThrowing("unsubscribeOneClick") {
             if let unsubscribeError {
                 throw unsubscribeError

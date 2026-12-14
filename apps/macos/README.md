@@ -834,8 +834,12 @@ or a click outside closes it. The list is left the first way it offers:
 - One-click (the list declares it and gives an https address): "Rimu will
   ask <host> to stop sending this list to <your address>.", button
   "Unsubscribe". The core sends the request RFC 8058 describes to that
-  address and nothing else; the bar then reads "Unsubscribe request sent",
-  with no Undo.
+  address and nothing else. While it waits for the answer (up to 5
+  seconds) the popover stays open and its button reads "Unsubscribing…",
+  greyed out. Then the popover closes and the bar reads "Unsubscribe
+  request sent", with no Undo. If the request fails, the popover stays
+  and says "Couldn’t reach <host>. You are still subscribed." in red, with
+  the button "Try Again"; the sentence is the same whatever went wrong.
 - Email: "Rimu will send an unsubscribe email to <address> from <your
   address>.", button "Send Email". The email goes through the Outbox like
   any message, from the account that holds the message, and is kept in
@@ -847,11 +851,21 @@ or a click outside closes it. The list is left the first way it offers:
 After a request the link is replaced by "Unsubscribe requested", for every
 message from that sender's address, on every account; "requested" means
 the request was sent, not that the list confirmed it. A request that fails
-marks nothing and shows "Unsubscribe failed: …". Addresses that are not
+marks nothing: a one-click request says so in its popover, and the bar
+shows "Unsubscribe failed: …" for the email, or for a one-click request
+whose popover was closed before the answer came. Addresses that are not
 https are ignored.
 
+The popover's button (`PopoverButton`) darkens under the pointer (bg/hover)
+and once more while held down (bg/selected). The sender row's click, which
+collapses an expanded message, is attached with `onRowTap` and not with a
+content shape on the row: the shape kept every click inside the row's
+rectangle, so the popover hanging below the row got none and its button
+did nothing (`RowTapTests`).
+
 For snapshots, `RIMU_SNAPSHOT_UNSUBSCRIBE=link` (or `one-click`, `email`,
-`page`, `requested`, `request-sent`, `email-sent`) shows a state on the
+`page`, `hover`, `pressed`, `sending`, `failed`, `requested`,
+`request-sent`, `email-sent`) shows a state on the
 open message without sending anything (`UnsubscribeSnapshotSample`).
 
 ### Calendar invites

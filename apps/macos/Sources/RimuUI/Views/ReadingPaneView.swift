@@ -575,8 +575,10 @@ struct ExpandedMessageView: View {
             MessageFromRow(
                 model: model, reader: reader, row: message.message, details: message.details,
                 showsOriginal: showsOriginal, isSimplified: isSimplified)
-                .contentShape(Rectangle())
-                .onTapGesture {
+                // Not a content shape on the row: that would keep every click inside
+                // the row's rectangle, and the "Unsubscribe" popover hanging below
+                // it would get none.
+                .onRowTap {
                     onCollapse?()
                 }
                 // Above the note and the body, which its "Unsubscribe" popover hangs over.

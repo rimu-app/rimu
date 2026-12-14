@@ -16,6 +16,20 @@ public enum UnsubscribeText {
     /// The bar after the unsubscribe email was queued (Undo while it waits).
     public static let emailSent: String = "Unsubscribe email sent"
 
+    /// The one-click button while the request runs (it does nothing then).
+    public static let sending: String = "Unsubscribing…"
+    /// The one-click button after a request that failed.
+    public static let tryAgain: String = "Try Again"
+
+    /// The popover's sentence after a one-click request that failed, in
+    /// place of the offer's sentence.
+    ///
+    /// - Parameter host: The host that was asked.
+    /// - Returns: That nothing changed.
+    public static func failed(host: String) -> String {
+        "Couldn’t reach \(host). You are still subscribed."
+    }
+
     /// The popover's sentence for an offer.
     ///
     /// - Parameter offer: The offer.

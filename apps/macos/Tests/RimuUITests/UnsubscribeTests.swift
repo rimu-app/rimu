@@ -154,6 +154,141 @@ final class UnsubscribeTests: XCTestCase {
         XCTAssertTrue(model.unsubscribe.sending.isEmpty)
     }
 
+    /// While the one-click request runs the popover stays open and shows it; a second press does nothing.
+    func testThePopoverStaysOpenWhileTheRequestRuns() async {
+        let service: FakeMailService = makeService()
+        service.setUnsubscribeOffer(offer(.oneClick(host: "northside.example")), for: 1)
+        let model: AppModel = await makeModel(service)
+        await model.unsubscribe.loadOffer(for: 1)
+        await model.open(1)
+        model.reader.toggleUnsubscribe(for: 1)
+        XCTAssertEqual(model.unsubscribe.popoverPhase(for: 1, failed: model.reader.unsubscribeFailed), .confirm)
+
+        service.holdUnsubscribe()
+        let row: MessageRow = FakeMailService.row(id: 1, read: true)
+        let request: Task<Void, Never> = Task { await model.unsubscribe(from: row, in: model.reader) }
+        for _ in 0..<200 where !model.unsubscribe.sending.contains(1) {
+            await Task.yield()
+        }
+
+        XCTAssertEqual(model.reader.unsubscribePopover, 1, "still open")
+        XCTAssertEqual(model.unsubscribe.popoverPhase(for: 1, failed: model.reader.unsubscribeFailed), .sending)
+        XCTAssertNil(model.undo.offer)
+        await model.unsubscribe(from: row, in: model.reader)
+        XCTAssertEqual(model.reader.unsubscribePopover, 1, "a press while sending changes nothing")
+
+        service.releaseUnsubscribe()
+        await request.value
+        XCTAssertNil(model.reader.unsubscribePopover, "closed once the list answered")
+        XCTAssertEqual(model.unsubscribe.state(for: 1), .requested)
+        XCTAssertEqual(model.undo.offer?.label, "Unsubscribe request sent")
+        XCTAssertEqual(service.calls.filter { $0 == "unsubscribeOneClick" }.count, 1)
+    }
+
+    /// A request that fails while the popover is open is reported there, with "Try Again"; trying again can succeed.
+    func testAFailureIsShownInThePopoverAndCanBeTriedAgain() async {
+        let service: FakeMailService = makeService()
+        service.setUnsubscribeOffer(offer(.oneClick(host: "northside.example")), for: 1)
+        service.failUnsubscribe(with: RimuError.Network(message: "request failed"))
+        let model: AppModel = await makeModel(service)
+        await model.unsubscribe.loadOffer(for: 1)
+        await model.open(1)
+        model.reader.toggleUnsubscribe(for: 1)
+        let row: MessageRow = FakeMailService.row(id: 1, read: true)
+
+        await model.unsubscribe(from: row, in: model.reader)
+
+        XCTAssertEqual(model.reader.unsubscribePopover, 1, "still open")
+        XCTAssertTrue(model.reader.unsubscribeFailed)
+        XCTAssertEqual(model.unsubscribe.popoverPhase(for: 1, failed: model.reader.unsubscribeFailed), .failed)
+        XCTAssertNil(model.notice, "said in the popover, not in the bar")
+        XCTAssertNil(model.undo.offer)
+        XCTAssertEqual(model.unsubscribe.state(for: 1), .link(offer(.oneClick(host: "northside.example"))))
+        XCTAssertEqual(service.unsubscribeRequestedList, [])
+
+        service.failUnsubscribe(with: nil)
+        await model.unsubscribe(from: row, in: model.reader)
+
+        XCTAssertNil(model.reader.unsubscribePopover)
+        XCTAssertFalse(model.reader.unsubscribeFailed)
+        XCTAssertEqual(model.unsubscribe.state(for: 1), .requested)
+        XCTAssertEqual(model.undo.offer?.label, "Unsubscribe request sent")
+    }
+
+    /// A failure belongs to the popover it happened in: closing it, or opening another popover, forgets it.
+    func testClosingThePopoverForgetsTheFailure() async {
+        let service: FakeMailService = makeService()
+        service.setUnsubscribeOffer(offer(.oneClick(host: "northside.example")), for: 1)
+        service.failUnsubscribe(with: RimuError.Network(message: "request failed"))
+        let model: AppModel = await makeModel(service)
+        await model.unsubscribe.loadOffer(for: 1)
+        await model.open(1)
+        let row: MessageRow = FakeMailService.row(id: 1, read: true)
+
+        model.reader.toggleUnsubscribe(for: 1)
+        await model.unsubscribe(from: row, in: model.reader)
+        XCTAssertTrue(model.reader.unsubscribeFailed)
+        model.reader.closeUnsubscribe()
+        XCTAssertFalse(model.reader.unsubscribeFailed)
+        model.reader.toggleUnsubscribe(for: 1)
+        XCTAssertEqual(model.unsubscribe.popoverPhase(for: 1, failed: model.reader.unsubscribeFailed), .confirm)
+
+        await model.unsubscribe(from: row, in: model.reader)
+        XCTAssertTrue(model.reader.unsubscribeFailed)
+        model.reader.toggleWhy(for: 1)
+        XCTAssertFalse(model.reader.unsubscribeFailed)
+    }
+
+    /// A request whose popover was closed before it failed is reported in the bar.
+    func testAFailureAfterThePopoverClosedGoesToTheBar() async {
+        let service: FakeMailService = makeService()
+        service.setUnsubscribeOffer(offer(.oneClick(host: "northside.example")), for: 1)
+        service.failUnsubscribe(with: RimuError.Network(message: "request failed"))
+        let model: AppModel = await makeModel(service)
+        await model.unsubscribe.loadOffer(for: 1)
+        await model.open(1)
+        model.reader.toggleUnsubscribe(for: 1)
+        service.holdUnsubscribe()
+        let row: MessageRow = FakeMailService.row(id: 1, read: true)
+        let request: Task<Void, Never> = Task { await model.unsubscribe(from: row, in: model.reader) }
+        for _ in 0..<200 where !model.unsubscribe.sending.contains(1) {
+            await Task.yield()
+        }
+
+        model.reader.closeUnsubscribe()
+        service.releaseUnsubscribe()
+        await request.value
+
+        XCTAssertNil(model.reader.unsubscribePopover)
+        XCTAssertFalse(model.reader.unsubscribeFailed)
+        XCTAssertTrue(model.notice?.hasPrefix("Unsubscribe failed:") ?? false)
+    }
+
+    /// The wording of the popover while sending and after a failure, as drawn.
+    func testSendingAndFailureWording() {
+        XCTAssertEqual(UnsubscribeText.sending, "Unsubscribing…")
+        XCTAssertEqual(UnsubscribeText.tryAgain, "Try Again")
+        XCTAssertEqual(
+            UnsubscribeText.failed(host: "northside.example"), "Couldn’t reach northside.example. You are still subscribed.")
+    }
+
+    /// The popover button's look: busy before pressed before hovered, with the fills as drawn.
+    func testThePopoverButtonLooks() {
+        typealias Style = PopoverButtonStyle
+        XCTAssertEqual(Style.look(isBusy: false, hovering: false, pressed: false), .resting)
+        XCTAssertEqual(Style.look(isBusy: false, hovering: true, pressed: false), .hovered)
+        XCTAssertEqual(Style.look(isBusy: false, hovering: true, pressed: true), .pressed)
+        XCTAssertEqual(Style.look(isBusy: true, hovering: true, pressed: true), .busy)
+        XCTAssertEqual(Style.fill(for: .resting), Palette.surface)
+        XCTAssertEqual(Style.fill(for: .hovered), Palette.hover)
+        XCTAssertEqual(Style.fill(for: .pressed), Palette.selected)
+        XCTAssertEqual(Style.fill(for: .busy), Palette.inset)
+        XCTAssertEqual(Style.text(for: .busy), Palette.textTertiary)
+        for look in [Style.Look.resting, .hovered, .pressed] {
+            XCTAssertEqual(Style.text(for: look), Palette.textPrimary)
+        }
+    }
+
     // MARK: Email
 
     /// "Send Email" queues the email with the undo-send delay; Undo cancels it and brings the link back.

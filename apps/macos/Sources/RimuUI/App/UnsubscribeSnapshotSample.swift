@@ -7,6 +7,10 @@ import RimuCore
 ///
 /// - `link`: the link in the sender row;
 /// - `one-click`, `email`, `page`: the link with its popover open for that way;
+/// - `hover`, `pressed`: the one-click popover with its button drawn as
+///   under the pointer or held down;
+/// - `sending`, `failed`: the one-click popover while its request runs
+///   and after one that failed;
 /// - `requested`: "Unsubscribe requested" in place of the link;
 /// - `request-sent`, `email-sent`: that, with the bar of a one-click
 ///   request or of the queued email (use `RIMU_SNAPSHOT_SETTLE=1`; the
@@ -43,6 +47,18 @@ enum UnsubscribeSnapshotSample {
         switch name {
         case "one-click", "email", "page":
             model.reader.toggleUnsubscribe(for: messageID)
+        case "hover":
+            model.reader.toggleUnsubscribe(for: messageID)
+            PopoverButtonStyle.snapshotLook = .hovered
+        case "pressed":
+            model.reader.toggleUnsubscribe(for: messageID)
+            PopoverButtonStyle.snapshotLook = .pressed
+        case "sending":
+            model.reader.toggleUnsubscribe(for: messageID)
+            model.unsubscribe.sending.insert(messageID)
+        case "failed":
+            model.reader.toggleUnsubscribe(for: messageID)
+            model.reader.unsubscribeFailed = true
         case "requested":
             model.unsubscribe.requestedSenders.insert(sender)
         case "request-sent":

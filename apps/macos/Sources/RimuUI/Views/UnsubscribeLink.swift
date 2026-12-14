@@ -12,6 +12,8 @@ struct UnsubscribeLink: View {
     let state: UnsubscribeModel.LinkState
     /// Whether the confirmation popover is open.
     let isOpen: Bool
+    /// What the open popover shows.
+    var phase: UnsubscribeModel.PopoverPhase = .confirm
     /// Opens or closes the popover.
     let onToggle: @MainActor () -> Void
     /// Closes the popover.
@@ -62,7 +64,7 @@ struct UnsubscribeLink: View {
         .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) { linkFrame = $0 }
         .overlay(alignment: .topLeading) {
             if isOpen {
-                UnsubscribePopover(offer: offer, anchor: linkFrame, onClose: onClose, onConfirm: onConfirm)
+                UnsubscribePopover(offer: offer, phase: phase, anchor: linkFrame, onClose: onClose, onConfirm: onConfirm)
                     .fixedSize()
                     .offset(y: linkFrame.height + 4)
             }
@@ -74,11 +76,16 @@ struct UnsubscribeLink: View {
 /// The confirmation popover (Figma 489:58964): the note popover card with
 /// the heading "UNSUBSCRIBE", one wrapping sentence saying what will happen
 /// (Body, text/primary, 13/18; padding 2/10/8/10) and one button
-/// ("Unsubscribe", "Send Email" or "Open Page"; padding 4/10/8/10). Esc or
-/// a click outside it (and outside the link) closes it.
+/// ("Unsubscribe", "Send Email" or "Open Page"; padding 4/10/8/10). While a
+/// one-click request runs the button reads "Unsubscribing…" and is greyed
+/// out; after one that failed the sentence says so in status/danger and the
+/// button reads "Try Again" ("After pressing" on the variants board). Esc
+/// or a click outside it (and outside the link) closes it.
 struct UnsubscribePopover: View {
     /// What the message offers.
     let offer: UnsubscribeOffer
+    /// What the popover shows.
+    var phase: UnsubscribeModel.PopoverPhase = .confirm
     /// The link's frame (global), where a click is not "outside".
     let anchor: CGRect
     /// Closes the popover.
@@ -86,14 +93,46 @@ struct UnsubscribePopover: View {
     /// The button was pressed.
     let onConfirm: @MainActor () -> Void
 
+    /// The sentence: what will happen, or that the request failed.
+    private var sentence: String {
+        switch (phase, offer.method) {
+        case (.failed, .oneClick(let host)):
+            return UnsubscribeText.failed(host: host)
+        case (.confirm, _), (.sending, _), (.failed, .email), (.failed, .webPage):
+            return UnsubscribeText.sentence(for: offer)
+        }
+    }
+
+    /// Whether the sentence reports a failure (status/danger).
+    private var sentenceIsFailure: Bool {
+        switch (phase, offer.method) {
+        case (.failed, .oneClick):
+            return true
+        case (.confirm, _), (.sending, _), (.failed, .email), (.failed, .webPage):
+            return false
+        }
+    }
+
+    /// The button's title for the phase.
+    private var buttonTitle: String {
+        switch phase {
+        case .confirm:
+            return UnsubscribeText.button(for: offer)
+        case .sending:
+            return UnsubscribeText.sending
+        case .failed:
+            return sentenceIsFailure ? UnsubscribeText.tryAgain : UnsubscribeText.button(for: offer)
+        }
+    }
+
     /// The popover card.
     var body: some View {
         NotePopoverCard(anchor: anchor, label: UnsubscribeText.heading, onClose: onClose) {
             NotePopoverHeading(title: UnsubscribeText.heading)
             // Body is 13/18 in the design: 2 between lines and 1 above and below the 16 pt line.
-            Text(UnsubscribeText.sentence(for: offer))
+            Text(sentence)
                 .font(Typography.body)
-                .foregroundStyle(Palette.textPrimary)
+                .foregroundStyle(sentenceIsFailure ? Palette.danger : Palette.textPrimary)
                 .lineSpacing(2)
                 // The sender line it hangs from is one line; the sentence wraps.
                 .lineLimit(nil)
@@ -104,7 +143,7 @@ struct UnsubscribePopover: View {
                 .padding(.trailing, 10)
                 .padding(.bottom, 8)
                 .padding(.leading, 10)
-            SettingsButton(title: UnsubscribeText.button(for: offer), action: onConfirm)
+            PopoverButton(title: buttonTitle, isBusy: phase == .sending, action: onConfirm)
                 .padding(.top, 4)
                 .padding(.trailing, 10)
                 .padding(.bottom, 8)

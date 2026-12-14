@@ -61,6 +61,8 @@ struct NotePopoverCard<Content: View>: View {
         .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Palette.borderSubtle, lineWidth: 1))
         .compositingGroup()
         .popoverShadow()
+        // A click on the card is not a click on the row it hangs from.
+        .swallowsRowTap()
         .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) { frame in
             clicks.insideFrames = [frame, anchor]
         }

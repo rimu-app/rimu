@@ -148,7 +148,18 @@ public final class ReaderModel {
     /// The message whose "Unsubscribe" confirmation popover is open (the
     /// sender row's link), if any; one at a time, never with another
     /// popover (see `ReaderModel+Unsubscribe`).
-    public internal(set) var unsubscribePopover: UInt64?
+    public internal(set) var unsubscribePopover: UInt64? {
+        didSet {
+            // A failure belongs to the popover it happened in.
+            if unsubscribePopover != oldValue {
+                unsubscribeFailed = false
+            }
+        }
+    }
+    /// Whether the open "Unsubscribe" popover's one-click request failed:
+    /// the popover then says so and offers "Try Again". Cleared whenever
+    /// the popover closes or another opens.
+    public internal(set) var unsubscribeFailed: Bool = false
     /// The message whose translation menu is open (the chevron of the
     /// translation part of its note), if any; one at a time, never with
     /// another popover (see `ReaderModel+TranslationMenu`).

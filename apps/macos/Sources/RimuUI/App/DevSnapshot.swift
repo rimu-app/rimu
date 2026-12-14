@@ -64,7 +64,7 @@ import WebKit
 /// `send-later-pick`, `outbox`) shows a state of "Snooze" or "Send Later"
 /// without snoozing, scheduling or sending (see `LaterSnapshotSample`).
 /// `RIMU_SNAPSHOT_UNSUBSCRIBE=link` (or `one-click`, `email`, `page`,
-/// `requested`, `request-sent`, `email-sent`) gives the open message an
+/// `hover`, `pressed`, `sending`, `failed`, `requested`, `request-sent`, `email-sent`) gives the open message an
 /// "Unsubscribe" offer in memory and shows that state; nothing is sent
 /// (see `UnsubscribeSnapshotSample`).
 /// `RIMU_SNAPSHOT_INVITE=request` (or `repeating`, `allday`, `answered`,

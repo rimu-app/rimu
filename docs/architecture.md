@@ -988,6 +988,22 @@ provider's `Authentication-Results` verdict about the sender instead
 message comes from the `From` domain but not which header fields the
 signature covered.
 
+In the app the one-click request is reported in the popover it was
+started from: `UnsubscribeModel.sending` holds the message while the core
+is asked and `ReaderModel.unsubscribeFailed` says the open popover's
+request failed (it is cleared whenever the popover closes or another
+opens), and `UnsubscribeModel.popoverPhase` turns the two into what the
+popover shows. A failure whose popover is gone goes to the notice bar.
+The app does not tell a refused link, an unreachable host and a status
+outside `2xx` apart: the popover has one sentence for all three.
+
+The popover hangs below the sender row and outside its rectangle. SwiftUI
+does not give a click to anything outside the content shape of an
+ancestor, so the row's own click (collapse) must not put a content shape
+on the row: `RowTap` puts the gesture on the row's content and covers the
+gaps with a clear layer behind the row, and a popover card takes its own
+clicks (`swallowsRowTap`) because it is still a descendant of the row.
+
 ### Snooze
 
 Snoozing takes a conversation out of the Inbox until a time the user
