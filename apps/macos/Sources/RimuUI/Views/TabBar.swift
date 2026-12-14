@@ -11,6 +11,8 @@ import SwiftUI
 struct TabBar: View {
     /// The main window model.
     let model: AppModel
+    /// Whether the system asks for less motion.
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion: Bool
 
     /// The tabs and the menu button above the border.
     var body: some View {
@@ -71,7 +73,7 @@ struct TabBar: View {
             .scrollIndicators(.never)
             .scrollDisabled(!layout.scrolls)
             .onChange(of: model.tabs.active?.id, initial: true) { _, id in
-                withAnimation(.easeOut(duration: 0.15)) {
+                withAnimation(Motion.animation(.easeOut(duration: 0.15), reduce: reduceMotion)) {
                     proxy.scrollTo(id ?? TabBar.mailboxID)
                 }
             }
@@ -100,6 +102,7 @@ struct TabBar: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel("All tabs")
+        .menuOpenerAccessibility(isOpen: model.tabs.isMenuOpen)
     }
 
     /// The scroll id of the mailbox tab.
@@ -153,7 +156,8 @@ struct TabBarItem: View {
                 Button(action: onClose) {
                     IconView(.x, size: 12, color: Palette.textTertiary)
                         .frame(width: 12, height: 12)
-                        .contentShape(Rectangle())
+                        // A 24 pt target; the layout frame stays 12 pt.
+                        .contentShape(Rectangle().inset(by: -6))
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Close \(title)")
@@ -173,8 +177,29 @@ struct TabBarItem: View {
         .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
         .onTapGesture(perform: onSelect)
         .onHover { hovering = $0 }
-        .accessibilityElement(children: .contain)
+        // One element: the close button shows only on hover, so it is an action.
+        .accessibilityElement(children: .ignore)
         .accessibilityLabel(title)
         .accessibilityAddTraits(isActive ? [.isSelected, .isButton] : [.isButton])
+        .accessibilityAction(.default, onSelect)
+        .modifier(CloseTabAction(onClose: onClose))
+    }
+}
+
+/// Adds the "Close Tab" accessibility action to a tab that can be closed.
+private struct CloseTabAction: ViewModifier {
+    /// Closes the tab; `nil` for the mailbox tab, which gets no action.
+    let onClose: (() -> Void)?
+
+    /// The tab with its action.
+    ///
+    /// - Parameter content: The tab.
+    /// - Returns: The tab, with "Close Tab" when it can be closed.
+    func body(content: Content) -> some View {
+        if let onClose {
+            content.accessibilityAction(named: "Close Tab", onClose)
+        } else {
+            content
+        }
     }
 }

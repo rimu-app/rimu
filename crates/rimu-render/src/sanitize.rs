@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex};
 
 use ammonia::Builder;
 
+use crate::aria::{filter_aria, ARIA_ATTRS};
 use crate::document::{csp_for, wrap_document, BodyText};
 use crate::images::strip_trackers;
 use crate::matches::{mark_body, MatchFinder};
@@ -260,6 +261,8 @@ fn build_sanitizer(remote: Arc<AtomicBool>, cids: CidImages) -> Builder<'static>
     b.rm_clean_content_tags(["style"]);
     b.add_clean_content_tags(["title"]);
     b.add_generic_attributes(GENERIC_ATTRS.iter().copied());
+    // `role` and four `aria-*` names, each value-checked by `filter_aria`.
+    b.add_generic_attributes(ARIA_ATTRS.iter().copied());
     for (tag, attrs) in TABLE_ATTRS {
         b.add_tag_attributes(*tag, attrs.iter().copied());
     }
@@ -273,7 +276,8 @@ fn build_sanitizer(remote: Arc<AtomicBool>, cids: CidImages) -> Builder<'static>
 /// Records remote references that are dropped here (`srcset`, `poster`,
 /// protocol-relative sources) in `remote`, rewrites `cid:` sources as `cids`
 /// says and enforces URL schemes for the attributes ammonia does not scheme-check
-/// itself. Kept `style` and `background` values are checked later, by
+/// itself, and value-checks `role` and the kept `aria-*` attributes (see
+/// [`crate::aria`]). Kept `style` and `background` values are checked later, by
 /// `strip_trackers`, once known trackers are out of them.
 /// Returns the (possibly rewritten) value, or `None` to drop the attribute.
 fn filter_attribute<'a>(
@@ -316,6 +320,7 @@ fn filter_attribute<'a>(
             None | Some("http") | Some("https") | Some("mailto") => Some(Cow::Borrowed(value)),
             Some(_) => None,
         },
+        "role" | "aria-hidden" | "aria-label" | "aria-level" => filter_aria(element, attribute, value),
         _ => Some(Cow::Borrowed(value)),
     }
 }

@@ -20,6 +20,7 @@ struct SendLaterButton: View {
             openedAt = openedAt == nil ? Date() : nil
         }
         .disabled(model.phase != .editing)
+        .menuOpenerAccessibility(isOpen: openedAt != nil)
         .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) { frame = $0 }
         .overlay(alignment: .bottomTrailing) {
             if let openedAt {

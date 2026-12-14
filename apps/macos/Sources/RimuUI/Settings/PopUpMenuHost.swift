@@ -56,6 +56,7 @@ struct PopUpMenuHost: ViewModifier {
                 .onTapGesture { model.settings.closeGeneralMenu() }
             PopUpMenu(
                 rows: rows, highlighted: state.highlighted, maxVisibleRows: placement.maxVisibleRows, peek: placement.peek,
+                accessibilityName: state.menu.accessibilityName,
                 onHover: { model.settings.highlightGeneralMenuRow($0) },
                 onChoose: { model.chooseGeneralMenuRow($0) }
             )

@@ -139,6 +139,7 @@ struct SortChip: View {
         .onHover { isHovered = $0 }
         .anchorPreference(key: SortChipAnchorKey.self, value: .bounds) { $0 }
         .accessibilityLabel("Sort: \(model.searchSort.title)")
+        .menuOpenerAccessibility(isOpen: model.sortMenu != nil)
     }
 
     /// The chip's background.

@@ -585,6 +585,7 @@ struct ExpandedMessageView: View {
                     await model.unsubscribe.loadOffer(for: message.message.id)
                 }
                 .help(onCollapse != nil && reader.state.messages.count > 1 ? "Click to collapse" : "")
+                .modifier(CollapseMessageAction(onCollapse: reader.state.messages.count > 1 ? onCollapse : nil))
             switch message.body {
             case .notLoaded, .loading:
                 DelayedSpinner()
@@ -658,6 +659,25 @@ struct ExpandedMessageView: View {
             if needsOtherLayout {
                 await reader.renderAgain(message.id)
             }
+        }
+    }
+}
+
+/// Adds the "Collapse" accessibility action to the header of an expanded
+/// message that can be collapsed (the header's click does it for the mouse).
+private struct CollapseMessageAction: ViewModifier {
+    /// Collapses the message; `nil` where it cannot collapse (no action then).
+    let onCollapse: (() -> Void)?
+
+    /// The header with its action.
+    ///
+    /// - Parameter content: The header.
+    /// - Returns: The header, with "Collapse" when the message can collapse.
+    func body(content: Content) -> some View {
+        if let onCollapse {
+            content.accessibilityAction(named: "Collapse", onCollapse)
+        } else {
+            content
         }
     }
 }

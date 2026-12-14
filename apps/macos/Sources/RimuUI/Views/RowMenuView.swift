@@ -61,8 +61,19 @@ struct RowMenuView: View {
         // One layer, so the shadow falls around the card only.
         .compositingGroup()
         .popoverShadow()
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("Menu")
+        .menuAccessibility(label: "Menu")
+    }
+
+    /// The line VoiceOver focus moves to when the menu opens: the
+    /// highlighted one, else the first item.
+    private var openingFocus: Int? {
+        menu.highlighted
+            ?? menu.entries.firstIndex { entry in
+                switch entry {
+                case .item: return true
+                case .separator: return false
+                }
+            }
     }
 
     /// One item.
@@ -73,7 +84,8 @@ struct RowMenuView: View {
     ///   - index: Its line in the menu.
     /// - Returns: The row.
     private func row(_ item: RowMenuItem, enabled: Bool, index: Int) -> some View {
-        Button {
+        let key: String? = item.key(in: model.keymap.preset)
+        return Button {
             Task { await model.chooseRowMenu(item) }
         } label: {
             HStack(spacing: 6) {
@@ -82,7 +94,7 @@ struct RowMenuView: View {
                     .foregroundStyle(Palette.textPrimary)
                     .lineLimit(1)
                     .frame(maxWidth: .infinity, minHeight: 18, alignment: .leading)
-                if let key = item.key(in: model.keymap.preset) {
+                if let key {
                     Keycap(text: key)
                 }
             }
@@ -101,7 +113,9 @@ struct RowMenuView: View {
                 model.highlightRowMenu(index)
             }
         }
-        .accessibilityLabel(item.title)
+        .menuItemAccessibility(
+            title: item.title, trailing: key.map(MenuAccessibility.spokenKey), selected: menu.highlighted == index,
+            focusOnOpen: index == openingFocus)
     }
 
     /// Handle a menu key.

@@ -26,7 +26,8 @@ struct TranslationPane: View {
             GeneralRow(title: "Translate to") {
                 PopUpButton(
                     title: TranslationLanguage.name(of: translation.settings.targetLanguage), dotIndex: nil,
-                    isOpen: model.settings.generalMenu?.menu == .translateTo
+                    isOpen: model.settings.generalMenu?.menu == .translateTo,
+                    accessibilityName: GeneralMenu.translateTo.accessibilityName
                 ) { model.toggleGeneralMenu(.translateTo) }
             }
             .popUpMenuAnchor(.translateTo)

@@ -21,6 +21,8 @@ struct UndoBar: View {
     let model: AppModel
     /// Which window shows the bar.
     var place: Place = .mainWindow
+    /// Whether the system asks for less motion.
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion: Bool
 
     /// The undo offer if there is one for this window, else the notice (main window only).
     var body: some View {
@@ -38,16 +40,19 @@ struct UndoBar: View {
                         model.dismissNotice()
                     } label: {
                         IconView(.x, size: 12, color: Palette.textTertiary)
+                            // A 24 pt target; the layout frame stays 12 pt.
+                            .contentShape(Rectangle().inset(by: -6))
                     }
                     .buttonStyle(.plain)
                     .foregroundStyle(Palette.textTertiary)
                     .help("Dismiss")
+                    .accessibilityLabel("Dismiss")
                 }
             }
         }
-        .animation(.easeOut(duration: 0.15), value: model.undo.offer)
-        .animation(.easeOut(duration: 0.15), value: model.errorToast)
-        .animation(.easeOut(duration: 0.15), value: model.notice)
+        .animation(Motion.animation(.easeOut(duration: 0.15), reduce: reduceMotion), value: model.undo.offer)
+        .animation(Motion.animation(.easeOut(duration: 0.15), reduce: reduceMotion), value: model.errorToast)
+        .animation(Motion.animation(.easeOut(duration: 0.15), reduce: reduceMotion), value: model.notice)
     }
 
     /// Whether an offer shows in this window.
@@ -113,7 +118,7 @@ struct UndoBar: View {
         .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Palette.borderSubtle, lineWidth: 1))
         .popoverShadow()
         .padding(.bottom, Self.toastBottom)
-        .transition(.move(edge: .bottom).combined(with: .opacity))
+        .transition(Motion.transition(.move(edge: .bottom).combined(with: .opacity), reduce: reduceMotion))
     }
 
     /// The toasts' distance from the window's bottom edge (bottom centre).
@@ -150,7 +155,7 @@ struct UndoBar: View {
         .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Palette.borderSubtle, lineWidth: 1))
         .popoverShadow()
         .padding(.bottom, Self.toastBottom)
-        .transition(.move(edge: .bottom).combined(with: .opacity))
+        .transition(Motion.transition(.move(edge: .bottom).combined(with: .opacity), reduce: reduceMotion))
     }
 
     /// The bar's shape around some content.
@@ -166,6 +171,6 @@ struct UndoBar: View {
             .overlay(Capsule().stroke(Palette.borderSubtle, lineWidth: 0.5))
             .shadow(color: .black.opacity(0.12), radius: 10, y: 4)
             .padding(.bottom, 16)
-            .transition(.move(edge: .bottom).combined(with: .opacity))
+            .transition(Motion.transition(.move(edge: .bottom).combined(with: .opacity), reduce: reduceMotion))
     }
 }

@@ -102,6 +102,35 @@ public final class OutboxModel {
         summaries.merge(read) { _, new in new }
     }
 
+    /// What to say for assistive technology when the Outbox is read again:
+    /// one line for each message that has just failed (it was not failed,
+    /// or not there, before).
+    ///
+    /// - Parameters:
+    ///   - old: The entries before.
+    ///   - new: The entries now.
+    /// - Returns: The lines, in the order of `new`.
+    static func failureAnnouncements(old: [OutboxEntry], new: [OutboxEntry]) -> [String] {
+        let failedBefore: Set<Int64> = Set(old.filter(Self.isFailed).map(\.id))
+        return new.filter { Self.isFailed($0) && !failedBefore.contains($0.id) }.map { entry in
+            let subject: String = entry.subject.trimmingCharacters(in: .whitespacesAndNewlines)
+            return subject.isEmpty ? "Message not sent" : "Message not sent: \(subject)"
+        }
+    }
+
+    /// Whether the server refused the message for good.
+    ///
+    /// - Parameter entry: The Outbox entry.
+    /// - Returns: Whether its status is failed.
+    private static func isFailed(_ entry: OutboxEntry) -> Bool {
+        switch entry.status {
+        case .failed:
+            return true
+        case .queued, .sending, .sent:
+            return false
+        }
+    }
+
     /// Take new entries, keeping or moving the selection.
     ///
     /// - Parameter loaded: The entries, newest first.
@@ -111,6 +140,9 @@ public final class OutboxModel {
             let old: [Int64] = entries.map(\.id)
             let after: [Int64] = old.firstIndex(of: selectedID).map { Array(old[($0 + 1)...]) } ?? []
             self.selectedID = after.first { id in loaded.contains { $0.id == id } }
+        }
+        for text in Self.failureAnnouncements(old: entries, new: loaded) {
+            Announcer.say(text)
         }
         entries = loaded
         let present: Set<Int64> = Set(loaded.map(\.id))

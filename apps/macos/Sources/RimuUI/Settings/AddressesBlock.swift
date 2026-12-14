@@ -120,5 +120,29 @@ struct AddressRow: View {
         }
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
+        .accessibilityElement(children: .combine)
+        .modifier(AddressActionsModifier(address: address, onAction: onAction))
+    }
+}
+
+/// Offers a non-default address row's actions (shown only on hover) to VoiceOver.
+private struct AddressActionsModifier: ViewModifier {
+    /// The address.
+    let address: SenderAddressInfo
+    /// Carries an action out.
+    let onAction: (AddressAction) -> Void
+
+    /// The row with one named action per button.
+    ///
+    /// - Parameter content: The row.
+    /// - Returns: The row with its actions.
+    func body(content: Content) -> some View {
+        if address.isDefault {
+            content
+        } else {
+            AddressAction.actions(for: address).reduce(AnyView(content)) { view, action in
+                AnyView(view.accessibilityAction(named: Text(action.title)) { onAction(action) })
+            }
+        }
     }
 }

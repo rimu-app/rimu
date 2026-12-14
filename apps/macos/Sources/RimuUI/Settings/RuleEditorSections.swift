@@ -25,7 +25,8 @@ struct RuleEditorSections: View {
                     header("IF")
                     Spacer(minLength: 0)
                     PopUpButton(
-                        title: RuleText.title(of: editor.mode), dotIndex: nil, isOpen: isOpen(.mode)
+                        title: RuleText.title(of: editor.mode), dotIndex: nil, isOpen: isOpen(.mode),
+                        accessibilityName: RuleEditorMenu.mode.accessibilityName
                     ) { editor.toggleMenu(.mode) }
                     .ruleEditorMenuAnchor(.mode)
                 }
@@ -90,13 +91,13 @@ struct RuleEditorSections: View {
         HStack(spacing: 8) {
             PopUpButton(
                 title: RuleText.title(of: condition.field), dotIndex: nil, isOpen: isOpen(.field(condition.id)),
-                fillsWidth: true
+                fillsWidth: true, accessibilityName: RuleEditorMenu.field(condition.id).accessibilityName
             ) { editor.toggleMenu(.field(condition.id)) }
             .frame(width: 150)
             .ruleEditorMenuAnchor(.field(condition.id))
             PopUpButton(
                 title: RuleText.title(of: condition.test), dotIndex: nil, isOpen: isOpen(.test(condition.id)),
-                fillsWidth: true
+                fillsWidth: true, accessibilityName: RuleEditorMenu.test(condition.id).accessibilityName
             ) { editor.toggleMenu(.test(condition.id)) }
             .frame(width: 140)
             .ruleEditorMenuAnchor(.test(condition.id))
@@ -129,14 +130,16 @@ struct RuleEditorSections: View {
     private func actionRow(_ action: RuleEditorAction) -> some View {
         HStack(spacing: 8) {
             PopUpButton(
-                title: RuleText.title(of: action.kind), dotIndex: nil, isOpen: isOpen(.action(action.id)), fillsWidth: true
+                title: RuleText.title(of: action.kind), dotIndex: nil, isOpen: isOpen(.action(action.id)), fillsWidth: true,
+                accessibilityName: RuleEditorMenu.action(action.id).accessibilityName
             ) { editor.toggleMenu(.action(action.id)) }
             .frame(width: 160)
             .ruleEditorMenuAnchor(.action(action.id))
             if RuleText.takesMailbox(action.kind) {
                 PopUpButton(
                     title: editor.mailboxTitle(action.mailboxID) ?? "", dotIndex: nil,
-                    isOpen: isOpen(.mailbox(action.id)), icon: editor.mailboxIcon, fillsWidth: true
+                    isOpen: isOpen(.mailbox(action.id)), icon: editor.mailboxIcon, fillsWidth: true,
+                    accessibilityName: RuleEditorMenu.mailbox(action.id).accessibilityName
                 ) { editor.toggleMenu(.mailbox(action.id)) }
                 .frame(maxWidth: .infinity)
                 .ruleEditorMenuAnchor(.mailbox(action.id))

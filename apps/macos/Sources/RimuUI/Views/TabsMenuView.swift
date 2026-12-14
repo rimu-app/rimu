@@ -46,7 +46,10 @@ struct TabsMenuView: View {
                             if inside { model.tabs.focusMenuRow(row.id) }
                         }
                         .id(row.id)
-                        .accessibilityAddTraits(row.isActive ? [.isSelected] : [])
+                        .menuItemAccessibility(
+                            title: row.title, trailing: row.key.map(MenuAccessibility.spokenKey),
+                            selected: row.id == model.tabs.menuFocus, checked: row.isActive,
+                            focusOnOpen: row.id == (model.tabs.menuFocus ?? rows.first?.id))
                     }
                 }
                 .padding(TabsMenuLayout.padding)
@@ -62,6 +65,7 @@ struct TabsMenuView: View {
         .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Palette.borderSubtle, lineWidth: 1))
         .popoverShadow()
+        .menuAccessibility(label: "Tabs")
     }
 
     /// A row's look: Selected for the shown tab, bg/hover for the focused one.

@@ -27,6 +27,27 @@ extension AppModel {
         await show(rowID, markRead: true, child: messageID)
     }
 
+    /// Whether Right or Left would act on the list now: in the mailbox tab
+    /// with a row selected. Otherwise the key is left to the focused view
+    /// (Full Keyboard Access, a control's own arrows).
+    ///
+    /// - Parameter key: The key.
+    /// - Returns: Whether the list takes it.
+    public func usesThreadKey(_ key: ThreadKey) -> Bool {
+        guard tabs.active == nil else {
+            return false
+        }
+        switch list.selection {
+        case .none:
+            return false
+        case .conversation, .child:
+            switch key {
+            case .expand, .collapse:
+                return true
+            }
+        }
+    }
+
     /// Right or Left from the main window's key monitor.
     ///
     /// - Parameter key: The key.

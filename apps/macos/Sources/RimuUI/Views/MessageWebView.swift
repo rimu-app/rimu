@@ -153,6 +153,8 @@ struct MessageWebView: NSViewRepresentable {
         if webView.appearance?.name != appearance?.name {
             webView.appearance = appearance
         }
+        // The kit's web view is lent from one message to the next, so the label is set each time.
+        webView.setAccessibilityLabel(Self.accessibilityLabel)
         coordinator.onContentHeight = onContentHeight
         coordinator.linkHover?.onLinkHover = onLinkHover
         webView.passesScrollToParent = onContentHeight != nil
@@ -160,6 +162,9 @@ struct MessageWebView: NSViewRepresentable {
             ThemeStyle.style(for: theme, onPaper: lightScheme) + reading.style, into: document)
         coordinator.load(document: themed, messageID: messageID, darkenedPane: darkenedPane, into: webView)
     }
+
+    /// What VoiceOver calls the web view (the sender is not known here).
+    static let accessibilityLabel: String = "Message body"
 
     /// The appearance the web view is pinned to.
     ///

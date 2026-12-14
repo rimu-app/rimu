@@ -65,6 +65,7 @@ struct ComposeFields: View {
             .fixedSize()
             .disabled(!model.canChooseFrom)
             .accessibilityLabel("From")
+            .menuOpenerAccessibility(isOpen: model.fromMenu != nil)
         }
     }
 
@@ -212,6 +213,8 @@ struct RecipientChipView: View {
             if hovering {
                 Button(action: onRemove) {
                     IconView(.x, size: 10, color: Palette.textTertiary)
+                        // A 22 pt target (not 24: the chip is 22 high); the layout frame stays 10 pt.
+                        .contentShape(Rectangle().inset(by: -6))
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Remove \(chip.label)")
@@ -224,6 +227,18 @@ struct RecipientChipView: View {
         .background(Palette.inset, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         .onHover { hovering = $0 }
         .help(chip.entry)
+        // The remove button shows only on hover; VoiceOver gets the same action.
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Self.accessibilityLabel(for: chip))
+        .accessibilityAction(named: "Remove", onRemove)
+    }
+
+    /// What VoiceOver reads for a chip.
+    ///
+    /// - Parameter chip: The chip.
+    /// - Returns: Its label; for an invalid entry the label and ", invalid address".
+    static func accessibilityLabel(for chip: RecipientChip) -> String {
+        chip.isValid ? chip.label : "\(chip.label), invalid address"
     }
 }
 

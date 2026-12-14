@@ -36,6 +36,8 @@ struct FromMenuView: View {
                 HStack(spacing: 6) {
                     AccountIconView(index: section.index)
                     Text(section.name.uppercased())
+                        .accessibilityLabel(section.name)
+                        .accessibilityAddTraits(.isHeader)
                         .font(Typography.section)
                         .tracking(Typography.sectionTracking)
                         .foregroundStyle(Palette.textTertiary)
@@ -55,8 +57,7 @@ struct FromMenuView: View {
         .background(Palette.elevated, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Palette.borderSubtle, lineWidth: 1))
         .popoverShadow()
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("From")
+        .menuAccessibility(label: "From")
     }
 
     /// One address row.
@@ -104,6 +105,8 @@ struct FromMenuView: View {
                 model.highlightFrom(item)
             }
         }
-        .accessibilityAddTraits(item.isCurrent ? [.isSelected] : [])
+        .menuItemAccessibility(
+            title: MenuAccessibility.spokenTitle(item.email, trailing: item.displayName), selected: menu.highlighted == item,
+            checked: item.isCurrent, focusOnOpen: item == (menu.highlighted ?? menu.sections.first?.items.first))
     }
 }

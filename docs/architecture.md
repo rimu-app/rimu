@@ -1012,6 +1012,19 @@ scripts:
 3. WKWebView runs with JavaScript off, a non-persistent data store, and a
    navigation delegate that sends every link to the default browser.
 
+The sanitizer keeps a small, value-checked set of accessibility attributes
+(`rimu-render/src/aria.rs`) so VoiceOver does not read layout tables as data
+tables: `role` with a fixed list of values (`presentation`, `none`, `img`,
+`heading`, `list`, `listitem`, `separator`, `article`, `note`, `group`,
+`region`, `banner`, `contentinfo`, `main`, `navigation`, `button`, `link`,
+`table`, `row`, `cell`, `columnheader`, `rowheader`), `aria-hidden` with
+`true` or `false`, `aria-label` as plain text of at most 500 characters (not on
+links, so a spoken name never differs from the visible link text) and
+`aria-level` from 1 to 6. They carry no URL, script or style and only change
+what assistive technology reads; hiding text from VoiceOver stays possible, as
+CSS already allows. `aria-describedby`, `aria-labelledby` (they point at `id`s)
+and every other `aria-*` attribute are dropped.
+
 Until remote content is allowed for a message, the policy in layer 2 is what
 keeps it from loading anything from the network; there is no separate
 WebKit content rule list.

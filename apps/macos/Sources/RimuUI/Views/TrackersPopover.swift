@@ -76,8 +76,7 @@ struct NotePopoverCard<Content: View>: View {
             keys.stop()
             clicks.stop()
         }
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel(label)
+        .menuAccessibility(label: label, focusesCard: true)
     }
 
     /// Close on Esc; every other key goes on to the window.
@@ -111,6 +110,7 @@ struct NotePopoverHeading: View {
             .padding(.top, 6)
             .padding(.bottom, 4)
             .padding(.leading, 10)
+            .accessibilityAddTraits(.isHeader)
     }
 }
 

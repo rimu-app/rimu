@@ -121,7 +121,7 @@ struct RuleEditorMenuHost: ViewModifier {
                 .onTapGesture { editor.closeMenu() }
             PopUpMenu(
                 rows: rows, highlighted: state.highlighted, width: placement.width,
-                maxVisibleRows: placement.maxVisibleRows,
+                maxVisibleRows: placement.maxVisibleRows, accessibilityName: state.menu.accessibilityName,
                 onHover: { editor.highlightMenuRow($0) },
                 onChoose: { editor.chooseMenuRow($0) }
             )

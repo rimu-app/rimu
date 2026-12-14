@@ -29,7 +29,8 @@ struct GeneralPane: View {
                         PopUpButton(
                             title: AccountText.name(of: account),
                             dotIndex: model.sidebar.accounts.firstIndex { $0.id == account.id },
-                            isOpen: isOpen(.newMailAccount)
+                            isOpen: isOpen(.newMailAccount),
+                            accessibilityName: GeneralMenu.newMailAccount.accessibilityName
                         ) { model.toggleGeneralMenu(.newMailAccount) }
                     }
                     .popUpMenuAnchor(.newMailAccount)
@@ -37,13 +38,14 @@ struct GeneralPane: View {
                 GeneralRow(title: "Undo send") {
                     PopUpButton(
                         title: GeneralSettings.undoSendTitle(model.general.undoSendSeconds), dotIndex: nil,
-                        isOpen: isOpen(.undoSend)
+                        isOpen: isOpen(.undoSend), accessibilityName: GeneralMenu.undoSend.accessibilityName
                     ) { model.toggleGeneralMenu(.undoSend) }
                 }
                 .popUpMenuAnchor(.undoSend)
                 GeneralRow(title: "Show quoted messages") {
                     PopUpButton(
-                        title: model.general.shownQuotes.title, dotIndex: nil, isOpen: isOpen(.quotedMessages)
+                        title: model.general.shownQuotes.title, dotIndex: nil, isOpen: isOpen(.quotedMessages),
+                        accessibilityName: GeneralMenu.quotedMessages.accessibilityName
                     ) { model.toggleGeneralMenu(.quotedMessages) }
                 }
                 .popUpMenuAnchor(.quotedMessages)
@@ -113,8 +115,16 @@ struct PopUpButton: View {
     var fillsWidth: Bool = false
     /// The button's height.
     var height: CGFloat = 30
+    /// The setting's name, which VoiceOver reads as the button's label
+    /// with the value as its value; `nil` reads the value alone.
+    var accessibilityName: String? = nil
     /// Opens or closes the menu.
     let action: () -> Void
+
+    /// The button's label and value for VoiceOver.
+    private var accessibility: PopUpButtonAccessibility {
+        PopUpButtonAccessibility(name: accessibilityName, title: title)
+    }
 
     /// Dot or icon, value, chevron.
     var body: some View {
@@ -144,8 +154,10 @@ struct PopUpButton: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(title)
+        .accessibilityLabel(accessibility.label)
+        .accessibilityValue(accessibility.value ?? "")
         .accessibilityAddTraits(isOpen ? [.isSelected] : [])
+        .menuOpenerAccessibility(isOpen: isOpen)
     }
 }
 
@@ -175,6 +187,8 @@ struct PopUpMenu: View {
     /// How much of the next row shows under the last whole one while the
     /// menu scrolls (Figma 455:54428 shows 12 pt of the ninth row).
     var peek: CGFloat = 0
+    /// What VoiceOver names the menu: the setting's name.
+    var accessibilityName: String = "Menu"
     /// The pointer moved over a row.
     let onHover: (Int) -> Void
     /// A row was clicked.
@@ -215,7 +229,7 @@ struct PopUpMenu: View {
         .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Palette.borderSubtle, lineWidth: 1))
         .compositingGroup()
         .popoverShadow()
-        .accessibilityElement(children: .contain)
+        .menuAccessibility(label: accessibilityName)
     }
 
     /// The rows in a column.
@@ -256,7 +270,9 @@ struct PopUpMenu: View {
                         onHover(index)
                     }
                 }
-                .accessibilityAddTraits(row.isCurrent ? [.isSelected] : [])
+                .menuItemAccessibility(
+                    title: row.title, selected: index == highlighted, checked: row.isCurrent,
+                    focusOnOpen: index == highlighted)
                 .id(index)
             }
         }

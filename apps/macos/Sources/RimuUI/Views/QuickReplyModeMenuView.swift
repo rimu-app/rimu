@@ -52,8 +52,7 @@ struct QuickReplyModeMenuView: View {
             keys.stop()
             clicks.stop()
         }
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("Mode")
+        .menuAccessibility(label: "Mode")
     }
 
     /// One mode's row.
@@ -85,7 +84,9 @@ struct QuickReplyModeMenuView: View {
                 quick.highlightMode(mode)
             }
         }
-        .accessibilityAddTraits(mode == menu.current ? [.isSelected] : [])
+        .menuItemAccessibility(
+            title: mode.label, trailing: MenuAccessibility.spokenKey(mode.key(in: model.keymap.preset)),
+            selected: mode == menu.highlighted, checked: mode == menu.current, focusOnOpen: mode == menu.highlighted)
     }
 
     /// The colour of a row fill.

@@ -69,6 +69,8 @@ struct MessageRowView: View {
     }
     /// The account's position for its icon, or `nil` to hide the icon (one account).
     let accountIndex: Int?
+    /// The account's name, read by VoiceOver where the row shows the account's icon.
+    var accountName: String?
     /// Whether the snippet line shows (Settings › Appearance); off makes the row shorter.
     var showsSnippet: Bool = true
     /// Whether the conversation is expanded, or `nil` for a row without children (no chevron).
@@ -101,7 +103,11 @@ struct MessageRowView: View {
         .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
-        .accessibilityElement(children: .combine)
+        // One element with one composed label, so the fragments and icons inside do not matter.
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(
+            RowAccessibility.label(
+                for: row, account: accountIndex == nil ? nil : accountName, showsPreview: showsSnippet))
         .accessibilityAddTraits(isSelected ? [.isSelected, .isButton] : [.isButton])
     }
 

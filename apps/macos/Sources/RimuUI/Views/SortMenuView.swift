@@ -62,7 +62,9 @@ struct SortMenuView: View {
                         model.highlightSort(sort)
                     }
                 }
-                .accessibilityAddTraits(sort == model.searchSort ? [.isSelected] : [])
+                .menuItemAccessibility(
+                    title: sort.title, selected: model.sortMenu?.highlighted == sort, checked: sort == model.searchSort,
+                    focusOnOpen: sort == (model.sortMenu?.highlighted ?? model.searchSort))
             }
         }
         .padding(6)
@@ -72,8 +74,7 @@ struct SortMenuView: View {
         // One layer, so the shadow falls around the card only, not around each chip.
         .compositingGroup()
         .popoverShadow()
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("Sort")
+        .menuAccessibility(label: "Sort")
     }
 
     /// Handle a menu key.

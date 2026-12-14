@@ -13,6 +13,7 @@
 //! * [`TrackerList`] holds known email trackers ([`trackers`]).
 //! * [`clean_link`] strips tracking parameters from a clicked link.
 
+mod aria;
 mod document;
 mod images;
 mod links;

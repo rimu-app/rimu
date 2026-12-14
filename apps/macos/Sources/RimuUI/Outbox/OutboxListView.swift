@@ -13,6 +13,8 @@ struct OutboxListView: View {
     var focus: FocusState<PaneFocus?>.Binding
     /// Finds the row under a right-click, for the "Cancel send" menu.
     let rightClicks: RowRightClicks
+    /// The row VoiceOver is on; it follows the Outbox selection.
+    @AccessibilityFocusState private var spokenRow: Int64?
 
     /// The offline banner's text.
     static let offlineBanner: BannerContent = BannerContent(
@@ -37,7 +39,8 @@ struct OutboxListView: View {
                                 summary: model.outbox.summaries[entry.id],
                                 phase: model.outboxPhase(entry),
                                 isSelected: model.outbox.selectedID == entry.id,
-                                accountIndex: model.sidebar.sections.count > 1 ? model.accountIndex(entry.accountId) : nil
+                                accountIndex: model.sidebar.sections.count > 1 ? model.accountIndex(entry.accountId) : nil,
+                                accountName: model.sidebar.sections.count > 1 ? accountName(entry.accountId) : nil
                             )
                             .rowMenu(.outgoing(entry.id), clicks: rightClicks, ringed: model.rowMenuRing == .outgoing(entry.id))
                             .id(entry.id)
@@ -45,6 +48,12 @@ struct OutboxListView: View {
                                 focus.wrappedValue = .list
                                 model.outbox.select(entry.id)
                             }
+                            .rowAccessibilityActions(model: model, subject: .outgoing(entry.id)) {
+                                focus.wrappedValue = .list
+                                let id: Int64 = entry.id
+                                Task { await model.activateRow(.outgoing(id)) }
+                            }
+                            .accessibilityFocused($spokenRow, equals: entry.id)
                         }
                     }
                     .padding(.top, 8)
@@ -54,9 +63,21 @@ struct OutboxListView: View {
                     if let id {
                         proxy.scrollTo(id)
                     }
+                    // VoiceOver reads the row selected; keyboard focus and scrolling are unchanged.
+                    spokenRow = id
                 }
             }
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel(RowAccessibility.outboxLabel)
         }
+    }
+
+    /// The name of an account, which VoiceOver reads where a row shows its icon.
+    ///
+    /// - Parameter accountID: The account.
+    /// - Returns: The name, or `nil` for an account no longer there.
+    private func accountName(_ accountID: Int64) -> String? {
+        model.sidebar.sections.first { $0.id == accountID }?.name
     }
 }
 

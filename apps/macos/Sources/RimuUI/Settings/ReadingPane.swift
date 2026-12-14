@@ -16,13 +16,19 @@ struct ReadingPane: View {
         SettingsPanel(title: SettingsPane.reading.title) {
             SettingsRows {
                 ReadingRow(title: "Email font", caption: "For emails that don't choose their own font") {
-                    PopUpButton(title: reading.fontTitle, dotIndex: nil, isOpen: isOpen(.emailFont)) {
+                    PopUpButton(
+                        title: reading.fontTitle, dotIndex: nil, isOpen: isOpen(.emailFont),
+                        accessibilityName: GeneralMenu.emailFont.accessibilityName
+                    ) {
                         model.toggleGeneralMenu(.emailFont)
                     }
                 }
                 .popUpMenuAnchor(.emailFont)
                 GeneralRow(title: "Text size") {
-                    PopUpButton(title: "\(reading.textSize)", dotIndex: nil, isOpen: isOpen(.textSize)) {
+                    PopUpButton(
+                        title: "\(reading.textSize)", dotIndex: nil, isOpen: isOpen(.textSize),
+                        accessibilityName: GeneralMenu.textSize.accessibilityName
+                    ) {
                         model.toggleGeneralMenu(.textSize)
                     }
                 }

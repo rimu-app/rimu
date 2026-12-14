@@ -17,6 +17,8 @@ struct OutboxRowView: View {
     let isSelected: Bool
     /// The account's position for its icon, or `nil` to hide the icon (one account).
     let accountIndex: Int?
+    /// The account's name, read by VoiceOver where the row shows the account's icon.
+    var accountName: String?
 
     /// Whether the pointer is over the row.
     @State private var hovering: Bool = false
@@ -70,7 +72,11 @@ struct OutboxRowView: View {
         .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
-        .accessibilityElement(children: .combine)
+        // One element with one composed label.
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(
+            RowAccessibility.outboxLabel(
+                for: entry, summary: summary, phase: phase, account: accountIndex == nil ? nil : accountName))
         .accessibilityAddTraits(isSelected ? [.isSelected, .isButton] : [.isButton])
     }
 

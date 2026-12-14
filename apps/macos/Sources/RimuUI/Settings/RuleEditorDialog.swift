@@ -95,7 +95,8 @@ struct RuleEditorDialog: View {
                 SettingsFieldLabel(text: "Account")
                 PopUpButton(
                     title: editor.account?.name ?? "", dotIndex: editor.accountIndex,
-                    isOpen: editor.openMenu?.menu == .account, height: 32
+                    isOpen: editor.openMenu?.menu == .account, height: 32,
+                    accessibilityName: RuleEditorMenu.account.accessibilityName
                 ) { editor.toggleMenu(.account) }
                 .ruleEditorMenuAnchor(.account)
             }

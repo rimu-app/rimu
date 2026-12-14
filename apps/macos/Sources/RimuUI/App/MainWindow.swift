@@ -21,6 +21,8 @@ public struct MainWindow: View {
     @FocusState private var focus: PaneFocus?
     /// Whether the sidebar is shown.
     @State private var sidebarVisible: Bool = true
+    /// Whether the system asks for less motion.
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion: Bool
     /// The sidebar width.
     @State private var sidebarWidth: CGFloat = 232
     /// The message list width.
@@ -49,7 +51,7 @@ public struct MainWindow: View {
                         ResizeHandle(width: $sidebarWidth, range: Self.sidebarWidths)
                             .offset(x: 3)
                     }
-                    .transition(.move(edge: .leading))
+                    .transition(Motion.transition(.move(edge: .leading), reduce: reduceMotion))
             }
             VStack(spacing: 0) {
                 MainToolbar(model: model, focus: $focus, sidebarHidden: !sidebarVisible, onShowSidebar: toggleSidebar)
@@ -116,7 +118,9 @@ public struct MainWindow: View {
             searchKey: { key in model.handleSearchKey(key) },
             tabKey: { key in model.handleTabKey(key) },
             threadKey: { key in
-                guard model.tabs.active == nil else {
+                // Only a key that does something is taken: with nothing selected in the
+                // list, Left and Right stay with the view that has focus.
+                guard model.usesThreadKey(key) else {
                     return false
                 }
                 Task { _ = await model.handleThreadKey(key) }
@@ -190,7 +194,7 @@ public struct MainWindow: View {
 
     /// Show or hide the sidebar.
     private func toggleSidebar() {
-        withAnimation(.easeOut(duration: 0.18)) {
+        withAnimation(Motion.animation(.easeOut(duration: 0.18), reduce: reduceMotion)) {
             sidebarVisible.toggle()
         }
     }

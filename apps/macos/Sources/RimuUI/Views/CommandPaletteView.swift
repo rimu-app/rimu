@@ -35,6 +35,22 @@ struct CommandPaletteView: View {
             keys.start { key in handle(key) }
         }
         .onDisappear { keys.stop() }
+        // Focus stays in the query field, so the highlighted result is said aloud.
+        .onChange(of: model.palette.selected?.id) { _, _ in
+            if let entry = model.palette.selected {
+                Announcer.say(Self.spoken(entry))
+            }
+        }
+    }
+
+    /// What is said when a result is highlighted: its title, the reason it
+    /// is unavailable, and its shortcut in words.
+    ///
+    /// - Parameter entry: The result.
+    /// - Returns: "Archive, E", "Reply, No message is open, R".
+    static func spoken(_ entry: PaletteEntry) -> String {
+        let trailing: [String] = [entry.disabledReason, entry.shortcut.map(MenuAccessibility.spokenKey)].compactMap { $0 }
+        return MenuAccessibility.spokenTitle(entry.title, trailing: trailing.isEmpty ? nil : trailing.joined(separator: ", "))
     }
 
     /// The card.
@@ -50,6 +66,7 @@ struct CommandPaletteView: View {
         .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Palette.borderSubtle, lineWidth: 1))
         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         .shadow(color: .black.opacity(0.18), radius: 32, y: 12)
+        .menuAccessibility(label: "Command palette")
     }
 
     /// Icon, query, context and the Esc keycap (padding 14/12/14/16, 10 apart).
@@ -162,6 +179,8 @@ struct CommandPaletteView: View {
         .overlay(alignment: .top) {
             Rectangle().fill(Palette.borderSubtle).frame(height: 1)
         }
+        // Key hints: the keys work without them, and VoiceOver hears the highlighted result.
+        .accessibilityHidden(true)
     }
 
     /// A keycap and what it does.

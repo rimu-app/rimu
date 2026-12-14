@@ -91,7 +91,8 @@ final class KeyCommandMonitor {
                     return true
                 }
                 if let key: ThreadKey = KeyCommandMonitor.threadKey(
-                    characters: event.characters ?? "", modifiers: modifiers, isTyping: window.firstResponder is NSTextView)
+                    characters: event.characters ?? "", modifiers: modifiers,
+                    isTyping: KeyCommandMonitor.ownsArrows(window.firstResponder))
                 {
                     return threadKey(key)
                 }
@@ -261,6 +262,17 @@ final class KeyCommandMonitor {
     static func opensResultInTab(characters: String, modifiers: NSEvent.ModifierFlags) -> Bool {
         let others: NSEvent.ModifierFlags = modifiers.subtracting([.command, .numericPad, .function, .capsLock])
         return modifiers.contains(.command) && others.isEmpty && (characters == "\r" || characters == "\u{3}")
+    }
+
+    /// Whether the control with keyboard focus uses the arrow keys itself:
+    /// a text view (the caret) or any AppKit control (the segments of a
+    /// date field, a control reached with Full Keyboard Access). Left and
+    /// Right are then its own and never expand or collapse a conversation.
+    ///
+    /// - Parameter responder: The window's first responder.
+    /// - Returns: Whether the arrows belong to it.
+    static func ownsArrows(_ responder: NSResponder?) -> Bool {
+        responder is NSTextView || responder is NSControl
     }
 
     /// The thread key a press stands for: plain Right or Left arrow while

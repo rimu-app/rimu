@@ -112,6 +112,7 @@ struct QuickReplyRecipientsRow: View {
         }
         .buttonStyle(.plain)
         .fixedSize()
+        .menuOpenerAccessibility(isOpen: quick.modeMenu != nil)
         .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) { modeFrame = $0 }
         .overlay(alignment: .topLeading) {
             if let menu = quick.modeMenu {
@@ -213,6 +214,7 @@ struct QuickReplyFromControl: View {
             .buttonStyle(.plain)
             .disabled(!compose.canChooseFrom)
             .accessibilityLabel("From")
+            .menuOpenerAccessibility(isOpen: compose.fromMenu != nil)
         }
         .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) { frame = $0 }
         .overlay(alignment: .topTrailing) {

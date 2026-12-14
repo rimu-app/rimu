@@ -386,7 +386,7 @@ struct SignatureOptionRows: View {
                 GeneralRow(title: SignatureText.positionRow) {
                     PopUpButton(
                         title: SignatureText.title(of: choices.position), dotIndex: nil,
-                        isOpen: model.settings.generalMenu?.menu == menu
+                        isOpen: model.settings.generalMenu?.menu == menu, accessibilityName: menu.accessibilityName
                     ) { model.toggleGeneralMenu(menu) }
                 }
                 .popUpMenuAnchor(menu)

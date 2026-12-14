@@ -97,6 +97,7 @@ struct TranslationMenuButton: View {
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
         .accessibilityLabel("More translation options")
+        .menuOpenerAccessibility(isOpen: isOpen)
     }
 }
 
@@ -129,7 +130,7 @@ struct TranslationMenu: View {
     var body: some View {
         PopUpMenu(
             rows: links.map { GeneralMenuRow(title: $0.title, dotIndex: nil, isCurrent: false) },
-            highlighted: highlighted, width: Self.width,
+            highlighted: highlighted, width: Self.width, accessibilityName: "Translation options",
             onHover: { highlighted = $0 },
             onChoose: { choose($0) }
         )
@@ -148,7 +149,6 @@ struct TranslationMenu: View {
             keys.stop()
             clicks.stop()
         }
-        .accessibilityLabel("Translation options")
     }
 
     /// Choose a row.

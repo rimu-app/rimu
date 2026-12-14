@@ -9,11 +9,13 @@ struct RimuToggle: View {
     @Binding var isOn: Bool
     /// The accessible label.
     let label: String
+    /// Whether the system asks for less motion.
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion: Bool
 
     /// The switch.
     var body: some View {
         Button {
-            withAnimation(.easeOut(duration: 0.12)) { isOn.toggle() }
+            withAnimation(Motion.animation(.easeOut(duration: 0.12), reduce: reduceMotion)) { isOn.toggle() }
         } label: {
             ZStack(alignment: isOn ? .trailing : .leading) {
                 Capsule()
@@ -24,6 +26,8 @@ struct RimuToggle: View {
                     .frame(width: 12, height: 12)
                     .padding(2)
             }
+            // A 36×24 target; the layout frame stays 28×16.
+            .contentShape(Rectangle().inset(by: -4))
         }
         .buttonStyle(.plain)
         .accessibilityLabel(label)

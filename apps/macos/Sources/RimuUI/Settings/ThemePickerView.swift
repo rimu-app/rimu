@@ -84,7 +84,8 @@ struct ThemeCard: View {
                         Button(action: onRemove) {
                             IconView(.x, size: 12, color: Palette.textTertiary)
                                 .frame(width: 12, height: 12)
-                                .contentShape(Rectangle())
+                                // A 24 pt target; the layout frame stays 12 pt.
+                                .contentShape(Rectangle().inset(by: -6))
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel("Remove \(theme.name)")
@@ -96,9 +97,12 @@ struct ThemeCard: View {
             .contentShape(Rectangle())
             .onTapGesture(perform: onSelect)
         }
-        .accessibilityElement(children: .contain)
+        // One button: the remove button shows only on hover, so it is an action.
+        .accessibilityElement(children: .ignore)
         .accessibilityLabel(theme.name)
         .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : [.isButton])
+        .accessibilityAction(.default, onSelect)
+        .modifier(RemoveThemeAction(onRemove: onRemove))
     }
 
     /// The preview's border in a state.
@@ -201,5 +205,23 @@ struct ThemeImportCard: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+    }
+}
+
+/// Adds the "Remove" accessibility action to a theme card that can be removed.
+private struct RemoveThemeAction: ViewModifier {
+    /// Removes the theme; `nil` for a built-in, which gets no action.
+    let onRemove: (() -> Void)?
+
+    /// The card with its action.
+    ///
+    /// - Parameter content: The card.
+    /// - Returns: The card, with "Remove" when it can be removed.
+    func body(content: Content) -> some View {
+        if let onRemove {
+            content.accessibilityAction(named: "Remove", onRemove)
+        } else {
+            content
+        }
     }
 }

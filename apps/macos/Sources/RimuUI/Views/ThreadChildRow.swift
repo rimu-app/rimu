@@ -72,7 +72,11 @@ struct ThreadChildRow: View {
         .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
-        .accessibilityElement(children: .combine)
+        // One element with one composed label.
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(
+            RowAccessibility.childLabel(
+                for: message, sender: Self.label(of: message, ownAddresses: ownAddresses, isDraft: isDraft)))
         .accessibilityAddTraits(isSelected ? [.isSelected, .isButton] : [.isButton])
     }
 

@@ -180,8 +180,7 @@ struct LaterMenuCard: View {
             keys.stop()
             clicks.stop()
         }
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel(purpose.menuLabel)
+        .menuAccessibility(label: purpose.menuLabel)
     }
 
     /// The line between groups.
@@ -231,7 +230,9 @@ struct LaterMenuCard: View {
                 highlighted = index
             }
         }
-        .accessibilityLabel(time.map { "\(title), \($0)" } ?? title)
+        .menuItemAccessibility(
+            title: MenuAccessibility.spokenTitle(title, trailing: time), selected: highlighted == index,
+            focusOnOpen: index == (highlighted ?? 0))
     }
 
     /// Handle a menu key.

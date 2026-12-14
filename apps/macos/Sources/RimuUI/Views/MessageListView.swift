@@ -12,6 +12,8 @@ struct MessageListView: View {
     var focus: FocusState<PaneFocus?>.Binding
     /// Finds the row under a right-click, for the list's menu.
     @State private var rightClicks: RowRightClicks = RowRightClicks()
+    /// The row VoiceOver is on; it follows the list cursor.
+    @AccessibilityFocusState private var spokenRow: ListItem?
 
     /// Rows, or the right empty or error state.
     var body: some View {
@@ -77,6 +79,8 @@ struct MessageListView: View {
                     .padding(.horizontal, 8)
             }
         }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(RowAccessibility.listLabel)
     }
 
     /// The scrolling rows under their group headers; the selection is kept in view.
@@ -116,6 +120,7 @@ struct MessageListView: View {
                                     selecting: !model.list.multi.isEmpty),
                                 isSearchResult: model.list.isSearch,
                                 accountIndex: showDots ? accountIndex(of: row) : nil,
+                                accountName: showDots ? accountName(of: row) : nil,
                                 showsSnippet: model.appearance.showsSnippets,
                                 isExpanded: model.list.hasChildren(row) ? expanded : nil,
                                 onToggle: {
@@ -136,6 +141,15 @@ struct MessageListView: View {
                                 let click: RowClick.Action = Self.currentClick()
                                 Task { await model.rowClicked(id, click) }
                             }
+                            .rowAccessibilityActions(
+                                model: model, subject: .conversation(row.id),
+                                isExpanded: model.list.hasChildren(row) ? expanded : nil
+                            ) {
+                                focus.wrappedValue = .list
+                                let id: UInt64 = row.id
+                                Task { await model.activateRow(.conversation(id)) }
+                            }
+                            .accessibilityFocused($spokenRow, equals: ListItem.conversation(row.id))
                             .onAppear {
                                 Task { await model.rowAppeared(row.id) }
                             }
@@ -179,6 +193,8 @@ struct MessageListView: View {
                 case .child:
                     proxy.scrollTo(selection)
                 }
+                // VoiceOver reads the row the cursor moved to; keyboard focus and scrolling are unchanged.
+                spokenRow = selection
             }
         }
     }
@@ -210,6 +226,13 @@ struct MessageListView: View {
                 let click: RowClick.Action = Self.currentClick()
                 Task { await model.childClicked(row: rowID, message: messageID, click) }
             }
+            .rowAccessibilityActions(model: model, subject: .child(row: row.id, message: message.id)) {
+                focus.wrappedValue = .list
+                let rowID: UInt64 = row.id
+                let messageID: UInt64 = message.id
+                Task { await model.activateRow(.child(row: rowID, message: messageID)) }
+            }
+            .accessibilityFocused($spokenRow, equals: ListItem.child(row: row.id, message: message.id))
         }
     }
 
@@ -265,6 +288,15 @@ struct MessageListView: View {
             return nil
         }
         return model.sidebar.sections.firstIndex { $0.mailboxes.contains { $0.id == mailboxID } }
+    }
+
+    /// The name of the account owning a row's mailbox, which VoiceOver
+    /// reads where the row shows the account's icon.
+    ///
+    /// - Parameter row: The message.
+    /// - Returns: The name, or `nil` when unknown.
+    private func accountName(of row: MessageRow) -> String? {
+        accountIndex(of: row).map { model.sidebar.sections[$0].name }
     }
 
     /// The empty mailbox or no-results state.

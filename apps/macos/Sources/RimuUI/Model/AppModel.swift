@@ -166,9 +166,22 @@ public final class AppModel {
     /// from; opened once there is one (`openPendingMailtoLinks`).
     @ObservationIgnored var pendingMailtoLinks: [MailtoLink] = []
     /// A short transient message (an action failed, undo came too late).
-    public internal(set) var notice: String?
+    public internal(set) var notice: String? {
+        didSet {
+            // Spoken for VoiceOver as it appears; nothing is drawn differently.
+            if let notice, notice != oldValue {
+                Announcer.say(notice)
+            }
+        }
+    }
     /// A designed failure with a Retry (the Error toast), if one is shown.
-    public internal(set) var errorToast: ErrorToast?
+    public internal(set) var errorToast: ErrorToast? {
+        didSet {
+            if let errorToast, errorToast != oldValue {
+                Announcer.say(errorToast.message)
+            }
+        }
+    }
     /// What the error toast's Retry repeats.
     @ObservationIgnored var errorRetry: (@MainActor () async -> Void)?
     /// Locally saved drafts, most recently edited first (listed under Drafts).

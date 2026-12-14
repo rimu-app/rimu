@@ -21,6 +21,7 @@ struct MessageActionsBar: View {
             button(.trash, title: "Move to Trash", icon: .trash)
             button(.spam, title: model.spamTitle, icon: .spam)
             button(.snooze, title: model.snoozeTitle, icon: .clock)
+                .menuOpenerAccessibility(isOpen: model.snoozePicker != nil)
                 .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) { model.snoozeButtonFrame = $0 }
             button(
                 .toggleStar,

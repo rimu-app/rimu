@@ -269,6 +269,7 @@ public final class UndoModel {
         expiryTask?.cancel()
         history.push(offer, at: now(), sendWindow: lifetime.map(Self.seconds))
         self.offer = offer
+        Announcer.say(offer.label)
         onPresent?()
         let window: Duration = lifetime ?? self.window
         let sleep: @Sendable (Duration) async throws -> Void = self.sleep
@@ -293,6 +294,7 @@ public final class UndoModel {
     public func announce(_ offer: UndoOffer) {
         expiryTask?.cancel()
         self.offer = offer
+        Announcer.say(offer.label)
         onPresent?()
         let window: Duration = self.window
         let sleep: @Sendable (Duration) async throws -> Void = self.sleep

@@ -2119,6 +2119,45 @@ forward and its "Forwarded original" card (`ForwardSnapshotSample`). A waiting
 reply or forward also shows in its conversation (see Reading); Cancel and
 Edit take its row away there, Retry updates it.
 
+## Accessibility
+
+What VoiceOver and the keyboard get, none of it drawn:
+
+- **Lists.** The message list is the group "Messages" (the Outbox:
+  "Outbox"). A row is one element with one label: "Unread", the sender, the
+  subject, "3 messages", the preview, the date as the row shows it ("Until …"
+  or "Returned …" for a snoozed conversation), "Starred", "Has attachments"
+  and the account where its icon is shown (`RowAccessibility`). Its default
+  action opens it; its actions are the enabled lines of its right-click menu
+  (Archive, Move to Trash, Move to Spam or Not Spam, Star, Snooze, Mark as
+  Read or Unread), "Expand" or "Collapse" for a conversation, and Show Menu.
+  An action acts on its own row, whatever is selected
+  (`AppModel+RowAccessibility`, `RowAccessibilityActions`). VoiceOver's
+  cursor follows the list cursor.
+- **Menus and popovers.** Each of the app's own menus and popovers is a
+  labelled, modal group; VoiceOver moves into it when it opens and back to
+  the control that opened it; the highlighted line is marked selected and
+  spoken with its time or key, and the current value reads "checked"
+  (`MenuAccessibility`, `Announcer`). A Settings pop-up button reads the
+  setting's name and its value.
+- **Actions shown on hover** are also accessibility actions: "Remove" on a
+  recipient, "Close Tab" on a tab, the row actions in Settings › Addresses,
+  "Remove" on a custom theme.
+- **Keys.** While any menu or popover of the main window is open the
+  window's own shortcuts are off (`WindowOverlay`). Left and Right expand
+  and collapse a conversation only when a row is selected and no control
+  has keyboard focus.
+- **Mail.** The message body is labelled "Message body"; a mail's `role`
+  and a few `aria-*` attributes are kept (see "Rendering" in the
+  architecture notes), so layout tables are not read as data tables.
+- **Reduce Motion** stops the app's own slides and fades (`Motion`).
+- **Targets.** The small controls (a tab's close button, the toggle, the
+  notice's dismiss button) take clicks in a larger area than they draw.
+
+Not done yet: colour contrast (`ThemeContrastTests` prints every pair of
+the built-in themes under 4.5:1), Increase Contrast, text size, a focus
+ring in the list and on theme cards, and speaking the undo bar and notices.
+
 ## Shortcuts
 
 | Key | Action |

@@ -68,7 +68,8 @@ struct SidebarItem<Leading: View>: View {
                     IconView(disclosure.isExpanded ? .chevronDown : .chevronRight, size: 12, color: Palette.textTertiary)
                         .frame(width: 12, height: 12)
                         .padding(4)
-                        .contentShape(Rectangle())
+                        // A 24 pt target (20 drawn frame + 2 each side).
+                        .contentShape(Rectangle().inset(by: -2))
                 }
                 .buttonStyle(.plain)
                 .padding(.trailing, 4)
@@ -79,6 +80,7 @@ struct SidebarItem<Leading: View>: View {
         .help(tooltip ?? title)
         .accessibilityLabel(count > 0 ? "\(title), \(count) unread" : title)
         .accessibilityAddTraits(isSelected ? [.isSelected] : [])
+        .modifier(DisclosureAccessibility(disclosure: disclosure, title: title, onDisclosure: onDisclosure))
     }
 
     /// Whether the row ends with a chevron ("Has children").
@@ -97,6 +99,36 @@ struct SidebarItem<Leading: View>: View {
             return Palette.selected
         }
         return hovering ? Palette.hover : Color.clear
+    }
+}
+
+/// Puts a row's expand/collapse state on the row itself for VoiceOver, whose
+/// row label stands for the chevron button inside it.
+private struct DisclosureAccessibility: ViewModifier {
+    /// Whether the row has children and whether they show.
+    let disclosure: LabelRow.Disclosure
+    /// The row's label.
+    let title: String
+    /// Shows or hides the children.
+    let onDisclosure: (() -> Void)?
+
+    /// The row with its value and action.
+    ///
+    /// - Parameter content: The row.
+    /// - Returns: The row, with "Expanded" or "Collapsed" and a named action when it has children.
+    func body(content: Content) -> some View {
+        switch disclosure {
+        case .none:
+            content
+        case .collapsed:
+            content
+                .accessibilityValue("Collapsed")
+                .accessibilityAction(named: "Show \(title)'s labels") { onDisclosure?() }
+        case .expanded:
+            content
+                .accessibilityValue("Expanded")
+                .accessibilityAction(named: "Hide \(title)'s labels") { onDisclosure?() }
+        }
     }
 }
 

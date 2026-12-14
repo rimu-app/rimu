@@ -58,12 +58,68 @@ extension AppModel {
         return [mailbox] + mail
     }
 
-    /// Whether the main window's single-key shortcuts are off: while the
-    /// command palette, the All tabs menu, the Move picker, the Sort menu or
-    /// a right-click menu is open (they take the keys), and while a saved
-    /// search is being named in the sidebar (Return and Esc are the field's).
+    /// Whether the main window's single-key shortcuts are off: while any
+    /// menu or popover of the main window is open (`WindowOverlay`: they
+    /// take the keys, and a key meant for one must never act on the
+    /// conversation behind it), and while a saved search is being named in
+    /// the sidebar (Return and Esc are the field's).
     public var suspendsWindowShortcuts: Bool {
-        palette.isOpen || tabs.isMenuOpen || movePicker != nil || sortMenu != nil || rowMenu != nil
-            || savedSearches.edit != nil
+        WindowOverlay.allCases.contains { $0.isOpen(in: self) } || savedSearches.edit != nil
+    }
+}
+
+/// The menus and popovers that open over the main window. While one is
+/// open the window's own shortcuts are off (`AppModel.suspendsWindowShortcuts`).
+/// A new overlay of the main window belongs here.
+public enum WindowOverlay: CaseIterable, Sendable {
+    /// The command palette.
+    case palette
+    /// The All tabs menu.
+    case tabsMenu
+    /// The Move and Label pickers.
+    case movePicker
+    /// The search results' Sort menu.
+    case sortMenu
+    /// A right-click menu.
+    case rowMenu
+    /// The Snooze menu and its "Pick Date and Time" popover.
+    case snoozePicker
+    /// The reader's trackers popover.
+    case trackersPopover
+    /// The reader's "why was this blocked" popover.
+    case whyPopover
+    /// The reader's Unsubscribe popover.
+    case unsubscribePopover
+    /// The reader's translation menu.
+    case translationMenu
+
+    /// Whether the overlay is open.
+    ///
+    /// - Parameter model: The app model.
+    /// - Returns: Whether it is on screen.
+    @MainActor
+    public func isOpen(in model: AppModel) -> Bool {
+        switch self {
+        case .palette:
+            return model.palette.isOpen
+        case .tabsMenu:
+            return model.tabs.isMenuOpen
+        case .movePicker:
+            return model.movePicker != nil
+        case .sortMenu:
+            return model.sortMenu != nil
+        case .rowMenu:
+            return model.rowMenu != nil
+        case .snoozePicker:
+            return model.snoozePicker != nil
+        case .trackersPopover:
+            return model.reader.trackersPopover != nil
+        case .whyPopover:
+            return model.reader.whyPopover != nil
+        case .unsubscribePopover:
+            return model.reader.unsubscribePopover != nil
+        case .translationMenu:
+            return model.reader.translationMenu != nil
+        }
     }
 }

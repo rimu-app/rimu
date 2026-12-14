@@ -82,6 +82,52 @@ final class TabsMenuTests: XCTestCase {
         XCTAssertTrue(TabsMenuLayout.scrolls(rows: 13))
     }
 
+    /// Every menu and popover of the main window turns the window's shortcuts off while it is open.
+    func testEveryOverlaySuspendsShortcuts() async {
+        for overlay in WindowOverlay.allCases {
+            let model: AppModel = await makeModel(tabs: 2)
+            XCTAssertFalse(model.suspendsWindowShortcuts, "\(overlay): closed")
+            XCTAssertFalse(overlay.isOpen(in: model))
+            switch overlay {
+            case .palette:
+                model.palette.open(entries: [], context: nil)
+            case .tabsMenu:
+                model.tabs.openMenu()
+            case .movePicker:
+                model.movePicker = MovePickerModel(rows: [], accountID: 1, accountName: "Test", accountIndex: 0, destinations: [])
+            case .sortMenu:
+                model.sortMenu = SortMenuState(highlighted: .relevance)
+            case .rowMenu:
+                model.rowMenu = RowMenuState(target: .conversation(1), entries: [], point: .zero)
+            case .snoozePicker:
+                model.snoozePicker = SnoozePickerState(rows: [], place: .window, now: Date())
+            case .trackersPopover:
+                model.reader.trackersPopover = 1
+            case .whyPopover:
+                model.reader.whyPopover = 1
+            case .unsubscribePopover:
+                model.reader.unsubscribePopover = 1
+            case .translationMenu:
+                model.reader.translationMenu = 1
+            }
+            XCTAssertTrue(overlay.isOpen(in: model), "\(overlay)")
+            XCTAssertTrue(model.suspendsWindowShortcuts, "\(overlay): open")
+        }
+    }
+
+    /// Left and Right belong to a focused control, and to the list only when a row is selected.
+    func testArrowsAreLeftToAFocusedControl() async {
+        XCTAssertTrue(KeyCommandMonitor.ownsArrows(NSTextView()))
+        XCTAssertTrue(KeyCommandMonitor.ownsArrows(NSDatePicker()))
+        XCTAssertTrue(KeyCommandMonitor.ownsArrows(NSButton()))
+        XCTAssertFalse(KeyCommandMonitor.ownsArrows(NSView()))
+        XCTAssertFalse(KeyCommandMonitor.ownsArrows(nil))
+        let model: AppModel = await makeModel(tabs: 0)
+        model.list.select(nil)
+        XCTAssertFalse(model.usesThreadKey(.expand), "nothing selected: the key goes on")
+        XCTAssertFalse(model.usesThreadKey(.collapse))
+    }
+
     /// While the menu is open the main window's single-key shortcuts are off.
     func testShortcutsSuspended() async {
         let model: AppModel = await makeModel(tabs: 2)

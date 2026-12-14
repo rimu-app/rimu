@@ -58,6 +58,7 @@ struct UnsubscribeLink: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .menuOpenerAccessibility(isOpen: isOpen)
         .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) { linkFrame = $0 }
         .overlay(alignment: .topLeading) {
             if isOpen {

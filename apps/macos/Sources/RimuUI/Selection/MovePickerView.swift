@@ -42,6 +42,25 @@ struct MovePickerView: View {
             keys.start { key in handle(key) }
         }
         .onDisappear { keys.stop() }
+        // Focus stays in the query field, so the highlighted row is said aloud.
+        .onChange(of: spokenChoice) { _, spoken in
+            if let spoken {
+                Announcer.say(spoken)
+            }
+        }
+    }
+
+    /// What is said for the row Enter would pick: the highlighted
+    /// destination, else the create row.
+    private var spokenChoice: String? {
+        switch picker.choice {
+        case .destination(let destination):
+            return destination.title
+        case .create(let name):
+            return "Create “\(name)”"
+        case nil:
+            return nil
+        }
     }
 
     /// The card.
@@ -74,6 +93,7 @@ struct MovePickerView: View {
         .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Palette.borderSubtle, lineWidth: 1))
         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         .popoverShadow()
+        .menuAccessibility(label: inputLabel)
     }
 
     /// The input row's icon: a folder for Move, a tag for Label.
@@ -126,6 +146,9 @@ struct MovePickerView: View {
                         .onHover { inside in
                             if inside { picker.highlight(index) }
                         }
+                        .accessibilityLabel(destination.title)
+                        .accessibilityValue(picker.checked.contains(destination.mailboxID) ? "checked" : "")
+                        .accessibilityAddTraits(index == picker.highlighted ? [.isSelected] : [])
                         .id(destination.id)
                     }
                     if let name = picker.createName {
@@ -135,6 +158,8 @@ struct MovePickerView: View {
                             PaletteRowView(icon: .plus, title: "Create “\(name)”", state: .selected)
                         }
                         .buttonStyle(.plain)
+                        .accessibilityLabel("Create “\(name)”")
+                        .accessibilityAddTraits(.isSelected)
                     }
                 }
                 .padding(.top, 6)
@@ -164,6 +189,8 @@ struct MovePickerView: View {
         .overlay(alignment: .top) {
             Rectangle().fill(Palette.borderSubtle).frame(height: 1)
         }
+        // Key hints: the keys work without them, and VoiceOver hears the highlighted row.
+        .accessibilityHidden(true)
     }
 
     /// A keycap and what it does.
