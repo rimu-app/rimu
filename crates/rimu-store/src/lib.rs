@@ -15,6 +15,7 @@ mod db;
 mod drafts;
 mod error;
 mod fence;
+mod hosts;
 mod ingest;
 mod invite_answers;
 mod mailbox_admin;
@@ -46,6 +47,7 @@ pub use db::Store;
 pub use drafts::{DraftAttachment, DraftContent, DraftId, DraftSummary, DraftUpload};
 pub use error::{Result, StoreError};
 pub use fence::{Fenced, PassFence, Superseded};
+pub use hosts::{host_is_or_under, is_gmail_host};
 pub use invite_answers::{InviteAnswer, InviteKey, StoredInviteAnswer};
 pub use mailbox_admin::{
     delimiter_for, is_below, subtree_of, AppliedListing, ListedMailbox, MailboxAdminEpoch, MailboxAdminGuard,

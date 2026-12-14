@@ -37,14 +37,17 @@ impl Store {
     /// Add an account, or update the display name of an existing one.
     ///
     /// Inputs: the account's e-mail address (its unique key) and the name to
-    /// show. Returns the account id.
+    /// show. A new account gets an id never issued before
+    /// ([`next_account_id`]), also when an account with the same address
+    /// was removed; an existing one keeps its id. Returns the account id.
     pub fn add_account(&self, email: &str, display_name: &str) -> Result<AccountId> {
         self.write(|tx| {
+            let fresh = next_account_id(tx)?;
             let id = tx.query_row(
-                "INSERT INTO account (email, display_name) VALUES (?1, ?2)
+                "INSERT INTO account (id, email, display_name) VALUES (?3, ?1, ?2)
                  ON CONFLICT (email) DO UPDATE SET display_name = excluded.display_name
                  RETURNING id",
-                params![email, display_name],
+                params![email, display_name, fresh],
                 |row| row.get(0),
             )?;
             Ok(AccountId(id))
@@ -189,8 +192,9 @@ impl Store {
     /// account is gone by then. Returns the ids of the messages deleted with
     /// it, which the caller must also remove from the search indexes, or
     /// [`StoreError::NotFound`] if the account does not exist. A sync pass
-    /// of the account that is still running stores nothing from then on,
-    /// also once a new account has the same id (see [`Store::fenced`]).
+    /// of the account that is still running stores nothing from then on
+    /// (see [`Store::fenced`]). The id is never issued again
+    /// ([`next_account_id`]).
     pub fn remove_account(&self, account: AccountId) -> Result<Vec<rimu_model::DocId>> {
         let (messages, files) = self.write(|tx| {
             let exists: bool =
@@ -490,6 +494,22 @@ pub(crate) fn mailbox_has_local_work(tx: &Transaction<'_>, mailbox: MailboxId) -
                         AND (mailbox_id = ?1 OR dest_mailbox_id = ?1))
          OR EXISTS (SELECT 1 FROM mailbox_message WHERE mailbox_id = ?1 AND uid <= 0)",
         [mailbox.0],
+        |row| row.get(0),
+    )?)
+}
+
+/// The id for an account row about to be inserted: one above every id ever
+/// issued, so an id is never reused after its account is removed.
+///
+/// Input: the transaction the row is inserted in. Reads the highest id
+/// ever issued (`account_id_floor`, migration 0036, kept by the trigger
+/// `account_id_issued`) and the highest stored one. Returns the larger plus
+/// one. Every `INSERT INTO account` gives this id explicitly; the trigger
+/// refuses a row whose id is not above the floor.
+pub(crate) fn next_account_id(tx: &Transaction<'_>) -> Result<i64> {
+    Ok(tx.query_row(
+        "SELECT MAX((SELECT id FROM account_id_floor WHERE one = 1), COALESCE((SELECT MAX(id) FROM account), 0)) + 1",
+        [],
         |row| row.get(0),
     )?)
 }

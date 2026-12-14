@@ -29,15 +29,15 @@ pub struct SmtpServer {
 impl SmtpServer {
     /// Whether the server files sent mail in the Sent mailbox itself.
     ///
-    /// Gmail and Microsoft (Outlook.com and Microsoft 365) do; copying the
-    /// message there again would duplicate it. Returns true when no copy
-    /// must be uploaded over IMAP.
+    /// Gmail (any host under `gmail.com` or `googlemail.com`,
+    /// [`rimu_store::is_gmail_host`]) and Microsoft (Outlook.com and
+    /// Microsoft 365, by their exact SMTP hosts) do; copying the message
+    /// there again would duplicate it. Returns true when no copy must be
+    /// uploaded over IMAP.
     pub fn saves_sent_mail(&self) -> bool {
-        let host = self.host.to_ascii_lowercase();
-        host.ends_with(".gmail.com")
-            || host.ends_with(".googlemail.com")
-            || host == "smtp-mail.outlook.com"
-            || host == "smtp.office365.com"
+        let host = self.host.trim().to_ascii_lowercase();
+        let host = host.strip_suffix('.').unwrap_or(&host);
+        rimu_store::is_gmail_host(host) || host == "smtp-mail.outlook.com" || host == "smtp.office365.com"
     }
 }
 
@@ -331,6 +331,8 @@ mod tests {
         assert!(server("SMTP.GoogleMail.com").saves_sent_mail());
         assert!(!server("smtp.fastmail.com").saves_sent_mail());
         assert!(!server("notgmail.com").saves_sent_mail());
+        assert!(server("smtp.gmail.com.").saves_sent_mail(), "a trailing dot is the same host");
+        assert!(!server("smtp.gmail.com.evil.example").saves_sent_mail());
     }
 
     #[test]

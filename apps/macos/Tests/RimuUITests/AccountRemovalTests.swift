@@ -148,24 +148,51 @@ final class AccountRemovalTests: XCTestCase {
         let outcome: Bool = (try? await rig.model.removeAccount(1)) != nil
         XCTAssertFalse(outcome)
         XCTAssertTrue(rig.model.sidebar.accounts.contains { $0.id == 1 })
-        _ = await rig.model.sync.syncAll(accounts: rig.model.sidebar.accounts)
+        rig.service.setSyncSummary(
+            SyncSummary(sent: 0, sendFailures: 0, newMessages: 0, actionsApplied: 0, actionsRejected: 0, indexed: 0), for: 2)
+        await rig.model.syncNow()
+        await waitUntil { rig.model.activity.entries.contains { $0.accountID == 2 } }
         XCTAssertTrue(rig.model.sync.succeededAccounts.contains(1))
         rig.model.delivery.deliver(1)
         await rig.model.delivery.waitUntilIdle()
         XCTAssertTrue(rig.service.deliverCalls.contains(1))
     }
 
-    /// A removed account's id given to a new account works normally.
-    func testAnAccountAddedUnderARemovedIDSyncs() async throws {
+    /// An account added after the account with the highest id was removed
+    /// gets a new id (as the store issues them, migration 0036), so it takes
+    /// over nothing kept for the removed one, such as its icon or its muted
+    /// notifications. It syncs normally.
+    func testAnAccountAddedAfterARemovalGetsANewIDAndNothingOfTheOld() async throws {
         let rig: Rig = await makeRig()
-        try await rig.model.removeAccount(1)
-        rig.service.addAccount(id: 1, email: "new@example.com", displayName: "New")
-        rig.service.addMailbox(id: 30, accountID: 1, name: "INBOX", kind: .inbox)
+        AccountIconStore.shared.choose(.briefcase, for: 2)
+        rig.model.notificationSettings.setNotifies(false, for: 2)
+        try await rig.model.removeAccount(2)
+
+        let servers: ServerInfo = ServerInfo(
+            imapHost: "imap.example.com", imapPort: 993, smtpHost: "smtp.example.com", smtpPort: 465)
+        let id: Int64 = try rig.service.addAccount(
+            email: "new@example.com", username: "", displayName: "New", servers: servers, auth: .password)
+        XCTAssertEqual(id, 3, "not the removed account's 2")
+        rig.service.addMailbox(id: 30, accountID: id, name: "INBOX", kind: .inbox)
         rig.service.setSyncSummary(
-            SyncSummary(sent: 0, sendFailures: 0, newMessages: 2, actionsApplied: 0, actionsRejected: 0, indexed: 0), for: 1)
-        await rig.model.accountAdded(1, fixed: false)
-        XCTAssertTrue(rig.model.sync.succeededAccounts.contains(1))
-        XCTAssertTrue(rig.model.push.running.contains(1))
-        XCTAssertTrue(rig.model.activity.entries.contains { $0.accountID == 1 })
+            SyncSummary(sent: 0, sendFailures: 0, newMessages: 2, actionsApplied: 0, actionsRejected: 0, indexed: 0), for: id)
+        await rig.model.accountAdded(id, fixed: false)
+        XCTAssertTrue(rig.model.sync.succeededAccounts.contains(id))
+        XCTAssertTrue(rig.model.push.running.contains(id))
+        XCTAssertNotEqual(AccountIconStore.shared.icon(for: id), .briefcase)
+        XCTAssertTrue(rig.model.notificationSettings.notifies(id))
+        XCTAssertFalse(rig.model.sidebar.accounts.contains { $0.id == 2 })
+    }
+
+    /// An Activity window filtered to the removed account goes back to all
+    /// accounts, where it would otherwise show "All accounts" over the
+    /// removed account's entries only.
+    func testRemovingTheFilteredAccountClearsTheActivityFilter() async throws {
+        let rig: Rig = await makeRig()
+        rig.model.activity.accountFilter = 1
+        try await rig.model.removeAccount(2)
+        XCTAssertEqual(rig.model.activity.accountFilter, 1, "another account's filter stays")
+        try await rig.model.removeAccount(1)
+        XCTAssertNil(rig.model.activity.accountFilter)
     }
 }

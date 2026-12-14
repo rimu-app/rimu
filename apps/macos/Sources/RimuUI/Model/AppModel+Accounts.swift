@@ -230,8 +230,12 @@ extension AppModel {
     /// account (a round, a delivery pass, a send, live updates) and what its
     /// running work reports is dropped (no failure, Activity entry or
     /// notification); the core's removal stops that work and waits for it
-    /// before deleting, then the app waits for its own side of it. A failed
-    /// removal lets the account work again.
+    /// before deleting, then the app waits for its own side of it, and lets
+    /// go of what it keeps for the account (its secret, "New mail from",
+    /// the Activity filter, sync state, undo offers, notification settings,
+    /// sidebar expansion, tabs, the rule editor). Account ids are never
+    /// issued twice, so whatever still holds the id afterwards names no
+    /// account. A failed removal lets the account work again.
     ///
     /// - Parameter accountID: The account.
     /// - Throws: The core's error; nothing is changed then.
@@ -261,6 +265,10 @@ extension AppModel {
         if general.newMailAccountID == accountID {
             // "New mail from" falls back to the first remaining account.
             general.newMailAccountID = nil
+        }
+        if activity.accountFilter == accountID {
+            // An Activity filter on the removed account shows all accounts again.
+            activity.accountFilter = nil
         }
         sync.forget(accountID)
         undo.forget(accountID: accountID)

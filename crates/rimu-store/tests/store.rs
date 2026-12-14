@@ -34,6 +34,40 @@ fn fixture() -> (tempfile::TempDir, Store, MailboxId, MailboxId) {
     (dir, store, inbox, archive)
 }
 
+/// An account id is never issued twice (migration 0036): removing the
+/// account with the highest id does not free it, neither across reopening
+/// nor after every account is gone, and adding an address that is already
+/// there keeps its id.
+#[test]
+fn an_account_id_is_never_issued_twice() {
+    let dir = tempfile::tempdir().unwrap();
+    let issued = {
+        let store = Store::open(dir.path()).unwrap();
+        let first = store.add_account("a@example.com", "A").unwrap();
+        let second = store.add_account("b@example.com", "B").unwrap();
+        assert!(first < second);
+        assert_eq!(store.add_account("b@example.com", "B again").unwrap(), second, "an update keeps its id");
+
+        store.remove_account(second).unwrap();
+        let third = store.add_account("c@example.com", "C").unwrap();
+        assert!(third > second, "{third:?} after {second:?}");
+        store.remove_account(third).unwrap();
+        // The same address as a removed account is a new account too.
+        let again = store.add_account("b@example.com", "B").unwrap();
+        assert!(again > third, "{again:?} after {third:?}");
+        again
+    };
+
+    let store = Store::open(dir.path()).unwrap();
+    for account in store.accounts().unwrap() {
+        store.remove_account(account.id).unwrap();
+    }
+    assert!(store.accounts().unwrap().is_empty());
+    let next = store.add_account("d@example.com", "D").unwrap();
+    assert!(next > issued, "{next:?} after {issued:?}");
+    assert_eq!(store.sender_addresses(next).unwrap().len(), 1, "the new account starts with its own address only");
+}
+
 /// An account's label is kept apart from its display name: setting one leaves
 /// the other alone, and the shown name is the label, else the display name,
 /// else the address.
@@ -702,7 +736,7 @@ fn a_fence_taken_before_an_account_was_removed_holds_for_no_account_given_its_id
 
     store.remove_account(account).unwrap();
     let newer = store.add_account("other@example.com", "Other").unwrap();
-    assert_eq!(newer, account, "SQLite gives the account id out again");
+    assert!(newer > account, "account ids are never given out again");
     let new_inbox = store.upsert_mailbox(newer, "INBOX", None).unwrap();
     let new_archive = store.upsert_mailbox(newer, "Archive", None).unwrap();
     assert!(archive < new_inbox && new_inbox < new_archive, "mailbox ids are never given out again");

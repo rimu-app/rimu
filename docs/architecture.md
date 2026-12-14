@@ -106,7 +106,8 @@ adds its name to the lists in `legacy.rs`, `db.rs`, `drafts.rs`,
   and the hierarchy delimiter the server's LIST gives it, migration 0034;
   see "Folder management"). Mailbox ids are never issued twice
   (`mailbox_id_floor`, migration 0035; see "Mailbox ids" under "Folder
-  management"); account ids still are (no `AUTOINCREMENT`).
+  management"), nor are account ids (`account_id_floor`, migration 0036;
+  see "Account ids" there).
   An account also keeps its signature and the choices for it
   (`SignatureOptions`, migration 0023): a switch each for new mail, replies
   and forwards, and the place in a reply or forward (after the user's text,
@@ -654,6 +655,24 @@ connection of its own while the app is online; nothing is queued for later.
   delete trigger; the counter rewrites no row, trigger or index and the
   migration reads one `MAX` over the primary key. The mailbox checks of the
   sync fences stay as a second line.
+- Account ids. `account.id` has the same shape and the same problem: after
+  the account with the highest id is removed, the next account added would
+  get its id, and everything still keyed by it outside the store would
+  pass to an unrelated account. Migration 0036 does what 0035 does:
+  `account_id_floor` seeded with `MAX(id)`, `add_account` giving
+  `max(floor, MAX(id)) + 1` explicitly (`next_account_id`; an address that
+  is already there only updates its row and keeps its id), and the trigger
+  `account_id_issued` aborting an insert at or below the floor. A removed
+  account's id then names no account, so what is keyed by it elsewhere is
+  left as an orphan instead of being inherited: on the Mac the account
+  icon (`accounts.icons`; the other per-account preferences, expansion,
+  notifications and "New mail from", are cleared on removal), Activity
+  entries already recorded, an open compose window's From (sending and
+  saving fail with not found), and in the core the in-memory per-account
+  maps (the fence removals, `MailboxAdminGuard`, the bridge's work and push
+  tables). Secrets are keyed by e-mail address, not id, and are deleted on
+  removal. The fences' check of the account's address stays as a second
+  line.
 - Create inside a parent (`create_mailbox_in`): the full name is the
   parent's name as the server lists it, the delimiter and the new name in
   modified UTF-7 (at the top level, the name alone); the delimiter is ASCII
@@ -716,8 +735,12 @@ connection of its own while the app is online; nothing is queued for later.
   (`NameComparison`), so "projects" beside "Projects" or "СЧЕТА" beside
   "Счета" is refused before anything is sent. "On Gmail" here and for
   creating inside a special folder is `Account::uses_labels` (Google
-  sign-in, or a password account whose IMAP host ends in `gmail.com` or
-  `googlemail.com`; the same predicate gives the app its label wording) or
+  sign-in, or a password account whose IMAP host is `gmail.com` or
+  `googlemail.com` or a host under either, compared by whole labels with
+  case and a trailing dot ignored, so `imap.notgmail.com` and
+  `gmail.com.evil.example` are not Gmail (`rimu_store::is_gmail_host`,
+  also used for the SMTP host that files its own sent copy and by the CLI);
+  the same predicate gives the app its label wording) or
   a stored mailbox under `[Gmail]`. A rename leaves out the folder and the
   folders below it, which move with it, so renaming a label to its own
   name in another case (Projects to projects) is sent; whether Gmail

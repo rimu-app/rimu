@@ -93,4 +93,41 @@ mod tests {
         assert!(rimu.cancel_send(id).unwrap());
         assert!(!rimu.send_now(id).unwrap(), "gone");
     }
+
+    /// A draft still held by a compose window after its account was
+    /// removed is refused, also once another account was added: the new
+    /// account gets a new id (migration 0036), so nothing is saved, queued
+    /// or sent from it in the removed account's name.
+    #[test]
+    fn a_draft_of_a_removed_account_reaches_no_account_added_after_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let rimu = Rimu::open(dir.path().to_string_lossy().into_owned(), false).unwrap();
+        let store = rimu.core.store();
+        store.add_account("first@example.com", "First").unwrap();
+        let removed = store.add_account("removed@example.com", "Removed").unwrap();
+        let draft = DraftInfo {
+            account_id: removed.0,
+            from_address: Some("removed@example.com".into()),
+            to: vec!["bob@example.com".into()],
+            cc: Vec::new(),
+            bcc: Vec::new(),
+            subject: "Held".into(),
+            markdown: "Still open.".into(),
+            in_reply_to: None,
+            forward_of: None,
+            attachments: Vec::new(),
+            quoted: None,
+        };
+        rimu.remove_account(removed.0).unwrap();
+        let newer = store.add_account("newer@example.com", "Newer").unwrap();
+        store.upsert_mailbox(newer, "INBOX", Some(MailboxRole::Inbox)).unwrap();
+        assert!(newer > removed, "{newer:?} after {removed:?}");
+
+        assert!(rimu.save_draft(None, draft.clone()).is_err());
+        assert!(rimu.send(draft.clone(), None, 30).is_err());
+        assert!(rimu.send_scheduled(draft, None, unix_now() + 60).is_err());
+        assert!(rimu.drafts().unwrap().is_empty());
+        assert!(rimu.outbox(newer.0).unwrap().is_empty());
+        assert!(rimu.waiting_outbox().unwrap().is_empty());
+    }
 }

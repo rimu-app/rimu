@@ -2162,9 +2162,9 @@ async fn an_older_unfinished_first_download_whose_uids_now_name_other_messages_i
     assert_eq!(core.store().mailbox(inbox).unwrap().uidvalidity, Some(2));
 }
 
-/// Remove an account and add another one, which SQLite gives the removed
-/// account's id, with mailboxes of the same names in the same order. Mailbox
-/// ids are never given out again (migration 0035), so those get new ids.
+/// Remove an account and add another one with mailboxes of the same names
+/// in the same order. Account ids (migration 0036) and mailbox ids
+/// (migration 0035) are never given out again, so both get new ids.
 ///
 /// Inputs: the core and the account to replace. Returns the new account.
 fn replace_account(core: &Core, account: AccountId) -> AccountId {
@@ -2175,7 +2175,7 @@ fn replace_account(core: &Core, account: AccountId) -> AccountId {
     let highest = by_id.last().map(|(_, id)| *id).unwrap();
     core.remove_account(account).unwrap();
     let newer = core.store().add_account("other@example.com", "Other").unwrap();
-    assert_eq!(newer, account, "the removed account's id is given out again");
+    assert!(newer > account, "the removed account's id is not given out again");
     for (name, _) in by_id {
         let id = core.store().upsert_mailbox(newer, &name, None).unwrap();
         assert!(id > highest, "{name} gets a new id");
@@ -2184,7 +2184,7 @@ fn replace_account(core: &Core, account: AccountId) -> AccountId {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_pass_that_outlives_its_accounts_removal_stores_nothing_in_an_account_given_the_same_ids() {
+async fn a_pass_that_outlives_its_accounts_removal_stores_nothing_in_an_account_added_after_it() {
     let state = server_state();
     let addr = fake_imap::start(state.clone(), PASSWORD).await;
     let (_dir, core, account) = core();
@@ -2220,7 +2220,7 @@ async fn a_pass_that_outlives_its_accounts_removal_stores_nothing_in_an_account_
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn queued_actions_of_a_removed_account_are_not_sent_once_its_ids_are_given_out_again() {
+async fn queued_actions_of_a_removed_account_are_not_sent_once_another_account_is_added() {
     let state = server_state();
     let addr = fake_imap::start(state.clone(), PASSWORD).await;
     let (_dir, core, account) = core();

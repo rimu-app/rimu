@@ -211,4 +211,27 @@ mod tests {
             RimuError::from(rimu_core::CoreError::Folder(FolderRefusal::NameInvalid(CoreProblem::ControlCharacter)));
         assert_eq!(control.to_string(), "the name contains a control character");
     }
+
+    /// The bridge's `uses_labels` reads a password account as Gmail only
+    /// on Gmail's own hosts, not on a host that merely ends in the same
+    /// letters.
+    #[test]
+    fn the_label_flag_follows_the_exact_gmail_host() {
+        let dir = tempfile::tempdir().unwrap();
+        let rimu = Rimu::open(dir.path().to_string_lossy().into_owned(), false).unwrap();
+        let store = rimu.core.store();
+        let account = store.add_account("me@example.com", "Me").unwrap();
+        let flag = |host: &str| {
+            store.set_imap_server(account, host, 993).unwrap();
+            rimu.accounts().unwrap().into_iter().find(|a| a.id == account.0).unwrap().uses_labels
+        };
+        for host in ["imap.gmail.com", "gmail.com", "IMAP.GMAIL.COM.", "imap.googlemail.com"] {
+            assert!(flag(host), "{host}");
+        }
+        for host in
+            ["notgmail.com", "imap.notgmail.com", "gmail.com.evil.example", "imap.gmail.com.evil.example", "mygmail.co"]
+        {
+            assert!(!flag(host), "{host}");
+        }
+    }
 }

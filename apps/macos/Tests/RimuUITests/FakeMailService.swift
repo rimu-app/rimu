@@ -2631,7 +2631,8 @@ final class FakeMailService: MailService, @unchecked Sendable {
                 accountList[existing].username = login
                 return accountList[existing].id
             }
-            let id: Int64 = (accountList.map(\.id).max() ?? 0) + 1
+            // As the store: an id is never issued twice, also after its account was removed.
+            let id: Int64 = ((accountList.map(\.id) + removedAccounts).max() ?? 0) + 1
             accountList.append(
                 AccountInfo(
                     id: id, email: email, username: login, displayName: displayName, signature: "", canSync: true,

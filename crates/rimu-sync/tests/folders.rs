@@ -657,6 +657,15 @@ async fn elsewhere_letter_case_makes_another_name_except_for_the_inbox() {
     let inside = create_mailbox_in_on(&core, account, &mut session, Some(projects), "inbox").await.unwrap();
     assert_eq!(inside.name, "Projects/inbox");
 
+    // A host that only ends in Gmail's letters is not Gmail: the exact
+    // comparison stays, and a folder may go inside a role folder.
+    core.store().set_imap_server(account, "imap.notgmail.com", 993).unwrap();
+    let lower = create_mailbox_in_on(&core, account, &mut session, None, "projects 2025").await.unwrap();
+    assert_eq!(lower.name, "projects 2025");
+    let inbox = mailbox_named(&core, account, "INBOX").unwrap();
+    let receipts = create_mailbox_in_on(&core, account, &mut session, Some(inbox), "Receipts").await.unwrap();
+    assert_eq!(receipts.name, "INBOX/Receipts");
+
     // The same account read as Gmail by its server's host compares without case.
     core.store().set_imap_server(account, "imap.gmail.com", 993).unwrap();
     let created = create_mailbox_in_on(&core, account, &mut session, None, "PROJECTS 2025").await.unwrap_err();

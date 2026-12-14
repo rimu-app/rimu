@@ -244,13 +244,11 @@ impl Account {
     /// knows (no network).
     ///
     /// Returns true for Google sign-in, and for a password account whose
-    /// IMAP host ends in `gmail.com` or `googlemail.com`; an account that
-    /// signs in with Microsoft has folders.
+    /// IMAP host is `gmail.com` or `googlemail.com` or a host under either
+    /// ([`crate::is_gmail_host`]: `imap.notgmail.com` is not); an account
+    /// that signs in with Microsoft has folders.
     pub fn uses_labels(&self) -> bool {
-        let gmail_host = self.imap.as_ref().is_some_and(|(host, _)| {
-            let host = host.to_ascii_lowercase();
-            host.ends_with("gmail.com") || host.ends_with("googlemail.com")
-        });
+        let gmail_host = self.imap.as_ref().is_some_and(|(host, _)| crate::is_gmail_host(host));
         match self.auth {
             AuthKind::Google => true,
             AuthKind::Password => gmail_host,
@@ -395,6 +393,16 @@ mod tests {
             let hosts = [None, Some("imap.example.com"), Some("IMAP.Gmail.com"), Some("imap.googlemail.com")];
             let found: Vec<bool> = hosts.iter().map(|host| account(auth, *host).uses_labels()).collect();
             assert_eq!(found, expected, "{auth:?}");
+        }
+        // A password account is Gmail only on Gmail's own hosts, not on one
+        // whose name merely ends in the same letters.
+        for host in ["imap.gmail.com", "gmail.com", "IMAP.GMAIL.COM.", "imap.googlemail.com"] {
+            assert!(account(AuthKind::Password, Some(host)).uses_labels(), "{host}");
+        }
+        for host in
+            ["notgmail.com", "imap.notgmail.com", "gmail.com.evil.example", "imap.gmail.com.evil.example", "mygmail.co"]
+        {
+            assert!(!account(AuthKind::Password, Some(host)).uses_labels(), "{host}");
         }
     }
 

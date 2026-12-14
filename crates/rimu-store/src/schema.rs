@@ -41,6 +41,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0033_invite_answer.sql"),
     include_str!("../migrations/0034_mailbox_delimiter.sql"),
     include_str!("../migrations/0035_mailbox_id_floor.sql"),
+    include_str!("../migrations/0036_account_id_floor.sql"),
 ];
 
 /// Bring the database up to the newest schema version.
@@ -360,7 +361,7 @@ mod tests {
             assert_eq!(migrate(&mut conn).unwrap(), MIGRATIONS.len() as u32);
             assert_eq!(snapshot(&conn), before, "every row as it was");
             let mut after = schema(&conn);
-            after.retain(|(name, _)| name != "mailbox_id_issued");
+            after.retain(|(name, _)| name != "mailbox_id_issued" && name != "account_id_issued");
             assert_eq!(after, triggers_before, "every trigger and index as it was");
             let floor: i64 = conn.query_row("SELECT id FROM mailbox_id_floor", [], |row| row.get(0)).unwrap();
             assert_eq!(floor, 7);
@@ -386,6 +387,99 @@ mod tests {
         conn.execute("INSERT INTO mailbox (id, account_id, name) VALUES (9, 1, 'Plain')", []).unwrap();
         let floor: i64 = conn.query_row("SELECT id FROM mailbox_id_floor", [], |row| row.get(0)).unwrap();
         assert_eq!(floor, 9);
+    }
+
+    /// A version-35 store with accounts 1, 2 and 5 upgrades with every row
+    /// that hangs off an account as it was (migration 0036); the floor is the
+    /// highest account id, the next account gets 6 even once 5 is removed,
+    /// and an insert that does not ask for a fresh id is refused once it
+    /// would reuse one.
+    #[test]
+    fn account_ids_stay_and_are_not_reused_after_the_upgrade() {
+        let dir = tempfile::tempdir().unwrap();
+        let snapshot = |conn: &Connection| -> Vec<String> {
+            let mut out = Vec::new();
+            for sql in [
+                "SELECT id || ':' || email FROM account ORDER BY id",
+                "SELECT id || ':' || account_id || ':' || name FROM mailbox ORDER BY id",
+                "SELECT id || ':' || account_id FROM thread ORDER BY id",
+                "SELECT id || ':' || account_id || ':' || message_id FROM message ORDER BY id",
+                "SELECT account_id || ':' || ref || ':' || thread_id FROM thread_ref ORDER BY 1",
+                "SELECT mailbox_id || ':' || uid || ':' || message_id FROM mailbox_message ORDER BY 1",
+                "SELECT mailbox_id || ':' || total || ':' || unread FROM mailbox_count ORDER BY mailbox_id",
+                "SELECT id || ':' || account_id || ':' || mailbox_id FROM action ORDER BY id",
+                "SELECT id || ':' || account_id || ':' || subject FROM outbox ORDER BY id",
+                "SELECT account_id || ':' || email FROM address ORDER BY 1",
+                "SELECT account_id || ':' || email FROM account_address ORDER BY 1",
+                "SELECT id || ':' || account_id || ':' || subject FROM draft ORDER BY id",
+                "SELECT account_id || ':' || message_id FROM draft_tombstone ORDER BY 1",
+                "SELECT id || ':' || account_id || ':' || name FROM rule ORDER BY id",
+                "SELECT rule_id || ':' || ord || ':' || IFNULL(mailbox_id, '') FROM rule_action ORDER BY 1",
+                "SELECT account_id || ':' || uid || ':' || answer FROM invite_answer ORDER BY 1",
+            ] {
+                let mut stmt = conn.prepare(sql).unwrap();
+                let rows = stmt.query_map([], |row| row.get::<_, String>(0)).unwrap();
+                out.extend(rows.map(|row| row.unwrap()));
+            }
+            out
+        };
+        {
+            let mut conn = Connection::open(dir.path().join("rimu.db")).unwrap();
+            for script in &MIGRATIONS[..35] {
+                conn.execute_batch(script).unwrap();
+            }
+            conn.pragma_update(None, "user_version", 35).unwrap();
+            conn.pragma_update(None, "foreign_keys", true).unwrap();
+            conn.execute_batch(
+                "INSERT INTO account (id, email, display_name) VALUES
+                     (1, 'a@example.com', 'A'), (2, 'b@example.com', 'B'), (5, 'e@example.com', 'E');
+                 INSERT INTO mailbox (id, account_id, name, role, delimiter) VALUES
+                     (1, 1, 'INBOX', 'inbox', '/'), (2, 2, 'INBOX', 'inbox', '/'), (3, 5, 'INBOX', 'inbox', '/');
+                 INSERT INTO thread (id, account_id) VALUES (1, 1), (2, 5);
+                 INSERT INTO message (id, account_id, content_hash, message_id, thread_id, size) VALUES
+                     (1, 1, x'01', 'a@x', 1, 1), (2, 5, x'02', 'e@x', 2, 1);
+                 INSERT INTO thread_ref (account_id, ref, thread_id) VALUES (1, 'a@x', 1), (5, 'e@x', 2);
+                 INSERT INTO mailbox_message (mailbox_id, uid, message_id, flags) VALUES (1, 1, 1, 0), (3, 1, 2, 0);
+                 INSERT INTO action (id, account_id, kind, mailbox_id, dest_mailbox_id, uid, message_id, prev_flags,
+                                     add_flags, not_before)
+                     VALUES (1, 5, 'flags', 3, NULL, 1, 2, 0, 1, 0);
+                 INSERT INTO outbox (id, account_id, content_hash, mail_from, rcpt_to, subject, not_before)
+                     VALUES (1, 5, x'03', 'e@example.com', 'x@example.com', 'Out', 0);
+                 INSERT INTO address (account_id, email, name) VALUES (2, 'x@example.com', 'X');
+                 INSERT INTO account_address (account_id, email, display_name) VALUES (5, 'alias@example.com', 'E');
+                 INSERT INTO draft (id, account_id, subject, updated_at) VALUES (1, 5, 'Draft', 0);
+                 INSERT INTO draft_tombstone (account_id, message_id) VALUES (2, 'gone@x');
+                 INSERT INTO rule (id, account_id, name, match_mode, position) VALUES (1, 5, 'File', 'all', 0);
+                 INSERT INTO rule_action (rule_id, ord, kind, mailbox_id) VALUES (1, 0, 'move_to', 3);
+                 INSERT INTO invite_answer (account_id, uid, sequence, answer, answered_at)
+                     VALUES (5, 'event', 0, 0, 0);",
+            )
+            .unwrap();
+            let before = snapshot(&conn);
+            assert_eq!(before.len(), 26, "{before:?}");
+            assert_eq!(migrate(&mut conn).unwrap(), MIGRATIONS.len() as u32);
+            assert_eq!(snapshot(&conn), before, "every row as it was");
+            let floor: i64 = conn.query_row("SELECT id FROM account_id_floor", [], |row| row.get(0)).unwrap();
+            assert_eq!(floor, 5);
+        }
+
+        let store = crate::Store::open(dir.path()).unwrap();
+        assert_eq!(store.recount_counts().unwrap(), 0, "the counters agree with a count from scratch");
+        assert_eq!(store.sender_addresses(crate::AccountId(5)).unwrap().len(), 2);
+        store.remove_account(crate::AccountId(5)).unwrap();
+        let next = store.add_account("f@example.com", "F").unwrap();
+        assert_eq!(next, crate::AccountId(6), "above the removed 5, not 5 again");
+
+        // An insert that leaves the id to SQLite would get 6 again here.
+        store.remove_account(next).unwrap();
+        let conn = Connection::open(dir.path().join("rimu.db")).unwrap();
+        let reused = conn.execute("INSERT INTO account (email) VALUES ('plain@example.com')", []);
+        assert!(reused.unwrap_err().to_string().contains("account id issued before"));
+        let below = conn.execute("INSERT INTO account (id, email) VALUES (3, 'plain@example.com')", []);
+        assert!(below.unwrap_err().to_string().contains("account id issued before"));
+        conn.execute("INSERT INTO account (id, email) VALUES (7, 'plain@example.com')", []).unwrap();
+        let floor: i64 = conn.query_row("SELECT id FROM account_id_floor", [], |row| row.get(0)).unwrap();
+        assert_eq!(floor, 7);
     }
 
     #[test]

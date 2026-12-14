@@ -371,7 +371,7 @@ fn add_account(core: &Core, data_dir: &Path, new: &NewAccount) -> anyhow::Result
                 bail!("no password entered");
             }
             // App passwords are often shown in groups; the spaces are not part of them.
-            if new.host.ends_with("gmail.com") {
+            if rimu_store::is_gmail_host(&new.host) {
                 password.split_whitespace().collect()
             } else {
                 password
