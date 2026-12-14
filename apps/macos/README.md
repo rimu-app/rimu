@@ -1095,6 +1095,10 @@ listed under Accessibility; `python3 scripts/themes/contrast_fix.py audit`
 checks them in the JSON and proposes the smallest OKLCH-lightness change for
 a miss (`contrast_fix.py fix <colour> <backgrounds…> --ratio 4.5` for one
 colour), and `ThemeContrastTests` asserts the same targets.
+`python3 scripts/themes/avatar_fix.py audit` checks that every avatar fill
+can be told from the fills under it (see Sender avatars) and `audit --write`
+puts the fixes into the two JSON files; the Figma variables must then be
+given the same values.
 
 Plain text, Markdown mail, the compose preview and the blocked-image
 placeholders follow the theme: the web view inserts a `<style>` before the
@@ -1852,7 +1856,12 @@ top-aligned (see "Unread slot" under Reading). Search results and the
 Outbox keep their rows. People get initials (Medium 11, the first letters of
 the first and last words of the name, else the address's first letter;
 `AvatarInitials`) on one of eight soft colours picked from the address
-(`AvatarColor`: FNV-1a of the lower-cased address, modulo 8). A company gets
+(`AvatarColor`: FNV-1a of the lower-cased address, modulo 8). In every
+built-in set each of the eight fills stands at least 0.03 in OKLab from the
+fills it is drawn on (bg/window, bg/surface, bg/elevated, bg/hover and
+bg/selected), so the circle shows on a selected row too
+(`AvatarVisibilityTests`; Mono's avatar grey is #D4D4D4 in light and #404040
+in dark). A company gets
 its logo: 18 pt, radius 4, in a bg/surface circle with a 1 pt border/subtle
 edge. The reading pane follows the same switch: the From row's 32 pt avatar
 (logo too), the collapsed messages' 24 pt and the folded senders' 22 pt

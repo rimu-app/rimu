@@ -1845,7 +1845,13 @@ bars, focus rings, the switch's on track and the caret; theme files that
 predate them copy `border/strong` and `accent/default` (`ThemeFile`). A
 row's faint text takes `text/secondary` on a selection fill
 (`Palette.faintText`), since `text/tertiary` reaches 4.5:1 only on the
-unselected surfaces.
+unselected surfaces. An initials avatar's fill is kept apart from the fills
+it is drawn on in the theme data too, with no ring or other view rule: each
+`avatar/<colour>-bg` stands at least 0.03 in OKLab (so hue counts, not only
+lightness) from `bg/window`, `bg/surface`, `bg/elevated`, `bg/hover` and
+`bg/selected` in every built-in set, by the same lightness-only shift
+(`scripts/themes/avatar_fix.py`, asserted by `AvatarVisibilityTests`); Mono's
+one avatar grey was the selection fill itself before that.
 
 ## Calendar invites
 
