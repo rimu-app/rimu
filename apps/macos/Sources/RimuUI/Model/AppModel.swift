@@ -213,7 +213,7 @@ public final class AppModel {
     /// The pending debounced search; exposed so tests can await it.
     @ObservationIgnored public private(set) var searchTask: Task<Void, Never>?
     /// The sidebar row to return to when the search is cleared.
-    @ObservationIgnored private var selectionBeforeSearch: SidebarSelection?
+    @ObservationIgnored var selectionBeforeSearch: SidebarSelection?
     /// Wait after a send before the sync that sends it.
     @ObservationIgnored let sendSyncDelay: Duration
 
@@ -358,6 +358,7 @@ public final class AppModel {
         self.notifier = NewMailNotifier(
             service: service, settings: notificationSettings, poster: environment.notifications, now: environment.now)
         sidebar.onLoaded = { [weak self] smart in self?.refreshBadge(smart: smart) }
+        sidebar.onMailboxesVanished = { [weak self] vanished in await self?.mailboxesVanished(vanished) }
         sync.onAccountSynced = { [weak self] report in await self?.accountSynced(report) }
         delivery.account = { [weak self] id in self?.sidebar.accounts.first { $0.id == id } }
         delivery.onDelivered = { [weak self] id, outcome, duration in
@@ -445,9 +446,15 @@ public final class AppModel {
     /// Show a sidebar row in the mailbox tab: clears the search, loads the
     /// first window and closes the reader.
     ///
-    /// - Parameter selection: The row (smart mailbox, account inbox or folder).
-    public func select(_ selection: SidebarSelection) async {
-        tabs.selectMailbox()
+    /// - Parameters:
+    ///   - selection: The row (smart mailbox, account inbox or folder).
+    ///   - revealsMailboxTab: Whether the mailbox tab is brought to the
+    ///     front; `false` changes it behind a conversation tab that is shown
+    ///     (the folder it showed went away).
+    public func select(_ selection: SidebarSelection, revealsMailboxTab: Bool = true) async {
+        if revealsMailboxTab {
+            tabs.selectMailbox()
+        }
         searchTask?.cancel()
         searchText = ""
         selectionBeforeSearch = nil
@@ -566,7 +573,9 @@ public final class AppModel {
 
     // MARK: Commands
 
-    /// Carry out a command.
+    /// Carry out a command. A command that acts through the row's mailbox
+    /// shows `noMailboxForActions` instead when the row has none or its
+    /// folder is no longer listed (it went).
     ///
     /// - Parameter command: The command.
     public func perform(_ command: MailCommand) async {
@@ -585,7 +594,7 @@ public final class AppModel {
         if let targets = bulkTargets, await performBulk(command, on: targets) {
             return
         }
-        if Self.actsThroughMailbox(command), let row = actionRow, row.mailboxId == nil {
+        if Self.actsThroughMailbox(command), let row = actionRow, row.mailboxId == nil || !actionMailboxIsListed(row) {
             notice = Self.noMailboxForActions
             return
         }

@@ -40,6 +40,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0032_outbox_scheduled.sql"),
     include_str!("../migrations/0033_invite_answer.sql"),
     include_str!("../migrations/0034_mailbox_delimiter.sql"),
+    include_str!("../migrations/0035_mailbox_id_floor.sql"),
 ];
 
 /// Bring the database up to the newest schema version.
@@ -298,6 +299,93 @@ mod tests {
             [("INBOX", None), ("Work", None)]
         );
         assert_eq!(store.account_delimiter(crate::AccountId(1)).unwrap(), None);
+    }
+
+    /// Migration 35 keeps every mailbox row, copy, counter, queued action,
+    /// rule target, trigger and index as it was, and starts the id floor at
+    /// the highest stored id: the next mailbox gets an id above it even after
+    /// that mailbox is deleted, and an insert that does not ask for a fresh
+    /// id is refused once it would reuse one.
+    #[test]
+    fn mailbox_ids_stay_and_are_not_reused_after_the_upgrade() {
+        let dir = tempfile::tempdir().unwrap();
+        let schema = |conn: &Connection| -> Vec<(String, String)> {
+            let mut stmt = conn
+                .prepare("SELECT name, sql FROM sqlite_master WHERE type IN ('trigger', 'index') AND sql IS NOT NULL ORDER BY name")
+                .unwrap();
+            let rows = stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?))).unwrap();
+            rows.collect::<rusqlite::Result<Vec<_>>>().unwrap()
+        };
+        let snapshot = |conn: &Connection| -> Vec<String> {
+            let mut out = Vec::new();
+            for sql in [
+                "SELECT id || ':' || name || ':' || IFNULL(role, '') FROM mailbox ORDER BY id",
+                "SELECT mailbox_id || ':' || uid || ':' || message_id || ':' || flags FROM mailbox_message ORDER BY 1",
+                "SELECT mailbox_id || ':' || total || ':' || unread FROM mailbox_count ORDER BY mailbox_id",
+                "SELECT kind || ':' || total || ':' || unread FROM smart_count ORDER BY kind",
+                "SELECT id || ':' || mailbox_id || ':' || IFNULL(dest_mailbox_id, '') FROM action ORDER BY id",
+                "SELECT rule_id || ':' || ord || ':' || IFNULL(mailbox_id, '') FROM rule_action ORDER BY 1",
+            ] {
+                let mut stmt = conn.prepare(sql).unwrap();
+                let rows = stmt.query_map([], |row| row.get::<_, String>(0)).unwrap();
+                out.extend(rows.map(|row| row.unwrap()));
+            }
+            out
+        };
+        let (before, triggers_before) = {
+            let mut conn = Connection::open(dir.path().join("rimu.db")).unwrap();
+            for script in &MIGRATIONS[..34] {
+                conn.execute_batch(script).unwrap();
+            }
+            conn.pragma_update(None, "user_version", 34).unwrap();
+            conn.pragma_update(None, "foreign_keys", true).unwrap();
+            conn.execute_batch(
+                "INSERT INTO account (id, email, display_name) VALUES (1, 'me@example.com', 'Me');
+                 INSERT INTO mailbox (id, account_id, name, role, delimiter) VALUES
+                     (1, 1, 'INBOX', 'inbox', '/'), (2, 1, 'Work', NULL, '/'), (7, 1, 'Work/Later', NULL, '/');
+                 INSERT INTO thread (id, account_id) VALUES (1, 1);
+                 INSERT INTO message (id, account_id, content_hash, message_id, thread_id, size) VALUES
+                     (1, 1, x'01', 'a@x', 1, 1), (2, 1, x'02', 'b@x', 1, 1);
+                 INSERT INTO mailbox_message (mailbox_id, uid, message_id, flags) VALUES
+                     (1, 1, 1, 0), (7, 1, 1, 0), (7, 2, 2, 1), (2, 3, 2, 1);
+                 INSERT INTO action (id, account_id, kind, mailbox_id, dest_mailbox_id, uid, message_id, prev_flags,
+                                     add_flags, not_before)
+                     VALUES (1, 1, 'move', 1, 7, 1, 1, 0, 0, 0);
+                 INSERT INTO rule (id, account_id, name, match_mode, position) VALUES (1, 1, 'File', 'all', 0);
+                 INSERT INTO rule_action (rule_id, ord, kind, mailbox_id) VALUES (1, 0, 'move_to', 7);",
+            )
+            .unwrap();
+            let triggers_before = schema(&conn);
+            let before = snapshot(&conn);
+            assert_eq!(migrate(&mut conn).unwrap(), MIGRATIONS.len() as u32);
+            assert_eq!(snapshot(&conn), before, "every row as it was");
+            let mut after = schema(&conn);
+            after.retain(|(name, _)| name != "mailbox_id_issued");
+            assert_eq!(after, triggers_before, "every trigger and index as it was");
+            let floor: i64 = conn.query_row("SELECT id FROM mailbox_id_floor", [], |row| row.get(0)).unwrap();
+            assert_eq!(floor, 7);
+            (before, triggers_before)
+        };
+        assert!(!before.is_empty() && !triggers_before.is_empty());
+
+        let store = crate::Store::open(dir.path()).unwrap();
+        let account = crate::AccountId(1);
+        assert_eq!(store.recount_counts().unwrap(), 0, "the counters agree with a count from scratch");
+        assert_eq!(store.mailbox_counts(crate::MailboxId(7)).unwrap(), (2, 1));
+        store.undo_action(crate::ActionId(1)).unwrap();
+        assert_eq!(store.retire_mailboxes(&[crate::MailboxId(7)]).unwrap(), [crate::MailboxId(7)]);
+        let next = store.upsert_listed_mailbox(account, "Work/Later", None, Some('/')).unwrap();
+        assert_eq!(next, crate::MailboxId(8), "above the deleted 7, not 7 again");
+        assert_eq!(store.recount_counts().unwrap(), 0);
+
+        // An insert that leaves the id to SQLite would get 8 again here.
+        store.retire_mailboxes(&[next]).unwrap();
+        let conn = Connection::open(dir.path().join("rimu.db")).unwrap();
+        let reused = conn.execute("INSERT INTO mailbox (account_id, name) VALUES (1, 'Plain')", []);
+        assert!(reused.unwrap_err().to_string().contains("mailbox id issued before"));
+        conn.execute("INSERT INTO mailbox (id, account_id, name) VALUES (9, 1, 'Plain')", []).unwrap();
+        let floor: i64 = conn.query_row("SELECT id FROM mailbox_id_floor", [], |row| row.get(0)).unwrap();
+        assert_eq!(floor, 9);
     }
 
     #[test]

@@ -104,7 +104,9 @@ adds its name to the lists in `legacy.rs`, `db.rs`, `drafts.rs`,
 
 - `account`, `mailbox` (name, role, UIDVALIDITY, HIGHESTMODSEQ, sync cursor,
   and the hierarchy delimiter the server's LIST gives it, migration 0034;
-  see "Folder management").
+  see "Folder management"). Mailbox ids are never issued twice
+  (`mailbox_id_floor`, migration 0035; see "Mailbox ids" under "Folder
+  management"); account ids still are (no `AUTOINCREMENT`).
   An account also keeps its signature and the choices for it
   (`SignatureOptions`, migration 0023): a switch each for new mail, replies
   and forwards, and the place in a reply or forward (after the user's text,
@@ -285,9 +287,10 @@ adds its name to the lists in `legacy.rs`, `db.rs`, `drafts.rs`,
   (the store writes in between are synchronous, so none is cut in half),
   and waits until they have ended; until the removal is over, new ones for
   the account fail with `NotFound`. A sync of that account still running
-  meanwhile stores nothing more and fails with `NotFound`. Account and
-  mailbox ids are reused by SQLite (no `AUTOINCREMENT`), so this does not
-  rest on the rows being gone: see "Fences" below. A mailbox the server no longer lists is deleted by the
+  meanwhile stores nothing more and fails with `NotFound`. Account ids are
+  reused by SQLite (no `AUTOINCREMENT`; mailbox ids were too before
+  migration 0035), so this does not rest on the rows being gone: see
+  "Fences" below. A mailbox the server no longer lists is deleted by the
   sync the same way: its copies first, its messages by that purge (see
   "Sync").
 - Fences (`fence.rs`). Sync passes of an account overlap (a full pass, the
@@ -630,6 +633,27 @@ connection of its own while the app is online; nothing is queued for later.
   `/`, splits its path (`delimiter_for`). The role fallbacks by name
   ("Archive", "Spam") take the last part of the path after the known
   delimiter, and after `/` or `.` only while it is unknown.
+- Mailbox ids. `mailbox.id` is an `INTEGER PRIMARY KEY` without
+  `AUTOINCREMENT`, so SQLite would give a new row the highest stored id plus
+  one, and after the folder with the highest id is deleted (by the user, by
+  a sync that no longer finds it, or with its account) the next folder would
+  get its id while the app still holds it (an open tab, a selection, an undo
+  offer, a done action). Migration 0035 adds `mailbox_id_floor`, one row
+  holding the highest id ever issued, seeded with `MAX(id)`. Every insert
+  (`upsert_mailbox`, `upsert_listed`, which the listing and
+  `create_mailbox_in` use) gives the id `max(floor, MAX(id)) + 1` explicitly
+  in its own transaction (`next_mailbox_id`), and the trigger
+  `mailbox_id_issued` moves the floor up and aborts an insert whose id is not
+  above it, so a future insert that leaves the id to SQLite fails at the
+  first reuse instead of reusing quietly. An upsert that only updates a row
+  fires nothing. The floor is in the file, so it holds across restarts. This
+  was chosen over rebuilding the table with `AUTOINCREMENT`: migrations run
+  in a transaction with foreign keys on, where `PRAGMA foreign_keys` cannot
+  be turned off, so dropping the old table would cascade through
+  `mailbox_message`, `mailbox_count`, `action` and `rule_action` and run the
+  delete trigger; the counter rewrites no row, trigger or index and the
+  migration reads one `MAX` over the primary key. The mailbox checks of the
+  sync fences stay as a second line.
 - Create inside a parent (`create_mailbox_in`): the full name is the
   parent's name as the server lists it, the delimiter and the new name in
   modified UTF-7 (at the top level, the name alone); the delimiter is ASCII
@@ -684,9 +708,21 @@ connection of its own while the app is online; nothing is queued for later.
   elsewhere the server decides. A name is refused when it is empty, has a
   control character or the delimiter (`/` while unknown) in it
   (`NameInvalid`), or when a stored folder has the full name or lies below
-  it (`Exists`, compared exactly on the name as the server lists it; the
-  server's `ALREADYEXISTS` reads the same). `NONEXISTENT` on a rename is
-  `NotFound`.
+  it, or it is `INBOX` in any letter case at the top level, on every
+  account (`Exists`; the server's `ALREADYEXISTS` reads the same). Names are
+  compared exactly as the server lists them, since IMAP folder names are
+  case-sensitive on most servers, except on Gmail, whose label names are
+  not: there both are decoded from modified UTF-7 and Unicode-lowercased
+  (`NameComparison`), so "projects" beside "Projects" or "СЧЕТА" beside
+  "Счета" is refused before anything is sent. "On Gmail" here and for
+  creating inside a special folder is `Account::uses_labels` (Google
+  sign-in, or a password account whose IMAP host ends in `gmail.com` or
+  `googlemail.com`; the same predicate gives the app its label wording) or
+  a stored mailbox under `[Gmail]`. A rename leaves out the folder and the
+  folders below it, which move with it, so renaming a label to its own
+  name in another case (Projects to projects) is sent; whether Gmail
+  accepts that has not been tried, and its refusal reads as `Exists`.
+  `NONEXISTENT` on a rename is `NotFound`.
 - Busy. A folder is not renamed or deleted while it or a folder below it
   has a pending queued action as source or destination, or holds a
   placeholder copy (UID at or below zero: a move or label waiting, sent
@@ -727,7 +763,9 @@ connection of its own while the app is online; nothing is queued for later.
   at the root, which such servers refuse or file elsewhere; subscriptions
   (`SUBSCRIBE`, `LSUB`) are neither read nor changed; a rename made by
   another program is still seen as a deleted folder and a new one (see
-  "Sync"); moving a folder under another parent; and what Gmail does with
+  "Sync"); moving a folder under another parent; names on other servers
+  that ignore letter case (Exchange and Outlook.com among them) are checked
+  exactly and left to the server's `ALREADYEXISTS`; and what Gmail does with
   nested labels, renames and deletes has not been tried against a real
   account (the fake server in the tests stands in for it).
 

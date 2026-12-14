@@ -204,6 +204,13 @@ public struct UndoHistory: Equatable, Sendable {
         entries.removeAll { $0.offer.accountID == accountID }
     }
 
+    /// Remove every action that matches (it can no longer be taken back).
+    ///
+    /// - Parameter isGone: Whether an action is to go.
+    public mutating func remove(where isGone: (UndoOffer) -> Bool) {
+        entries.removeAll { isGone($0.offer) }
+    }
+
     /// Whether an entry is a send whose window has passed (at the window's end it is over).
     ///
     /// - Parameters:
@@ -383,6 +390,17 @@ public final class UndoModel {
     public func forget(accountID: Int64) {
         history.removeAccount(accountID)
         if offer?.accountID == accountID {
+            dismiss()
+        }
+    }
+
+    /// Drop the actions that can no longer be taken back (what they acted
+    /// on went away), and the bar when it showed one.
+    ///
+    /// - Parameter isGone: Whether an action is to go.
+    public func forget(where isGone: (UndoOffer) -> Bool) {
+        history.remove(where: isGone)
+        if let offer, isGone(offer) {
             dismiss()
         }
     }

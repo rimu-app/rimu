@@ -136,7 +136,7 @@ public final class RuleEditorModel {
     /// Whether the saved rule runs on new mail (a new rule does; an edited one keeps its switch).
     public let isEnabled: Bool
     /// The accounts, in sidebar order.
-    public let accounts: [RuleEditorAccount]
+    public private(set) var accounts: [RuleEditorAccount]
 
     /// The name.
     public var name: String
@@ -431,6 +431,34 @@ public final class RuleEditorModel {
             return
         }
         actions[index].mailboxID = mailboxID
+    }
+
+    /// Forget labels or folders that went away while the editor was open:
+    /// they leave the accounts' menus, an action that named one has none
+    /// again (so the rule cannot be saved until another is chosen), and an
+    /// open label or folder menu closes.
+    ///
+    /// - Parameter ids: The mailboxes that went.
+    public func dropMailboxes(_ ids: Set<Int64>) {
+        let listed: Bool = accounts.contains { account in account.mailboxes.contains { ids.contains($0.mailboxID) } }
+        let chosen: Bool = actions.contains { $0.mailboxID.map(ids.contains) == true }
+        guard listed || chosen else {
+            return
+        }
+        accounts = accounts.map { account in
+            RuleEditorAccount(
+                id: account.id, name: account.name, usesLabels: account.usesLabels,
+                mailboxes: account.mailboxes.filter { !ids.contains($0.mailboxID) })
+        }
+        for index in actions.indices where actions[index].mailboxID.map(ids.contains) == true {
+            actions[index].mailboxID = nil
+        }
+        switch openMenu?.menu {
+        case .mailbox:
+            openMenu = nil
+        case .account, .mode, .field, .test, .action, nil:
+            break
+        }
     }
 
     /// Add an action row at the end ("Add action").

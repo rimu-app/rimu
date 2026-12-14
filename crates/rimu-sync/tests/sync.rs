@@ -2163,18 +2163,22 @@ async fn an_older_unfinished_first_download_whose_uids_now_name_other_messages_i
 }
 
 /// Remove an account and add another one, which SQLite gives the removed
-/// account's id, with mailboxes of the same names in the same order (and so
-/// the same ids). Returns the new account.
+/// account's id, with mailboxes of the same names in the same order. Mailbox
+/// ids are never given out again (migration 0035), so those get new ids.
+///
+/// Inputs: the core and the account to replace. Returns the new account.
 fn replace_account(core: &Core, account: AccountId) -> AccountId {
     let before: Vec<(String, MailboxId)> =
         core.store().mailboxes(account).unwrap().into_iter().map(|m| (m.name, m.id)).collect();
     let mut by_id = before.clone();
     by_id.sort_by_key(|(_, id)| *id);
+    let highest = by_id.last().map(|(_, id)| *id).unwrap();
     core.remove_account(account).unwrap();
     let newer = core.store().add_account("other@example.com", "Other").unwrap();
     assert_eq!(newer, account, "the removed account's id is given out again");
-    for (name, id) in by_id {
-        assert_eq!(core.store().upsert_mailbox(newer, &name, None).unwrap(), id, "{name} gets the same id");
+    for (name, _) in by_id {
+        let id = core.store().upsert_mailbox(newer, &name, None).unwrap();
+        assert!(id > highest, "{name} gets a new id");
     }
     newer
 }

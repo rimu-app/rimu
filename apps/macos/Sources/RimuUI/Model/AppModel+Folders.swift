@@ -177,7 +177,9 @@ extension AppModel {
         }
     }
 
-    /// Create a folder and offer to take it back.
+    /// Create a folder and offer to take it back. A parent that is no
+    /// longer listed in the account is refused before anything is sent
+    /// ("Create failed: mailbox not found").
     ///
     /// - Parameters:
     ///   - name: Its own name.
@@ -187,6 +189,9 @@ extension AppModel {
     private func createFolder(named name: String, in parent: FolderParent?, accountID: Int64, isLabel: Bool) async {
         let parentID: Int64? = parent?.mailboxID
         do {
+            if let parentID {
+                try requireFolder(parentID, accountID: accountID)
+            }
             let created: MailboxInfo = try await withFolderSecret(accountID) { service, secret in
                 try service.createMailboxIn(accountId: accountID, secret: secret, parentId: parentID, name: name)
             }
@@ -204,7 +209,9 @@ extension AppModel {
     /// Rename a folder, carrying its open state, its subfolders' and the
     /// selection of a parent that is not a folder of its own to the new
     /// path, and offer to take it back. Saved searches are read again: the
-    /// core rewrites those that name it.
+    /// core rewrites those that name it. A folder no longer listed at its
+    /// path in the account is refused before anything is sent ("Rename
+    /// failed: mailbox not found").
     ///
     /// - Parameters:
     ///   - mailboxID: The folder (its id stays).
@@ -217,9 +224,8 @@ extension AppModel {
         _ mailboxID: Int64, path: String, from: String, to: String, accountID: Int64, isLabel: Bool
     ) async {
         do {
-            let renamed: MailboxInfo = try await withFolderSecret(accountID) { service, secret in
-                try service.renameMailbox(accountId: accountID, secret: secret, mailboxId: mailboxID, name: to)
-            }
+            try requireFolder(mailboxID, accountID: accountID, path: path)
+            let renamed: MailboxInfo = try await renameOnServer(mailboxID, accountID: accountID, to: to)
             let newPath: String = MailboxOrdering.folderTitle(of: renamed.name)
             followRename(from: path, to: newPath, accountID: accountID, delimiter: renamed.hierarchyDelimiter)
             await sidebar.load()
@@ -340,12 +346,15 @@ extension AppModel {
     }
 
     /// Delete a folder with everything under it, leave it if it was shown,
-    /// and say so: with Undo when it held nothing, else without.
+    /// and say so: with Undo when it held nothing, else without. A folder
+    /// that is no longer listed as the request remembers it (it went
+    /// meanwhile) is not touched: the error toast says "Delete failed:
+    /// mailbox not found".
     ///
     /// - Parameter request: The folder.
     private func performFolderDelete(_ request: FolderDeleteRequest) async {
-        let gone: Set<Int64> = folderIDs(at: request.path, accountID: request.accountID, fallback: request.mailboxID)
         do {
+            try requireFolder(request.mailboxID, accountID: request.accountID, path: request.path)
             try await withFolderSecret(request.accountID) { service, secret in
                 try service.deleteMailbox(accountId: request.accountID, secret: secret, mailboxId: request.mailboxID)
             }
@@ -353,7 +362,7 @@ extension AppModel {
             showFailure(FolderDeleteText.failed(.delete, reason: ErrorText.describe(error)))
             return
         }
-        await leaveDeletedFolders(gone, path: request.path, accountID: request.accountID)
+        await leaveDeletedFolders()
         let label: String = FolderDeleteText.deleted(request.name, isLabel: request.isLabel)
         if request.summary.deletesWithoutAsking {
             undo.present(UndoOffer(kind: .folderDeleted(request.restore), label: label, accountID: request.accountID))
@@ -362,66 +371,23 @@ extension AppModel {
         }
     }
 
-    /// The mailboxes of a folder and of every folder under it.
-    ///
-    /// - Parameters:
-    ///   - path: The folder's path.
-    ///   - accountID: The account.
-    ///   - fallback: The folder's own id, used when the tree does not have it.
-    /// - Returns: The ids.
-    private func folderIDs(at path: String, accountID: Int64, fallback: Int64) -> Set<Int64> {
-        guard let section = sidebar.sections.first(where: { $0.id == accountID }),
-            let node = LabelTree.node(at: path, in: LabelTree.build(section.folders))
-        else {
-            return [fallback]
-        }
-        return Set(LabelTree.mailboxIDs(under: node)).union([fallback])
-    }
-
-    /// After folders were deleted: forget their open state, close the name
-    /// field and the tabs on them, reload the sidebar, and go to the
-    /// account's Inbox when one of them (or a parent row above only them)
-    /// was selected or held the open conversation.
-    ///
-    /// - Parameters:
-    ///   - gone: The deleted mailboxes.
-    ///   - path: The deleted folder's path.
-    ///   - accountID: The account.
-    func leaveDeletedFolders(_ gone: Set<Int64>, path: String, accountID: Int64) async {
-        let delimiter: Character = LabelTree.delimiter(
-            of: sidebar.sections.first(where: { $0.id == accountID })?.folders ?? [])
-        sidebar.forgetExpandedLabels(under: path, account: accountID, delimiter: delimiter)
-        if let renamed = folderEdit.renamedID, gone.contains(renamed) {
-            folderEdit.cancel()
-        }
-        if let parent = folderEdit.newRow?.parent, gone.contains(parent.mailboxID) {
-            folderEdit.cancel()
-        }
-        for tab in conversationTabs where tab.reader.state.row?.mailboxId.map(gone.contains) == true {
-            closeDetached(tab)
-        }
+    /// After folders were deleted: reload the sidebar, which hands the
+    /// folders that went to `mailboxesVanished` (the name field, the
+    /// confirmation, tabs, the selection and the rest let go of them, and the
+    /// account's Inbox is shown when one of them was), then refresh the list
+    /// when the selection stayed.
+    func leaveDeletedFolders() async {
+        let before: SidebarSelection? = sidebar.selection
         await sidebar.load()
-        let selectionGone: Bool
-        switch sidebar.selection {
-        case .mailbox(let id):
-            selectionGone = gone.contains(id)
-        case .labelGroup(let account, let selected):
-            selectionGone =
-                account == accountID && SidebarFolderPaths.isSelfOrDescendant(selected, of: path, delimiter: delimiter)
-        case .smart, .outbox, .none:
-            selectionGone = false
-        }
-        let openGone: Bool = reader.state.row?.mailboxId.map(gone.contains) == true
-        if selectionGone || openGone, let inbox = sidebar.sections.first(where: { $0.id == accountID })?.inbox {
-            await select(.mailbox(id: inbox.id))
-        } else {
+        if sidebar.selection == before {
             await refreshAfterChange()
         }
     }
 
     // MARK: Undo
 
-    /// Undo a create: delete the folder again.
+    /// Undo a create: delete the folder again; refused ("Delete failed:
+    /// mailbox not found") when the account no longer lists it.
     ///
     /// - Parameters:
     ///   - accountID: The account.
@@ -429,9 +395,8 @@ extension AppModel {
     ///   - name: Its own name.
     ///   - isLabel: Whether the account has labels (Gmail).
     func undoFolderCreated(accountID: Int64, mailboxID: Int64, name: String, isLabel: Bool) async {
-        let path: String = sidebar.mailbox(id: mailboxID).map { MailboxOrdering.folderTitle(of: $0.name) } ?? name
-        let gone: Set<Int64> = folderIDs(at: path, accountID: accountID, fallback: mailboxID)
         do {
+            try requireFolder(mailboxID, accountID: accountID)
             try await withFolderSecret(accountID) { service, secret in
                 try service.deleteMailbox(accountId: accountID, secret: secret, mailboxId: mailboxID)
             }
@@ -439,10 +404,12 @@ extension AppModel {
             showFailure(FolderDeleteText.failed(.delete, reason: ErrorText.describe(error)))
             return
         }
-        await leaveDeletedFolders(gone, path: path, accountID: accountID)
+        await leaveDeletedFolders()
     }
 
-    /// Undo a rename: give the folder its old own name back.
+    /// Undo a rename: give the folder its old own name back; refused
+    /// ("Rename failed: mailbox not found") when the account no longer lists
+    /// it under its new own name `to`.
     ///
     /// - Parameters:
     ///   - accountID: The account.
@@ -452,9 +419,8 @@ extension AppModel {
     ///   - to: Its own name after it.
     func undoFolderRenamed(accountID: Int64, mailboxID: Int64, path: String, from: String, to: String) async {
         do {
-            let renamed: MailboxInfo = try await withFolderSecret(accountID) { service, secret in
-                try service.renameMailbox(accountId: accountID, secret: secret, mailboxId: mailboxID, name: from)
-            }
+            try requireFolder(mailboxID, accountID: accountID, name: to)
+            let renamed: MailboxInfo = try await renameOnServer(mailboxID, accountID: accountID, to: from)
             followRename(
                 from: path, to: MailboxOrdering.folderTitle(of: renamed.name), accountID: accountID,
                 delimiter: renamed.hierarchyDelimiter)
@@ -465,11 +431,16 @@ extension AppModel {
         }
     }
 
-    /// Undo the delete of an empty folder: make it again in the same place.
+    /// Undo the delete of an empty folder: make it again in the same place;
+    /// refused ("Create failed: mailbox not found") when its parent folder
+    /// is no longer listed.
     ///
     /// - Parameter deleted: The folder.
     func undoFolderDeleted(_ deleted: DeletedFolder) async {
         do {
+            if let parentID = deleted.parentID {
+                try requireFolder(parentID, accountID: deleted.accountID)
+            }
             if deleted.parentID != nil || deleted.isTopLevel {
                 _ = try await withFolderSecret(deleted.accountID) { service, secret in
                     try service.createMailboxIn(
@@ -487,6 +458,60 @@ extension AppModel {
     }
 
     // MARK: Helpers
+
+    /// Check that a folder the app still holds is the one the sidebar lists
+    /// now: the same id in the same account, at the same path or with the
+    /// same own name when the holder remembers them. Nothing is ever sent
+    /// for a folder that went, even if its id were given to another one.
+    ///
+    /// - Parameters:
+    ///   - mailboxID: The folder.
+    ///   - accountID: The account it belonged to.
+    ///   - path: Its path as remembered, or `nil` not to compare it.
+    ///   - name: Its own name as remembered, or `nil` not to compare it.
+    /// - Throws: `RimuError.NotFound` "mailbox not found", as the core says
+    ///   for a missing mailbox, when it is not listed so.
+    func requireFolder(_ mailboxID: Int64, accountID: Int64, path: String? = nil, name: String? = nil) throws {
+        guard let mailbox = sidebar.mailbox(id: mailboxID), mailbox.accountId == accountID,
+            path.map({ $0 == MailboxOrdering.folderTitle(of: mailbox.name) }) ?? true,
+            name.map({ $0 == MailboxOrdering.leafName(of: mailbox) }) ?? true
+        else {
+            throw RimuError.NotFound(message: "mailbox not found")
+        }
+    }
+
+    /// Rename a folder on the server, telling the sidebar before and after
+    /// so its loads keep reading the folder's id (and those under it) as
+    /// the same folders (`SidebarModel.expectRename`).
+    ///
+    /// - Parameters:
+    ///   - mailboxID: The folder.
+    ///   - accountID: The account.
+    ///   - name: Its new own name.
+    /// - Returns: The renamed mailbox.
+    /// - Throws: The rename's error.
+    private func renameOnServer(_ mailboxID: Int64, accountID: Int64, to name: String) async throws -> MailboxInfo {
+        let token: UUID? = sidebar.mailbox(id: mailboxID).map { old in
+            sidebar.expectRename(
+                accountID: accountID, from: old.name,
+                to: SidebarFolderPaths.renamed(old.name, to: name, delimiter: old.hierarchyDelimiter),
+                delimiter: old.hierarchyDelimiter)
+        }
+        do {
+            let renamed: MailboxInfo = try await withFolderSecret(accountID) { service, secret in
+                try service.renameMailbox(accountId: accountID, secret: secret, mailboxId: mailboxID, name: name)
+            }
+            if let token {
+                sidebar.finishRename(token, newName: renamed.name)
+            }
+            return renamed
+        } catch {
+            if let token {
+                sidebar.finishRename(token, newName: nil)
+            }
+            throw error
+        }
+    }
 
     /// Run a folder call off the main thread with the account's secret.
     ///

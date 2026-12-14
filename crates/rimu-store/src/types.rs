@@ -239,6 +239,24 @@ impl Account {
     pub fn shown_name(&self) -> &str {
         [&self.label, &self.display_name].into_iter().find(|name| !name.is_empty()).unwrap_or(&self.email)
     }
+
+    /// Whether the account's folders are Gmail labels, from what the store
+    /// knows (no network).
+    ///
+    /// Returns true for Google sign-in, and for a password account whose
+    /// IMAP host ends in `gmail.com` or `googlemail.com`; an account that
+    /// signs in with Microsoft has folders.
+    pub fn uses_labels(&self) -> bool {
+        let gmail_host = self.imap.as_ref().is_some_and(|(host, _)| {
+            let host = host.to_ascii_lowercase();
+            host.ends_with("gmail.com") || host.ends_with("googlemail.com")
+        });
+        match self.auth {
+            AuthKind::Google => true,
+            AuthKind::Password => gmail_host,
+            AuthKind::Microsoft => false,
+        }
+    }
 }
 
 /// A mailbox row with its sync cursor.
@@ -350,6 +368,34 @@ mod tests {
             assert_eq!(AuthKind::parse(kind.as_str()).unwrap(), kind);
         }
         assert!(AuthKind::parse("nope").is_err());
+    }
+
+    /// Every sign-in kind decides whether the folders are Gmail labels, with
+    /// the IMAP host deciding for a password account.
+    #[test]
+    fn every_auth_kind_says_whether_folders_are_labels() {
+        let account = |auth: AuthKind, host: Option<&str>| Account {
+            id: AccountId(1),
+            email: "me@example.com".into(),
+            display_name: String::new(),
+            label: String::new(),
+            imap: host.map(|host| (host.to_string(), 993)),
+            smtp: None,
+            signature: String::new(),
+            signature_options: SignatureOptions::default(),
+            auth,
+            username: None,
+        };
+        for auth in AuthKind::ALL {
+            let expected = match auth {
+                AuthKind::Password => [false, false, true, true],
+                AuthKind::Google => [true, true, true, true],
+                AuthKind::Microsoft => [false, false, false, false],
+            };
+            let hosts = [None, Some("imap.example.com"), Some("IMAP.Gmail.com"), Some("imap.googlemail.com")];
+            let found: Vec<bool> = hosts.iter().map(|host| account(auth, *host).uses_labels()).collect();
+            assert_eq!(found, expected, "{auth:?}");
+        }
     }
 
     #[test]

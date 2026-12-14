@@ -383,6 +383,19 @@ final class FakeMailService: MailService, @unchecked Sendable {
         }
     }
 
+    /// Remove a mailbox and its copies, as a sync does when the folder was
+    /// deleted elsewhere (the app is not told; its next sidebar load sees it).
+    ///
+    /// - Parameter id: The mailbox.
+    func removeMailbox(id: Int64) {
+        locked {
+            for account in Array(mailboxList.keys) {
+                mailboxList[account]?.removeAll { $0.id == id }
+            }
+            contents[id] = nil
+        }
+    }
+
     /// Add messages to a mailbox (appended, so newest first means add newest first).
     ///
     /// - Parameters:

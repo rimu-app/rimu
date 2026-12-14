@@ -86,6 +86,20 @@ public final class PaletteModel {
         entries = []
     }
 
+    /// Drop entries that can no longer be run (a "Go to" whose mailbox went
+    /// away), keeping the highlight on the same entry when it stays (else on the first).
+    ///
+    /// - Parameter isGone: Whether an entry is to go.
+    public func removeEntries(where isGone: (PaletteEntry) -> Bool) {
+        let highlightedID: String? = selected?.id
+        let kept: [PaletteEntry] = entries.filter { !isGone($0) }
+        guard kept.count != entries.count else {
+            return
+        }
+        entries = kept
+        highlighted = highlightedID.flatMap { id in results.firstIndex { $0.id == id } } ?? 0
+    }
+
     /// Move the highlight, clamped to the results.
     ///
     /// - Parameter delta: Steps; positive moves down.

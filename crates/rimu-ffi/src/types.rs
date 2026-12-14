@@ -74,23 +74,6 @@ impl From<rimu_store::SenderAddress> for SenderAddressInfo {
     }
 }
 
-/// Whether an account's folders are Gmail labels.
-///
-/// Inputs: how it signs in and its IMAP host, if configured. Returns true for
-/// Google sign-in and for Gmail's IMAP hosts; an account that signs in with
-/// Microsoft has folders.
-pub(crate) fn uses_labels(auth: AuthKind, imap_host: Option<&str>) -> bool {
-    let gmail_host = imap_host.is_some_and(|host| {
-        let host = host.to_ascii_lowercase();
-        host.ends_with("gmail.com") || host.ends_with("googlemail.com")
-    });
-    match auth {
-        AuthKind::Google => true,
-        AuthKind::Password => gmail_host,
-        AuthKind::Microsoft => false,
-    }
-}
-
 /// How an account signs in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum AuthMethod {
@@ -165,6 +148,7 @@ impl From<SignatureChoices> for SignatureOptions {
 impl From<Account> for AccountInfo {
     /// Convert a store account.
     fn from(a: Account) -> Self {
+        let uses_labels = a.uses_labels();
         Self {
             id: a.id.0,
             username: a.login_name().to_string(),
@@ -182,7 +166,7 @@ impl From<Account> for AccountInfo {
             // Filled in by `Rimu::accounts`, which reads them from the store.
             addresses: Vec::new(),
             can_sync: a.imap.is_some(),
-            uses_labels: uses_labels(a.auth, a.imap.as_ref().map(|(host, _)| host.as_str())),
+            uses_labels,
             auth: a.auth.into(),
         }
     }

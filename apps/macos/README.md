@@ -1355,7 +1355,29 @@ for an empty one, 'Label “Receipts” deleted' offer Undo (delete, rename
 back, make again); a delete that took mail says 'Folder “Receipts” deleted'
 without Undo. A refusal leaves the rows as they were and shows the error
 toast without Retry: "Create failed: <reason>", "Rename failed: …",
-"Delete failed: …".
+"Delete failed: …". A name already used in the same place is refused before
+anything is sent ("Create failed: a folder with this name already exists
+here"): on Gmail, letter case does not make another name ("projects" beside
+"Projects"), elsewhere it does; "Inbox" in any case is never a new top-level
+name. Renaming a label to its own name in another case is left to the server.
+
+**When a folder goes.** A folder deleted here, or deleted elsewhere and
+dropped by a sync, is let go of everywhere after the sidebar's next load
+(`VanishedMailboxes`, `AppModel+VanishedFolders`): if it, a parent row whose
+labels all went, or the open conversation's folder was shown, the account's
+Inbox is shown (behind a conversation tab that stays in front); tabs and
+windows opened from it close; its row menu, name field, delete confirmation
+and a Move or Label picker of its conversations close, and other pickers,
+the command palette's "Go to" and the rule editor drop it (an action that
+named it has none until another is chosen); the open state of parents that
+went is forgotten; and Undo of "created", "renamed", of a delete inside it
+and of a removed rule that files into it leaves the bar and `z` / `⌘Z`.
+An id the sidebar lists under another account or name than before, without
+a rename made here, counts as a folder that went, so held state never
+reaches another folder through a reused id. Folder changes and actions
+through a folder no longer listed are refused before anything is sent
+("Rename failed: mailbox not found", "This message has no mailbox to act
+on."); Undo of a move out of it says "Too late to undo".
 
 VoiceOver gets each row's enabled menu lines as actions plus Show Menu; the
 name field is labelled "Name of the new label" (or "Name of <name>"); the

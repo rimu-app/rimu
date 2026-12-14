@@ -224,3 +224,59 @@ fn queued_work_in_any_folder_of_a_subtree_is_found() {
     f.store.undo_action(moved).unwrap();
     assert!(!f.store.mailboxes_have_local_work(&subtree).unwrap());
 }
+
+/// The highest mailbox id an account's store holds now.
+fn highest_id(store: &Store, account: AccountId) -> MailboxId {
+    store.mailboxes(account).unwrap().into_iter().map(|m| m.id).max().unwrap()
+}
+
+#[test]
+fn a_mailbox_id_is_never_issued_twice() {
+    let dir = tempfile::tempdir().unwrap();
+    let issued_before = {
+        let store = Store::open(dir.path()).unwrap();
+        let account = store.add_account("me@example.com", "Me").unwrap();
+        let inbox = store.upsert_listed_mailbox(account, "INBOX", Some(MailboxRole::Inbox), Some('/')).unwrap();
+        let a = store.upsert_listed_mailbox(account, "A", None, Some('/')).unwrap();
+        let b = store.upsert_listed_mailbox(account, "B", None, Some('/')).unwrap();
+        assert!(inbox < a && a < b);
+
+        // The highest goes; every way of adding a row issues a new id.
+        assert_eq!(store.retire_mailboxes(&[b]).unwrap(), [b]);
+        let listed = store.upsert_listed_mailbox(account, "C", None, Some('/')).unwrap();
+        assert!(listed > b, "{listed:?} after {b:?}");
+        store.retire_mailboxes(&[listed]).unwrap();
+        let plain = store.upsert_mailbox(account, "D", None).unwrap();
+        assert!(plain > listed, "{plain:?} after {listed:?}");
+        store.retire_mailboxes(&[plain]).unwrap();
+        let seen = store.mailbox_admin_epoch(account);
+        let applied = store
+            .apply_listing(account, seen, &[], &[ListedMailbox { name: "E", role: None, delimiter: Some('/') }])
+            .unwrap();
+        let from_listing = applied.mailboxes[0].unwrap();
+        assert!(from_listing > plain, "{from_listing:?} after {plain:?}");
+        // A row that is only updated keeps its id.
+        assert_eq!(store.upsert_mailbox(account, "A", None).unwrap(), a);
+        assert_eq!(store.upsert_listed_mailbox(account, "A", None, Some('.')).unwrap(), a);
+        store.retire_mailboxes(&[from_listing]).unwrap();
+        from_listing
+    };
+
+    // Across reopening, and after every folder but the Inbox is gone.
+    let store = Store::open(dir.path()).unwrap();
+    let account = store.accounts().unwrap()[0].id;
+    let all_but_inbox: Vec<MailboxId> =
+        store.mailboxes(account).unwrap().into_iter().filter(|m| m.role.is_none()).map(|m| m.id).collect();
+    store.retire_mailboxes(&all_but_inbox).unwrap();
+    assert_eq!(names(&store, account), ["INBOX"]);
+    let next = store.upsert_listed_mailbox(account, "F", None, Some('/')).unwrap();
+    assert!(next > issued_before, "{next:?} after {issued_before:?}");
+
+    // Removing the whole account does not free its ids either.
+    store.remove_account(account).unwrap();
+    let other = store.add_account("other@example.com", "Other").unwrap();
+    let fresh = store.upsert_listed_mailbox(other, "INBOX", Some(MailboxRole::Inbox), Some('/')).unwrap();
+    assert!(fresh > next, "{fresh:?} after {next:?}");
+    assert_eq!(highest_id(&store, other), fresh);
+    assert_eq!(store.recount_counts().unwrap(), 0, "every new row has its counter");
+}

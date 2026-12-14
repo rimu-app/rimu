@@ -4,7 +4,9 @@
 //! delivery pass), and a pass runs on for a while after it read its rows. In
 //! that time another pass may renumber a mailbox (reset it and store the
 //! server's new UIDVALIDITY), retire it, or the user may remove the account,
-//! after which SQLite gives a new account or mailbox the same id. A pass
+//! after which SQLite gives a new account the same id (mailbox ids are
+//! never given out again since migration 0035, but the mailbox checks stay
+//! as a second line). A pass
 //! that wrote what it fetched under the old state would then file UIDs of
 //! one numbering under another, or mail of a removed account under a new one.
 //!

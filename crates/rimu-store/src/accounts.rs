@@ -268,14 +268,16 @@ impl Store {
     /// Create a mailbox, or update the role of an existing one.
     ///
     /// Inputs: the owning account, the full server-side name and the special
-    /// role, if any. Returns the mailbox id.
+    /// role, if any. A new row gets an id never issued before
+    /// ([`next_mailbox_id`]). Returns the mailbox id.
     pub fn upsert_mailbox(&self, account: AccountId, name: &str, role: Option<MailboxRole>) -> Result<MailboxId> {
         self.write(|tx| {
+            let fresh = next_mailbox_id(tx)?;
             let id = tx.query_row(
-                "INSERT INTO mailbox (account_id, name, role) VALUES (?1, ?2, ?3)
+                "INSERT INTO mailbox (id, account_id, name, role) VALUES (?4, ?1, ?2, ?3)
                  ON CONFLICT (account_id, name) DO UPDATE SET role = excluded.role
                  RETURNING id",
-                params![account.0, name, role.map(MailboxRole::as_str)],
+                params![account.0, name, role.map(MailboxRole::as_str), fresh],
                 |row| row.get(0),
             )?;
             Ok(MailboxId(id))
@@ -448,8 +450,9 @@ impl Store {
     /// its mailbox instead of running; queued actions already done on it
     /// (kept for undo) go with it. An id that does not exist is passed over.
     /// A sync pass still working on a deleted mailbox stores nothing more in
-    /// it, also once a new mailbox has the same id (see [`Store::fenced`]).
-    /// Returns the ids that were deleted, in the order given.
+    /// it (see [`Store::fenced`]). The ids are never given to a new mailbox
+    /// ([`next_mailbox_id`]). Returns the ids that were deleted, in the
+    /// order given.
     pub fn retire_mailboxes(&self, mailboxes: &[MailboxId]) -> Result<Vec<MailboxId>> {
         self.write(|tx| self.retire_in(tx, mailboxes))
     }
@@ -491,10 +494,27 @@ pub(crate) fn mailbox_has_local_work(tx: &Transaction<'_>, mailbox: MailboxId) -
     )?)
 }
 
+/// The id for a mailbox row about to be inserted: one above every id ever
+/// issued, so an id is never reused after its mailbox is deleted.
+///
+/// Input: the transaction the row is inserted in. Reads the highest id
+/// ever issued (`mailbox_id_floor`, migration 0035, kept by the trigger
+/// `mailbox_id_issued`) and the highest stored one. Returns the larger plus
+/// one. Every `INSERT INTO mailbox` gives this id explicitly; the trigger
+/// refuses a row whose id is not above the floor.
+pub(crate) fn next_mailbox_id(tx: &Transaction<'_>) -> Result<i64> {
+    Ok(tx.query_row(
+        "SELECT MAX((SELECT id FROM mailbox_id_floor WHERE one = 1), COALESCE((SELECT MAX(id) FROM mailbox), 0)) + 1",
+        [],
+        |row| row.get(0),
+    )?)
+}
+
 /// [`Store::upsert_listed_mailbox`] inside a transaction.
 ///
 /// Inputs: the transaction, the account, the name, the role and the
-/// delimiter. Returns the mailbox id.
+/// delimiter. A new row gets an id never issued before
+/// ([`next_mailbox_id`]). Returns the mailbox id.
 pub(crate) fn upsert_listed(
     tx: &Transaction<'_>,
     account: AccountId,
@@ -502,11 +522,12 @@ pub(crate) fn upsert_listed(
     role: Option<MailboxRole>,
     delimiter: Option<char>,
 ) -> Result<MailboxId> {
+    let fresh = next_mailbox_id(tx)?;
     let id = tx.query_row(
-        "INSERT INTO mailbox (account_id, name, role, delimiter) VALUES (?1, ?2, ?3, ?4)
+        "INSERT INTO mailbox (id, account_id, name, role, delimiter) VALUES (?5, ?1, ?2, ?3, ?4)
          ON CONFLICT (account_id, name) DO UPDATE SET role = excluded.role, delimiter = excluded.delimiter
          RETURNING id",
-        params![account.0, name, role.map(MailboxRole::as_str), delimiter.map(String::from)],
+        params![account.0, name, role.map(MailboxRole::as_str), delimiter.map(String::from), fresh],
         |row| row.get(0),
     )?;
     Ok(MailboxId(id))

@@ -534,3 +534,132 @@ async fn a_sync_that_listed_before_a_delete_does_not_bring_the_folders_back() {
     assert_eq!((next.mailboxes, next.mailboxes_retired, next.downloaded), (3, 0, 0), "{next:?}");
     assert_eq!(sync(&core, account, addr).await, quiet(3));
 }
+
+/// The highest id among an account's stored mailboxes.
+fn highest_id(core: &Core, account: AccountId) -> MailboxId {
+    core.store().mailboxes(account).unwrap().into_iter().map(|m| m.id).max().unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_folder_never_gets_the_id_of_a_deleted_one() {
+    let state = server('/');
+    let addr = fake_imap::start(state.clone(), PASSWORD).await;
+    let (_dir, core, account) = core();
+    sync(&core, account, addr).await;
+    let mut issued = highest_id(&core, account);
+    let mut session = session(addr).await;
+
+    // The newest folder goes, and the next one made gets a new id.
+    let receipts = create_mailbox_in_on(&core, account, &mut session, None, "Receipts").await.unwrap();
+    assert!(receipts.id > issued, "{:?} after {issued:?}", receipts.id);
+    issued = receipts.id;
+    delete_mailbox_on(&core, account, &mut session, receipts.id).await.unwrap();
+    let invoices = create_mailbox_in_on(&core, account, &mut session, None, "Invoices").await.unwrap();
+    assert!(invoices.id > issued, "{:?} after {issued:?}", invoices.id);
+    issued = invoices.id;
+
+    // Every folder of the user's own goes; only the special ones stay.
+    let projects = mailbox_named(&core, account, "Projects").unwrap();
+    let lookalike = mailbox_named(&core, account, "Projects 2025").unwrap();
+    for folder in [projects, lookalike, invoices.id] {
+        delete_mailbox_on(&core, account, &mut session, folder).await.unwrap();
+    }
+    assert_eq!(stored_names(&core, account), ["INBOX", "Trash"]);
+    let year = mailbox_named(&core, account, "INBOX").unwrap();
+    let inside = create_mailbox_in_on(&core, account, &mut session, Some(year), "Kept").await.unwrap();
+    assert!(inside.id > issued, "{:?} after {issued:?}", inside.id);
+    issued = inside.id;
+    delete_mailbox_on(&core, account, &mut session, inside.id).await.unwrap();
+    session.logout().await.unwrap();
+
+    // A folder made elsewhere comes in through the sync's listing.
+    state.lock().unwrap().insert("Made elsewhere".to_string(), fake("", &[(1, "e1@x", "Elsewhere")]));
+    sync(&core, account, addr).await;
+    let listed = mailbox_named(&core, account, "Made elsewhere").unwrap();
+    assert!(listed > issued, "{listed:?} after {issued:?}");
+    assert_eq!(core.store().mailbox_counts(listed).unwrap(), (1, 1));
+    assert_eq!(core.store().recount_counts().unwrap(), 0);
+}
+
+/// A Gmail-like server: the Inbox, Gmail's container with All Mail and the
+/// labels "Projects", "Projects/Alpha", "Clients" and "Счета". It compares
+/// names exactly until a test sets `case_insensitive_names`, so a name the
+/// store fails to refuse is created and shows.
+fn gmail_server() -> Mailboxes {
+    let mut boxes = BTreeMap::new();
+    boxes.insert("INBOX".to_string(), fake("", &[]));
+    boxes.insert("[Gmail]".to_string(), fake("\\Noselect \\HasChildren", &[]));
+    boxes.insert("[Gmail]/All Mail".to_string(), fake("\\All", &[]));
+    boxes.insert("Projects".to_string(), fake("\\HasChildren", &[]));
+    boxes.insert("Projects/Alpha".to_string(), fake("", &[]));
+    boxes.insert("Clients".to_string(), fake("", &[]));
+    boxes.insert(encode_mailbox_name("Счета"), fake("", &[]));
+    Arc::new(Mutex::new(boxes))
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn on_gmail_a_name_in_another_letter_case_is_taken() {
+    let state = gmail_server();
+    let addr = fake_imap::start(state.clone(), PASSWORD).await;
+    let (_dir, core, account) = core();
+    sync(&core, account, addr).await;
+    let projects = mailbox_named(&core, account, "Projects").unwrap();
+    let clients = mailbox_named(&core, account, "Clients").unwrap();
+    let before = server_names(&state);
+    let mut session = session(addr).await;
+
+    for name in ["projects", "PROJECTS", "сЧЕТА", "inbox", "Inbox"] {
+        let created = create_mailbox_in_on(&core, account, &mut session, None, name).await.unwrap_err();
+        assert_eq!(refusal(&created), Some(FolderRefusal::Exists), "{name}");
+    }
+    let created = create_mailbox_in_on(&core, account, &mut session, Some(projects), "ALPHA").await.unwrap_err();
+    assert_eq!(refusal(&created), Some(FolderRefusal::Exists));
+    let renamed = rename_mailbox_on(&core, account, &mut session, clients, "projects").await.unwrap_err();
+    assert_eq!(refusal(&renamed), Some(FolderRefusal::Exists));
+    assert_eq!(server_names(&state), before, "refused before anything was sent");
+
+    // A label's own name in another case is not taken by itself or by the
+    // labels inside it; the server decides.
+    let recased = rename_mailbox_on(&core, account, &mut session, projects, "projects").await.unwrap();
+    assert_eq!((recased.mailbox.id, recased.mailbox.name.as_str()), (projects, "projects"));
+    assert!(server_names(&state).contains(&"projects/Alpha".to_string()), "{:?}", server_names(&state));
+    assert!(mailbox_named(&core, account, "projects/Alpha").is_some());
+
+    // A label the store does not know yet: the server's ALREADYEXISTS.
+    {
+        let mut boxes = state.lock().unwrap();
+        boxes.get_mut("INBOX").unwrap().case_insensitive_names = true;
+        boxes.insert("Hidden".to_string(), fake("", &[]));
+    }
+    let created = create_mailbox_in_on(&core, account, &mut session, None, "hidden").await.unwrap_err();
+    assert_eq!(refusal(&created), Some(FolderRefusal::Exists));
+    assert_eq!(mailbox_named(&core, account, "hidden"), None);
+    session.logout().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn elsewhere_letter_case_makes_another_name_except_for_the_inbox() {
+    let state = server('/');
+    let addr = fake_imap::start(state.clone(), PASSWORD).await;
+    let (_dir, core, account) = core();
+    sync(&core, account, addr).await;
+    let mut session = session(addr).await;
+
+    for name in ["inbox", "Inbox", "INBOX"] {
+        let created = create_mailbox_in_on(&core, account, &mut session, None, name).await.unwrap_err();
+        assert_eq!(refusal(&created), Some(FolderRefusal::Exists), "{name}");
+    }
+    let lower = create_mailbox_in_on(&core, account, &mut session, None, "projects").await.unwrap();
+    assert_eq!(lower.name, "projects");
+    assert!(server_names(&state).contains(&"projects".to_string()));
+    // "inbox" below another folder is an ordinary name.
+    let projects = mailbox_named(&core, account, "Projects").unwrap();
+    let inside = create_mailbox_in_on(&core, account, &mut session, Some(projects), "inbox").await.unwrap();
+    assert_eq!(inside.name, "Projects/inbox");
+
+    // The same account read as Gmail by its server's host compares without case.
+    core.store().set_imap_server(account, "imap.gmail.com", 993).unwrap();
+    let created = create_mailbox_in_on(&core, account, &mut session, None, "PROJECTS 2025").await.unwrap_err();
+    assert_eq!(refusal(&created), Some(FolderRefusal::Exists));
+    session.logout().await.unwrap();
+}

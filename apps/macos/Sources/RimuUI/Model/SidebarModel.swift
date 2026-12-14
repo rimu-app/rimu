@@ -98,6 +98,17 @@ public final class SidebarModel {
     @ObservationIgnored private let service: MailService
     /// Called after every successful load with the smart mailboxes' counts (the dock badge).
     @ObservationIgnored var onLoaded: (@MainActor ([SmartMailboxInfo]) -> Void)?
+    /// Called after a load that no longer lists some mailboxes as they were
+    /// (`VanishedMailboxes`), once the load is over, so the app can drop
+    /// what it holds for them; awaited by everyone waiting for that load.
+    @ObservationIgnored var onMailboxesVanished: (@MainActor (VanishedMailboxes) async -> Void)?
+    /// Renames the app is making or made that loads may not have seen yet
+    /// (`expectRename`, `finishRename`).
+    @ObservationIgnored private var expectedRenames: [PendingRename] = []
+    /// Store reads started so far; tells which reads came after a rename.
+    @ObservationIgnored private var readsStarted: Int = 0
+    /// Mailboxes found vanished by reads whose load has not handed them on yet.
+    @ObservationIgnored private var pendingVanished: VanishedMailboxes = VanishedMailboxes()
     /// Where the expanded accounts are remembered.
     @ObservationIgnored private let expansion: AccountExpansionStore
     /// Every account's icon; told the accounts in order after each load.
@@ -540,12 +551,110 @@ public final class SidebarModel {
         if runningLoad == task {
             runningLoad = nil
         }
+        await handOnVanished()
+    }
+
+    /// Give the mailboxes found vanished to `onMailboxesVanished`, once.
+    private func handOnVanished() async {
+        guard !pendingVanished.isEmpty else {
+            return
+        }
+        let vanished: VanishedMailboxes = pendingVanished
+        pendingVanished = VanishedMailboxes()
+        await onMailboxesVanished?(vanished)
+    }
+
+    /// Tell loads that the app is renaming a folder, keeping its id (and
+    /// those of the folders under it), so its new names are not read as
+    /// other folders that took those ids. Call it before asking the server,
+    /// and `finishRename` once it answered.
+    ///
+    /// - Parameters:
+    ///   - accountID: The account.
+    ///   - oldName: The folder's full server name before.
+    ///   - newName: Its full server name as expected after.
+    ///   - delimiter: What joins the names' parts.
+    /// - Returns: The token for `finishRename`.
+    public func expectRename(accountID: Int64, from oldName: String, to newName: String, delimiter: Character) -> UUID {
+        let id: UUID = UUID()
+        let rename: ExpectedRename = ExpectedRename(
+            accountID: accountID, oldName: oldName, newName: newName, delimiter: delimiter)
+        expectedRenames.append(PendingRename(id: id, rename: rename, afterRead: nil))
+        return id
+    }
+
+    /// The rename announced with `expectRename` is over: keep it, with the
+    /// name the server gave, until a load that began afterwards; forget it
+    /// at once when it failed.
+    ///
+    /// - Parameters:
+    ///   - id: The token `expectRename` returned.
+    ///   - newName: The folder's full server name now, or `nil` when the rename failed.
+    public func finishRename(_ id: UUID, newName: String?) {
+        guard let index = expectedRenames.firstIndex(where: { $0.id == id }) else {
+            return
+        }
+        guard let newName else {
+            expectedRenames.remove(at: index)
+            return
+        }
+        let old: ExpectedRename = expectedRenames[index].rename
+        expectedRenames[index].rename = ExpectedRename(
+            accountID: old.accountID, oldName: old.oldName, newName: newName, delimiter: old.delimiter)
+        expectedRenames[index].afterRead = readsStarted
+    }
+
+    /// The mailboxes a read no longer lists as they were. A mailbox the app
+    /// is renaming may show either name until a read that began after the
+    /// rename finished; such renames are then forgotten.
+    ///
+    /// - Parameters:
+    ///   - loaded: The sections just read.
+    ///   - read: The read's number (`readsStarted` when it began).
+    /// - Returns: The vanished mailboxes.
+    private func vanished(in loaded: [AccountSection], read: Int) -> VanishedMailboxes {
+        let renames: [ExpectedRename] = expectedRenames.map(\.rename)
+        let withRenames: VanishedMailboxes = VanishedMailboxes.between(old: sections, new: loaded, renames: renames)
+        var vanished: VanishedMailboxes = withRenames
+        if !renames.isEmpty {
+            // A read that began before the rename still lists the old names.
+            let asBefore: VanishedMailboxes = VanishedMailboxes.between(old: sections, new: loaded)
+            vanished = VanishedMailboxes(owners: withRenames.owners.filter { asBefore.contains($0.key) })
+        }
+        expectedRenames.removeAll { $0.afterRead.map { $0 < read } ?? false }
+        return vanished
+    }
+
+    /// Forget open parent labels that no longer exist in an account's tree
+    /// (their folders vanished), and remember the rest.
+    ///
+    /// - Parameter accounts: The accounts that lost folders.
+    private func pruneExpandedLabels(accounts: Set<Int64>) {
+        var changed: Bool = false
+        for accountID in accounts {
+            guard let open = expandedLabels[accountID] else {
+                continue
+            }
+            let tree: [LabelNode] = sections.first { $0.id == accountID }.map { LabelTree.build($0.folders) } ?? []
+            let kept: Set<String> = open.filter { LabelTree.node(at: $0, in: tree) != nil }
+            if kept != open {
+                expandedLabels[accountID] = kept.isEmpty ? nil : kept
+                changed = true
+            }
+        }
+        if changed {
+            folderStore.saveLabels(expandedLabels)
+        }
     }
 
     /// Read smart mailboxes, accounts, mailboxes and counts off the main
     /// thread and show them; keeps the previous content when reading fails.
+    /// Mailboxes no longer listed as they were are kept for `handOnVanished`,
+    /// and the open state of parent labels that went with them is forgotten.
     private func readStore() async {
         let service: MailService = self.service
+        readsStarted += 1
+        let read: Int = readsStarted
         do {
             let (smart, loaded): ([SmartMailboxInfo], [AccountSection]) = try await Background.run {
                 let sections: [AccountSection] = try service.accounts().map { account in
@@ -557,7 +666,13 @@ public final class SidebarModel {
                 return (try service.smartMailboxes(), sections)
             }
             self.smart = smart
-            sections = loaded.map(applySnapshotFolders)
+            let shown: [AccountSection] = loaded.map(applySnapshotFolders)
+            let vanished: VanishedMailboxes = vanished(in: shown, read: read)
+            sections = shown
+            if !vanished.isEmpty {
+                pruneExpandedLabels(accounts: vanished.accounts)
+                pendingVanished.formUnion(vanished)
+            }
             loadError = nil
             onLoaded?(smart)
         } catch {

@@ -92,6 +92,11 @@ pub struct FakeMailbox {
     /// When set, RENAME gives this mailbox (moved to its new name) this
     /// UIDVALIDITY, as servers that renumber a renamed mailbox do.
     pub uidvalidity_after_rename: Option<u32>,
+    /// When set on any mailbox, CREATE and RENAME treat names that differ
+    /// only in letter case as the same name, as Gmail does with labels
+    /// (ASCII and Unicode lowercase of the names as sent); a RENAME to a
+    /// case variant of the mailbox's own name is allowed.
+    pub case_insensitive_names: bool,
 }
 
 /// When the fake server refuses an APPEND.
@@ -245,7 +250,12 @@ async fn serve(socket: TcpStream, mailboxes: Mailboxes, password: &'static str) 
         } else if upper.starts_with("CREATE ") {
             let name = rest[7..].trim().trim_matches('"').to_string();
             let mut state = mailboxes.lock().unwrap();
+            let folded = folds_case(&state);
+            let taken_in_other_case = folded && state.keys().any(|other| other.to_lowercase() == name.to_lowercase());
             match state.entry(name) {
+                std::collections::btree_map::Entry::Vacant(_) if taken_in_other_case => {
+                    "NO [ALREADYEXISTS] mailbox exists".to_string()
+                }
                 std::collections::btree_map::Entry::Occupied(_) => "NO [ALREADYEXISTS] mailbox exists".to_string(),
                 std::collections::btree_map::Entry::Vacant(free) => {
                     free.insert(FakeMailbox { uidvalidity: 1, ..Default::default() });
@@ -262,7 +272,14 @@ async fn serve(socket: TcpStream, mailboxes: Mailboxes, password: &'static str) 
                 "NO [CANNOT] the inbox is not renamed here".to_string()
             } else if !state.contains_key(&from) {
                 "NO [NONEXISTENT] no such mailbox".to_string()
-            } else if state.contains_key(&to) {
+            } else if state.contains_key(&to)
+                || (folds_case(&state)
+                    && state.keys().any(|other| {
+                        other != &from
+                            && !other.starts_with(&format!("{from}{delimiter}"))
+                            && other.to_lowercase() == to.to_lowercase()
+                    }))
+            {
                 "NO [ALREADYEXISTS] mailbox exists".to_string()
             } else {
                 let prefix = format!("{from}{delimiter}");
@@ -530,6 +547,13 @@ async fn serve(socket: TcpStream, mailboxes: Mailboxes, password: &'static str) 
 /// [`FakeMailbox::delimiter`] that is set, else `/`.
 fn delimiter_of(state: &BTreeMap<String, FakeMailbox>) -> char {
     state.values().find_map(|m| m.delimiter).unwrap_or('/')
+}
+
+/// Whether the server treats names that differ only in letter case as one.
+///
+/// Input: the mailboxes. Returns true when any has `case_insensitive_names`.
+fn folds_case(state: &BTreeMap<String, FakeMailbox>) -> bool {
+    state.values().any(|m| m.case_insensitive_names)
 }
 
 /// The quoted strings of a command's arguments, unescaped.

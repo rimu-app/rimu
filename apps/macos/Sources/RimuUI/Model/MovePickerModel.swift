@@ -34,7 +34,7 @@ public final class MovePickerModel {
     /// The account's sidebar position (picks its icon).
     public let accountIndex: Int
     /// Every destination, in order.
-    public let destinations: [MoveDestination]
+    public private(set) var destinations: [MoveDestination]
     /// The labels every conversation already has (their rows show a check).
     public let checked: Set<Int64>
     /// The typed filter.
@@ -137,6 +137,20 @@ public final class MovePickerModel {
             return
         }
         highlighted = min(max(highlighted + delta, 0), count - 1)
+    }
+
+    /// Drop destinations that went away while the picker was open, keeping
+    /// the highlight on the same row when it stays (else on the first).
+    ///
+    /// - Parameter ids: The mailboxes that went.
+    public func removeDestinations(_ ids: Set<Int64>) {
+        let highlightedID: Int64? = selected?.mailboxID
+        let kept: [MoveDestination] = destinations.filter { !ids.contains($0.mailboxID) }
+        guard kept.count != destinations.count else {
+            return
+        }
+        destinations = kept
+        highlighted = highlightedID.flatMap { id in results.firstIndex { $0.mailboxID == id } } ?? 0
     }
 
     /// Highlight a row (the pointer is over it).

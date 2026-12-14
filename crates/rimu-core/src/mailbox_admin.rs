@@ -111,12 +111,12 @@ impl DeletePlan {
 
 /// Whether an account is on Gmail, from what the store knows.
 ///
-/// Inputs: the account and its mailboxes. Returns true when its IMAP server
-/// is Google's or a mailbox sits in Gmail's `[Gmail]` container.
+/// Inputs: the account and its mailboxes. Returns true when its folders are
+/// labels by its sign-in or IMAP host ([`Account::uses_labels`], the
+/// predicate the app's label wording uses too) or a mailbox sits in Gmail's
+/// `[Gmail]` container.
 fn is_gmail(account: &Account, mailboxes: &[Mailbox]) -> bool {
-    let host = account.imap.as_ref().map(|(host, _)| host.to_ascii_lowercase()).unwrap_or_default();
-    host == "imap.gmail.com"
-        || host == "imap.googlemail.com"
+    account.uses_labels()
         || mailboxes.iter().any(|m| {
             let name = decode_mailbox_name(&m.name);
             GMAIL_CONTAINERS.iter().any(|container| is_below(&name, container, '/'))
@@ -161,17 +161,69 @@ fn checked_leaf(name: &str, delimiter: char) -> std::result::Result<String, Mail
     Ok(encode_mailbox_name(name))
 }
 
-/// Whether a full name is taken: a stored folder has it, or a stored folder
-/// lies below it (a container the server lists as not selectable).
+/// How two folder names are compared for "already exists".
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum NameComparison {
+    /// The names as the server lists them, exactly: IMAP folder names are
+    /// case-sensitive on most servers.
+    Exact,
+    /// The names as people read them (decoded from modified UTF-7), Unicode
+    /// lowercased: Gmail label names ignore letter case.
+    IgnoringCase,
+}
+
+impl NameComparison {
+    /// The comparison for an account.
+    ///
+    /// Input: whether the account is on Gmail ([`is_gmail`]). Returns
+    /// [`NameComparison::IgnoringCase`] for Gmail, else
+    /// [`NameComparison::Exact`].
+    fn for_account(gmail: bool) -> Self {
+        if gmail {
+            NameComparison::IgnoringCase
+        } else {
+            NameComparison::Exact
+        }
+    }
+
+    /// A full name in the form this comparison compares.
+    ///
+    /// Input: the name in modified UTF-7. Returns it unchanged for
+    /// [`NameComparison::Exact`], decoded and lowercased for
+    /// [`NameComparison::IgnoringCase`]. The delimiter is ASCII and kept by
+    /// both, so the result still splits at it.
+    fn key(self, wire_name: &str) -> String {
+        match self {
+            NameComparison::Exact => wire_name.to_string(),
+            NameComparison::IgnoringCase => decode_mailbox_name(wire_name).to_lowercase(),
+        }
+    }
+}
+
+/// Whether a full name is taken: it is the Inbox's (`INBOX` in any letter
+/// case at the top level, on every account, since IMAP reads that name
+/// without case), a stored folder has it, or a stored folder lies below it
+/// (a container the server lists as not selectable).
 ///
 /// Inputs: the account's mailboxes, the name in modified UTF-7, the
-/// delimiter and a folder to leave out (the one being renamed). Returns true
+/// delimiter, the folders to leave out (the one being renamed and those
+/// below it, which move with it) and how names are compared. Returns true
 /// when taken.
-fn name_taken(mailboxes: &[Mailbox], wire_name: &str, delimiter: char, except: Option<MailboxId>) -> bool {
-    mailboxes
-        .iter()
-        .filter(|m| Some(m.id) != except)
-        .any(|m| m.name == wire_name || is_below(&m.name, wire_name, delimiter))
+fn name_taken(
+    mailboxes: &[Mailbox],
+    wire_name: &str,
+    delimiter: char,
+    except: &[MailboxId],
+    comparison: NameComparison,
+) -> bool {
+    if wire_name.eq_ignore_ascii_case("INBOX") {
+        return true;
+    }
+    let wanted = comparison.key(wire_name);
+    mailboxes.iter().filter(|m| !except.contains(&m.id)).any(|m| {
+        let name = comparison.key(&m.name);
+        name == wanted || is_below(&name, &wanted, delimiter)
+    })
 }
 
 /// A mailbox of an account.
@@ -194,8 +246,9 @@ impl Core {
     /// refused when empty, with a control character or with the
     /// hierarchy's delimiter in it (`/` while the server's is unknown), and
     /// when a stored folder of the account has the full name already
-    /// (compared exactly). On Gmail a folder cannot go inside a special
-    /// folder. Returns the plan, or [`CoreError::Folder`] (`NotFound` for a
+    /// (compared exactly, except on Gmail, whose labels ignore letter
+    /// case) or it is `INBOX` in any case at the top level. On Gmail a
+    /// folder cannot go inside a special folder. Returns the plan, or [`CoreError::Folder`] (`NotFound` for a
     /// parent that is not the account's).
     pub fn plan_create(&self, account: AccountId, parent: Option<MailboxId>, name: &str) -> Result<CreatePlan> {
         let row = self.store().account(account)?;
@@ -210,8 +263,9 @@ impl Core {
             None => known.unwrap_or(rimu_store::FALLBACK_DELIMITER),
         };
         let leaf = checked_leaf(name, delimiter).map_err(FolderRefusal::NameInvalid)?;
+        let gmail = is_gmail(&row, &mailboxes);
         if let Some(parent) = &parent {
-            if is_gmail(&row, &mailboxes) && is_protected(parent, delimiter) {
+            if gmail && is_protected(parent, delimiter) {
                 return Err(FolderRefusal::Protected.into());
             }
         }
@@ -219,7 +273,7 @@ impl Core {
             Some(parent) => format!("{}{delimiter}{leaf}", parent.name),
             None => leaf,
         };
-        if name_taken(&mailboxes, &wire_name, delimiter, None) {
+        if name_taken(&mailboxes, &wire_name, delimiter, &[], NameComparison::for_account(gmail)) {
             return Err(FolderRefusal::Exists.into());
         }
         Ok(CreatePlan { wire_name, delimiter: known })
@@ -232,9 +286,14 @@ impl Core {
     /// special folder or one with a special folder below it
     /// ([`FolderRefusal::Protected`]); a folder that local work still waits
     /// on, or with such a folder below it ([`FolderRefusal::Busy`]); a name
-    /// [`Core::plan_create`] would refuse, or one a sibling has. Returns the
-    /// plan ([`RenamePlan::unchanged`] when the name is the same).
+    /// [`Core::plan_create`] would refuse, or one a sibling has (compared
+    /// as there). A new name that differs from the folder's own only in
+    /// letter case is not taken by the folder or the folders below it, also
+    /// on Gmail: the server decides, and its refusal reads as
+    /// [`FolderRefusal::Exists`]. Returns the plan
+    /// ([`RenamePlan::unchanged`] when the name is the same).
     pub fn plan_rename(&self, account: AccountId, mailbox: MailboxId, name: &str) -> Result<RenamePlan> {
+        let account_row = self.store().account(account)?;
         let mailboxes = self.store().mailboxes(account)?;
         let row = mailbox_of(&mailboxes, account, mailbox)?;
         let delimiter = delimiter_for(&row, &mailboxes);
@@ -255,7 +314,8 @@ impl Core {
         if self.store().mailboxes_have_local_work(&ids)? {
             return Err(FolderRefusal::Busy.into());
         }
-        if name_taken(&mailboxes, &plan.new_wire_name, delimiter, Some(mailbox)) {
+        let comparison = NameComparison::for_account(is_gmail(&account_row, &mailboxes));
+        if name_taken(&mailboxes, &plan.new_wire_name, delimiter, &ids, comparison) {
             return Err(FolderRefusal::Exists.into());
         }
         Ok(plan)
@@ -366,10 +426,44 @@ mod tests {
     #[test]
     fn a_name_is_taken_by_a_folder_or_by_folders_below_it() {
         let boxes = [row(1, "A", None), row(2, "B/c", None)];
-        assert!(name_taken(&boxes, "A", '/', None));
-        assert!(!name_taken(&boxes, "A", '/', Some(MailboxId(1))));
-        assert!(name_taken(&boxes, "B", '/', None), "a container the server does not list as selectable");
-        assert!(!name_taken(&boxes, "a", '/', None), "exact comparison");
+        for comparison in [NameComparison::Exact, NameComparison::IgnoringCase] {
+            assert!(name_taken(&boxes, "A", '/', &[], comparison), "{comparison:?}");
+            assert!(!name_taken(&boxes, "A", '/', &[MailboxId(1)], comparison), "{comparison:?}");
+            assert!(name_taken(&boxes, "B", '/', &[], comparison), "a container: {comparison:?}");
+            assert!(!name_taken(&boxes, "B", '/', &[MailboxId(2)], comparison), "{comparison:?}");
+        }
+        assert!(!name_taken(&boxes, "a", '/', &[], NameComparison::Exact), "exact comparison");
+        assert!(!name_taken(&boxes, "b", '/', &[], NameComparison::Exact));
+    }
+
+    #[test]
+    fn on_gmail_names_are_compared_as_read_and_without_case() {
+        let boxes = [row(1, "Projects", None), row(2, "Projects/Alpha", None), row(3, "&BCEERwQ1BEIEMA-", None)];
+        let fold = NameComparison::IgnoringCase;
+        assert!(name_taken(&boxes, "projects", '/', &[], fold));
+        assert!(name_taken(&boxes, "PROJECTS/alpha", '/', &[], fold));
+        assert!(name_taken(&boxes, &encode_mailbox_name("сЧЕТА"), '/', &[], fold), "Unicode, decoded");
+        assert!(!name_taken(&boxes, "Projects 2", '/', &[], fold));
+        // Renaming "Projects" to "projects": itself and the labels inside it move along.
+        assert!(!name_taken(&boxes, "projects", '/', &[MailboxId(1), MailboxId(2)], fold));
+    }
+
+    #[test]
+    fn the_inbox_name_is_taken_in_any_case_at_the_top_level_only() {
+        let boxes = [row(1, "Work", None)];
+        for comparison in [NameComparison::Exact, NameComparison::IgnoringCase] {
+            for name in ["INBOX", "inbox", "Inbox", "iNbOx"] {
+                assert!(name_taken(&[], name, '/', &[], comparison), "{name} {comparison:?}");
+            }
+            assert!(!name_taken(&boxes, "Work/inbox", '/', &[], comparison), "{comparison:?}");
+            assert!(!name_taken(&boxes, "Inboxes", '/', &[], comparison), "{comparison:?}");
+        }
+    }
+
+    #[test]
+    fn the_comparison_follows_the_account() {
+        assert_eq!(NameComparison::for_account(true), NameComparison::IgnoringCase);
+        assert_eq!(NameComparison::for_account(false), NameComparison::Exact);
     }
 
     #[test]

@@ -702,9 +702,10 @@ fn a_fence_taken_before_an_account_was_removed_holds_for_no_account_given_its_id
 
     store.remove_account(account).unwrap();
     let newer = store.add_account("other@example.com", "Other").unwrap();
-    assert_eq!(newer, account, "SQLite gives the id out again");
-    assert_eq!(store.upsert_mailbox(newer, "INBOX", None).unwrap().0, 1);
-    assert_eq!(store.upsert_mailbox(newer, "Archive", None).unwrap(), archive);
+    assert_eq!(newer, account, "SQLite gives the account id out again");
+    let new_inbox = store.upsert_mailbox(newer, "INBOX", None).unwrap();
+    let new_archive = store.upsert_mailbox(newer, "Archive", None).unwrap();
+    assert!(archive < new_inbox && new_inbox < new_archive, "mailbox ids are never given out again");
 
     assert_eq!(store.fence_broken(&pass), Some(Superseded::AccountRemoved));
     let late = store.fenced(&fence, || store.ingest(&at(archive, 1), b"1", &parsed("a@x", &[], "A", 1))).unwrap();
@@ -721,22 +722,24 @@ fn a_fence_taken_before_an_account_was_removed_holds_for_no_account_given_its_id
     // A pass of the new account is not held back by the old removal.
     let fresh = store.fence_account(newer, Some("other@example.com")).unwrap();
     assert_eq!(store.fence_broken(&fresh), None);
-    let Fenced::Done((fence, _)) = store.fence_mailbox(&fresh, archive, "Archive").unwrap() else { panic!("taken") };
+    let Fenced::Done((fence, _)) = store.fence_mailbox(&fresh, new_archive, "Archive").unwrap() else {
+        panic!("taken")
+    };
     assert!(matches!(
-        store.fenced(&fence, || store.ingest(&at(archive, 1), b"1", &parsed("a@x", &[], "A", 1))),
+        store.fenced(&fence, || store.ingest(&at(new_archive, 1), b"1", &parsed("a@x", &[], "A", 1))),
         Ok(Fenced::Done(_))
     ));
 }
 
 #[test]
-fn a_fence_on_a_retired_mailbox_does_not_hold_for_a_new_one_with_its_id() {
+fn a_fence_on_a_retired_mailbox_does_not_hold_for_a_new_one_of_its_name() {
     let (_dir, store, inbox, archive) = fixture();
     let account = store.accounts().unwrap()[0].id;
     let pass = store.fence_account(account, None).unwrap();
     let Fenced::Done((fence, _)) = store.fence_mailbox(&pass, archive, "Archive").unwrap() else { panic!("taken") };
     assert_eq!(store.retire_mailboxes(&[archive]).unwrap(), [archive]);
     let renamed = store.upsert_mailbox(account, "Archive", None).unwrap();
-    assert_eq!(renamed, archive, "the id is given out again");
+    assert!(renamed > archive, "a mailbox id is never given out again");
     let late = store.fenced(&fence, || store.ingest(&at(archive, 1), b"1", &parsed("a@x", &[], "A", 1))).unwrap();
     assert_eq!(late, Fenced::Superseded(Superseded::MailboxChanged));
     // The account itself is untouched: account-wide writes of the pass go on.

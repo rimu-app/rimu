@@ -127,7 +127,8 @@ extension AppModel {
     /// Run an action over several conversations, each through its own
     /// mailbox, collecting every action id into one undo; what succeeded
     /// stays done and undoable when another fails (the failure shows the
-    /// usual "<Command> failed: …" notice). Archive, Delete and Move clear
+    /// usual "<Command> failed: …" notice; a row without a mailbox, or whose
+    /// folder is no longer listed, fails with `noMailboxForActions`). Archive, Delete and Move clear
     /// the selection and put the cursor on the row above the removed ones
     /// while unread mail remains above, else on the row after the last one.
     ///
@@ -142,7 +143,7 @@ extension AppModel {
         var done: [MessageRow] = []
         var failure: String?
         for row in rows {
-            guard let mailbox = row.mailboxId else {
+            guard let mailbox = row.mailboxId, actionMailboxIsListed(row) else {
                 failure = failure ?? Self.noMailboxForActions
                 continue
             }
