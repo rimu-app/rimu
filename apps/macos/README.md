@@ -2377,7 +2377,13 @@ What VoiceOver and the keyboard get, none of it drawn:
 - **Keyboard focus.** The current row of the list (and of the Outbox, and an
   open child row) has a 2 pt accent ring while the list has keyboard focus,
   and keeps its fill with a 1 pt `border/control` outline while focus is
-  elsewhere (the message, search, an open menu or popover). The outline
+  elsewhere (search, the quick reply, an open menu or popover, another
+  window). The list has keyboard focus whenever the window's single keys
+  reach it, as AppKit sees it: the window is key and no text field is
+  edited (`ListKeyboardObserver`, `RowLook.listTakesKeys`,
+  `AppModel.listHasKeyboard`). SwiftUI's own focus is not asked, since the
+  keys are read from the event stream (`KeyCommandMonitor`): the ring is
+  there right after launch and after a click on the message. The outline
   replaces the old accent bar and is drawn inside the row without moving
   its content, so the row keeps its height (`RowLook.outline`, `rowOutline`). Theme cards in Settings ›
   Appearance are reached with Tab, chosen with Space, and the focused card

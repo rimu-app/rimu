@@ -198,6 +198,9 @@ public final class AppModel {
     public var quickLookURL: URL?
     /// A pending focus move for the view; cleared by `focusRequestHandled()`.
     public internal(set) var focusRequest: FocusRequest?
+    /// Whether the main window's keys reach the list (`ListKeyboardObserver`):
+    /// the current row then has its 2 pt focus ring. `false` until the window says so.
+    public private(set) var listHasKeyboard: Bool = false
     /// Bumped each time the search field should take the keyboard; the field
     /// focuses itself through AppKit when it changes.
     public private(set) var searchFocusToken: Int = 0
@@ -818,6 +821,16 @@ public final class AppModel {
     /// Tell the model the view has applied `focusRequest`.
     public func focusRequestHandled() {
         focusRequest = nil
+    }
+
+    /// Tell the model whether the main window's keys reach the list now.
+    ///
+    /// - Parameter hasKeyboard: `true` while the window is key and no text field is edited.
+    public func listKeyboardChanged(_ hasKeyboard: Bool) {
+        guard hasKeyboard != listHasKeyboard else {
+            return
+        }
+        listHasKeyboard = hasKeyboard
     }
 
     /// Hide the notice.

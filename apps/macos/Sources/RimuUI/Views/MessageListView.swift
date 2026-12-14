@@ -239,15 +239,16 @@ struct MessageListView: View {
     }
 
     /// A row's outline (`RowLook.outline`): the list counts as focused while
-    /// it holds the window's keyboard focus and no menu or popover of the
-    /// window is open (a menu takes the keys while it shows).
+    /// the window's keys reach it (`AppModel.listHasKeyboard`: the window is
+    /// key and no text field is edited, wherever SwiftUI's focus is) and no
+    /// menu or popover of the window is open (a menu takes the keys while it shows).
     ///
     /// - Parameter isCursor: Whether the row is the current row.
     /// - Returns: The outline, or `nil` for none.
     private func outline(isCursor: Bool) -> RowLook.Outline? {
         RowLook.outline(
             isCursor: isCursor,
-            listFocused: DevSnapshot.listFocusOverride ?? (focus.wrappedValue == .list && !model.suspendsWindowShortcuts),
+            listFocused: DevSnapshot.listFocusOverride ?? (model.listHasKeyboard && !model.suspendsWindowShortcuts),
             increasedContrast: DisplayContrast.shared.isIncreased)
     }
 

@@ -51,6 +51,20 @@ enum RowLook {
         return selecting && inSelection ? .check : .avatar
     }
 
+    /// Whether the list counts as having keyboard focus: its window is the
+    /// key window and no text field is being edited, which is when the
+    /// window's single keys (`j`, `k`, the arrows) act on the list. It does
+    /// not ask where SwiftUI's own focus is: the keys reach the list after
+    /// launch and after a click on the message too.
+    ///
+    /// - Parameters:
+    ///   - isKeyWindow: Whether the list's window is the key window.
+    ///   - isTyping: Whether a text field of the window is being edited (search, quick reply).
+    /// - Returns: `true` when a key press would act on the list.
+    static func listTakesKeys(isKeyWindow: Bool, isTyping: Bool) -> Bool {
+        isKeyWindow && !isTyping
+    }
+
     /// A row's outline: the current row has a 2 pt accent ring while the
     /// list has keyboard focus and a 1 pt border/control outline while focus
     /// is elsewhere; with Increase Contrast on, every other row gets the

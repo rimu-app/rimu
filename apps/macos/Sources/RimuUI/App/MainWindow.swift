@@ -29,6 +29,8 @@ public struct MainWindow: View {
     @State private var listWidth: CGFloat = 380
     /// Places the traffic lights on the sidebar's 52 pt title row.
     @State private var trafficLights: TrafficLights = TrafficLights.mainWindow()
+    /// Watches whether the window's keys reach the list (the current row's focus ring).
+    @State private var listKeyboard: ListKeyboardObserver = ListKeyboardObserver()
     /// The window showing this view, for handing keyboard focus back from text fields.
     @State private var hostWindow: NSWindow?
     /// Opens compose and message windows.
@@ -78,6 +80,10 @@ public struct MainWindow: View {
             hostWindow = window
             window?.isMovableByWindowBackground = true
             trafficLights.attach(to: window)
+            listKeyboard.attach(to: window) { [model] in model.listKeyboardChanged($0) }
+            if window == nil {
+                model.listKeyboardChanged(false)
+            }
         })
         .overlay(alignment: .bottom) {
             UndoBar(model: model)

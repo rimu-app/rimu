@@ -44,7 +44,7 @@ struct OutboxListView: View {
                                 outline: RowLook.outline(
                                     isCursor: model.outbox.selectedID == entry.id,
                                     listFocused: DevSnapshot.listFocusOverride
-                                        ?? (focus.wrappedValue == .list && !model.suspendsWindowShortcuts),
+                                        ?? (model.listHasKeyboard && !model.suspendsWindowShortcuts),
                                     increasedContrast: DisplayContrast.shared.isIncreased)
                             )
                             .rowMenu(.outgoing(entry.id), clicks: rightClicks, ringed: model.rowMenuRing == .outgoing(entry.id))
