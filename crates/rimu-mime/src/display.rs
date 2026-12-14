@@ -41,17 +41,7 @@ pub struct AttachmentData {
 /// Returns the file, or `None` when there is no such attachment.
 pub fn attachment_data(raw: &[u8], index: usize) -> Option<AttachmentData> {
     let msg = MessageParser::new().parse(raw)?;
-    let part = msg
-        .attachments()
-        .filter(|part| !part.is_inline())
-        .filter(|part| {
-            // Mirror `parse_message`, which drops nameless images without a Content-ID.
-            let nameless_image = part.attachment_name().is_none()
-                && part.content_id().is_none()
-                && part.content_type().is_some_and(|ct| ct.ctype().eq_ignore_ascii_case("image"));
-            !nameless_image
-        })
-        .nth(index)?;
+    let part = msg.attachments().filter(is_regular_attachment).nth(index)?;
     Some(AttachmentData {
         filename: part
             .attachment_name()
@@ -61,6 +51,19 @@ pub fn attachment_data(raw: &[u8], index: usize) -> Option<AttachmentData> {
         mime: mime_of(&part),
         data: part.decoded().into_owned(),
     })
+}
+
+/// Whether an attachment part is a regular attachment, one the reader
+/// lists and [`attachment_data`] counts.
+///
+/// Input: a part from the message's attachments. Returns false for a part
+/// marked inline and, mirroring `parse_message`, for a nameless image
+/// without a `Content-ID`; true otherwise.
+pub(crate) fn is_regular_attachment(part: &mail_parser::MessagePart<'_>) -> bool {
+    let nameless_image = part.attachment_name().is_none()
+        && part.content_id().is_none()
+        && part.content_type().is_some_and(|ct| ct.ctype().eq_ignore_ascii_case("image"));
+    !part.is_inline() && !nameless_image
 }
 
 /// The lower-cased MIME type of a part.

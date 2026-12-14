@@ -314,6 +314,7 @@ fn store_error(e: crate::CoreError) -> RuleError {
         | crate::CoreError::AlreadySending
         | crate::CoreError::NoUnsubscribe
         | crate::CoreError::NotInInbox
+        | crate::CoreError::InviteNotAnswerable
         | crate::CoreError::Unsubscribe(_)) => RuleError::Store(rimu_store::StoreError::Corrupt(other.to_string())),
     }
 }

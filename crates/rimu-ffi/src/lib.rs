@@ -6,6 +6,7 @@
 
 mod account_work;
 mod error;
+mod invite;
 mod logos;
 mod oauth_sources;
 mod rules;
@@ -37,6 +38,7 @@ use rimu_sync::{
 use tokio::sync::Notify;
 
 pub use error::RimuError;
+pub use invite::{InviteAnswer, InviteCard, InviteReply, InviteState, InviteTime, StoredInviteAnswer};
 pub use logos::{sender_logo_domain, SenderLogo, SenderLogoSource, SenderLogoState};
 pub use rules::{
     rule_field_tests, RuleActionInfo, RuleActionKind, RuleConditionInfo, RuleDraftInfo, RuleError, RuleField, RuleInfo,

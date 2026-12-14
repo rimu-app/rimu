@@ -10,6 +10,7 @@ mod blocked_senders;
 mod compose;
 mod error;
 mod filters;
+mod invite;
 pub mod legacy;
 mod outbox;
 mod quoted;
@@ -40,6 +41,7 @@ use rimu_store::{AddressSuggestion, Arrival, Ingested, Location, MessageSummary,
 pub use actions::DEFAULT_UNDO_WINDOW;
 pub use compose::Draft;
 pub use error::{CoreError, Result};
+pub use invite::{InviteAnswer, InviteCard, InviteReply, InviteState, InviteTime, StoredInviteAnswer};
 pub use outbox::OutgoingView;
 pub use quoted::QuotedDocument;
 pub use read::{DarkModeBody, MessageDetails, MessageText, RemoteState, RenderedMessage, SenderTrust};

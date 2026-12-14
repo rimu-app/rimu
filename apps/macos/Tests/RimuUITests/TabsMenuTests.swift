@@ -109,6 +109,8 @@ final class TabsMenuTests: XCTestCase {
                 model.reader.unsubscribePopover = 1
             case .translationMenu:
                 model.reader.translationMenu = 1
+            case .inviteMenu:
+                model.reader.inviteMenu = 1
             }
             XCTAssertTrue(overlay.isOpen(in: model), "\(overlay)")
             XCTAssertTrue(model.suspendsWindowShortcuts, "\(overlay): open")

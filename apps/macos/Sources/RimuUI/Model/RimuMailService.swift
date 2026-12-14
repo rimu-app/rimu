@@ -483,6 +483,47 @@ public final class RimuMailService: MailService {
         try core.unsubscribeRequestedSenders()
     }
 
+    // MARK: Calendar invites
+
+    /// Forwards to `Rimu.inviteCard(messageId:)`.
+    ///
+    /// - Parameter messageID: The message.
+    /// - Returns: The invitation's card, or `nil` when the message has none to show.
+    public func inviteCard(messageID: UInt64) throws -> InviteCard? {
+        try core.inviteCard(messageId: messageID).map(InviteBridge.card)
+    }
+
+    /// Forwards to `Rimu.answerInvite(messageId:answer:undoSeconds:)`.
+    ///
+    /// - Parameters:
+    ///   - messageID: The message.
+    ///   - answer: The answer.
+    ///   - undoSeconds: The undo-send delay.
+    /// - Returns: The queued reply and the answer it replaced.
+    public func answerInvite(messageID: UInt64, answer: InviteAnswer, undoSeconds: UInt32) throws -> InviteReply {
+        let reply: RimuCore.InviteReply = try core.answerInvite(
+            messageId: messageID, answer: InviteBridge.coreAnswer(answer), undoSeconds: undoSeconds)
+        return InviteReply(
+            outboxID: reply.outboxId, organizerName: reply.organizerName, previous: reply.previous.map(InviteBridge.stored))
+    }
+
+    /// Forwards to `Rimu.restoreInviteAnswer(messageId:previous:)`.
+    ///
+    /// - Parameters:
+    ///   - messageID: The message.
+    ///   - previous: The answer to put back, or `nil` for none.
+    public func restoreInviteAnswer(messageID: UInt64, previous: StoredInviteAnswer?) throws {
+        try core.restoreInviteAnswer(messageId: messageID, previous: previous.map(InviteBridge.coreStored))
+    }
+
+    /// Forwards to `Rimu.inviteIcs(messageId:)`.
+    ///
+    /// - Parameter messageID: The message.
+    /// - Returns: The invitation's iCalendar bytes, or `nil` when there is no card.
+    public func inviteICS(messageID: UInt64) throws -> Data? {
+        try core.inviteIcs(messageId: messageID)
+    }
+
     /// Forwards to `Rimu.spam(mailboxId:messageId:)`.
     ///
     /// - Returns: The undoable action id.

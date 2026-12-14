@@ -104,6 +104,8 @@ public final class AppModel {
     /// What opened messages offer for leaving their mailing list, and the
     /// senders a request was sent to (the sender row's "Unsubscribe").
     public let unsubscribe: UnsubscribeModel
+    /// The invitation cards of opened messages (the reader's calendar invitation card).
+    public let invites: InviteModel
     /// Translation: the preferences, the model downloads and the downloaded languages.
     public let translation: TranslationModel
     /// The mail rules (Settings › Rules) and the open rule editor.
@@ -314,6 +316,7 @@ public final class AppModel {
         self.remoteSenders = RemoteSendersModel(service: service)
         self.blockedSenders = BlockedSendersModel(service: service)
         self.unsubscribe = UnsubscribeModel(service: service)
+        self.invites = InviteModel(service: service)
         self.rules = RulesModel(service: service)
         self.savedSearches = SavedSearchesModel(service: service)
         self.badge = BadgeController(dock: environment.dock)
@@ -1128,6 +1131,8 @@ public final class AppModel {
             await restoreSavedSearch(removed)
         case .unsubscribeEmail(let outboxID, let sender):
             await undoUnsubscribeEmail(outboxID: outboxID, sender: sender)
+        case .inviteAnswer(let outboxID, let messageID, let previous):
+            await undoInviteAnswer(outboxID: outboxID, messageID: messageID, previous: previous)
         case .snooze(let threadIDs):
             await undoSnooze(threadIDs: threadIDs)
         case .unsnooze(let records):

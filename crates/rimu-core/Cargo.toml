@@ -13,6 +13,8 @@ rimu-extract.workspace = true
 rimu-search.workspace = true
 rimu-embed.workspace = true
 rimu-render.workspace = true
+# Reading invitations and building their answers (pure, no I/O).
+rimu-calendar.workspace = true
 # Only the URL shape check and the one-click POST trait: the core sends
 # nothing itself, the caller passes the client in.
 rimu-net.workspace = true

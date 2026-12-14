@@ -23,6 +23,7 @@ rimu-net = { path = "crates/rimu-net" }
 rimu-trackers = { path = "crates/rimu-trackers" }
 rimu-translate = { path = "crates/rimu-translate" }
 rimu-bergamot = { path = "crates/rimu-bergamot" }
+rimu-calendar = { path = "crates/rimu-calendar" }
 tokio = { version = "1", features = ["rt-multi-thread", "net", "macros", "io-util", "time", "sync"] }
 anyhow = "1"
 thiserror = "2"

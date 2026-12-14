@@ -4,7 +4,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use rimu_mime::{
     build_draft_message, build_message, envelope_recipients, new_message_id, no_extract, parse_message,
-    OutgoingAttachment, OutgoingMessage,
+    OutgoingAttachment, OutgoingCalendar, OutgoingMessage,
 };
 use rimu_model::{Address, DocId, QuotedOriginal};
 use rimu_render::markdown_to_email;
@@ -137,12 +137,47 @@ impl Core {
         Ok(self.store().next_outgoing_due(now)?)
     }
 
-    /// The body of [`Core::send_replacing`] and [`Core::send_at`].
+    /// Put a draft in the outbox with an iCalendar object as the last
+    /// alternative of its body (an answer to an invitation).
+    ///
+    /// Inputs: the draft, the undo-send delay, the calendar and the current
+    /// time, Unix seconds (the message's date and the start of the delay).
+    /// Otherwise as [`Core::send`]. Returns the outbox id, or
+    /// [`CoreError::NoRecipients`].
+    pub(crate) fn send_with_calendar(
+        &self,
+        draft: &Draft,
+        undo_window: Duration,
+        calendar: OutgoingCalendar,
+        now: i64,
+    ) -> Result<OutboxId> {
+        self.queue_message(draft, None, SendTime::AfterUndo(undo_window), now, Some(calendar))
+    }
+
+    /// The body of [`Core::send_replacing`] and [`Core::send_at`]: queue a
+    /// draft without a calendar.
     ///
     /// Inputs: the draft, the saved draft to delete (or `None`), when to send
     /// it and the current time, Unix seconds. Returns the outbox id, or
     /// [`CoreError::NoRecipients`].
     fn queue(&self, draft: &Draft, saved: Option<DraftId>, when: SendTime, now: i64) -> Result<OutboxId> {
+        self.queue_message(draft, saved, when, now, None)
+    }
+
+    /// Build a draft's message and queue it.
+    ///
+    /// Inputs: the draft, the saved draft to delete (or `None`), when to
+    /// send it, the current time, Unix seconds, and an iCalendar object for
+    /// the body, if any. Returns the outbox id, or
+    /// [`CoreError::NoRecipients`].
+    fn queue_message(
+        &self,
+        draft: &Draft,
+        saved: Option<DraftId>,
+        when: SendTime,
+        now: i64,
+        calendar: Option<OutgoingCalendar>,
+    ) -> Result<OutboxId> {
         let sender = self.store().sender_for(draft.account, draft.from.as_deref())?;
         let clock = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
         let message_id = new_message_id(&sender.email, clock.as_nanos());
@@ -150,7 +185,7 @@ impl Core {
             SendTime::AfterUndo(_) => now,
             SendTime::At(at) => at.max(now),
         };
-        let message = self.outgoing_message(draft, message_id, date)?;
+        let message = OutgoingMessage { calendar, ..self.outgoing_message(draft, message_id, date)? };
         let recipients = envelope_recipients(&message);
         if recipients.is_empty() {
             return Err(CoreError::NoRecipients);
@@ -228,6 +263,7 @@ impl Core {
             in_reply_to,
             references,
             attachments: draft.attachments.clone(),
+            calendar: None,
         })
     }
 

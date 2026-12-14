@@ -584,6 +584,9 @@ struct ExpandedMessageView: View {
                 .task(id: message.message.id) {
                     await model.unsubscribe.loadOffer(for: message.message.id)
                 }
+                .task(id: message.message.id) {
+                    await model.invites.loadCard(for: message.message.id)
+                }
                 .help(onCollapse != nil && reader.state.messages.count > 1 ? "Click to collapse" : "")
                 .modifier(CollapseMessageAction(onCollapse: reader.state.messages.count > 1 ? onCollapse : nil))
             switch message.body {
@@ -625,6 +628,25 @@ struct ExpandedMessageView: View {
                         let id: UInt64 = message.id
                         Task { await model.translation(action, messageID: id, in: reader) }
                     }
+                }
+                if let card = model.invites.card(for: message.id) {
+                    InviteCardView(
+                        card: card, isMenuOpen: reader.inviteMenu == message.id,
+                        onAnswer: { answer in
+                            let row: MessageRow = message.message
+                            Task { await model.answerInvite(answer, for: row, in: reader) }
+                        },
+                        onAddToCalendar: {
+                            let id: UInt64 = message.id
+                            Task { await model.addInviteToCalendar(messageID: id) }
+                        },
+                        onToggleMenu: { reader.toggleInviteMenu(for: message.id) },
+                        onCloseMenu: { reader.closeInviteMenu() }
+                    )
+                    // The design's 16 pt gaps around the card in this 14 pt stack.
+                    .padding(.vertical, 2)
+                    // Above the body, which its "Change" menu hangs over; under the note's popovers.
+                    .zIndex(0.5)
                 }
                 let treatment: BodyTreatment = BodyPaper.treatment(
                     activeSet: activeSet, needsLightPaper: rendered.needsLightPaper,

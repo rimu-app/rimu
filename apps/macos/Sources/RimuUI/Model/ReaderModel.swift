@@ -153,6 +153,9 @@ public final class ReaderModel {
     /// translation part of its note), if any; one at a time, never with
     /// another popover (see `ReaderModel+TranslationMenu`).
     public internal(set) var translationMenu: UInt64?
+    /// The message whose invitation card has its "Change" menu open, if
+    /// any; one at a time, never with another popover (see `ReaderModel+InviteMenu`).
+    public internal(set) var inviteMenu: UInt64?
     /// The link under the pointer or keyboard focus in this reader's message
     /// bodies, for the link destination label.
     public let linkHover: LinkHoverModel = LinkHoverModel()
@@ -279,6 +282,7 @@ public final class ReaderModel {
         whyPopover = nil
         unsubscribePopover = nil
         translationMenu = nil
+        inviteMenu = nil
         linkHover.clear()
         focusedID = nil
         showsFocus = false
@@ -669,6 +673,7 @@ public final class ReaderModel {
         whyPopover = nil
         unsubscribePopover = nil
         translationMenu = nil
+        inviteMenu = nil
         linkHover.clear()
         focusedID = nil
         showsFocus = false

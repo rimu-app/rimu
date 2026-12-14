@@ -67,6 +67,11 @@ import WebKit
 /// `requested`, `request-sent`, `email-sent`) gives the open message an
 /// "Unsubscribe" offer in memory and shows that state; nothing is sent
 /// (see `UnsubscribeSnapshotSample`).
+/// `RIMU_SNAPSHOT_INVITE=request` (or `repeating`, `allday`, `answered`,
+/// `change-menu`, `updated`, `cancelled`, `readonly`, `toast-accepted`,
+/// `toast-maybe`, `toast-declined`) gives the open message an invitation
+/// card in memory and shows that state; nothing is sent or opened (see
+/// `InviteSnapshotSample`).
 /// `RIMU_SNAPSHOT_SENDERS=many` (or `filtering`, `no-matches`, `short`)
 /// fills Settings › Remote content's "ALWAYS LOAD FOR" with the Figma
 /// sample senders and filter text, in memory only, after the keys (use it
@@ -366,6 +371,9 @@ public enum DevSnapshot {
             }
             if let model {
                 UnsubscribeSnapshotSample.apply(environment: environment, to: model)
+            }
+            if let model {
+                InviteSnapshotSample.apply(environment: environment, to: model)
             }
             if let model, let name = environment["RIMU_SNAPSHOT_SENDERS"],
                let state = RemoteSendersSnapshotSample.State(name: name) {

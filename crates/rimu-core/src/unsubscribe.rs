@@ -234,7 +234,7 @@ impl Core {
     ///
     /// Input: the address, lower-cased. Returns true when it is an
     /// account's address or one of its aliases.
-    fn is_own_address(&self, email: &str) -> Result<bool> {
+    pub(crate) fn is_own_address(&self, email: &str) -> Result<bool> {
         for account in self.store().accounts()? {
             if self.own_addresses(account.id)?.iter().any(|own| own == email) {
                 return Ok(true);

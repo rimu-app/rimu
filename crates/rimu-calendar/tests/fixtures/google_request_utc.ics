@@ -1,0 +1,34 @@
+BEGIN:VCALENDAR
+PRODID:-//Google Inc//Google Calendar 70.9054//EN
+VERSION:2.0
+CALSCALE:GREGORIAN
+METHOD:REQUEST
+BEGIN:VEVENT
+DTSTART:20261215T150000Z
+DTEND:20261215T153000Z
+DTSTAMP:20261210T091512Z
+ORGANIZER;CN=Maya Lindqvist:mailto:maya.lindqvist@example.com
+UID:5q2h9v7k1m3n8b4c6x0z2a4s6d@google.com
+ATTENDEE;CUTYPE=INDIVIDUAL;ROLE=REQ-PARTICIPANT;PARTSTAT=ACCEPTED;RSVP=TRUE
+ ;CN=Maya Lindqvist;X-NUM-GUESTS=0:mailto:maya.lindqvist@example.com
+ATTENDEE;CUTYPE=INDIVIDUAL;ROLE=REQ-PARTICIPANT;PARTSTAT=NEEDS-ACTION;RSVP=
+ TRUE;CN=gleb@example.org;X-NUM-GUESTS=0:mailto:Gleb@Example.org
+ATTENDEE;CUTYPE=INDIVIDUAL;ROLE=OPT-PARTICIPANT;PARTSTAT=TENTATIVE;RSVP=TRU
+ E;CN=Tomás Ruiz;X-NUM-GUESTS=0:mailto:tomas@example.net
+X-GOOGLE-CONFERENCE:https://meet.google.com/abc-defg-hij
+X-MICROSOFT-CDO-OWNERAPPTID:-1203458822
+CREATED:20261210T091510Z
+DESCRIPTION:Quarterly planning sync. Agenda:\n1. Roadmap\n2. Hiring\n\n-::~
+ :~::~:~:~:~:~:~:~:~:~:~:~:~:~:~:~:~:~:~:~:~:~:~:~:~:~:~:~:~:~:~:~:~:~:~::~:
+ ~::-\nJoin with Google Meet: https://meet.google.com/abc-defg-hij\n\nLearn
+  more about Meet at: https://support.google.com/a/users/answer/9282720\n\n
+ Please do not edit this section.\n-::~:~::~:~:~:~:~:~:~:~:~:~:~:~:~:~:~:~:~
+ :~:~:~:~:~:~:~:~:~:~:~:~:~:~:~:~:~:~::~:~::-
+LAST-MODIFIED:20261210T091511Z
+LOCATION:Room 4.12 (Sauna)\, Building B
+SEQUENCE:0
+STATUS:CONFIRMED
+SUMMARY:Q1 planning
+TRANSP:OPAQUE
+END:VEVENT
+END:VCALENDAR

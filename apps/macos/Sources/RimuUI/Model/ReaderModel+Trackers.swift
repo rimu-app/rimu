@@ -14,6 +14,7 @@ extension ReaderModel {
         whyPopover = nil
         translationMenu = nil
         unsubscribePopover = nil
+        inviteMenu = nil
     }
 
     /// Close the trackers popover (Esc or a click outside it).

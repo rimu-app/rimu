@@ -273,6 +273,20 @@ final class FakeMailService: MailService, @unchecked Sendable {
     private var unsubscribeError: Error?
     /// The undo-send delays `unsubscribeEmail` was called with.
     private var unsubscribeEmailDelays: [UInt32] = []
+    /// Each message's invitation card.
+    private var inviteCards: [UInt64: RimuUI.InviteCard] = [:]
+    /// Each message's invitation file.
+    private var inviteFiles: [UInt64: Data] = [:]
+    /// The error `answerInvite` throws, if set.
+    private var inviteError: Error?
+    /// The answer `answerInvite` reports as replaced, if any.
+    private var invitePrevious: RimuUI.StoredInviteAnswer?
+    /// The organizer `answerInvite` reports.
+    private var inviteOrganizer: String = "Anna Petrova"
+    /// The calls to `answerInvite`, in order.
+    private var inviteAnswerLog: [(messageID: UInt64, answer: RimuUI.InviteAnswer, undoSeconds: UInt32)] = []
+    /// The calls to `restoreInviteAnswer`, in order.
+    private var inviteRestoreLog: [(messageID: UInt64, previous: RimuUI.StoredInviteAnswer?)] = []
     /// The error `forwardDraft` throws, if set.
     private var forwardError: Error?
     /// The error `removeAccount` throws, if set.
@@ -515,6 +529,53 @@ final class FakeMailService: MailService, @unchecked Sendable {
     /// The undo-send delays `unsubscribeEmail` was called with.
     var unsubscribeDelays: [UInt32] {
         locked { unsubscribeEmailDelays }
+    }
+
+    /// Set (or clear) a message's invitation card.
+    ///
+    /// - Parameters:
+    ///   - card: The card, or `nil` for none.
+    ///   - id: The message.
+    func setInviteCard(_ card: RimuUI.InviteCard?, for id: UInt64) {
+        locked { inviteCards[id] = card }
+    }
+
+    /// Set (or clear) a message's invitation file.
+    ///
+    /// - Parameters:
+    ///   - data: The iCalendar bytes, or `nil` for none.
+    ///   - id: The message.
+    func setInviteICS(_ data: Data?, for id: UInt64) {
+        locked { inviteFiles[id] = data }
+    }
+
+    /// Make `answerInvite` throw.
+    ///
+    /// - Parameter error: The error, or `nil` to succeed again.
+    func failInviteAnswer(with error: Error?) {
+        locked { inviteError = error }
+    }
+
+    /// What `answerInvite` reports: the organizer and the answer it replaced.
+    ///
+    /// - Parameters:
+    ///   - organizer: The organizer's name.
+    ///   - previous: The answer stored before, if any.
+    func setInviteReply(organizer: String, previous: RimuUI.StoredInviteAnswer?) {
+        locked {
+            inviteOrganizer = organizer
+            invitePrevious = previous
+        }
+    }
+
+    /// The calls to `answerInvite`, in order.
+    var inviteAnswers: [(messageID: UInt64, answer: RimuUI.InviteAnswer, undoSeconds: UInt32)] {
+        locked { inviteAnswerLog }
+    }
+
+    /// The calls to `restoreInviteAnswer`, in order.
+    var inviteRestores: [(messageID: UInt64, previous: RimuUI.StoredInviteAnswer?)] {
+        locked { inviteRestoreLog }
     }
 
     /// Make `blockedSenders` and `setSenderBlocked` throw.
@@ -1845,6 +1906,62 @@ final class FakeMailService: MailService, @unchecked Sendable {
     /// - Returns: The senders, A to Z.
     func unsubscribeRequestedSenders() throws -> [String] {
         record("unsubscribeRequestedSenders") { unsubscribeRequested.sorted() }
+    }
+
+    /// See `MailService.inviteCard(messageID:)`.
+    ///
+    /// - Parameter messageID: The message.
+    /// - Returns: The card set with `setInviteCard`, if any.
+    func inviteCard(messageID: UInt64) throws -> RimuUI.InviteCard? {
+        record("inviteCard") { inviteCards[messageID] }
+    }
+
+    /// See `MailService.answerInvite(messageID:answer:undoSeconds:)`: queues an
+    /// outbox entry to the organizer and marks the card answered, or throws `inviteError`.
+    ///
+    /// - Parameters:
+    ///   - messageID: The message.
+    ///   - answer: The answer.
+    ///   - undoSeconds: The undo-send delay.
+    /// - Returns: The reply (outbox ids 950 and up).
+    func answerInvite(messageID: UInt64, answer: RimuUI.InviteAnswer, undoSeconds: UInt32) throws -> RimuUI.InviteReply {
+        try recordThrowing("answerInvite") {
+            if let inviteError {
+                throw inviteError
+            }
+            guard inviteCards[messageID] != nil else {
+                throw RimuError.NotFound(message: "no invitation")
+            }
+            inviteAnswerLog.append((messageID, answer, undoSeconds))
+            let id: Int64 = 950 + Int64(inviteAnswerLog.count)
+            let entry: OutboxEntry = OutboxEntry(
+                id: id, accountId: 1, fromAddress: "gleb@personal.example", subject: "Accepted", recipients: ["anna@example.com"],
+                status: .queued, error: nil, attempts: 0, queuedAt: 1_700_000_000, notBefore: 1_700_000_000, lastAttempt: nil)
+            outboxEntries.append((1, entry))
+            inviteCards[messageID]?.state = .answered(answer)
+            return RimuUI.InviteReply(outboxID: id, organizerName: inviteOrganizer, previous: invitePrevious)
+        }
+    }
+
+    /// See `MailService.restoreInviteAnswer(messageID:previous:)`: records the
+    /// call and puts the card back as answered before, or unanswered.
+    ///
+    /// - Parameters:
+    ///   - messageID: The message.
+    ///   - previous: The answer to put back.
+    func restoreInviteAnswer(messageID: UInt64, previous: RimuUI.StoredInviteAnswer?) throws {
+        record("restoreInviteAnswer") {
+            inviteRestoreLog.append((messageID, previous))
+            inviteCards[messageID]?.state = previous.map { .answered($0.answer) } ?? .unanswered
+        }
+    }
+
+    /// See `MailService.inviteICS(messageID:)`.
+    ///
+    /// - Parameter messageID: The message.
+    /// - Returns: The bytes set with `setInviteICS`, if any.
+    func inviteICS(messageID: UInt64) throws -> Data? {
+        record("inviteICS") { inviteFiles[messageID] }
     }
 
     /// See `MailService.blockedSenders()`.

@@ -1,0 +1,11 @@
+[package]
+name = "rimu-calendar"
+description = "Read meeting invitations (iCalendar) and build iTIP replies"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+chrono = { version = "0.4", default-features = false, features = ["std"] }
+chrono-tz = { version = "0.10", default-features = false, features = ["std"] }
+thiserror.workspace = true

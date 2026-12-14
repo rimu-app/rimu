@@ -830,6 +830,47 @@ For snapshots, `RIMU_SNAPSHOT_UNSUBSCRIBE=link` (or `one-click`, `email`,
 `page`, `requested`, `request-sent`, `email-sent`) shows a state on the
 open message without sending anything (`UnsubscribeSnapshotSample`).
 
+### Calendar invites
+
+A message carrying a calendar invitation shows a card between its sender
+line (and note) and its body (Figma "33 · Calendar invites";
+`InviteCardView`, `InviteModel`, `AppModel+Invite`, `InviteText`). The core
+reads the invitation and decides what the card shows (`inviteCard`); the
+card is asked for when the message is opened and kept per message.
+
+The card has, in order: "Updated. You accepted the earlier time." (or
+"answered maybe to", "declined") for an event that changed after it was
+answered, or "Cancelled by <organizer>" for a cancelled one; the title;
+the date ("Wed 2 Dec 2026, 14:00 – 15:00", "Thu 10 Dec – Fri 11 Dec 2026,
+all day"; moments in the Mac's time zone and clock format, floating times
+as written); how it repeats; where; and the guests ("Anna Petrova
+(organizer), Tomás Ruiz, Mira Chen and you", "… and 9 more" past three
+named people). Then, by state:
+
+| State | Actions |
+| --- | --- |
+| Not answered, or updated | Accept, Maybe, Decline, Add to Calendar |
+| Answered | "You accepted" (or "answered maybe", "declined"), Change, Add to Calendar |
+| Nothing to answer | Add to Calendar |
+| Cancelled | none |
+
+Answering (a button, or a row of the menu "Change" opens) has the core
+queue the reply to the organizer through the Outbox with the undo-send
+delay and store the answer; the bar reads "Accepted, reply sent to
+<organizer>" ("Answered maybe, …", "Declined, …") with Undo while the delay
+runs. Undo (the bar or `z`) cancels the reply, puts back the answer stored
+before and the card's buttons. A reply that cannot be queued changes
+nothing and shows "Reply failed: …".
+
+"Add to Calendar" writes the invitation to `<title>.ics` in a new
+temporary folder and opens it with the Mac's app for calendar files.
+
+For snapshots, `RIMU_SNAPSHOT_INVITE=request` (or `repeating`, `allday`,
+`answered`, `change-menu`, `updated`, `cancelled`, `readonly`,
+`toast-accepted`, `toast-maybe`, `toast-declined`) shows the card on the
+open message with the Figma sample content, in memory only; nothing is sent
+or opened (`InviteSnapshotSample`).
+
 ### Snooze
 
 A conversation in an Inbox can be hidden until a chosen time (Figma "32 ·

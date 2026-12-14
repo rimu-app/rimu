@@ -242,6 +242,39 @@ public protocol MailService: AnyObject, Sendable, RulesService, SavedSearchServi
     /// - Throws: `RimuError` on failure.
     func unsubscribeRequestedSenders() throws -> [String]
 
+    /// The invitation card of a message that carries a calendar invitation.
+    ///
+    /// - Parameter messageID: The message.
+    /// - Returns: The card, or `nil` when the message has no invitation the card shows.
+    /// - Throws: `RimuError` on failure.
+    func inviteCard(messageID: UInt64) throws -> InviteCard?
+
+    /// Answer a message's invitation: queue the reply to the organizer
+    /// through the Outbox and store the answer.
+    ///
+    /// - Parameters:
+    ///   - messageID: The message whose stored invitation is answered.
+    ///   - answer: The answer.
+    ///   - undoSeconds: The undo-send delay; 0 sends at the next delivery.
+    /// - Returns: The queued reply (for `cancelSend`), the organizer's name and the answer it replaced.
+    /// - Throws: `RimuError` on failure; nothing is queued or stored then.
+    func answerInvite(messageID: UInt64, answer: InviteAnswer, undoSeconds: UInt32) throws -> InviteReply
+
+    /// Put back the answer stored before an undone reply (`nil`: no answer).
+    ///
+    /// - Parameters:
+    ///   - messageID: The message whose invitation was answered.
+    ///   - previous: The answer `answerInvite` replaced.
+    /// - Throws: `RimuError` on failure.
+    func restoreInviteAnswer(messageID: UInt64, previous: StoredInviteAnswer?) throws
+
+    /// The message's invitation as an iCalendar file, for the Mac's calendar app.
+    ///
+    /// - Parameter messageID: The message.
+    /// - Returns: The file's bytes, or `nil` when the message has no invitation.
+    /// - Throws: `RimuError` on failure.
+    func inviteICS(messageID: UInt64) throws -> Data?
+
     /// Move a message to its account's Spam folder ("Move to Spam").
     ///
     /// - Parameters:

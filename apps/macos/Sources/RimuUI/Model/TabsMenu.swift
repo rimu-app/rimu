@@ -92,6 +92,8 @@ public enum WindowOverlay: CaseIterable, Sendable {
     case unsubscribePopover
     /// The reader's translation menu.
     case translationMenu
+    /// The "Change" menu of the reader's invitation card.
+    case inviteMenu
 
     /// Whether the overlay is open.
     ///
@@ -120,6 +122,8 @@ public enum WindowOverlay: CaseIterable, Sendable {
             return model.reader.unsubscribePopover != nil
         case .translationMenu:
             return model.reader.translationMenu != nil
+        case .inviteMenu:
+            return model.reader.inviteMenu != nil
         }
     }
 }

@@ -17,6 +17,7 @@ extension ReaderModel {
         unsubscribePopover = nil
         trackersPopover = nil
         whyPopover = nil
+        inviteMenu = nil
     }
 
     /// Close the translation menu (Esc, a click outside it, a chosen row).

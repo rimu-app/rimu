@@ -38,6 +38,10 @@ pub enum CoreError {
     /// Only a conversation with mail in an Inbox can be snoozed.
     #[error("only a conversation in the Inbox can be snoozed")]
     NotInInbox,
+    /// The message holds no invitation the user can answer: none at all, a
+    /// cancelled event, or one whose card is read-only.
+    #[error("this invitation cannot be answered")]
+    InviteNotAnswerable,
 }
 
 /// Result alias used across the core.

@@ -27,6 +27,7 @@ rimu-core       facade: commands, queries, change events, wiring
    |-- rimu-sync     IMAP sync, SMTP send, OAuth, offline action queue
    |-- rimu-store    SQLite metadata + raw message files
    |-- rimu-mime     parse raw mail, build outgoing mail, threading keys
+   |-- rimu-calendar read meeting invitations (iCalendar), build the iTIP REPLY
    |-- rimu-search   Tantivy index, query language, hybrid ranking
    |-- rimu-embed    embedding model + vector store
    |-- rimu-extract  attachment text (PDF, OOXML, ODF, RTF, HTML)
@@ -52,6 +53,7 @@ The UI never opens a socket, the database, or a message file. It calls
 | IMAP | `async-imap` 0.12 (`runtime-tokio`) | Maintained by Delta Chat and used in production against Gmail, Outlook, Dovecot and odd servers. Has IDLE, CONDSTORE select, MOVE, XOAUTH2, `MODSEQ`, Gmail `X-GM-MSGID` / `X-GM-THRID` / `X-GM-LABELS`. Its parser (`imap-proto`) already understands `VANISHED`, and the session exposes raw commands, so QRESYNC is a small addition in `rimu-sync`. | `imap-codec` / `imap-next`: the cleanest design, but stable 1.0 marks CONDSTORE/QRESYNC "unfinished" and has no Gmail extensions, and `imap-next` depends on a 2.0 alpha. Revisit when 2.0 ships. `imap` (jonhoo): blocking, last stable release is old. |
 | SMTP | `mail-send` 0.7 (no DKIM, no MD5 auth features) | About 2k lines, Tokio + rustls, PLAIN / LOGIN / XOAUTH2 / OAUTHBEARER. Same family as the parser and builder. | `lettre`: larger, brings its own message builder and transports we do not need. |
 | MIME parsing | `mail-parser` 1.0 | Zero-copy, no dependencies, handles broken mail and 40+ charsets. Already proven on 33 GB of mail in the earlier search tool. | `mailparse`, `eml-codec` |
+| iCalendar (invitations) | Own reader and writer (`rimu-calendar`), time zones with `chrono-tz` 0.10 (MIT OR Apache-2.0, on `chrono` 0.4, MIT OR Apache-2.0) | The card needs one event, its times, people and repeat rule, and the answer is one short `REPLY`; a few hundred tested lines read the content lines leniently and refuse anything that would make a wrong card. `chrono-tz` compiles the IANA database in, so an invitation's zone resolves the same on every Mac; Windows zone names (Outlook) are a built-in table, anything else comes from the file's own `VTIMEZONE`. See "Calendar invites". | A general iCalendar library: far more model than one card and one answer need |
 | MIME building | `mail-builder` 2.0 | Tiny; multipart/alternative with inline images and attachments is all compose needs. | lettre's builder |
 | Metadata DB | `rusqlite` 0.43, bundled SQLite, WAL | Synchronous SQLite on one writer thread plus a few readers is the fastest and simplest fit for a local app. Migrations are numbered SQL files applied by `PRAGMA user_version` (own code, ~50 lines). | `sqlx` (async overhead, compile-time DB), ORMs, migration frameworks |
 | Raw messages | Own content-addressed files | `messages/ab/cd/<blake3>.eml.zst`: the raw message compressed with zstd level 3 (measured 1.7x on a real mailbox, about 1 GB/s to read), named by the hash of the raw bytes, written to a temp file and renamed. Plain `.eml` files from before compression are still read and are converted in the background at launch. A message in several folders is stored once. | Maildir (no dedup, flag-in-filename renames), blobs in SQLite (bloats the DB) |
@@ -1534,6 +1536,117 @@ Mail is translated on the device, never by a service.
   translated (none at first; the reader asks for a translated render of
   such mail when its model is installed); the core is told the pair per
   call.
+
+## Accessibility
+
+The app draws its own lists, menus and popovers, so what assistive
+technology reads is set by hand, in three shared pieces. `RowAccessibility`
+composes a list row's one label from the row's data, and
+`AppModel+RowAccessibility` offers the enabled lines of the row's own menu
+as actions that act on that row alone, through the same path a right-click
+takes, so the two cannot drift apart. `MenuAccessibility` makes an overlay
+a labelled modal group, moves the accessibility focus in and back to the
+opener, and speaks the highlighted line through `Announcer`, the one place
+that posts an announcement (tests replace its `post` closure). `WindowOverlay`
+lists every menu and popover of the main window; the window's shortcuts are
+off while any is open, and a test opens each one in turn, so a new overlay
+that is not listed fails it. SwiftUI builds no accessibility tree for a
+hosted view in a test run, so the tests cover the pure parts (labels, the
+action lists, spoken text) and the rest needs a person with VoiceOver.
+
+## Calendar invites
+
+A meeting invitation gets a card in the reader with its details and,
+when the user can answer, Yes / Maybe / No. Like the unsubscribe offer,
+nothing is stored per message: the card is worked out from the raw file
+whenever the app asks (`Core::invite_card`, `rimu-core/src/invite.rs`),
+and acting works it out again rather than taking anything from the app.
+
+- Finding the event (`rimu-mime/src/calendar.rs`,
+  `invitation_calendar`): the first `text/calendar` part of the message
+  in any position (Outlook, Apple Mail and Fastmail send it as the last
+  alternative of the body, Google also attaches it as `invite.ics`), else
+  the first part of type `application/ics` or named `*.ics`. A forwarded
+  message attached as `message/rfc822` is not looked into, and a part
+  over 1 MiB is skipped. Text parts come out converted from their
+  charset to UTF-8 by `mail-parser`.
+- Reading it (`rimu-calendar`): a hand-written, lenient reader of RFC 5545
+  content lines and the few value types a card needs (one event chosen
+  from the file, `UID`, `SEQUENCE`, `RECURRENCE-ID`, summary, location,
+  start and end, organizer, attendees and their `PARTSTAT`, status,
+  `DTSTAMP`, and the repeat rule as one English phrase, or "Repeats" for a
+  rule it does not describe). Anything it cannot read safely (no event,
+  no `UID`, no readable start, more than 1 MiB) is an error, and the app
+  shows the attachment as before. Times are resolved with `chrono-tz`
+  (IANA names, the database compiled in; MIT OR Apache-2.0, like the
+  `chrono` it builds on), Outlook's Windows zone names through a
+  built-in table, and anything else through the file's own `VTIMEZONE`.
+- No card (`None`) when there is no readable calendar part, when the
+  method is `REPLY`, `COUNTER` or another one, when the message has a
+  copy in Sent or Drafts, or when its `From` is one of the user's
+  addresses (any account). Otherwise the state is, in order:
+  - Cancelled: `METHOD:CANCEL` or `STATUS:CANCELLED`.
+  - Read-only (details and "Add to Calendar"): `METHOD:PUBLISH` (also a
+    calendar without `METHOD`); the user is not an attendee, matched
+    without regard to case against the holding account's address and its
+    aliases (`attendee_match`); the event has no organizer address; the
+    message has a copy in Junk; or the sender is not vouched for by the
+    check that guards remote images (`sender_verified`, a single `From`).
+    A remembered answer does not lift this.
+  - Otherwise by the answer remembered for the event: none gives
+    Unanswered; one for the same `SEQUENCE`, or for a higher one (this is
+    an older copy), gives Answered; one for a lower `SEQUENCE` gives
+    Updated with the old answer.
+- The card carries the title, start and end (a UTC instant with the
+  organizer's IANA zone when known, a floating time, or whole days with an
+  inclusive last day), the repeat phrase, the location, the organizer's
+  name (else address), the other guests (not the organizer, not the
+  user; name else address, in file order) and whether the user is a guest.
+- Attachments: when a message has a card, `message_details` leaves out
+  the calendar files it stands in for: every `text/calendar`,
+  `application/ics` or `*.ics` attachment whose event has the card's
+  `UID`, which includes the body's calendar alternative (`mail-parser`
+  lists an alternative that is neither text nor HTML among the
+  attachments). `Core::attachment` counts positions the same way, mapping
+  the app's index past the hidden files, so downloads still get the part
+  the list shows. Without a card nothing changes.
+- Answering (`Core::answer_invite`): only from Unanswered, Answered or
+  Updated (`CoreError::InviteNotAnswerable`, `Invalid` across the bridge,
+  otherwise). `rimu_calendar::build_reply` makes an iTIP `REPLY` (RFC
+  5546): `UID`, `RECURRENCE-ID`, the times, `SUMMARY` and `ORGANIZER`
+  copied verbatim (with the `VTIMEZONE`s they name), the invitation's
+  `SEQUENCE`, one `ATTENDEE` with the `PARTSTAT` and the user's address
+  exactly as the account stores it (the main address or the matched
+  alias, with that address's display name as `CN`), and `DTSTAMP` now. It
+  is sent (RFC 6047) from that address of the holding account to the
+  organizer only, with the subject and plain text "Accepted: <title>",
+  "Tentative: …" or "Declined: …", the calendar as the last alternative
+  of `multipart/alternative` (`text/calendar; method=REPLY;
+  charset=UTF-8`, not an attachment, built by `rimu-mime` from
+  `OutgoingMessage::calendar`), `In-Reply-To` and `References` to the
+  invitation, through the outbox with the undo-send delay and filed in
+  Sent like any reply. The clock is the caller's (`now`).
+- The remembered answer: `invite_answer` (migration 33,
+  `rimu-store/src/invite_answers.rs`), one row per account, `UID` and
+  `RECURRENCE-ID` (empty for the whole event) with the answered
+  `SEQUENCE`, the answer and the time; it goes with its account. It is
+  written when the answer is queued, and the previous row is returned.
+  Undo is the app's `cancel_send` followed by `restore_invite_answer`
+  with that previous row, which writes it back or deletes the row.
+- "Add to Calendar": `Core::invite_ics` returns the calendar bytes
+  whenever there is a card; the app hands them to the system.
+- Across the bridge (`rimu-ffi/src/invite.rs`): `invite_card`,
+  `answer_invite(message_id, answer, undo_seconds)`,
+  `restore_invite_answer(message_id, previous)`, `invite_ics`, and the
+  records and enums `InviteCard`, `InviteTime`, `InviteState`,
+  `InviteAnswer`, `InviteReply`, `StoredInviteAnswer`.
+- Not done: no EventKit (Rimu does not read or write the Mac's
+  calendars, so it cannot show conflicts or put the event in a calendar
+  itself), no card for an answer (`REPLY`) or a counter-proposal, no
+  proposing another time, no expansion of repeating events into
+  occurrences (the rule is only described), and no answer to one
+  occurrence of a repeating event other than the one the invitation is
+  for.
 
 ## Bridge
 

@@ -12,6 +12,7 @@ extension ReaderModel {
         trackersPopover = nil
         whyPopover = nil
         translationMenu = nil
+        inviteMenu = nil
     }
 
     /// Close the confirmation popover (Esc, a click outside it, or its button).

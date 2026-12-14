@@ -6,6 +6,7 @@
 //! normalizes ids. It does no I/O.
 
 mod auth_results;
+mod calendar;
 mod compose;
 mod display;
 mod header_fields;
@@ -16,8 +17,10 @@ mod redate;
 mod text;
 
 pub use auth_results::{authentication_results, parse_authentication_results, AuthResults, MethodResult};
+pub use calendar::{calendar_attachments, invitation_calendar, CalendarAttachment, MAX_CALENDAR_BYTES};
 pub use compose::{
-    build_draft_message, build_message, envelope_recipients, new_message_id, OutgoingAttachment, OutgoingMessage,
+    build_draft_message, build_message, envelope_recipients, new_message_id, OutgoingAttachment, OutgoingCalendar,
+    OutgoingMessage,
 };
 pub use display::{attachment_data, display_body, inline_part, AttachmentData, DisplayBody, InlinePart};
 pub use ids::{normalize_message_id, synthetic_message_id};

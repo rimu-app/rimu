@@ -3,6 +3,7 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use mail_builder::headers::address::Address as BuilderAddress;
+use mail_builder::headers::content_type::ContentType;
 use mail_builder::mime::MimePart;
 use mail_builder::MessageBuilder;
 use rimu_model::Address;
@@ -34,6 +35,20 @@ pub struct OutgoingMessage {
     pub references: Vec<String>,
     /// Files sent along, in order.
     pub attachments: Vec<OutgoingAttachment>,
+    /// An iCalendar object sent as the last alternative of the body (an
+    /// answer to a meeting invitation); `None` for ordinary mail.
+    pub calendar: Option<OutgoingCalendar>,
+}
+
+/// An iCalendar object carried in a message's body (RFC 6047): a
+/// `text/calendar` alternative, not an attachment.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct OutgoingCalendar {
+    /// The iTIP method, e.g. `REPLY`; written as the part's `method`
+    /// parameter and expected to match the object's own `METHOD`.
+    pub method: String,
+    /// The iCalendar object, with CRLF line ends.
+    pub ics: String,
 }
 
 /// One file sent with a message.
@@ -53,7 +68,8 @@ pub struct OutgoingAttachment {
 /// Serialize an outgoing message to RFC 5322 bytes.
 ///
 /// Input: the message. Headers are encoded as needed (RFC 2047), the body is
-/// `text/plain` or, with an HTML part, `multipart/alternative`; inline images
+/// `text/plain` or, with an HTML part or a calendar, `multipart/alternative`
+/// (plain text, HTML, then the `text/calendar` part); inline images
 /// and attachments wrap that in `multipart/related` and `multipart/mixed`.
 /// `Bcc` is left out of the headers. Returns the raw message with CRLF line endings.
 pub fn build_message(message: &OutgoingMessage) -> Vec<u8> {
@@ -102,15 +118,26 @@ fn write_message(message: &OutgoingMessage, with_bcc: bool) -> Vec<u8> {
 
 /// Build the MIME tree of a message body.
 ///
-/// Input: the message. The text (with its HTML alternative, if any) comes
-/// first; inline images are grouped with it in `multipart/related` so mail
-/// clients resolve `cid:` references; regular attachments follow in
-/// `multipart/mixed`. Returns the root part.
+/// Input: the message. The text (with its HTML alternative, if any, and
+/// its calendar alternative, if any, last so calendar-aware clients pick
+/// it) comes first; inline images are grouped with it in
+/// `multipart/related` so mail clients resolve `cid:` references; regular
+/// attachments follow in `multipart/mixed`. Returns the root part.
 fn body_of(message: &OutgoingMessage) -> MimePart<'_> {
-    let text = MimePart::new("text/plain", message.text.as_str());
-    let mut body = match &message.html {
-        Some(html) => MimePart::new("multipart/alternative", vec![text, MimePart::new("text/html", html.as_str())]),
-        None => text,
+    let mut alternatives = vec![MimePart::new("text/plain", message.text.as_str())];
+    if let Some(html) = &message.html {
+        alternatives.push(MimePart::new("text/html", html.as_str()));
+    }
+    if let Some(calendar) = &message.calendar {
+        let content_type = ContentType::new("text/calendar")
+            .attribute("method", calendar.method.as_str())
+            .attribute("charset", "UTF-8");
+        alternatives.push(MimePart::new(content_type, calendar.ics.as_str()));
+    }
+    let mut body = if alternatives.len() == 1 {
+        alternatives.remove(0)
+    } else {
+        MimePart::new("multipart/alternative", alternatives)
     };
     let mut inline = Vec::new();
     let mut regular = Vec::new();
@@ -205,6 +232,7 @@ mod tests {
             in_reply_to: Some("parent@example.com".into()),
             references: vec!["root@example.com".into(), "parent@example.com".into()],
             attachments: Vec::new(),
+            calendar: None,
         }
     }
 

@@ -38,6 +38,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0030_unsubscribe_requests.sql"),
     include_str!("../migrations/0031_snooze.sql"),
     include_str!("../migrations/0032_outbox_scheduled.sql"),
+    include_str!("../migrations/0033_invite_answer.sql"),
 ];
 
 /// Bring the database up to the newest schema version.
@@ -242,6 +243,33 @@ mod tests {
         let accounts = store.accounts().unwrap();
         assert_eq!((accounts[0].label.as_str(), accounts[0].display_name.as_str()), ("", "Gleb"));
         assert_eq!((accounts[0].shown_name(), accounts[1].shown_name()), ("Gleb", "bare@example.com"));
+    }
+
+    /// Migration 33 adds the empty `invite_answer` table to a database of
+    /// version 32, keyed by account, UID and instance.
+    #[test]
+    fn invite_answers_are_added_empty() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        for script in &MIGRATIONS[..32] {
+            conn.execute_batch(script).unwrap();
+        }
+        conn.pragma_update(None, "user_version", 32).unwrap();
+        conn.execute_batch("INSERT INTO account (id, email, display_name) VALUES (1, 'me@example.com', 'Me');")
+            .unwrap();
+        assert_eq!(migrate(&mut conn).unwrap(), 33);
+        let rows: i64 = conn.query_row("SELECT COUNT(*) FROM invite_answer", [], |row| row.get(0)).unwrap();
+        assert_eq!(rows, 0);
+        conn.execute_batch(
+            "INSERT INTO invite_answer (account_id, uid, sequence, answer, answered_at) VALUES (1, 'u', 0, 0, 0);",
+        )
+        .unwrap();
+        let instance: String = conn.query_row("SELECT recurrence_id FROM invite_answer", [], |row| row.get(0)).unwrap();
+        assert_eq!(instance, "", "the whole event by default");
+        assert!(conn
+            .execute_batch(
+                "INSERT INTO invite_answer (account_id, uid, sequence, answer, answered_at) VALUES (1, 'u', 1, 1, 1);"
+            )
+            .is_err());
     }
 
     #[test]

@@ -31,6 +31,10 @@ public struct UndoOffer: Equatable, Sendable {
         /// it can only be cancelled within its undo-send window, which also
         /// shows the sender row's "Unsubscribe" link again.
         case unsubscribeEmail(outboxID: Int64, sender: String)
+        /// A reply to a calendar invitation was queued; like a send, it can
+        /// only be cancelled within its undo-send window, which also puts
+        /// back the answer stored before (`previous`) and the card's buttons.
+        case inviteAnswer(outboxID: Int64, messageID: UInt64, previous: StoredInviteAnswer?)
         /// Conversations were snoozed; Undo brings them back to the Inbox.
         case snooze(threadIDs: [Int64])
         /// Snoozed conversations were brought back; Undo snoozes them again until their times.
@@ -86,7 +90,7 @@ public struct UndoOffer: Equatable, Sendable {
     /// Whether the offer is a send (cancellable only within its window).
     public var isSend: Bool {
         switch kind {
-        case .send, .unsubscribeEmail:
+        case .send, .unsubscribeEmail, .inviteAnswer:
             return true
         case .move, .flag, .remoteSender, .senderBlock, .senderAddress, .outgoingCancelled, .draftDiscarded, .themeRemoved, .ruleRemoved,
             .savedSearchRemoved, .snooze, .unsnooze, .scheduledSend, .done:
@@ -100,7 +104,7 @@ public struct UndoOffer: Equatable, Sendable {
         case .move(_, let messageID), .flag(_, let messageID):
             return messageID
         case .send, .remoteSender, .senderBlock, .senderAddress, .outgoingCancelled, .draftDiscarded, .themeRemoved, .ruleRemoved,
-            .savedSearchRemoved, .unsubscribeEmail, .snooze, .unsnooze, .scheduledSend, .done:
+            .savedSearchRemoved, .unsubscribeEmail, .inviteAnswer, .snooze, .unsnooze, .scheduledSend, .done:
             return nil
         }
     }
@@ -357,7 +361,7 @@ public final class UndoModel {
                 }
                 return draftID
             case .send, .move, .flag, .remoteSender, .senderBlock, .senderAddress, .outgoingCancelled, .draftDiscarded, .themeRemoved, .ruleRemoved,
-            .savedSearchRemoved, .unsubscribeEmail, .snooze, .unsnooze, .scheduledSend, .done:
+            .savedSearchRemoved, .unsubscribeEmail, .inviteAnswer, .snooze, .unsnooze, .scheduledSend, .done:
                 continue
             }
         }

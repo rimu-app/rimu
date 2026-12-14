@@ -219,11 +219,15 @@ impl Core {
 
     /// Header details of a message: recipients, attachments, quotable text.
     ///
-    /// Input: the message id. Returns the details, or
-    /// [`CoreError::NotAMessage`] if the stored bytes do not parse.
+    /// Input: the message id. The attachments are the regular ones, minus
+    /// the calendar files an invitation card stands in for (see
+    /// [`Core::invite_card`]); [`Core::attachment`] counts them the same
+    /// way. Returns the details, or [`CoreError::NotAMessage`] if the stored
+    /// bytes do not parse.
     pub fn message_details(&self, doc_id: DocId) -> Result<MessageDetails> {
         let raw = self.store().raw_message(doc_id)?;
         let parsed = parse_message(&raw, &no_extract).ok_or(CoreError::NotAMessage)?;
+        let hidden = self.hidden_calendar_attachments(doc_id, &raw)?;
         Ok(MessageDetails {
             from: parsed.from,
             to: parsed.to,
@@ -231,7 +235,14 @@ impl Core {
             reply_to: parsed.reply_to,
             subject: parsed.subject,
             body_text: parsed.body_text,
-            attachments: parsed.attachments.into_iter().filter(|a| !a.inline).collect(),
+            attachments: parsed
+                .attachments
+                .into_iter()
+                .filter(|a| !a.inline)
+                .enumerate()
+                .filter(|(index, _)| !hidden.contains(index))
+                .map(|(_, attachment)| attachment)
+                .collect(),
             mailbox: self.default_mailbox(doc_id)?,
         })
     }
@@ -470,11 +481,20 @@ impl Core {
     /// Fetch one attachment of a message, to open or save it.
     ///
     /// Inputs: the message and the attachment's position in
-    /// [`MessageDetails::attachments`]. Returns the file, or `None` when the
-    /// message has no attachment at that position.
+    /// [`MessageDetails::attachments`], which leaves out the calendar files
+    /// an invitation card stands in for; the position is mapped past them
+    /// to the part it names. Returns the file, or `None` when the message
+    /// has no attachment at that position.
     pub fn attachment(&self, doc_id: DocId, index: usize) -> Result<Option<AttachmentData>> {
         let raw = self.store().raw_message(doc_id)?;
-        Ok(attachment_data(&raw, index))
+        let hidden = self.hidden_calendar_attachments(doc_id, &raw)?;
+        let mut position = index;
+        for skipped in hidden {
+            if skipped <= position {
+                position += 1;
+            }
+        }
+        Ok(attachment_data(&raw, position))
     }
 
     /// Fetch an inline image of a message, for the `rimu-cid:` scheme.
