@@ -154,6 +154,7 @@ mod tests {
             uidvalidity: None,
             uidnext: None,
             highestmodseq: None,
+            delimiter: None,
         }
     }
 

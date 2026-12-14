@@ -1,0 +1,204 @@
+import RimuCore
+import SwiftUI
+
+/// An expanded account's items in the sidebar: its own mailboxes, then the
+/// "Labels" or "Folders" header with the label tree, indented 14, 1 apart.
+/// Every row but a parent that is not a folder of its own answers a
+/// right-click with the folder menu (Figma "35 · Folder management"), and a
+/// folder being named or renamed shows as the name field in its place.
+struct SidebarAccountItems: View {
+    /// The main window model.
+    let model: AppModel
+    /// The account.
+    let section: AccountSection
+    /// The sidebar's right-click finder.
+    let rightClicks: RowRightClicks
+    /// Selects a row.
+    let choose: (SidebarSelection) -> Void
+
+    /// One line of the label list: a label row, or the new folder's name field.
+    private enum Line: Identifiable {
+        /// A label or folder row.
+        case row(LabelRow)
+        /// The name field of a folder being created, at a depth.
+        case newRow(depth: Int)
+
+        /// The row's path, or a fixed id for the field.
+        var id: String {
+            switch self {
+            case .row(let row):
+                return row.path
+            case .newRow:
+                // Not a path: paths never start with a newline.
+                return "\n new"
+            }
+        }
+    }
+
+    /// The indented stack.
+    var body: some View {
+        VStack(spacing: 1) {
+            ForEach(section.items, id: \.id) { mailbox in
+                item(mailbox)
+                if case .role(let parentID) = newRowParent, parentID == mailbox.id {
+                    newField.padding(.leading, 14)
+                }
+            }
+            let count: Int = model.sidebar.folderCount(section)
+            if count > 0 || isNamingInList {
+                let open: Bool = model.sidebar.isFolderListExpanded(section.id)
+                let header: FolderMenuSubject = .folderList(accountID: section.id)
+                SidebarFolderHeader(title: section.foldersHeader, count: count, isExpanded: open) {
+                    model.sidebar.toggleFolderList(section.id)
+                }
+                .rowMenu(.folder(header), clicks: rightClicks, ringed: model.rowMenuRing == .folder(header), cornerRadius: 6)
+                .sidebarFolderAccessibility(model: model, subject: header)
+                // Figma: 6 below the last item, 2 above the list (plus the stack's 1).
+                .padding(.top, 6)
+                .padding(.bottom, 2)
+                ForEach(lines) { line in
+                    switch line {
+                    case .row(let row):
+                        labelItem(row)
+                            .padding(.leading, CGFloat(row.depth) * 14)
+                    case .newRow(let depth):
+                        newField
+                            .padding(.leading, CGFloat(depth) * 14)
+                    }
+                }
+            }
+        }
+        .padding(.leading, 14)
+    }
+
+    /// The parent of the new folder being named in this account, if one is.
+    private var newRowParent: FolderParent?? {
+        guard let new = model.folderEdit.newRow, new.accountID == section.id else {
+            return nil
+        }
+        return .some(new.parent)
+    }
+
+    /// Whether a new folder is being named in the label list (not under one of the account's own mailboxes).
+    private var isNamingInList: Bool {
+        switch newRowParent {
+        case .none, .some(.some(.role)):
+            return false
+        case .some(.none), .some(.some(.folder)):
+            return true
+        }
+    }
+
+    /// The label list's lines: the visible rows, with the new folder's
+    /// field under its parent (at the end for the top level).
+    private var lines: [Line] {
+        let rows: [LabelRow] = model.sidebar.folderRows(section)
+        var lines: [Line] = rows.map(Line.row)
+        let parentPath: String?
+        switch newRowParent {
+        case .none, .some(.some(.role)):
+            return lines
+        case .some(.none):
+            parentPath = nil
+        case .some(.some(.folder(_, let path))):
+            parentPath = path
+        }
+        let place: (index: Int, depth: Int) = SidebarFolderPaths.newRowPlace(
+            in: rows, parentPath: parentPath, delimiter: LabelTree.delimiter(of: section.folders))
+        lines.insert(.newRow(depth: place.depth), at: place.index)
+        return lines
+    }
+
+    /// The icon of the account's folders: a tag for Gmail labels, else a folder.
+    private var folderIcon: Icon {
+        section.account.usesLabels ? .tag : .folder
+    }
+
+    /// The new folder's name field.
+    private var newField: some View {
+        nameField(label: FolderDeleteText.fieldLabel(renaming: nil, isLabel: section.account.usesLabels), icon: folderIcon)
+    }
+
+    /// The name field (Figma "Sidebar item", State=Editing).
+    ///
+    /// - Parameters:
+    ///   - label: What the field is called for VoiceOver.
+    ///   - icon: The row's icon.
+    /// - Returns: The field.
+    private func nameField(label: String, icon: Icon) -> some View {
+        SidebarNameField(
+            text: Binding(get: { model.folderEdit.text }, set: { model.folderEdit.text = $0 }),
+            token: model.folderEdit.token,
+            label: label,
+            onCommit: { Task { await model.commitFolderEdit() } },
+            onCancel: { model.cancelFolderEdit() },
+            leading: { IconView(icon) }
+        )
+    }
+
+    /// One label or folder row: a label selects its mailbox and has the
+    /// folder menu; a parent that is not a label of its own selects the
+    /// mail of every label under it and has no menu.
+    ///
+    /// - Parameter row: The row.
+    /// - Returns: The item, or the name field while it is being renamed.
+    @ViewBuilder
+    private func labelItem(_ row: LabelRow) -> some View {
+        if let mailbox = row.mailbox, model.folderEdit.renamedID == mailbox.id {
+            nameField(
+                label: FolderDeleteText.fieldLabel(renaming: row.title, isLabel: section.account.usesLabels),
+                icon: section.icon(of: mailbox))
+        } else if let mailbox = row.mailbox {
+            let subject: FolderMenuSubject = .folder(accountID: section.id, mailboxID: mailbox.id)
+            labelButton(row)
+                .rowMenu(.folder(subject), clicks: rightClicks, ringed: model.rowMenuRing == .folder(subject), cornerRadius: 6)
+                .sidebarFolderAccessibility(model: model, subject: subject)
+        } else {
+            labelButton(row)
+        }
+    }
+
+    /// The row's button.
+    ///
+    /// - Parameter row: The row.
+    /// - Returns: The sidebar item.
+    private func labelButton(_ row: LabelRow) -> some View {
+        let selection: SidebarSelection = row.selection
+        return SidebarItem(
+            title: row.title,
+            count: row.mailbox?.unread ?? 0,
+            isSelected: model.sidebar.selection == selection,
+            tooltip: row.path,
+            action: { choose(selection) },
+            disclosure: row.disclosure,
+            onDisclosure: { model.sidebar.toggleLabel(row.path, account: section.id) },
+            leading: { IconView(row.mailbox.map(section.icon(of:)) ?? folderIcon) }
+        )
+    }
+
+    /// One of the account's own mailboxes; outside Gmail it has the folder
+    /// menu with "New Folder Inside…".
+    ///
+    /// - Parameter mailbox: The mailbox.
+    /// - Returns: The item.
+    @ViewBuilder
+    private func item(_ mailbox: MailboxInfo) -> some View {
+        let selection: SidebarSelection = .mailbox(id: mailbox.id)
+        let button = SidebarItem(
+            title: MailboxOrdering.sidebarTitle(of: mailbox),
+            count: mailbox.unread,
+            isSelected: model.sidebar.selection == selection,
+            action: { choose(selection) },
+            leading: { IconView(section.icon(of: mailbox)) }
+        )
+        if section.account.usesLabels {
+            // Gmail's own mailboxes have no menu.
+            button
+        } else {
+            let subject: FolderMenuSubject = .role(accountID: section.id, mailboxID: mailbox.id)
+            button
+                .rowMenu(.folder(subject), clicks: rightClicks, ringed: model.rowMenuRing == .folder(subject), cornerRadius: 6)
+                .sidebarFolderAccessibility(model: model, subject: subject)
+        }
+    }
+}

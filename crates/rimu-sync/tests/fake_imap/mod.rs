@@ -2,7 +2,7 @@
 //!
 //! It understands exactly the commands the sync engine sends: LOGIN, LIST,
 //! EXAMINE, SELECT, CAPABILITY, UID SEARCH ALL, UID FETCH, UID STORE,
-//! CREATE, UID MOVE, UID COPY (FETCH items: UID, FLAGS, RFC822.SIZE, ENVELOPE
+//! CREATE, RENAME, DELETE, UID MOVE, UID COPY (FETCH items: UID, FLAGS, RFC822.SIZE, ENVELOPE
 //! with only its Message-ID, X-GM-MSGID, BODY.PEEK[]), Gmail's UID STORE -X-GM-LABELS, UID SEARCH HEADER, UID EXPUNGE, STATUS, APPEND, IDLE, NOOP and LOGOUT. Mailbox contents live in a
 //! shared [`Mailboxes`] map that tests change between sync passes; switches
 //! on a mailbox make the server refuse a command or drop the connection, and
@@ -83,6 +83,15 @@ pub struct FakeMailbox {
     /// When set, APPEND into this mailbox is refused: [`AppendRefusal`] says
     /// whether before the server asks for the message or after it took it.
     pub refuse_append: Option<AppendRefusal>,
+    /// When set on any mailbox, LIST gives this hierarchy delimiter for
+    /// every mailbox, and RENAME and DELETE use it; `/` otherwise.
+    pub delimiter: Option<char>,
+    /// When set, EXAMINE of this mailbox waits at this barrier twice before
+    /// it looks the mailbox up and answers, as `list_pause` does.
+    pub examine_pause: Option<Arc<tokio::sync::Barrier>>,
+    /// When set, RENAME gives this mailbox (moved to its new name) this
+    /// UIDVALIDITY, as servers that renumber a renamed mailbox do.
+    pub uidvalidity_after_rename: Option<u32>,
 }
 
 /// When the fake server refuses an APPEND.
@@ -144,9 +153,10 @@ async fn serve(socket: TcpStream, mailboxes: Mailboxes, password: &'static str) 
         } else if upper.starts_with("LIST ") {
             let (lines_out, refuse, drop, pause) = {
                 let state = mailboxes.lock().unwrap();
+                let delimiter = delimiter_of(&state);
                 let lines_out: Vec<String> = state
                     .iter()
-                    .map(|(name, mailbox)| format!("* LIST ({}) \"/\" \"{name}\"\r\n", mailbox.attributes))
+                    .map(|(name, mailbox)| format!("* LIST ({}) \"{delimiter}\" \"{name}\"\r\n", mailbox.attributes))
                     .collect();
                 let refuse = state.values().any(|m| m.refuse_list);
                 let drop = state.values().position(|m| m.drop_list);
@@ -242,6 +252,46 @@ async fn serve(socket: TcpStream, mailboxes: Mailboxes, password: &'static str) 
                     "OK CREATE done".to_string()
                 }
             }
+        } else if upper.starts_with("RENAME ") {
+            // RENAME "old" "new": the mailboxes below the old name move too.
+            let names = quoted_names(&rest[7..]);
+            let (from, to) = (names[0].clone(), names[1].clone());
+            let mut state = mailboxes.lock().unwrap();
+            let delimiter = delimiter_of(&state);
+            if from.eq_ignore_ascii_case("INBOX") {
+                "NO [CANNOT] the inbox is not renamed here".to_string()
+            } else if !state.contains_key(&from) {
+                "NO [NONEXISTENT] no such mailbox".to_string()
+            } else if state.contains_key(&to) {
+                "NO [ALREADYEXISTS] mailbox exists".to_string()
+            } else {
+                let prefix = format!("{from}{delimiter}");
+                let moving: Vec<String> =
+                    state.keys().filter(|name| **name == from || name.starts_with(&prefix)).cloned().collect();
+                for name in moving {
+                    let mut mailbox = state.remove(&name).unwrap();
+                    if let Some(uidvalidity) = mailbox.uidvalidity_after_rename.take() {
+                        mailbox.uidvalidity = uidvalidity;
+                    }
+                    state.insert(format!("{to}{}", &name[from.len()..]), mailbox);
+                }
+                "OK RENAME done".to_string()
+            }
+        } else if upper.starts_with("DELETE ") {
+            // DELETE "name": refused while mailboxes below it exist.
+            let name = quoted_names(&rest[7..]).remove(0);
+            let mut state = mailboxes.lock().unwrap();
+            let prefix = format!("{name}{}", delimiter_of(&state));
+            if name.eq_ignore_ascii_case("INBOX") {
+                "NO [CANNOT] the inbox cannot be deleted".to_string()
+            } else if !state.contains_key(&name) {
+                "NO [NONEXISTENT] no such mailbox".to_string()
+            } else if state.keys().any(|other| other.starts_with(&prefix)) {
+                "NO [HASCHILDREN] delete the mailboxes inside first".to_string()
+            } else {
+                state.remove(&name);
+                "OK DELETE done".to_string()
+            }
         } else if upper.starts_with("UID COPY ") {
             let (uid, dest) = rest[9..].split_once(' ').unwrap();
             let (uid, dest) = (uid.parse::<u32>().unwrap(), dest.trim_matches('"').to_string());
@@ -317,7 +367,7 @@ async fn serve(socket: TcpStream, mailboxes: Mailboxes, password: &'static str) 
             let pause = if upper.starts_with("SELECT ") {
                 mailboxes.lock().unwrap().get(&name).and_then(|m| m.select_pause.clone())
             } else {
-                None
+                mailboxes.lock().unwrap().get(&name).and_then(|m| m.examine_pause.clone())
             };
             if let Some(pause) = pause {
                 pause.wait().await;
@@ -474,6 +524,36 @@ async fn serve(socket: TcpStream, mailboxes: Mailboxes, password: &'static str) 
             break;
         }
     }
+}
+
+/// The hierarchy delimiter the server uses: the first mailbox's
+/// [`FakeMailbox::delimiter`] that is set, else `/`.
+fn delimiter_of(state: &BTreeMap<String, FakeMailbox>) -> char {
+    state.values().find_map(|m| m.delimiter).unwrap_or('/')
+}
+
+/// The quoted strings of a command's arguments, unescaped.
+///
+/// Input: the arguments, e.g. `"Old" "New \"one\""`. Returns each string's
+/// content in order.
+fn quoted_names(arguments: &str) -> Vec<String> {
+    let mut names = Vec::new();
+    let mut chars = arguments.chars();
+    while let Some(c) = chars.next() {
+        if c != '"' {
+            continue;
+        }
+        let mut name = String::new();
+        while let Some(c) = chars.next() {
+            match c {
+                '\\' => name.extend(chars.next()),
+                '"' => break,
+                other => name.push(other),
+            }
+        }
+        names.push(name);
+    }
+    names
 }
 
 /// The `Message-ID` header value of a raw message, as written (with its

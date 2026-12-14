@@ -1,0 +1,226 @@
+//! Folder management in the store: delimiters, the listing guard, the
+//! local half of a rename and what a delete would take.
+
+use rimu_model::ParsedMessage;
+use rimu_store::{
+    AccountId, Flags, ListedMailbox, Location, MailboxId, MailboxRole, RuleAction, RuleCondition, RuleDraft, RuleField,
+    RuleTest, SavedSearchSort, Store,
+};
+
+/// A store with one account, its Inbox and the folders "Projects",
+/// "Projects/2026", "Projects/2026/Q1" and "Projects 2025" (all with "/").
+struct Fixture {
+    /// Keeps the store's directory alive.
+    _dir: tempfile::TempDir,
+    /// The store.
+    store: Store,
+    /// The account.
+    account: AccountId,
+    /// Its Inbox.
+    inbox: MailboxId,
+    /// "Projects".
+    projects: MailboxId,
+    /// "Projects/2026".
+    year: MailboxId,
+    /// "Projects/2026/Q1".
+    quarter: MailboxId,
+    /// "Projects 2025", a sibling whose name only starts the same.
+    lookalike: MailboxId,
+}
+
+/// Open the fixture's store.
+fn fixture() -> Fixture {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path()).unwrap();
+    let account = store.add_account("me@example.com", "Me").unwrap();
+    let up =
+        |name: &str, role: Option<MailboxRole>| store.upsert_listed_mailbox(account, name, role, Some('/')).unwrap();
+    let inbox = up("INBOX", Some(MailboxRole::Inbox));
+    let projects = up("Projects", None);
+    let year = up("Projects/2026", None);
+    let quarter = up("Projects/2026/Q1", None);
+    let lookalike = up("Projects 2025", None);
+    Fixture { _dir: dir, store, account, inbox, projects, year, quarter, lookalike }
+}
+
+/// Store a message in a mailbox.
+fn put(store: &Store, mailbox: MailboxId, uid: u32, id: &str) -> u64 {
+    let parsed = ParsedMessage { message_id: id.to_string(), date: Some(100), ..Default::default() };
+    let location = Location { mailbox, uid, flags: Flags::default(), modseq: None };
+    store.ingest(&location, id.as_bytes(), &parsed).unwrap().doc_id
+}
+
+/// The stored names of an account's mailboxes, by name.
+fn names(store: &Store, account: AccountId) -> Vec<String> {
+    store.mailboxes(account).unwrap().into_iter().map(|m| m.name).collect()
+}
+
+#[test]
+fn the_delimiter_is_stored_from_the_listing_and_followed_when_it_changes() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path()).unwrap();
+    let account = store.add_account("me@example.com", "Me").unwrap();
+    // A row from before the column (or made by a create) has none.
+    let work = store.upsert_mailbox(account, "Work", None).unwrap();
+    assert_eq!(store.mailbox(work).unwrap().delimiter, None);
+    assert_eq!(store.account_delimiter(account).unwrap(), None);
+
+    assert_eq!(store.upsert_listed_mailbox(account, "Work", None, Some('.')).unwrap(), work);
+    assert_eq!(store.mailbox(work).unwrap().delimiter, Some('.'));
+    assert_eq!(store.account_delimiter(account).unwrap(), Some('.'), "the most common one");
+    // A plain upsert leaves it alone.
+    store.upsert_mailbox(account, "Work", None).unwrap();
+    assert_eq!(store.mailbox(work).unwrap().delimiter, Some('.'));
+
+    // The Inbox's delimiter wins over the most common one.
+    store.upsert_listed_mailbox(account, "A", None, Some('.')).unwrap();
+    store.upsert_listed_mailbox(account, "INBOX", Some(MailboxRole::Inbox), Some('/')).unwrap();
+    assert_eq!(store.account_delimiter(account).unwrap(), Some('/'));
+    // The server changed it: the next listing says so.
+    store.upsert_listed_mailbox(account, "Work", None, Some('/')).unwrap();
+    assert_eq!(store.mailbox(work).unwrap().delimiter, Some('/'));
+}
+
+#[test]
+fn a_listing_read_across_a_folder_change_retires_and_adds_nothing() {
+    let f = fixture();
+    let listed = |names: &[&'static str]| -> Vec<ListedMailbox<'static>> {
+        names.iter().map(|name| ListedMailbox { name, role: None, delimiter: Some('.') }).collect()
+    };
+
+    // A pass that read its mailboxes before a change began, applied while it
+    // is under way: nothing retired, nothing added, existing rows updated.
+    let seen = f.store.mailbox_admin_epoch(f.account);
+    let guard = f.store.begin_mailbox_admin(f.account);
+    assert!(f.store.mailbox_admin_active(f.account));
+    let applied = f.store.apply_listing(f.account, seen, &[f.lookalike], &listed(&["Projects", "Clients"])).unwrap();
+    assert!(applied.stale);
+    assert_eq!(applied.retired, []);
+    assert_eq!(applied.mailboxes, [Some(f.projects), None], "the new name is not added");
+    assert_eq!(f.store.mailbox(f.projects).unwrap().delimiter, Some('.'), "a known row is updated");
+    assert_eq!(f.store.mailbox(f.lookalike).unwrap().id, f.lookalike, "not retired");
+
+    // Read during the change, applied after it: still stale.
+    let during = f.store.mailbox_admin_epoch(f.account);
+    drop(guard);
+    assert!(!f.store.mailbox_admin_active(f.account));
+    assert!(f.store.apply_listing(f.account, during, &[f.lookalike], &listed(&["Clients"])).unwrap().stale);
+    // Read before, applied after: stale.
+    assert!(f.store.apply_listing(f.account, seen, &[f.lookalike], &listed(&["Clients"])).unwrap().stale);
+    assert!(names(&f.store, f.account).contains(&"Projects 2025".to_string()));
+    assert!(!names(&f.store, f.account).contains(&"Clients".to_string()));
+
+    // A pass that read after the change is complete.
+    let after = f.store.mailbox_admin_epoch(f.account);
+    let applied = f.store.apply_listing(f.account, after, &[f.lookalike], &listed(&["Clients"])).unwrap();
+    assert!(!applied.stale);
+    assert_eq!(applied.retired, [f.lookalike]);
+    assert!(applied.mailboxes[0].is_some());
+    assert!(names(&f.store, f.account).contains(&"Clients".to_string()));
+    // Another account's changes do not matter.
+    let other = f.store.add_account("other@example.com", "Other").unwrap();
+    let _elsewhere = f.store.begin_mailbox_admin(other);
+    let now = f.store.mailbox_admin_epoch(f.account);
+    assert!(!f.store.apply_listing(f.account, now, &[], &listed(&["Clients"])).unwrap().stale);
+}
+
+#[test]
+fn a_rename_moves_the_folder_and_its_subfolders_and_keeps_their_mail_rules_and_counts() {
+    let f = fixture();
+    let a = put(&f.store, f.projects, 1, "a@x");
+    put(&f.store, f.quarter, 1, "b@x");
+    put(&f.store, f.lookalike, 1, "c@x");
+    let rule = f
+        .store
+        .create_rule(&RuleDraft {
+            account: f.account,
+            name: "File".into(),
+            enabled: true,
+            mode: rimu_store::MatchMode::All,
+            conditions: vec![RuleCondition { field: RuleField::Subject, test: RuleTest::Contains, text: "x".into() }],
+            actions: vec![RuleAction::MoveTo(Some(f.year))],
+        })
+        .unwrap();
+    let before: Vec<(u32, u32)> =
+        [f.projects, f.year, f.quarter].iter().map(|m| f.store.mailbox_counts(*m).unwrap()).collect();
+    f.store.save_search("P", "in:Projects", SavedSearchSort::Relevance).unwrap();
+    f.store.save_search("Other", "lunch", SavedSearchSort::Relevance).unwrap();
+
+    // The caller's rewrite: here any query naming Projects.
+    let rewrite = |query: &str| query.contains("Projects").then(|| query.replace("Projects", "Clients"));
+    assert!(matches!(
+        f.store.rename_mailbox_tree(f.projects, "Stale", "Clients", &rewrite),
+        Err(rimu_store::StoreError::NotFound(_))
+    ));
+    let renamed = f.store.rename_mailbox_tree(f.projects, "Projects", "Clients", &rewrite).unwrap();
+    assert_eq!(renamed.mailboxes, [f.projects, f.year, f.quarter]);
+    assert_eq!(renamed.saved_searches, 1);
+    assert_eq!(
+        names(&f.store, f.account),
+        ["Clients", "Clients/2026", "Clients/2026/Q1", "INBOX", "Projects 2025"],
+        "the lookalike sibling is left"
+    );
+    let after: Vec<(u32, u32)> =
+        [f.projects, f.year, f.quarter].iter().map(|m| f.store.mailbox_counts(*m).unwrap()).collect();
+    assert_eq!(after, before);
+    assert_eq!(f.store.recount_counts().unwrap(), 0);
+    assert_eq!(f.store.list_mailbox(f.projects, 0, 10).unwrap()[0].doc_id, a);
+    let rules = f.store.rules(Some(f.account)).unwrap();
+    assert_eq!((rules[0].id, &rules[0].actions), (rule, &vec![RuleAction::MoveTo(Some(f.year))]));
+    let queries: Vec<String> = f.store.saved_searches().unwrap().into_iter().map(|s| s.query).collect();
+    assert_eq!(queries, ["in:Clients", "lunch"]);
+    let _ = f.inbox;
+}
+
+#[test]
+fn a_rewritten_saved_search_that_would_repeat_another_is_left_as_it_was() {
+    let f = fixture();
+    f.store.save_search("Old", "in:Projects", SavedSearchSort::Relevance).unwrap();
+    f.store.save_search("New", "in:Clients", SavedSearchSort::Relevance).unwrap();
+    let rewrite = |query: &str| Some(query.replace("Projects", "Clients"));
+    let renamed = f.store.rename_mailbox_tree(f.projects, "Projects", "Clients", &rewrite).unwrap();
+    assert_eq!(renamed.saved_searches, 0);
+    let queries: Vec<String> = f.store.saved_searches().unwrap().into_iter().map(|s| s.query).collect();
+    assert_eq!(queries, ["in:Projects", "in:Clients"]);
+}
+
+#[test]
+fn the_delete_summary_counts_conversations_subfolders_and_rules_below_the_folder() {
+    let f = fixture();
+    put(&f.store, f.projects, 1, "a@x");
+    put(&f.store, f.quarter, 1, "b@x");
+    put(&f.store, f.inbox, 1, "c@x");
+    put(&f.store, f.lookalike, 1, "d@x");
+    let rule = |mailbox: MailboxId| RuleDraft {
+        account: f.account,
+        name: "File".into(),
+        enabled: true,
+        mode: rimu_store::MatchMode::All,
+        conditions: vec![RuleCondition { field: RuleField::Subject, test: RuleTest::Contains, text: "x".into() }],
+        actions: vec![RuleAction::MoveTo(Some(mailbox))],
+    };
+    f.store.create_rule(&rule(f.quarter)).unwrap();
+    f.store.create_rule(&rule(f.lookalike)).unwrap();
+
+    let summary = f.store.mailbox_delete_summary(f.projects).unwrap();
+    assert_eq!(summary.conversations, 2);
+    assert_eq!(summary.subfolders, ["2026", "2026/Q1"]);
+    assert_eq!(summary.rules, 1);
+    let leaf = f.store.mailbox_delete_summary(f.quarter).unwrap();
+    assert_eq!((leaf.conversations, leaf.subfolders.len(), leaf.rules), (1, 0, 1));
+    assert!(f.store.mailbox_delete_summary(MailboxId(999)).is_err());
+}
+
+#[test]
+fn queued_work_in_any_folder_of_a_subtree_is_found() {
+    let f = fixture();
+    let doc = put(&f.store, f.inbox, 1, "a@x");
+    let subtree: Vec<MailboxId> = f.store.mailbox_subtree(f.projects).unwrap().into_iter().map(|m| m.id).collect();
+    assert_eq!(subtree, [f.projects, f.year, f.quarter]);
+    assert!(!f.store.mailboxes_have_local_work(&subtree).unwrap());
+    let moved = f.store.enqueue_move(f.inbox, doc, f.quarter, i64::MAX / 4, 0).unwrap();
+    assert!(f.store.mailboxes_have_local_work(&subtree).unwrap(), "a pending move into a subfolder");
+    assert!(f.store.mailboxes_have_local_work(&[f.inbox]).unwrap(), "and out of the Inbox");
+    f.store.undo_action(moved).unwrap();
+    assert!(!f.store.mailboxes_have_local_work(&subtree).unwrap());
+}

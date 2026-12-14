@@ -258,6 +258,10 @@ pub struct Mailbox {
     pub uidnext: Option<u32>,
     /// IMAP HIGHESTMODSEQ seen at the last sync.
     pub highestmodseq: Option<u64>,
+    /// The hierarchy delimiter the server's LIST gave the mailbox (`/` or
+    /// `.`); `None` until a sync listed it, and for a server without
+    /// hierarchy.
+    pub delimiter: Option<char>,
 }
 
 /// The sync position of a mailbox, saved after each sync step.

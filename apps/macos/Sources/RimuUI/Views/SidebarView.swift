@@ -57,7 +57,7 @@ struct SidebarView: View {
         .onAppear(perform: watchRightClicks)
     }
 
-    /// Open a saved search's menu for a right-click on its row. The menu
+    /// Open a saved search's or a folder row's menu for a right-click on its row. The menu
     /// opens after every other click watcher has seen the click, so the
     /// message list's "a right-click elsewhere closes the menu" does not
     /// close this one.
@@ -71,6 +71,10 @@ struct SidebarView: View {
             case .savedSearch(let id):
                 DispatchQueue.main.async {
                     model.openSavedSearchMenu(id, at: point)
+                }
+            case .folder(let folder):
+                DispatchQueue.main.async {
+                    model.openFolderMenu(folder, at: point)
                 }
             case .conversation, .child, .outgoing:
                 return
@@ -136,6 +140,7 @@ struct SidebarView: View {
             VStack(spacing: 1) {
                 ForEach(Array(model.sidebar.sections.enumerated()), id: \.element.id) { index, section in
                     let expanded: Bool = model.sidebar.isExpanded(section.id)
+                    let subject: FolderMenuSubject = .account(section.id)
                     SidebarAccountRow(
                         title: section.name,
                         count: section.inbox?.unread ?? 0,
@@ -144,8 +149,10 @@ struct SidebarView: View {
                         tooltip: section.account.email,
                         action: { model.sidebar.toggleExpanded(section.id) }
                     )
+                    .rowMenu(.folder(subject), clicks: rightClicks, ringed: model.rowMenuRing == .folder(subject), cornerRadius: 6)
+                    .sidebarFolderAccessibility(model: model, subject: subject)
                     if expanded {
-                        accountItems(section)
+                        SidebarAccountItems(model: model, section: section, rightClicks: rightClicks, choose: choose)
                     }
                 }
             }
@@ -198,75 +205,6 @@ struct SidebarView: View {
             onCommit: { Task { await model.commitSavedSearchEdit() } },
             onCancel: { model.cancelSavedSearchEdit() },
             leading: { IconView(.search) }
-        )
-    }
-
-    /// An expanded account's items: its special mailboxes, then a "Folders" or
-    /// "Labels" header with its folders, indented 14, 1 apart.
-    ///
-    /// - Parameter section: The account.
-    /// - Returns: The indented stack.
-    private func accountItems(_ section: AccountSection) -> some View {
-        VStack(spacing: 1) {
-            ForEach(section.items, id: \.id) { mailbox in
-                item(mailbox, in: section)
-            }
-            let count: Int = model.sidebar.folderCount(section)
-            if count > 0 {
-                let open: Bool = model.sidebar.isFolderListExpanded(section.id)
-                SidebarFolderHeader(title: section.foldersHeader, count: count, isExpanded: open) {
-                    model.sidebar.toggleFolderList(section.id)
-                }
-                // Figma: 6 below the last item, 2 above the list (plus the stack's 1).
-                .padding(.top, 6)
-                .padding(.bottom, 2)
-                ForEach(model.sidebar.folderRows(section)) { row in
-                    labelItem(row, in: section)
-                        .padding(.leading, CGFloat(row.depth) * 14)
-                }
-            }
-        }
-        .padding(.leading, 14)
-    }
-
-    /// One label or folder row: a label selects its mailbox; a parent that
-    /// is not a label of its own selects the mail of every label under it.
-    ///
-    /// - Parameters:
-    ///   - row: The row.
-    ///   - section: Its account.
-    /// - Returns: The item.
-    private func labelItem(_ row: LabelRow, in section: AccountSection) -> some View {
-        let toggle: () -> Void = { model.sidebar.toggleLabel(row.path, account: section.id) }
-        let selection: SidebarSelection = row.selection
-        return SidebarItem(
-            title: row.title,
-            count: row.mailbox?.unread ?? 0,
-            isSelected: model.sidebar.selection == selection,
-            tooltip: row.path,
-            action: { choose(selection) },
-            disclosure: row.disclosure,
-            onDisclosure: toggle,
-            leading: {
-                IconView(row.mailbox.map(section.icon(of:)) ?? (section.account.usesLabels ? .tag : .folder))
-            }
-        )
-    }
-
-    /// One mailbox of an account as a sidebar item.
-    ///
-    /// - Parameters:
-    ///   - mailbox: The mailbox.
-    ///   - section: Its account.
-    /// - Returns: The item.
-    private func item(_ mailbox: MailboxInfo, in section: AccountSection) -> some View {
-        let selection: SidebarSelection = .mailbox(id: mailbox.id)
-        return SidebarItem(
-            title: MailboxOrdering.sidebarTitle(of: mailbox),
-            count: mailbox.unread,
-            isSelected: model.sidebar.selection == selection,
-            action: { choose(selection) },
-            leading: { IconView(section.icon(of: mailbox)) }
         )
     }
 

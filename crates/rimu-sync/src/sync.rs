@@ -11,8 +11,8 @@ use async_imap::types::Flag;
 use async_imap::Session;
 use rimu_core::{Core, RulesReport};
 use rimu_store::{
-    AccountId, Arrival, Fenced, Flags, Location, Mailbox, MailboxId, MailboxRole, PassFence, StoreError, Superseded,
-    SyncCursor,
+    AccountId, Arrival, Fenced, Flags, ListedMailbox, Location, Mailbox, MailboxId, MailboxRole, PassFence, StoreError,
+    Superseded, SyncCursor,
 };
 
 use crate::actions::flush_fenced;
@@ -197,6 +197,10 @@ pub(crate) async fn sync_fenced<S: ImapStream>(
     let flushed = flush_fenced(core, fence, session, unix_now()).await?;
     report.actions_applied = flushed.applied;
     report.actions_rejected = flushed.rejected;
+    // Noted before the mailboxes are read: a folder the user renames or
+    // deletes from here on makes this pass's listing stale (see
+    // `Store::apply_listing`), whichever side of the change it saw.
+    let admin_epoch = core.store().mailbox_admin_epoch(account);
     // Read before LIST is sent: a folder the app creates meanwhile (its row
     // appears once the server took the CREATE) may be missing from the
     // answer, and only mailboxes known here can be retired below.
@@ -209,34 +213,49 @@ pub(crate) async fn sync_fenced<S: ImapStream>(
         .filter(|(_, listing)| listing.selectable)
         .map(|(name, listing)| (name.as_str(), listing.role))
         .collect();
+    let delimiters: HashMap<&str, Option<char>> =
+        names.iter().map(|(name, listing)| (name.as_str(), listing.delimiter)).collect();
+    let delimiter = listing_delimiter(&names);
     // A server that marks no archive (some iCloud accounts) still gets one
     // when it has a folder called Archive or Archives.
-    if let Some(found) = archive_by_name(&listed) {
+    if let Some(found) = archive_by_name(&listed, delimiter) {
         listed[found].1 = Some(MailboxRole::Archive);
     }
     // Likewise for spam: a server that marks no junk folder still gets one
     // when it has a folder called Spam, Junk, Junk Email or Bulk Mail.
-    if let Some(found) = junk_by_name(&listed) {
+    if let Some(found) = junk_by_name(&listed, delimiter) {
         listed[found].1 = Some(MailboxRole::Junk);
     }
     // Mailboxes deleted or renamed elsewhere go now, before any mailbox is
     // synced, so this pass's rules already see their folder gone and the
-    // purge at the end takes the messages that were only there.
+    // purge at the end takes the messages that were only there. Retiring
+    // and recording happen in one transaction, which a folder change made
+    // by this app meanwhile turns into an update of known rows only.
     let gone = gone_from_listing(&known, &listed);
-    let retired = account_write(core, fence, || core.store().retire_mailboxes(&gone))?;
-    for id in &retired {
+    let entries: Vec<ListedMailbox<'_>> = listed
+        .iter()
+        .map(|(name, role)| ListedMailbox { name, role: *role, delimiter: delimiters.get(name).copied().flatten() })
+        .collect();
+    let applied = account_write(core, fence, || core.store().apply_listing(account, admin_epoch, &gone, &entries))?;
+    if applied.stale {
+        tracing::info!(
+            "a folder was renamed or deleted during the listing; new and gone folders wait for the next sync"
+        );
+    }
+    for id in &applied.retired {
         let name = known.iter().find(|m| m.id == *id).map_or("", |m| m.name.as_str());
         tracing::info!(mailbox = name, "mailbox no longer on the server, removed");
     }
-    report.mailboxes_retired = retired.len();
+    report.mailboxes_retired = applied.retired.len();
     // Sent mail is filed where the server says Sent is now: a stored Sent it
     // replaced may still be here, kept for a copy waiting on it.
     let listed_sent = listed.iter().find(|(_, role)| *role == Some(MailboxRole::Sent)).map(|(name, _)| *name);
     let listed_drafts = listed.iter().find(|(_, role)| *role == Some(MailboxRole::Drafts)).map(|(name, _)| *name);
     let mut selectable = Vec::new();
-    for (name, role) in listed {
-        let mailbox = account_write(core, fence, || core.store().upsert_mailbox(account, name, role))?;
-        selectable.push((sync_rank(role), mailbox, name));
+    for ((name, role), mailbox) in listed.iter().zip(applied.mailboxes) {
+        if let Some(mailbox) = mailbox {
+            selectable.push((sync_rank(*role), mailbox, *name));
+        }
     }
     selectable.sort_by_key(|(rank, mailbox, _)| (*rank, mailbox.0));
     // Sent mail and drafts are read by account id and go to this server:
@@ -377,8 +396,10 @@ pub(crate) async fn list_mailboxes<S: ImapStream>(session: &mut Session<S>) -> R
             return Err(async_imap::error::Error::ConnectionLost.into());
         };
         match response.parsed() {
-            Response::MailboxData(MailboxDatum::List(MailboxListData { name_attributes, name, .. })) => {
-                names.push((name.to_string(), classify(name, name_attributes)));
+            Response::MailboxData(MailboxDatum::List(MailboxListData { name_attributes, name, delimiter })) => {
+                let mut listing = classify(name, name_attributes);
+                listing.delimiter = delimiter.as_deref().and_then(|text| text.chars().next());
+                names.push((name.to_string(), listing));
             }
             Response::Done { tag: done, status, outcome } if *done == tag => {
                 let said = outcome.information.as_deref().unwrap_or_default().to_string();
@@ -394,6 +415,28 @@ pub(crate) async fn list_mailboxes<S: ImapStream>(session: &mut Session<S>) -> R
             _ => {}
         }
     }
+}
+
+/// The hierarchy delimiter of an account, from a LIST answer.
+///
+/// Input: every mailbox of the answer. Returns the Inbox's delimiter when
+/// the answer gives it one, else the one most mailboxes have (the smallest
+/// character on a tie), or `None` when no line has one.
+pub(crate) fn listing_delimiter(names: &[(String, Listing)]) -> Option<char> {
+    if let Some(inbox) = names.iter().find(|(_, listing)| listing.role == Some(MailboxRole::Inbox)) {
+        if inbox.1.delimiter.is_some() {
+            return inbox.1.delimiter;
+        }
+    }
+    let mut counts: Vec<(char, usize)> = Vec::new();
+    for delimiter in names.iter().filter_map(|(_, listing)| listing.delimiter) {
+        match counts.iter_mut().find(|(c, _)| *c == delimiter) {
+            Some((_, count)) => *count += 1,
+            None => counts.push((delimiter, 1)),
+        }
+    }
+    counts.sort_by(|(a, count_a), (b, count_b)| count_b.cmp(count_a).then(a.cmp(b)));
+    counts.first().map(|(c, _)| *c)
 }
 
 /// The stored mailboxes a complete LIST answer shows to be gone from the server.
@@ -670,6 +713,19 @@ fn same_message_id(stored: &str, server: Option<&[u8]>) -> bool {
     }
 }
 
+/// Whether a mailbox the server refused to open was renamed or deleted by
+/// the app after the pass read its row.
+///
+/// Inputs: the core and the mailbox's fence. Returns true while a folder
+/// change of the account is under way, or once the fence no longer holds
+/// (the row has another name, or was retired).
+fn renamed_or_deleted(core: &Core, fence: &PassFence) -> Result<bool> {
+    if core.store().mailbox_admin_active(fence.account()) {
+        return Ok(true);
+    }
+    Ok(blocking(|| core.store().fence_superseded(fence))?.is_some())
+}
+
 /// The download half of [`sync_mailbox`].
 ///
 /// Inputs: as [`sync_mailbox`], with the mailbox's fence and its stored row
@@ -706,7 +762,16 @@ async fn download_mailbox<S: ImapStream>(
     tracker: &mut Tracker<'_>,
 ) -> Result<()> {
     let mailbox = stored.id;
-    let status = within("opening a mailbox", timeout::COMMAND, session.examine(name)).await?;
+    let status = match within("opening a mailbox", timeout::COMMAND, session.examine(name)).await {
+        Ok(status) => status,
+        Err(SyncError::Imap(async_imap::error::Error::No(reason))) if renamed_or_deleted(core, fence)? => {
+            // The user renamed or deleted it after this pass read its row:
+            // the new name is synced next time, a deleted one is gone.
+            tracing::info!(mailbox = name, reason, "the mailbox was renamed or deleted meanwhile; left");
+            return Ok(());
+        }
+        Err(e) => return Err(e),
+    };
     if status.uid_validity.is_none() {
         // Every server gives it; a connection that closed during EXAMINE
         // reads as an empty answer, which must not pass for an empty mailbox.
@@ -871,6 +936,7 @@ async fn download_mailbox<S: ImapStream>(
                     | rimu_core::CoreError::NoUnsubscribe
                     | rimu_core::CoreError::NotInInbox
                     | rimu_core::CoreError::InviteNotAnswerable
+                    | rimu_core::CoreError::Folder(_)
                     | rimu_core::CoreError::Unsubscribe(_)),
                 ) => return Err(e.into()),
             }
@@ -1033,6 +1099,7 @@ mod tests {
             uidvalidity: Some(1),
             uidnext: None,
             highestmodseq: None,
+            delimiter: None,
         }
     }
 

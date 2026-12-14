@@ -18,6 +18,10 @@ extension AppModel {
         guard let (_, entries) = accessibilityMenu(for: subject) else {
             return []
         }
+        if case .folder = subject {
+            // A sidebar folder row offers every enabled line of its menu, in the menu's order.
+            return RowAccessibility.enabledItems(of: entries)
+        }
         return RowAccessibility.actions(from: entries)
     }
 
@@ -48,7 +52,8 @@ extension AppModel {
             await childClicked(row: row, message: message, .activate)
         case .outgoing(let id):
             outbox.select(id)
-        case .savedSearch:
+        case .savedSearch, .folder:
+            // Sidebar rows activate as their own buttons do.
             return
         }
     }
@@ -80,6 +85,9 @@ extension AppModel {
             return (.outgoing(id), RowMenu.outgoing)
         case .savedSearch:
             return nil
+        case .folder(let folder):
+            let entries: [RowMenuEntry] = folderMenuEntries(for: folder)
+            return entries.isEmpty ? nil : (.folder(folder), entries)
         }
     }
 

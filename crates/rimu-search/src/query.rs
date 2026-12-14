@@ -223,6 +223,10 @@ struct Token {
     value: String,
     /// The value was double-quoted.
     quoted: bool,
+    /// Where the value is written in the input, quotes included: the
+    /// positions of its first character and one past its last, counted in
+    /// characters.
+    span: (usize, usize),
 }
 
 /// Split the query into tokens, honoring double quotes (also after `field:`)
@@ -254,6 +258,7 @@ fn tokenize(input: &str) -> Vec<Token> {
             prefix = Some(chars[start..j].iter().collect::<String>().to_lowercase());
             i = j + 1;
         }
+        let value_start = i;
         let (value, quoted) = if chars[i] == '"' {
             let mut k = i + 1;
             while k < chars.len() && chars[k] != '"' {
@@ -271,9 +276,46 @@ fn tokenize(input: &str) -> Vec<Token> {
             i = k;
             (v, false)
         };
-        out.push(Token { negated, prefix, value, quoted });
+        out.push(Token { negated, prefix, value, quoted, span: (value_start, i) });
     }
     out
+}
+
+/// Rewrite the folder named by every `in:` and `folder:` term of a query.
+///
+/// Inputs: the query as typed and a function that takes a term's folder
+/// name (without quotes) and returns its replacement, or `None` to keep it.
+/// The query is read with the same tokenizer as [`parse_query`], so a name
+/// in quotes (`in:"Old Projects"`) is one term and a word that merely
+/// contains the name is not touched; `in:all` (and its synonyms) is left,
+/// as it names every mailbox. A replacement is written in quotes when the
+/// term was quoted or the new name has a space in it; one with a double
+/// quote cannot be written in a query, and its term is kept. Everything
+/// else in the query stays as typed. Returns the new query, or `None` when
+/// no term changed.
+pub fn rewrite_mailbox_terms(input: &str, rename: &dyn Fn(&str) -> Option<String>) -> Option<String> {
+    let mut chars: Vec<char> = input.chars().collect();
+    let mut changed = false;
+    // From the end, so earlier spans stay where they are.
+    for token in tokenize(input).into_iter().rev() {
+        let names_folder = match token.prefix.as_deref() {
+            Some("in") => token.negated || !matches!(token.value.to_lowercase().as_str(), "all" | "anywhere" | "*"),
+            Some("folder") => true,
+            Some(_) | None => false,
+        };
+        if !names_folder {
+            continue;
+        }
+        let Some(new) = rename(&token.value) else { continue };
+        if new.contains('"') || new.is_empty() {
+            continue;
+        }
+        let written = if token.quoted || new.chars().any(char::is_whitespace) { format!("\"{new}\"") } else { new };
+        let (start, end) = token.span;
+        chars.splice(start..end, written.chars());
+        changed = true;
+    }
+    changed.then(|| chars.into_iter().collect())
 }
 
 /// Parse a query string.
@@ -670,6 +712,42 @@ mod tests {
         assert_eq!(q.state_filters, vec![StateFilter::AllMailboxes]);
         assert_eq!(q.filters.has_attachment, Some(false));
         assert_eq!(q.must, vec![any("договор")]);
+    }
+
+    /// Folder terms are rewritten through the tokenizer: quoted names,
+    /// negation and the `folder:` alias, and nothing else in the query.
+    #[test]
+    fn folder_terms_are_rewritten_and_the_rest_is_kept() {
+        let rename = |name: &str| match name {
+            "Projects" => Some("Clients".to_string()),
+            "Projects/2026" => Some("Clients/2026".to_string()),
+            "Old Work" => Some("Счета".to_string()),
+            "Счета" => Some("Paid bills".to_string()),
+            "All" => Some("Everything".to_string()),
+            "Odd" => Some("say \"hi\"".to_string()),
+            _ => None,
+        };
+        let cases = [
+            ("report in:Projects", Some("report in:Clients")),
+            ("-in:Projects is:unread", Some("-in:Clients is:unread")),
+            ("folder:Projects/2026 OR in:Projects", Some("folder:Clients/2026 OR in:Clients")),
+            ("in:\"Old Work\"  договор", Some("in:\"Счета\"  договор")),
+            ("in:Счета", Some("in:\"Paid bills\"")),
+            ("Projects subject:Projects in:Projects2", None),
+            ("in:all", None),
+            ("-in:All", Some("-in:Everything")),
+            ("in:Odd", None),
+            ("", None),
+        ];
+        for (query, expected) in cases {
+            assert_eq!(rewrite_mailbox_terms(query, &rename).as_deref(), expected, "{query}");
+        }
+        // What the rewrite wrote parses back to the new folder.
+        let rewritten = rewrite_mailbox_terms("in:Счета", &rename).unwrap();
+        assert_eq!(
+            parse_query(&rewritten).state_filters,
+            vec![StateFilter::InMailbox { mailbox: "Paid bills".into(), negated: false }]
+        );
     }
 
     /// A dangling `OR` and a lone dash do not break parsing.

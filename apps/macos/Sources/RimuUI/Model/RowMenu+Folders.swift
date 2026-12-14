@@ -1,0 +1,78 @@
+import Foundation
+
+/// A sidebar row that has the folder menu (Figma "35 · Folder management").
+public enum FolderMenuSubject: Hashable, Sendable {
+    /// An ordinary label or folder, listed under the Labels / Folders header.
+    case folder(accountID: Int64, mailboxID: Int64)
+    /// One of the account's own mailboxes listed above the header (Inbox,
+    /// Starred, Drafts, Sent, Archive or All Mail, Spam, Trash).
+    case role(accountID: Int64, mailboxID: Int64)
+    /// The account's "Labels" or "Folders" header.
+    case folderList(accountID: Int64)
+    /// The account's row.
+    case account(Int64)
+
+    /// The account the row belongs to.
+    public var accountID: Int64 {
+        switch self {
+        case .folder(let accountID, _), .role(let accountID, _), .folderList(let accountID):
+            return accountID
+        case .account(let accountID):
+            return accountID
+        }
+    }
+
+    /// The kind of row, which decides the menu's lines.
+    public var kind: FolderRowKind {
+        switch self {
+        case .folder:
+            return .ordinary
+        case .role:
+            return .role
+        case .folderList:
+            return .header
+        case .account:
+            return .account
+        }
+    }
+}
+
+/// The kinds of sidebar rows the folder menu tells apart.
+public enum FolderRowKind: CaseIterable, Sendable {
+    /// An ordinary label or folder.
+    case ordinary
+    /// One of the account's own mailboxes (cannot be renamed or deleted).
+    case role
+    /// The "Labels" or "Folders" header.
+    case header
+    /// The account's row.
+    case account
+}
+
+extension RowMenu {
+    /// The lines of a sidebar row's folder menu (Figma "Folder management ·
+    /// states", "Right-click menus"): a label or folder has "New Label
+    /// Inside…" (Gmail) or "New Folder Inside…", "Rename" and "Delete…"; an
+    /// account's own mailbox has only "New Folder Inside…", and no menu on
+    /// Gmail; the Labels / Folders header and the account row have "New
+    /// Label…" or "New Folder…". Every line is disabled while the account
+    /// cannot reach its server.
+    ///
+    /// - Parameters:
+    ///   - kind: The row.
+    ///   - usesLabels: Whether the account has labels (Gmail).
+    ///   - isAvailable: Whether the account is online and connected.
+    /// - Returns: The lines; empty when the row has no menu.
+    public static func folder(_ kind: FolderRowKind, usesLabels: Bool, isAvailable: Bool) -> [RowMenuEntry] {
+        let items: [RowMenuItem]
+        switch kind {
+        case .ordinary:
+            items = [usesLabels ? .newLabelInside : .newFolderInside, .renameFolder, .deleteFolder]
+        case .role:
+            items = usesLabels ? [] : [.newFolderInside]
+        case .header, .account:
+            items = [usesLabels ? .newLabel : .newFolder]
+        }
+        return items.map { .item($0, enabled: isAvailable) }
+    }
+}

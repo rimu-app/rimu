@@ -80,10 +80,10 @@ extension AppModel {
     /// Whether the main window's single-key shortcuts are off: while any
     /// menu or popover of the main window is open (`WindowOverlay`: they
     /// take the keys, and a key meant for one must never act on the
-    /// conversation behind it), and while a saved search is being named in
-    /// the sidebar (Return and Esc are the field's).
+    /// conversation behind it), and while a saved search or a folder is
+    /// being named in the sidebar (Return and Esc are the field's).
     public var suspendsWindowShortcuts: Bool {
-        WindowOverlay.allCases.contains { $0.isOpen(in: self) } || savedSearches.edit != nil
+        WindowOverlay.allCases.contains { $0.isOpen(in: self) } || savedSearches.edit != nil || folderEdit.edit != nil
     }
 }
 
@@ -113,6 +113,8 @@ public enum WindowOverlay: CaseIterable, Sendable {
     case translationMenu
     /// The "Change" menu of the reader's invitation card.
     case inviteMenu
+    /// The "Delete the folder …?" confirmation over the dimmed window.
+    case folderDeleteDialog
 
     /// Whether the overlay is open.
     ///
@@ -143,6 +145,8 @@ public enum WindowOverlay: CaseIterable, Sendable {
             return model.reader.translationMenu != nil
         case .inviteMenu:
             return model.reader.inviteMenu != nil
+        case .folderDeleteDialog:
+            return model.folderDelete != nil
         }
     }
 }

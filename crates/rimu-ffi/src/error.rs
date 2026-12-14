@@ -38,6 +38,84 @@ pub enum RimuError {
         /// Human-readable detail.
         message: String,
     },
+    /// The folder is a special folder of the mail service (Inbox, Sent,
+    /// Drafts, Trash, Spam, Archive, All Mail, Gmail's own labels), or has
+    /// one below it, and is not renamed or deleted; on Gmail nothing is
+    /// created inside one. Nothing was sent.
+    #[error("{message}")]
+    MailboxProtected {
+        /// "this is a special folder of the mail service".
+        message: String,
+    },
+    /// A queued change or a message waiting for its server copy still
+    /// involves the folder or one below it; try again once it is sent.
+    /// Nothing was sent or dropped.
+    #[error("{message}")]
+    MailboxBusy {
+        /// "this folder has changes that are still being sent".
+        message: String,
+    },
+    /// The folder name cannot be used. Nothing was sent.
+    #[error("{message}")]
+    MailboxNameInvalid {
+        /// What is wrong with it.
+        reason: MailboxNameProblem,
+        /// The problem in words, e.g. "a folder name cannot contain “/”".
+        message: String,
+    },
+    /// A folder of that name already exists in the same place (in the
+    /// store, or the server said so).
+    #[error("{message}")]
+    MailboxExists {
+        /// "a folder with this name already exists here".
+        message: String,
+    },
+}
+
+/// Why a folder name was refused ([`RimuError::MailboxNameInvalid`]).
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+pub enum MailboxNameProblem {
+    /// Nothing but spaces.
+    Empty,
+    /// It contains the server's hierarchy delimiter.
+    ContainsDelimiter {
+        /// The delimiter ("/" or ".").
+        delimiter: String,
+    },
+    /// It contains a control character (a line break, a tab).
+    ControlCharacter,
+}
+
+impl From<rimu_core::MailboxNameProblem> for MailboxNameProblem {
+    /// Carry a refused name's problem across the bridge.
+    ///
+    /// Input: the core's problem. Returns the bridge's.
+    fn from(problem: rimu_core::MailboxNameProblem) -> Self {
+        match problem {
+            rimu_core::MailboxNameProblem::Empty => MailboxNameProblem::Empty,
+            rimu_core::MailboxNameProblem::ContainsDelimiter(delimiter) => {
+                MailboxNameProblem::ContainsDelimiter { delimiter: delimiter.to_string() }
+            }
+            rimu_core::MailboxNameProblem::ControlCharacter => MailboxNameProblem::ControlCharacter,
+        }
+    }
+}
+
+impl From<rimu_core::FolderRefusal> for RimuError {
+    /// Turn a refused folder change into its own case.
+    ///
+    /// Input: the refusal. Returns the error, with the refusal's words.
+    fn from(refusal: rimu_core::FolderRefusal) -> Self {
+        let message = refusal.to_string();
+        match refusal {
+            rimu_core::FolderRefusal::Protected => RimuError::MailboxProtected { message },
+            rimu_core::FolderRefusal::Busy => RimuError::MailboxBusy { message },
+            rimu_core::FolderRefusal::NameInvalid(problem) => {
+                RimuError::MailboxNameInvalid { reason: problem.into(), message }
+            }
+            rimu_core::FolderRefusal::Exists => RimuError::MailboxExists { message },
+        }
+    }
 }
 
 impl From<StoreError> for RimuError {
@@ -70,6 +148,7 @@ impl From<CoreError> for RimuError {
             | CoreError::NoUnsubscribe
             | CoreError::NotInInbox
             | CoreError::InviteNotAnswerable => RimuError::Invalid { message },
+            CoreError::Folder(refusal) => refusal.into(),
             // A refused link will be refused again; a failed request or a
             // status other than 2xx may work later, like a failed download.
             CoreError::Unsubscribe(post) => match post {

@@ -97,7 +97,7 @@ final class RowAnchor {
 }
 
 /// Lays a row's anchor view behind the row.
-private struct RowAnchorView: NSViewRepresentable {
+struct RowAnchorView: NSViewRepresentable {
     /// The row's anchor.
     let anchor: RowAnchor
 

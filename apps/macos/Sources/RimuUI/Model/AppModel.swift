@@ -114,6 +114,12 @@ public final class AppModel {
     public let savedSearches: SavedSearchesModel
     /// Goes up when the sidebar has to be on screen (a search is being saved into it).
     public internal(set) var sidebarRevealRequest: Int = 0
+    /// The sidebar's name field for a new or renamed folder or label.
+    public let folderEdit: FolderEditModel = FolderEditModel()
+    /// The open "Delete the folder …?" confirmation, if any (see `AppModel+Folders`).
+    public internal(set) var folderDelete: FolderDeleteRequest?
+    /// Development snapshots only: whether folder menus are enabled, whatever the connection.
+    @ObservationIgnored var folderAvailabilityForSnapshot: Bool?
     /// The dock badge.
     @ObservationIgnored public let badge: BadgeController
     /// New-mail notifications.
@@ -1139,6 +1145,12 @@ public final class AppModel {
             await undoUnsnooze(records)
         case .scheduledSend(let outboxID):
             await undoScheduledSend(outboxID: outboxID)
+        case .folderCreated(let accountID, let mailboxID, let name, let isLabel):
+            await undoFolderCreated(accountID: accountID, mailboxID: mailboxID, name: name, isLabel: isLabel)
+        case .folderRenamed(let accountID, let mailboxID, let path, let from, let to):
+            await undoFolderRenamed(accountID: accountID, mailboxID: mailboxID, path: path, from: from, to: to)
+        case .folderDeleted(let deleted):
+            await undoFolderDeleted(deleted)
         case .done:
             // Nothing to take back: the bar only said that something was done.
             break

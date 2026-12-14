@@ -39,6 +39,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0031_snooze.sql"),
     include_str!("../migrations/0032_outbox_scheduled.sql"),
     include_str!("../migrations/0033_invite_answer.sql"),
+    include_str!("../migrations/0034_mailbox_delimiter.sql"),
 ];
 
 /// Bring the database up to the newest schema version.
@@ -256,7 +257,7 @@ mod tests {
         conn.pragma_update(None, "user_version", 32).unwrap();
         conn.execute_batch("INSERT INTO account (id, email, display_name) VALUES (1, 'me@example.com', 'Me');")
             .unwrap();
-        assert_eq!(migrate(&mut conn).unwrap(), 33);
+        assert_eq!(migrate(&mut conn).unwrap(), MIGRATIONS.len() as u32);
         let rows: i64 = conn.query_row("SELECT COUNT(*) FROM invite_answer", [], |row| row.get(0)).unwrap();
         assert_eq!(rows, 0);
         conn.execute_batch(
@@ -270,6 +271,33 @@ mod tests {
                 "INSERT INTO invite_answer (account_id, uid, sequence, answer, answered_at) VALUES (1, 'u', 1, 1, 1);"
             )
             .is_err());
+    }
+
+    /// Migration 34 adds an empty `delimiter` to the mailboxes stored
+    /// before it; the next sync's listing fills it in.
+    #[test]
+    fn mailboxes_get_an_unknown_delimiter() {
+        let dir = tempfile::tempdir().unwrap();
+        {
+            let mut conn = Connection::open(dir.path().join("rimu.db")).unwrap();
+            for script in &MIGRATIONS[..33] {
+                conn.execute_batch(script).unwrap();
+            }
+            conn.pragma_update(None, "user_version", 33).unwrap();
+            conn.execute_batch(
+                "INSERT INTO account (id, email, display_name) VALUES (1, 'me@example.com', 'Me');
+                 INSERT INTO mailbox (id, account_id, name, role) VALUES (1, 1, 'INBOX', 'inbox'), (2, 1, 'Work', NULL);",
+            )
+            .unwrap();
+            assert_eq!(migrate(&mut conn).unwrap(), MIGRATIONS.len() as u32);
+        }
+        let store = crate::Store::open(dir.path()).unwrap();
+        let mailboxes = store.mailboxes(crate::AccountId(1)).unwrap();
+        assert_eq!(
+            mailboxes.iter().map(|m| (m.name.as_str(), m.delimiter)).collect::<Vec<_>>(),
+            [("INBOX", None), ("Work", None)]
+        );
+        assert_eq!(store.account_delimiter(crate::AccountId(1)).unwrap(), None);
     }
 
     #[test]

@@ -279,6 +279,25 @@ pub(crate) fn refusal<T>(result: Result<T>) -> Result<std::result::Result<T, Str
     }
 }
 
+/// Send a command that names mailboxes (`CREATE`, `RENAME`, `DELETE`) and
+/// read it to its tagged answer.
+///
+/// Inputs: the session, the command's name and the mailbox names it takes,
+/// as the server lists them (each sent as a quoted string). Returns once the
+/// server answered OK; a NO or BAD is `Error::No` or `Bad` with the answer's
+/// text (a response code async-imap does not know, such as
+/// `[ALREADYEXISTS]`, is part of it), a connection that closes first
+/// `ConnectionLost`, and a name with a line break a protocol error.
+pub(crate) async fn mailbox_command<S: ImapStream>(
+    session: &mut Session<S>,
+    command: &str,
+    names: &[&str],
+) -> Result<()> {
+    let quoted = names.iter().map(|name| quote(name)).collect::<Result<Vec<String>>>()?;
+    let tag = session.run_command(format!("{command} {}", quoted.join(" "))).await?;
+    finish(session, &tag, |_| {}).await
+}
+
 /// Read a command's responses up to its tagged answer.
 ///
 /// Inputs: the session, the command's tag and what to do with every other

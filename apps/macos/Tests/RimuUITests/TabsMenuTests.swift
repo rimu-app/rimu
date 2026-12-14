@@ -111,6 +111,13 @@ final class TabsMenuTests: XCTestCase {
                 model.reader.translationMenu = 1
             case .inviteMenu:
                 model.reader.inviteMenu = 1
+            case .folderDeleteDialog:
+                let restore: DeletedFolder = DeletedFolder(
+                    accountID: 1, parentID: nil, isTopLevel: true, serverName: "Receipts", path: "Receipts",
+                    name: "Receipts", isLabel: false)
+                model.folderDelete = FolderDeleteRequest(
+                    accountID: 1, mailboxID: 1, path: "Receipts", name: "Receipts", isLabel: false,
+                    summary: FolderDeleteSummary(conversations: 3, subfolders: [], rules: 0), restore: restore)
             }
             XCTAssertTrue(overlay.isOpen(in: model), "\(overlay)")
             XCTAssertTrue(model.suspendsWindowShortcuts, "\(overlay): open")

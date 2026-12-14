@@ -1,0 +1,536 @@
+//! Folder management against the scripted fake IMAP server: the stored
+//! delimiter, creating inside a folder, renaming and deleting with
+//! subfolders, the refusals, and sync passes that overlap a change.
+
+mod fake_imap;
+
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex};
+
+use fake_imap::{FakeMailbox, FakeMessage, Mailboxes};
+use rimu_core::{Core, CoreError, FolderRefusal, MailboxNameProblem};
+use rimu_store::{encode_mailbox_name, AccountId, MailboxId, MailboxRole, RuleAction, SavedSearchSort};
+use rimu_sync::{
+    create_mailbox_in_on, delete_mailbox_on, login, rename_mailbox_on, sync_account, SyncError, SyncReport,
+};
+use tokio::net::TcpStream;
+
+/// Password the fake server accepts.
+const PASSWORD: &str = "test-password";
+
+/// Build a small raw message.
+fn raw(id: &str, subject: &str) -> Vec<u8> {
+    format!(
+        "Message-ID: <{id}>\r\nFrom: Anna <anna@example.com>\r\nSubject: {subject}\r\n\
+         Date: Mon, 16 Nov 2026 10:00:00 +0000\r\n\r\nBody of {subject}.\r\n"
+    )
+    .into_bytes()
+}
+
+/// A fake mailbox with the given attributes and messages (UID, Message-ID, subject).
+fn fake(attributes: &str, messages: &[(u32, &str, &str)]) -> FakeMailbox {
+    let mut mailbox = FakeMailbox { attributes: attributes.into(), uidvalidity: 1, ..Default::default() };
+    for (uid, id, subject) in messages {
+        mailbox.messages.insert(*uid, FakeMessage { flags: String::new(), raw: raw(id, subject), gmail_id: None });
+    }
+    mailbox
+}
+
+/// A server with an Inbox, a Trash and a tree of folders under "Projects",
+/// separated by `delimiter`: "Projects" (one message), "Projects<d>2026"
+/// (one message, also in the Inbox), "Projects<d>2026<d>Q1" (empty) and the
+/// unrelated "Projects 2025".
+fn server(delimiter: char) -> Mailboxes {
+    let d = delimiter;
+    let mut boxes = BTreeMap::new();
+    let mut inbox = fake("", &[(1, "i1@x", "Lunch"), (2, "y1@x", "Yearly report")]);
+    inbox.delimiter = Some(d);
+    boxes.insert("INBOX".to_string(), inbox);
+    boxes.insert("Trash".to_string(), fake("\\Trash", &[]));
+    boxes.insert("Projects".to_string(), fake("\\HasChildren", &[(1, "p1@x", "Kickoff notes")]));
+    boxes.insert(format!("Projects{d}2026"), fake("\\HasChildren", &[(1, "y1@x", "Yearly report")]));
+    boxes.insert(format!("Projects{d}2026{d}Q1"), fake("", &[]));
+    boxes.insert("Projects 2025".to_string(), fake("", &[(1, "old@x", "Old plan")]));
+    Arc::new(Mutex::new(boxes))
+}
+
+/// Open a core with one account.
+fn core() -> (tempfile::TempDir, Core, AccountId) {
+    let dir = tempfile::tempdir().unwrap();
+    let core = Core::open(dir.path()).unwrap();
+    let account = core.store().add_account("me@example.com", "Me").unwrap();
+    (dir, core, account)
+}
+
+/// Connect and log in.
+async fn session(addr: std::net::SocketAddr) -> async_imap::Session<TcpStream> {
+    let stream = TcpStream::connect(addr).await.unwrap();
+    login(stream, "me@example.com", PASSWORD).await.unwrap()
+}
+
+/// Connect, log in and run one sync pass.
+async fn sync(core: &Core, account: AccountId, addr: std::net::SocketAddr) -> SyncReport {
+    let mut session = session(addr).await;
+    let report = sync_account(core, account, &mut session).await.unwrap();
+    session.logout().await.unwrap();
+    report
+}
+
+/// The id of an account's mailbox with the given server name, if stored.
+fn mailbox_named(core: &Core, account: AccountId, name: &str) -> Option<MailboxId> {
+    core.store().mailboxes(account).unwrap().into_iter().find(|m| m.name == name).map(|m| m.id)
+}
+
+/// The stored mailbox names of an account, by name.
+fn stored_names(core: &Core, account: AccountId) -> Vec<String> {
+    core.store().mailboxes(account).unwrap().into_iter().map(|m| m.name).collect()
+}
+
+/// The fake server's mailbox names.
+fn server_names(state: &Mailboxes) -> Vec<String> {
+    state.lock().unwrap().keys().cloned().collect()
+}
+
+/// The folder refusal inside a sync error, if it is one.
+fn refusal(error: &SyncError) -> Option<FolderRefusal> {
+    match error {
+        SyncError::Core(CoreError::Folder(refusal)) => Some(*refusal),
+        _ => None,
+    }
+}
+
+/// Subjects found by a search, sorted.
+fn found(core: &Core, query: &str) -> Vec<String> {
+    while core.index_pending(100).unwrap() > 0 {}
+    let mut subjects: Vec<String> =
+        core.search(query, 10, 0).unwrap().rows.into_iter().map(|r| r.summary.subject).collect();
+    subjects.sort();
+    subjects
+}
+
+/// Save a rule "subject contains `text`" that moves into `target`.
+fn rule_into(core: &Core, account: AccountId, target: MailboxId) -> rimu_store::RuleId {
+    core.create_rule(&rimu_store::RuleDraft {
+        account,
+        name: "File".into(),
+        enabled: true,
+        mode: rimu_store::MatchMode::All,
+        conditions: vec![rimu_store::RuleCondition {
+            field: rimu_store::RuleField::Subject,
+            test: rimu_store::RuleTest::Contains,
+            text: "report".into(),
+        }],
+        actions: vec![RuleAction::MoveTo(Some(target))],
+    })
+    .unwrap()
+}
+
+/// What a sync pass reports when nothing changed: every mailbox visited.
+fn quiet(mailboxes: usize) -> SyncReport {
+    SyncReport { mailboxes, ..Default::default() }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_servers_delimiter_is_stored_for_every_mailbox() {
+    for delimiter in ['/', '.'] {
+        let state = server(delimiter);
+        let addr = fake_imap::start(state.clone(), PASSWORD).await;
+        let (_dir, core, account) = core();
+        sync(&core, account, addr).await;
+        let delimiters: Vec<Option<char>> =
+            core.store().mailboxes(account).unwrap().into_iter().map(|m| m.delimiter).collect();
+        assert_eq!(delimiters, vec![Some(delimiter); 6], "{delimiter}");
+        assert_eq!(core.store().account_delimiter(account).unwrap(), Some(delimiter));
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_folder_is_created_inside_another_on_slash_and_dot_servers() {
+    for delimiter in ['/', '.'] {
+        let state = server(delimiter);
+        let addr = fake_imap::start(state.clone(), PASSWORD).await;
+        let (_dir, core, account) = core();
+        sync(&core, account, addr).await;
+        let year = mailbox_named(&core, account, &format!("Projects{delimiter}2026")).unwrap();
+
+        let mut session = session(addr).await;
+        let inside = create_mailbox_in_on(&core, account, &mut session, Some(year), " Счета ").await.unwrap();
+        let top = create_mailbox_in_on(&core, account, &mut session, None, "Receipts").await.unwrap();
+        session.logout().await.unwrap();
+
+        let wire = format!("Projects{delimiter}2026{delimiter}&BCEERwQ1BEIEMA-");
+        assert_eq!((inside.name.as_str(), inside.delimiter), (wire.as_str(), Some(delimiter)));
+        assert_eq!(top.name, "Receipts");
+        assert!(server_names(&state).contains(&wire), "{delimiter}: {:?}", server_names(&state));
+        assert!(server_names(&state).contains(&"Receipts".to_string()));
+        // Nothing to download or retire on the next pass: it lists and syncs the new ones.
+        assert_eq!(sync(&core, account, addr).await, quiet(8), "{delimiter}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn names_specials_duplicates_and_busy_folders_are_refused_before_anything_is_sent() {
+    let state = server('/');
+    let addr = fake_imap::start(state.clone(), PASSWORD).await;
+    let (_dir, core, account) = core();
+    sync(&core, account, addr).await;
+    let projects = mailbox_named(&core, account, "Projects").unwrap();
+    let inbox = mailbox_named(&core, account, "INBOX").unwrap();
+    let trash = mailbox_named(&core, account, "Trash").unwrap();
+    let before = server_names(&state);
+    let mut session = session(addr).await;
+
+    let name_problems = [
+        ("   ", MailboxNameProblem::Empty),
+        ("a/b", MailboxNameProblem::ContainsDelimiter('/')),
+        ("tab\there", MailboxNameProblem::ControlCharacter),
+    ];
+    for (name, problem) in name_problems {
+        let created = create_mailbox_in_on(&core, account, &mut session, Some(projects), name).await.unwrap_err();
+        assert_eq!(refusal(&created), Some(FolderRefusal::NameInvalid(problem)), "{name:?}");
+        let renamed = rename_mailbox_on(&core, account, &mut session, projects, name).await.unwrap_err();
+        assert_eq!(refusal(&renamed), Some(FolderRefusal::NameInvalid(problem)), "{name:?}");
+    }
+    // A sibling of that name exists (compared exactly); "projects 2025" does not.
+    let exists = create_mailbox_in_on(&core, account, &mut session, None, "Projects 2025").await.unwrap_err();
+    assert_eq!(refusal(&exists), Some(FolderRefusal::Exists));
+    let exists = create_mailbox_in_on(&core, account, &mut session, Some(projects), "2026").await.unwrap_err();
+    assert_eq!(refusal(&exists), Some(FolderRefusal::Exists));
+    let exists = rename_mailbox_on(&core, account, &mut session, projects, "Projects 2025").await.unwrap_err();
+    assert_eq!(refusal(&exists), Some(FolderRefusal::Exists));
+    // Special folders keep their names and stay.
+    for special in [inbox, trash] {
+        let renamed = rename_mailbox_on(&core, account, &mut session, special, "Mine").await.unwrap_err();
+        assert_eq!(refusal(&renamed), Some(FolderRefusal::Protected));
+        let deleted = delete_mailbox_on(&core, account, &mut session, special).await.unwrap_err();
+        assert_eq!(refusal(&deleted), Some(FolderRefusal::Protected));
+    }
+    // A move into a subfolder is still waiting: the tree is busy.
+    let lunch = core.store().list_mailbox(inbox, 0, 10).unwrap().into_iter().find(|m| m.subject == "Lunch").unwrap();
+    let q1 = mailbox_named(&core, account, "Projects/2026/Q1").unwrap();
+    let moved = core.store().enqueue_move(inbox, lunch.doc_id, q1, i64::MAX / 4, 0).unwrap();
+    let busy = rename_mailbox_on(&core, account, &mut session, projects, "Clients").await.unwrap_err();
+    assert_eq!(refusal(&busy), Some(FolderRefusal::Busy));
+    let busy = delete_mailbox_on(&core, account, &mut session, projects).await.unwrap_err();
+    assert_eq!(refusal(&busy), Some(FolderRefusal::Busy));
+    assert_eq!(busy.plain_text(), "this folder has changes that are still being sent");
+    assert_eq!(core.store().due_actions(account, i64::MAX).unwrap().len(), 1, "the queued move is kept");
+    // Not the account's folder.
+    let other = core.store().add_account("other@example.com", "Other").unwrap();
+    let foreign = rename_mailbox_on(&core, other, &mut session, projects, "Clients").await.unwrap_err();
+    assert!(matches!(foreign, SyncError::Core(CoreError::Store(rimu_store::StoreError::NotFound(_)))), "{foreign:?}");
+
+    assert_eq!(server_names(&state), before, "nothing reached the server");
+    assert!(!core.store().mailbox_admin_active(account), "every change let its guard go");
+    core.store().undo_action(moved).unwrap();
+
+    // The server knows a folder the store does not yet: its ALREADYEXISTS
+    // is the same refusal, and nothing is stored.
+    state.lock().unwrap().insert("Clients".to_string(), fake("", &[]));
+    let exists = rename_mailbox_on(&core, account, &mut session, projects, "Clients").await.unwrap_err();
+    assert_eq!(refusal(&exists), Some(FolderRefusal::Exists));
+    let exists = create_mailbox_in_on(&core, account, &mut session, None, "Clients").await.unwrap_err();
+    assert_eq!(refusal(&exists), Some(FolderRefusal::Exists));
+    assert_eq!(mailbox_named(&core, account, "Projects"), Some(projects));
+    assert_eq!(mailbox_named(&core, account, "Clients"), None);
+    session.logout().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn on_gmail_nothing_is_created_inside_a_special_folder_and_its_own_labels_stay() {
+    let mut boxes = BTreeMap::new();
+    boxes.insert("INBOX".to_string(), fake("", &[]));
+    boxes.insert("[Gmail]".to_string(), fake("\\Noselect \\HasChildren", &[]));
+    boxes.insert("[Gmail]/All Mail".to_string(), fake("\\All", &[]));
+    boxes.insert("[Gmail]/Important".to_string(), fake("\\Important", &[]));
+    boxes.insert("Clients".to_string(), fake("", &[]));
+    let state: Mailboxes = Arc::new(Mutex::new(boxes));
+    let addr = fake_imap::start(state.clone(), PASSWORD).await;
+    let (_dir, core, account) = core();
+    sync(&core, account, addr).await;
+    let inbox = mailbox_named(&core, account, "INBOX").unwrap();
+    let important = mailbox_named(&core, account, "[Gmail]/Important").unwrap();
+    let clients = mailbox_named(&core, account, "Clients").unwrap();
+    let mut session = session(addr).await;
+
+    let inside = create_mailbox_in_on(&core, account, &mut session, Some(inbox), "Mine").await.unwrap_err();
+    assert_eq!(refusal(&inside), Some(FolderRefusal::Protected));
+    let renamed = rename_mailbox_on(&core, account, &mut session, important, "Mine").await.unwrap_err();
+    assert_eq!(refusal(&renamed), Some(FolderRefusal::Protected));
+    let deleted = delete_mailbox_on(&core, account, &mut session, important).await.unwrap_err();
+    assert_eq!(refusal(&deleted), Some(FolderRefusal::Protected));
+    // A label inside a label of the user's own is fine.
+    let nested = create_mailbox_in_on(&core, account, &mut session, Some(clients), "Acme").await.unwrap();
+    assert_eq!(nested.name, "Clients/Acme");
+    session.logout().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn inside_a_special_folder_elsewhere_the_server_decides() {
+    let state = server('.');
+    let addr = fake_imap::start(state.clone(), PASSWORD).await;
+    let (_dir, core, account) = core();
+    sync(&core, account, addr).await;
+    let inbox = mailbox_named(&core, account, "INBOX").unwrap();
+    let mut session = session(addr).await;
+    let created = create_mailbox_in_on(&core, account, &mut session, Some(inbox), "Receipts").await.unwrap();
+    session.logout().await.unwrap();
+    assert_eq!(created.name, "INBOX.Receipts");
+    assert!(server_names(&state).contains(&"INBOX.Receipts".to_string()));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_rename_takes_the_subfolders_along_and_keeps_mail_counts_rules_and_searches() {
+    for delimiter in ['/', '.'] {
+        let d = delimiter;
+        let state = server(d);
+        let addr = fake_imap::start(state.clone(), PASSWORD).await;
+        let (_dir, core, account) = core();
+        sync(&core, account, addr).await;
+        let projects = mailbox_named(&core, account, "Projects").unwrap();
+        let year = mailbox_named(&core, account, &format!("Projects{d}2026")).unwrap();
+        let rule = rule_into(&core, account, year);
+        let counts = |core: &Core| -> Vec<(u32, u32)> {
+            [projects, year].iter().map(|m| core.store().mailbox_counts(*m).unwrap()).collect()
+        };
+        let before = counts(&core);
+        let saved = [
+            format!("in:Projects{d}2026 report"),
+            "-folder:\"projects\" lunch".to_string(),
+            "in:\"Projects 2025\"".to_string(),
+        ];
+        for query in &saved {
+            core.store().save_search(query, query, SavedSearchSort::NewestFirst).unwrap();
+        }
+
+        let mut session = session(addr).await;
+        let renamed = rename_mailbox_on(&core, account, &mut session, projects, "Клиенты").await.unwrap();
+        session.logout().await.unwrap();
+
+        let wire = encode_mailbox_name("Клиенты");
+        assert_eq!((renamed.mailbox.id, renamed.mailbox.name.as_str()), (projects, wire.as_str()));
+        assert_eq!(renamed.saved_searches, 2, "{d}");
+        let expected = |prefix: &str| {
+            let mut names = vec![
+                "INBOX".to_string(),
+                "Projects 2025".to_string(),
+                "Trash".to_string(),
+                prefix.to_string(),
+                format!("{prefix}{d}2026"),
+                format!("{prefix}{d}2026{d}Q1"),
+            ];
+            names.sort();
+            names
+        };
+        assert_eq!(server_names(&state), expected(&wire), "{d}");
+        assert_eq!(stored_names(&core, account), expected(&wire), "{d}");
+        assert_eq!(counts(&core), before, "{d}");
+        assert_eq!(core.store().recount_counts().unwrap(), 0, "{d}");
+        let rules = core.store().rules(Some(account)).unwrap();
+        assert_eq!((rules[0].id, rules[0].actions.clone()), (rule, vec![RuleAction::MoveTo(Some(year))]));
+        let queries: Vec<String> = core.store().saved_searches().unwrap().into_iter().map(|s| s.query).collect();
+        assert_eq!(
+            queries,
+            [format!("in:Клиенты{d}2026 report"), "-folder:\"Клиенты\" lunch".to_string(), saved[2].clone()],
+            "{d}"
+        );
+        assert_eq!(found(&core, &format!("report in:Клиенты{d}2026")), ["Yearly report"], "{d}");
+
+        // The next pass finds everything where it is: nothing downloaded,
+        // nothing retired.
+        assert_eq!(sync(&core, account, addr).await, quiet(6), "{d}");
+        assert_eq!(found(&core, "kickoff"), ["Kickoff notes"]);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_renamed_folder_the_server_renumbers_is_downloaded_again_under_its_new_name() {
+    let state = server('/');
+    state.lock().unwrap().get_mut("Projects").unwrap().uidvalidity_after_rename = Some(7);
+    let addr = fake_imap::start(state.clone(), PASSWORD).await;
+    let (_dir, core, account) = core();
+    sync(&core, account, addr).await;
+    let projects = mailbox_named(&core, account, "Projects").unwrap();
+    let kickoff = core.store().list_mailbox(projects, 0, 10).unwrap()[0].doc_id;
+
+    let mut session = session(addr).await;
+    rename_mailbox_on(&core, account, &mut session, projects, "Clients").await.unwrap();
+    session.logout().await.unwrap();
+
+    let report = sync(&core, account, addr).await;
+    // The same bytes come down again and join the stored message.
+    assert_eq!((report.downloaded, report.new_messages, report.mailboxes_retired), (1, 0, 0), "{report:?}");
+    assert_eq!(core.store().mailbox(projects).unwrap().uidvalidity, Some(7));
+    assert_eq!(core.store().list_mailbox(projects, 0, 10).unwrap()[0].doc_id, kickoff);
+    assert_eq!(core.store().recount_counts().unwrap(), 0);
+    assert_eq!(sync(&core, account, addr).await, quiet(6));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_sync_that_listed_before_a_rename_keeps_the_renamed_folder_and_does_not_bring_back_the_old_name() {
+    let state = server('/');
+    let addr = fake_imap::start(state.clone(), PASSWORD).await;
+    let (_dir, core, account) = core();
+    sync(&core, account, addr).await;
+    let projects = mailbox_named(&core, account, "Projects").unwrap();
+
+    // The pass takes the server's names (the old ones), then the folder is
+    // renamed over another connection before it looks at the answer.
+    let pause = Arc::new(tokio::sync::Barrier::new(2));
+    state.lock().unwrap().get_mut("INBOX").unwrap().list_pause = Some(pause.clone());
+    let core = Arc::new(core);
+    let syncing = {
+        let core = core.clone();
+        tokio::spawn(async move { sync(&core, account, addr).await })
+    };
+    pause.wait().await;
+    let mut session = session(addr).await;
+    rename_mailbox_on(&core, account, &mut session, projects, "Clients").await.unwrap();
+    session.logout().await.unwrap();
+    state.lock().unwrap().get_mut("INBOX").unwrap().list_pause = None;
+    pause.wait().await;
+    let report = syncing.await.unwrap();
+
+    assert_eq!((report.mailboxes_retired, report.deleted_messages), (0, 0), "{report:?}");
+    assert_eq!(report.mailboxes, 3, "only the folders it still knows by the listed name: {report:?}");
+    let names = stored_names(&core, account);
+    assert_eq!(names, ["Clients", "Clients/2026", "Clients/2026/Q1", "INBOX", "Projects 2025", "Trash"]);
+    assert_eq!(mailbox_named(&core, account, "Clients"), Some(projects));
+    assert_eq!(found(&core, "kickoff"), ["Kickoff notes"]);
+    assert_eq!(core.store().recount_counts().unwrap(), 0);
+    // The next pass lists the new names and has nothing to do.
+    assert_eq!(sync(&core, account, addr).await, quiet(6));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_sync_opening_a_folder_that_is_renamed_meanwhile_leaves_it_and_goes_on() {
+    let state = server('/');
+    let addr = fake_imap::start(state.clone(), PASSWORD).await;
+    let (_dir, core, account) = core();
+    sync(&core, account, addr).await;
+    let projects = mailbox_named(&core, account, "Projects 2025").unwrap();
+
+    // The pass has the folder's row and asks to open it; the answer waits
+    // until the folder is renamed, so the server no longer knows the name.
+    let pause = Arc::new(tokio::sync::Barrier::new(2));
+    state.lock().unwrap().get_mut("Projects 2025").unwrap().examine_pause = Some(pause.clone());
+    let core = Arc::new(core);
+    let syncing = {
+        let core = core.clone();
+        tokio::spawn(async move {
+            let mut session = session(addr).await;
+            let report = sync_account(&core, account, &mut session).await;
+            session.logout().await.unwrap();
+            report
+        })
+    };
+    pause.wait().await;
+    let mut session = session(addr).await;
+    rename_mailbox_on(&core, account, &mut session, projects, "Archive 2025").await.unwrap();
+    session.logout().await.unwrap();
+    state.lock().unwrap().get_mut("Archive 2025").unwrap().examine_pause = None;
+    pause.wait().await;
+    let report = syncing.await.unwrap().expect("the pass goes on past the renamed folder");
+
+    assert_eq!((report.mailboxes_retired, report.deleted_messages), (0, 0), "{report:?}");
+    assert_eq!(mailbox_named(&core, account, "Archive 2025"), Some(projects));
+    assert_eq!(mailbox_named(&core, account, "Projects 2025"), None);
+    assert_eq!(core.store().mailbox_counts(projects).unwrap().0, 1);
+    assert_eq!(sync(&core, account, addr).await, quiet(6));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_delete_removes_the_subfolders_deepest_first_and_retires_them() {
+    for delimiter in ['/', '.'] {
+        let d = delimiter;
+        let state = server(d);
+        let addr = fake_imap::start(state.clone(), PASSWORD).await;
+        let (_dir, core, account) = core();
+        sync(&core, account, addr).await;
+        let projects = mailbox_named(&core, account, "Projects").unwrap();
+        let year = mailbox_named(&core, account, &format!("Projects{d}2026")).unwrap();
+        rule_into(&core, account, year);
+        let unrelated = mailbox_named(&core, account, "Projects 2025").unwrap();
+        rule_into(&core, account, unrelated);
+
+        let summary = core.store().mailbox_delete_summary(projects).unwrap();
+        assert_eq!(summary.conversations, 2, "{d}");
+        assert_eq!(summary.subfolders, ["2026".to_string(), format!("2026{d}Q1")], "{d}");
+        assert_eq!(summary.rules, 1, "{d}");
+
+        let mut session = session(addr).await;
+        let retired = delete_mailbox_on(&core, account, &mut session, projects).await.unwrap();
+        session.logout().await.unwrap();
+
+        // The fake server refuses a folder with others below it, so this
+        // also shows the order.
+        assert_eq!(retired.len(), 3, "{d}");
+        assert_eq!(server_names(&state), ["INBOX", "Projects 2025", "Trash"], "{d}");
+        assert_eq!(stored_names(&core, account), ["INBOX", "Projects 2025", "Trash"], "{d}");
+        assert_eq!(core.store().recount_counts().unwrap(), 0, "{d}");
+        assert_eq!(core.store().role_counts(&[MailboxRole::Inbox]).unwrap(), (2, 2), "{d}");
+        let rules = core.store().rules(Some(account)).unwrap();
+        let targets: Vec<Vec<RuleAction>> = rules.into_iter().map(|rule| rule.actions).collect();
+        assert_eq!(targets, [vec![RuleAction::MoveTo(None)], vec![RuleAction::MoveTo(Some(unrelated))]], "{d}");
+
+        // The message only the deleted folder held goes with the next pass;
+        // the one also in the Inbox stays. Nothing is downloaded.
+        let report = sync(&core, account, addr).await;
+        assert_eq!(report, SyncReport { mailboxes: 3, deleted_messages: 1, ..Default::default() }, "{d}");
+        assert!(found(&core, "kickoff").is_empty());
+        assert_eq!(found(&core, "yearly"), ["Yearly report"]);
+        assert_eq!(sync(&core, account, addr).await, quiet(3), "{d}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_folder_the_server_no_longer_has_is_deleted_locally_all_the_same() {
+    let state = server('/');
+    let addr = fake_imap::start(state.clone(), PASSWORD).await;
+    let (_dir, core, account) = core();
+    sync(&core, account, addr).await;
+    let projects = mailbox_named(&core, account, "Projects").unwrap();
+    {
+        let mut boxes = state.lock().unwrap();
+        boxes.remove("Projects/2026/Q1");
+        boxes.remove("Projects/2026");
+        boxes.remove("Projects");
+    }
+    let mut session = session(addr).await;
+    let retired = delete_mailbox_on(&core, account, &mut session, projects).await.unwrap();
+    session.logout().await.unwrap();
+    assert_eq!(retired.len(), 3);
+    assert_eq!(stored_names(&core, account), ["INBOX", "Projects 2025", "Trash"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_sync_that_listed_before_a_delete_does_not_bring_the_folders_back() {
+    let state = server('/');
+    let addr = fake_imap::start(state.clone(), PASSWORD).await;
+    let (_dir, core, account) = core();
+    sync(&core, account, addr).await;
+    let projects = mailbox_named(&core, account, "Projects").unwrap();
+
+    let pause = Arc::new(tokio::sync::Barrier::new(2));
+    state.lock().unwrap().get_mut("INBOX").unwrap().list_pause = Some(pause.clone());
+    let core = Arc::new(core);
+    let syncing = {
+        let core = core.clone();
+        tokio::spawn(async move { sync(&core, account, addr).await })
+    };
+    pause.wait().await;
+    // The pass has its names; the delete lists the folders itself, unpaused.
+    state.lock().unwrap().get_mut("INBOX").unwrap().list_pause = None;
+    let mut session = session(addr).await;
+    delete_mailbox_on(&core, account, &mut session, projects).await.unwrap();
+    session.logout().await.unwrap();
+    pause.wait().await;
+    let report = syncing.await.unwrap();
+
+    assert_eq!(report.mailboxes, 3, "the deleted folders are neither added again nor opened: {report:?}");
+    assert_eq!(stored_names(&core, account), ["INBOX", "Projects 2025", "Trash"]);
+    assert_eq!(core.store().recount_counts().unwrap(), 0);
+    let next = sync(&core, account, addr).await;
+    assert_eq!((next.mailboxes, next.mailboxes_retired, next.downloaded), (3, 0, 0), "{next:?}");
+    assert_eq!(sync(&core, account, addr).await, quiet(3));
+}

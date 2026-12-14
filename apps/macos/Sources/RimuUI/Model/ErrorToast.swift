@@ -1,9 +1,10 @@
 import Foundation
 
 /// An action that failed, shown in the Figma "Error toast" (component
-/// 133:200): the alert icon in status/danger, the message and "Retry". It
-/// stays until Retry works or another toast replaces it. It shows in the
-/// window its action was taken in (`showsInSettings`).
+/// 133:200): the alert icon in status/danger, the message and "Retry" (none
+/// for a refused folder change, Figma "35 · Folder management"). It stays
+/// until Retry works or another toast replaces it. It shows in the window
+/// its action was taken in (`showsInSettings`).
 public enum ErrorToast: Equatable, Sendable {
     /// "Always for this sender" or "Stop" could not be stored.
     case ruleNotSaved
@@ -13,6 +14,9 @@ public enum ErrorToast: Equatable, Sendable {
     case draftNotSaved
     /// A mail rule could not be saved (the rule editor in Settings › Rules).
     case mailRuleNotSaved
+    /// The server refused to create, rename or delete a folder: the message
+    /// says which and why ("Rename failed: <reason>"); there is no Retry.
+    case folderFailed(String)
 
     /// The message.
     public var message: String {
@@ -23,14 +27,18 @@ public enum ErrorToast: Equatable, Sendable {
             return "Couldn't start forwarding"
         case .draftNotSaved:
             return "Couldn't save the draft"
+        case .folderFailed(let message):
+            return message
         }
     }
 
-    /// The action's label.
-    public var action: String {
+    /// The action's label, or `nil` for a toast without one.
+    public var action: String? {
         switch self {
         case .ruleNotSaved, .forwardNotStarted, .draftNotSaved, .mailRuleNotSaved:
             return "Retry"
+        case .folderFailed:
+            return nil
         }
     }
 
@@ -40,7 +48,7 @@ public enum ErrorToast: Equatable, Sendable {
         switch self {
         case .mailRuleNotSaved:
             return true
-        case .ruleNotSaved, .forwardNotStarted, .draftNotSaved:
+        case .ruleNotSaved, .forwardNotStarted, .draftNotSaved, .folderFailed:
             return false
         }
     }
@@ -67,6 +75,16 @@ extension AppModel {
         errorToast = nil
         errorRetry = nil
         await retry()
+    }
+
+    /// Show a failure that has nothing to retry: the error toast without an
+    /// action, which replaces an undo offer and stays until another toast.
+    ///
+    /// - Parameter message: The failure ("Rename failed: <reason>").
+    func showFailure(_ message: String) {
+        undo.dismiss()
+        errorRetry = nil
+        errorToast = .folderFailed(message)
     }
 
     /// Hide the error toast (another toast replaced it).

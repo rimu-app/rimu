@@ -102,7 +102,9 @@ adds its name to the lists in `legacy.rs`, `db.rs`, `drafts.rs`,
 `LegacyMigration.formerNames`, `ThemeFile.legacyVersionKeys` and
 `package.sh`.
 
-- `account`, `mailbox` (name, role, UIDVALIDITY, HIGHESTMODSEQ, sync cursor).
+- `account`, `mailbox` (name, role, UIDVALIDITY, HIGHESTMODSEQ, sync cursor,
+  and the hierarchy delimiter the server's LIST gives it, migration 0034;
+  see "Folder management").
   An account also keeps its signature and the choices for it
   (`SignatureOptions`, migration 0023): a switch each for new mail, replies
   and forwards, and the place in a reply or forward (after the user's text,
@@ -533,7 +535,8 @@ books and hands out work; the app moves messages into the system's index.
   rolled back.
 - A new folder or label is `CREATE` over a short connection of its own
   (`create_mailbox`), with the name written in modified UTF-7 (own code); the
-  store gets the mailbox at once so a move or label can follow.
+  store gets the mailbox at once so a move or label can follow. Creating
+  inside another folder, renaming and deleting are in "Folder management".
 - A folder or label deleted or renamed elsewhere is retired: after a
   successful `LIST "" "*"` (the same answer the pass syncs from), each
   stored mailbox it does not name is deleted with its copies
@@ -555,7 +558,10 @@ books and hands out work; the app moves messages into the system's index.
   mailbox, so a role folder hidden from IMAP keeps its mail while one the
   server renamed (or Gmail's names after a language change) is replaced.
   A rule whose label or folder was retired is skipped and reported (see
-  "Rules").
+  "Rules"). Retiring and recording the listed mailboxes happen in one
+  transaction (`Store::apply_listing`), which a folder rename or delete made
+  by the app during the pass turns into an update of known rows only (see
+  "Folder management").
 - Mailbox names stay in the store as the server lists them (modified UTF-7),
   so commands send them back unchanged. The bridge decodes them for the app
   ("Счета", not `&BCEERwQ1BEIEMA-`), and `in:` matches the decoded name as
@@ -606,6 +612,124 @@ books and hands out work; the app moves messages into the system's index.
   `DeliverySummary`).
 - Every network step has a time limit (30 s to connect and log in, 60 s per
   command, 5 min per transfer). A timeout drops the connection.
+
+## Folder management
+
+Folders (labels on Gmail) are created, created inside another, renamed and
+deleted from the app (`rimu-sync/src/mailboxes.rs` and
+`mailboxes/{create,rename,delete}.rs`, `rimu-core/src/mailbox_admin.rs`,
+`rimu-store/src/mailbox_admin.rs`). Each goes to the server over a short
+connection of its own while the app is online; nothing is queued for later.
+
+- Delimiter. `LIST "" "*"` gives each mailbox its hierarchy delimiter
+  (`/` or `.`), stored in `mailbox.delimiter` (migration 0034, NULL until
+  the next sync lists the mailbox, and for a server without hierarchy) and
+  written on every pass, so rows from before the column get it and a
+  changed one is followed. `Store::account_delimiter` is the Inbox's, else
+  the most common one. A folder's own delimiter, else the account's, else
+  `/`, splits its path (`delimiter_for`). The role fallbacks by name
+  ("Archive", "Spam") take the last part of the path after the known
+  delimiter, and after `/` or `.` only while it is unknown.
+- Create inside a parent (`create_mailbox_in`): the full name is the
+  parent's name as the server lists it, the delimiter and the new name in
+  modified UTF-7 (at the top level, the name alone); the delimiter is ASCII
+  and the encoding keeps ASCII as it is, so the parts join without
+  re-encoding. The old `create_mailbox` (the Move picker's, a path typed
+  with its separators) is unchanged and refuses nothing new.
+- Rename (`rename_mailbox`) keeps the parent: `RENAME old new` (servers move
+  the folders below with it), then one store transaction
+  (`Store::rename_mailbox_tree`) renames the row and every stored row below
+  the old name (old name and delimiter at the start), and rewrites saved
+  searches. Copies, the sync cursor, rules and queued actions keep pointing
+  at the same row ids, so nothing is downloaded again and the counters do
+  not move. A server that gives the renamed mailbox a new UIDVALIDITY is
+  handled by the ordinary reset on the next sync, by the new name: its
+  copies are dropped and the bodies come down again and join the stored
+  messages by their bytes.
+- Saved searches. Every saved query is read with the search tokenizer
+  (`rimu_search::rewrite_mailbox_terms`): an `in:` or `folder:` term whose
+  folder name is the renamed folder's full name (as people read it or as
+  the server lists it; letter case ignored, like `in:` matching) or starts
+  with it and the delimiter gets the new name; a quoted name stays quoted,
+  and a new name with a space is quoted. `in:all` and words that only
+  contain the name are left. A rewritten query that would equal another
+  saved search with the same order is left as it was (`UPDATE OR IGNORE`).
+  Saved searches are not per account, so `in:Projects` follows a rename of
+  any account's "Projects". The count goes back to the app, which reloads
+  its saved searches.
+- Delete (`delete_mailbox`) asks the server for its folders first, so a
+  container the store does not keep (`\Noselect`) is deleted too, and
+  deletes every folder below before its parent, the deepest first
+  (`DELETE` leaves the folders below in place, and some servers refuse one
+  that has any). A folder the server says does not exist (`NONEXISTENT`)
+  counts as deleted. The stored rows that are gone go through the sync's
+  retire path (`Store::retire_mailboxes`): copies removed with their
+  counter triggers, fences of passes working on them broken, rules' targets
+  set to NULL by the foreign key (the rule is then skipped and reported),
+  and the messages that were only there purged at the end of the next sync
+  pass, as after a deletion elsewhere (so a concurrent pass's move keeps its
+  message). When the server refuses one folder, those deleted before stay
+  deleted and are retired. `mailbox_delete_summary` (store only) gives the
+  confirmation its numbers: conversations with a copy in the folder or
+  below, the subfolders as paths below it in tree order, and the rules that
+  file into any of them.
+- Protection. Checked against the store before anything is sent
+  (`Core::plan_create`, `plan_rename`, `plan_delete`), and read again from
+  the server's NO: a folder with a role (Inbox, Sent, Drafts, Trash, Junk,
+  Archive, All Mail), a folder with one below it, Gmail's `[Gmail]` /
+  `[Google Mail]` and the folders directly in it (its system labels) are
+  neither renamed nor deleted (`FolderRefusal::Protected`; the server's
+  `CANNOT` or `NOPERM` reads the same). On Gmail (Google's IMAP host, or a
+  mailbox under `[Gmail]`) nothing is created inside a folder with a role;
+  elsewhere the server decides. A name is refused when it is empty, has a
+  control character or the delimiter (`/` while unknown) in it
+  (`NameInvalid`), or when a stored folder has the full name or lies below
+  it (`Exists`, compared exactly on the name as the server lists it; the
+  server's `ALREADYEXISTS` reads the same). `NONEXISTENT` on a rename is
+  `NotFound`.
+- Busy. A folder is not renamed or deleted while it or a folder below it
+  has a pending queued action as source or destination, or holds a
+  placeholder copy (UID at or below zero: a move or label waiting, sent
+  mail waiting for its server copy): `FolderRefusal::Busy` ("this folder has
+  changes that are still being sent"; the server's `INUSE` reads the
+  same). Nothing is dropped; the user tries again once the work is sent. An
+  action queued after the check (a move into the folder during the rename)
+  may still reach the server under the old name and be refused and rolled
+  back like any refused action; a delete leaves such a folder's row until a
+  later sync retires it.
+- The race with sync. A sync pass reads the stored mailboxes, sends `LIST`,
+  then retires what the answer lacks and records what it names. A pass whose
+  reading and listing straddle a rename would retire the renamed rows (its
+  stored names are the old ones, its listing has the new ones) and add the
+  new names as new folders, or, with a listing from before, add the old
+  names back and then fail to open them; a delete has the same problem the
+  other way. Every rename and delete therefore runs under a
+  `MailboxAdminGuard` (`Store::begin_mailbox_admin`), taken before the first
+  command and let go after the store has the result (also on failure). The
+  store keeps, in memory and per account, how many changes are under way and
+  an epoch that moves at every start and end. A pass notes the epoch before
+  it reads its mailboxes (`mailbox_admin_epoch`), and `apply_listing`
+  compares it, under the write lock, in the transaction that retires and
+  records: while a change is under way, or when the epoch moved, the listing
+  is stale and the pass retires nothing and adds nothing, only updating the
+  role and delimiter of rows it finds under a listed name. It syncs only the
+  mailboxes it found; the next pass lists again and is complete. Each
+  mailbox download is also fenced by the row's name (see "Fences" under
+  "Store"), so a pass downloading a folder renamed meanwhile stores nothing
+  more in it, and an `EXAMINE` the server refuses because the name is gone
+  is passed over when a change is under way or the fence no longer holds,
+  instead of ending the pass. No lock is held across the network: the guard
+  only makes the overlapping pass skip its retire and add step. The counts
+  do not survive a restart, and passes do not either. A second process (the
+  CLI beside the app) is not covered.
+- Not done: the server's personal namespace (`NAMESPACE`, servers that keep
+  every folder under `INBOX.`) is not read, so a top-level folder is created
+  at the root, which such servers refuse or file elsewhere; subscriptions
+  (`SUBSCRIBE`, `LSUB`) are neither read nor changed; a rename made by
+  another program is still seen as a deleted folder and a new one (see
+  "Sync"); moving a folder under another parent; and what Gmail does with
+  nested labels, renames and deletes has not been tried against a real
+  account (the fake server in the tests stands in for it).
 
 ## Rules
 
@@ -1721,6 +1845,18 @@ and acting works it out again rather than taking anything from the app.
   the rules did, so on `RulesRan` with a rule that acted, and after
   `apply_rule_to_inbox`, the app calls `deliver` for the account (its
   delivery coordinator, the same one that sends the user's own actions).
+- Folders (`crates/rimu-ffi/src/folders.rs`): `MailboxInfo.delimiter`
+  (`"/"`, `"."`, or `None` while unknown), `create_mailbox_in(account_id,
+  secret, parent_id, name)` returning the new `MailboxInfo`,
+  `rename_mailbox(account_id, secret, mailbox_id, name)` returning
+  `RenamedMailbox` (the folder and `saved_searches_rewritten`),
+  `delete_mailbox(account_id, secret, mailbox_id)` returning the ids
+  removed, and `mailbox_delete_summary(mailbox_id)` (`MailboxDeleteSummary`:
+  conversations, subfolders, rules; no network). A refused change is its own
+  `RimuError` case: `MailboxProtected`, `MailboxBusy`, `MailboxNameInvalid`
+  (with `MailboxNameProblem`: `Empty`, `ContainsDelimiter`,
+  `ControlCharacter`) and `MailboxExists`, each with a message that reads
+  after "Rename failed: ".
 - Not built yet: change events from the core. The app re-queries the visible
   window after each action and sync.
 

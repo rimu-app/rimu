@@ -1,0 +1,513 @@
+import CoreGraphics
+import Foundation
+import RimuCore
+
+/// Folder and label management from the sidebar (Figma "35 · Folder
+/// management"): the rows' right-click menu, naming a new folder or
+/// renaming one in place, deleting one (at once when it is empty, else
+/// after the confirmation), the toasts with their undo, and the failure
+/// notices. Everything needs the account's server.
+extension AppModel {
+    // MARK: Availability
+
+    /// Whether folders of an account can be created, renamed or deleted
+    /// now: the app is online, and the account can sync, has not lost its
+    /// connection and has not had its sign-in refused.
+    ///
+    /// - Parameter accountID: The account.
+    /// - Returns: `false` while offline or not connected.
+    public func canManageFolders(accountID: Int64) -> Bool {
+        if let folderAvailabilityForSnapshot {
+            return folderAvailabilityForSnapshot
+        }
+        guard !isOffline, let account = sidebar.accounts.first(where: { $0.id == accountID }), account.canSync else {
+            return false
+        }
+        switch accountStatus(accountID) {
+        case .offline, .signInExpired:
+            return false
+        case .syncing, .syncedJustNow, .syncedMinutes, .syncedHours, .syncedYesterday, .syncedOn, .notSyncedYet,
+            .syncFailed:
+            return true
+        }
+    }
+
+    // MARK: The menu
+
+    /// The lines of a sidebar row's folder menu.
+    ///
+    /// - Parameter subject: The row.
+    /// - Returns: The lines; empty when the row has no menu (a Gmail
+    ///   account's own mailbox, a parent that is not a folder of its own, a row that is gone).
+    public func folderMenuEntries(for subject: FolderMenuSubject) -> [RowMenuEntry] {
+        guard let section = sidebar.sections.first(where: { $0.id == subject.accountID }) else {
+            return []
+        }
+        switch subject {
+        case .folder(_, let mailboxID):
+            guard section.folders.contains(where: { $0.id == mailboxID }) else {
+                return []
+            }
+        case .role(_, let mailboxID):
+            guard section.items.contains(where: { $0.id == mailboxID }) else {
+                return []
+            }
+        case .folderList, .account:
+            break
+        }
+        return RowMenu.folder(
+            subject.kind, usesLabels: section.account.usesLabels, isAvailable: canManageFolders(accountID: section.id))
+    }
+
+    /// A right-click on a sidebar row with the folder menu: open it at the
+    /// click (the row is not selected), or close the open menu when the row has none.
+    ///
+    /// - Parameters:
+    ///   - subject: The row.
+    ///   - point: The click, in the window's coordinates (top-left origin).
+    public func openFolderMenu(_ subject: FolderMenuSubject, at point: CGPoint) {
+        let entries: [RowMenuEntry] = folderMenuEntries(for: subject)
+        guard !palette.isOpen, !tabs.isMenuOpen, movePicker == nil, sortMenu == nil, folderDelete == nil,
+            !entries.isEmpty
+        else {
+            rowMenu = nil
+            return
+        }
+        rowMenu = RowMenuState(target: .folder(subject), entries: entries, point: point, highlighted: nil)
+    }
+
+    /// Carry out a folder menu item (the menu is already closed).
+    ///
+    /// - Parameters:
+    ///   - item: The item.
+    ///   - subject: The row it was chosen for.
+    func chooseFolderMenu(_ item: RowMenuItem, on subject: FolderMenuSubject) async {
+        switch item {
+        case .newLabelInside, .newFolderInside, .newLabel, .newFolder:
+            beginNewFolder(in: subject)
+        case .renameFolder:
+            beginRenameFolder(subject)
+        case .deleteFolder:
+            await deleteFolder(subject)
+        case .reply, .replyAll, .forward, .openInNewTab, .openInWindow, .markRead, .markUnread, .star, .unstar,
+            .archive, .trash, .spam, .notSpam, .snooze, .unsnooze, .move, .label, .cancelSend, .print,
+            .renameSavedSearch, .removeSavedSearch, .blockSender, .unblockSender:
+            return
+        }
+    }
+
+    // MARK: Naming
+
+    /// Open the name field for a new folder or label inside a row (at the
+    /// top of the account's list for its header or its row), opening the
+    /// account, its list and the parent so the field shows under the parent.
+    ///
+    /// - Parameter subject: The row the new folder goes inside.
+    public func beginNewFolder(in subject: FolderMenuSubject) {
+        guard let section = sidebar.sections.first(where: { $0.id == subject.accountID }) else {
+            return
+        }
+        let delimiter: Character = LabelTree.delimiter(of: section.folders)
+        let parent: FolderParent?
+        switch subject {
+        case .folder(_, let mailboxID):
+            guard let mailbox = section.folders.first(where: { $0.id == mailboxID }) else {
+                return
+            }
+            let path: String = MailboxOrdering.folderTitle(of: mailbox.name)
+            parent = .folder(mailboxID: mailboxID, path: path)
+            sidebar.reveal(labelPath: path, account: section.id, delimiter: delimiter)
+        case .role(_, let mailboxID):
+            parent = .role(mailboxID: mailboxID)
+            sidebar.reveal(labelPath: nil, account: section.id, delimiter: delimiter)
+        case .folderList, .account:
+            parent = nil
+            sidebar.reveal(labelPath: nil, account: section.id, delimiter: delimiter)
+        }
+        rowMenu = nil
+        savedSearches.cancelEdit()
+        folderEdit.beginNew(accountID: section.id, parent: parent, isLabel: section.account.usesLabels)
+        sidebarRevealRequest += 1
+    }
+
+    /// Open the name field on a folder's own row, holding its own name.
+    ///
+    /// - Parameter subject: The folder's row; other rows cannot be renamed.
+    public func beginRenameFolder(_ subject: FolderMenuSubject) {
+        guard case .folder(let accountID, let mailboxID) = subject,
+            let section = sidebar.sections.first(where: { $0.id == accountID }),
+            let mailbox = section.folders.first(where: { $0.id == mailboxID })
+        else {
+            return
+        }
+        rowMenu = nil
+        savedSearches.cancelEdit()
+        folderEdit.beginRename(
+            accountID: accountID, mailboxID: mailboxID, path: MailboxOrdering.folderTitle(of: mailbox.name),
+            name: MailboxOrdering.leafName(of: mailbox), isLabel: section.account.usesLabels)
+    }
+
+    /// Esc in the name field: close it; nothing is created or renamed.
+    public func cancelFolderEdit() {
+        guard folderEdit.edit != nil else {
+            return
+        }
+        folderEdit.cancel()
+        focusRequest = .list
+    }
+
+    /// Return in the name field (or the field losing the keyboard): create
+    /// or rename on the server, then show it with a toast offering Undo. An
+    /// empty name, or the same name, closes the field and does nothing; a
+    /// refusal leaves the rows as they were and says why in a notice.
+    public func commitFolderEdit() async {
+        guard folderEdit.edit != nil else {
+            return
+        }
+        let commit: FolderEditCommit? = folderEdit.finish()
+        focusRequest = .list
+        guard let commit else {
+            return
+        }
+        switch commit {
+        case .create(let accountID, let parent, let name, let isLabel):
+            await createFolder(named: name, in: parent, accountID: accountID, isLabel: isLabel)
+        case .rename(let accountID, let mailboxID, let path, let from, let to, let isLabel):
+            await renameFolder(mailboxID, path: path, from: from, to: to, accountID: accountID, isLabel: isLabel)
+        }
+    }
+
+    /// Create a folder and offer to take it back.
+    ///
+    /// - Parameters:
+    ///   - name: Its own name.
+    ///   - parent: The row it goes inside, or `nil` for the top level.
+    ///   - accountID: The account.
+    ///   - isLabel: Whether the account has labels (Gmail).
+    private func createFolder(named name: String, in parent: FolderParent?, accountID: Int64, isLabel: Bool) async {
+        let parentID: Int64? = parent?.mailboxID
+        do {
+            let created: MailboxInfo = try await withFolderSecret(accountID) { service, secret in
+                try service.createMailboxIn(accountId: accountID, secret: secret, parentId: parentID, name: name)
+            }
+            await sidebar.load()
+            let shown: String = MailboxOrdering.leafName(of: created)
+            undo.present(
+                UndoOffer(
+                    kind: .folderCreated(accountID: accountID, mailboxID: created.id, name: shown, isLabel: isLabel),
+                    label: FolderDeleteText.created(shown, isLabel: isLabel), accountID: accountID))
+        } catch {
+            showFailure(FolderDeleteText.failed(.create, reason: ErrorText.describe(error)))
+        }
+    }
+
+    /// Rename a folder, carrying its open state, its subfolders' and the
+    /// selection of a parent that is not a folder of its own to the new
+    /// path, and offer to take it back. Saved searches are read again: the
+    /// core rewrites those that name it.
+    ///
+    /// - Parameters:
+    ///   - mailboxID: The folder (its id stays).
+    ///   - path: Its path before the rename.
+    ///   - from: Its own name before.
+    ///   - to: Its new own name.
+    ///   - accountID: The account.
+    ///   - isLabel: Whether the account has labels (Gmail).
+    private func renameFolder(
+        _ mailboxID: Int64, path: String, from: String, to: String, accountID: Int64, isLabel: Bool
+    ) async {
+        do {
+            let renamed: MailboxInfo = try await withFolderSecret(accountID) { service, secret in
+                try service.renameMailbox(accountId: accountID, secret: secret, mailboxId: mailboxID, name: to)
+            }
+            let newPath: String = MailboxOrdering.folderTitle(of: renamed.name)
+            followRename(from: path, to: newPath, accountID: accountID, delimiter: renamed.hierarchyDelimiter)
+            await sidebar.load()
+            await savedSearches.load()
+            let shown: String = MailboxOrdering.leafName(of: renamed)
+            undo.present(
+                UndoOffer(
+                    kind: .folderRenamed(accountID: accountID, mailboxID: mailboxID, path: newPath, from: from, to: shown),
+                    label: FolderDeleteText.renamed(shown), accountID: accountID))
+        } catch {
+            showFailure(FolderDeleteText.failed(.rename, reason: ErrorText.describe(error)))
+        }
+    }
+
+    /// Carry what the sidebar remembers by path across a rename: the open
+    /// parents, and a selected parent that is not a folder of its own (a
+    /// selected folder keeps its id and stays selected).
+    ///
+    /// - Parameters:
+    ///   - oldPath: The folder's path before.
+    ///   - newPath: Its path after.
+    ///   - accountID: The account.
+    ///   - delimiter: What joins the paths' parts.
+    private func followRename(from oldPath: String, to newPath: String, accountID: Int64, delimiter: Character) {
+        sidebar.moveExpandedLabels(from: oldPath, to: newPath, account: accountID, delimiter: delimiter)
+        guard case .labelGroup(let account, let path) = sidebar.selection, account == accountID,
+            SidebarFolderPaths.isSelfOrDescendant(path, of: oldPath, delimiter: delimiter)
+        else {
+            return
+        }
+        let moved: String = SidebarFolderPaths.moved(path, from: oldPath, to: newPath, delimiter: delimiter)
+        sidebar.select(.labelGroup(accountID: accountID, path: moved))
+    }
+
+    // MARK: Deleting
+
+    /// "Delete…": an empty folder with no subfolders and no rule filing
+    /// into it goes at once (the toast offers Undo); anything else opens the
+    /// confirmation. Reading what it holds may fail: a notice says why.
+    ///
+    /// - Parameter subject: The folder's row; other rows cannot be deleted.
+    public func deleteFolder(_ subject: FolderMenuSubject) async {
+        guard case .folder(let accountID, let mailboxID) = subject,
+            let section = sidebar.sections.first(where: { $0.id == accountID }),
+            let mailbox = section.folders.first(where: { $0.id == mailboxID })
+        else {
+            return
+        }
+        rowMenu = nil
+        let service: MailService = self.service
+        let summary: FolderDeleteSummary
+        do {
+            summary = try await Background.run { try service.mailboxDeleteSummary(mailboxId: mailboxID) }
+        } catch {
+            showFailure(FolderDeleteText.failed(.delete, reason: ErrorText.describe(error)))
+            return
+        }
+        let request: FolderDeleteRequest = deleteRequest(for: mailbox, in: section, summary: summary)
+        if summary.deletesWithoutAsking {
+            await performFolderDelete(request)
+        } else {
+            folderDelete = request
+        }
+    }
+
+    /// The confirmation's "Delete".
+    public func confirmFolderDelete() async {
+        guard let request = folderDelete else {
+            return
+        }
+        folderDelete = nil
+        await performFolderDelete(request)
+    }
+
+    /// The confirmation's "Cancel", Esc, or a click on the dimmed window: nothing is deleted.
+    public func cancelFolderDelete() {
+        folderDelete = nil
+    }
+
+    /// A key while the confirmation is open: Esc cancels; Return is taken
+    /// and does nothing, so it never deletes; the arrows go on.
+    ///
+    /// - Parameter key: The key.
+    /// - Returns: Whether the key was taken.
+    func handleFolderDeleteKey(_ key: PaletteKey) -> Bool {
+        switch key {
+        case .close:
+            cancelFolderDelete()
+            return true
+        case .run:
+            return true
+        case .up, .down:
+            return false
+        }
+    }
+
+    /// The request for a folder: its path and own name, and how Undo would make it again.
+    ///
+    /// - Parameters:
+    ///   - mailbox: The folder.
+    ///   - section: Its account.
+    ///   - summary: What the delete takes with it.
+    /// - Returns: The request.
+    private func deleteRequest(
+        for mailbox: MailboxInfo, in section: AccountSection, summary: FolderDeleteSummary
+    ) -> FolderDeleteRequest {
+        let delimiter: Character = LabelTree.delimiter(of: section.folders)
+        let path: String = MailboxOrdering.folderTitle(of: mailbox.name)
+        let name: String = MailboxOrdering.leafName(of: mailbox)
+        let parentPath: String? = SidebarFolderPaths.parent(of: path, delimiter: delimiter)
+        let parentID: Int64? = parentPath.flatMap { LabelTree.node(at: $0, in: LabelTree.build(section.folders))?.mailbox?.id }
+        let restore: DeletedFolder = DeletedFolder(
+            accountID: section.id, parentID: parentID, isTopLevel: parentPath == nil, serverName: mailbox.name,
+            path: path, name: name, isLabel: section.account.usesLabels)
+        return FolderDeleteRequest(
+            accountID: section.id, mailboxID: mailbox.id, path: path, name: name, isLabel: section.account.usesLabels,
+            summary: summary, restore: restore)
+    }
+
+    /// Delete a folder with everything under it, leave it if it was shown,
+    /// and say so: with Undo when it held nothing, else without.
+    ///
+    /// - Parameter request: The folder.
+    private func performFolderDelete(_ request: FolderDeleteRequest) async {
+        let gone: Set<Int64> = folderIDs(at: request.path, accountID: request.accountID, fallback: request.mailboxID)
+        do {
+            try await withFolderSecret(request.accountID) { service, secret in
+                try service.deleteMailbox(accountId: request.accountID, secret: secret, mailboxId: request.mailboxID)
+            }
+        } catch {
+            showFailure(FolderDeleteText.failed(.delete, reason: ErrorText.describe(error)))
+            return
+        }
+        await leaveDeletedFolders(gone, path: request.path, accountID: request.accountID)
+        let label: String = FolderDeleteText.deleted(request.name, isLabel: request.isLabel)
+        if request.summary.deletesWithoutAsking {
+            undo.present(UndoOffer(kind: .folderDeleted(request.restore), label: label, accountID: request.accountID))
+        } else {
+            undo.announce(UndoOffer(kind: .done, label: label, accountID: request.accountID))
+        }
+    }
+
+    /// The mailboxes of a folder and of every folder under it.
+    ///
+    /// - Parameters:
+    ///   - path: The folder's path.
+    ///   - accountID: The account.
+    ///   - fallback: The folder's own id, used when the tree does not have it.
+    /// - Returns: The ids.
+    private func folderIDs(at path: String, accountID: Int64, fallback: Int64) -> Set<Int64> {
+        guard let section = sidebar.sections.first(where: { $0.id == accountID }),
+            let node = LabelTree.node(at: path, in: LabelTree.build(section.folders))
+        else {
+            return [fallback]
+        }
+        return Set(LabelTree.mailboxIDs(under: node)).union([fallback])
+    }
+
+    /// After folders were deleted: forget their open state, close the name
+    /// field and the tabs on them, reload the sidebar, and go to the
+    /// account's Inbox when one of them (or a parent row above only them)
+    /// was selected or held the open conversation.
+    ///
+    /// - Parameters:
+    ///   - gone: The deleted mailboxes.
+    ///   - path: The deleted folder's path.
+    ///   - accountID: The account.
+    func leaveDeletedFolders(_ gone: Set<Int64>, path: String, accountID: Int64) async {
+        let delimiter: Character = LabelTree.delimiter(
+            of: sidebar.sections.first(where: { $0.id == accountID })?.folders ?? [])
+        sidebar.forgetExpandedLabels(under: path, account: accountID, delimiter: delimiter)
+        if let renamed = folderEdit.renamedID, gone.contains(renamed) {
+            folderEdit.cancel()
+        }
+        if let parent = folderEdit.newRow?.parent, gone.contains(parent.mailboxID) {
+            folderEdit.cancel()
+        }
+        for tab in conversationTabs where tab.reader.state.row?.mailboxId.map(gone.contains) == true {
+            closeDetached(tab)
+        }
+        await sidebar.load()
+        let selectionGone: Bool
+        switch sidebar.selection {
+        case .mailbox(let id):
+            selectionGone = gone.contains(id)
+        case .labelGroup(let account, let selected):
+            selectionGone =
+                account == accountID && SidebarFolderPaths.isSelfOrDescendant(selected, of: path, delimiter: delimiter)
+        case .smart, .outbox, .none:
+            selectionGone = false
+        }
+        let openGone: Bool = reader.state.row?.mailboxId.map(gone.contains) == true
+        if selectionGone || openGone, let inbox = sidebar.sections.first(where: { $0.id == accountID })?.inbox {
+            await select(.mailbox(id: inbox.id))
+        } else {
+            await refreshAfterChange()
+        }
+    }
+
+    // MARK: Undo
+
+    /// Undo a create: delete the folder again.
+    ///
+    /// - Parameters:
+    ///   - accountID: The account.
+    ///   - mailboxID: The folder that was created.
+    ///   - name: Its own name.
+    ///   - isLabel: Whether the account has labels (Gmail).
+    func undoFolderCreated(accountID: Int64, mailboxID: Int64, name: String, isLabel: Bool) async {
+        let path: String = sidebar.mailbox(id: mailboxID).map { MailboxOrdering.folderTitle(of: $0.name) } ?? name
+        let gone: Set<Int64> = folderIDs(at: path, accountID: accountID, fallback: mailboxID)
+        do {
+            try await withFolderSecret(accountID) { service, secret in
+                try service.deleteMailbox(accountId: accountID, secret: secret, mailboxId: mailboxID)
+            }
+        } catch {
+            showFailure(FolderDeleteText.failed(.delete, reason: ErrorText.describe(error)))
+            return
+        }
+        await leaveDeletedFolders(gone, path: path, accountID: accountID)
+    }
+
+    /// Undo a rename: give the folder its old own name back.
+    ///
+    /// - Parameters:
+    ///   - accountID: The account.
+    ///   - mailboxID: The folder.
+    ///   - path: Its path after the rename.
+    ///   - from: Its own name before the rename.
+    ///   - to: Its own name after it.
+    func undoFolderRenamed(accountID: Int64, mailboxID: Int64, path: String, from: String, to: String) async {
+        do {
+            let renamed: MailboxInfo = try await withFolderSecret(accountID) { service, secret in
+                try service.renameMailbox(accountId: accountID, secret: secret, mailboxId: mailboxID, name: from)
+            }
+            followRename(
+                from: path, to: MailboxOrdering.folderTitle(of: renamed.name), accountID: accountID,
+                delimiter: renamed.hierarchyDelimiter)
+            await sidebar.load()
+            await savedSearches.load()
+        } catch {
+            showFailure(FolderDeleteText.failed(.rename, reason: ErrorText.describe(error)))
+        }
+    }
+
+    /// Undo the delete of an empty folder: make it again in the same place.
+    ///
+    /// - Parameter deleted: The folder.
+    func undoFolderDeleted(_ deleted: DeletedFolder) async {
+        do {
+            if deleted.parentID != nil || deleted.isTopLevel {
+                _ = try await withFolderSecret(deleted.accountID) { service, secret in
+                    try service.createMailboxIn(
+                        accountId: deleted.accountID, secret: secret, parentId: deleted.parentID, name: deleted.name)
+                }
+            } else {
+                _ = try await withFolderSecret(deleted.accountID) { service, secret in
+                    try service.createMailbox(accountId: deleted.accountID, secret: secret, name: deleted.serverName)
+                }
+            }
+            await sidebar.load()
+        } catch {
+            showFailure(FolderDeleteText.failed(.create, reason: ErrorText.describe(error)))
+        }
+    }
+
+    // MARK: Helpers
+
+    /// Run a folder call off the main thread with the account's secret.
+    ///
+    /// - Parameters:
+    ///   - accountID: The account.
+    ///   - work: The call, given the service and the secret.
+    /// - Returns: What the call returned.
+    /// - Throws: The call's error, or `RimuError.Login` "no saved sign-in for <email>" without a secret.
+    private func withFolderSecret<T: Sendable>(
+        _ accountID: Int64, _ work: @escaping @Sendable (MailService, String) throws -> T
+    ) async throws -> T {
+        guard let email = sidebar.accounts.first(where: { $0.id == accountID })?.email else {
+            throw RimuError.NotFound(message: "the account is gone")
+        }
+        let service: MailService = self.service
+        let secrets: SecretStore = self.secrets
+        return try await Background.run {
+            guard let secret = secrets.secret(for: email) else {
+                throw RimuError.Login(message: "no saved sign-in for \(email)")
+            }
+            return try work(service, secret)
+        }
+    }
+}

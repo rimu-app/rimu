@@ -119,6 +119,14 @@ import WebKit
 /// the list closed, open with Clients open, or open with Clients closed;
 /// `virtual` adds "Alarm.com/[Notion]" and selects the "Alarm.com" parent,
 /// which is not a label of its own (its list is empty: the samples hold no mail).
+/// `RIMU_SNAPSHOT_FOLDERS=menu` (or `menu-role`, `menu-header`,
+/// `menu-offline`, `naming`, `renaming`, `confirm`, `confirm-subfolders`,
+/// `confirm-rules`, `toast-created`, `toast-renamed`, `toast-deleted`,
+/// `toast-deleted-mail`, `failed`) shows a state of "35 · Folder management"
+/// over the sample labels above (open, Invoices selected), in memory only:
+/// nothing is created, renamed or deleted; `RIMU_SNAPSHOT_FOLDERS_KIND=label`
+/// (Gmail wording, the default) or `folder` (other accounts; the default for
+/// `menu-role`) picks the wording (see `FolderSnapshotSample`).
 /// `RIMU_SNAPSHOT_QUICK_REPLY=<state>` puts the open conversation's quick
 /// reply into a Figma "Quick reply · states" state after the keys (see
 /// `QuickReplySnapshotSample.State`: `no-recipients`, `save-failed`, `discard`, …).
@@ -395,6 +403,9 @@ public enum DevSnapshot {
                 await model?.perform(.showActivity)
             }
             MessageWindowSnapshotSample.apply(environment: environment, to: topLevelWindows.first)
+            if let model {
+                await FolderSnapshotSample.apply(environment: environment, to: model)
+            }
             await RowMenuSnapshotSample.apply(environment: environment, to: topLevelWindows.first)
             // `RIMU_SNAPSHOT_SETTLE` shortens the last wait, for example to catch
             // the undo bar before its 5 s window closes.
@@ -460,7 +471,7 @@ public enum DevSnapshot {
     /// - Parameters:
     ///   - state: "collapsed", "open" or "parent-collapsed".
     ///   - model: The window model.
-    private static func showSampleLabels(_ state: String, in model: AppModel) async {
+    static func showSampleLabels(_ state: String, in model: AppModel) async {
         let accounts: [AccountInfo] = model.sidebar.accounts
         guard let account = accounts.dropFirst().first ?? accounts.first else {
             return

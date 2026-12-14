@@ -42,6 +42,10 @@ pub enum CoreError {
     /// cancelled event, or one whose card is read-only.
     #[error("this invitation cannot be answered")]
     InviteNotAnswerable,
+    /// A folder cannot be created, renamed or deleted as asked; nothing was
+    /// sent to the server (or the server refused it for this reason).
+    #[error(transparent)]
+    Folder(#[from] crate::mailbox_admin::FolderRefusal),
 }
 
 /// Result alias used across the core.

@@ -6,6 +6,7 @@
 
 mod account_work;
 mod error;
+mod folders;
 mod invite;
 mod logos;
 mod oauth_sources;
@@ -37,7 +38,8 @@ use rimu_sync::{
 };
 use tokio::sync::Notify;
 
-pub use error::RimuError;
+pub use error::{MailboxNameProblem, RimuError};
+pub use folders::{MailboxDeleteSummary, RenamedMailbox};
 pub use invite::{InviteAnswer, InviteCard, InviteReply, InviteState, InviteTime, StoredInviteAnswer};
 pub use logos::{sender_logo_domain, SenderLogo, SenderLogoSource, SenderLogoState};
 pub use rules::{

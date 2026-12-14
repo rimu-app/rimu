@@ -561,6 +561,49 @@ public protocol MailService: AnyObject, Sendable, RulesService, SavedSearchServi
     /// - Throws: `RimuError` when the server refuses the name or cannot be reached.
     func createMailbox(accountId: Int64, secret: String, name: String) throws -> Int64
 
+    /// Create a folder (a label on Gmail) inside another one, or at the top
+    /// level, on the account's server; blocks on the network. The core
+    /// builds the full name with the server's hierarchy delimiter.
+    ///
+    /// - Parameters:
+    ///   - accountId: The account.
+    ///   - secret: Its password or refresh token.
+    ///   - parentId: The mailbox to create it in, or `nil` for the top level.
+    ///   - name: The new folder's own name (the leaf), as typed.
+    /// - Returns: The new mailbox, usable at once.
+    /// - Throws: `RimuError` when the server refuses the name or cannot be reached.
+    func createMailboxIn(accountId: Int64, secret: String, parentId: Int64?, name: String) throws -> MailboxInfo
+
+    /// Rename a folder or label on the account's server, keeping its parent;
+    /// its subfolders move with it and its id stays. The core also rewrites
+    /// saved searches that name it (`in:Old`). Blocks on the network.
+    ///
+    /// - Parameters:
+    ///   - accountId: The account.
+    ///   - secret: Its password or refresh token.
+    ///   - mailboxId: The folder.
+    ///   - name: Its new own name (the leaf).
+    /// - Returns: The renamed mailbox.
+    /// - Throws: `RimuError` when the server refuses or cannot be reached.
+    func renameMailbox(accountId: Int64, secret: String, mailboxId: Int64, name: String) throws -> MailboxInfo
+
+    /// Delete a folder or label and every folder under it on the account's
+    /// server, and locally. Blocks on the network.
+    ///
+    /// - Parameters:
+    ///   - accountId: The account.
+    ///   - secret: Its password or refresh token.
+    ///   - mailboxId: The folder.
+    /// - Throws: `RimuError` when the server refuses or cannot be reached.
+    func deleteMailbox(accountId: Int64, secret: String, mailboxId: Int64) throws
+
+    /// What deleting a folder would take with it, read from the local store.
+    ///
+    /// - Parameter mailboxId: The folder.
+    /// - Returns: Its conversations, the names of the folders under it and the rules that file mail into it.
+    /// - Throws: `RimuError` when the store fails or the folder is unknown.
+    func mailboxDeleteSummary(mailboxId: Int64) throws -> FolderDeleteSummary
+
     /// Move a conversation as seen in a mailbox to Trash.
     ///
     /// - Parameters:

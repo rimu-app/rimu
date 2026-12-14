@@ -652,7 +652,9 @@ public enum OnboardingError: Equatable, Sendable {
             return .microsoftUnavailable
         case (.Network(let message), _):
             return .network(message)
-        case (.NotFound(let message), _), (.Invalid(let message), .password), (.Storage(let message), _):
+        case (.NotFound(let message), _), (.Invalid(let message), .password), (.Storage(let message), _),
+            (.MailboxProtected(let message), _), (.MailboxBusy(let message), _),
+            (.MailboxNameInvalid(_, let message), _), (.MailboxExists(let message), _):
             return .other(message)
         }
     }

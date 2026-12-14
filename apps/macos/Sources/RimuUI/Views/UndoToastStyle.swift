@@ -42,7 +42,8 @@ struct UndoToastStyle: Equatable {
     init(offer: UndoOffer) {
         switch offer.kind {
         case .remoteSender, .senderBlock, .senderAddress, .draftDiscarded, .themeRemoved, .ruleRemoved,
-            .savedSearchRemoved, .unsubscribeEmail, .inviteAnswer, .snooze, .unsnooze, .scheduledSend, .done:
+            .savedSearchRemoved, .unsubscribeEmail, .inviteAnswer, .snooze, .unsnooze, .scheduledSend, .done,
+            .folderCreated, .folderRenamed, .folderDeleted:
             icon = .check
             iconColor = Palette.success
         case .send:
@@ -65,7 +66,7 @@ struct UndoToastStyle: Equatable {
             return false
         case .move, .flag, .send, .remoteSender, .senderBlock, .senderAddress, .outgoingCancelled, .draftDiscarded,
             .themeRemoved, .ruleRemoved, .savedSearchRemoved, .unsubscribeEmail, .inviteAnswer, .snooze, .unsnooze,
-            .scheduledSend:
+            .scheduledSend, .folderCreated, .folderRenamed, .folderDeleted:
             return true
         }
     }
@@ -82,7 +83,7 @@ struct UndoToastStyle: Equatable {
         case .senderBlock(_, _, let inSettings):
             return inSettings
         case .move, .flag, .send, .outgoingCancelled, .draftDiscarded, .savedSearchRemoved, .unsubscribeEmail, .inviteAnswer,
-            .snooze, .unsnooze, .scheduledSend, .done:
+            .snooze, .unsnooze, .scheduledSend, .done, .folderCreated, .folderRenamed, .folderDeleted:
             return false
         }
     }

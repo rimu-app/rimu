@@ -8,6 +8,7 @@ use rusqlite::{Connection, OpenFlags, Transaction};
 use crate::blobs::BlobStore;
 use crate::error::{Result, StoreError};
 use crate::fence::Removals;
+use crate::mailbox_admin::MailboxAdmin;
 use crate::schema;
 
 /// File name of the SQLite database inside the store directory.
@@ -43,6 +44,9 @@ pub struct Store {
     /// Accounts and mailboxes deleted since the store was opened, for the
     /// fences of sync passes (see `fence.rs`).
     pub(crate) removals: Mutex<Removals>,
+    /// Folder changes the user is making on a server, per account, for the
+    /// listing guard of sync passes (see `mailbox_admin.rs`).
+    pub(crate) mailbox_admin: Mutex<MailboxAdmin>,
 }
 
 impl Store {
@@ -69,6 +73,7 @@ impl Store {
             readers: Mutex::new(Vec::new()),
             blobs: BlobStore::open(&dir.join(BLOBS_DIR))?,
             removals: Mutex::new(Removals::default()),
+            mailbox_admin: Mutex::new(MailboxAdmin::default()),
         })
     }
 

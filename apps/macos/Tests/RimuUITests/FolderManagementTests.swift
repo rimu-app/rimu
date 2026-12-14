@@ -1,0 +1,358 @@
+import CoreGraphics
+import Foundation
+import RimuCore
+import XCTest
+
+@testable import RimuUI
+
+/// Folder and label management through the app model (Figma "35 · Folder
+/// management"): the sidebar menus, naming and renaming in place, deleting
+/// at once or after the confirmation, the toasts and their undo, failures,
+/// the remembered open state and the selection after a delete.
+@MainActor
+final class FolderManagementTests: XCTestCase {
+    /// A Gmail account 1 (inbox 10 with conversations 1 and 2, All Mail 11,
+    /// labels 12 "Clients", 13 "Clients/Acme", 14 "Receipts" with
+    /// conversation 3) and an IMAP account 2 (inbox 20, Sent 22, folder 21
+    /// "Projects", folder 23 "Projects/Old").
+    ///
+    /// - Returns: The fake and the model, showing Gmail's inbox.
+    private func makeApp() async -> (FakeMailService, AppModel) {
+        let service: FakeMailService = FakeMailService()
+        service.addAccount(id: 1, email: "me@gmail.com", displayName: "Work", usesLabels: true)
+        service.addAccount(id: 2, email: "p@home.example", displayName: "Personal")
+        service.addMailbox(id: 10, accountID: 1, name: "INBOX", kind: .inbox)
+        service.addMailbox(id: 11, accountID: 1, name: "[Gmail]/All Mail", kind: .all)
+        service.addMailbox(id: 12, accountID: 1, name: "Clients", kind: .folder)
+        service.addMailbox(id: 13, accountID: 1, name: "Clients/Acme", kind: .folder)
+        service.addMailbox(id: 14, accountID: 1, name: "Receipts", kind: .folder)
+        service.addMailbox(id: 20, accountID: 2, name: "INBOX", kind: .inbox)
+        service.addMailbox(id: 21, accountID: 2, name: "Projects", kind: .folder)
+        service.addMailbox(id: 22, accountID: 2, name: "Sent", kind: .sent)
+        service.addMailbox(id: 23, accountID: 2, name: "Projects/Old", kind: .folder)
+        service.addMessages([1, 2], to: 10)
+        service.addMessages([3], to: 14)
+        let model: AppModel = AppModel(
+            service: service,
+            secrets: SecretStore(dataDirectory: FileManager.default.temporaryDirectory, keychain: { _, _ in "pw" }),
+            searchDebounce: .zero,
+            undo: UndoModel(window: .seconds(60))
+        )
+        await model.loadInitialState()
+        await model.selectMailbox(10)
+        return (service, model)
+    }
+
+    /// The titles of the open menu's lines.
+    ///
+    /// - Parameter model: The app model.
+    /// - Returns: The titles, `[]` without a menu.
+    private func menuTitles(_ model: AppModel) -> [String] {
+        (model.rowMenu?.entries ?? []).compactMap { entry in
+            if case .item(let item, _) = entry {
+                return item.title
+            }
+            return nil
+        }
+    }
+
+    // MARK: Menus
+
+    /// Each row kind opens its menu at the click and rings the row; Gmail's
+    /// own mailboxes and unknown rows have none.
+    func testMenusPerRow() async {
+        let (_, model) = await makeApp()
+        model.openFolderMenu(.folder(accountID: 1, mailboxID: 14), at: CGPoint(x: 86, y: 690))
+        XCTAssertEqual(menuTitles(model), ["New Label Inside…", "Rename", "Delete…"])
+        XCTAssertEqual(model.rowMenuRing, .folder(.folder(accountID: 1, mailboxID: 14)))
+        XCTAssertEqual(model.rowMenu?.point, CGPoint(x: 86, y: 690))
+        XCTAssertTrue(model.suspendsWindowShortcuts)
+
+        model.openFolderMenu(.folder(accountID: 2, mailboxID: 21), at: .zero)
+        XCTAssertEqual(menuTitles(model), ["New Folder Inside…", "Rename", "Delete…"])
+        model.openFolderMenu(.role(accountID: 2, mailboxID: 22), at: .zero)
+        XCTAssertEqual(menuTitles(model), ["New Folder Inside…"])
+        model.openFolderMenu(.folderList(accountID: 1), at: .zero)
+        XCTAssertEqual(menuTitles(model), ["New Label…"])
+        model.openFolderMenu(.account(2), at: .zero)
+        XCTAssertEqual(menuTitles(model), ["New Folder…"])
+
+        model.openFolderMenu(.role(accountID: 1, mailboxID: 10), at: .zero)
+        XCTAssertNil(model.rowMenu, "Gmail's Inbox has no menu")
+        model.openFolderMenu(.folder(accountID: 1, mailboxID: 10), at: .zero)
+        XCTAssertNil(model.rowMenu, "the Inbox is not an ordinary label")
+        model.openRowMenu(.folder(.account(1)), at: .zero)
+        XCTAssertEqual(menuTitles(model), ["New Label…"], "openRowMenu hands sidebar rows on")
+    }
+
+    /// Every line is disabled while the account's live connection is down,
+    /// and a disabled line does nothing.
+    func testMenusAreDisabledOffline() async {
+        let (service, model) = await makeApp()
+        model.push.record(.pushDisconnected(accountId: 2, error: "timed out", retryIn: 40))
+        XCTAssertFalse(model.canManageFolders(accountID: 2))
+        XCTAssertTrue(model.canManageFolders(accountID: 1))
+        model.openFolderMenu(.folder(accountID: 2, mailboxID: 21), at: .zero)
+        XCTAssertEqual(
+            model.rowMenu?.entries,
+            [.item(.newFolderInside, enabled: false), .item(.renameFolder, enabled: false), .item(.deleteFolder, enabled: false)])
+        await model.chooseRowMenu(.deleteFolder)
+        XCTAssertNotNil(model.rowMenu, "a disabled line does not close the menu")
+        XCTAssertEqual(service.folderCalls, [])
+        XCTAssertEqual(model.rowAccessibilityActions(for: .folder(.folder(accountID: 2, mailboxID: 21))), [])
+    }
+
+    /// The accessibility actions mirror the menu's enabled lines and act on the row.
+    func testAccessibilityActions() async {
+        let (_, model) = await makeApp()
+        let row: RowMenuSubject = .folder(.folder(accountID: 1, mailboxID: 14))
+        XCTAssertEqual(model.rowAccessibilityActions(for: row), [.newLabelInside, .renameFolder, .deleteFolder])
+        XCTAssertEqual(model.rowAccessibilityActions(for: .folder(.role(accountID: 1, mailboxID: 10))), [])
+        XCTAssertEqual(model.rowAccessibilityActions(for: .folder(.folderList(accountID: 2))), [.newFolder])
+        await model.performRowAccessibilityAction(.renameFolder, on: row, at: .zero)
+        XCTAssertNil(model.rowMenu)
+        XCTAssertEqual(model.folderEdit.renamedID, 14)
+    }
+
+    // MARK: Creating
+
+    /// "New Label Inside…": the field opens under the parent, which opens
+    /// with the account and its list; Return creates it inside, with Undo.
+    func testCreatingInsideALabel() async throws {
+        let (service, model) = await makeApp()
+        model.openFolderMenu(.folder(accountID: 1, mailboxID: 12), at: .zero)
+        await model.chooseRowMenu(.newLabelInside)
+        XCTAssertNil(model.rowMenu)
+        XCTAssertEqual(model.folderEdit.text, "New Label")
+        XCTAssertTrue(model.sidebar.isExpanded(1))
+        XCTAssertTrue(model.sidebar.isFolderListExpanded(1))
+        XCTAssertTrue(model.sidebar.isLabelExpanded("Clients", account: 1))
+        XCTAssertTrue(model.suspendsWindowShortcuts, "the field owns Return and Esc")
+
+        await model.commitFolderEdit()
+        XCTAssertEqual(service.folderCalls, ["create 12 New Label"])
+        XCTAssertNil(model.folderEdit.edit)
+        let created: MailboxInfo = try XCTUnwrap(model.sidebar.sections[0].folders.first { $0.name == "Clients/New Label" })
+        XCTAssertEqual(model.undo.offer?.label, "Label “New Label” created")
+        XCTAssertTrue(UndoToastStyle.offersUndo(try XCTUnwrap(model.undo.offer)))
+
+        await model.undoFromBar()
+        XCTAssertEqual(service.folderCalls.last, "delete \(created.id)")
+        XCTAssertFalse(model.sidebar.sections[0].folders.contains { $0.id == created.id })
+    }
+
+    /// "New Folder…" on the account row creates at the top; inside a role
+    /// folder it goes inside that mailbox.
+    func testCreatingAtTheTopAndInsideAMailbox() async {
+        let (service, model) = await makeApp()
+        model.openFolderMenu(.account(2), at: .zero)
+        await model.chooseRowMenu(.newFolder)
+        XCTAssertNil(model.folderEdit.newRow?.parent)
+        model.folderEdit.text = "Taxes"
+        await model.commitFolderEdit()
+        XCTAssertEqual(model.undo.offer?.label, "Folder “Taxes” created")
+
+        model.openFolderMenu(.role(accountID: 2, mailboxID: 20), at: .zero)
+        await model.chooseRowMenu(.newFolderInside)
+        XCTAssertEqual(model.folderEdit.newRow?.parent, .role(mailboxID: 20))
+        model.folderEdit.text = "Later"
+        await model.commitFolderEdit()
+        XCTAssertEqual(service.folderCalls, ["create top Taxes", "create 20 Later"])
+    }
+
+    /// Esc and an empty name create nothing.
+    func testCancellingCreatesNothing() async {
+        let (service, model) = await makeApp()
+        model.beginNewFolder(in: .folderList(accountID: 1))
+        model.cancelFolderEdit()
+        XCTAssertNil(model.folderEdit.edit)
+        model.beginNewFolder(in: .folderList(accountID: 1))
+        model.folderEdit.text = " "
+        await model.commitFolderEdit()
+        XCTAssertEqual(service.folderCalls, [])
+        XCTAssertNil(model.undo.offer)
+        XCTAssertFalse(model.suspendsWindowShortcuts)
+    }
+
+    /// A refusal leaves the list as it was and says why.
+    func testCreateFailure() async {
+        let (service, model) = await makeApp()
+        service.folderError = RimuError.Invalid(message: "the name is taken")
+        let before: [MailboxInfo] = model.sidebar.sections[0].folders
+        model.beginNewFolder(in: .folderList(accountID: 1))
+        await model.commitFolderEdit()
+        XCTAssertEqual(model.errorToast?.message, "Create failed: the name is taken")
+        XCTAssertNil(model.errorToast?.action, "nothing to retry")
+        XCTAssertEqual(model.sidebar.sections[0].folders, before)
+        XCTAssertNil(model.undo.offer)
+        XCTAssertNil(model.folderEdit.edit)
+    }
+
+    // MARK: Renaming
+
+    /// Rename keeps the id and the selection, moves the open state of the
+    /// label and its sublabels, reads saved searches again, and Undo renames back.
+    func testRenaming() async throws {
+        let (service, model) = await makeApp()
+        model.sidebar.reveal(labelPath: "Clients/Acme", account: 1, delimiter: "/")
+        await model.selectMailbox(12)
+        model.openFolderMenu(.folder(accountID: 1, mailboxID: 12), at: .zero)
+        await model.chooseRowMenu(.renameFolder)
+        XCTAssertEqual(model.folderEdit.text, "Clients")
+        model.folderEdit.text = "Customers"
+        // Stored behind the model's back, as the core rewrites `in:Clients`.
+        _ = try service.saveSearch(name: "Clients", query: "in:Customers", sort: .relevance)
+        XCTAssertTrue(model.savedSearches.items.isEmpty)
+        await model.commitFolderEdit()
+        XCTAssertEqual(service.folderCalls, ["rename 12 Customers"])
+        XCTAssertEqual(model.sidebar.mailbox(id: 12)?.name, "Customers")
+        XCTAssertEqual(model.sidebar.mailbox(id: 13)?.name, "Customers/Acme")
+        XCTAssertEqual(model.sidebar.selection, .mailbox(id: 12))
+        XCTAssertTrue(model.sidebar.isLabelExpanded("Customers", account: 1))
+        XCTAssertTrue(model.sidebar.isLabelExpanded("Customers/Acme", account: 1))
+        XCTAssertFalse(model.sidebar.isLabelExpanded("Clients", account: 1))
+        XCTAssertEqual(model.undo.offer?.label, "Renamed to “Customers”")
+        XCTAssertEqual(model.savedSearches.items.map(\.query), ["in:Customers"], "saved searches are read again")
+
+        await model.undoFromBar()
+        XCTAssertEqual(service.folderCalls.last, "rename 12 Clients")
+        XCTAssertEqual(model.sidebar.mailbox(id: 13)?.name, "Clients/Acme")
+        XCTAssertTrue(model.sidebar.isLabelExpanded("Clients", account: 1))
+        XCTAssertFalse(model.sidebar.isLabelExpanded("Customers", account: 1))
+    }
+
+    /// An unchanged name does nothing; a refusal keeps the old name and says why.
+    func testRenameUnchangedAndFailure() async {
+        let (service, model) = await makeApp()
+        model.beginRenameFolder(.folder(accountID: 1, mailboxID: 14))
+        await model.commitFolderEdit()
+        XCTAssertEqual(service.folderCalls, [])
+
+        service.folderError = RimuError.Invalid(message: "a folder with this name exists")
+        model.beginRenameFolder(.folder(accountID: 1, mailboxID: 14))
+        model.folderEdit.text = "Clients"
+        await model.commitFolderEdit()
+        XCTAssertEqual(model.errorToast?.message, "Rename failed: a folder with this name exists")
+        XCTAssertEqual(model.sidebar.mailbox(id: 14)?.name, "Receipts")
+        XCTAssertNil(model.folderEdit.edit)
+    }
+
+    /// Only an ordinary folder can be renamed.
+    func testRoleFoldersCannotBeRenamed() async {
+        let (_, model) = await makeApp()
+        model.beginRenameFolder(.role(accountID: 2, mailboxID: 20))
+        XCTAssertNil(model.folderEdit.edit)
+        await model.deleteFolder(.role(accountID: 2, mailboxID: 20))
+        XCTAssertNil(model.folderDelete)
+    }
+
+    // MARK: Deleting
+
+    /// An empty label goes at once with Undo, which makes it again in its place.
+    func testDeletingAnEmptyLabel() async throws {
+        let (service, model) = await makeApp()
+        model.openFolderMenu(.folder(accountID: 1, mailboxID: 13), at: .zero)
+        await model.chooseRowMenu(.deleteFolder)
+        XCTAssertNil(model.folderDelete, "no confirmation")
+        XCTAssertEqual(service.folderCalls, ["delete 13"])
+        XCTAssertEqual(model.undo.offer?.label, "Label “Acme” deleted")
+        XCTAssertTrue(UndoToastStyle.offersUndo(try XCTUnwrap(model.undo.offer)))
+        await model.undoFromBar()
+        XCTAssertEqual(service.folderCalls.last, "create 12 Acme")
+        XCTAssertTrue(model.sidebar.sections[0].folders.contains { $0.name == "Clients/Acme" })
+    }
+
+    /// A label with mail asks first; Cancel and Esc keep it, Return never
+    /// deletes, Delete does, and the toast has no Undo.
+    func testDeletingALabelWithMailAsksFirst() async throws {
+        let (service, model) = await makeApp()
+        await model.deleteFolder(.folder(accountID: 1, mailboxID: 14))
+        let request: FolderDeleteRequest = try XCTUnwrap(model.folderDelete)
+        XCTAssertEqual(request.title, "Delete the label “Receipts”?")
+        XCTAssertEqual(request.body, "Its 1 conversation loses this label and stays in All Mail.")
+        XCTAssertTrue(model.suspendsWindowShortcuts)
+
+        XCTAssertTrue(model.handleFolderDeleteKey(.run), "Return is taken…")
+        XCTAssertNotNil(model.folderDelete, "…and deletes nothing")
+        XCTAssertFalse(model.handleFolderDeleteKey(.down))
+        XCTAssertTrue(model.handleFolderDeleteKey(.close))
+        XCTAssertNil(model.folderDelete, "Esc cancels")
+        XCTAssertEqual(service.folderCalls, [])
+
+        await model.deleteFolder(.folder(accountID: 1, mailboxID: 14))
+        model.cancelFolderDelete()
+        XCTAssertEqual(service.folderCalls, [])
+
+        await model.deleteFolder(.folder(accountID: 1, mailboxID: 14))
+        await model.confirmFolderDelete()
+        XCTAssertNil(model.folderDelete)
+        XCTAssertEqual(service.folderCalls, ["delete 14"])
+        let offer: UndoOffer = try XCTUnwrap(model.undo.offer)
+        XCTAssertEqual(offer.label, "Label “Receipts” deleted")
+        XCTAssertFalse(UndoToastStyle.offersUndo(offer))
+        XCTAssertNil(model.undo.newest, "not in the undo history")
+    }
+
+    /// A folder with a subfolder and rules names them in the confirmation.
+    func testConfirmationWithSubfoldersAndRules() async throws {
+        let (service, model) = await makeApp()
+        service.deleteSummaries[21] = FolderDeleteSummary(conversations: 342, subfolders: ["Old"], rules: 2)
+        await model.deleteFolder(.folder(accountID: 2, mailboxID: 21))
+        let request: FolderDeleteRequest = try XCTUnwrap(model.folderDelete)
+        XCTAssertEqual(request.title, "Delete the folder “Projects”?")
+        XCTAssertEqual(
+            request.body,
+            "Its subfolder “Old” and 342 conversations are deleted from the server. This can’t be undone.\n\n"
+                + "2 rules move mail to this folder. They stop working until you pick another folder.")
+    }
+
+    /// Deleting the selected folder's parent goes to the account's Inbox,
+    /// drops the remembered open state and closes tabs on it.
+    func testDeletingTheSelectedFolderGoesToTheInbox() async throws {
+        let (service, model) = await makeApp()
+        model.sidebar.reveal(labelPath: "Projects/Old", account: 2, delimiter: "/")
+        model.sidebar.reveal(labelPath: "Projects", account: 2, delimiter: "/")
+        await model.selectMailbox(23)
+        await model.deleteFolder(.folder(accountID: 2, mailboxID: 21))
+        XCTAssertNotNil(model.folderDelete, "it has a subfolder")
+        await model.confirmFolderDelete()
+        XCTAssertEqual(service.folderCalls, ["delete 21"])
+        XCTAssertEqual(model.sidebar.selection, .mailbox(id: 20))
+        XCTAssertFalse(model.sidebar.isLabelExpanded("Projects", account: 2))
+        XCTAssertNil(model.sidebar.mailbox(id: 23))
+    }
+
+    /// A selected parent that is not a label of its own goes too when the label under it is deleted from above.
+    func testDeletingUnderASelectedGroup() async {
+        let (_, model) = await makeApp()
+        await model.select(.labelGroup(accountID: 2, path: "Projects"))
+        await model.deleteFolder(.folder(accountID: 2, mailboxID: 21))
+        await model.confirmFolderDelete()
+        XCTAssertEqual(model.sidebar.selection, .mailbox(id: 20))
+    }
+
+    /// A refusal leaves the folder and says why.
+    func testDeleteFailure() async {
+        let (service, model) = await makeApp()
+        service.folderError = RimuError.Network(message: "the server refused")
+        await model.deleteFolder(.folder(accountID: 1, mailboxID: 13))
+        XCTAssertEqual(model.errorToast?.message, "Delete failed: the server refused")
+        XCTAssertNotNil(model.sidebar.mailbox(id: 13))
+        XCTAssertNil(model.undo.offer)
+    }
+
+    // MARK: Remembered state
+
+    /// Moving and forgetting the open parents by path.
+    func testExpandedStateMoves() async {
+        let (_, model) = await makeApp()
+        model.sidebar.reveal(labelPath: "Clients/Acme/Q1", account: 1, delimiter: "/")
+        XCTAssertEqual(model.sidebar.expandedLabels[1], ["Clients", "Clients/Acme", "Clients/Acme/Q1"])
+        model.sidebar.moveExpandedLabels(from: "Clients/Acme", to: "Clients/Acme Co", account: 1, delimiter: "/")
+        XCTAssertEqual(model.sidebar.expandedLabels[1], ["Clients", "Clients/Acme Co", "Clients/Acme Co/Q1"])
+        model.sidebar.forgetExpandedLabels(under: "Clients/Acme Co", account: 1, delimiter: "/")
+        XCTAssertEqual(model.sidebar.expandedLabels[1], ["Clients"])
+        model.sidebar.forgetExpandedLabels(under: "Clients", account: 1, delimiter: "/")
+        XCTAssertNil(model.sidebar.expandedLabels[1])
+    }
+}

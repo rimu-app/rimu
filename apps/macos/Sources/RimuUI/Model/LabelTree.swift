@@ -73,18 +73,33 @@ public struct LabelRow: Equatable, Identifiable, Sendable {
 
 /// Builds the label tree of an account and flattens it into visible rows.
 ///
-/// `MailboxInfo` carries no hierarchy delimiter, so names are split on "/".
+/// Names are split on the server's hierarchy delimiter
+/// (`MailboxInfo.hierarchyDelimiter`, "/" when the server reports none),
+/// and paths are joined with it, so a path is the folder's name as the
+/// server writes it, without Gmail's "[Gmail]/" prefix.
 public enum LabelTree {
-    /// The hierarchy delimiter (the bridge does not report the server's).
-    static let delimiter: Character = "/"
+    /// The delimiter used when an account reports none.
+    static let defaultDelimiter: Character = "/"
+
+    /// The hierarchy delimiter of an account's folders: the first folder's.
+    ///
+    /// - Parameter mailboxes: The account's folders or labels.
+    /// - Returns: The delimiter; "/" for an account without folders.
+    public static func delimiter(of mailboxes: [MailboxInfo]) -> Character {
+        mailboxes.first?.hierarchyDelimiter ?? defaultDelimiter
+    }
 
     /// Build the tree from an account's ordinary folders or labels. Each name
-    /// (with "[Gmail]/" removed) is split on "/"; a missing parent becomes a
-    /// node without a mailbox. Siblings are sorted by title, case-insensitively.
+    /// (with "[Gmail]/" removed) is split on the delimiter; a missing parent
+    /// becomes a node without a mailbox. Siblings are sorted by title,
+    /// case-insensitively.
     ///
-    /// - Parameter mailboxes: The folders or labels.
+    /// - Parameters:
+    ///   - mailboxes: The folders or labels.
+    ///   - delimiter: The hierarchy delimiter; `nil` takes the folders' own (`delimiter(of:)`).
     /// - Returns: The top-level nodes.
-    public static func build(_ mailboxes: [MailboxInfo]) -> [LabelNode] {
+    public static func build(_ mailboxes: [MailboxInfo], delimiter: Character? = nil) -> [LabelNode] {
+        let delimiter: Character = delimiter ?? self.delimiter(of: mailboxes)
         let root: Builder = Builder()
         for mailbox in mailboxes {
             let parts: [String] = MailboxOrdering.folderTitle(of: mailbox.name)
@@ -98,7 +113,7 @@ public enum LabelTree {
             }
             node.mailbox = mailbox
         }
-        return root.nodes(prefix: nil, depth: 0)
+        return root.nodes(prefix: nil, depth: 0, delimiter: delimiter)
     }
 
     /// The rows to draw: every top-level node, and the children of each
@@ -140,7 +155,8 @@ public enum LabelTree {
             if node.path == path {
                 return node
             }
-            if path.hasPrefix(node.path + String(delimiter)), let found = self.node(at: path, in: node.children) {
+            // A deeper path starts with its ancestors' paths; the children say whether it is under this one.
+            if path.count > node.path.count, path.hasPrefix(node.path), let found = self.node(at: path, in: node.children) {
                 return found
             }
         }
@@ -180,16 +196,17 @@ public enum LabelTree {
         /// - Parameters:
         ///   - prefix: The path of this node (`nil` at the root).
         ///   - depth: The depth of the children.
+        ///   - delimiter: What joins a path's parts.
         /// - Returns: The nodes.
-        func nodes(prefix: String?, depth: Int) -> [LabelNode] {
+        func nodes(prefix: String?, depth: Int, delimiter: Character) -> [LabelNode] {
             children.keys.sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }.compactMap { part in
                 guard let child = children[part] else {
                     return nil
                 }
-                let path: String = prefix.map { "\($0)\(LabelTree.delimiter)\(part)" } ?? part
+                let path: String = prefix.map { "\($0)\(delimiter)\(part)" } ?? part
                 return LabelNode(
                     path: path, title: part, mailbox: child.mailbox, depth: depth,
-                    children: child.nodes(prefix: path, depth: depth + 1))
+                    children: child.nodes(prefix: path, depth: depth + 1, delimiter: delimiter))
             }
         }
     }

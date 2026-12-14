@@ -27,6 +27,12 @@ final class FakeMailService: MailService, @unchecked Sendable {
     private(set) var createdMailboxes: [String] = []
     /// When set, `createMailbox` throws it (the server refused the name).
     var createMailboxError: RimuError?
+    /// When set, `createMailboxIn`, `renameMailbox` and `deleteMailbox` throw it (the server refused).
+    var folderError: RimuError?
+    /// What `mailboxDeleteSummary` reports, by mailbox; else it counts the fake's own content.
+    var deleteSummaries: [Int64: FolderDeleteSummary] = [:]
+    /// The folder calls, in order: "create <parent id or top> <name>", "rename <id> <name>", "delete <id>".
+    private(set) var folderCalls: [String] = []
     /// Undo closures by action id.
     private var undoActions: [Int64: () -> Void] = [:]
     /// The next action id.
@@ -2162,6 +2168,95 @@ final class FakeMailService: MailService, @unchecked Sendable {
             contents[id] = []
             createdMailboxes.append(name)
             return id
+        }
+    }
+
+    /// See `MailService.createMailboxIn(accountId:secret:parentId:name:)`:
+    /// adds a folder named under its parent with "/", or throws `folderError`.
+    ///
+    /// - Returns: The new mailbox.
+    func createMailboxIn(accountId: Int64, secret: String, parentId: Int64?, name: String) throws -> MailboxInfo {
+        try recordThrowing("createMailboxIn") {
+            folderCalls.append("create \(parentId.map(String.init) ?? "top") \(name)")
+            if let folderError {
+                throw folderError
+            }
+            let parentName: String? = parentId.flatMap { id in mailboxList.values.joined().first { $0.id == id }?.name }
+            let full: String = parentName.map { "\($0)/\(name)" } ?? name
+            let id: Int64 = (mailboxList.values.joined().map(\.id).max() ?? 0) + 1
+            let created: MailboxInfo = MailboxInfo(id: id, accountId: accountId, name: full, kind: .folder, total: 0, unread: 0)
+            mailboxList[accountId, default: []].append(created)
+            contents[id] = []
+            return created
+        }
+    }
+
+    /// See `MailService.renameMailbox(accountId:secret:mailboxId:name:)`:
+    /// renames the folder and moves the folders under it, or throws `folderError`.
+    ///
+    /// - Returns: The renamed mailbox.
+    func renameMailbox(accountId: Int64, secret: String, mailboxId: Int64, name: String) throws -> MailboxInfo {
+        try recordThrowing("renameMailbox") {
+            folderCalls.append("rename \(mailboxId) \(name)")
+            if let folderError {
+                throw folderError
+            }
+            guard let old = mailboxList[accountId]?.first(where: { $0.id == mailboxId }) else {
+                throw RimuError.NotFound(message: "no such folder")
+            }
+            let parent: String? = old.name.lastIndex(of: "/").map { String(old.name[..<$0]) }
+            let renamed: String = parent.map { "\($0)/\(name)" } ?? name
+            mailboxList[accountId] = mailboxList[accountId]?.map { mailbox in
+                var mailbox: MailboxInfo = mailbox
+                if mailbox.name == old.name {
+                    mailbox.name = renamed
+                } else if mailbox.name.hasPrefix(old.name + "/") {
+                    mailbox.name = renamed + mailbox.name.dropFirst(old.name.count)
+                }
+                return mailbox
+            }
+            return mailboxList[accountId]?.first { $0.id == mailboxId } ?? old
+        }
+    }
+
+    /// See `MailService.deleteMailbox(accountId:secret:mailboxId:)`: removes
+    /// the folder and the folders under it, or throws `folderError`.
+    func deleteMailbox(accountId: Int64, secret: String, mailboxId: Int64) throws {
+        try recordThrowing("deleteMailbox") {
+            folderCalls.append("delete \(mailboxId)")
+            if let folderError {
+                throw folderError
+            }
+            guard let old = mailboxList[accountId]?.first(where: { $0.id == mailboxId }) else {
+                throw RimuError.NotFound(message: "no such folder")
+            }
+            let gone: [MailboxInfo] = mailboxList[accountId]?.filter {
+                $0.name == old.name || $0.name.hasPrefix(old.name + "/")
+            } ?? []
+            mailboxList[accountId]?.removeAll { mailbox in gone.contains { $0.id == mailbox.id } }
+            for mailbox in gone {
+                contents[mailbox.id] = nil
+            }
+        }
+    }
+
+    /// See `MailService.mailboxDeleteSummary(mailboxId:)`: the summary set in
+    /// `deleteSummaries`, else the folder's messages and the folders under it, no rules.
+    ///
+    /// - Returns: The summary.
+    func mailboxDeleteSummary(mailboxId: Int64) throws -> FolderDeleteSummary {
+        try recordThrowing("mailboxDeleteSummary") {
+            if let summary = deleteSummaries[mailboxId] {
+                return summary
+            }
+            guard let old = mailboxList.values.joined().first(where: { $0.id == mailboxId }) else {
+                throw RimuError.NotFound(message: "no such folder")
+            }
+            let under: [String] = mailboxList.values.joined()
+                .filter { $0.accountId == old.accountId && $0.name.hasPrefix(old.name + "/") }
+                .map { String($0.name.split(separator: "/").last ?? "") }
+            return FolderDeleteSummary(
+                conversations: UInt64(contents[mailboxId]?.count ?? 0), subfolders: under.sorted(), rules: 0)
         }
     }
 

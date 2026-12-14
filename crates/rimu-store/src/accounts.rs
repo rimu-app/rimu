@@ -14,7 +14,7 @@ const ACCOUNT_COLUMNS: &str = "id, email, display_name, imap_host, imap_port, sm
      username, signature_on_new, signature_on_replies, signature_on_forwards, signature_at_end, label";
 
 /// Columns selected for a [`Mailbox`], in the order [`mailbox_from_row`] reads them.
-pub(crate) const MAILBOX_COLUMNS: &str = "id, account_id, name, role, uidvalidity, uidnext, highestmodseq";
+pub(crate) const MAILBOX_COLUMNS: &str = "id, account_id, name, role, uidvalidity, uidnext, highestmodseq, delimiter";
 
 /// The `uidnext` kept while a download of a mailbox under its stored
 /// UIDVALIDITY has not run to the end (see [`Store::begin_mailbox_generation`]).
@@ -282,6 +282,33 @@ impl Store {
         })
     }
 
+    /// Create a mailbox as a LIST answer names it, or update a stored one.
+    ///
+    /// Inputs: the owning account, the full server-side name, the role and
+    /// the hierarchy delimiter the answer gives it (`None` for a server
+    /// without hierarchy). Unlike [`Store::upsert_mailbox`] this also
+    /// stores the delimiter, on every pass, so rows from before the column
+    /// get it and a server that changed it is followed. Returns the mailbox id.
+    pub fn upsert_listed_mailbox(
+        &self,
+        account: AccountId,
+        name: &str,
+        role: Option<MailboxRole>,
+        delimiter: Option<char>,
+    ) -> Result<MailboxId> {
+        self.write(|tx| upsert_listed(tx, account, name, role, delimiter))
+    }
+
+    /// The hierarchy delimiter of an account, for names of new folders.
+    ///
+    /// Input: the account. Returns the delimiter its Inbox was listed with,
+    /// else the one most of its mailboxes have (the smallest character on a
+    /// tie), or `None` while no mailbox of it was listed with one.
+    pub fn account_delimiter(&self, account: AccountId) -> Result<Option<char>> {
+        let mailboxes = self.mailboxes(account)?;
+        Ok(delimiter_of_account(&mailboxes))
+    }
+
     /// List the mailboxes of an account by name.
     pub fn mailboxes(&self, account: AccountId) -> Result<Vec<Mailbox>> {
         self.read(|conn| {
@@ -424,28 +451,85 @@ impl Store {
     /// it, also once a new mailbox has the same id (see [`Store::fenced`]).
     /// Returns the ids that were deleted, in the order given.
     pub fn retire_mailboxes(&self, mailboxes: &[MailboxId]) -> Result<Vec<MailboxId>> {
-        self.write(|tx| {
-            let mut retired = Vec::new();
-            for mailbox in mailboxes {
-                let free: bool = tx.query_row(
-                    "SELECT EXISTS (SELECT 1 FROM mailbox WHERE id = ?1)
-                     AND NOT EXISTS (SELECT 1 FROM action WHERE state = 'pending'
-                                     AND (mailbox_id = ?1 OR dest_mailbox_id = ?1))
-                     AND NOT EXISTS (SELECT 1 FROM mailbox_message WHERE mailbox_id = ?1 AND uid <= 0)",
-                    [mailbox.0],
-                    |row| row.get(0),
-                )?;
-                if !free {
-                    continue;
-                }
-                tx.execute("DELETE FROM mailbox_message WHERE mailbox_id = ?1", [mailbox.0])?;
-                tx.execute("DELETE FROM mailbox WHERE id = ?1", [mailbox.0])?;
-                self.note_retired_mailbox(*mailbox);
-                retired.push(*mailbox);
-            }
-            Ok(retired)
-        })
+        self.write(|tx| self.retire_in(tx, mailboxes))
     }
+
+    /// [`Store::retire_mailboxes`] inside a transaction.
+    ///
+    /// Inputs: the transaction and the mailboxes to delete. Returns the ids
+    /// that were deleted, in the order given.
+    pub(crate) fn retire_in(&self, tx: &Transaction<'_>, mailboxes: &[MailboxId]) -> Result<Vec<MailboxId>> {
+        let mut retired = Vec::new();
+        for mailbox in mailboxes {
+            let exists: bool =
+                tx.query_row("SELECT EXISTS (SELECT 1 FROM mailbox WHERE id = ?1)", [mailbox.0], |row| row.get(0))?;
+            if !exists || mailbox_has_local_work(tx, *mailbox)? {
+                continue;
+            }
+            tx.execute("DELETE FROM mailbox_message WHERE mailbox_id = ?1", [mailbox.0])?;
+            tx.execute("DELETE FROM mailbox WHERE id = ?1", [mailbox.0])?;
+            self.note_retired_mailbox(*mailbox);
+            retired.push(*mailbox);
+        }
+        Ok(retired)
+    }
+}
+
+/// Whether local work still waits on a mailbox.
+///
+/// Inputs: the transaction and the mailbox. Returns true when a pending
+/// queued action is from or into it, or it holds a local placeholder copy
+/// (a UID at or below zero: a queued move or label, sent mail waiting for
+/// its server copy).
+pub(crate) fn mailbox_has_local_work(tx: &Transaction<'_>, mailbox: MailboxId) -> Result<bool> {
+    Ok(tx.query_row(
+        "SELECT EXISTS (SELECT 1 FROM action WHERE state = 'pending'
+                        AND (mailbox_id = ?1 OR dest_mailbox_id = ?1))
+         OR EXISTS (SELECT 1 FROM mailbox_message WHERE mailbox_id = ?1 AND uid <= 0)",
+        [mailbox.0],
+        |row| row.get(0),
+    )?)
+}
+
+/// [`Store::upsert_listed_mailbox`] inside a transaction.
+///
+/// Inputs: the transaction, the account, the name, the role and the
+/// delimiter. Returns the mailbox id.
+pub(crate) fn upsert_listed(
+    tx: &Transaction<'_>,
+    account: AccountId,
+    name: &str,
+    role: Option<MailboxRole>,
+    delimiter: Option<char>,
+) -> Result<MailboxId> {
+    let id = tx.query_row(
+        "INSERT INTO mailbox (account_id, name, role, delimiter) VALUES (?1, ?2, ?3, ?4)
+         ON CONFLICT (account_id, name) DO UPDATE SET role = excluded.role, delimiter = excluded.delimiter
+         RETURNING id",
+        params![account.0, name, role.map(MailboxRole::as_str), delimiter.map(String::from)],
+        |row| row.get(0),
+    )?;
+    Ok(MailboxId(id))
+}
+
+/// The hierarchy delimiter of an account, from its mailboxes.
+///
+/// Input: the account's mailboxes. Returns the Inbox's delimiter when it has
+/// one, else the delimiter most mailboxes have (the smallest character on a
+/// tie), or `None` when none has one.
+pub(crate) fn delimiter_of_account(mailboxes: &[Mailbox]) -> Option<char> {
+    if let Some(inbox) = mailboxes.iter().find(|m| m.role == Some(MailboxRole::Inbox)).and_then(|m| m.delimiter) {
+        return Some(inbox);
+    }
+    let mut counts: Vec<(char, usize)> = Vec::new();
+    for delimiter in mailboxes.iter().filter_map(|m| m.delimiter) {
+        match counts.iter_mut().find(|(c, _)| *c == delimiter) {
+            Some((_, count)) => *count += 1,
+            None => counts.push((delimiter, 1)),
+        }
+    }
+    counts.sort_by(|(a, count_a), (b, count_b)| count_b.cmp(count_a).then(a.cmp(b)));
+    counts.first().map(|(c, _)| *c)
 }
 
 /// [`Store::begin_mailbox_generation`] inside a transaction.
@@ -516,5 +600,6 @@ pub(crate) fn mailbox_from_row(row: &Row<'_>) -> rusqlite::Result<Result<Mailbox
         uidvalidity: row.get(4)?,
         uidnext: row.get(5)?,
         highestmodseq: row.get::<_, Option<i64>>(6)?.map(|v| v as u64),
+        delimiter: row.get::<_, Option<String>>(7)?.and_then(|text| text.chars().next()),
     }))
 }

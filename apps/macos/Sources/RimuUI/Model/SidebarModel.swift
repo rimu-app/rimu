@@ -112,6 +112,8 @@ public final class SidebarModel {
     @ObservationIgnored private var snapshotFolders: [Int64: [MailboxInfo]] = [:]
     /// Development snapshots only: sample sender addresses shown instead of an account's own.
     @ObservationIgnored private var snapshotAddresses: [Int64: [SenderAddressInfo]] = [:]
+    /// Development snapshots only: whether an account is shown as a Gmail (labels) account.
+    @ObservationIgnored private var snapshotUsesLabels: [Int64: Bool] = [:]
 
     /// Create a model.
     ///
@@ -185,6 +187,75 @@ public final class SidebarModel {
         folderStore.saveLabels(expandedLabels)
     }
 
+    /// Open an account, its Labels / Folders list and a parent label with
+    /// every parent above it, and remember it (a new folder is being named
+    /// inside it). Nothing that is open closes.
+    ///
+    /// - Parameters:
+    ///   - path: The parent label's path, or `nil` to open only the account and its list.
+    ///   - accountID: The account.
+    ///   - delimiter: What joins the path's parts.
+    public func reveal(labelPath path: String?, account accountID: Int64, delimiter: Character) {
+        if expandedAccounts.insert(accountID).inserted {
+            expansion.save(expandedAccounts)
+        }
+        if expandedFolderLists.insert(accountID).inserted {
+            folderStore.saveLists(expandedFolderLists)
+        }
+        guard let path else {
+            return
+        }
+        var open: Set<String> = expandedLabels[accountID] ?? []
+        var prefix: String = ""
+        for part in path.split(separator: delimiter, omittingEmptySubsequences: true) {
+            prefix = prefix.isEmpty ? String(part) : "\(prefix)\(delimiter)\(part)"
+            open.insert(prefix)
+        }
+        guard open != expandedLabels[accountID] ?? [] else {
+            return
+        }
+        expandedLabels[accountID] = open
+        folderStore.saveLabels(expandedLabels)
+    }
+
+    /// Move the remembered open state of a renamed label and of every label
+    /// under it from the old path to the new one.
+    ///
+    /// - Parameters:
+    ///   - oldPath: The label's path before the rename.
+    ///   - newPath: Its path after it.
+    ///   - accountID: The account.
+    ///   - delimiter: What joins the paths' parts.
+    public func moveExpandedLabels(from oldPath: String, to newPath: String, account accountID: Int64, delimiter: Character) {
+        guard let open = expandedLabels[accountID], oldPath != newPath else {
+            return
+        }
+        let moved: Set<String> = Set(open.map { SidebarFolderPaths.moved($0, from: oldPath, to: newPath, delimiter: delimiter) })
+        guard moved != open else {
+            return
+        }
+        expandedLabels[accountID] = moved
+        folderStore.saveLabels(expandedLabels)
+    }
+
+    /// Forget the remembered open state of a deleted label and of every label under it.
+    ///
+    /// - Parameters:
+    ///   - path: The deleted label's path.
+    ///   - accountID: The account.
+    ///   - delimiter: What joins the path's parts.
+    public func forgetExpandedLabels(under path: String, account accountID: Int64, delimiter: Character) {
+        guard let open = expandedLabels[accountID] else {
+            return
+        }
+        let kept: Set<String> = open.filter { !SidebarFolderPaths.isSelfOrDescendant($0, of: path, delimiter: delimiter) }
+        guard kept != open else {
+            return
+        }
+        expandedLabels[accountID] = kept.isEmpty ? nil : kept
+        folderStore.saveLabels(expandedLabels)
+    }
+
     /// The number of labels or folders an account has (the closed header shows it).
     ///
     /// - Parameter section: The account.
@@ -241,6 +312,17 @@ public final class SidebarModel {
         sections = sections.map(applySnapshotFolders)
     }
 
+    /// Development snapshots only: show an account as a Gmail account
+    /// (labels) or another one (folders), in memory (nothing is stored).
+    ///
+    /// - Parameters:
+    ///   - usesLabels: Whether it has labels.
+    ///   - accountID: The account.
+    func showUsesLabelsForSnapshot(_ usesLabels: Bool, accountID: Int64) {
+        snapshotUsesLabels[accountID] = usesLabels
+        sections = sections.map(applySnapshotFolders)
+    }
+
     /// Replace a section's folders and addresses with snapshot samples, if any.
     ///
     /// - Parameter section: The section as loaded.
@@ -249,6 +331,9 @@ public final class SidebarModel {
         var account: AccountInfo = section.account
         if let addresses = snapshotAddresses[section.id] {
             account.addresses = addresses
+        }
+        if let usesLabels = snapshotUsesLabels[section.id] {
+            account.usesLabels = usesLabels
         }
         guard let folders = snapshotFolders[section.id] else {
             return AccountSection(account: account, mailboxes: section.mailboxes)
@@ -391,10 +476,10 @@ public final class SidebarModel {
             }
             return "\(section.name) · \(MailboxOrdering.sidebarTitle(of: mailbox))"
         case .labelGroup(let accountID, let path):
-            let parent: String = path.split(separator: LabelTree.delimiter).last.map(String.init) ?? path
             guard let section = sections.first(where: { $0.id == accountID }) else {
-                return parent
+                return MailboxOrdering.leafName(of: path)
             }
+            let parent: String = MailboxOrdering.leafName(of: path, delimiter: LabelTree.delimiter(of: section.folders))
             return "\(section.name) · \(parent)"
         case .outbox:
             return "Outbox"

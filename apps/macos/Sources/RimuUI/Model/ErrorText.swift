@@ -23,6 +23,14 @@ public enum ErrorText {
             return message
         case .Storage(let message):
             return message
+        case .MailboxProtected(let message):
+            return message
+        case .MailboxBusy(let message):
+            return message
+        case .MailboxNameInvalid(_, let message):
+            return message
+        case .MailboxExists(let message):
+            return message
         }
     }
 }

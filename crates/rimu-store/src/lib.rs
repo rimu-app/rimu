@@ -17,6 +17,7 @@ mod error;
 mod fence;
 mod ingest;
 mod invite_answers;
+mod mailbox_admin;
 mod mailbox_name;
 mod outbox;
 mod outgoing_threads;
@@ -46,6 +47,10 @@ pub use drafts::{DraftAttachment, DraftContent, DraftId, DraftSummary, DraftUplo
 pub use error::{Result, StoreError};
 pub use fence::{Fenced, PassFence, Superseded};
 pub use invite_answers::{InviteAnswer, InviteKey, StoredInviteAnswer};
+pub use mailbox_admin::{
+    delimiter_for, is_below, subtree_of, AppliedListing, ListedMailbox, MailboxAdminEpoch, MailboxAdminGuard,
+    MailboxDeleteSummary, MailboxRenamed, FALLBACK_DELIMITER,
+};
 pub use mailbox_name::{decode_mailbox_name, encode_mailbox_name};
 pub use outbox::{NewOutgoing, OutboxId, OutboxItem, OutboxState, MAY_HAVE_BEEN_DELIVERED};
 pub use private_dir::{create_private_dir, restrict_to_owner};

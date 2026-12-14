@@ -113,6 +113,21 @@ public enum RowAccessibility {
         actionOrder.filter { entries.contains(.item($0, enabled: true)) }
     }
 
+    /// Every enabled item of a menu, in the menu's order (a sidebar folder row's actions).
+    ///
+    /// - Parameter entries: The menu's lines.
+    /// - Returns: The items.
+    public static func enabledItems(of entries: [RowMenuEntry]) -> [RowMenuItem] {
+        entries.compactMap { entry in
+            switch entry {
+            case .item(let item, let enabled):
+                return enabled ? item : nil
+            case .separator:
+                return nil
+            }
+        }
+    }
+
     /// Join the non-empty parts with ", ".
     ///
     /// - Parameter parts: The parts; `nil` and blank ones are left out.

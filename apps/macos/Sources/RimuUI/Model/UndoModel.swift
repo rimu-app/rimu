@@ -63,6 +63,13 @@ public struct UndoOffer: Equatable, Sendable {
         case ruleRemoved(RemovedRule)
         /// A saved search was removed from the sidebar; undo puts it back in its place.
         case savedSearchRemoved(SavedSearchInfo)
+        /// A folder or label was created in the sidebar; undo deletes it.
+        case folderCreated(accountID: Int64, mailboxID: Int64, name: String, isLabel: Bool)
+        /// A folder or label was renamed (`path` is its path after the
+        /// rename); undo gives it its old own name back.
+        case folderRenamed(accountID: Int64, mailboxID: Int64, path: String, from: String, to: String)
+        /// An empty folder or label was deleted; undo creates it again in the same place.
+        case folderDeleted(DeletedFolder)
     }
 
     /// Distinguishes offers that look alike, so an old timer never hides a new offer.
@@ -93,7 +100,7 @@ public struct UndoOffer: Equatable, Sendable {
         case .send, .unsubscribeEmail, .inviteAnswer:
             return true
         case .move, .flag, .remoteSender, .senderBlock, .senderAddress, .outgoingCancelled, .draftDiscarded, .themeRemoved, .ruleRemoved,
-            .savedSearchRemoved, .snooze, .unsnooze, .scheduledSend, .done:
+            .savedSearchRemoved, .snooze, .unsnooze, .scheduledSend, .done, .folderCreated, .folderRenamed, .folderDeleted:
             return false
         }
     }
@@ -104,7 +111,8 @@ public struct UndoOffer: Equatable, Sendable {
         case .move(_, let messageID), .flag(_, let messageID):
             return messageID
         case .send, .remoteSender, .senderBlock, .senderAddress, .outgoingCancelled, .draftDiscarded, .themeRemoved, .ruleRemoved,
-            .savedSearchRemoved, .unsubscribeEmail, .inviteAnswer, .snooze, .unsnooze, .scheduledSend, .done:
+            .savedSearchRemoved, .unsubscribeEmail, .inviteAnswer, .snooze, .unsnooze, .scheduledSend, .done,
+            .folderCreated, .folderRenamed, .folderDeleted:
             return nil
         }
     }
@@ -361,7 +369,8 @@ public final class UndoModel {
                 }
                 return draftID
             case .send, .move, .flag, .remoteSender, .senderBlock, .senderAddress, .outgoingCancelled, .draftDiscarded, .themeRemoved, .ruleRemoved,
-            .savedSearchRemoved, .unsubscribeEmail, .inviteAnswer, .snooze, .unsnooze, .scheduledSend, .done:
+            .savedSearchRemoved, .unsubscribeEmail, .inviteAnswer, .snooze, .unsnooze, .scheduledSend, .done,
+            .folderCreated, .folderRenamed, .folderDeleted:
                 continue
             }
         }

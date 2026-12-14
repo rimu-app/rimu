@@ -112,6 +112,11 @@ public struct MainWindow: View {
                 CommandPaletteView(model: model)
             }
         }
+        .overlay {
+            if let request = model.folderDelete {
+                FolderDeleteDialog(model: model, request: request)
+            }
+        }
         .modifier(KeyCommands(
             perform: { command in Task { await model.perform(command) } },
             leaveSearch: { Task { await model.moveFromSearchToResults() } },

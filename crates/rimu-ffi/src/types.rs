@@ -273,10 +273,18 @@ pub struct MailboxInfo {
     pub total: u32,
     /// Number of unread messages.
     pub unread: u32,
+    /// The hierarchy delimiter the server lists the mailbox with ("/" or
+    /// "."): `name` splits into the path of folders on it. `None` until a
+    /// sync listed the mailbox, and for a server without hierarchy.
+    #[uniffi(default = None)]
+    pub delimiter: Option<String>,
 }
 
 impl MailboxInfo {
     /// Combine a store mailbox with its counts.
+    ///
+    /// Inputs: the stored mailbox and its total and unread counts. Returns
+    /// the record, with the name decoded for people.
     pub(crate) fn new(m: Mailbox, total: u32, unread: u32) -> Self {
         Self {
             id: m.id.0,
@@ -285,6 +293,7 @@ impl MailboxInfo {
             kind: MailboxKind::from_role(m.role),
             total,
             unread,
+            delimiter: m.delimiter.map(String::from),
         }
     }
 }

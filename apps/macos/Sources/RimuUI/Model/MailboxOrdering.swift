@@ -93,7 +93,7 @@ public enum MailboxOrdering {
     /// - Parameter mailbox: The mailbox.
     /// - Returns: `true` for a folder whose leaf name is Starred or Flagged.
     public static func isStarredLike(_ mailbox: MailboxInfo) -> Bool {
-        mailbox.kind == .folder && starredNames.contains(leafName(of: mailbox.name).lowercased())
+        mailbox.kind == .folder && starredNames.contains(leafName(of: mailbox).lowercased())
     }
 
     /// A folder's or label's title: its server name, without Gmail's
@@ -114,7 +114,7 @@ public enum MailboxOrdering {
     /// - Parameter mailbox: The mailbox.
     /// - Returns: The display name.
     public static func displayName(of mailbox: MailboxInfo) -> String {
-        mailbox.kind == .inbox ? "Inbox" : leafName(of: mailbox.name)
+        mailbox.kind == .inbox ? "Inbox" : leafName(of: mailbox)
     }
 
     /// The icon for a mailbox.
@@ -146,12 +146,32 @@ public enum MailboxOrdering {
         }
     }
 
-    /// The last `/`-separated component of a server-side mailbox name.
+    /// The last component of a server-side mailbox name, split on a delimiter.
     ///
-    /// - Parameter name: The full name.
+    /// - Parameters:
+    ///   - name: The full name.
+    ///   - delimiter: The server's hierarchy delimiter ("/" unless given).
     /// - Returns: The leaf, or the whole name when it has no separator.
-    static func leafName(of name: String) -> String {
-        let leaf: Substring = name.split(separator: "/").last ?? Substring(name)
+    static func leafName(of name: String, delimiter: Character = "/") -> String {
+        let leaf: Substring = name.split(separator: delimiter).last ?? Substring(name)
         return leaf.isEmpty ? name : String(leaf)
+    }
+
+    /// The last component of a mailbox's name, split on its server's delimiter
+    /// ("Acme" for "Clients/Acme", or for "Clients.Acme" on a "." server).
+    ///
+    /// - Parameter mailbox: The mailbox.
+    /// - Returns: Its own name.
+    public static func leafName(of mailbox: MailboxInfo) -> String {
+        leafName(of: mailbox.name, delimiter: mailbox.hierarchyDelimiter)
+    }
+}
+
+extension MailboxInfo {
+    /// The server's hierarchy delimiter for this mailbox's name, as the
+    /// core read it from the folder listing; "/" when it is not known yet or
+    /// the server has no hierarchy.
+    public var hierarchyDelimiter: Character {
+        delimiter.flatMap(\.first) ?? "/"
     }
 }

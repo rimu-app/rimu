@@ -126,7 +126,7 @@ struct UndoBar: View {
 
     /// The Figma "Error toast" (133:200): the Undo toast's container with
     /// padding 8/14/8/14, 12 apart; icon/alert in status/danger, the message
-    /// (Body) and one action (Body Medium, text/accent), no keycap.
+    /// (Body) and one action (Body Medium, text/accent) when it has one, no keycap.
     ///
     /// - Parameter failure: What failed.
     /// - Returns: The toast.
@@ -139,15 +139,17 @@ struct UndoBar: View {
                 .foregroundStyle(Palette.textPrimary)
                 .lineLimit(1)
                 .frame(height: Metrics.scaled(18))
-            Button {
-                Task { await model.retryErrorToast() }
-            } label: {
-                Text(failure.action)
-                    .font(Typography.bodyMedium)
-                    .foregroundStyle(Palette.textAccent)
-                    .frame(height: Metrics.scaled(18))
+            if let action = failure.action {
+                Button {
+                    Task { await model.retryErrorToast() }
+                } label: {
+                    Text(action)
+                        .font(Typography.bodyMedium)
+                        .foregroundStyle(Palette.textAccent)
+                        .frame(height: Metrics.scaled(18))
+                }
+                .buttonStyle(.plain)
             }
-            .buttonStyle(.plain)
         }
         .padding(.vertical, 8)
         .padding(.horizontal, 14)

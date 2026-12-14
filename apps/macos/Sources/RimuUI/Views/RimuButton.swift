@@ -3,7 +3,8 @@ import SwiftUI
 /// The Figma "Button" component: radius 6, padding 5/12, 8 pt gap, a Body
 /// Medium label and an optional shortcut (Caption).
 ///
-/// Kinds: Primary (accent/button fill, label and shortcut text/on-accent),
+/// Kinds: Primary (accent/button fill, status/danger for a destructive one,
+/// label and shortcut text/on-accent),
 /// Secondary (bg/surface with a border/control outline, text/primary, the
 /// shortcut at 70%) and Ghost (no fill, label and shortcut text/secondary;
 /// a selected Ghost, such as the Preview toggle when on, takes bg/selected
@@ -51,7 +52,8 @@ struct RimuButton: View {
         ///   - kind: The kind.
         ///   - isSelected: Whether a toggle button is on (Ghost only; other kinds ignore it).
         ///   - isDestructive: Whether a Ghost or Secondary label is status/danger
-        ///     ("Remove account…", the dialog's "Remove"; Primary ignores it).
+        ///     ("Remove account…", the dialog's "Remove"), or a Primary fill
+        ///     is status/danger (the folder delete confirmation's "Delete").
         ///   - isEnabled: Whether the button can be pressed.
         ///   - increasedContrast: Whether Increase Contrast is on: every kind
         ///     then has the outline, in text/primary.
@@ -59,7 +61,7 @@ struct RimuButton: View {
             border = increasedContrast ? .textPrimary : .borderControl
             switch kind {
             case .primary:
-                fill = isEnabled ? Palette.accentButton : Palette.inset
+                fill = isEnabled ? (isDestructive ? Palette.danger : Palette.accentButton) : Palette.inset
                 label = isEnabled ? Palette.textOnAccent : Palette.textTertiary
                 shortcut = isEnabled ? Palette.textOnAccent : Palette.textTertiary
                 shortcutOpacity = 1
@@ -95,7 +97,7 @@ struct RimuButton: View {
     let kind: Kind
     /// Whether a toggle button is on (the Ghost Preview button while the preview shows).
     var isSelected: Bool = false
-    /// Whether a Ghost or Secondary button's label is status/danger.
+    /// Whether a Ghost or Secondary button's label is status/danger, or a Primary button's fill.
     var isDestructive: Bool = false
     /// Whether the button fills the width it is given (the onboarding provider buttons).
     var stretches: Bool = false

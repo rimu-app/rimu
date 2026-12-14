@@ -1295,8 +1295,9 @@ An expanded account lists its Inbox, Starred, Drafts, Sent, Archive ("All
 Mail" for Gmail's), Spam and Trash (those it has), then a "Labels" (Gmail,
 `usesLabels`) or "Folders" header over the server's folders. The header opens
 and closes the list (closed, it shows the number of labels); lists start
-closed. Labels are a tree split on "/" (the bridge reports no hierarchy
-delimiter; Gmail's "[Gmail]/" prefix is not a parent): "Clients/Acme" is a row
+closed. Labels are a tree split on the server's hierarchy delimiter ("/"
+until the bridge reports it per mailbox, `MailboxInfo.hierarchyDelimiter`;
+Gmail's "[Gmail]/" prefix is not a parent): "Clients/Acme" is a row
 "Acme" indented 14 under "Clients", siblings sorted alphabetically. A parent
 has a chevron at its right end that shows or hides its children (parents start
 closed); clicking the rest of the row selects it. A parent that is not a label
@@ -1309,6 +1310,66 @@ keeps it selected. The open lists and parents are remembered per account in
 Choosing a mailbox shows it; the toolbar reads "Work · Invoices".
 `RIMU_SNAPSHOT_LABELS=collapsed` (or `open`, `parent-collapsed`, `virtual`)
 shows the Figma sample labels in memory for a snapshot.
+
+### Folders and labels
+
+Labels (Gmail) and folders (other accounts) are made, renamed and deleted
+from the sidebar (Figma "35 · Folder management"; `AppModel+Folders`,
+`RowMenu+Folders`, `FolderEditModel`, `FolderDeleteText`,
+`FolderDeleteDialog`). A right-click opens the app's row menu, with a 2 pt
+accent ring on the row:
+
+- a label or folder: "New Label Inside…" ("New Folder Inside…"), "Rename",
+  "Delete…";
+- Inbox, Sent, Drafts, Archive, Spam, Trash and All Mail cannot be renamed or
+  deleted: on Gmail they have no menu, elsewhere only "New Folder Inside…";
+- the "Labels" or "Folders" header and the account row: "New Label…"
+  ("New Folder…").
+
+These changes are made on the server and only while the account is
+connected: offline, while the account's live connection is down or its
+sign-in has expired, every line is shown disabled. Nothing is queued.
+
+**Naming.** "New … Inside…" and "New …" open a row in place (the parent and
+the list open to show it) holding "New Label" or "New Folder", selected;
+Return or a click elsewhere creates it, Esc or an empty name cancels.
+"Rename" turns the row itself into the same field; sublabels move with it,
+and the remembered open state (`sidebar.expandedLabels`) and the selection
+follow the new path. Saved searches are read again after a rename.
+
+**Deleting.** An empty label or folder (no conversations, sublabels or rules
+that use it) is deleted at once. Otherwise a confirmation over the dimmed
+window asks first: "Delete the label “Receipts”?" with "Its 128
+conversations lose this label and stay in All Mail." (a folder: "Its 128
+conversations are deleted from the server. This can’t be undone.", with its
+subfolders named or counted: "Its subfolder “Acme” and 342 conversations
+are deleted from the server."), and, after a blank line, the rules that use it
+("2 rules move mail to this folder. They stop working until you pick
+another folder."; a label: "… add this label …"). Cancel, Esc or a click on
+the dim cancels; Return does nothing, so it never deletes. After a delete,
+open tabs on it close and, if it or a mailbox under it was shown, the
+account's Inbox is shown instead.
+
+**Toasts.** 'Label “New Label” created', 'Renamed to “Receipts 2026”' and,
+for an empty one, 'Label “Receipts” deleted' offer Undo (delete, rename
+back, make again); a delete that took mail says 'Folder “Receipts” deleted'
+without Undo. A refusal leaves the rows as they were and shows the error
+toast without Retry: "Create failed: <reason>", "Rename failed: …",
+"Delete failed: …".
+
+VoiceOver gets each row's enabled menu lines as actions plus Show Menu; the
+name field is labelled "Name of the new label" (or "Name of <name>"); the
+confirmation is a labelled modal group that takes VoiceOver's focus and gives
+it back. Not done: drag and drop, subscribing or hiding folders, reordering,
+and queueing changes while offline.
+
+`RIMU_SNAPSHOT_FOLDERS=<state>` (`menu`, `menu-role`, `menu-header`,
+`menu-offline`, `naming`, `renaming`, `confirm`, `confirm-subfolders`,
+`confirm-rules`, `toast-created`, `toast-renamed`, `toast-deleted`,
+`toast-deleted-mail`, `failed`) shows a state over the sample labels in memory,
+calling nothing on the server; `RIMU_SNAPSHOT_FOLDERS_KIND=label` or `folder`
+picks the wording. Menus are opened by a real right-click:
+add `RIMU_SNAPSHOT_RIGHT_CLICK_AT=<x>,<y>` at the row.
 
 ### Saved searches
 
@@ -2208,6 +2269,10 @@ What VoiceOver and the keyboard get, none of it drawn:
   spoken with its time or key, and the current value reads "checked"
   (`MenuAccessibility`, `Announcer`). A Settings pop-up button reads the
   setting's name and its value.
+- **Sidebar folders.** A label or folder row, the "Labels"/"Folders" header
+  and the account row have the enabled lines of their right-click menu as
+  actions, and Show Menu; the delete confirmation is a labelled modal group
+  (see Folders and labels).
 - **Actions shown on hover** are also accessibility actions: "Remove" on a
   recipient, "Close Tab" on a tab, the row actions in Settings › Addresses,
   "Remove" on a custom theme.

@@ -395,7 +395,11 @@ impl From<rimu_store::RuleError> for RuleError {
                 RimuError::Login { message }
                 | RimuError::Network { message }
                 | RimuError::Invalid { message }
-                | RimuError::Storage { message } => RuleError::Storage { message },
+                | RimuError::Storage { message }
+                | RimuError::MailboxProtected { message }
+                | RimuError::MailboxBusy { message }
+                | RimuError::MailboxNameInvalid { message, .. }
+                | RimuError::MailboxExists { message } => RuleError::Storage { message },
             },
         }
     }

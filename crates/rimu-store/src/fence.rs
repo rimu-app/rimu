@@ -232,6 +232,16 @@ impl Store {
         self.removals().deleted_since(fence)
     }
 
+    /// Whether a fence still holds, checked against the rows.
+    ///
+    /// Input: the fence. Makes the same check as every write under
+    /// [`Store::fenced`], outside of one: for a pass that wants to know why
+    /// the server refused something. Returns why the fence no longer holds,
+    /// or `None`.
+    pub fn fence_superseded(&self, fence: &PassFence) -> Result<Option<Superseded>> {
+        self.write(|tx| self.fence_failure(tx, fence))
+    }
+
     /// Run store writes under a fence.
     ///
     /// Inputs: the fence and a closure making the writes, through this store
