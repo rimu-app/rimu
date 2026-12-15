@@ -11,6 +11,7 @@ extension ReaderModel {
         unsubscribePopover = unsubscribePopover == messageID ? nil : messageID
         trackersPopover = nil
         whyPopover = nil
+        remoteContentPopover = nil
         translationMenu = nil
         inviteMenu = nil
     }

@@ -5,7 +5,9 @@ import SwiftUI
 /// the company logo, while sender avatars are on; else plain initials), the
 /// sender (Headline) with the address (Caption), the recipients below, the
 /// date, and the per-message actions (Figma "Message actions", icon buttons
-/// 2 apart): the contrast button "Show Original" first, where the body is
+/// 2 apart): the shield button "Remote content" first, for a message whose
+/// sender is always loaded (Figma "42 · Quieter remote content note"; see
+/// `RemoteContentButton`), then the contrast button "Show Original", where the body is
 /// one that gets darkened (Figma 424:50101, pressed 424:50510), then for
 /// HTML mail the reader button, "Simplify" while the mail is shown as sent
 /// and "Show Original" in the Active state while it is simplified (Figma
@@ -31,6 +33,10 @@ struct MessageFromRow: View {
     /// simplified (plain text, or its body is not loaded), so the
     /// "Simplify" button is not offered.
     var isSimplified: Bool?
+    /// The message's remote content note where it shows in this row (the
+    /// sender is always loaded); `nil` otherwise, so the shield button is
+    /// not offered.
+    var remoteContent: RemoteContentNote?
     /// The tooltip of the row's parts that are not controls (the avatar,
     /// the sender, the address, the date), saying what a click on the row
     /// does; empty for none. The controls keep their own tooltips.
@@ -85,6 +91,17 @@ struct MessageFromRow: View {
                 .foregroundStyle(Palette.textTertiary)
                 .rowTooltip(rowTooltip)
             HStack(spacing: 2) {
+                if let reader, let remoteContent {
+                    RemoteContentButton(
+                        note: remoteContent, isOpen: reader.remoteContentPopover == row.id,
+                        onToggle: { reader.toggleRemoteContent(for: row.id) },
+                        onClose: { reader.closeRemoteContent() },
+                        onStop: {
+                            let id: UInt64 = row.id
+                            reader.closeRemoteContent()
+                            Task { await model.remoteContent(.stop, messageID: id, in: reader) }
+                        })
+                }
                 if let showsOriginal {
                     IconButton(
                         icon: .contrast, title: BodyPaper.toggleTitle(showsOriginal: showsOriginal), isActive: showsOriginal

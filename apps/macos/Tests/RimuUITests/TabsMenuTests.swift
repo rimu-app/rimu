@@ -105,6 +105,8 @@ final class TabsMenuTests: XCTestCase {
                 model.reader.trackersPopover = 1
             case .whyPopover:
                 model.reader.whyPopover = 1
+            case .remoteContentPopover:
+                model.reader.remoteContentPopover = 1
             case .unsubscribePopover:
                 model.reader.unsubscribePopover = 1
             case .translationMenu:

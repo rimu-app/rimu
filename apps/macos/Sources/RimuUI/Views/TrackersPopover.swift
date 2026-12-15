@@ -21,16 +21,29 @@ struct TrackersPopover: View {
     /// The popover card.
     var body: some View {
         NotePopoverCard(anchor: anchor, label: "Trackers blocked", onClose: onClose) {
-            NotePopoverHeading(title: "TRACKERS BLOCKED")
-            ForEach(rows) { row in
-                TrackersPopoverRow(row: row)
-            }
+            TrackersPopoverList(rows: rows)
+        }
+    }
+}
+
+/// The trackers of a note popover: "TRACKERS BLOCKED" over one row per
+/// tracker. The trackers popover is this alone; the remote content popover
+/// of an always-loaded sender ends with it.
+struct TrackersPopoverList: View {
+    /// The rows, in the rendering's order.
+    let rows: [TrackerRow]
+
+    /// The heading and the rows.
+    var body: some View {
+        NotePopoverHeading(title: "TRACKERS BLOCKED")
+        ForEach(rows) { row in
+            TrackersPopoverRow(row: row)
         }
     }
 }
 
 /// The card of the remote content note's popovers (the trackers popover,
-/// Figma 201:24144, and the (i) popover): 300 wide, radius 10, bg/elevated,
+/// Figma 201:24144, the (i) popover and an always-loaded sender's popover): 300 wide, radius 10, bg/elevated,
 /// a 1 pt border/subtle, the Popover shadow, padding 6, its rows stacked.
 /// Esc or a click outside it (and outside its anchor) closes it.
 struct NotePopoverCard<Content: View>: View {

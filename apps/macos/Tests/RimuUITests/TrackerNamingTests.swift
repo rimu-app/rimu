@@ -34,20 +34,21 @@ final class TrackerNamingTests: XCTestCase {
         XCTAssertEqual(blocked.actions, [.loadOnce, .alwaysForSender])
     }
 
-    /// Loaded once and always for the sender: "N trackers blocked: …".
+    /// Loaded once: "N trackers blocked: …". An always-loaded sender's
+    /// sentence has no trackers in it: its popover lists them.
     func testLoadedNamesTheTrackers() {
         XCTAssertEqual(note(.loadedOnce).summary, "Loaded for this message ·")
         XCTAssertEqual(note(.loadedOnce).trackersLink, "3 trackers blocked: Mailchimp, HubSpot +1")
         XCTAssertEqual(note(.blocked).trackersCountLink, "3 trackers", "the short form of a narrow line")
         XCTAssertEqual(note(.loadedOnce).trackersCountLink, "3 trackers blocked")
-        XCTAssertEqual(note(.alwaysForSender).summary, "Always loaded for hello@northside.example ·")
-        XCTAssertEqual(note(.alwaysForSender).trackersLink, "3 trackers blocked: Mailchimp, HubSpot +1")
+        XCTAssertEqual(note(.alwaysForSender).summary, "Always loaded for hello@northside.example.")
+        XCTAssertEqual(note(.alwaysForSender).place, .senderRow)
     }
 
     /// Only trackers: "Remote content blocked ·" and "1 tracker: Mailchimp", no actions.
     func testTrackersOnly() {
         let only: RemoteContentNote = note(.blocked, loadable: false, images: 0, trackers: 1, names: ["Mailchimp"])
-        XCTAssertTrue(only.isShown)
+        XCTAssertEqual(only.place, .banner)
         XCTAssertEqual(only.summary, "Remote content blocked ·")
         XCTAssertEqual(only.trackersLink, "1 tracker: Mailchimp")
         XCTAssertEqual(only.actions, [])

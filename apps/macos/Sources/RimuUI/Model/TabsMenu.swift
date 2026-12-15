@@ -107,6 +107,8 @@ public enum WindowOverlay: CaseIterable, Sendable {
     case trackersPopover
     /// The reader's "why was this blocked" popover.
     case whyPopover
+    /// The reader's remote content popover (an always-loaded sender's).
+    case remoteContentPopover
     /// The reader's Unsubscribe popover.
     case unsubscribePopover
     /// The reader's translation menu.
@@ -139,6 +141,8 @@ public enum WindowOverlay: CaseIterable, Sendable {
             return model.reader.trackersPopover != nil
         case .whyPopover:
             return model.reader.whyPopover != nil
+        case .remoteContentPopover:
+            return model.reader.remoteContentPopover != nil
         case .unsubscribePopover:
             return model.reader.unsubscribePopover != nil
         case .translationMenu:

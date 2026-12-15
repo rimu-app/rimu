@@ -36,35 +36,117 @@ final class RemoteContentTests: XCTestCase {
         XCTAssertEqual(note(.blocked, images: 0, trackers: 0).summary, "Remote content blocked")
         XCTAssertEqual(note(.blocked).actions, [.loadOnce, .alwaysForSender])
         XCTAssertEqual(note(.blocked).icon, .shield)
-        XCTAssertFalse(note(.blocked).isSuccess)
-        XCTAssertTrue(note(.blocked).isShown)
+        XCTAssertEqual(note(.blocked).place, .banner)
     }
 
-    /// Loaded once and always for the sender.
+    /// Loaded once, and the popover's sentence for an always-loaded sender.
     func testLoadedText() {
         XCTAssertEqual(note(.loadedOnce).summary, "Loaded for this message · 3 trackers blocked")
         XCTAssertEqual(note(.loadedOnce, trackers: 1).summary, "Loaded for this message · 1 tracker blocked")
         XCTAssertEqual(note(.loadedOnce, trackers: 0).summary, "Loaded for this message")
         XCTAssertEqual(note(.loadedOnce).actions, [.alwaysForSender, .blockAgain])
-        XCTAssertEqual(note(.alwaysForSender).summary, "Always loaded for anna@example.com · 3 trackers blocked")
-        XCTAssertEqual(note(.alwaysForSender, trackers: 0).summary, "Always loaded for anna@example.com")
+        XCTAssertEqual(note(.loadedOnce).icon, .shield)
+        XCTAssertEqual(note(.alwaysForSender).summary, "Always loaded for anna@example.com.")
+        XCTAssertEqual(note(.alwaysForSender, trackers: 0).summary, "Always loaded for anna@example.com.")
         XCTAssertEqual(note(.alwaysForSender).actions, [.stop])
-        XCTAssertEqual(note(.alwaysForSender).icon, .check)
-        XCTAssertTrue(note(.alwaysForSender).isSuccess)
+        XCTAssertEqual(note(.alwaysForSender).icon, .shield)
+        XCTAssertEqual(RemoteContentNote.buttonTitle, "Remote content")
+        XCTAssertEqual(RemoteContentNote.popoverHeading, "REMOTE CONTENT")
         XCTAssertEqual(RemoteContentAction.allCases.map(\.title), ["Load once", "Always for this sender", "Block again", "Stop"])
     }
 
     /// No sender: no "Always for this sender". Only trackers: the note shows
-    /// without links. Nothing remote: no note.
+    /// without links. Nothing remote: no note. An always-loaded sender: the
+    /// sender row's button, whatever the message holds.
     func testWhenShownAndWhichLinks() {
         XCTAssertEqual(note(.blocked, sender: "").actions, [.loadOnce])
         XCTAssertEqual(note(.loadedOnce, sender: "").actions, [.blockAgain])
         let trackersOnly: RemoteContentNote = note(.blocked, loadable: false, images: 0, trackers: 1)
-        XCTAssertTrue(trackersOnly.isShown)
+        XCTAssertEqual(trackersOnly.place, .banner)
         XCTAssertEqual(trackersOnly.summary, "Remote content blocked · 1 tracker")
         XCTAssertEqual(trackersOnly.actions, [])
-        XCTAssertFalse(note(.blocked, loadable: false, images: 0, trackers: 0).isShown)
-        XCTAssertTrue(note(.alwaysForSender, loadable: false, images: 0, trackers: 0).isShown)
+        XCTAssertEqual(note(.blocked, loadable: false, images: 0, trackers: 0).place, .hidden)
+        XCTAssertEqual(note(.loadedOnce).place, .banner)
+        XCTAssertEqual(note(.loadedOnce, loadable: false, images: 0, trackers: 0).place, .banner)
+        XCTAssertEqual(note(.alwaysForSender).place, .senderRow)
+        XCTAssertEqual(note(.alwaysForSender, loadable: false, images: 0, trackers: 0).place, .senderRow)
+    }
+
+    /// The line stays for a blocked or once-loaded message whatever the
+    /// sender's trust; only an always-loaded sender moves to the sender row.
+    func testPlaceForEveryStateAndTrust() {
+        for trust: SenderTrust in [.verified, .notVerified, .junk, .noSender] {
+            for remote: RemoteLoading in [.blocked, .loadedOnce, .alwaysForSender] {
+                let expected: RemoteContentPlace
+                switch remote {
+                case .blocked, .loadedOnce:
+                    expected = .banner
+                case .alwaysForSender:
+                    expected = .senderRow
+                }
+                XCTAssertEqual(note(remote, trust: trust).place, expected, "\(remote) \(trust)")
+            }
+        }
+    }
+
+    /// The popover's tracker count line: only where trackers were blocked
+    /// and none can be listed; the singular at one.
+    func testTrackersBlockedCount() {
+        XCTAssertEqual(note(.alwaysForSender).trackersBlockedCount, "3 trackers blocked")
+        XCTAssertEqual(note(.alwaysForSender, trackers: 1).trackersBlockedCount, "1 tracker blocked")
+        XCTAssertNil(note(.alwaysForSender, trackers: 0).trackersBlockedCount)
+        let listed: RemoteContentNote = RemoteContentNote(
+            remote: .alwaysForSender, hasRemoteContent: true, remoteImages: 14, trackers: 3, sender: "anna@example.com",
+            trackerNames: ["Mailchimp"], blockedTrackers: [BlockedTracker(vendor: "Mailchimp", host: "list-manage.com")])
+        XCTAssertNil(listed.trackersBlockedCount, "the rows stand for the count")
+    }
+
+    /// The remote content popover opens for one message at a time, closes
+    /// on a second press, Esc or a click away, and never shows with
+    /// another popover of the reader.
+    func testRemoteContentPopoverState() async {
+        let service: FakeMailService = FakeMailService()
+        service.addAccount(id: 1, email: "me@example.com")
+        service.addMailbox(id: 10, accountID: 1, name: "INBOX", kind: .inbox)
+        service.addMessages([1, 2], to: 10)
+        let reader: ReaderModel = ReaderModel(service: service)
+        await reader.show(FakeMailService.row(id: 1, read: true), conversation: false)
+        XCTAssertNil(reader.remoteContentPopover)
+
+        reader.toggleRemoteContent(for: 1)
+        XCTAssertEqual(reader.remoteContentPopover, 1)
+        reader.toggleRemoteContent(for: 1)
+        XCTAssertNil(reader.remoteContentPopover)
+        reader.toggleRemoteContent(for: 1)
+        reader.toggleRemoteContent(for: 2)
+        XCTAssertEqual(reader.remoteContentPopover, 2, "another message's closes the first")
+        reader.closeRemoteContent()
+        XCTAssertNil(reader.remoteContentPopover)
+
+        let others: [(name: String, toggle: (ReaderModel) -> Void, isOpen: (ReaderModel) -> Bool)] = [
+            ("trackers", { $0.toggleTrackers(for: 1) }, { $0.trackersPopover != nil }),
+            ("why", { $0.toggleWhy(for: 1) }, { $0.whyPopover != nil }),
+            ("unsubscribe", { $0.toggleUnsubscribe(for: 1) }, { $0.unsubscribePopover != nil }),
+            ("translation", { $0.toggleTranslationMenu(for: 1) }, { $0.translationMenu != nil }),
+            ("invite", { $0.toggleInviteMenu(for: 1) }, { $0.inviteMenu != nil }),
+        ]
+        for other in others {
+            reader.toggleRemoteContent(for: 1)
+            other.toggle(reader)
+            XCTAssertNil(reader.remoteContentPopover, "\(other.name) closes it")
+            XCTAssertTrue(other.isOpen(reader), other.name)
+            reader.toggleRemoteContent(for: 1)
+            XCTAssertFalse(other.isOpen(reader), "it closes \(other.name)")
+            XCTAssertEqual(reader.remoteContentPopover, 1)
+            reader.closeRemoteContent()
+        }
+
+        reader.toggleRemoteContent(for: 1)
+        await reader.show(FakeMailService.row(id: 2, read: true), conversation: false)
+        XCTAssertNil(reader.remoteContentPopover, "another message closes it")
+        reader.toggleRemoteContent(for: 2)
+        reader.clear()
+        XCTAssertNil(reader.remoteContentPopover)
     }
 
     /// The row's items for every loading state and sender trust (Figma

@@ -147,6 +147,8 @@ import WebKit
 /// the open conversation after the keys (in memory, like the button).
 /// `RIMU_SNAPSHOT_TRACKERS=1` opens the open message's trackers popover,
 /// `RIMU_SNAPSHOT_WHY=1` its (i) popover,
+/// `RIMU_SNAPSHOT_REMOTE_POPOVER=1` the remote content popover of an
+/// always-loaded sender's message,
 /// `RIMU_SNAPSHOT_LINK_HOVER=<url>` shows the link destination label for
 /// that address and `RIMU_SNAPSHOT_TRACKER_LIST=failed` marks the tracker
 /// list's last check failed, in memory, after the keys (see

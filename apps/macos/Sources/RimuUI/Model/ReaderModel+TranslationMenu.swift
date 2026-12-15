@@ -17,6 +17,7 @@ extension ReaderModel {
         unsubscribePopover = nil
         trackersPopover = nil
         whyPopover = nil
+        remoteContentPopover = nil
         inviteMenu = nil
     }
 

@@ -2,13 +2,14 @@ import SwiftUI
 
 /// The Figma "Remote content note" (78:196) inside an expanded message,
 /// between the From row and the body: 40 high, bg/window, radius 8, padding
-/// 6/6/6/12, 4 apart, centred. A 14 pt icon (shield, or a check in
-/// status/success once always loaded), a 4 pt gap, the summary (Callout,
+/// 6/6/6/12, 4 apart, centred. A 14 pt shield, a 4 pt gap, the summary (Callout,
 /// text/secondary), the trackers link when vendors are known (Callout,
 /// text/accent; Figma 201:24071) with its popover 4 below it, flexible
 /// space, then the links as ghost buttons; for a sender that is not
 /// verified, or a message in Junk, the (i) button in the place of "Always
-/// for this sender", its popover 4 below it, right-aligned with it.
+/// for this sender", its popover 4 below it, right-aligned with it. A
+/// message from an always-loaded sender has no such line: its sender row
+/// has the shield button instead (`RemoteContentButton`).
 ///
 /// For a message that also has a translation note, that note's part
 /// follows the links on the same line (Figma "Message notes, one line",
@@ -82,7 +83,7 @@ struct RemoteContentBar: View {
     /// - Returns: The icon, summary, trackers link, links and translation part.
     private func line(trackers: String?, translationSummary: Bool) -> some View {
         HStack(spacing: 4) {
-            IconView(note.icon, size: Metrics.scaled(14), color: note.isSuccess ? Palette.success : Palette.textSecondary)
+            IconView(note.icon, size: Metrics.scaled(14), color: Palette.textSecondary)
                 .frame(width: Metrics.scaled(14), height: Metrics.scaled(14))
             Color.clear.frame(width: 4, height: 1)
             Text(note.summary)

@@ -431,6 +431,8 @@ model is not on this Mac is never downloaded for by itself: its note offers
 translated, never both.
 
 A message that also has the remote content note shows both on one line
+(not a message from an always-allowed sender, whose remote content is a
+button in the sender row: its translation note keeps its own line)
 (`RemoteContentBar` with a `TranslationSegment`): after the remote content
 links come a divider, the globe, the state's summary where it has one, its
 one link ("Translate", "Download and translate · 25 MB", "Show original",
@@ -1351,9 +1353,20 @@ senders. Remote content stays blocked and a
 note under the From row says what was blocked ("Remote content blocked · 14
 images, 3 trackers") with "Load once" (this message, this session) and
 "Always for this sender" (a rule in the core, `setRemoteSender`). Once loaded
-the note offers "Always for this sender" and "Block again"; for an
-always-allowed sender it says "Always loaded for <address>" with "Stop". A
+the note offers "Always for this sender" and "Block again". A
 message with only trackers shows the note without links.
+A message from an always-allowed sender has no note (Figma "42 · Quieter
+remote content note", `RemoteContentNote.place`): its sender row has a
+shield button, "Remote content", before "Show Original", "Simplify" and
+"Reply" (`RemoteContentButton`). The button opens a popover 4 below it,
+built like the trackers popover and right-aligned with the button: "REMOTE
+CONTENT", then "Always loaded for <address>." with a "Stop" button beside
+it (it removes the rule, closes the popover and brings the blocked note
+back), then "TRACKERS BLOCKED" and the trackers as the trackers popover
+lists them, or one row with their count ("3 trackers blocked") when none
+can be listed. Esc, a click outside it, another conversation or the button
+again close it (`ReaderModel.remoteContentPopover`); it never shows with
+another popover of the reader.
 The core applies an "always" rule only to messages whose `senderTrust` is
 `verified` (the account's provider confirmed the sender's domain, or the
 message is in Sent or Drafts); a message that is `notVerified` or in Junk
@@ -1372,7 +1385,7 @@ it, another conversation or the button again close it
 When the core names the trackers (`trackerNames`), the count moves into an
 accent link after the summary (Figma 201:24071): "Remote content blocked ·
 14 images ·" "3 trackers: Mailchimp, HubSpot +1" ("3 trackers blocked: …"
-once loaded or always loaded; "1 tracker: Mailchimp"); the count covers
+once loaded; "1 tracker: Mailchimp"); the count covers
 every tracker, at most two vendor names show, then "+N" for the other
 vendors; trackers with no known vendor give the count alone ("1 tracker"), still a link. The link opens the trackers
 popover (300 wide, 4 below the link): "TRACKERS BLOCKED", then each
@@ -1415,7 +1428,10 @@ UI delegate; no window is ever made. Items that cannot work in a message
 are removed: "Open Link in New Window" ("Open Link" opens the browser),
 "Download Linked File", Reload, Back and Forward.
 `RIMU_SNAPSHOT_TRACKERS=1` opens the open message's trackers popover,
-`RIMU_SNAPSHOT_WHY=1` its (i) popover, and
+`RIMU_SNAPSHOT_WHY=1` its (i) popover,
+`RIMU_SNAPSHOT_REMOTE_POPOVER=1` the remote content popover of an
+always-allowed sender's message (with `RIMU_SNAPSHOT_ALWAYS_SENDER=<address>`
+on a copy of the data), and
 `RIMU_SNAPSHOT_LINK_HOVER=<url>` shows the label for that address after
 the keys; `RIMU_SNAPSHOT_WINDOW_SIZE=1440x900` sizes the main window first.
 The compose preview uses the same locked-down web view; it has no message, so

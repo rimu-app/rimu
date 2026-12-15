@@ -14,6 +14,7 @@ extension ReaderModel {
     public func toggleWhy(for messageID: UInt64) {
         whyPopover = whyPopover == messageID ? nil : messageID
         trackersPopover = nil
+        remoteContentPopover = nil
         translationMenu = nil
         unsubscribePopover = nil
         inviteMenu = nil

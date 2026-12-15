@@ -145,6 +145,10 @@ public final class ReaderModel {
     /// The message whose (i) popover is open (the note's "Why" button), if
     /// any; one at a time, never with a trackers popover (see `ReaderModel+Why`).
     public internal(set) var whyPopover: UInt64?
+    /// The message whose remote content popover is open (the sender row's
+    /// shield button, for an always-loaded sender), if any; one at a time,
+    /// never with another popover (see `ReaderModel+RemoteContentPopover`).
+    public internal(set) var remoteContentPopover: UInt64?
     /// The message whose "Unsubscribe" confirmation popover is open (the
     /// sender row's link), if any; one at a time, never with another
     /// popover (see `ReaderModel+Unsubscribe`).
@@ -291,6 +295,7 @@ public final class ReaderModel {
         state = .loading(row)
         trackersPopover = nil
         whyPopover = nil
+        remoteContentPopover = nil
         unsubscribePopover = nil
         translationMenu = nil
         inviteMenu = nil
@@ -682,6 +687,7 @@ public final class ReaderModel {
         outgoing = []
         trackersPopover = nil
         whyPopover = nil
+        remoteContentPopover = nil
         unsubscribePopover = nil
         translationMenu = nil
         inviteMenu = nil

@@ -13,6 +13,9 @@ import RimuCore
 /// - `RIMU_SNAPSHOT_WHY=1` opens the (i) popover of the first expanded
 ///   message whose note has the (i) button (Figma "Remote content ·
 ///   unverified sender").
+/// - `RIMU_SNAPSHOT_REMOTE_POPOVER=1` opens the remote content popover of
+///   the first expanded message whose sender is always loaded (Figma "42 ·
+///   Quieter remote content note").
 /// - `RIMU_SNAPSHOT_LINK_HOVER=<url>` shows the link destination label for
 ///   that address, as if the pointer rested on such a link.
 /// - `RIMU_SNAPSHOT_TRACKER_LIST=failed` marks the tracker list's last check
@@ -55,6 +58,9 @@ enum TrackersSnapshotSample {
         if environment["RIMU_SNAPSHOT_WHY"] == "1", let id = firstWhy(in: model.reader) {
             model.reader.toggleWhy(for: id)
         }
+        if environment["RIMU_SNAPSHOT_REMOTE_POPOVER"] == "1", let id = firstAlwaysLoaded(in: model.reader) {
+            model.reader.toggleRemoteContent(for: id)
+        }
         if let href = environment["RIMU_SNAPSHOT_LINK_HOVER"] {
             model.reader.linkHover.showNow(href)
         }
@@ -75,7 +81,22 @@ enum TrackersSnapshotSample {
             guard case .loaded(let rendered) = message.body else {
                 return false
             }
-            return RemoteContentNote(body: rendered).trackersLink != nil
+            let note: RemoteContentNote = RemoteContentNote(body: rendered)
+            return note.place == .banner && note.trackersLink != nil
+        }?.id
+    }
+
+    /// The first expanded message whose note is the sender row's button
+    /// (its sender is always loaded).
+    ///
+    /// - Parameter reader: The reader.
+    /// - Returns: Its id, or `nil`.
+    private static func firstAlwaysLoaded(in reader: ReaderModel) -> UInt64? {
+        reader.visibleMessages.first { message in
+            guard case .loaded(let rendered) = message.body else {
+                return false
+            }
+            return RemoteContentNote(body: rendered).place == .senderRow
         }?.id
     }
 

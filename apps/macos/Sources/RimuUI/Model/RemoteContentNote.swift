@@ -41,6 +41,16 @@ public enum RemoteContentItem: Hashable, Sendable {
     }
 }
 
+/// Where a message's remote content note shows.
+public enum RemoteContentPlace: CaseIterable, Equatable, Sendable {
+    /// Nowhere: nothing remote was found in the message.
+    case hidden
+    /// The full-width line between the sender row and the body.
+    case banner
+    /// The shield button among the sender row's buttons, with its popover.
+    case senderRow
+}
+
 /// The popover of the note's (i) button: why images do not load
 /// automatically for this message.
 public struct RemoteContentWhy: Equatable, Sendable {
@@ -51,13 +61,15 @@ public struct RemoteContentWhy: Equatable, Sendable {
 }
 
 /// What the Figma "Remote content note" (78:196) says for a rendered message:
-/// whether it shows, its icon, its summary and its links.
+/// where it shows, its summary and its links.
 ///
 /// - Blocked: shield, "Remote content blocked · 14 images, 3 trackers",
 ///   "Load once" and "Always for this sender" (no links when only trackers were found).
 /// - Loaded once: shield, "Loaded for this message · 3 trackers blocked",
 ///   "Always for this sender" and "Block again".
-/// - Always: a success check, "Always loaded for <sender> · 3 trackers blocked", "Stop".
+/// - Always: no line. The sender row has a shield button instead (Figma "42 ·
+///   Quieter remote content note"), whose popover says "Always loaded for
+///   <sender>." beside "Stop" and lists the trackers blocked.
 ///
 /// "Always for this sender" needs a known sender whose message is verified
 /// (`senderTrust`). For a sender that is not verified, or a message in Junk,
@@ -68,7 +80,7 @@ public struct RemoteContentWhy: Equatable, Sendable {
 /// With vendor names (Figma 201:24071) the tracker count moves out of the
 /// summary, which then ends in " ·", into an accent link that opens the
 /// trackers popover: "3 trackers: Mailchimp, HubSpot +1" while blocked,
-/// "3 trackers blocked: …" once loaded. The count covers every tracker; at
+/// "3 trackers blocked: …" once loaded for the message. The count covers every tracker; at
 /// most two names show, then "+N" for the other vendors. Without names the
 /// link is the count alone ("1 tracker"), and the popover lists the hosts.
 public struct RemoteContentNote: Equatable, Sendable {
@@ -91,6 +103,11 @@ public struct RemoteContentNote: Equatable, Sendable {
 
     /// How many vendor names the link shows before "+N".
     static let shownNames: Int = 2
+    /// The sender row's shield button: its tooltip and accessibility label,
+    /// and its popover's accessibility label.
+    public static let buttonTitle: String = "Remote content"
+    /// The heading of the sender row button's popover.
+    public static let popoverHeading: String = "REMOTE CONTENT"
 
     /// Create a note from its parts.
     ///
@@ -127,39 +144,31 @@ public struct RemoteContentNote: Equatable, Sendable {
             blockedTrackers: body.blockedTrackers)
     }
 
-    /// Whether the note shows: there is remote content, it is not blocked, or trackers were found.
-    public var isShown: Bool {
+    /// Where the note shows: the line while remote content is blocked (when
+    /// there is any, or trackers were found) or loaded for this message
+    /// only; the sender row's button once the sender is always loaded;
+    /// nowhere for a blocked message with nothing remote in it.
+    public var place: RemoteContentPlace {
         switch remote {
         case .blocked:
-            return hasRemoteContent || trackers > 0
-        case .loadedOnce, .alwaysForSender:
-            return true
+            return hasRemoteContent || trackers > 0 ? .banner : .hidden
+        case .loadedOnce:
+            return .banner
+        case .alwaysForSender:
+            return .senderRow
         }
     }
 
-    /// The icon: a shield, or a check once always loaded.
+    /// The note's icon, on the line and on the sender row's button: a shield.
     public var icon: Icon {
-        switch remote {
-        case .blocked, .loadedOnce:
-            return .shield
-        case .alwaysForSender:
-            return .check
-        }
+        .shield
     }
 
-    /// Whether the icon takes the success colour.
-    public var isSuccess: Bool {
-        switch remote {
-        case .blocked, .loadedOnce:
-            return false
-        case .alwaysForSender:
-            return true
-        }
-    }
-
-    /// The summary line: followed by the trackers link when there is one
-    /// ("Remote content blocked · 14 images ·"), else the plain form with the
-    /// tracker count ("Remote content blocked · 14 images, 3 trackers").
+    /// The summary: on the line, followed by the trackers link when there
+    /// is one ("Remote content blocked · 14 images ·"), else the plain form
+    /// with the tracker count ("Remote content blocked · 14 images, 3
+    /// trackers"). For an always-loaded sender it is the popover's sentence
+    /// ("Always loaded for <sender>."); the trackers follow in the popover.
     public var summary: String {
         let named: Bool = trackersLink != nil
         switch remote {
@@ -172,8 +181,18 @@ public struct RemoteContentNote: Equatable, Sendable {
         case .loadedOnce:
             return "Loaded for this message" + (named ? " ·" : trackersBlocked)
         case .alwaysForSender:
-            return "Always loaded for \(sender)" + (named ? " ·" : trackersBlocked)
+            return "Always loaded for \(sender)."
         }
+    }
+
+    /// The popover's line where trackers were blocked and none can be
+    /// listed ("3 trackers blocked"; "1 tracker blocked"): it stands in the
+    /// place of the list. `nil` without trackers, or when there are rows to list.
+    public var trackersBlockedCount: String? {
+        guard blockedTrackers.isEmpty else {
+            return nil
+        }
+        return Self.count(trackers, "tracker", "trackers").map { "\($0) blocked" }
     }
 
     /// The trackers link after the summary: the count, then at most two
@@ -220,7 +239,8 @@ public struct RemoteContentNote: Equatable, Sendable {
 
     /// The items after the flexible space, in order. "Always for this
     /// sender" (or, where it cannot apply, the (i) button) follows "Load
-    /// once" while blocked and comes before "Block again" once loaded.
+    /// once" while blocked and comes before "Block again" once loaded. For
+    /// an always-loaded sender "Stop" alone, the button beside the popover's sentence.
     public var items: [RemoteContentItem] {
         let always: [RemoteContentItem]
         switch senderTrust {

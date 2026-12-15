@@ -142,8 +142,10 @@ struct ReadingPaneView: View {
                             Rectangle().fill(Palette.borderSubtle).frame(height: 1)
                         }
                     }
-                    // An open trackers or (i) popover may reach over the messages below.
-                    .zIndex(reader.trackersPopover == message.id || reader.whyPopover == message.id ? 1 : 0)
+                    // An open trackers, (i) or remote content popover may reach over the messages below.
+                    .zIndex(
+                        reader.trackersPopover == message.id || reader.whyPopover == message.id
+                            || reader.remoteContentPopover == message.id ? 1 : 0)
                 }
                 // Replies and forwards still waiting to go out: the card's last rows.
                 ForEach(Array(outgoing.enumerated()), id: \.element.id) { index, entry in
@@ -506,7 +508,8 @@ struct CollapsedMessageRow: View {
 /// message in a conversation, and it has the "Show Original" button when the
 /// body is one that gets darkened and the "Simplify" button for HTML mail;
 /// a message whose document is not the one its choice asks for, simplified
-/// or as sent, is rendered again), the remote content note, the translation
+/// or as sent, is rendered again, and it has the "Remote content" button
+/// in the note's place for an always-loaded sender), the remote content note, the translation
 /// note (mail in a language the user does not read), the fitted body
 /// (light-only HTML in the dark appearance is darkened, or on the light paper
 /// card when the setting is off or the original was asked for, see
@@ -569,6 +572,21 @@ struct ExpandedMessageView: View {
         SimplifiedChoices.needsOtherLayout(body: loadedBody, wantsSimplified: wantsSimplified)
     }
 
+    /// The message's remote content note where it shows in the From row
+    /// (the sender is always loaded), for the row's "Remote content"
+    /// button; `nil` (no button) when it shows as the line or not at all,
+    /// or the body is not loaded.
+    private var senderRowNote: RemoteContentNote? {
+        guard let loadedBody else { return nil }
+        let note: RemoteContentNote = RemoteContentNote(body: loadedBody)
+        switch note.place {
+        case .senderRow:
+            return note
+        case .banner, .hidden:
+            return nil
+        }
+    }
+
     /// The From row's tooltip: "Click to collapse" in a conversation, where
     /// a click on the row collapses the message; else none.
     private var collapseTooltip: String {
@@ -580,7 +598,8 @@ struct ExpandedMessageView: View {
         VStack(alignment: .leading, spacing: 14) {
             MessageFromRow(
                 model: model, reader: reader, row: message.message, details: message.details,
-                showsOriginal: showsOriginal, isSimplified: isSimplified, rowTooltip: collapseTooltip)
+                showsOriginal: showsOriginal, isSimplified: isSimplified, remoteContent: senderRowNote,
+                rowTooltip: collapseTooltip)
                 // Not a content shape on the row: that would keep every click inside
                 // the row's rectangle, and the "Unsubscribe" popover hanging below
                 // it would get none. Nor a tooltip on the row: it would replace the
@@ -588,7 +607,7 @@ struct ExpandedMessageView: View {
                 .onRowTap(tooltip: collapseTooltip) {
                     onCollapse?()
                 }
-                // Above the note and the body, which its "Unsubscribe" popover hangs over.
+                // Above the note and the body, which its "Unsubscribe" and "Remote content" popovers hang over.
                 .zIndex(2)
                 .task(id: message.message.id) {
                     await model.unsubscribe.loadOffer(for: message.message.id)
@@ -608,7 +627,8 @@ struct ExpandedMessageView: View {
             case .loaded(let rendered):
                 let note: RemoteContentNote = RemoteContentNote(body: rendered)
                 let translation: TranslationNote? = model.translationNote(for: message)
-                if note.isShown {
+                switch note.place {
+                case .banner:
                     RemoteContentBar(
                         note: note, showsTrackers: reader.trackersPopover == message.id,
                         onTrackers: { reader.toggleTrackers(for: message.id) },
@@ -630,11 +650,14 @@ struct ExpandedMessageView: View {
                     }
                     // Above the body below it, which the open popover overlaps.
                     .zIndex(1)
-                } else if let translation {
-                    // Alone, the translation note keeps its own line and all its links.
-                    TranslationBar(note: translation) { action in
-                        let id: UInt64 = message.id
-                        Task { await model.translation(action, messageID: id, in: reader) }
+                case .senderRow, .hidden:
+                    // Alone (the remote content note is in the From row, or there is
+                    // none), the translation note keeps its own line and all its links.
+                    if let translation {
+                        TranslationBar(note: translation) { action in
+                            let id: UInt64 = message.id
+                            Task { await model.translation(action, messageID: id, in: reader) }
+                        }
                     }
                 }
                 if let card = model.invites.card(for: message.id) {
