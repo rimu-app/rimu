@@ -1,10 +1,11 @@
 import SwiftUI
 
-/// "Update the tracker list automatically" (Figma 201:24972, 201:24170):
-/// Body, the caption "Updated <date>" (Caption, text/tertiary) or, after a
-/// failed check, "Couldn't update · last updated <date>" in status/danger;
-/// the toggle (on by default) 10 to the right; padding 4/0. Without the
-/// list's facts yet the caption is empty.
+/// "Update the tracker list automatically" (Figma "Settings · Remote
+/// content, checkbox"): the checkbox (on by default), 10 before the title
+/// (Body) over the caption "Updated <date>" (Caption, text/tertiary) or,
+/// after a failed check, "Couldn't update · last updated <date>" in
+/// status/danger; padding 4/0. Without the list's facts yet the caption is
+/// empty.
 struct TrackerListRow: View {
     /// The window model (the list's facts).
     let model: AppModel
@@ -19,7 +20,7 @@ struct TrackerListRow: View {
         SettingsRow(
             title: "Update the tracker list automatically", caption: caption?.text ?? "",
             isOn: $privacy.updatesTrackerListAutomatically,
-            captionColor: caption?.isFailure == true ? Palette.danger : Palette.textTertiary, spacing: 10
+            captionColor: caption?.isFailure == true ? Palette.danger : Palette.textTertiary
         )
         .frame(width: 616)
         .task { await model.loadTrackerListInfo() }

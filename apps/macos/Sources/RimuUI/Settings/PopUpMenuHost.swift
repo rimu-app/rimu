@@ -1,11 +1,12 @@
 import SwiftUI
 
 /// Shows the open pop-up menu of a Settings pane over the pane, placed by
-/// `PopUpMenuPlacement`: under its row, right edges aligned (Figma
-/// 243:32560, 243:32604, 356:43685), or for "Add language" left-aligned
+/// `PopUpMenuPlacement`: 3 under its pop-up button, left edges aligned (8
+/// under "Email font", clear of its caption); under its row with the right
+/// edges aligned for "Translate to"; or for "Add language" left-aligned
 /// over the row's lower edge (455:54428); a click outside closes it, and
-/// while it is open the arrows, Return and Esc go to it. Rows mark
-/// themselves with `popUpMenuAnchor(_:)`.
+/// while it is open the arrows, Return and Esc go to it. Pop-up buttons (or
+/// rows) mark themselves with `popUpMenuAnchor(_:)`.
 struct PopUpMenuHost: ViewModifier {
     /// The window model (the open menu, its rows, the choice).
     let model: AppModel
@@ -92,10 +93,11 @@ extension View {
         modifier(PopUpMenuHost(model: model))
     }
 
-    /// Mark a row as the one a pop-up menu hangs under.
+    /// Mark a pop-up button (or, for the menus placed by their row, the
+    /// row) as the one a pop-up menu hangs under.
     ///
-    /// - Parameter menu: The row's menu.
-    /// - Returns: The row, reporting its frame.
+    /// - Parameter menu: The menu.
+    /// - Returns: The view, reporting its frame.
     func popUpMenuAnchor(_ menu: GeneralMenu) -> some View {
         anchorPreference(key: GeneralRowBounds.self, value: .bounds) { [menu: $0] }
     }
@@ -135,15 +137,17 @@ struct PopUpMenuPlacement: Equatable {
     init(menu: GeneralMenu) {
         switch menu {
         case .newMailAccount, .undoSend, .quotedMessages, .signaturePosition, .textSize:
-            self.leadingInset = nil
-            self.overlap = 0
+            // Anchored on the pop-up button: left edges aligned, 3 under it
+            // (where the 36 pt row around a 30 pt button used to end).
+            self.leadingInset = 0
+            self.overlap = -3
             self.maxVisibleRows = nil
             self.peek = 0
         case .emailFont:
-            // Figma 466:54887: 2 below the 42 pt row (8 under its button),
-            // right edges aligned, eight rows (234 high) then it scrolls.
-            self.leadingInset = nil
-            self.overlap = -2
+            // Anchored on the pop-up button: left edges aligned, 8 under it
+            // as in Figma 466:54887, eight rows (234 high) then it scrolls.
+            self.leadingInset = 0
+            self.overlap = -8
             self.maxVisibleRows = 8
             self.peek = 0
         case .translateTo:

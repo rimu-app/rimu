@@ -173,22 +173,22 @@ final class ReadingSettingsTests: XCTestCase {
         XCTAssertEqual(SettingsPane(snapshotName: "Reading"), .reading)
     }
 
-    /// The font menu hangs 2 below its 42 pt row, right edges aligned, and
-    /// shows 8 rows (234 high) before it scrolls; the size menu hangs
-    /// directly under its row like "Undo send" and shows every row.
+    /// The font menu hangs 8 under its pop-up button, left edges aligned,
+    /// and shows 8 rows (234 high) before it scrolls; the size menu hangs 3
+    /// under its button like "Undo send" and shows every row.
     func testMenuPlacement() {
         let font: PopUpMenuPlacement = PopUpMenuPlacement(menu: .emailFont)
-        XCTAssertNil(font.leadingInset)
-        XCTAssertEqual(font.overlap, -2)
+        XCTAssertEqual(font.leadingInset, 0)
+        XCTAssertEqual(font.overlap, -8)
         XCTAssertEqual(font.maxVisibleRows, 8)
         XCTAssertEqual(font.peek, 0)
         XCTAssertEqual(PopUpMenu.height(rowCount: 40, maxVisibleRows: font.maxVisibleRows, peek: font.peek), 234)
-        let row: CGRect = CGRect(x: 36, y: 70, width: 616, height: 42)
-        XCTAssertEqual(font.origin(row: row, rowCount: 40, paneHeight: 620), CGPoint(x: 652 - 180, y: 114))
+        let button: CGRect = CGRect(x: 198, y: 74, width: 84, height: 30)
+        XCTAssertEqual(font.origin(row: button, rowCount: 40, paneHeight: 620), CGPoint(x: 198, y: 112))
 
         let size: PopUpMenuPlacement = PopUpMenuPlacement(menu: .textSize)
         XCTAssertEqual(size, PopUpMenuPlacement(menu: .undoSend))
-        let sizeRow: CGRect = CGRect(x: 36, y: 116, width: 616, height: 36)
-        XCTAssertEqual(size.origin(row: sizeRow, rowCount: 7, paneHeight: 620), CGPoint(x: 652 - 180, y: 152))
+        let sizeButton: CGRect = CGRect(x: 198, y: 138, width: 53, height: 30)
+        XCTAssertEqual(size.origin(row: sizeButton, rowCount: 7, paneHeight: 620), CGPoint(x: 198, y: 171))
     }
 }

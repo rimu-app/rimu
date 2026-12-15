@@ -1,17 +1,17 @@
 import SwiftUI
 
-/// The General pane (Figma 241:36549): rows 36 high, 4 apart
-/// (`SettingsRows`). "Default mail app" (`DefaultMailAppRow`; Figma
-/// 477:56104, 477:56197), "New mail from" (a pop-up of the accounts; only with
-/// two or more), "Undo send" (a pop-up: Off, 5, 10, 20, 30 seconds), "Warn about
-/// missing attachments" (a toggle; Figma 530:67774), "Show
-/// quoted messages" (a pop-up: None, 1 level, 2 levels, All; Figma
-/// 447:52134) and
-/// "Show mail in Spotlight" (a toggle), then "Search by meaning"
-/// (`SearchByMeaningRow`), then "Update automatically" and the version with
-/// "Check for Updates" (`UpdateRows`; Figma 474:56000). An open pop-up's menu (Figma
-/// 243:32560, 243:32604) hangs under its row, right edges aligned
-/// (`PopUpMenuHost`).
+/// The General pane (Figma "Settings · General, form with one control
+/// edge"): a form (`FormRow`), rows 36 high and 4 apart (`SettingsRows`),
+/// every control starting at one left edge. "Default mail app:"
+/// (`DefaultMailAppRow`), "New mail from:" (a pop-up of the accounts; only
+/// with two or more), "Undo send:" (a pop-up: Off, 5, 10, 20, 30 seconds),
+/// "Show quoted messages:" (a pop-up: None, 1 level, 2 levels, All),
+/// "Compose:" with the checkbox "Warn about missing attachments",
+/// "Search:" with the checkbox "Show mail in Spotlight" and under it
+/// "Search by meaning" (`SearchByMeaningRow`), then "Updates:" with
+/// "Update automatically" and under it the version with "Check for
+/// Updates" (`UpdateRows`). An open pop-up's menu hangs under its button,
+/// left edges aligned (`PopUpMenuHost`).
 struct GeneralPane: View {
     /// The window model (the preferences, the accounts, the Spotlight feed).
     let model: AppModel
@@ -26,44 +26,45 @@ struct GeneralPane: View {
             SettingsRows {
                 DefaultMailAppRow(mailApp: mailApp)
                 if model.showsNewMailAccountRow, let account = model.newMailAccount {
-                    GeneralRow(title: "New mail from") {
+                    FormRow(title: "New mail from") {
                         PopUpButton(
                             title: AccountText.name(of: account),
                             dotIndex: model.sidebar.accounts.firstIndex { $0.id == account.id },
                             isOpen: isOpen(.newMailAccount),
                             accessibilityName: GeneralMenu.newMailAccount.accessibilityName
                         ) { model.toggleGeneralMenu(.newMailAccount) }
+                        .popUpMenuAnchor(.newMailAccount)
                     }
-                    .popUpMenuAnchor(.newMailAccount)
                 }
-                GeneralRow(title: "Undo send") {
+                FormRow(title: "Undo send") {
                     PopUpButton(
                         title: GeneralSettings.undoSendTitle(model.general.undoSendSeconds), dotIndex: nil,
                         isOpen: isOpen(.undoSend), accessibilityName: GeneralMenu.undoSend.accessibilityName
                     ) { model.toggleGeneralMenu(.undoSend) }
+                    .popUpMenuAnchor(.undoSend)
                 }
-                .popUpMenuAnchor(.undoSend)
-                // Figma 530:67774, after "Undo send"; no caption.
-                GeneralRow(title: "Warn about missing attachments") {
-                    RimuToggle(
-                        isOn: Binding(
-                            get: { model.general.warnsAboutMissingAttachments },
-                            set: { model.setWarnsAboutMissingAttachments($0) }
-                        ), label: "Warn about missing attachments")
-                }
-                GeneralRow(title: "Show quoted messages") {
+                FormRow(title: "Show quoted messages") {
                     PopUpButton(
                         title: model.general.shownQuotes.title, dotIndex: nil, isOpen: isOpen(.quotedMessages),
                         accessibilityName: GeneralMenu.quotedMessages.accessibilityName
                     ) { model.toggleGeneralMenu(.quotedMessages) }
+                    .popUpMenuAnchor(.quotedMessages)
                 }
-                .popUpMenuAnchor(.quotedMessages)
-                GeneralRow(title: "Show mail in Spotlight") {
-                    RimuToggle(
+                FormRow(title: "Compose", controlHeight: CheckboxLook.lineHeight) {
+                    RimuCheckbox(
+                        "Warn about missing attachments",
+                        isOn: Binding(
+                            get: { model.general.warnsAboutMissingAttachments },
+                            set: { model.setWarnsAboutMissingAttachments($0) }
+                        ))
+                }
+                FormRow(title: "Search", controlHeight: CheckboxLook.lineHeight) {
+                    RimuCheckbox(
+                        "Show mail in Spotlight",
                         isOn: Binding(
                             get: { model.general.showsMailInSpotlight },
                             set: { model.setShowsMailInSpotlight($0) }
-                        ), label: "Show mail in Spotlight")
+                        ))
                 }
                 SearchByMeaningRow(model: model)
                 UpdateRows(updates: updates)
@@ -81,8 +82,10 @@ struct GeneralPane: View {
     }
 }
 
-/// A General row (Figma 241:36616): 36 high, the label (Body, text/primary)
-/// filling the left, 16 before the control at the right, both centred.
+/// A row with its control at the right edge (Settings › Translation,
+/// "Translate to"): 36 high, the label (Body, text/primary) filling the
+/// left, 16 before the control, both centred. The General and Reading
+/// panes use `FormRow`.
 struct GeneralRow<Control: View>: View {
     /// The label.
     let title: String

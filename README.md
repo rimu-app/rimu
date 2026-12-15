@@ -139,7 +139,7 @@ continues on the next run. The model is then loaded from disk only. `rimu --sema
 embeds the mail already indexed, newest first, and searches run with
 `--semantic` mix in matches by meaning. The macOS app asks once, after the
 first account is added, whether to turn search by meaning on (Settings ›
-General has the switch); if you agree it downloads the model in the
+General has the checkbox); if you agree it downloads the model in the
 background and then indexes mail on its own (see its
 [README](apps/macos/README.md#search-by-meaning)).
 
@@ -265,14 +265,14 @@ A theme file is UTF-8 JSON, at most 64 KB:
   `bg/selected`, `bg/selected-accent`, `bg/inset`, `bg/overlay`,
   `text/primary`, `text/secondary`, `text/tertiary`, `text/on-accent`,
   `text/accent`, `border/subtle`, `border/strong`, `border/control` (the
-  outline of buttons, pop-up buttons and text fields, and a switched-off
-  toggle's track), `accent/default`, `accent/button` (the fill of a primary
+  outline of buttons, pop-up buttons and text fields, a switched-off
+  toggle's track and an empty checkbox), `accent/default`, `accent/button` (the fill of a primary
   button, under `text/on-accent`), `accent/soft`, `highlight/match`, `status/success`, `status/warning`,
   `status/warning-soft`, `status/danger`, `status/danger-soft`,
   `account/personal`, `account/work`, `account/oss`, `aurora/green`,
   `aurora/blue`, `aurora/violet`, `icon/facet`, `avatar/<blue, teal,
   green, amber, coral, pink, violet, slate>-<bg, fg>` and `toggle/knob-on`
-  (the knob of a switched-on toggle: white in the built-in light sets, the
+  (the knob of a switched-on toggle and the mark of a checked checkbox: white in the built-in light sets, the
   window background in the dark ones).
 - A missing `border/control` takes the same section's `border/strong`, and a
   missing `accent/button` its `accent/default` (files from before those

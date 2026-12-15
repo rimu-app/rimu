@@ -308,20 +308,20 @@ of 487 MB that is downloaded only then.
   Account window shows one more step, "Search by meaning", with "Turn on"
   (Enter) and "Not now" (Figma 392:45981; `SearchByMeaningStepView`). Closing
   the window without answering leaves it unset, so the step shows again
-  after the next account. Settings › General has the switch
+  after the next account. Settings › General has the checkbox
   (`SearchByMeaningRow`). An install that already has the model from before
   the choice existed is taken as "on" at its next launch.
 - "On disk" means the pinned commit with every file matching its hash
   (`searchModelReady`). A model an earlier build downloaded is hashed once
   there, off the main thread (a second or two), and then used; a model of
-  another commit counts as not on disk, so with the switch on it is
+  another commit counts as not on disk, so with the checkbox on it is
   downloaded again like any other download.
 - The download (`AppModel+SearchByMeaning`): once the user agreed, the
   background loop below first fetches the model (`downloadSearchModel`, off
   the main thread, whatever the power conditions), from addresses pinned to
   one commit and checked against known hashes. It continues where it
   stopped after a quit or a dropped connection. Meanwhile Activity shows a
-  "Downloading search model" card ("198 MB of 487 MB") and the switch's
+  "Downloading search model" card ("198 MB of 487 MB") and the checkbox's
   caption reads "Downloading model · 198 MB of 487 MB". When it is done the
   core is switched on (`setSearchByMeaning`) and Activity logs "Downloaded
   the search model" · "487 MB".
@@ -538,11 +538,32 @@ sidebar of panes: General, Accounts (selected first), Rules, Shortcuts,
 Appearance, Reading, Notifications, Remote content and Translation.
 
 Consecutive setting rows of a pane sit in a `SettingsRows` group, 4 apart
-(14 for the 26 pt Notifications rows), so one-line rows repeat every 40; the
-pane's other parts (title, dividers, headers) stay 20 apart.
+(8 in the Reading form, 14 for the 26 pt Notifications rows); the pane's
+other parts (title, dividers, headers) stay 20 apart.
 
-- General (Figma 241:36549; rows 36 high, 4 apart, the label left and the
-  control right): "New mail from", a pop-up of the accounts in sidebar order
+An on/off setting is a checkbox (`RimuCheckbox`, the Figma section "40 ·
+Checkboxes instead of switches"): a 16 pt box, radius 4, filled with
+`accent/default` and marked in `toggle/knob-on` when on, a 1.5 pt
+`border/control` outline when off, its title after it. The box and the
+title are one control: a click on either changes the value, Space does
+while it has the keyboard, and assistive apps see a checkbox with its
+value. Only a rule's row in the Rules list keeps a switch (`RimuToggle`).
+Each pane has one control edge. General and Reading are forms (`FormRow`):
+the label in a 150 pt column, right-aligned with a colon, 12 before the
+control, so pop-ups, checkboxes and buttons all start on one line; a
+checkbox gets a short group label ("Compose:", "Search:", "Updates:",
+"Layout:") and a row that continues its group has none. In Appearance,
+Notifications, Remote content and the rule editor the checkbox sits at the
+pane's left edge, 10 before its title, with the caption under the title.
+The label column and the box grow with the text size.
+
+- General (Figma "Settings · General, form with one control edge"; form
+  rows 36 high, 4 apart), in this order: "Default mail app:" (see mailto
+  links), "New mail from:", "Undo send:", "Show quoted messages:",
+  "Compose:" with "Warn about missing attachments", "Search:" with "Show
+  mail in Spotlight" and under it "Search by meaning", "Updates:" with
+  "Update automatically" and under it the version and "Check for Updates"
+  (see Updates). "New mail from", a pop-up of the accounts in sidebar order
   (icon and name; the `general.newMailAccount` preference, the first account
   until one is chosen and again when the chosen one is removed; shown only
   with two or more accounts): the account `c` writes from in a view that
@@ -551,7 +572,7 @@ pane's other parts (title, dividers, headers) stay 20 apart.
   pop-up of Off, 5, 10, 20 and 30 seconds (`general.undoSendSeconds`, 5 by
   default): how long a sent message waits in the outbox and can be taken
   back; it applies to the next send, a message already waiting keeps its
-  own delay. "Warn about missing attachments", a switch (on by default,
+  own delay. "Warn about missing attachments", a checkbox (on by default,
   `general.warnsAboutMissingAttachments`; see Missing attachment warning).
   "Show quoted messages", a pop-up of None, 1 level, 2 levels and
   All (Figma 447:52134; `general.shownQuotes`, None by default): how many
@@ -560,8 +581,9 @@ pane's other parts (title, dividers, headers) stay 20 apart.
   in Spotlight" (on by default, the
   `general.showsMailInSpotlight` preference; see Spotlight). A pop-up
   button (30 high, radius 6, bg/surface, border/control, bg/selected while
-  open) opens its menu under the row, right edges aligned (Figma 243:32560,
-  243:32604: 180 wide, rows 28 high, a check on the current value): arrows
+  open) opens its menu 3 under the button, left edges aligned (Figma
+  243:32560, 243:32604: 180 wide, rows 28 high, a check on the current
+  value; "Translate to" keeps its button and menu at the right edge): arrows
   move, Return or a click chooses, Esc, a click outside or on the button
   closes (`PopUpMenuHost`, shared with Accounts).
   `RIMU_SNAPSHOT_GENERAL_MENU=account` (or `undo`, `quoted`) opens one in a
@@ -583,11 +605,13 @@ pane's other parts (title, dividers, headers) stay 20 apart.
   Figma 444:50913 and 444:51047). A failed save shows "Couldn't save the
   label" (or "… the name", "… the signature") with Retry, keeping the typed
   text. Under the signature (Figma 356:43451,
-  356:43685, 356:43808; `SignatureOptionRows`) are its options, rows like
-  General's: the switches "Add to new mail", "Add to replies" and "Add to
-  forwards" (all on at first), then "In replies and forwards" with a pop-up
-  of "After my text" (the default) and "At the very end"; that row is hidden
-  while neither replies nor forwards are signed. Each change is stored at
+  356:43685, 356:43808, and "Settings · Accounts, signature options with
+  checkboxes"; `SignatureOptionRows`) are its options, labelled above like
+  the pane's fields: "Add signature to" over the checkboxes "New mail",
+  "Replies" and "Forwards" on one line (all on at first), then "In replies
+  and forwards" over a pop-up of "After my text" (the default) and "At the
+  very end"; that field is hidden while neither replies nor forwards are
+  signed. Each change is stored at
   once (`setSignatureOptions`) and applies to drafts started afterwards; a
   failed change keeps the old choice and shows "Couldn't save the signature"
   with Retry. `RIMU_SNAPSHOT_GENERAL_MENU=signature` opens the pop-up and
@@ -644,8 +668,9 @@ pane's other parts (title, dividers, headers) stay 20 apart.
   headers), "Sender avatars" (on by default; see Sender avatars) and
   "Darken light emails" (on by default; off, HTML mail made for a white page
   is shown on the light paper card in a dark colour set; see Reading).
-- Reading (Figma "Settings · Reading" 466:54718, `ReadingPane`,
-  `ReadingSettings`): "Email font" ("For emails that don't choose their own
+- Reading (Figma "Settings · Reading, form with one control edge",
+  `ReadingPane`, `ReadingSettings`), a form like General: "Email font:",
+  "Text size:" and "Layout:" with the checkbox "Simplify emails". "Email font" ("For emails that don't choose their own
   font": System, then New York and the Mac's installed font families in a
   scrolling menu of eight rows), "Text size" (13 to 20, 15 by default) and
   "Simplify emails" (off by default; "Show every email in your font and
@@ -655,8 +680,8 @@ pane's other parts (title, dividers, headers) stay 20 apart.
 - Rules (Figma "21 · Rules"; see [Rules](#rules) below): the mail rules of
   every account in one list, and the rule editor.
 - Notifications: "Message previews" (off: "New message from <sender>"
-  only), "Unread count in the dock", and on/off per account: the only place
-  for these switches. When macOS does not allow Rimu's notifications, a
+  only), "Unread count in the dock", and on/off per account (checkbox, icon,
+  name): the only place for these settings. When macOS does not allow Rimu's notifications, a
   banner says so with "Open" (System Settings).
 - Remote content: "Blocked by default. Trackers are always blocked.", then
   "Update the tracker list automatically" (on by default, the
@@ -665,7 +690,7 @@ pane's other parts (title, dividers, headers) stay 20 apart.
   opens and after each check, in the Accounts pane's sync wording: "just
   now", "5 min ago", "3 h ago", "yesterday", "Nov 30"); after a failed check
   "Couldn't update · last updated <date>" in status/danger until the next
-  success, and with the toggle off always "Updated <date>". Then the senders whose remote content always loads (`remoteSenders`), A to Z by
+  success, and with the checkbox off always "Updated <date>". Then the senders whose remote content always loads (`remoteSenders`), A to Z by
   the whole address ignoring case, each with "Remove", or "No senders".
   With more than 8 senders a "Filter senders" field sits over the list (the
   main search field's look, `SearchFieldChrome`, without a keycap until
@@ -1188,7 +1213,7 @@ collapsed message from you in its place.
 | `Sources/RimuUI/App` | Launch (open the core), root view, main window layout, message window (`MessageWindow`, `WindowKeyObserver`), key monitor, window reader, traffic-light placement, menu commands, app delegate, `DevSnapshot` |
 | `Sources/RimuUI/Model` | Themes: `ThemeToken` and `BuiltInThemeData` (generated), `ThemeColor`, `Theme` (+ `ColorSet`, `ThemeResolution`), `BuiltInThemes`, `ThemeFile`, `ThemeLibrary`, `ThemeStyle`, `AppModel+Themes`; `MailService` (the bridge behind a protocol) and `RimuMailService`; `@MainActor @Observable` models: `AppModel` (+ `AppModel+Compose`, `AppModel+Attachments`), `SidebarModel` (+ `AccountExpansionStore`), `MessageListModel`, `ReaderModel` (+ `RemoteContentNote`), `TabsModel` and `MailTab` (+ `AppModel+Tabs`), `MessageWindowCenter` (+ `AppModel+MessageWindows`), `RowClick`, `UndoModel`, `SyncCoordinator`, `OutboxModel`, `ComposeCenter`, `ComposeModel` (+ `ComposeModel+Drafts`, `ComposeModel+Attachments`), `RecipientSuggester`, `OnboardingModel` (+ `OnboardingModel+Google`, `OnboardingModel+Microsoft`), `SecretRotation`, `PaletteModel`, `PushCoordinator`, `SyncProgress`, `NewMailNotifier`, `NotificationSettings`, `BadgeController` (+ `AppModel+Live`, `AppModel+Palette`, `AppModel+Notifications`); `AppEnvironment`, `MailNotifications`, `CoreEventRelay`, `Deadline`, `ComposeDraft`, `InlineImages`, `QuotedInlineImages`, `ForwardedCaption`, `OutgoingBody`, `SenderLogoStore`, `LogoDecoder`, `GeneralSettings`, `SearchModel` (+ `AppModel+SearchByMeaning`), `SpotlightCoordinator` and `SystemSearchIndex` (+ `AppModel+Spotlight`; the Core Spotlight side is `App/SpotlightIndex`), `AvatarInitials`, `AddressList`, `RecipientTokens`, `AttachmentSession`, `AttachmentDragItem`, `RiskyFileTypes`, `SecretStore`, `SystemKeychain`, `DataDirectory`, `SyncStatus`, `MailCommand`, `KeyboardMap`, `KeymapPreset` (+ `KeymapSettings`), `KeyChord`, `Keymap`, `MailboxOrdering` |
 | `Sources/RimuUI/Views` | Sidebar (account rows, items, section headers, status line), toolbar and search field, tab bar, message list and rows, sender avatars (`SenderAvatar`), reading pane, also used by mail tabs (thread header, From row, recipients, attachments, quick reply), undo bar, keycaps, icon buttons, empty states |
-| `Sources/RimuUI/Settings` | The Settings window: shell (pane sidebar, panel), General, Accounts, Shortcuts, Appearance, Reading and Notifications panes, settings rows |
+| `Sources/RimuUI/Settings` | The Settings window: shell (pane sidebar, panel), General, Accounts, Shortcuts, Appearance, Reading and Notifications panes, settings rows and the form row (`FormRow`) |
 | `Sources/RimuUI/Onboarding` | The Add Account window: welcome screen, account and server form, checks box, the "Search by meaning" step |
 | `Sources/RimuUI/Compose` | The compose window: title bar, fields with recipient chips and suggestions, Markdown editor (`NSTextView`, image paste, reference tokens), preview pane, attachment row, bottom bar, Zen view, compose key monitor, window handle |
 | `Sources/RimuUI/Web` | The message web view's security: `rimu-cid` scheme handler, navigation policy and guard, locked-down configuration, the pool of reusable message web views (`MessageWebViewPool`), link cleaner, the isolated-world link hover script, the isolated-world script that darkens light-only mail (`DarkenScript`) and the native lifting of its dark logos (`ImageLifter`, `ImageLift`), the image context menu (`ImageMenuController`, `MessageImageActions`), the printer (`WebMessagePrinter`) |
@@ -2489,7 +2514,8 @@ What VoiceOver and the keyboard get, none of it drawn:
   and a few `aria-*` attributes are kept (see "Rendering" in the
   architecture notes), so layout tables are not read as data tables.
 - **Reduce Motion** stops the app's own slides and fades (`Motion`).
-- **Targets.** The small controls (a tab's close button, the toggle, the
+- **Targets.** The small controls (a tab's close button, the toggle, a
+  checkbox, the
   notice's dismiss button) take clicks in a larger area than they draw.
 - **Text size** (Settings › Appearance): Small, Default, Large, Larger
   scale the app's own text and what holds it; email bodies keep their own
@@ -2517,8 +2543,8 @@ What VoiceOver and the keyboard get, none of it drawn:
   (`text/tertiary`) is drawn in `text/secondary` and `text/secondary` in
   `text/primary`, in one place (`Palette`); every list row has a 1 pt
   `border/control` outline and the current row a `text/primary` one (2 pt
-  with the list focused, 1 pt otherwise); buttons and switches have a 1 pt
-  `text/primary` outline. `RIMU_SNAPSHOT_INCREASE_CONTRAST=1` draws a
+  with the list focused, 1 pt otherwise); buttons, switches and checkboxes have a 1 pt
+  `text/primary` outline (1.5 pt around an empty checkbox). `RIMU_SNAPSHOT_INCREASE_CONTRAST=1` draws a
   snapshot run this way; `RIMU_SNAPSHOT_LIST_FOCUS=1` (or `0`) and
   `RIMU_SNAPSHOT_THEME_FOCUS=1` show the focus looks, since a snapshot app
   has no key window.
@@ -2689,11 +2715,12 @@ finds without asking (`SUEnableAutomaticChecks`, `SUAutomaticallyUpdate`,
 - Rimu › Check for Updates… (under About) looks now. What it finds, and any
   prompt, is Sparkle's own standard window.
 - Settings › General ends with two rows (Figma 474:56000, `UpdateRows`):
-  "Update automatically", a switch that turns both the scheduled check and
+  "Update automatically", a checkbox that turns both the scheduled check and
   the unattended install on or off, and the version with the last check,
   "Rimu 1.0 (160) · Last checked today at 14:05" (the date as the Mac
   formats it, a relative day in lower case; nothing after the build number
-  before the first check), with a "Check for Updates" button.
+  before the first check), with a "Check for Updates" button after it (under
+  it at the text sizes where the two do not fit on one line).
 
 The app talks to Sparkle through `UpdateService` (`SparkleUpdateService`),
 and `UpdatesModel` holds what the menu item and the rows show. An updater is

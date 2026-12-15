@@ -353,12 +353,13 @@ struct NoAccountsView: View {
     }
 }
 
-/// The signature's options under its editor (Figma 356:43451, 356:43685,
-/// 356:43808): General-style rows 4 apart. A switch each for "Add to new
-/// mail", "Add to replies" and "Add to forwards", then "In replies and
-/// forwards" with a pop-up ("After my text", "At the very end"), which is
-/// hidden while neither replies nor forwards are signed. Each change is
-/// stored at once.
+/// The signature's options under its editor (Figma "Settings · Accounts,
+/// signature options with checkboxes"): two fields 14 apart, labelled above
+/// like the rest of the pane. "Add signature to" 8 over three checkboxes
+/// on one line, 20 apart: "New mail", "Replies" and "Forwards"; then "In
+/// replies and forwards" 6 over a pop-up ("After my text", "At the very
+/// end"), which is hidden while neither replies nor forwards are signed.
+/// Each change is stored at once.
 struct SignatureOptionRows: View {
     /// The window model.
     let model: AppModel
@@ -367,29 +368,34 @@ struct SignatureOptionRows: View {
     /// Its stored choices.
     let choices: SignatureChoices
 
-    /// The rows.
+    /// The two fields.
     var body: some View {
-        SettingsRows {
-            ForEach(DraftKind.allCases, id: \.self) { kind in
-                GeneralRow(title: SignatureText.title(of: kind)) {
-                    RimuToggle(
-                        isOn: Binding(
-                            get: { choices.isOn(kind) },
-                            set: { value in
-                                let id: Int64 = accountID
-                                Task { await model.changeSignatureChoices(of: id) { $0.set(value, for: kind) } }
-                            }
-                        ), label: SignatureText.title(of: kind))
+        VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 8) {
+                SettingsFieldLabel(text: SignatureText.kindsLabel)
+                HStack(spacing: 20) {
+                    ForEach(DraftKind.allCases, id: \.self) { kind in
+                        RimuCheckbox(
+                            SignatureText.title(of: kind), label: SignatureText.accessibilityLabel(of: kind),
+                            isOn: Binding(
+                                get: { choices.isOn(kind) },
+                                set: { value in
+                                    let id: Int64 = accountID
+                                    Task { await model.changeSignatureChoices(of: id) { $0.set(value, for: kind) } }
+                                }
+                            ))
+                    }
                 }
             }
             if choices.showsPosition {
-                GeneralRow(title: SignatureText.positionRow) {
+                VStack(alignment: .leading, spacing: 6) {
+                    SettingsFieldLabel(text: SignatureText.positionRow)
                     PopUpButton(
                         title: SignatureText.title(of: choices.position), dotIndex: nil,
                         isOpen: model.settings.generalMenu?.menu == menu, accessibilityName: menu.accessibilityName
                     ) { model.toggleGeneralMenu(menu) }
+                    .popUpMenuAnchor(menu)
                 }
-                .popUpMenuAnchor(menu)
             }
         }
     }

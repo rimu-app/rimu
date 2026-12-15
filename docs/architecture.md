@@ -109,7 +109,7 @@ adds its name to the lists in `legacy.rs`, `db.rs`, `drafts.rs`,
   management"), nor are account ids (`account_id_floor`, migration 0036;
   see "Account ids" there).
   An account also keeps its signature and the choices for it
-  (`SignatureOptions`, migration 0023): a switch each for new mail, replies
+  (`SignatureOptions`, migration 0023): a checkbox each for new mail, replies
   and forwards, and the place in a reply or forward (after the user's text,
   or at the very end); see "Signatures". It has two names: `display_name`
   is written into the From header of sent mail, and `label` (migration 0028,
@@ -1294,7 +1294,7 @@ none is. The core finds the word; the app decides when to ask and shows
   press do not count as that second press; editing the draft or adding a
   file ends the refusal. With Reduce Motion there is no shake or glow and
   the line has a soft background; the line is spoken when it appears and
-  when Send is refused. The switch is "Warn about missing attachments" in
+  when Send is refused. The checkbox is "Warn about missing attachments" in
   Settings › General (`general.warnsAboutMissingAttachments`, on by
   default). Sends that do not pass through `ComposeModel.send` are not
   checked: invitation answers, the unsubscribe email, and Retry, Send Now
@@ -1861,10 +1861,11 @@ Contrast is a property of the theme data, not of the views: the built-in
 sets were brought to WCAG 2 targets by shifting OKLCH lightness only, hue
 and chroma kept (`scripts/themes/contrast_fix.py`), and `ThemeContrastTests`
 asserts every target for every set. Two tokens exist only for contrast:
-`border/control` separates control outlines and the switch's off track (3:1)
+`border/control` separates control outlines, the switch's off track and an
+empty checkbox (3:1)
 from the decorative `border/strong`, and `accent/button` lets a primary
 button's fill be darker than `accent/default`, which also draws selection
-bars, focus rings, the switch's on track and the caret; theme files that
+bars, focus rings, the switch's on track, a checked checkbox and the caret; theme files that
 predate them copy `border/strong` and `accent/default` (`ThemeFile`). A
 row's faint text takes `text/secondary` on a selection fill
 (`Palette.faintText`), since `text/tertiary` reaches 4.5:1 only on the

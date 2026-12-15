@@ -104,29 +104,26 @@ struct RuleEditorDialog: View {
         }
     }
 
-    /// "Apply to mail already in the Inbox" (Body) 2 over the count
-    /// (Caption, text/tertiary, only once known), and the toggle; padding 4/0, 10 apart.
+    /// The checkbox, 10 before "Apply to mail already in the Inbox" (Body)
+    /// 2 over the count (Caption, text/tertiary, only once known); padding 4/0.
     private var applyRow: some View {
-        HStack(spacing: 10) {
+        RimuCheckbox(
+            isOn: Binding(get: { editor.appliesToInbox }, set: { editor.appliesToInbox = $0 }),
+            label: "Apply to mail already in the Inbox", spacing: 10
+        ) {
             VStack(alignment: .leading, spacing: 2) {
-                Text("Apply to mail already in the Inbox")
-                    .font(Typography.body)
-                    .foregroundStyle(Palette.textPrimary)
-                    .frame(height: Metrics.scaled(18))
+                CheckboxTitle(text: "Apply to mail already in the Inbox")
                 if let caption = editor.countCaption {
                     Text(caption)
                         .font(Typography.caption)
                         .tracking(Typography.captionTracking)
                         .foregroundStyle(Palette.textTertiary)
+                        .lineLimit(1)
                         .frame(height: Metrics.scaled(14))
                 }
             }
-            .lineLimit(1)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            RimuToggle(
-                isOn: Binding(get: { editor.appliesToInbox }, set: { editor.appliesToInbox = $0 }),
-                label: "Apply to mail already in the Inbox")
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.vertical, 4)
     }
 

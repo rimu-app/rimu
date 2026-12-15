@@ -49,7 +49,7 @@ final class SignatureOptionsTests: XCTestCase {
         }
     }
 
-    /// Each switch decides its own kind of mail; a blank signature signs nothing.
+    /// Each checkbox decides its own kind of mail; a blank signature signs nothing.
     func testEachSwitchDecidesItsKind() {
         for off in DraftKind.allCases {
             let account: AccountInfo = account(choices { $0.set(false, for: off) })
@@ -258,7 +258,11 @@ final class SignatureOptionsTests: XCTestCase {
 
     /// The rows' wording, and when the place row shows.
     func testWording() {
-        XCTAssertEqual(DraftKind.allCases.map(SignatureText.title(of:)), ["Add to new mail", "Add to replies", "Add to forwards"])
+        XCTAssertEqual(SignatureText.kindsLabel, "Add signature to")
+        XCTAssertEqual(DraftKind.allCases.map(SignatureText.title(of:)), ["New mail", "Replies", "Forwards"])
+        XCTAssertEqual(
+            DraftKind.allCases.map(SignatureText.accessibilityLabel(of:)),
+            ["Add signature to new mail", "Add signature to replies", "Add signature to forwards"])
         XCTAssertEqual(SignatureText.positionRow, "In replies and forwards")
         XCTAssertEqual(SignatureText.positions.map(SignatureText.title(of:)), ["After my text", "At the very end"])
         XCTAssertTrue(Self.standard.showsPosition)
@@ -266,7 +270,7 @@ final class SignatureOptionsTests: XCTestCase {
         XCTAssertFalse(choices { $0.onReplies = false; $0.onForwards = false }.showsPosition)
     }
 
-    /// A switch stores the account's choices at once and the accounts reload with them.
+    /// A checkbox stores the account's choices at once and the accounts reload with them.
     func testASwitchIsStoredAtOnce() async throws {
         let (model, service) = await openConversation(Self.standard)
         await model.changeSignatureChoices(of: 1) { $0.set(false, for: .reply) }

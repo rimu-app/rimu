@@ -199,19 +199,31 @@ public enum SignatureText {
     /// The label of the "In replies and forwards" row.
     public static let positionRow: String = "In replies and forwards"
 
-    /// A kind's switch label.
+    /// The label over the three checkboxes.
+    public static let kindsLabel: String = "Add signature to"
+
+    /// A kind's checkbox title, read after "Add signature to".
     ///
     /// - Parameter kind: The kind of mail.
-    /// - Returns: "Add to new mail", "Add to replies" or "Add to forwards".
+    /// - Returns: "New mail", "Replies" or "Forwards".
     public static func title(of kind: DraftKind) -> String {
         switch kind {
         case .new:
-            return "Add to new mail"
+            return "New mail"
         case .reply:
-            return "Add to replies"
+            return "Replies"
         case .forward:
-            return "Add to forwards"
+            return "Forwards"
         }
+    }
+
+    /// What VoiceOver calls a kind's checkbox, which has no "Add signature
+    /// to" of its own.
+    ///
+    /// - Parameter kind: The kind of mail.
+    /// - Returns: "Add signature to new mail", "… to replies" or "… to forwards".
+    public static func accessibilityLabel(of kind: DraftKind) -> String {
+        "\(kindsLabel) \(title(of: kind).lowercased())"
     }
 
     /// A place's menu label.

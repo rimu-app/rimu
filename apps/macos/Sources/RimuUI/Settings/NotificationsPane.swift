@@ -3,8 +3,8 @@ import RimuCore
 import SwiftUI
 
 /// The Notifications pane (Figma 121:9338): "Message previews" and "Unread
-/// count in the dock", a divider, "ACCOUNTS", then one row per account (icon,
-/// name, toggle); the rows of each group are 14 apart (`SettingsRows`). When the system does not allow Rimu's notifications, an
+/// count in the dock", a divider, "ACCOUNTS", then one row per account (checkbox,
+/// icon, name); the rows of each group are 14 apart (`SettingsRows`). When the system does not allow Rimu's notifications, an
 /// Info banner says so above the rows, with "Open" for System Settings.
 struct NotificationsPane: View {
     /// The banner shown when notifications are off in System Settings.
@@ -29,8 +29,8 @@ struct NotificationsPane: View {
                 }
             }
             SettingsRows(spacing: 14) {
-                ToggleRow(title: "Message previews", isOn: $settings.showsPreview)
-                ToggleRow(
+                CheckboxRow(title: "Message previews", isOn: $settings.showsPreview)
+                CheckboxRow(
                     title: "Unread count in the dock",
                     isOn: Binding(
                         get: { settings.showsDockBadge },
@@ -48,7 +48,7 @@ struct NotificationsPane: View {
                 .frame(height: Metrics.scaled(14))
             SettingsRows(spacing: 14) {
                 ForEach(Array(model.sidebar.accounts.enumerated()), id: \.element.id) { index, account in
-                    ToggleRow(
+                    CheckboxRow(
                         title: AccountText.name(of: account),
                         dotIndex: index,
                         isOn: Binding(
@@ -64,10 +64,11 @@ struct NotificationsPane: View {
     }
 }
 
-/// A plain toggle row (Figma Notifications rows): padding 4 vertically, 10
-/// apart; an optional account icon, the title (Body, text/primary, filling)
-/// and the toggle.
-struct ToggleRow: View {
+/// A plain checkbox row (Figma "Settings · Notifications, checkboxes"):
+/// padding 4 vertically; the checkbox, then 10 apart an optional account
+/// icon and the title (Body, text/primary). A click on the icon or the
+/// title changes the value too.
+struct CheckboxRow: View {
     /// The title.
     let title: String
     /// The account's position for its icon, if the row is an account.
@@ -75,20 +76,17 @@ struct ToggleRow: View {
     /// The value.
     @Binding var isOn: Bool
 
-    /// Dot, title, toggle.
+    /// Checkbox, icon, title.
     var body: some View {
-        HStack(spacing: 10) {
-            if let dotIndex {
-                AccountIconView(index: dotIndex)
+        RimuCheckbox(isOn: $isOn, label: title, spacing: 10) {
+            HStack(spacing: 10) {
+                if let dotIndex {
+                    AccountIconView(index: dotIndex)
+                }
+                CheckboxTitle(text: title)
             }
-            Text(title)
-                .font(Typography.body)
-                .foregroundStyle(Palette.textPrimary)
-                .lineLimit(1)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .frame(height: Metrics.scaled(18))
-            RimuToggle(isOn: $isOn, label: title)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.vertical, 4)
     }
 }

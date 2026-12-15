@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-/// The first row of the General pane, "Default mail app": the button "Make
+/// The first row of the General pane, "Default mail app:": the button "Make
 /// Rimu the Default" while another app opens `mailto:` links (Figma
 /// 477:56192), the plain text "Rimu is the default" once Rimu does (Figma
 /// 477:56285). The change takes effect at once: macOS does not ask. The state
@@ -14,13 +14,13 @@ struct DefaultMailAppRow: View {
 
     /// Label and state.
     var body: some View {
-        GeneralRow(title: "Default mail app") {
+        FormRow(title: "Default mail app") {
             if mailApp.isDefault {
                 Text("Rimu is the default")
                     .font(Typography.body)
                     .foregroundStyle(Palette.textPrimary)
                     .lineLimit(1)
-                    .frame(height: Metrics.scaled(18))
+                    .frame(height: Metrics.scaled(30))
             } else {
                 SettingsButton(title: "Make Rimu the Default") {
                     Task { await mailApp.makeDefault() }
