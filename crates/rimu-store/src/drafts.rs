@@ -474,6 +474,24 @@ impl Store {
         })
     }
 
+    /// Forget the stored copies of a draft in a mailbox, once the server
+    /// expunged them there after the draft was sent or discarded.
+    ///
+    /// Inputs: the account, the name of its Drafts mailbox the copies were
+    /// expunged from and the draft's `Message-ID`. Only the copies go, as in
+    /// [`Store::remove_copy`]; the message is purged with the other orphans
+    /// at the end of a sync pass. Returns how many copies were forgotten.
+    pub fn forget_draft_copies(&self, account: AccountId, mailbox: &str, message_id: &str) -> Result<usize> {
+        self.write(|tx| {
+            Ok(tx.execute(
+                "DELETE FROM mailbox_message
+                 WHERE mailbox_id IN (SELECT id FROM mailbox WHERE account_id = ?1 AND name = ?2)
+                   AND message_id IN (SELECT id FROM message WHERE account_id = ?1 AND message_id = ?3)",
+                params![account.0, mailbox, message_id],
+            )?)
+        })
+    }
+
     /// Forget a tombstone once the server copy is gone.
     pub fn clear_draft_tombstone(&self, account: AccountId, message_id: &str) -> Result<()> {
         self.write(|tx| {

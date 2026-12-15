@@ -102,16 +102,80 @@ pub(crate) async fn sync_drafts_to<S: ImapStream>(
         blocking(|| core.store().mark_draft_uploaded(upload.id, revision))?;
         report.uploaded += 1;
     }
+    report.removed = remove_tombstoned(core, account, session, name, tombstones, can_expunge_by_uid).await?;
+    Ok(report)
+}
+
+/// Remove the server copies of drafts that were sent or discarded here,
+/// without uploading anything: the part of [`sync_drafts`] a delivery pass
+/// runs, so a sent draft leaves the server when its message goes and not at
+/// the next sync round.
+///
+/// Inputs: the core, the account and the session. With no tombstone the
+/// server is not asked anything. The Drafts mailbox is the one the server's
+/// folder list gives that role now; without one, and on every refusal, the
+/// tombstones wait for the next pass as in [`sync_drafts_to`]. Returns how
+/// many drafts were removed, or an error on a lost connection, a time limit
+/// or a store failure.
+pub(crate) async fn remove_deleted_drafts<S: ImapStream>(
+    core: &Core,
+    account: AccountId,
+    session: &mut Session<S>,
+) -> Result<usize> {
+    let tombstones = blocking(|| core.store().draft_tombstones(account))?;
+    if tombstones.is_empty() {
+        return Ok(0);
+    }
+    let names = within("listing mailboxes", timeout::COMMAND, list_mailboxes(session)).await?;
+    let Some((name, _)) =
+        names.iter().find(|(_, listing)| listing.selectable && listing.role == Some(MailboxRole::Drafts))
+    else {
+        return Ok(0);
+    };
+    let can_expunge_by_uid =
+        within("asking for capabilities", timeout::COMMAND, session.capabilities()).await?.has_str("UIDPLUS");
+    let selected = within("opening the Drafts mailbox", timeout::COMMAND, session.select(name)).await;
+    if let Err(reason) = refusal(selected)? {
+        tracing::warn!(mailbox = name, reason, "the server refused to open the Drafts mailbox; drafts wait");
+        return Ok(0);
+    }
+    remove_tombstoned(core, account, session, name, tombstones, can_expunge_by_uid).await
+}
+
+/// Delete the copies of sent or discarded drafts from the selected Drafts
+/// mailbox, and forget them here.
+///
+/// Inputs: the core, the account, the session, the name of the selected
+/// Drafts mailbox, the Message-IDs to remove and whether the server can
+/// expunge by UID. Once the server answered a draft's search and deletion
+/// with OK, the copies stored here from that mailbox are forgotten when the
+/// server really expunged them (so the draft is gone here without waiting
+/// for that mailbox to be synced) and its tombstone is cleared. A refusal is
+/// logged and leaves the tombstone for the next pass. Returns how many
+/// drafts had a copy on the server, or an error on a lost connection, a
+/// time limit or a store failure.
+async fn remove_tombstoned<S: ImapStream>(
+    core: &Core,
+    account: AccountId,
+    session: &mut Session<S>,
+    name: &str,
+    tombstones: Vec<String>,
+    can_expunge_by_uid: bool,
+) -> Result<usize> {
+    let mut drafts = 0;
     for message_id in tombstones {
         match refusal(remove_copies(session, &message_id, false, can_expunge_by_uid).await)? {
             Ok(removed) => {
+                if can_expunge_by_uid {
+                    blocking(|| core.store().forget_draft_copies(account, name, &message_id))?;
+                }
                 blocking(|| core.store().clear_draft_tombstone(account, &message_id))?;
-                report.removed += usize::from(removed > 0);
+                drafts += usize::from(removed > 0);
             }
             Err(reason) => tracing::warn!(reason, "the server refused to remove a draft; it is tried again later"),
         }
     }
-    Ok(report)
+    Ok(drafts)
 }
 
 /// Delete the copies of a draft from the selected Drafts mailbox.

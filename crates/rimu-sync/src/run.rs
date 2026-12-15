@@ -11,6 +11,7 @@ use rimu_store::{Account, AccountId, PassFence};
 use crate::actions::{flush_fenced, FlushReport};
 use crate::connect::{connect_tls, login_with, ImapServer, ImapStream};
 use crate::credential::{with_credential, Credential, CredentialSource};
+use crate::drafts::remove_deleted_drafts;
 use crate::error::{Result, SyncError};
 use crate::smtp::{connect_smtp_with, send_due, SendReport, SmtpServer};
 use crate::sync::{sync_fenced, unix_now, SyncProgress, SyncReport};
@@ -177,7 +178,9 @@ where
 {
     let (sent, send_error) = send_reporting(core, account, credentials).await?;
     let due = tokio::task::block_in_place(|| core.store().due_actions(account.id, unix_now()))?;
-    let actions = if due.is_empty() {
+    // A sent or discarded draft's copy on the server goes now, not at the next round.
+    let drafts_gone = tokio::task::block_in_place(|| core.store().draft_tombstones(account.id))?;
+    let actions = if due.is_empty() && drafts_gone.is_empty() {
         FlushReport::default()
     } else {
         with_credential(credentials, |credential| async move { flush_once(core, account, &credential, connect).await })
@@ -209,6 +212,13 @@ where
     let stream = connect(ImapServer { host, port }).await?;
     let mut session = login_with(stream, account.login_name(), credential).await?;
     let flushed = flush_fenced(core, &fence, &mut session, unix_now()).await?;
+    // Drafts are read by account id: not once the id may be another account's.
+    // A failure here loses nothing either: the next round removes them.
+    if core.store().fence_broken(&fence).is_none() {
+        if let Err(e) = remove_deleted_drafts(core, account.id, &mut session).await {
+            tracing::warn!(account = account.id.0, error = %e, "could not remove sent drafts; they wait for a sync");
+        }
+    }
     // A failed LOGOUT loses nothing: the actions are already applied.
     let _ = session.logout().await;
     Ok(flushed)
@@ -422,5 +432,57 @@ mod tests {
         assert_eq!(report.actions, FlushReport { applied: 1, rejected: 0 });
         assert_eq!(state.lock().unwrap()["INBOX"].messages[&1].flags, "\\Seen");
         assert_still_queued_with_the_error(&core, &account);
+    }
+
+    /// A draft that was sent or discarded leaves the server's Drafts mailbox
+    /// in the delivery pass, and its copy stored here goes with it: nothing
+    /// waits for the next round.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_delivery_pass_removes_a_sent_drafts_server_copy() {
+        let mut inbox = FakeMailbox { uidvalidity: 1, ..Default::default() };
+        inbox.messages.insert(1, message("1@x", "First"));
+        let drafts = FakeMailbox { attributes: "\\Drafts".into(), uidvalidity: 1, ..Default::default() };
+        let state: Mailboxes = Arc::new(Mutex::new(BTreeMap::from([
+            ("INBOX".to_string(), inbox),
+            ("Drafts".to_string(), drafts),
+        ])));
+        let imap = fake_imap::start(state.clone(), PASSWORD).await;
+        let dir = tempfile::tempdir().unwrap();
+        let core = Core::open(dir.path()).unwrap();
+        let id = core.store().add_account("me@example.com", "Me").unwrap();
+        core.store().set_imap_server(id, "127.0.0.1", imap.port()).unwrap();
+        core.store().set_smtp_server(id, "127.0.0.1", refusing_port().await).unwrap();
+        let account = core.store().account(id).unwrap();
+        let password = Credential::Password(PASSWORD.into());
+        let content = rimu_store::DraftContent {
+            account: id,
+            from: None,
+            to: vec!["anna@example.com".into()],
+            cc: Vec::new(),
+            bcc: Vec::new(),
+            subject: "Plan".into(),
+            markdown: "Hello.".into(),
+            in_reply_to: None,
+            quoted: None,
+            attachments: Vec::new(),
+        };
+        let draft = core.store().save_draft(None, &content, 100).unwrap();
+        // One round uploads the draft and downloads its copy.
+        let round = run_over(&core, &account, &password, &|_| {}, &connect_plain).await.unwrap();
+        assert_eq!(round.sync.drafts_uploaded, 1, "{round:?}");
+        let drafts_box = core.store().mailboxes(id).unwrap().into_iter().find(|m| m.name == "Drafts").unwrap().id;
+        assert_eq!(core.store().mailbox_counts(drafts_box).unwrap().0, 1);
+        // A pass with nothing to do does not remove it.
+        deliver_over(&core, &account, &password, &connect_plain).await.unwrap();
+        assert_eq!(state.lock().unwrap()["Drafts"].messages.len(), 1);
+
+        // Sending deletes the draft and leaves a tombstone, as discarding does.
+        assert!(core.store().delete_draft(draft).unwrap());
+        let report = deliver_over(&core, &account, &password, &connect_plain).await.unwrap();
+
+        assert_eq!(report, DeliveryReport::default(), "nothing was sent and no action applied");
+        assert!(state.lock().unwrap()["Drafts"].messages.is_empty(), "gone from the server");
+        assert!(core.store().draft_tombstones(id).unwrap().is_empty());
+        assert_eq!(core.store().mailbox_counts(drafts_box).unwrap().0, 0, "and its copy here is forgotten");
     }
 }

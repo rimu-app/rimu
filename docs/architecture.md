@@ -219,7 +219,13 @@ adds its name to the lists in `legacy.rs`, `db.rs`, `drafts.rs`,
   Saved drafts are mirrored to the server's Drafts mailbox at each sync
   (`rimu-sync/src/drafts.rs`): a changed draft (`dirty`) is appended under
   its stable Message-ID and older copies are removed; a sent, discarded or
-  deleted draft leaves a `draft_tombstone` and its copy is removed. The
+  deleted draft leaves a `draft_tombstone` and its copy is removed. A
+  delivery pass removes those copies too (`remove_deleted_drafts`, no
+  uploads), in the IMAP session of its actions or one opened for it, so a
+  sent draft leaves the server when its message goes; a failure there is
+  logged and the next round does it. When the server expunged the copies
+  (UIDPLUS), the copies stored here from that mailbox are forgotten at once
+  (`forget_draft_copies`). The
   Drafts mailbox is the one the pass's LIST gives that role, never a stored
   one the listing lacks. Each step's refusal by the server (SELECT, APPEND
   before or after the message went, the search for copies, STORE, UID
@@ -2112,8 +2118,11 @@ and acting works it out again rather than taking anything from the app.
 - A conversation (`Store::thread_messages`, and the count on its list row)
   leaves out messages that were thrown away or never sent: those whose every
   copy is in Trash or Junk, and drafts. A draft has a copy in a Drafts
-  mailbox or a copy flagged `\Draft` (on Gmail it is also in All Mail), or is
-  a `rimu-draft-` message with no copies left. Other mail programs save each
+  mailbox or a copy flagged `\Draft`, or is a `rimu-draft-` message with no
+  copies left or only copies in All Mail (`leftover_own_draft`: on Gmail a
+  draft is also in All Mail, that copy is not flagged `\Draft`, and it
+  outlives the copy in Drafts until All Mail is synced; conversation lists
+  leave that leftover out as well). Other mail programs save each
   version of a draft as its own message and move the old ones to Trash, which
   otherwise shows as a run of identical replies. Such a message is included
   when it shares a Trash, Junk or Drafts mailbox with the message the

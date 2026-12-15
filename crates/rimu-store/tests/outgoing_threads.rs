@@ -302,3 +302,53 @@ fn discarded_copies_and_drafts_stay_out_of_the_conversation() {
     f.store.remove_copy(drafts, 4).unwrap();
     assert_eq!(ids(Some(first)), vec![first, sent]);
 }
+
+/// A draft written here and then sent stays out of the conversation and out
+/// of the lists while its copies go one mailbox at a time. On Gmail the
+/// draft is in Drafts (flagged `\Draft`) and in All Mail (not flagged), and
+/// Drafts is synced first: the copy left in All Mail alone is still a draft.
+#[test]
+fn a_sent_draft_left_in_all_mail_alone_stays_out_of_the_conversation() {
+    let f = fixture();
+    let drafts = f.store.upsert_mailbox(f.account, "[Gmail]/Drafts", Some(MailboxRole::Drafts)).unwrap();
+    let all = f.store.upsert_mailbox(f.account, "[Gmail]/All Mail", Some(MailboxRole::All)).unwrap();
+    let label = f.store.upsert_mailbox(f.account, "Work", None).unwrap();
+    let put = |mailbox: MailboxId, uid: u32, flags: Flags, id: &str, date: i64| {
+        let location = Location { mailbox, uid, flags, modseq: None };
+        f.store.ingest(&location, id.as_bytes(), &parsed(id, &["a@x"], date, "Yes, Friday")).unwrap().doc_id
+    };
+    // Anna's mail is in All Mail too, as everything is on Gmail.
+    let location = Location { mailbox: all, uid: 4, flags: Flags::SEEN, modseq: None };
+    let first = f.store.ingest(&location, b"anna's mail", &parsed("a@x", &[], 100, "Shall we?")).unwrap().doc_id;
+    for prefix in ["rimu", "kitte", "shide"] {
+        let id = format!("{prefix}-draft-0123@example.com");
+        let draft = put(drafts, 1, Flags::SEEN.with(Flags::DRAFT), &id, 220);
+        assert_eq!(put(all, 5, Flags::SEEN, &id, 220), draft, "one message, two copies");
+        let sent = put(f.sent, 3, Flags::SEEN, &format!("sent-{prefix}@me"), 230);
+        let ids = |opened: u64| -> Vec<u64> {
+            f.store.thread_messages(f.thread, Some(opened)).unwrap().into_iter().map(|m| m.doc_id).collect()
+        };
+        assert_eq!(ids(first), vec![first, sent]);
+
+        // The Drafts copy was removed on the server and here; All Mail is not synced yet.
+        f.store.remove_copy(drafts, 1).unwrap();
+        assert_eq!(ids(first), vec![first, sent], "the All Mail copy alone is still a draft");
+        assert_eq!(ids(sent), vec![first, sent]);
+        let in_all = f.store.list_conversations(Scope::Mailbox(all), 0, 10).unwrap();
+        assert_eq!(in_all.len(), 1);
+        assert_eq!(in_all[0].newest.doc_id, first, "the list does not show the draft either");
+        assert_eq!(in_all[0].count, 2);
+
+        // A copy anywhere else means it was really filed or sent under that id: shown.
+        put(label, 9, Flags::SEEN, &id, 220);
+        assert_eq!(ids(first), vec![first, draft, sent]);
+        f.store.remove_copy(label, 9).unwrap();
+        f.store.remove_copy(all, 5).unwrap();
+        f.store.remove_copy(f.sent, 3).unwrap();
+        f.store.purge_orphans(f.account).unwrap();
+    }
+    // Any other message with only an All Mail copy is shown as before.
+    let archived = put(all, 6, Flags::SEEN, "archived@x", 240);
+    let shown: Vec<u64> = f.store.thread_messages(f.thread, None).unwrap().into_iter().map(|m| m.doc_id).collect();
+    assert_eq!(shown, vec![first, archived]);
+}

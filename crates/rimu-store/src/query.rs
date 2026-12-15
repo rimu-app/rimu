@@ -476,31 +476,47 @@ impl Store {
 /// SQL condition that is true for a message left out of its conversation:
 /// it is a draft, or it has copies and all of them are in Trash or Junk. A
 /// draft is a message with a copy in a Drafts mailbox or a copy flagged
-/// `\Draft` (on Gmail the draft is also in All Mail, and that copy can
-/// outlive the one in Drafts for a while after the draft was sent), or a
-/// draft uploaded from here whose copies are all gone and which waits to be
-/// purged. Any other message with no copies at all is not hidden.
+/// `\Draft`, or a draft uploaded from here that is left over after it was
+/// sent or discarded ([`leftover_own_draft`]). Any other message with no
+/// copies at all is not hidden.
 ///
 /// Input: the alias of the `message` table in the surrounding query.
 /// Returns the condition text.
 pub(crate) fn hidden_from_threads(alias: &str) -> String {
-    // A draft written here, under the app's current name or a former one.
+    format!(
+        "(EXISTS (SELECT 1 FROM mailbox_message hm JOIN mailbox hb ON hb.id = hm.mailbox_id
+                  WHERE hm.message_id = {alias}.id AND (hb.role = 'drafts' OR hm.flags & {draft} != 0))
+          OR {leftover}
+          OR (EXISTS (SELECT 1 FROM mailbox_message hm WHERE hm.message_id = {alias}.id)
+              AND NOT EXISTS (SELECT 1 FROM mailbox_message hm JOIN mailbox hb ON hb.id = hm.mailbox_id
+                              WHERE hm.message_id = {alias}.id
+                                AND (hb.role IS NULL OR hb.role NOT IN ('trash', 'junk')))))",
+        draft = Flags::DRAFT.0,
+        leftover = leftover_own_draft(alias),
+    )
+}
+
+/// SQL condition that is true for what is left here of a draft uploaded
+/// from this app after its copy in Drafts went (it was sent or discarded):
+/// a message with a draft's `Message-ID`, under the app's current name or a
+/// former one, that has no copies or only copies in All Mail. On Gmail a
+/// draft is also in All Mail, that copy is not flagged `\Draft`, and All
+/// Mail is synced after Drafts, so it outlives the copy in Drafts until the
+/// sync gets there. A copy in any other mailbox means the message was filed
+/// or sent under that id, and it is then not a leftover.
+///
+/// Input: the alias of the `message` table in the surrounding query.
+/// Returns the condition text.
+pub(crate) fn leftover_own_draft(alias: &str) -> String {
     let own_draft = std::iter::once(crate::drafts::MESSAGE_ID_PREFIX)
         .chain(crate::drafts::LEGACY_MESSAGE_ID_PREFIXES)
         .map(|prefix| format!("{alias}.message_id LIKE '{prefix}%'"))
         .collect::<Vec<_>>()
         .join(" OR ");
     format!(
-        "(EXISTS (SELECT 1 FROM mailbox_message hm JOIN mailbox hb ON hb.id = hm.mailbox_id
-                  WHERE hm.message_id = {alias}.id AND (hb.role = 'drafts' OR hm.flags & {draft} != 0))
-          OR (({own_draft})
-              AND NOT EXISTS (SELECT 1 FROM mailbox_message hm WHERE hm.message_id = {alias}.id))
-          OR (EXISTS (SELECT 1 FROM mailbox_message hm WHERE hm.message_id = {alias}.id)
-              AND NOT EXISTS (SELECT 1 FROM mailbox_message hm JOIN mailbox hb ON hb.id = hm.mailbox_id
-                              WHERE hm.message_id = {alias}.id
-                                AND (hb.role IS NULL OR hb.role NOT IN ('trash', 'junk')))))",
-        draft = Flags::DRAFT.0,
-        own_draft = own_draft,
+        "(({own_draft})
+          AND NOT EXISTS (SELECT 1 FROM mailbox_message lm JOIN mailbox lb ON lb.id = lm.mailbox_id
+                          WHERE lm.message_id = {alias}.id AND lb.role IS NOT 'all'))"
     )
 }
 

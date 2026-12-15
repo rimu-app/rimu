@@ -5,7 +5,7 @@ use rusqlite::{params, OptionalExtension};
 use crate::db::Store;
 use crate::error::Result;
 use crate::outgoing_threads::OUTBOX_THREAD;
-use crate::query::{hidden_from_threads, summary_from_row, SUMMARY_COLUMNS};
+use crate::query::{hidden_from_threads, leftover_own_draft, summary_from_row, SUMMARY_COLUMNS};
 use crate::snooze::{NOT_SNOOZED_INBOX_COPY, SNOOZED_INBOX_COPY};
 use crate::types::{Flags, MailboxId, MailboxRole, MessageSummary};
 
@@ -221,7 +221,9 @@ impl Store {
                      WHERE ({condition})
                        -- The server copies of drafts edited here are shown as local drafts instead.
                        AND m.message_id NOT IN (SELECT message_id FROM draft WHERE message_id IS NOT NULL)
-                       AND m.message_id NOT IN (SELECT message_id FROM draft_tombstone)),
+                       AND m.message_id NOT IN (SELECT message_id FROM draft_tombstone)
+                       -- Nor is the All Mail copy a sent draft leaves behind for a while.
+                       AND NOT {leftover}),
                  agg AS (
                      SELECT thread_id, min(flags & {seen}) AS all_seen,
                             max(flags & {flagged}) AS any_flagged, max(date) AS newest, max(in_inbox) AS in_inbox
@@ -259,6 +261,7 @@ impl Store {
                  LIMIT ?1 OFFSET ?2",
                 seen = Flags::SEEN.0,
                 flagged = Flags::FLAGGED.0,
+                leftover = leftover_own_draft("m"),
             );
             // The size of a conversation as it opens from this list: counted
             // only for the rows returned, not for every thread of the scope.
