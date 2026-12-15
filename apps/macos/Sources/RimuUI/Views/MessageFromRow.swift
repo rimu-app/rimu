@@ -31,22 +31,29 @@ struct MessageFromRow: View {
     /// simplified (plain text, or its body is not loaded), so the
     /// "Simplify" button is not offered.
     var isSimplified: Bool?
+    /// The tooltip of the row's parts that are not controls (the avatar,
+    /// the sender, the address, the date), saying what a click on the row
+    /// does; empty for none. The controls keep their own tooltips.
+    var rowTooltip: String = ""
 
     /// Avatar, who, date and actions, 10 apart.
     var body: some View {
         HStack(alignment: .center, spacing: 10) {
             avatar
+                .rowTooltip(rowTooltip)
             VStack(alignment: .leading, spacing: 1) {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     MatchedText(
                         text: MessageFormatting.sender(of: row), place: MessageRowView.hasSender(row) ? .sender : nil,
                         font: Typography.headline)
                         .foregroundStyle(Palette.textPrimary)
+                        .rowTooltip(rowTooltip)
                     if let email = row.fromEmail, row.fromName?.isEmpty == false {
                         Text(email)
                             .font(Typography.caption)
                             .tracking(Typography.captionTracking)
                             .foregroundStyle(Palette.textTertiary)
+                            .rowTooltip(rowTooltip)
                     }
                     if let reader, let state = model.unsubscribe.state(for: row.id) {
                         UnsubscribeLink(
@@ -76,6 +83,7 @@ struct MessageFromRow: View {
                 .font(Typography.caption)
                 .tracking(Typography.captionTracking)
                 .foregroundStyle(Palette.textTertiary)
+                .rowTooltip(rowTooltip)
             HStack(spacing: 2) {
                 if let showsOriginal {
                     IconButton(

@@ -569,16 +569,23 @@ struct ExpandedMessageView: View {
         SimplifiedChoices.needsOtherLayout(body: loadedBody, wantsSimplified: wantsSimplified)
     }
 
+    /// The From row's tooltip: "Click to collapse" in a conversation, where
+    /// a click on the row collapses the message; else none.
+    private var collapseTooltip: String {
+        onCollapse != nil && reader.state.messages.count > 1 ? "Click to collapse" : ""
+    }
+
     /// The message's parts.
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             MessageFromRow(
                 model: model, reader: reader, row: message.message, details: message.details,
-                showsOriginal: showsOriginal, isSimplified: isSimplified)
+                showsOriginal: showsOriginal, isSimplified: isSimplified, rowTooltip: collapseTooltip)
                 // Not a content shape on the row: that would keep every click inside
                 // the row's rectangle, and the "Unsubscribe" popover hanging below
-                // it would get none.
-                .onRowTap {
+                // it would get none. Nor a tooltip on the row: it would replace the
+                // tooltips of the row's buttons.
+                .onRowTap(tooltip: collapseTooltip) {
                     onCollapse?()
                 }
                 // Above the note and the body, which its "Unsubscribe" popover hangs over.
@@ -589,7 +596,6 @@ struct ExpandedMessageView: View {
                 .task(id: message.message.id) {
                     await model.invites.loadCard(for: message.message.id)
                 }
-                .help(onCollapse != nil && reader.state.messages.count > 1 ? "Click to collapse" : "")
                 .modifier(CollapseMessageAction(onCollapse: reader.state.messages.count > 1 ? onCollapse : nil))
             switch message.body {
             case .notLoaded, .loading:

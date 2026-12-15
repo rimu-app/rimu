@@ -863,6 +863,12 @@ content shape on the row: the shape kept every click inside the row's
 rectangle, so the popover hanging below the row got none and its button
 did nothing (`RowTapTests`).
 
+The row's tooltip, "Click to collapse" in a conversation, is on the row's
+gaps and on its avatar, sender, address and date, not on the row as a
+whole: a tooltip on the row stood in for the tooltip of every button in
+it, so "Simplify", "Show Original" and "Reply to this message" never
+showed, nor a recipient's address (`RowTooltipTests`).
+
 For snapshots, `RIMU_SNAPSHOT_UNSUBSCRIBE=link` (or `one-click`, `email`,
 `page`, `hover`, `pressed`, `sending`, `failed`, `requested`,
 `request-sent`, `email-sent`) shows a state on the

@@ -1004,6 +1004,13 @@ on the row: `RowTap` puts the gesture on the row's content and covers the
 gaps with a clear layer behind the row, and a popover card takes its own
 clicks (`swallowsRowTap`) because it is still a descendant of the row.
 
+The row's tooltip follows the same split. SwiftUI shows the outermost
+`help` under the pointer, so a tooltip on the row replaces the tooltips of
+the controls in it. `RowTap` puts the row's tooltip on the clear layer
+(the gaps), and the row gives the same text to its parts that are not
+controls (`rowTooltip`); the buttons, the recipients and the link are left
+with their own.
+
 ### Snooze
 
 Snoozing takes a conversation out of the Inbox until a time the user
