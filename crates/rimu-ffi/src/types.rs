@@ -693,6 +693,11 @@ pub struct DraftInfo {
     /// after the Markdown, unchanged. `None` for other drafts.
     #[uniffi(default = None)]
     pub quoted: Option<QuotedOriginal>,
+    /// Whether the message is sent with the sending account's signature, as
+    /// chosen for this message; `None` when no choice was made and the
+    /// account's settings decide.
+    #[uniffi(default = None)]
+    pub adds_signature: Option<bool>,
 }
 
 /// The original message a forward draft carries along unchanged.

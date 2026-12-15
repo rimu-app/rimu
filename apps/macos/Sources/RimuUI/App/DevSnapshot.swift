@@ -49,7 +49,7 @@ import WebKit
 /// states, in memory only (see `RulesSnapshotSample`).
 /// `RIMU_SNAPSHOT_SIGNATURE=<text>` sets every account's signature in the
 /// data directory first (use it on a copy only), to show the quick reply's
-/// "Signature added on send".
+/// "Add signature" checkbox.
 /// `RIMU_SNAPSHOT_UNREAD=1` marks the list's first conversation unread in
 /// the data directory before the keys (use it on a copy only).
 /// `RIMU_SNAPSHOT_SORT_MENU=1` opens the search results' Sort menu after the keys.
@@ -107,9 +107,10 @@ import WebKit
 /// `RIMU_SNAPSHOT_COMPOSE_FORWARD=1` opens a compose window with the Figma
 /// forward of an HTML message (its "Forwarded original" card; see
 /// `ForwardSnapshotSample`); nothing is saved or sent. `signed` instead of
-/// `1` shows it signed at the very end ("Signature added on send" under the
-/// card); that sets the sending account's signature choices in the data
-/// directory (use it on a copy only).
+/// `1` shows it signed at the very end (the signature under the card, "Add
+/// signature" ticked) and `unsigned` the same with the box unticked; both
+/// set the sending account's signature and its choices in the data
+/// directory (use them on a copy only).
 /// `RIMU_SNAPSHOT_TEMPLATES` and `RIMU_SNAPSHOT_COMPOSE_TEMPLATES` show the
 /// Templates page, the template editor and the compose window's Templates
 /// menu (see `TemplatesSnapshotSample`).
@@ -322,8 +323,11 @@ public enum DevSnapshot {
             if let model, let state = environment["RIMU_SNAPSHOT_OUTBOX"] {
                 await OutboxSnapshotSample.show(state, in: model)
             }
-            if let model, let forward = environment["RIMU_SNAPSHOT_COMPOSE_FORWARD"], forward == "1" || forward == "signed" {
-                await ForwardSnapshotSample.openCompose(in: model, signedAtEnd: forward == "signed")
+            if let model, let forward = environment["RIMU_SNAPSHOT_COMPOSE_FORWARD"],
+                ["1", "signed", "unsigned"].contains(forward)
+            {
+                await ForwardSnapshotSample.openCompose(
+                    in: model, signedAtEnd: forward != "1", addsSignature: forward != "unsigned")
                 try? await Task.sleep(for: .seconds(1))
             }
             if let model, let formatting = environment["RIMU_SNAPSHOT_COMPOSE_FORMATTING"],

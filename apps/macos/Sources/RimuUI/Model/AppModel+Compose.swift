@@ -62,10 +62,26 @@ extension AppModel {
     /// - Parameters:
     ///   - accountID: The account.
     ///   - kind: The kind of mail (a reply or a forward).
+    ///   - adds: The message's own choice ("Add signature"); `nil` follows
+    ///     the account's switch for that kind of mail.
     /// - Returns: The signature to write and where; none when the account
-    ///   has no signature, does not sign that kind of mail, or is unknown.
-    func signature(of accountID: Int64, for kind: DraftKind) -> DraftSignature {
-        sidebar.accounts.first { $0.id == accountID }?.draftSignature(for: kind) ?? .none
+    ///   has no signature, the message is not signed, or the account is unknown.
+    func signature(of accountID: Int64, for kind: DraftKind, adds: Bool? = nil) -> DraftSignature {
+        guard let account = sidebar.accounts.first(where: { $0.id == accountID }) else {
+            return .none
+        }
+        return account.draftSignature(for: kind, adds: adds ?? account.signs(kind))
+    }
+
+    /// Whether an account signs a kind of mail by itself: what a message's
+    /// "Add signature" checkbox starts with.
+    ///
+    /// - Parameters:
+    ///   - accountID: The account.
+    ///   - kind: The kind of mail.
+    /// - Returns: The account's switch; `false` for an unknown account.
+    func signsByDefault(_ accountID: Int64, _ kind: DraftKind) -> Bool {
+        sidebar.accounts.first { $0.id == accountID }?.signs(kind) ?? false
     }
 
     /// Reload the saved drafts list off the main thread; keeps the old list on failure.

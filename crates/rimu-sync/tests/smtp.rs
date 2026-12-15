@@ -34,6 +34,7 @@ fn draft(account: AccountId, to: &str, subject: &str) -> Draft {
         forward_of: None,
         quoted: None,
         attachments: Vec::new(),
+        adds_signature: None,
     }
 }
 

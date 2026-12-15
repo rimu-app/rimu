@@ -2,9 +2,10 @@ import RimuCore
 import SwiftUI
 
 /// One compose window, after the Figma "Compose" frame: a 52 pt title bar
-/// (traffic lights, centred subject), the fields, the formatting toolbar, the
-/// Markdown source (beside the live preview while Preview is on), and the
-/// bottom bar with the Preview, Zen and Send buttons. In Zen mode
+/// (traffic lights, centred subject, "Saved 09:51" at its right end), the
+/// fields, the formatting toolbar, the Markdown source (beside the live
+/// preview while Preview is on), and the bottom bar with the "Add signature"
+/// checkbox and the Preview, Zen and Send buttons. In Zen mode
 /// only a centred column with the subject and the text remains, with a faint
 /// footer of shortcuts.
 ///
@@ -151,9 +152,9 @@ struct ComposeWindow: View {
     /// source fills the width. A draft with a quoted original has the
     /// "Forwarded original" card under the text in the source pane (12
     /// below the editor, 16 above the pane's bottom edge); the editor keeps
-    /// at least half of the space. Under the card, 12 below it, "Signature
-    /// added on send" shows when the core will add the signature there
-    /// (`ComposeModel.showsSignatureNote`).
+    /// at least half of the space. Under the card, 12 below it, the
+    /// signature shows as read-only text while the core will add it there
+    /// (`ComposeModel.signatureAfterOriginal`, `ComposeSignatureText`).
     private var editorSplit: some View {
         GeometryReader { geometry in
             editorPanes(height: geometry.size.height)
@@ -178,6 +179,7 @@ struct ComposeWindow: View {
     /// - Returns: The panes side by side.
     private func editorPanes(height: CGFloat) -> some View {
         let hasOriginal: Bool = model.draft.quoted != nil
+        let signature: String? = model.signatureAfterOriginal
         return HStack(spacing: 0) {
             ComposePane(title: "MARKDOWN", background: Palette.surface, bottomPadding: hasOriginal ? 16 : 0) {
                 MarkdownEditor(
@@ -198,9 +200,10 @@ struct ComposeWindow: View {
                 if hasOriginal {
                     ComposeForwardedOriginal(
                         model: model, darkensLightEmails: darkensLightEmails,
-                        maxHeight: ComposeForwardedOriginal.maxHeight(inPane: height, withNote: model.showsSignatureNote))
-                    if model.showsSignatureNote {
-                        ComposeSignatureNote()
+                        maxHeight: ComposeForwardedOriginal.maxHeight(
+                            inPane: height, signatureHeight: ComposeSignatureText.height(of: signature)))
+                    if let signature {
+                        ComposeSignatureText(text: signature)
                     }
                 }
             }
@@ -283,22 +286,42 @@ struct ComposePane<Content: View>: View {
     }
 }
 
-/// The compose title bar (Figma 13:1076): 52 high, bg/window, a bottom
-/// hairline; the traffic lights (drawn by the system) and the subject
-/// centred (Headline).
+/// The compose title bar (Figma 13:1076; with the draft's status, "Title
+/// bar" 570:72161): 52 high, bg/window, a bottom hairline; the traffic
+/// lights (drawn by the system), the subject centred (Headline) and, at the
+/// right end, 18 from the edge and centred on the bar, the draft's status
+/// (Caption): an error, a note about attachments or "Saved 09:51"
+/// (text/tertiary). The two sides are equally wide, at least 90 each, so
+/// the title stays centred whatever the status says; a status too long for
+/// its side takes a second line.
 struct ComposeTitleBar: View {
     /// The draft.
     let model: ComposeModel
 
-    /// The lights' space and the centred title.
+    /// The least width of each side of the title.
+    static let sideMinWidth: CGFloat = 90
+
+    /// The lights' space, the centred title and the status.
     var body: some View {
-        ZStack {
+        let status: (text: String, color: Color) = self.status
+        HStack(spacing: 12) {
+            Color.clear
+                .frame(minWidth: Self.sideMinWidth, maxWidth: .infinity)
             Text(model.title)
                 .font(Typography.headline)
                 .foregroundStyle(Palette.textPrimary)
                 .lineLimit(1)
-                .padding(.horizontal, 120)
+                .layoutPriority(1)
+            Text(status.text)
+                .font(Typography.caption)
+                .tracking(Typography.captionTracking)
+                .foregroundStyle(status.color)
+                .lineLimit(2)
+                .multilineTextAlignment(.trailing)
+                .frame(minWidth: Self.sideMinWidth, maxWidth: .infinity, alignment: .trailing)
+                .accessibilityHidden(status.text.isEmpty)
         }
+        .padding(.horizontal, 18)
         .frame(maxWidth: .infinity)
         .frame(height: Metrics.scaled(52))
         .background(Palette.window)
@@ -306,22 +329,56 @@ struct ComposeTitleBar: View {
             Rectangle().fill(Palette.borderSubtle).frame(height: 1)
         }
     }
+
+    /// The status's text and colour: the send error or a save error
+    /// (status/danger), a note about attachments (status/warning), or
+    /// "Saved 09:51" (text/tertiary; nothing before the first save).
+    private var status: (text: String, color: Color) {
+        let text: String = Self.statusText(
+            sendError: model.sendError, saveError: model.saveError, attachmentNotice: model.attachmentNotice,
+            savedText: model.savedText)
+        if model.sendError != nil || model.saveError != nil {
+            return (text, Palette.danger)
+        }
+        if model.attachmentNotice != nil {
+            return (text, Palette.warning)
+        }
+        return (text, Palette.textTertiary)
+    }
+
+    /// The text of the status: the first of the send error, the save error
+    /// and the attachment notice that is present, else the saved text. The
+    /// missing attachment warning is not a status: it shows in the bottom
+    /// bar (`ComposeBottomBar`).
+    ///
+    /// - Parameters:
+    ///   - sendError: Why the message could not be sent, if it could not.
+    ///   - saveError: Why the draft could not be saved, if it could not.
+    ///   - attachmentNotice: A note about an attachment, if there is one.
+    ///   - savedText: "Saved 09:51" once the draft has been saved.
+    /// - Returns: The text to show; empty when there is nothing to say.
+    static func statusText(sendError: String?, saveError: String?, attachmentNotice: String?, savedText: String?) -> String {
+        sendError ?? saveError ?? attachmentNotice ?? savedText ?? ""
+    }
 }
 
-/// The compose bottom bar: 50 high, padding 10/16/12/16, 4 pt gap; attach
-/// and Markdown icon buttons (Insert Image is in the formatting toolbar,
-/// `ComposeFormattingBar`) and Discard draft (trash: closes the
-/// window, the main window offers undo), a line for an error, a notice, the
-/// missing attachment warning or "Saved 09:51", then the Preview toggle, Zen
-/// and Send ("Send Anyway" or "Schedule Anyway" after the warning held a
-/// Send back), each labelled with its shortcut.
+/// The compose bottom bar (Figma "Bottom bar" 570:72198): 50 high, padding
+/// 10/16/12/16, 4 pt gap; attach and Markdown icon buttons (Insert Image is
+/// in the formatting toolbar, `ComposeFormattingBar`) and Discard draft
+/// (trash: closes the window, the main window offers undo), the "Add
+/// signature" checkbox 8 after them when the sending account has a
+/// signature (`SignatureCheckbox`), or in its place the missing attachment
+/// line (`AttachmentWarningLine`), then the Preview toggle, Zen and Send
+/// ("Send Anyway" or "Schedule Anyway" after the warning held a Send back),
+/// each labelled with its shortcut. The draft's status ("Saved 09:51",
+/// errors) is in the title bar (`ComposeTitleBar`).
 struct ComposeBottomBar: View {
     /// The draft.
     let model: ComposeModel
     /// The shortcut preset in use (the Send key).
     var preset: KeymapPreset = .gmail
 
-    /// Buttons, the text line, actions.
+    /// Buttons, the checkbox or the warning line, actions.
     var body: some View {
         HStack(spacing: 4) {
             IconButton(icon: .paperclip, title: "Attach Files", tooltip: "Attach files (or drop them on the window)") {
@@ -335,15 +392,10 @@ struct ComposeBottomBar: View {
             IconButton(icon: .trash, title: "Discard Draft", tooltip: "Discard Draft") {
                 Task { await model.discard() }
             }
-            if showsAttachmentLine, let line = model.attachmentWarning.line {
+            if let line = model.attachmentWarning.line {
                 AttachmentWarningLine(text: line, highlighted: model.attachmentWarning.showsHighlight, inset: 6)
-            } else {
-                Text(hint.text)
-                    .font(Typography.caption)
-                    .tracking(Typography.captionTracking)
-                    .foregroundStyle(hint.color)
-                    .lineLimit(2)
-                    .padding(.leading, 6)
+            } else if model.showsSignatureCheckbox {
+                SignatureCheckbox(isOn: model.addsSignature) { model.setAddsSignature($0) }
             }
             Spacer(minLength: 8)
             if model.phase == .sending {
@@ -365,48 +417,6 @@ struct ComposeBottomBar: View {
         .padding(.horizontal, 16)
         .padding(.bottom, 12)
         .frame(height: Metrics.scaled(50))
-    }
-
-    /// Whether the line is the missing attachment warning: nothing that
-    /// comes before it (`hintText`) has anything to say.
-    private var showsAttachmentLine: Bool {
-        model.sendError == nil && model.saveError == nil && model.attachmentNotice == nil
-            && model.attachmentWarning.line != nil
-    }
-
-    /// The line's text and colour: the send error, a save error, an
-    /// attachment note, the missing attachment warning (drawn by
-    /// `AttachmentWarningLine`), or "Saved 09:51" (nothing before the first save).
-    private var hint: (text: String, color: Color) {
-        let text: String = Self.hintText(
-            sendError: model.sendError, saveError: model.saveError, attachmentNotice: model.attachmentNotice,
-            attachmentWarning: model.attachmentWarning.line, savedText: model.savedText)
-        if model.sendError != nil || model.saveError != nil {
-            return (text, Palette.danger)
-        }
-        if model.attachmentNotice != nil || model.attachmentWarning.line != nil {
-            return (text, Palette.warning)
-        }
-        return (text, Palette.textTertiary)
-    }
-
-    /// The text of the bottom bar's line: the first of the send error, the
-    /// save error, the attachment notice and the missing attachment warning
-    /// that is present, else the saved text (Figma "Attachment warning ·
-    /// states": the warning takes the place of "Saved 09:51").
-    ///
-    /// - Parameters:
-    ///   - sendError: Why the message could not be sent, if it could not.
-    ///   - saveError: Why the draft could not be saved, if it could not.
-    ///   - attachmentNotice: A note about an attachment, if there is one.
-    ///   - attachmentWarning: The missing attachment line, if it shows.
-    ///   - savedText: "Saved 09:51" once the draft has been saved.
-    /// - Returns: The text to show; empty when there is nothing to say.
-    static func hintText(
-        sendError: String?, saveError: String?, attachmentNotice: String?, attachmentWarning: String? = nil,
-        savedText: String?
-    ) -> String {
-        sendError ?? saveError ?? attachmentNotice ?? attachmentWarning ?? savedText ?? ""
     }
 }
 

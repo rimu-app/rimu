@@ -392,6 +392,7 @@ mod tests {
             forward_of: None,
             quoted: None,
             attachments: Vec::new(),
+            adds_signature: None,
         };
         core.send(&draft, Duration::ZERO).unwrap();
         (dir, core, account, state)
@@ -465,6 +466,7 @@ mod tests {
             in_reply_to: None,
             quoted: None,
             attachments: Vec::new(),
+            adds_signature: None,
         };
         let draft = core.store().save_draft(None, &content, 100).unwrap();
         // One round uploads the draft and downloads its copy.

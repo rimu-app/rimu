@@ -34,6 +34,10 @@ enum QuickReplySnapshotSample {
         case savedForward = "saved-forward"
         /// A forward of the open message (its attachments in the box).
         case attachments
+        /// A reply all with "Add signature" ticked (Figma 570:71897; needs a signature, see `RIMU_SNAPSHOT_SIGNATURE`).
+        case signatureOn = "signature-on"
+        /// The same with "Add signature" unticked (Figma 570:72029).
+        case signatureOff = "signature-off"
 
         /// The state for an environment value.
         ///
@@ -100,6 +104,11 @@ enum QuickReplySnapshotSample {
         case .attachments:
             await model.openQuickReply(.forward)
             model.activeReader.quickReply?.setUserText("Here is the roadmap Tomás sent, see page 3.")
+        case .signatureOn, .signatureOff:
+            await model.openQuickReply(.replyAll)
+            model.activeReader.quickReply?.setUserText(
+                "Works for me.\nLet's keep semantic search in v1. I'll update the **roadmap** tonight.")
+            model.activeReader.quickReply?.setAddsSignature(state == .signatureOn)
         }
     }
 

@@ -166,6 +166,7 @@ fn a_reply_is_queued_as_markdown_plus_html_with_threading_headers() {
         forward_of: None,
         quoted: None,
         attachments: Vec::new(),
+        adds_signature: None,
     };
     let id = core.send(&draft, DEFAULT_UNDO_WINDOW).unwrap();
 
@@ -207,6 +208,7 @@ fn an_inline_image_is_referenced_from_the_html_and_carried_in_the_message() {
             data: vec![0x89, b'P', b'N', b'G'],
             inline_cid: Some("chart1".into()),
         }],
+        adds_signature: None,
     };
     let id = core.send(&draft, Duration::ZERO).unwrap();
     let raw = String::from_utf8_lossy(&core.store().outgoing_raw(id).unwrap()).into_owned();
@@ -837,6 +839,7 @@ fn bcc_survives_the_server_copy_of_a_draft_but_not_the_sent_message() {
         in_reply_to: None,
         quoted: None,
         attachments: Vec::new(),
+        adds_signature: None,
     };
     let saved = core.store().save_draft(None, &content, 100).unwrap();
     let (raw, _) = core.saved_draft_message(saved, account, "rimu-draft-bcc@example.com").unwrap().expect("a draft");
@@ -862,6 +865,7 @@ fn bcc_survives_the_server_copy_of_a_draft_but_not_the_sent_message() {
                 forward_of: None,
                 quoted: None,
                 attachments: Vec::new(),
+                adds_signature: None,
             },
             std::time::Duration::from_secs(5),
         )
@@ -886,6 +890,7 @@ fn a_draft_moved_to_another_account_after_listing_is_not_rendered_for_the_old_on
         in_reply_to: None,
         quoted: None,
         attachments: Vec::new(),
+        adds_signature: None,
     };
     let id = core.store().save_draft(None, &content(first), 100).unwrap();
     let listed = core.store().drafts_to_upload(first).unwrap();
@@ -928,6 +933,7 @@ fn a_queued_message_with_a_very_long_text_reopens_in_full() {
                 forward_of: None,
                 quoted: None,
                 attachments: Vec::new(),
+                adds_signature: None,
             },
             std::time::Duration::from_secs(5),
         )
@@ -952,6 +958,7 @@ fn a_message_being_sent_cannot_be_taken_back_and_leaves_no_draft() {
         forward_of: None,
         quoted: None,
         attachments: Vec::new(),
+        adds_signature: None,
     };
     let id = core.send(&draft, std::time::Duration::ZERO).unwrap();
     assert!(core.store().claim_outgoing(id).unwrap());
@@ -981,6 +988,7 @@ fn mail_is_sent_from_the_chosen_alias_and_replies_answer_from_the_address_writte
         forward_of: None,
         quoted: None,
         attachments: Vec::new(),
+        adds_signature: None,
     };
     let id = core.send(&draft, DEFAULT_UNDO_WINDOW).unwrap();
     assert_eq!(core.store().outbox(account).unwrap()[0].mail_from, "sales@example.com");
@@ -1040,6 +1048,7 @@ fn a_waiting_message_can_be_viewed_retried_and_taken_back_as_a_draft() {
                 inline_cid: Some("c1".into()),
             },
         ],
+        adds_signature: None,
     };
     let id = core.send(&draft, DEFAULT_UNDO_WINDOW).unwrap();
 
@@ -1153,6 +1162,7 @@ fn a_saved_reply_draft_names_the_thread_it_belongs_to() {
         in_reply_to: Some(lunch.doc_id),
         quoted: None,
         attachments: Vec::new(),
+        adds_signature: None,
     };
     let fresh = rimu_store::DraftContent { in_reply_to: None, subject: "New".into(), ..reply.clone() };
     core.store().save_draft(None, &reply, 100).unwrap();

@@ -20,6 +20,7 @@ fn content(account: rimu_store::AccountId, subject: &str) -> DraftContent {
             inline_cid: Some("c1".into()),
             data: vec![1, 2, 3],
         }],
+        adds_signature: None,
     }
 }
 
@@ -138,4 +139,20 @@ fn moving_a_draft_to_another_account_leaves_a_tombstone_on_the_old_one() {
     assert!(store.draft_tombstones(first).unwrap().is_empty());
     assert_eq!(store.draft_tombstones(second).unwrap(), vec![message_id.clone()]);
     assert_eq!(store.drafts_to_upload(first).unwrap().len(), 1);
+}
+
+#[test]
+fn the_signature_choice_is_saved_loaded_changed_and_cleared() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path()).unwrap();
+    let account = store.add_account("me@example.com", "Me").unwrap();
+    let base = content(account, "Choice");
+    let id = store.save_draft(None, &base, 100).unwrap();
+    assert_eq!(store.draft(id).unwrap().adds_signature, None);
+    for choice in [Some(true), Some(false), None, Some(false)] {
+        store.save_draft(Some(id), &DraftContent { adds_signature: choice, ..base.clone() }, 200).unwrap();
+        assert_eq!(store.draft(id).unwrap().adds_signature, choice);
+        let (uploaded, _revision) = store.draft_to_upload(id, account).unwrap().expect("the draft");
+        assert_eq!(uploaded.adds_signature, choice);
+    }
 }

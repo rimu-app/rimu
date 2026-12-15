@@ -703,6 +703,7 @@ mod tests {
             in_reply_to: None,
             quoted: None,
             attachments: Vec::new(),
+            adds_signature: None,
         };
         let draft = store.save_draft(None, &content, 1).unwrap();
         store

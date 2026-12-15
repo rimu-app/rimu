@@ -210,7 +210,7 @@ extension ComposeModel {
     /// message and the signature) and, for a new message, its subject. The
     /// message's files are not taken.
     public var templatePrefill: TemplatePrefill {
-        let signature: String = account?.draftSignature(for: draft.kind).text ?? ""
+        let signature: String = writtenSignature.text
         let own: String =
             attachmentWarning.ownText?()
             ?? mailService.ownMarkdown(

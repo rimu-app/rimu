@@ -150,6 +150,7 @@ fn a_saved_forward_draft_keeps_its_original_and_renders_as_the_same_message() {
                 data: a.data.clone(),
             })
             .collect(),
+        adds_signature: None,
     };
     let id = core.store().save_draft(None, &content, 100).unwrap();
     assert_eq!(core.store().draft(id).unwrap(), content);
@@ -371,4 +372,55 @@ fn the_outbox_shows_a_signature_at_the_end_under_the_original() {
     let quoted = view.quoted.expect("the original").document;
     let (news, signature) = (quoted.find("Big <em>news</em>").unwrap(), quoted.find("<strong>Me</strong>").unwrap());
     assert!(news < signature, "{quoted}");
+}
+
+/// The HTML part of a forward of the newsletter with the given choice of
+/// signature, sent from a core whose account uses `options`.
+///
+/// Inputs: the options, the draft's `adds_signature` and its Markdown.
+/// Returns the HTML part of the queued message.
+fn sent_with_choice(options: SignatureOptions, choice: Option<bool>, note: &str) -> String {
+    let (_dir, core, account, _inbox, doc) = fixture();
+    sign_at_the_end(&core, account, options);
+    let draft = Draft { adds_signature: choice, ..forward(&core, doc, note) };
+    let id = core.send(&draft, Duration::from_secs(5)).unwrap();
+    html_part(&core.store().outgoing_raw(id).unwrap())
+}
+
+#[test]
+fn a_forward_with_no_choice_follows_the_accounts_switch_for_forwards() {
+    assert!(sent_with_choice(AT_END, None, "FYI").contains("<strong>Me</strong>"));
+    let unsigned = SignatureOptions { on_forwards: false, ..AT_END };
+    assert!(!sent_with_choice(unsigned, None, "FYI").contains("rimu-signature"));
+}
+
+#[test]
+fn a_forward_signed_by_choice_gets_the_signature_whatever_the_accounts_switch_says() {
+    let unsigned = SignatureOptions { on_forwards: false, ..AT_END };
+    for options in [AT_END, unsigned] {
+        let html = sent_with_choice(options, Some(true), "FYI");
+        let (original, signature) = html.split_once("\n<!--rimu-signature-->\n").expect("the signature marker");
+        assert!(original.contains("Big <em>news</em>"), "{original}");
+        assert!(signature.contains("<strong>Me</strong>"), "{signature}");
+    }
+}
+
+#[test]
+fn a_forward_left_unsigned_by_choice_gets_no_signature() {
+    for options in [AT_END, SignatureOptions { on_forwards: false, ..AT_END }] {
+        assert!(!sent_with_choice(options, Some(false), "FYI").contains("rimu-signature"));
+    }
+}
+
+#[test]
+fn a_choice_to_sign_adds_nothing_when_the_signature_belongs_after_the_text() {
+    let after_text = SignatureOptions { placement: SignaturePlacement::AfterText, ..AT_END };
+    assert!(!sent_with_choice(after_text, Some(true), "FYI").contains("rimu-signature"));
+}
+
+#[test]
+fn a_choice_to_sign_does_not_sign_twice() {
+    let unsigned = SignatureOptions { on_forwards: false, ..AT_END };
+    let html = sent_with_choice(unsigned, Some(true), "FYI\n\n-- \nBest,\n**Me**");
+    assert!(!html.contains("rimu-signature"));
 }

@@ -19,6 +19,9 @@ enum ForwardSnapshotSample {
             .map { Int64($0.timeIntervalSince1970) }
     }
 
+    /// The sending account's signature in the frames signed at the very end.
+    static let signature: String = "Gleb Vodovozov\nwork.example · +65 5550 0142"
+
     /// The inline image's content id.
     static let imageCID: String = "roast@northside.example"
 
@@ -50,14 +53,17 @@ enum ForwardSnapshotSample {
     ///
     /// - Parameters:
     ///   - model: The window model.
-    ///   - signedAtEnd: Whether to show the Figma "Compose, forward signed at
-    ///     the end" frame instead: the sending account is first set, in the
+    ///   - signedAtEnd: Whether to show the Figma "Compose, forward with
+    ///     signature checkbox in the bottom bar on, signature shown" frame
+    ///     (570:72160) instead: the sending account is first set, in the
     ///     data directory (use a copy), to sign forwards at the very end, and
-    ///     the text has no signature, so "Signature added on send" shows.
-    static func openCompose(in model: AppModel, signedAtEnd: Bool = false) async {
+    ///     the text has no signature, so the signature shows under the card.
+    ///   - addsSignature: With `signedAtEnd`, whether "Add signature" is
+    ///     ticked; unticked is the frame "… in the bottom bar off" (570:72221).
+    static func openCompose(in model: AppModel, signedAtEnd: Bool = false, addsSignature: Bool = true) async {
         let before: Set<UUID> = Set(model.compose.models.keys)
         if signedAtEnd, let account = model.composeAccount {
-            _ = await model.updateAccount(account.id, displayName: account.displayName, signature: "Gleb")
+            _ = await model.updateAccount(account.id, displayName: account.displayName, signature: signature)
             await model.changeSignatureChoices(of: account.id) { choices in
                 choices.onForwards = true
                 choices.position = .atEnd
@@ -72,11 +78,18 @@ enum ForwardSnapshotSample {
         draft.subject = "Fwd: The winter roast is here"
         draft.markdown = signedAtEnd ? "Hi Anna,\n\nForwarding the winter roast offer." : "Hi Anna,\n\nForwarding the winter roast offer.\n\nGleb"
         draft.quoted = quoted
+        if signedAtEnd {
+            draft.addsSignature = addsSignature
+        }
         draft.attachments = [
             ComposeAttachment(filename: "winter-roast.pdf", mime: "application/pdf", data: Data(count: 188_416)),
             ComposeAttachment(filename: "roast.png", mime: "image/png", data: swatch(), inlineCid: imageCID),
         ]
         compose.draft = draft
+        if signedAtEnd {
+            // The frames' "Saved 09:51" at the right end of the title bar.
+            compose.lastSavedAt = Calendar.current.date(bySettingHour: 9, minute: 51, second: 0, of: Date())
+        }
         compose.quotedRendering = QuotedRendering(
             html: quoted.html,
             rendered: QuotedDocument(document: document, needsLightPaper: true, sender: sender, date: date))

@@ -48,6 +48,11 @@ pub struct DraftContent {
     pub quoted: Option<QuotedOriginal>,
     /// Attached files, in order.
     pub attachments: Vec<DraftAttachment>,
+    /// Whether the message is sent with the account's signature where the
+    /// core adds it (after a forward's quoted original), as chosen for this
+    /// message; `None` when no choice was made and the account's settings
+    /// decide.
+    pub adds_signature: Option<bool>,
 }
 
 /// A saved draft as shown in the drafts list.
@@ -273,7 +278,7 @@ impl Store {
             let content = tx
                 .query_row(
                     "SELECT account_id, to_list, cc_list, bcc_list, subject, markdown, in_reply_to, from_address,
-                            quoted_html, quoted_text, revision
+                            quoted_html, quoted_text, revision, adds_signature
                      FROM draft WHERE id = ?1 AND (?2 IS NULL OR account_id = ?2)",
                     params![id.0, account.map(|account| account.0)],
                     |row| {
@@ -296,6 +301,7 @@ impl Store {
                             in_reply_to: row.get::<_, Option<i64>>(6)?.map(|d| d as DocId),
                             quoted,
                             attachments: Vec::new(),
+                            adds_signature: row.get::<_, Option<bool>>(11)?,
                         };
                         Ok((content, row.get::<_, i64>(10)?))
                     },
@@ -586,12 +592,13 @@ pub(crate) fn write_draft(
         }
     };
     tx.execute(
-        "UPDATE draft SET from_address = ?2, quoted_html = ?3, quoted_text = ?4 WHERE id = ?1",
+        "UPDATE draft SET from_address = ?2, quoted_html = ?3, quoted_text = ?4, adds_signature = ?5 WHERE id = ?1",
         params![
             draft.0,
             content.from,
             content.quoted.as_ref().map(|quoted| quoted.html.as_str()),
-            content.quoted.as_ref().map(|quoted| quoted.text.as_str())
+            content.quoted.as_ref().map(|quoted| quoted.text.as_str()),
+            content.adds_signature
         ],
     )?;
     let mut insert = tx.prepare_cached(
@@ -679,6 +686,7 @@ mod tests {
                 inline_cid: None,
                 data: data.to_vec(),
             }],
+            adds_signature: None,
         }
     }
 

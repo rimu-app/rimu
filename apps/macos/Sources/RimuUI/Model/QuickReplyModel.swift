@@ -105,9 +105,22 @@ public final class QuickReplyModel {
         RecipientTokens.trailing(text).isEmpty ? text : text + ", "
     }
 
-    /// The generated text after the user's part, for the current account's signature.
+    /// The generated text after the user's part, with the current account's
+    /// signature while "Add signature" is ticked.
     public var tail: String {
-        hasTail ? QuickReplyText.tail(original: original, signature: compose.account?.draftSignature(for: mode.kind) ?? .none) : ""
+        tail(adding: compose.addsSignature)
+    }
+
+    /// The generated text after the user's part for a signature choice.
+    ///
+    /// - Parameter adds: Whether the message gets the signature.
+    /// - Returns: The tail; empty when the box edits the whole text.
+    private func tail(adding adds: Bool) -> String {
+        guard hasTail else {
+            return ""
+        }
+        return QuickReplyText.tail(
+            original: original, signature: compose.account?.draftSignature(for: mode.kind, adds: adds) ?? .none)
     }
 
     /// Whether the box answers a message other than the newest (the context row shows).
@@ -115,10 +128,36 @@ public final class QuickReplyModel {
         targetID != newestID
     }
 
-    /// Whether "Signature added on send" shows: the sending account has a
-    /// signature and adds it to this kind of mail (a reply or a forward).
-    public var showsSignatureNote: Bool {
-        compose.account?.signs(mode.kind) ?? false
+    /// Whether the "Add signature" checkbox shows: the sending account has a
+    /// signature, even when it does not sign this kind of mail by itself.
+    public var showsSignatureCheckbox: Bool {
+        compose.showsSignatureCheckbox
+    }
+
+    /// Whether the reply or forward is sent with the signature.
+    public var addsSignature: Bool {
+        compose.addsSignature
+    }
+
+    /// Tick or untick "Add signature": the tail is written again with or
+    /// without the signature, so the message is sent as the box says. A
+    /// box that edits the whole text (no tail) changes it as a compose
+    /// window does (`ComposeModel.setAddsSignature`).
+    ///
+    /// - Parameter adds: Whether the message gets the signature.
+    public func setAddsSignature(_ adds: Bool) {
+        guard adds != compose.addsSignature else {
+            return
+        }
+        guard hasTail else {
+            compose.setAddsSignature(adds)
+            userText = compose.draft.markdown
+            return
+        }
+        var draft: ComposeDraft = compose.draft
+        draft.addsSignature = adds
+        draft.markdown = QuickReplyText.join(user: userText, tail: tail(adding: adds))
+        compose.draft = draft
     }
 
     /// Whether the reply is still being written (not sending, sent or discarded).
@@ -267,7 +306,8 @@ public final class QuickReplyModel {
     }
 
     /// Send from another address (the From menu); another account's
-    /// signature replaces the old one in the tail.
+    /// signature replaces the old one in the tail, and "Add signature"
+    /// starts over with that account's choice for this kind of mail.
     ///
     /// - Parameters:
     ///   - accountID: The address's account.
@@ -281,13 +321,17 @@ public final class QuickReplyModel {
     /// the original come from the core's new draft (a forward's quoted HTML
     /// original and its inline images with it; a reply has none, so
     /// switching from Forward drops them); the user's text, the sending
-    /// address and the user's own attachments stay.
+    /// address and the user's own attachments stay. "Add signature" stays
+    /// as it is between Reply and Reply all and from message to message;
+    /// between a reply and a forward it starts over with the account's
+    /// choice for the new kind of mail.
     ///
     /// - Parameters:
     ///   - info: The core's reply or forward draft.
     ///   - mode: The new mode.
     ///   - targetID: The message answered.
     public func retarget(_ info: DraftInfo, mode: QuickReplyMode, targetID: UInt64) {
+        let adds: Bool = mode.kind == self.mode.kind ? compose.addsSignature : compose.account?.signs(mode.kind) ?? false
         self.mode = mode
         self.targetID = targetID
         compose.forwardOf = Self.forwardOf(mode: mode, target: targetID)
@@ -299,14 +343,15 @@ public final class QuickReplyModel {
         // What a new box for this mode and message starts with: switching
         // alone leaves the reply untouched, so it is not saved as a draft.
         let start: ComposeDraft = compose.initialDraft
-        let startSignature: DraftSignature =
-            compose.accounts.first { $0.id == start.accountID }?.draftSignature(for: mode.kind) ?? .none
+        let startAccount: AccountInfo? = compose.accounts.first { $0.id == start.accountID }
         compose.initialDraft = Self.answering(
             fresh, from: start, attachments: fresh.attachments,
-            markdown: QuickReplyText.tail(original: original, signature: startSignature))
+            markdown: QuickReplyText.tail(
+                original: original, signature: startAccount?.draftSignature(for: mode.kind) ?? .none),
+            addsSignature: startAccount?.signs(mode.kind) ?? false)
         compose.draft = Self.answering(
             fresh, from: compose.draft, attachments: fresh.attachments + own,
-            markdown: QuickReplyText.join(user: userText, tail: tail))
+            markdown: QuickReplyText.join(user: userText, tail: tail(adding: adds)), addsSignature: adds)
     }
 
     /// A draft switched to another mode or message: what the core's draft
@@ -319,9 +364,11 @@ public final class QuickReplyModel {
     ///   - draft: The draft to switch.
     ///   - attachments: Its attachments afterwards.
     ///   - markdown: Its Markdown afterwards.
+    ///   - addsSignature: Whether it is sent with the signature afterwards.
     /// - Returns: The switched draft.
     private static func answering(
-        _ fresh: ComposeDraft, from draft: ComposeDraft, attachments: [ComposeAttachment], markdown: String
+        _ fresh: ComposeDraft, from draft: ComposeDraft, attachments: [ComposeAttachment], markdown: String,
+        addsSignature: Bool
     ) -> ComposeDraft {
         var draft: ComposeDraft = draft
         draft.to = fresh.to
@@ -333,6 +380,7 @@ public final class QuickReplyModel {
         draft.quoted = fresh.quoted
         draft.attachments = attachments
         draft.markdown = markdown
+        draft.addsSignature = addsSignature
         return draft
     }
 

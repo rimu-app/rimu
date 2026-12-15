@@ -702,6 +702,7 @@ fn queue_mail(core: &Core, account: Option<&str>, mail: NewMail) -> anyhow::Resu
         forward_of: None,
         quoted: None,
         attachments: mail.attachments,
+        adds_signature: None,
     };
     core.send(&draft, Duration::ZERO)?;
     println!("Queued for {}; `rimu sync` sends it.", mail.to.join(", "));
@@ -731,6 +732,7 @@ fn draft(core: &Core, to: Vec<String>, subject: String, body: String, discard: O
         in_reply_to: None,
         quoted: None,
         attachments: Vec::new(),
+        adds_signature: None,
     };
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_secs() as i64;
     let id = core.store().save_draft(None, &content, now)?;

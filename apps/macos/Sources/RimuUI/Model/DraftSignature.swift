@@ -40,13 +40,22 @@ extension AccountInfo {
             position: signatureAtEnd ? .atEnd : .afterText)
     }
 
-    /// Whether a kind of mail from this account is sent with its signature:
-    /// the account has one and the kind's switch is on.
+    /// Whether the account has a signature at all (one that is not blank).
+    /// A message written from such an account has the "Add signature"
+    /// checkbox, whatever the account's switches say.
+    public var hasSignature: Bool {
+        !signature.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    /// Whether a kind of mail from this account is sent with its signature
+    /// unless the message itself says otherwise: the account has one and the
+    /// kind's switch is on. It is what a new message's "Add signature"
+    /// checkbox starts with.
     ///
     /// - Parameter kind: The kind of mail.
     /// - Returns: `true` when the signature is added.
     public func signs(_ kind: DraftKind) -> Bool {
-        guard !signature.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+        guard hasSignature else {
             return false
         }
         switch kind {
@@ -60,16 +69,29 @@ extension AccountInfo {
     }
 
     /// What the editor writes into a draft of a kind for this account's
-    /// signature. Nothing when the kind is not signed, and nothing for a
-    /// forward signed at the very end: the forwarded original is not part of
-    /// the draft's text, so the core adds that signature after the original
-    /// when the message is sent.
+    /// signature when the message follows the account's switches: see
+    /// `draftSignature(for:adds:)` with `signs(kind)`.
     ///
     /// - Parameter kind: The kind of mail.
     /// - Returns: The signature to write and where.
     public func draftSignature(for kind: DraftKind) -> DraftSignature {
+        draftSignature(for: kind, adds: signs(kind))
+    }
+
+    /// What the editor writes into a draft of a kind for this account's
+    /// signature, given the message's own choice ("Add signature"). Nothing
+    /// when the message is not signed or the account has no signature, and
+    /// nothing for a forward signed at the very end: the forwarded original
+    /// is not part of the draft's text, so the core adds that signature
+    /// after the original when the message is sent.
+    ///
+    /// - Parameters:
+    ///   - kind: The kind of mail.
+    ///   - adds: Whether this message gets the signature.
+    /// - Returns: The signature to write and where.
+    public func draftSignature(for kind: DraftKind, adds: Bool) -> DraftSignature {
         let position: SignaturePosition = signatureAtEnd ? .atEnd : .afterText
-        guard signs(kind) else {
+        guard adds, hasSignature else {
             return DraftSignature(text: "", position: position)
         }
         switch (kind, position) {
@@ -192,9 +214,11 @@ public enum SignatureText {
     /// The places a signature can go, in menu order.
     public static let positions: [SignaturePosition] = [.afterText, .atEnd]
 
-    /// The note where a signature will be added when the message is sent
-    /// (the quick reply's actions row; under a forward's original in compose).
-    public static let addedOnSend: String = "Signature added on send"
+    /// The title of a message's own checkbox (the quick reply's actions row
+    /// and the compose window's bottom bar, Figma "Quick reply, signature
+    /// checkbox on" 570:71897 and "Compose, forward with signature checkbox
+    /// in the bottom bar on, signature shown" 570:72160).
+    public static let addToMessage: String = "Add signature"
 
     /// The label of the "In replies and forwards" row.
     public static let positionRow: String = "In replies and forwards"
@@ -275,21 +299,5 @@ extension SignatureChoices {
     /// Whether the place matters: replies or forwards are signed.
     public var showsPosition: Bool {
         onReplies || onForwards
-    }
-}
-
-extension ComposeModel {
-    /// Whether the compose window shows "Signature added on send" under the
-    /// forwarded original (Figma 362:44009): the core will add the sending
-    /// account's signature after the original when the message is sent. That
-    /// is when the draft carries a quoted original, the account signs
-    /// forwards and places its signature at the very end, and the text does
-    /// not already hold the signature (the core does not sign twice).
-    public var showsSignatureNote: Bool {
-        guard draft.quoted != nil, let account, account.signs(.forward), account.signatureAtEnd else {
-            return false
-        }
-        let written: String = "-- \n" + account.signature.trimmingCharacters(in: .whitespacesAndNewlines)
-        return !draft.markdown.replacingOccurrences(of: "\r\n", with: "\n").contains(written)
     }
 }

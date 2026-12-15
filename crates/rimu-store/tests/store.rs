@@ -624,6 +624,7 @@ fn removing_an_account_deletes_its_outgoing_and_draft_files_but_keeps_shared_one
             inline_cid: None,
             data: vec![1, 2, 3],
         }],
+        adds_signature: None,
     };
     store.save_draft(None, &draft, 100).unwrap();
     // The same bytes queued by both accounts are one file.

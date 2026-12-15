@@ -55,6 +55,7 @@ impl Core {
             forward_of: None,
             quoted: None,
             attachments: Vec::new(),
+            adds_signature: None,
         })
     }
 
@@ -112,6 +113,7 @@ impl Core {
             in_reply_to: None,
             quoted: None,
             attachments,
+            adds_signature: None,
         };
         let answers = parsed.in_reply_to.first().or(parsed.references.last()).map(String::as_str);
         Ok(Some(self.store().adopt_draft(doc_id, &content, answers, crate::actions::unix_now())?))
@@ -202,6 +204,7 @@ impl Core {
             forward_of: Some(doc_id),
             quoted: Some(original.quoted),
             attachments,
+            adds_signature: None,
         })
     }
 }

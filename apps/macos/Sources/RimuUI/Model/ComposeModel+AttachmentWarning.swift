@@ -11,7 +11,7 @@ extension ComposeModel {
                 subject: draft.subject, text: own, signature: nil, hasFile: draft.hasAttachedFile, isOwnText: true,
                 subjectIsOwn: draft.kind == .new)
         }
-        let signature: String = account?.draftSignature(for: draft.kind).text ?? ""
+        let signature: String = writtenSignature.text
         return AttachmentCheckInput(
             subject: draft.subject, text: draft.markdown,
             signature: signature.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : signature,

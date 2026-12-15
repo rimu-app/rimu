@@ -44,6 +44,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0036_account_id_floor.sql"),
     include_str!("../migrations/0037_templates.sql"),
     include_str!("../migrations/0038_template_files.sql"),
+    include_str!("../migrations/0039_draft_adds_signature.sql"),
 ];
 
 /// Bring the database up to the newest schema version.
@@ -545,5 +546,28 @@ mod tests {
         assert_eq!(templates.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(), ["Hi", "Thanks"]);
         assert!(templates.iter().all(|t| t.files.is_empty()));
         assert!(dir.path().join("template-files").is_dir());
+    }
+
+    /// A version-38 store with a saved draft upgrades to the signature choice
+    /// column: the draft keeps its rows and has made no choice.
+    #[test]
+    fn drafts_saved_before_the_signature_choice_have_none() {
+        let dir = tempfile::tempdir().unwrap();
+        {
+            let mut conn = Connection::open(dir.path().join("rimu.db")).unwrap();
+            for script in &MIGRATIONS[..38] {
+                conn.execute_batch(script).unwrap();
+            }
+            conn.pragma_update(None, "user_version", 38).unwrap();
+            conn.execute_batch(
+                "INSERT INTO account (id, email, display_name) VALUES (1, 'me@example.com', 'Me');
+                 INSERT INTO draft (id, account_id, subject, updated_at) VALUES (1, 1, 'Old', 0);",
+            )
+            .unwrap();
+            assert_eq!(migrate(&mut conn).unwrap(), MIGRATIONS.len() as u32);
+        }
+        let store = crate::Store::open(dir.path()).unwrap();
+        let draft = store.draft(crate::DraftId(1)).unwrap();
+        assert_eq!((draft.subject.as_str(), draft.adds_signature), ("Old", None));
     }
 }

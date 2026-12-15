@@ -150,28 +150,24 @@ final class AttachmentWarningTests: XCTestCase {
         XCTAssertEqual(AttachmentWarningText.sendTitle(isRefused: true, schedules: true), "Schedule Anyway")
     }
 
-    /// The bottom bar's line: errors and the attachment note come first, "Saved" last.
-    func testBottomBarPriority() {
-        let line: String = AttachmentWarningText.line("attached")
+    /// The title bar's status: errors and the attachment note come first,
+    /// "Saved" last; the missing attachment line is not part of it (it
+    /// shows in the bottom bar, in the "Add signature" checkbox's place).
+    func testTitleBarStatusPriority() {
         XCTAssertEqual(
-            ComposeBottomBar.hintText(
-                sendError: "Could not send", saveError: "x", attachmentNotice: "y", attachmentWarning: line, savedText: "Saved 09:51"),
+            ComposeTitleBar.statusText(
+                sendError: "Could not send", saveError: "x", attachmentNotice: "y", savedText: "Saved 09:51"),
             "Could not send")
         XCTAssertEqual(
-            ComposeBottomBar.hintText(
-                sendError: nil, saveError: "Couldn't save", attachmentNotice: "y", attachmentWarning: line, savedText: "Saved 09:51"),
+            ComposeTitleBar.statusText(
+                sendError: nil, saveError: "Couldn't save", attachmentNotice: "y", savedText: "Saved 09:51"),
             "Couldn't save")
         XCTAssertEqual(
-            ComposeBottomBar.hintText(
-                sendError: nil, saveError: nil, attachmentNotice: "Over 20 MB", attachmentWarning: line, savedText: "Saved 09:51"),
+            ComposeTitleBar.statusText(
+                sendError: nil, saveError: nil, attachmentNotice: "Over 20 MB", savedText: "Saved 09:51"),
             "Over 20 MB")
         XCTAssertEqual(
-            ComposeBottomBar.hintText(
-                sendError: nil, saveError: nil, attachmentNotice: nil, attachmentWarning: line, savedText: "Saved 09:51"),
-            line)
-        XCTAssertEqual(
-            ComposeBottomBar.hintText(
-                sendError: nil, saveError: nil, attachmentNotice: nil, attachmentWarning: nil, savedText: "Saved 09:51"),
+            ComposeTitleBar.statusText(sendError: nil, saveError: nil, attachmentNotice: nil, savedText: "Saved 09:51"),
             "Saved 09:51")
     }
 

@@ -1273,6 +1273,7 @@ impl Rimu {
                 .into_iter()
                 .map(|f| DraftAttachment { filename: f.filename, mime: f.mime, inline_cid: f.inline_cid, data: f.data })
                 .collect(),
+            adds_signature: draft.adds_signature,
         };
         Ok(self.core.save_draft(draft_id.map(DraftId), &content, unix_now())?.0)
     }
@@ -1330,6 +1331,7 @@ impl Rimu {
                 .map(|a| DraftFile { filename: a.filename, mime: a.mime, data: a.data, inline_cid: a.inline_cid })
                 .collect(),
             quoted: d.quoted.map(Into::into),
+            adds_signature: d.adds_signature,
         })
     }
 
@@ -1618,6 +1620,7 @@ impl Rimu {
                     inline_cid: f.inline_cid,
                 })
                 .collect(),
+            adds_signature: draft.adds_signature,
         };
         Ok(draft)
     }
@@ -1775,6 +1778,7 @@ fn draft_info(draft: rimu_core::Draft) -> DraftInfo {
             })
             .collect(),
         quoted: draft.quoted.map(Into::into),
+        adds_signature: draft.adds_signature,
     }
 }
 
@@ -2225,6 +2229,7 @@ mod tests {
                 inline_cid: None,
             }],
             quoted: None,
+            adds_signature: None,
         };
         let saved = rimu.save_draft(None, draft.clone()).unwrap();
         assert_eq!(rimu.save_draft(Some(saved), draft.clone()).unwrap(), saved);

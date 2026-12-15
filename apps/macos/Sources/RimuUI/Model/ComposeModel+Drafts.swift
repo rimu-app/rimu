@@ -36,7 +36,7 @@ extension ComposeModel {
         }
     }
 
-    /// "Saved 09:51" for the bottom bar, or `nil` before the first save.
+    /// "Saved 09:51" for the title bar, or `nil` before the first save.
     public var savedText: String? {
         lastSavedAt.map { "Saved \($0.formatted(date: .omitted, time: .shortened))" }
     }

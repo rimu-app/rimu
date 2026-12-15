@@ -47,6 +47,10 @@ pub struct Draft {
     /// referred to as `cid:<id>`: in the Markdown as `![alt](cid:<id>)`, or
     /// from the quoted original's HTML.
     pub attachments: Vec<OutgoingAttachment>,
+    /// Whether this message gets the account's signature where the core is
+    /// the one to add it, i.e. after a forward's quoted original. `None`
+    /// leaves it to the account's choice for forwards.
+    pub adds_signature: Option<bool>,
 }
 
 /// When a queued message may be sent.
@@ -223,7 +227,8 @@ impl Core {
     /// follows it: in the HTML part after a marker comment, in the plain-text
     /// part after a blank line; the account's signature follows the original
     /// when it is placed at the very end (see
-    /// [`Core::signature_after_quoted`]). A reply gets its threading headers from the
+    /// [`Core::signature_after_quoted`], which honours the draft's
+    /// `adds_signature` choice). A reply gets its threading headers from the
     /// original; a reply to a file message that is no longer open gets
     /// none. Returns the message, with `date` (Unix seconds) as its date.
     fn outgoing_message(&self, draft: &Draft, message_id: String, date: i64) -> Result<OutgoingMessage> {
@@ -277,11 +282,14 @@ impl Core {
     /// The signature to put after a forward's quoted original.
     ///
     /// Input: a draft with a quoted original (a forward). The account's
-    /// signature goes there when the account signs forwards and places its
-    /// signature at the very end. Anywhere else the signature is part of the
-    /// Markdown, where the editor puts it; a draft whose Markdown already
-    /// carries the signature block (written before the choice changed) is
-    /// not signed twice. Returns the block to add, or `None`.
+    /// signature goes there when the account places its signature at the
+    /// very end and the draft's `adds_signature` allows it: `Some(true)`
+    /// signs whatever the account's switch for forwards says, `Some(false)`
+    /// never signs, and `None` follows the account's switch for forwards.
+    /// Anywhere else the signature is part of the Markdown, where the editor
+    /// puts it; a draft whose Markdown already carries the signature block
+    /// (written before the choice changed) is not signed twice, and a blank
+    /// signature adds nothing. Returns the block to add, or `None`.
     fn signature_after_quoted(&self, draft: &Draft) -> Result<Option<String>> {
         let account = self.store().account(draft.account)?;
         let options = account.signature_options;
@@ -289,7 +297,11 @@ impl Core {
             SignaturePlacement::AfterText => false,
             SignaturePlacement::AtEnd => true,
         };
-        if !at_end || !options.signs(MailKind::Forward) {
+        let wanted = match draft.adds_signature {
+            Some(choice) => choice,
+            None => options.signs(MailKind::Forward),
+        };
+        if !at_end || !wanted {
             return Ok(None);
         }
         Ok(signature_block(&account.signature)
@@ -347,6 +359,7 @@ impl Core {
                     inline_cid: a.inline_cid,
                 })
                 .collect(),
+            adds_signature: content.adds_signature,
         };
         let message = self.outgoing_message(&draft, message_id.to_string(), unix_now())?;
         Ok(Some((build_draft_message(&message), revision)))

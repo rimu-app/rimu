@@ -166,6 +166,7 @@ impl Core {
             in_reply_to: None,
             quoted,
             attachments,
+            adds_signature: None,
         };
         let answers = parsed.in_reply_to.first().map(String::as_str);
         if let Some(draft) = self.store().take_outgoing_as_draft(id, &content, answers, unix_now())? {

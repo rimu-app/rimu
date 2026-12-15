@@ -924,6 +924,7 @@ async fn drafts_are_mirrored_to_the_server_as_one_current_copy() {
         in_reply_to: None,
         quoted: None,
         attachments: Vec::new(),
+        adds_signature: None,
     };
     let id = core.store().save_draft(None, &draft("Plan", "first version"), 100).unwrap();
     assert_eq!(sync(&core, account, addr).await.drafts_uploaded, 1);
@@ -985,6 +986,7 @@ fn plain_draft(account: AccountId, body: &str) -> rimu_store::DraftContent {
         in_reply_to: None,
         quoted: None,
         attachments: Vec::new(),
+        adds_signature: None,
     }
 }
 

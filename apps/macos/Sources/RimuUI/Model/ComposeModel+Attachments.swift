@@ -159,15 +159,15 @@ extension ComposeModel {
     /// images that only the original showed leave with it. Images the
     /// Markdown still references and plain attachments stay. A signature
     /// the account places at the very end would have been added after the
-    /// original when sending; with the original gone it is written at the
-    /// end of the text instead. Nothing happens when the draft has no quoted
+    /// original when sending ("Add signature" ticked); with the original
+    /// gone it is written at the end of the text instead. Nothing happens when the draft has no quoted
     /// original.
     public func removeQuotedOriginal() {
         guard draft.quoted != nil else {
             return
         }
         var remaining: ComposeDraft = draft.removingQuoted()
-        if let account, account.signs(.forward), account.signatureAtEnd {
+        if let account, addsSignature, account.hasSignature, account.signatureAtEnd {
             let block: String = ComposeDraft.signatureBlock(account.signature)
             if !remaining.markdown.contains(block) {
                 remaining.markdown += block

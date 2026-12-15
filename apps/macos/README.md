@@ -1270,8 +1270,10 @@ into a Figma "Quick reply · states" state after the keys: `no-recipients`,
 `save-failed`, `discard`, `mode-menu`, `markers`, `markers-compose`,
 `adding` (types `RIMU_SNAPSHOT_TYPED`, default `sa`), `adding-compose`
 (the same in a new compose window's To), `cc-wrap`, `cc-bcc`,
-`from-menu`, `saved-forward` or `attachments` (use a data copy: drafts are
-saved).
+`from-menu`, `saved-forward`, `attachments`, or `signature-on` and
+`signature-off` (a reply all with "Add signature" ticked or unticked; give
+the account a signature with `RIMU_SNAPSHOT_SIGNATURE`) (use a data copy:
+drafts are saved).
 `RIMU_SNAPSHOT_OUTGOING=undo` (or `sending`, `waiting`, `failed`,
 `delivered`) shows a reply to the open conversation as its "Outgoing message"
 row in that state after the keys, in memory only and without the network:
@@ -2110,9 +2112,11 @@ Cc a "Cc" link follows the "+" and opens a Cc input. From opens the compose
 From menu (aliases included) under it, at the box's right edge. Then the
 Markdown body (14 on a 22 pt line, 84 pt up to half the pane); the
 attachments (wrapping, with remove); attach, image and discard (trash)
-buttons, "Signature added on send" when the sending account has a
-signature and adds it to this kind of mail (a reply or a forward; see
-Settings › Accounts), "Full editor ⌘ O" and "Send ⌘ Enter". The box is a
+buttons, the "Add signature" checkbox when the sending account has a
+signature (Figma 570:71897 ticked, 570:72029 unticked; `SignatureCheckbox`;
+it starts with the account's choice for this kind of mail, a reply or a
+forward, see Settings › Accounts, and "Per-message signature" under
+Compose), "Full editor ⌘ O" and "Send ⌘ Enter". The box is a
 `ComposeModel` (`QuickReplyModel`): the draft is the user's text followed by
 the tail compose would start a reply with (empty lines, signature, quote),
 so it saves, sends (undo bar "Sending…", delivery, Outbox) and undoes exactly
@@ -2390,12 +2394,35 @@ counterpart), so an HTML message is forwarded as HTML. It is saved, restored
 and sent with the draft, and the signature follows the user's text; placed
 at the very end, it is not in the text at all: the core adds it after the
 original when the message is sent (removing the original from the draft
-writes it into the text instead). The compose window then shows "Signature
-added on send" 12 under the "Forwarded original" card (Figma 362:44009, dark
-362:44065; `ComposeSignatureNote`, `ComposeModel.showsSignatureNote`), as
-the quick reply does in its actions row;
-`RIMU_SNAPSHOT_COMPOSE_FORWARD=signed` shows it in a snapshot run (it sets
-the sending account's signature choices, so use a copy of the data). The
+writes it into the text instead). The compose window then shows the
+signature itself 12 under the "Forwarded original" card, read-only, in the
+editor's text style and at the editor text's left edge, at most eight lines
+(Figma "Signature" 571:72136; `ComposeSignatureText`,
+`ComposeModel.signatureAfterOriginal`), while "Add signature" is ticked;
+`RIMU_SNAPSHOT_COMPOSE_FORWARD=signed` shows it in a snapshot run and
+`unsigned` the same window with the box unticked (both set the sending
+account's signature and its choices, so use a copy of the data).
+
+Per-message signature: a message from an account that has a signature has
+an "Add signature" checkbox (`SignatureCheckbox`, the Settings checkbox)
+after the trash button, 8 from it: in the compose window's bottom bar and in
+the quick reply's actions row (Figma 570:72160 and 570:72221, 570:71897 and
+570:72029). It starts with the account's choice for that kind of mail and
+shows even when the account does not sign that kind, so one message can be
+signed. The choice is part of the draft (`ComposeDraft.addsSignature`, made
+when the draft opens, `ComposeModel.choosingSignature`): it is saved and
+sent with it (`DraftInfo.addsSignature`), "Full editor" carries it, and it
+starts over when the sending account changes and when a quick reply turns
+from a reply into a forward or back. Unticking takes the signature block out
+of the text where it stands as written, ticking writes it in its place
+(`ComposeDraft.removingSignature`, `addingSignature`: at the end of new mail
+and of a forward's text; in a reply above the quote and the line that
+introduces it, or under the quote when placed at the very end); a signature
+edited by hand is left alone. In the quick reply the tail is written again
+with or without it. For a forward signed at the very end the text does not
+change: the choice goes to the core, which adds the signature after the
+original or leaves it out. While the missing attachment line shows it takes
+the checkbox's place in both. The
 original's inline images are attachments that the quoted HTML references
 (`"cid:<percent-encoded id>"`, matched as whole attribute values by
 `QuotedInlineImages`): they keep their content ids when saved and sent and
@@ -2425,7 +2452,9 @@ monospaced font); the preview (`⌘P`) renders beside it, 150 ms after typing.
 
 Drafts are saved on this Mac one second after the last edit and when the
 window closes, and the next sync mirrors them to the server's Drafts folder;
-an untouched new message is never saved. The bottom bar shows "Saved 09:51". Closing never asks; the trash
+an untouched new message is never saved. The title bar shows "Saved 09:51" at its right end (Caption,
+text/tertiary, 18 from the edge; Figma "Title bar" 570:72161), also in Zen; a send or save error or a note about
+attachments takes its place there (`ComposeTitleBar.statusText`). Closing never asks; the trash
 icon in the bottom bar discards the draft and closes the window, and the main
 window offers "Draft discarded" with Undo (`z`), which reopens it. Saved
 drafts are listed first under Drafts in the sidebar, marked "Local"; clicking

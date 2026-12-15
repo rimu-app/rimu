@@ -208,6 +208,7 @@ impl Core {
             forward_of: None,
             quoted: None,
             attachments: Vec::new(),
+            adds_signature: None,
         };
         let id = self.send(&draft, undo_window)?;
         self.store().add_unsubscribe_request(&offer.sender, unix_now())?;

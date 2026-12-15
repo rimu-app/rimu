@@ -28,13 +28,14 @@ struct ComposeForwardedOriginal: View {
     ///
     /// - Parameters:
     ///   - paneHeight: The Markdown source pane's height.
-    ///   - withNote: Whether "Signature added on send" shows under the card.
+    ///   - signatureHeight: The height of the signature shown under the card
+    ///     (`ComposeSignatureText.height(of:)`); 0 when none shows.
     /// - Returns: The card's height limit.
-    static func maxHeight(inPane paneHeight: CGFloat, withNote: Bool = false) -> CGFloat {
+    static func maxHeight(inPane paneHeight: CGFloat, signatureHeight: CGFloat = 0) -> CGFloat {
         // Pane padding 20 above and 16 below, the 14 pt header and two 12 pt
-        // gaps; the note is 14 high after another 12 pt gap.
-        let note: CGFloat = withNote ? ComposeSignatureNote.height + 12 : 0
-        return max(0, (paneHeight - 20 - Metrics.scaled(14) - 12 - 12 - 16 - note) / 2)
+        // gaps; a signature under the card takes its height after another 12 pt gap.
+        let signature: CGFloat = signatureHeight > 0 ? signatureHeight + 12 : 0
+        return max(0, (paneHeight - 20 - Metrics.scaled(14) - 12 - 12 - 16 - signature) / 2)
     }
 
     /// The card, once the original is rendered.
@@ -94,25 +95,5 @@ private struct ScrollingOriginal: View {
                 treatment: treatment, drawsCard: false, onHeight: { contentHeight = $0 })
         }
         .frame(height: min(contentHeight, maxHeight))
-    }
-}
-
-/// "Signature added on send" (Figma 362:44064, dark 362:44120): Caption,
-/// text/tertiary, 14 high. In the compose window it sits 12 under the
-/// "Forwarded original" card, where the core adds the signature of an
-/// account that signs forwards at the very end; the quick reply shows the
-/// same note in its actions row.
-struct ComposeSignatureNote: View {
-    /// The note's height.
-    static var height: CGFloat { Metrics.scaled(14) }
-
-    /// The note.
-    var body: some View {
-        Text(SignatureText.addedOnSend)
-            .font(Typography.caption)
-            .tracking(Typography.captionTracking)
-            .foregroundStyle(Palette.textTertiary)
-            .lineLimit(1)
-            .frame(height: Self.height)
     }
 }

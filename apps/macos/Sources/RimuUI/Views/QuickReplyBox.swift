@@ -137,8 +137,9 @@ struct QuickReplyContextRow: View {
 }
 
 /// The "Actions" row (39:185): padding 6/8/8/8, 4 apart; attach, image and
-/// "Discard draft" (trash) icon buttons, "Signature added on send" (Caption, text/tertiary, 8 from
-/// the left) when the sending account has a signature, or in its place the
+/// "Discard draft" (trash) icon buttons, the "Add signature" checkbox (8
+/// from the left; Figma "Signature checkbox" 570:72024, `SignatureCheckbox`)
+/// when the sending account has a signature, or in its place the
 /// missing attachment line (`AttachmentWarningLine`), then the Ghost
 /// "Full editor ⌘ O" and the Primary "Send ⌘ Enter" ("Send Anyway" after
 /// the warning held a Send back).
@@ -166,11 +167,10 @@ struct QuickReplyActionsRow: View {
                 Task { await model.discardQuickReply() }
             }
             if let line = compose.attachmentWarning.line {
-                // The missing attachment line takes the note's place (Figma 530:66821).
+                // The missing attachment line takes the checkbox's place (Figma 530:66821).
                 AttachmentWarningLine(text: line, highlighted: compose.attachmentWarning.showsHighlight, inset: 8)
-            } else if quick.showsSignatureNote {
-                ComposeSignatureNote()
-                    .padding(.leading, 8)
+            } else if quick.showsSignatureCheckbox {
+                SignatureCheckbox(isOn: quick.addsSignature) { quick.setAddsSignature($0) }
             }
             Spacer(minLength: 0)
             RimuButton(title: "Full editor", shortcut: "⌘ O", kind: .ghost) {

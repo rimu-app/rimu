@@ -73,7 +73,8 @@ public final class ComposeModel: Identifiable {
     public internal(set) var accounts: [AccountInfo]
     /// Where the cursor starts.
     public let initialFocus: ComposeFocus
-    /// The draft as the window opened, to tell whether anything was typed.
+    /// The draft as the window opened, to tell whether anything was typed
+    /// (its signature choice made, as the draft's own is).
     /// A quick reply replaces it when its mode or message changes
     /// (`QuickReplyModel.retarget`): it is then what a new box would start with.
     public internal(set) var initialDraft: ComposeDraft
@@ -208,6 +209,7 @@ public final class ComposeModel: Identifiable {
         self.showsCc = !draft.cc.isEmpty
         self.showsBcc = !draft.bcc.isEmpty
         self.id = UUID()
+        let draft: ComposeDraft = Self.choosingSignature(draft, accounts: accounts)
         self.draft = draft
         self.initialDraft = draft
         self.accounts = accounts
@@ -635,8 +637,8 @@ public final class ComposeModel: Identifiable {
 
     /// Switch the sending account; an untouched signature is swapped for the
     /// new account's, in the place the new account puts it (see
-    /// `ComposeDraft.swappingSignature`). Each account's own choices decide
-    /// whether this kind of mail is signed at all.
+    /// `ComposeDraft.swappingSignature`). "Add signature" starts over: the
+    /// new account's own choices decide whether this kind of mail is signed.
     ///
     /// - Parameter accountID: The new account.
     public func setAccount(_ accountID: Int64) {
@@ -644,13 +646,15 @@ public final class ComposeModel: Identifiable {
             return
         }
         let kind: DraftKind = draft.kind
-        setMarkdown(
-            ComposeDraft.swappingSignature(
-                in: draft.markdown, kind: kind, from: account?.draftSignature(for: kind) ?? .none,
-                to: new.draftSignature(for: kind)))
-        draft.accountID = accountID
+        let adds: Bool = new.signs(kind)
+        var updated: ComposeDraft = draft
+        updated.markdown = ComposeDraft.swappingSignature(
+            in: draft.markdown, kind: kind, from: writtenSignature, to: new.draftSignature(for: kind, adds: adds))
+        updated.addsSignature = adds
+        updated.accountID = accountID
         // Another account sends from its own default until an address is chosen.
-        draft.fromAddress = nil
+        updated.fromAddress = nil
+        draft = updated
     }
 
     // MARK: Preview

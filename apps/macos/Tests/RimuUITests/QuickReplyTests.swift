@@ -161,25 +161,25 @@ final class QuickReplyTests: XCTestCase {
     }
 
     /// Choosing another account's address swaps the signature in the tail,
-    /// and the note follows whether the account has a signature.
-    func testFromMenuSwapsTheSignatureAndTheNote() async throws {
+    /// and the checkbox follows whether the account has a signature.
+    func testFromMenuSwapsTheSignatureAndTheCheckbox() async throws {
         let model: AppModel = await makeModel(makeService())
         await model.perform(.reply)
         let quick: QuickReplyModel = try openBox(model)
         quick.setUserText("Hi")
-        XCTAssertTrue(quick.showsSignatureNote)
+        XCTAssertTrue(quick.showsSignatureCheckbox)
 
         quick.chooseFrom(accountID: 2, email: "work@example.com")
         XCTAssertEqual(quick.compose.draft.accountID, 2)
         XCTAssertEqual(quick.compose.draft.markdown, "Hi\n\n-- \nGleb, Work\n\n> quoted 1")
     }
 
-    /// Without a signature the note is hidden and nothing is added.
-    func testNoSignatureHidesTheNote() async throws {
+    /// Without a signature the checkbox is hidden and nothing is added.
+    func testNoSignatureHidesTheCheckbox() async throws {
         let model: AppModel = await makeModel(makeService(signature: ""))
         await model.perform(.reply)
         let quick: QuickReplyModel = try openBox(model)
-        XCTAssertFalse(quick.showsSignatureNote)
+        XCTAssertFalse(quick.showsSignatureCheckbox)
         quick.setUserText("Hi")
         XCTAssertEqual(quick.compose.draft.markdown, "Hi\n\n> quoted 1")
     }
@@ -201,6 +201,8 @@ final class QuickReplyTests: XCTestCase {
         let reply: DraftInfo = try service.replyDraft(messageId: 1, replyAll: false)
         var expected: ComposeDraft = QuickReplyModel.committingRecipients(ComposeDraft.answering(reply, signature: DraftSignature(text: "Gleb", position: .afterText)))
         expected.markdown = "Works for me." + expected.markdown
+        // A compose window makes the signature choice when it opens: the account signs replies.
+        expected.addsSignature = true
         XCTAssertEqual(service.sentDrafts.last, expected.info(), "the same message compose would send")
         try await waitUntil { !quick.isOpen }
         XCTAssertFalse(quick.isEditing)

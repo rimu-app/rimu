@@ -71,6 +71,7 @@ mod tests {
             forward_of: None,
             attachments: Vec::new(),
             quoted: None,
+            adds_signature: None,
         };
         let saved = rimu.save_draft(None, draft.clone()).unwrap();
         let at = unix_now() + 86_400;
@@ -117,6 +118,7 @@ mod tests {
             forward_of: None,
             attachments: Vec::new(),
             quoted: None,
+            adds_signature: None,
         };
         rimu.remove_account(removed.0).unwrap();
         let newer = store.add_account("newer@example.com", "Newer").unwrap();

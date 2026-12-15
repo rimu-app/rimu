@@ -2,8 +2,8 @@ import SwiftUI
 
 /// The missing attachment line (Figma 530:66575, 530:67946): "You wrote
 /// “attached”, but no file is attached." in Caption, status/warning. In the
-/// compose window's bottom bar it sits where "Saved 09:51" does; in the
-/// quick reply where "Signature added on send" does. After a Send held
+/// compose window's bottom bar and in the quick reply's actions row it
+/// sits where the "Add signature" checkbox does. After a Send held
 /// back with Reduce Motion on it gets an amber background instead of the
 /// shake or the glow: status/warning-soft, radius 5, padding 4/8, the
 /// background starting where the line's slot starts.

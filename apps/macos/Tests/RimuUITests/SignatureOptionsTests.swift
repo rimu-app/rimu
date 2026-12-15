@@ -178,28 +178,30 @@ final class SignatureOptionsTests: XCTestCase {
         let quick: QuickReplyModel = try XCTUnwrap(model.reader.quickReply)
         quick.setUserText("Hi")
         XCTAssertEqual(quick.compose.draft.markdown, "Hi\n\n> quoted 1\n\n-- \nGleb")
-        XCTAssertTrue(quick.showsSignatureNote)
+        XCTAssertTrue(quick.addsSignature)
     }
 
-    /// With replies unsigned, a quick reply has no signature and no note; a
-    /// forward from the same account still has both.
+    /// With replies unsigned, a quick reply has no signature and its
+    /// checkbox is unticked; a forward from the same account has the
+    /// signature and a ticked checkbox.
     func testQuickReplyFollowsTheSwitchOfItsMode() async throws {
         let (model, _) = await openConversation(choices { $0.onReplies = false })
         await model.perform(.reply)
         let quick: QuickReplyModel = try XCTUnwrap(model.reader.quickReply)
         quick.setUserText("Hi")
         XCTAssertEqual(quick.compose.draft.markdown, "Hi\n\n> quoted 1")
-        XCTAssertFalse(quick.showsSignatureNote)
+        XCTAssertTrue(quick.showsSignatureCheckbox)
+        XCTAssertFalse(quick.addsSignature)
 
         await model.perform(.forward)
         let forward: QuickReplyModel = try XCTUnwrap(model.reader.quickReply)
         XCTAssertEqual(forward.mode, .forward)
         XCTAssertEqual(forward.compose.draft.markdown, "Hi\n\n-- \nGleb")
-        XCTAssertTrue(forward.showsSignatureNote)
+        XCTAssertTrue(forward.addsSignature)
     }
 
     /// A forward signed at the very end keeps the signature out of its text
-    /// (the core adds it after the original) and still shows the note; when
+    /// (the core adds it after the original) with its checkbox ticked; when
     /// the original is removed, the signature is written into the text.
     func testForwardSignedAtTheEndLeavesTheSignatureToTheCore() async throws {
         let (model, _) = await openConversation(choices { $0.position = .atEnd })
@@ -208,7 +210,7 @@ final class SignatureOptionsTests: XCTestCase {
         quick.setUserText("FYI")
         XCTAssertEqual(quick.compose.draft.markdown, "FYI\n\n")
         XCTAssertNotNil(quick.compose.draft.quoted)
-        XCTAssertTrue(quick.showsSignatureNote)
+        XCTAssertTrue(quick.addsSignature)
 
         quick.compose.removeQuotedOriginal()
         XCTAssertNil(quick.compose.draft.quoted)
@@ -217,11 +219,11 @@ final class SignatureOptionsTests: XCTestCase {
         XCTAssertEqual(quick.compose.draft.markdown, "FYI\n\n\n\n-- \nGleb", "nothing left to remove")
     }
 
-    /// The compose window says "Signature added on send" under the forwarded
-    /// original only while the core will add the signature there: the account
-    /// signs forwards at the very end, the draft carries an original, and its
-    /// text does not already hold the signature.
-    func testComposeNotesASignatureAddedAfterTheOriginal() throws {
+    /// The compose window shows the signature under the forwarded original
+    /// only while the core will add it there: the account signs forwards at
+    /// the very end, the draft carries an original, and its text does not
+    /// already hold the signature.
+    func testComposeShowsASignatureAddedAfterTheOriginal() throws {
         let forward: DraftInfo = DraftInfo(
             accountId: 1, fromAddress: nil, to: ["anna@example.com"], cc: [], bcc: [], subject: "Fwd: Plan",
             markdown: "\n\n", inReplyTo: nil, forwardOf: 5, attachments: [],
@@ -235,22 +237,21 @@ final class SignatureOptionsTests: XCTestCase {
                 draft: ComposeDraft.answering(forward, signature: accounts[0].draftSignature(for: .forward)),
                 accounts: accounts, initialFocus: .to, service: service)
         }
-        XCTAssertEqual(SignatureText.addedOnSend, "Signature added on send")
-        XCTAssertFalse(try compose(Self.standard).showsSignatureNote, "after the text: it is in the text")
-        XCTAssertFalse(try compose(choices { $0.position = .atEnd; $0.onForwards = false }).showsSignatureNote)
+        XCTAssertNil(try compose(Self.standard).signatureAfterOriginal, "after the text: it is in the text")
+        XCTAssertNil(try compose(choices { $0.position = .atEnd; $0.onForwards = false }).signatureAfterOriginal)
 
         let signed: ComposeModel = try compose(choices { $0.position = .atEnd })
-        XCTAssertTrue(signed.showsSignatureNote)
-        XCTAssertEqual(ComposeForwardedOriginal.maxHeight(inPane: 478, withNote: true), 189, "the note takes 14 and a 12 pt gap")
+        XCTAssertEqual(signed.signatureAfterOriginal, "Gleb")
         signed.setMarkdown("FYI\n\n-- \nGleb")
-        XCTAssertFalse(signed.showsSignatureNote, "the text already carries it, so the core adds nothing")
+        XCTAssertNil(signed.signatureAfterOriginal, "the text already carries it, so the core adds nothing")
         signed.setMarkdown("FYI")
-        XCTAssertTrue(signed.showsSignatureNote)
+        XCTAssertEqual(signed.signatureAfterOriginal, "Gleb")
         signed.setAccount(2)
-        XCTAssertFalse(signed.showsSignatureNote, "the other account has no signature")
+        XCTAssertNil(signed.signatureAfterOriginal, "the other account has no signature")
+        XCTAssertFalse(signed.showsSignatureCheckbox)
         signed.setAccount(1)
         signed.removeQuotedOriginal()
-        XCTAssertFalse(signed.showsSignatureNote, "without the original the signature is in the text")
+        XCTAssertNil(signed.signatureAfterOriginal, "without the original the signature is in the text")
         XCTAssertEqual(signed.draft.markdown, "FYI\n\n-- \nGleb")
     }
 

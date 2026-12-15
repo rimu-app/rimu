@@ -1156,7 +1156,12 @@ the default, or `AtEnd`).
   (`Core::signature_after_quoted`, `with_signature_after` in `quoted.rs`): in
   the HTML part after the original and the comment `<!--rimu-signature-->`,
   in the plain-text part after a blank line and the `-- ` line. A draft whose
-  Markdown already carries the signature block is not signed twice. Taking
+  Markdown already carries the signature block is not signed twice. A
+  draft can carry its own choice (`Draft::adds_signature`, the app's "Add
+  signature" checkbox, stored with a saved draft in `draft.adds_signature`):
+  `Some(false)` leaves the signature out, `Some(true)` adds it at the very
+  end even when the account does not sign forwards, `None` follows the
+  account. Everywhere else the choice is already in the Markdown. Taking
   such a message back from the outbox cuts the signature off again
   (`split_sent`), so sending it again signs it once.
 

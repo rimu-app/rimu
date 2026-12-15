@@ -33,6 +33,11 @@ public struct ComposeDraft: Equatable, Sendable {
     /// The forwarded original kept as HTML (with its plain-text counterpart),
     /// sent after the Markdown; `nil` when the draft quotes nothing that way.
     public var quoted: QuotedOriginal?
+    /// Whether the message is sent with the sending account's signature
+    /// (its "Add signature" checkbox); `nil` until the choice is made, which
+    /// a compose model does from the account's switch for the kind of mail
+    /// (`ComposeModel.choosingSignature`).
+    public var addsSignature: Bool?
 
     /// Create a draft.
     ///
@@ -79,6 +84,7 @@ public struct ComposeDraft: Equatable, Sendable {
         attachments = info.attachments.map(ComposeAttachment.init(file:))
         fromAddress = info.fromAddress
         quoted = info.quoted
+        addsSignature = info.addsSignature
     }
 
     /// A new, empty message from an account, starting with its signature
@@ -148,7 +154,8 @@ public struct ComposeDraft: Equatable, Sendable {
             inReplyTo: inReplyTo,
             forwardOf: forwardOf,
             attachments: attachments.map { $0.file(referencedIn: markdown, quotedHTML: quoted?.html) },
-            quoted: quoted
+            quoted: quoted,
+            addsSignature: addsSignature
         )
     }
 

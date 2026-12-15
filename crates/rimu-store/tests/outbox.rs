@@ -165,6 +165,7 @@ fn draft_content(account: AccountId) -> DraftContent {
             inline_cid: None,
             data: b"attached bytes".to_vec(),
         }],
+        adds_signature: None,
     }
 }
 

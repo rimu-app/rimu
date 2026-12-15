@@ -126,8 +126,8 @@ extension AppModel {
         await retargetQuickReply(quick, mode: quick.mode, to: quick.newestID)
     }
 
-    /// Send the open quick reply as compose sends (signature and quote
-    /// included, undo bar, delivery); the box goes back to the idle row.
+    /// Send the open quick reply as compose sends (the quote included, and
+    /// the signature while "Add signature" is ticked; undo bar, delivery); the box goes back to the idle row.
     /// Without any recipient nothing is sent: the box stays open in its
     /// "Add a recipient" state with the caret in the address input.
     public func sendQuickReply() async {
@@ -178,7 +178,7 @@ extension AppModel {
 
     /// `⌘O`: move the reply into a compose window with everything it has
     /// (recipients, From, subject, text with signature and quote,
-    /// attachments) and close the box.
+    /// attachments, the "Add signature" choice) and close the box.
     public func openQuickReplyInFullEditor() {
         let reader: ReaderModel = activeReader
         guard let quick = reader.quickReply else {
@@ -338,17 +338,24 @@ extension AppModel {
             fresh = mode == .replyAll ? all : reply
         }
         let original: String? = fresh?.markdown
+        // The draft's own choice; one saved before the choice existed follows the account.
+        let accountSigns: Bool = signsByDefault(info.accountId, mode.kind)
+        let adds: Bool = info.addsSignature ?? accountSigns
         let tail: String =
-            original.map { QuickReplyText.tail(original: $0, signature: signature(of: info.accountId, for: mode.kind)) } ?? ""
+            original.map {
+                QuickReplyText.tail(original: $0, signature: signature(of: info.accountId, for: mode.kind, adds: adds))
+            } ?? ""
         let user: String? = original == nil ? nil : QuickReplyText.userPart(of: info.markdown, tail: tail)
-        let model: ComposeModel = makeComposeModel(
-            QuickReplyModel.committingRecipients(ComposeDraft(info: info)), focus: .body, savedDraftID: draftID)
+        var saved: ComposeDraft = QuickReplyModel.committingRecipients(ComposeDraft(info: info))
+        saved.addsSignature = adds
+        let model: ComposeModel = makeComposeModel(saved, focus: .body, savedDraftID: draftID)
         model.storedForwardLink = ForwardLink(draftID: draftID, messageID: entry.forwardOf)
         if let fresh, user != nil {
             // Untouched means "as a new box would start", not "as it was saved":
             // a draft restored with nothing of the user's is deleted on close.
             model.initialDraft = Self.savedStart(
-                fresh, signature: signature(of: info.accountId, for: mode.kind), saved: model.draft)
+                fresh, signature: signature(of: info.accountId, for: mode.kind), addsSignature: accountSigns,
+                saved: model.draft)
         }
         return QuickReplyModel(
             compose: model, threadID: threadID, mode: mode, targetID: target, newestID: newest,
@@ -363,10 +370,14 @@ extension AppModel {
     /// - Parameters:
     ///   - fresh: The core's reply or forward draft for the saved mode and message.
     ///   - signature: What to write for the sending account's signature.
+    ///   - addsSignature: Whether a new box is signed: the account's switch for the kind of mail.
     ///   - saved: The restored draft.
     /// - Returns: The starting draft.
-    static func savedStart(_ fresh: DraftInfo, signature: DraftSignature, saved: ComposeDraft) -> ComposeDraft {
-        let answering: ComposeDraft = ComposeDraft.answering(fresh, signature: signature)
+    static func savedStart(
+        _ fresh: DraftInfo, signature: DraftSignature, addsSignature: Bool, saved: ComposeDraft
+    ) -> ComposeDraft {
+        var answering: ComposeDraft = ComposeDraft.answering(fresh, signature: signature)
+        answering.addsSignature = addsSignature
         var start: ComposeDraft = QuickReplyModel.committingRecipients(ComposeDraft(info: answering.info()))
         let files: ([ComposeAttachment]) -> [DraftFile] = { attachments in
             attachments.map { $0.file(referencedIn: saved.markdown, quotedHTML: saved.quoted?.html) }
