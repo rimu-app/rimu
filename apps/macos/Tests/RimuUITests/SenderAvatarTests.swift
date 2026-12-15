@@ -36,6 +36,10 @@ final class SenderAvatarTests: XCTestCase {
         XCTAssertEqual(AvatarInitials.plain(of: "anna.p@x.org"), "AP")
         XCTAssertEqual(AvatarInitials.plain(of: "Anna Maria Petrova"), "AM")
         XCTAssertEqual(AvatarInitials.plain(of: ""), "?")
+        XCTAssertEqual(AvatarInitials.plain(of: "'Amazon Web Services' via AWS Accounts Owners"), "AW", "quotes are not letters")
+        XCTAssertEqual(AvatarInitials.plain(of: "\"Mira Chen\""), "MC")
+        XCTAssertEqual(AvatarInitials.plain(of: "- Party Team"), "PT", "words without letters are skipped")
+        XCTAssertEqual(AvatarInitials.plain(of: "' -"), "?")
         XCTAssertEqual(MessageFromRow.initials(of: "Mira Chen"), "MC")
     }
 

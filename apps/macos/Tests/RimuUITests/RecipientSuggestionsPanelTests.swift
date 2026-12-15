@@ -1,5 +1,6 @@
 import AppKit
 import RimuCore
+import SwiftUI
 import XCTest
 
 @testable import RimuUI
@@ -110,5 +111,40 @@ final class RecipientSuggestionsPanelTests: XCTestCase {
         XCTAssertNil(anchor.controller.cardFrame)
         XCTAssertNil(panel.parent)
         XCTAssertTrue(picked.isEmpty)
+    }
+
+    /// Names wider than the card do not widen it or its rows: the card stays
+    /// `RecipientSuggestionsView.width` wide, and a row offered the room
+    /// inside the card's padding takes no more than that (the name is cut
+    /// short instead), so avatars and the selection stay inside the card.
+    func testLongNamesDoNotWidenTheCard() async throws {
+        let service: FakeMailService = FakeMailService()
+        service.setAddressBook([
+            Person(name: "'Amazon Web Services' via AWS Accounts Owners", email: "aws-owners@example.com"),
+            Person(name: "Standard Chartered Alerts", email: "onlinebanking.sg@example.com"),
+            Person(name: "Olga Example", email: "olga@example.com"),
+        ])
+        let suggester: RecipientSuggester = RecipientSuggester(service: service, debounce: .zero)
+        suggester.update(field: .to, token: "example", exclude: [])
+        await suggester.task?.value
+        XCTAssertEqual(suggester.suggestions.count, 3)
+
+        let card: NSHostingController<RecipientSuggestionsView> = NSHostingController(
+            rootView: RecipientSuggestionsView(suggester: suggester, height: nil, onPick: { _ in }))
+        XCTAssertEqual(card.view.fittingSize.width, RecipientSuggestionsView.width)
+        XCTAssertEqual(card.view.fittingSize.height, RecipientSuggestionsView.height(rows: 3))
+
+        // The fixed-width card hides a row that is too wide (it is centred
+        // and sticks out on both sides), so each row is measured on its own.
+        let room: CGSize = CGSize(
+            width: RecipientSuggestionsView.width - 2 * RecipientSuggestionsView.padding,
+            height: RecipientSuggestionsView.rowHeight)
+        for person in suggester.suggestions {
+            let row: NSHostingController<SearchHintRowView> = NSHostingController(
+                rootView: SearchHintRowView(row: RecipientSuggestionsView.row(for: person), isSelected: false, onChoose: {}))
+            let size: CGSize = row.sizeThatFits(in: room)
+            XCTAssertLessThanOrEqual(size.width, room.width, "the row of \(person.email) fits the card")
+            XCTAssertEqual(size.height, room.height)
+        }
     }
 }

@@ -64,7 +64,11 @@ struct SearchHintRowView: View {
                     .font(Typography.body)
                     .foregroundStyle(Palette.textPrimary)
                     .lineLimit(1)
-                    .fixedSize()
+                    .truncationMode(.tail)
+                    // The name keeps its width before the address does, and
+                    // is itself cut short only when it alone is wider than
+                    // the row (a fixed size pushed the row out of its card).
+                    .layoutPriority(1)
                 Text(person.email)
                     .font(Typography.caption)
                     .tracking(Typography.captionTracking)

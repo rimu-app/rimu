@@ -29,7 +29,9 @@ public enum AvatarInitials {
 
     /// The letters of the plain (inset) avatar used while sender avatars are
     /// off: up to two initials of the shown name, splitting on spaces, dots
-    /// and "@" ("Anna Petrova" gives "AP", "anna.p@x.org" gives "AP"). This is
+    /// and "@" ("Anna Petrova" gives "AP", "anna.p@x.org" gives "AP"); quotes
+    /// and other punctuation are not initials ("'Amazon Web Services' via
+    /// AWS" gives "AW"), and words without a letter or digit are skipped. This is
     /// the reading pane's rule from before sender avatars, kept so that look
     /// does not change.
     ///
@@ -37,7 +39,7 @@ public enum AvatarInitials {
     /// - Returns: The initials, uppercased, or "?".
     public static func plain(of name: String) -> String {
         let words: [Substring] = name.split(whereSeparator: { $0 == " " || $0 == "." || $0 == "@" })
-        let letters: [Character] = words.prefix(2).compactMap(\.first)
+        let letters: [Character] = Array(words.compactMap(firstLetter(of:)).prefix(2))
         return letters.isEmpty ? "?" : String(letters).uppercased()
     }
 
