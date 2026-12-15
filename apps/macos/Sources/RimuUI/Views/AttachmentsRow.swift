@@ -64,6 +64,13 @@ struct AttachmentActions {
             }
         }
     }
+
+    /// Ask for a folder, then save every attachment into it ("Save All…").
+    ///
+    /// - Parameter attachments: The message's attachments, in order.
+    func saveAll(_ attachments: [AttachmentInfo]) {
+        Task { await model.saveAllAttachments(from: source, attachments: attachments) }
+    }
 }
 
 /// The Figma "Attachments" row: chips 8 apart, each radius 8 on bg/surface
@@ -72,6 +79,12 @@ struct AttachmentActions {
 ///
 /// Clicking a chip shows it in Quick Look; the context menu offers Open and
 /// Save As…. Types that can run code offer only Save As, and say why.
+/// Two or more attachments are followed by the "Save All…" link (Figma
+/// "38 · Save all attachments": Body Medium in text/accent, padding 6/8,
+/// centred on the chips), which is also the last line of each chip's menu.
+/// While the chips and the link fit the width they sit in one row; when
+/// they do not, only the chips scroll and the link stays at the row's end,
+/// so it can always be reached.
 /// Dragging a chip out copies the file to Finder or another app
 /// (`AttachmentDragSource`); the button under the layer serves the keyboard
 /// and accessibility.
@@ -81,14 +94,57 @@ struct AttachmentsRow: View {
     /// What the chips do; `nil` shows them without actions.
     let actions: AttachmentActions?
 
-    /// A horizontally scrolling row of chips.
+    /// Whether the row has the "Save All…" link and menu line: with actions
+    /// and two or more attachments.
+    private var offersSaveAll: Bool {
+        actions != nil && AppModel.offersSaveAll(count: attachments.count)
+    }
+
+    /// The chips in one row, the link after them; when that is wider than
+    /// the row, the chips scroll and the link stays beside them.
     var body: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
+        ViewThatFits(in: .horizontal) {
             HStack(spacing: 8) {
-                ForEach(Array(attachments.enumerated()), id: \.offset) { index, attachment in
-                    chip(attachment, index: index)
-                }
+                chips
+                saveAllLink
             }
+            HStack(spacing: 8) {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    chips
+                }
+                saveAllLink
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// The chips, 8 apart.
+    private var chips: some View {
+        HStack(spacing: 8) {
+            ForEach(Array(attachments.enumerated()), id: \.offset) { index, attachment in
+                chip(attachment, index: index)
+            }
+        }
+    }
+
+    /// The "Save All…" link, when the row offers it.
+    @ViewBuilder private var saveAllLink: some View {
+        if offersSaveAll, let actions {
+            Button {
+                actions.saveAll(attachments)
+            } label: {
+                Text(SaveAllText.link)
+                    .font(Typography.bodyMedium)
+                    .foregroundStyle(Palette.textAccent)
+                    .lineLimit(1)
+                    .frame(height: Metrics.scaled(18))
+                    .padding(.vertical, 6)
+                    .padding(.horizontal, 8)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .fixedSize()
+            .accessibilityLabel(SaveAllText.linkLabel)
         }
     }
 
@@ -132,6 +188,9 @@ struct AttachmentsRow: View {
                     Button("Open") { actions.open(index) }
                 }
                 Button("Save As…") { actions.saveAs(index, name: name) }
+                if offersSaveAll {
+                    Button(SaveAllText.link) { actions.saveAll(attachments) }
+                }
             }
             .help(saveOnly ? "\(name): \(RiskyFileTypes.explanation)" : "\(name): click for Quick Look; drag to copy; right-click to open or save")
             .accessibilityLabel(saveOnly ? "\(name), save only" : name)

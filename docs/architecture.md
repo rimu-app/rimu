@@ -1963,6 +1963,22 @@ and acting works it out again rather than taking anything from the app.
   occurrence of a repeating event other than the one the invitation is
   for.
 
+## Saving attachments
+
+- The core hands out an attachment's bytes (`attachment`,
+  `outgoing_attachment`); writing them is the app's part
+  (`AttachmentSession`). A file the person saves is written and marked as
+  downloaded in a hidden folder beside its destination and then moved into
+  place.
+- "Save All…" writes every attachment of one message into a folder the
+  person picks and never replaces a file: the move into place is the
+  exclusive rename (`AttachmentSession.install(_:at:)`), tried with the
+  attachment's name and then with numbered names until one is free
+  (`saveNumbered`). Because each name is claimed at the moment of the move,
+  two attachments with one name, or a file that appears meanwhile, are
+  handled by the same rule. The folder used last is an app preference, not
+  core state.
+
 ## Message source and message files
 
 - Save Message…, Show Headers and Show Raw Message read a message through

@@ -2175,6 +2175,41 @@ starts. Any type can be dragged, as with Save As; nothing is opened. A clear
 AppKit layer over each chip (`AttachmentDragSource`) tells a click from a
 drag (4 pt) and shows the file type's icon under the pointer.
 
+**Save All…** (Figma "38 · Save all attachments") saves every attachment of
+one message into a folder. A message with two or more attachments has the
+link "Save All…" after its chips and the same line last in each chip's
+right-click menu; the File menu has "Save All Attachments…" under Save
+Message…, for the message a reply would answer, and the command palette has
+it too. It has no shortcut, and it is unavailable with nothing open,
+several conversations selected, or fewer than two attachments. It works
+the same in the Outbox and for a message opened from an .eml file.
+
+- The Mac's folder picker opens with a "Save" button
+  (`AttachmentFolderPanel`, part of `AppEnvironment`), the first time in
+  Downloads and afterwards in the folder used last, which is kept across
+  launches (`attachments.saveAllFolder`).
+- Each attachment is written under its own name made safe ("Untitled"
+  without one). A name that is taken, by a file already in the folder or by
+  an earlier attachment of the same message, gets a number before the
+  extension as Finder does it ("invoice-2026-114 2.pdf", then 3;
+  `AttachmentSaveNames`). Nothing is replaced: each name is claimed with a
+  move that refuses a taken name (`AttachmentSession.saveNumbered`).
+- Every type is saved, the save-only types too, and each file is written
+  and marked as downloaded exactly as Save As… does it. Pictures shown in
+  the text are not attachments and are not saved.
+- Afterwards the toast reads "Saved 2 files to Downloads" with "Show in
+  Finder", which shows the files selected in Finder; it has no Undo and no
+  key cap. When some files could not be written a notice says "Saved 1 of
+  2 files. Could not save timesheet-november.csv: …" (with "and 2 more"
+  after the name when several failed), and when none could, "Could not
+  save the attachments: …". VoiceOver reads the link as "Save all
+  attachments" and hears the toast.
+- The chips and the link sit in one row while they fit. In a narrower pane
+  only the chips scroll and the link stays at the row's end.
+
+`RIMU_SNAPSHOT_SAVE_ALL=<folder>` saves the open message's attachments into
+a folder in a snapshot run, for a picture of the toast.
+
 ### Compose and sending
 
 The compose window follows the Figma "Compose" frame: a 52 pt title bar with

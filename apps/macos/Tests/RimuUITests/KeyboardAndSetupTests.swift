@@ -26,9 +26,9 @@ final class KeyboardAndSetupTests: XCTestCase {
     func testEveryCommandIsDescribed() {
         for command in MailCommand.allCases {
             XCTAssertFalse(command.title.isEmpty)
-            // Every command has a Gmail key except Add Account, which only has its menu item and palette entry,
-            // and the two that have keys only with the Apple Mail or Outlook preset.
-            let keyless: [MailCommand] = [.addAccount, .toggleRead, .openInNewWindow]
+            // Every command has a Gmail key except Add Account and Save All Attachments…, which only have their
+            // menu item and palette entry, and the two that have keys only with the Apple Mail or Outlook preset.
+            let keyless: [MailCommand] = [.addAccount, .toggleRead, .openInNewWindow, .saveAllAttachments]
             XCTAssertEqual(command.shortcutLabel.isEmpty, keyless.contains(command), "\(command)")
             _ = AppModel.actsThroughMailbox(command)
         }

@@ -82,7 +82,7 @@ extension AppModel {
             .nextInThread, .previousInThread, .lastInThread, .firstInThread, .openCommandPalette, .addAccount,
             .openInNewTab, .openInNewWindow, .closeTab, .openConversation, .goToInbox, .showActivity, .toggleSelection,
             .extendSelectionDown, .extendSelectionUp, .selectAll, .print, .printConversation, .saveSearch,
-            .saveMessage, .showHeaders, .showRawMessage:
+            .saveMessage, .showHeaders, .showRawMessage, .saveAllAttachments:
             return true
         }
     }
@@ -113,7 +113,7 @@ extension AppModel {
             .previousInThread, .lastInThread, .firstInThread, .openCommandPalette, .addAccount, .openInNewTab,
             .openInNewWindow, .closeTab, .openConversation, .goToInbox, .showActivity, .toggleSelection,
             .extendSelectionDown, .extendSelectionUp, .selectAll, .move, .label, .print, .printConversation,
-            .saveSearch:
+            .saveSearch, .saveAllAttachments:
             return false
         }
     }
@@ -135,7 +135,7 @@ extension AppModel {
             .previousInThread, .lastInThread, .firstInThread, .openCommandPalette, .addAccount, .openInNewTab,
             .openInNewWindow, .closeTab, .openConversation, .goToInbox, .showActivity, .toggleSelection,
             .extendSelectionDown, .extendSelectionUp, .selectAll, .move, .label, .print, .printConversation,
-            .saveSearch:
+            .saveSearch, .saveAllAttachments:
             return
         }
     }

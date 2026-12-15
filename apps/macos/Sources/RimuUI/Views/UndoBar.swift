@@ -4,7 +4,8 @@ import SwiftUI
 /// padding 8/10/8/14, 12 apart, radius 10, bg/elevated, a 1 pt
 /// border/subtle, the Popover shadow; the icon its offer has (see
 /// `UndoToastStyle`), the message (Body), "Undo" (Body Medium, text/accent)
-/// and the "z" keycap. A failed action shows the "Error toast" instead
+/// and the "z" keycap; after "Save All…" the action is "Show in Finder",
+/// with no keycap. A failed action shows the "Error toast" instead
 /// (in the window the action was taken in). Both sit bottom centre, 28 from the bottom edge. A short
 /// notice uses the older bar.
 struct UndoBar: View {
@@ -108,6 +109,16 @@ struct UndoBar: View {
                 }
                 .buttonStyle(.plain)
                 Keycap(text: UndoToastStyle.key(in: model.keymap.preset))
+            } else if let files = UndoToastStyle.savedFiles(offer) {
+                Button {
+                    model.showSavedFiles(files)
+                } label: {
+                    Text(SaveAllText.showInFinder)
+                        .font(Typography.bodyMedium)
+                        .foregroundStyle(Palette.textAccent)
+                        .frame(height: Metrics.scaled(18))
+                }
+                .buttonStyle(.plain)
             }
         }
         .padding(.top, 8)

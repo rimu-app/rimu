@@ -25,6 +25,10 @@ public struct AppEnvironment {
     public let printer: MailPrinting
     /// Asks where to save a message (nowhere, unless the app passes the system's save panel).
     public let savePanel: MessageSavePanel
+    /// Asks which folder to save attachments into (none, unless the app passes the system's folder picker).
+    public let folderPanel: AttachmentFolderPanel
+    /// Shows files selected in Finder (nothing, unless the app passes the workspace's).
+    public let revealFiles: @MainActor ([URL]) -> Void
 
     /// The clock (new-mail notifications skip mail older than a day).
     public let now: @MainActor () -> Date
@@ -44,6 +48,8 @@ public struct AppEnvironment {
     ///   - power: Whether heavy background work should wait (never, unless given).
     ///   - printer: Prints messages (nothing, unless given).
     ///   - savePanel: Asks where to save a message (nowhere, unless given).
+    ///   - folderPanel: Asks which folder to save attachments into (none, unless given).
+    ///   - revealFiles: Shows files selected in Finder (nothing, unless given).
     ///   - now: The clock.
     ///   - userFullName: The full name of the Mac's user (none, unless given).
     public init(
@@ -57,6 +63,8 @@ public struct AppEnvironment {
         power: PowerConditions = NoPowerHold(),
         printer: MailPrinting = NoPrinter(),
         savePanel: MessageSavePanel = NoSavePanel(),
+        folderPanel: AttachmentFolderPanel = NoFolderPanel(),
+        revealFiles: @escaping @MainActor ([URL]) -> Void = { _ in },
         now: @escaping @MainActor () -> Date = { Date() },
         userFullName: @escaping @MainActor () -> String = { "" }
     ) {
@@ -67,6 +75,8 @@ public struct AppEnvironment {
         self.power = power
         self.printer = printer
         self.savePanel = savePanel
+        self.folderPanel = folderPanel
+        self.revealFiles = revealFiles
         self.preferences = preferences
         self.dock = dock
         self.notifications = notifications
@@ -88,7 +98,7 @@ public struct AppEnvironment {
     /// The app's: `UserDefaults`, the dock tile, system notifications when
     /// the process has a bundle (else none), `NSApp` activation, Spotlight
     /// for the packaged app on its own data directory, the Mac's power state,
-    /// the system's print dialog (a PDF file in a snapshot run that prints), the system's save panel,
+    /// the system's print dialog (a PDF file in a snapshot run that prints), the system's save panel and folder picker, Finder,
     /// the full name of the Mac's user.
     public static func live() -> AppEnvironment {
         AppEnvironment(
@@ -102,6 +112,8 @@ public struct AppEnvironment {
             power: SystemPowerConditions(),
             printer: WebMessagePrinter(destination: DevSnapshot.printDestination() ?? .dialog),
             savePanel: SystemSavePanel(),
+            folderPanel: SystemFolderPanel(),
+            revealFiles: { NSWorkspace.shared.activateFileViewerSelecting($0) },
             userFullName: { NSFullUserName() }
         )
     }

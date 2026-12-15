@@ -39,6 +39,7 @@ public struct RimuCommands: Commands {
             item(.print)
             item(.printConversation)
             item(.saveMessage)
+            item(.saveAllAttachments)
             item(.showHeaders)
             item(.showRawMessage)
         }

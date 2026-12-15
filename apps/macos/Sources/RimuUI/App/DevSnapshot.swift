@@ -160,6 +160,8 @@ import WebKit
 /// `RIMU_SNAPSHOT_MESSAGE_FILE=<path>` opens an .eml file in a message
 /// window and `RIMU_SNAPSHOT_SOURCE=headers` (or `raw`) the source window
 /// of that message, else of the open one (see `SourceSnapshotSample`).
+/// `RIMU_SNAPSHOT_SAVE_ALL=<folder>` saves the open message's attachments
+/// into a folder, for the toast (see `SaveAllSnapshotSample`).
 /// `RIMU_SNAPSHOT_DOUBLE_CLICK=1` double-clicks the first list row after
 /// the keys, which opens its conversation in a message window (see
 /// `MessageWindowSnapshotSample`).
@@ -417,6 +419,9 @@ public enum DevSnapshot {
             MessageWindowSnapshotSample.apply(environment: environment, to: topLevelWindows.first)
             if let model {
                 await SourceSnapshotSample.apply(environment: environment, to: model)
+            }
+            if let model {
+                await SaveAllSnapshotSample.apply(environment: environment, to: model)
             }
             if let model {
                 await FolderSnapshotSample.apply(environment: environment, to: model)

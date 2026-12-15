@@ -45,6 +45,10 @@ public struct UndoOffer: Equatable, Sendable {
         /// unsubscribe request): the bar says so, without "Undo", and the
         /// offer never enters the history (`UndoModel.announce`).
         case done
+        /// Attachments were saved into a folder ("Save All…"): the bar says
+        /// so, without "Undo", and offers "Show in Finder" for the files;
+        /// like `done` it never enters the history.
+        case savedFiles([URL])
         /// A sender address was removed from an account (Settings › Accounts);
         /// undone by adding it again with its name, and making it the default
         /// again when it was.
@@ -100,7 +104,7 @@ public struct UndoOffer: Equatable, Sendable {
         case .send, .unsubscribeEmail, .inviteAnswer:
             return true
         case .move, .flag, .remoteSender, .senderBlock, .senderAddress, .outgoingCancelled, .draftDiscarded, .themeRemoved, .ruleRemoved,
-            .savedSearchRemoved, .snooze, .unsnooze, .scheduledSend, .done, .folderCreated, .folderRenamed, .folderDeleted:
+            .savedSearchRemoved, .snooze, .unsnooze, .scheduledSend, .done, .savedFiles, .folderCreated, .folderRenamed, .folderDeleted:
             return false
         }
     }
@@ -111,7 +115,7 @@ public struct UndoOffer: Equatable, Sendable {
         case .move(_, let messageID), .flag(_, let messageID):
             return messageID
         case .send, .remoteSender, .senderBlock, .senderAddress, .outgoingCancelled, .draftDiscarded, .themeRemoved, .ruleRemoved,
-            .savedSearchRemoved, .unsubscribeEmail, .inviteAnswer, .snooze, .unsnooze, .scheduledSend, .done,
+            .savedSearchRemoved, .unsubscribeEmail, .inviteAnswer, .snooze, .unsnooze, .scheduledSend, .done, .savedFiles,
             .folderCreated, .folderRenamed, .folderDeleted:
             return nil
         }
@@ -305,7 +309,7 @@ public final class UndoModel {
         }
     }
 
-    /// Show a bar that only says something was done (`Kind.done`): it
+    /// Show a bar that only says something was done (`Kind.done`, `Kind.savedFiles`): it
     /// replaces any earlier bar, goes after the usual time, and is not
     /// added to the history, so `z` / `⌘Z` never reach it.
     ///
@@ -376,7 +380,7 @@ public final class UndoModel {
                 }
                 return draftID
             case .send, .move, .flag, .remoteSender, .senderBlock, .senderAddress, .outgoingCancelled, .draftDiscarded, .themeRemoved, .ruleRemoved,
-            .savedSearchRemoved, .unsubscribeEmail, .inviteAnswer, .snooze, .unsnooze, .scheduledSend, .done,
+            .savedSearchRemoved, .unsubscribeEmail, .inviteAnswer, .snooze, .unsnooze, .scheduledSend, .done, .savedFiles,
             .folderCreated, .folderRenamed, .folderDeleted:
                 continue
             }

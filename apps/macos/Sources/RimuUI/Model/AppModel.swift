@@ -730,6 +730,8 @@ public final class AppModel {
             beginSavingSearch()
         case .saveMessage:
             await saveMessageOpen()
+        case .saveAllAttachments:
+            await saveAllAttachmentsOpen()
         case .showHeaders:
             await showSourceOpen(.headers)
         case .showRawMessage:
@@ -749,7 +751,7 @@ public final class AppModel {
             .nextInThread, .previousInThread, .lastInThread, .firstInThread, .openCommandPalette, .addAccount,
             .openInNewTab, .openInNewWindow, .closeTab, .openConversation, .goToInbox, .showActivity, .toggleSelection,
             .extendSelectionDown, .extendSelectionUp, .selectAll, .move, .label, .print, .printConversation,
-            .saveSearch, .snooze, .saveMessage, .showHeaders, .showRawMessage:
+            .saveSearch, .snooze, .saveMessage, .showHeaders, .showRawMessage, .saveAllAttachments:
             return false
         }
     }
@@ -839,6 +841,8 @@ public final class AppModel {
             return usesLabels(row) ? nil : "Gmail only"
         case .print, .printConversation:
             return printUnavailableReason
+        case .saveAllAttachments:
+            return saveAllUnavailableReason
         case .saveMessage, .showHeaders, .showRawMessage:
             return sourceUnavailableReason
         case .saveSearch:
@@ -1204,7 +1208,7 @@ public final class AppModel {
             await undoFolderRenamed(accountID: accountID, mailboxID: mailboxID, path: path, from: from, to: to)
         case .folderDeleted(let deleted):
             await undoFolderDeleted(deleted)
-        case .done:
+        case .done, .savedFiles:
             // Nothing to take back: the bar only said that something was done.
             break
         }

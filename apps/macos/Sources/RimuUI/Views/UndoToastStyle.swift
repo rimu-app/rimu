@@ -46,6 +46,10 @@ struct UndoToastStyle: Equatable {
             .folderCreated, .folderRenamed, .folderDeleted:
             icon = .check
             iconColor = Palette.success
+        case .savedFiles:
+            // Figma "Reading view, after Save All": the check in text/secondary.
+            icon = .check
+            iconColor = Palette.textSecondary
         case .send:
             icon = .send
             iconColor = Palette.textSecondary
@@ -59,15 +63,31 @@ struct UndoToastStyle: Equatable {
     /// that only says something was done.
     ///
     /// - Parameter offer: The offer.
-    /// - Returns: `false` for `Kind.done`.
+    /// - Returns: `false` for `Kind.done` and `Kind.savedFiles`.
     static func offersUndo(_ offer: UndoOffer) -> Bool {
         switch offer.kind {
-        case .done:
+        case .done, .savedFiles:
             return false
         case .move, .flag, .send, .remoteSender, .senderBlock, .senderAddress, .outgoingCancelled, .draftDiscarded,
             .themeRemoved, .ruleRemoved, .savedSearchRemoved, .unsubscribeEmail, .inviteAnswer, .snooze, .unsnooze,
             .scheduledSend, .folderCreated, .folderRenamed, .folderDeleted:
             return true
+        }
+    }
+
+    /// The files an offer's bar shows in Finder with "Show in Finder" in
+    /// place of "Undo"; `nil` for every offer but saved attachments.
+    ///
+    /// - Parameter offer: The offer.
+    /// - Returns: The saved files.
+    static func savedFiles(_ offer: UndoOffer) -> [URL]? {
+        switch offer.kind {
+        case .savedFiles(let files):
+            return files
+        case .move, .flag, .send, .remoteSender, .senderBlock, .senderAddress, .outgoingCancelled, .draftDiscarded,
+            .themeRemoved, .ruleRemoved, .savedSearchRemoved, .unsubscribeEmail, .inviteAnswer, .snooze, .unsnooze,
+            .scheduledSend, .done, .folderCreated, .folderRenamed, .folderDeleted:
+            return nil
         }
     }
 
@@ -83,7 +103,7 @@ struct UndoToastStyle: Equatable {
         case .senderBlock(_, _, let inSettings):
             return inSettings
         case .move, .flag, .send, .outgoingCancelled, .draftDiscarded, .savedSearchRemoved, .unsubscribeEmail, .inviteAnswer,
-            .snooze, .unsnooze, .scheduledSend, .done, .folderCreated, .folderRenamed, .folderDeleted:
+            .snooze, .unsnooze, .scheduledSend, .done, .savedFiles, .folderCreated, .folderRenamed, .folderDeleted:
             return false
         }
     }
