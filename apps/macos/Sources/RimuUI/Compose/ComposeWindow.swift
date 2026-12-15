@@ -10,7 +10,8 @@ import SwiftUI
 ///
 /// Keys (handled whatever has focus): `⌘Return` sends, `⌘.` toggles Zen,
 /// `⌘P` toggles the preview, Esc hides suggestions or closes the window,
-/// arrows/Return/Tab drive the suggestion list.
+/// arrows/Return/Tab drive the suggestion list; in To, Cc and Bcc Return and
+/// Tab also turn a valid typed address into a chip, as does leaving the field.
 ///
 /// Drafts save themselves a second after the last edit and when the window
 /// closes, so closing never asks; "Discard draft" deletes it at once (the
@@ -98,6 +99,12 @@ struct ComposeWindow: View {
         }
         .onChange(of: preset) { _, chosen in
             keyMonitor.preset = chosen
+        }
+        .onChange(of: focus) { old, new in
+            // An address field that lost the keyboard finishes its entry.
+            if let field = old?.addressField, new?.addressField != field {
+                model.leaveAddressField(field)
+            }
         }
         .onDisappear {
             keyMonitor.stop()
@@ -211,12 +218,13 @@ struct ComposeWindow: View {
         }
     }
 
-    /// Carry out a compose key.
+    /// Carry out a compose key. The model is told which address field has
+    /// the keyboard, so that Return and Tab finish the address typed there.
     ///
     /// - Parameter key: The key.
     /// - Returns: Whether it was used.
     private func handle(_ key: ComposeKey) -> Bool {
-        switch model.handle(key) {
+        switch model.handle(key, typingIn: typingField) {
         case .handled:
             return true
         case .ignored:
@@ -225,6 +233,16 @@ struct ComposeWindow: View {
             windowHandle.close()
             return true
         }
+    }
+
+    /// The address field that has the keyboard, for Return and Tab; `nil`
+    /// while an input method is composing in it (its Return and Tab belong
+    /// to the input method) and anywhere else.
+    private var typingField: AddressField? {
+        if let editor = windowHandle.window?.firstResponder as? NSTextView, editor.hasMarkedText() {
+            return nil
+        }
+        return focus?.addressField
     }
 }
 

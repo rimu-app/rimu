@@ -103,7 +103,8 @@ struct ComposeRow<Content: View>: View {
 }
 
 /// An address row: chips for finished recipients, a plain field for the one
-/// being typed, the "Recipient suggestions" popover under that field (in a
+/// being typed (Return, Tab, a comma and leaving the field finish a valid
+/// address: `ComposeModel.handle(_:typingIn:)`, `leaveAddressField`), the "Recipient suggestions" popover under that field (in a
 /// child window, so a small window does not cut it off), and (on To) the Cc
 /// and Bcc toggles.
 struct RecipientRow: View {
@@ -131,7 +132,7 @@ struct RecipientRow: View {
                     .foregroundStyle(Palette.textPrimary)
                     .frame(minWidth: 120)
                     .focused(focus, equals: ComposeFieldFocus(field))
-                    .onSubmit { _ = model.acceptSuggestion() }
+                    .onSubmit { model.commitTyping(in: field) }
                     .background(
                         RecipientSuggestionsAnchor(
                             suggester: model.suggester,
@@ -328,6 +329,20 @@ enum ComposeFieldFocus: Hashable {
             self = .cc
         case .bcc:
             self = .bcc
+        }
+    }
+
+    /// The address field this focus value stands for; `nil` for the subject.
+    var addressField: AddressField? {
+        switch self {
+        case .to:
+            return .to
+        case .cc:
+            return .cc
+        case .bcc:
+            return .bcc
+        case .subject:
+            return nil
         }
     }
 }

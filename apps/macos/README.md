@@ -2125,7 +2125,12 @@ width. Typing in an address field suggests people (80 ms after
 typing, from `suggestRecipients`) in the same "Recipient suggestions" popover
 as the quick reply's: up to six rows directly under the text being typed,
 left-aligned, 4 below; arrows move, Return, Tab or a click accept (a plain
-address followed by ", "), Esc hides the list. The popover is a child window
+address followed by ", "), Esc hides the list. An address typed by hand
+becomes a chip on Return (the field keeps the keyboard for the next one), on
+Tab (the keyboard then moves on), on a comma or semicolon, and when the
+field loses the keyboard; a highlighted suggestion comes first on Return and
+Tab, and text that is not an address stays as typed
+(`ComposeModel.handle(_:typingIn:)`, `leaveAddressField`). The popover is a child window
 of its own (`RecipientSuggestionsPanelController`, placed by
 `PopoverPlacement`), so neither a small compose window nor the reading pane
 cuts it off: it opens below the input, above it only when the screen has no

@@ -8,9 +8,9 @@ public enum ComposeKey: Equatable, Sendable {
     case up
     /// Down arrow: next suggestion.
     case down
-    /// Return: accept the highlighted suggestion.
+    /// Return: accept the highlighted suggestion, or finish the address typed.
     case accept
-    /// Tab: accept the highlighted suggestion.
+    /// Tab: accept the highlighted suggestion, or finish the address typed and move on.
     case tab
     /// Send: `⌘Return`, or `⇧⌘D` with the Apple Mail keys.
     case send

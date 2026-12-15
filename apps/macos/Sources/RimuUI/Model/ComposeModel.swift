@@ -442,6 +442,19 @@ public final class ComposeModel: Identifiable {
         suggester.dismiss()
     }
 
+    /// A compose window's address field lost the keyboard (a click
+    /// elsewhere, Tab, the Cc toggle): its suggestions close without one
+    /// being taken, and a valid typed address becomes a chip. Text that is
+    /// not an address stays as typed, unlike in `finishTyping`.
+    ///
+    /// - Parameter field: The field that lost the keyboard.
+    public func leaveAddressField(_ field: AddressField) {
+        if suggester.field == field {
+            suggester.dismiss()
+        }
+        commitTyping(in: field)
+    }
+
     /// Remove a chip.
     ///
     /// - Parameters:
@@ -483,9 +496,21 @@ public final class ComposeModel: Identifiable {
 
     /// Handle a compose key.
     ///
-    /// - Parameter key: The key.
+    /// In an address field of a compose window Return finishes the entry
+    /// (`commitTyping`: the highlighted suggestion, else a valid typed
+    /// address becomes a chip) and is always used up, so the field keeps the
+    /// keyboard with nothing selected. Tab finishes it the same way: after a
+    /// suggestion it is used up, after a typed address or text that is not
+    /// one it goes on to move the keyboard. Elsewhere both only accept a
+    /// suggestion.
+    ///
+    /// - Parameters:
+    ///   - key: The key.
+    ///   - field: The address field of a compose window that has the
+    ///     keyboard; `nil` elsewhere (the subject, the text, the quick reply,
+    ///     which has its own address keys).
     /// - Returns: What the window should do.
-    public func handle(_ key: ComposeKey) -> ComposeKeyOutcome {
+    public func handle(_ key: ComposeKey, typingIn field: AddressField? = nil) -> ComposeKeyOutcome {
         if fromMenu != nil, let outcome = handleFromMenu(key) {
             return outcome
         }
@@ -504,8 +529,21 @@ public final class ComposeModel: Identifiable {
             guard suggester.isShowing else { return .ignored }
             suggester.move(by: 1)
             return .handled
-        case .accept, .tab:
-            return acceptSuggestion() ? .handled : .ignored
+        case .accept:
+            guard let field else {
+                return acceptSuggestion() ? .handled : .ignored
+            }
+            commitTyping(in: field)
+            return .handled
+        case .tab:
+            guard let field else {
+                return acceptSuggestion() ? .handled : .ignored
+            }
+            if suggester.field == field, suggester.isShowing, acceptSuggestion() {
+                return .handled
+            }
+            commitTyping(in: field)
+            return .ignored
         case .send:
             Task { await self.send() }
             return .handled
