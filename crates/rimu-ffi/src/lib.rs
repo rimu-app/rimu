@@ -63,10 +63,10 @@ pub use translation::{
 };
 pub use types::{
     AccountInfo, AttachmentFile, AttachmentInfo, AuthMethod, CoreEvent, DeliverySummary, DraftEntry, DraftFile,
-    DraftInfo, EmbedProgress, InlineImage, MailboxInfo, MailboxKind, MessageCounts, MessageDetailsInfo, MessageLayout,
-    MessageRow, OutboxEntry, OutboxStatus, OutgoingMessage, Person, QuotedDocument, RenderedBody, SearchCorrection,
-    SearchResults, SearchSort, SenderAddressInfo, SenderTrust, ServerInfo, SignatureChoices, SignaturePosition,
-    SmartMailbox, SmartMailboxInfo, SnippetPart, StorageStats, SyncSummary,
+    DraftInfo, EmbedProgress, InlineImage, ListFilter, MailboxInfo, MailboxKind, MessageCounts, MessageDetailsInfo,
+    MessageLayout, MessageRow, OutboxEntry, OutboxStatus, OutgoingMessage, Person, QuotedDocument, RenderedBody,
+    SearchCorrection, SearchResults, SearchSort, SenderAddressInfo, SenderTrust, ServerInfo, SignatureChoices,
+    SignaturePosition, SmartMailbox, SmartMailboxInfo, SnippetPart, StorageStats, SyncSummary,
 };
 
 uniffi::setup_scaffolding!();
@@ -776,6 +776,62 @@ impl Rimu {
             SmartSource::Starred => self.conversations(Scope::Flagged(Flags::FLAGGED), offset, limit),
             SmartSource::Snoozed => self.conversations(Scope::Snoozed, offset, limit),
         }
+    }
+
+    /// One window of a mailbox's conversations under quick filters; otherwise
+    /// as [`MailCore::mailbox_conversations`].
+    ///
+    /// Inputs: the mailbox, the filters, the threads listed whether they match
+    /// or not (the ones the user opened under these filters), the number of
+    /// listed rows to skip and the number to return.
+    pub fn mailbox_conversations_filtered(
+        &self,
+        mailbox_id: i64,
+        filter: ListFilter,
+        keep_threads: Vec<i64>,
+        offset: u32,
+        limit: u32,
+    ) -> Result<Vec<MessageRow>> {
+        self.conversations_filtered(Scope::Mailbox(MailboxId(mailbox_id)), filter, keep_threads, offset, limit)
+    }
+
+    /// One window of the conversations of several mailboxes together under
+    /// quick filters; otherwise as [`MailCore::mailboxes_conversations`].
+    ///
+    /// Inputs: the mailboxes, the filters, the threads listed whether they
+    /// match or not, the number of listed rows to skip and the number to return.
+    pub fn mailboxes_conversations_filtered(
+        &self,
+        mailbox_ids: Vec<i64>,
+        filter: ListFilter,
+        keep_threads: Vec<i64>,
+        offset: u32,
+        limit: u32,
+    ) -> Result<Vec<MessageRow>> {
+        let ids: Vec<MailboxId> = mailbox_ids.into_iter().map(MailboxId).collect();
+        self.conversations_filtered(Scope::Mailboxes(&ids), filter, keep_threads, offset, limit)
+    }
+
+    /// One window of a smart mailbox's conversations under quick filters;
+    /// otherwise as [`MailCore::smart_conversations`].
+    ///
+    /// Inputs: the smart mailbox, the filters, the threads listed whether
+    /// they match or not, the number of listed rows to skip and the number
+    /// to return.
+    pub fn smart_conversations_filtered(
+        &self,
+        kind: SmartMailbox,
+        filter: ListFilter,
+        keep_threads: Vec<i64>,
+        offset: u32,
+        limit: u32,
+    ) -> Result<Vec<MessageRow>> {
+        let scope = match smart_source(kind) {
+            SmartSource::Roles(roles) => Scope::Roles(roles),
+            SmartSource::Starred => Scope::Flagged(Flags::FLAGGED),
+            SmartSource::Snoozed => Scope::Snoozed,
+        };
+        self.conversations_filtered(scope, filter, keep_threads, offset, limit)
     }
 
     /// The messages of a conversation, oldest first.
@@ -1633,6 +1689,29 @@ impl Rimu {
         Ok(rows.into_iter().map(MessageRow::from).collect())
     }
 
+    /// List conversations in a scope under quick filters, as rows.
+    ///
+    /// Inputs: the scope, the filters, the threads listed whether they match
+    /// or not, the offset and the limit. Returns one row per listed thread.
+    fn conversations_filtered(
+        &self,
+        scope: Scope<'_>,
+        filter: ListFilter,
+        keep_threads: Vec<i64>,
+        offset: u32,
+        limit: u32,
+    ) -> Result<Vec<MessageRow>> {
+        let keep: Vec<ThreadId> = keep_threads.into_iter().map(ThreadId).collect();
+        let rows = self.core.store().list_conversations_filtered(
+            scope,
+            filter.into(),
+            &keep,
+            offset as usize,
+            limit as usize,
+        )?;
+        Ok(rows.into_iter().map(MessageRow::from).collect())
+    }
+
     /// Move a conversation's messages in a mailbox to the mailbox with a role.
     ///
     /// Inputs: the mailbox, the thread and the role. Returns the action ids.
@@ -2182,6 +2261,20 @@ mod tests {
             (1, 1, Some(inbox.0))
         );
         assert_eq!(rimu.smart_conversations(SmartMailbox::AllInboxes, 0, 10).unwrap().len(), 1);
+        // Quick filters: the unread message passes "unread" and fails "starred", in every kind of list.
+        let unread = ListFilter { unread: true, ..ListFilter::default() };
+        let starred = ListFilter { starred: true, ..ListFilter::default() };
+        assert_eq!(rimu.mailbox_conversations_filtered(inbox.0, unread, vec![], 0, 10).unwrap(), conversations);
+        assert!(rimu.mailbox_conversations_filtered(inbox.0, starred, vec![], 0, 10).unwrap().is_empty());
+        let kept = vec![conversations[0].thread_id];
+        assert_eq!(rimu.mailbox_conversations_filtered(inbox.0, starred, kept, 0, 10).unwrap(), conversations);
+        assert_eq!(rimu.mailboxes_conversations_filtered(vec![inbox.0], unread, vec![], 0, 10).unwrap().len(), 1);
+        assert!(rimu.mailboxes_conversations_filtered(vec![inbox.0], starred, vec![], 0, 10).unwrap().is_empty());
+        for kind in SMART_MAILBOXES {
+            let plain = rimu.smart_conversations(kind, 0, 10).unwrap();
+            assert_eq!(rimu.smart_conversations_filtered(kind, unread, vec![], 0, 10).unwrap(), plain, "{kind:?}");
+            assert!(rimu.smart_conversations_filtered(kind, starred, vec![], 0, 10).unwrap().is_empty(), "{kind:?}");
+        }
         assert_eq!(rimu.thread_messages(conversations[0].thread_id, None).unwrap()[0].subject, "Invoice");
         let rows = rimu.messages(inbox.0, 0, 10).unwrap();
         assert_eq!(

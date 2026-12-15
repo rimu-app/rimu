@@ -35,6 +35,12 @@ public final class MessageListModel {
 
     /// What the list shows.
     public private(set) var source: ListSource = .none
+    /// The quick filters that are on; always empty outside mailbox lists.
+    public private(set) var filters: Set<QuickFilter> = []
+    /// The conversations opened under the filters that are on, by thread
+    /// id: they stay listed after they stop matching (a read message under
+    /// "Unread"), until the filters or the source change.
+    public private(set) var keptThreads: Set<Int64> = []
     /// The loaded rows.
     public private(set) var rows: [MessageRow] = []
     /// The selected row: a list row, or a child row of an expanded conversation.
@@ -248,12 +254,35 @@ public final class MessageListModel {
         return rows.first { $0.id == selectedID }
     }
 
-    /// Switch to a new source, clear the selection and load its first window.
+    /// Switch to a new source, clear the selection and the quick filters,
+    /// and load its first window.
     ///
     /// - Parameter source: What to show.
     public func show(_ source: ListSource) async {
+        filters = []
+        await restart(source)
+    }
+
+    /// Switch quick filters on or off for the shown source, clear the
+    /// selection and load the first window again. Sources that list no
+    /// conversations (search, the Outbox) take no filters.
+    ///
+    /// - Parameter filters: The filters that are on from now.
+    public func setFilters(_ filters: Set<QuickFilter>) async {
+        guard showsConversations, filters != self.filters else {
+            return
+        }
+        self.filters = filters
+        await restart(source)
+    }
+
+    /// Start a source from its first window with nothing selected.
+    ///
+    /// - Parameter source: What to show.
+    private func restart(_ source: ListSource) async {
         generation += 1
         self.source = source
+        keptThreads = []
         rows = []
         selection = nil
         multi.clear()
@@ -375,6 +404,16 @@ public final class MessageListModel {
     /// - Parameter id: The row id, or `nil` to clear the selection.
     public func select(_ id: UInt64?) {
         selection = id.map(ListItem.conversation)
+        keepSelectedThread()
+    }
+
+    /// Under quick filters, remember the selected row's conversation so it
+    /// stays listed when it stops matching.
+    private func keepSelectedThread() {
+        guard !filters.isEmpty, let row = selectedRow else {
+            return
+        }
+        keptThreads.insert(row.threadId)
     }
 
     /// Select a child row of an expanded conversation.
@@ -384,6 +423,7 @@ public final class MessageListModel {
     ///   - messageID: The message.
     public func selectChild(row rowID: UInt64, message messageID: UInt64) {
         selection = .child(row: rowID, message: messageID)
+        keepSelectedThread()
     }
 
     /// The visible row `delta` steps from the selection (through children),
@@ -477,6 +517,9 @@ public final class MessageListModel {
     /// - Throws: The core's error.
     private func fetch(source: ListSource, offset: UInt32, limit: UInt32) async throws -> Page {
         let service: MailService = self.service
+        if !filters.isEmpty {
+            return try await fetchFiltered(source: source, offset: offset, limit: limit)
+        }
         switch source {
         case .none, .outbox:
             return Page(rows: [], total: nil)
@@ -498,6 +541,45 @@ public final class MessageListModel {
                 let results: SearchResults = try service.searchSorted(
                     query: query, sort: sort.core, utcOffsetSeconds: zone, offset: offset, limit: limit)
                 return Page(rows: results.rows, total: results.total, corrections: results.corrections, highlight: results.highlight)
+            }
+        }
+    }
+
+    /// Fetch one window of a mailbox source under the quick filters that are on.
+    ///
+    /// - Parameters:
+    ///   - source: What to fetch.
+    ///   - offset: Rows to skip.
+    ///   - limit: Rows to return at most.
+    /// - Returns: The window; empty for sources that take no filters.
+    /// - Throws: The core's error.
+    private func fetchFiltered(source: ListSource, offset: UInt32, limit: UInt32) async throws -> Page {
+        let service: MailService = self.service
+        let filter: ListFilter = QuickFilter.core(filters)
+        let keep: [Int64] = keptThreads.sorted()
+        switch source {
+        case .none, .outbox, .search:
+            return Page(rows: [], total: nil)
+        case .mailbox(let id):
+            return try await Background.run {
+                Page(
+                    rows: try service.mailboxConversationsFiltered(
+                        mailboxId: id, filter: filter, keepThreads: keep, offset: offset, limit: limit),
+                    total: nil)
+            }
+        case .mailboxes(let ids):
+            return try await Background.run {
+                Page(
+                    rows: try service.mailboxesConversationsFiltered(
+                        mailboxIds: ids, filter: filter, keepThreads: keep, offset: offset, limit: limit),
+                    total: nil)
+            }
+        case .smart(let kind):
+            return try await Background.run {
+                Page(
+                    rows: try service.smartConversationsFiltered(
+                        kind: kind, filter: filter, keepThreads: keep, offset: offset, limit: limit),
+                    total: nil)
             }
         }
     }

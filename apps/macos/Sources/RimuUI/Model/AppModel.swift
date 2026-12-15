@@ -734,6 +734,12 @@ public final class AppModel {
             await printOpen(.conversation)
         case .saveSearch:
             beginSavingSearch()
+        case .filterUnread:
+            await toggleQuickFilter(.unread)
+        case .filterStarred:
+            await toggleQuickFilter(.starred)
+        case .filterAttachments:
+            await toggleQuickFilter(.attachments)
         case .saveMessage:
             await saveMessageOpen()
         case .saveAllAttachments:
@@ -757,7 +763,8 @@ public final class AppModel {
             .nextInThread, .previousInThread, .lastInThread, .firstInThread, .openCommandPalette, .addAccount,
             .openInNewTab, .openInNewWindow, .closeTab, .openConversation, .goToInbox, .showActivity, .toggleSelection,
             .extendSelectionDown, .extendSelectionUp, .selectAll, .move, .label, .print, .printConversation,
-            .saveSearch, .snooze, .saveMessage, .showHeaders, .showRawMessage, .saveAllAttachments:
+            .saveSearch,
+            .filterUnread, .filterStarred, .filterAttachments, .snooze, .saveMessage, .showHeaders, .showRawMessage, .saveAllAttachments:
             return false
         }
     }
@@ -856,6 +863,8 @@ public final class AppModel {
                 return Self.notInMailTab
             }
             return saveSearchUnavailableReason
+        case .filterUnread, .filterStarred, .filterAttachments:
+            return quickFilterUnavailableReason
         }
     }
 

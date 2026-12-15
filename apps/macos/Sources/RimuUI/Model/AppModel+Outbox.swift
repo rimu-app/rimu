@@ -78,7 +78,8 @@ extension AppModel {
             .saveAllAttachments:
             return true
         case .focusSearch, .clearSearch, .undo, .sync, .compose, .openCommandPalette, .addAccount, .closeTab, .goToInbox,
-            .showActivity, .saveSearch:
+            .showActivity, .saveSearch,
+            .filterUnread, .filterStarred, .filterAttachments:
             return false
         }
     }

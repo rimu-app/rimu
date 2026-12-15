@@ -339,7 +339,8 @@ extension AppModel {
             .nextInThread, .previousInThread, .lastInThread, .firstInThread, .openCommandPalette, .addAccount,
             .openInNewTab, .openInNewWindow, .closeTab, .openConversation,
             .goToInbox, .showActivity, .toggleSelection, .extendSelectionDown, .extendSelectionUp, .selectAll,
-            .saveSearch:
+            .saveSearch,
+            .filterUnread, .filterStarred, .filterAttachments:
             return false
         case .print, .printConversation, .saveMessage, .showHeaders, .showRawMessage, .saveAllAttachments:
             // Several selected conversations are not printed, saved or shown as source: the command does nothing.

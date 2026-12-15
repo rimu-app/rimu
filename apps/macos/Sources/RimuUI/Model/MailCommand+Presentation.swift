@@ -56,6 +56,9 @@ extension MailCommand {
         case .toggleRead: return "Mark as Read or Unread"
         case .openInNewWindow: return "Open in New Window"
         case .saveSearch: return "Save Search"
+        case .filterUnread: return "Show Unread Only"
+        case .filterStarred: return "Show Starred Only"
+        case .filterAttachments: return "Show Mail with Attachments Only"
         case .saveMessage: return "Save Message…"
         case .saveAllAttachments: return "Save All Attachments…"
         case .showHeaders: return "Show Headers"
@@ -75,6 +78,9 @@ extension MailCommand {
         case .toggleStar: return .star
         case .markUnread, .markRead, .toggleRead: return .mail
         case .focusSearch, .clearSearch, .saveSearch: return .search
+        case .filterUnread: return .mail
+        case .filterStarred: return .star
+        case .filterAttachments: return .paperclip
         case .undo: return .undo
         case .sync: return .refresh
         case .compose: return .compose
@@ -108,7 +114,8 @@ extension MailCommand {
         case .archive, .trash, .spam, .snooze, .toggleStar, .markUnread, .markRead, .reply, .replyAll, .forward, .undo:
             return .message
         case .next, .previous, .nextInThread, .previousInThread, .lastInThread, .firstInThread, .focusSearch,
-            .clearSearch, .saveSearch, .sync, .openInNewTab, .openInNewWindow, .closeTab, .openConversation,
+            .clearSearch, .saveSearch,
+            .filterUnread, .filterStarred, .filterAttachments, .sync, .openInNewTab, .openInNewWindow, .closeTab, .openConversation,
             .goToInbox:
             return .navigation
         case .compose, .print, .printConversation, .saveMessage, .showHeaders, .showRawMessage, .saveAllAttachments:

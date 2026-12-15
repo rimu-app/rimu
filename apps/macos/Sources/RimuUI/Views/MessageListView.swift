@@ -21,6 +21,9 @@ struct MessageListView: View {
             if let error = model.list.loadError {
                 errorBanner(error)
             }
+            if model.showsQuickFilters {
+                QuickFilterRow(model: model)
+            }
             content
         }
         .background(Palette.window)
@@ -170,8 +173,8 @@ struct MessageListView: View {
                     }
                 }
                 // Search results start 8 below the filter bar (Figma "Results" padding 8, with or without
-                // group headings); mailbox lists 4 below the toolbar.
-                .padding(.top, model.list.isSearch ? 8 : 4)
+                // group headings); mailbox lists 4 below the toolbar, or right under the quick filters.
+                .padding(.top, model.list.isSearch ? 8 : (model.showsQuickFilters ? 0 : 4))
                 .padding(.horizontal, 8)
             }
             .scrollIndicators(.automatic)
@@ -325,7 +328,11 @@ struct MessageListView: View {
         case .outbox:
             OutboxEmptyText()
         case .mailbox, .mailboxes, .smart:
-            EmptyStateView(icon: .inbox, title: "Nothing here", message: "This mailbox is empty.")
+            if model.list.filters.isEmpty {
+                EmptyStateView(icon: .inbox, title: "Nothing here", message: "This mailbox is empty.")
+            } else {
+                EmptyStateView(icon: .check, title: QuickFilter.emptyTitle(model.list.filters))
+            }
         case .search(let query, _):
             EmptyStateView(
                 icon: .search,

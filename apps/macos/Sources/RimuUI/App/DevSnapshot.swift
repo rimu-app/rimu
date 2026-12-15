@@ -178,6 +178,9 @@ import WebKit
 /// and saves its picture as `print-dialog.png` (nothing is printed).
 /// `RIMU_SNAPSHOT_RIGHT_CLICK=<n>` right-clicks the list's row n (0 is the
 /// first) after the keys, which opens its menu (see `RowMenuSnapshotSample`).
+/// `RIMU_SNAPSHOT_QUICK_FILTER=unread` (or `starred`, `attachments`, or
+/// several with commas) switches those quick filters of the mailbox list on
+/// before the keys (see `QuickFilterSnapshotSample`).
 /// `RIMU_SNAPSHOT_SAVED_SEARCH=save` (or `naming`, `opened`, `menu`,
 /// `renaming`, `removed`) searches for `RIMU_SNAPSHOT_SAVED_QUERY` and shows
 /// that state of the sidebar's saved searches, in memory, after the keys
@@ -242,6 +245,10 @@ public enum DevSnapshot {
                 for account: AccountInfo in model.sidebar.accounts {
                     _ = await model.updateAccount(account.id, displayName: account.displayName, signature: signature)
                 }
+            }
+            if let model, let filters = environment["RIMU_SNAPSHOT_QUICK_FILTER"] {
+                await QuickFilterSnapshotSample.apply(filters, to: model)
+                try? await Task.sleep(for: .seconds(1))
             }
             if let model, environment["RIMU_SNAPSHOT_UNREAD"] == "1" {
                 await UnreadSnapshotSample.markFirstConversationUnread(in: model)

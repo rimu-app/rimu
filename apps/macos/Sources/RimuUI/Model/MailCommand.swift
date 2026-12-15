@@ -95,6 +95,12 @@ public enum MailCommand: CaseIterable, Equatable, Sendable {
     case showRawMessage
     /// Save every attachment of that message into a folder (no key).
     case saveAllAttachments
+    /// Show only unread conversations in the mailbox list, or all again (no key).
+    case filterUnread
+    /// Show only starred conversations in the mailbox list, or all again (no key).
+    case filterStarred
+    /// Show only conversations with attachments in the mailbox list, or all again (no key).
+    case filterAttachments
 
     /// The shortcut as shown to the user with the Gmail keys (see `shortcutLabel(in:)`).
     public var shortcutLabel: String {
@@ -139,7 +145,8 @@ public enum MailCommand: CaseIterable, Equatable, Sendable {
         case .saveMessage: return "⇧⌘S"
         case .showHeaders: return "⇧⌘H"
         case .showRawMessage: return "⌥⌘U"
-        case .toggleRead, .openInNewWindow, .saveAllAttachments: return ""
+        case .toggleRead, .openInNewWindow, .saveAllAttachments, .filterUnread, .filterStarred, .filterAttachments:
+            return ""
         }
     }
 
@@ -177,7 +184,8 @@ public enum MailCommand: CaseIterable, Equatable, Sendable {
             .sync, .compose, .reply, .replyAll, .forward, .nextInThread, .previousInThread, .lastInThread, .firstInThread,
             .openCommandPalette, .addAccount, .openInNewTab, .openConversation, .goToInbox, .showActivity,
             .toggleSelection, .extendSelectionDown, .extendSelectionUp, .move, .label, .print, .printConversation,
-            .toggleRead, .openInNewWindow, .saveSearch, .saveMessage, .showHeaders, .showRawMessage,
+            .toggleRead, .openInNewWindow, .saveSearch,
+            .filterUnread, .filterStarred, .filterAttachments, .saveMessage, .showHeaders, .showRawMessage,
             .saveAllAttachments:
             return ""
         }

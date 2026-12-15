@@ -104,7 +104,8 @@ public enum Keymap {
         case .next, .previous, .archive, .trash, .spam, .snooze, .toggleStar, .markUnread, .markRead, .toggleRead,
             .focusSearch, .clearSearch, .reply, .replyAll, .forward, .nextInThread, .previousInThread, .lastInThread, .firstInThread,
             .addAccount, .openInNewTab, .openInNewWindow, .closeTab, .openConversation, .goToInbox, .toggleSelection,
-            .extendSelectionDown, .extendSelectionUp, .selectAll, .move, .label, .saveAllAttachments:
+            .extendSelectionDown, .extendSelectionUp, .selectAll, .move, .label, .saveAllAttachments,
+            .filterUnread, .filterStarred, .filterAttachments:
             return []
         }
     }
@@ -132,7 +133,8 @@ public enum Keymap {
         case .focusSearch: return [self.command("f", .option)]
         case .sync: return [self.command("n", .shift)]
         case .openInNewWindow: return [self.command("o")]
-        case .undo, .openCommandPalette, .showActivity, .print, .printConversation, .saveSearch, .saveMessage, .saveAllAttachments,
+        case .undo, .openCommandPalette, .showActivity, .print, .printConversation, .saveSearch,
+            .filterUnread, .filterStarred, .filterAttachments, .saveMessage, .saveAllAttachments,
             .showHeaders, .showRawMessage:
             return gmailChords(command)
         case .next, .previous, .markUnread, .markRead, .clearSearch, .nextInThread, .previousInThread, .lastInThread,
@@ -168,7 +170,8 @@ public enum Keymap {
         case .focusSearch: return [self.command("f", .option)]
         case .sync: return [self.command("k", .control)]
         case .openInNewWindow: return [self.command("o")]
-        case .undo, .openCommandPalette, .showActivity, .print, .printConversation, .saveSearch, .saveMessage, .saveAllAttachments,
+        case .undo, .openCommandPalette, .showActivity, .print, .printConversation, .saveSearch,
+            .filterUnread, .filterStarred, .filterAttachments, .saveMessage, .saveAllAttachments,
             .showHeaders, .showRawMessage:
             return gmailChords(command)
         case .toggleRead, .clearSearch, .nextInThread, .previousInThread, .lastInThread, .firstInThread, .addAccount,

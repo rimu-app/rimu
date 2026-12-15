@@ -2120,6 +2120,14 @@ and acting works it out again rather than taking anything from the app.
 - Lists are read by window (offset, count), so the UI can virtualise a
   million-row list. Mailbox lists are conversation lists: one row per thread
   with its newest message and a count. Search results are per message.
+- Quick filters (unread, starred, with attachments) narrow a conversation
+  list in the store, not in the app (`Store::list_conversations_filtered`,
+  `ConversationFilter`): the query that groups a scope's copies by thread
+  keeps a thread when, for every filter that is on, one of its messages in
+  the scope matches, so windows count listed rows and the rows are the ones
+  the plain list gives. The caller may name threads to list whether they
+  match or not; the app passes the conversations opened under the filters,
+  so reading a message does not take its row away at the next refresh.
 - A conversation (`Store::thread_messages`, and the count on its list row)
   leaves out messages that were thrown away or never sent: those whose every
   copy is in Trash or Junk, and drafts. A draft has a copy in a Drafts

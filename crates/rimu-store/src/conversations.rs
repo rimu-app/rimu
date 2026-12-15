@@ -7,7 +7,7 @@ use crate::error::Result;
 use crate::outgoing_threads::OUTBOX_THREAD;
 use crate::query::{hidden_from_threads, leftover_own_draft, summary_from_row, SUMMARY_COLUMNS};
 use crate::snooze::{NOT_SNOOZED_INBOX_COPY, SNOOZED_INBOX_COPY};
-use crate::types::{Flags, MailboxId, MailboxRole, MessageSummary};
+use crate::types::{Flags, MailboxId, MailboxRole, MessageSummary, ThreadId};
 
 /// Which messages a conversation list is built from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -47,6 +47,62 @@ pub struct Conversation {
     /// (every scope but [`Scope::Flagged`] and [`Scope::Snoozed`]) and only
     /// for a conversation listed by an Inbox copy.
     pub returned_at: Option<i64>,
+}
+
+/// The quick filters of a conversation list. Each one that is on must hold
+/// for a conversation to be listed; with none on, every conversation is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct ConversationFilter {
+    /// Only conversations with an unread message inside the scope.
+    pub unread: bool,
+    /// Only conversations with a starred message inside the scope.
+    pub starred: bool,
+    /// Only conversations with a message inside the scope that carries a
+    /// file (inline pictures do not count).
+    pub attachments: bool,
+}
+
+impl ConversationFilter {
+    /// Whether no filter is on.
+    ///
+    /// Returns `true` when every conversation passes.
+    pub fn is_empty(&self) -> bool {
+        !(self.unread || self.starred || self.attachments)
+    }
+
+    /// The SQL condition over `agg` that also passes some threads as they are.
+    ///
+    /// Input: the threads listed whether they match or not. Returns the
+    /// condition; built from fixed text and numbers only.
+    fn condition_keeping(&self, keep: &[ThreadId]) -> String {
+        if self.is_empty() || keep.is_empty() {
+            return self.condition();
+        }
+        let ids = keep.iter().map(|thread| thread.0.to_string()).collect::<Vec<_>>().join(",");
+        format!("(({}) OR agg.thread_id IN ({ids}))", self.condition())
+    }
+
+    /// The SQL condition over `agg` (one row per thread of the scope).
+    ///
+    /// Returns the condition, `1` when no filter is on; built from fixed
+    /// text only.
+    fn condition(&self) -> String {
+        let mut parts: Vec<&str> = Vec::new();
+        if self.unread {
+            parts.push("agg.all_seen = 0");
+        }
+        if self.starred {
+            parts.push("agg.any_flagged != 0");
+        }
+        if self.attachments {
+            parts.push("agg.any_attachment != 0");
+        }
+        if parts.is_empty() {
+            "1".to_string()
+        } else {
+            parts.join(" AND ")
+        }
+    }
 }
 
 /// How the rows of a list are put in order.
@@ -192,16 +248,57 @@ impl Store {
     /// snooze comes first, latest back first. [`Scope::Snoozed`] lists the
     /// snoozed conversations soonest back first.
     pub fn list_conversations(&self, scope: Scope<'_>, offset: usize, limit: usize) -> Result<Vec<Conversation>> {
-        self.list_with(&scope.listing(), offset, limit)
+        self.list_filtered(&scope.listing(), ConversationFilter::default(), &[], offset, limit)
     }
 
-    /// One window of a conversation list built from a [`Listing`]; the body
-    /// of [`Store::list_conversations`].
+    /// One window of a conversation list under quick filters; otherwise as
+    /// [`Store::list_conversations`].
+    ///
+    /// Inputs: the scope, the filters, conversations to list whether they
+    /// match or not, the number of listed conversations to skip and the
+    /// number to return. A conversation is listed when, for every filter
+    /// that is on, one of its messages inside the scope matches; its row is
+    /// the same as without filters. The `keep` conversations are listed too
+    /// while they are inside the scope, in their usual place: the ones the
+    /// user opened under these filters, so reading a message does not take
+    /// its row away.
+    /// Returns the rows.
+    pub fn list_conversations_filtered(
+        &self,
+        scope: Scope<'_>,
+        filter: ConversationFilter,
+        keep: &[ThreadId],
+        offset: usize,
+        limit: usize,
+    ) -> Result<Vec<Conversation>> {
+        self.list_filtered(&scope.listing(), filter, keep, offset, limit)
+    }
+
+    /// One window of a conversation list built from a [`Listing`], with no
+    /// quick filters.
     ///
     /// Inputs: the listing, the number of conversations to skip and the
     /// number to return. Returns the rows.
     pub(crate) fn list_with(&self, listing: &Listing, offset: usize, limit: usize) -> Result<Vec<Conversation>> {
+        self.list_filtered(listing, ConversationFilter::default(), &[], offset, limit)
+    }
+
+    /// One window of a conversation list built from a [`Listing`], under
+    /// quick filters.
+    ///
+    /// Inputs: the listing, the filters, the conversations listed whether
+    /// they match or not, the number of listed conversations to skip and
+    /// the number to return. Returns the rows.
+    fn list_filtered(
+        &self,
+        listing: &Listing,
+        filter: ConversationFilter,
+        keep: &[ThreadId],
+        offset: usize,
+        limit: usize,
+    ) -> Result<Vec<Conversation>> {
         let condition = &listing.condition;
+        let keep = filter.condition_keeping(keep);
         let returned = if listing.inbox_view { "CASE WHEN agg.in_inbox THEN z.returned_at END" } else { "NULL" };
         let order = match listing.order {
             Order::Newest => format!(
@@ -214,7 +311,7 @@ impl Store {
             let sql = format!(
                 "WITH scope AS (
                      SELECT mm.message_id, mm.mailbox_id, mm.flags, m.thread_id, coalesce(m.date, 0) AS date,
-                            b.role IS 'inbox' AS in_inbox
+                            b.role IS 'inbox' AS in_inbox, m.has_attachments
                      FROM mailbox_message mm
                      JOIN mailbox b ON b.id = mm.mailbox_id
                      JOIN message m ON m.id = mm.message_id
@@ -226,7 +323,8 @@ impl Store {
                        AND NOT {leftover}),
                  agg AS (
                      SELECT thread_id, min(flags & {seen}) AS all_seen,
-                            max(flags & {flagged}) AS any_flagged, max(date) AS newest, max(in_inbox) AS in_inbox
+                            max(flags & {flagged}) AS any_flagged, max(date) AS newest, max(in_inbox) AS in_inbox,
+                            max(has_attachments) AS any_attachment
                      FROM scope GROUP BY thread_id),
                  waiting AS (
                      SELECT o.id, o.queued_at, o.preview, {OUTBOX_THREAD} AS thread_id
@@ -256,6 +354,7 @@ impl Store {
                  LEFT JOIN snooze z ON z.thread_id = agg.thread_id
                  JOIN scope s ON s.thread_id = agg.thread_id AND s.date = agg.newest
                  JOIN message m ON m.id = s.message_id
+                 WHERE {keep}
                  GROUP BY agg.thread_id
                  ORDER BY {order}
                  LIMIT ?1 OFFSET ?2",

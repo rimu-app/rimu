@@ -25,6 +25,15 @@ final class FakeMailService: MailService, @unchecked Sendable {
     private var accountList: [AccountInfo] = []
     /// Mailboxes by account.
     private var mailboxList: [Int64: [MailboxInfo]] = [:]
+    /// One filtered conversation list request.
+    struct FilteredCall: Equatable {
+        /// The filters asked for.
+        let filter: ListFilter
+        /// The threads asked to stay listed.
+        let keepThreads: [Int64]
+    }
+    /// Every filtered conversation list request, in order.
+    private(set) var filteredCalls: [FilteredCall] = []
     /// Ordered message ids by mailbox.
     private var contents: [Int64: [UInt64]] = [:]
     /// All messages by id.
@@ -1766,6 +1775,70 @@ final class FakeMailService: MailService, @unchecked Sendable {
         record("smartConversations") {
             let rows: [MessageRow] = conversationRows(smartIDs(kind), mailbox: { self.mailboxContaining($0) })
             return Self.window(rows, offset: offset, limit: limit)
+        }
+    }
+
+    /// See `ListFilterService.mailboxConversationsFiltered(mailboxId:filter:keepThreads:offset:limit:)`.
+    ///
+    /// - Returns: The mailbox's conversation rows that pass the filters or are kept.
+    func mailboxConversationsFiltered(
+        mailboxId: Int64, filter: ListFilter, keepThreads: [Int64], offset: UInt32, limit: UInt32
+    ) throws -> [MessageRow] {
+        record("mailboxConversationsFiltered") {
+            filteredCalls.append(FilteredCall(filter: filter, keepThreads: keepThreads))
+            let rows: [MessageRow] = conversationRows(contents[mailboxId] ?? [], mailbox: { _ in mailboxId })
+            return Self.window(Self.passing(rows, filter: filter, keep: keepThreads), offset: offset, limit: limit)
+        }
+    }
+
+    /// See `ListFilterService.mailboxesConversationsFiltered(mailboxIds:filter:keepThreads:offset:limit:)`.
+    ///
+    /// - Returns: The mailboxes' conversation rows that pass the filters or are kept.
+    func mailboxesConversationsFiltered(
+        mailboxIds: [Int64], filter: ListFilter, keepThreads: [Int64], offset: UInt32, limit: UInt32
+    ) throws -> [MessageRow] {
+        record("mailboxesConversationsFiltered") {
+            filteredCalls.append(FilteredCall(filter: filter, keepThreads: keepThreads))
+            var owner: [UInt64: Int64] = [:]
+            for mailbox in mailboxIds {
+                for id in contents[mailbox] ?? [] where owner[id] == nil {
+                    owner[id] = mailbox
+                }
+            }
+            let ids: [UInt64] = owner.keys.sorted { (messagesByID[$0]?.date ?? 0, $0) > (messagesByID[$1]?.date ?? 0, $1) }
+            let rows: [MessageRow] = conversationRows(ids, mailbox: { owner[$0] })
+            return Self.window(Self.passing(rows, filter: filter, keep: keepThreads), offset: offset, limit: limit)
+        }
+    }
+
+    /// See `ListFilterService.smartConversationsFiltered(kind:filter:keepThreads:offset:limit:)`.
+    ///
+    /// - Returns: The smart mailbox's conversation rows that pass the filters or are kept.
+    func smartConversationsFiltered(
+        kind: SmartMailbox, filter: ListFilter, keepThreads: [Int64], offset: UInt32, limit: UInt32
+    ) throws -> [MessageRow] {
+        record("smartConversationsFiltered") {
+            filteredCalls.append(FilteredCall(filter: filter, keepThreads: keepThreads))
+            let rows: [MessageRow] = conversationRows(smartIDs(kind), mailbox: { self.mailboxContaining($0) })
+            return Self.window(Self.passing(rows, filter: filter, keep: keepThreads), offset: offset, limit: limit)
+        }
+    }
+
+    /// The conversation rows that pass quick filters, judged by the row
+    /// itself (the fake does not look inside conversations), plus the kept ones.
+    ///
+    /// - Parameters:
+    ///   - rows: The unfiltered rows.
+    ///   - filter: The filters.
+    ///   - keep: Thread ids that pass whatever their state.
+    /// - Returns: The rows, in the same order.
+    private static func passing(_ rows: [MessageRow], filter: ListFilter, keep: [Int64]) -> [MessageRow] {
+        rows.filter { row in
+            if keep.contains(row.threadId) {
+                return true
+            }
+            return (!filter.unread || !row.isRead) && (!filter.starred || row.isStarred)
+                && (!filter.attachments || row.hasAttachments)
         }
     }
 

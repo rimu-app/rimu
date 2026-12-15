@@ -43,7 +43,7 @@ pub use actions::{Action, ActionId, ActionKind, ActionTarget, ToSend};
 pub use addresses::AddressSuggestion;
 pub use blobs::{CompressionPass, ContentHash};
 pub use blocked_senders::BlockedSender;
-pub use conversations::{Conversation, Scope};
+pub use conversations::{Conversation, ConversationFilter, Scope};
 pub use db::Store;
 pub use drafts::{DraftAttachment, DraftContent, DraftId, DraftSummary, DraftUpload};
 pub use error::{Result, StoreError};

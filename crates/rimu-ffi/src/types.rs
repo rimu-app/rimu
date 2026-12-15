@@ -117,6 +117,25 @@ pub enum SignaturePosition {
     AtEnd,
 }
 
+/// The quick filters of a mailbox list, as the app sets them. Each one that
+/// is on must hold for a conversation to be listed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, uniffi::Record)]
+pub struct ListFilter {
+    /// Only conversations with an unread message in the list.
+    pub unread: bool,
+    /// Only conversations with a starred message in the list.
+    pub starred: bool,
+    /// Only conversations with a message in the list that carries a file.
+    pub attachments: bool,
+}
+
+impl From<ListFilter> for rimu_store::ConversationFilter {
+    /// Convert to the store's filters.
+    fn from(filter: ListFilter) -> Self {
+        Self { unread: filter.unread, starred: filter.starred, attachments: filter.attachments }
+    }
+}
+
 /// An account's choices for its signature, as the app sets them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
 pub struct SignatureChoices {

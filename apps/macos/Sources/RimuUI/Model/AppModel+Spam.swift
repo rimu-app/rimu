@@ -31,7 +31,8 @@ extension AppModel {
             .sync, .compose, .reply, .replyAll, .forward, .nextInThread, .previousInThread, .lastInThread, .firstInThread,
             .openCommandPalette, .addAccount, .openInNewTab, .closeTab, .openConversation, .goToInbox, .showActivity,
             .toggleSelection, .extendSelectionDown, .extendSelectionUp, .selectAll, .move, .label, .print,
-            .printConversation, .toggleRead, .openInNewWindow, .saveSearch, .saveMessage, .saveAllAttachments, .showHeaders,
+            .printConversation, .toggleRead, .openInNewWindow, .saveSearch,
+            .filterUnread, .filterStarred, .filterAttachments, .saveMessage, .saveAllAttachments, .showHeaders,
             .showRawMessage:
             return command.title
         }

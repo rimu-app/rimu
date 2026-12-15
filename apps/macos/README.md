@@ -1735,6 +1735,34 @@ the "⌘n" keys hide and only the shown tab (or the one under the pointer)
 shows its close icon; past 124 pt the bar scrolls and keeps the shown tab in
 view.
 
+### Quick filters
+
+Over the rows of a mailbox list sit three chips (Figma "43 · Quick filters";
+`QuickFilter`, `QuickFilterRow`, `AppModel+QuickFilters`, the core's
+`list_conversations_filtered`): **Unread**, **Starred** and **Attachments**.
+A click switches a chip on (the accent chip with an x), another click
+anywhere on it switches it off. Chips that are on together must all hold. A
+conversation is listed when one of its messages in that mailbox matches, and
+its row, the day headers and the order are the same as without filters.
+
+- The chips show on every mailbox and unified mailbox except Drafts, and
+  not on search results or the Outbox (search has `is:unread`, `is:starred`
+  and `has:attachment` in its own filter bar).
+- Switching a chip closes the open conversation and starts the list from the
+  top. Opening another mailbox switches every chip off.
+- A conversation opened under a filter stays listed when it stops matching
+  (a message read under "Unread"), through refreshes, until a chip is
+  switched or another mailbox is opened; archiving or deleting it still
+  takes it away (`MessageListModel.keptThreads`).
+- With nothing to list, the chips stay and the list shows one line: "No
+  unread mail", "No starred mail", "No mail with attachments", or "No
+  matching mail" for several chips.
+- No keys. Mailbox › Show Unread Only, Show Starred Only and Show Mail with
+  Attachments Only switch the same filters, and so does the command palette.
+
+`RIMU_SNAPSHOT_QUICK_FILTER=unread` (or `starred`, `attachments`, or several
+with commas) switches filters on for a snapshot, before the keys.
+
 ### Threaded list
 
 A conversation row of several messages shows a chevron after its count;
