@@ -2,8 +2,7 @@ import SwiftUI
 
 /// Shows the open pop-up menu of a Settings pane over the pane, placed by
 /// `PopUpMenuPlacement`: 3 under its pop-up button, left edges aligned (8
-/// under "Email font", clear of its caption); under its row with the right
-/// edges aligned for "Translate to"; or for "Add language" left-aligned
+/// under "Email font", clear of its caption); or for "Add language" left-aligned
 /// over the row's lower edge (455:54428); a click outside closes it, and
 /// while it is open the arrows, Return and Esc go to it. Pop-up buttons (or
 /// rows) mark themselves with `popUpMenuAnchor(_:)`.
@@ -93,8 +92,8 @@ extension View {
         modifier(PopUpMenuHost(model: model))
     }
 
-    /// Mark a pop-up button (or, for the menus placed by their row, the
-    /// row) as the one a pop-up menu hangs under.
+    /// Mark a pop-up button (or, for "Add language", its row) as the one
+    /// a pop-up menu hangs under.
     ///
     /// - Parameter menu: The menu.
     /// - Returns: The view, reporting its frame.
@@ -121,9 +120,8 @@ struct GeneralRowBounds: PreferenceKey {
 /// Where a Settings pop-up menu sits relative to its row, and how many rows
 /// it shows before it scrolls.
 struct PopUpMenuPlacement: Equatable {
-    /// How far the menu's left edge is from the row's left edge; `nil`
-    /// aligns the right edges.
-    let leadingInset: CGFloat?
+    /// How far the menu's left edge is from its anchor's left edge.
+    let leadingInset: CGFloat
     /// How far the menu's top overlaps the row's bottom edge.
     let overlap: CGFloat
     /// The most rows shown at once; more scroll. `nil` shows every row.
@@ -151,8 +149,9 @@ struct PopUpMenuPlacement: Equatable {
             self.maxVisibleRows = 8
             self.peek = 0
         case .translateTo:
-            self.leadingInset = nil
-            self.overlap = 0
+            // Anchored on the pop-up button like the others; eight rows then it scrolls.
+            self.leadingInset = 0
+            self.overlap = -3
             self.maxVisibleRows = 8
             self.peek = 0
         case .addReadLanguage, .addAlwaysLanguage:
@@ -176,7 +175,7 @@ struct PopUpMenuPlacement: Equatable {
     ///   pane's bottom and fits above.
     func origin(row: CGRect, rowCount: Int, paneHeight: CGFloat) -> CGPoint {
         let height: CGFloat = PopUpMenu.height(rowCount: rowCount, maxVisibleRows: maxVisibleRows, peek: peek)
-        let x: CGFloat = leadingInset.map { row.minX + $0 } ?? row.maxX - PopUpMenu.width
+        let x: CGFloat = row.minX + leadingInset
         let below: CGFloat = row.maxY - overlap
         let above: CGFloat = row.minY + overlap - height
         let y: CGFloat = below + height > paneHeight && above >= 0 ? above : below

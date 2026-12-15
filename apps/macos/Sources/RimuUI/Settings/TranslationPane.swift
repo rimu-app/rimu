@@ -1,8 +1,9 @@
 import SwiftUI
 
-/// The Translation pane (Figma "Settings · Translation", 454:53761): "Mail
-/// is translated on this Mac." (Body, text/secondary), the row "Translate
-/// to" with its pop-up button, "LANGUAGES I READ" over a bordered list
+/// The Translation pane (Figma "Settings · Translation, label above the
+/// pop-up"): "Mail is translated on this Mac." (Body, text/secondary), the
+/// field "Translate to" (its label 6 over its pop-up button at the pane's
+/// left edge, like the fields of Accounts), "LANGUAGES I READ" over a bordered list
 /// (radius 10, 1 pt border/subtle) of the languages with "Remove" and the
 /// row "Add language" (Body, text/accent), whose menu opens over the row's
 /// lower edge (455:54428); "ALWAYS TRANSLATE" over the same kind of list
@@ -23,14 +24,15 @@ struct TranslationPane: View {
                 .font(Typography.body)
                 .foregroundStyle(Palette.textSecondary)
                 .frame(height: Metrics.scaled(18))
-            GeneralRow(title: "Translate to") {
+            VStack(alignment: .leading, spacing: 6) {
+                SettingsFieldLabel(text: "Translate to")
                 PopUpButton(
                     title: TranslationLanguage.name(of: translation.settings.targetLanguage), dotIndex: nil,
                     isOpen: model.settings.generalMenu?.menu == .translateTo,
                     accessibilityName: GeneralMenu.translateTo.accessibilityName
                 ) { model.toggleGeneralMenu(.translateTo) }
+                .popUpMenuAnchor(.translateTo)
             }
-            .popUpMenuAnchor(.translateTo)
             section("LANGUAGES I READ")
             readLanguages
             section("ALWAYS TRANSLATE")

@@ -82,31 +82,6 @@ struct GeneralPane: View {
     }
 }
 
-/// A row with its control at the right edge (Settings › Translation,
-/// "Translate to"): 36 high, the label (Body, text/primary) filling the
-/// left, 16 before the control, both centred. The General and Reading
-/// panes use `FormRow`.
-struct GeneralRow<Control: View>: View {
-    /// The label.
-    let title: String
-    /// The control at the right.
-    @ViewBuilder let control: () -> Control
-
-    /// Label and control.
-    var body: some View {
-        HStack(spacing: 16) {
-            Text(title)
-                .font(Typography.body)
-                .foregroundStyle(Palette.textPrimary)
-                .lineLimit(1)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .frame(height: Metrics.scaled(18))
-            control()
-        }
-        .frame(height: Metrics.scaled(36))
-    }
-}
-
 /// A pop-up button (Figma 243:32540): 30 high with its 1 pt border/control,
 /// radius 6, bg/surface (bg/selected while its menu is open), padding 10
 /// left and 8 right inside the border, 6 apart: an optional account icon or

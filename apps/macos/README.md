@@ -440,7 +440,9 @@ alone ("3 trackers"), then drops the translation summary.
 translation. Nothing is stored: after a restart the message is shown as
 written again.
 
-Settings › Translation (`TranslationPane`) has "Translate to", "LANGUAGES I
+Settings › Translation (`TranslationPane`) has "Translate to" (a field
+label over its pop-up at the left edge, like the fields of Accounts; its
+menu hangs under the button and scrolls after eight rows), "LANGUAGES I
 READ" (with "Add language", whose menu scrolls), "ALWAYS TRANSLATE" (the
 same kind of list) and "DOWNLOADED" with each
 language's size and "Remove"; that section is not shown while nothing is
@@ -583,7 +585,7 @@ The label column and the box grow with the text size.
   button (30 high, radius 6, bg/surface, border/control, bg/selected while
   open) opens its menu 3 under the button, left edges aligned (Figma
   243:32560, 243:32604: 180 wide, rows 28 high, a check on the current
-  value; "Translate to" keeps its button and menu at the right edge): arrows
+  value): arrows
   move, Return or a click chooses, Esc, a click outside or on the button
   closes (`PopUpMenuHost`, shared with Accounts).
   `RIMU_SNAPSHOT_GENERAL_MENU=account` (or `undo`, `quoted`) opens one in a

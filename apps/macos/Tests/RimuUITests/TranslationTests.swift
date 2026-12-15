@@ -445,8 +445,8 @@ final class TranslationTests: XCTestCase {
     }
 
     /// "Add language" opens left-aligned over the row's lower edge and
-    /// flips above the row when it would run past the pane; the other menus
-    /// hang under their row, right edges aligned.
+    /// flips above the row when it would run past the pane; "Translate to"
+    /// hangs 3 under its pop-up button, left edges aligned.
     func testMenuPlacement() {
         let row: CGRect = CGRect(x: 37, y: 277, width: 614, height: 38)
         let add: PopUpMenuPlacement = PopUpMenuPlacement(menu: .addReadLanguage)
@@ -458,8 +458,9 @@ final class TranslationTests: XCTestCase {
         XCTAssertEqual(add.origin(row: low, rowCount: 30, paneHeight: 620), CGPoint(x: 44, y: 504 - 246))
 
         let to: PopUpMenuPlacement = PopUpMenuPlacement(menu: .translateTo)
-        let button: CGRect = CGRect(x: 36, y: 108, width: 616, height: 36)
-        XCTAssertEqual(to.origin(row: button, rowCount: 4, paneHeight: 620), CGPoint(x: 652 - 180, y: 144))
+        let button: CGRect = CGRect(x: 36, y: 130, width: 83, height: 30)
+        XCTAssertEqual(to.origin(row: button, rowCount: 4, paneHeight: 620), CGPoint(x: 36, y: 163))
+        XCTAssertEqual(to.maxVisibleRows, 8)
         XCTAssertNil(PopUpMenuPlacement(menu: .undoSend).maxVisibleRows)
     }
 }
