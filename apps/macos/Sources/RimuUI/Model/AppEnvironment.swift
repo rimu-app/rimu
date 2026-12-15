@@ -34,6 +34,8 @@ public struct AppEnvironment {
     public let now: @MainActor () -> Date
     /// The full name of the Mac's user (Add Account's Name starts as it); empty when unknown.
     public let userFullName: @MainActor () -> String
+    /// Shows the Settings window (on the page the settings model has selected).
+    public let openSettings: @MainActor () -> Void
 
     /// Create an environment.
     ///
@@ -52,6 +54,7 @@ public struct AppEnvironment {
     ///   - revealFiles: Shows files selected in Finder (nothing, unless given).
     ///   - now: The clock.
     ///   - userFullName: The full name of the Mac's user (none, unless given).
+    ///   - openSettings: Shows the Settings window (nothing, unless given).
     public init(
         preferences: PreferenceStore,
         dock: DockBadge,
@@ -66,10 +69,12 @@ public struct AppEnvironment {
         folderPanel: AttachmentFolderPanel = NoFolderPanel(),
         revealFiles: @escaping @MainActor ([URL]) -> Void = { _ in },
         now: @escaping @MainActor () -> Date = { Date() },
-        userFullName: @escaping @MainActor () -> String = { "" }
+        userFullName: @escaping @MainActor () -> String = { "" },
+        openSettings: @escaping @MainActor () -> Void = {}
     ) {
         self.now = now
         self.userFullName = userFullName
+        self.openSettings = openSettings
         self.urlOpener = urlOpener
         self.systemSearch = systemSearch
         self.power = power
@@ -114,7 +119,8 @@ public struct AppEnvironment {
             savePanel: SystemSavePanel(),
             folderPanel: SystemFolderPanel(),
             revealFiles: { NSWorkspace.shared.activateFileViewerSelecting($0) },
-            userFullName: { NSFullUserName() }
+            userFullName: { NSFullUserName() },
+            openSettings: { SettingsOpener.open() }
         )
     }
 }

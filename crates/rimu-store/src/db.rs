@@ -23,6 +23,8 @@ const LEGACY_DB_NAMES: [&str; 2] = ["kitte.db", "shide.db"];
 const DB_FILE_SUFFIXES: [&str; 3] = ["-wal", "-shm", ""];
 /// Directory of raw message files inside the store directory.
 const BLOBS_DIR: &str = "messages";
+/// Directory inside the store's with the files of templates (see `templates.rs`).
+const TEMPLATE_FILES_DIR: &str = "template-files";
 /// Readers kept open for reuse.
 const MAX_IDLE_READERS: usize = 4;
 
@@ -41,6 +43,8 @@ pub struct Store {
     readers: Mutex<Vec<Connection>>,
     /// Raw message files.
     pub(crate) blobs: BlobStore,
+    /// Directory with the files of templates, one file per random key.
+    pub(crate) template_files: PathBuf,
     /// Accounts and mailboxes deleted since the store was opened, for the
     /// fences of sync passes (see `fence.rs`).
     pub(crate) removals: Mutex<Removals>,
@@ -67,11 +71,14 @@ impl Store {
         writer.pragma_update(None, "synchronous", "NORMAL")?;
         configure(&writer)?;
         schema::migrate(&mut writer)?;
+        let template_files = dir.join(TEMPLATE_FILES_DIR);
+        crate::private_dir::create_private_dir(&template_files)?;
         Ok(Self {
             db_path,
             writer: Mutex::new(writer),
             readers: Mutex::new(Vec::new()),
             blobs: BlobStore::open(&dir.join(BLOBS_DIR))?,
+            template_files,
             removals: Mutex::new(Removals::default()),
             mailbox_admin: Mutex::new(MailboxAdmin::default()),
         })

@@ -187,6 +187,7 @@ extension AppModel {
         reader.quickReply = nil
         // The compose window shows the whole text: the attachment check reads all of it.
         quick.compose.attachmentWarning.ownText = nil
+        quick.compose.templates.fillsLater = true
         compose.open(quick.compose)
     }
 

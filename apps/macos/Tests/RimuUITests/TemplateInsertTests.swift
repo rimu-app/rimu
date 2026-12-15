@@ -1,0 +1,461 @@
+import AppKit
+import Foundation
+import RimuCore
+import XCTest
+
+@testable import RimuUI
+
+/// Templates while writing: the compose window's menu, inserting with fields
+/// and files, "Save as Template…", the palette's "Insert Template…" and the
+/// line about a field that was left unfilled.
+@MainActor
+final class TemplateInsertTests: XCTestCase {
+    /// What VoiceOver was told during the test.
+    private var announced: [String] = []
+    /// The announcer before the test.
+    private var savedPost: (@MainActor (String) -> Void)?
+
+    override func setUp() async throws {
+        announced = []
+        savedPost = Announcer.post
+        Announcer.post = { [weak self] text in self?.announced.append(text) }
+    }
+
+    override func tearDown() async throws {
+        if let savedPost {
+            Announcer.post = savedPost
+        }
+    }
+
+    /// A fake with the account "Gleb Vodovozov" and an inbox.
+    ///
+    /// - Returns: The fake.
+    private func makeService() -> FakeMailService {
+        let service: FakeMailService = FakeMailService()
+        service.addAccount(id: 1, email: "gleb@work.example", displayName: "Gleb Vodovozov")
+        service.addMailbox(id: 10, accountID: 1, name: "INBOX", kind: .inbox)
+        service.addMailbox(id: 12, accountID: 1, name: "Drafts", kind: .drafts)
+        return service
+    }
+
+    /// A model over a fake, nothing debounced.
+    ///
+    /// - Parameter service: The fake.
+    /// - Returns: The model, loaded.
+    private func makeModel(_ service: FakeMailService) async -> AppModel {
+        let model: AppModel = AppModel(
+            service: service,
+            secrets: SecretStore(dataDirectory: FileManager.default.temporaryDirectory, keychain: { _, _ in "pw" }),
+            searchDebounce: .zero,
+            undo: UndoModel(window: .seconds(60)),
+            sendSyncDelay: .seconds(3600),
+            previewDebounce: .zero,
+            autosaveDelay: .seconds(3600)
+        )
+        await model.loadInitialState()
+        return model
+    }
+
+    /// Open a new message's draft with a fixed day.
+    ///
+    /// - Parameter model: The app model.
+    /// - Returns: The draft.
+    private func newDraft(in model: AppModel) async throws -> ComposeModel {
+        await model.perform(.compose)
+        let draft: ComposeModel = try XCTUnwrap(model.compose.models.values.first)
+        _ = model.compose.takePendingOpen()
+        model.compose.windowBecameKey(draft.id)
+        draft.templates.now = { Date(timeIntervalSince1970: 1_797_336_000) }
+        draft.attachmentWarning.debounce = .zero
+        draft.attachmentWarning.reducesMotion = { false }
+        return draft
+    }
+
+    /// Store a template.
+    ///
+    /// - Parameters:
+    ///   - service: The fake.
+    ///   - name: Its name.
+    ///   - subject: Its subject.
+    ///   - text: Its text.
+    ///   - files: Its files.
+    /// - Returns: The template.
+    @discardableResult
+    private func store(
+        _ service: FakeMailService, _ name: String, subject: String = "", text: String, files: [TemplateFileInfo] = []
+    ) throws -> TemplateInfo {
+        switch try service.saveTemplate(id: nil, name: name, subject: subject, markdown: text, files: files) {
+        case .saved(let template):
+            return template
+        case .nameTaken, .missing, .emptyName, .tooLarge, .missingFile:
+            throw XCTSkip("the fake refused the template")
+        }
+    }
+
+    // MARK: The editor's insertion
+
+    /// The editor puts an insertion at the cursor, or in place of the selection, as one edit.
+    func testInsertionGoesToTheCursorAndReplacesTheSelection() throws {
+        let view: MarkdownEditor.MarkdownTextView = MarkdownEditor.MarkdownTextView(frame: NSRect(x: 0, y: 0, width: 300, height: 200))
+        view.allowsUndo = true
+        let window: NSWindow = NSWindow(
+            contentRect: NSRect(x: -4000, y: -4000, width: 300, height: 200), styleMask: [.titled], backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        window.contentView = view
+        view.string = "Hello world"
+
+        view.setSelectedRange(NSRange(location: 6, length: 0))
+        view.insertMarkdown("big ")
+        XCTAssertEqual(view.string, "Hello big world")
+        XCTAssertEqual(view.selectedRange(), NSRange(location: 10, length: 0), "the cursor ends after the text")
+
+        view.setSelectedRange(NSRange(location: 6, length: 9))
+        view.insertMarkdown("Anna,\n\nThanks.")
+        XCTAssertEqual(view.string, "Hello Anna,\n\nThanks.")
+
+        view.string = "Hello world"
+        let undo: UndoManager = try XCTUnwrap(view.undoManager)
+        undo.removeAllActions()
+        view.setSelectedRange(NSRange(location: 6, length: 5))
+        view.insertMarkdown("Anna,\n\nThanks.")
+        undo.undo()
+        XCTAssertEqual(view.string, "Hello world", "one Undo takes the whole template back")
+    }
+
+    // MARK: The menu
+
+    /// The menu lists the templates by name over the two commands, opens on its first line and takes the keys.
+    func testMenu() async throws {
+        let service: FakeMailService = makeService()
+        try store(service, "meeting follow-up", text: "Thanks.")
+        try store(service, "Intro call", text: "Hi.")
+        let model: AppModel = await makeModel(service)
+        let draft: ComposeModel = try await newDraft(in: model)
+
+        await draft.toggleTemplatesMenu()
+
+        XCTAssertTrue(draft.templates.isMenuOpen)
+        XCTAssertEqual(draft.templates.menuRows.map(\.title), ["Intro call", "meeting follow-up", "", "Save as Template…", "Edit Templates…"])
+        XCTAssertEqual(draft.templates.highlighted, draft.templates.choosable.first)
+        XCTAssertEqual(draft.handle(.down), .handled)
+        XCTAssertEqual(draft.handle(.down), .handled)
+        XCTAssertEqual(draft.templates.highlighted, ComposeTemplates.saveAsID, "the arrows skip the separator")
+        XCTAssertEqual(draft.handle(.up), .handled)
+        XCTAssertEqual(draft.handle(.accept), .handled)
+        try await QuickReplyFixtures.waitUntil { draft.pendingInsertion != nil }
+
+        XCTAssertFalse(draft.templates.isMenuOpen)
+        XCTAssertEqual(draft.pendingInsertion, "Thanks.")
+
+        await draft.toggleTemplatesMenu()
+        XCTAssertEqual(draft.handle(.escape), .handled)
+        XCTAssertFalse(draft.templates.isMenuOpen)
+    }
+
+    /// With no templates the menu says so above the two commands, and the highlight starts on a command.
+    func testEmptyMenu() async throws {
+        let model: AppModel = await makeModel(makeService())
+        let draft: ComposeModel = try await newDraft(in: model)
+        await draft.toggleTemplatesMenu()
+        XCTAssertEqual(draft.templates.menuRows.map(\.title), ["No templates yet", "", "Save as Template…", "Edit Templates…"])
+        XCTAssertEqual(draft.templates.menuRows.first?.kind, .note)
+        XCTAssertEqual(draft.templates.highlighted, ComposeTemplates.saveAsID)
+    }
+
+    // MARK: Inserting
+
+    /// The text is handed to the editor; the subject goes in only when the message has none.
+    func testSubjectOnlyWhenEmpty() async throws {
+        let service: FakeMailService = makeService()
+        let template: TemplateInfo = try store(service, "Follow-up", subject: "Notes from our meeting", text: "Thanks.")
+        let model: AppModel = await makeModel(service)
+        let draft: ComposeModel = try await newDraft(in: model)
+        draft.setMarkdown("Above\n\n> quoted\n\n-- \nGleb")
+
+        await draft.insertTemplate(template)
+
+        XCTAssertEqual(draft.pendingInsertion, "Thanks.")
+        XCTAssertEqual(draft.draft.markdown, "Above\n\n> quoted\n\n-- \nGleb", "the editor inserts; nothing else is rewritten")
+        XCTAssertEqual(draft.draft.subject, "Notes from our meeting")
+
+        draft.insertionHandled()
+        draft.setSubject("Mine")
+        await draft.insertTemplate(template)
+        XCTAssertEqual(draft.draft.subject, "Mine")
+    }
+
+    /// Fields are filled at insertion: the person in To, the sender, today.
+    func testFieldsAreFilledAtInsertion() async throws {
+        let service: FakeMailService = makeService()
+        service.setAddressBook([Person(name: "Anna Petrova", email: "anna@petrova.studio")])
+        let template: TemplateInfo = try store(
+            service, "Intro", subject: "For {first name}",
+            text: "Hi {First Name} ({full name}, {email address}),\n\n{my first name} / {my full name}, {date} {unknown}")
+        let model: AppModel = await makeModel(service)
+        let draft: ComposeModel = try await newDraft(in: model)
+        draft.setAddresses(.to, "anna@petrova.studio, bob@example.com")
+
+        await draft.insertTemplate(template)
+
+        let day: String = TemplateFields.dateText(Date(timeIntervalSince1970: 1_797_336_000))
+        XCTAssertEqual(
+            draft.pendingInsertion,
+            "Hi Anna (Anna Petrova, anna@petrova.studio),\n\nGleb / Gleb Vodovozov, \(day) {unknown}")
+        XCTAssertEqual(draft.draft.subject, "For Anna")
+        XCTAssertFalse(draft.templates.waitsForRecipient)
+    }
+
+    /// With nobody in To the fields about that person stay, and are filled when the first person is added.
+    func testFieldsAreFilledWhenToGetsItsFirstPerson() async throws {
+        let service: FakeMailService = makeService()
+        service.setAddressBook([Person(name: "Anna Petrova", email: "anna@petrova.studio")])
+        let template: TemplateInfo = try store(
+            service, "Intro", subject: "For {first name}", text: "Hi {first name},\n\n{my first name}")
+        let model: AppModel = await makeModel(service)
+        let draft: ComposeModel = try await newDraft(in: model)
+
+        await draft.insertTemplate(template)
+
+        XCTAssertEqual(draft.pendingInsertion, "Hi {first name},\n\nGleb")
+        XCTAssertTrue(draft.templates.waitsForRecipient)
+        // The editor's part.
+        draft.setMarkdown("Hi {first name},\n\nGleb")
+        draft.insertionHandled()
+
+        draft.setAddresses(.to, "anna@petrova.studio")
+        try await QuickReplyFixtures.waitUntil { draft.draft.markdown.contains("Anna") }
+
+        XCTAssertEqual(draft.draft.markdown, "Hi Anna,\n\nGleb")
+        XCTAssertEqual(draft.draft.subject, "For Anna")
+        XCTAssertFalse(draft.templates.waitsForRecipient)
+    }
+
+    /// A field the user rewrote before To got a person is left as they wrote it.
+    func testEditedFieldIsNotFilledLater() async throws {
+        let service: FakeMailService = makeService()
+        service.setAddressBook([Person(name: "Anna Petrova", email: "anna@petrova.studio")])
+        let template: TemplateInfo = try store(service, "Intro", text: "Hi {first name}, dear {full name}")
+        let model: AppModel = await makeModel(service)
+        let draft: ComposeModel = try await newDraft(in: model)
+        await draft.insertTemplate(template)
+        draft.insertionHandled()
+        draft.setMarkdown("Hi {first name of yours}, dear {full name}")
+
+        draft.setAddresses(.to, "anna@petrova.studio")
+        try await QuickReplyFixtures.waitUntil { draft.draft.markdown.contains("Anna") }
+
+        XCTAssertEqual(draft.draft.markdown, "Hi {first name of yours}, dear Anna Petrova")
+    }
+
+    /// Without an inserted template nothing is filled when To gets a person: braces the user typed are theirs.
+    func testTypedFieldIsNotFilledWithoutATemplate() async throws {
+        let service: FakeMailService = makeService()
+        let model: AppModel = await makeModel(service)
+        let draft: ComposeModel = try await newDraft(in: model)
+        draft.setMarkdown("Hi {first name}")
+        draft.setAddresses(.to, "anna.petrova@example.com")
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertEqual(draft.draft.markdown, "Hi {first name}")
+    }
+
+    /// A template's files are attached, except one already attached with the same name and size.
+    func testFilesAreAttachedOnce() async throws {
+        let service: FakeMailService = makeService()
+        let list: TemplateFileInfo = try service.storeTemplateFile(
+            filename: "Price list.pdf", mime: "application/pdf", data: Data(repeating: 1, count: 300))
+        let terms: TemplateFileInfo = try service.storeTemplateFile(
+            filename: "Terms.pdf", mime: "application/pdf", data: Data(repeating: 2, count: 200))
+        let template: TemplateInfo = try store(service, "Prices", text: "See the files.", files: [list, terms])
+        let model: AppModel = await makeModel(service)
+        let draft: ComposeModel = try await newDraft(in: model)
+        draft.attach([
+            IncomingFile(filename: "Terms.pdf", mime: "application/pdf", data: Data(repeating: 9, count: 200)),
+            IncomingFile(filename: "Price list.pdf", mime: "application/pdf", data: Data(repeating: 9, count: 5)),
+        ])
+
+        await draft.insertTemplate(template)
+
+        XCTAssertEqual(draft.draft.attachments.map(\.filename), ["Terms.pdf", "Price list.pdf", "Price list.pdf"])
+        XCTAssertEqual(draft.draft.attachments.map(\.data.count), [200, 5, 300], "same name with another size is another file")
+
+        await draft.insertTemplate(template)
+        XCTAssertEqual(draft.draft.attachments.count, 3, "a second insertion adds nothing")
+    }
+
+    // MARK: Save as Template…
+
+    /// "Save as Template…" opens the editor in Settings with the user's own text and a new message's subject, without its files.
+    func testSaveAsTemplateTakesOwnText() async throws {
+        let service: FakeMailService = makeService()
+        let model: AppModel = await makeModel(service)
+        let draft: ComposeModel = try await newDraft(in: model)
+        draft.setSubject("Price list")
+        draft.setMarkdown("Hi,\n\nthe list is attached.\n\nOn Monday Anna wrote:\n> Could you send it?\n\n-- \nGleb")
+        draft.attach([IncomingFile(filename: "a.pdf", mime: "application/pdf", data: Data([1]))])
+
+        await draft.chooseTemplatesRow(ComposeTemplates.saveAsID)
+
+        let editor: TemplateEditorModel = try XCTUnwrap(model.templates.editor)
+        XCTAssertEqual(editor.title, "New template")
+        XCTAssertEqual(editor.markdown, "Hi,\n\nthe list is attached.")
+        XCTAssertEqual(editor.subject, "Price list")
+        XCTAssertEqual(editor.name, "")
+        XCTAssertTrue(editor.files.isEmpty)
+        XCTAssertEqual(model.settings.pane, .templates)
+    }
+
+    /// From a reply the subject is not taken; a quick reply gives only what was typed in its box.
+    func testSaveAsTemplateFromAQuickReply() async throws {
+        let service: FakeMailService = QuickReplyFixtures.makeService()
+        let model: AppModel = await QuickReplyFixtures.makeModel(service)
+        await model.openQuickReply(.reply)
+        let quick: QuickReplyModel = try XCTUnwrap(model.reader.quickReply)
+        quick.setUserText("Sounds good, see you then.")
+
+        await quick.compose.chooseTemplatesRow(ComposeTemplates.saveAsID)
+
+        XCTAssertEqual(model.templates.editor?.markdown, "Sounds good, see you then.")
+        XCTAssertEqual(model.templates.editor?.subject, "")
+    }
+
+    /// "Edit Templates…" shows Settings on the Templates page.
+    func testEditTemplatesOpensSettings() async throws {
+        let model: AppModel = await makeModel(makeService())
+        let draft: ComposeModel = try await newDraft(in: model)
+
+        await draft.chooseTemplatesRow(ComposeTemplates.editID)
+
+        XCTAssertEqual(model.settings.pane, .templates)
+        XCTAssertNil(model.templates.editor)
+    }
+
+    // MARK: The palette
+
+    /// "Insert Template…" is unavailable while nothing is being written.
+    func testPaletteEntryNeedsSomethingBeingWritten() async throws {
+        let model: AppModel = await makeModel(makeService())
+        let entry: PaletteEntry = try XCTUnwrap(model.paletteEntries().first { $0.title == "Insert Template…" })
+        XCTAssertNotNil(entry.disabledReason)
+
+        _ = try await newDraft(in: model)
+
+        let enabled: PaletteEntry = try XCTUnwrap(model.paletteEntries().first { $0.title == "Insert Template…" })
+        XCTAssertNil(enabled.disabledReason)
+    }
+
+    /// The palette lists the templates by name and inserts the chosen one into the compose window used last.
+    func testPaletteInsertsIntoTheComposeWindow() async throws {
+        let service: FakeMailService = makeService()
+        try store(service, "meeting follow-up", text: "Thanks.")
+        try store(service, "Intro call", text: "Hi.")
+        let model: AppModel = await makeModel(service)
+        let draft: ComposeModel = try await newDraft(in: model)
+        let entry: PaletteEntry = try XCTUnwrap(model.paletteEntries().first { $0.title == "Insert Template…" })
+
+        await model.runPaletteEntry(entry)
+
+        XCTAssertTrue(model.palette.isOpen)
+        XCTAssertEqual(model.palette.entries.map(\.title), ["Intro call", "meeting follow-up"])
+        await model.runPaletteEntry(try XCTUnwrap(model.palette.entries.last))
+        XCTAssertEqual(draft.pendingInsertion, "Thanks.")
+    }
+
+    /// With an open quick reply the template goes into it, filled from the person the reply goes to.
+    func testPaletteInsertsIntoTheQuickReply() async throws {
+        let service: FakeMailService = QuickReplyFixtures.makeService()
+        let template: TemplateInfo = try store(service, "Thanks", text: "Thank you, {email address}.")
+        let model: AppModel = await QuickReplyFixtures.makeModel(service)
+        await model.openQuickReply(.reply)
+        let quick: QuickReplyModel = try XCTUnwrap(model.reader.quickReply)
+        let to: String = try XCTUnwrap(TemplateFilling.firstRecipient(in: quick.compose.draft.to)?.address)
+        XCTAssertNil(model.paletteEntries().first { $0.title == "Insert Template…" }?.disabledReason)
+
+        await model.runPaletteEntry(try XCTUnwrap(model.paletteEntries().first { $0.title == "Insert Template…" }))
+        XCTAssertEqual(model.palette.entries.map(\.title), ["Thanks"])
+        await model.runPaletteEntry(AppModel.templateEntries([template])[0])
+
+        XCTAssertEqual(quick.compose.pendingInsertion, "Thank you, \(to).")
+    }
+
+    // MARK: The unfilled field
+
+    /// A field left in the user's own text holds Send back once, with its own line; the second press sends.
+    func testUnfilledFieldHoldsSendBackOnce() async throws {
+        let service: FakeMailService = makeService()
+        let model: AppModel = await makeModel(service)
+        let draft: ComposeModel = try await newDraft(in: model)
+        let clock: AttachmentTestClock = AttachmentTestClock()
+        draft.attachmentWarning.now = { clock.instant }
+        draft.setAddresses(.to, "info@example.com")
+        draft.setSubject("Hello")
+        draft.setMarkdown("Hi {First  Name},\n\nsee you.")
+        try await QuickReplyFixtures.waitUntil { draft.attachmentWarning.line != nil }
+        XCTAssertEqual(draft.attachmentWarning.line, "The message still has {First  Name} in it.")
+        XCTAssertEqual(draft.attachmentWarning.sendTitle, "Send")
+
+        _ = await draft.send()
+
+        XCTAssertTrue(service.sentDrafts.isEmpty)
+        XCTAssertEqual(draft.attachmentWarning.sendTitle, "Send Anyway")
+        XCTAssertEqual(draft.attachmentWarning.effects, 1)
+        XCTAssertEqual(announced.last, "The message still has {First  Name} in it.")
+
+        clock.advance(.milliseconds(500))
+        _ = await draft.send()
+        XCTAssertEqual(service.sentDrafts.count, 1)
+    }
+
+    /// The field's line comes before the missing attachment's, shows with the setting off and with a file attached; a field in a quote or in a reply's subject does not count.
+    func testFieldComesBeforeTheAttachmentWord() async throws {
+        let service: FakeMailService = makeService()
+        service.attachmentMentions.findAttached()
+        let model: AppModel = await makeModel(service)
+        let draft: ComposeModel = try await newDraft(in: model)
+        draft.setAddresses(.to, "info@example.com")
+        draft.setSubject("For {full name}")
+        draft.setMarkdown("The plan is attached.\n\n> Hi {first name}")
+        try await QuickReplyFixtures.waitUntil { draft.attachmentWarning.line != nil }
+        XCTAssertEqual(draft.attachmentWarning.line, "The message still has {full name} in it.", "a new message's subject counts")
+
+        draft.setSubject("Plan")
+        try await QuickReplyFixtures.waitUntil { draft.attachmentWarning.mention != nil }
+        XCTAssertEqual(draft.attachmentWarning.line, "You wrote “attached”, but no file is attached.", "a quoted field does not count")
+
+        draft.setMarkdown("The plan is attached, {first name}.")
+        try await QuickReplyFixtures.waitUntil { draft.attachmentWarning.mention == nil }
+        XCTAssertEqual(draft.attachmentWarning.line, "The message still has {first name} in it.")
+
+        draft.attach([IncomingFile(filename: "a.pdf", mime: "application/pdf", data: Data([1]))])
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertEqual(draft.attachmentWarning.line, "The message still has {first name} in it.", "a file does not answer a field")
+
+        draft.setMarkdown("The plan is attached, Anna.")
+        try await QuickReplyFixtures.waitUntil { draft.attachmentWarning.line == nil }
+        XCTAssertNil(draft.attachmentWarning.line)
+    }
+
+    /// The quick reply reads only what was typed in its box, and not the reply's subject.
+    func testUnfilledFieldInAQuickReply() async throws {
+        let service: FakeMailService = QuickReplyFixtures.makeService()
+        let model: AppModel = await QuickReplyFixtures.makeModel(service)
+        let clock: AttachmentTestClock = AttachmentTestClock()
+        await model.openQuickReply(.reply)
+        let quick: QuickReplyModel = try XCTUnwrap(model.reader.quickReply)
+        quick.compose.attachmentWarning.now = { clock.instant }
+        quick.compose.attachmentWarning.reducesMotion = { false }
+        quick.compose.draft.subject = "Re: {date}"
+        quick.setUserText("Thanks, {my first name}")
+
+        await model.sendQuickReply()
+
+        XCTAssertTrue(quick.isOpen)
+        XCTAssertEqual(quick.compose.attachmentWarning.line, "The message still has {my first name} in it.")
+        XCTAssertEqual(quick.compose.attachmentWarning.sendTitle, "Send Anyway")
+        XCTAssertTrue(service.sentDrafts.isEmpty)
+
+        quick.setUserText("Thanks, Gleb")
+        clock.advance(.milliseconds(500))
+        await model.sendQuickReply()
+        XCTAssertEqual(service.sentDrafts.count, 1, "a reply's subject is not the user's own")
+    }
+}

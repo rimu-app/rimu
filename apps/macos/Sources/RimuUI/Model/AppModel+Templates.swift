@@ -1,0 +1,194 @@
+import Foundation
+import RimuCore
+
+/// Settings › Templates: the list, the editor and removing with undo.
+extension AppModel {
+    /// The lines of the editor's "Insert Field" menu: the fields about the
+    /// person written to with the mock's examples, then the sender's with the
+    /// name of the account new mail is written from, and today's date.
+    var templateFieldRows: [TemplateFieldMenuRow] {
+        let account: AccountInfo? = newMailAccount ?? sidebar.accounts.first
+        let mine: TemplateFieldValues = TemplateFilling.myValues(
+            displayName: account?.displayName ?? "", address: account?.email ?? "", service: service)
+        let examples: [TemplateField: String] = [
+            .firstName: "Anna", .fullName: "Anna Petrova", .emailAddress: "anna@petrova.studio",
+        ]
+        return TemplateField.allCases.map { field in
+            TemplateFieldMenuRow(
+                field: field, example: examples[field] ?? mine[field] ?? "", startsGroup: field == .myFirstName)
+        }
+    }
+
+    /// Open the editor on a new template ("Add template"), optionally filled
+    /// from a message ("Save as Template…").
+    ///
+    /// - Parameter prefill: What the template starts with.
+    public func beginAddTemplate(prefill: TemplatePrefill = TemplatePrefill()) {
+        templates.editor = TemplateEditorModel(prefill: prefill, fieldRows: templateFieldRows)
+    }
+
+    /// Open the editor on a stored template ("Edit", a double-click on its row).
+    ///
+    /// - Parameter id: The template.
+    public func beginEditTemplate(_ id: Int64) {
+        guard let template = templates.templates.first(where: { $0.id == id }) else {
+            return
+        }
+        templates.editor = TemplateEditorModel(template: template, fieldRows: templateFieldRows)
+    }
+
+    /// Close the editor without saving (Cancel, Esc); copies of files it
+    /// attached and did not save are deleted.
+    public func cancelTemplateEditor() {
+        templates.editor = nil
+        collectTemplateFiles()
+    }
+
+    /// Save the editor's template (Save, Return) and close the editor. A
+    /// name another template has, or files over the limit, keep the editor
+    /// open and say so in it; a failure of the store does too.
+    public func saveTemplateEditor() async {
+        guard let editor = templates.editor, editor.canSave else {
+            return
+        }
+        let (id, name, subject, markdown, files): (Int64?, String, String, String, [TemplateFileInfo]) = (
+            editor.templateID, editor.name, editor.subject, editor.markdown, editor.files
+        )
+        let service: MailService = self.service
+        editor.isSaving = true
+        let result: SaveTemplateResult
+        do {
+            result = try await Background.run {
+                try service.saveTemplate(id: id, name: name, subject: subject, markdown: markdown, files: files)
+            }
+        } catch {
+            editor.isSaving = false
+            editor.problem = "Could not save the template: \(ErrorText.describe(error))"
+            return
+        }
+        editor.isSaving = false
+        switch result {
+        case .saved:
+            if templates.editor === editor {
+                templates.editor = nil
+            }
+            await templates.load()
+            await collectTemplateFilesNow()
+        case .nameTaken:
+            editor.problem = TemplateText.nameTaken
+        case .missing:
+            editor.problem = TemplateText.gone
+        case .emptyName:
+            // Save is unavailable without a name; nothing to say.
+            return
+        case .tooLarge:
+            editor.problem = TemplateText.tooLarge
+        case .missingFile:
+            editor.problem = TemplateText.fileGone
+        }
+        if let problem = editor.problem {
+            Announcer.say(problem)
+        }
+    }
+
+    /// Keep copies of files with the template being edited ("Attach File").
+    /// A file that would take the template over 25 MB is not added and the
+    /// editor says so.
+    ///
+    /// - Parameter urls: The chosen files.
+    public func attachTemplateFiles(urls: [URL]) async {
+        guard let editor = templates.editor else {
+            return
+        }
+        let service: MailService = self.service
+        let limit: UInt64 = service.templateFilesLimit()
+        for url in urls {
+            do {
+                let file: IncomingFile = try await Background.run { try IncomingFile.read(url) }
+                guard templates.editor === editor else {
+                    return
+                }
+                if editor.fileBytes + UInt64(file.data.count) > limit {
+                    editor.problem = TemplateText.tooLarge
+                    Announcer.say(TemplateText.tooLarge)
+                    continue
+                }
+                let kept: TemplateFileInfo = try await Background.run {
+                    try service.storeTemplateFile(filename: file.filename, mime: file.mime, data: file.data)
+                }
+                guard templates.editor === editor else {
+                    collectTemplateFiles()
+                    return
+                }
+                editor.add(kept)
+            } catch {
+                editor.problem = "Could not read the file: \(ErrorText.describe(error))"
+            }
+        }
+    }
+
+    /// Remove a template at once (its row's "Remove") and offer undo with
+    /// the toast "Removed <name>". A failure shows as a notice.
+    ///
+    /// - Parameter id: The template.
+    public func removeTemplate(_ id: Int64) async {
+        let service: MailService = self.service
+        let removed: TemplateInfo?
+        do {
+            removed = try await Background.run { try service.removeTemplate(id: id) }
+        } catch {
+            notice = "Could not remove the template: \(ErrorText.describe(error))"
+            return
+        }
+        await templates.load()
+        if let removed {
+            undo.present(UndoOffer(kind: .templateRemoved(removed), label: TemplateText.removed(removed.name)))
+        }
+    }
+
+    /// Undo a removal: the template is back with its files. A failure shows as a notice.
+    ///
+    /// - Parameter removed: The removed template.
+    func restoreTemplate(_ removed: TemplateInfo) async {
+        let service: MailService = self.service
+        do {
+            if try await Background.run({ try service.restoreTemplate(template: removed) }) == false {
+                notice = "Could not bring “\(removed.name)” back: another template has its name, or its files are gone."
+            }
+        } catch {
+            notice = "Could not bring the template back: \(ErrorText.describe(error))"
+        }
+        await templates.load()
+    }
+
+    /// Delete the copies of files no template uses, in the background.
+    /// Copies of the open editor and of removed templates that undo can
+    /// still bring back are kept. Runs at launch and whenever the editor closes.
+    func collectTemplateFiles() {
+        Task { await collectTemplateFilesNow() }
+    }
+
+    /// Delete the copies of template files that nothing refers to, and wait
+    /// for it. The keys to keep are read at the moment of the call: those of
+    /// the open editor and of removed templates Undo can still bring back.
+    func collectTemplateFilesNow() async {
+        let keep: [String] = Array(templates.editor?.heldKeys ?? []) + undo.removedTemplateFileKeys
+        let service: MailService = self.service
+        _ = try? await Background.run { try service.collectTemplateFiles(keep: keep) }
+    }
+
+    /// Show Settings on the Templates page ("Edit Templates…").
+    public func showTemplatesSettings() {
+        settings.select(.templates)
+        environment.openSettings()
+    }
+
+    /// "Save as Template…": show Settings on the Templates page with the
+    /// editor open on a new template filled from a message.
+    ///
+    /// - Parameter prefill: The message's own text and, for a new message, its subject.
+    public func saveAsTemplate(_ prefill: TemplatePrefill) {
+        showTemplatesSettings()
+        beginAddTemplate(prefill: prefill)
+    }
+}

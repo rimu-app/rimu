@@ -65,6 +65,9 @@ public struct UndoOffer: Equatable, Sendable {
         /// A mail rule was removed (Settings › Rules); undone by saving it
         /// again with the same content at the same place.
         case ruleRemoved(RemovedRule)
+        /// A template was removed in Settings › Templates; undo brings it
+        /// back with its files (their copies are kept while it can).
+        case templateRemoved(TemplateInfo)
         /// A saved search was removed from the sidebar; undo puts it back in its place.
         case savedSearchRemoved(SavedSearchInfo)
         /// A folder or label was created in the sidebar; undo deletes it.
@@ -103,7 +106,7 @@ public struct UndoOffer: Equatable, Sendable {
         switch kind {
         case .send, .unsubscribeEmail, .inviteAnswer:
             return true
-        case .move, .flag, .remoteSender, .senderBlock, .senderAddress, .outgoingCancelled, .draftDiscarded, .themeRemoved, .ruleRemoved,
+        case .move, .flag, .remoteSender, .senderBlock, .senderAddress, .outgoingCancelled, .draftDiscarded, .themeRemoved, .ruleRemoved, .templateRemoved,
             .savedSearchRemoved, .snooze, .unsnooze, .scheduledSend, .done, .savedFiles, .folderCreated, .folderRenamed, .folderDeleted:
             return false
         }
@@ -114,7 +117,7 @@ public struct UndoOffer: Equatable, Sendable {
         switch kind {
         case .move(_, let messageID), .flag(_, let messageID):
             return messageID
-        case .send, .remoteSender, .senderBlock, .senderAddress, .outgoingCancelled, .draftDiscarded, .themeRemoved, .ruleRemoved,
+        case .send, .remoteSender, .senderBlock, .senderAddress, .outgoingCancelled, .draftDiscarded, .themeRemoved, .ruleRemoved, .templateRemoved,
             .savedSearchRemoved, .unsubscribeEmail, .inviteAnswer, .snooze, .unsnooze, .scheduledSend, .done, .savedFiles,
             .folderCreated, .folderRenamed, .folderDeleted:
             return nil
@@ -379,7 +382,7 @@ public final class UndoModel {
                     dismiss()
                 }
                 return draftID
-            case .send, .move, .flag, .remoteSender, .senderBlock, .senderAddress, .outgoingCancelled, .draftDiscarded, .themeRemoved, .ruleRemoved,
+            case .send, .move, .flag, .remoteSender, .senderBlock, .senderAddress, .outgoingCancelled, .draftDiscarded, .themeRemoved, .ruleRemoved, .templateRemoved,
             .savedSearchRemoved, .unsubscribeEmail, .inviteAnswer, .snooze, .unsnooze, .scheduledSend, .done, .savedFiles,
             .folderCreated, .folderRenamed, .folderDeleted:
                 continue
@@ -407,6 +410,22 @@ public final class UndoModel {
         if let offer, isGone(offer) {
             dismiss()
         }
+    }
+
+    /// The keys of the files of removed templates that undo can still
+    /// bring back (the bar's offer and the history).
+    public var removedTemplateFileKeys: [String] {
+        let keys: [String] = (history.entries.map(\.offer) + [offer].compactMap { $0 }).flatMap { offer -> [String] in
+            switch offer.kind {
+            case .templateRemoved(let template):
+                return template.files.map(\.key)
+            case .move, .flag, .send, .remoteSender, .senderBlock, .senderAddress, .outgoingCancelled, .draftDiscarded,
+                .themeRemoved, .ruleRemoved, .savedSearchRemoved, .unsubscribeEmail, .inviteAnswer, .snooze, .unsnooze,
+                .scheduledSend, .done, .savedFiles, .folderCreated, .folderRenamed, .folderDeleted:
+                return []
+            }
+        }
+        return Array(Set(keys)).sorted()
     }
 
     /// Remove the current offer without undoing it.

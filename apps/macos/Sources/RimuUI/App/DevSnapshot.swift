@@ -110,6 +110,9 @@ import WebKit
 /// `1` shows it signed at the very end ("Signature added on send" under the
 /// card); that sets the sending account's signature choices in the data
 /// directory (use it on a copy only).
+/// `RIMU_SNAPSHOT_TEMPLATES` and `RIMU_SNAPSHOT_COMPOSE_TEMPLATES` show the
+/// Templates page, the template editor and the compose window's Templates
+/// menu (see `TemplatesSnapshotSample`).
 /// `RIMU_SNAPSHOT_COMPOSE_FORMATTING=1` opens a compose window with the Figma
 /// "Compose, formatting toolbar" sample text (see `FormattingSnapshotSample`);
 /// `preview` instead of `1` also turns its preview on.
@@ -256,6 +259,9 @@ public enum DevSnapshot {
                 if let model, pane == .rules {
                     await RulesSnapshotSample.apply(environment: environment, to: model)
                 }
+                if let model, pane == .templates {
+                    TemplatesSnapshotSample.apply(environment: environment, to: model)
+                }
                 if environment["RIMU_SNAPSHOT_REMOVE_DIALOG"] == "1", let first = model?.sidebar.accounts.first {
                     model?.settings.askToRemove(first.id)
                 }
@@ -323,6 +329,10 @@ public enum DevSnapshot {
             {
                 FormattingSnapshotSample.openCompose(in: model, preview: formatting == "preview")
                 try? await Task.sleep(for: .seconds(formatting == "preview" ? 2 : 1))
+            }
+            if let model, let templates = environment["RIMU_SNAPSHOT_COMPOSE_TEMPLATES"] {
+                TemplatesSnapshotSample.openComposeMenu(in: model, empty: templates == "empty")
+                try? await Task.sleep(for: .seconds(1))
             }
             if let model, environment["RIMU_SNAPSHOT_FROM_MENU"] == "1" {
                 SenderAddressSnapshotSample.openFromMenu(in: model)
@@ -526,12 +536,7 @@ public enum DevSnapshot {
 
     /// Open the Settings window through the app menu's "Settings…" item (⌘,).
     private static func openSettings() {
-        guard let appMenu: NSMenu = NSApp.mainMenu?.items.first?.submenu,
-            let index: Int = appMenu.items.firstIndex(where: { $0.keyEquivalent == "," })
-        else {
-            return
-        }
-        appMenu.performActionForItem(at: index)
+        SettingsOpener.open()
     }
 
     /// Scroll the open Settings pane to its end, so rows below the fold

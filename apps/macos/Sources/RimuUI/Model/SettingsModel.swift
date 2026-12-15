@@ -10,6 +10,8 @@ public enum SettingsPane: CaseIterable, Hashable, Sendable {
     case accounts
     /// Rules: the mail rules of every account.
     case rules
+    /// Templates: the texts written often, inserted while writing a message.
+    case templates
     /// Shortcuts: the key table.
     case shortcuts
     /// Appearance: theme and list options.
@@ -30,6 +32,7 @@ public enum SettingsPane: CaseIterable, Hashable, Sendable {
         case .general: return "General"
         case .accounts: return "Accounts"
         case .rules: return "Rules"
+        case .templates: return "Templates"
         case .shortcuts: return "Shortcuts"
         case .appearance: return "Appearance"
         case .reading: return "Reading"
@@ -45,6 +48,7 @@ public enum SettingsPane: CaseIterable, Hashable, Sendable {
         case .general: return .settings
         case .accounts: return .mail
         case .rules: return .bolt
+        case .templates: return .book
         case .shortcuts: return .keyboard
         case .appearance: return .sun
         case .reading: return .book

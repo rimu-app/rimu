@@ -18,6 +18,19 @@ impl Rimu {
     pub fn attachment_mention(&self, subject: String, markdown: String, signature: Option<String>) -> Option<String> {
         rimu_core::attachment_mention(&subject, &markdown, signature.as_deref())
     }
+
+    /// The text the user wrote in a draft, for saving it as a template.
+    ///
+    /// Inputs: the body in Markdown as the editor holds it and the sending
+    /// account's signature as the editor wrote it into the body (`None` or
+    /// empty when there is none). Quoted mail, the line that introduces it,
+    /// the signature and a forwarded message are left out by the rules of
+    /// [`Rimu::attachment_mention`]; the rest keeps its Markdown. Nothing is
+    /// read from the store. Returns the user's lines without empty lines at
+    /// either end; empty when there are none.
+    pub fn own_markdown(&self, markdown: String, signature: Option<String>) -> String {
+        rimu_core::own_markdown(&markdown, signature.as_deref())
+    }
 }
 
 #[cfg(test)]
@@ -40,5 +53,9 @@ mod tests {
         assert_eq!(check("Re: pièce jointe", "Ok", None), None);
         assert_eq!(check("Pièce jointe", "Ok", None).as_deref(), Some("Pièce jointe"));
         assert_eq!(check("", "", None), None);
+        assert_eq!(
+            rimu.own_markdown("Hi\n\n-- \nGleb\n\n> quoted".into(), Some("Gleb".into())),
+            "Hi"
+        );
     }
 }

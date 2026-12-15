@@ -18,6 +18,7 @@ mod mailbox_admin;
 mod outbox;
 mod quoted;
 mod read;
+mod recipient_name;
 mod reply;
 mod rules;
 mod sender_trust;
@@ -42,7 +43,7 @@ pub use rimu_search::{DayClock, EmbedStep, SortOrder};
 use rimu_store::{AddressSuggestion, Arrival, Ingested, Location, MessageSummary, Store};
 
 pub use actions::DEFAULT_UNDO_WINDOW;
-pub use attachment_mention::attachment_mention;
+pub use attachment_mention::{attachment_mention, own_markdown};
 pub use compose::Draft;
 pub use error::{CoreError, Result};
 pub use file_messages::{file_thread_id, FileMessage, FILE_MESSAGE_BASE};
@@ -51,6 +52,7 @@ pub use mailbox_admin::{CreatePlan, DeletePlan, FolderRefusal, MailboxNameProble
 pub use outbox::OutgoingView;
 pub use quoted::QuotedDocument;
 pub use read::{DarkModeBody, MessageDetails, MessageText, RemoteState, RenderedMessage, SenderTrust};
+pub use recipient_name::{recipient_name, RecipientName};
 pub use rimu_mime::HeaderField;
 pub use rimu_mime::OutgoingAttachment;
 pub use rimu_mime::{AttachmentData, InlinePart};

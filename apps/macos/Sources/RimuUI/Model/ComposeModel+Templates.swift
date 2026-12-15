@@ -1,0 +1,223 @@
+import Foundation
+import RimuCore
+
+/// Templates in a draft: the menu, inserting one with its fields filled and
+/// its files attached, and saving the written text as a template.
+extension ComposeModel {
+    // MARK: The menu
+
+    /// Read the templates off the main thread (the menu and the palette list them).
+    ///
+    /// - Returns: The templates by name; the last list when the store fails.
+    @discardableResult
+    public func loadTemplates() async -> [TemplateInfo] {
+        let service: MailService = mailService
+        if let loaded = try? await Background.run({ try service.templates() }) {
+            templates.list = TemplateText.sorted(loaded)
+        }
+        return templates.list
+    }
+
+    /// Open the Templates menu on its first line, or close it when it is open.
+    public func toggleTemplatesMenu() async {
+        guard !templates.isMenuOpen else {
+            closeTemplatesMenu()
+            return
+        }
+        closeFromMenu()
+        await loadTemplates()
+        templates.highlighted = templates.choosable.first
+        templates.isMenuOpen = true
+    }
+
+    /// Close the Templates menu.
+    public func closeTemplatesMenu() {
+        templates.isMenuOpen = false
+        templates.highlighted = nil
+    }
+
+    /// Highlight a line of the menu (the pointer).
+    ///
+    /// - Parameter id: The line.
+    public func highlightTemplatesRow(_ id: String) {
+        templates.highlighted = id
+    }
+
+    /// Move the menu's highlight (the arrows), stopping at its ends.
+    ///
+    /// - Parameter delta: Steps; positive moves down.
+    public func moveTemplatesMenu(_ delta: Int) {
+        let ids: [String] = templates.choosable
+        guard !ids.isEmpty else {
+            return
+        }
+        let current: Int = templates.highlighted.flatMap(ids.firstIndex(of:)) ?? (delta > 0 ? -1 : ids.count)
+        templates.highlighted = ids[min(max(current + delta, 0), ids.count - 1)]
+    }
+
+    /// Choose a line of the menu: a template is inserted, "Save as
+    /// Template…" opens the editor on the written text, "Edit Templates…"
+    /// shows Settings › Templates.
+    ///
+    /// - Parameter id: The line; `nil` takes the highlighted one.
+    public func chooseTemplatesRow(_ id: String? = nil) async {
+        guard let chosen = id ?? templates.highlighted else {
+            return
+        }
+        closeTemplatesMenu()
+        if chosen == ComposeTemplates.saveAsID {
+            templates.onSaveAs?(templatePrefill)
+        } else if chosen == ComposeTemplates.editID {
+            templates.onEdit?()
+        } else if let template = templates.list.first(where: { ComposeTemplates.itemID($0.id) == chosen }) {
+            await insertTemplate(template)
+        }
+    }
+
+    /// A compose key while the Templates menu is open.
+    ///
+    /// - Parameter key: The key.
+    /// - Returns: What the window should do, or `nil` for a key the menu does not take.
+    func handleTemplatesMenu(_ key: ComposeKey) -> ComposeKeyOutcome? {
+        switch key {
+        case .up:
+            moveTemplatesMenu(-1)
+            return .handled
+        case .down:
+            moveTemplatesMenu(1)
+            return .handled
+        case .accept:
+            Task { await self.chooseTemplatesRow() }
+            return .handled
+        case .escape:
+            closeTemplatesMenu()
+            return .handled
+        case .tab, .send, .toggleZen, .togglePreview:
+            return nil
+        }
+    }
+
+    // MARK: Inserting
+
+    /// Put a template into the message: its text at the cursor in place of
+    /// the selection, as one edit that Undo takes back; its subject when the
+    /// message has none; its files as attachments unless a file with the
+    /// same name and size is attached already. Fields are filled first;
+    /// with nobody in To the fields about that person stay in the text
+    /// until the first person is added.
+    ///
+    /// - Parameter template: The template.
+    public func insertTemplate(_ template: TemplateInfo) async {
+        let values: TemplateFieldValues = await templateFieldValues()
+        let filled: FilledTemplate = TemplateFilling.fill(template, with: values)
+        if draft.subject.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, !filled.subject.isEmpty {
+            draft.subject = filled.subject
+        }
+        if !filled.waiting.isEmpty, TemplateFilling.firstRecipient(in: draft.to) == nil {
+            templates.waitsForRecipient = true
+        }
+        pendingInsertion = filled.markdown
+        await attachTemplateFiles(template.files)
+    }
+
+    /// The values of this message's fields: the sender's from the address it
+    /// is sent from, today's date, and the first person in To.
+    ///
+    /// - Returns: The values that are known.
+    func templateFieldValues() async -> TemplateFieldValues {
+        let service: MailService = mailService
+        let from: SenderAddressInfo? = currentFrom
+        let mine: TemplateFieldValues = TemplateFilling.myValues(
+            displayName: from?.displayName ?? account?.displayName ?? "", address: from?.email ?? account?.email ?? "",
+            service: service, now: templates.now())
+        guard let person = TemplateFilling.firstRecipient(in: draft.to) else {
+            return mine
+        }
+        let answered: String? = draft.kind == .reply ? TemplateFilling.quotedMessage(in: draft.markdown) : nil
+        let theirs: TemplateFieldValues = await Background.value {
+            // The To field holds bare addresses: the name comes from the people the user wrote with.
+            let known: String? =
+                person.displayName
+                ?? (try? service.suggestRecipients(typed: person.address, limit: 5))?
+                .first { $0.email.caseInsensitiveCompare(person.address) == .orderedSame }?.name
+            return TemplateFilling.theirValues(
+                displayName: known, address: person.address, answered: answered, service: service)
+        }
+        return mine.merging(theirs)
+    }
+
+    /// Attach a template's files, leaving out those already attached (same
+    /// name and size). A copy that is gone is left out and said so.
+    ///
+    /// - Parameter files: The template's files.
+    func attachTemplateFiles(_ files: [TemplateFileInfo]) async {
+        let wanted: [TemplateFileInfo] = files.filter { file in
+            !draft.attachments.contains { $0.filename == file.filename && UInt64($0.data.count) == file.size }
+        }
+        guard !wanted.isEmpty else {
+            return
+        }
+        let service: MailService = mailService
+        let read: [IncomingFile?] = await Background.value {
+            wanted.map { file in
+                (try? service.templateFileData(key: file.key)).flatMap { $0 }.map {
+                    IncomingFile(filename: file.filename, mime: file.mime, data: $0)
+                }
+            }
+        }
+        let found: [IncomingFile] = read.compactMap { $0 }
+        if !found.isEmpty {
+            _ = attach(found)
+        }
+        if found.count < wanted.count {
+            attachmentNotice = "A file of the template could not be read and was left out."
+        }
+    }
+
+    /// After a change of the draft: when To gets its first person while an
+    /// inserted template's fields about that person are still in the text or
+    /// the subject, they are filled now. A field the user rewrote is no
+    /// longer a field and stays as it is.
+    ///
+    /// - Parameter old: The draft before the change.
+    func templateDraftChanged(from old: ComposeDraft) {
+        guard templates.waitsForRecipient, templates.fillsLater, old.to != draft.to,
+            TemplateFilling.firstRecipient(in: old.to) == nil, TemplateFilling.firstRecipient(in: draft.to) != nil
+        else {
+            return
+        }
+        templates.waitsForRecipient = false
+        Task { [weak self] in
+            guard let self else {
+                return
+            }
+            let values: TemplateFieldValues = TemplateFieldValues(await self.templateFieldValues().values.filter { $0.key.isTheirs })
+            let markdown: String = TemplateFields.fill(self.draft.markdown, with: values)
+            let subject: String = TemplateFields.fill(self.draft.subject, with: values)
+            if markdown != self.draft.markdown {
+                self.draft.markdown = markdown
+            }
+            if subject != self.draft.subject {
+                self.draft.subject = subject
+            }
+        }
+    }
+
+    // MARK: Save as Template…
+
+    /// What "Save as Template…" fills the editor with: the user's own text
+    /// (a quick reply's typed text; else the draft without the quoted
+    /// message and the signature) and, for a new message, its subject. The
+    /// message's files are not taken.
+    public var templatePrefill: TemplatePrefill {
+        let signature: String = account?.draftSignature(for: draft.kind).text ?? ""
+        let own: String =
+            attachmentWarning.ownText?()
+            ?? mailService.ownMarkdown(
+                markdown: draft.markdown,
+                signature: signature.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : signature)
+        return TemplatePrefill(
+            subject: draft.kind == .new ? draft.subject : "",
+            markdown: own.trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+}

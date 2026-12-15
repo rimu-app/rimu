@@ -120,6 +120,8 @@ public final class AppModel {
     public let rules: RulesModel
     /// The saved searches in the sidebar and the name being typed for one.
     public let savedSearches: SavedSearchesModel
+    /// The message templates (Settings › Templates) and the open template editor.
+    public let templates: TemplatesModel
     /// Goes up when the sidebar has to be on screen (a search is being saved into it).
     public internal(set) var sidebarRevealRequest: Int = 0
     /// The sidebar's name field for a new or renamed folder or label.
@@ -336,6 +338,7 @@ public final class AppModel {
         self.invites = InviteModel(service: service)
         self.rules = RulesModel(service: service)
         self.savedSearches = SavedSearchesModel(service: service)
+        self.templates = TemplatesModel(service: service)
         self.badge = BadgeController(dock: environment.dock)
         self.suggestionDebounce = suggestionDebounce
         self.autosaveDelay = autosaveDelay
@@ -391,6 +394,9 @@ public final class AppModel {
     public func loadInitialState() async {
         await sidebar.load()
         await savedSearches.load()
+        await templates.load()
+        // Awaited, so that it cannot delete a file the user attaches to a template right after.
+        await collectTemplateFilesNow()
         await blockedSenders.load()
         await unsubscribe.load()
         if let selection = sidebar.defaultSelection {
@@ -1190,6 +1196,8 @@ public final class AppModel {
             restoreTheme(removed)
         case .ruleRemoved(let removed):
             await restoreRule(removed)
+        case .templateRemoved(let removed):
+            await restoreTemplate(removed)
         case .savedSearchRemoved(let removed):
             await restoreSavedSearch(removed)
         case .unsubscribeEmail(let outboxID, let sender):

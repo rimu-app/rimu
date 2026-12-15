@@ -277,6 +277,8 @@ by fuzzy match (letters in order; prefixes, word starts and runs rank
 higher). Up/Down move, Return runs, Esc or a click outside closes.
 Commands that cannot run now are dimmed with the reason. `MailCommand` is
 the single source for titles, icons, shortcuts, menus and palette entries.
+"Insert Template…" is an entry of the palette alone: it lists the templates
+by name and puts the chosen one into the text being written (see Templates).
 
 ### Download progress
 
@@ -536,8 +538,9 @@ they stopped.
 ### Settings
 
 Settings (`⌘,`, a 900x620 window after the Figma "Settings" frames) has a
-sidebar of panes: General, Accounts (selected first), Rules, Shortcuts,
-Appearance, Reading, Notifications, Remote content and Translation.
+sidebar of panes: General, Accounts (selected first), Rules, Templates
+(see Templates), Shortcuts, Appearance, Reading, Notifications, Remote
+content and Translation.
 
 Consecutive setting rows of a pane sit in a `SettingsRows` group, 4 apart
 (8 in the Reading form, 14 for the 26 pt Notifications rows); the pane's
@@ -1063,6 +1066,75 @@ For snapshots, `RIMU_SNAPSHOT_ATTACHMENT_WARNING=compose-hint` (or
 state from a sample in memory, calling nothing on the server; the quick
 states need `RIMU_SNAPSHOT_KEYS=j`. `RIMU_SNAPSHOT_REDUCE_MOTION=1` acts as
 if Reduce Motion were on. The glow is held at its peak in a snapshot.
+
+### Templates
+
+Texts written often are kept as templates (Figma section "39 · Templates"):
+a name, an optional subject, a Markdown text and files. They are stored on
+this Mac in the mail store, the same for every account, and listed by name
+everywhere.
+
+- Settings › Templates lists them like Rules, without icon and switch: the
+  name over the subject, the first line of the text and the number of files
+  ("Notes from our meeting · Thanks for your time today. · 1 file"). A row
+  under the pointer shows Edit and Remove; a double-click edits. Remove
+  deletes at once and shows "Removed <name>" with Undo. The last row is
+  "Add template".
+- The editor is a dialog over the Settings window: Name, Subject, Text (the
+  compose editor with its Markdown styling; 190 high, growing with the text
+  and then scrolling), the links "Insert Field" and "Attach File", the
+  files as chips (context menu "Remove", or Delete on a chip that has the
+  keyboard), Cancel and Save. Save needs a name and a text. Two templates
+  cannot have the same name, whatever its case and the spaces around it:
+  "Another template already has this name." takes the hint's place.
+- Fields are written in braces and drawn in the accent text colour, in the
+  template editor and in every message editor: `{first name}`,
+  `{full name}`, `{email address}` (the person written to),
+  `{my first name}`, `{my full name}` (the address the message is sent
+  from) and `{date}` (today, the Mac's long date). Case and inner spacing
+  do not matter; other braces are plain text. Fields work in the subject
+  too. "Insert Field" lists them with an example each and puts the chosen
+  one at the cursor.
+- Files: "Attach File" copies the chosen files into the store's
+  `template-files` folder; a template holds up to 25 MB ("A template can
+  hold up to 25 MB of files."). The copies of a removed template or file
+  are deleted once Undo can no longer bring them back, at the latest at the
+  next launch.
+- In the compose window the formatting bar ends with a divider and the
+  Templates button (the book). Its menu lists the templates, then "Save as
+  Template…" and "Edit Templates…"; with none it says "No templates yet".
+  Arrows, Return and Esc work in it.
+- Choosing a template puts its text at the cursor, in place of the
+  selection, as one edit that Undo takes back; quoted mail and the
+  signature are not touched. Its subject goes into an empty Subject only.
+  Its files are attached, except one already attached with the same name
+  and size.
+- Fields are filled when the template is inserted. The person is the first
+  one in To (in a quick reply, the person the reply goes to). With nobody
+  in To the fields about that person stay and are filled when the first
+  person is added; a field rewritten meanwhile is left alone. The first
+  name comes from the name written with the address ("Petrova, Anna" gives
+  Anna), else, in a reply, from the name the person signed with, else from
+  an address like `anna.petrova@…`; a company or a role address (`info@`,
+  `support@`) gives none. A field without a value stays as written.
+- While the user's own text, or the subject of a new message, still holds a
+  field, the line at the bottom reads "The message still has {first name}
+  in it." and Send or Send Later is held back once ("Send Anyway",
+  "Schedule Anyway"), exactly like the missing attachment warning and ahead
+  of it. It has no setting.
+- "Save as Template…" opens Settings › Templates with the editor filled
+  with the user's own text (without quoted mail and signature; a quick
+  reply gives what was typed in its box) and, for a new message, its
+  subject; the message's files are not taken. "Edit Templates…" opens the
+  page.
+- "Insert Template…" in the command palette lists the templates and inserts
+  the chosen one into the open quick reply, else into the compose window
+  (Zen included) used last; it is dimmed while nothing is being written.
+
+Snapshot runs: `RIMU_SNAPSHOT_SETTINGS=templates` with
+`RIMU_SNAPSHOT_TEMPLATES` = `list`, `empty`, `hover:<n>`, `editor`, `new`,
+`fields`, `menu` or `taken`; `RIMU_SNAPSHOT_COMPOSE_TEMPLATES=1` (or
+`empty`) opens a compose window with the Templates menu open. All in memory.
 
 ### Spotlight
 

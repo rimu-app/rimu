@@ -53,6 +53,8 @@ struct MarkdownEditor: NSViewRepresentable {
     var onDropFiles: (@MainActor (_ inline: [URL], _ attach: [URL]) -> Void)?
     /// Told whether a file drag is over the text (the drop highlight shows meanwhile).
     var onFileDragChange: (@MainActor (Bool) -> Void)?
+    /// What VoiceOver calls the text.
+    var accessibilityName: String = "Message body"
     /// Called with the new text after each edit.
     let onChange: @MainActor (String) -> Void
 
@@ -107,7 +109,7 @@ struct MarkdownEditor: NSViewRepresentable {
         textView.onPasteImage = onPasteImage
         textView.onDropFiles = onDropFiles
         textView.onFileDragChange = onFileDragChange
-        textView.setAccessibilityLabel("Message body")
+        textView.setAccessibilityLabel(accessibilityName)
         textView.formatsMarkdown = stylesMarkdown
         textView.textStorage?.delegate = context.coordinator
         context.coordinator.restyle(textView, everything: true)
@@ -231,8 +233,8 @@ struct MarkdownEditor: NSViewRepresentable {
         ]
     }
 
-    /// Draw inline image references as tokens and Markdown marker characters
-    /// in text/tertiary. Display only: both go through temporary layout
+    /// Draw inline image references as tokens, Markdown marker characters
+    /// in text/tertiary and template fields in text/accent. Display only: both go through temporary layout
     /// attributes, so the text, undo stack, caret and selection are untouched.
     /// Skipped while an input method has marked text (restyled when it commits).
     ///
@@ -263,6 +265,12 @@ struct MarkdownEditor: NSViewRepresentable {
             if NSMaxRange(range) > target.location {
                 layout.addTemporaryAttribute(.foregroundColor, value: marker, forCharacterRange: range)
             }
+        }
+        // A template's fill-in fields ("{first name}") in text/accent, also
+        // while one is still unfilled in a message.
+        let field: NSColor = NSColor(Palette.textAccent)
+        for range in TemplateFields.ranges(in: textView.string) where NSIntersectionRange(range, target).length > 0 {
+            layout.addTemporaryAttribute(.foregroundColor, value: field, forCharacterRange: range)
         }
     }
 

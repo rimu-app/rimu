@@ -12,12 +12,14 @@ mod invite;
 mod logos;
 mod message_source;
 mod oauth_sources;
+mod recipient_name;
 mod rules;
 mod saved_searches;
 mod scheduled_send;
 mod search_model;
 mod snooze;
 mod system_search;
+mod templates;
 mod trackers;
 mod translation;
 mod types;
@@ -45,12 +47,14 @@ pub use folders::{MailboxDeleteSummary, RenamedMailbox};
 pub use invite::{InviteAnswer, InviteCard, InviteReply, InviteState, InviteTime, StoredInviteAnswer};
 pub use logos::{sender_logo_domain, SenderLogo, SenderLogoSource, SenderLogoState};
 pub use message_source::HeaderLine;
+pub use recipient_name::RecipientNameInfo;
 pub use rules::{
     rule_field_tests, RuleActionInfo, RuleActionKind, RuleConditionInfo, RuleDraftInfo, RuleError, RuleField, RuleInfo,
     RuleMatchMode, RuleProblem, RuleRun, RuleSkipReason, RuleTest,
 };
 pub use saved_searches::SavedSearchInfo;
 pub use system_search::SystemSearchMessage;
+pub use templates::{SaveTemplateResult, TemplateFileInfo, TemplateInfo};
 pub use trackers::{
     clean_link, BlockedTracker, CleanedLink, TrackerListFailure, TrackerListInfo, TrackerListRefresh, TrackerListSource,
 };

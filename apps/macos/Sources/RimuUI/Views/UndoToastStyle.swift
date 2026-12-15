@@ -41,7 +41,7 @@ struct UndoToastStyle: Equatable {
     /// - Parameter offer: The offer.
     init(offer: UndoOffer) {
         switch offer.kind {
-        case .remoteSender, .senderBlock, .senderAddress, .draftDiscarded, .themeRemoved, .ruleRemoved,
+        case .remoteSender, .senderBlock, .senderAddress, .draftDiscarded, .themeRemoved, .ruleRemoved, .templateRemoved,
             .savedSearchRemoved, .unsubscribeEmail, .inviteAnswer, .snooze, .unsnooze, .scheduledSend, .done,
             .folderCreated, .folderRenamed, .folderDeleted:
             icon = .check
@@ -69,7 +69,7 @@ struct UndoToastStyle: Equatable {
         case .done, .savedFiles:
             return false
         case .move, .flag, .send, .remoteSender, .senderBlock, .senderAddress, .outgoingCancelled, .draftDiscarded,
-            .themeRemoved, .ruleRemoved, .savedSearchRemoved, .unsubscribeEmail, .inviteAnswer, .snooze, .unsnooze,
+            .themeRemoved, .ruleRemoved, .templateRemoved, .savedSearchRemoved, .unsubscribeEmail, .inviteAnswer, .snooze, .unsnooze,
             .scheduledSend, .folderCreated, .folderRenamed, .folderDeleted:
             return true
         }
@@ -85,7 +85,7 @@ struct UndoToastStyle: Equatable {
         case .savedFiles(let files):
             return files
         case .move, .flag, .send, .remoteSender, .senderBlock, .senderAddress, .outgoingCancelled, .draftDiscarded,
-            .themeRemoved, .ruleRemoved, .savedSearchRemoved, .unsubscribeEmail, .inviteAnswer, .snooze, .unsnooze,
+            .themeRemoved, .ruleRemoved, .templateRemoved, .savedSearchRemoved, .unsubscribeEmail, .inviteAnswer, .snooze, .unsnooze,
             .scheduledSend, .done, .folderCreated, .folderRenamed, .folderDeleted:
             return nil
         }
@@ -98,7 +98,7 @@ struct UndoToastStyle: Equatable {
     /// - Returns: `true` for a removed sender rule, sender address, theme or mail rule.
     static func showsInSettings(_ offer: UndoOffer) -> Bool {
         switch offer.kind {
-        case .remoteSender, .senderAddress, .themeRemoved, .ruleRemoved:
+        case .remoteSender, .senderAddress, .themeRemoved, .ruleRemoved, .templateRemoved:
             return true
         case .senderBlock(_, _, let inSettings):
             return inSettings

@@ -33,6 +33,7 @@ mod sender_logos;
 mod senders;
 mod snooze;
 mod system_search;
+mod templates;
 mod threading;
 mod tracker_list;
 mod types;
@@ -62,6 +63,7 @@ pub use rules::{
     RuleTest,
 };
 pub use saved_searches::{SavedSearch, SavedSearchId, SavedSearchSort};
+pub use templates::{SaveTemplate, Template, TemplateFile, TemplateId, TEMPLATE_FILES_LIMIT};
 pub use sender_logos::{CachedLogo, LogoSource};
 pub use senders::SenderAddress;
 pub use tracker_list::{CachedTrackerList, TrackerListCheck};

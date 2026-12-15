@@ -12,6 +12,12 @@ public struct AttachmentCheckInput: Equatable, Sendable {
     public let signature: String?
     /// Whether the draft carries a file (`ComposeDraft.hasAttachedFile`).
     public let hasFile: Bool
+    /// Whether `text` is only what the user typed (a quick reply), so
+    /// nothing has to be left out of it to find a template field.
+    public let isOwnText: Bool
+    /// Whether the subject is the user's own (a new message), so a
+    /// template field in it counts.
+    public let subjectIsOwn: Bool
 
     /// Create an input.
     ///
@@ -20,12 +26,26 @@ public struct AttachmentCheckInput: Equatable, Sendable {
     ///   - text: The text to read.
     ///   - signature: The signature, or `nil`.
     ///   - hasFile: Whether a file is attached.
-    public init(subject: String, text: String, signature: String?, hasFile: Bool) {
+    public init(
+        subject: String, text: String, signature: String?, hasFile: Bool, isOwnText: Bool = false,
+        subjectIsOwn: Bool = true
+    ) {
         self.subject = subject
         self.text = text
         self.signature = signature
         self.hasFile = hasFile
+        self.isOwnText = isOwnText
+        self.subjectIsOwn = subjectIsOwn
     }
+}
+
+/// What holds a Send back once: a template field still in the message, or
+/// a word that says a file is attached while none is.
+public enum SendWarningFinding: Equatable, Sendable {
+    /// A template field left unfilled, as written ("{first name}").
+    case field(String)
+    /// The attachment word the user wrote ("attached").
+    case attachment(String)
 }
 
 /// What a Send does after the missing attachment check.
@@ -55,8 +75,9 @@ public final class AttachmentWarning {
     /// a key repeat or a doubled event of one press never sends.
     public nonisolated static let confirmInterval: Duration = .milliseconds(400)
 
-    /// The word the last check found, while the draft has no file.
-    public private(set) var mention: String?
+    /// What the last check found: an unfilled template field first, else
+    /// the attachment word while the draft has no file.
+    public private(set) var finding: SendWarningFinding?
     /// Whether the last Send was held back (the button reads "Send Anyway").
     public private(set) var refused: Bool = false
     /// The time a held-back "Send Later" pick chose; kept for the confirming press.
@@ -100,17 +121,40 @@ public final class AttachmentWarning {
     /// Create the warning of a draft.
     public init() {}
 
-    /// The line to show, or `nil`: the word found while the setting is on.
-    public var line: String? {
-        guard isEnabled(), let mention else {
-            return nil
+    /// The attachment word the last check found, if that is what it found.
+    public var mention: String? {
+        switch finding {
+        case .attachment(let word): return word
+        case .field, nil: return nil
         }
-        return AttachmentWarningText.line(mention)
     }
 
-    /// Whether the button reads "Send Anyway": a Send was held back and the setting is on.
+    /// The line to show, or `nil`: "The message still has {first name} in
+    /// it." for an unfilled field (there is no setting for that), or the
+    /// word found while the missing attachment setting is on.
+    public var line: String? {
+        switch finding {
+        case .field(let field):
+            return TemplateText.unfilled(field)
+        case .attachment(let word):
+            return isEnabled() ? AttachmentWarningText.line(word) : nil
+        case nil:
+            return nil
+        }
+    }
+
+    /// Whether the button reads "Send Anyway": a Send was held back, for a
+    /// field or with the missing attachment setting on.
     public var isRefused: Bool {
-        refused && isEnabled()
+        refused && (isEnabled() || holdsField)
+    }
+
+    /// Whether what was found is an unfilled field.
+    private var holdsField: Bool {
+        switch finding {
+        case .field: return true
+        case .attachment, nil: return false
+        }
     }
 
     /// The primary button's title: "Send", "Send Anyway" or "Schedule Anyway".
@@ -143,6 +187,8 @@ public final class AttachmentWarning {
     ///
     /// - Parameters:
     ///   - hasFile: Whether the draft carries a file.
+    ///   - isOwnText: Whether the text is only what the user typed.
+    ///   - subjectIsOwn: Whether the subject is the user's own (a new message).
     ///   - service: The core's check.
     ///   - input: Reads what to check when the debounce is over.
     func schedule(
@@ -151,9 +197,9 @@ public final class AttachmentWarning {
         generation += 1
         checkTask?.cancel()
         checkTask = nil
-        guard isEnabled(), !hasFile else {
-            mention = nil
-            return
+        if !isEnabled() || hasFile, !holdsField {
+            // No word can count now; a field is looked for all the same.
+            finding = nil
         }
         let current: Int = generation
         let delay: Duration = debounce
@@ -167,12 +213,13 @@ public final class AttachmentWarning {
             guard let self, current == self.generation, let input = input() else {
                 return
             }
-            let word: String? = input.hasFile ? nil : await Self.ask(service, input)
+            let found: SendWarningFinding? = await Self.ask(
+                service, input, readsWords: self.isEnabled() && !input.hasFile)
             // A newer change or a refusal came meanwhile: this answer is stale.
             guard !Task.isCancelled, current == self.generation else {
                 return
             }
-            self.show(word)
+            self.show(found)
         }
     }
 
@@ -193,9 +240,9 @@ public final class AttachmentWarning {
     func decide(
         scheduled: Date?, input: AttachmentCheckInput, service: AttachmentMentionService
     ) async -> AttachmentSendDecision {
-        guard isEnabled() else {
+        if refused, !isRefused {
+            // The setting was switched off after an attachment refusal.
             endRefusal()
-            return .send(at: scheduled)
         }
         if refused {
             if let refusedAt, now() - refusedAt < Self.confirmInterval {
@@ -205,17 +252,14 @@ public final class AttachmentWarning {
             endRefusal()
             return .send(at: time)
         }
-        guard !input.hasFile else {
-            return .send(at: scheduled)
-        }
         isChecking = true
-        let word: String? = await Self.ask(service, input)
+        let found: SendWarningFinding? = await Self.ask(service, input, readsWords: isEnabled() && !input.hasFile)
         isChecking = false
-        guard let word else {
-            show(nil)
+        guard let found else {
+            show(nil as SendWarningFinding?)
             return .send(at: scheduled)
         }
-        refuse(word: word, scheduled: scheduled)
+        refuse(found, scheduled: scheduled)
         return .hold
     }
 
@@ -225,10 +269,20 @@ public final class AttachmentWarning {
     ///   - word: The word found.
     ///   - scheduled: The Send Later time picked, if any.
     func refuse(word: String, scheduled: Date?) {
+        refuse(.attachment(word), scheduled: scheduled)
+    }
+
+    /// Hold a Send back for what was found: the line shows, the button
+    /// reads "Send Anyway", the refusal is shown and read.
+    ///
+    /// - Parameters:
+    ///   - found: The field or the word.
+    ///   - scheduled: The Send Later time picked, if any.
+    func refuse(_ found: SendWarningFinding, scheduled: Date?) {
         // Any check still pending is older than this answer.
         generation += 1
         checkTask?.cancel()
-        mention = word
+        finding = found
         refused = true
         refusedSchedule = scheduled
         refusedAt = now()
@@ -247,9 +301,17 @@ public final class AttachmentWarning {
     ///
     /// - Parameter word: The word found, or `nil`.
     func show(_ word: String?) {
-        let wasShown: Bool = line != nil
-        mention = word
-        if !wasShown, let line {
+        show(word.map(SendWarningFinding.attachment))
+    }
+
+    /// Show a check's answer; VoiceOver reads the line when it appears or
+    /// becomes another one.
+    ///
+    /// - Parameter found: The field or the word found, or `nil`.
+    func show(_ found: SendWarningFinding?) {
+        let before: String? = line
+        finding = found
+        if let line, line != before {
             announce(line)
         }
     }
@@ -262,15 +324,34 @@ public final class AttachmentWarning {
         highlightsLine = false
     }
 
-    /// Ask the core off the main thread.
+    /// Look for what would hold a Send back, off the main thread: a
+    /// template field in the user's own text, or in the subject of a new
+    /// message, comes first; then the attachment word.
     ///
     /// - Parameters:
     ///   - service: The core's check.
     ///   - input: What to read.
-    /// - Returns: The word found, or `nil`.
-    private static func ask(_ service: AttachmentMentionService, _ input: AttachmentCheckInput) async -> String? {
+    ///   - readsWords: Whether an attachment word counts (the setting is on and no file is attached).
+    /// - Returns: What was found, or `nil`.
+    private static func ask(
+        _ service: AttachmentMentionService, _ input: AttachmentCheckInput, readsWords: Bool
+    ) async -> SendWarningFinding? {
         await Background.value {
-            service.attachmentMention(subject: input.subject, markdown: input.text, signature: input.signature)
+            if input.text.contains("{") {
+                let own: String =
+                    input.isOwnText ? input.text : service.ownMarkdown(markdown: input.text, signature: input.signature)
+                if let field = TemplateFields.firstWritten(in: own) {
+                    return .field(field)
+                }
+            }
+            if input.subjectIsOwn, let field = TemplateFields.firstWritten(in: input.subject) {
+                return .field(field)
+            }
+            guard readsWords else {
+                return nil
+            }
+            return service.attachmentMention(subject: input.subject, markdown: input.text, signature: input.signature)
+                .map(SendWarningFinding.attachment)
         }
     }
 }

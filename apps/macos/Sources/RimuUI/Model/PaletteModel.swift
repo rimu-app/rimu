@@ -7,6 +7,10 @@ public enum PaletteAction: Equatable, Sendable {
     case command(MailCommand)
     /// Show a sidebar row.
     case goTo(SidebarSelection)
+    /// List the templates in the palette ("Insert Template…").
+    case listTemplates
+    /// Insert a template into the text being written.
+    case insertTemplate(Int64)
 }
 
 /// The palette's sections, in order (after the Figma "Command palette").

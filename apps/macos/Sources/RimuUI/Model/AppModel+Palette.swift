@@ -10,7 +10,8 @@ extension AppModel {
     }
 
     /// Every palette entry: all commands (with shortcut and, when unavailable,
-    /// the reason), then "Go to" for smart mailboxes, accounts and folders.
+    /// the reason), "Insert Template…", then "Go to" for smart mailboxes,
+    /// accounts and folders.
     ///
     /// - Returns: The entries in their natural order.
     public func paletteEntries() -> [PaletteEntry] {
@@ -26,6 +27,10 @@ extension AppModel {
                 disabledReason: command == .openCommandPalette ? "The palette is open" : unavailableReason(command)
             )
         }
+        entries.append(
+            PaletteEntry(
+                id: "templates.insert", title: TemplateText.insert, icon: .book, shortcut: nil, section: .actions,
+                action: .listTemplates, disabledReason: templateTarget == nil ? TemplateText.nothingWritten : nil))
         for smart in sidebar.smart {
             let selection: SidebarSelection = .smart(smart.kind)
             entries.append(goTo(selection, title: SmartMailboxText.title(of: smart.kind), icon: SmartMailboxText.icon(of: smart.kind)))
@@ -61,6 +66,50 @@ extension AppModel {
             await perform(command)
         case .goTo(let selection):
             await select(selection)
+        case .listTemplates:
+            await listTemplatesInPalette()
+        case .insertTemplate(let id):
+            guard let target = templateTarget, let template = target.templates.list.first(where: { $0.id == id }) else {
+                return
+            }
+            await target.insertTemplate(template)
+        }
+    }
+
+    /// The text being written that "Insert Template…" writes into: the open
+    /// quick reply of the conversation on screen, else the compose window
+    /// (Zen included) that had the keyboard last; `nil` when nothing is
+    /// being written.
+    var templateTarget: ComposeModel? {
+        if let quick = activeReader.quickReply, quick.isOpen {
+            return quick.compose
+        }
+        return compose.active
+    }
+
+    /// "Insert Template…": show the templates by name in the palette;
+    /// choosing one inserts it. With no templates a notice says so.
+    func listTemplatesInPalette() async {
+        guard let target = templateTarget else {
+            return
+        }
+        let list: [TemplateInfo] = await target.loadTemplates()
+        guard !list.isEmpty else {
+            notice = "\(TemplateText.insert): \(TemplateText.noneYet)"
+            return
+        }
+        palette.open(entries: Self.templateEntries(list), context: TemplateText.insertContext)
+    }
+
+    /// The palette's rows for a list of templates.
+    ///
+    /// - Parameter templates: The templates, by name.
+    /// - Returns: One row per template.
+    static func templateEntries(_ templates: [TemplateInfo]) -> [PaletteEntry] {
+        templates.map { template in
+            PaletteEntry(
+                id: "template.\(template.id)", title: template.name, icon: .book, shortcut: nil, section: .actions,
+                action: .insertTemplate(template.id), disabledReason: nil)
         }
     }
 

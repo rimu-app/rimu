@@ -42,6 +42,8 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0034_mailbox_delimiter.sql"),
     include_str!("../migrations/0035_mailbox_id_floor.sql"),
     include_str!("../migrations/0036_account_id_floor.sql"),
+    include_str!("../migrations/0037_templates.sql"),
+    include_str!("../migrations/0038_template_files.sql"),
 ];
 
 /// Bring the database up to the newest schema version.
@@ -487,5 +489,61 @@ mod tests {
         let mut conn = Connection::open_in_memory().unwrap();
         conn.pragma_update(None, "user_version", 999).unwrap();
         assert!(matches!(migrate(&mut conn), Err(StoreError::SchemaTooNew { found: 999, .. })));
+    }
+
+    /// A fresh database has the template table, with a unique name key.
+    #[test]
+    fn a_fresh_database_has_the_template_table() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        migrate(&mut conn).unwrap();
+        conn.execute("INSERT INTO template (name, name_key, markdown) VALUES ('A', 'a', 'x')", []).unwrap();
+        let subject: String = conn.query_row("SELECT subject FROM template", [], |row| row.get(0)).unwrap();
+        assert_eq!(subject, "", "the subject defaults to empty");
+        let again = conn.execute("INSERT INTO template (name, name_key, markdown) VALUES ('a', 'a', 'y')", []);
+        assert!(again.is_err(), "a second template with the same key is refused");
+    }
+
+    /// A version-36 store upgrades to the template table and keeps its rows.
+    #[test]
+    fn an_older_database_gains_the_template_table() {
+        let dir = tempfile::tempdir().unwrap();
+        {
+            let mut conn = Connection::open(dir.path().join("rimu.db")).unwrap();
+            for script in &MIGRATIONS[..36] {
+                conn.execute_batch(script).unwrap();
+            }
+            conn.pragma_update(None, "user_version", 36).unwrap();
+            conn.execute_batch("INSERT INTO account (id, email, display_name) VALUES (1, 'me@example.com', 'Me');")
+                .unwrap();
+            assert_eq!(migrate(&mut conn).unwrap(), MIGRATIONS.len() as u32);
+        }
+        let store = crate::Store::open(dir.path()).unwrap();
+        assert!(store.templates().unwrap().is_empty());
+        assert_eq!(store.accounts().unwrap().len(), 1);
+    }
+
+    /// A version-37 store with templates upgrades to the template file table,
+    /// keeps its templates and deletes file rows together with a template.
+    #[test]
+    fn templates_saved_before_files_keep_their_rows() {
+        let dir = tempfile::tempdir().unwrap();
+        {
+            let mut conn = Connection::open(dir.path().join("rimu.db")).unwrap();
+            for script in &MIGRATIONS[..37] {
+                conn.execute_batch(script).unwrap();
+            }
+            conn.pragma_update(None, "user_version", 37).unwrap();
+            conn.execute_batch(
+                "INSERT INTO template (id, name, name_key, subject, markdown) VALUES
+                     (1, 'Thanks', 'thanks', 'Re', 'Thank you'), (2, 'Hi', 'hi', '', 'Hello');",
+            )
+            .unwrap();
+            assert_eq!(migrate(&mut conn).unwrap(), MIGRATIONS.len() as u32);
+        }
+        let store = crate::Store::open(dir.path()).unwrap();
+        let templates = store.templates().unwrap();
+        assert_eq!(templates.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(), ["Hi", "Thanks"]);
+        assert!(templates.iter().all(|t| t.files.is_empty()));
+        assert!(dir.path().join("template-files").is_dir());
     }
 }

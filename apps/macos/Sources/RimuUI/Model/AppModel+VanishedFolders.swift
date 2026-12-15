@@ -80,7 +80,7 @@ extension AppModel {
                     return vanished.contains(id)
                 case .goTo(.labelGroup(let accountID, let path)):
                     return sidebar.labelGroupMailboxIDs(accountID: accountID, path: path).isEmpty
-                case .goTo(.smart), .goTo(.outbox), .command:
+                case .goTo(.smart), .goTo(.outbox), .command, .listTemplates, .insertTemplate:
                     return false
                 }
             }
@@ -193,7 +193,7 @@ extension UndoOffer {
         case .ruleRemoved(let removed):
             return removed.rule.actions.contains { $0.mailboxId.map(vanished.contains) == true }
         case .move, .flag, .send, .remoteSender, .senderBlock, .unsubscribeEmail, .inviteAnswer, .snooze, .unsnooze,
-            .scheduledSend, .done, .savedFiles, .senderAddress, .outgoingCancelled, .draftDiscarded, .themeRemoved,
+            .scheduledSend, .done, .savedFiles, .templateRemoved, .senderAddress, .outgoingCancelled, .draftDiscarded, .themeRemoved,
             .savedSearchRemoved:
             return false
         }

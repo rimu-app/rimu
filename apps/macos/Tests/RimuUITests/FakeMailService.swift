@@ -18,6 +18,8 @@ final class FakeMailService: MailService, @unchecked Sendable {
     let attachmentMentions: FakeAttachmentMentionStore = FakeAttachmentMentionStore()
     /// Raw messages, header lists and opened files (see `FakeMailService+MessageSource.swift`).
     let messageSource: FakeMessageSourceStore = FakeMessageSourceStore()
+    /// Templates and their files (see `FakeMailService+Templates.swift`).
+    let templateStore: FakeTemplateStore = FakeTemplateStore()
 
     /// The accounts.
     private var accountList: [AccountInfo] = []

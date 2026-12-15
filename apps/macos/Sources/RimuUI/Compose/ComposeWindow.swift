@@ -74,6 +74,7 @@ struct ComposeWindow: View {
                 .ignoresSafeArea(.container, edges: .top)
             }
         }
+        .modifier(ComposeTemplatesMenuHost(model: model))
         .overlay {
             // Zen: the drop highlight covers the whole window, inset 24.
             if model.isZen && isFileDragOver {
@@ -114,6 +115,12 @@ struct ComposeWindow: View {
             Task { @MainActor in
                 await model.windowDidClose()
                 center.windowClosed(model.id)
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { note in
+            // The palette's "Insert Template…" writes into the window used last.
+            if let window = note.object as? NSWindow, window === windowHandle.window {
+                center.windowBecameKey(model.id)
             }
         }
         .modifier(AttachmentWarningShake(warning: model.attachmentWarning, handle: windowHandle))

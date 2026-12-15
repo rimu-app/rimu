@@ -81,6 +81,8 @@ public final class QuickReplyModel {
         // The missing attachment check reads only what the user typed in the
         // box; once the draft moves to a compose window it reads all of it.
         compose.attachmentWarning.ownText = { [weak self] in self?.userText }
+        // The box holds the typed text: a field left in it is not rewritten behind it.
+        compose.templates.fillsLater = false
     }
 
     /// A core draft with its recipients finished, so the box shows them all

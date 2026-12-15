@@ -96,6 +96,29 @@ pub(crate) fn own_text(markdown: &str, signature: Option<&str>) -> Vec<Range<usi
     parts
 }
 
+/// The user's own lines of a draft as one text, as written.
+///
+/// Inputs: the Markdown and the account's signature as the app wrote it into
+/// the draft (without its `-- ` line), if any. Quoted lines, the attribution
+/// above them, the signature and a forwarded message are left out, as in
+/// [`own_text`]; what is left keeps its Markdown, links and images. Returns
+/// the remaining lines joined with `\n`, without empty lines at the start
+/// and the end; empty when the user wrote nothing.
+pub(crate) fn own_lines(markdown: &str, signature: Option<&str>) -> String {
+    let lines = split_lines(markdown);
+    let kinds = classify(markdown, &lines, signature);
+    let mut own: Vec<&str> = Vec::new();
+    for (line, kind) in lines.iter().zip(&kinds) {
+        match kind {
+            LineKind::Own => own.push(&markdown[line.clone()]),
+            LineKind::Quote | LineKind::Attribution | LineKind::Signature | LineKind::Forwarded => {}
+        }
+    }
+    let first = own.iter().position(|line| !line.trim().is_empty()).unwrap_or(own.len());
+    let last = own.iter().rposition(|line| !line.trim().is_empty()).map_or(first, |index| index + 1);
+    own[first..last].join("\n")
+}
+
 /// The parts of a one-line text (a subject) to search: all of it but link
 /// targets, image references and addresses.
 ///

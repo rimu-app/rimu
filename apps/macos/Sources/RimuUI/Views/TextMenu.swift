@@ -1,0 +1,173 @@
+import SwiftUI
+
+/// One line of a `TextMenuCard`.
+struct TextMenuRow: Identifiable, Equatable {
+    /// What kind of line it is.
+    enum Kind: Equatable {
+        /// A line that can be chosen.
+        case item
+        /// A 1 pt line between two groups.
+        case separator
+        /// A grey line that only says something ("No templates yet").
+        case note
+    }
+
+    /// Identifies the line.
+    let id: String
+    /// The kind.
+    let kind: Kind
+    /// The text.
+    let title: String
+    /// The grey text at the right, if any (an example).
+    let trailing: String?
+
+    /// A line that can be chosen.
+    ///
+    /// - Parameters:
+    ///   - id: Its identity.
+    ///   - title: Its text.
+    ///   - trailing: The grey text at its right, if any.
+    /// - Returns: The line.
+    static func item(_ id: String, _ title: String, trailing: String? = nil) -> TextMenuRow {
+        TextMenuRow(id: id, kind: .item, title: title, trailing: trailing)
+    }
+
+    /// A separator line.
+    ///
+    /// - Parameter id: Its identity.
+    /// - Returns: The line.
+    static func separator(_ id: String) -> TextMenuRow {
+        TextMenuRow(id: id, kind: .separator, title: "", trailing: nil)
+    }
+
+    /// A grey line that cannot be chosen.
+    ///
+    /// - Parameters:
+    ///   - id: Its identity.
+    ///   - title: Its text.
+    /// - Returns: The line.
+    static func note(_ id: String, _ title: String) -> TextMenuRow {
+        TextMenuRow(id: id, kind: .note, title: title, trailing: nil)
+    }
+}
+
+/// A menu of text lines in the app's menu style (Figma "Templates menu"
+/// 557:70213 and "Insert Field menu" 560:70991): radius 8, bg/elevated, a
+/// 1 pt border/subtle, the Popover shadow, padding 4 inside the border;
+/// lines 28 high (padding 5/8, radius 5, Body, text/primary), the
+/// highlighted one on bg/hover, an example at the right in Caption
+/// text/tertiary 8 from the title; a separator is 9 high with a 1 pt
+/// border/subtle line inset 8; a note is a line in text/tertiary.
+struct TextMenuCard: View {
+    /// The height of a line (28 at Default, scaled with the text size).
+    static var rowHeight: CGFloat { Metrics.scaled(28) }
+    /// The height of a separator.
+    static let separatorHeight: CGFloat = 9
+    /// The padding around the lines, the 1 pt border included.
+    static let inset: CGFloat = 5
+
+    /// The lines.
+    let rows: [TextMenuRow]
+    /// The highlighted line.
+    let highlighted: String?
+    /// The card's width.
+    let width: CGFloat
+    /// What VoiceOver names the menu.
+    let name: String
+    /// The pointer moved over a line.
+    let onHover: (String) -> Void
+    /// A line was clicked.
+    let onChoose: (String) -> Void
+
+    /// The height of a card.
+    ///
+    /// - Parameter rows: Its lines.
+    /// - Returns: The height, border and padding included.
+    static func height(of rows: [TextMenuRow]) -> CGFloat {
+        rows.reduce(2 * inset) { total, row in
+            switch row.kind {
+            case .item, .note: return total + rowHeight
+            case .separator: return total + separatorHeight
+            }
+        }
+    }
+
+    /// The card.
+    var body: some View {
+        VStack(spacing: 0) {
+            ForEach(rows) { row in
+                switch row.kind {
+                case .item:
+                    item(row)
+                case .separator:
+                    Rectangle()
+                        .fill(Palette.borderSubtle)
+                        .frame(height: 1)
+                        .padding(.vertical, 4)
+                        .padding(.horizontal, 8)
+                        .accessibilityHidden(true)
+                case .note:
+                    line(row, color: Palette.textTertiary)
+                }
+            }
+        }
+        .padding(Self.inset)
+        .frame(width: width)
+        .background(Palette.elevated, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Palette.borderSubtle, lineWidth: 1))
+        .compositingGroup()
+        .popoverShadow()
+        .menuAccessibility(label: name)
+    }
+
+    /// A line that can be chosen.
+    ///
+    /// - Parameter row: The line.
+    /// - Returns: The line as a button.
+    private func item(_ row: TextMenuRow) -> some View {
+        Button {
+            onChoose(row.id)
+        } label: {
+            line(row, color: Palette.textPrimary)
+                .background(
+                    highlighted == row.id ? Palette.hover : Color.clear, in: RoundedRectangle(cornerRadius: 5, style: .continuous)
+                )
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { inside in
+            if inside {
+                onHover(row.id)
+            }
+        }
+        .menuItemAccessibility(
+            title: row.title, trailing: row.trailing, selected: highlighted == row.id,
+            focusOnOpen: row.id == (highlighted ?? rows.first { $0.kind == .item }?.id))
+    }
+
+    /// The text of a line, with its example.
+    ///
+    /// - Parameters:
+    ///   - row: The line.
+    ///   - color: The title's colour.
+    /// - Returns: The line's content, 28 high.
+    private func line(_ row: TextMenuRow, color: Color) -> some View {
+        HStack(spacing: 8) {
+            Text(row.title)
+                .font(Typography.body)
+                .foregroundStyle(color)
+                .lineLimit(1)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            if let trailing = row.trailing {
+                Text(trailing)
+                    .font(Typography.caption)
+                    .tracking(Typography.captionTracking)
+                    .foregroundStyle(Palette.textTertiary)
+                    .lineLimit(1)
+            }
+        }
+        .padding(.vertical, 5)
+        .padding(.horizontal, 8)
+        .frame(height: Self.rowHeight)
+    }
+}

@@ -7,13 +7,15 @@ extension ComposeModel {
     /// the core can leave it out) and whether a file is attached.
     var attachmentCheckInput: AttachmentCheckInput {
         if let own = attachmentWarning.ownText?() {
-            return AttachmentCheckInput(subject: draft.subject, text: own, signature: nil, hasFile: draft.hasAttachedFile)
+            return AttachmentCheckInput(
+                subject: draft.subject, text: own, signature: nil, hasFile: draft.hasAttachedFile, isOwnText: true,
+                subjectIsOwn: draft.kind == .new)
         }
         let signature: String = account?.draftSignature(for: draft.kind).text ?? ""
         return AttachmentCheckInput(
             subject: draft.subject, text: draft.markdown,
             signature: signature.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : signature,
-            hasFile: draft.hasAttachedFile)
+            hasFile: draft.hasAttachedFile, subjectIsOwn: draft.kind == .new)
     }
 
     /// After a change of the draft: a change of the text, subject or files

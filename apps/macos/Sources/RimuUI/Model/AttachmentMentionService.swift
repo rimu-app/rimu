@@ -18,4 +18,14 @@ public protocol AttachmentMentionService: AnyObject, Sendable {
     /// - Returns: The word found, as the user wrote it ("attached",
     ///   "Anhang"), or `nil` when the text mentions no attachment.
     func attachmentMention(subject: String, markdown: String, signature: String?) -> String?
+
+    /// The text the user wrote in a draft, without quoted mail, the line
+    /// above it, the signature and a forwarded message, by the same rules.
+    /// Pure computation.
+    ///
+    /// - Parameters:
+    ///   - markdown: The draft's text.
+    ///   - signature: The account's signature as written into it, if any.
+    /// - Returns: The user's own lines, without empty lines at either end.
+    func ownMarkdown(markdown: String, signature: String?) -> String
 }

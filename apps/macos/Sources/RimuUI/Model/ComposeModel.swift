@@ -140,6 +140,8 @@ public final class ComposeModel: Identifiable {
     public let suggester: RecipientSuggester
     /// The missing attachment warning (`ComposeModel+AttachmentWarning`).
     public let attachmentWarning: AttachmentWarning = AttachmentWarning()
+    /// The templates: the menu's list and state, and the app's part of its commands.
+    public let templates: ComposeTemplates = ComposeTemplates()
 
     /// The mail core.
     @ObservationIgnored private let service: MailService
@@ -514,6 +516,9 @@ public final class ComposeModel: Identifiable {
         if fromMenu != nil, let outcome = handleFromMenu(key) {
             return outcome
         }
+        if templates.isMenuOpen, let outcome = handleTemplatesMenu(key) {
+            return outcome
+        }
         switch key {
         case .escape:
             if suggester.isShowing {
@@ -768,6 +773,7 @@ public final class ComposeModel: Identifiable {
         schedulePreview()
         scheduleAutosave()
         attachmentDraftChanged(from: old)
+        templateDraftChanged(from: old)
     }
 
     /// The send error when the draft has no recipient at all.

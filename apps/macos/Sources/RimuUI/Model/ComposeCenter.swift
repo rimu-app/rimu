@@ -14,6 +14,9 @@ public final class ComposeCenter {
     public private(set) var models: [UUID: ComposeModel] = [:]
     /// Windows waiting to be opened by the view.
     public private(set) var pendingOpen: [UUID] = []
+    /// The compose window that had the keyboard last (the palette's
+    /// "Insert Template…" writes into it).
+    public private(set) var activeID: UUID?
 
     /// Create an empty center.
     public init() {}
@@ -61,11 +64,37 @@ public final class ComposeCenter {
         return pending
     }
 
+    /// Note that a compose window took the keyboard.
+    ///
+    /// - Parameter id: The window id.
+    public func windowBecameKey(_ id: UUID) {
+        if models[id] != nil {
+            activeID = id
+        }
+    }
+
+    /// The draft of the compose window that had the keyboard last, while it
+    /// is still being written.
+    public var active: ComposeModel? {
+        guard let id = activeID, let model = models[id], !model.isDiscarded else {
+            return nil
+        }
+        switch model.phase {
+        case .editing:
+            return model
+        case .sending, .sent:
+            return nil
+        }
+    }
+
     /// Forget a draft (discarded, or sent and past its undo window).
     ///
     /// - Parameter id: The window id.
     public func remove(_ id: UUID) {
         models[id] = nil
+        if activeID == id {
+            activeID = nil
+        }
         pendingOpen.removeAll { $0 == id }
     }
 

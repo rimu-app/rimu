@@ -476,3 +476,25 @@ fn arbitrary_unicode_never_panics_and_answers_with_a_slice_of_the_input() {
         }
     }
 }
+
+#[test]
+fn own_markdown_is_the_user_s_lines_as_written() {
+    let draft = "\n\nHi **Anna**,\n\nsee [the plan](https://example.com/plan).\n\n-- \nGleb\nRimu\n\nOn Monday Anna <a@example.com> wrote:\n> Hello\n> there\n";
+    assert_eq!(
+        super::own_markdown(draft, Some("Gleb\nRimu")),
+        "Hi **Anna**,\n\nsee [the plan](https://example.com/plan)."
+    );
+}
+
+#[test]
+fn own_markdown_keeps_text_typed_after_the_signature_and_drops_a_forward() {
+    let draft = "First\n\n-- \nGleb\n\nLast\n\n---------- Forwarded message ----------\nFrom: a@example.com\nSubject: Hi\n\nBody";
+    assert_eq!(super::own_markdown(draft, Some("Gleb")), "First\n\n\nLast");
+}
+
+#[test]
+fn own_markdown_of_nothing_written_is_empty() {
+    assert_eq!(super::own_markdown("", None), "");
+    assert_eq!(super::own_markdown("\n\n-- \nGleb", Some("Gleb")), "");
+    assert_eq!(super::own_markdown("\n\n> quoted\n", None), "");
+}

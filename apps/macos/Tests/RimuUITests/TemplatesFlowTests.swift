@@ -1,0 +1,290 @@
+import Foundation
+import RimuCore
+import XCTest
+
+@testable import RimuUI
+
+/// Settings › Templates over the fake core: the list, the editor's save and
+/// its name rule, Remove with undo, files and their copies.
+@MainActor
+final class TemplatesFlowTests: XCTestCase {
+    /// A model over a fake with one account "Gleb Vodovozov".
+    ///
+    /// - Returns: The fake and the model, loaded.
+    private func makeApp() async -> (FakeMailService, AppModel) {
+        let service: FakeMailService = FakeMailService()
+        service.addAccount(id: 1, email: "gleb@work.example", displayName: "Gleb Vodovozov")
+        service.addMailbox(id: 10, accountID: 1, name: "INBOX", kind: .inbox)
+        let model: AppModel = AppModel(
+            service: service,
+            secrets: SecretStore(dataDirectory: FileManager.default.temporaryDirectory, keychain: { _, _ in "secret" }),
+            searchDebounce: .zero,
+            undo: UndoModel(window: .seconds(60))
+        )
+        await model.loadInitialState()
+        return (service, model)
+    }
+
+    /// Save a template through the editor.
+    ///
+    /// - Parameters:
+    ///   - model: The app model.
+    ///   - name: Its name.
+    ///   - subject: Its subject.
+    ///   - text: Its text.
+    private func add(_ model: AppModel, name: String, subject: String = "", text: String) async {
+        model.beginAddTemplate()
+        model.templates.editor?.name = name
+        model.templates.editor?.subject = subject
+        model.templates.editor?.markdown = text
+        await model.saveTemplateEditor()
+    }
+
+    /// The page comes after Rules, with the book.
+    func testPaneFollowsRules() throws {
+        let panes: [SettingsPane] = SettingsPane.allCases
+        let rules: Int = try XCTUnwrap(panes.firstIndex(of: .rules))
+        XCTAssertEqual(panes[rules + 1], .templates)
+        XCTAssertEqual(SettingsPane.templates.title, "Templates")
+        XCTAssertEqual(SettingsPane.templates.icon, .book)
+    }
+
+    /// Save needs a name and a text; saved templates are listed by name.
+    func testSaveAndSorting() async throws {
+        let (_, model) = await makeApp()
+        XCTAssertTrue(model.templates.templates.isEmpty)
+        model.beginAddTemplate()
+        let editor: TemplateEditorModel = try XCTUnwrap(model.templates.editor)
+        XCTAssertEqual(editor.title, "New template")
+        XCTAssertFalse(editor.canSave)
+        editor.name = "  "
+        editor.markdown = "Hello"
+        XCTAssertFalse(editor.canSave, "a name of spaces is no name")
+        editor.name = "meeting follow-up"
+        editor.markdown = " \n"
+        XCTAssertFalse(editor.canSave, "a text of spaces is no text")
+        editor.markdown = "Thanks for your time."
+        XCTAssertTrue(editor.canSave)
+        await model.saveTemplateEditor()
+        XCTAssertNil(model.templates.editor)
+
+        await add(model, name: "Intro call", text: "Hi")
+        await add(model, name: "invoice received", text: "Thanks")
+
+        XCTAssertEqual(model.templates.templates.map(\.name), ["Intro call", "invoice received", "meeting follow-up"])
+    }
+
+    /// Two templates cannot share a name, whatever its case and the spaces around it; the dialog says so and stays.
+    func testNameIsUnique() async throws {
+        let (service, model) = await makeApp()
+        await add(model, name: "Intro call", text: "Hi")
+
+        await add(model, name: "  INTRO CALL ", text: "Other")
+
+        let editor: TemplateEditorModel = try XCTUnwrap(model.templates.editor, "the dialog stays")
+        XCTAssertEqual(editor.problem, "Another template already has this name.")
+        XCTAssertEqual(try service.templates().count, 1)
+        editor.name = "Intro call 2"
+        XCTAssertNil(editor.problem, "a new name clears the line")
+        await model.saveTemplateEditor()
+        XCTAssertNil(model.templates.editor)
+        XCTAssertEqual(model.templates.templates.map(\.name), ["Intro call", "Intro call 2"])
+    }
+
+    /// Editing keeps the template's own name available to it and replaces its text.
+    func testEdit() async throws {
+        let (_, model) = await makeApp()
+        await add(model, name: "Intro call", subject: "Hello", text: "Hi")
+        let id: Int64 = try XCTUnwrap(model.templates.templates.first?.id)
+
+        model.beginEditTemplate(id)
+        let editor: TemplateEditorModel = try XCTUnwrap(model.templates.editor)
+        XCTAssertEqual(editor.title, "Edit template")
+        XCTAssertEqual(editor.subject, "Hello")
+        editor.markdown = "Hi {first name}"
+        await model.saveTemplateEditor()
+
+        XCTAssertNil(model.templates.editor)
+        XCTAssertEqual(model.templates.templates.map(\.markdown), ["Hi {first name}"])
+        XCTAssertEqual(model.templates.templates.map(\.id), [id])
+    }
+
+    /// Cancel changes nothing.
+    func testCancel() async {
+        let (service, model) = await makeApp()
+        model.beginAddTemplate()
+        model.templates.editor?.name = "A"
+        model.templates.editor?.markdown = "B"
+        model.cancelTemplateEditor()
+        XCTAssertNil(model.templates.editor)
+        XCTAssertEqual(try service.templates().count, 0)
+    }
+
+    /// A store that fails keeps the dialog open with the reason.
+    func testSaveFailureStaysInTheDialog() async throws {
+        let (service, model) = await makeApp()
+        service.templateStore.fail(with: .Storage(message: "disk full"))
+        await add(model, name: "A", text: "B")
+        let editor: TemplateEditorModel = try XCTUnwrap(model.templates.editor)
+        XCTAssertEqual(editor.problem?.hasPrefix("Could not save the template"), true)
+    }
+
+    /// Remove deletes at once and offers undo in the Settings window; Undo brings the template back.
+    func testRemoveAndUndo() async throws {
+        let (service, model) = await makeApp()
+        await add(model, name: "Intro call", text: "Hi")
+        let id: Int64 = try XCTUnwrap(model.templates.templates.first?.id)
+
+        await model.removeTemplate(id)
+
+        XCTAssertTrue(model.templates.templates.isEmpty)
+        let offer: UndoOffer = try XCTUnwrap(model.undo.offer)
+        XCTAssertEqual(offer.label, "Removed Intro call")
+        XCTAssertTrue(UndoToastStyle.showsInSettings(offer))
+
+        await model.undoFromBar()
+
+        XCTAssertEqual(model.templates.templates.map(\.name), ["Intro call"])
+        XCTAssertEqual(try service.templates().map(\.id), [id])
+    }
+
+    /// The "Insert Field" menu: the examples, the default account's own name, and a field put at the cursor.
+    func testFieldMenu() async throws {
+        let (_, model) = await makeApp()
+        model.beginAddTemplate()
+        let editor: TemplateEditorModel = try XCTUnwrap(model.templates.editor)
+        XCTAssertEqual(
+            editor.fieldRows.prefix(5).map(\.example), ["Anna", "Anna Petrova", "anna@petrova.studio", "Gleb", "Gleb Vodovozov"])
+        XCTAssertEqual(editor.fieldRows.last?.example, TemplateFields.dateText(Date()))
+        XCTAssertEqual(editor.fieldRows.filter(\.startsGroup).map(\.field), [.myFirstName])
+
+        editor.toggleFieldMenu()
+        XCTAssertTrue(editor.showsFieldMenu)
+        XCTAssertEqual(editor.highlightedField, .firstName)
+        editor.moveFieldHighlight(by: -1)
+        XCTAssertEqual(editor.highlightedField, .firstName, "the highlight stops at the top")
+        editor.moveFieldHighlight(by: 2)
+        editor.insertField()
+
+        XCTAssertFalse(editor.showsFieldMenu)
+        XCTAssertEqual(editor.pendingInsertion, "{email address}")
+        editor.insertionHandled()
+        XCTAssertNil(editor.pendingInsertion)
+    }
+
+    /// Write files into a folder of their own.
+    ///
+    /// - Parameter files: Names and sizes.
+    /// - Returns: The files.
+    private func write(_ files: [(String, Int)]) throws -> [URL] {
+        let folder: URL = FileManager.default.temporaryDirectory.appendingPathComponent("templates-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
+        return try files.map { name, size in
+            let url: URL = folder.appendingPathComponent(name)
+            try Data(repeating: 7, count: size).write(to: url)
+            return url
+        }
+    }
+
+    /// "Attach File" keeps copies with the template; the list counts them; a removed file is no longer saved.
+    func testFilesAreKeptWithTheTemplate() async throws {
+        let (service, model) = await makeApp()
+        model.beginAddTemplate()
+        let editor: TemplateEditorModel = try XCTUnwrap(model.templates.editor)
+        editor.name = "Prices"
+        editor.markdown = "The price list is attached."
+
+        await model.attachTemplateFiles(urls: try write([("Price list.pdf", 300), ("Terms.pdf", 200), ("Old.pdf", 100)]))
+
+        XCTAssertEqual(editor.files.map(\.filename), ["Price list.pdf", "Terms.pdf", "Old.pdf"])
+        XCTAssertEqual(editor.fileBytes, 600)
+        editor.removeFile(try XCTUnwrap(editor.files.last?.key))
+        await model.saveTemplateEditor()
+
+        let saved: TemplateInfo = try XCTUnwrap(model.templates.templates.first)
+        XCTAssertEqual(saved.files.map(\.filename), ["Price list.pdf", "Terms.pdf"])
+        XCTAssertEqual(TemplateText.summary(of: saved), "The price list is attached. · 2 files")
+        try await QuickReplyFixtures.waitUntil { service.templateStore.keptKeys.count == 2 }
+        XCTAssertEqual(service.templateStore.keptKeys, saved.files.map(\.key).sorted(), "the removed file's copy is gone")
+    }
+
+    /// A template holds up to 25 MB of files: a file that would pass that is not added, and the dialog says so.
+    func testFileLimit() async throws {
+        let (service, model) = await makeApp()
+        model.beginAddTemplate()
+        let editor: TemplateEditorModel = try XCTUnwrap(model.templates.editor)
+        editor.add(service.templateStore.storeHollowFile(filename: "Big.zip", size: 25 * 1024 * 1024 - 10))
+
+        await model.attachTemplateFiles(urls: try write([("Small.txt", 10), ("One more.txt", 1)]))
+
+        XCTAssertEqual(editor.files.map(\.filename), ["Big.zip", "Small.txt"], "exactly 25 MB fits")
+        XCTAssertEqual(editor.problem, "A template can hold up to 25 MB of files.")
+    }
+
+    /// The store's own answer for too many bytes is said the same way.
+    func testTooLargeAnswerFromTheStore() async throws {
+        let (service, model) = await makeApp()
+        model.beginAddTemplate()
+        let editor: TemplateEditorModel = try XCTUnwrap(model.templates.editor)
+        editor.name = "A"
+        editor.markdown = "B"
+        editor.add(service.templateStore.storeHollowFile(filename: "Big.zip", size: 26 * 1024 * 1024))
+        await model.saveTemplateEditor()
+        XCTAssertEqual(model.templates.editor?.problem, "A template can hold up to 25 MB of files.")
+    }
+
+    /// A removed template's copies stay while Undo can bring it back, and Undo does bring it back with them.
+    func testRemovedTemplateKeepsItsFilesForUndo() async throws {
+        let (service, model) = await makeApp()
+        model.beginAddTemplate()
+        model.templates.editor?.name = "Prices"
+        model.templates.editor?.markdown = "Attached."
+        await model.attachTemplateFiles(urls: try write([("Price list.pdf", 300)]))
+        await model.saveTemplateEditor()
+        let saved: TemplateInfo = try XCTUnwrap(model.templates.templates.first)
+        let key: String = try XCTUnwrap(saved.files.first?.key)
+
+        await model.removeTemplate(saved.id)
+        let before: Int = service.templateStore.collectCalls.count
+        model.cancelTemplateEditor()  // any later clean-up
+        try await QuickReplyFixtures.waitUntil { service.templateStore.collectCalls.count > before }
+
+        XCTAssertEqual(service.templateStore.collectCalls.last, [key], "the copy is kept for Undo")
+        XCTAssertEqual(service.templateStore.keptKeys, [key])
+
+        await model.undoFromBar()
+
+        XCTAssertEqual(model.templates.templates.first?.files.map(\.key), [key])
+        XCTAssertNotNil(service.templateStore.data(key: key))
+    }
+
+    /// Once the Undo is gone, the next clean-up deletes the copies.
+    func testCopiesGoWhenTheUndoIsGone() async throws {
+        let (service, model) = await makeApp()
+        model.beginAddTemplate()
+        model.templates.editor?.name = "Prices"
+        model.templates.editor?.markdown = "Attached."
+        await model.attachTemplateFiles(urls: try write([("Price list.pdf", 300)]))
+        await model.saveTemplateEditor()
+        let saved: TemplateInfo = try XCTUnwrap(model.templates.templates.first)
+        await model.removeTemplate(saved.id)
+
+        model.undo.forget { _ in true }
+        model.cancelTemplateEditor()
+
+        try await QuickReplyFixtures.waitUntil { service.templateStore.keptKeys.isEmpty }
+        XCTAssertEqual(service.templateStore.keptKeys, [])
+    }
+
+    /// A file added in a dialog that is then cancelled leaves no copy behind.
+    func testCancelledEditorLeavesNoCopies() async throws {
+        let (service, model) = await makeApp()
+        model.beginAddTemplate()
+        await model.attachTemplateFiles(urls: try write([("Price list.pdf", 300)]))
+        XCTAssertEqual(service.templateStore.keptKeys.count, 1)
+        model.cancelTemplateEditor()
+        try await QuickReplyFixtures.waitUntil { service.templateStore.keptKeys.isEmpty }
+        XCTAssertEqual(service.templateStore.keptKeys, [])
+    }
+}

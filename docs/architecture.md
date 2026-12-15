@@ -1300,6 +1300,54 @@ none is. The core finds the word; the app decides when to ask and shows
   checked: invitation answers, the unsubscribe email, and Retry, Send Now
   and the undo of Cancel in the Outbox.
 
+## Templates
+
+A template is a row of `template` (migration 0037: name, `name_key`,
+subject, Markdown) with its files in `template_file` (0038). Templates are
+global and local: no account, no server.
+
+- **Names.** `name_key` is the trimmed name in lower case under a unique
+  index; `Store::save_template` answers `NameTaken` instead of failing, and
+  the app shows that in the editor. Lists are ordered by `name_key`.
+- **Files.** The bytes are copies in `<data>/template-files/<random hex
+  key>`, apart from the drafts' content-addressed files so that no other
+  clean-up can delete them. `store_template_file` writes a copy before the
+  template is saved; `save_template` takes the keys (and refuses more than
+  25 MiB, measured on disk); `collect_template_files(keep)` deletes every
+  copy that no row and no kept key refers to, under the store's write lock.
+  The app calls it at launch and when the editor closes, keeping the keys
+  of the open editor and of removed templates that Undo can still restore
+  (`UndoModel.removedTemplateFileKeys`). `remove_template` returns the
+  template so that `restore_template` can put it back under its id.
+- **Fields.** `TemplateFields` (Swift) reads `{first name}` and the other
+  five fields, ignoring case and inner spacing, fills them and gives the
+  ranges `MarkdownEditor` colours. `TemplateFilling.fill` is the one place a
+  template becomes message text.
+- **Names of people.** `rimu_core::recipient_name(display_name, address,
+  answered_markdown)` is the one function that decides how to address a
+  person: the display name when it reads as a person's name, else the
+  sign-off of the answered message (its own text by the rules of
+  `attachment_mention::own_markdown`, accepted only when it agrees with the
+  display name or the address), else the address's local part; role
+  addresses and company-like names give nothing. The app passes a reply's
+  quoted lines as the answered message, and looks the first To address up
+  among the people written with for its display name, because the To field
+  holds bare addresses.
+- **Inserting.** `ComposeModel.insertTemplate` fills the fields, hands the
+  text to the editor as `pendingInsertion` (the editor inserts at the
+  cursor as one undoable edit; the same path serves the compose window, Zen
+  and the quick reply), sets an empty subject and attaches the files.
+  Fields about the other person left because To was empty are filled by
+  `templateDraftChanged` when To gets its first address.
+- **The unfilled field.** `AttachmentWarning` holds a `SendWarningFinding`:
+  a field in the user's own text (`own_markdown`) or in a new message's
+  subject, checked first and not subject to the setting, or the attachment
+  word. Line, refusal, motion and announcement are shared.
+- **Opening Settings from a draft.** The compose window has no window model;
+  `AppModel.wireAttachmentWarning` gives each draft's `ComposeTemplates` the
+  closures for "Save as Template…" and "Edit Templates…", which select the
+  pane and call `AppEnvironment.openSettings`.
+
 ## Rendering
 
 Mail HTML is hostile input. Three layers, any one of which is enough to stop

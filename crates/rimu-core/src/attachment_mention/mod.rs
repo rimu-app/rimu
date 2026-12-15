@@ -36,3 +36,16 @@ pub fn attachment_mention(subject: &str, markdown: &str, signature: Option<&str>
     }
     matcher::find_first(subject, &own_text::plain_text(subject)).map(|found| subject[found].to_string())
 }
+
+/// The text the user wrote in a draft, without what the program put there.
+///
+/// Inputs: the body in Markdown as the editor holds it and the sending
+/// account's signature as the editor wrote it into the body (without its
+/// `-- ` line; `None` or empty when there is none). Quoted mail, the line
+/// that introduces it, the signature and a forwarded message are left out by
+/// the same rules as [`attachment_mention`]; the rest keeps its Markdown.
+/// Returns the user's lines joined with `\n`, without empty lines at either
+/// end; empty when there are none.
+pub fn own_markdown(markdown: &str, signature: Option<&str>) -> String {
+    own_text::own_lines(markdown, signature)
+}

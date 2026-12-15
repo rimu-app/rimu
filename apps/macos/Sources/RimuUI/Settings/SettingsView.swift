@@ -51,6 +51,11 @@ public struct SettingsView: View {
                         RuleEditorDialog(model: model, editor: editor)
                     }
                 }
+                .overlay {
+                    if let editor = model.templates.editor {
+                        TemplateEditorDialog(model: model, editor: editor)
+                    }
+                }
                 // Above the dialogs: a rule that could not be saved keeps its editor open.
                 .overlay(alignment: .bottom) {
                     UndoBar(model: model, place: .settings)
@@ -97,6 +102,8 @@ public struct SettingsView: View {
             AccountsPane(model: model)
         case .rules:
             RulesPane(model: model, rules: model.rules, blocked: model.blockedSenders)
+        case .templates:
+            TemplatesPane(model: model, templates: model.templates)
         case .shortcuts:
             ShortcutsPane(model: model)
         case .appearance:
