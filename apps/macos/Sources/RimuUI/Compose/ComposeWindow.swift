@@ -290,8 +290,10 @@ struct ComposePane<Content: View>: View {
 /// bar" 570:72161): 52 high, bg/window, a bottom hairline; the traffic
 /// lights (drawn by the system), the subject centred (Headline) and, at the
 /// right end, 18 from the edge and centred on the bar, the draft's status
-/// (Caption): an error, a note about attachments or "Saved 09:51"
-/// (text/tertiary). The two sides are equally wide, at least 90 each, so
+/// (Caption): a note about attachments or "Saved 09:51" (text/tertiary).
+/// A send or save error shows in the bottom bar, before its buttons
+/// (`ComposeBottomBar`); Zen has no bottom bar, so there the error takes
+/// the status's place. The two sides are equally wide, at least 90 each, so
 /// the title stays centred whatever the status says; a status too long for
 /// its side takes a second line.
 struct ComposeTitleBar: View {
@@ -330,14 +332,14 @@ struct ComposeTitleBar: View {
         }
     }
 
-    /// The status's text and colour: the send error or a save error
-    /// (status/danger), a note about attachments (status/warning), or
-    /// "Saved 09:51" (text/tertiary; nothing before the first save).
+    /// The status's text and colour: a note about attachments
+    /// (status/warning) or "Saved 09:51" (text/tertiary; nothing before the
+    /// first save); in Zen a send or save error first (status/danger).
     private var status: (text: String, color: Color) {
         let text: String = Self.statusText(
             sendError: model.sendError, saveError: model.saveError, attachmentNotice: model.attachmentNotice,
-            savedText: model.savedText)
-        if model.sendError != nil || model.saveError != nil {
+            savedText: model.savedText, isZen: model.isZen)
+        if model.isZen, model.sendError != nil || model.saveError != nil {
             return (text, Palette.danger)
         }
         if model.attachmentNotice != nil {
@@ -346,19 +348,24 @@ struct ComposeTitleBar: View {
         return (text, Palette.textTertiary)
     }
 
-    /// The text of the status: the first of the send error, the save error
-    /// and the attachment notice that is present, else the saved text. The
-    /// missing attachment warning is not a status: it shows in the bottom
-    /// bar (`ComposeBottomBar`).
+    /// The text of the status: the attachment notice if there is one, else
+    /// the saved text. A send or save error is not a status outside Zen: it
+    /// shows in the bottom bar (`ComposeBottomBar.errorText`), as does the
+    /// missing attachment warning. Zen has no bottom bar, so there an error
+    /// comes first.
     ///
     /// - Parameters:
     ///   - sendError: Why the message could not be sent, if it could not.
     ///   - saveError: Why the draft could not be saved, if it could not.
     ///   - attachmentNotice: A note about an attachment, if there is one.
     ///   - savedText: "Saved 09:51" once the draft has been saved.
+    ///   - isZen: Whether the window is in Zen, which has no bottom bar.
     /// - Returns: The text to show; empty when there is nothing to say.
-    static func statusText(sendError: String?, saveError: String?, attachmentNotice: String?, savedText: String?) -> String {
-        sendError ?? saveError ?? attachmentNotice ?? savedText ?? ""
+    static func statusText(
+        sendError: String?, saveError: String?, attachmentNotice: String?, savedText: String?, isZen: Bool
+    ) -> String {
+        let error: String? = isZen ? ComposeBottomBar.errorText(sendError: sendError, saveError: saveError) : nil
+        return error ?? attachmentNotice ?? savedText ?? ""
     }
 }
 
@@ -370,15 +377,17 @@ struct ComposeTitleBar: View {
 /// signature (`SignatureCheckbox`), or in its place the missing attachment
 /// line (`AttachmentWarningLine`), then the Preview toggle, Zen and Send
 /// ("Send Anyway" or "Schedule Anyway" after the warning held a Send back),
-/// each labelled with its shortcut. The draft's status ("Saved 09:51",
-/// errors) is in the title bar (`ComposeTitleBar`).
+/// each labelled with its shortcut. A send or save error shows right
+/// aligned 8 before those buttons (Caption, status/danger, one line; Figma
+/// 583:76340). The draft's status ("Saved 09:51", a note about attachments)
+/// is in the title bar (`ComposeTitleBar`).
 struct ComposeBottomBar: View {
     /// The draft.
     let model: ComposeModel
     /// The shortcut preset in use (the Send key).
     var preset: KeymapPreset = .gmail
 
-    /// Buttons, the checkbox or the warning line, actions.
+    /// Buttons, the checkbox or the warning line, the error, actions.
     var body: some View {
         HStack(spacing: 4) {
             IconButton(icon: .paperclip, title: "Attach Files", tooltip: "Attach files (or drop them on the window)") {
@@ -401,6 +410,17 @@ struct ComposeBottomBar: View {
             if model.phase == .sending {
                 ProgressView().controlSize(.small)
             }
+            if let error = Self.errorText(sendError: model.sendError, saveError: model.saveError) {
+                Text(error)
+                    .font(Typography.caption)
+                    .tracking(Typography.captionTracking)
+                    .foregroundStyle(Palette.danger)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .help(error)
+                    .padding(.trailing, 4)
+                    .layoutPriority(-2)
+            }
             RimuButton(title: "Preview", shortcut: "⌘ P", kind: .ghost, isSelected: model.showsPreview) {
                 _ = model.handle(.togglePreview)
             }
@@ -417,6 +437,17 @@ struct ComposeBottomBar: View {
         .padding(.horizontal, 16)
         .padding(.bottom, 12)
         .frame(height: Metrics.scaled(50))
+    }
+
+    /// The error shown before the bar's buttons: the send error, else the
+    /// save error.
+    ///
+    /// - Parameters:
+    ///   - sendError: Why the message could not be sent, if it could not.
+    ///   - saveError: Why the draft could not be saved, if it could not.
+    /// - Returns: The text to show, or `nil` when nothing went wrong.
+    static func errorText(sendError: String?, saveError: String?) -> String? {
+        sendError ?? saveError
     }
 }
 

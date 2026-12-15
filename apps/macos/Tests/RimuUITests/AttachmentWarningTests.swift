@@ -150,24 +150,27 @@ final class AttachmentWarningTests: XCTestCase {
         XCTAssertEqual(AttachmentWarningText.sendTitle(isRefused: true, schedules: true), "Schedule Anyway")
     }
 
-    /// The title bar's status: errors and the attachment note come first,
-    /// "Saved" last; the missing attachment line is not part of it (it
-    /// shows in the bottom bar, in the "Add signature" checkbox's place).
+    /// The title bar's status: the attachment note comes before "Saved";
+    /// errors are not part of it outside Zen (they show in the bottom bar),
+    /// nor is the missing attachment line (it shows in the bottom bar, in
+    /// the "Add signature" checkbox's place).
     func testTitleBarStatusPriority() {
         XCTAssertEqual(
             ComposeTitleBar.statusText(
-                sendError: "Could not send", saveError: "x", attachmentNotice: "y", savedText: "Saved 09:51"),
-            "Could not send")
+                sendError: "Could not send", saveError: "x", attachmentNotice: "Over 20 MB", savedText: "Saved 09:51",
+                isZen: false),
+            "Over 20 MB")
         XCTAssertEqual(
             ComposeTitleBar.statusText(
-                sendError: nil, saveError: "Couldn't save", attachmentNotice: "y", savedText: "Saved 09:51"),
+                sendError: nil, saveError: "Couldn't save", attachmentNotice: nil, savedText: "Saved 09:51", isZen: false),
+            "Saved 09:51")
+        XCTAssertEqual(
+            ComposeTitleBar.statusText(
+                sendError: nil, saveError: "Couldn't save", attachmentNotice: "y", savedText: "Saved 09:51", isZen: true),
             "Couldn't save")
         XCTAssertEqual(
             ComposeTitleBar.statusText(
-                sendError: nil, saveError: nil, attachmentNotice: "Over 20 MB", savedText: "Saved 09:51"),
-            "Over 20 MB")
-        XCTAssertEqual(
-            ComposeTitleBar.statusText(sendError: nil, saveError: nil, attachmentNotice: nil, savedText: "Saved 09:51"),
+                sendError: nil, saveError: nil, attachmentNotice: nil, savedText: "Saved 09:51", isZen: false),
             "Saved 09:51")
     }
 

@@ -2453,8 +2453,10 @@ monospaced font); the preview (`⌘P`) renders beside it, 150 ms after typing.
 Drafts are saved on this Mac one second after the last edit and when the
 window closes, and the next sync mirrors them to the server's Drafts folder;
 an untouched new message is never saved. The title bar shows "Saved 09:51" at its right end (Caption,
-text/tertiary, 18 from the edge; Figma "Title bar" 570:72161), also in Zen; a send or save error or a note about
-attachments takes its place there (`ComposeTitleBar.statusText`). Closing never asks; the trash
+text/tertiary, 18 from the edge; Figma "Title bar" 570:72161), also in Zen; a note about attachments takes its
+place there (`ComposeTitleBar.statusText`). A send or save error shows in the bottom bar, right aligned 8 before
+Preview, Zen and Send (Caption, status/danger, one line; Figma 583:76340; `ComposeBottomBar.errorText`), so it
+and "Saved 09:51" can both show; Zen has no bottom bar, so there the error shows in the title bar. Closing never asks; the trash
 icon in the bottom bar discards the draft and closes the window, and the main
 window offers "Draft discarded" with Undo (`z`), which reopens it. Saved
 drafts are listed first under Drafts in the sidebar, marked "Local"; clicking
