@@ -540,6 +540,20 @@ Content-Type: text/html; charset=utf-8\r\n\r\n<p>Привет! Скинула <b
     }
 
     #[test]
+    fn a_message_file_is_detected_and_translated() {
+        let (_dir, rimu, stored) = with_russian_mail();
+        let raw = rimu.raw_message(stored).unwrap();
+        let file = rimu.open_message_file(raw).unwrap().id;
+        assert_eq!(rimu.message_language(file).unwrap().as_deref(), Some("ru"));
+        rimu.set_translator(Arc::new(Swap::default()));
+        let translated = rimu
+            .render_message_translated(file, false, Vec::new(), "ru".into(), "en".into(), MessageLayout::AsSent)
+            .unwrap();
+        assert!(translated.body.document.contains("Hello!"), "{}", translated.body.document);
+        assert_eq!(translated.subject, "Photos с дачи");
+    }
+
+    #[test]
     fn a_translation_that_fails_is_an_error_not_an_untranslated_body() {
         let (_dir, rimu, doc) = with_russian_mail();
         rimu.set_translator(Arc::new(Swap { fail: true, ..Swap::default() }));

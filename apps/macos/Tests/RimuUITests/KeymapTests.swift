@@ -199,7 +199,7 @@ final class KeymapTests: XCTestCase {
                 "Save search", "Command palette",
                 "Archive", "Delete", "Move to Spam / Not Spam", "Snooze / Unsnooze", "Reply / reply all / forward", "Compose", "Star",
                 "Extend selection", "Select all",
-                "Move", "Mark read / unread", "Print / print conversation", "Undo",
+                "Move", "Mark read / unread", "Print / print conversation", "Save message", "Show headers / raw message", "Undo",
                 "Send", "Preview", "Zen mode",
             ])
         XCTAssertEqual(
@@ -207,7 +207,7 @@ final class KeymapTests: XCTestCase {
             [
                 ["↓", "↑"], ["→", "←"], ["⌘O"], ["⌘ Enter"], ["⌘1–9"], ["⌘W"], ["⇧⌘N"], ["⌥⌘F"], ["↓"], ["⌘S"], ["⌘K"],
                 ["⌃⌘A"], ["Delete", "⌘ Delete"], ["⇧⌘J"], ["⌃B"], ["⌘R", "⇧⌘R", "⇧⌘F"], ["⌘N"], ["⇧⌘L"], ["⇧ ↓", "⇧ ↑"], ["⌘A"],
-                ["⌃⌘M"], ["⇧⌘U"], ["⌘P", "⌥⌘P"], ["⌘Z"],
+                ["⌃⌘M"], ["⇧⌘U"], ["⌘P", "⌥⌘P"], ["⇧⌘S"], ["⇧⌘H", "⌥⌘U"], ["⌘Z"],
                 ["⇧⌘D"], ["⌘ P"], ["⌘ ."],
             ])
         let outlook: [ShortcutGroup] = ShortcutTable.groups(for: .outlook)
@@ -218,7 +218,7 @@ final class KeymapTests: XCTestCase {
                 ["↓", "↑", "⌃ ]", "⌃ ["], ["→", "←"], ["⌘O"], ["⌘ Enter"], ["⌘1–9"], ["⌘W"], ["⌃⌘K"], ["⌥⌘F"], ["↓"],
                 ["⌘S"], ["⌘K"],
                 ["⌃E"], ["Delete", "⌘ Delete"], ["⇧⌘J"], ["⌃B"], ["⌘R", "⇧⌘R", "⌘J"], ["⌘N"], ["⌃5"], ["⇧ ↓", "⇧ ↑"], ["⌘A"],
-                ["⇧⌘M"], ["⌘T", "⇧⌘T"], ["⌘P", "⌥⌘P"], ["⌘Z"],
+                ["⇧⌘M"], ["⌘T", "⇧⌘T"], ["⌘P", "⌥⌘P"], ["⇧⌘S"], ["⇧⌘H", "⌥⌘U"], ["⌘Z"],
                 ["⌘ Enter"], ["⌘ P"], ["⌘ ."],
             ])
         let gmail: [ShortcutGroup] = ShortcutTable.groups(for: .gmail)
@@ -241,7 +241,8 @@ final class KeymapTests: XCTestCase {
         XCTAssertNil(RowMenuItem.openInNewTab.key(in: .appleMail))
         XCTAssertEqual(RowMenuItem.markRead.key(in: .appleMail), "⇧⌘U")
         XCTAssertEqual(RowMenuItem.markUnread.key(in: .outlook), "⇧⌘T")
-        XCTAssertEqual(RowMenuItem.print.key(in: .outlook), "⌘ P")
+        XCTAssertEqual(RowMenuItem.print.key(in: .outlook), "⌘P")
+        XCTAssertEqual(RowMenuItem.showRawMessage.key(in: .appleMail), "⌥⌘U")
         XCTAssertEqual(UndoToastStyle.key(in: .gmail), "z")
         XCTAssertEqual(UndoToastStyle.key(in: .appleMail), "⌘Z")
         XCTAssertEqual(SearchFieldStyle(isFocused: false, preset: .gmail).keycap, "/")

@@ -56,6 +56,9 @@ extension MailCommand {
         case .toggleRead: return "Mark as Read or Unread"
         case .openInNewWindow: return "Open in New Window"
         case .saveSearch: return "Save Search"
+        case .saveMessage: return "Save Message…"
+        case .showHeaders: return "Show Headers"
+        case .showRawMessage: return "Show Raw Message"
         }
     }
 
@@ -93,6 +96,8 @@ extension MailCommand {
         case .label: return .tag
         // The Figma set has no printer; the generic document stands in.
         case .print, .printConversation: return .draft
+        // Nor one for a saved file or a message's source: the same document.
+        case .saveMessage, .showHeaders, .showRawMessage: return .draft
         }
     }
 
@@ -105,7 +110,7 @@ extension MailCommand {
             .clearSearch, .saveSearch, .sync, .openInNewTab, .openInNewWindow, .closeTab, .openConversation,
             .goToInbox:
             return .navigation
-        case .compose, .print, .printConversation:
+        case .compose, .print, .printConversation, .saveMessage, .showHeaders, .showRawMessage:
             return .writing
         case .openCommandPalette, .addAccount, .showActivity:
             return .app

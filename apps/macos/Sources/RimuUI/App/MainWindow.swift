@@ -161,6 +161,10 @@ public struct MainWindow: View {
             openPendingMessageWindows()
         }
         .onAppear(perform: openPendingMessageWindows)
+        .onChange(of: model.sources.pendingOpen) { _, _ in
+            openPendingSourceWindows()
+        }
+        .onAppear(perform: openPendingSourceWindows)
         .onChange(of: model.activityWindowRequest) { _, _ in
             // Opens the Activity window, or brings it to the front.
             openWindow(id: ActivityWindow.sceneID)
@@ -222,6 +226,14 @@ public struct MainWindow: View {
     private func openPendingMessageWindows() {
         for id in model.messageWindows.takePendingOpen() {
             openWindow(id: MessageWindowRoot.sceneID, value: id)
+        }
+    }
+
+    /// Open the message source windows the model asked for; one that is
+    /// already open comes to the front.
+    private func openPendingSourceWindows() {
+        for id in model.sources.takePendingOpen() {
+            openWindow(id: MessageSourceRoot.sceneID, value: id)
         }
     }
 

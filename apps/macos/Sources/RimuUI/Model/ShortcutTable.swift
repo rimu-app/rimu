@@ -131,6 +131,8 @@ public enum ShortcutTable {
                 chordRow("Move", [.move], preset),
                 chordRow("Mark read / unread", [.toggleRead, .markRead, .markUnread], preset),
                 chordRow("Print / print conversation", [.print, .printConversation], preset),
+                chordRow("Save message", [.saveMessage], preset),
+                chordRow("Show headers / raw message", [.showHeaders, .showRawMessage], preset),
                 chordRow("Undo", [.undo], preset),
             ]),
             ShortcutGroup(title: "Write", rows: [
@@ -203,6 +205,8 @@ public enum ShortcutTable {
             ShortcutRow(
                 label: "Print / print conversation", keys: ["⌘P", "⌥⌘P"],
                 checks: [.menu(.print, "p"), .optionMenu(.printConversation, "p")]),
+            chordRow("Save message", [.saveMessage], .gmail),
+            chordRow("Show headers / raw message", [.showHeaders, .showRawMessage], .gmail),
             ShortcutRow(
                 label: "Undo", keys: ["z", "⌘Z"], checks: [.plain(characters: "z", command: .undo), .menu(.undo, "z")]),
         ]),

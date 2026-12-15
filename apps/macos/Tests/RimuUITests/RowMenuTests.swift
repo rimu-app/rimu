@@ -70,20 +70,20 @@ final class RowMenuTests: XCTestCase {
 
     // MARK: Items
 
-    /// One conversation: five groups, Print… last (the sender line, when there is one, comes after it:
+    /// One conversation: five groups, the last Print…, Save Message…, Show Headers and Show Raw Message (the sender line, when there is one, comes after it:
     /// `SpamTests`); the read and star items follow the row; Label… only for Gmail.
     func testConversationItems() {
         XCTAssertEqual(
             items(RowMenu.conversation(isRead: false, isStarred: false, usesLabels: true)),
             [
                 .reply, .replyAll, .forward, nil, .openInNewTab, .openInWindow, nil, .markRead, .star, nil, .archive, .trash,
-                .spam, .snooze, .move, .label, nil, .print,
+                .spam, .snooze, .move, .label, nil, .print, .saveMessage, .showHeaders, .showRawMessage,
             ])
         XCTAssertEqual(
             items(RowMenu.conversation(isRead: true, isStarred: true, usesLabels: false)),
             [
                 .reply, .replyAll, .forward, nil, .openInNewTab, .openInWindow, nil, .markUnread, .unstar, nil, .archive, .trash,
-                .spam, .snooze, .move, nil, .print,
+                .spam, .snooze, .move, nil, .print, .saveMessage, .showHeaders, .showRawMessage,
             ])
         XCTAssertEqual(disabled(RowMenu.conversation(isRead: true, isStarred: true, usesLabels: true)), [])
     }
@@ -115,7 +115,9 @@ final class RowMenuTests: XCTestCase {
             .snooze: ("Snooze", "B"), .unsnooze: ("Unsnooze", "B"),
             .spam: ("Move to Spam", "!"), .notSpam: ("Not Spam", "!"), .blockSender: ("Block Sender", nil),
             .unblockSender: ("Unblock Sender", nil),
-            .label: ("Label…", "L"), .cancelSend: ("Cancel send", nil), .print: ("Print…", "⌘ P"),
+            .label: ("Label…", "L"), .cancelSend: ("Cancel send", nil), .print: ("Print…", "⌘P"),
+            .saveMessage: ("Save Message…", "⇧⌘S"), .showHeaders: ("Show Headers", "⇧⌘H"),
+            .showRawMessage: ("Show Raw Message", "⌥⌘U"),
             .renameSavedSearch: ("Rename", nil), .removeSavedSearch: ("Remove", nil),
             .newLabelInside: ("New Label Inside…", nil), .newFolderInside: ("New Folder Inside…", nil),
             .newLabel: ("New Label…", nil), .newFolder: ("New Folder…", nil), .renameFolder: ("Rename", nil),
@@ -133,7 +135,7 @@ final class RowMenuTests: XCTestCase {
     func testSizeAndPlacement() {
         let entries: [RowMenuEntry] = RowMenu.conversation(isRead: false, isStarred: false, usesLabels: true)
         let size: CGSize = RowMenu.size(of: entries)
-        XCTAssertEqual(size, CGSize(width: 228, height: 14 * 28 + 4 * 9 + 10))
+        XCTAssertEqual(size, CGSize(width: 228, height: 17 * 28 + 4 * 9 + 10))
         let window: CGSize = CGSize(width: 1440, height: 900)
         XCTAssertEqual(RowMenu.origin(click: CGPoint(x: 400, y: 200), size: size, in: window), CGPoint(x: 400, y: 200))
         XCTAssertEqual(
@@ -185,7 +187,7 @@ final class RowMenuTests: XCTestCase {
         let (_, model) = await makeApp()
         await model.selectMailbox(20)
         model.openRowMenu(.conversation(6), at: .zero)
-        XCTAssertEqual(items(try XCTUnwrap(model.rowMenu).entries).suffix(5), [.label, nil, .print, nil, .blockSender])
+        XCTAssertEqual(items(try XCTUnwrap(model.rowMenu).entries).suffix(8), [.label, nil, .print, .saveMessage, .showHeaders, .showRawMessage, nil, .blockSender])
     }
 
     /// Inside a selection the menu is for the selection; outside it, for the

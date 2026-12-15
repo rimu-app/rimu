@@ -88,6 +88,9 @@ public final class AppLauncher {
             RimuAppDelegate.openSpotlightItem = { [weak model] identifier in
                 Task { await model?.openSpotlightItem(identifier) }
             }
+            RimuAppDelegate.openMessageFile = { [weak model] url in
+                Task { await model?.openMessageFile(url) }
+            }
             RimuAppDelegate.openMailtoLink = { [weak model] link in
                 model?.compose(mailto: link)
             }

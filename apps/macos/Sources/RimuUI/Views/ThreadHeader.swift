@@ -4,6 +4,10 @@ import SwiftUI
 /// The Figma "Thread header": the subject (Title, tracking -0.2), a meta line
 /// (account icon, account, mailbox and "N messages", then on Gmail a chip per
 /// other label: Figma "Reading view, labels" 332:41051) and the thread actions at right.
+///
+/// A message opened from a file (Figma "Message window, opened from a file"
+/// 545:67758) has the file's name in the meta line instead, with no account
+/// icon, and no thread actions: it has no mailbox copy to change.
 struct ThreadHeader: View {
     /// The main window model.
     let model: AppModel
@@ -27,7 +31,14 @@ struct ThreadHeader: View {
                     .foregroundStyle(Palette.textPrimary)
                     .lineLimit(3)
                     .textSelection(.enabled)
-                if let meta {
+                if let fileName = model.messageFileNames[row.id] {
+                    Text(AppModel.messageFileCaption(fileName: fileName))
+                        .font(Typography.caption)
+                        .tracking(Typography.captionTracking)
+                        .foregroundStyle(Palette.textTertiary)
+                        .lineLimit(2)
+                        .textSelection(.enabled)
+                } else if let meta {
                     HStack(spacing: 4) {
                         if let index = accountIndex {
                             AccountIconView(index: index)
@@ -44,11 +55,15 @@ struct ThreadHeader: View {
                 }
             }
             Spacer(minLength: 0)
-            MessageActionsBar(model: model, row: row)
+            if !model.isMessageFile(row) {
+                MessageActionsBar(model: model, row: row)
+            }
         }
         .padding(.bottom, 16)
         .task(id: LabelsKey(threadID: row.threadId, revision: model.labelRevision)) {
-            await model.loadLabels(for: row)
+            if !model.isMessageFile(row) {
+                await model.loadLabels(for: row)
+            }
         }
     }
 

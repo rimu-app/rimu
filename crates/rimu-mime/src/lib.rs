@@ -10,6 +10,7 @@ mod calendar;
 mod compose;
 mod display;
 mod header_fields;
+mod header_list;
 mod ids;
 mod list_unsubscribe;
 mod parse;
@@ -23,6 +24,7 @@ pub use compose::{
     OutgoingMessage,
 };
 pub use display::{attachment_data, display_body, inline_part, AttachmentData, DisplayBody, InlinePart};
+pub use header_list::{header_list, HeaderField};
 pub use ids::{normalize_message_id, synthetic_message_id};
 pub use list_unsubscribe::{
     list_unsubscribe, parse_list_unsubscribe, ListUnsubscribe, UnsubscribeMail, MAX_UNSUBSCRIBE_URIS,

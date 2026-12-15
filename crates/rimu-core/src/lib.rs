@@ -10,6 +10,7 @@ mod attachment_mention;
 mod blocked_senders;
 mod compose;
 mod error;
+mod file_messages;
 mod filters;
 mod invite;
 pub mod legacy;
@@ -44,11 +45,13 @@ pub use actions::DEFAULT_UNDO_WINDOW;
 pub use attachment_mention::attachment_mention;
 pub use compose::Draft;
 pub use error::{CoreError, Result};
+pub use file_messages::{file_thread_id, FileMessage, FILE_MESSAGE_BASE};
 pub use invite::{InviteAnswer, InviteCard, InviteReply, InviteState, InviteTime, StoredInviteAnswer};
 pub use mailbox_admin::{CreatePlan, DeletePlan, FolderRefusal, MailboxNameProblem, RenamePlan};
 pub use outbox::OutgoingView;
 pub use quoted::QuotedDocument;
 pub use read::{DarkModeBody, MessageDetails, MessageText, RemoteState, RenderedMessage, SenderTrust};
+pub use rimu_mime::HeaderField;
 pub use rimu_mime::OutgoingAttachment;
 pub use rimu_mime::{AttachmentData, InlinePart};
 /// How much of the sender's design a rendered message keeps.
@@ -158,6 +161,8 @@ pub struct Core {
     /// was busy; skipped until it is free. Kept in memory only: after a
     /// restart they are simply waiting again.
     deferred_index: Mutex<HashSet<DocId>>,
+    /// Messages opened from files, held in memory only.
+    files: file_messages::FileMessages,
 }
 
 /// The semantic half of search.
@@ -214,7 +219,14 @@ impl Core {
             store.reset_indexed()?;
         }
         let trackers = trackers::load_tracker_list(&store)?;
-        let core = Self { store, index, semantic: None, trackers, deferred_index: Mutex::new(HashSet::new()) };
+        let core = Self {
+            store,
+            index,
+            semantic: None,
+            trackers,
+            deferred_index: Mutex::new(HashSet::new()),
+            files: file_messages::FileMessages::default(),
+        };
         core.build_address_book_if_missing()?;
         Ok(core)
     }

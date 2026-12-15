@@ -43,6 +43,12 @@ public enum RowMenuItem: CaseIterable, Equatable, Hashable, Sendable {
     case cancelSend
     /// Print the row's message.
     case print
+    /// Save the row's message as an .eml file.
+    case saveMessage
+    /// Show the headers of the row's message.
+    case showHeaders
+    /// Show the row's message as it was delivered.
+    case showRawMessage
     /// Edit a saved search's name in the sidebar.
     case renameSavedSearch
     /// Remove a saved search from the sidebar.
@@ -88,6 +94,9 @@ public enum RowMenuItem: CaseIterable, Equatable, Hashable, Sendable {
         case .label: return "Label…"
         case .cancelSend: return "Cancel send"
         case .print: return MailCommand.print.title
+        case .saveMessage: return MailCommand.saveMessage.title
+        case .showHeaders: return MailCommand.showHeaders.title
+        case .showRawMessage: return MailCommand.showRawMessage.title
         case .renameSavedSearch: return "Rename"
         case .removeSavedSearch: return "Remove"
         case .newLabelInside: return "New Label Inside…"
@@ -131,7 +140,7 @@ public enum RowMenuItem: CaseIterable, Equatable, Hashable, Sendable {
         case .snooze, .unsnooze: label = MailCommand.snooze.shortcutLabel(in: preset)
         case .move: label = MailCommand.move.shortcutLabel(in: preset)
         case .label: label = MailCommand.label.shortcutLabel(in: preset)
-        case .print: return key
+        case .print, .saveMessage, .showHeaders, .showRawMessage: return key
         case .cancelSend, .renameSavedSearch, .removeSavedSearch, .blockSender, .unblockSender, .newLabelInside,
             .newFolderInside, .newLabel, .newFolder, .renameFolder, .deleteFolder:
             return nil
@@ -155,7 +164,10 @@ public enum RowMenuItem: CaseIterable, Equatable, Hashable, Sendable {
         case .snooze, .unsnooze: return "B"
         case .move: return "V"
         case .label: return "L"
-        case .print: return "⌘ P"
+        case .print: return "⌘P"
+        case .saveMessage: return "⇧⌘S"
+        case .showHeaders: return "⇧⌘H"
+        case .showRawMessage: return "⌥⌘U"
         case .openInWindow, .cancelSend, .renameSavedSearch, .removeSavedSearch, .blockSender, .unblockSender,
             .newLabelInside, .newFolderInside, .newLabel, .newFolder, .renameFolder, .deleteFolder:
             return nil
@@ -235,8 +247,10 @@ public enum RowMenu {
     /// The least distance kept from the window's edges.
     public static let margin: CGFloat = 8
 
-    /// The lines for one conversation: write, open, state, file, print,
-    /// and its sender (Figma "30 · Spam and blocked senders" 481:56675, 481:56771).
+    /// The lines for one conversation: write, open, state, file, the group
+    /// of Print…, Save Message…, Show Headers and Show Raw Message (Figma
+    /// "37 · Save message and show original" 545:67509), and its sender
+    /// (Figma "30 · Spam and blocked senders" 481:56675, 481:56771).
     ///
     /// - Parameters:
     ///   - isRead: Whether the row is read ("Mark as Unread"), else "Mark as Read".
@@ -268,7 +282,7 @@ public enum RowMenu {
             [on(.openInNewTab), on(.openInWindow)],
             [on(isRead ? .markUnread : .markRead), on(isStarred ? .unstar : .star)],
             file,
-            [on(.print)],
+            [on(.print), on(.saveMessage), on(.showHeaders), on(.showRawMessage)],
         ]
         if let sender {
             switch sender {

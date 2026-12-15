@@ -16,6 +16,8 @@ final class FakeMailService: MailService, @unchecked Sendable {
     let savedSearchStore: FakeSavedSearchStore = FakeSavedSearchStore()
     /// The missing attachment check (see `FakeMailService+AttachmentMention.swift`).
     let attachmentMentions: FakeAttachmentMentionStore = FakeAttachmentMentionStore()
+    /// Raw messages, header lists and opened files (see `FakeMailService+MessageSource.swift`).
+    let messageSource: FakeMessageSourceStore = FakeMessageSourceStore()
 
     /// The accounts.
     private var accountList: [AccountInfo] = []
@@ -3397,6 +3399,21 @@ final class FakeMailService: MailService, @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         return try body()
+    }
+
+    /// Add a message that is in no mailbox, as one opened from a file is.
+    ///
+    /// - Parameter row: The message's row.
+    func addLooseMessage(_ row: MessageRow) {
+        locked { messagesByID[row.id] = row }
+    }
+
+    /// Whether the fake knows a message, in a mailbox or not.
+    ///
+    /// - Parameter id: The message id.
+    /// - Returns: `true` when it does.
+    func knowsMessage(_ id: UInt64) -> Bool {
+        locked { messagesByID[id] != nil }
     }
 
     /// Record a call, then run it under the lock.

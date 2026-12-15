@@ -13,6 +13,7 @@ use rimu_search::Highlighter;
 use rimu_store::{MailboxId, MailboxRole};
 
 use crate::error::{CoreError, Result};
+use crate::file_messages::is_file_id;
 use crate::sender_trust::sender_verified;
 use crate::Core;
 
@@ -222,10 +223,10 @@ impl Core {
     /// Input: the message id. The attachments are the regular ones, minus
     /// the calendar files an invitation card stands in for (see
     /// [`Core::invite_card`]); [`Core::attachment`] counts them the same
-    /// way. Returns the details, or [`CoreError::NotAMessage`] if the stored
-    /// bytes do not parse.
+    /// way. A message opened from a file has no mailbox. Returns the
+    /// details, or [`CoreError::NotAMessage`] if the bytes do not parse.
     pub fn message_details(&self, doc_id: DocId) -> Result<MessageDetails> {
-        let raw = self.store().raw_message(doc_id)?;
+        let raw = self.raw_message(doc_id)?;
         let parsed = parse_message(&raw, &no_extract).ok_or(CoreError::NotAMessage)?;
         let hidden = self.hidden_calendar_attachments(doc_id, &raw)?;
         Ok(MessageDetails {
@@ -243,7 +244,7 @@ impl Core {
                 .filter(|(index, _)| !hidden.contains(index))
                 .map(|(_, attachment)| attachment)
                 .collect(),
-            mailbox: self.default_mailbox(doc_id)?,
+            mailbox: if is_file_id(doc_id) { None } else { self.default_mailbox(doc_id)? },
         })
     }
 
@@ -257,7 +258,10 @@ impl Core {
     /// mail) or a single `From` whose domain passed DMARC by the account
     /// provider's own `Authentication-Results` (see `sender_trust.rs`)
     /// gives [`SenderTrust::Verified`]; anything else
-    /// [`SenderTrust::NotVerified`]. Returns the sender, the trust and
+    /// [`SenderTrust::NotVerified`]. A message opened from a file has no
+    /// account or mailbox to vouch for it: with a usable address it is
+    /// [`SenderTrust::NotVerified`], whatever rule its sender has, and the
+    /// store is not asked about it. Returns the sender, the trust and
     /// whether remote content always loads.
     pub(crate) fn sender_rule(&self, doc_id: DocId, raw: &[u8]) -> Result<SenderRule> {
         let from = parse_message(raw, &no_extract).map(|parsed| parsed.from).unwrap_or_default();
@@ -269,6 +273,10 @@ impl Core {
         let Some(email) = sender.as_deref() else {
             return Ok(SenderRule { sender: None, trust: SenderTrust::NoSender, always: false });
         };
+        if is_file_id(doc_id) {
+            // Nobody vouches for a file: it has no account and no mailbox.
+            return Ok(SenderRule { sender, trust: SenderTrust::NotVerified, always: false });
+        }
         let copies: Vec<CopyKind> =
             self.store().mailboxes_of(doc_id)?.into_iter().map(|(_, role)| copy_kind(role)).collect();
         let trust = if copies.contains(&CopyKind::Junk) {
@@ -383,7 +391,7 @@ impl Core {
     /// (HTML mail as extracted text), or [`CoreError::NotAMessage`] when
     /// the stored bytes are not a message.
     pub fn message_text(&self, doc_id: DocId) -> Result<MessageText> {
-        let raw = self.store().raw_message(doc_id)?;
+        let raw = self.raw_message(doc_id)?;
         let parsed = parse_message(&raw, &no_extract).ok_or(CoreError::NotAMessage)?;
         Ok(MessageText { subject: parsed.subject, body: parsed.body_text })
     }
@@ -402,7 +410,7 @@ impl Core {
         let highlighter = Highlighter::from_term_list(terms);
         let find = |text: &str| highlighter.ranges(text);
         let matches: Option<&MatchFinder<'_>> = if highlighter.is_empty() { None } else { Some(&find) };
-        let raw = self.store().raw_message(doc_id)?;
+        let raw = self.raw_message(doc_id)?;
         let is_forward = parse_message(&raw, &no_extract).is_some_and(|parsed| is_forward_subject(&parsed.subject));
         let quotes = Quotes::Fold { is_forward };
         match display_body(&raw).ok_or(CoreError::NotAMessage)? {
@@ -486,7 +494,7 @@ impl Core {
     /// to the part it names. Returns the file, or `None` when the message
     /// has no attachment at that position.
     pub fn attachment(&self, doc_id: DocId, index: usize) -> Result<Option<AttachmentData>> {
-        let raw = self.store().raw_message(doc_id)?;
+        let raw = self.raw_message(doc_id)?;
         let hidden = self.hidden_calendar_attachments(doc_id, &raw)?;
         let mut position = index;
         for skipped in hidden {
@@ -502,7 +510,7 @@ impl Core {
     /// Inputs: the message and the content id from the URL. Returns the
     /// part's type and bytes, or `None` when the message has no such part.
     pub fn inline_image(&self, doc_id: DocId, content_id: &str) -> Result<Option<InlinePart>> {
-        let raw = self.store().raw_message(doc_id)?;
+        let raw = self.raw_message(doc_id)?;
         Ok(inline_part(&raw, content_id))
     }
 }

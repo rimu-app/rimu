@@ -23,6 +23,8 @@ public struct AppEnvironment {
     public let power: PowerConditions
     /// Prints messages (nothing, unless the app passes its printer).
     public let printer: MailPrinting
+    /// Asks where to save a message (nowhere, unless the app passes the system's save panel).
+    public let savePanel: MessageSavePanel
 
     /// The clock (new-mail notifications skip mail older than a day).
     public let now: @MainActor () -> Date
@@ -41,6 +43,7 @@ public struct AppEnvironment {
     ///   - systemSearch: The system's search index, or `nil` for none.
     ///   - power: Whether heavy background work should wait (never, unless given).
     ///   - printer: Prints messages (nothing, unless given).
+    ///   - savePanel: Asks where to save a message (nowhere, unless given).
     ///   - now: The clock.
     ///   - userFullName: The full name of the Mac's user (none, unless given).
     public init(
@@ -53,6 +56,7 @@ public struct AppEnvironment {
         systemSearch: SystemSearchIndex? = nil,
         power: PowerConditions = NoPowerHold(),
         printer: MailPrinting = NoPrinter(),
+        savePanel: MessageSavePanel = NoSavePanel(),
         now: @escaping @MainActor () -> Date = { Date() },
         userFullName: @escaping @MainActor () -> String = { "" }
     ) {
@@ -62,6 +66,7 @@ public struct AppEnvironment {
         self.systemSearch = systemSearch
         self.power = power
         self.printer = printer
+        self.savePanel = savePanel
         self.preferences = preferences
         self.dock = dock
         self.notifications = notifications
@@ -83,7 +88,7 @@ public struct AppEnvironment {
     /// The app's: `UserDefaults`, the dock tile, system notifications when
     /// the process has a bundle (else none), `NSApp` activation, Spotlight
     /// for the packaged app on its own data directory, the Mac's power state,
-    /// the system's print dialog (a PDF file in a snapshot run that prints),
+    /// the system's print dialog (a PDF file in a snapshot run that prints), the system's save panel,
     /// the full name of the Mac's user.
     public static func live() -> AppEnvironment {
         AppEnvironment(
@@ -96,6 +101,7 @@ public struct AppEnvironment {
             systemSearch: SpotlightIndex.makeIfWanted(),
             power: SystemPowerConditions(),
             printer: WebMessagePrinter(destination: DevSnapshot.printDestination() ?? .dialog),
+            savePanel: SystemSavePanel(),
             userFullName: { NSFullUserName() }
         )
     }

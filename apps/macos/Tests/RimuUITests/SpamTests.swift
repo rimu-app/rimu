@@ -179,16 +179,21 @@ final class SpamTests: XCTestCase {
             items(outside),
             [
                 .reply, .replyAll, .forward, nil, .openInNewTab, .openInWindow, nil, .markUnread, .star, nil, .archive, .trash,
-                .spam, .snooze, .move, nil, .print, nil, .blockSender,
+                .spam, .snooze, .move, nil, .print, .saveMessage, .showHeaders, .showRawMessage, nil, .blockSender,
             ])
         XCTAssertEqual(disabled(outside), [])
 
         let inside: [RowMenuEntry] = RowMenu.conversation(
             isRead: true, isStarred: false, usesLabels: true, spam: .notSpam, spamEnabled: true, sender: .unblock)
-        XCTAssertEqual(Array(items(inside)[10...]), [.archive, .trash, .notSpam, .snooze, .move, .label, nil, .print, nil, .unblockSender])
+        XCTAssertEqual(
+            Array(items(inside)[10...]),
+            [
+                .archive, .trash, .notSpam, .snooze, .move, .label, nil, .print, .saveMessage, .showHeaders, .showRawMessage, nil,
+                .unblockSender,
+            ])
 
         let own: [RowMenuEntry] = RowMenu.conversation(isRead: true, isStarred: false, usesLabels: false, sender: nil)
-        XCTAssertEqual(items(own).last, .print, "no sender line for the user's own mail")
+        XCTAssertEqual(items(own).last, .showRawMessage, "no sender line for the user's own mail")
 
         let noFolder: [RowMenuEntry] = RowMenu.conversation(
             isRead: true, isStarred: false, usesLabels: false, spam: .moveToSpam, spamEnabled: false, sender: .block)

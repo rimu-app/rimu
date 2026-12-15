@@ -78,6 +78,14 @@ public final class AppModel {
     public let appearance: AppearanceSettings
     /// The messages shown as their original instead of darkened (this run only).
     public let originals: OriginalChoices = OriginalChoices()
+    /// The open message source windows (Show Headers, Show Raw Message).
+    public let sources: MessageSourceCenter = MessageSourceCenter()
+    /// The messages opened from a file this run, by message id: the file's
+    /// name, for the line under the subject (see `AppModel+MessageFiles`).
+    public internal(set) var messageFileNames: [UInt64: String] = [:]
+    /// The message each opened file was read into, by the file's path, so
+    /// opening a file again shows its window.
+    @ObservationIgnored var messageFileIDs: [String: UInt64] = [:]
     /// The messages shown simplified or as sent by their own button, over
     /// the Reading preference "Simplify emails" (this run only).
     public let simplified: SimplifiedChoices
@@ -582,6 +590,15 @@ public final class AppModel {
     ///
     /// - Parameter command: The command.
     public func perform(_ command: MailCommand) async {
+        if sources.focused != nil, Self.actsOnSourceWindow(command) {
+            // A source window has the keyboard: the three commands are about its message.
+            await performInSourceWindow(command)
+            return
+        }
+        if let reason = messageFileUnavailableReason(command) {
+            notice = reason
+            return
+        }
         if messageWindows.focused != nil, !Self.runsInMessageWindow(command) {
             // A message window has the keyboard: the main window's list, search and overlays stay put.
             return
@@ -711,6 +728,12 @@ public final class AppModel {
             await printOpen(.conversation)
         case .saveSearch:
             beginSavingSearch()
+        case .saveMessage:
+            await saveMessageOpen()
+        case .showHeaders:
+            await showSourceOpen(.headers)
+        case .showRawMessage:
+            await showSourceOpen(.raw)
         }
     }
 
@@ -726,7 +749,7 @@ public final class AppModel {
             .nextInThread, .previousInThread, .lastInThread, .firstInThread, .openCommandPalette, .addAccount,
             .openInNewTab, .openInNewWindow, .closeTab, .openConversation, .goToInbox, .showActivity, .toggleSelection,
             .extendSelectionDown, .extendSelectionUp, .selectAll, .move, .label, .print, .printConversation,
-            .saveSearch, .snooze:
+            .saveSearch, .snooze, .saveMessage, .showHeaders, .showRawMessage:
             return false
         }
     }
@@ -744,6 +767,12 @@ public final class AppModel {
     /// - Parameter command: The command.
     /// - Returns: The reason, or `nil` when it can run.
     public func unavailableReason(_ command: MailCommand) -> String? {
+        if sources.focused != nil, Self.actsOnSourceWindow(command) {
+            return nil
+        }
+        if let reason = messageFileUnavailableReason(command) {
+            return reason
+        }
         if messageWindows.focused != nil, !Self.runsInMessageWindow(command) {
             return Self.notInMessageWindow
         }
@@ -810,6 +839,8 @@ public final class AppModel {
             return usesLabels(row) ? nil : "Gmail only"
         case .print, .printConversation:
             return printUnavailableReason
+        case .saveMessage, .showHeaders, .showRawMessage:
+            return sourceUnavailableReason
         case .saveSearch:
             if tabs.active != nil {
                 return Self.notInMailTab

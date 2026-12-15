@@ -87,6 +87,12 @@ public enum MailCommand: CaseIterable, Equatable, Sendable {
     case openInNewWindow
     /// Save the search on screen under a name, in the sidebar (`Cmd+S`).
     case saveSearch
+    /// Save one message as an .eml file: the one a reply would answer (`Shift+Cmd+S`).
+    case saveMessage
+    /// Show that message's headers in a window of its own (`Shift+Cmd+H`).
+    case showHeaders
+    /// Show that message as it was delivered in a window of its own (`Option+Cmd+U`).
+    case showRawMessage
 
     /// The shortcut as shown to the user with the Gmail keys (see `shortcutLabel(in:)`).
     public var shortcutLabel: String {
@@ -128,6 +134,9 @@ public enum MailCommand: CaseIterable, Equatable, Sendable {
         case .print: return "⌘P"
         case .printConversation: return "⌥⌘P"
         case .saveSearch: return "⌘S"
+        case .saveMessage: return "⇧⌘S"
+        case .showHeaders: return "⇧⌘H"
+        case .showRawMessage: return "⌥⌘U"
         case .toggleRead, .openInNewWindow: return ""
         }
     }
@@ -166,7 +175,7 @@ public enum MailCommand: CaseIterable, Equatable, Sendable {
             .sync, .compose, .reply, .replyAll, .forward, .nextInThread, .previousInThread, .lastInThread, .firstInThread,
             .openCommandPalette, .addAccount, .openInNewTab, .openConversation, .goToInbox, .showActivity,
             .toggleSelection, .extendSelectionDown, .extendSelectionUp, .move, .label, .print, .printConversation,
-            .toggleRead, .openInNewWindow, .saveSearch:
+            .toggleRead, .openInNewWindow, .saveSearch, .saveMessage, .showHeaders, .showRawMessage:
             return ""
         }
     }

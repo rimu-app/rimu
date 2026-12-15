@@ -1963,6 +1963,46 @@ and acting works it out again rather than taking anything from the app.
   occurrence of a repeating event other than the one the invitation is
   for.
 
+## Message source and message files
+
+- Save Message…, Show Headers and Show Raw Message read a message through
+  two core calls: `Core::raw_message` (the bytes as stored) and
+  `Core::message_headers`, which is `rimu_mime::header_list` over those
+  bytes: every field of the header block in file order, duplicates kept,
+  each value unfolded and its encoded words decoded, the name as written.
+  The app saves the bytes unchanged and shows at most the first megabyte
+  of them as text (`RawMessageText`); the rest stays in the core.
+- A message opened from an .eml file is not stored. `Core::open_message_file`
+  keeps the bytes in memory (`rimu-core/src/file_messages.rs`) under an id
+  from `FILE_MESSAGE_BASE` (2^62) up, which no store id reaches, and every
+  reading path loads its bytes through `Core::raw_message`, so details,
+  rendering, attachments, inline images, reply and forward drafts and the
+  two source calls take a file's id as they take a stored one. Bytes count
+  as a message when they parse and the header block has at least one of
+  From, To, Subject, Date, Message-ID or Received; anything else is
+  `NotAMessage`. Its row has no mailbox, a negative thread id of its own,
+  and counts as read.
+- What needs a mailbox or an account treats a file message as mail nobody
+  vouches for: remote content is blocked as for a sender that cannot be
+  checked, there is no invitation card and no unsubscribe offer, and a
+  reply or forward is written from the first account one of whose
+  addresses the message was sent to, else from the first account. A saved
+  draft cannot name a file message in the store, so that link is kept in
+  memory while the app runs; without it the reply goes out with no
+  threading headers.
+- The app never closes a file message (`close_message_file` exists for a
+  later use): the bytes stay until quit, so a reply written after the
+  window closed still finds them.
+- Across the bridge (`rimu-ffi/src/message_source.rs`): `raw_message`,
+  `message_headers` (records `HeaderLine`), `open_message_file(bytes)`,
+  `close_message_file`, `is_message_file`.
+- In the app the three commands are `MailCommand` cases like Print…, so
+  the File menu, the row menu, the palette and the shortcuts table take
+  them from one place; `MessageSourceCenter` keeps one source window per
+  message, and while one has the keyboard the commands are about its
+  message. The source text is an `NSTextView`, for selection and the
+  system find bar.
+
 ## Bridge
 
 - One UniFFI object, `Rimu`, wraps the core (`crates/rimu-ffi`). Every

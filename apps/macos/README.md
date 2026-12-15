@@ -1722,7 +1722,8 @@ single-key shortcuts as keycaps and follows the theme.
   conversation: Reply, Reply All, Forward | Open in New Tab, Open in New
   Window | Mark as Read or Mark as Unread, Star or Unstar | Archive, Move to
   Trash, Move to Spam (Not Spam in a Spam folder), Move…, and Label… on
-  Gmail accounts | Print… | Block Sender, or Unblock Sender for a sender
+  Gmail accounts | Print…, Save Message…, Show Headers, Show Raw Message |
+  Block Sender, or Unblock Sender for a sender
   already blocked (no such line when the row's sender is unknown or one of
   the user's own addresses).
 - Several selected, when the click is inside the selection: Mark as Read or
@@ -1800,6 +1801,69 @@ with no dialog; `dialog` opens the dialog and saves its picture.
 
 Settings › Shortcuts lists both keys as "Print / print conversation" in the
 Act group, before Undo.
+
+### Saving a message and showing its source
+
+Figma "37 · Save message and show original". Three commands take the
+message Print… takes (the one a reply would answer; from the right-click
+menu the clicked row's message, on a child row that message): **Save
+Message…** (`Shift+Cmd+S`), **Show Headers** (`Shift+Cmd+H`) and **Show Raw
+Message** (`Option+Cmd+U`), the same keys in every preset. They are in the
+File menu under Print Conversation…, in the right-click menu after Print…,
+in the command palette, and in Settings › Shortcuts as "Save message" and
+"Show headers / raw message". With nothing open or several conversations
+selected they are unavailable, for Print's reasons. Drafts and Outbox
+entries are not covered.
+
+- **Save Message…** asks where (`MessageSavePanel`, an `NSSavePanel` in the
+  app and part of `AppEnvironment`, so tests answer for it) and writes the
+  message exactly as it was delivered. The offered name is the subject with
+  the characters a file name cannot hold replaced, plus ".eml";
+  "Untitled.eml" without a subject (`MessageSourceText.fileName`). The file
+  is written and marked as downloaded beside the destination and then moved
+  over it, as a saved attachment is. A failure shows "Could not save the
+  message: …".
+- **Show Headers** and **Show Raw Message** open the message's source
+  window (`MessageSourceWindow`, `MessageSourceModel`, `MessageSourceCenter`;
+  one window per message, which the other command switches and brings
+  forward). Its bar has the switch "Headers | Raw Message", a caption ("12
+  headers, in the order they arrived", or "The message as it was delivered ·
+  186 KB"), **Copy** (the showing view as text; Headers as "Name: value"
+  lines) and **Save…** (Save Message…). Headers shows one row per header,
+  in the order of the message, unfolded and with encoded words decoded; Raw
+  Message shows the bytes as text, invalid UTF-8 replaced, with header names
+  and MIME boundary lines in text/secondary. A raw message over 1 MB shows
+  its first megabyte under "Showing the first 1 MB of 14 MB. Save the
+  message to see all of it."
+- Both views are one `NSTextView` (`SourceTextView`): the text can be
+  selected and `Cmd+F` opens the system find bar over it (`Cmd+G` and
+  `Shift+Cmd+G` go on). The lines between header rows are drawn by the text
+  view under each paragraph.
+- While a source window has the keyboard the three commands are about its
+  message: the two views switch in place and Save Message… saves it.
+
+`RIMU_SNAPSHOT_SOURCE=headers` (or `raw`) opens the source window of the
+open message in a snapshot run.
+
+### Message files
+
+The packaged app declares .eml files as a document it can view
+(`CFBundleDocumentTypes` in `Packaging/Info.plist`, rank Alternate, so it
+is offered under "Open With" and does not take the files from the Mac's
+mail app). A file opens in a message window read from the file alone
+(`AppModel+MessageFiles`): nothing is added to the mail store or to an
+account, and the file's bytes are kept in memory until the app quits.
+Under the subject the window reads 'Opened from the file “<name>” · Not in
+a mailbox' in place of the account and mailbox, and has no actions bar.
+Remote content is blocked as for a sender that cannot be checked.
+Attachments, Reply, Reply All, Forward, Print…, Save Message…, Show
+Headers and Show Raw Message work; Archive, Trash, Spam, Snooze, Star, the
+read state, Move… and Label… are unavailable there. A file that is not a
+message (or is over 200 MB) opens nothing and shows "Could not open the
+file: it is not an email message." The same file again brings its window
+forward. Files handed over before the core is open are kept until it is
+(`RimuAppDelegate`, which takes the "open documents" Apple event).
+`RIMU_SNAPSHOT_MESSAGE_FILE=<path>` opens a file in a snapshot run.
 
 ### Reading
 
@@ -2469,6 +2533,8 @@ What VoiceOver and the keyboard get, none of it drawn:
 | `Cmd+.` / `Cmd+P` | Zen mode / preview (in compose) |
 | `z` / `Cmd+Z` | Undo the last action; press again to step further back (the last 20 actions of this run) |
 | `Cmd+P` / `Option+Cmd+P` | Print the message a reply would answer / the whole conversation (not in compose, where `Cmd+P` is the preview) |
+| `Shift+Cmd+S` | Save the message a reply would answer as an .eml file |
+| `Shift+Cmd+H` / `Option+Cmd+U` | Show that message's headers / its raw text in its source window |
 | `Cmd+S` | Save the search on screen: name it in the sidebar's Saved searches |
 | `Cmd+R` | Receive mail: reconnect at once and sync every account |
 | `Cmd+K` | Command palette |

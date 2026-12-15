@@ -8,7 +8,7 @@
 
 /// The largest header block searched, in bytes. Real header blocks are a few
 /// kilobytes; this only bounds the work on a hostile message.
-const MAX_HEADER_BYTES: usize = 1 << 20;
+pub(crate) const MAX_HEADER_BYTES: usize = 1 << 20;
 
 /// The values of every field with a name, top first.
 ///

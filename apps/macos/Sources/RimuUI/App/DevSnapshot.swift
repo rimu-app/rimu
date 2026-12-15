@@ -157,6 +157,9 @@ import WebKit
 /// of the shown search results as found by meaning alone and shows those
 /// corrected words, in memory, after the keys (see `SearchSnapshotSample`);
 /// `RIMU_SNAPSHOT_SEARCH_SORT=newest` first shows the results newest first.
+/// `RIMU_SNAPSHOT_MESSAGE_FILE=<path>` opens an .eml file in a message
+/// window and `RIMU_SNAPSHOT_SOURCE=headers` (or `raw`) the source window
+/// of that message, else of the open one (see `SourceSnapshotSample`).
 /// `RIMU_SNAPSHOT_DOUBLE_CLICK=1` double-clicks the first list row after
 /// the keys, which opens its conversation in a message window (see
 /// `MessageWindowSnapshotSample`).
@@ -412,6 +415,9 @@ public enum DevSnapshot {
                 await model?.perform(.showActivity)
             }
             MessageWindowSnapshotSample.apply(environment: environment, to: topLevelWindows.first)
+            if let model {
+                await SourceSnapshotSample.apply(environment: environment, to: model)
+            }
             if let model {
                 await FolderSnapshotSample.apply(environment: environment, to: model)
             }

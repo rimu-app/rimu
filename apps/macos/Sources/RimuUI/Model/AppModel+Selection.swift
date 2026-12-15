@@ -341,8 +341,8 @@ extension AppModel {
             .goToInbox, .showActivity, .toggleSelection, .extendSelectionDown, .extendSelectionUp, .selectAll,
             .saveSearch:
             return false
-        case .print, .printConversation:
-            // Several selected conversations are not printed: the command does nothing.
+        case .print, .printConversation, .saveMessage, .showHeaders, .showRawMessage:
+            // Several selected conversations are not printed, saved or shown as source: the command does nothing.
             break
         }
         return true

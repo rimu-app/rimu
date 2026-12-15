@@ -19,7 +19,7 @@ struct RimuApp: App {
     }
 
     /// The main window and its menu commands, then the onboarding, settings,
-    /// activity, compose and message windows.
+    /// activity, compose, message and message source windows.
     var body: some Scene {
         Window("Rimu", id: "main") {
             RootView(launcher: launcher)
@@ -54,5 +54,10 @@ struct RimuApp: App {
         }
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 904, height: 860)
+        WindowGroup("Message Source", id: MessageSourceRoot.sceneID, for: UUID.self) { $id in
+            MessageSourceRoot(launcher: launcher, id: id)
+        }
+        .windowStyle(.hiddenTitleBar)
+        .defaultSize(width: 904, height: 760)
     }
 }

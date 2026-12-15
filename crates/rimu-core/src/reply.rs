@@ -23,12 +23,15 @@ impl Core {
     /// addresses (the account's address and its aliases). It is sent from
     /// the address the original was sent to when that is one of them,
     /// otherwise from the account's default. The subject gets one `Re: ` prefix, and the body starts with
-    /// two empty lines followed by the original quoted in Markdown. Returns
-    /// the draft, ready to edit and pass to [`Core::send`].
+    /// two empty lines followed by the original quoted in Markdown. A
+    /// message opened from a file is answered from the first account it was
+    /// sent to, else the first account. Returns the draft, ready to edit
+    /// and pass to [`Core::send`], or a not-found error when there is no
+    /// account.
     pub fn reply_draft(&self, doc_id: DocId, reply_all: bool) -> Result<Draft> {
-        let account_id = self.store().message_account(doc_id)?;
-        let mine = self.own_addresses(account_id)?;
         let details = self.message_details(doc_id)?;
+        let account_id = self.answering_account(doc_id, details.to.iter().chain(&details.cc))?;
+        let mine = self.own_addresses(account_id)?;
         let is_me = |address: &Address| {
             address.email.as_deref().is_some_and(|email| mine.contains(&email.trim().to_lowercase()))
         };
@@ -70,8 +73,11 @@ impl Core {
     /// it answers when that one is stored. The local draft takes the server
     /// copy's place: lists show it instead, and saving it replaces the copy
     /// on the server. Returns the draft's id, or `None` when the message is
-    /// not in a Drafts mailbox.
+    /// not in a Drafts mailbox (a message opened from a file never is).
     pub fn edit_draft_message(&self, doc_id: DocId) -> Result<Option<rimu_store::DraftId>> {
+        if crate::file_messages::is_file_id(doc_id) {
+            return Ok(None);
+        }
         if let Some(existing) = self.store().draft_of_message(doc_id)? {
             return Ok(Some(existing));
         }
@@ -140,12 +146,14 @@ impl Core {
     /// safe to send (known trackers and tracking pixels removed, inline
     /// images still `cid:`), or its plain text. The original's regular
     /// attachments are attached again, and so is every inline image its HTML
-    /// refers to. A forward starts its own conversation. Returns the draft,
-    /// ready to edit and pass to [`Core::send`].
+    /// refers to. A forward starts its own conversation. A message opened
+    /// from a file is forwarded from the account chosen as for
+    /// [`Core::reply_draft`]. Returns the draft, ready to edit and pass to
+    /// [`Core::send`].
     pub fn forward_draft(&self, doc_id: DocId) -> Result<Draft> {
-        let account_id = self.store().message_account(doc_id)?;
-        let raw = self.store().raw_message(doc_id)?;
+        let raw = self.raw_message(doc_id)?;
         let parsed = parse_message(&raw, &no_extract).ok_or(CoreError::NotAMessage)?;
+        let account_id = self.answering_account(doc_id, parsed.to.iter().chain(&parsed.cc))?;
         let regular = parsed.attachments.iter().filter(|attachment| !attachment.inline).count();
         let mut attachments: Vec<OutgoingAttachment> = (0..regular)
             .filter_map(|index| attachment_data(&raw, index))

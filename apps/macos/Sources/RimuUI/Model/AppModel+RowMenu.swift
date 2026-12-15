@@ -224,6 +224,12 @@ extension AppModel {
             }
         case .print:
             await printRow(of: target)
+        case .saveMessage:
+            await saveMessageRow(of: target)
+        case .showHeaders:
+            await showSourceRow(of: target, view: .headers)
+        case .showRawMessage:
+            await showSourceRow(of: target, view: .raw)
         case .renameSavedSearch:
             if let id = savedSearchMenuTarget(target) {
                 renameSavedSearch(id)

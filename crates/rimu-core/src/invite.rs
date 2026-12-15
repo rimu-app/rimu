@@ -21,6 +21,7 @@ pub use rimu_store::{InviteAnswer, StoredInviteAnswer};
 
 use crate::compose::Draft;
 use crate::error::{CoreError, Result};
+use crate::file_messages::is_file_id;
 use crate::read::{copy_kind, CopyKind};
 use crate::sender_trust::sender_verified;
 use crate::Core;
@@ -224,8 +225,8 @@ impl Core {
     /// stored file. Returns `None` (the app shows the plain attachment)
     /// when there is no readable invitation, when it is an answer, a
     /// counter-proposal or another method, when the message has a copy in
-    /// Sent or Drafts, or when it comes from one of the user's addresses.
-    /// Otherwise the card, whose state is, in order: cancelled
+    /// Sent or Drafts, when it comes from one of the user's addresses, or
+    /// when it was opened from a file. Otherwise the card, whose state is, in order: cancelled
     /// (`METHOD:CANCEL` or `STATUS:CANCELLED`); read-only for a published
     /// event, when the user is not a guest (matched against the holding
     /// account's address and aliases, ignoring case), the organizer has no
@@ -338,8 +339,13 @@ impl Core {
     /// Work out a stored invitation's card and what answering needs.
     ///
     /// Input: the message. Returns `None` in the cases
-    /// [`Core::invite_card`] lists, the assessment otherwise.
+    /// [`Core::invite_card`] lists and for a message opened from a file
+    /// (it belongs to no account, so nothing can answer it), the
+    /// assessment otherwise.
     fn assess_invite(&self, doc_id: DocId) -> Result<Option<Assessed>> {
+        if is_file_id(doc_id) {
+            return Ok(None);
+        }
         let raw = self.store().raw_message(doc_id)?;
         let Some((ics, invite)) = card_invitation(&raw) else {
             return Ok(None);

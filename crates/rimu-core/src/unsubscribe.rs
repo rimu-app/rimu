@@ -21,6 +21,7 @@ use rimu_store::OutboxId;
 use crate::actions::unix_now;
 use crate::compose::Draft;
 use crate::error::{CoreError, Result};
+use crate::file_messages::is_file_id;
 use crate::read::{copy_kind, CopyKind};
 use crate::reply::addressed_to;
 use crate::sender_trust::sender_verified;
@@ -102,9 +103,13 @@ impl Core {
     /// Drafts; a sender the account's provider vouches for by its
     /// `Authentication-Results` (the check that guards remote images,
     /// applied whatever the body type); and a sender that is none of the
-    /// user's addresses in any account. Returns the offer, `None` when any
-    /// of that fails, or a store error.
+    /// user's addresses in any account. A message opened from a file is
+    /// never offered (no provider vouches for it). Returns the offer, `None`
+    /// when any of that fails, or a store error.
     pub fn unsubscribe_offer(&self, doc_id: DocId) -> Result<Option<UnsubscribeOffer>> {
+        if is_file_id(doc_id) {
+            return Ok(None);
+        }
         let raw = self.store().raw_message(doc_id)?;
         let Some(method) = choose_method(&list_unsubscribe(&raw)) else {
             return Ok(None);

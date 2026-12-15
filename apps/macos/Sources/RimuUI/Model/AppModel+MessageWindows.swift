@@ -68,7 +68,7 @@ extension AppModel {
         switch command {
         case .archive, .trash, .spam, .toggleStar, .markUnread, .markRead, .toggleRead, .nextInThread,
             .previousInThread, .lastInThread, .firstInThread, .undo, .sync, .compose, .reply, .replyAll, .forward, .addAccount,
-            .showActivity, .print, .printConversation:
+            .showActivity, .print, .printConversation, .saveMessage, .showHeaders, .showRawMessage:
             return true
         case .next, .previous, .snooze, .focusSearch, .clearSearch, .openCommandPalette, .openInNewTab, .openInNewWindow, .closeTab,
             .openConversation, .goToInbox, .toggleSelection, .extendSelectionDown, .extendSelectionUp, .selectAll,

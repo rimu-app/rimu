@@ -21,6 +21,12 @@ public final class RimuAppDelegate: NSObject, NSApplicationDelegate {
     }
     /// Links opened before the core was open (a link launched the app).
     @MainActor private static var pendingMailtoLinks: [MailtoLink] = []
+    /// Opens an .eml file in a message window; set once the core is open.
+    @MainActor public static var openMessageFile: (@MainActor (URL) -> Void)? {
+        didSet { deliverPendingMessageFiles() }
+    }
+    /// Files opened before the core was open (a file launched the app).
+    @MainActor private static var pendingMessageFiles: [URL] = []
     /// Whether a quit is already waiting for `prepareForQuit`.
     @MainActor private var isQuitting: Bool = false
     /// Whether `prepareForQuit` has finished, so the next quit goes through.
@@ -119,6 +125,46 @@ public final class RimuAppDelegate: NSObject, NSApplicationDelegate {
             forEventClass: AEEventClass(kInternetEventClass),
             andEventID: AEEventID(kAEGetURL)
         )
+        // "Open these documents" too (Open With, a drop on the Dock icon,
+        // `open -a`), for the same reason: SwiftUI would open a scene for them.
+        NSAppleEventManager.shared().setEventHandler(
+            self,
+            andSelector: #selector(openDocumentsEvent(_:reply:)),
+            forEventClass: AEEventClass(kCoreEventClass),
+            andEventID: AEEventID(kAEOpenDocuments)
+        )
+    }
+
+    /// An "open these documents" event from the system: each file opens in
+    /// a message window (now, or once the core is open).
+    ///
+    /// - Parameters:
+    ///   - event: The event; its direct object is the file, or a list of files.
+    ///   - reply: The reply, left empty.
+    @objc private func openDocumentsEvent(_ event: NSAppleEventDescriptor, reply: NSAppleEventDescriptor) {
+        guard let object = event.paramDescriptor(forKeyword: keyDirectObject) else {
+            return
+        }
+        let urls: [URL] = Self.fileURLs(in: object)
+        MainActor.assumeIsolated {
+            for url in urls {
+                Self.open(url)
+            }
+        }
+    }
+
+    /// The files an "open documents" event names.
+    ///
+    /// - Parameter object: The event's direct object: one file, or a list.
+    /// - Returns: The file URLs, in order.
+    static func fileURLs(in object: NSAppleEventDescriptor) -> [URL] {
+        if object.descriptorType == typeAEList {
+            guard object.numberOfItems > 0 else {
+                return []
+            }
+            return (1...object.numberOfItems).compactMap { object.atIndex($0)?.fileURLValue }
+        }
+        return object.fileURLValue.map { [$0] } ?? []
     }
 
     /// An "open this URL" event from the system: a `mailto:` link opens a
@@ -137,9 +183,9 @@ public final class RimuAppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// URLs handed over through AppKit instead of the event above (kept for
-    /// a path that bypasses it): `mailto:` links, as the Mac's
-    /// mail app or picked with "Open With". Anything else is ignored.
+    /// URLs handed over through AppKit instead of the events above (kept for
+    /// a path that bypasses them): `mailto:` links, as the Mac's
+    /// mail app or picked with "Open With", and files. Anything else is ignored.
     ///
     /// - Parameters:
     ///   - application: The application.
@@ -156,15 +202,34 @@ public final class RimuAppDelegate: NSObject, NSApplicationDelegate {
     ///
     /// - Parameter url: The URL.
     /// - Returns: `true` when it was a `mailto:` link and a compose window
-    ///   opens for it (now, or once the core is open).
+    ///   opens for it, or a file, which opens in a message window when it
+    ///   is a message (now, or once the core is open).
     @MainActor
     @discardableResult
     public static func open(_ url: URL) -> Bool {
+        if url.isFileURL {
+            pendingMessageFiles.append(url)
+            deliverPendingMessageFiles()
+            return true
+        }
         guard let link = MailtoLink.parse(url) else {
             return false
         }
         open(link)
         return true
+    }
+
+    /// Hand the kept files to the app, if it is ready.
+    @MainActor
+    private static func deliverPendingMessageFiles() {
+        guard let open = openMessageFile, !pendingMessageFiles.isEmpty else {
+            return
+        }
+        let files: [URL] = pendingMessageFiles
+        pendingMessageFiles = []
+        for file in files {
+            open(file)
+        }
     }
 
     /// Open a compose window for a link, or keep it until the core is open.

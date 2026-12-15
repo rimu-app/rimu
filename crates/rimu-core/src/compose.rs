@@ -12,6 +12,7 @@ use rimu_store::{AccountId, DraftId, MailKind, NewOutgoing, OutboxId, SignatureP
 
 use crate::actions::unix_now;
 use crate::error::{CoreError, Result};
+use crate::file_messages::is_file_id;
 use crate::quoted::{join_html, join_text, signature_block, with_signature_after};
 use crate::Core;
 
@@ -223,17 +224,23 @@ impl Core {
     /// part after a blank line; the account's signature follows the original
     /// when it is placed at the very end (see
     /// [`Core::signature_after_quoted`]). A reply gets its threading headers from the
-    /// original. Returns the message, with `date` (Unix seconds) as its date.
+    /// original; a reply to a file message that is no longer open gets
+    /// none. Returns the message, with `date` (Unix seconds) as its date.
     fn outgoing_message(&self, draft: &Draft, message_id: String, date: i64) -> Result<OutgoingMessage> {
         let sender = self.store().sender_for(draft.account, draft.from.as_deref())?;
         let (in_reply_to, references) = match draft.in_reply_to {
-            Some(doc_id) => {
-                let original = self.store().raw_message(doc_id)?;
-                let parsed = parse_message(&original, &no_extract).ok_or(CoreError::NotAMessage)?;
-                let mut references = parsed.references;
-                references.push(parsed.message_id.clone());
-                (Some(parsed.message_id), references)
-            }
+            Some(doc_id) => match self.raw_message(doc_id) {
+                Ok(original) => {
+                    let parsed = parse_message(&original, &no_extract).ok_or(CoreError::NotAMessage)?;
+                    let mut references = parsed.references;
+                    references.push(parsed.message_id.clone());
+                    (Some(parsed.message_id), references)
+                }
+                // A file closed since (the app was restarted with the draft
+                // saved): the reply goes out unthreaded.
+                Err(_) if is_file_id(doc_id) => (None, Vec::new()),
+                Err(error) => return Err(error),
+            },
             None => (None, Vec::new()),
         };
         let body = markdown_to_email(&draft.markdown);
@@ -298,19 +305,24 @@ impl Core {
     /// [`rimu_store::Store::mark_draft_uploaded`]. Returns `None` when the
     /// draft is gone or now belongs to another account, so nothing is
     /// uploaded there. If the message it replied to is gone, the draft is
-    /// rendered without threading headers.
+    /// rendered without threading headers; a draft answering a file
+    /// message gets them while that file is open.
     pub fn saved_draft_message(
         &self,
         id: DraftId,
         account: AccountId,
         message_id: &str,
     ) -> Result<Option<(Vec<u8>, i64)>> {
-        let Some((content, revision)) = self.store().draft_to_upload(id, account)? else {
+        let Some((mut content, revision)) = self.store().draft_to_upload(id, account)? else {
             return Ok(None);
         };
+        if content.in_reply_to.is_none() {
+            content.in_reply_to = self.draft_reply_file(id);
+        }
         let addresses =
             |list: &[String]| list.iter().map(|email| Address { name: None, email: Some(email.clone()) }).collect();
         let reply_exists = match content.in_reply_to {
+            Some(doc_id) if is_file_id(doc_id) => self.file_is_open(doc_id),
             Some(doc_id) => self.store().message_account(doc_id).is_ok(),
             None => false,
         };

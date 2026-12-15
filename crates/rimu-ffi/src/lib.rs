@@ -10,6 +10,7 @@ mod error;
 mod folders;
 mod invite;
 mod logos;
+mod message_source;
 mod oauth_sources;
 mod rules;
 mod saved_searches;
@@ -43,6 +44,7 @@ pub use error::{MailboxNameProblem, RimuError};
 pub use folders::{MailboxDeleteSummary, RenamedMailbox};
 pub use invite::{InviteAnswer, InviteCard, InviteReply, InviteState, InviteTime, StoredInviteAnswer};
 pub use logos::{sender_logo_domain, SenderLogo, SenderLogoSource, SenderLogoState};
+pub use message_source::HeaderLine;
 pub use rules::{
     rule_field_tests, RuleActionInfo, RuleActionKind, RuleConditionInfo, RuleDraftInfo, RuleError, RuleField, RuleInfo,
     RuleMatchMode, RuleProblem, RuleRun, RuleSkipReason, RuleTest,
@@ -1248,7 +1250,9 @@ impl Rimu {
     /// Save a draft so it survives closing the window or the app.
     ///
     /// Inputs: the id returned by an earlier save of the same draft (or
-    /// `None` the first time) and the draft. Returns the draft id.
+    /// `None` the first time) and the draft. A draft answering a message
+    /// opened from a file keeps that link in memory only, while the app
+    /// runs (see [`Rimu::open_message_file`]). Returns the draft id.
     pub fn save_draft(&self, draft_id: Option<i64>, draft: DraftInfo) -> Result<i64> {
         let content = DraftContent {
             account: AccountId(draft.account_id),
@@ -1266,12 +1270,14 @@ impl Rimu {
                 .map(|f| DraftAttachment { filename: f.filename, mime: f.mime, inline_cid: f.inline_cid, data: f.data })
                 .collect(),
         };
-        Ok(self.core.store().save_draft(draft_id.map(DraftId), &content, unix_now())?.0)
+        Ok(self.core.save_draft(draft_id.map(DraftId), &content, unix_now())?.0)
     }
 
-    /// Saved drafts, most recently edited first.
+    /// Saved drafts, most recently edited first. A draft that answers or
+    /// forwards a message file still open names it, with the file row's
+    /// negative thread id.
     pub fn drafts(&self) -> Result<Vec<DraftEntry>> {
-        let drafts = self.core.store().drafts()?;
+        let drafts = self.core.drafts()?;
         Ok(drafts
             .into_iter()
             .map(|d| DraftEntry {
@@ -1300,9 +1306,10 @@ impl Rimu {
         Ok(self.core.edit_draft_message(message_id)?.map(|id| id.0))
     }
 
-    /// Load a saved draft to continue editing it.
+    /// Load a saved draft to continue editing it. Its `in_reply_to` and
+    /// `forward_of` name a message file while that file is open.
     pub fn load_draft(&self, draft_id: i64) -> Result<DraftInfo> {
-        let d = self.core.store().draft(DraftId(draft_id))?;
+        let d = self.core.draft(DraftId(draft_id))?;
         Ok(DraftInfo {
             account_id: d.account.0,
             from_address: d.from,
@@ -1325,10 +1332,10 @@ impl Rimu {
     /// Link a saved forward draft to the message it was started from, so it
     /// is found again on that conversation; `None` clears the link.
     ///
-    /// Inputs: the draft id and the message id. Fails when the draft does
-    /// not exist.
+    /// Inputs: the draft id and the message id (a message file's link is
+    /// kept in memory only). Fails when the draft does not exist.
     pub fn set_draft_forward_of(&self, draft_id: i64, message_id: Option<u64>) -> Result<()> {
-        Ok(self.core.store().set_draft_forward_of(DraftId(draft_id), message_id)?)
+        Ok(self.core.set_draft_forward_of(DraftId(draft_id), message_id)?)
     }
 
     /// Delete a saved draft. Returns true if it existed.
@@ -1569,7 +1576,7 @@ impl Rimu {
     ///
     /// Input: the draft id. Returns the message id, or `None` (also for an unknown draft).
     fn saved_forward_of(&self, draft_id: i64) -> Result<Option<u64>> {
-        let drafts = self.core.store().drafts()?;
+        let drafts = self.core.drafts()?;
         Ok(drafts.into_iter().find(|d| d.id == DraftId(draft_id)).and_then(|d| d.forward_of))
     }
 

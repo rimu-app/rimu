@@ -61,14 +61,14 @@ final class MailtoComposeTests: XCTestCase {
         XCTAssertEqual(model.compose.models.count, 1, "opened once")
     }
 
-    /// The app delegate keeps a link until the app is ready, and ignores other URLs.
+    /// The app delegate keeps a link until the app is ready, and ignores web addresses (a file is kept as a
+    /// message file: `MessageFileTests`).
     func testTheAppDelegateKeepsALinkUntilTheAppIsReady() throws {
         let before: (@MainActor (MailtoLink) -> Void)? = RimuAppDelegate.openMailtoLink
         defer { RimuAppDelegate.openMailtoLink = before }
         RimuAppDelegate.openMailtoLink = nil
 
         XCTAssertFalse(RimuAppDelegate.open(try XCTUnwrap(URL(string: "https://example.com/"))))
-        XCTAssertFalse(RimuAppDelegate.open(URL(fileURLWithPath: "/etc/passwd")))
         XCTAssertTrue(RimuAppDelegate.open(try XCTUnwrap(URL(string: "mailto:anna@example.com?subject=Hi"))))
 
         var opened: [MailtoLink] = []
