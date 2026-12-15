@@ -11,6 +11,10 @@ use crate::error::{CoreError, Result};
 use crate::quoted::forwarded_original;
 use crate::Core;
 
+mod recipients;
+
+use recipients::{reply_recipients, Original};
+
 /// Lines of the original quoted in a reply at most; longer mail is cut with a note.
 const MAX_QUOTED_LINES: usize = 200;
 
@@ -20,9 +24,11 @@ impl Core {
     /// Inputs: the message and whether to reply to everyone. The reply goes
     /// to `Reply-To` if present, otherwise to the sender; "reply all" also
     /// keeps the other `To` and `Cc` recipients, minus the user's own
-    /// addresses (the account's address and its aliases). It is sent from
-    /// the address the original was sent to when that is one of them,
-    /// otherwise from the account's default. The subject gets one `Re: ` prefix, and the body starts with
+    /// addresses (every account's address and aliases). A reply to a
+    /// message the user sent goes to the people it was sent to instead of
+    /// back to the user (see [`recipients::reply_recipients`]). It is sent from
+    /// the address the original was sent to when that is one of the
+    /// answering account's, otherwise from the account's default. The subject gets one `Re: ` prefix, and the body starts with
     /// two empty lines followed by the original quoted in Markdown. A
     /// message opened from a file is answered from the first account it was
     /// sent to, else the first account. Returns the draft, ready to edit
@@ -32,28 +38,16 @@ impl Core {
         let details = self.message_details(doc_id)?;
         let account_id = self.answering_account(doc_id, details.to.iter().chain(&details.cc))?;
         let mine = self.own_addresses(account_id)?;
-        let is_me = |address: &Address| {
-            address.email.as_deref().is_some_and(|email| mine.contains(&email.trim().to_lowercase()))
-        };
         let from = addressed_to(&mine, details.to.iter().chain(&details.cc));
-
-        let mut to: Vec<Address> =
-            if details.reply_to.is_empty() { details.from.clone() } else { details.reply_to.clone() };
-        let mut cc: Vec<Address> = Vec::new();
-        if reply_all {
-            to.extend(details.to.iter().filter(|a| !is_me(a)).cloned());
-            cc.extend(details.cc.iter().filter(|a| !is_me(a)).cloned());
-        }
-        dedupe(&mut to, &[]);
-        let already = to.clone();
-        dedupe(&mut cc, &already);
+        let original = Original { from: &details.from, reply_to: &details.reply_to, to: &details.to, cc: &details.cc };
+        let recipients = reply_recipients(&original, &self.all_own_addresses()?, reply_all);
 
         let author = details.from.first().map(Address::display).unwrap_or_default();
         Ok(Draft {
             account: account_id,
             from,
-            to,
-            cc,
+            to: recipients.to,
+            cc: recipients.cc,
             bcc: Vec::new(),
             subject: reply_subject(&details.subject),
             markdown: format!("\n\n{}", quote(&author, &details.body_text)),
@@ -134,6 +128,18 @@ impl Core {
             .into_iter()
             .map(|address| address.email.trim().to_lowercase())
             .collect())
+    }
+
+    /// Every address the user can send from, in any account, lower-cased.
+    ///
+    /// Returns each account's own address and its aliases; empty when there
+    /// is no account.
+    pub(crate) fn all_own_addresses(&self) -> Result<Vec<String>> {
+        let mut all: Vec<String> = Vec::new();
+        for account in self.store().accounts()? {
+            all.extend(self.own_addresses(account.id)?);
+        }
+        Ok(all)
     }
 
     /// Prepare a forward of a message.
@@ -225,23 +231,6 @@ fn forward_subject(subject: &str) -> String {
     } else {
         format!("Fwd: {trimmed}")
     }
-}
-
-/// Remove repeated addresses, and addresses already in another list.
-///
-/// Inputs: the list to clean in place and the addresses to exclude.
-/// Comparison is by e-mail address, ignoring case.
-fn dedupe(list: &mut Vec<Address>, exclude: &[Address]) {
-    let key = |a: &Address| a.email.as_deref().unwrap_or_default().to_lowercase();
-    let mut seen: Vec<String> = exclude.iter().map(key).collect();
-    list.retain(|address| {
-        let k = key(address);
-        if k.is_empty() || seen.contains(&k) {
-            return false;
-        }
-        seen.push(k);
-        true
-    });
 }
 
 /// The subject of a reply.

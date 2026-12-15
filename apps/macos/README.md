@@ -2117,7 +2117,10 @@ its first line, "Draft" and `r`, with Reply all and Forward hidden; a click
 or `r` reopens it in that mode with recipients, From, text and attachments.
 The mode is not stored: a reply draft is a reply all when everyone the core's
 reply all adds is among its recipients (`QuickReplyText.savedReplyMode`).
-`⌘O` moves the very draft into a compose window. In a forward the cursor
+`⌘O` moves the very draft into a compose window: To, Cc and Bcc are as the
+box left them (removed, added, emptied or still being typed), and the core
+is not asked for the recipients again (`QuickReplyFullEditorRecipientsTests`).
+In a forward the cursor
 starts in To. A forward's original is not in the box (the forwarded message
 is on screen above it): switching to Forward takes the core's quoted original
 and its inline images (no chips), switching back to Reply or Reply all drops
@@ -2351,7 +2354,14 @@ General), starting with the account's signature after a blank line and a
 replies and forwards get its signature, and where it goes in a reply or
 forward: right after your text (the default) or at the very end
 (`AccountInfo.draftSignature(for:)`, `ComposeDraft.placing`). Replies and
-forwards start in the quick reply (above); in a
+forwards start in the quick reply (above). Who a reply goes to is decided
+in one place, the core's `reply_recipients`, for Reply, Reply All, the quick
+reply and the compose window alike: `Reply-To`, else the sender; reply all
+adds the original To and keeps its Cc, without any of your own addresses
+(every account's address and aliases, in any case) and with nobody twice. A
+reply to a message you sent goes to the people it was sent to, not back to
+you (its `Reply-To` when that names someone else); a note you sent only to
+yourself is still answered to you. In a
 compose window (`⌘O` from it) a reply is the core's reply draft (recipients,
 `Re:` subject, the quoted original) with the cursor above the quote and the
 signature above the quote, or under the quote when placed at the end. A forward is the core's forward draft

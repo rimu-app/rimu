@@ -1154,6 +1154,32 @@ the default, or `AtEnd`).
   such a message back from the outbox cuts the signature off again
   (`split_sent`), so sending it again signs it once.
 
+## Reply recipients
+
+Who a reply goes to is one pure function, `reply_recipients`
+(`rimu-core/src/reply/recipients.rs`), called by `Core::reply_draft`. The
+app never works recipients out itself: Reply, Reply All, the quick reply
+(new, switched between reply and reply all, restored from a draft) and the
+compose window all take the core's draft through `replyDraft`.
+
+- The user's own addresses are every account's address and aliases
+  (`Core::all_own_addresses`), compared trimmed and ignoring case. The
+  sending address is still chosen from the answering account alone
+  (`addressed_to`).
+- A message someone else sent: a reply goes to `Reply-To`, else `From`.
+  Reply all adds the original `To` and keeps its `Cc`, with own addresses
+  left out of both.
+- A message the user sent (`From` is an own address): a reply goes to the
+  original `To` without own addresses, or to a `Reply-To` that names someone
+  else; reply all keeps the original `Cc` as well.
+- If `To` would be empty (a note sent only to oneself), the reply goes to
+  `Reply-To`, else `From`, so it has a recipient.
+- Nobody is listed twice, and nobody in `To` is repeated in `Cc`.
+
+Opening the full editor from a quick reply moves the same `ComposeModel`
+into a compose window, so recipients edited in the box are kept and the core
+is not asked again.
+
 ## Forwarding
 
 A reply quotes its original as Markdown. A forward does not: an HTML message
