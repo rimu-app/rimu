@@ -64,6 +64,8 @@ struct QuickReplyBox: View {
             focusToken: quick.bodyFocusRequests,
             insertion: compose.pendingInsertion,
             onInsertionHandled: { compose.insertionHandled() },
+            imageSizeRequest: compose.imageSizeRequest,
+            inlineImage: { compose.inlineImageToken(cid: $0) },
             onPasteImage: { image in compose.addInlineImage(image) },
             onInlineImagesUndo: { cids, present in compose.setInlineImages(cids: cids, present: present) },
             onDropFiles: { inline, attach in

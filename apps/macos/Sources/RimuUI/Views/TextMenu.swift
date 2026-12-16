@@ -20,6 +20,9 @@ struct TextMenuRow: Identifiable, Equatable {
     let title: String
     /// The grey text at the right, if any (an example).
     let trailing: String?
+    /// Whether the line carries the menu's check; `nil` in a menu without
+    /// a check (the line then has no room for one).
+    var checked: Bool? = nil
 
     /// A line that can be chosen.
     ///
@@ -30,6 +33,18 @@ struct TextMenuRow: Identifiable, Equatable {
     /// - Returns: The line.
     static func item(_ id: String, _ title: String, trailing: String? = nil) -> TextMenuRow {
         TextMenuRow(id: id, kind: .item, title: title, trailing: trailing)
+    }
+
+    /// A line of a menu that marks its current choice with a check.
+    ///
+    /// - Parameters:
+    ///   - id: Its identity.
+    ///   - title: Its text.
+    ///   - trailing: The grey text at its right, if any.
+    ///   - checked: Whether it is the current choice.
+    /// - Returns: The line.
+    static func choice(_ id: String, _ title: String, trailing: String? = nil, checked: Bool) -> TextMenuRow {
+        TextMenuRow(id: id, kind: .item, title: title, trailing: trailing, checked: checked)
     }
 
     /// A separator line.
@@ -57,7 +72,10 @@ struct TextMenuRow: Identifiable, Equatable {
 /// lines 28 high (padding 5/8, radius 5, Body, text/primary), the
 /// highlighted one on bg/hover, an example at the right in Caption
 /// text/tertiary 8 from the title; a separator is 9 high with a 1 pt
-/// border/subtle line inset 8; a note is a line in text/tertiary.
+/// border/subtle line inset 8; a note is a line in text/tertiary. In a menu
+/// with a check ("Image size menu" 590:76377) every line ends with a 14 pt
+/// place for it, 8 from the text, and the current choice has the check
+/// there in text/secondary.
 struct TextMenuCard: View {
     /// The height of a line (28 at Default, scaled with the text size).
     static var rowHeight: CGFloat { Metrics.scaled(28) }
@@ -141,7 +159,7 @@ struct TextMenuCard: View {
             }
         }
         .menuItemAccessibility(
-            title: row.title, trailing: row.trailing, selected: highlighted == row.id,
+            title: row.title, trailing: row.trailing, selected: highlighted == row.id, checked: row.checked ?? false,
             focusOnOpen: row.id == (highlighted ?? rows.first { $0.kind == .item }?.id))
     }
 
@@ -164,6 +182,15 @@ struct TextMenuCard: View {
                     .tracking(Typography.captionTracking)
                     .foregroundStyle(Palette.textTertiary)
                     .lineLimit(1)
+            }
+            if let checked = row.checked {
+                ZStack {
+                    if checked {
+                        IconView(.check, size: Metrics.scaled(14), color: Palette.textSecondary)
+                    }
+                }
+                .frame(width: Metrics.scaled(14), height: Metrics.scaled(14))
+                .accessibilityHidden(true)
             }
         }
         .padding(.vertical, 5)

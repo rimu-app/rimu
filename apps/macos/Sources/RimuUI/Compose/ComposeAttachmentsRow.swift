@@ -30,7 +30,10 @@ struct ComposeAttachmentsRow: View {
 /// One attachment of a draft as the Figma "Attachment" (padding 8/12/8/10,
 /// 10 apart: a 28 pt type tile, name and meta) with a remove button. Inline
 /// images say "shown in the text"; once their reference is gone they say
-/// "attached". Used by the compose window and the quick reply.
+/// "attached". An image shown in the text has the image size pop-up before
+/// the remove button (Figma "Attachment, inline image" in section 44); its
+/// menu asks the editor to write the chosen width. Used by the compose
+/// window and the quick reply.
 struct ComposeAttachmentChip: View {
     /// The draft.
     let model: ComposeModel
@@ -59,6 +62,13 @@ struct ComposeAttachmentChip: View {
                     .tracking(Typography.captionTracking)
                     .foregroundStyle(Palette.textTertiary)
                     .frame(height: Metrics.scaled(14))
+            }
+            if inline, let cid = attachment.inlineCid, let original = model.inlineImagePixelWidth(cid: cid) {
+                ImageSizePopUp(
+                    opener: "chip-\(attachment.id.uuidString)", current: model.inlineImageWidth(cid: cid), original: original
+                ) { width in
+                    model.requestInlineImageWidth(width, cid: cid)
+                }
             }
             IconButton(icon: .x, title: "Remove \(attachment.filename)") {
                 if let onRemove {

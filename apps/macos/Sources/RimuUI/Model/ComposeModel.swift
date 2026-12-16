@@ -127,6 +127,15 @@ public final class ComposeModel: Identifiable {
     /// Inline images whose insertion was undone in the editor, kept so that
     /// Redo can put them back (see `setInlineImages(cids:present:)`).
     @ObservationIgnored var undoneInlineImages: [ComposeAttachment] = []
+    /// The width the editor should write for an inline image (from the
+    /// attachment chip's size menu); each request has a new id.
+    public internal(set) var imageSizeRequest: InlineImageSizeRequest?
+    /// How wide each inline image is in pixels, once looked at (`nil`: not an image).
+    @ObservationIgnored var inlineImagePixelWidths: [UUID: Int?] = [:]
+    /// What the editor's chips show of the draft's inline images, by
+    /// attachment id (`nil` for bytes that are not an image), so each file
+    /// is read once.
+    @ObservationIgnored var inlineImageTokens: [UUID: InlineImageToken?] = [:]
     /// The formatting action the editor should apply to its selection (from
     /// the toolbar); each request has a new id.
     public private(set) var formatRequest: MarkdownFormatRequest?

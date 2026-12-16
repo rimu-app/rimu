@@ -46,6 +46,13 @@ struct MarkdownEditor: NSViewRepresentable {
     /// A formatting action to apply to the selection (from the toolbar);
     /// applied once per request id. Needs `stylesMarkdown`.
     var formatRequest: MarkdownFormatRequest?
+    /// A width to write for an inline image (from the attachment chip's
+    /// size menu); applied once per request id, as one undoable edit.
+    var imageSizeRequest: InlineImageSizeRequest?
+    /// Describes one of the draft's inline images, by content id. When set,
+    /// every reference to such an image is shown as a chip with a size
+    /// pop-up (see `MarkdownEditorImageSize.swift`).
+    var inlineImage: (@MainActor (String) -> InlineImageToken?)?
     /// Turns a pasted image into the Markdown to insert, or `nil` to refuse it.
     var onPasteImage: (@MainActor (IncomingFile) -> String?)?
     /// Told when Undo takes the insertion of inline images back (`present`
@@ -78,6 +85,7 @@ struct MarkdownEditor: NSViewRepresentable {
         coordinator.stylesMarkdown = stylesMarkdown
         // A request made before this editor existed (Zen was toggled since) is not applied again.
         coordinator.handledFormatID = formatRequest?.id ?? 0
+        coordinator.handledImageSizeID = imageSizeRequest?.id ?? 0
         return coordinator
     }
 
@@ -111,12 +119,14 @@ struct MarkdownEditor: NSViewRepresentable {
         textView.string = text
         textView.delegate = context.coordinator
         textView.onPasteImage = onPasteImage
+        textView.inlineImage = inlineImage
         textView.onInlineImagesUndo = onInlineImagesUndo
         textView.onDropFiles = onDropFiles
         textView.onFileDragChange = onFileDragChange
         textView.setAccessibilityLabel(accessibilityName)
         textView.formatsMarkdown = stylesMarkdown
         textView.textStorage?.delegate = context.coordinator
+        textView.layoutManager?.delegate = textView.imageTokenLayout
         context.coordinator.restyle(textView, everything: true)
         if focusAtStart {
             DispatchQueue.main.async { [weak textView] in
@@ -145,6 +155,7 @@ struct MarkdownEditor: NSViewRepresentable {
             return
         }
         textView.onPasteImage = onPasteImage
+        textView.inlineImage = inlineImage
         textView.onInlineImagesUndo = onInlineImagesUndo
         textView.onDropFiles = onDropFiles
         textView.onFileDragChange = onFileDragChange
@@ -192,6 +203,17 @@ struct MarkdownEditor: NSViewRepresentable {
                 }
             }
         }
+        if let imageSizeRequest, context.coordinator.handledImageSizeID != imageSizeRequest.id {
+            context.coordinator.handledImageSizeID = imageSizeRequest.id
+            // After the current update: the edit reports the new text to the model.
+            DispatchQueue.main.async { [weak textView] in
+                MainActor.assumeIsolated {
+                    textView?.setImageWidth(imageSizeRequest.width, cid: imageSizeRequest.cid)
+                }
+            }
+        }
+        // An image that joined or left the draft gains or loses its pop-up.
+        textView.updateImageTokens()
         if let insertion, !context.coordinator.isInserting {
             context.coordinator.isInserting = true
             let handled: (@MainActor () -> Void)? = onInsertionHandled
@@ -260,7 +282,10 @@ struct MarkdownEditor: NSViewRepresentable {
         let target: NSRange = part.map { NSIntersectionRange($0, whole) } ?? whole
         layout.removeTemporaryAttribute(.backgroundColor, forCharacterRange: target)
         layout.removeTemporaryAttribute(.foregroundColor, forCharacterRange: target)
-        for range in InlineImages.referenceRanges(in: textView.string) where NSIntersectionRange(range, target).length > 0 {
+        // A reference shown as a chip has the chip's own background.
+        let chips: Set<NSRange> = Set((textView as? MarkdownTextView)?.imageTokenReferences().map(\.range) ?? [])
+        for range in InlineImages.referenceRanges(in: textView.string)
+        where NSIntersectionRange(range, target).length > 0 && !chips.contains(range) {
             layout.addTemporaryAttributes(
                 [.backgroundColor: NSColor(Palette.inset), .foregroundColor: NSColor(Palette.textSecondary)],
                 forCharacterRange: range
@@ -298,6 +323,58 @@ struct MarkdownEditor: NSViewRepresentable {
         /// Whether the formatting shortcuts and actions work here (see
         /// `MarkdownEditorStyling.swift`).
         var formatsMarkdown: Bool = false
+        /// Describes one of the draft's inline images; `nil` in an editor
+        /// without image chips.
+        var inlineImage: (@MainActor (String) -> InlineImageToken?)?
+        /// The chips inside the text, one per reference to a known image, in text order.
+        var imageTokenViews: [ImageTokenView] = []
+        /// Hides the references under the chips and makes room for them.
+        let imageTokenLayout: ImageTokenLayout = ImageTokenLayout()
+        /// The widths of chips already measured, by what they show.
+        var imageTokenWidths: [ImageTokenContent: CGFloat] = [:]
+
+        /// A new width wraps the text anew: fit the chips to it and put
+        /// them where their references went, after the layout that follows.
+        ///
+        /// - Parameter newSize: The new size.
+        override func setFrameSize(_ newSize: NSSize) {
+            let widthChanged: Bool = newSize.width != frame.width
+            super.setFrameSize(newSize)
+            guard widthChanged, !imageTokenViews.isEmpty else {
+                return
+            }
+            DispatchQueue.main.async { [weak self] in
+                MainActor.assumeIsolated {
+                    self?.updateImageTokens()
+                }
+            }
+        }
+
+        /// Delete backwards; right after a chip, the whole chip.
+        ///
+        /// - Parameter sender: The sender.
+        override func deleteBackward(_ sender: Any?) {
+            let selection: NSRange = selectedRange()
+            if selection.length == 0,
+                let chip = imageTokenReferences().first(where: { NSMaxRange($0.range) == selection.location })
+            {
+                setSelectedRange(chip.range)
+            }
+            super.deleteBackward(sender)
+        }
+
+        /// Delete forwards; right before a chip, the whole chip.
+        ///
+        /// - Parameter sender: The sender.
+        override func deleteForward(_ sender: Any?) {
+            let selection: NSRange = selectedRange()
+            if selection.length == 0,
+                let chip = imageTokenReferences().first(where: { $0.range.location == selection.location })
+            {
+                setSelectedRange(chip.range)
+            }
+            super.deleteForward(sender)
+        }
 
         /// A formatting shortcut (`⌘B`, `⌘I`, `⌘K`) while this text has the
         /// keyboard formats the selection; every other key goes on as usual.
@@ -508,6 +585,8 @@ struct MarkdownEditor: NSViewRepresentable {
         var stylesMarkdown: Bool = false
         /// The id of the formatting request already applied.
         var handledFormatID: Int = 0
+        /// The id of the image size request already applied.
+        var handledImageSizeID: Int = 0
         /// The characters edited since the last restyle, if any.
         var editedRange: NSRange?
         /// The fence delimiters at the last restyle (`nil` before the first).

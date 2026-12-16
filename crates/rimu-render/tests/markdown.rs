@@ -128,3 +128,64 @@ fn a_single_line_break_is_a_line_break_in_the_mail() {
     let list = markdown_to_email("- one\n- two");
     assert!(!list.html.contains("<br"), "list items are not broken: {}", list.html);
 }
+
+/// `{width=N}` right after an image sets its width in the HTML and is not
+/// shown as text; the image keeps its proportions and never grows wider
+/// than the place it is read in. The plain-text part keeps the source.
+#[test]
+fn image_width_becomes_an_attribute() {
+    let out = markdown_to_email("before ![Hours \"by\" week](cid:img-1@rimu){width=240} after");
+    assert!(
+        out.html.contains(
+            "<img src=\"cid:img-1@rimu\" alt=\"Hours &quot;by&quot; week\" width=\"240\" style=\"max-width:100%;height:auto\" />"
+        ),
+        "{}",
+        out.html
+    );
+    assert!(out.html.contains("before ") && out.html.contains(" after"), "{}", out.html);
+    assert!(!out.html.contains("{width"), "{}", out.html);
+    assert_eq!(out.text, "before ![Hours \"by\" week](cid:img-1@rimu){width=240} after");
+}
+
+/// The width also reaches the preview, a title is kept, and an image
+/// without a width is written exactly as before.
+#[test]
+fn image_width_in_the_preview_and_images_without_one() {
+    let doc = markdown_preview("![a](cid:x \"Title\"){width=400}");
+    assert!(doc.contains("<img src=\"cid:x\" alt=\"a\" title=\"Title\" width=\"400\""), "{doc}");
+    let plain = markdown_to_email("![a](cid:x)").html;
+    assert_eq!(plain, "<p><img src=\"cid:x\" alt=\"a\" /></p>\n");
+}
+
+/// Only a whole number of pixels from 1 to 4096, written right after the
+/// image, is a width; anything else stays text, and an unsafe destination
+/// is still blanked.
+#[test]
+fn image_width_must_be_a_sane_number_right_after_the_image() {
+    for md in [
+        "![a](cid:x){width=0}",
+        "![a](cid:x){width=5000}",
+        "![a](cid:x){width=12px}",
+        "![a](cid:x) {width=240}",
+        "![a](cid:x){width=240",
+    ] {
+        let html = markdown_to_email(md).html;
+        assert!(!html.contains("width=\""), "{md}: {html}");
+        assert!(html.contains("{width="), "{md}: {html}");
+    }
+    let html = markdown_to_email("{width=240} [link](https://e.com){width=240}").html;
+    assert!(!html.contains("width=\"") && html.matches("{width=240}").count() == 2, "{html}");
+    let unsafe_image = markdown_to_email("![a](javascript:alert(1)){width=240}").html;
+    assert!(!unsafe_image.contains("javascript"), "{unsafe_image}");
+}
+
+/// `{width=fit}` (Best fit) gives the image no width of its own, only the
+/// style that keeps it inside the reader's window.
+#[test]
+fn image_width_fit_only_limits_the_image_to_its_place() {
+    let html = markdown_to_email("![a](cid:x){width=fit} after").html;
+    assert!(html.contains("<img src=\"cid:x\" alt=\"a\" style=\"max-width:100%;height:auto\" /> after"), "{html}");
+    assert!(!html.contains("width=\"") && !html.contains("{width"), "{html}");
+    let other = markdown_to_email("![a](cid:x){width=fill}").html;
+    assert!(other.contains("{width=fill}") && !other.contains("style="), "{other}");
+}

@@ -2523,6 +2523,35 @@ puts both back. Removing an image with its x rewrites the text, so the
 editor forgets its earlier undo steps. Above 20 MB in total the bar warns;
 files that would take the total above 25 MB are refused.
 
+An image shown in the text is a chip there (Figma "Inline image token"): a
+small picture of the image, its reference with the file's name in place of
+the content id, a line about the file ("PNG · 186 KB · sent inline") and
+the image size pop-up button. The draft keeps the plain Markdown;
+`ImageTokenLayout`, the layout manager's delegate, gives the reference's
+characters no glyphs except the last, which becomes a blank as wide as the
+chip on a line high enough for it, and the chip is a subview over that
+blank. The cursor does not stop inside a chip, a selection that ends in one
+takes all of it, and Delete next to one removes the whole reference. A
+reference to an image the draft does not hold, or whose bytes cannot be
+read as an image, stays tinted text as before.
+
+An inline image has a size: Small (240 px wide), Medium (400), Large (640),
+Best fit (as wide as the reader's window allows, never wider than the image
+itself) or Original, the image's own width. The size is a pop-up button on
+the image's attachment chip and on its chip in the text; both open the same
+menu (`ImageSizeMenu` on `TextMenuPanel`, a child window like the recipient
+suggestions, since neither button has a SwiftUI menu layer above it). The
+choice is written into the Markdown as `{width=240}` right after the
+reference (`{width=fit}` for Best fit, nothing for Original), as one
+undoable edit, on every reference to that image; a width typed by hand
+(1 to 4096) works too and shows as "300 px". The core (`rimu-render`,
+`size_images`) turns it into `width="240"` with
+`style="max-width:100%;height:auto"` (the style alone for Best fit) on the
+`<img>` of the preview and of the mail that is sent; the file itself is not
+changed, and the plain-text part keeps the source.
+`RIMU_SNAPSHOT_COMPOSE_IMAGE=1` (or `small`, `fit`, `menu`, `text-menu`) opens a
+compose window with a sample image in a snapshot run (use a copy of the data).
+
 Sending from aliases: each account can send from its own address and from
 addresses added in Settings › Accounts › Addresses ("Add address": email and
 name; "Make default"; "Remove" with undo; the account's own address cannot

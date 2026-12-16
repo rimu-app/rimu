@@ -117,6 +117,10 @@ import WebKit
 /// `RIMU_SNAPSHOT_COMPOSE_FORMATTING=1` opens a compose window with the Figma
 /// "Compose, formatting toolbar" sample text (see `FormattingSnapshotSample`);
 /// `preview` instead of `1` also turns its preview on.
+/// `RIMU_SNAPSHOT_COMPOSE_IMAGE=1` (or `small`, `fit`, `menu`, `text-menu`) opens a
+/// compose window with the Figma "Inline image size" sample: an inline image
+/// with its size pop-ups, set to Small or Best fit, or with the image size menu open
+/// from the attachment chip or from the text (see `ImageSizeSnapshotSample`).
 /// `RIMU_SNAPSHOT_LABELS=collapsed` (or `open`, `parent-collapsed`) shows the
 /// Figma "Account folders" sample labels (Clients, Clients/Acme, Invoices,
 /// Receipts) under the second account (else the first), in memory only, with
@@ -342,6 +346,12 @@ public enum DevSnapshot {
             {
                 FormattingSnapshotSample.openCompose(in: model, preview: formatting == "preview")
                 try? await Task.sleep(for: .seconds(formatting == "preview" ? 2 : 1))
+            }
+            if let model, let name = environment["RIMU_SNAPSHOT_COMPOSE_IMAGE"],
+                let state = ImageSizeSnapshotSample.State(rawValue: name)
+            {
+                await ImageSizeSnapshotSample.openCompose(state, in: model)
+                try? await Task.sleep(for: .seconds(2))
             }
             if let model, let templates = environment["RIMU_SNAPSHOT_COMPOSE_TEMPLATES"] {
                 TemplatesSnapshotSample.openComposeMenu(in: model, empty: templates == "empty")

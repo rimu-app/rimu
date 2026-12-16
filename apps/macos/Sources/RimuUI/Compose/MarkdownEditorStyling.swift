@@ -72,7 +72,8 @@ extension MarkdownEditor.Coordinator {
     /// of the edited paragraphs (of everything when asked, when the edit is
     /// unknown, or when it opened or closed a fenced block), then the token
     /// and marker colours of the same part. Without `stylesMarkdown` only
-    /// the colours, of the whole text.
+    /// the colours, of the whole text. Last, the chips of inline images
+    /// (see `MarkdownEditorImageSize.swift`).
     /// Skipped while an input method has marked text; the edit is kept and
     /// styled when it commits.
     ///
@@ -82,6 +83,10 @@ extension MarkdownEditor.Coordinator {
     func restyle(_ textView: NSTextView, everything: Bool) {
         guard !textView.hasMarkedText() else {
             return
+        }
+        defer {
+            // After the fonts: a chip's place depends on them.
+            (textView as? MarkdownEditor.MarkdownTextView)?.updateImageTokens()
         }
         guard stylesMarkdown else {
             editedRange = nil
@@ -114,6 +119,8 @@ extension MarkdownEditor.Coordinator {
         guard editedMask.contains(.editedCharacters) else {
             return
         }
+        // The chips' references moved: the layout reads them anew before it makes glyphs.
+        (textStorage.layoutManagers.first?.delegate as? ImageTokenLayout)?.needsReferences = true
         // AppKit edits a text view's storage on the main thread.
         MainActor.assumeIsolated {
             if let earlier = self.editedRange {
@@ -125,6 +132,25 @@ extension MarkdownEditor.Coordinator {
                 self.editedRange = editedRange
             }
         }
+    }
+
+    /// Keep the cursor and the ends of a selection out of the inside of an
+    /// image chip: the chip is one piece.
+    ///
+    /// - Parameters:
+    ///   - textView: The text view.
+    ///   - oldSelectedCharRange: The selection before.
+    ///   - newSelectedCharRange: The selection AppKit proposes.
+    /// - Returns: The selection, moved past or widened over a chip it ended in.
+    func textView(
+        _ textView: NSTextView, willChangeSelectionFromCharacterRange oldSelectedCharRange: NSRange,
+        toCharacterRange newSelectedCharRange: NSRange
+    ) -> NSRange {
+        guard let editor = textView as? MarkdownEditor.MarkdownTextView else {
+            return newSelectedCharRange
+        }
+        return ImageTokenLayout.selection(
+            newSelectedCharRange, from: oldSelectedCharRange, chips: editor.imageTokenReferences().map(\.range))
     }
 
     /// Keep the typing attributes the body's: text typed after a bold word

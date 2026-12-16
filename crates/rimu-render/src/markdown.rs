@@ -1,8 +1,8 @@
 //! Outgoing Markdown to email bodies.
 
-use pulldown_cmark::{html, CowStr, Event, Options, Parser, Tag};
+use pulldown_cmark::{html, CowStr, Event, Options, Parser, Tag, TagEnd};
 
-use crate::document::{wrap_document, BodyText, CSP_BLOCK};
+use crate::document::{escape_html, wrap_document, BodyText, CSP_BLOCK};
 use crate::url::{is_cid_url, is_data_image, scheme_of};
 
 /// Both parts of an outgoing multipart/alternative message.
@@ -97,19 +97,130 @@ fn style_tables(fragment: String) -> String {
         .replace("<td>", &format!("<td style=\"{CELL_STYLE}\">"))
 }
 
+/// The widest image width, in pixels, that `{width=N}` may ask for.
+const MAX_IMAGE_WIDTH: u32 = 4096;
+
+/// A width written after an image.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ImageWidth {
+    /// So many pixels wide.
+    Pixels(u32),
+    /// Best fit (`{width=fit}`): as wide as the place it is read in
+    /// allows, never wider than the image itself.
+    Fit,
+}
+
+/// Inline style of an image with a width: never wider than the place it is
+/// read in (a narrow phone screen), and its height follows its width.
+const SIZED_IMAGE_STYLE: &str = "max-width:100%;height:auto";
+
+/// Reads a width written right after an image: `{width=N}` at the very
+/// start of the text, N a whole number of pixels from 1 to
+/// [`MAX_IMAGE_WIDTH`], or `{width=fit}`.
+///
+/// Input: the text that follows the image. Output: the width and the rest
+/// of the text, or `None` when the text does not start with a valid width.
+fn leading_image_width(text: &str) -> Option<(ImageWidth, &str)> {
+    let rest = text.strip_prefix("{width=")?;
+    let end = rest.find('}')?;
+    let digits = &rest[..end];
+    if digits == "fit" {
+        return Some((ImageWidth::Fit, &rest[end + 1..]));
+    }
+    if digits.is_empty() || digits.len() > 4 || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let width: u32 = digits.parse().ok()?;
+    (1..=MAX_IMAGE_WIDTH).contains(&width).then_some((ImageWidth::Pixels(width), &rest[end + 1..]))
+}
+
+/// Gives images followed by `{width=N}` that width.
+///
+/// Input: the neutralized events of a document. Output: the same events,
+/// except that an image whose next event is text starting with a valid
+/// width (see [`leading_image_width`]) is replaced by one ready-made
+/// `<img>` tag with `width="N"` (none for `{width=fit}`) and
+/// [`SIZED_IMAGE_STYLE`], and the `{width=…}` is removed from that text. The alternative text is the text
+/// inside the image, as the HTML writer would collect it. Images without a
+/// width pass through untouched, so they are written exactly as before.
+fn size_images(events: Vec<Event<'_>>) -> Vec<Event<'_>> {
+    let mut out: Vec<Event<'_>> = Vec::with_capacity(events.len());
+    let mut index = 0;
+    while index < events.len() {
+        let Event::Start(Tag::Image { dest_url, title, .. }) = &events[index] else {
+            out.push(events[index].clone());
+            index += 1;
+            continue;
+        };
+        // The image's own end: images can hold images (in the alt text).
+        let mut depth = 0usize;
+        let mut end = index;
+        for (offset, event) in events[index..].iter().enumerate() {
+            match event {
+                Event::Start(Tag::Image { .. }) => depth += 1,
+                Event::End(TagEnd::Image) => {
+                    depth -= 1;
+                    if depth == 0 {
+                        end = index + offset;
+                        break;
+                    }
+                }
+                // Every other event is inside or outside the image as it is.
+                _ => {}
+            }
+        }
+        let sized = match events.get(end + 1) {
+            Some(Event::Text(text)) => leading_image_width(text).map(|(width, rest)| (width, rest.to_string())),
+            _ => None,
+        };
+        let Some((width, rest)) = sized else {
+            out.push(events[index].clone());
+            index += 1;
+            continue;
+        };
+        let alt: String = events[index + 1..end]
+            .iter()
+            .filter_map(|event| match event {
+                Event::Text(text) | Event::Code(text) => Some(text.as_ref()),
+                Event::SoftBreak | Event::HardBreak => Some(" "),
+                // Markup inside the alt text has no words of its own.
+                _ => None,
+            })
+            .collect();
+        let mut tag = format!("<img src=\"{}\" alt=\"{}\"", escape_html(dest_url), escape_html(&alt));
+        if !title.is_empty() {
+            tag.push_str(&format!(" title=\"{}\"", escape_html(title)));
+        }
+        match width {
+            ImageWidth::Pixels(pixels) => tag.push_str(&format!(" width=\"{pixels}\"")),
+            // No width of its own: the style alone keeps it inside the reader's window.
+            ImageWidth::Fit => {}
+        }
+        tag.push_str(&format!(" style=\"{SIZED_IMAGE_STYLE}\" />"));
+        out.push(Event::InlineHtml(CowStr::from(tag)));
+        if !rest.is_empty() {
+            out.push(Event::Text(CowStr::from(rest)));
+        }
+        index = end + 2;
+    }
+    out
+}
+
 /// Renders Markdown to an HTML fragment (no document wrapper); tables get
-/// their grid lines as inline styles (see [`style_tables`]).
+/// their grid lines as inline styles (see [`style_tables`]) and images
+/// followed by `{width=N}` that width (see [`size_images`]).
 fn render_fragment(markdown: &str) -> String {
-    let parser = Parser::new_ext(markdown, options()).map(neutralize);
+    let events: Vec<Event<'_>> = Parser::new_ext(markdown, options()).map(neutralize).collect();
     let mut out = String::new();
-    html::push_html(&mut out, parser);
+    html::push_html(&mut out, size_images(events).into_iter());
     style_tables(out)
 }
 
 /// Converts Markdown into the two parts of an outgoing mail.
 ///
 /// Input: Markdown source (CommonMark plus tables, strikethrough, task lists,
-/// footnotes; a single line break is kept as a line break). Output:
+/// footnotes; a single line break is kept as a line break; `{width=N}`
+/// right after an image sets its width in pixels). Output:
 /// [`EmailBody`] whose `html` is a fragment and whose
 /// `text` is the source with `\r\n`/`\r` normalized to `\n`. Raw HTML in the
 /// source is escaped; unsafe link/image schemes are blanked.
