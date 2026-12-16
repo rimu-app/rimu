@@ -45,7 +45,9 @@ public struct IncomingFile: Sendable {
 /// a file that would take the total above 25 MB is refused with a message.
 /// An inline image is a file with a content id; its text reference is
 /// `![name](cid:<id>)`. Removing the image removes its references; deleting
-/// the reference text leaves the file as a normal attachment. The inline
+/// the reference text leaves the file as a normal attachment, but undoing
+/// the insertion of an image takes the image out too, and Redo puts it back
+/// (`setInlineImages(cids:present:)`). The inline
 /// images of a quoted original (`ComposeDraft.quoted`) are not listed in the
 /// attachment rows and leave with it (`removeQuotedOriginal()`).
 extension ComposeModel {
@@ -151,6 +153,39 @@ extension ComposeModel {
             updated.markdown = InlineImages.removingReferences(to: cid, in: updated.markdown)
         }
         draft = updated
+        refreshSizeNotice()
+    }
+
+    /// Follow the editor's Undo and Redo of an inline image insertion. Undo
+    /// (`present` false) takes the images out of the draft's attachments and
+    /// keeps them aside; Redo (`present` true) puts back the ones kept
+    /// aside, after the other attachments. The text is the editor's to
+    /// change. An image no longer in the draft (removed with its x) is left
+    /// alone both ways.
+    ///
+    /// - Parameters:
+    ///   - cids: The content ids of the inserted images.
+    ///   - present: Whether the images belong in the draft after the step.
+    public func setInlineImages(cids: [String], present: Bool) {
+        if present {
+            let returning: [ComposeAttachment] = undoneInlineImages.filter { attachment in
+                attachment.inlineCid.map(cids.contains) ?? false
+            }
+            guard !returning.isEmpty else {
+                return
+            }
+            undoneInlineImages.removeAll { returning.contains($0) }
+            draft.attachments += returning
+        } else {
+            let leaving: [ComposeAttachment] = draft.attachments.filter { attachment in
+                attachment.inlineCid.map(cids.contains) ?? false
+            }
+            guard !leaving.isEmpty else {
+                return
+            }
+            undoneInlineImages += leaving
+            draft.attachments.removeAll { leaving.contains($0) }
+        }
         refreshSizeNotice()
     }
 

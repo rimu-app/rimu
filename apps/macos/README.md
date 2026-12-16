@@ -2517,7 +2517,10 @@ highlight covers the whole window, inset 24. The reference is drawn as a token
 images (its `rimu-cid:` handler serves only this draft's images; the app
 rewrites the preview's `cid:` sources, which the core leaves as they are).
 Removing an inline image removes its references; deleting the reference
-leaves the file as a plain attachment. Above 20 MB in total the bar warns;
+leaves the file as a plain attachment. Inserting an image is one undo step
+of its own: Undo takes the reference and the image out of the draft, Redo
+puts both back. Removing an image with its x rewrites the text, so the
+editor forgets its earlier undo steps. Above 20 MB in total the bar warns;
 files that would take the total above 25 MB are refused.
 
 Sending from aliases: each account can send from its own address and from

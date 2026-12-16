@@ -48,6 +48,10 @@ struct MarkdownEditor: NSViewRepresentable {
     var formatRequest: MarkdownFormatRequest?
     /// Turns a pasted image into the Markdown to insert, or `nil` to refuse it.
     var onPasteImage: (@MainActor (IncomingFile) -> String?)?
+    /// Told when Undo takes the insertion of inline images back (`present`
+    /// is `false`: the images leave the draft with their references) and
+    /// when Redo repeats it (`true`), with the images' content ids.
+    var onInlineImagesUndo: (@MainActor (_ cids: [String], _ present: Bool) -> Void)?
     /// Handles files dropped on the text: image files to insert inline at the
     /// drop position (the cursor is moved there first), other files to attach.
     var onDropFiles: (@MainActor (_ inline: [URL], _ attach: [URL]) -> Void)?
@@ -107,6 +111,7 @@ struct MarkdownEditor: NSViewRepresentable {
         textView.string = text
         textView.delegate = context.coordinator
         textView.onPasteImage = onPasteImage
+        textView.onInlineImagesUndo = onInlineImagesUndo
         textView.onDropFiles = onDropFiles
         textView.onFileDragChange = onFileDragChange
         textView.setAccessibilityLabel(accessibilityName)
@@ -127,7 +132,8 @@ struct MarkdownEditor: NSViewRepresentable {
     }
 
     /// Replace the text only when it changed from outside (an account switch,
-    /// a removed image), keeping the cursor otherwise; recolour it after a
+    /// a removed image), keeping the cursor otherwise and forgetting the
+    /// undo steps, which no longer fit the text; recolour it after a
     /// theme change; insert pending Markdown.
     ///
     /// - Parameters:
@@ -139,6 +145,7 @@ struct MarkdownEditor: NSViewRepresentable {
             return
         }
         textView.onPasteImage = onPasteImage
+        textView.onInlineImagesUndo = onInlineImagesUndo
         textView.onDropFiles = onDropFiles
         textView.onFileDragChange = onFileDragChange
         textView.formatsMarkdown = stylesMarkdown
@@ -151,6 +158,8 @@ struct MarkdownEditor: NSViewRepresentable {
         if textView.string != text {
             let selection: NSRange = textView.selectedRange()
             textView.string = text
+            // The undo steps hold ranges of the text that was replaced.
+            context.coordinator.undoManager.removeAllActions()
             Self.style(textView, font: font, lineHeight: lineHeight)
             let location: Int = min(selection.location, (text as NSString).length)
             textView.setSelectedRange(NSRange(location: location, length: 0))
@@ -279,6 +288,9 @@ struct MarkdownEditor: NSViewRepresentable {
     final class MarkdownTextView: NSTextView {
         /// Turns a pasted image into Markdown to insert, or refuses it.
         var onPasteImage: (@MainActor (IncomingFile) -> String?)?
+        /// Told when Undo takes inserted inline images back (`false`) and
+        /// when Redo inserts them again (`true`), with their content ids.
+        var onInlineImagesUndo: (@MainActor (_ cids: [String], _ present: Bool) -> Void)?
         /// Handles dropped files (image files inline, others attached).
         var onDropFiles: (@MainActor (_ inline: [URL], _ attach: [URL]) -> Void)?
         /// Told whether a file drag is over the text.
@@ -423,10 +435,40 @@ struct MarkdownEditor: NSViewRepresentable {
         }
 
         /// Insert Markdown at the cursor, as typing would (undoable).
+        /// Markdown that references inline images is an undo step of its
+        /// own, apart from the typing before and after it, and that step
+        /// also reports the images (`onInlineImagesUndo`), so Undo takes
+        /// them out of the draft and Redo puts them back.
         ///
         /// - Parameter markdown: The text.
         func insertMarkdown(_ markdown: String) {
+            let cids: [String] = InlineImages.references(in: markdown)
+            guard !cids.isEmpty, let undoManager else {
+                insertText(markdown, replacementRange: selectedRange())
+                return
+            }
+            breakUndoCoalescing()
+            undoManager.beginUndoGrouping()
             insertText(markdown, replacementRange: selectedRange())
+            registerInlineImagesUndo(cids: cids, present: false)
+            undoManager.endUndoGrouping()
+            breakUndoCoalescing()
+        }
+
+        /// Register the report of inline images for the next Undo (or, while
+        /// undoing, the next Redo) of their insertion; the opposite report
+        /// is registered when it runs.
+        ///
+        /// - Parameters:
+        ///   - cids: The images' content ids.
+        ///   - present: Whether the images belong in the draft after that step.
+        private func registerInlineImagesUndo(cids: [String], present: Bool) {
+            undoManager?.registerUndo(withTarget: self) { textView in
+                MainActor.assumeIsolated {
+                    textView.onInlineImagesUndo?(cids, present)
+                    textView.registerInlineImagesUndo(cids: cids, present: !present)
+                }
+            }
         }
 
         /// A PNG or TIFF image on the pasteboard, as a PNG file.
@@ -470,12 +512,23 @@ struct MarkdownEditor: NSViewRepresentable {
         var editedRange: NSRange?
         /// The fence delimiters at the last restyle (`nil` before the first).
         var styledFences: [Int]?
+        /// The editor's own undo steps, apart from the window's other
+        /// fields, so they can be forgotten when the text is replaced.
+        let undoManager: UndoManager = UndoManager()
 
         /// Create a coordinator.
         ///
         /// - Parameter onChange: Receives the new text.
         init(onChange: @escaping @MainActor (String) -> Void) {
             self.onChange = onChange
+        }
+
+        /// The undo manager of the editor's text.
+        ///
+        /// - Parameter view: The text view.
+        /// - Returns: The editor's own undo manager.
+        func undoManager(for view: NSTextView) -> UndoManager? {
+            undoManager
         }
 
         /// Report an edit.

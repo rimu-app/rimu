@@ -190,6 +190,7 @@ struct ComposeWindow: View {
                     stylesMarkdown: true,
                     formatRequest: model.formatRequest,
                     onPasteImage: { model.addInlineImage($0) },
+                    onInlineImagesUndo: { cids, present in model.setInlineImages(cids: cids, present: present) },
                     onDropFiles: { inline, attach in
                         Task { await model.drop(inline: inline, attach: attach) }
                     },
@@ -479,6 +480,7 @@ struct ZenComposeView: View {
                     stylesMarkdown: true,
                     formatRequest: model.formatRequest,
                     onPasteImage: { model.addInlineImage($0) },
+                    onInlineImagesUndo: { cids, present in model.setInlineImages(cids: cids, present: present) },
                     onDropFiles: { inline, attach in
                         Task { await model.drop(inline: inline, attach: attach) }
                     },

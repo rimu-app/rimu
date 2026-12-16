@@ -124,6 +124,9 @@ public final class ComposeModel: Identifiable {
     public internal(set) var attachmentNotice: String?
     /// Markdown the editor should insert at the cursor; cleared once inserted.
     public internal(set) var pendingInsertion: String?
+    /// Inline images whose insertion was undone in the editor, kept so that
+    /// Redo can put them back (see `setInlineImages(cids:present:)`).
+    @ObservationIgnored var undoneInlineImages: [ComposeAttachment] = []
     /// The formatting action the editor should apply to its selection (from
     /// the toolbar); each request has a new id.
     public private(set) var formatRequest: MarkdownFormatRequest?
