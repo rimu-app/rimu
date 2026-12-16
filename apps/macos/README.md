@@ -2952,7 +2952,11 @@ RIMU_SIGN_IDENTITY="Developer ID Application: Name (TEAMID)" RIMU_NOTARY_PROFILE
 
 It runs `package.sh` (signed, notarized, stapled), zips the app as
 `build/updates/Rimu-<version>-<build>.zip`, signs the archive and adds it to
-`site/public/appcast.xml` (older entries are kept), with the download
+`public/appcast.xml` in the website's repository,
+[rimu-app/website](https://github.com/rimu-app/website) (older entries are
+kept). It expects that repository checked out next to this one, as
+`../website` from the root of this repository; `RIMU_RELEASE_SITE` names its
+`public` folder when it is somewhere else. The entry has the download
 address
 `https://github.com/rimu-app/rimu/releases/download/v<version>-<build>/Rimu-<version>-<build>.zip`.
 `RIMU_RELEASE_NOTES=notes.md` puts release notes into the update window. It
@@ -2961,7 +2965,8 @@ uploads nothing. Then:
 1. Push the commit, then create the release `v<version>-<build>` (a tag on
    that commit) in `rimu-app/rimu` with the
    zip as its asset (the tag and the file name must be exactly these).
-2. Publish the site, so that the new `appcast.xml` is at
+2. Commit and push `public/appcast.xml` in the website's repository, which
+   publishes the site, so that the new `appcast.xml` is at
    `https://rimu.email/appcast.xml`. Do this after the asset is up: apps
    start downloading as soon as the feed names it.
 

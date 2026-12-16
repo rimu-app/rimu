@@ -7,7 +7,9 @@
 # Writes
 #   build/updates/Rimu-<version>-<build>.zip   the archive, to upload as an asset of the release
 #                                              v<version>-<build> of github.com/rimu-app/rimu
-#   ../../site/public/appcast.xml              the feed, published with the site at
+#   ../../../website/public/appcast.xml        the feed, in a checkout of the website's
+#                                              repository (github.com/rimu-app/website) next
+#                                              to this one; the site publishes it at
 #                                              https://rimu.email/appcast.xml
 # It uploads nothing and publishes nothing: see "Releasing" in README.md.
 #
@@ -19,7 +21,8 @@
 #   RIMU_RELEASE_NOTES=notes.md ...   release notes (Markdown, HTML or text) shown in the update window
 #   RIMU_RELEASE_UNSIGNED=1 ...       try the script with an ad-hoc signed build. Such a
 #                                     build must not be published: other Macs refuse it.
-#   RIMU_RELEASE_SITE=dir ...         write appcast.xml to dir instead of the site (for trying)
+#   RIMU_RELEASE_SITE=dir ...         write appcast.xml to dir: the public folder of a website
+#                                     checkout that is somewhere else, or any folder for trying
 set -eu
 
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -27,8 +30,15 @@ root="$(cd "$here/../.." && pwd)"
 cd "$here"
 
 releases_url="https://github.com/rimu-app/rimu/releases/download"
-site_dir="${RIMU_RELEASE_SITE:-$root/site/public}"
+site_dir="${RIMU_RELEASE_SITE:-$root/../website/public}"
 tools="$here/.build/artifacts/sparkle/Sparkle/bin"
+
+# The feed so far is in the website's repository; without it a release would
+# start a new feed. A folder named by RIMU_RELEASE_SITE is made if missing.
+if [ -z "${RIMU_RELEASE_SITE:-}" ] && [ ! -d "$site_dir" ]; then
+    echo "A release needs the website's repository (rimu-app/website) checked out at $root/../website, or RIMU_RELEASE_SITE naming its public folder." >&2
+    exit 1
+fi
 
 if [ "${RIMU_RELEASE_UNSIGNED:-}" != "1" ]; then
     if [ -z "${RIMU_SIGN_IDENTITY:-}" ] || [ -z "${RIMU_NOTARY_PROFILE:-}" ]; then
@@ -83,4 +93,4 @@ cp "$updates/appcast.xml" "$site_dir/appcast.xml"
 
 echo "Archive: $updates/$name.zip"
 echo "Feed:    $site_dir/appcast.xml"
-echo "Next: create the release $tag (a tag on this commit) in rimu-app/rimu with the archive as its asset, then publish the site."
+echo "Next: create the release $tag (a tag on this commit) in rimu-app/rimu with the archive as its asset, then commit and push the feed in the website's repository."
