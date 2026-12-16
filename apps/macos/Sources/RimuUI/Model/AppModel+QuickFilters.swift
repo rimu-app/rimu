@@ -2,9 +2,9 @@ import Foundation
 import RimuCore
 
 /// Quick filters of the mailbox list (Figma "43 · Quick filters"): the
-/// chips over the rows and the commands that switch them.
+/// toolbar buttons and the commands that switch them.
 extension AppModel {
-    /// Whether the list shows the filter chips: mailboxes and unified
+    /// Whether the list takes quick filters: mailboxes and unified
     /// mailboxes, but not Drafts, search results or the Outbox.
     public var showsQuickFilters: Bool {
         switch list.source {
@@ -19,7 +19,13 @@ extension AppModel {
         }
     }
 
-    /// Whether a unified mailbox shows the filter chips.
+    /// Whether the toolbar shows the filter buttons: the list takes filters
+    /// and the toolbar's title is the mailbox's, not a mail tab's subject.
+    public var showsQuickFilterButtons: Bool {
+        tabs.active == nil && showsQuickFilters
+    }
+
+    /// Whether a unified mailbox takes quick filters.
     ///
     /// - Parameter kind: The unified mailbox.
     /// - Returns: `false` for Drafts only.
@@ -33,8 +39,8 @@ extension AppModel {
     }
 
     /// Switch a quick filter on or off: the open conversation is closed and
-    /// the list starts again from the top. Does nothing where the chips are
-    /// not shown.
+    /// the list starts again from the top. Does nothing where the list takes
+    /// no filters.
     ///
     /// - Parameter filter: The filter.
     public func toggleQuickFilter(_ filter: QuickFilter) async {

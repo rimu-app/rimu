@@ -2,7 +2,7 @@ import Foundation
 
 /// Development aid for photographing the quick filters of the mailbox list
 /// (`RIMU_SNAPSHOT_QUICK_FILTER=<names>`): switches the named filters on
-/// before the keys are typed, as clicks on their chips would. Names are
+/// before the keys are typed, as clicks on their toolbar buttons would. Names are
 /// `unread`, `starred` and `attachments`, separated by commas.
 @MainActor
 enum QuickFilterSnapshotSample {

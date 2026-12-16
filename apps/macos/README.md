@@ -1737,26 +1737,30 @@ view.
 
 ### Quick filters
 
-Over the rows of a mailbox list sit three chips (Figma "43 · Quick filters";
-`QuickFilter`, `QuickFilterRow`, `AppModel+QuickFilters`, the core's
-`list_conversations_filtered`): **Unread**, **Starred** and **Attachments**.
-A click switches a chip on (the accent chip with an x), another click
-anywhere on it switches it off. Chips that are on together must all hold. A
+After a mailbox's title the toolbar shows three icon buttons (Figma "43 ·
+Quick filters"; `QuickFilter`, `QuickFilterButtons`, `AppModel+QuickFilters`,
+the core's `list_conversations_filtered`): **Unread** (envelope),
+**Starred** (star) and **Attachments** (paperclip), each named by its
+tooltip. A click switches a filter on (the button's Active state), another
+click switches it off. Filters that are on together must all hold. A
 conversation is listed when one of its messages in that mailbox matches, and
-its row, the day headers and the order are the same as without filters.
+its row, the day headers and the order are the same as without filters. The
+buttons take no room from the list; in a narrow title area the title
+shortens and the buttons keep their size.
 
-- The chips show on every mailbox and unified mailbox except Drafts, and
-  not on search results or the Outbox (search has `is:unread`, `is:starred`
-  and `has:attachment` in its own filter bar).
-- Switching a chip closes the open conversation and starts the list from the
-  top. Opening another mailbox switches every chip off.
+- The buttons show for every mailbox and unified mailbox except Drafts, and
+  not with search results or the Outbox (search has `is:unread`,
+  `is:starred` and `has:attachment` in its own filter bar), nor while the
+  toolbar's title is a mail tab's subject.
+- Switching a filter closes the open conversation and starts the list from
+  the top. Opening another mailbox switches every filter off.
 - A conversation opened under a filter stays listed when it stops matching
-  (a message read under "Unread"), through refreshes, until a chip is
+  (a message read under "Unread"), through refreshes, until a filter is
   switched or another mailbox is opened; archiving or deleting it still
   takes it away (`MessageListModel.keptThreads`).
-- With nothing to list, the chips stay and the list shows one line: "No
-  unread mail", "No starred mail", "No mail with attachments", or "No
-  matching mail" for several chips.
+- With nothing to list, the list shows one line: "No unread mail", "No
+  starred mail", "No mail with attachments", or "No matching mail" for
+  several filters.
 - No keys. Mailbox › Show Unread Only, Show Starred Only and Show Mail with
   Attachments Only switch the same filters, and so does the command palette.
 

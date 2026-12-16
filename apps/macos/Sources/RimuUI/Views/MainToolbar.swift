@@ -1,7 +1,8 @@
 import SwiftUI
 
 /// The Figma "Toolbar" over the list and reading pane: 52 high, bg/window,
-/// a bottom hairline, the title (Headline: the mailbox, or the mail tab's subject) at left, the search field in
+/// a bottom hairline, the title (Headline: the mailbox, or the mail tab's subject) at left, with the quick
+/// filter buttons 10 after a mailbox's title (Figma "43 · Quick filters"), the search field in
 /// the middle and, at right, the palette keycap, Receive mail (Figma
 /// "Receive mail · entry points") and the compose button.
 struct MainToolbar: View {
@@ -26,6 +27,10 @@ struct MainToolbar: View {
                     .foregroundStyle(Palette.textPrimary)
                     .lineLimit(1)
                     .frame(height: Metrics.scaled(18))
+                if model.showsQuickFilterButtons {
+                    QuickFilterButtons(model: model)
+                        .padding(.leading, 4)
+                }
             }
             .frame(width: Metrics.scaled(200), alignment: .leading)
             Spacer(minLength: 8)

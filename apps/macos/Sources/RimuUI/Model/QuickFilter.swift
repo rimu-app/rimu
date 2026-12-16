@@ -1,8 +1,8 @@
 import Foundation
 import RimuCore
 
-/// A quick filter of a mailbox list (Figma "43 · Quick filters"): a chip
-/// over the rows that narrows the list to the conversations with a
+/// A quick filter of a mailbox list (Figma "43 · Quick filters"): an icon
+/// button in the toolbar that narrows the list to the conversations with a
 /// matching message. Filters that are on together must all hold.
 public enum QuickFilter: CaseIterable, Hashable, Sendable {
     /// Conversations with an unread message.
@@ -12,12 +12,21 @@ public enum QuickFilter: CaseIterable, Hashable, Sendable {
     /// Conversations with a message that carries a file.
     case attachments
 
-    /// The chip's text.
+    /// The filter's name: its button's tooltip and accessible title.
     public var title: String {
         switch self {
         case .unread: return "Unread"
         case .starred: return "Starred"
         case .attachments: return "Attachments"
+        }
+    }
+
+    /// The icon of the filter's toolbar button, the same as its command's.
+    public var icon: Icon {
+        switch self {
+        case .unread: return .mail
+        case .starred: return .star
+        case .attachments: return .paperclip
         }
     }
 

@@ -5,8 +5,8 @@ import XCTest
 @testable import RimuUI
 
 /// Quick filters of the mailbox list through the app model over the fake
-/// service (Figma "43 · Quick filters"): switching chips, what stays
-/// listed, where the chips show and the commands.
+/// service (Figma "43 · Quick filters"): switching filters, what stays
+/// listed, where the buttons show and the commands.
 @MainActor
 final class QuickFilterTests: XCTestCase {
     /// A fake with one account: an inbox with unread 1...3 and read 4...6
@@ -48,7 +48,7 @@ final class QuickFilterTests: XCTestCase {
         model.list.rows.map(\.id)
     }
 
-    /// A chip narrows the list, a second click shows everything again, and
+    /// A filter narrows the list, a second click shows everything again, and
     /// switching closes the open conversation.
     func testAChipNarrowsTheListAndASecondClickShowsEverythingAgain() async throws {
         let model: AppModel = await makeModel(try makeService())
@@ -111,7 +111,7 @@ final class QuickFilterTests: XCTestCase {
         XCTAssertTrue(model.showsQuickFilters)
     }
 
-    /// Drafts and search results show no chips and take no filters.
+    /// Drafts and search results take no filters.
     func testDraftsAndSearchTakeNoFilters() async throws {
         let service: FakeMailService = try makeService()
         service.setSearchHits("invoice", [4, 2])
@@ -132,7 +132,7 @@ final class QuickFilterTests: XCTestCase {
         XCTAssertEqual(ids(model), [4, 2])
     }
 
-    /// Every unified mailbox but Drafts shows the chips.
+    /// Every unified mailbox but Drafts takes filters.
     func testEveryUnifiedMailboxButDraftsShowsTheChips() {
         for kind in [
             SmartMailbox.allInboxes, .starred, .snoozed, .drafts, .sent, .archive, .spam, .trash,
@@ -163,8 +163,25 @@ final class QuickFilterTests: XCTestCase {
             ["Show Unread Only", "Show Starred Only", "Show Mail with Attachments Only"])
     }
 
-    /// The chips' texts and the line shown when nothing passes.
-    func testChipTextsAndEmptyLines() {
+    /// The toolbar shows the filter buttons with the mailbox's title, not with a mail tab's subject.
+    func testToolbarButtonsShowWithTheMailboxTitleOnly() async throws {
+        let model: AppModel = await makeModel(try makeService())
+        XCTAssertTrue(model.showsQuickFilterButtons)
+        let row: UInt64 = try XCTUnwrap(model.list.rows.first?.id)
+        await model.openInNewTab(row)
+        XCTAssertNotNil(model.tabs.active)
+        XCTAssertTrue(model.showsQuickFilters)
+        XCTAssertFalse(model.showsQuickFilterButtons)
+        model.tabs.selectMailbox()
+        XCTAssertTrue(model.showsQuickFilterButtons)
+        await model.selectMailbox(12)
+        XCTAssertFalse(model.showsQuickFilterButtons)
+    }
+
+    /// The buttons' texts and icons, and the line shown when nothing passes.
+    func testButtonTextsAndEmptyLines() {
+        XCTAssertEqual(QuickFilter.allCases.map(\.icon), [.mail, .star, .paperclip])
+        XCTAssertEqual(QuickFilter.allCases.map(\.icon), QuickFilter.allCases.map(\.command.icon))
         XCTAssertEqual(QuickFilter.allCases.map(\.title), ["Unread", "Starred", "Attachments"])
         XCTAssertEqual(QuickFilter.emptyTitle([.unread]), "No unread mail")
         XCTAssertEqual(QuickFilter.emptyTitle([.starred]), "No starred mail")
