@@ -1242,7 +1242,12 @@ detail).
 The core's events reach the app through a `CoreObserver` relay on the main
 actor. New or changed mail refreshes the list window, the sidebar counts and
 the open conversation in place (selection, scroll position and expanded
-messages stay). A dropped connection shows "Offline, retrying in N s" in the
+messages stay). The list is read off the main thread, so a read can overlap
+a change made in the app: one taken before a row was archived, starred or
+marked would show the row as it was until the next refresh. Such a read is
+dropped and made again until one completes with no change in between, and a
+refresh that finishes after one started later is dropped
+(`MessageListModel.reload`, `StaleListReloadTests`). A dropped connection shows "Offline, retrying in N s" in the
 status line until the core reports the connection up again (with or without
 new mail). Events of an account being removed (or removed) are dropped. On
 quit the app saves every open draft that changed and lets an account

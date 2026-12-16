@@ -48,6 +48,8 @@ final class FakeMailService: MailService, @unchecked Sendable {
     var deleteSummaries: [Int64: FolderDeleteSummary] = [:]
     /// The folder calls, in order: "create <parent id or top> <name>", "rename <id> <name>", "delete <id>".
     private(set) var folderCalls: [String] = []
+    /// Holds a conversation list read after it was taken (see `FakeListHold`).
+    let listHold: FakeListHold = FakeListHold()
     /// Undo closures by action id.
     private var undoActions: [Int64: () -> Void] = [:]
     /// The next action id.
@@ -1744,10 +1746,12 @@ final class FakeMailService: MailService, @unchecked Sendable {
     ///
     /// - Returns: One row per thread (its newest message in the mailbox).
     func mailboxConversations(mailboxId: Int64, offset: UInt32, limit: UInt32) throws -> [MessageRow] {
-        record("mailboxConversations") {
+        let page: [MessageRow] = record("mailboxConversations") {
             let rows: [MessageRow] = conversationRows(contents[mailboxId] ?? [], mailbox: { _ in mailboxId })
             return Self.window(rows, offset: offset, limit: limit)
         }
+        listHold.passThrough()
+        return page
     }
 
     /// See `MailService.mailboxesConversations(mailboxIds:offset:limit:)`.

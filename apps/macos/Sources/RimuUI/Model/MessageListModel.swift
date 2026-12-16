@@ -72,6 +72,13 @@ public final class MessageListModel {
     @ObservationIgnored private let service: MailService
     /// Bumped whenever the source changes, so late results of an old source are dropped.
     @ObservationIgnored private var generation: Int = 0
+    /// Bumped on every local change of the rows (a row removed or changed in
+    /// place), so a window read before the change is not shown over it.
+    @ObservationIgnored private var edits: Int = 0
+    /// Numbers the reloads in the order they start.
+    @ObservationIgnored private var reloadsStarted: Int = 0
+    /// The number of the latest-started reload whose rows are shown.
+    @ObservationIgnored private var shownReload: Int = 0
 
     /// Create a model.
     ///
@@ -281,6 +288,7 @@ public final class MessageListModel {
     /// - Parameter source: What to show.
     private func restart(_ source: ListSource) async {
         generation += 1
+        edits += 1
         self.source = source
         keptThreads = []
         rows = []
@@ -297,20 +305,28 @@ public final class MessageListModel {
         await loadMore()
     }
 
-    /// Fetch the next window and append it. Does nothing at the end or while loading.
+    /// Fetch the next window and append it. Does nothing at the end or while
+    /// loading. A window read while the rows changed locally (a row removed
+    /// or changed) is dropped and read again from the new end.
     public func loadMore() async {
         guard !isLoading, !reachedEnd else {
             return
         }
         let generation: Int = self.generation
         let source: ListSource = self.source
-        let offset: UInt32 = UInt32(rows.count)
         isLoading = true
         do {
-            let page: Page = try await fetch(source: source, offset: offset, limit: pageSize)
-            guard generation == self.generation else {
-                return
-            }
+            var offset: UInt32
+            var page: Page
+            var edits: Int
+            repeat {
+                edits = self.edits
+                offset = UInt32(rows.count)
+                page = try await fetch(source: source, offset: offset, limit: pageSize)
+                guard generation == self.generation else {
+                    return
+                }
+            } while edits != self.edits
             isLoading = false
             let known: Set<UInt64> = Set(rows.map(\.id))
             rows.append(contentsOf: page.rows.filter { !known.contains($0.id) })
@@ -347,15 +363,31 @@ public final class MessageListModel {
     /// so a restored message fits) and keep the selection when it is still
     /// there. Expanded conversations still listed keep their expansion and get
     /// fresh messages; a selected child that is gone gives the selection to its row.
+    ///
+    /// The rows are read off the main thread, so a read can overlap a local
+    /// change (a row archived or starred meanwhile) and hold the rows from
+    /// before it. Such a read is dropped and made again, until one completes
+    /// with no local change in between: an archived row does not come back,
+    /// and what the reload was asked for still shows. A reload that finishes
+    /// after one started later than it is dropped too.
     public func reload() async {
         let generation: Int = self.generation
         let source: ListSource = self.source
-        let limit: UInt32 = max(pageSize, UInt32(rows.count) + 1)
+        reloadsStarted += 1
+        let number: Int = reloadsStarted
         do {
-            let page: Page = try await fetch(source: source, offset: 0, limit: limit)
-            guard generation == self.generation else {
-                return
-            }
+            var page: Page
+            var limit: UInt32
+            var edits: Int
+            repeat {
+                edits = self.edits
+                limit = max(pageSize, UInt32(rows.count) + 1)
+                page = try await fetch(source: source, offset: 0, limit: limit)
+                guard generation == self.generation, number > shownReload else {
+                    return
+                }
+            } while edits != self.edits
+            shownReload = number
             rows = page.rows
             multi.prune(rows.map(\.id))
             reachedEnd = page.rows.count < Int(limit)
@@ -450,6 +482,7 @@ public final class MessageListModel {
         let wasSelected: Bool = selectedID == id
         let next: UInt64? = ListSelection.cursorAfterRemoving([id], from: rows.map(\.id), unread: unreadIDs)
         rows.remove(at: index)
+        edits += 1
         multi.prune(rows.map(\.id))
         guard wasSelected else {
             return nil
@@ -473,6 +506,7 @@ public final class MessageListModel {
             return
         }
         change(&rows[index])
+        edits += 1
     }
 
     /// Development snapshots only (`RIMU_SNAPSHOT_SEARCH_SAMPLE`): mark the
