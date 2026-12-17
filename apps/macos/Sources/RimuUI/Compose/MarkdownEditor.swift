@@ -554,12 +554,12 @@ struct MarkdownEditor: NSViewRepresentable {
         /// - Returns: The image, or `nil` when there is none.
         static func image(from board: NSPasteboard) -> IncomingFile? {
             if let png = board.data(forType: .png) {
-                return IncomingFile(filename: "Pasted image.png", mime: "image/png", data: png)
+                return IncomingFile(filename: InlineImages.pastedFilename, mime: "image/png", data: png)
             }
             if let tiff = board.data(forType: .tiff), let rep = NSBitmapImageRep(data: tiff),
                 let png = rep.representation(using: .png, properties: [:])
             {
-                return IncomingFile(filename: "Pasted image.png", mime: "image/png", data: png)
+                return IncomingFile(filename: InlineImages.pastedFilename, mime: "image/png", data: png)
             }
             return nil
         }

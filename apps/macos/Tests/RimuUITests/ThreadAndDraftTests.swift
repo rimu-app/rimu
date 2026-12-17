@@ -336,7 +336,7 @@ final class ThreadAndDraftTests: XCTestCase {
         let png: IncomingFile = IncomingFile(filename: "Hours [w47].png", mime: "image/png", data: Data([0x89, 0x50]))
         let reference: String = try XCTUnwrap(compose.addInlineImage(png))
         let cid: String = try XCTUnwrap(compose.draft.attachments.first?.inlineCid)
-        XCTAssertEqual(reference, "![Hours w47](cid:\(cid))")
+        XCTAssertEqual(reference, "![Hours w47](cid:\(cid)){width=fit}", "a new image starts at Best fit")
 
         compose.setMarkdown("Look:\n\(reference)\nThanks")
         XCTAssertEqual(InlineImages.references(in: compose.draft.markdown), [cid])

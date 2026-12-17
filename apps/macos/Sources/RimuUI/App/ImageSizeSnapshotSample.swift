@@ -70,7 +70,7 @@ enum ImageSizeSnapshotSample {
         case .small, .textMenu:
             width = InlineImageSize.small.width
         }
-        compose.setMarkdown(markdown(reference: reference + InlineImages.widthSuffix(width)))
+        compose.setMarkdown(markdown(reference: InlineImages.settingWidth(width, of: cid, in: reference)))
         _ = compose.handle(.togglePreview)
         // The window, its editor and the chips are laid out first.
         try? await Task.sleep(for: .seconds(1))

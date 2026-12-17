@@ -85,7 +85,8 @@ final class ComposeImageUndoTests: XCTestCase {
         model.insertInlineImage(image("Fjord.png"))
         Self.spin()
         let attachment: ComposeAttachment = try XCTUnwrap(model.draft.attachments.first)
-        let reference: String = InlineImages.reference(name: "Fjord", cid: try XCTUnwrap(attachment.inlineCid))
+        // A new image starts at Best fit.
+        let reference: String = InlineImages.reference(name: "Fjord", cid: try XCTUnwrap(attachment.inlineCid)) + "{width=fit}"
         XCTAssertEqual(textView.string, "Hello " + reference)
         XCTAssertEqual(model.draft.markdown, "Hello " + reference)
 

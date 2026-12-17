@@ -98,7 +98,9 @@ final class InlineImageSizeTests: XCTestCase {
         let reference: String = try XCTUnwrap(
             model.addInlineImage(IncomingFile(filename: "Fjord.png", mime: "image/png", data: try Self.png(width: 1480))))
         let cid: String = try XCTUnwrap(model.draft.attachments.first?.inlineCid)
-        model.setMarkdown(reference + "{width=400}")
+        XCTAssertEqual(model.inlineImageWidth(cid: cid), nil, "not in the text yet")
+        XCTAssertEqual(InlineImages.width(of: cid, in: reference), .fit, "a new image starts at Best fit")
+        model.setMarkdown(InlineImages.settingWidth(400, of: cid, in: reference))
 
         XCTAssertEqual(model.inlineImagePixelWidth(cid: cid), 1480)
         XCTAssertEqual(model.inlineImagePixelWidth(cid: cid), 1480, "kept")
@@ -109,5 +111,21 @@ final class InlineImageSizeTests: XCTestCase {
         XCTAssertEqual(model.imageSizeRequest, InlineImageSizeRequest(id: 1, cid: cid, width: 240))
         model.requestInlineImageWidth(nil, cid: cid)
         XCTAssertEqual(model.imageSizeRequest, InlineImageSizeRequest(id: 2, cid: cid, width: nil))
+    }
+
+    /// The chip's line names a pasted image as one; any other image by its type.
+    func testThePastedImageIsNamedOnItsChip() throws {
+        let data: Data = try Self.png(width: 300)
+        let pasted: InlineImageToken = try XCTUnwrap(
+            InlineImageToken.describing(
+                ComposeAttachment(filename: InlineImages.pastedFilename, mime: "image/png", data: data, inlineCid: "1@rimu")))
+        XCTAssertEqual(pasted.detail, "Pasted image · \(AttachmentFormatting.size(UInt64(data.count))) · sent inline")
+        XCTAssertEqual(pasted.pixelWidth, 300)
+        XCTAssertEqual(pasted.title(reference: "![Pasted image](cid:1@rimu){width=fit}", cid: "1@rimu"), "![Pasted image](Pasted image.png){width=fit}")
+        let picked: InlineImageToken = try XCTUnwrap(
+            InlineImageToken.describing(ComposeAttachment(filename: "Fjord.png", mime: "image/png", data: data, inlineCid: "2@rimu")))
+        XCTAssertEqual(picked.detail, "PNG · \(AttachmentFormatting.size(UInt64(data.count))) · sent inline")
+        XCTAssertNil(
+            InlineImageToken.describing(ComposeAttachment(filename: "Fjord.png", mime: "image/png", data: Data([1, 2]), inlineCid: "3@rimu")))
     }
 }

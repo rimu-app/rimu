@@ -81,17 +81,20 @@ extension ComposeModel {
         }
     }
 
-    /// Add an image to show inside the text.
+    /// Add an image to show inside the text, at Best fit.
     ///
     /// - Parameter image: The image file.
-    /// - Returns: The Markdown reference to insert, or `nil` when refused.
+    /// - Returns: The Markdown reference to insert, with `{width=fit}`
+    ///   after it, or `nil` when refused.
     public func addInlineImage(_ image: IncomingFile) -> String? {
         guard admit([image]) else {
             return nil
         }
         let cid: String = InlineImages.newContentID()
         draft.attachments.append(ComposeAttachment(filename: image.filename, mime: image.mime, data: image.data, inlineCid: cid))
+        // A new image starts at Best fit, so a large one does not fill the reader's window.
         return InlineImages.reference(name: (image.filename as NSString).deletingPathExtension, cid: cid)
+            + InlineImages.widthSuffix(InlineImageSize.fit.width)
     }
 
     /// Add an image and ask the editor to insert its reference at the cursor

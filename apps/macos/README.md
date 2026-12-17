@@ -2525,8 +2525,10 @@ files that would take the total above 25 MB are refused.
 
 An image shown in the text is a chip there (Figma "Inline image token"): a
 small picture of the image, its reference with the file's name in place of
-the content id, a line about the file ("PNG · 186 KB · sent inline") and
-the image size pop-up button. The draft keeps the plain Markdown;
+the content id, a line about the file ("PNG · 186 KB · sent inline", or
+"Pasted image · 186 KB · sent inline" for an image that was pasted, which
+is known by its file name, "Pasted image.png") and the image size pop-up
+button. The draft keeps the plain Markdown;
 `ImageTokenLayout`, the layout manager's delegate, gives the reference's
 characters no glyphs except the last, which becomes a blank as wide as the
 chip on a line high enough for it, and the chip is a subview over that
@@ -2537,7 +2539,8 @@ read as an image, stays tinted text as before.
 
 An inline image has a size: Small (240 px wide), Medium (400), Large (640),
 Best fit (as wide as the reader's window allows, never wider than the image
-itself) or Original, the image's own width. The size is a pop-up button on
+itself) or Original, the image's own width. A new image starts at Best
+fit. The size is a pop-up button on
 the image's attachment chip and on its chip in the text; both open the same
 menu (`ImageSizeMenu` on `TextMenuPanel`, a child window like the recipient
 suggestions, since neither button has a SwiftUI menu layer above it). The

@@ -32,7 +32,7 @@ final class ImageSizeEditorTests: XCTestCase {
                 onInlineImagesUndo: { cids, present in model.setInlineImages(cids: cids, present: present) },
                 onChange: { model.setMarkdown($0) }
             )
-            .frame(width: 400, height: 300)
+            .frame(width: 700, height: 300)
         }
     }
 
@@ -65,7 +65,7 @@ final class ImageSizeEditorTests: XCTestCase {
     /// - Returns: The window.
     private func window<Content: View>(_ view: Content) -> NSWindow {
         let window: NSWindow = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: [.titled], backing: .buffered, defer: false)
+            contentRect: NSRect(x: 0, y: 0, width: 700, height: 300), styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = NSHostingView(rootView: view)
         window.layoutIfNeeded()
@@ -104,7 +104,7 @@ final class ImageSizeEditorTests: XCTestCase {
         Self.spin()
 
         let cid: String = try XCTUnwrap(model.draft.attachments.first?.inlineCid)
-        let reference: String = InlineImages.reference(name: "Fjord", cid: cid)
+        let reference: String = InlineImages.reference(name: "Fjord", cid: cid) + "{width=fit}"
         XCTAssertEqual(model.draft.markdown, "Hello " + reference)
         XCTAssertEqual(textView.string, "Hello " + reference)
         XCTAssertEqual(textView.imageTokenViews.count, 1)
@@ -112,13 +112,13 @@ final class ImageSizeEditorTests: XCTestCase {
         let shown: ImageTokenReference = try XCTUnwrap(chip.reference)
         XCTAssertEqual(shown.range, NSRange(location: 6, length: (reference as NSString).length))
         XCTAssertEqual(shown.cid, cid)
-        XCTAssertNil(shown.width)
+        XCTAssertEqual(shown.width, .fit, "a new image starts at Best fit")
         XCTAssertEqual(shown.token.pixelWidth, 1480)
         XCTAssertNotNil(shown.token.thumbnail)
-        XCTAssertEqual(shown.content.title, "![Fjord](Fjord.png)")
+        XCTAssertEqual(shown.content.title, "![Fjord](Fjord.png){width=fit}")
         XCTAssertTrue(shown.content.detail.hasPrefix("PNG · "), shown.content.detail)
         XCTAssertTrue(shown.content.detail.hasSuffix(" · sent inline"), shown.content.detail)
-        XCTAssertEqual(shown.content.size, "Original")
+        XCTAssertEqual(shown.content.size, "Best fit")
         XCTAssertTrue(chip.superview === textView)
         XCTAssertEqual(chip.frame.size, CGSize(width: shown.chipWidth, height: InlineImageTokenChip.height))
         XCTAssertGreaterThan(shown.chipWidth, 200)
@@ -218,9 +218,9 @@ final class ImageSizeEditorTests: XCTestCase {
         textView.undoManager?.undo()
         XCTAssertEqual(textView.string, reference + "{width=240}")
         textView.undoManager?.undo()
-        XCTAssertEqual(textView.string, reference)
+        XCTAssertEqual(textView.string, reference + "{width=fit}", "as it was inserted")
         XCTAssertEqual(model.draft.attachments.count, 1, "the image stays")
-        XCTAssertEqual(textView.imageTokenViews.first?.reference?.width, nil)
+        XCTAssertEqual(textView.imageTokenViews.first?.reference?.width, .fit)
 
         textView.undoManager?.undo()
         XCTAssertEqual(textView.string, "")

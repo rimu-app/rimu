@@ -9,11 +9,15 @@ public struct InlineImageToken: Equatable {
     public let pixelWidth: Int
     /// The file's name.
     public let filename: String
-    /// The line under the reference: "PNG · 186 KB · sent inline".
+    /// The line under the reference: "PNG · 186 KB · sent inline", or
+    /// "Pasted image · 186 KB · sent inline" for a pasted image.
     public let detail: String
     /// A small picture of the image, when one could be made.
     public let thumbnail: NSImage?
 
+    /// What the line under the reference starts with for a pasted image, in
+    /// place of the file's type.
+    static let pasted: String = "Pasted image"
     /// What comes last in the line under the reference.
     static let sentInline: String = "sent inline"
     /// The longest side of the small picture, in pixels (the chip shows it 60 by 28 points).
@@ -27,8 +31,12 @@ public struct InlineImageToken: Equatable {
         guard let pixelWidth = InlineImagePixels.width(of: attachment.data) else {
             return nil
         }
-        let meta: String = AttachmentFormatting.meta(
-            mime: attachment.mime, filename: attachment.filename, size: UInt64(attachment.data.count))
+        // A pasted image is known by the name pasting gives it, which a saved draft keeps.
+        let meta: String =
+            attachment.filename == InlineImages.pastedFilename
+            ? "\(pasted) · \(AttachmentFormatting.size(UInt64(attachment.data.count)))"
+            : AttachmentFormatting.meta(
+                mime: attachment.mime, filename: attachment.filename, size: UInt64(attachment.data.count))
         return InlineImageToken(
             pixelWidth: pixelWidth, filename: attachment.filename, detail: "\(meta) · \(sentInline)",
             thumbnail: thumbnail(of: attachment.data))

@@ -8,6 +8,9 @@ import Foundation
 public enum InlineImages {
     /// Matches an image reference to a content id: `![alt](cid:id)`.
     static let referencePattern: String = #"!\[([^\]\n]*)\]\(cid:([^)\s]+)\)"#
+    /// The file name a pasted image gets; the image's chip in the text
+    /// says "Pasted image" for it.
+    public static let pastedFilename: String = "Pasted image.png"
     /// What a written width starts with, right after the reference.
     static let widthPrefix: String = "{width="
 
