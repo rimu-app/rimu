@@ -158,19 +158,63 @@ extension AppModel {
         return sidebar.accounts.firstIndex { $0.id == accountID }
     }
 
-    /// Read the store's statistics for the footer, off the main thread.
+    /// Measure the store's statistics for the footer, off the main thread,
+    /// and remember them for the next launch. While a measurement runs,
+    /// another call waits for it instead of walking the store again.
     public func refreshStorageStats() async {
+        if let running = activity.statsMeasurement {
+            await running.value
+            return
+        }
         let service: MailService = self.service
-        if let stats = try? await Background.run({ try service.storageStats() }) {
-            activity.storage = stats
+        let memory: StorageStatsMemory = activity.statsMemory
+        let measurement: Task<Void, Never> = Task { [weak self] in
+            let stats: StorageStats? = try? await Background.run(qos: .utility) {
+                let stats: StorageStats = try service.storageStats()
+                memory.save(stats)
+                return stats
+            }
+            if let stats {
+                self?.activity.storage = stats
+            }
+            self?.activity.statsMeasurement = nil
+        }
+        activity.statsMeasurement = measurement
+        await measurement.value
+    }
+
+    /// Show the statistics remembered from the last measurement, read off
+    /// the main thread, unless newer ones are already shown.
+    public func restoreStorageStats() async {
+        let memory: StorageStatsMemory = activity.statsMemory
+        let remembered: StorageStats? = await Background.value { memory.load() }
+        if activity.storage == nil, let remembered {
+            activity.storage = remembered
+        }
+    }
+
+    /// Read the message counts, which walks no files, off the main thread:
+    /// they replace the counts of the statistics shown (the size is kept),
+    /// or stand alone in the footer while there are no statistics yet.
+    public func refreshMessageCount() async {
+        let service: MailService = self.service
+        guard let counts = try? await Background.run({ try service.messageCounts() }) else {
+            return
+        }
+        activity.messageCount = counts.messages
+        if let storage = activity.storage {
+            activity.storage = StorageStats(messages: counts.messages, unindexed: counts.unindexed, bytes: storage.bytes)
         }
     }
 
     /// While the Activity window is open (run it from the window's task; it
-    /// ends when cancelled): read the footer's statistics, sample indexing of
-    /// the account being synced, and read the statistics again after each round.
+    /// ends when cancelled): read the message count at once and measure the
+    /// footer's statistics without holding the samples back, sample indexing
+    /// of the account being synced, and measure the statistics again after
+    /// each round.
     public func trackActivityWindow() async {
-        await refreshStorageStats()
+        await refreshMessageCount()
+        Task { [weak self] in await self?.refreshStorageStats() }
         var wasSyncing: Bool = sync.isSyncing
         while !Task.isCancelled {
             await sampleActivity(wasSyncing: wasSyncing)

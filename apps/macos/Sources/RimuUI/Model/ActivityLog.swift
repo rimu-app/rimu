@@ -49,8 +49,11 @@ public final class ActivityLog {
     public internal(set) var meaning: MeaningProgress?
     /// The search model's download, while it runs or after it failed.
     public internal(set) var searchModel: SearchModelState?
-    /// The store's statistics for the footer, once read.
+    /// The store's statistics for the footer: remembered from the last
+    /// launch at first, then as measured.
     public internal(set) var storage: StorageStats?
+    /// The message count alone, for the footer while there are no statistics yet.
+    public internal(set) var messageCount: UInt64?
     /// Development snapshots only: operations shown instead of the real ones.
     public internal(set) var snapshotOperations: [ActivityOperation]?
     /// Development snapshots only: what the "Search by meaning" row shows instead of the real state.
@@ -60,14 +63,23 @@ public final class ActivityLog {
     @ObservationIgnored private let store: ActivityLogStorage
     /// The clock.
     @ObservationIgnored private let now: @MainActor () -> Date
+    /// Where the footer's statistics are remembered between launches.
+    @ObservationIgnored let statsMemory: StorageStatsMemory
+    /// The measurement of the footer's statistics that is running, if any.
+    @ObservationIgnored var statsMeasurement: Task<Void, Never>?
 
     /// Create a log.
     ///
     /// - Parameters:
     ///   - storage: Where entries are kept.
+    ///   - statsMemory: Where the footer's statistics are remembered (memory unless given).
     ///   - now: The clock (tests fix it).
-    public init(storage: ActivityLogStorage, now: @escaping @MainActor () -> Date = { Date() }) {
+    public init(
+        storage: ActivityLogStorage, statsMemory: StorageStatsMemory = MemoryStorageStatsMemory(),
+        now: @escaping @MainActor () -> Date = { Date() }
+    ) {
         self.store = storage
+        self.statsMemory = statsMemory
         self.now = now
     }
 

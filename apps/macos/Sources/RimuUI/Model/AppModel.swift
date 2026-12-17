@@ -287,6 +287,7 @@ public final class AppModel {
     ///   - progressRefreshInterval: Least time between refreshes driven by sync progress.
     ///   - environment: Preferences, dock and notifications (inert unless the app passes `.live()`).
     ///   - activityStorage: Where the Activity log is kept (memory unless the app passes a file).
+    ///   - storageStatsMemory: Where the Activity footer's statistics are remembered (memory unless the app passes a file).
     ///   - themesFolder: Where imported themes are copied (`<data>/themes`); `nil` uses a fresh temporary folder.
     ///   - deliverySleep: How delivery timers wait (tests drive it by hand).
     public init(
@@ -305,11 +306,12 @@ public final class AppModel {
         progressRefreshInterval: Duration = .seconds(1),
         environment: AppEnvironment = .inert(),
         activityStorage: ActivityLogStorage = MemoryActivityLogStorage(),
+        storageStatsMemory: StorageStatsMemory = MemoryStorageStatsMemory(),
         themesFolder: URL? = nil,
         deliverySleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
     ) {
         self.delivery = DeliveryCoordinator(service: service, secrets: secrets, sleep: deliverySleep)
-        self.activity = ActivityLog(storage: activityStorage)
+        self.activity = ActivityLog(storage: activityStorage, statsMemory: storageStatsMemory)
         self.progressRefreshInterval = progressRefreshInterval
         self.environment = environment
         self.notificationSettings = NotificationSettings(store: environment.preferences)
@@ -411,6 +413,9 @@ public final class AppModel {
     /// mail for search by meaning in the background.
     public func start() async {
         await activity.load()
+        await restoreStorageStats()
+        // Measured now, so the Activity footer is current by the time it is opened.
+        Task { [weak self] in await self?.refreshStorageStats() }
         await installObserver()
         await loadInitialState()
         startTrackerListSchedule()

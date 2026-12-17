@@ -6,15 +6,17 @@ import SwiftUI
 /// text/tertiary) on the left, "Export log…" (Caption Medium, text/accent)
 /// on the right.
 struct ActivityFooter: View {
-    /// The store's statistics, once read.
+    /// The store's statistics, remembered or measured.
     let storage: StorageStats?
+    /// The message count alone, shown while there are no statistics yet.
+    let messageCount: UInt64?
     /// Saves the log as a file.
     let onExport: () -> Void
 
     /// The footer.
     var body: some View {
         HStack(spacing: 8) {
-            Text(storage.map { ActivityFormat.storageLine($0) } ?? "")
+            Text(ActivityFormat.footerLine(storage: storage, messageCount: messageCount))
                 .font(Typography.caption)
                 .tracking(Typography.captionTracking)
                 .foregroundStyle(Palette.textTertiary)

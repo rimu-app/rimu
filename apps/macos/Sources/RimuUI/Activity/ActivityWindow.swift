@@ -30,7 +30,10 @@ public struct ActivityWindow: View {
                 ActivityFilterBar(log: model.activity, accounts: model.sidebar.accounts, onCopy: { copyLog(model) })
                 ActivityLogView(model: model, onCopyDetails: copyDetails)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                ActivityFooter(storage: model.activity.storage, onExport: { exportLog(model) })
+                ActivityFooter(
+                    storage: model.activity.storage, messageCount: model.activity.messageCount,
+                    onExport: { exportLog(model) }
+                )
                     .task { await model.trackActivityWindow() }
             } else {
                 EmptyStateView(icon: .refresh, title: "Activity is available once mail is open")

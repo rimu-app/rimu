@@ -489,9 +489,15 @@ configured, so an unchanged list or an unconfigured build logs nothing. An error
 "Details" shows the account and host, then the raw server message, with "Fix" for a
 refused sign-in and "Copy details". "Copy log" copies what is shown as plain
 text; "Export log…" saves the whole log as a text file. The footer shows the
-store's message count and size (`storageStats`, read when the window opens
-and after each sync round; during a round the samples read only
-`messageCounts`, because measuring the size walks every file of the store). The log is kept as JSON Lines in
+store's message count and size. The line is there as soon as the window
+opens: the last measured figures are remembered in
+`<data dir>/storage-stats.json` (`StorageStatsMemory`) and shown at launch,
+and the window reads the current message count (`messageCounts`) first.
+The size (`storageStats`) is measured in the background at launch, when the
+window opens and after each sync round, never twice at once; during a round
+the samples read only `messageCounts`, because measuring the size walks
+every file of the store. With nothing remembered yet (the first launch) the
+footer shows the count alone, "237,276 messages", until the size is measured. The log is kept as JSON Lines in
 `<data dir>/activity.log` for seven days; it holds no message bodies,
 subjects, correspondents' addresses, passwords or tokens (an error keeps the
 server's message as its detail). `RIMU_SNAPSHOT_ACTIVITY=1` opens the window

@@ -109,6 +109,25 @@ public enum ActivityFormat {
         "\(messages(stats.messages, locale: locale)) · \(bytes(stats.bytes, locale: locale)) on this Mac"
     }
 
+    /// The footer's text: the whole line once there are statistics, the
+    /// message count alone ("237,276 messages") while only that is known,
+    /// and nothing before either is read.
+    ///
+    /// - Parameters:
+    ///   - storage: The store's statistics, remembered or measured.
+    ///   - messageCount: The message count, read before the size is measured.
+    ///   - locale: The locale for the numbers.
+    /// - Returns: The text, empty when nothing is known yet.
+    public static func footerLine(storage: StorageStats?, messageCount: UInt64?, locale: Locale = .current) -> String {
+        if let storage {
+            return storageLine(storage, locale: locale)
+        }
+        if let messageCount {
+            return messages(messageCount, locale: locale)
+        }
+        return ""
+    }
+
     /// A day's header: "LOG · TODAY", "LOG · YESTERDAY", then "LOG · NOV 27"
     /// (with the year for days outside the current year).
     ///
