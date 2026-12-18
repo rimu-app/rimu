@@ -35,9 +35,8 @@ use crate::user_id::email_of;
 const MAX_KEY_BYTES: usize = 1024 * 1024;
 
 /// How far over [`MAX_KEY_BYTES`] a stored key may grow by taking in
-/// revocations alone, in bytes. A revocation is a few hundred bytes, and
-/// news that a key or one of its parts has ended is never dropped for
-/// want of room.
+/// later copies, in bytes. A revocation or a new binding is a few hundred
+/// bytes, so a key at the limit still has room for years of news.
 const REVOCATION_ROOM_BYTES: usize = 64 * 1024;
 
 /// How good a key was for signing data at a moment.
@@ -157,65 +156,49 @@ impl PgpKey {
     /// against the primary key is not taken. A revocation of the last
     /// user id is taken like any other: the merged key then names nobody.
     ///
-    /// A merged key over a megabyte is not kept whole: this key then
-    /// takes in only what can take a permission away, which may take it
-    /// past the megabyte by [`REVOCATION_ROOM_BYTES`]. That is every
-    /// revocation, also of a user id or subkey this copy has not seen
-    /// (it comes in with its revocations, so that an older copy cannot
-    /// bring it in without them), and for the key itself and each user
-    /// id and subkey the other copy's newest self-signature when it is
-    /// newer than all this copy holds, because the newest one is the one
-    /// in force and may allow less (no signing, a shorter life). Should
-    /// even those not fit, they are taken all the same and the result is
-    /// too large to be read back, so the key signs for nobody from then
-    /// on: a key that cannot be checked safely is not believed.
+    /// Nothing is left out for want of room either. Any self-signature
+    /// may be the one in force at the time of some message, and one that
+    /// allows less than the one before it (no signing, a shorter life)
+    /// takes a permission away for exactly the time until the next: left
+    /// out, the older, wider one would speak for that time. So the merged
+    /// key is whole whatever its size. A key is read back up to a
+    /// megabyte and [`REVOCATION_ROOM_BYTES`]; a merged key over that is
+    /// stored all the same and cannot be read back, so it signs for
+    /// nobody from then on: a key whose history does not fit is not
+    /// believed in part.
     /// Returns the merged key; this key unchanged when the other has a
     /// different fingerprint or adds nothing.
     pub fn merged_with(&self, other: &PgpKey) -> PgpKey {
         if other.key.primary_key.fingerprint() != self.key.primary_key.fingerprint() {
             return self.clone();
         }
-        let merged = self.merged(other, false);
-        if merged.to_bytes().len() <= MAX_KEY_BYTES {
-            merged
-        } else {
-            self.merged(other, true)
-        }
-    }
-
-    /// This key with what another copy of the same key adds.
-    ///
-    /// Inputs: the other copy (same fingerprint) and whether to take only
-    /// what can take a permission away (see [`news`]). Only signatures
-    /// that verify against the primary key are taken. Returns the merged
-    /// key, whatever its size.
-    fn merged(&self, other: &PgpKey, restrictions_only: bool) -> PgpKey {
         let primary = &self.key.primary_key;
         let mut key = self.key.clone();
         let SignedKeyDetails { revocation_signatures, direct_signatures, users, user_attributes: _ } = &mut key.details;
-        let verified = other.key.details.revocation_signatures.iter().filter(|sig| sig.verify_key(primary).is_ok());
-        for sig in news(revocation_signatures, verified.collect(), restrictions_only) {
-            revocation_signatures.push(sig.clone());
+        for sig in &other.key.details.revocation_signatures {
+            if !revocation_signatures.contains(sig) && sig.verify_key(primary).is_ok() {
+                revocation_signatures.push(sig.clone());
+            }
         }
-        let verified = other.key.details.direct_signatures.iter().filter(|sig| sig.verify_key(primary).is_ok());
-        for sig in news(direct_signatures, verified.collect(), restrictions_only) {
-            direct_signatures.push(sig.clone());
+        for sig in &other.key.details.direct_signatures {
+            if !direct_signatures.contains(sig) && sig.verify_key(primary).is_ok() {
+                direct_signatures.push(sig.clone());
+            }
         }
         for theirs in &other.key.details.users {
-            let verified: Vec<&Signature> = theirs
-                .signatures
-                .iter()
-                .filter(|sig| sig.verify_certification(primary, Tag::UserId, &theirs.id).is_ok())
-                .collect();
+            let verified =
+                theirs.signatures.iter().filter(|sig| sig.verify_certification(primary, Tag::UserId, &theirs.id).is_ok());
             match users.iter_mut().find(|ours| ours.id == theirs.id) {
                 Some(ours) => {
-                    for sig in news(&ours.signatures, verified, restrictions_only) {
-                        ours.signatures.push(sig.clone());
+                    for sig in verified {
+                        if !ours.signatures.contains(sig) {
+                            ours.signatures.push(sig.clone());
+                        }
                     }
                 }
                 None => {
                     let mut user = theirs.clone();
-                    user.signatures = news(&[], verified, restrictions_only).into_iter().cloned().collect();
+                    user.signatures = verified.cloned().collect();
                     if !user.signatures.is_empty() {
                         users.push(user);
                     }
@@ -223,21 +206,20 @@ impl PgpKey {
             }
         }
         for theirs in &other.key.public_subkeys {
-            let verified: Vec<&Signature> = theirs
-                .signatures
-                .iter()
-                .filter(|sig| sig.verify_subkey_binding(primary, &theirs.key).is_ok())
-                .collect();
+            let verified =
+                theirs.signatures.iter().filter(|sig| sig.verify_subkey_binding(primary, &theirs.key).is_ok());
             let known = key.public_subkeys.iter_mut().find(|ours| ours.key.fingerprint() == theirs.key.fingerprint());
             match known {
                 Some(ours) => {
-                    for sig in news(&ours.signatures, verified, restrictions_only) {
-                        ours.signatures.push(sig.clone());
+                    for sig in verified {
+                        if !ours.signatures.contains(sig) {
+                            ours.signatures.push(sig.clone());
+                        }
                     }
                 }
                 None => {
                     let mut subkey = theirs.clone();
-                    subkey.signatures = news(&[], verified, restrictions_only).into_iter().cloned().collect();
+                    subkey.signatures = verified.cloned().collect();
                     if !subkey.signatures.is_empty() {
                         key.public_subkeys.push(subkey);
                     }
@@ -491,44 +473,6 @@ impl PgpKey {
             Standing::NotGood
         }
     }
-}
-
-/// Whether a signature ends something: the key, a user id or a subkey.
-///
-/// Input: a signature. Returns true for the three kinds of revocation.
-fn is_revocation(signature: &Signature) -> bool {
-    matches!(
-        signature.typ(),
-        Some(SignatureType::KeyRevocation | SignatureType::CertRevocation | SignatureType::SubkeyRevocation)
-    )
-}
-
-/// The signatures another copy of a key adds to one part of it.
-///
-/// Inputs: the signatures this copy holds on the part (the key itself, a
-/// user id or a subkey; empty for a part it has not seen), the other
-/// copy's signatures on the same part that verify against the primary
-/// key, and whether to take only what can take a permission away.
-/// Returns the ones to add, none of which this copy holds. Without the
-/// limit that is all of them. With it: every revocation, and the other
-/// copy's newest signature of any other kind when it is newer than every
-/// such signature held here (or none is held), since the newest
-/// self-signature is the one in force from its date on and may allow
-/// less than the ones before it. Older ones are left out: they are
-/// history, and history is what there is no room for.
-fn news<'a>(ours: &[Signature], theirs: Vec<&'a Signature>, restrictions_only: bool) -> Vec<&'a Signature> {
-    let new: Vec<&Signature> = theirs.into_iter().filter(|sig| !ours.contains(sig)).collect();
-    if !restrictions_only {
-        return new;
-    }
-    let newest_held = ours.iter().filter(|sig| !is_revocation(sig)).filter_map(Signature::created).max();
-    let newest = new
-        .iter()
-        .copied()
-        .filter(|sig| !is_revocation(sig) && sig.created().is_some())
-        .max_by_key(|sig| sig.created())
-        .filter(|sig| sig.created() > newest_held);
-    new.iter().copied().filter(|sig| is_revocation(sig)).chain(newest).collect()
 }
 
 /// The Unix second a signature runs out at.

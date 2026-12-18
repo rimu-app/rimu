@@ -411,6 +411,9 @@ struct Zoe {
     key: Vec<u8>,
     /// A later copy in which she says the key was stolen.
     revoked: Vec<u8>,
+    /// A later copy in which, since the middle of 2026, the key may
+    /// certify and no longer sign mail.
+    limited: Vec<u8>,
     /// Her PGP/MIME message to the reader, vouched for by the provider.
     message: Vec<u8>,
 }
@@ -427,6 +430,9 @@ impl Zoe {
         let binding = || vec![forge.binding(forge::year(2020), None)];
         let key = forge.public(user(), binding());
         let revoked = forge.public_with(vec![forge.key_revocation(forge::year(2026))], user(), binding());
+        let mut twice = user();
+        twice[0].signatures.extend(forge.user_without_signing("Zoe <zoe@forge.example>", forge::mid(2026)).signatures);
+        let limited = forge.public(twice, binding());
         let inside = b"Content-Type: text/plain\r\n\r\nThe gate code is 9913.\r\n";
         let armored = forge.signed_and_encrypted(inside, READER_KEY);
         let vouched = VOUCHED.replace("petrova.example", "forge.example");
@@ -441,7 +447,7 @@ impl Zoe {
             armored = armored.replace('\n', "\r\n"),
         )
         .into_bytes();
-        Self { key, revoked, message }
+        Self { key, revoked, limited, message }
     }
 }
 
@@ -465,6 +471,29 @@ fn a_revocation_learned_after_a_message_was_opened_takes_its_mark_away() {
         Some(SigningStatus::NotChecked { reason: SigningUnchecked::KeyNotGood })
     );
     // An older copy of the key arriving again changes nothing back.
+    f.inbox(&announcing(Zoe::ADDRESS, &zoe.key, "z3"));
+    assert_eq!(
+        f.core.signing_status(doc).unwrap(),
+        Some(SigningStatus::NotChecked { reason: SigningUnchecked::KeyNotGood })
+    );
+    assert!(f.core.message_details(doc).unwrap().body_text.contains("The gate code is 9913."), "still readable");
+}
+
+#[test]
+fn leave_to_sign_taken_away_after_a_message_was_opened_takes_its_mark_away() {
+    let zoe = Zoe::new();
+    let mut f = Fixture::with_keys();
+    f.inbox(&announcing(Zoe::ADDRESS, &zoe.key, "z1"));
+    let doc = f.inbox(&zoe.message);
+    assert!(matches!(f.core.signing_status(doc).unwrap(), Some(SigningStatus::PgpValid { .. })));
+    // Her next mail carries a copy in which the key had lost its leave
+    // to sign before this message was signed. No revocation: only a
+    // newer word on what the key may do.
+    f.inbox(&announcing(Zoe::ADDRESS, &zoe.limited, "z2"));
+    assert_eq!(
+        f.core.signing_status(doc).unwrap(),
+        Some(SigningStatus::NotChecked { reason: SigningUnchecked::KeyNotGood })
+    );
     f.inbox(&announcing(Zoe::ADDRESS, &zoe.key, "z3"));
     assert_eq!(
         f.core.signing_status(doc).unwrap(),

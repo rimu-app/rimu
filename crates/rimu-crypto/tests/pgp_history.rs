@@ -147,7 +147,8 @@ fn padding(forge: &Forge, users: &[SignedUser], on_subkey: &[Signature], size: u
     };
     let overhead = with(pad(100_000)) - 100_000;
     let user = pad(size - overhead);
-    assert_eq!(with(user.clone()), size, "the padded key has the size asked for");
+    // A signature's two numbers are a byte shorter now and then.
+    assert!(with(user.clone()).abs_diff(size) <= 4, "the padded key has the size asked for");
     user
 }
 
@@ -174,16 +175,13 @@ fn a_revocation_is_kept_when_the_key_is_already_as_large_as_a_key_may_be() {
     let again = PgpKey::from_bytes_unnamed(&merged.to_bytes()).expect("the merged key reads back").merged_with(&stored);
     assert_eq!(checked(&message, &again.to_bytes()), PgpOutcome::NotChecked(PgpUnchecked::KeyNotGood));
 
-    // Besides revocations only the newest word on each part is taken
-    // when the key would go over a megabyte: an older certification of
-    // an address, here, is left out while the revocation beside it is
-    // taken.
-    let mut older = zoe.clone();
-    older.signatures.extend(forge.user("Zoe <zoe@forge.example>", SHA256, year(2019), None).signatures);
-    let more = forge.public(vec![older, pad], vec![binding, forge.subkey_revocation(year(2026))]);
+    // A copy that takes the key past the room it has is taken whole all
+    // the same. The key can then no longer be read, so it signs nothing,
+    // and an older copy does not bring it back.
+    let big = forge.user(&format!("{} <big@forge.example>", "b".repeat(70_000)), SHA256, year(2026), None);
+    let more = forge.public(vec![zoe, big], vec![binding]);
     let merged = stored.merged_with(&PgpKey::from_bytes_unnamed(&more).expect("the larger copy"));
-    assert_eq!(merged.to_bytes().len(), again.to_bytes().len(), "only the revocation was added");
-    assert_eq!(checked(&message, &merged.to_bytes()), PgpOutcome::NotChecked(PgpUnchecked::KeyNotGood));
+    assert!(PgpKey::from_bytes_unnamed(&merged.to_bytes()).is_none(), "too large to be believed");
 }
 
 /// A key just under a megabyte whose subkey may sign, the pieces it is
@@ -280,4 +278,75 @@ fn a_back_signature_counts_only_while_it_is_itself_in_force() {
     assert_eq!(at(mid(2024)), PgpOutcome::NotChecked(PgpUnchecked::KeyNotGood), "after its end");
     // The primary key's own signatures do not depend on it.
     assert!(matches!(checked(&forge.signature(false, TEXT, mid(2024)), &key), PgpOutcome::Valid(_)));
+}
+
+/// What three messages of the subkey get from a key: one signed in 2023,
+/// one in the middle of 2024 and one in 2026.
+///
+/// Inputs: the key's maker and the key as stored. Returns whether each
+/// has a valid mark, in that order; all false for a key that cannot be
+/// read back.
+fn marks(forge: &Forge, key: &PgpKey) -> [bool; 3] {
+    let Some(key) = PgpKey::from_bytes_unnamed(&key.to_bytes()) else { return [false; 3] };
+    [mid(2023), mid(2024), mid(2026)]
+        .map(|made| matches!(verify_pgp(TEXT, &forge.signature(true, TEXT, made), std::slice::from_ref(&key)), PgpOutcome::Valid(_)))
+}
+
+#[test]
+fn leave_to_sign_taken_away_for_a_while_is_remembered_whatever_the_size_and_the_order() {
+    // Leave given in 2020, taken away at the start of 2024 and given
+    // back at the start of 2025.
+    for with_padding in [false, true] {
+        let forge = forge();
+        let zoe = forge.user("Zoe <zoe@forge.example>", SHA256, year(2020), None);
+        let granted = forge.binding(year(2020), None);
+        let withdrawn = forge.binding_without_signing(year(2024));
+        let restored = forge.binding(year(2025), None);
+        let mut users = vec![zoe.clone()];
+        if with_padding {
+            users.push(padding(&forge, std::slice::from_ref(&zoe), std::slice::from_ref(&granted), MEGABYTE - 40));
+        }
+        let copy = |on_subkey: Vec<Signature>| {
+            PgpKey::from_bytes_unnamed(&forge.public(users.clone(), on_subkey)).expect("a copy of the key")
+        };
+        let stored = copy(vec![granted.clone()]);
+        assert_eq!(marks(&forge, &stored), [true, true, true]);
+
+        // Both later bindings in one copy.
+        let both = copy(vec![granted.clone(), withdrawn.clone(), restored.clone()]);
+        assert_eq!(both.to_bytes().len() > MEGABYTE, with_padding);
+        let merged = reopened(&stored.merged_with(&both));
+        assert_eq!(marks(&forge, &merged), [true, false, true], "padding: {with_padding}");
+        assert_eq!(marks(&forge, &reopened(&merged.merged_with(&stored))), [true, false, true]);
+
+        // The giving back first, the taking away after it.
+        let later = reopened(&stored.merged_with(&copy(vec![granted.clone(), restored.clone()])));
+        assert_eq!(marks(&forge, &later), [true, true, true]);
+        let merged = reopened(&later.merged_with(&copy(vec![granted.clone(), withdrawn.clone()])));
+        assert_eq!(marks(&forge, &merged), [true, false, true], "padding: {with_padding}");
+        assert_eq!(marks(&forge, &reopened(&merged.merged_with(&stored))), [true, false, true]);
+
+        // And the other way round.
+        let earlier = reopened(&stored.merged_with(&copy(vec![granted.clone(), withdrawn.clone()])));
+        assert_eq!(marks(&forge, &earlier), [true, false, false]);
+        let merged = reopened(&earlier.merged_with(&copy(vec![granted.clone(), restored.clone()])));
+        assert_eq!(marks(&forge, &merged), [true, false, true], "padding: {with_padding}");
+    }
+}
+
+#[test]
+fn a_history_that_does_not_fit_gives_no_mark_at_all() {
+    // The copy with the two later bindings also carries more than the
+    // room a key at the limit has. Nothing of it is left out, so the key
+    // cannot be read back, and no message of it has a mark: not the one
+    // from the time without leave, and not the others on half a history.
+    let Full { forge, zoe, binding, stored, .. } = full(true);
+    let big = forge.user(&format!("{} <big@forge.example>", "b".repeat(70_000)), SHA256, year(2026), None);
+    let both = forge.public(vec![zoe, big], vec![
+        binding,
+        forge.binding_without_signing(year(2024)),
+        forge.binding(year(2025), None),
+    ]);
+    let merged = stored.merged_with(&PgpKey::from_bytes_unnamed(&both).expect("the newer copy"));
+    assert_eq!(marks(&forge, &merged), [false, false, false]);
 }

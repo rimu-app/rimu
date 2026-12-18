@@ -2245,18 +2245,15 @@ no private key yet.
   owner revoked every address names nobody: it is never learned as a new
   key (`PgpKey::from_bytes`), and it is still merged into a key Rimu has
   (`PgpKey::from_bytes_unnamed`), which then signs for nobody. A key is
-  at most a megabyte. When a merge would go over, the stored key takes
-  in only what can take a permission away and may pass the megabyte by
-  64 KiB for it: every revocation, also of a user id or subkey it has
-  not seen (which comes in with its revocations, so an older copy cannot
-  bring it in without them), and for the key, each user id and each
-  subkey the other copy's newest self-signature when it is newer than
-  all the stored ones, since the newest is the one in force and may
-  allow less (a binding without leave to sign, a shorter life). Older
-  self-signatures are left out. Should even that not fit, it is taken
-  all the same and the stored key is then too large to be read back, so
-  it signs for nobody from then on. News that a key or a permission
-  ended is never dropped for want of room. There is no key import, key server or WKD lookup
+  at most a megabyte. A merge leaves nothing out for want of room: any
+  self-signature may be the one in force at the time of some message,
+  and one that allows less than the one before it takes a permission
+  away for exactly the time until the next, so leaving it out would let
+  the older, wider one speak for that time. A key is read back up to a
+  megabyte and 64 KiB. A merged key over that is stored all the same and
+  cannot be read back, so it signs for nobody from then on, and older
+  copies arriving later do not replace it: a key whose history does not
+  fit is not believed in part. There is no key import, key server or WKD lookup
   yet, so mail from a sender whose provider result Rimu cannot read shows
   "Signature not checked".
 - Certificates (`smime_certificate`): the certificate of a valid S/MIME

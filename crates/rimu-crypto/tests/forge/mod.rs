@@ -99,11 +99,36 @@ impl Forge {
     /// it was made and how long it stays valid. The certification lets
     /// the primary key certify and sign. Returns the signed user id.
     pub fn user(&self, text: &str, hash: HashAlgorithm, made: u32, lifetime: Option<ExpirationDuration>) -> SignedUser {
+        self.user_with(text, hash, made, lifetime, true)
+    }
+
+    /// A user id whose certification does not let the primary key sign
+    /// mail, only certify.
+    ///
+    /// Inputs: the user id's text and when the certification was made.
+    /// Returns the signed user id.
+    pub fn user_without_signing(&self, text: &str, made: u32) -> SignedUser {
+        self.user_with(text, HashAlgorithm::Sha256, made, None, false)
+    }
+
+    /// A user id the primary key signs.
+    ///
+    /// Inputs: the user id's text, the hash of the certification, when
+    /// it was made, how long it stays valid and whether it lets the
+    /// primary key sign data. Returns the signed user id.
+    fn user_with(
+        &self,
+        text: &str,
+        hash: HashAlgorithm,
+        made: u32,
+        lifetime: Option<ExpirationDuration>,
+        signs: bool,
+    ) -> SignedUser {
         let id = UserId::from_str(Default::default(), text).expect("a user id");
         let mut config = self.config(SignatureType::CertPositive, hash, made, lifetime);
         let mut flags = KeyFlags::default();
         flags.set_certify(true);
-        flags.set_sign(true);
+        flags.set_sign(signs);
         config.hashed_subpackets.push(Subpacket::regular(SubpacketData::KeyFlags(flags)).expect("subpacket"));
         let signature = config
             .sign_certification(
