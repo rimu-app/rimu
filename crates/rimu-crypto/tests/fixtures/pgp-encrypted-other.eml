@@ -1,0 +1,29 @@
+From: Anna Petrova <anna@petrova.example>
+To: reader@rimu.example
+Subject: For somebody else
+Date: Thu, 17 Dec 2026 10:00:00 +0000
+Message-ID: <pgp-encrypted-other.eml@petrova.example>
+MIME-Version: 1.0
+Content-Type: multipart/encrypted;
+ protocol="application/pgp-encrypted"; boundary="enc-b"
+
+--enc-b
+Content-Type: application/pgp-encrypted
+
+Version: 1
+
+--enc-b
+Content-Type: application/octet-stream; name="encrypted.asc"
+
+-----BEGIN PGP MESSAGE-----
+
+hF4DSvRXSXSiN+ASAQdAHPjjTuMLh8++mJ9xzAOd0WuHuoajaLMn1R2F3eFNQmIw
+ZVsAlzSqWHSrsPLTvTH9QgGasiGCQMQTm2iDIrjeJoW3oHHMsqYOXviPFF7s9Daf
+1JYBCQIQoJAcwb/uPsRsaUwCUME+tammqEyARPLmDoD/w8HesQwhtiyXruoHk+t3
+GjtxTGj9byYPpWS9NIcj7wwuvlo/VevVeGVfJl4omKSe0+CRW5bQlNHE1NWPl/Km
+Pr9gdb571wx0s7j5rJqjDsvjhg0H0JHT0TjmLvqY+Tl9z6tc2oGC+IDngN2E3JIK
+/WyHazvflMk=
+=U+XE
+-----END PGP MESSAGE-----
+
+--enc-b--

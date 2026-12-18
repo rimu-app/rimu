@@ -1,0 +1,512 @@
+//! Encrypted mail: opening a PGP/MIME or S/MIME message with the user's
+//! keys, and deciding what of it may be written to disk.
+//!
+//! A message is decrypted in memory, when it is read. What the store, the
+//! keyword index and the vectors keep of it follows one setting, "Search
+//! encrypted mail", which is off until the user turns it on: while it is
+//! off they hold nothing from inside the encryption (the list shows the
+//! outer subject and the words "Encrypted message"); while it is on they
+//! hold what they hold of any other message. The raw message on disk stays
+//! encrypted either way.
+//!
+//! Only a message whose top part is the encrypted one is opened (see
+//! `rimu_mime::encrypted_message`), and the decrypted text is read on its
+//! own, never joined with text from outside the encryption. A message that
+//! was opened never loads remote content by itself, whatever rule its
+//! sender has; S/MIME mail encrypted without an integrity check never
+//! loads it at all, since an attacker can rewrite such a message so that
+//! its own text travels in the address of an image.
+
+use std::collections::VecDeque;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+
+use rimu_crypto::{
+    certificate_info, decrypt_pgp, decrypt_smime, is_smime_encrypted, keychain_identities, PgpDecryption,
+    PgpImportError, PgpKey, PgpOutcome, PgpSecretKey, SmimeDecryption, SmimeIdentity,
+};
+use rimu_mime::{encrypted_message, parse_message, with_body_entity, with_decrypted_entity, EncryptedMessage};
+use rimu_model::{DocId, ParsedMessage};
+use rimu_store::StoredPgpKey;
+
+use crate::actions::unix_now;
+use crate::error::Result;
+use crate::file_messages::is_file_id;
+use crate::signed_mail::readable;
+use crate::Core;
+
+/// The name the "Search encrypted mail" choice is stored under.
+const SEARCH_SETTING: &str = "search-encrypted-mail";
+
+/// What the list says in place of the first words of an encrypted
+/// message it holds nothing of.
+pub const ENCRYPTED_PREVIEW: &str = "Encrypted message";
+
+/// How many opened messages are remembered, in memory only, so that the
+/// several questions the reader asks about one message decrypt it once.
+const REMEMBERED: usize = 8;
+
+/// The body an encrypted message is read with while it cannot be opened:
+/// nothing.
+const EMPTY_ENTITY: &[u8] = b"Content-Type: text/plain; charset=utf-8\r\n\r\n";
+
+/// Which kind of encryption a message uses.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EncryptionKind {
+    /// OpenPGP (PGP/MIME).
+    Pgp,
+    /// S/MIME.
+    Smime,
+}
+
+/// What became of opening an encrypted message.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum EncryptionStatus {
+    /// Opened with one of the user's OpenPGP keys.
+    OpenedPgp {
+        /// The key's id: 16 upper-case hex characters.
+        key_id: String,
+    },
+    /// Opened with one of the user's S/MIME certificates.
+    OpenedSmime {
+        /// Who issued the certificate; may be empty.
+        issuer: String,
+    },
+    /// Encrypted to somebody else's key: none of the user's opens it.
+    NoKey {
+        /// The kind of key that is missing.
+        kind: EncryptionKind,
+        /// The address of the account the message belongs to; empty for a
+        /// message opened from a file.
+        address: String,
+    },
+    /// Encrypted to one of the user's keys and still not readable: the
+    /// message was changed or cut short. Nothing of it is shown.
+    Damaged,
+}
+
+/// How far a message may go in loading remote content.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RemoteLimit {
+    /// The sender's rule and the user's "load" both count.
+    None,
+    /// Only when the user asks for this message; no rule loads it.
+    OnRequest,
+    /// Never.
+    Never,
+}
+
+/// An encrypted message after the attempt to open it.
+#[derive(Debug, Clone)]
+pub(crate) struct Opening {
+    /// What the attempt came to.
+    pub status: EncryptionStatus,
+    /// The message to read: the outer header over the decrypted content,
+    /// or over an empty text when it did not open. An S/MIME signature
+    /// wrapped around the content is still on it.
+    pub message: Vec<u8>,
+    /// For OpenPGP mail signed and encrypted in one go: what the signature
+    /// inside says, with the stored keys it was checked against.
+    pub inner_signature: Option<(PgpOutcome, Vec<StoredPgpKey>)>,
+    /// Whether the encryption protects the content against changes.
+    pub integrity: bool,
+}
+
+/// One of the user's own OpenPGP keys, in the forms the app handles.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OwnPgpKey {
+    /// The key with its secret half, unlocked, for the app to keep in the
+    /// Keychain and hand back with [`Core::set_pgp_secret_key`].
+    pub secret: Vec<u8>,
+    /// The key's id: 16 upper-case hex characters.
+    pub key_id: String,
+    /// The key's fingerprint, upper-case hex.
+    pub fingerprint: String,
+    /// The mail addresses the key names, lower-cased.
+    pub emails: Vec<String>,
+    /// The public half as an ASCII-armored text file.
+    pub public_armored: String,
+}
+
+impl OwnPgpKey {
+    /// Describe a key.
+    ///
+    /// Input: the key. Returns its forms.
+    fn of(key: &PgpSecretKey) -> Self {
+        Self {
+            secret: key.to_bytes().to_vec(),
+            key_id: key.public_key().key_id(),
+            fingerprint: key.public_key().fingerprint(),
+            emails: key.public_key().emails().to_vec(),
+            public_armored: key.public_armored(),
+        }
+    }
+}
+
+/// Make a new OpenPGP key for an account.
+///
+/// Inputs: the name and the address to put in the key. Returns the key
+/// (see `PgpSecretKey::generate` for what kind), or `None` when the
+/// address is empty or the key cannot be made. Nothing is stored: the
+/// caller keeps `secret`.
+pub fn generate_pgp_key(name: &str, email: &str) -> Option<OwnPgpKey> {
+    PgpSecretKey::generate(name, email).map(|key| OwnPgpKey::of(&key))
+}
+
+/// Read an OpenPGP key from a key file.
+///
+/// Inputs: the file's bytes (binary or armored) and the passphrase, if
+/// the user gave one. Returns the key, unlocked, or why not. Nothing is
+/// stored: the caller keeps `secret`.
+pub fn import_pgp_key(bytes: &[u8], passphrase: Option<&str>) -> std::result::Result<OwnPgpKey, PgpImportError> {
+    PgpSecretKey::import(bytes, passphrase).map(|key| OwnPgpKey::of(&key))
+}
+
+/// A certificate of the user's that S/MIME mail can be opened with.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OwnSmimeCertificate {
+    /// Who issued it; may be empty.
+    pub issuer: String,
+    /// The end of its validity, as Unix seconds.
+    pub not_after: i64,
+}
+
+/// A certificate with the use of its private key, shareable between
+/// threads.
+pub type SharedSmimeIdentity = Arc<dyn SmimeIdentity + Send + Sync>;
+
+/// The keys encrypted mail is opened with and what was opened lately.
+/// All of it lives in memory only.
+#[derive(Default)]
+pub(crate) struct EncryptionState {
+    /// The user's OpenPGP keys, by the lower-cased address of the account
+    /// each belongs to.
+    pgp_keys: Mutex<Vec<(String, PgpSecretKey)>>,
+    /// The user's S/MIME identities.
+    smime: Mutex<Vec<SharedSmimeIdentity>>,
+    /// Whether "Search encrypted mail" is on.
+    search: AtomicBool,
+    /// The messages opened last, newest at the back.
+    opened: Mutex<VecDeque<(DocId, Arc<Opening>)>>,
+}
+
+impl EncryptionState {
+    /// The state at launch.
+    ///
+    /// Input: whether "Search encrypted mail" was on when Rimu last ran.
+    /// Returns the state with no keys yet.
+    pub(crate) fn new(search: bool) -> Self {
+        Self { search: AtomicBool::new(search), ..Default::default() }
+    }
+
+    /// Forget what was opened: the keys changed.
+    fn forget_opened(&self) {
+        self.opened.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clear();
+    }
+}
+
+/// Read the stored "Search encrypted mail" choice.
+///
+/// Input: the store. Returns whether it is on; off when never set.
+pub(crate) fn stored_search_setting(store: &rimu_store::Store) -> Result<bool> {
+    Ok(store.setting(SEARCH_SETTING)?.as_deref() == Some("1"))
+}
+
+/// The encrypted body of a message, if its top part is one.
+///
+/// Input: the raw message. Returns the body for PGP/MIME and for S/MIME
+/// that says it is encrypted or whose CMS object is encrypted data;
+/// `None` for anything else.
+fn encrypted_body(raw: &[u8]) -> Option<EncryptedMessage> {
+    match encrypted_message(raw)? {
+        pgp @ EncryptedMessage::Pgp { .. } => Some(pgp),
+        EncryptedMessage::Smime { cms, declared } => {
+            (declared || is_smime_encrypted(&cms)).then_some(EncryptedMessage::Smime { cms, declared })
+        }
+    }
+}
+
+/// Whether a message is encrypted.
+///
+/// Input: the raw message. Returns true when its top part is an encrypted
+/// body (see [`encrypted_body`]).
+pub(crate) fn is_encrypted(raw: &[u8]) -> bool {
+    rimu_mime::is_encrypted(raw) || encrypted_body(raw).is_some()
+}
+
+impl Core {
+    /// Give the core an account's OpenPGP key, or take it away.
+    ///
+    /// Inputs: the account's address and the key as [`OwnPgpKey::secret`]
+    /// holds it (`None` removes the account's key). The key is kept in
+    /// memory only; the app hands it over at launch and whenever it
+    /// changes, and calls [`Core::relist_encrypted_mail`] afterwards when
+    /// stored mail should follow. Returns whether the account now has a
+    /// key: false after a removal and for bytes that are not a key.
+    pub fn set_pgp_secret_key(&self, email: &str, secret: Option<&[u8]>) -> bool {
+        let email = email.trim().to_lowercase();
+        let key = secret.and_then(PgpSecretKey::from_bytes);
+        let has_key = key.is_some();
+        {
+            let mut keys = self.encryption.pgp_keys.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            keys.retain(|(owner, _)| *owner != email);
+            if let Some(key) = key {
+                keys.push((email, key));
+            }
+        }
+        self.encryption.forget_opened();
+        has_key
+    }
+
+    /// The OpenPGP key the core holds for an account.
+    ///
+    /// Input: the account's address. Returns the key's forms, or `None`
+    /// when the account has none.
+    pub fn pgp_secret_key(&self, email: &str) -> Option<OwnPgpKey> {
+        let email = email.trim().to_lowercase();
+        let keys = self.encryption.pgp_keys.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        keys.iter().find(|(owner, _)| *owner == email).map(|(_, key)| OwnPgpKey::of(key))
+    }
+
+    /// Replace the S/MIME identities mail is opened with.
+    ///
+    /// Input: the identities. Tests pass their own; the app calls
+    /// [`Core::load_keychain_identities`].
+    pub fn set_smime_identities(&self, identities: Vec<SharedSmimeIdentity>) {
+        *self.encryption.smime.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = identities;
+        self.encryption.forget_opened();
+    }
+
+    /// Read the user's S/MIME identities from the Keychain.
+    ///
+    /// Reading the list asks the user nothing (using a private key later
+    /// may). Returns how many identities with a mail address were found;
+    /// always zero on a system without an S/MIME backend.
+    pub fn load_keychain_identities(&self) -> usize {
+        let identities: Vec<SharedSmimeIdentity> =
+            keychain_identities().into_iter().map(|identity| Arc::new(identity) as SharedSmimeIdentity).collect();
+        let count = identities.len();
+        self.set_smime_identities(identities);
+        count
+    }
+
+    /// The certificate S/MIME mail to an address is opened with.
+    ///
+    /// Input: the address. Returns the certificate that names it and is
+    /// valid longest, or `None` when no identity names the address.
+    pub fn smime_certificate(&self, email: &str) -> Option<OwnSmimeCertificate> {
+        let email = email.trim().to_lowercase();
+        let identities = self.encryption.smime.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        identities
+            .iter()
+            .filter_map(|identity| certificate_info(identity.certificate()))
+            .filter(|info| info.emails.contains(&email))
+            .max_by_key(|info| info.not_after)
+            .map(|info| OwnSmimeCertificate { issuer: info.issuer, not_after: info.not_after })
+    }
+
+    /// Whether "Search encrypted mail" is on.
+    pub fn search_encrypted_mail(&self) -> bool {
+        self.encryption.search.load(Ordering::SeqCst)
+    }
+
+    /// Turn "Search encrypted mail" on or off.
+    ///
+    /// Input: the new choice. It is stored, and stored mail follows at
+    /// once (see [`Core::relist_encrypted_mail`]): turned on, the
+    /// encrypted messages that open are listed and queued for the index
+    /// by what is inside; turned off, what was kept of them is replaced
+    /// and removed from the index and the vectors. Returns how many
+    /// messages changed.
+    pub fn set_search_encrypted_mail(&self, on: bool) -> Result<usize> {
+        self.store().set_setting(SEARCH_SETTING, if on { "1" } else { "0" })?;
+        self.encryption.search.store(on, Ordering::SeqCst);
+        self.relist_encrypted_mail()
+    }
+
+    /// Bring what is stored of every encrypted message in line with the
+    /// keys and the search choice of the moment.
+    ///
+    /// Call it after the keys changed. Each message marked as encrypted is
+    /// looked at again; where its row should say something else (it opens
+    /// now and may be searched, or it no longer may), the row is replaced,
+    /// the message leaves the keyword index and the vectors, and it waits
+    /// for [`Core::index_pending`]. Indexing is held off meanwhile, so no
+    /// message is indexed in a form that is being replaced. Returns how
+    /// many messages changed.
+    pub fn relist_encrypted_mail(&self) -> Result<usize> {
+        let _gate = self.index_gate.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut changed = 0;
+        for id in self.store().encrypted_messages()? {
+            let Ok(raw) = self.store().raw_message(id) else {
+                // Purged meanwhile.
+                continue;
+            };
+            let Some(parsed) = self.listed(&raw, &rimu_mime::no_extract) else { continue };
+            if self.store().relist_message(id, &parsed)? {
+                self.forget_indexed(&[id])?;
+                changed += 1;
+            }
+        }
+        Ok(changed)
+    }
+
+    /// A message as the store and the index may hold it.
+    ///
+    /// Inputs: the raw message and the attachment text extractor. A
+    /// message that is not encrypted is parsed as it is read (an S/MIME
+    /// signature wrapped around it taken off). An encrypted one is parsed
+    /// by what is inside when "Search encrypted mail" is on and it opens;
+    /// otherwise by its outer header alone, with [`ENCRYPTED_PREVIEW`] for
+    /// a preview and no body or attachments. Returns the parsed message,
+    /// or `None` for bytes that are not a message.
+    pub(crate) fn listed(&self, raw: &[u8], extract: rimu_mime::Extractor<'_>) -> Option<ParsedMessage> {
+        if !is_encrypted(raw) {
+            return parse_message(&readable(raw.to_vec()), extract);
+        }
+        if self.search_encrypted_mail() {
+            if let Some(opening) = self.open_raw(raw) {
+                match opening.status {
+                    EncryptionStatus::OpenedPgp { .. } | EncryptionStatus::OpenedSmime { .. } => {
+                        return parse_message(&readable(opening.message), extract);
+                    }
+                    EncryptionStatus::NoKey { .. } | EncryptionStatus::Damaged => {}
+                }
+            }
+        }
+        let mut parsed = parse_message(raw, &rimu_mime::no_extract)?;
+        parsed.body_text = String::new();
+        parsed.preview = ENCRYPTED_PREVIEW.to_string();
+        parsed.has_html = false;
+        parsed.attachments = Vec::new();
+        Some(parsed)
+    }
+
+    /// Try to open an encrypted message with the user's keys.
+    ///
+    /// Input: the raw message. Returns `None` for a message that is not
+    /// encrypted, otherwise what came of it; a missing key is reported
+    /// without the account's address, which the caller knows.
+    fn open_raw(&self, raw: &[u8]) -> Option<Opening> {
+        let closed = |status: EncryptionStatus| Opening {
+            status,
+            message: with_body_entity(raw, EMPTY_ENTITY),
+            inner_signature: None,
+            integrity: true,
+        };
+        match encrypted_body(raw)? {
+            EncryptedMessage::Pgp { data } => {
+                let keys: Vec<PgpSecretKey> = {
+                    let keys = self.encryption.pgp_keys.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+                    keys.iter().map(|(_, key)| key.clone()).collect()
+                };
+                // The public keys a signature inside was checked against,
+                // kept for deciding whose they are.
+                let consulted: Mutex<Vec<StoredPgpKey>> = Mutex::new(Vec::new());
+                let signer_keys = |ids: &[String]| -> Vec<PgpKey> {
+                    let stored = self.store().pgp_keys_with_ids(ids).unwrap_or_default();
+                    let keys = stored.iter().filter_map(|stored| PgpKey::from_bytes_unnamed(&stored.key)).collect();
+                    *consulted.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = stored;
+                    keys
+                };
+                Some(match decrypt_pgp(&data, &keys, &signer_keys, unix_now().max(0) as u64) {
+                    PgpDecryption::Opened(opened) => Opening {
+                        status: EncryptionStatus::OpenedPgp { key_id: opened.key_id },
+                        message: with_decrypted_entity(raw, &opened.content),
+                        inner_signature: opened
+                            .signature
+                            .map(|outcome| (outcome, consulted.into_inner().unwrap_or_else(|poisoned| poisoned.into_inner()))),
+                        integrity: true,
+                    },
+                    PgpDecryption::NoKey => {
+                        closed(EncryptionStatus::NoKey { kind: EncryptionKind::Pgp, address: String::new() })
+                    }
+                    PgpDecryption::Damaged => closed(EncryptionStatus::Damaged),
+                })
+            }
+            EncryptedMessage::Smime { cms, .. } => {
+                let identities: Vec<SharedSmimeIdentity> =
+                    self.encryption.smime.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone();
+                let borrowed: Vec<&dyn SmimeIdentity> =
+                    identities.iter().map(|identity| identity.as_ref() as &dyn SmimeIdentity).collect();
+                match decrypt_smime(&cms, &borrowed) {
+                    SmimeDecryption::Opened(opened) => Some(Opening {
+                        status: EncryptionStatus::OpenedSmime {
+                            issuer: certificate_info(&opened.certificate).map(|info| info.issuer).unwrap_or_default(),
+                        },
+                        message: with_decrypted_entity(raw, &opened.content),
+                        inner_signature: None,
+                        integrity: opened.authenticated,
+                    }),
+                    SmimeDecryption::NoKey => {
+                        Some(closed(EncryptionStatus::NoKey { kind: EncryptionKind::Smime, address: String::new() }))
+                    }
+                    SmimeDecryption::Damaged => Some(closed(EncryptionStatus::Damaged)),
+                    SmimeDecryption::NotEncrypted => None,
+                }
+            }
+        }
+    }
+
+    /// An encrypted message after the attempt to open it, for the reader.
+    ///
+    /// Inputs: the id of a stored or file message and its raw bytes.
+    /// Returns `None` for a message that is not encrypted. The sender's
+    /// `Autocrypt` key is learned first, so a signature inside can be
+    /// checked with it. The result is remembered for a while, in memory.
+    pub(crate) fn opening(&self, doc_id: DocId, raw: &[u8]) -> Result<Option<Arc<Opening>>> {
+        if !is_encrypted(raw) {
+            return Ok(None);
+        }
+        {
+            let opened = self.encryption.opened.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            if let Some((_, found)) = opened.iter().find(|(id, _)| *id == doc_id) {
+                return Ok(Some(Arc::clone(found)));
+            }
+        }
+        self.learn_sender_key(doc_id, raw)?;
+        let Some(mut opening) = self.open_raw(raw) else { return Ok(None) };
+        if let EncryptionStatus::NoKey { address, .. } = &mut opening.status {
+            if !is_file_id(doc_id) {
+                *address = self.store().account(self.store().message_account(doc_id)?)?.email;
+            }
+        }
+        let opening = Arc::new(opening);
+        let mut opened = self.encryption.opened.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        opened.retain(|(id, _)| *id != doc_id);
+        if opened.len() >= REMEMBERED {
+            opened.pop_front();
+        }
+        opened.push_back((doc_id, Arc::clone(&opening)));
+        Ok(Some(opening))
+    }
+
+    /// What became of opening an encrypted message.
+    ///
+    /// Input: the id of a stored or file message. Returns `None` for a
+    /// message that is not encrypted, otherwise the status; the not-found
+    /// error as [`Core::raw_message`].
+    pub fn encryption_status(&self, doc_id: DocId) -> Result<Option<EncryptionStatus>> {
+        let raw = self.raw_message(doc_id)?;
+        Ok(self.opening(doc_id, &raw)?.map(|opening| opening.status.clone()))
+    }
+
+    /// How far a message may go in loading remote content because of how
+    /// it was encrypted.
+    ///
+    /// Input: the id of a stored or file message. Returns no limit for
+    /// mail that is not encrypted (or did not open: it shows nothing).
+    pub(crate) fn remote_limit(&self, doc_id: DocId) -> Result<RemoteLimit> {
+        let raw = self.raw_message(doc_id)?;
+        Ok(match self.opening(doc_id, &raw)? {
+            None => RemoteLimit::None,
+            Some(opening) => match (&opening.status, opening.integrity) {
+                (EncryptionStatus::OpenedPgp { .. } | EncryptionStatus::OpenedSmime { .. }, true) => {
+                    RemoteLimit::OnRequest
+                }
+                (EncryptionStatus::OpenedPgp { .. } | EncryptionStatus::OpenedSmime { .. }, false) => RemoteLimit::Never,
+                (EncryptionStatus::NoKey { .. } | EncryptionStatus::Damaged, _) => RemoteLimit::None,
+            },
+        })
+    }
+}

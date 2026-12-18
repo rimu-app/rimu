@@ -1,7 +1,7 @@
 //! Public keys and certificates learned from mail, for checking
 //! signatures. The store keeps the bytes; `rimu-crypto` gives them meaning.
 
-use rusqlite::params;
+use rusqlite::{params, OptionalExtension};
 
 use crate::db::Store;
 use crate::error::Result;
@@ -51,36 +51,93 @@ pub struct NewPgpKey<'a> {
     pub source: PgpKeySource,
 }
 
+/// A stored key after a newer copy of it was merged in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MergedPgpKey {
+    /// The merged key, binary.
+    pub key: Vec<u8>,
+    /// The key ids of its primary key and subkeys, 16 upper-case hex
+    /// characters each.
+    pub key_ids: Vec<String>,
+}
+
 /// A stored OpenPGP public key.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StoredPgpKey {
+    /// The primary key's fingerprint, upper-case hex.
+    pub fingerprint: String,
     /// The key, binary.
     pub key: Vec<u8>,
-    /// Where it came from.
+    /// The addresses that announced the key, with how each did, first
+    /// announcement first. Never empty.
+    pub addresses: Vec<PgpKeyAddress>,
+}
+
+/// An address a stored OpenPGP key was learned for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PgpKeyAddress {
+    /// The address, lower-case.
+    pub email: String,
+    /// How the address announced the key.
     pub source: PgpKeySource,
 }
 
 impl Store {
-    /// Remember an OpenPGP public key.
+    /// Remember an OpenPGP public key for an address.
     ///
-    /// Inputs: the key and the current time in Unix seconds. A key whose
-    /// fingerprint is already stored is left as it is (its first address,
-    /// source and date stay). Returns whether the key was new.
-    pub fn save_pgp_key(&self, key: &NewPgpKey<'_>, now: i64) -> Result<bool> {
+    /// Inputs: the key with the address that announced it, the current
+    /// time in Unix seconds, and a function that merges this copy into the
+    /// stored one. A key whose fingerprint is not stored yet is stored as
+    /// given. For one that is, `merge` is called with the stored bytes
+    /// (inside the same transaction, so two copies arriving at once
+    /// cannot lose each other's additions): what it returns replaces the
+    /// stored bytes and adds to the key ids, and `None` leaves the stored
+    /// key as it is. The key's first date stays either way. The address is
+    /// added to the addresses the key was learned for unless it is there
+    /// already. Returns whether anything changed: the key is new, its
+    /// bytes changed, or this address is new for it.
+    pub fn save_pgp_key(
+        &self,
+        key: &NewPgpKey<'_>,
+        now: i64,
+        merge: &dyn Fn(&[u8]) -> Option<MergedPgpKey>,
+    ) -> Result<bool> {
+        let email = key.email.trim().to_lowercase();
         self.write(|tx| {
-            let added = tx.execute(
-                "INSERT OR IGNORE INTO pgp_key (fingerprint, email, key, source, first_seen) VALUES (?1, ?2, ?3, ?4, ?5)",
-                params![key.fingerprint, key.email.trim().to_lowercase(), key.key, key.source.as_str(), now],
-            )? > 0;
-            if added {
-                for key_id in key.key_ids {
-                    tx.execute(
-                        "INSERT OR IGNORE INTO pgp_key_id (key_id, fingerprint) VALUES (?1, ?2)",
-                        params![key_id, key.fingerprint],
-                    )?;
-                }
+            let stored: Option<Vec<u8>> = tx
+                .query_row("SELECT key FROM pgp_key WHERE fingerprint = ?1", params![key.fingerprint], |row| row.get(0))
+                .optional()?;
+            let (bytes, key_ids): (Option<&[u8]>, Vec<String>) = match &stored {
+                None => (Some(key.key), key.key_ids.to_vec()),
+                Some(stored) => match merge(stored) {
+                    Some(merged) if merged.key != *stored => {
+                        tx.execute(
+                            "UPDATE pgp_key SET key = ?2 WHERE fingerprint = ?1",
+                            params![key.fingerprint, merged.key],
+                        )?;
+                        (None, merged.key_ids)
+                    }
+                    Some(_) | None => (None, Vec::new()),
+                },
+            };
+            if let Some(bytes) = bytes {
+                tx.execute(
+                    "INSERT INTO pgp_key (fingerprint, email, key, source, first_seen) VALUES (?1, ?2, ?3, ?4, ?5)",
+                    params![key.fingerprint, email, bytes, key.source.as_str(), now],
+                )?;
             }
-            Ok(added)
+            let changed = stored.is_none() || !key_ids.is_empty();
+            for key_id in &key_ids {
+                tx.execute(
+                    "INSERT OR IGNORE INTO pgp_key_id (key_id, fingerprint) VALUES (?1, ?2)",
+                    params![key_id, key.fingerprint],
+                )?;
+            }
+            let named = tx.execute(
+                "INSERT OR IGNORE INTO pgp_key_address (fingerprint, email, source, first_seen) VALUES (?1, ?2, ?3, ?4)",
+                params![key.fingerprint, email, key.source.as_str(), now],
+            )? > 0;
+            Ok(changed || named)
         })
     }
 
@@ -88,27 +145,38 @@ impl Store {
     ///
     /// Input: key ids, 16 upper-case hex characters each, as a signature
     /// names its maker. Returns every stored key whose primary key or one
-    /// of whose subkeys has one of the ids, oldest first, each once; keys
-    /// from a source this build does not know are left out.
+    /// of whose subkeys has one of the ids, oldest first, each once, with
+    /// the addresses it was learned for. An address learned from a source
+    /// this build does not know is left out, and so is a key with no
+    /// address left.
     pub fn pgp_keys_with_ids(&self, key_ids: &[String]) -> Result<Vec<StoredPgpKey>> {
         self.read(|conn| {
-            let mut stmt = conn.prepare(
-                "SELECT k.fingerprint, k.key, k.source FROM pgp_key_id i JOIN pgp_key k ON k.fingerprint = i.fingerprint \
+            let mut by_id = conn.prepare(
+                "SELECT k.fingerprint, k.key FROM pgp_key_id i JOIN pgp_key k ON k.fingerprint = i.fingerprint \
                  WHERE i.key_id = ?1 ORDER BY k.first_seen, k.fingerprint",
             )?;
-            let mut seen: Vec<String> = Vec::new();
+            let mut addresses_of = conn.prepare(
+                "SELECT email, source FROM pgp_key_address WHERE fingerprint = ?1 ORDER BY first_seen, email",
+            )?;
             let mut keys: Vec<StoredPgpKey> = Vec::new();
             for key_id in key_ids {
-                let rows = stmt
-                    .query_map(params![key_id], |row| {
-                        Ok((row.get::<_, String>(0)?, row.get::<_, Vec<u8>>(1)?, row.get::<_, String>(2)?))
-                    })?
+                let rows = by_id
+                    .query_map(params![key_id], |row| Ok((row.get::<_, String>(0)?, row.get::<_, Vec<u8>>(1)?)))?
                     .collect::<rusqlite::Result<Vec<_>>>()?;
-                for (fingerprint, key, source) in rows {
-                    let Some(source) = PgpKeySource::from_str(&source) else { continue };
-                    if !seen.contains(&fingerprint) {
-                        seen.push(fingerprint);
-                        keys.push(StoredPgpKey { key, source });
+                for (fingerprint, key) in rows {
+                    if keys.iter().any(|known| known.fingerprint == fingerprint) {
+                        continue;
+                    }
+                    let addresses: Vec<PgpKeyAddress> = addresses_of
+                        .query_map(params![fingerprint], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))?
+                        .collect::<rusqlite::Result<Vec<_>>>()?
+                        .into_iter()
+                        .filter_map(|(email, source)| {
+                            Some(PgpKeyAddress { email, source: PgpKeySource::from_str(&source)? })
+                        })
+                        .collect();
+                    if !addresses.is_empty() {
+                        keys.push(StoredPgpKey { fingerprint, key, addresses });
                     }
                 }
             }
@@ -161,22 +229,73 @@ mod tests {
         NewPgpKey { fingerprint, key_ids, email: " Anna@Petrova.Example ", key: bytes, source: PgpKeySource::Autocrypt }
     }
 
+    /// The addresses of a stored key, as plain strings.
+    fn emails(key: &StoredPgpKey) -> Vec<&str> {
+        key.addresses.iter().map(|address| address.email.as_str()).collect()
+    }
+
     #[test]
     fn keys_are_found_by_any_of_their_key_ids_and_kept_once() {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::open(dir.path()).unwrap();
         let ids_a = vec!["AAAAAAAAAAAAAAAA".to_string(), "BBBBBBBBBBBBBBBB".to_string()];
         let ids_c = vec!["CCCCCCCCCCCCCCCC".to_string()];
-        assert!(store.save_pgp_key(&key("FA", &ids_a, b"key a"), 10).unwrap());
-        assert!(store.save_pgp_key(&key("FC", &ids_c, b"key c"), 20).unwrap());
-        assert!(!store.save_pgp_key(&key("FA", &ids_c, b"other bytes"), 30).unwrap(), "the first copy stays");
+        assert!(store.save_pgp_key(&key("FA", &ids_a, b"key a"), 10, &|_| None).unwrap());
+        assert!(store.save_pgp_key(&key("FC", &ids_c, b"key c"), 20, &|_| None).unwrap());
+        assert!(!store.save_pgp_key(&key("FA", &ids_c, b"other bytes"), 30, &|_| None).unwrap(), "the first copy stays");
 
         let found = store.pgp_keys_with_ids(&["BBBBBBBBBBBBBBBB".to_string()]).unwrap();
-        assert_eq!(found, vec![StoredPgpKey { key: b"key a".to_vec(), source: PgpKeySource::Autocrypt }]);
+        assert_eq!(
+            found,
+            vec![StoredPgpKey {
+                fingerprint: "FA".into(),
+                key: b"key a".to_vec(),
+                addresses: vec![PgpKeyAddress { email: "anna@petrova.example".into(), source: PgpKeySource::Autocrypt }],
+            }]
+        );
         let both = store.pgp_keys_with_ids(&[ids_a[0].clone(), ids_a[1].clone(), ids_c[0].clone()]).unwrap();
         assert_eq!(both.iter().map(|k| k.key.clone()).collect::<Vec<_>>(), vec![b"key a".to_vec(), b"key c".to_vec()]);
         assert!(store.pgp_keys_with_ids(&["DDDDDDDDDDDDDDDD".to_string()]).unwrap().is_empty());
         assert!(store.pgp_keys_with_ids(&[]).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_key_belongs_only_to_the_addresses_that_announced_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).unwrap();
+        let ids = vec!["AAAAAAAAAAAAAAAA".to_string()];
+        assert!(store.save_pgp_key(&key("FA", &ids, b"key a"), 10, &|_| None).unwrap());
+        assert_eq!(emails(&store.pgp_keys_with_ids(&ids).unwrap()[0]), vec!["anna@petrova.example"]);
+
+        let for_mira = NewPgpKey { email: "Mira@Petrova.Example", ..key("FA", &ids, b"key a") };
+        assert!(store.save_pgp_key(&for_mira, 20, &|_| None).unwrap(), "a new address for a known key");
+        assert!(!store.save_pgp_key(&for_mira, 30, &|_| None).unwrap());
+        let found = store.pgp_keys_with_ids(&ids).unwrap();
+        assert_eq!(found.len(), 1);
+        assert_eq!(emails(&found[0]), vec!["anna@petrova.example", "mira@petrova.example"]);
+    }
+
+    #[test]
+    fn a_newer_copy_is_merged_into_the_stored_key() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).unwrap();
+        let old_ids = vec!["AAAAAAAAAAAAAAAA".to_string()];
+        let new_ids = vec!["AAAAAAAAAAAAAAAA".to_string(), "BBBBBBBBBBBBBBBB".to_string()];
+        assert!(store.save_pgp_key(&key("FA", &old_ids, b"old"), 10, &|_| panic!("nothing to merge into")).unwrap());
+
+        let merge = |stored: &[u8]| {
+            assert_eq!(stored, b"old");
+            Some(MergedPgpKey { key: b"old+new".to_vec(), key_ids: new_ids.clone() })
+        };
+        assert!(store.save_pgp_key(&key("FA", &new_ids, b"new"), 20, &merge).unwrap());
+        let found = store.pgp_keys_with_ids(&["BBBBBBBBBBBBBBBB".to_string()]).unwrap();
+        assert_eq!(found.len(), 1, "the new subkey's id finds the key");
+        assert_eq!(found[0].key, b"old+new");
+        assert_eq!(emails(&found[0]), vec!["anna@petrova.example"]);
+
+        // A merge that changes nothing is no change.
+        let same = |stored: &[u8]| Some(MergedPgpKey { key: stored.to_vec(), key_ids: new_ids.clone() });
+        assert!(!store.save_pgp_key(&key("FA", &new_ids, b"new"), 30, &same).unwrap());
     }
 
     #[test]

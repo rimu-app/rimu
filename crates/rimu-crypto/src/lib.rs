@@ -12,12 +12,24 @@
 //! [`smime_content`] return `None`, as for mail that is not signed.
 
 mod autocrypt;
+mod ber;
+mod certificate;
+mod pgp_decrypt;
 mod pgp_key;
+mod pgp_policy;
+mod pgp_secret;
 mod pgp_verify;
 mod smime;
+mod smime_decrypt;
+mod smime_identity;
 mod user_id;
 
 pub use autocrypt::{autocrypt_key, AutocryptKey};
+pub use certificate::{certificate_info, CertificateInfo};
+pub use pgp_decrypt::{decrypt_pgp, PgpDecryption, PgpOpened};
 pub use pgp_key::PgpKey;
-pub use pgp_verify::{pgp_signature_issuers, verify_pgp, PgpOutcome, PgpSigner};
+pub use pgp_secret::{PgpImportError, PgpSecretKey};
+pub use pgp_verify::{pgp_signature_issuers, verify_pgp, verify_pgp_at, PgpOutcome, PgpSigner};
 pub use smime::{smime_content, verify_smime, SmimeOutcome, SmimeSigner};
+pub use smime_identity::{keychain_identities, KeychainIdentity};
+pub use smime_decrypt::{decrypt_smime, is_smime_encrypted, KeyWrap, SmimeDecryption, SmimeIdentity, SmimeOpened};

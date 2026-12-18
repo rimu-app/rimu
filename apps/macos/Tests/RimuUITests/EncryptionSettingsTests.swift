@@ -1,0 +1,255 @@
+import Foundation
+import RimuCore
+import XCTest
+
+@testable import RimuUI
+
+/// The user's own keys (Settings › Accounts › Encryption), the "Search
+/// encrypted mail" choice and "Add Key…", over the fake core and a key
+/// store in a temporary folder.
+@MainActor
+final class EncryptionSettingsTests: XCTestCase {
+    /// A temporary data directory, removed after each test.
+    private var directory: URL!
+
+    /// Create the temporary directory.
+    override func setUpWithError() throws {
+        directory = FileManager.default.temporaryDirectory.appendingPathComponent("rimu-enc-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    }
+
+    /// Remove the temporary directory.
+    override func tearDownWithError() throws {
+        try FileManager.default.removeItem(at: directory)
+    }
+
+    /// A model over a fake with Work and Personal and a file key store.
+    ///
+    /// - Parameter openedSettings: Counts calls of "show Settings".
+    /// - Returns: The fake, the store and the model.
+    private func makeApp(openedSettings: LockedBox<Int> = LockedBox(0)) async -> (FakeMailService, PgpKeyStore, AppModel) {
+        let service: FakeMailService = FakeMailService()
+        service.addAccount(id: 1, email: "gleb@work.example", displayName: "Gleb Vodovozov")
+        service.addAccount(id: 2, email: "gleb@fastmail.example", displayName: "Gleb Vodovozov")
+        service.addMailbox(id: 10, accountID: 1, name: "INBOX", kind: .inbox)
+        service.addMailbox(id: 20, accountID: 2, name: "INBOX", kind: .inbox)
+        let store: PgpKeyStore = PgpKeyStore.files(dataDirectory: directory)
+        let model: AppModel = AppModel(
+            service: service,
+            secrets: SecretStore(dataDirectory: directory, keychain: { _, _ in nil }),
+            searchDebounce: .zero,
+            undo: UndoModel(window: .seconds(60)),
+            environment: AppEnvironment(
+                preferences: MemoryPreferences(), dock: NoDockBadge(), notifications: NoNotifications(),
+                isAppActive: { false }, activateApp: {}, openSettings: { openedSettings.update { $0 += 1 } }),
+            pgpKeys: store
+        )
+        await model.prepareEncryption()
+        await model.loadInitialState()
+        return (service, store, model)
+    }
+
+    /// Panels that pick a file with the given contents and save to a file in the temporary folder.
+    ///
+    /// - Parameter contents: The "key file", or `nil` for a cancelled panel.
+    /// - Returns: The panels.
+    private func panels(file contents: String?) throws -> KeyPanels {
+        let directory: URL = self.directory
+        var chosen: URL?
+        if let contents {
+            let url: URL = directory.appendingPathComponent("chosen.key")
+            try Data(contents.utf8).write(to: url)
+            chosen = url
+        }
+        return KeyPanels(
+            chooseFile: { chosen },
+            chooseSaveLocation: { name in directory.appendingPathComponent(name) })
+    }
+
+    /// Wait until a condition holds (background work reached the model).
+    ///
+    /// - Parameter condition: The condition.
+    private func waitUntil(_ condition: @MainActor () -> Bool) async {
+        for _ in 0..<200 where !condition() {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+    }
+
+    /// At launch stored keys reach the core before mail is shown, and a development run leaves the Keychain's certificates alone.
+    func testLaunchHandsStoredKeysToTheCore() async throws {
+        let store: PgpKeyStore = PgpKeyStore.files(dataDirectory: directory)
+        try store.store(Data("key:9A3F62C17B0ED455:gleb@work.example".utf8), for: "gleb@work.example")
+        let (service, _, model) = await makeApp()
+
+        XCTAssertEqual(model.encryption.keys["gleb@work.example"]?.keyId, "9A3F62C17B0ED455")
+        XCTAssertNil(model.encryption.keys["gleb@fastmail.example"])
+        XCTAssertNotNil(service.encryptionStore.secret(for: "gleb@work.example"))
+        XCTAssertEqual(service.encryptionStore.keychainReadCount, 0)
+        await waitUntil { service.encryptionStore.relistCount == 1 }
+        XCTAssertEqual(service.encryptionStore.relistCount, 1, "lists are brought in line once")
+    }
+
+    /// The packaged app's store has the core read the Keychain's certificates, and they show per account.
+    func testAStoreThatReadsCertificatesLoadsThem() async {
+        let service: FakeMailService = FakeMailService()
+        service.addAccount(id: 1, email: "gleb@work.example", displayName: "Gleb Vodovozov")
+        service.encryptionStore.addCertificate(
+            OwnSmimeCertificate(issuer: "Sectigo", notAfter: 1_804_075_200), for: "gleb@work.example")
+        let store: PgpKeyStore = PgpKeyStore(
+            readsKeychainCertificates: true, reader: { _ in nil }, writer: { _, _ in }, remover: { _ in })
+        let model: AppModel = AppModel(
+            service: service, secrets: SecretStore(dataDirectory: directory, keychain: { _, _ in nil }), pgpKeys: store)
+        await model.prepareEncryption()
+
+        XCTAssertEqual(service.encryptionStore.keychainReadCount, 1)
+        XCTAssertEqual(model.encryption.certificates["gleb@work.example"]?.issuer, "Sectigo")
+    }
+
+    /// "Generate" makes a key for the account's address, keeps it, hands it to the core and relists.
+    func testGenerateKeepsAKey() async {
+        let (service, store, model) = await makeApp()
+        await waitUntil { service.encryptionStore.relistCount == 1 }
+        await model.generatePgpKey(for: 1)
+
+        XCTAssertEqual(model.encryption.keys["gleb@work.example"]?.keyId, "0123456789ABCDEF")
+        XCTAssertEqual(store.key(for: "gleb@work.example"), service.encryptionStore.secret(for: "gleb@work.example"))
+        XCTAssertNotNil(store.key(for: "gleb@work.example"))
+        XCTAssertNil(store.key(for: "gleb@fastmail.example"))
+        await waitUntil { service.encryptionStore.relistCount == 2 }
+        XCTAssertEqual(service.encryptionStore.relistCount, 2)
+    }
+
+    /// "Import…" of an unlocked key keeps it without asking anything.
+    func testImportOfAnUnlockedKey() async throws {
+        let (_, store, model) = await makeApp()
+        await model.importPgpKey(for: 2, panels: try panels(file: "key:41C7D0B39E158F2A"))
+
+        XCTAssertNil(model.encryption.importForm)
+        XCTAssertEqual(model.encryption.keys["gleb@fastmail.example"]?.keyId, "41C7D0B39E158F2A")
+        XCTAssertNotNil(store.key(for: "gleb@fastmail.example"))
+    }
+
+    /// A locked key opens the passphrase dialog; a wrong passphrase keeps it open, the right one imports.
+    func testImportOfALockedKeyAsksForThePassphrase() async throws {
+        let (_, store, model) = await makeApp()
+        await model.importPgpKey(for: 1, panels: try panels(file: "locked:sesame:41C7D0B39E158F2A"))
+
+        XCTAssertEqual(model.encryption.importForm?.accountID, 1)
+        XCTAssertEqual(model.encryption.importForm?.canImport, false)
+        XCTAssertNil(store.key(for: "gleb@work.example"))
+        await model.submitPgpImport()
+        XCTAssertNotNil(model.encryption.importForm, "nothing typed: nothing happens")
+
+        model.encryption.importForm?.passphrase = "wrong"
+        await model.submitPgpImport()
+        XCTAssertNotNil(model.encryption.importForm)
+        XCTAssertEqual(model.notice, "Wrong passphrase")
+        XCTAssertNil(store.key(for: "gleb@work.example"))
+
+        model.encryption.importForm?.passphrase = "sesame"
+        await model.submitPgpImport()
+        XCTAssertNil(model.encryption.importForm)
+        XCTAssertEqual(model.encryption.keys["gleb@work.example"]?.keyId, "41C7D0B39E158F2A")
+        XCTAssertNotNil(store.key(for: "gleb@work.example"))
+    }
+
+    /// Cancel closes the passphrase dialog and keeps nothing.
+    func testCancellingThePassphraseDialog() async throws {
+        let (_, store, model) = await makeApp()
+        await model.importPgpKey(for: 1, panels: try panels(file: "locked:sesame:41C7D0B39E158F2A"))
+        model.cancelPgpImport()
+
+        XCTAssertNil(model.encryption.importForm)
+        XCTAssertNil(store.key(for: "gleb@work.example"))
+    }
+
+    /// A file that is not a key, and a cancelled panel, keep nothing.
+    func testImportOfSomethingElse() async throws {
+        let (_, store, model) = await makeApp()
+        await model.importPgpKey(for: 1, panels: try panels(file: "hello"))
+        XCTAssertEqual(model.notice, "Not a PGP secret key")
+        XCTAssertNil(store.key(for: "gleb@work.example"))
+
+        model.notice = nil
+        await model.importPgpKey(for: 1, panels: try panels(file: nil))
+        XCTAssertNil(model.notice)
+        XCTAssertNil(model.encryption.importForm)
+    }
+
+    /// "Export Public Key…" writes the armored public key under "<address>.asc".
+    func testExportWritesThePublicKey() async throws {
+        let (_, _, model) = await makeApp()
+        await model.generatePgpKey(for: 1)
+        await model.exportPublicPgpKey(for: 1, panels: try panels(file: nil))
+
+        let saved: String = try String(
+            contentsOf: directory.appendingPathComponent("gleb@work.example.asc"), encoding: .utf8)
+        XCTAssertEqual(saved, "PUBLIC 0123456789ABCDEF")
+    }
+
+    /// "Remove…" asks first; Cancel keeps the key, Remove deletes it from the store and the core.
+    func testRemoveAsksFirst() async {
+        let (service, store, model) = await makeApp()
+        await model.generatePgpKey(for: 1)
+
+        model.askToRemovePgpKey(for: 1)
+        XCTAssertEqual(model.encryption.removalCandidate, 1)
+        XCTAssertNotNil(store.key(for: "gleb@work.example"), "asking removes nothing")
+        model.cancelPgpKeyRemoval()
+        XCTAssertNil(model.encryption.removalCandidate)
+        XCTAssertNotNil(store.key(for: "gleb@work.example"))
+
+        model.askToRemovePgpKey(for: 1)
+        await model.removePgpKey()
+        XCTAssertNil(model.encryption.removalCandidate)
+        XCTAssertNil(store.key(for: "gleb@work.example"))
+        XCTAssertNil(service.encryptionStore.secret(for: "gleb@work.example"))
+        XCTAssertNil(model.encryption.keys["gleb@work.example"])
+    }
+
+    /// The search choice is off at first, reaches the core, and goes back when the core fails.
+    func testSearchEncryptedMailChoice() async {
+        let (service, _, model) = await makeApp()
+        XCTAssertFalse(model.encryption.searchesEncryptedMail)
+
+        model.setSearchEncryptedMail(true)
+        XCTAssertTrue(model.encryption.searchesEncryptedMail)
+        await waitUntil { service.encryptionStore.searchChoice() }
+        XCTAssertTrue(service.encryptionStore.searchChoice())
+
+        service.encryptionStore.fail(with: RimuError.Storage(message: "disk"))
+        model.setSearchEncryptedMail(false)
+        await waitUntil { model.notice != nil }
+        XCTAssertTrue(model.encryption.searchesEncryptedMail, "the checkbox goes back")
+        XCTAssertTrue(service.encryptionStore.searchChoice())
+    }
+
+    /// "Add Key…" shows Settings › Accounts on the account of the address.
+    func testAddKeyOpensTheAccountsSettings() async {
+        let opened: LockedBox<Int> = LockedBox(0)
+        let (_, _, model) = await makeApp(openedSettings: opened)
+        model.settings.select(.general)
+        model.openEncryptionSettings(for: "Gleb@Fastmail.example")
+
+        XCTAssertEqual(model.settings.pane, .accounts)
+        XCTAssertEqual(model.settings.selectedAccountID, 2)
+        XCTAssertEqual(opened.value, 1)
+    }
+
+    /// Opening the encryption popover closes the signature popover, and the other way round.
+    func testTheLockAndTheSealShareOnePopover() {
+        let reader: ReaderModel = ReaderModel(service: FakeMailService())
+        reader.toggleEncryption(for: 7)
+        XCTAssertEqual(reader.encryptionPopover, 7)
+        reader.toggleSigning(for: 7)
+        XCTAssertNil(reader.encryptionPopover)
+        XCTAssertEqual(reader.signingPopover, 7)
+        reader.toggleEncryption(for: 7)
+        XCTAssertNil(reader.signingPopover)
+        reader.toggleEncryption(for: 7)
+        XCTAssertNil(reader.encryptionPopover, "a second click closes it")
+        reader.toggleEncryption(for: 7)
+        reader.closeEncryption()
+        XCTAssertNil(reader.encryptionPopover)
+    }
+}

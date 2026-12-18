@@ -1,0 +1,36 @@
+From: Anna Petrova <anna@petrova.example>
+To: reader@rimu.example
+Subject: Door code, signed
+Date: Thu, 17 Dec 2026 10:00:00 +0000
+Message-ID: <pgp-encrypted-mime-signed.eml@petrova.example>
+MIME-Version: 1.0
+Content-Type: multipart/encrypted;
+ protocol="application/pgp-encrypted"; boundary="enc-b"
+
+--enc-b
+Content-Type: application/pgp-encrypted
+
+Version: 1
+
+--enc-b
+Content-Type: application/octet-stream; name="encrypted.asc"
+
+-----BEGIN PGP MESSAGE-----
+
+hF4DZBJotTYkRIsSAQdAHrvqXyUOwfjNms8IP421NIsFend3/OoJmSOoUJh5CH8w
+uHGcW6MXHg254cgWz5jzwiqHOEKtJU8H1lDtpoHYv9JKl5QkfQU/bTMwlzaKZCNU
+1MErAQkCEFRbkht6nOsPqm8ROyM9szcEs/gl94ZjYG7q7BIYRHtQQTkIUr1zWYft
+KcwXzfzUyFjFfOoIaaV0aExF25c3qI1eic3+KEdT8Wc9jduak1KPlFaRR4zjKyA2
+nnG8gPfmMluJl85oq/a5awHbYbtHtSu/50vFzv1zOA82N6E2ktSEYfKvp0vp2rrq
+BtIAvrEbqzWmTWc+Lp8HIHbZwogHw4w+i1BnkSiNln2YW7N3+Wei81tBANFNgcrp
+Z7MqjfY+0vXz/qfZBJqFLWSol8J2Rh+i7hzwIB7dg3LAUpXJRB2rFb6asrLWFjMW
+j3vbgR6MdDntMNpbOomQgNMh+Uo5Zis88bpUC9M91wqCQIj9xJwINJ1XTVfSt80X
+jotUEiG1wti8aachPb8aOkCLAcSPWf9KnyoR2T/ZjhLBoFrVv5LH3wVOE8mhzCb8
+1OVto2k5WS3CKChel47inpyAiYjDG/DAsOsFsuOPpJr8LBYZokbReRd+rGTLvxfa
+N3fSehW7GoaHSOHwjXts7hSqeWtBN776/THLfx6V46jGONG5/kB7GaE+JxLZlqtq
+3umC4Ed62E3YOIgEhPGhpCZRAkHWUPLf2BI46wdPecZ9cmst052Ny6zy0tYAQX9Z
+xo/S7zP0eV14nslj69k=
+=KVVf
+-----END PGP MESSAGE-----
+
+--enc-b--

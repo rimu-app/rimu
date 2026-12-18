@@ -1,0 +1,29 @@
+From: Anna Petrova <anna@petrova.example>
+To: reader@rimu.example
+Subject: Door code
+Date: Thu, 17 Dec 2026 10:00:00 +0000
+Message-ID: <pgp-encrypted-unsigned.eml@petrova.example>
+MIME-Version: 1.0
+Content-Type: multipart/encrypted;
+ protocol="application/pgp-encrypted"; boundary="enc-b"
+
+--enc-b
+Content-Type: application/pgp-encrypted
+
+Version: 1
+
+--enc-b
+Content-Type: application/octet-stream; name="encrypted.asc"
+
+-----BEGIN PGP MESSAGE-----
+
+hF4DZBJotTYkRIsSAQdA4qt/vXI3ZPa9iQ5/9y07kE2bpsvQhjWLUuEB17Q22kow
+VkbEib1FDK4+2bubXqIe4sD917o8gAVlW69K2cxXsJEPso3aXdVNmkC+ljGbmTwz
+1JYBCQIQJRytluDNhjHDOU6WXPbmKbElC/SZBJglqTQEacE8RQohzknRdlsLgpvY
+IUMccmN/nCGR4j4ylUbfnGD9DENbo6QTi/LqXhsUzYOVW+u2dSwvnoG/F8DhEHF1
+h8EhCrWA4u/mbcSVCohfeOXoQUzsQWcXpJ3SSaX1FbhoRMxXlM9XDXOtCxIGNjgn
+E0yek9mKOVA=
+=Vo3I
+-----END PGP MESSAGE-----
+
+--enc-b--

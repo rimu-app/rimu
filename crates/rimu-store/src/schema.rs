@@ -46,6 +46,8 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0038_template_files.sql"),
     include_str!("../migrations/0039_draft_adds_signature.sql"),
     include_str!("../migrations/0040_signing_keys.sql"),
+    include_str!("../migrations/0041_pgp_key_addresses.sql"),
+    include_str!("../migrations/0042_encrypted_mail.sql"),
 ];
 
 /// Bring the database up to the newest schema version.
@@ -83,6 +85,65 @@ mod tests {
             .query_row("SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'message'", [], |r| r.get(0))
             .unwrap();
         assert_eq!(tables, 1);
+    }
+
+    /// Migration 42 marks the encrypted messages stored before it by the
+    /// attachment their encrypted body was listed as.
+    #[test]
+    fn stored_encrypted_messages_are_marked() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        for script in &MIGRATIONS[..41] {
+            conn.execute_batch(script).unwrap();
+        }
+        conn.pragma_update(None, "user_version", 41).unwrap();
+        conn.execute("INSERT INTO account (id, email) VALUES (1, 'me@example.com')", []).unwrap();
+        conn.execute("INSERT INTO thread (id, account_id) VALUES (1, 1)", []).unwrap();
+        for (id, mime) in [(1, "application/pgp-encrypted"), (2, "Application/PKCS7-MIME"), (3, "application/pdf")] {
+            conn.execute(
+                "INSERT INTO message (id, account_id, content_hash, message_id, thread_id, subject, preview, size)
+                 VALUES (?1, 1, ?2, ?3, 1, '', '', 1)",
+                rusqlite::params![id, vec![id as u8], format!("{id}@x")],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO attachment (message_id, ord, mime, size) VALUES (?1, 0, ?2, 1)",
+                rusqlite::params![id, mime],
+            )
+            .unwrap();
+        }
+        assert_eq!(migrate(&mut conn).unwrap(), MIGRATIONS.len() as u32);
+        let marked: Vec<i64> = conn
+            .prepare("SELECT id FROM message WHERE encrypted = 1 ORDER BY id")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert_eq!(marked, vec![1, 2]);
+    }
+
+    /// Migration 41 gives every key stored before it the one address it was
+    /// learned for.
+    #[test]
+    fn stored_pgp_keys_keep_their_address() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        for script in &MIGRATIONS[..40] {
+            conn.execute_batch(script).unwrap();
+        }
+        conn.pragma_update(None, "user_version", 40).unwrap();
+        conn.execute(
+            "INSERT INTO pgp_key (fingerprint, email, key, source, first_seen)
+             VALUES ('FA', 'anna@petrova.example', x'01', 'autocrypt', 5)",
+            [],
+        )
+        .unwrap();
+        assert_eq!(migrate(&mut conn).unwrap(), MIGRATIONS.len() as u32);
+        let row: (String, String, String, i64) = conn
+            .query_row("SELECT fingerprint, email, source, first_seen FROM pgp_key_address", [], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+            })
+            .unwrap();
+        assert_eq!(row, ("FA".to_string(), "anna@petrova.example".to_string(), "autocrypt".to_string(), 5));
     }
 
     /// Migration 21 strips invisible padding from previews stored before it

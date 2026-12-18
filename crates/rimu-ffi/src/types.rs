@@ -459,6 +459,10 @@ pub struct MessageDetailsInfo {
     /// mail that is not signed. Filled in by `Rimu::message_details`.
     #[uniffi(default = None)]
     pub signing: Option<crate::signed_mail::SigningStatus>,
+    /// For encrypted mail, what became of opening it; `None` for mail
+    /// that is not encrypted. Filled in by `Rimu::message_details`.
+    #[uniffi(default = None)]
+    pub encryption: Option<crate::encrypted_mail::EncryptionStatus>,
 }
 
 impl From<MessageDetails> for MessageDetailsInfo {
@@ -477,6 +481,7 @@ impl From<MessageDetails> for MessageDetailsInfo {
                 .collect(),
             mailbox_id: d.mailbox.map(|m| m.0),
             signing: None,
+            encryption: None,
         }
     }
 }

@@ -151,7 +151,7 @@ struct AccountRow: View {
 /// The selected account's details, 12 apart (Figma 16:1629, 147:14892): the
 /// name as a header, the Label field (300 wide, alone in its row), the Icon picker, Name and Email, the Addresses
 /// block, the signature and its options
-/// (`SignatureOptionRows`), then Sign in again and Remove account…. Notifications per account live in the Notifications pane.
+/// (`SignatureOptionRows`), the Encryption block (`EncryptionBlock`), then Sign in again and Remove account…. Notifications per account live in the Notifications pane.
 struct AccountDetails: View {
     /// The window model.
     let model: AppModel
@@ -214,6 +214,9 @@ struct AccountDetails: View {
             }
             if let account = model.sidebar.accounts.first(where: { $0.id == editor.accountID }) {
                 SignatureOptionRows(model: model, accountID: account.id, choices: account.signatureChoices)
+            }
+            if let account = model.sidebar.accounts.first(where: { $0.id == editor.accountID }) {
+                EncryptionBlock(model: model, account: account)
             }
             HStack(spacing: 8) {
                 RimuButton(title: "Sign in again", kind: .secondary) {

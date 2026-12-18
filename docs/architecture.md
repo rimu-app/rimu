@@ -28,7 +28,7 @@ rimu-core       facade: commands, queries, change events, wiring
    |-- rimu-store    SQLite metadata + raw message files
    |-- rimu-mime     parse raw mail, build outgoing mail, threading keys
    |-- rimu-calendar read meeting invitations (iCalendar), build the iTIP REPLY
-   |-- rimu-crypto   check OpenPGP and S/MIME signatures on mail
+   |-- rimu-crypto   check OpenPGP and S/MIME signatures on mail, open encrypted mail
    |-- rimu-search   Tantivy index, query language, hybrid ranking
    |-- rimu-embed    embedding model + vector store
    |-- rimu-extract  attachment text (PDF, OOXML, ODF, RTF, HTML)
@@ -71,8 +71,8 @@ The UI never opens a socket, the database, or a message file. It calls
 | OAuth2 | Own PKCE + loopback redirect, HTTP via `ureq` 3 | Two requests (code exchange, refresh) for two providers, Google and Microsoft (`OAuthProvider::google`, `::microsoft`). Google's installed-app client has a secret, which is sent along; Microsoft's is a public client (an id, no secret, and none is sent), its endpoints are the `common` tenant's (`login.microsoftonline.com/common/oauth2/v2.0`), so personal Outlook.com and work accounts both sign in, and its scopes are `https://outlook.office.com/IMAP.AccessAsUser.All`, `https://outlook.office.com/SMTP.Send` and `offline_access`. The listener is on `127.0.0.1` for both; the redirect names it `http://127.0.0.1:<port>` to Google and `http://localhost:<port>` to Microsoft, whose portal registers `http://localhost`, ignores the port and refuses `http://127.0.0.1`. Access tokens are cached until their wall-clock expiry (the monotonic clock stops while a Mac sleeps); one a server still refuses is dropped and the login tried once more with a fresh one (`with_credential`), so only a refused refresh token or a second refusal reaches the user as "Sign-in expired". Microsoft returns a new refresh token with every refresh and expects the old one to be discarded: the source keeps the newer one (`OAuthCredentials::refresh_token`), the bridge tells it when asked (`Rimu::rotated_secret`), and the app stores it in the Keychain after the sign-in check and after every sync round. The client ids come from a file in the data directory (`google-oauth-client.json`, `microsoft-oauth-client.json`) or are compiled in at packaging (`RIMU_GOOGLE_CLIENT_ID` / `_SECRET`, `RIMU_MICROSOFT_CLIENT_ID`); none is in the repository. | `oauth2` crate + `reqwest` (large tree for two POSTs) |
 | App updates (macOS) | Sparkle 2 (Swift package, binary framework, about 2.5 MB in the bundle) | Replacing a running, signed app safely is a job with a long tail of cases (permissions, quarantine, signature and key checks, relaunch); Sparkle is the standard for Mac apps outside the App Store. The app reaches it only through `UpdateService`. Updates are EdDSA-signed; the feed is `https://rimu.email/appcast.xml`, archives are release assets of this repository (`rimu-app/rimu`). | Own updater; the Mac App Store |
 | Tracker list | Own line-based format, matched by host suffix and path prefix in `rimu-render`; seeded from Trocker (Apache 2.0) | Diff-friendly, parsed in ~150 lines with hard limits, no pattern language read from downloaded data. | Regex lists (a regex engine over untrusted patterns), Disconnect / Tracker Radar / AdGuard and other lists without a clear licence compatible with MIT bundling |
-| OpenPGP | `pgp` 0.22 (rPGP; MIT OR Apache-2.0), without its optional compression codecs, in `rimu-crypto` | Pure Rust, RFC 9580 and RFC 4880, permissive licence, and it lets Rimu keep its own key store. It checks single signatures and leaves a key's validity (user ids, expiry, revocation, subkey bindings) to the caller: `rimu-crypto/src/pgp_key.rs` holds those rules. See "Signed mail". | Sequoia (LGPL-2.0-or-later, Nettle by default); linking or calling GnuPG (a second program to install, its own key store and agent) |
-| S/MIME | The macOS Security framework (CMS decoding, certificate trust) through `security-framework` 3.7 (MIT OR Apache-2.0); `x509-cert` 0.3 (Apache-2.0 OR MIT) reads a certificate's dates, issuer and key usage. In `rimu-crypto`, macOS only | The system already holds the roots, the user's certificates and (later) their private keys, smart cards included; a signature is trusted exactly when the Mac trusts it. Other systems get no S/MIME until a backend is written for them. | RustCrypto `cms` (pre-release, no chain building or trust store), `smime-tree` (young), OpenSSL (a C library to ship and keep patched) |
+| OpenPGP | `pgp` 0.22 (rPGP; MIT OR Apache-2.0), without its optional compression codecs, in `rimu-crypto` | Pure Rust, RFC 9580 and RFC 4880, permissive licence, and it lets Rimu keep its own key store. It checks single signatures and leaves a key's validity (user ids, expiry, revocation, subkey bindings) to the caller: `rimu-crypto/src/pgp_key.rs` holds those rules. See "Signed mail". Decryption uses the same crate (`decrypt_the_ring`), see "Encrypted mail". | Sequoia (LGPL-2.0-or-later, Nettle by default); linking or calling GnuPG (a second program to install, its own key store and agent) |
+| S/MIME | The macOS Security framework (CMS decoding, certificate trust) through `security-framework` 3.7 (MIT OR Apache-2.0); `x509-cert` 0.3 (Apache-2.0 OR MIT) reads a certificate's dates, issuer and key usage. In `rimu-crypto`, macOS only | The system already holds the roots, the user's certificates and (later) their private keys, smart cards included; a signature is trusted exactly when the Mac trusts it. Other systems get no S/MIME until a backend is written for them. Decryption reads the CMS envelope with Rimu's own small BER reader and the RustCrypto ciphers (`aes`, `cbc`, `des`, `aes-gcm`); only the private-key step goes to the Keychain (`SecKey`), so a key on a smart card never leaves it. See "Encrypted mail". | RustCrypto `cms` (pre-release, no chain building or trust store), `smime-tree` (young), OpenSSL (a C library to ship and keep patched) |
 | Sender logos | Own DNS TXT client over UDP (`rimu-logo`), HTTPS via `ureq` 3 (shared with the tracker list in `rimu-net`) | One question type (TXT) and one HTTPS GET per hop; about 250 tested lines of DNS beat a resolver framework, and `ureq` is already used for OAuth. | `hickory-resolver` (large async tree for one TXT query), `reqwest` (large tree, follows redirects itself) |
 | MX lookup | The own DNS client in `rimu-logo` (`UdpResolver::mx`), called from `rimu-sync` on a blocking thread | Recognises Google-hosted and Microsoft-hosted domains during account setup: one MX question per provider to the system's nameservers, 3 s limit, any failure means "no". MX was about 40 lines on top of the TXT client, and no crate is added. | `hickory-resolver` (14 more crates for one question type); a second DNS client in `rimu-sync` (duplicate code) |
 | Hashing | `blake3` | Content addresses and document ids. | sha2 |
@@ -2082,8 +2082,12 @@ no private key yet.
   `Core::readable_message` (used by every reading path: rendering,
   details, attachments, inline images, replies, forwards, quoting) returns
   such a message with the content unwrapped under the original header
-  (`with_body_entity` drops the old `Content-` fields); ingest builds the
-  list row from that form and the index reads it, so the preview and
+  (`with_body_entity` drops the old `Content-` fields and takes only the
+  `Content-` fields of the inner part's header: an inner `From`,
+  `Reply-To`, `Subject` or `Authentication-Results` is not carried over,
+  so the sender, the reply target and the provider's verdict are always
+  the outer ones, the same ones the signature is tied to); ingest builds
+  the list row from that form and the index reads it, so the preview and
   search see the text. The stored bytes and "Show source" stay as sent.
   Unwrapping does not check anything.
 - Checking (`rimu-crypto`): pure functions over bytes; no store, no
@@ -2095,22 +2099,66 @@ no private key yet.
     back signature), is valid. One that names a known key and does not fit
     is invalid. Anything else is "no key", which also covers an unusable
     key and a signature that cannot be read.
+  - What a key may do is read as of the signature's time
+    (`pgp_key.rs`, `in_force_at`): the self-signature or subkey binding
+    that was the newest then decides expiry and uses; when all are newer
+    (keys are often published with old signatures stripped) the newest
+    decides. That fallback means a copy that carries only a later leave to
+    sign is believed for earlier mail too; a key that still has the older
+    binding is judged by it. The addresses a key names are read the same
+    way (`emails_at`): an address counts from the oldest signature the
+    primary key put on its user id, so a user id added in 2025 did not
+    sign mail dated 2024, and a revoked user id never counts. A key left
+    with no address signs for nobody ("no key"). Only revocations the
+    primary key itself made count
+    (`revoked_at`); one that says "superseded" or "retired" leaves earlier
+    signatures good, any other ends the key for all time.
+  - Hashes (`pgp_policy.rs`): rPGP checks with whatever hash a signature
+    names, so Rimu applies its own rule, the one Sequoia uses. MD5 and
+    RIPEMD-160 never count; SHA-1 never counts on a message signature and
+    counts on a key's own signatures only when made before February 2023.
+    A message signature with a weak hash, one past its own expiry, and
+    one dated more than a day ahead are passed over ("no key"), never
+    called valid or changed. The reader has no words of its own for these
+    yet: they show as "Signature not checked".
   - S/MIME (`verify_smime`, macOS): `CMSDecoder` checks the signature of
     the first signer; the certificate chain is evaluated with the basic
     X.509 policy against the roots this Mac trusts. Order of results:
     signature does not fit, certificate expired (by today's date),
-    not trusted (no chain to a trusted root, or an extended key usage that
-    leaves out mail), valid. Nothing is fetched: a certificate can name
+    not trusted (no chain to a trusted root, an extended key usage that
+    leaves out mail, or a key usage that allows neither `digitalSignature`
+    nor `nonRepudiation`, RFC 8550 section 4.4.2), valid. Rimu calls
+    `CMSDecoderCopySignerStatus` itself instead of through the
+    `security-framework` wrapper: the wrapper evaluates trust inside the
+    call, before fetching can be switched off, and panics on the null
+    trust object the framework returns for a signature whose content is
+    missing. The trust object is taken unevaluated, fetching is switched
+    off, and it is evaluated once (a test listens on the address a
+    sample certificate gives for its missing issuer and sees nobody
+    come). The policy stays basic X.509 with Rimu's own two usage checks,
+    not the system's S/MIME policy: basic X.509 is the one Apple documents
+    as not fetching missing issuers, and the S/MIME policy's address
+    check would turn "signed by another address" into "not trusted".
+    Nothing is fetched: a certificate can name
     addresses for its issuer, revocation lists and OCSP, and a sender who
     makes their own certificate could use them to learn when a message is
     opened. So revocation is not checked.
 - The sender (`rimu-core/src/signed_mail.rs`, `Core::signing_status`): a
   signature proves that a key's holder wrote the bytes; the mark says the
-  sender did. A message needs exactly one `From` address, and a good
-  signature whose key or certificate does not name that address is
-  reported as signed by another address. Statuses: `SmimeValid`,
+  sender did. A message needs exactly one `From` field with one address
+  (two `From` fields give no status: readers disagree about which
+  counts; `sender_verified` refuses such a message too, so it is never
+  `SenderTrust::Verified`, loads no remote content by a sender's rule and
+  teaches no key), and a good signature whose key or certificate does not name
+  that address is reported as signed by another address. For OpenPGP,
+  naming is not enough: a user id is the key holder's own claim. The key
+  must also have been announced by that address (`key_owners`), so a key
+  with user ids for A and B that only A's mail announced signs for A
+  alone until B's own verified mail announces it too. Statuses: `SmimeValid`,
   `PgpValid`, `Invalid`, `OtherAddress`, `Untrusted`, `Expired`, `NoKey`.
-- Keys (`pgp_key`, `pgp_key_id`, migration 0040): OpenPGP public keys come
+- Keys (`pgp_key`, `pgp_key_id`, migration 0040; `pgp_key_address`,
+  migration 0041, the addresses that announced each key): OpenPGP public
+  keys come
   from `Autocrypt` headers (Level 1 rules: one header, `addr` equal to
   `From`, no unknown critical attribute). The header sits outside the
   signature, so for a forged `From` it would carry the forger's key; a key
@@ -2119,8 +2167,15 @@ no private key yet.
   it is the user's own mail; never Junk, never a message opened from a
   file). Keys are learned as mail is stored (`Core::ingest_as`, a failure
   never loses the message) and again when a signed message is opened,
-  which covers mail stored before this existed. The first copy of a
-  fingerprint is kept. There is no key import, key server or WKD lookup
+  which covers mail stored before this existed. A later copy of a known
+  fingerprint is merged into the stored one inside the same write
+  (`Store::save_pgp_key` with `PgpKey::merged_with`): signatures the
+  primary key itself made are added (revocations, new subkeys, new
+  expiry), nothing is ever dropped, so older mail cannot undo a
+  revocation, and the new subkeys' ids are indexed. A copy in which the
+  owner revoked every address names nobody: it is never learned as a new
+  key (`PgpKey::from_bytes`), and it is still merged into a key Rimu has
+  (`PgpKey::from_bytes_unnamed`), which then signs for nobody. There is no key import, key server or WKD lookup
   yet, so mail from a sender whose provider result Rimu cannot read shows
   "Signature not checked".
 - Certificates (`smime_certificate`): the certificate of a valid S/MIME
@@ -2139,6 +2194,80 @@ no private key yet.
   is added to any keychain. The S/MIME tests are slow under `cargo test`
   (seconds each) because the Security framework reads the folder of the
   test binary once; in the app the check takes milliseconds.
+
+## Encrypted mail
+
+Reading mail encrypted to the user with OpenPGP (PGP/MIME) or S/MIME.
+Sending encrypted mail is a later slice.
+
+- Recognising (`rimu-mime/src/encrypted.rs`): `is_encrypted` looks at the
+  top part's content type only (`multipart/encrypted` with the PGP
+  protocol, or `application/pkcs7-mime` that is not signed-data);
+  `encrypted_message` hands out the encrypted bytes. Only the top part
+  counts. The store marks such messages (`message.encrypted`, migration
+  0042, with a backfill).
+- OpenPGP (`rimu-crypto/src/pgp_decrypt.rs`): `decrypt_pgp` tries every
+  secret key the core holds. Only integrity-protected data is opened
+  (SEIPD v1 and v2, and GnuPG's older AEAD packet); the legacy packet
+  without a check is refused, and a message that fails its check is
+  "damaged" and shows nothing. Limits: 64 MB encrypted, 256 MB opened. A
+  signature inside the encryption is judged by the same rules as a
+  detached one.
+- S/MIME (`smime_decrypt.rs`, `ber.rs`): EnvelopedData and
+  AuthEnvelopedData; key transport RSA PKCS#1 v1.5 and OAEP; content
+  AES-CBC, 3DES-CBC and AES-GCM. The private-key step is behind the
+  `SmimeIdentity` trait; the app's implementation (`smime_identity.rs`,
+  macOS) asks the Keychain (`SecKey::decrypt_data`). Identities are read
+  from the Keychain only when the app calls `load_keychain_identities`,
+  never at `open`, so tests and the command line tool never read the
+  user's Keychain.
+- The user's OpenPGP key (`pgp_secret.rs`): one per account. `generate`
+  makes an Ed25519 key with a Curve25519 encryption subkey (v4, no
+  expiry); `import` reads an armored or binary secret key and unlocks it
+  with its passphrase. The core keeps the unlocked key in memory only
+  (`Core::set_pgp_secret_key`); keeping it between runs is the app's part
+  (see the macOS README), as with passwords.
+- The readable form (`rimu-core/src/encrypted_mail.rs`): `opening` gives
+  the message as it reads after decryption (the outer header over the
+  inner entity, `with_decrypted_entity`; a protected `Subject` from inside
+  replaces the outer one, nothing else comes from inside) and caches the
+  last eight. Everything that reads a message (rendering, details,
+  attachments, the signature check) goes through it. A message that
+  cannot be opened reads as its outer header over an empty body.
+- Status: `Core::encryption_status` and `MessageDetailsInfo.encryption`
+  (`EncryptionStatus`): opened with a PGP key (its id) or a certificate
+  (its issuer), no key (which kind, and the account's address), or damaged.
+- What is stored: nothing decrypted, unless the user turns on "Search
+  encrypted mail" (the `setting` table, `search-encrypted-mail`, off by
+  default). Off: the list row keeps the outer subject, its preview is
+  "Encrypted message", it lists no attachments, and the search index and
+  the meaning vectors hold nothing from inside. On: the row, the index and
+  the vectors are made from the readable form. Changing the setting or the
+  keys runs `relist_encrypted_mail`, which rewrites the rows, removes the
+  index documents and vectors and queues the messages again; a mutex
+  (`index_gate`) keeps it apart from indexing. Tantivy keeps deleted
+  documents on disk until their segments merge, so turning the setting
+  off stops finding the text at once but does not wipe it from the index
+  files at once.
+- Remote content (`remote_limit`): mail that was decrypted never loads
+  remote content by a sender's "always" rule. OpenPGP mail and S/MIME
+  mail with AES-GCM load it when the user asks for that message. S/MIME
+  mail with a CBC cipher has no integrity check, so an attacker who
+  changes it could make it leak its own text through a remote address
+  (EFAIL): it never loads remote content.
+- Not done: encrypted parts below the top part, inline PGP text, S/MIME
+  key agreement (ECDH) and outside macOS, more than one OpenPGP key per
+  account, keys on OpenPGP cards.
+- Tests: `crates/rimu-crypto/tests/decryption.rs` (samples from
+  `fixtures/make.sh`, tampered copies, a test identity made with the
+  `rsa` crate) and `crates/rimu-core/tests/encrypted_mail.rs` (end to
+  end, with injected identities). The Keychain identity is tested against
+  a temporary keychain file; the user's keychains are not touched.
+- Known advisories in rPGP's dependencies that matter once secret keys
+  are used: `rsa` (RUSTSEC-2023-0071, a timing side channel in RSA
+  private-key operations) and `crypto-bigint` (RUSTSEC-2026-0387). Both
+  need an attacker who can time many decryptions on this Mac; S/MIME
+  private-key steps do not use them (they run in the Keychain).
 
 ## Saving attachments
 

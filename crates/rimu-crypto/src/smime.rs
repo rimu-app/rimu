@@ -53,13 +53,21 @@ pub use unsupported::{smime_content, verify_smime};
 mod apple {
     use std::time::{SystemTime, UNIX_EPOCH};
 
+    use core_foundation::array::CFArray;
+    use core_foundation::base::TCFType;
     use security_framework::certificate::SecCertificate;
     use security_framework::cms::CMSDecoder;
     use security_framework::policy::SecPolicy;
-    use security_framework_sys::cms::CMSSignerStatus;
+    use security_framework::trust::SecTrust;
+    use security_framework_sys::base::errSecSuccess;
+    use security_framework_sys::trust::SecTrustRef;
+    use security_framework_sys::cms::{CMSDecoderCopySignerStatus, CMSSignerStatus};
+    use x509_cert::der::asn1::BitString;
     use x509_cert::der::oid::ObjectIdentifier;
     use x509_cert::der::Decode;
     use x509_cert::Certificate;
+
+    use crate::certificate::issuer_name;
 
     use super::{SmimeOutcome, SmimeSigner};
 
@@ -67,16 +75,14 @@ mod apple {
     /// megabytes, and an opaque-signed message carries its whole body.
     const MAX_CMS_BYTES: usize = 64 * 1024 * 1024;
 
+    /// The key usage extension.
+    const KEY_USAGE: ObjectIdentifier = ObjectIdentifier::new_unwrap("2.5.29.15");
     /// The extended key usage extension.
     const EXTENDED_KEY_USAGE: ObjectIdentifier = ObjectIdentifier::new_unwrap("2.5.29.37");
     /// "Any" extended key usage.
     const ANY_USAGE: ObjectIdentifier = ObjectIdentifier::new_unwrap("2.5.29.37.0");
     /// The "mail protection" extended key usage.
     const EMAIL_PROTECTION: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.3.6.1.5.5.7.3.4");
-    /// The organisation attribute of a name.
-    const ORGANIZATION: ObjectIdentifier = ObjectIdentifier::new_unwrap("2.5.4.10");
-    /// The common name attribute of a name.
-    const COMMON_NAME: ObjectIdentifier = ObjectIdentifier::new_unwrap("2.5.4.3");
 
     /// Decode a CMS object.
     ///
@@ -111,6 +117,43 @@ mod apple {
         decoder.get_content().ok().filter(|content| !content.is_empty())
     }
 
+    /// The state of a message's first signature, with its certificate
+    /// chain not judged yet.
+    ///
+    /// Input: a decoder that has read the whole object (and has been given
+    /// the detached content, if any). The signature itself is checked
+    /// here; the trust object comes back unevaluated, so the caller can
+    /// forbid network use before anything looks at the chain. Returns the
+    /// signer's state and the trust object, or `None` when the framework
+    /// reports an error or hands back no trust object (as it does for a
+    /// signature whose content is missing).
+    fn first_signer(decoder: &CMSDecoder) -> Option<(CMSSignerStatus, SecTrust)> {
+        let policies = CFArray::from_CFTypes(&[SecPolicy::create_x509()]);
+        let mut signer_status = CMSSignerStatus::kCMSSignerUnsigned;
+        let mut trust: SecTrustRef = std::ptr::null_mut();
+        // SAFETY: the decoder and the policy array are live for the call,
+        // and the two out-pointers are valid for writing. No evaluation is
+        // asked for, and no verification result.
+        let status = unsafe {
+            CMSDecoderCopySignerStatus(
+                decoder.as_concrete_TypeRef(),
+                0,
+                policies.as_CFTypeRef(),
+                false.into(),
+                &mut signer_status,
+                &mut trust,
+                std::ptr::null_mut(),
+            )
+        };
+        if trust.is_null() {
+            return None;
+        }
+        // SAFETY: a non-null trust object returned by a Copy function is
+        // owned by the caller.
+        let trust = unsafe { SecTrust::wrap_under_create_rule(trust) };
+        (status == errSecSuccess).then_some((signer_status, trust))
+    }
+
     /// Check an S/MIME signature.
     ///
     /// Inputs: the DER CMS object; for a detached signature
@@ -118,30 +161,39 @@ mod apple {
     /// opaque one `None`; and DER certificates to trust as roots besides
     /// the ones this Mac trusts (tests pass their own root; the app passes
     /// none). Only the first signer is looked at. Returns `None` when the
-    /// bytes are not CMS signed data or the signer's certificate cannot be
-    /// read; otherwise, in this order: [`SmimeOutcome::Invalid`] when the
+    /// bytes are not CMS signed data, the content the signature was made
+    /// over is missing, or the signer's certificate cannot be read;
+    /// otherwise, in this order: [`SmimeOutcome::Invalid`] when the
     /// signature does not fit, [`SmimeOutcome::Expired`] when the
     /// certificate's validity has ended, [`SmimeOutcome::Untrusted`] when
-    /// its chain does not end in a trusted root or it is limited to uses
-    /// other than mail, and [`SmimeOutcome::Valid`]. Whether the
-    /// certificate belongs to the sender is the caller's question: compare
-    /// [`SmimeSigner::emails`] with `From`. Nothing is fetched from the
-    /// network and revocation is not checked.
+    /// its chain does not end in a trusted root or the certificate is not
+    /// one for signing mail (see [`allows_signing_mail`]), and
+    /// [`SmimeOutcome::Valid`]. Whether the certificate belongs to the
+    /// sender is the caller's question: compare [`SmimeSigner::emails`]
+    /// with `From`. Nothing is fetched from the network (fetching is
+    /// switched off before the chain is first looked at) and revocation is
+    /// not checked.
     pub fn verify_smime(cms: &[u8], detached: Option<&[u8]>, extra_roots: &[Vec<u8>]) -> Option<SmimeOutcome> {
         let decoder = decode(cms, detached)?;
         if decoder.get_num_signers().ok()? == 0 {
             return None;
         }
-        let policy = SecPolicy::create_x509();
-        let status = decoder.get_signer_status(0, &[policy]).ok()?;
-        match status.signer_status {
+        let (signer_status, mut trust) = first_signer(&decoder)?;
+        match signer_status {
             CMSSignerStatus::kCMSSignerValid | CMSSignerStatus::kCMSSignerInvalidCert => {}
             CMSSignerStatus::kCMSSignerInvalidSignature => return Some(SmimeOutcome::Invalid),
             CMSSignerStatus::kCMSSignerUnsigned
             | CMSSignerStatus::kCMSSignerNeedsDetachedContent
             | CMSSignerStatus::kCMSSignerInvalidIndex => return None,
         }
-        let mut trust = status.sec_trust;
+        trust.set_network_fetch_allowed(false).ok()?;
+        let roots: Vec<SecCertificate> = extra_roots.iter().filter_map(|der| SecCertificate::from_der(der).ok()).collect();
+        if !roots.is_empty() {
+            trust.set_anchor_certificates(&roots).ok()?;
+            trust.set_trust_anchor_certificates_only(false).ok()?;
+        }
+        // The one evaluation: it also builds the chain the leaf is read from.
+        let trusted = trust.evaluate_with_error().is_ok();
         let leaf = trust.chain().into_iter().next()?;
         let der = leaf.to_der();
         let parsed = Certificate::from_der(&der).ok()?;
@@ -164,67 +216,39 @@ mod apple {
         if now >= signer.not_after {
             return Some(SmimeOutcome::Expired(signer));
         }
-        let roots: Vec<SecCertificate> = extra_roots.iter().filter_map(|der| SecCertificate::from_der(der).ok()).collect();
-        let trusted = (|| {
-            if !roots.is_empty() {
-                trust.set_anchor_certificates(&roots).ok()?;
-                trust.set_trust_anchor_certificates_only(false).ok()?;
-            }
-            trust.set_network_fetch_allowed(false).ok()?;
-            trust.evaluate_with_error().ok()
-        })()
-        .is_some();
-        if trusted && allows_mail(&parsed) {
+        if trusted && allows_signing_mail(&parsed) {
             Some(SmimeOutcome::Valid(signer))
         } else {
             Some(SmimeOutcome::Untrusted(signer))
         }
     }
 
-    /// Who issued a certificate, in a word or two.
-    ///
-    /// Input: the certificate. Returns the organisation in its issuer
-    /// name, or failing that the common name, or an empty string.
-    fn issuer_name(certificate: &Certificate) -> String {
-        let attribute = |wanted: ObjectIdentifier| {
-            certificate.tbs_certificate().issuer().iter_rdn().flat_map(|rdn| rdn.iter()).find_map(|attribute| {
-                if attribute.oid != wanted {
-                    return None;
-                }
-                let value = &attribute.value;
-                let text = value
-                    .decode_as::<x509_cert::der::asn1::Utf8StringRef<'_>>()
-                    .map(|s| s.as_str().to_string())
-                    .or_else(|_| {
-                        value.decode_as::<x509_cert::der::asn1::PrintableStringRef<'_>>().map(|s| s.as_str().to_string())
-                    })
-                    .or_else(|_| value.decode_as::<x509_cert::der::asn1::Ia5StringRef<'_>>().map(|s| s.as_str().to_string()))
-                    .or_else(|_| {
-                        value.decode_as::<x509_cert::der::asn1::TeletexStringRef<'_>>().map(|s| s.as_str().to_string())
-                    })
-                    .ok()?;
-                let text = text.trim().to_string();
-                (!text.is_empty()).then_some(text)
-            })
-        };
-        attribute(ORGANIZATION).or_else(|| attribute(COMMON_NAME)).unwrap_or_default()
-    }
-
     /// Whether a certificate may be used to sign mail.
     ///
-    /// Input: the certificate. Returns true when it has no extended key
-    /// usage extension (no limit), or the extension lists mail protection
-    /// or "any"; false when the extension limits it to other uses (such as
-    /// a web server's certificate) or cannot be read.
-    fn allows_mail(certificate: &Certificate) -> bool {
+    /// Input: the certificate. Two extensions can limit it. Extended key
+    /// usage: none means no limit; otherwise it must list mail protection
+    /// or "any" (a web server's certificate does not). Key usage: none
+    /// means no limit; otherwise it must allow `digitalSignature` or
+    /// `nonRepudiation` (RFC 8550, section 4.4.2), so a certificate made
+    /// only for encrypting to its holder signs nothing. Returns false too
+    /// when an extension that is present cannot be read.
+    fn allows_signing_mail(certificate: &Certificate) -> bool {
         let Some(extensions) = certificate.tbs_certificate().extensions() else {
             return true;
         };
-        let Some(extension) = extensions.iter().find(|extension| extension.extn_id == EXTENDED_KEY_USAGE) else {
-            return true;
-        };
-        Vec::<ObjectIdentifier>::from_der(extension.extn_value.as_bytes())
-            .is_ok_and(|usages| usages.iter().any(|usage| *usage == EMAIL_PROTECTION || *usage == ANY_USAGE))
+        let extension = |id: ObjectIdentifier| extensions.iter().find(|extension| extension.extn_id == id);
+        let for_mail = extension(EXTENDED_KEY_USAGE).is_none_or(|extension| {
+            Vec::<ObjectIdentifier>::from_der(extension.extn_value.as_bytes())
+                .is_ok_and(|usages| usages.iter().any(|usage| *usage == EMAIL_PROTECTION || *usage == ANY_USAGE))
+        });
+        let for_signing = extension(KEY_USAGE).is_none_or(|extension| {
+            // Bit 0 is digitalSignature and bit 1 nonRepudiation; DER
+            // numbers the bits of a bit string from the top of its first
+            // byte.
+            BitString::from_der(extension.extn_value.as_bytes())
+                .is_ok_and(|bits| bits.raw_bytes().first().is_some_and(|first| first & 0b1100_0000 != 0))
+        });
+        for_mail && for_signing
     }
 }
 

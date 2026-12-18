@@ -125,7 +125,7 @@ Calendar and contacts, mobile apps, Windows, Exchange, rules and filters, and an
 | Semantic search | In v1. The store starts empty, so messages are embedded as they download |
 | Sync scope | All folders and full bodies, so search covers everything |
 | Local encryption | Rely on full-disk encryption in v1; app-level encryption is a later option |
-| PGP and S/MIME | In scope since Dec 17, 2026, built in four slices: check signatures, decrypt, sign, encrypt. PGP uses the `pgp` crate (rPGP) with Rimu's own key store, private keys in the Keychain; S/MIME uses the macOS Security framework with certificates and keys in the login Keychain. Keys are learned from Autocrypt headers; a WKD lookup happens only when the user asks. Encrypted mail is left out of search text unless the user turns on "Search encrypted mail" |
+| PGP and S/MIME | In scope since Dec 17, 2026, built in four slices: check signatures (done), decrypt (built Dec 18, 2026), sign, encrypt. PGP uses the `pgp` crate (rPGP) with Rimu's own key store, private keys in the Keychain; S/MIME uses the macOS Security framework with certificates and keys in the login Keychain. Keys are learned from Autocrypt headers; a WKD lookup happens only when the user asks. Encrypted mail is left out of search text unless the user turns on "Search encrypted mail" |
 | License | Open source, MIT for now |
 | Linux UI toolkit | Explore a Rust-native toolkit (Iced, Slint, GPUI); reconsider when Linux work starts |
 | HTML rendering | WKWebView on macOS v1. Blitz was evaluated on Nov 28, 2026 and ruled out for now: no SwiftUI embedding, gaps with legacy email HTML, still in beta. Revisit Blitz for Linux around mid-2027, with WebKitGTK as the fallback |

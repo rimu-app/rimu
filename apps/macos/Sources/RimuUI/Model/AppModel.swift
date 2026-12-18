@@ -219,6 +219,10 @@ public final class AppModel {
     @ObservationIgnored let service: MailService
     /// Password lookup and storage.
     @ObservationIgnored let secrets: SecretStore
+    /// Where the accounts' OpenPGP secret keys are kept between runs.
+    @ObservationIgnored let pgpKeys: PgpKeyStore
+    /// The user's own keys and certificates and the choice to search encrypted mail.
+    public let encryption: EncryptionModel = EncryptionModel()
     /// Relays the core's background events; kept alive while installed.
     @ObservationIgnored var eventRelay: CoreEventRelay?
     /// Debounce before a typed query runs.
@@ -290,6 +294,7 @@ public final class AppModel {
     ///   - storageStatsMemory: Where the Activity footer's statistics are remembered (memory unless the app passes a file).
     ///   - themesFolder: Where imported themes are copied (`<data>/themes`); `nil` uses a fresh temporary folder.
     ///   - deliverySleep: How delivery timers wait (tests drive it by hand).
+    ///   - pgpKeys: Where OpenPGP secret keys are kept (nowhere unless the app passes its store).
     public init(
         service: MailService,
         secrets: SecretStore,
@@ -308,8 +313,10 @@ public final class AppModel {
         activityStorage: ActivityLogStorage = MemoryActivityLogStorage(),
         storageStatsMemory: StorageStatsMemory = MemoryStorageStatsMemory(),
         themesFolder: URL? = nil,
-        deliverySleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
+        deliverySleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
+        pgpKeys: PgpKeyStore = .none()
     ) {
+        self.pgpKeys = pgpKeys
         self.delivery = DeliveryCoordinator(service: service, secrets: secrets, sleep: deliverySleep)
         self.activity = ActivityLog(storage: activityStorage, statsMemory: storageStatsMemory)
         self.progressRefreshInterval = progressRefreshInterval
@@ -417,6 +424,8 @@ public final class AppModel {
         // Measured now, so the Activity footer is current by the time it is opened.
         Task { [weak self] in await self?.refreshStorageStats() }
         await installObserver()
+        // Before any mail is shown: the keys that open encrypted mail.
+        await prepareEncryption()
         await loadInitialState()
         startTrackerListSchedule()
         startMeaningIndexing()

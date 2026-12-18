@@ -1,0 +1,281 @@
+import Foundation
+import RimuCore
+
+/// The user's own keys for encrypted mail (Settings › Accounts ›
+/// Encryption), the choice to search encrypted mail (Settings › General)
+/// and "Add Key…" in the reader.
+extension AppModel {
+    /// At launch, before any mail is shown: hand each account's stored
+    /// OpenPGP key to the core, let it read the Keychain's S/MIME
+    /// certificates (the packaged app only) and read what it holds; then,
+    /// in the background, bring lists and search in line with the keys.
+    func prepareEncryption() async {
+        let service: MailService = self.service
+        let store: PgpKeyStore = self.pgpKeys
+        let loaded: EncryptionSnapshot? = try? await Background.run {
+            let emails: [String] = try service.accounts().map(\.email)
+            for email in emails {
+                if let key = store.key(for: email) {
+                    _ = service.setPgpSecretKey(email: email, secret: key)
+                }
+            }
+            if store.readsKeychainCertificates {
+                _ = service.loadKeychainIdentities()
+            }
+            return EncryptionSnapshot.read(from: service, emails: emails)
+        }
+        if let loaded {
+            apply(loaded)
+        }
+        relistEncryptedMailInBackground()
+    }
+
+    /// Read again what the core holds for every account (after a key
+    /// changed, or an account was added).
+    func reloadEncryption() async {
+        let service: MailService = self.service
+        let emails: [String] = sidebar.accounts.map(\.email)
+        if let loaded = try? await Background.run({ EncryptionSnapshot.read(from: service, emails: emails) }) {
+            apply(loaded)
+        }
+    }
+
+    /// Publish what the core holds.
+    ///
+    /// - Parameter snapshot: The keys, certificates and search choice.
+    private func apply(_ snapshot: EncryptionSnapshot) {
+        encryption.keys = snapshot.keys
+        encryption.certificates = snapshot.certificates
+        encryption.searchesEncryptedMail = snapshot.searchesEncryptedMail
+    }
+
+    /// Bring lists and search in line with the keys, off the main thread,
+    /// and refresh what is shown when anything is listed differently.
+    private func relistEncryptedMailInBackground() {
+        let service: MailService = self.service
+        Task { [weak self] in
+            let changed: UInt64 = (try? await Background.run { try service.relistEncryptedMail() }) ?? 0
+            if changed > 0 {
+                await self?.refreshAfterChange()
+            }
+        }
+    }
+
+    /// "Generate": make a key for the account, keep it and hand it to the core.
+    ///
+    /// - Parameter accountID: The account.
+    public func generatePgpKey(for accountID: Int64) async {
+        guard let account = sidebar.accounts.first(where: { $0.id == accountID }) else {
+            return
+        }
+        let service: MailService = self.service
+        let name: String = account.displayName
+        let email: String = account.email
+        let key: NewPgpKey? = try? await Background.run { service.generatePgpKey(name: name, email: email) }
+        guard let key else {
+            notice = "Could not make a key"
+            return
+        }
+        await keep(key, for: email)
+    }
+
+    /// "Import…": ask for a key file and keep its key; a locked key opens
+    /// the passphrase dialog first.
+    ///
+    /// - Parameters:
+    ///   - accountID: The account.
+    ///   - panels: The file panels.
+    public func importPgpKey(for accountID: Int64, panels: KeyPanels) async {
+        guard let url = await panels.chooseFile() else {
+            return
+        }
+        guard let bytes = try? await Background.run({ try Data(contentsOf: url) }) else {
+            notice = "Could not read the file"
+            return
+        }
+        await importPgpKey(bytes: bytes, passphrase: nil, for: accountID)
+    }
+
+    /// Import of the passphrase dialog (Import, Return when enabled): a
+    /// wrong passphrase keeps the dialog open and shows the notice.
+    public func submitPgpImport() async {
+        guard let form = encryption.importForm, form.canImport else {
+            return
+        }
+        await importPgpKey(bytes: form.bytes, passphrase: form.passphrase, for: form.accountID)
+    }
+
+    /// Close the passphrase dialog (Cancel, Esc).
+    public func cancelPgpImport() {
+        encryption.importForm = nil
+    }
+
+    /// Read a key from a file's bytes and keep it for an account.
+    ///
+    /// - Parameters:
+    ///   - bytes: The file.
+    ///   - passphrase: The passphrase, once the user typed one.
+    ///   - accountID: The account.
+    func importPgpKey(bytes: Data, passphrase: String?, for accountID: Int64) async {
+        guard let account = sidebar.accounts.first(where: { $0.id == accountID }) else {
+            return
+        }
+        let service: MailService = self.service
+        let result: PgpImport? = try? await Background.run { service.importPgpKey(bytes: bytes, passphrase: passphrase) }
+        guard let result else {
+            notice = "Could not read the key"
+            return
+        }
+        switch result {
+        case .imported(let key):
+            encryption.importForm = nil
+            await keep(key, for: account.email)
+        case .notAKey:
+            encryption.importForm = nil
+            notice = "Not a PGP secret key"
+        case .needsPassphrase:
+            encryption.importForm = PgpImportForm(accountID: accountID, bytes: bytes, passphrase: "")
+        case .wrongPassphrase:
+            notice = "Wrong passphrase"
+        }
+    }
+
+    /// Keep a key for an account, hand it to the core, and bring what is shown in line.
+    ///
+    /// - Parameters:
+    ///   - key: The key with its secret half.
+    ///   - email: The account's address.
+    private func keep(_ key: NewPgpKey, for email: String) async {
+        let service: MailService = self.service
+        let store: PgpKeyStore = self.pgpKeys
+        do {
+            try await Background.run {
+                try store.store(key.secret, for: email)
+                _ = service.setPgpSecretKey(email: email, secret: key.secret)
+            }
+        } catch {
+            notice = "Could not keep the key: \(ErrorText.describe(error))"
+            return
+        }
+        await reloadEncryption()
+        relistEncryptedMailInBackground()
+    }
+
+    /// "Export Public Key…": ask where to save and write the armored public key.
+    ///
+    /// - Parameters:
+    ///   - accountID: The account.
+    ///   - panels: The file panels.
+    public func exportPublicPgpKey(for accountID: Int64, panels: KeyPanels) async {
+        guard let account = sidebar.accounts.first(where: { $0.id == accountID }),
+            let key = encryption.keys[account.email],
+            let url = await panels.chooseSaveLocation(EncryptionText.exportName(for: account.email))
+        else {
+            return
+        }
+        let text: String = key.publicArmored
+        do {
+            try await Background.run { try Data(text.utf8).write(to: url, options: [.atomic]) }
+        } catch {
+            notice = "Could not save the key: \(ErrorText.describe(error))"
+        }
+    }
+
+    /// "Remove…": open the dialog that asks first.
+    ///
+    /// - Parameter accountID: The account.
+    public func askToRemovePgpKey(for accountID: Int64) {
+        encryption.removalCandidate = accountID
+    }
+
+    /// Close the Remove dialog without removing (Cancel, Esc).
+    public func cancelPgpKeyRemoval() {
+        encryption.removalCandidate = nil
+    }
+
+    /// Remove of the dialog: delete the account's key from the store and
+    /// the core; mail encrypted to it is listed as unopened again.
+    public func removePgpKey() async {
+        guard let accountID = encryption.removalCandidate else {
+            return
+        }
+        encryption.removalCandidate = nil
+        guard let account = sidebar.accounts.first(where: { $0.id == accountID }) else {
+            return
+        }
+        let service: MailService = self.service
+        let store: PgpKeyStore = self.pgpKeys
+        let email: String = account.email
+        do {
+            try await Background.run {
+                try store.remove(for: email)
+                _ = service.setPgpSecretKey(email: email, secret: nil)
+            }
+        } catch {
+            notice = "Could not remove the key: \(ErrorText.describe(error))"
+            return
+        }
+        await reloadEncryption()
+        relistEncryptedMailInBackground()
+    }
+
+    /// The "Search encrypted mail" checkbox: store the choice; the core
+    /// lists and indexes encrypted mail by what is inside (on) or forgets
+    /// what was inside (off), in the background.
+    ///
+    /// - Parameter on: The choice.
+    public func setSearchEncryptedMail(_ on: Bool) {
+        encryption.searchesEncryptedMail = on
+        let service: MailService = self.service
+        Task { [weak self] in
+            do {
+                let changed: UInt64 = try await Background.run { try service.setSearchEncryptedMail(on: on) }
+                if changed > 0 {
+                    await self?.refreshAfterChange()
+                }
+            } catch {
+                self?.encryption.searchesEncryptedMail = !on
+                self?.notice = "Could not change the setting: \(ErrorText.describe(error))"
+            }
+        }
+    }
+
+    /// "Add Key…" on a message that could not be opened: show Settings ›
+    /// Accounts with the account of that address selected.
+    ///
+    /// - Parameter address: The account's address.
+    public func openEncryptionSettings(for address: String) {
+        settings.select(.accounts)
+        if let account = sidebar.accounts.first(where: { $0.email.caseInsensitiveCompare(address) == .orderedSame }) {
+            settings.selectAccount(account.id)
+        }
+        environment.openSettings()
+    }
+}
+
+/// What the core holds about the user's keys, read in one go off the main thread.
+struct EncryptionSnapshot: Sendable {
+    /// The OpenPGP keys by account address.
+    let keys: [String: PgpKeyInfo]
+    /// The S/MIME certificates by account address.
+    let certificates: [String: OwnSmimeCertificate]
+    /// The search choice.
+    let searchesEncryptedMail: Bool
+
+    /// Read the core.
+    ///
+    /// - Parameters:
+    ///   - service: The mail core.
+    ///   - emails: The accounts' addresses.
+    /// - Returns: What it holds for them.
+    static func read(from service: MailService, emails: [String]) -> EncryptionSnapshot {
+        var keys: [String: PgpKeyInfo] = [:]
+        var certificates: [String: OwnSmimeCertificate] = [:]
+        for email in emails {
+            keys[email] = service.pgpKeyInfo(email: email)
+            certificates[email] = service.smimeCertificate(email: email)
+        }
+        return EncryptionSnapshot(
+            keys: keys, certificates: certificates, searchesEncryptedMail: service.searchEncryptedMail())
+    }
+}

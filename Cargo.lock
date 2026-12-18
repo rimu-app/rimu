@@ -4675,21 +4675,36 @@ dependencies = [
  "rimu-render",
  "rimu-search",
  "rimu-store",
+ "rsa",
+ "sha1",
+ "sha2 0.10.9",
  "tempfile",
  "thiserror 2.0.21",
  "tracing",
+ "zeroize",
 ]
 
 [[package]]
 name = "rimu-crypto"
 version = "0.1.0"
 dependencies = [
+ "aes 0.8.4",
+ "aes-gcm",
  "base64 0.22.1",
+ "cbc 0.1.2",
+ "core-foundation 0.10.1",
+ "des",
  "pgp",
+ "rand 0.8.8",
  "rimu-mime",
+ "rsa",
  "security-framework",
  "security-framework-sys",
+ "sha1",
+ "sha2 0.10.9",
+ "smallvec",
  "x509-cert",
+ "zeroize",
 ]
 
 [[package]]

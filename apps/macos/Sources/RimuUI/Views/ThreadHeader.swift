@@ -16,7 +16,8 @@ struct ThreadHeader: View {
     /// Messages in the conversation shown.
     var messageCount: Int = 1
     /// The subject translated, while a message of the thread is shown
-    /// translated; shown in place of the row's subject.
+    /// translated, or the subject from inside an encrypted message Rimu
+    /// opened; shown in place of the row's subject.
     var translatedSubject: String? = nil
 
     /// Title block and actions, 16 apart, with 16 below.

@@ -1,0 +1,67 @@
+import Foundation
+import RimuCore
+
+/// What the UI asks of the mail core about encrypted mail: the user's own
+/// keys and certificates, and whether what is inside encrypted mail is
+/// listed and searched. Every method may block; call them off the main thread.
+public protocol EncryptionService: AnyObject, Sendable {
+    /// Make a new OpenPGP key for an address. Nothing is stored.
+    ///
+    /// - Parameters:
+    ///   - name: The owner's name.
+    ///   - email: The address.
+    /// - Returns: The key with its secret half, or `nil` when it could not be made.
+    func generatePgpKey(name: String, email: String) -> NewPgpKey?
+
+    /// Read an OpenPGP secret key from a file's bytes. Nothing is stored.
+    ///
+    /// - Parameters:
+    ///   - bytes: The file, armored or binary.
+    ///   - passphrase: The passphrase, when the key is locked.
+    /// - Returns: The key, or why it could not be read.
+    func importPgpKey(bytes: Data, passphrase: String?) -> PgpImport
+
+    /// Give the core an account's secret key for this run, or take it away.
+    ///
+    /// - Parameters:
+    ///   - email: The account's address.
+    ///   - secret: The key as `NewPgpKey.secret` has it; `nil` removes it.
+    /// - Returns: Whether the core's keys changed.
+    func setPgpSecretKey(email: String, secret: Data?) -> Bool
+
+    /// The key the core holds for an account.
+    ///
+    /// - Parameter email: The account's address.
+    /// - Returns: What the key is, or `nil` without one.
+    func pgpKeyInfo(email: String) -> PgpKeyInfo?
+
+    /// Read the S/MIME certificates with private keys from the Keychain.
+    ///
+    /// - Returns: How many were found.
+    func loadKeychainIdentities() -> UInt32
+
+    /// The S/MIME certificate the core would open an account's mail with.
+    ///
+    /// - Parameter email: The account's address.
+    /// - Returns: The certificate, or `nil` when the Keychain has none for it.
+    func smimeCertificate(email: String) -> OwnSmimeCertificate?
+
+    /// Whether what is inside encrypted mail is listed and searched.
+    ///
+    /// - Returns: The stored choice; off until the user turns it on.
+    func searchEncryptedMail() -> Bool
+
+    /// Store the choice and bring the lists and the search index in line.
+    ///
+    /// - Parameter on: The choice.
+    /// - Returns: How many messages are listed differently now.
+    /// - Throws: `RimuError` when the store fails.
+    func setSearchEncryptedMail(on: Bool) throws -> UInt64
+
+    /// Bring the lists and the search index in line with the keys the core
+    /// holds now (after a key was added or removed, and at launch).
+    ///
+    /// - Returns: How many messages are listed differently now.
+    /// - Throws: `RimuError` when the store fails.
+    func relistEncryptedMail() throws -> UInt64
+}

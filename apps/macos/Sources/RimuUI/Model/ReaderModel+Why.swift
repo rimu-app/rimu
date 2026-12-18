@@ -15,6 +15,7 @@ extension ReaderModel {
         whyPopover = whyPopover == messageID ? nil : messageID
         trackersPopover = nil
         signingPopover = nil
+        encryptionPopover = nil
         remoteContentPopover = nil
         translationMenu = nil
         unsubscribePopover = nil

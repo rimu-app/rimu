@@ -182,7 +182,7 @@ struct ReadingPaneView: View {
                 VStack(alignment: .leading, spacing: 0) {
                     ThreadHeader(
                         model: model, row: row, messageCount: count,
-                        translatedSubject: model.translatedSubject(in: reader))
+                        translatedSubject: model.translatedSubject(in: reader) ?? reader.subjectInsideEncryption)
                     VStack(alignment: .leading, spacing: 0) {
                         rows
                     }
@@ -704,6 +704,9 @@ struct ExpandedMessageView: View {
             case .loaded(let rendered):
                 let note: RemoteContentNote = RemoteContentNote(body: rendered)
                 let translation: TranslationNote? = model.translationNote(for: message)
+                if let bar = message.details?.encryption.flatMap({ EncryptionNote(status: $0).bar }) {
+                    EncryptionBar(bar: bar) { address in model.openEncryptionSettings(for: address) }
+                }
                 switch note.place {
                 case .banner:
                     RemoteContentBar(

@@ -47,6 +47,19 @@ public struct SettingsView: View {
                     }
                 }
                 .overlay {
+                    if let form = model.encryption.importForm {
+                        ImportPgpKeyDialog(model: model, form: form)
+                    }
+                }
+                .overlay {
+                    if model.encryption.removalCandidate != nil {
+                        RemovePgpKeyDialog(
+                            onCancel: { model.cancelPgpKeyRemoval() },
+                            onRemove: { Task { await model.removePgpKey() } }
+                        )
+                    }
+                }
+                .overlay {
                     if let editor = model.rules.editor {
                         RuleEditorDialog(model: model, editor: editor)
                     }

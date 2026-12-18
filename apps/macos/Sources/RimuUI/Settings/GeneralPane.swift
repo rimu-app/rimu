@@ -8,7 +8,7 @@ import SwiftUI
 /// "Show quoted messages:" (a pop-up: None, 1 level, 2 levels, All),
 /// "Compose:" with the checkbox "Warn about missing attachments",
 /// "Search:" with the checkbox "Show mail in Spotlight" and under it
-/// "Search by meaning" (`SearchByMeaningRow`), then "Updates:" with
+/// "Search by meaning" (`SearchByMeaningRow`) and "Search encrypted mail" (`SearchEncryptedMailRow`), then "Updates:" with
 /// "Update automatically" and under it the version with "Check for
 /// Updates" (`UpdateRows`). An open pop-up's menu hangs under its button,
 /// left edges aligned (`PopUpMenuHost`).
@@ -67,6 +67,7 @@ struct GeneralPane: View {
                         ))
                 }
                 SearchByMeaningRow(model: model)
+                SearchEncryptedMailRow(model: model)
                 UpdateRows(updates: updates)
             }
         }

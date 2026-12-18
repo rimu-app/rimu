@@ -6,6 +6,7 @@
 
 mod account_work;
 mod attachment_mention;
+mod encrypted_mail;
 mod error;
 mod folders;
 mod invite;
@@ -54,6 +55,7 @@ pub use rules::{
     RuleMatchMode, RuleProblem, RuleRun, RuleSkipReason, RuleTest,
 };
 pub use saved_searches::SavedSearchInfo;
+pub use encrypted_mail::{EncryptionKind, EncryptionStatus, NewPgpKey, OwnSmimeCertificate, PgpImport, PgpKeyInfo};
 pub use signed_mail::{PgpKeyOrigin, SigningStatus};
 pub use system_search::SystemSearchMessage;
 pub use templates::{SaveTemplateResult, TemplateFileInfo, TemplateInfo};
@@ -1092,7 +1094,8 @@ impl Rimu {
     }
 
     /// Header details of a message: people, attachments, mailbox to act
-    /// on, and what its OpenPGP or S/MIME signature says.
+    /// on, what its OpenPGP or S/MIME signature says, and for encrypted
+    /// mail what became of opening it.
     ///
     /// Input: the message. A signature that cannot be looked at (a storage
     /// failure while checking) is reported as none, so the message still
@@ -1100,6 +1103,7 @@ impl Rimu {
     pub fn message_details(&self, message_id: u64) -> Result<MessageDetailsInfo> {
         let mut details: MessageDetailsInfo = self.core.message_details(message_id)?.into();
         details.signing = self.core.signing_status(message_id).ok().flatten().map(SigningStatus::from);
+        details.encryption = self.core.encryption_status(message_id).ok().flatten().map(EncryptionStatus::from);
         Ok(details)
     }
 

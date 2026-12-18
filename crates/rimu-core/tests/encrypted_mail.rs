@@ -1,0 +1,385 @@
+//! End-to-end tests for encrypted mail: store the sample messages of
+//! `rimu-crypto` the way sync does, hand the core the reader's test keys
+//! and read the messages. The keys are the samples' own and protect
+//! nothing; the user's Keychain is not touched.
+
+use std::sync::Arc;
+
+use rimu_core::{
+    generate_pgp_key, import_pgp_key, Core, EncryptionKind, EncryptionStatus, KeyWrap, PgpImportError, RemoteState,
+    SharedSmimeIdentity, SigningStatus, SmimeIdentity, ENCRYPTED_PREVIEW,
+};
+use rimu_model::DocId;
+use rimu_store::{Flags, Location, MailboxId, MailboxRole, MessageSummary};
+use rsa::pkcs8::DecodePrivateKey;
+use rsa::{Oaep, Pkcs1v15Encrypt, RsaPrivateKey};
+use zeroize::Zeroizing;
+
+const READER_KEY: &[u8] = include_bytes!("../../rimu-crypto/tests/fixtures/pgp-reader.secret.key");
+const LOCKED_KEY: &[u8] = include_bytes!("../../rimu-crypto/tests/fixtures/pgp-locked.secret.asc");
+const PGP_AUTOCRYPT: &[u8] = include_bytes!("../../rimu-crypto/tests/fixtures/pgp-autocrypt.eml");
+const PGP_ENCRYPTED: &[u8] = include_bytes!("../../rimu-crypto/tests/fixtures/pgp-encrypted.eml");
+const PGP_UNSIGNED: &[u8] = include_bytes!("../../rimu-crypto/tests/fixtures/pgp-encrypted-unsigned.eml");
+const PGP_MIME_SIGNED: &[u8] = include_bytes!("../../rimu-crypto/tests/fixtures/pgp-encrypted-mime-signed.eml");
+const PGP_FOR_LOCKED: &[u8] = include_bytes!("../../rimu-crypto/tests/fixtures/pgp-encrypted-locked.eml");
+const PGP_FOR_OTHER: &[u8] = include_bytes!("../../rimu-crypto/tests/fixtures/pgp-encrypted-other.eml");
+const PGP_HTML: &[u8] = include_bytes!("../../rimu-crypto/tests/fixtures/pgp-encrypted-html.eml");
+const SMIME_ROOT: &[u8] = include_bytes!("../../rimu-crypto/tests/fixtures/smime-ca.der");
+const SMIME_READER: &[u8] = include_bytes!("../../rimu-crypto/tests/fixtures/smime-reader.der");
+const SMIME_READER_KEY: &[u8] = include_bytes!("../../rimu-crypto/tests/fixtures/smime-reader.key.der");
+const SMIME_ENCRYPTED: &[u8] = include_bytes!("../../rimu-crypto/tests/fixtures/smime-encrypted.eml");
+const SMIME_FOR_OTHER: &[u8] = include_bytes!("../../rimu-crypto/tests/fixtures/smime-encrypted-other.eml");
+const SMIME_HTML: &[u8] = include_bytes!("../../rimu-crypto/tests/fixtures/smime-encrypted-html.eml");
+const SMIME_HTML_GCM: &[u8] = include_bytes!("../../rimu-crypto/tests/fixtures/smime-encrypted-html-gcm.eml");
+
+/// Gmail's word that a message came from petrova.example.
+const VOUCHED: &str = "Authentication-Results: mx.google.com;\r\n       dkim=pass header.i=@petrova.example;\r\n       \
+     dmarc=pass (p=REJECT sp=REJECT dis=NONE) header.from=petrova.example\r\n";
+
+/// The reader's account address.
+const READER: &str = "reader@rimu.example";
+
+/// Put header lines in front of a message.
+fn with_headers(headers: &str, raw: &[u8]) -> Vec<u8> {
+    [headers.as_bytes(), raw].concat()
+}
+
+/// The reader's S/MIME certificate with its private key held in memory.
+struct TestIdentity {
+    /// The private key.
+    key: RsaPrivateKey,
+}
+
+impl SmimeIdentity for TestIdentity {
+    fn certificate(&self) -> &[u8] {
+        SMIME_READER
+    }
+
+    fn unwrap_key(&self, wrap: KeyWrap, wrapped: &[u8]) -> Option<Zeroizing<Vec<u8>>> {
+        let key = match wrap {
+            KeyWrap::Pkcs1 => self.key.decrypt(Pkcs1v15Encrypt, wrapped),
+            KeyWrap::OaepSha1 => self.key.decrypt(Oaep::new::<sha1::Sha1>(), wrapped),
+            KeyWrap::OaepSha256 => self.key.decrypt(Oaep::new::<sha2::Sha256>(), wrapped),
+            KeyWrap::OaepSha384 => self.key.decrypt(Oaep::new::<sha2::Sha384>(), wrapped),
+            KeyWrap::OaepSha512 => self.key.decrypt(Oaep::new::<sha2::Sha512>(), wrapped),
+        };
+        key.ok().map(Zeroizing::new)
+    }
+}
+
+/// A Gmail account with an Inbox.
+struct Fixture {
+    /// Keeps the data directory alive.
+    _dir: tempfile::TempDir,
+    /// The core under test.
+    core: Core,
+    /// The Inbox.
+    inbox: MailboxId,
+    /// The next UID to hand out.
+    next_uid: u32,
+}
+
+impl Fixture {
+    /// Open a core with the reader's account. Returns the fixture; the
+    /// core has no keys yet.
+    fn new() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let core = Core::open(dir.path()).unwrap();
+        let account = core.store().add_account(READER, "Reader").unwrap();
+        core.store().set_imap_server(account, "imap.gmail.com", 993).unwrap();
+        let inbox = core.store().upsert_mailbox(account, "INBOX", Some(MailboxRole::Inbox)).unwrap();
+        Self { _dir: dir, core, inbox, next_uid: 1 }
+    }
+
+    /// A fixture whose core holds the reader's OpenPGP key and S/MIME
+    /// identity.
+    fn with_keys() -> Self {
+        let f = Self::new();
+        assert!(f.core.set_pgp_secret_key(READER, Some(READER_KEY)));
+        f.give_smime_identity();
+        f
+    }
+
+    /// Hand the core the reader's S/MIME identity.
+    fn give_smime_identity(&self) {
+        let identity: SharedSmimeIdentity =
+            Arc::new(TestIdentity { key: RsaPrivateKey::from_pkcs8_der(SMIME_READER_KEY).unwrap() });
+        self.core.set_smime_identities(vec![identity]);
+    }
+
+    /// Store a message in the Inbox the way sync does. Returns its id.
+    fn inbox(&mut self, raw: &[u8]) -> DocId {
+        let location = Location { mailbox: self.inbox, uid: self.next_uid, flags: Flags::default(), modseq: None };
+        self.next_uid += 1;
+        self.core.ingest(&location, raw).unwrap().doc_id
+    }
+
+    /// The list row of a message.
+    fn row(&self, doc: DocId) -> MessageSummary {
+        self.core.store().summaries(&[doc]).unwrap().remove(0)
+    }
+
+    /// Index what is waiting and say whether a search finds a message.
+    fn found(&self, query: &str, doc: DocId) -> bool {
+        while self.core.index_pending(50).unwrap() > 0 {}
+        self.core.search(query, 10, 0).unwrap().rows.iter().any(|row| row.summary.doc_id == doc)
+    }
+}
+
+#[test]
+fn mail_that_is_not_encrypted_has_no_status() {
+    let mut f = Fixture::with_keys();
+    let doc = f.inbox(b"From: a@b.example\r\nSubject: hi\r\n\r\nhello\r\n");
+    assert_eq!(f.core.encryption_status(doc).unwrap(), None);
+    let signed = f.inbox(PGP_AUTOCRYPT);
+    assert_eq!(f.core.encryption_status(signed).unwrap(), None);
+}
+
+#[test]
+fn a_pgp_message_opens_with_the_accounts_key() {
+    let mut f = Fixture::with_keys();
+    // Anna's key arrives with an earlier message of hers.
+    f.inbox(&with_headers(VOUCHED, PGP_AUTOCRYPT));
+    let doc = f.inbox(&with_headers(VOUCHED, PGP_ENCRYPTED));
+
+    let Some(EncryptionStatus::OpenedPgp { key_id }) = f.core.encryption_status(doc).unwrap() else {
+        panic!("did not open: {:?}", f.core.encryption_status(doc));
+    };
+    assert_eq!(key_id, f.core.pgp_secret_key(READER).unwrap().key_id);
+    let details = f.core.message_details(doc).unwrap();
+    assert_eq!(details.subject, "Offer for the studio", "the subject from inside the encryption");
+    assert!(details.body_text.contains("The offer is 4,200 euros."), "{}", details.body_text);
+    assert_eq!(details.from[0].email.as_deref(), Some("anna@petrova.example"));
+    let names: Vec<_> = details.attachments.iter().map(|a| a.filename.clone().unwrap_or_default()).collect();
+    assert_eq!(names, ["terms.txt"]);
+    assert_eq!(f.core.attachment(doc, 0).unwrap().unwrap().data, b"Net 14 days.");
+    // The signature made together with the encryption is Anna's.
+    assert!(
+        matches!(f.core.signing_status(doc).unwrap(), Some(SigningStatus::PgpValid { ref signer, .. }) if signer == "anna@petrova.example"),
+        "{:?}",
+        f.core.signing_status(doc)
+    );
+    // "Show source" still shows what arrived.
+    assert!(String::from_utf8_lossy(&f.core.raw_message(doc).unwrap()).contains("multipart/encrypted"));
+}
+
+#[test]
+fn a_signed_part_inside_the_encryption_is_checked_too() {
+    let mut f = Fixture::with_keys();
+    f.inbox(&with_headers(VOUCHED, PGP_AUTOCRYPT));
+    let signed = f.inbox(&with_headers(VOUCHED, PGP_MIME_SIGNED));
+    assert!(matches!(f.core.signing_status(signed).unwrap(), Some(SigningStatus::PgpValid { .. })));
+    assert!(f.core.message_details(signed).unwrap().body_text.contains("The door code is 4471."));
+    assert!(f.core.message_details(signed).unwrap().attachments.is_empty(), "the signature is not an attachment");
+    // Encrypted and not signed at all.
+    let unsigned = f.inbox(&with_headers(VOUCHED, PGP_UNSIGNED));
+    assert_eq!(f.core.signing_status(unsigned).unwrap(), None);
+}
+
+#[test]
+fn nothing_from_inside_is_stored_unless_search_is_turned_on() {
+    let mut f = Fixture::with_keys();
+    assert!(!f.core.search_encrypted_mail());
+    let doc = f.inbox(PGP_ENCRYPTED);
+    let row = f.row(doc);
+    assert_eq!((row.subject.as_str(), row.preview.as_str(), row.has_attachments), ("...", ENCRYPTED_PREVIEW, false));
+    assert!(!f.found("euros", doc));
+    assert!(!f.found("terms", doc));
+    assert!(f.found("from:anna", doc), "the outer header is searchable as ever");
+
+    // Turned on: the stored message follows at once.
+    assert_eq!(f.core.set_search_encrypted_mail(true).unwrap(), 1);
+    let row = f.row(doc);
+    assert_eq!(row.subject, "Offer for the studio");
+    assert!(row.preview.starts_with("The offer is 4,200 euros."), "{}", row.preview);
+    assert!(row.has_attachments);
+    assert!(f.found("euros", doc));
+    // New mail is listed by what is inside as it arrives.
+    let later = f.inbox(PGP_UNSIGNED);
+    assert!(f.row(later).preview.starts_with("The door code is 4471."));
+    assert!(f.found("door code 4471", later));
+
+    // Turned off again: what was kept goes.
+    assert_eq!(f.core.set_search_encrypted_mail(false).unwrap(), 2);
+    let row = f.row(doc);
+    assert_eq!((row.subject.as_str(), row.preview.as_str(), row.has_attachments), ("...", ENCRYPTED_PREVIEW, false));
+    assert!(!f.found("euros", doc));
+    assert!(!f.found("4471", later));
+    // Reading is as before.
+    assert!(f.core.message_details(doc).unwrap().body_text.contains("The offer is 4,200 euros."));
+}
+
+#[test]
+fn the_search_choice_is_remembered() {
+    let dir = tempfile::tempdir().unwrap();
+    {
+        let core = Core::open(dir.path()).unwrap();
+        assert!(!core.search_encrypted_mail());
+        core.set_search_encrypted_mail(true).unwrap();
+    }
+    assert!(Core::open(dir.path()).unwrap().search_encrypted_mail());
+}
+
+#[test]
+fn a_message_for_another_key_says_which_key_is_missing() {
+    let mut f = Fixture::new();
+    let doc = f.inbox(PGP_UNSIGNED);
+    let no_key = Some(EncryptionStatus::NoKey { kind: EncryptionKind::Pgp, address: READER.into() });
+    assert_eq!(f.core.encryption_status(doc).unwrap(), no_key);
+    let details = f.core.message_details(doc).unwrap();
+    assert_eq!(details.subject, "Door code");
+    assert_eq!(details.body_text.trim(), "");
+    assert!(details.attachments.is_empty(), "the encrypted body is not an attachment");
+    assert_eq!(f.core.signing_status(doc).unwrap(), None);
+
+    // The key is added: the same message opens.
+    assert!(f.core.set_pgp_secret_key(READER, Some(READER_KEY)));
+    assert!(matches!(f.core.encryption_status(doc).unwrap(), Some(EncryptionStatus::OpenedPgp { .. })));
+    assert!(f.core.message_details(doc).unwrap().body_text.contains("The door code is 4471."));
+    // Somebody else's mail stays closed, and the key can be taken away.
+    let other = f.inbox(PGP_FOR_OTHER);
+    assert_eq!(f.core.encryption_status(other).unwrap(), no_key);
+    assert!(!f.core.set_pgp_secret_key(READER, None));
+    assert_eq!(f.core.encryption_status(doc).unwrap(), no_key);
+    assert_eq!(f.core.pgp_secret_key(READER), None);
+}
+
+#[test]
+fn stored_mail_follows_a_new_key_when_search_is_on() {
+    let mut f = Fixture::new();
+    f.core.set_search_encrypted_mail(true).unwrap();
+    let doc = f.inbox(PGP_UNSIGNED);
+    assert_eq!(f.row(doc).preview, ENCRYPTED_PREVIEW);
+    assert!(!f.found("4471", doc));
+    f.core.set_pgp_secret_key(READER, Some(READER_KEY));
+    assert_eq!(f.core.relist_encrypted_mail().unwrap(), 1);
+    assert!(f.found("4471", doc));
+    assert_eq!(f.core.relist_encrypted_mail().unwrap(), 0, "nothing left to change");
+}
+
+#[test]
+fn a_damaged_message_shows_nothing() {
+    let mut f = Fixture::with_keys();
+    let text = String::from_utf8(PGP_UNSIGNED.to_vec()).unwrap();
+    // Change one character in the middle of the armored data.
+    let start = text.find("-----BEGIN PGP MESSAGE-----").unwrap();
+    let at = start + (text.len() - start) / 2;
+    let mut bytes = text.into_bytes();
+    bytes[at] = if bytes[at] == b'A' { b'B' } else { b'A' };
+    let doc = f.inbox(&bytes);
+    assert_eq!(f.core.encryption_status(doc).unwrap(), Some(EncryptionStatus::Damaged));
+    let details = f.core.message_details(doc).unwrap();
+    assert_eq!(details.body_text.trim(), "");
+    assert!(details.attachments.is_empty());
+}
+
+#[test]
+fn an_smime_message_opens_with_the_readers_certificate() {
+    let mut f = Fixture::with_keys();
+    let doc = f.inbox(SMIME_ENCRYPTED);
+    assert_eq!(
+        f.core.encryption_status(doc).unwrap(),
+        Some(EncryptionStatus::OpenedSmime { issuer: "Petrova Studio CA".into() })
+    );
+    let details = f.core.message_details(doc).unwrap();
+    assert!(details.body_text.contains("The contract is ready to sign."), "{}", details.body_text);
+    assert!(details.attachments.is_empty(), "neither the envelope nor the signature is an attachment");
+    // What is inside is a signed message of Anna's.
+    let signature = f.core.signing_status_trusting(doc, &[SMIME_ROOT.to_vec()]).unwrap();
+    assert!(
+        matches!(signature, Some(SigningStatus::SmimeValid { ref signer, .. }) if signer == "anna@petrova.example"),
+        "{signature:?}"
+    );
+    assert_eq!(f.row(doc).preview, ENCRYPTED_PREVIEW);
+
+    let certificate = f.core.smime_certificate(" Reader@Rimu.Example ").unwrap();
+    assert_eq!(certificate.issuer, "Petrova Studio CA");
+    assert!(certificate.not_after > 1_798_761_600);
+    assert_eq!(f.core.smime_certificate("anna@petrova.example"), None);
+}
+
+#[test]
+fn smime_mail_without_a_certificate_says_so() {
+    let mut f = Fixture::new();
+    let doc = f.inbox(SMIME_ENCRYPTED);
+    let no_key = Some(EncryptionStatus::NoKey { kind: EncryptionKind::Smime, address: READER.into() });
+    assert_eq!(f.core.encryption_status(doc).unwrap(), no_key);
+    assert_eq!(f.core.message_details(doc).unwrap().body_text.trim(), "");
+    assert_eq!(f.core.smime_certificate(READER), None);
+    f.give_smime_identity();
+    assert!(matches!(f.core.encryption_status(doc).unwrap(), Some(EncryptionStatus::OpenedSmime { .. })));
+    let other = f.inbox(SMIME_FOR_OTHER);
+    assert_eq!(f.core.encryption_status(other).unwrap(), no_key);
+}
+
+#[test]
+fn a_message_opened_from_a_file_is_decrypted_too() {
+    let f = Fixture::with_keys();
+    let doc = f.core.open_message_file(PGP_UNSIGNED.to_vec()).unwrap().doc_id;
+    assert!(matches!(f.core.encryption_status(doc).unwrap(), Some(EncryptionStatus::OpenedPgp { .. })));
+    assert!(f.core.message_details(doc).unwrap().body_text.contains("The door code is 4471."));
+    let other = f.core.open_message_file(PGP_FOR_OTHER.to_vec()).unwrap().doc_id;
+    assert_eq!(
+        f.core.encryption_status(other).unwrap(),
+        Some(EncryptionStatus::NoKey { kind: EncryptionKind::Pgp, address: String::new() })
+    );
+}
+
+#[test]
+fn decrypted_mail_loads_remote_content_only_when_asked_and_only_with_an_integrity_check() {
+    let mut f = Fixture::with_keys();
+    // The sender is one whose pictures always load.
+    f.core.set_remote_sender("anna@petrova.example", true).unwrap();
+    let plain = f.inbox(&with_headers(
+        VOUCHED,
+        b"From: Anna Petrova <anna@petrova.example>\r\nSubject: Plan\r\nContent-Type: text/html\r\n\r\n\
+          <p>Plan</p><img src=\"https://petrova.example/plan.png\" width=\"600\" height=\"400\">\r\n",
+    ));
+    assert_eq!(f.core.render_message(plain, false).unwrap().remote, RemoteState::AlwaysForSender);
+
+    // OpenPGP and S/MIME with AES-GCM: only on request.
+    for sample in [PGP_HTML, SMIME_HTML_GCM] {
+        let doc = f.inbox(&with_headers(VOUCHED, sample));
+        let rendered = f.core.render_message(doc, false).unwrap();
+        assert_eq!(rendered.remote, RemoteState::Blocked);
+        assert!(rendered.has_remote_content);
+        assert!(!rendered.document.contains("https://petrova.example/plan.png"));
+        let loaded = f.core.render_message(doc, true).unwrap();
+        assert_eq!(loaded.remote, RemoteState::LoadedOnce);
+        assert!(loaded.document.contains("https://petrova.example/plan.png"));
+    }
+
+    // S/MIME with a CBC cipher has no check against changes: never.
+    let doc = f.inbox(&with_headers(VOUCHED, SMIME_HTML));
+    for asked in [false, true] {
+        let rendered = f.core.render_message(doc, asked).unwrap();
+        assert_eq!(rendered.remote, RemoteState::Blocked);
+        assert!(!rendered.has_remote_content, "nothing is offered");
+        assert!(rendered.document.contains("The plan is in the picture."));
+        assert!(!rendered.document.contains("https://petrova.example/plan.png"));
+    }
+}
+
+#[test]
+fn a_key_is_made_or_read_from_a_file_and_then_opens_mail() {
+    let made = generate_pgp_key("Reader", READER).unwrap();
+    assert_eq!(made.emails, [READER.to_string()]);
+    assert_eq!(made.key_id.len(), 16);
+    assert!(made.public_armored.starts_with("-----BEGIN PGP PUBLIC KEY BLOCK-----"));
+    assert!(generate_pgp_key("Reader", "").is_none());
+
+    assert_eq!(import_pgp_key(LOCKED_KEY, None).unwrap_err(), PgpImportError::NeedsPassphrase);
+    assert_eq!(import_pgp_key(LOCKED_KEY, Some("wrong")).unwrap_err(), PgpImportError::WrongPassphrase);
+    assert_eq!(import_pgp_key(b"hello", None).unwrap_err(), PgpImportError::NotAKey);
+    let locked = import_pgp_key(LOCKED_KEY, Some("correct horse")).unwrap();
+
+    // What the app keeps is what the core takes back.
+    let mut f = Fixture::new();
+    let doc = f.inbox(PGP_FOR_LOCKED);
+    assert!(f.core.set_pgp_secret_key(READER, Some(&made.secret)));
+    assert!(matches!(f.core.encryption_status(doc).unwrap(), Some(EncryptionStatus::NoKey { .. })));
+    assert!(f.core.set_pgp_secret_key(READER, Some(&locked.secret)));
+    assert_eq!(f.core.pgp_secret_key(READER).unwrap(), locked);
+    assert!(matches!(f.core.encryption_status(doc).unwrap(), Some(EncryptionStatus::OpenedPgp { .. })));
+    assert!(!f.core.set_pgp_secret_key(READER, Some(b"not a key")));
+}

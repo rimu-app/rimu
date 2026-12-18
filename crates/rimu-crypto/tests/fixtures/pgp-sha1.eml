@@ -1,0 +1,36 @@
+From: Billing <billing@petrova.example>
+To: reader@rimu.example
+Subject: Signed with PGP
+Date: Thu, 17 Dec 2026 10:00:00 +0000
+Message-ID: <pgp-sha1.eml@petrova.example>
+MIME-Version: 1.0
+Content-Type: multipart/signed; micalg=pgp-sha512;
+ protocol="application/pgp-signature"; boundary="sig-b"
+
+--sig-b
+Content-Type: text/plain; charset=utf-8
+
+The invoice is attached to the next mail.
+Anna
+
+--sig-b
+Content-Type: application/pgp-signature; name="signature.asc"
+Content-Disposition: attachment; filename="signature.asc"
+
+-----BEGIN PGP SIGNATURE-----
+
+iQHoBAABAgBSFiEEinhIDhPmlAH7PPjY9q0rNrWN++oFAmskt8QbFIAAAAAABAAO
+bWFudTIsMi41KzEuMTIsMCwzGBxiaWxsaW5nQHBldHJvdmEuZXhhbXBsZQAKCRD2
+rSs2tY376v41C/0T7wKHb/39mq8P322wv/4hLk8PRO11ZHO5QiIxdp0cyssgK9T+
+6BQqiYdkHigndCbo5qYUfbzlr+JikAWjY7CznZYeKQW+RqdA+xRJtbgH/qFW+sNm
+ob3pLYQMcRkTvcaUU+CyXNFPAGhdSSzxPGW+j4j56Kh0zzCsnXGMIYw6m8Q9wAsm
+TuTfJSjP1lzpA8GaiqHQKlnrIGQ3pCZd5/IcHNuXnAoc5yliWkI5djCELVLTahjh
+wcG4Tl8MNgprmQQx5M24DWUlke1xwUs5gV3y3h5D2IOWqe0XKt6JLlwxny3jrb8W
+7YvkxuG4gikMWObK/ItErRCKfjcM0giC2KnE8k6ULAZ07pZodfy97/02HGZi55uJ
+Gom2ElF8Wz54N3y55WurWjrS7qetgKQB7g59MiWVqYUhmrhVXA4tkKciHXxcvhr6
+mkU6701g8hjeNHPi3fqrvJLY+PiE/kNkgLszXYLbtz4dWcoYA0P/vLiivblDpWhY
+0VbyFu05ocRhwFs=
+=sjLd
+-----END PGP SIGNATURE-----
+
+--sig-b--

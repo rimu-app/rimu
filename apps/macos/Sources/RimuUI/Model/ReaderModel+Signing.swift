@@ -14,6 +14,7 @@ extension ReaderModel {
     /// - Parameter messageID: The message whose mark was clicked.
     public func toggleSigning(for messageID: UInt64) {
         signingPopover = signingPopover == messageID ? nil : messageID
+        encryptionPopover = nil
         trackersPopover = nil
         whyPopover = nil
         remoteContentPopover = nil

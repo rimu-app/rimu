@@ -62,6 +62,12 @@ struct MessageFromRow: View {
                             .foregroundStyle(Palette.textTertiary)
                             .rowTooltip(rowTooltip)
                     }
+                    if let reader, let opened = details?.encryption.flatMap({ EncryptionNote(status: $0).details }) {
+                        EncryptionMark(
+                            details: opened, isOpen: reader.encryptionPopover == row.id,
+                            onToggle: { reader.toggleEncryption(for: row.id) },
+                            onClose: { reader.closeEncryption() })
+                    }
                     if let reader, let status = details?.signing {
                         SigningMark(
                             note: SigningNote(status: status), isOpen: reader.signingPopover == row.id,

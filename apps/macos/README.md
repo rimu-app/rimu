@@ -974,6 +974,48 @@ For snapshots, `RIMU_SNAPSHOT_SIGNING=smime` (or `pgp`, `invalid`,
 for its popover) shows the mark on the open message with the Figma sample
 content, in memory only (`SigningSnapshotSample`).
 
+### Encrypted mail
+
+Mail encrypted to the user with OpenPGP or S/MIME (Figma "46 · Encrypted
+mail"). The core opens it; the app shows what happened
+(`MessageDetailsInfo.encryption`, `EncryptionNote`).
+
+- Opened: a green lock after the sender's address, before the signature
+  mark (`EncryptionMark`, `ReaderModel+Encryption`). A click opens a
+  popover: "Opened with your key." and the PGP key id, or "Opened with
+  your certificate." and its issuer. The title above the conversation is
+  the subject from inside the encryption when the list row still has the
+  outer one (`EncryptionNote.subjectInside`).
+- Not opened: a note above the empty body (`EncryptionBar`): "Encrypted ·
+  no key for <account>" with "Add Key…", which opens Settings › Accounts
+  on that account; "Encrypted · no certificate for <account>"; or
+  "Encrypted · damaged".
+- Settings › Accounts has an "ENCRYPTION" block per account
+  (`EncryptionBlock`, `AppModel+Encryption`). "PGP key": "Import…" (a key
+  file; a locked key asks for its passphrase in `ImportPgpKeyDialog`) and
+  "Generate" without a key; "Export Public Key…" (saves `<address>.asc`)
+  and "Remove…" (asks first, `RemovePgpKeyDialog`) with one. "S/MIME
+  certificate" shows the issuer and last day of the certificate the
+  Keychain has for the account's address, or "None in Keychain"; S/MIME
+  certificates are added in Keychain Access, not in Rimu.
+- Settings › General has "Search encrypted mail", off by default
+  (`SearchEncryptedMailRow`). Off, an encrypted message is listed as
+  "Encrypted message" under its outer subject and search knows nothing of
+  what is inside. On, mail Rimu can open is listed and searched by what is
+  inside; this keeps its subject, preview and words on disk unencrypted.
+- Keys (`PgpKeyStore`): the packaged app on its own data keeps each
+  account's secret key, unlocked, in the Keychain (generic password,
+  service `app.rimu.mail.pgp`, the account's address) and hands it to the
+  core at launch, before any mail is shown (`prepareEncryption`); it also
+  lets the core read the Keychain's S/MIME certificates. A run on another
+  data directory (`RIMU_DATA`) never touches the Keychain: keys are files
+  `<data>/dev-secrets/<address>.pgp`, and no certificates are read.
+
+For snapshots, `RIMU_SNAPSHOT_ENCRYPTION=pgp` (or `smime`, each also with
+`-open`; `pgp-signed`, `no-key`, `no-certificate`, `damaged`) shows a state
+on the open message, and `keys`, `passphrase` or `remove` a state of
+Settings › Accounts, in memory only (`EncryptionSnapshotSample`).
+
 ### Snooze
 
 A conversation in an Inbox can be hidden until a chosen time (Figma "32 ·

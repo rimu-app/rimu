@@ -3,19 +3,28 @@
 //! signature, and whether that key was good at the time.
 //!
 //! rPGP parses keys and checks single signatures but leaves a key's
-//! validity to the caller. The rules here are the usual ones: a user id
-//! counts when the primary key signed it; the newest valid self-signature
-//! sets the primary key's expiry and what it may be used for; a subkey may
-//! sign data when its newest valid binding says so and carries the subkey's
-//! own back signature; a revocation of any kind ends a key for good.
+//! validity to the caller. The rules here are the usual ones. Only
+//! signatures the primary key made itself, with a hash strong enough (see
+//! [`crate::pgp_policy`]), are looked at. A user id counts when the primary
+//! key signed it and has not revoked it, from the time of that signature
+//! on. What a key may do and when it
+//! expires is read from the self-signature that was the newest when the
+//! message was signed; a key whose older self-signatures have been
+//! stripped is judged by the newest it has. A subkey may sign data when
+//! that binding says so and carries the subkey's own back signature. A
+//! revocation the primary key made ends a key: for good, unless it says
+//! the key was merely retired or superseded, in which case signatures made
+//! before the revocation still count.
 
 use std::io::Cursor;
 
-use pgp::composed::{Deserializable, SignedPublicKey, SignedPublicSubKey};
-use pgp::packet::{Signature, SignatureType};
+use pgp::composed::{Deserializable, Message, SignedPublicKey, SignedPublicSubKey};
+use pgp::composed::SignedKeyDetails;
+use pgp::packet::{RevocationCode, Signature, SignatureType};
 use pgp::ser::Serialize;
 use pgp::types::{KeyDetails, Tag, Timestamp};
 
+use crate::pgp_policy::{hash_accepted, SignatureUse};
 use crate::user_id::email_of;
 
 /// The largest key accepted, in bytes. Keys with thousands of third-party
@@ -36,12 +45,16 @@ pub(crate) enum Signer {
 pub struct PgpKey {
     /// The key as parsed.
     key: SignedPublicKey,
-    /// The addresses of the user ids the primary key signed.
+    /// The addresses of the user ids the primary key signed and did not
+    /// revoke, each with the time of the oldest such signature (`None`
+    /// for a signature that carries no time).
+    named: Vec<(String, Option<Timestamp>)>,
+    /// Those addresses alone, in the key's order.
     emails: Vec<String>,
 }
 
 impl PgpKey {
-    /// Read a public key.
+    /// Read a public key that names somebody.
     ///
     /// Input: one key, binary or ASCII-armored (when several follow each
     /// other only the first is read). Returns the key, or `None` when the
@@ -49,30 +62,139 @@ impl PgpKey {
     /// with an address that the primary key itself signed: such a key
     /// names nobody, so it can vouch for no sender.
     pub fn from_bytes(bytes: &[u8]) -> Option<Self> {
+        Self::from_bytes_unnamed(bytes).filter(|key| !key.emails.is_empty())
+    }
+
+    /// Read a public key, whether or not it names anybody.
+    ///
+    /// Input: one key, as for [`PgpKey::from_bytes`]. This is for a copy
+    /// of a key that is already known, or may be: a copy in which the
+    /// owner has revoked every address still carries that news, and a
+    /// stored key that took such news in names nobody afterwards. Returns
+    /// the key, or `None` when the bytes are not a public key or are over
+    /// a megabyte.
+    pub fn from_bytes_unnamed(bytes: &[u8]) -> Option<Self> {
         if bytes.len() > MAX_KEY_BYTES {
             return None;
         }
         let (key, _) = SignedPublicKey::from_reader_single(Cursor::new(bytes)).ok()?;
-        let mut emails: Vec<String> = Vec::new();
+        Some(Self::from_key(key))
+    }
+
+    /// Wrap a parsed key.
+    ///
+    /// Input: the key. A user id counts when the primary key certified it
+    /// (with a hash strong enough) and did not revoke it; a revocation
+    /// ends a user id for all time. Returns the key with the addresses of
+    /// those user ids, which may be none.
+    pub(crate) fn from_key(key: SignedPublicKey) -> Self {
+        let mut named: Vec<(String, Option<Timestamp>)> = Vec::new();
         for user in &key.details.users {
-            let revoked = user.signatures.iter().any(|sig| sig.typ() == Some(SignatureType::CertRevocation));
-            let signed = user
+            let by_primary =
+                |sig: &&Signature| sig.verify_certification(&key.primary_key, Tag::UserId, &user.id).is_ok();
+            let revoked =
+                user.signatures.iter().filter(|sig| sig.typ() == Some(SignatureType::CertRevocation)).any(|sig| by_primary(&sig));
+            let since: Vec<Option<Timestamp>> = user
                 .signatures
                 .iter()
-                .any(|sig| sig.is_certification() && sig.verify_certification(&key.primary_key, Tag::UserId, &user.id).is_ok());
-            if revoked || !signed {
+                .filter(|sig| sig.is_certification() && hash_accepted(sig, SignatureUse::OwnKey))
+                .filter(by_primary)
+                .map(|sig| sig.created())
+                .collect();
+            if revoked || since.is_empty() {
                 continue;
             }
-            if let Some(email) = user.id.as_str().and_then(email_of) {
-                if !emails.contains(&email) {
-                    emails.push(email);
+            // `None` sorts first: a signature without a time counts always.
+            let since = since.into_iter().min().flatten();
+            let Some(email) = user.id.as_str().and_then(email_of) else { continue };
+            match named.iter_mut().find(|(known, _)| *known == email) {
+                Some((_, known_since)) => *known_since = (*known_since).min(since),
+                None => named.push((email, since)),
+            }
+        }
+        let emails = named.iter().map(|(email, _)| email.clone()).collect();
+        Self { key, named, emails }
+    }
+
+    /// This key with everything another copy of it adds.
+    ///
+    /// Input: another copy of the same key, such as a newer export. Taken
+    /// from it are the signatures the primary key itself made and this
+    /// copy lacks: revocations of the key, of a user id or of a subkey,
+    /// direct key signatures, certifications of user ids (with user ids
+    /// this copy has not seen), and subkey bindings (with subkeys this
+    /// copy has not seen). Nothing is ever dropped, so an older copy
+    /// cannot undo a revocation, and a signature that does not verify
+    /// against the primary key is not taken. A revocation of the last
+    /// user id is taken like any other: the merged key then names nobody.
+    /// Returns the merged key; this key unchanged when the other has a
+    /// different fingerprint, adds nothing, or would make the key larger
+    /// than a megabyte.
+    pub fn merged_with(&self, other: &PgpKey) -> PgpKey {
+        if other.key.primary_key.fingerprint() != self.key.primary_key.fingerprint() {
+            return self.clone();
+        }
+        let primary = &self.key.primary_key;
+        let mut key = self.key.clone();
+        let SignedKeyDetails { revocation_signatures, direct_signatures, users, user_attributes: _ } = &mut key.details;
+        for sig in &other.key.details.revocation_signatures {
+            if !revocation_signatures.contains(sig) && sig.verify_key(primary).is_ok() {
+                revocation_signatures.push(sig.clone());
+            }
+        }
+        for sig in &other.key.details.direct_signatures {
+            if !direct_signatures.contains(sig) && sig.verify_key(primary).is_ok() {
+                direct_signatures.push(sig.clone());
+            }
+        }
+        for theirs in &other.key.details.users {
+            let verified = theirs
+                .signatures
+                .iter()
+                .filter(|sig| sig.verify_certification(primary, Tag::UserId, &theirs.id).is_ok());
+            match users.iter_mut().find(|ours| ours.id == theirs.id) {
+                Some(ours) => {
+                    for sig in verified {
+                        if !ours.signatures.contains(sig) {
+                            ours.signatures.push(sig.clone());
+                        }
+                    }
+                }
+                None => {
+                    let mut user = theirs.clone();
+                    user.signatures = verified.cloned().collect();
+                    if !user.signatures.is_empty() {
+                        users.push(user);
+                    }
                 }
             }
         }
-        if emails.is_empty() {
-            return None;
+        for theirs in &other.key.public_subkeys {
+            let verified = theirs.signatures.iter().filter(|sig| sig.verify_subkey_binding(primary, &theirs.key).is_ok());
+            let known = key.public_subkeys.iter_mut().find(|ours| ours.key.fingerprint() == theirs.key.fingerprint());
+            match known {
+                Some(ours) => {
+                    for sig in verified {
+                        if !ours.signatures.contains(sig) {
+                            ours.signatures.push(sig.clone());
+                        }
+                    }
+                }
+                None => {
+                    let mut subkey = theirs.clone();
+                    subkey.signatures = verified.cloned().collect();
+                    if !subkey.signatures.is_empty() {
+                        key.public_subkeys.push(subkey);
+                    }
+                }
+            }
         }
-        Some(Self { key, emails })
+        let merged = Self::from_key(key);
+        if merged.to_bytes().len() <= MAX_KEY_BYTES {
+            merged
+        } else {
+            self.clone()
+        }
     }
 
     /// The key in binary form, as [`PgpKey::from_bytes`] reads it.
@@ -111,9 +233,26 @@ impl PgpKey {
     /// The addresses the key names: those of the user ids its primary key
     /// signed and did not revoke.
     ///
-    /// Returns them lower-cased, in the key's order, never empty.
+    /// Returns them lower-cased, in the key's order; empty only for a key
+    /// read with [`PgpKey::from_bytes_unnamed`] or merged with a copy that
+    /// revokes its addresses.
     pub fn emails(&self) -> &[String] {
         &self.emails
+    }
+
+    /// The addresses the key named at a moment.
+    ///
+    /// Input: the moment (a signature's creation time). An address counts
+    /// from the time of the oldest signature the primary key put on its
+    /// user id; a revoked one never counts. When the key carries no
+    /// self-signature as old as the moment (keys are often published with
+    /// their older signatures stripped), every address it names counts,
+    /// as in [`in_force_at`]. Returns the addresses lower-cased, in the
+    /// key's order.
+    pub(crate) fn emails_at(&self, at: Timestamp) -> Vec<String> {
+        let by_then = |since: &Option<Timestamp>| since.is_none_or(|since| since <= at);
+        let stripped = !self.self_signatures().iter().any(|sig| sig.created().is_some_and(|created| created <= at));
+        self.named.iter().filter(|(_, since)| stripped || by_then(since)).map(|(email, _)| email.clone()).collect()
     }
 
     /// Find which key of this certificate a signature says made it.
@@ -149,21 +288,52 @@ impl PgpKey {
         }
     }
 
+    /// Check a signature that travels inside an OpenPGP message against
+    /// one key of this certificate.
+    ///
+    /// Inputs: which key, the message (decrypted, decompressed and read to
+    /// its end) and the position of the signature in it. Returns true when
+    /// that signature is the key's signature over the message's text. Says
+    /// nothing about whether the key was good: see [`PgpKey::usable_at`].
+    pub(crate) fn verifies_inside(&self, signer: Signer, message: &Message<'_>, index: usize) -> bool {
+        match signer {
+            Signer::Primary => message.verify_nested_explicit(index, &self.key.primary_key).is_ok(),
+            Signer::Subkey(position) => self
+                .key
+                .public_subkeys
+                .get(position)
+                .is_some_and(|sub| message.verify_nested_explicit(index, &sub.key).is_ok()),
+        }
+    }
+
     /// Whether one key of this certificate was good for signing data at a
     /// moment.
     ///
     /// Inputs: which key and the moment (a signature's creation time).
-    /// The primary key must not be revoked, must exist by then and must
-    /// not have expired by then; to sign itself it must not be limited to
-    /// other uses. A subkey needs all of that from the primary key and, for
-    /// itself, a valid binding that allows signing, no revocation, and the
-    /// same for its dates. Returns true when all of it holds.
+    /// The primary key must not be revoked by then (see [`revoked_at`]),
+    /// must exist by then and must not have expired by then; to sign
+    /// itself it must not be limited to other uses. Expiry and uses come
+    /// from the self-signature in force at the moment (see
+    /// [`in_force_at`]). A subkey needs all of that from the primary key
+    /// and, for itself, a binding in force at the moment that allows
+    /// signing, no revocation by then, and the same for its dates. A key
+    /// that names nobody (every user id revoked or never signed) signs
+    /// for nobody. Returns true when all of it holds.
     pub(crate) fn usable_at(&self, signer: Signer, at: Timestamp) -> bool {
-        let primary = &self.key.primary_key;
-        if !self.key.details.revocation_signatures.is_empty() {
+        if self.emails.is_empty() {
             return false;
         }
-        let self_signature = self.newest_self_signature();
+        let primary = &self.key.primary_key;
+        let revocations = self
+            .key
+            .details
+            .revocation_signatures
+            .iter()
+            .filter(|sig| sig.typ() == Some(SignatureType::KeyRevocation) && sig.verify_key(primary).is_ok());
+        if revoked_at(revocations, at) {
+            return false;
+        }
+        let self_signature = in_force_at(self.self_signatures(), at);
         let expiry = self_signature.and_then(|sig| sig.key_expiration_time()).and_then(|duration| duration.as_secs());
         if !in_lifetime(primary.created_at(), expiry, at) {
             return false;
@@ -181,46 +351,107 @@ impl PgpKey {
         }
     }
 
-    /// The newest self-signature of the primary key that verifies: a
-    /// certification of one of its user ids or a direct key signature.
+    /// The self-signatures of the primary key that verify: certifications
+    /// of its user ids and direct key signatures, with a hash strong
+    /// enough and a creation time.
     ///
-    /// Returns it, or `None` when there is none with a creation time.
-    fn newest_self_signature(&self) -> Option<&Signature> {
+    /// Returns them in the key's order.
+    fn self_signatures(&self) -> Vec<&Signature> {
         let primary = &self.key.primary_key;
         let on_users = self.key.details.users.iter().flat_map(|user| {
             user.signatures.iter().filter(move |sig| {
                 sig.is_certification() && sig.verify_certification(primary, Tag::UserId, &user.id).is_ok()
             })
         });
-        let direct = self.key.details.direct_signatures.iter().filter(|sig| sig.verify_key(primary).is_ok());
-        on_users.chain(direct).filter(|sig| sig.created().is_some()).max_by_key(|sig| sig.created())
+        let direct = self
+            .key
+            .details
+            .direct_signatures
+            .iter()
+            .filter(|sig| sig.typ() == Some(SignatureType::Key) && sig.verify_key(primary).is_ok());
+        on_users
+            .chain(direct)
+            .filter(|sig| sig.created().is_some() && hash_accepted(sig, SignatureUse::OwnKey))
+            .collect()
     }
 
     /// Whether a subkey was good for signing data at a moment, the primary
     /// key's own state aside.
     ///
-    /// Inputs: the subkey and the moment. Returns true when the subkey has
-    /// no revocation, its newest valid binding (with a valid back signature
-    /// from the subkey) allows signing, and the moment lies in the
-    /// subkey's lifetime.
+    /// Inputs: the subkey and the moment. Returns true when the primary
+    /// key has not revoked the subkey by then, the binding in force at the
+    /// moment allows signing and carries a valid back signature from the
+    /// subkey, and the moment lies in the subkey's lifetime.
     fn subkey_usable_at(&self, sub: &SignedPublicSubKey, at: Timestamp) -> bool {
         let primary = &self.key.primary_key;
-        if sub.signatures.iter().any(|sig| sig.typ() == Some(SignatureType::SubkeyRevocation)) {
+        let by_primary = |sig: &&Signature| sig.verify_subkey_binding(primary, &sub.key).is_ok();
+        let revocations =
+            sub.signatures.iter().filter(|sig| sig.typ() == Some(SignatureType::SubkeyRevocation)).filter(by_primary);
+        if revoked_at(revocations, at) {
             return false;
         }
-        let binding = sub
+        let bindings: Vec<&Signature> = sub
             .signatures
             .iter()
             .filter(|sig| sig.typ() == Some(SignatureType::SubkeyBinding) && sig.created().is_some())
-            .filter(|sig| sig.verify_subkey_binding(primary, &sub.key).is_ok())
-            .max_by_key(|sig| sig.created());
-        let Some(binding) = binding else { return false };
-        let back_signed = binding
-            .embedded_signature()
-            .is_some_and(|back| back.verify_primary_key_binding(&sub.key, primary).is_ok());
+            .filter(|sig| hash_accepted(sig, SignatureUse::OwnKey))
+            .filter(by_primary)
+            .collect();
+        let Some(binding) = in_force_at(bindings, at) else { return false };
+        let back_signed = binding.embedded_signature().is_some_and(|back| {
+            hash_accepted(back, SignatureUse::OwnKey) && back.verify_primary_key_binding(&sub.key, primary).is_ok()
+        });
         let expiry = binding.key_expiration_time().and_then(|duration| duration.as_secs());
         binding.key_flags().sign() && back_signed && in_lifetime(sub.key.created_at(), expiry, at)
     }
+}
+
+/// The signature that was in force at a moment.
+///
+/// Inputs: signatures of one kind over one thing (a key's self-signatures,
+/// or the bindings of one subkey), each with a creation time, and the
+/// moment. A newer signature replaces an older one from its creation time
+/// on. Returns the newest one made at or before the moment; when all were
+/// made later (keys are often published with their older signatures
+/// stripped), the newest of all; `None` for an empty list.
+fn in_force_at(signatures: Vec<&Signature>, at: Timestamp) -> Option<&Signature> {
+    let by_then = signatures.iter().filter(|sig| sig.created().is_some_and(|created| created <= at));
+    by_then.max_by_key(|sig| sig.created()).or_else(|| signatures.iter().max_by_key(|sig| sig.created())).copied()
+}
+
+/// Whether revocations end a key for a signature made at a moment.
+///
+/// Inputs: revocations that verify against the primary key, and the
+/// moment. A revocation that says the key was superseded or retired counts
+/// from its own creation time on: what the key signed before stays good.
+/// Any other (compromised, no reason given, a reason this build does not
+/// know, or no creation time) counts for all time, since a stolen key can
+/// sign with any date. Returns true when one of them counts at the moment.
+fn revoked_at<'a>(revocations: impl Iterator<Item = &'a Signature>, at: Timestamp) -> bool {
+    revocations.into_iter().any(|revocation| {
+        let soft = match revocation.revocation_reason_code() {
+            Some(RevocationCode::KeySuperseded | RevocationCode::KeyRetired) => true,
+            Some(
+                RevocationCode::NoReason
+                | RevocationCode::KeyCompromised
+                | RevocationCode::CertUserIdInvalid
+                | RevocationCode::Private100
+                | RevocationCode::Private101
+                | RevocationCode::Private102
+                | RevocationCode::Private103
+                | RevocationCode::Private104
+                | RevocationCode::Private105
+                | RevocationCode::Private106
+                | RevocationCode::Private107
+                | RevocationCode::Private108
+                | RevocationCode::Private109
+                | RevocationCode::Private110
+                | RevocationCode::Other(_),
+            )
+            | None => false,
+        };
+        !soft || revocation.created().is_none_or(|created| created <= at)
+    })
 }
 
 /// Whether a moment lies in a key's lifetime.

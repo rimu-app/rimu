@@ -3,7 +3,7 @@ To: reader@rimu.example
 Subject: Signed with PGP
 Date: Thu, 17 Dec 2026 10:00:00 +0000
 Message-ID: <pgp-autocrypt.eml@petrova.example>
-Autocrypt: addr=anna@petrova.example; prefer-encrypt=mutual; keydata=mDMEayP4ABYJKwYBBAHaRw8BAQdAxIztscnOnUBGK5FNVqfHTaXlWQCziblP+OyT/gPI78G0I0FubmEgUGV0cm92YSA8YW5uYUBwZXRyb3ZhLmV4YW1wbGU+iK8EExYKAFcWIQSmhBYzCu3I+CIiX0jlxoMEmIIuUAUCayP4ABsUgAAAAAAEAA5tYW51MiwyLjUrMS4xMiwwLDMCGwMFCwkIBwICIgIGFQoJCAsCBBYCAwECHgcCF4AACgkQ5caDBJiCLlAi6AD+N0oZdJGKGm9M0hDfemzG9HiwfA8OOUEFM89nXh1c3jUA/iKvnDSyTEbz1psYQYNVFMFEjffZl5fBJQNBdM80vGcJ
+Autocrypt: addr=anna@petrova.example; prefer-encrypt=mutual; keydata=mDMEayS3whYJKwYBBAHaRw8BAQdALwf4suZlJ1ZK77Em1yzq8C0FR0U4ZKOyxsrR47xisR60I0FubmEgUGV0cm92YSA8YW5uYUBwZXRyb3ZhLmV4YW1wbGU+iK8EExYKAFcWIQSbklkBmd3UMmfYa8VqxT7tWt2n+QUCayS3whsUgAAAAAAEAA5tYW51MiwyLjUrMS4xMiwwLDMCGwMFCwkIBwICIgIGFQoJCAsCBBYCAwECHgcCF4AACgkQasU+7Vrdp/ngzwEAh8lIK2reGT/XfsbSCfa0w8sGdTo5VmmJlJcxWwlDLaoA/2PInPKvUN5yqyzt2yM16JpfZRcWEImTVHRwWunlXI0J
 MIME-Version: 1.0
 Content-Type: multipart/signed; micalg=pgp-sha512;
  protocol="application/pgp-signature"; boundary="sig-b"
@@ -20,11 +20,11 @@ Content-Disposition: attachment; filename="signature.asc"
 
 -----BEGIN PGP SIGNATURE-----
 
-iKcEABYKAE8WIQSmhBYzCu3I+CIiX0jlxoMEmIIuUAUCayP4ARsUgAAAAAAEAA5t
-YW51MiwyLjUrMS4xMiwwLDMVHGFubmFAcGV0cm92YS5leGFtcGxlAAoJEOXGgwSY
-gi5Q2FcA/3Ah5mep4agaxEpap+Fct3DPtDgRXBzoAMdsk1qstLP/AQCsWUwFyDYd
-IrXAzxAoDpy5e26DBbPC+wEsOnYBXJk2Dg==
-=6AY/
+iKcEABYKAE8WIQSbklkBmd3UMmfYa8VqxT7tWt2n+QUCayS3wxsUgAAAAAAEAA5t
+YW51MiwyLjUrMS4xMiwwLDMVHGFubmFAcGV0cm92YS5leGFtcGxlAAoJEGrFPu1a
+3af5RzQBAJrvgvbLCU4/K4usX/Pedf9TlP95G8i/vtQfmLpv4BSzAQCALezvJSl/
+Zz6c3LTkB4AgQVncT/qX6rRg1HFks0H3CA==
+=eGYJ
 -----END PGP SIGNATURE-----
 
 --sig-b--

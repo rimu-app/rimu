@@ -13,6 +13,7 @@ mod conversations;
 mod counts;
 mod db;
 mod drafts;
+mod encrypted_mail;
 mod error;
 mod fence;
 mod hosts;
@@ -67,7 +68,7 @@ pub use saved_searches::{SavedSearch, SavedSearchId, SavedSearchSort};
 pub use templates::{SaveTemplate, Template, TemplateFile, TemplateId, TEMPLATE_FILES_LIMIT};
 pub use sender_logos::{CachedLogo, LogoSource};
 pub use senders::SenderAddress;
-pub use signing_keys::{NewPgpKey, PgpKeySource, StoredPgpKey};
+pub use signing_keys::{MergedPgpKey, NewPgpKey, PgpKeyAddress, PgpKeySource, StoredPgpKey};
 pub use tracker_list::{CachedTrackerList, TrackerListCheck};
 pub use types::{
     Account, AccountId, AuthKind, CopyIdentity, Flags, Ingested, Location, MailKind, Mailbox, MailboxId, MailboxRole,

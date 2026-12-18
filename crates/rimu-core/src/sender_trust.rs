@@ -220,6 +220,17 @@ fn field_verifies(field: &AuthResults, from_domain: &str, dkim_fallback: bool) -
     }
 }
 
+/// How many `From` fields a message's header has.
+///
+/// Input: the raw message. A message must have exactly one (RFC 5322,
+/// section 3.6). With two, readers disagree about which one counts and a
+/// provider's verdict is about one of them at most, so nothing may be
+/// tied to either: not the provider's word, not a signature. Returns the
+/// number of fields named `From`, in any case.
+pub(crate) fn from_field_count(raw: &[u8]) -> usize {
+    rimu_mime::header_list(raw).iter().filter(|field| field.name.eq_ignore_ascii_case("From")).count()
+}
+
 /// Whether the account's provider says a message really comes from its
 /// `From` domain.
 ///
@@ -228,8 +239,12 @@ fn field_verifies(field: &AuthResults, from_domain: &str, dkim_fallback: bool) -
 /// `From`. Reads the topmost `Authentication-Results` field the provider
 /// wrote (see the module notes) and returns whether it reports DMARC
 /// passing for that address's domain; false when there is no such field,
-/// the address has no domain, or the host is empty.
+/// the address has no domain, the host is empty, or the message has more
+/// than one `From` field (see [`from_field_count`]).
 pub(crate) fn sender_verified(raw: &[u8], imap_host: Option<&str>, from: &str) -> bool {
+    if from_field_count(raw) != 1 {
+        return false;
+    }
     let from_domain = match from.rsplit_once('@') {
         Some((_, domain)) => domain_of(domain),
         None => return false,

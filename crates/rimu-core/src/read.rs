@@ -12,6 +12,7 @@ use rimu_render::{
 use rimu_search::Highlighter;
 use rimu_store::{MailboxId, MailboxRole};
 
+use crate::encrypted_mail::RemoteLimit;
 use crate::error::{CoreError, Result};
 use crate::file_messages::is_file_id;
 use crate::sender_trust::sender_verified;
@@ -416,6 +417,15 @@ impl Core {
         match display_body(&raw).ok_or(CoreError::NotAMessage)? {
             DisplayBody::Html(html) => {
                 let SenderRule { sender, trust: sender_trust, always } = self.sender_rule(doc_id, &raw)?;
+                // Decrypted mail loads nothing by a sender's rule, and
+                // nothing at all when its encryption has no integrity
+                // check (see `encrypted_mail`).
+                let limit = self.remote_limit(doc_id)?;
+                let (always, load_once) = match limit {
+                    RemoteLimit::None => (always, load_once),
+                    RemoteLimit::OnRequest => (false, load_once),
+                    RemoteLimit::Never => (false, false),
+                };
                 let remote = if always {
                     RemoteState::AlwaysForSender
                 } else if load_once {
@@ -432,8 +442,15 @@ impl Core {
                 let rendered = render_html_translated(&html, &policy, matches, translate);
                 Ok(RenderedMessage {
                     document: rendered.document,
-                    has_remote_content: rendered.has_remote_content,
-                    remote_images: rendered.remote_images,
+                    // Nothing to offer where nothing may load.
+                    has_remote_content: match limit {
+                        RemoteLimit::None | RemoteLimit::OnRequest => rendered.has_remote_content,
+                        RemoteLimit::Never => false,
+                    },
+                    remote_images: match limit {
+                        RemoteLimit::None | RemoteLimit::OnRequest => rendered.remote_images,
+                        RemoteLimit::Never => 0,
+                    },
                     trackers: rendered.trackers,
                     tracker_names: rendered.tracker_names,
                     blocked_trackers: rendered.blocked_trackers,

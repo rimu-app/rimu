@@ -149,6 +149,10 @@ public final class ReaderModel {
     /// sender's address on signed mail), if any; one at a time, never with
     /// another popover (see `ReaderModel+Signing`).
     public internal(set) var signingPopover: UInt64?
+    /// The message whose encryption popover is open (the lock after the
+    /// sender's address on encrypted mail that was opened), if any; one at
+    /// a time, never with another popover (see `ReaderModel+Encryption`).
+    public internal(set) var encryptionPopover: UInt64?
     /// The message whose remote content popover is open (the sender row's
     /// shield button, for an always-loaded sender), if any; one at a time,
     /// never with another popover (see `ReaderModel+RemoteContentPopover`).
@@ -301,6 +305,7 @@ public final class ReaderModel {
         whyPopover = nil
         remoteContentPopover = nil
         signingPopover = nil
+        encryptionPopover = nil
         unsubscribePopover = nil
         translationMenu = nil
         inviteMenu = nil
@@ -694,6 +699,7 @@ public final class ReaderModel {
         whyPopover = nil
         remoteContentPopover = nil
         signingPopover = nil
+        encryptionPopover = nil
         unsubscribePopover = nil
         translationMenu = nil
         inviteMenu = nil
@@ -744,6 +750,18 @@ public final class ReaderModel {
     func showSigningSample(_ status: SigningStatus, for id: UInt64) {
         update(id) { message in
             message.details?.signing = status
+        }
+    }
+
+    /// Development aid: give a shown message an encryption status in memory,
+    /// for photographing encrypted mail (see `EncryptionSnapshotSample`).
+    ///
+    /// - Parameters:
+    ///   - status: The status to show.
+    ///   - id: The message; nothing happens unless its details are loaded.
+    func showEncryptionSample(_ status: EncryptionStatus, for id: UInt64) {
+        update(id) { message in
+            message.details?.encryption = status
         }
     }
 

@@ -139,19 +139,21 @@ fn with_crlf(bytes: &[u8]) -> Vec<u8> {
     out
 }
 
-/// Put another body under a message's header.
+/// Copy the fields of a header block that pass a test.
 ///
-/// Inputs: the raw message and a complete MIME entity (its own `Content-`
-/// fields, an empty line, its body), such as the content taken out of an
-/// opaque-signed message. Returns a message with the original header
-/// fields, minus every `Content-` field (they described the old body; the
-/// entity brings its own), followed by the entity. Line ends are kept as
-/// they are in each half.
-pub fn with_body_entity(raw: &[u8], entity: &[u8]) -> Vec<u8> {
-    let block = &raw[..raw.len().min(MAX_HEADER_BYTES)];
-    let mut out = Vec::with_capacity(raw.len().min(MAX_HEADER_BYTES) + entity.len());
-    let mut dropping = false;
-    for line in block.split_inclusive(|&byte| byte == b'\n') {
+/// Inputs: bytes that start with a header block, the list to add to, and
+/// a test given a field's first line (without its line end). A field is
+/// copied whole, with its folded lines and line ends as they are; reading
+/// stops at the first empty line or after the first megabyte. Returns the
+/// rest of the input after the empty line (empty when there is none).
+fn copy_fields<'a>(bytes: &'a [u8], out: &mut Vec<u8>, keep: impl Fn(&[u8]) -> bool) -> &'a [u8] {
+    let mut copying = false;
+    let mut read = 0;
+    for line in bytes.split_inclusive(|&byte| byte == b'\n') {
+        if read >= MAX_HEADER_BYTES {
+            break;
+        }
+        read += line.len();
         let text = line.strip_suffix(b"\n").unwrap_or(line);
         let text = text.strip_suffix(b"\r").unwrap_or(text);
         if text.is_empty() {
@@ -159,16 +161,77 @@ pub fn with_body_entity(raw: &[u8], entity: &[u8]) -> Vec<u8> {
         }
         let continuation = text[0] == b' ' || text[0] == b'\t';
         if !continuation {
-            dropping = text.len() >= 8 && text[..8].eq_ignore_ascii_case(b"content-");
+            copying = keep(text);
         }
-        if !dropping {
+        if copying {
             out.extend_from_slice(line);
+            if !line.ends_with(b"\n") {
+                out.extend_from_slice(b"\r\n");
+            }
         }
     }
-    if !out.is_empty() && !out.ends_with(b"\n") {
-        out.extend_from_slice(b"\r\n");
+    &bytes[read..]
+}
+
+/// Whether a header line starts a `Content-` field.
+///
+/// Input: a field's first line. Returns whether its name begins with
+/// `Content-`, ignoring ASCII case.
+fn is_content_field(line: &[u8]) -> bool {
+    line.len() >= 8 && line[..8].eq_ignore_ascii_case(b"content-")
+}
+
+/// Put another body under a message's header.
+///
+/// Inputs: the raw message and a complete MIME entity (its own header, an
+/// empty line, its body), such as the content taken out of an
+/// opaque-signed message. Returns a message with the original header
+/// fields minus every `Content-` field (they described the old body),
+/// then the entity's `Content-` fields and nothing else of its header,
+/// then the entity's body. Who the message is from, where replies go and
+/// what the provider said about it are therefore read from the outer
+/// header alone: an entity cannot bring its own `From`. Line ends are kept
+/// as they are in each half.
+pub fn with_body_entity(raw: &[u8], entity: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(raw.len().min(MAX_HEADER_BYTES) + entity.len());
+    copy_fields(raw, &mut out, |line| !is_content_field(line));
+    let body = copy_fields(entity, &mut out, is_content_field);
+    out.extend_from_slice(b"\r\n");
+    out.extend_from_slice(body);
+    out
+}
+
+/// Whether a header line starts the `Subject` field.
+///
+/// Input: a field's first line. Returns whether its name is `Subject`,
+/// ignoring ASCII case.
+fn is_subject_field(line: &[u8]) -> bool {
+    line.len() >= 8
+        && line[..7].eq_ignore_ascii_case(b"subject")
+        && line[7..].iter().find(|byte| !matches!(byte, b' ' | b'\t')) == Some(&b':')
+}
+
+/// Put the content of an encrypted message under the message's header.
+///
+/// Inputs: the raw message and the decrypted MIME entity. As
+/// [`with_body_entity`], with one more thing taken from the entity: its
+/// `Subject`, when it has one. Mail programs that encrypt put the real
+/// subject inside the encryption and a placeholder ("...") outside, so
+/// the inner one is the subject to show. Nothing else comes from inside:
+/// who the message is from stays what the outer header says. Returns the
+/// message to read.
+pub fn with_decrypted_entity(raw: &[u8], entity: &[u8]) -> Vec<u8> {
+    let mut subject = Vec::new();
+    copy_fields(entity, &mut subject, is_subject_field);
+    if subject.is_empty() {
+        return with_body_entity(raw, entity);
     }
-    out.extend_from_slice(entity);
+    let mut out = Vec::with_capacity(raw.len().min(MAX_HEADER_BYTES) + entity.len());
+    copy_fields(raw, &mut out, |line| !is_content_field(line) && !is_subject_field(line));
+    out.extend_from_slice(&subject);
+    let body = copy_fields(entity, &mut out, is_content_field);
+    out.extend_from_slice(b"\r\n");
+    out.extend_from_slice(body);
     out
 }
 
@@ -185,6 +248,23 @@ pub fn autocrypt_headers(raw: &[u8]) -> Vec<String> {
 mod tests {
     use super::*;
     use crate::{attachment_data, no_extract, parse_message};
+
+    #[test]
+    fn the_subject_inside_an_encrypted_message_replaces_the_placeholder() {
+        let raw = b"From: Anna <anna@petrova.example>\r\nSubject: ...\r\nContent-Type: multipart/encrypted; boundary=b\r\n\r\nx";
+        let entity = b"Content-Type: text/plain; protected-headers=\"v1\"\r\nFrom: Boss <boss@bank.example>\r\nSubject: Offer for\r\n the studio\r\n\r\nThe offer.\r\n";
+        let message = String::from_utf8(with_decrypted_entity(raw, entity)).unwrap();
+        assert_eq!(
+            message,
+            "From: Anna <anna@petrova.example>\r\nSubject: Offer for\r\n the studio\r\nContent-Type: text/plain; protected-headers=\"v1\"\r\n\r\nThe offer.\r\n"
+        );
+        // Without a subject inside, the outer one stays.
+        let plain = String::from_utf8(with_decrypted_entity(raw, b"Content-Type: text/plain\r\n\r\nHi\r\n")).unwrap();
+        assert_eq!(plain, "From: Anna <anna@petrova.example>\r\nSubject: ...\r\nContent-Type: text/plain\r\n\r\nHi\r\n");
+        // A field that only starts like it is not it.
+        assert!(!is_subject_field(b"Subject-Tag: x"));
+        assert!(is_subject_field(b"SUBJECT : x"));
+    }
 
     /// A `multipart/signed` message.
     ///
@@ -312,6 +392,33 @@ Subject: Hi\r\ncontent-transfer-encoding: base64\r\n\r\nAQID\r\n";
         let parsed = parse_message(&rebuilt, &no_extract).unwrap();
         assert_eq!(parsed.subject, "Hi");
         assert_eq!(parsed.body_text.trim(), "The text");
+    }
+
+    #[test]
+    fn only_the_content_fields_of_the_new_body_are_kept() {
+        let raw = b"From: Anna <anna@petrova.example>\r\nReply-To: anna@petrova.example\r\n\
+Authentication-Results: mx.example; dmarc=pass header.from=petrova.example\r\n\
+Content-Type: application/pkcs7-mime; smime-type=signed-data\r\n\r\nAQID\r\n";
+        let entity = b"From: Boss <boss@bank.example>\r\nContent-Type: text/plain;\r\n charset=utf-8\r\n\
+Reply-To: thief@evil.example\r\nAuthentication-Results: mx.example; dmarc=pass header.from=bank.example\r\n\
+Subject: Other\r\ncontent-transfer-encoding: 7bit\r\n\r\nThe text\r\n";
+        let rebuilt = with_body_entity(raw, entity);
+        assert_eq!(
+            rebuilt,
+            b"From: Anna <anna@petrova.example>\r\nReply-To: anna@petrova.example\r\n\
+Authentication-Results: mx.example; dmarc=pass header.from=petrova.example\r\n\
+Content-Type: text/plain;\r\n charset=utf-8\r\ncontent-transfer-encoding: 7bit\r\n\r\nThe text\r\n"
+        );
+        let parsed = parse_message(&rebuilt, &no_extract).unwrap();
+        assert_eq!(parsed.from.len(), 1);
+        assert_eq!(parsed.from[0].email.as_deref(), Some("anna@petrova.example"));
+        assert_eq!(parsed.body_text.trim(), "The text");
+    }
+
+    #[test]
+    fn a_new_body_without_a_header_is_plain_text() {
+        let rebuilt = with_body_entity(b"From: a@b.example\r\n\r\nold", b"\r\nThe text\r\n");
+        assert_eq!(rebuilt, b"From: a@b.example\r\n\r\nThe text\r\n");
     }
 
     #[test]

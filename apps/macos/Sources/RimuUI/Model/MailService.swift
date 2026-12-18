@@ -9,7 +9,7 @@ import RimuCore
 /// The records (`MessageRow`, `MailboxInfo` and so on) are the bridge's own
 /// plain value types.
 public protocol MailService: AnyObject, Sendable, RulesService, SavedSearchService, TranslationService,
-    AttachmentMentionService, MessageSourceService, TemplatesService, ListFilterService
+    AttachmentMentionService, MessageSourceService, TemplatesService, ListFilterService, EncryptionService
 {
     /// All accounts, in creation order.
     ///

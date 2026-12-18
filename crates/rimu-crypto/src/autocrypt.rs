@@ -28,8 +28,11 @@ pub struct AutocryptKey {
 /// message's `From` address. As the specification asks, the header counts
 /// only when there is exactly one field, its `addr` is the `From` address
 /// (compared ignoring case), it has no attribute Rimu does not know other
-/// than ones starting with `_`, and its `keydata` is a key that passes
-/// [`PgpKey::from_bytes`]. Returns the key, or `None`.
+/// than ones starting with `_`, and its `keydata` is a public key (see
+/// [`PgpKey::from_bytes_unnamed`]). The key may name nobody, when its owner
+/// has revoked every address in it: that is news of a key already known,
+/// and the caller must not learn such a key afresh. Returns the key, or
+/// `None`.
 pub fn autocrypt_key(values: &[String], from: &str) -> Option<AutocryptKey> {
     let [value] = values else { return None };
     let mut addr: Option<String> = None;
@@ -61,5 +64,5 @@ pub fn autocrypt_key(values: &[String], from: &str) -> Option<AutocryptKey> {
     }
     let compact: String = keydata.chars().filter(|c| !c.is_ascii_whitespace()).collect();
     let bytes = base64::engine::general_purpose::STANDARD.decode(compact).ok()?;
-    Some(AutocryptKey { addr, key: PgpKey::from_bytes(&bytes)? })
+    Some(AutocryptKey { addr, key: PgpKey::from_bytes_unnamed(&bytes)? })
 }

@@ -1,0 +1,29 @@
+From: Ivan Orlov <ivan@petrova.example>
+To: reader@rimu.example
+Subject: Signed with PGP
+Date: Thu, 17 Dec 2026 10:00:00 +0000
+Message-ID: <pgp-ivan.eml@petrova.example>
+MIME-Version: 1.0
+Content-Type: multipart/signed; micalg=pgp-sha512;
+ protocol="application/pgp-signature"; boundary="sig-b"
+
+--sig-b
+Content-Type: text/plain; charset=utf-8
+
+The invoice is attached to the next mail.
+Anna
+
+--sig-b
+Content-Type: application/pgp-signature; name="signature.asc"
+Content-Disposition: attachment; filename="signature.asc"
+
+-----BEGIN PGP SIGNATURE-----
+
+iKcEABYKAE8WIQRI2Fk+vz3xJMFYVyQbEB1X3W8LCwUCayS3xBsUgAAAAAAEAA5t
+YW51MiwyLjUrMS4xMiwwLDMVHGl2YW5AcGV0cm92YS5leGFtcGxlAAoJEBsQHVfd
+bwsL3jsA/3zRNMZ+OsY8DuduapC0wM1gUEEN39sLuZ65GZb7Ak7kAP9ExmXZyYJ9
+7jxmtUm+Dsj98ta4wLR7ajGxinSFGOpABA==
+=b+/h
+-----END PGP SIGNATURE-----
+
+--sig-b--

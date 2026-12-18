@@ -144,6 +144,8 @@ public enum Icon: String, CaseIterable, Sendable {
     case sealCheck = "seal-check"
     /// `icon/seal`.
     case seal = "seal"
+    /// `icon/lock`.
+    case lock = "lock"
 
     /// The icon's vectors in the 16x16 box: the optional tinted facet and the stroked lines.
     public var geometry: IconGeometry {
@@ -497,6 +499,11 @@ public enum Icon: String, CaseIterable, Sendable {
             return IconGeometry(
                 facet: IconLayer(x: 8, y: 1.5, paths: ["M 0 0 L 2.5 0 L 6.5 4 L 6.5 9 L 2.5 13 L 0 13 L 0 0 Z"]),
                 lines: IconLayer(x: 1.5, y: 1.5, paths: ["M 4 0 L 9 0 L 13 4 L 13 9 L 9 13 L 4 13 L 0 9 L 0 4 L 4 0 Z"])
+            )
+        case .lock:
+            return IconGeometry(
+                facet: IconLayer(x: 8, y: 7, paths: ["M 0 0 L 5 0 L 5 7.5 L 0 7.5 L 0 0 Z"]),
+                lines: IconLayer(x: 3, y: 1.5, paths: ["M 2 5.5 L 2 2 L 4 0 L 6 0 L 8 2 L 8 5.5 M 0 5.5 L 10 5.5 L 10 13 L 0 13 L 0 5.5 Z"])
             )
         }
     }

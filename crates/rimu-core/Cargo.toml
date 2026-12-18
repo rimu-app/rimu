@@ -28,3 +28,8 @@ tracing.workspace = true
 tempfile.workspace = true
 # Writing a key into an Autocrypt header in the signed-mail tests.
 base64 = "0.22"
+# Stands in for the Keychain's private key in the encrypted-mail tests.
+rsa = "0.9"
+sha1 = "0.10"
+sha2 = "0.10"
+zeroize = "1"

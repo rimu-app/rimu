@@ -28,7 +28,7 @@ in the core during sync and are set up in the app's Settings (see
 | `rimu-translate` | Translation on the device: the pinned model catalog, model downloads, language detection | working |
 | `rimu-bergamot` | The Bergamot translation engine behind a small C interface, built only with the `engine` feature | working |
 | `rimu-calendar` | Meeting invitations: a hand-written iCalendar reader for the invitation card (time zones with `chrono-tz`) and the iTIP `REPLY` that answers one | working |
-| `rimu-crypto` | Signed mail: checks OpenPGP signatures (rPGP) and, on macOS, S/MIME signatures (Security framework); reads keys from `Autocrypt` headers | started (checking only) |
+| `rimu-crypto` | Signed and encrypted mail: checks OpenPGP signatures (rPGP) and, on macOS, S/MIME signatures (Security framework); reads keys from `Autocrypt` headers; opens mail encrypted to the user's OpenPGP key or, on macOS, to a certificate in the Keychain; makes and imports OpenPGP keys | started (reading only) |
 | `rimu-sync` | IMAP sync, IDLE push for the inbox, replay of queued actions (flags, moves, Gmail labels), creating folders (also inside another), renaming and deleting them with their subfolders, SMTP sending from the outbox, sign-in with Google and with Microsoft (OAuth) | started |
 | `rimu-logo` | Sender avatars: company logos from BIMI DNS records and favicons, cached in the store | working |
 | `rimu-net` | The one-hop HTTPS GET with destination checks used by `rimu-logo` and `rimu-trackers`, the streamed one that downloads the search model, and the one-click unsubscribe POST | working |

@@ -9,6 +9,7 @@ mod actions;
 mod attachment_mention;
 mod blocked_senders;
 mod compose;
+mod encrypted_mail;
 mod error;
 mod file_messages;
 mod filters;
@@ -46,7 +47,12 @@ use rimu_store::{AddressSuggestion, Arrival, Ingested, Location, MessageSummary,
 pub use actions::DEFAULT_UNDO_WINDOW;
 pub use attachment_mention::{attachment_mention, own_markdown};
 pub use compose::Draft;
+pub use encrypted_mail::{
+    generate_pgp_key, import_pgp_key, EncryptionKind, EncryptionStatus, OwnPgpKey, OwnSmimeCertificate,
+    SharedSmimeIdentity, ENCRYPTED_PREVIEW,
+};
 pub use error::{CoreError, Result};
+pub use rimu_crypto::{KeyWrap, PgpImportError, SmimeIdentity};
 pub use file_messages::{file_thread_id, FileMessage, FILE_MESSAGE_BASE};
 pub use invite::{InviteAnswer, InviteCard, InviteReply, InviteState, InviteTime, StoredInviteAnswer};
 pub use mailbox_admin::{CreatePlan, DeletePlan, FolderRefusal, MailboxNameProblem, RenamePlan};
@@ -167,6 +173,13 @@ pub struct Core {
     deferred_index: Mutex<HashSet<DocId>>,
     /// Messages opened from files, held in memory only.
     files: file_messages::FileMessages,
+    /// The keys encrypted mail is opened with, the "Search encrypted
+    /// mail" choice and the messages opened lately; in memory only.
+    encryption: encrypted_mail::EncryptionState,
+    /// Held while a batch is added to the keyword index and while the
+    /// rows of encrypted messages are replaced, so that no message is
+    /// indexed in a form that is being replaced.
+    index_gate: Mutex<()>,
 }
 
 /// The semantic half of search.
@@ -223,6 +236,7 @@ impl Core {
             store.reset_indexed()?;
         }
         let trackers = trackers::load_tracker_list(&store)?;
+        let encryption = encrypted_mail::EncryptionState::new(encrypted_mail::stored_search_setting(&store)?);
         let core = Self {
             store,
             index,
@@ -230,6 +244,8 @@ impl Core {
             trackers,
             deferred_index: Mutex::new(HashSet::new()),
             files: file_messages::FileMessages::default(),
+            encryption,
+            index_gate: Mutex::new(()),
         };
         core.build_address_book_if_missing()?;
         Ok(core)
@@ -374,16 +390,16 @@ impl Core {
     /// failure there is logged and never loses the message. Returns as
     /// [`Core::ingest`].
     pub fn ingest_as(&self, location: &Location, raw: &[u8], arrival: Arrival) -> Result<Ingested> {
-        // Attachment text is only needed for the index, so skip extraction here.
-        let parsed = if rimu_mime::is_opaque_signed(raw) {
-            // The list row (preview, attachments) describes the text
-            // wrapped inside the signature; the bytes are stored as sent.
-            rimu_mime::parse_message(&signed_mail::readable(raw.to_vec()), &rimu_mime::no_extract)
-        } else {
-            rimu_mime::parse_message(raw, &rimu_mime::no_extract)
-        }
-        .ok_or(CoreError::NotAMessage)?;
+        // Attachment text is only needed for the index, so skip extraction
+        // here. The list row describes the text to read: for mail wrapped
+        // in its S/MIME signature the text inside, and for encrypted mail
+        // what the search choice lets the store keep (see `encrypted_mail`).
+        // The bytes are stored as sent.
+        let parsed = self.listed(raw, &rimu_mime::no_extract).ok_or(CoreError::NotAMessage)?;
         let ingested = self.store.ingest_as(location, raw, &parsed, arrival)?;
+        if encrypted_mail::is_encrypted(raw) {
+            self.store.mark_encrypted(ingested.doc_id)?;
+        }
         // A key the sender's mail program announces is kept for checking
         // their signatures. Never a reason to lose the message.
         if let Err(error) = self.learn_sender_key(ingested.doc_id, raw) {
@@ -441,6 +457,7 @@ impl Core {
         extract: AttachmentExtractor<'_>,
         parser_busy: &dyn Fn() -> bool,
     ) -> Result<usize> {
+        let _gate = self.index_gate.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         let skip: HashSet<DocId> = {
             let mut deferred = self.deferred_index.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
             if !deferred.is_empty() && !parser_busy() {
@@ -477,7 +494,7 @@ impl Core {
                     continue;
                 };
                 // A message that parsed at ingest parses again; skip it if the file changed underneath us.
-                if let Some(parsed) = rimu_mime::parse_message(&raw, &text_of) {
+                if let Some(parsed) = self.listed(&raw, &text_of) {
                     added.push(*id);
                     self.index.add(&parsed.to_index_doc(*id, &email)).map_err(CoreError::Search)?;
                 }
@@ -510,9 +527,8 @@ impl Core {
     /// error.
     fn indexable(&self, id: DocId) -> Result<Option<(Vec<u8>, String)>> {
         let read = || -> Result<(Vec<u8>, String)> {
-            // Signed mail whose text is wrapped in its signature is indexed
-            // by that text.
-            let raw = signed_mail::readable(self.store.raw_message(id)?);
+            // What of it is indexed is decided by `Core::listed`.
+            let raw = self.store.raw_message(id)?;
             let account = self.store.account(self.store.message_account(id)?)?;
             Ok((raw, account.email))
         };

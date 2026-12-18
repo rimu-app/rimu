@@ -1,0 +1,150 @@
+import Foundation
+
+/// Keeps the accounts' OpenPGP secret keys between runs; the only place the
+/// app stores them. A key is kept unlocked, as the core hands it out
+/// (`NewPgpKey.secret`), and is given back to the core at launch.
+///
+/// The packaged app on its own data keeps each key in the Keychain: a
+/// generic password with service `app.rimu.mail.pgp` and the account's
+/// address as account, the bytes in Base64. A run on another data directory
+/// (development, snapshots, tests) leaves the Keychain alone and keeps the
+/// keys as files `<dataDir>/dev-secrets/<email>.pgp`, readable by the user
+/// only. Keys are never logged or shown.
+public struct PgpKeyStore: Sendable {
+    /// The Keychain service of the keys.
+    public static let keychainService: String = "app.rimu.mail.pgp"
+    /// The extension of a key file in `dev-secrets`.
+    public static let fileExtension: String = "pgp"
+
+    /// Reads the key of an address, or `nil`.
+    private let reader: @Sendable (_ email: String) -> Data?
+    /// Stores the key of an address, replacing one that is there.
+    private let writer: @Sendable (_ email: String, _ key: Data) throws -> Void
+    /// Deletes the key of an address; a missing key is not an error.
+    private let remover: @Sendable (_ email: String) throws -> Void
+    /// Whether this run reads the user's S/MIME certificates from the
+    /// Keychain (`EncryptionService.loadKeychainIdentities`).
+    public let readsKeychainCertificates: Bool
+
+    /// Create a store.
+    ///
+    /// - Parameters:
+    ///   - readsKeychainCertificates: Whether the run reads S/MIME certificates from the Keychain.
+    ///   - reader: Reads a key.
+    ///   - writer: Stores a key.
+    ///   - remover: Deletes a key.
+    public init(
+        readsKeychainCertificates: Bool,
+        reader: @escaping @Sendable (_ email: String) -> Data?,
+        writer: @escaping @Sendable (_ email: String, _ key: Data) throws -> Void,
+        remover: @escaping @Sendable (_ email: String) throws -> Void
+    ) {
+        self.readsKeychainCertificates = readsKeychainCertificates
+        self.reader = reader
+        self.writer = writer
+        self.remover = remover
+    }
+
+    /// The key of an account. May block; call off the main thread.
+    ///
+    /// - Parameter email: The account's address.
+    /// - Returns: The key, or `nil` without one.
+    public func key(for email: String) -> Data? {
+        reader(email)
+    }
+
+    /// Store an account's key, replacing one that is there. May block.
+    ///
+    /// - Parameters:
+    ///   - key: The key, unlocked.
+    ///   - email: The account's address.
+    /// - Throws: The store's error; the key is never part of it.
+    public func store(_ key: Data, for email: String) throws {
+        try writer(email, key)
+    }
+
+    /// Delete an account's key. May block.
+    ///
+    /// - Parameter email: The account's address.
+    /// - Throws: The store's error; a missing key is not one.
+    public func remove(for email: String) throws {
+        try remover(email)
+    }
+
+    /// The store of the app: the Keychain for the packaged app on its own
+    /// data, files in the data directory for any other run.
+    ///
+    /// - Parameters:
+    ///   - dataDirectory: The Rimu data directory.
+    ///   - environment: The process environment.
+    /// - Returns: The store.
+    public static func live(dataDirectory: URL, environment: [String: String]) -> PgpKeyStore {
+        DataDirectory.override(in: environment) == nil ? keychain() : files(dataDirectory: dataDirectory)
+    }
+
+    /// A store in the system Keychain, which also reads the user's S/MIME certificates.
+    ///
+    /// - Returns: The store.
+    public static func keychain() -> PgpKeyStore {
+        PgpKeyStore(
+            readsKeychainCertificates: true,
+            reader: { email in
+                SystemKeychain.genericPassword(service: keychainService, account: email)
+                    .flatMap { Data(base64Encoded: $0) }
+            },
+            writer: { email, key in
+                try SystemKeychain.setGenericPassword(
+                    service: keychainService, account: email, password: key.base64EncodedString())
+            },
+            remover: { email in
+                try SystemKeychain.deleteGenericPassword(service: keychainService, account: email)
+            })
+    }
+
+    /// A store of files in a data directory's `dev-secrets`; the Keychain is never touched.
+    ///
+    /// - Parameter dataDirectory: The data directory.
+    /// - Returns: The store.
+    public static func files(dataDirectory: URL) -> PgpKeyStore {
+        let folder: URL = dataDirectory.appendingPathComponent(SecretStore.devSecretsDirectory, isDirectory: true)
+        return PgpKeyStore(
+            readsKeychainCertificates: false,
+            reader: { email in
+                file(for: email, in: folder).flatMap { try? Data(contentsOf: $0) }
+            },
+            writer: { email, key in
+                guard let file = file(for: email, in: folder) else {
+                    throw CocoaError(.fileWriteInvalidFileName)
+                }
+                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                try key.write(to: file, options: [.atomic])
+                try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
+            },
+            remover: { email in
+                guard let file = file(for: email, in: folder), FileManager.default.fileExists(atPath: file.path) else {
+                    return
+                }
+                try FileManager.default.removeItem(at: file)
+            })
+    }
+
+    /// A store that keeps nothing and reads no certificates (tests, previews).
+    ///
+    /// - Returns: The store.
+    public static func none() -> PgpKeyStore {
+        PgpKeyStore(readsKeychainCertificates: false, reader: { _ in nil }, writer: { _, _ in }, remover: { _ in })
+    }
+
+    /// The key file of an address.
+    ///
+    /// - Parameters:
+    ///   - email: The address; one with a path separator or a leading dot is refused.
+    ///   - folder: The `dev-secrets` folder.
+    /// - Returns: The file, or `nil` for a refused address.
+    private static func file(for email: String, in folder: URL) -> URL? {
+        guard !email.isEmpty, !email.contains("/"), !email.hasPrefix(".") else {
+            return nil
+        }
+        return folder.appendingPathComponent("\(email).\(fileExtension)", isDirectory: false)
+    }
+}

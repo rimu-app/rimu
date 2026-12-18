@@ -73,7 +73,8 @@ public final class AppLauncher {
                 environment: .live(),
                 activityStorage: activityStorage,
                 storageStatsMemory: FileStorageStatsMemory(directory: directory.url),
-                themesFolder: ThemeLibrary.folder(in: directory)
+                themesFolder: ThemeLibrary.folder(in: directory),
+                pgpKeys: PgpKeyStore.live(dataDirectory: directory.url, environment: ProcessInfo.processInfo.environment)
             )
             // Increase Contrast, read before the first window draws and followed live.
             DisplayContrast.shared.followSystem()

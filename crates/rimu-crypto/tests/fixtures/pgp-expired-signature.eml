@@ -1,0 +1,29 @@
+From: Old Anna <old@petrova.example>
+To: reader@rimu.example
+Subject: Signed with PGP
+Date: Thu, 17 Dec 2026 10:00:00 +0000
+Message-ID: <pgp-expired-signature.eml@petrova.example>
+MIME-Version: 1.0
+Content-Type: multipart/signed; micalg=pgp-sha512;
+ protocol="application/pgp-signature"; boundary="sig-b"
+
+--sig-b
+Content-Type: text/plain; charset=utf-8
+
+The invoice is attached to the next mail.
+Anna
+
+--sig-b
+Content-Type: application/pgp-signature; name="signature.asc"
+Content-Disposition: attachment; filename="signature.asc"
+
+-----BEGIN PGP SIGNATURE-----
+
+iKwEABYKAFQWIQTUiUajswk/56FN5FceHt1K+D7QwgUCXlr7AAWDAAFRgBsUgAAA
+AAAEAA5tYW51MiwyLjUrMS4xMiwwLDMUHG9sZEBwZXRyb3ZhLmV4YW1wbGUACgkQ
+Hh7dSvg+0MLbsQD/Scr3D5ifDJY99MKtAu7zF/OpxnStDOZ5gXxMNx9E2f8A/i4M
+vJ5L99hUTmgHrzg9OUxbPhaVpcHagrq+h7x4IvMN
+=i90F
+-----END PGP SIGNATURE-----
+
+--sig-b--

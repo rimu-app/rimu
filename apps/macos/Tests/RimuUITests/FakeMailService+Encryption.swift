@@ -1,0 +1,247 @@
+import Foundation
+import RimuCore
+import RimuUI
+
+/// The user's keys in the in-memory `MailService`: a "key file" is the
+/// text `key:<id>` (unlocked) or `locked:<passphrase>:<id>`; anything else
+/// is not a key. Calls are kept here and not in the fake's call log.
+final class FakeEncryptionStore: @unchecked Sendable {
+    /// Guards all mutable state.
+    private let lock: NSLock = NSLock()
+    /// The secret keys the core holds, by address.
+    private var secrets: [String: Data] = [:]
+    /// The certificates "in the Keychain", by address.
+    private var certificates: [String: OwnSmimeCertificate] = [:]
+    /// The search choice.
+    private var searches: Bool = false
+    /// How many times lists were brought in line.
+    private var relists: Int = 0
+    /// How many times the Keychain's certificates were read.
+    private var keychainReads: Int = 0
+    /// How many messages a relist reports as changed.
+    private var relistChanges: UInt64 = 0
+    /// The error `setSearchEncryptedMail` throws, if set.
+    private var failure: RimuError?
+
+    /// The secret key the core holds for an address.
+    ///
+    /// - Parameter email: The address.
+    /// - Returns: The key, or `nil`.
+    func secret(for email: String) -> Data? {
+        lock.withLock { secrets[email] }
+    }
+
+    /// How many times lists were brought in line.
+    var relistCount: Int { lock.withLock { relists } }
+    /// How many times the Keychain's certificates were read.
+    var keychainReadCount: Int { lock.withLock { keychainReads } }
+
+    /// Put a certificate "in the Keychain".
+    ///
+    /// - Parameters:
+    ///   - certificate: The certificate.
+    ///   - email: Its address.
+    func addCertificate(_ certificate: OwnSmimeCertificate, for email: String) {
+        lock.withLock { certificates[email] = certificate }
+    }
+
+    /// Make storing the search choice fail, or stop failing.
+    ///
+    /// - Parameter error: The error to throw; `nil` to succeed again.
+    func fail(with error: RimuError?) {
+        lock.withLock { failure = error }
+    }
+
+    /// What a key's bytes describe.
+    ///
+    /// - Parameters:
+    ///   - secret: The key as the fake hands it out (`key:<id>:<email>`).
+    /// - Returns: The key's description, or `nil` for other bytes.
+    static func info(_ secret: Data) -> PgpKeyInfo? {
+        let parts: [Substring] = String(decoding: secret, as: UTF8.self).split(separator: ":", omittingEmptySubsequences: false)
+        guard parts.count == 3, parts[0] == "key" else {
+            return nil
+        }
+        return PgpKeyInfo(
+            keyId: String(parts[1]), fingerprint: String(parts[1]) + String(parts[1]), emails: [String(parts[2])],
+            publicArmored: "PUBLIC \(parts[1])")
+    }
+
+    /// See `EncryptionService.generatePgpKey(name:email:)`.
+    ///
+    /// - Parameters:
+    ///   - name: The owner's name.
+    ///   - email: The address.
+    /// - Returns: A key with the id `0123456789ABCDEF`.
+    func generate(name: String, email: String) -> NewPgpKey? {
+        let secret: Data = Data("key:0123456789ABCDEF:\(email)".utf8)
+        return Self.info(secret).map { NewPgpKey(secret: secret, info: $0) }
+    }
+
+    /// See `EncryptionService.importPgpKey(bytes:passphrase:)`.
+    ///
+    /// - Parameters:
+    ///   - bytes: `key:<id>` or `locked:<passphrase>:<id>`.
+    ///   - passphrase: The passphrase.
+    /// - Returns: The outcome.
+    func importKey(bytes: Data, passphrase: String?) -> PgpImport {
+        let parts: [Substring] = String(decoding: bytes, as: UTF8.self).split(separator: ":", omittingEmptySubsequences: false)
+        let id: String
+        if parts.count == 2, parts[0] == "key" {
+            id = String(parts[1])
+        } else if parts.count == 3, parts[0] == "locked" {
+            guard let passphrase else {
+                return .needsPassphrase
+            }
+            guard passphrase == parts[1] else {
+                return .wrongPassphrase
+            }
+            id = String(parts[2])
+        } else {
+            return .notAKey
+        }
+        let secret: Data = Data("key:\(id):imported@example.com".utf8)
+        guard let info = Self.info(secret) else {
+            return .notAKey
+        }
+        return .imported(key: NewPgpKey(secret: secret, info: info))
+    }
+
+    /// See `EncryptionService.setPgpSecretKey(email:secret:)`.
+    ///
+    /// - Parameters:
+    ///   - email: The address.
+    ///   - secret: The key, or `nil`.
+    /// - Returns: Whether anything changed.
+    func setSecret(email: String, secret: Data?) -> Bool {
+        lock.withLock {
+            let changed: Bool = secrets[email] != secret
+            secrets[email] = secret
+            return changed
+        }
+    }
+
+    /// See `EncryptionService.smimeCertificate(email:)`.
+    ///
+    /// - Parameter email: The address.
+    /// - Returns: The certificate, or `nil`.
+    func certificate(for email: String) -> OwnSmimeCertificate? {
+        lock.withLock { certificates[email] }
+    }
+
+    /// See `EncryptionService.loadKeychainIdentities()`.
+    ///
+    /// - Returns: How many certificates there are.
+    func readKeychain() -> UInt32 {
+        lock.withLock {
+            keychainReads += 1
+            return UInt32(certificates.count)
+        }
+    }
+
+    /// See `EncryptionService.searchEncryptedMail()`.
+    ///
+    /// - Returns: The choice.
+    func searchChoice() -> Bool {
+        lock.withLock { searches }
+    }
+
+    /// See `EncryptionService.setSearchEncryptedMail(on:)`.
+    ///
+    /// - Parameter on: The choice.
+    /// - Returns: Zero.
+    func setSearchChoice(_ on: Bool) throws -> UInt64 {
+        try lock.withLock {
+            if let failure { throw failure }
+            searches = on
+            return 0
+        }
+    }
+
+    /// See `EncryptionService.relistEncryptedMail()`.
+    ///
+    /// - Returns: Zero.
+    func relist() -> UInt64 {
+        lock.withLock {
+            relists += 1
+            return relistChanges
+        }
+    }
+}
+
+extension FakeMailService {
+    /// See `EncryptionService.generatePgpKey(name:email:)`.
+    ///
+    /// - Parameters:
+    ///   - name: The owner's name.
+    ///   - email: The address.
+    /// - Returns: The key.
+    func generatePgpKey(name: String, email: String) -> NewPgpKey? {
+        encryptionStore.generate(name: name, email: email)
+    }
+
+    /// See `EncryptionService.importPgpKey(bytes:passphrase:)`.
+    ///
+    /// - Parameters:
+    ///   - bytes: The key file.
+    ///   - passphrase: The passphrase.
+    /// - Returns: The outcome.
+    func importPgpKey(bytes: Data, passphrase: String?) -> PgpImport {
+        encryptionStore.importKey(bytes: bytes, passphrase: passphrase)
+    }
+
+    /// See `EncryptionService.setPgpSecretKey(email:secret:)`.
+    ///
+    /// - Parameters:
+    ///   - email: The address.
+    ///   - secret: The key, or `nil`.
+    /// - Returns: Whether anything changed.
+    func setPgpSecretKey(email: String, secret: Data?) -> Bool {
+        encryptionStore.setSecret(email: email, secret: secret)
+    }
+
+    /// See `EncryptionService.pgpKeyInfo(email:)`.
+    ///
+    /// - Parameter email: The address.
+    /// - Returns: The key's description, or `nil`.
+    func pgpKeyInfo(email: String) -> PgpKeyInfo? {
+        encryptionStore.secret(for: email).flatMap(FakeEncryptionStore.info)
+    }
+
+    /// See `EncryptionService.loadKeychainIdentities()`.
+    ///
+    /// - Returns: How many certificates there are.
+    func loadKeychainIdentities() -> UInt32 {
+        encryptionStore.readKeychain()
+    }
+
+    /// See `EncryptionService.smimeCertificate(email:)`.
+    ///
+    /// - Parameter email: The address.
+    /// - Returns: The certificate, or `nil`.
+    func smimeCertificate(email: String) -> OwnSmimeCertificate? {
+        encryptionStore.certificate(for: email)
+    }
+
+    /// See `EncryptionService.searchEncryptedMail()`.
+    ///
+    /// - Returns: The choice.
+    func searchEncryptedMail() -> Bool {
+        encryptionStore.searchChoice()
+    }
+
+    /// See `EncryptionService.setSearchEncryptedMail(on:)`.
+    ///
+    /// - Parameter on: The choice.
+    /// - Returns: Zero.
+    func setSearchEncryptedMail(on: Bool) throws -> UInt64 {
+        try encryptionStore.setSearchChoice(on)
+    }
+
+    /// See `EncryptionService.relistEncryptedMail()`.
+    ///
+    /// - Returns: Zero.
+    func relistEncryptedMail() throws -> UInt64 {
+        encryptionStore.relist()
+    }
+}

@@ -9,6 +9,7 @@ mod auth_results;
 mod calendar;
 mod compose;
 mod display;
+mod encrypted;
 mod header_fields;
 mod header_list;
 mod ids;
@@ -25,6 +26,7 @@ pub use compose::{
     OutgoingMessage,
 };
 pub use display::{attachment_data, display_body, inline_part, AttachmentData, DisplayBody, InlinePart};
+pub use encrypted::{encrypted_message, is_encrypted, EncryptedMessage};
 pub use header_list::{header_list, HeaderField};
 pub use ids::{normalize_message_id, synthetic_message_id};
 pub use list_unsubscribe::{
@@ -37,5 +39,6 @@ pub use parse::{
 };
 pub use redate::redate;
 pub use signed::{
-    autocrypt_headers, is_opaque_signed, signed_message, with_body_entity, SignatureKind, SignedMessage,
+    autocrypt_headers, is_opaque_signed, signed_message, with_body_entity, with_decrypted_entity, SignatureKind,
+    SignedMessage,
 };
