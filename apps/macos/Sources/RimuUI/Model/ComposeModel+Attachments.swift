@@ -43,6 +43,8 @@ public struct IncomingFile: Sendable {
 ///
 /// Size guard: above 20 MB in total the bar warns (many servers refuse more);
 /// a file that would take the total above 25 MB is refused with a message.
+/// The total is of what is sent: an image set to "Reduce file size" counts
+/// with its smaller copy once that is measured (`attachmentSendBytes`).
 /// An inline image is a file with a content id; its text reference is
 /// `![name](cid:<id>)`. Removing the image removes its references; deleting
 /// the reference text leaves the file as a normal attachment, but undoing
@@ -65,7 +67,7 @@ extension ComposeModel {
         guard admit(files) else {
             return false
         }
-        draft.attachments += files.map { ComposeAttachment(filename: $0.filename, mime: $0.mime, data: $0.data) }
+        draft.attachments += files.map { newAttachment($0, inlineCid: nil) }
         return true
     }
 
@@ -91,7 +93,7 @@ extension ComposeModel {
             return nil
         }
         let cid: String = InlineImages.newContentID()
-        draft.attachments.append(ComposeAttachment(filename: image.filename, mime: image.mime, data: image.data, inlineCid: cid))
+        draft.attachments.append(newAttachment(image, inlineCid: cid))
         // A new image starts at Best fit, so a large one does not fill the reader's window.
         return InlineImages.reference(name: (image.filename as NSString).deletingPathExtension, cid: cid)
             + InlineImages.widthSuffix(InlineImageSize.fit.width)
@@ -235,7 +237,7 @@ extension ComposeModel {
     /// - Parameter files: The files to add.
     /// - Returns: `true` when they may be added.
     private func admit(_ files: [IncomingFile]) -> Bool {
-        let total: Int = draft.attachmentBytes + files.reduce(0) { $0 + $1.data.count }
+        let total: Int = attachmentSendBytes + files.reduce(0) { $0 + $1.data.count }
         guard total <= Self.maxBytes else {
             attachmentNotice = "Too large: attachments would total \(AttachmentFormatting.size(UInt64(total))); the limit is 25 MB."
             return false
@@ -244,10 +246,13 @@ extension ComposeModel {
         return true
     }
 
-    /// Update the notice after a removal.
-    private func refreshSizeNotice() {
-        attachmentNotice = Self.sizeWarning(total: draft.attachmentBytes)
+    /// Update the notice after a removal or a change of what is sent.
+    func refreshSizeNotice() {
+        attachmentNotice = Self.sizeWarning(total: attachmentSendBytes)
     }
+
+    /// What the size warning starts with.
+    static let sizeWarningStart: String = "Large message: "
 
     /// The warning for a total size, if above 20 MB.
     ///
@@ -255,7 +260,7 @@ extension ComposeModel {
     /// - Returns: The warning or `nil`.
     static func sizeWarning(total: Int) -> String? {
         total > warnBytes
-            ? "Large message: \(AttachmentFormatting.size(UInt64(total))). Some servers refuse more than 20 MB."
+            ? "\(sizeWarningStart)\(AttachmentFormatting.size(UInt64(total))). Some servers refuse more than 20 MB."
             : nil
     }
 }

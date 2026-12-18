@@ -14,7 +14,9 @@ struct ImageTokenContent: Hashable {
 /// An inline image in the message text (Figma "Inline image token"): on
 /// bg/inset with radius 6, padding 6/10/6/6, 10 apart: a 60 by 28 picture
 /// of the image, the reference in Mono and a Caption line about the file,
-/// both text/tertiary, and the image size pop-up button; 47 high.
+/// both text/tertiary, and the image size pop-up button; 47 high. The
+/// line about the file gives the size that is sent: the reduced copy's
+/// for an image set to "Reduce file size" (Figma section 47).
 struct InlineImageTokenChip: View {
     /// The chip's height.
     static var height: CGFloat { Metrics.scaled(47) }
@@ -29,6 +31,8 @@ struct InlineImageTokenChip: View {
     let current: InlineImageWidth?
     /// Called with the width chosen in the menu (`nil` for Original).
     let onChoose: @MainActor (InlineImageWidth?) -> Void
+    /// Called when "Reduce file size" is chosen in the menu.
+    let onToggleReduction: @MainActor () -> Void
 
     /// The chip.
     var body: some View {
@@ -48,7 +52,9 @@ struct InlineImageTokenChip: View {
             }
             .foregroundStyle(Palette.textTertiary)
             .frame(maxWidth: .infinity, alignment: .leading)
-            ImageSizePopUp(opener: opener, current: current, original: token.pixelWidth, onChoose: onChoose)
+            ImageSizePopUp(
+                opener: opener, current: current, original: token.pixelWidth, reduction: token.reduction, onChoose: onChoose,
+                onToggleReduction: onToggleReduction)
         }
         .padding(EdgeInsets(top: 6, leading: 6, bottom: 6, trailing: 10))
         .frame(height: Self.height)

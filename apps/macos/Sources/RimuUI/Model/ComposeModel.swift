@@ -136,6 +136,20 @@ public final class ComposeModel: Identifiable {
     /// attachment id (`nil` for bytes that are not an image), so each file
     /// is read once.
     @ObservationIgnored var inlineImageTokens: [UUID: InlineImageToken?] = [:]
+    /// What reducing each image came to, by image and limit, once measured
+    /// (see `ComposeModel+ImageReduction`).
+    public internal(set) var imageReductions: [ImageReductionKey: ImageReductionOutcome] = [:]
+    /// Counts the changes to what "Reduce file size" shows (a choice made,
+    /// a copy measured); the editor brings its image chips in line when it moves.
+    public internal(set) var imageReductionRevision: Int = 0
+    /// The reductions being measured off the main thread.
+    @ObservationIgnored var imageReductionTasks: [ImageReductionKey: Task<ImageReductionOutcome, Never>] = [:]
+    /// Whether "Reduce file size" is offered for each attachment, once looked at.
+    @ObservationIgnored var imageReductionOffers: [UUID: Bool] = [:]
+    /// Whether a new image starts with "Reduce file size" on (the app's
+    /// preference, Settings › General › "Reduce file size of new images";
+    /// off unless wired).
+    @ObservationIgnored var reducesNewImages: @MainActor () -> Bool = { false }
     /// The formatting action the editor should apply to its selection (from
     /// the toolbar); each request has a new id.
     public private(set) var formatRequest: MarkdownFormatRequest?
@@ -742,6 +756,8 @@ public final class ComposeModel: Identifiable {
         autosaveTask?.cancel()
         await saveChain?.value
         var record: DraftInfo = draft.info()
+        // Images set to "Reduce file size" go out as their smaller copies.
+        record.attachments = await sendingFiles()
         // A quick-reply forward names its message here even when its draft was not started as one.
         record.forwardOf = forwardOf ?? record.forwardOf
         let info: DraftInfo = record

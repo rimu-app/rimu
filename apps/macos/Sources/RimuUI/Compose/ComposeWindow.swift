@@ -190,7 +190,9 @@ struct ComposeWindow: View {
                     stylesMarkdown: true,
                     formatRequest: model.formatRequest,
                     imageSizeRequest: model.imageSizeRequest,
-                    inlineImage: { model.inlineImageToken(cid: $0) },
+                    inlineImage: { model.inlineImageChip(cid: $0) },
+                    onToggleImageReduction: { model.toggleReducesFileSize(cid: $0) },
+                    imageChipRevision: model.imageReductionRevision,
                     onPasteImage: { model.addInlineImage($0) },
                     onInlineImagesUndo: { cids, present in model.setInlineImages(cids: cids, present: present) },
                     onDropFiles: { inline, attach in
@@ -482,7 +484,9 @@ struct ZenComposeView: View {
                     stylesMarkdown: true,
                     formatRequest: model.formatRequest,
                     imageSizeRequest: model.imageSizeRequest,
-                    inlineImage: { model.inlineImageToken(cid: $0) },
+                    inlineImage: { model.inlineImageChip(cid: $0) },
+                    onToggleImageReduction: { model.toggleReducesFileSize(cid: $0) },
+                    imageChipRevision: model.imageReductionRevision,
                     onPasteImage: { model.addInlineImage($0) },
                     onInlineImagesUndo: { cids, present in model.setInlineImages(cids: cids, present: present) },
                     onDropFiles: { inline, attach in

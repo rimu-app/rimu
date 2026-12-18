@@ -72,8 +72,10 @@ enum ImageSizeSnapshotSample {
         }
         compose.setMarkdown(markdown(reference: InlineImages.settingWidth(width, of: cid, in: reference)))
         _ = compose.handle(.togglePreview)
-        // The window, its editor and the chips are laid out first.
+        // The window, its editor and the chips are laid out first, and the
+        // reduced copy is measured (the menu shows its size).
         try? await Task.sleep(for: .seconds(1))
+        await compose.imageReductionsSettled()
         let root: NSView? = NSApp.windows.first { window in
             window.isVisible && first(MarkdownEditor.MarkdownTextView.self, in: window.contentView) != nil
         }?.contentView
@@ -84,9 +86,15 @@ enum ImageSizeSnapshotSample {
             if let anchor = first(MenuAnchorView.self, in: root, where: { $0.opener?.hasPrefix("chip-") == true }),
                 let opener = anchor.opener, let original = compose.inlineImagePixelWidth(cid: cid)
             {
-                ImageSizeMenu.toggle(opener: opener, anchor: anchor, current: width, original: original) { chosen in
-                    compose.requestInlineImageWidth(chosen, cid: cid)
-                }
+                ImageSizeMenu.toggle(
+                    opener: opener, anchor: anchor, current: width, original: original,
+                    reduction: compose.draft.attachments.last.flatMap(compose.imageReductionChoice(for:)),
+                    onChoose: { chosen in
+                        compose.requestInlineImageWidth(chosen, cid: cid)
+                    },
+                    onToggleReduction: {
+                        compose.toggleReducesFileSize(cid: cid)
+                    })
             }
         case .textMenu:
             if let textView = first(MarkdownEditor.MarkdownTextView.self, in: root),
@@ -94,10 +102,14 @@ enum ImageSizeSnapshotSample {
                 let anchor = first(MenuAnchorView.self, in: chip)
             {
                 ImageSizeMenu.toggle(
-                    opener: chip.opener, anchor: anchor, current: reference.width, original: reference.token.pixelWidth
-                ) { [weak textView] chosen in
-                    textView?.setImageWidth(chosen, cid: cid)
-                }
+                    opener: chip.opener, anchor: anchor, current: reference.width, original: reference.token.pixelWidth,
+                    reduction: reference.token.reduction,
+                    onChoose: { [weak textView] chosen in
+                        textView?.setImageWidth(chosen, cid: cid)
+                    },
+                    onToggleReduction: {
+                        compose.toggleReducesFileSize(cid: cid)
+                    })
             }
         }
     }
@@ -142,7 +154,7 @@ enum ImageSizeSnapshotSample {
     ///   - view: The root.
     ///   - matches: The test; every view of the type passes unless given.
     /// - Returns: The view, or `nil` when there is none.
-    private static func first<T: NSView>(_ type: T.Type, in view: NSView?, where matches: (T) -> Bool = { _ in true }) -> T? {
+    static func first<T: NSView>(_ type: T.Type, in view: NSView?, where matches: (T) -> Bool = { _ in true }) -> T? {
         guard let view else {
             return nil
         }

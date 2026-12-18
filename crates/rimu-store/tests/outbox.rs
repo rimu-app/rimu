@@ -163,6 +163,7 @@ fn draft_content(account: AccountId) -> DraftContent {
             filename: "a.txt".into(),
             mime: "text/plain".into(),
             inline_cid: None,
+            reduce_file_size: false,
             data: b"attached bytes".to_vec(),
         }],
         adds_signature: None,

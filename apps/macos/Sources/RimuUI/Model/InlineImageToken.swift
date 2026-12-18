@@ -14,6 +14,9 @@ public struct InlineImageToken: Equatable {
     public let detail: String
     /// A small picture of the image, when one could be made.
     public let thumbnail: NSImage?
+    /// The image's "Reduce file size" choice, for the size menu; `nil`
+    /// when the option is not offered for it.
+    public var reduction: ImageReductionChoice? = nil
 
     /// What the line under the reference starts with for a pasted image, in
     /// place of the file's type.
@@ -31,15 +34,39 @@ public struct InlineImageToken: Equatable {
         guard let pixelWidth = InlineImagePixels.width(of: attachment.data) else {
             return nil
         }
+        return InlineImageToken(
+            pixelWidth: pixelWidth, filename: attachment.filename, detail: detail(of: attachment, reduction: nil),
+            thumbnail: thumbnail(of: attachment.data))
+    }
+
+    /// The line under the reference: the file's type (or "Pasted image"),
+    /// the size that is sent, "sent inline".
+    ///
+    /// - Parameters:
+    ///   - attachment: The image.
+    ///   - reduction: Its "Reduce file size" choice, if the option is offered.
+    /// - Returns: The line, "PNG · 186 KB · sent inline".
+    static func detail(of attachment: ComposeAttachment, reduction: ImageReductionChoice?) -> String {
+        let sent: ImageReductionText.SentFile = ImageReductionText.sentFile(of: attachment, reduction: reduction)
         // A pasted image is known by the name pasting gives it, which a saved draft keeps.
         let meta: String =
             attachment.filename == InlineImages.pastedFilename
-            ? "\(pasted) · \(AttachmentFormatting.size(UInt64(attachment.data.count)))"
-            : AttachmentFormatting.meta(
-                mime: attachment.mime, filename: attachment.filename, size: UInt64(attachment.data.count))
-        return InlineImageToken(
-            pixelWidth: pixelWidth, filename: attachment.filename, detail: "\(meta) · \(sentInline)",
-            thumbnail: thumbnail(of: attachment.data))
+            ? "\(pasted) · \(AttachmentFormatting.size(UInt64(sent.bytes)))"
+            : AttachmentFormatting.meta(mime: sent.mime, filename: sent.filename, size: UInt64(sent.bytes))
+        return "\(meta) · \(sentInline)"
+    }
+
+    /// The same image with its "Reduce file size" choice: the line about
+    /// the file gives the size that is sent.
+    ///
+    /// - Parameters:
+    ///   - reduction: The choice, or `nil` when the option is not offered.
+    ///   - attachment: The image.
+    /// - Returns: The description to show.
+    public func reducing(_ reduction: ImageReductionChoice?, of attachment: ComposeAttachment) -> InlineImageToken {
+        InlineImageToken(
+            pixelWidth: pixelWidth, filename: filename, detail: Self.detail(of: attachment, reduction: reduction),
+            thumbnail: thumbnail, reduction: reduction)
     }
 
     /// A small picture of an image, turned the way the image is shown.

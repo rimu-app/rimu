@@ -129,6 +129,11 @@ import WebKit
 /// compose window with the Figma "Inline image size" sample: an inline image
 /// with its size pop-ups, set to Small or Best fit, or with the image size menu open
 /// from the attachment chip or from the text (see `ImageSizeSnapshotSample`).
+/// `RIMU_SNAPSHOT_COMPOSE_REDUCE=menu` (or `ticked`, `attached`,
+/// `attached-reduced`) opens a compose window with the Figma "Reduce image
+/// file size" sample: the image size menu with "Reduce file size" off or
+/// ticked, or an attached photo with its file size menu, at Original or
+/// Reduced (see `ImageReductionSnapshotSample`).
 /// `RIMU_SNAPSHOT_LABELS=collapsed` (or `open`, `parent-collapsed`) shows the
 /// Figma "Account folders" sample labels (Clients, Clients/Acme, Invoices,
 /// Receipts) under the second account (else the first), in memory only, with
@@ -359,6 +364,12 @@ public enum DevSnapshot {
                 let state = ImageSizeSnapshotSample.State(rawValue: name)
             {
                 await ImageSizeSnapshotSample.openCompose(state, in: model)
+                try? await Task.sleep(for: .seconds(2))
+            }
+            if let model, let name = environment["RIMU_SNAPSHOT_COMPOSE_REDUCE"],
+                let state = ImageReductionSnapshotSample.State(rawValue: name)
+            {
+                await ImageReductionSnapshotSample.openCompose(state, in: model)
                 try? await Task.sleep(for: .seconds(2))
             }
             if let model, let templates = environment["RIMU_SNAPSHOT_COMPOSE_TEMPLATES"] {

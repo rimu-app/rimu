@@ -92,6 +92,7 @@ impl Core {
                 filename: file.filename,
                 mime: file.mime,
                 inline_cid: None,
+                reduce_file_size: false,
                 data: file.data,
             })
             .collect();

@@ -48,6 +48,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0040_signing_keys.sql"),
     include_str!("../migrations/0041_pgp_key_addresses.sql"),
     include_str!("../migrations/0042_encrypted_mail.sql"),
+    include_str!("../migrations/0043_draft_attachment_reduce_file_size.sql"),
 ];
 
 /// Bring the database up to the newest schema version.
@@ -631,5 +632,34 @@ mod tests {
         let store = crate::Store::open(dir.path()).unwrap();
         let draft = store.draft(crate::DraftId(1)).unwrap();
         assert_eq!((draft.subject.as_str(), draft.adds_signature), ("Old", None));
+    }
+
+    /// A version-42 store with a draft that has an attachment upgrades to the
+    /// "reduce file size" column: the attachment keeps its row and is sent as it is.
+    #[test]
+    fn attachments_saved_before_reduce_file_size_are_not_reduced() {
+        let dir = tempfile::tempdir().unwrap();
+        {
+            let mut conn = Connection::open(dir.path().join("rimu.db")).unwrap();
+            for script in &MIGRATIONS[..42] {
+                conn.execute_batch(script).unwrap();
+            }
+            conn.pragma_update(None, "user_version", 42).unwrap();
+            conn.execute_batch(
+                "INSERT INTO account (id, email, display_name) VALUES (1, 'me@example.com', 'Me');
+                 INSERT INTO draft (id, account_id, subject, updated_at) VALUES (1, 1, 'Old', 0);
+                 INSERT INTO draft_attachment (draft_id, ord, filename, mime, content_hash)
+                     VALUES (1, 0, 'a.png', 'image/png', zeroblob(32));",
+            )
+            .unwrap();
+            assert_eq!(migrate(&mut conn).unwrap(), MIGRATIONS.len() as u32);
+        }
+        let conn = Connection::open(dir.path().join("rimu.db")).unwrap();
+        let (filename, reduce): (String, bool) = conn
+            .query_row("SELECT filename, reduce_file_size FROM draft_attachment WHERE draft_id = 1", [], |row| {
+                Ok((row.get(0)?, row.get(1)?))
+            })
+            .unwrap();
+        assert_eq!((filename.as_str(), reduce), ("a.png", false));
     }
 }

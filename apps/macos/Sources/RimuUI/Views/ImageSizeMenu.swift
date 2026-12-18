@@ -4,25 +4,43 @@ import SwiftUI
 /// The image size menu of an inline image (Figma "Image size menu"
 /// 590:76377): Small, Medium, Large, Best fit and Original, each but Best
 /// fit with its width at the right, a check on the current size, which is also the line
-/// highlighted when the menu opens; 200 wide. A width typed by hand that is
-/// none of the menu's checks nothing.
+/// highlighted when the menu opens; 224 wide. A width typed by hand that is
+/// none of the menu's checks nothing. Below the sizes, after a hairline,
+/// comes "Reduce file size" (Figma section 47, 619:82182) with the reduced
+/// copy's size at the right and a check while it is on; the line is left
+/// out for an image that cannot be reduced, has no size while the copy is
+/// being made, and cannot be chosen (and shows the file's own size) when
+/// reducing would save nothing.
 enum ImageSizeMenu {
     /// The menu's width.
-    static let width: CGFloat = 200
+    static let width: CGFloat = 224
     /// What VoiceOver names the menu and its pop-up button.
     static let name: String = "Image size"
+    /// The id of the "Reduce file size" line.
+    static let reduceID: String = "reduce-file-size"
 
     /// The menu's lines.
     ///
     /// - Parameters:
     ///   - current: The width written for the image, or `nil` for none (Original).
     ///   - original: The image's own width in pixels.
-    /// - Returns: One line per size.
-    static func rows(current: InlineImageWidth?, original: Int) -> [TextMenuRow] {
-        InlineImageSize.allCases.map { size in
+    ///   - reduction: The image's "Reduce file size" choice, or `nil`
+    ///     when the option is not offered for it.
+    /// - Returns: One line per size, then the hairline and "Reduce file
+    ///   size" when it is offered.
+    static func rows(current: InlineImageWidth?, original: Int, reduction: ImageReductionChoice?) -> [TextMenuRow] {
+        var rows: [TextMenuRow] = InlineImageSize.allCases.map { size in
             TextMenuRow.choice(
                 size.rawValue, size.title, trailing: size.caption(original: original), checked: size.width == current)
         }
+        if let reduction {
+            rows.append(.separator("reduce-divider", spansWidth: true))
+            rows.append(
+                .choice(
+                    reduceID, ImageReductionText.reduce, trailing: ImageReductionText.reducedSize(reduction),
+                    checked: reduction.isOn, isEnabled: reduction.canChoose))
+        }
+        return rows
     }
 
     /// Open the menu for a pop-up button, or close it when it is open.
@@ -32,16 +50,21 @@ enum ImageSizeMenu {
     ///   - anchor: The button's view.
     ///   - current: The width written for the image, or `nil` for none.
     ///   - original: The image's own width in pixels.
+    ///   - reduction: The image's "Reduce file size" choice, or `nil`
+    ///     when the option is not offered for it.
     ///   - onChoose: Called with the chosen width (`nil` for Original).
+    ///   - onToggleReduction: Called when "Reduce file size" is chosen.
     @MainActor
     static func toggle(
-        opener: String, anchor: NSView, current: InlineImageWidth?, original: Int,
-        onChoose: @escaping @MainActor (InlineImageWidth?) -> Void
+        opener: String, anchor: NSView, current: InlineImageWidth?, original: Int, reduction: ImageReductionChoice?,
+        onChoose: @escaping @MainActor (InlineImageWidth?) -> Void, onToggleReduction: @escaping @MainActor () -> Void
     ) {
         let menu: TextMenuPanel.Menu = TextMenuPanel.Menu(
-            opener: opener, rows: rows(current: current, original: original), width: width, name: name,
+            opener: opener, rows: rows(current: current, original: original, reduction: reduction), width: width, name: name,
             onChoose: { id in
-                if let size = InlineImageSize(rawValue: id) {
+                if id == reduceID {
+                    onToggleReduction()
+                } else if let size = InlineImageSize(rawValue: id) {
                     onChoose(size.width)
                 }
             })
@@ -60,10 +83,15 @@ struct ImageSizePopUp: View {
     let current: InlineImageWidth?
     /// The image's own width in pixels.
     let original: Int
+    /// The image's "Reduce file size" choice, or `nil` when the option is
+    /// not offered for it.
+    let reduction: ImageReductionChoice?
     /// The button's height.
     var height: CGFloat = Metrics.scaled(30)
     /// Called with the chosen width (`nil` for Original).
     let onChoose: @MainActor (InlineImageWidth?) -> Void
+    /// Called when "Reduce file size" is chosen.
+    let onToggleReduction: @MainActor () -> Void
 
     /// The view the menu is placed at.
     @State private var anchor: MenuAnchor = MenuAnchor()
@@ -77,7 +105,9 @@ struct ImageSizePopUp: View {
             guard let view = anchor.view else {
                 return
             }
-            ImageSizeMenu.toggle(opener: opener, anchor: view, current: current, original: original, onChoose: onChoose)
+            ImageSizeMenu.toggle(
+                opener: opener, anchor: view, current: current, original: original, reduction: reduction, onChoose: onChoose,
+                onToggleReduction: onToggleReduction)
         }
         .fixedSize()
         .background(MenuAnchorReader(anchor: anchor, opener: opener))

@@ -213,6 +213,10 @@ adds its name to the lists in `legacy.rs`, `db.rs`, `drafts.rs`,
   user types, with attachment bytes in the same content-addressed files. A
   forward also keeps its original apart from the Markdown (`quoted_html`,
   `quoted_text`, migration 0022; see "Forwarding").
+  An image's "Reduce file size" choice is stored per attachment
+  (`draft_attachment.reduce_file_size`, migration 0043). The core only
+  remembers it: the draft keeps the original bytes, and the macOS app
+  makes the smaller copy (ImageIO) and hands that to `send` in its place.
   A draft is saved only once it differs from what its window or quick
   reply started with (`ComposeModel.isUntouched`; for a quick reply the
   start follows its mode and message, so switching those alone saves

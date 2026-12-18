@@ -32,6 +32,10 @@ final class TextMenuPanel {
         let width: CGFloat
         /// What VoiceOver names the menu.
         let name: String
+        /// Whether the card opens above its control where it fits there
+        /// (a control at the foot of a window, whose menu would cover the
+        /// bar under it); otherwise it opens under the control when it fits.
+        var opensAbove: Bool = false
         /// Called with the chosen line's id, after the menu closed.
         let onChoose: @MainActor (String) -> Void
     }
@@ -80,11 +84,15 @@ final class TextMenuPanel {
         let placement: PopoverPlacement = PopoverPlacement.place(
             anchor: anchorFrame, size: size, within: inside.isEmpty ? parent.frame : inside, gap: Self.gap,
             minimumHeight: size.height)
+        let bounds: CGRect = inside.isEmpty ? parent.frame : inside
+        let above: CGRect = CGRect(
+            x: placement.frame.minX, y: anchorFrame.maxY + Self.gap, width: placement.frame.width, height: placement.frame.height)
+        let frame: CGRect = menu.opensAbove && above.maxY <= bounds.maxY ? above : placement.frame
         self.menu = menu
         self.highlighted = highlighted
         self.parent = parent
         openerFrame = anchorFrame
-        cardFrame = placement.frame
+        cardFrame = frame
 
         let margin: NSEdgeInsets = RecipientSuggestionsPanelController.shadowMargin
         let panel: NSPanel = self.panel ?? Self.makePanel()
@@ -101,9 +109,9 @@ final class TextMenuPanel {
         panel.appearance = parent.effectiveAppearance
         panel.setFrame(
             CGRect(
-                x: placement.frame.minX - margin.left, y: placement.frame.minY - margin.bottom,
-                width: placement.frame.width + margin.left + margin.right,
-                height: placement.frame.height + margin.top + margin.bottom),
+                x: frame.minX - margin.left, y: frame.minY - margin.bottom,
+                width: frame.width + margin.left + margin.right,
+                height: frame.height + margin.top + margin.bottom),
             display: true)
         parent.addChildWindow(panel, ordered: .above)
         watch(parent)
@@ -143,7 +151,7 @@ final class TextMenuPanel {
     ///
     /// - Parameter id: The line.
     func choose(_ id: String) {
-        guard let menu, menu.rows.contains(where: { $0.id == id && $0.kind == .item }) else {
+        guard let menu, menu.rows.contains(where: { $0.id == id && $0.isChoosable }) else {
             return
         }
         close()
@@ -158,7 +166,7 @@ final class TextMenuPanel {
         guard let menu else {
             return false
         }
-        let items: [String] = menu.rows.filter { $0.kind == .item }.map(\.id)
+        let items: [String] = menu.rows.filter(\.isChoosable).map(\.id)
         switch key {
         case .up, .down:
             guard !items.isEmpty else {

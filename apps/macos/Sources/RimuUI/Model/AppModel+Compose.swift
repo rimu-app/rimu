@@ -146,6 +146,7 @@ extension AppModel {
             Task { await self?.refreshDrafts() }
         }
         model.undoSendSeconds = { [weak self] in self?.general.undoSendSeconds ?? GeneralSettings.defaultUndoSendSeconds }
+        model.reducesNewImages = { [weak self] in self?.general.reducesNewImages ?? false }
         model.onSent = { [weak self] model, outboxID in
             // A quick reply has no window: register it so an undone send finds it.
             self?.compose.track(model)

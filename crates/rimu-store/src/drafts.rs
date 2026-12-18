@@ -21,6 +21,9 @@ pub struct DraftAttachment {
     pub mime: String,
     /// Content id for an image shown inside the text; `None` for a regular attachment.
     pub inline_cid: Option<String>,
+    /// Whether the image is sent as a smaller copy ("Reduce file size"). The
+    /// draft keeps the original bytes; the store only remembers the choice.
+    pub reduce_file_size: bool,
     /// The file's bytes.
     pub data: Vec<u8>,
 }
@@ -311,11 +314,17 @@ impl Store {
                 return Ok(None);
             };
             let mut stmt = tx.prepare_cached(
-                "SELECT filename, mime, inline_cid, content_hash FROM draft_attachment WHERE draft_id = ?1 ORDER BY ord",
+                "SELECT filename, mime, inline_cid, reduce_file_size, content_hash FROM draft_attachment WHERE draft_id = ?1 ORDER BY ord",
             )?;
             let parts = stmt
                 .query_map([id.0], |row| {
-                    Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, Option<String>>(2)?, row.get::<_, Vec<u8>>(3)?))
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, Option<String>>(2)?,
+                        row.get::<_, bool>(3)?,
+                        row.get::<_, Vec<u8>>(4)?,
+                    ))
                 })?
                 .collect::<rusqlite::Result<Vec<_>>>()?;
             Ok(Some(DraftSnapshot { id, content, revision, parts }))
@@ -333,7 +342,7 @@ impl Store {
     /// draft is unchanged.
     fn draft_with_files(&self, snapshot: DraftSnapshot) -> Result<Option<(DraftContent, i64)>> {
         let DraftSnapshot { id, mut content, revision, parts } = snapshot;
-        for (filename, mime, inline_cid, hash) in parts {
+        for (filename, mime, inline_cid, reduce_file_size, hash) in parts {
             let data = match self.blobs.get(&ContentHash::from_slice(&hash)?) {
                 Ok(data) => data,
                 Err(e) if is_missing_file(&e) && self.draft_revision_now(id)? != Some(revision) => {
@@ -341,7 +350,7 @@ impl Store {
                 }
                 Err(e) => return Err(e),
             };
-            content.attachments.push(DraftAttachment { filename, mime, inline_cid, data });
+            content.attachments.push(DraftAttachment { filename, mime, inline_cid, reduce_file_size, data });
         }
         Ok(Some((content, revision)))
     }
@@ -417,10 +426,15 @@ struct DraftSnapshot {
     content: DraftContent,
     /// The revision this content is.
     revision: i64,
-    /// File name, MIME type, inline content id and stored content hash of
-    /// each attachment, in order.
-    parts: Vec<(String, String, Option<String>, Vec<u8>)>,
+    /// File name, MIME type, inline content id, "reduce file size" choice and
+    /// stored content hash of each attachment, in order.
+    parts: Vec<DraftPart>,
 }
+
+/// One attachment of a draft as read from the table, without its bytes: file
+/// name, MIME type, inline content id, "reduce file size" choice and stored
+/// content hash.
+type DraftPart = (String, String, Option<String>, bool, Vec<u8>);
 
 /// Whether an error is a stored file that does not exist.
 ///
@@ -602,8 +616,8 @@ pub(crate) fn write_draft(
         ],
     )?;
     let mut insert = tx.prepare_cached(
-        "INSERT INTO draft_attachment (draft_id, ord, filename, mime, inline_cid, content_hash)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        "INSERT INTO draft_attachment (draft_id, ord, filename, mime, inline_cid, reduce_file_size, content_hash)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
     )?;
     for (ord, (attachment, hash)) in content.attachments.iter().zip(hashes).enumerate() {
         insert.execute(params![
@@ -612,6 +626,7 @@ pub(crate) fn write_draft(
             attachment.filename,
             attachment.mime,
             attachment.inline_cid,
+            attachment.reduce_file_size,
             &hash.0[..]
         ])?;
     }
@@ -684,6 +699,7 @@ mod tests {
                 filename: "a.txt".into(),
                 mime: "text/plain".into(),
                 inline_cid: None,
+                reduce_file_size: false,
                 data: data.to_vec(),
             }],
             adds_signature: None,

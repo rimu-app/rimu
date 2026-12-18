@@ -799,6 +799,11 @@ pub struct DraftFile {
     pub data: Vec<u8>,
     /// Content id for an image shown inside the text; `None` for a regular attachment.
     pub inline_cid: Option<String>,
+    /// Whether the image is sent as a smaller copy ("Reduce file size");
+    /// the draft keeps the original bytes. The app makes the smaller copy
+    /// before it sends; the core only remembers the choice with the draft.
+    #[uniffi(default = false)]
+    pub reduce_file_size: bool,
 }
 
 /// A saved draft in the drafts list.

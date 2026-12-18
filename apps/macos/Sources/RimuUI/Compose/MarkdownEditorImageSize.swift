@@ -270,8 +270,10 @@ extension MarkdownEditor.MarkdownTextView {
         }
         let probe: NSHostingView<AnyView> = NSHostingView(
             rootView: AnyView(
-                InlineImageTokenChip(token: token, content: content, opener: "", current: nil, onChoose: { _ in })
-                    .fixedSize()))
+                InlineImageTokenChip(
+                    token: token, content: content, opener: "", current: nil, onChoose: { _ in }, onToggleReduction: {}
+                )
+                .fixedSize()))
         let width: CGFloat = probe.fittingSize.width.rounded(.up)
         imageTokenWidths[content] = width
         return width
@@ -318,10 +320,14 @@ extension MarkdownEditor.MarkdownTextView {
             view.opener = "text-\(ObjectIdentifier(self).hashValue)-\(index)"
             view.rootView = AnyView(
                 InlineImageTokenChip(
-                    token: reference.token, content: reference.content, opener: view.opener, current: reference.width
-                ) { [weak self] width in
-                    self?.setImageWidth(width, cid: cid)
-                }
+                    token: reference.token, content: reference.content, opener: view.opener, current: reference.width,
+                    onChoose: { [weak self] width in
+                        self?.setImageWidth(width, cid: cid)
+                    },
+                    onToggleReduction: { [weak self] in
+                        self?.onToggleImageReduction?(cid)
+                    }
+                )
                 .tint(Palette.accent))
         }
         // Where a chip came, went or changed, glyphs made before no longer

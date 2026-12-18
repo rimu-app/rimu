@@ -23,6 +23,12 @@ struct TextMenuRow: Identifiable, Equatable {
     /// Whether the line carries the menu's check; `nil` in a menu without
     /// a check (the line then has no room for one).
     var checked: Bool? = nil
+    /// Whether the line can be chosen; one that cannot is drawn in
+    /// text/tertiary, is not highlighted and is passed over by the arrow keys.
+    var isEnabled: Bool = true
+    /// Whether a separator's line runs the whole width of the lines
+    /// ("Image size menu" 619:82182); otherwise it is inset 8 at both ends.
+    var spansWidth: Bool = false
 
     /// A line that can be chosen.
     ///
@@ -42,17 +48,27 @@ struct TextMenuRow: Identifiable, Equatable {
     ///   - title: Its text.
     ///   - trailing: The grey text at its right, if any.
     ///   - checked: Whether it is the current choice.
+    ///   - isEnabled: Whether it can be chosen; it can unless given.
     /// - Returns: The line.
-    static func choice(_ id: String, _ title: String, trailing: String? = nil, checked: Bool) -> TextMenuRow {
-        TextMenuRow(id: id, kind: .item, title: title, trailing: trailing, checked: checked)
+    static func choice(
+        _ id: String, _ title: String, trailing: String? = nil, checked: Bool, isEnabled: Bool = true
+    ) -> TextMenuRow {
+        TextMenuRow(id: id, kind: .item, title: title, trailing: trailing, checked: checked, isEnabled: isEnabled)
     }
 
     /// A separator line.
     ///
-    /// - Parameter id: Its identity.
+    /// - Parameters:
+    ///   - id: Its identity.
+    ///   - spansWidth: Whether the line runs the whole width of the lines; inset 8 unless given.
     /// - Returns: The line.
-    static func separator(_ id: String) -> TextMenuRow {
-        TextMenuRow(id: id, kind: .separator, title: "", trailing: nil)
+    static func separator(_ id: String, spansWidth: Bool = false) -> TextMenuRow {
+        TextMenuRow(id: id, kind: .separator, title: "", trailing: nil, spansWidth: spansWidth)
+    }
+
+    /// Whether the line is one the menu can choose: an item that is enabled.
+    var isChoosable: Bool {
+        kind == .item && isEnabled
     }
 
     /// A grey line that cannot be chosen.
@@ -116,13 +132,22 @@ struct TextMenuCard: View {
             ForEach(rows) { row in
                 switch row.kind {
                 case .item:
-                    item(row)
+                    if row.isEnabled {
+                        item(row)
+                    } else {
+                        line(row, color: Palette.textTertiary)
+                            .menuItemAccessibility(
+                                title: row.title, trailing: row.trailing, selected: false, checked: row.checked ?? false,
+                                focusOnOpen: false
+                            )
+                            .disabled(true)
+                    }
                 case .separator:
                     Rectangle()
                         .fill(Palette.borderSubtle)
                         .frame(height: 1)
                         .padding(.vertical, 4)
-                        .padding(.horizontal, 8)
+                        .padding(.horizontal, row.spansWidth ? 0 : 8)
                         .accessibilityHidden(true)
                 case .note:
                     line(row, color: Palette.textTertiary)
@@ -160,7 +185,7 @@ struct TextMenuCard: View {
         }
         .menuItemAccessibility(
             title: row.title, trailing: row.trailing, selected: highlighted == row.id, checked: row.checked ?? false,
-            focusOnOpen: row.id == (highlighted ?? rows.first { $0.kind == .item }?.id))
+            focusOnOpen: row.id == (highlighted ?? rows.first { $0.isChoosable }?.id))
     }
 
     /// The text of a line, with its example.

@@ -6,7 +6,9 @@ import SwiftUI
 /// (`DefaultMailAppRow`), "New mail from:" (a pop-up of the accounts; only
 /// with two or more), "Undo send:" (a pop-up: Off, 5, 10, 20, 30 seconds),
 /// "Show quoted messages:" (a pop-up: None, 1 level, 2 levels, All),
-/// "Compose:" with the checkbox "Warn about missing attachments",
+/// "Compose:" with the checkbox "Warn about missing attachments" and under
+/// it "Reduce file size of new images" (Figma "Settings · General, reduce
+/// new images": a row without a label),
 /// "Search:" with the checkbox "Show mail in Spotlight" and under it
 /// "Search by meaning" (`SearchByMeaningRow`) and "Search encrypted mail" (`SearchEncryptedMailRow`), then "Updates:" with
 /// "Update automatically" and under it the version with "Check for
@@ -56,6 +58,14 @@ struct GeneralPane: View {
                         isOn: Binding(
                             get: { model.general.warnsAboutMissingAttachments },
                             set: { model.setWarnsAboutMissingAttachments($0) }
+                        ))
+                }
+                FormRow(title: "", controlHeight: CheckboxLook.lineHeight) {
+                    RimuCheckbox(
+                        "Reduce file size of new images",
+                        isOn: Binding(
+                            get: { model.general.reducesNewImages },
+                            set: { model.general.reducesNewImages = $0 }
                         ))
                 }
                 FormRow(title: "Search", controlHeight: CheckboxLook.lineHeight) {

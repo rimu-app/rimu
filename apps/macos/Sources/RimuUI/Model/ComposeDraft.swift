@@ -213,6 +213,10 @@ public struct ComposeAttachment: Equatable, Identifiable, Sendable {
     public var data: Data
     /// The content id when added as an inline image; `nil` for a plain attachment.
     public var inlineCid: String?
+    /// Whether the image is sent as a smaller copy ("Reduce file size");
+    /// `data` stays the original file. Means nothing for a file that
+    /// cannot be reduced (see `ImageReducer`).
+    public var reducesFileSize: Bool
 
     /// Create an attachment.
     ///
@@ -221,19 +225,23 @@ public struct ComposeAttachment: Equatable, Identifiable, Sendable {
     ///   - mime: The MIME type.
     ///   - data: The bytes.
     ///   - inlineCid: The content id for an inline image.
-    public init(filename: String, mime: String, data: Data, inlineCid: String? = nil) {
+    ///   - reducesFileSize: Whether it is sent as a smaller copy; off unless given.
+    public init(filename: String, mime: String, data: Data, inlineCid: String? = nil, reducesFileSize: Bool = false) {
         self.id = UUID()
         self.filename = filename
         self.mime = mime
         self.data = data
         self.inlineCid = inlineCid
+        self.reducesFileSize = reducesFileSize
     }
 
     /// An attachment from a loaded draft.
     ///
     /// - Parameter file: The core's file.
     public init(file: DraftFile) {
-        self.init(filename: file.filename, mime: file.mime, data: file.data, inlineCid: file.inlineCid)
+        self.init(
+            filename: file.filename, mime: file.mime, data: file.data, inlineCid: file.inlineCid,
+            reducesFileSize: file.reduceFileSize)
     }
 
     /// Whether the text shows this image (it has a content id that the
@@ -269,7 +277,8 @@ public struct ComposeAttachment: Equatable, Identifiable, Sendable {
     /// - Returns: The file for `DraftInfo.attachments`.
     public func file(referencedIn markdown: String, quotedHTML html: String? = nil) -> DraftFile {
         let inline: Bool = isShownInline(in: markdown) || isShown(inQuoted: html)
-        return DraftFile(filename: filename, mime: mime, data: data, inlineCid: inline ? inlineCid : nil)
+        return DraftFile(
+            filename: filename, mime: mime, data: data, inlineCid: inline ? inlineCid : nil, reduceFileSize: reducesFileSize)
     }
 }
 

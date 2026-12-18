@@ -32,8 +32,11 @@ struct ComposeAttachmentsRow: View {
 /// images say "shown in the text"; once their reference is gone they say
 /// "attached". An image shown in the text has the image size pop-up before
 /// the remove button (Figma "Attachment, inline image" in section 44); its
-/// menu asks the editor to write the chosen width. Used by the compose
-/// window and the quick reply.
+/// menu asks the editor to write the chosen width, and has the "Reduce
+/// file size" line. An attached image that the text does not show has the
+/// file size pop-up there instead ("Attachment, image" in section 47):
+/// "Original" or "Reduced". An image sent reduced says so in its meta:
+/// "PNG · 420 KB, was 1.8 MB". Used by the compose window and the quick reply.
 struct ComposeAttachmentChip: View {
     /// The draft.
     let model: ComposeModel
@@ -45,8 +48,7 @@ struct ComposeAttachmentChip: View {
     /// The chip.
     var body: some View {
         let inline: Bool = attachment.isShownInline(in: model.draft.markdown)
-        let meta: String = AttachmentFormatting.meta(
-            mime: attachment.mime, filename: attachment.filename, size: UInt64(attachment.data.count))
+        let reduction: ImageReductionChoice? = model.imageReductionChoice(for: attachment)
         HStack(spacing: 10) {
             IconView(attachment.mime.lowercased().hasPrefix("image/") ? .image : .draft)
                 .padding(6)
@@ -57,7 +59,7 @@ struct ComposeAttachmentChip: View {
                     .foregroundStyle(Palette.textPrimary)
                     .lineLimit(1)
                     .frame(height: Metrics.scaled(18))
-                Text(inline ? "\(meta) · shown in the text" : meta)
+                Text(ImageReductionText.chipMeta(of: attachment, reduction: reduction, inline: inline))
                     .font(Typography.caption)
                     .tracking(Typography.captionTracking)
                     .foregroundStyle(Palette.textTertiary)
@@ -65,9 +67,17 @@ struct ComposeAttachmentChip: View {
             }
             if inline, let cid = attachment.inlineCid, let original = model.inlineImagePixelWidth(cid: cid) {
                 ImageSizePopUp(
-                    opener: "chip-\(attachment.id.uuidString)", current: model.inlineImageWidth(cid: cid), original: original
-                ) { width in
-                    model.requestInlineImageWidth(width, cid: cid)
+                    opener: "chip-\(attachment.id.uuidString)", current: model.inlineImageWidth(cid: cid), original: original,
+                    reduction: reduction,
+                    onChoose: { width in
+                        model.requestInlineImageWidth(width, cid: cid)
+                    },
+                    onToggleReduction: {
+                        model.toggleReducesFileSize(cid: cid)
+                    })
+            } else if !inline, let reduction {
+                ImageFileSizePopUp(opener: "file-size-\(attachment.id.uuidString)", reduction: reduction) { reduced in
+                    model.setReducesFileSize(reduced, attachment: attachment.id)
                 }
             }
             IconButton(icon: .x, title: "Remove \(attachment.filename)") {

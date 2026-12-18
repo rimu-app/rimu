@@ -147,6 +147,7 @@ fn a_saved_forward_draft_keeps_its_original_and_renders_as_the_same_message() {
                 filename: a.filename.clone(),
                 mime: a.mime.clone(),
                 inline_cid: a.inline_cid.clone(),
+                reduce_file_size: false,
                 data: a.data.clone(),
             })
             .collect(),

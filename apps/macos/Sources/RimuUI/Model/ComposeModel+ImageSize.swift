@@ -38,6 +38,21 @@ extension ComposeModel {
         return token
     }
 
+    /// What the editor's chip shows of an inline image of this draft, with
+    /// its "Reduce file size" choice: the line about the file gives the
+    /// size that is sent.
+    ///
+    /// - Parameter cid: The image's content id.
+    /// - Returns: The description, or `nil` when the draft has no image
+    ///   with that id or its bytes cannot be read as an image.
+    public func inlineImageChip(cid: String) -> InlineImageToken? {
+        guard let attachment = draft.attachments.first(where: { $0.inlineCid == cid }), let token = inlineImageToken(cid: cid)
+        else {
+            return nil
+        }
+        return token.reducing(imageReductionChoice(for: attachment), of: attachment)
+    }
+
     /// The width written for an inline image in the draft's text.
     ///
     /// - Parameter cid: The image's content id.

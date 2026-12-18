@@ -573,7 +573,8 @@ The label column and the box grow with the text size.
 - General (Figma "Settings · General, form with one control edge"; form
   rows 36 high, 4 apart), in this order: "Default mail app:" (see mailto
   links), "New mail from:", "Undo send:", "Show quoted messages:",
-  "Compose:" with "Warn about missing attachments", "Search:" with "Show
+  "Compose:" with "Warn about missing attachments" and under it "Reduce
+  file size of new images", "Search:" with "Show
   mail in Spotlight" and under it "Search by meaning", "Updates:" with
   "Update automatically" and under it the version and "Check for Updates"
   (see Updates). "New mail from", a pop-up of the accounts in sidebar order
@@ -587,6 +588,10 @@ The label column and the box grow with the text size.
   back; it applies to the next send, a message already waiting keeps its
   own delay. "Warn about missing attachments", a checkbox (on by default,
   `general.warnsAboutMissingAttachments`; see Missing attachment warning).
+  "Reduce file size of new images", a checkbox (off by default,
+  `general.reducesNewImages`; Figma "Settings · General, reduce new
+  images"): every image newly added to a draft starts with "Reduce file
+  size" on (see Compose); images already in drafts keep their choice.
   "Show quoted messages", a pop-up of None, 1 level, 2 levels and
   All (Figma 447:52134; `general.shownQuotes`, None by default): how many
   of the earlier messages quoted inside a mail are shown when it is opened
@@ -2590,7 +2595,8 @@ leaves the file as a plain attachment. Inserting an image is one undo step
 of its own: Undo takes the reference and the image out of the draft, Redo
 puts both back. Removing an image with its x rewrites the text, so the
 editor forgets its earlier undo steps. Above 20 MB in total the bar warns;
-files that would take the total above 25 MB are refused.
+files that would take the total above 25 MB are refused (an image set to
+"Reduce file size" counts with its smaller copy once that is made).
 
 An image shown in the text is a chip there (Figma "Inline image token"): a
 small picture of the image, its reference with the file's name in place of
@@ -2623,6 +2629,42 @@ undoable edit, on every reference to that image; a width typed by hand
 changed, and the plain-text part keeps the source.
 `RIMU_SNAPSHOT_COMPOSE_IMAGE=1` (or `small`, `fit`, `menu`, `text-menu`) opens a
 compose window with a sample image in a snapshot run (use a copy of the data).
+
+An image can be sent as a smaller copy (Figma section 47, "Reduce image
+file size"). For an image shown in the text, the image size menu (224 wide)
+ends with a hairline and the line "Reduce file size", with the smaller
+copy's size at the right and a check while it is on. An attached image the
+text does not show has a pop-up button on its chip instead, "Original" or
+"Reduced" (VoiceOver: "File size"), with a menu of those two lines and
+their sizes (`ImageFileSizeMenu`). The choice is per image, off for a new
+image unless Settings › General › "Reduce file size of new images" is on
+(`ComposeModel.newAttachment` is the one place that decides it), and is
+saved with the draft (`DraftFile.reduceFileSize`, the
+`draft_attachment.reduce_file_size` column). The draft always keeps the
+original file; the copy is what is sent and what the 20 MB and 25 MB size
+guard counts. An image sent reduced says so on its chip ("PNG · 420 KB, was
+1.8 MB · shown in the text"), and its chip in the text gives the sent size.
+
+The copy (`ImageReducer`, ImageIO) is scaled down, never up: to twice the
+shown width for Small, Medium, Large or a width typed by hand, and to 2000
+pixels on the longer side for Best fit, Original and attached images. A
+photo (JPEG, HEIC, TIFF and other files without transparency) becomes a
+JPEG at quality 0.8; a PNG, a still GIF and any image with transparency
+become a PNG. When the type changes, the sent file's extension and MIME
+type follow ("IMG_1.heic" is sent as "IMG_1.jpg"). The copy is turned the
+way the image is shown, keeps the colour profile and the camera's details
+(EXIF, TIFF, IPTC), and leaves out where the photo was taken (GPS). An
+image left at Original is sent byte for byte. Animated GIFs, files with
+several pictures, SVG and anything the Mac cannot read are not offered the
+option. Copies are made off the main thread, once per image and limit
+(`ComposeModel.imageReductions`), and the sizes shown are those of the
+bytes made; until a copy is made no size is shown. A copy that is not
+smaller than the file is not used: the original is sent, and the line
+cannot be chosen and shows the file's own size. Changing the shown size
+makes the copy again for the new width. Choosing the line is not an undo
+step. `RIMU_SNAPSHOT_COMPOSE_REDUCE=menu` (or `ticked`, `attached`,
+`attached-reduced`) opens a compose window with sample pictures in a
+snapshot run (use a copy of the data).
 
 Sending from aliases: each account can send from its own address and from
 addresses added in Settings › Accounts › Addresses ("Add address": email and

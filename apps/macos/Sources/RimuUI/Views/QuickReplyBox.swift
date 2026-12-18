@@ -65,7 +65,9 @@ struct QuickReplyBox: View {
             insertion: compose.pendingInsertion,
             onInsertionHandled: { compose.insertionHandled() },
             imageSizeRequest: compose.imageSizeRequest,
-            inlineImage: { compose.inlineImageToken(cid: $0) },
+            inlineImage: { compose.inlineImageChip(cid: $0) },
+            onToggleImageReduction: { compose.toggleReducesFileSize(cid: $0) },
+            imageChipRevision: compose.imageReductionRevision,
             onPasteImage: { image in compose.addInlineImage(image) },
             onInlineImagesUndo: { cids, present in compose.setInlineImages(cids: cids, present: present) },
             onDropFiles: { inline, attach in

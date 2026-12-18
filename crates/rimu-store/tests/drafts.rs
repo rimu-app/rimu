@@ -18,6 +18,7 @@ fn content(account: rimu_store::AccountId, subject: &str) -> DraftContent {
             filename: "chart.png".into(),
             mime: "image/png".into(),
             inline_cid: Some("c1".into()),
+            reduce_file_size: false,
             data: vec![1, 2, 3],
         }],
         adds_signature: None,
@@ -155,4 +156,26 @@ fn the_signature_choice_is_saved_loaded_changed_and_cleared() {
         let (uploaded, _revision) = store.draft_to_upload(id, account).unwrap().expect("the draft");
         assert_eq!(uploaded.adds_signature, choice);
     }
+}
+
+/// Each attachment keeps its own "reduce file size" choice through saving,
+/// and a later save of the same draft can change it.
+#[test]
+fn the_reduce_file_size_choice_of_each_attachment_is_saved_and_changed() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path()).unwrap();
+    let account = store.add_account("me@example.com", "Me").unwrap();
+    let file = |name: &str, reduce_file_size: bool| DraftAttachment {
+        filename: name.into(),
+        mime: "image/png".into(),
+        inline_cid: None,
+        reduce_file_size,
+        data: name.as_bytes().to_vec(),
+    };
+    let first = DraftContent { attachments: vec![file("a.png", true), file("b.png", false)], ..content(account, "Photos") };
+    let id = store.save_draft(None, &first, 100).unwrap();
+    assert_eq!(store.draft(id).unwrap(), first);
+    let swapped = DraftContent { attachments: vec![file("a.png", false), file("b.png", true)], ..first.clone() };
+    store.save_draft(Some(id), &swapped, 200).unwrap();
+    assert_eq!(store.draft(id).unwrap(), swapped);
 }

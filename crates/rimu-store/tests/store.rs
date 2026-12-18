@@ -622,6 +622,7 @@ fn removing_an_account_deletes_its_outgoing_and_draft_files_but_keeps_shared_one
             filename: "plan.pdf".into(),
             mime: "application/pdf".into(),
             inline_cid: None,
+            reduce_file_size: false,
             data: vec![1, 2, 3],
         }],
         adds_signature: None,

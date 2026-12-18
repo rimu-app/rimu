@@ -1340,7 +1340,13 @@ impl Rimu {
             attachments: draft
                 .attachments
                 .into_iter()
-                .map(|f| DraftAttachment { filename: f.filename, mime: f.mime, inline_cid: f.inline_cid, data: f.data })
+                .map(|f| DraftAttachment {
+                    filename: f.filename,
+                    mime: f.mime,
+                    inline_cid: f.inline_cid,
+                    reduce_file_size: f.reduce_file_size,
+                    data: f.data,
+                })
                 .collect(),
             adds_signature: draft.adds_signature,
         };
@@ -1397,7 +1403,13 @@ impl Rimu {
             attachments: d
                 .attachments
                 .into_iter()
-                .map(|a| DraftFile { filename: a.filename, mime: a.mime, data: a.data, inline_cid: a.inline_cid })
+                .map(|a| DraftFile {
+                    filename: a.filename,
+                    mime: a.mime,
+                    data: a.data,
+                    inline_cid: a.inline_cid,
+                    reduce_file_size: a.reduce_file_size,
+                })
                 .collect(),
             quoted: d.quoted.map(Into::into),
             adds_signature: d.adds_signature,
@@ -1867,6 +1879,7 @@ fn draft_info(draft: rimu_core::Draft) -> DraftInfo {
                 mime: file.mime,
                 data: file.data,
                 inline_cid: file.inline_cid,
+                reduce_file_size: false,
             })
             .collect(),
         quoted: draft.quoted.map(Into::into),
@@ -2333,6 +2346,7 @@ mod tests {
                 mime: "text/plain".into(),
                 data: b"hi".to_vec(),
                 inline_cid: None,
+                reduce_file_size: false,
             }],
             quoted: None,
             adds_signature: None,
@@ -2354,6 +2368,42 @@ mod tests {
         assert!(rimu.cancel_send(slow).unwrap());
         rimu.send(draft, None, 0).unwrap();
         assert!(rimu.outbox(account.0).unwrap()[0].not_before <= unix_now(), "no delay: due at once");
+    }
+
+    /// The "reduce file size" choice of each attachment comes back with a
+    /// saved draft, and a later save can change it.
+    #[test]
+    fn the_reduce_file_size_choice_of_an_attachment_is_saved_with_the_draft() {
+        let dir = tempfile::tempdir().unwrap();
+        let rimu = Rimu::open(dir.path().to_string_lossy().into_owned(), false).unwrap();
+        let account = rimu.core.store().add_account("me@example.com", "Me").unwrap();
+        let file = |name: &str, reduce_file_size: bool| DraftFile {
+            filename: name.into(),
+            mime: "image/png".into(),
+            data: name.as_bytes().to_vec(),
+            inline_cid: None,
+            reduce_file_size,
+        };
+        let mut draft = DraftInfo {
+            account_id: account.0,
+            from_address: None,
+            to: vec!["bob@example.com".into()],
+            cc: Vec::new(),
+            bcc: Vec::new(),
+            subject: "Photos".into(),
+            markdown: "See".into(),
+            in_reply_to: None,
+            forward_of: None,
+            attachments: vec![file("a.png", true), file("b.png", false)],
+            quoted: None,
+            adds_signature: None,
+        };
+        let saved = rimu.save_draft(None, draft.clone()).unwrap();
+        let flags = |draft: &DraftInfo| draft.attachments.iter().map(|f| f.reduce_file_size).collect::<Vec<_>>();
+        assert_eq!(flags(&rimu.load_draft(saved).unwrap()), [true, false]);
+        draft.attachments = vec![file("a.png", false), file("b.png", true)];
+        rimu.save_draft(Some(saved), draft).unwrap();
+        assert_eq!(flags(&rimu.load_draft(saved).unwrap()), [false, true]);
     }
 
     #[test]

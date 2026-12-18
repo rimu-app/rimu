@@ -53,6 +53,13 @@ struct MarkdownEditor: NSViewRepresentable {
     /// every reference to such an image is shown as a chip with a size
     /// pop-up (see `MarkdownEditorImageSize.swift`).
     var inlineImage: (@MainActor (String) -> InlineImageToken?)?
+    /// Turns "Reduce file size" on or off for one of the draft's inline
+    /// images, by content id (the line in a chip's size menu).
+    var onToggleImageReduction: (@MainActor (String) -> Void)?
+    /// Moves when what the image chips show changed without the text
+    /// changing (a "Reduce file size" choice, a measured size); the chips
+    /// are brought in line on every update of the view.
+    var imageChipRevision: Int = 0
     /// Turns a pasted image into the Markdown to insert, or `nil` to refuse it.
     var onPasteImage: (@MainActor (IncomingFile) -> String?)?
     /// Told when Undo takes the insertion of inline images back (`present`
@@ -120,6 +127,7 @@ struct MarkdownEditor: NSViewRepresentable {
         textView.delegate = context.coordinator
         textView.onPasteImage = onPasteImage
         textView.inlineImage = inlineImage
+        textView.onToggleImageReduction = onToggleImageReduction
         textView.onInlineImagesUndo = onInlineImagesUndo
         textView.onDropFiles = onDropFiles
         textView.onFileDragChange = onFileDragChange
@@ -156,6 +164,7 @@ struct MarkdownEditor: NSViewRepresentable {
         }
         textView.onPasteImage = onPasteImage
         textView.inlineImage = inlineImage
+        textView.onToggleImageReduction = onToggleImageReduction
         textView.onInlineImagesUndo = onInlineImagesUndo
         textView.onDropFiles = onDropFiles
         textView.onFileDragChange = onFileDragChange
@@ -326,6 +335,8 @@ struct MarkdownEditor: NSViewRepresentable {
         /// Describes one of the draft's inline images; `nil` in an editor
         /// without image chips.
         var inlineImage: (@MainActor (String) -> InlineImageToken?)?
+        /// Turns "Reduce file size" on or off for an inline image, by content id.
+        var onToggleImageReduction: (@MainActor (String) -> Void)?
         /// The chips inside the text, one per reference to a known image, in text order.
         var imageTokenViews: [ImageTokenView] = []
         /// Hides the references under the chips and makes room for them.

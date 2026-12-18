@@ -67,6 +67,7 @@ fn content_of(draft: &Draft) -> DraftContent {
                 filename: file.filename.clone(),
                 mime: file.mime.clone(),
                 inline_cid: file.inline_cid.clone(),
+                reduce_file_size: false,
                 data: file.data.clone(),
             })
             .collect(),

@@ -133,6 +133,7 @@ impl Core {
                         filename: attachment.filename.clone().unwrap_or_else(|| content_id.clone()),
                         mime: part.mime,
                         inline_cid: Some(content_id),
+                        reduce_file_size: false,
                         data: part.data,
                     });
                 }
@@ -142,6 +143,7 @@ impl Core {
                         filename: file.filename,
                         mime: file.mime,
                         inline_cid: None,
+                        reduce_file_size: false,
                         data: file.data,
                     });
                 }

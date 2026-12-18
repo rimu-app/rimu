@@ -272,16 +272,73 @@ final class ImageSizeEditorTests: XCTestCase {
         XCTAssertEqual(textView.imageTokenViews.count, 0)
     }
 
+    /// The menus with "Reduce file size" on the panel: the line toggles,
+    /// a line that cannot be chosen is passed over by the keys and by a
+    /// click, and the file size menu opens above its button.
+    func testReductionMenusOnThePanel() throws {
+        let window: NSWindow = window(Color.clear.frame(width: 400, height: 300))
+        let content: NSView = try XCTUnwrap(window.contentView)
+        // The hosting view counts from its top edge: in the middle both sides have room.
+        let button: NSView = NSView(frame: NSRect(x: 20, y: 130, width: 80, height: 30))
+        content.addSubview(button)
+        let panel: TextMenuPanel = TextMenuPanel.shared
+        let buttonFrame: CGRect = window.convertToScreen(button.convert(button.bounds, to: nil))
+        var toggles: Int = 0
+        var widths: [InlineImageWidth?] = []
+        let offered: ImageReductionChoice = ImageReductionChoice(
+            isChosen: false, originalBytes: 4000, measure: .reduced(bytes: 1000, format: .png))
+
+        ImageSizeMenu.toggle(
+            opener: "size", anchor: button, current: nil, original: 1480, reduction: offered, onChoose: { widths.append($0) },
+            onToggleReduction: { toggles += 1 })
+        XCTAssertEqual(panel.highlighted, "original", "the current size, not the reduce line")
+        XCTAssertTrue(panel.handle(.down))
+        XCTAssertEqual(panel.highlighted, ImageSizeMenu.reduceID, "past the hairline")
+        XCTAssertTrue(panel.handle(.run))
+        XCTAssertEqual(toggles, 1)
+        XCTAssertEqual(widths.count, 0, "no size was chosen")
+        XCTAssertNil(panel.opener)
+
+        let useless: ImageReductionChoice = ImageReductionChoice(isChosen: true, originalBytes: 4000, measure: .noSaving)
+        ImageSizeMenu.toggle(
+            opener: "size", anchor: button, current: nil, original: 1480, reduction: useless, onChoose: { widths.append($0) },
+            onToggleReduction: { toggles += 1 })
+        XCTAssertTrue(panel.handle(.down))
+        XCTAssertEqual(panel.highlighted, "original", "the line that cannot be chosen is passed over")
+        panel.choose(ImageSizeMenu.reduceID)
+        XCTAssertEqual(toggles, 1, "and a click on it does nothing")
+        XCTAssertEqual(panel.opener, "size", "the menu stays open")
+        panel.close()
+
+        var chosen: [Bool] = []
+        ImageFileSizeMenu.toggle(opener: "file", anchor: button, reduction: offered) { chosen.append($0) }
+        XCTAssertEqual(panel.highlighted, ImageFileSizeMenu.originalID)
+        let card: CGRect = try XCTUnwrap(panel.cardFrame)
+        XCTAssertEqual(card.size, CGSize(width: 224, height: TextMenuCard.height(of: ImageFileSizeMenu.rows(offered))))
+        XCTAssertEqual(card.minY, buttonFrame.maxY + 4, "above the button, though it fits under it")
+        XCTAssertEqual(card.minX, buttonFrame.minX)
+        XCTAssertTrue(panel.handle(.down))
+        XCTAssertTrue(panel.handle(.run))
+        XCTAssertEqual(chosen, [true])
+        let on: ImageReductionChoice = ImageReductionChoice(
+            isChosen: true, originalBytes: 4000, measure: .reduced(bytes: 1000, format: .png))
+        ImageFileSizeMenu.toggle(opener: "file", anchor: button, reduction: on) { chosen.append($0) }
+        XCTAssertEqual(panel.highlighted, ImageFileSizeMenu.reducedID)
+        XCTAssertTrue(panel.handle(.up))
+        XCTAssertTrue(panel.handle(.run))
+        XCTAssertEqual(chosen, [true, false])
+    }
+
     /// The menu's lines: the four sizes with their widths, a check on the current one.
     func testMenuRows() {
-        let rows: [TextMenuRow] = ImageSizeMenu.rows(current: nil, original: 1480)
+        let rows: [TextMenuRow] = ImageSizeMenu.rows(current: nil, original: 1480, reduction: nil)
         XCTAssertEqual(rows.map(\.title), ["Small", "Medium", "Large", "Best fit", "Original"])
         XCTAssertEqual(rows.map(\.trailing), ["240 px", "400 px", "640 px", nil, "1480 px"])
         XCTAssertEqual(rows.map(\.checked), [false, false, false, false, true])
-        XCTAssertEqual(ImageSizeMenu.rows(current: 400, original: 1480).map(\.checked), [false, true, false, false, false])
-        XCTAssertEqual(ImageSizeMenu.rows(current: .fit, original: 1480).map(\.checked), [false, false, false, true, false])
+        XCTAssertEqual(ImageSizeMenu.rows(current: 400, original: 1480, reduction: nil).map(\.checked), [false, true, false, false, false])
+        XCTAssertEqual(ImageSizeMenu.rows(current: .fit, original: 1480, reduction: nil).map(\.checked), [false, false, false, true, false])
         XCTAssertEqual(
-            ImageSizeMenu.rows(current: 300, original: 1480).map(\.checked), [false, false, false, false, false],
+            ImageSizeMenu.rows(current: 300, original: 1480, reduction: nil).map(\.checked), [false, false, false, false, false],
             "a width typed by hand checks nothing")
     }
 
@@ -299,12 +356,14 @@ final class ImageSizeEditorTests: XCTestCase {
         var chosen: [InlineImageWidth?] = []
         let panel: TextMenuPanel = TextMenuPanel.shared
 
-        ImageSizeMenu.toggle(opener: "low", anchor: low, current: nil, original: 1480) { chosen.append($0) }
+        ImageSizeMenu.toggle(
+            opener: "low", anchor: low, current: nil, original: 1480, reduction: nil, onChoose: { chosen.append($0) },
+            onToggleReduction: {})
         XCTAssertEqual(panel.opener, "low")
         XCTAssertEqual(panel.highlighted, "original")
         let lowFrame: CGRect = window.convertToScreen(low.convert(low.bounds, to: nil))
         let card: CGRect = try XCTUnwrap(panel.cardFrame)
-        XCTAssertEqual(card.size, CGSize(width: 200, height: TextMenuCard.height(of: ImageSizeMenu.rows(current: nil, original: 1480))))
+        XCTAssertEqual(card.size, CGSize(width: 224, height: TextMenuCard.height(of: ImageSizeMenu.rows(current: nil, original: 1480, reduction: nil))))
         XCTAssertEqual(card.minX, lowFrame.minX)
         XCTAssertEqual(card.minY, lowFrame.maxY + 4, "above: it does not fit under the button inside the window")
         XCTAssertTrue(panel.panel?.parent === window)
@@ -323,19 +382,29 @@ final class ImageSizeEditorTests: XCTestCase {
         XCTAssertNil(panel.panel?.parent)
         XCTAssertFalse(panel.handle(.down), "a closed menu takes no keys")
 
-        ImageSizeMenu.toggle(opener: "high", anchor: high, current: 240, original: 1480) { chosen.append($0) }
+        ImageSizeMenu.toggle(
+            opener: "high", anchor: high, current: 240, original: 1480, reduction: nil, onChoose: { chosen.append($0) },
+            onToggleReduction: {})
         XCTAssertEqual(panel.highlighted, "small")
         let highFrame: CGRect = window.convertToScreen(high.convert(high.bounds, to: nil))
         XCTAssertEqual(try XCTUnwrap(panel.cardFrame).maxY, highFrame.minY - 4, "below the button")
-        ImageSizeMenu.toggle(opener: "low", anchor: low, current: nil, original: 1480) { chosen.append($0) }
+        ImageSizeMenu.toggle(
+            opener: "low", anchor: low, current: nil, original: 1480, reduction: nil, onChoose: { chosen.append($0) },
+            onToggleReduction: {})
         XCTAssertEqual(panel.opener, "low", "another button's menu replaces the open one")
-        ImageSizeMenu.toggle(opener: "low", anchor: low, current: nil, original: 1480) { chosen.append($0) }
+        ImageSizeMenu.toggle(
+            opener: "low", anchor: low, current: nil, original: 1480, reduction: nil, onChoose: { chosen.append($0) },
+            onToggleReduction: {})
         XCTAssertNil(panel.opener, "the same button closes it")
 
-        ImageSizeMenu.toggle(opener: "high", anchor: high, current: 240, original: 1480) { chosen.append($0) }
+        ImageSizeMenu.toggle(
+            opener: "high", anchor: high, current: 240, original: 1480, reduction: nil, onChoose: { chosen.append($0) },
+            onToggleReduction: {})
         panel.choose("original")
         XCTAssertEqual(chosen, [400, nil])
-        ImageSizeMenu.toggle(opener: "high", anchor: high, current: 240, original: 1480) { chosen.append($0) }
+        ImageSizeMenu.toggle(
+            opener: "high", anchor: high, current: 240, original: 1480, reduction: nil, onChoose: { chosen.append($0) },
+            onToggleReduction: {})
         XCTAssertTrue(panel.handle(.close))
         XCTAssertNil(panel.opener)
         XCTAssertEqual(chosen, [400, nil])
