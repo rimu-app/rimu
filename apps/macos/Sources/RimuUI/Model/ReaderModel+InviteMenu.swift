@@ -12,6 +12,7 @@ extension ReaderModel {
     public func toggleInviteMenu(for messageID: UInt64) {
         inviteMenu = inviteMenu == messageID ? nil : messageID
         trackersPopover = nil
+        signingPopover = nil
         whyPopover = nil
         remoteContentPopover = nil
         unsubscribePopover = nil

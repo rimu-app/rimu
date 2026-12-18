@@ -155,7 +155,9 @@ fn addresses(list: Option<AddressList<'_>>) -> Vec<Address> {
 /// message's extraction budget (the text is cut to it, and the extractor is
 /// not called once it is spent; the name is kept). Nameless images without a
 /// `Content-ID` (signature logos, tracking pixels) are skipped and yield
-/// `None`. Inline images that belong to the HTML body are not attachments at
+/// `None`; so is the signature half of a `multipart/signed`
+/// (`signature.asc`, `smime.p7s`), which the reader shows as a mark on the
+/// sender instead. Inline images that belong to the HTML body are not attachments at
 /// all; the renderer resolves their `cid:` references from the raw message. A nested message becomes a `message/rfc822` attachment whose
 /// text is its subject and body (not its own attachments), charged to the
 /// budget as it is collected. A body is transfer-decoded only when it is
@@ -165,6 +167,9 @@ fn attachment_of(
     extract: Extractor<'_>,
     budget: &mut ExtractionBudget,
 ) -> Option<ParsedAttachment> {
+    if crate::signed::is_signature_part(part) {
+        return None;
+    }
     let mime = part
         .content_type()
         .map(|ct| match ct.subtype() {

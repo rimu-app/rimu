@@ -145,6 +145,10 @@ public final class ReaderModel {
     /// The message whose (i) popover is open (the note's "Why" button), if
     /// any; one at a time, never with a trackers popover (see `ReaderModel+Why`).
     public internal(set) var whyPopover: UInt64?
+    /// The message whose signature popover is open (the mark after the
+    /// sender's address on signed mail), if any; one at a time, never with
+    /// another popover (see `ReaderModel+Signing`).
+    public internal(set) var signingPopover: UInt64?
     /// The message whose remote content popover is open (the sender row's
     /// shield button, for an always-loaded sender), if any; one at a time,
     /// never with another popover (see `ReaderModel+RemoteContentPopover`).
@@ -296,6 +300,7 @@ public final class ReaderModel {
         trackersPopover = nil
         whyPopover = nil
         remoteContentPopover = nil
+        signingPopover = nil
         unsubscribePopover = nil
         translationMenu = nil
         inviteMenu = nil
@@ -688,6 +693,7 @@ public final class ReaderModel {
         trackersPopover = nil
         whyPopover = nil
         remoteContentPopover = nil
+        signingPopover = nil
         unsubscribePopover = nil
         translationMenu = nil
         inviteMenu = nil
@@ -727,6 +733,18 @@ public final class ReaderModel {
         }
         change(&messages[index])
         state = .thread(row, messages)
+    }
+
+    /// Development aid: give a shown message a signing status in memory, for
+    /// photographing signed mail (see `SigningSnapshotSample`).
+    ///
+    /// - Parameters:
+    ///   - status: The status to show.
+    ///   - id: The message; nothing happens unless its details are loaded.
+    func showSigningSample(_ status: SigningStatus, for id: UInt64) {
+        update(id) { message in
+            message.details?.signing = status
+        }
     }
 
     /// Render a message (and load its details) off the main thread and publish

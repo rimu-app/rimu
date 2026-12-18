@@ -72,6 +72,10 @@ import WebKit
 /// `toast-maybe`, `toast-declined`) gives the open message an invitation
 /// card in memory and shows that state; nothing is sent or opened (see
 /// `InviteSnapshotSample`).
+/// `RIMU_SNAPSHOT_SIGNING=smime` (or `pgp`, `invalid`, `other-address`,
+/// `untrusted`, `expired`, `no-key`, each also with `-open` for its
+/// popover) gives the open message a signature mark in memory (see
+/// `SigningSnapshotSample`).
 /// `RIMU_SNAPSHOT_SENDERS=many` (or `filtering`, `no-matches`, `short`)
 /// fills Settings › Remote content's "ALWAYS LOAD FOR" with the Figma
 /// sample senders and filter text, in memory only, after the keys (use it
@@ -438,6 +442,9 @@ public enum DevSnapshot {
             }
             if let model {
                 InviteSnapshotSample.apply(environment: environment, to: model)
+            }
+            if let model {
+                SigningSnapshotSample.apply(environment: environment, to: model)
             }
             if let model, let name = environment["RIMU_SNAPSHOT_SENDERS"],
                let state = RemoteSendersSnapshotSample.State(name: name) {

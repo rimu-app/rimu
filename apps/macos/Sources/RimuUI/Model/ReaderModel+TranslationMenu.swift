@@ -15,6 +15,7 @@ extension ReaderModel {
     public func toggleTranslationMenu(for messageID: UInt64) {
         translationMenu = translationMenu == messageID ? nil : messageID
         unsubscribePopover = nil
+        signingPopover = nil
         trackersPopover = nil
         whyPopover = nil
         remoteContentPopover = nil

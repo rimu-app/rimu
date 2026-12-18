@@ -15,6 +15,7 @@ mod ids;
 mod list_unsubscribe;
 mod parse;
 mod redate;
+mod signed;
 mod text;
 
 pub use auth_results::{authentication_results, parse_authentication_results, AuthResults, MethodResult};
@@ -35,3 +36,6 @@ pub use parse::{
     PREVIEW_CHARS,
 };
 pub use redate::redate;
+pub use signed::{
+    autocrypt_headers, is_opaque_signed, signed_message, with_body_entity, SignatureKind, SignedMessage,
+};

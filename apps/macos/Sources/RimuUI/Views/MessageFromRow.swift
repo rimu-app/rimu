@@ -13,7 +13,8 @@ import SwiftUI
 /// and "Show Original" in the Active state while it is simplified (Figma
 /// 467:55296, 467:55356), then reply.
 ///
-/// After the address, for a message that offers it: "·" and the
+/// After the address, on signed mail: the signature mark with its popover
+/// (`SigningMark`, Figma "45 · Signed mail"). Then, for a message that offers it: "·" and the
 /// "Unsubscribe" link with its confirmation popover, or "· Unsubscribe
 /// requested" once a request went to that sender (`UnsubscribeLink`).
 struct MessageFromRow: View {
@@ -60,6 +61,12 @@ struct MessageFromRow: View {
                             .tracking(Typography.captionTracking)
                             .foregroundStyle(Palette.textTertiary)
                             .rowTooltip(rowTooltip)
+                    }
+                    if let reader, let status = details?.signing {
+                        SigningMark(
+                            note: SigningNote(status: status), isOpen: reader.signingPopover == row.id,
+                            onToggle: { reader.toggleSigning(for: row.id) },
+                            onClose: { reader.closeSigning() })
                     }
                     if let reader, let state = model.unsubscribe.state(for: row.id) {
                         UnsubscribeLink(

@@ -1,0 +1,22 @@
+[package]
+name = "rimu-crypto"
+description = "Check OpenPGP and S/MIME signatures on mail"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+# OpenPGP in pure Rust (rPGP). No compression codecs beyond its built-in
+# zlib: signatures on mail are not compressed.
+pgp = { version = "0.22", default-features = false }
+base64 = "0.22"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+# Apple's Security framework: CMS decoding and certificate trust for S/MIME.
+security-framework = { version = "3.7", features = ["macos-12"] }
+security-framework-sys = "2.17"
+# Reads the dates and issuer name of a certificate.
+x509-cert = { version = "0.3", default-features = false }
+
+[dev-dependencies]
+rimu-mime.workspace = true

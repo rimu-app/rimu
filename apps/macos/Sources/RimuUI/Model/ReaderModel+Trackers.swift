@@ -12,6 +12,7 @@ extension ReaderModel {
     public func toggleTrackers(for messageID: UInt64) {
         trackersPopover = trackersPopover == messageID ? nil : messageID
         whyPopover = nil
+        signingPopover = nil
         remoteContentPopover = nil
         translationMenu = nil
         unsubscribePopover = nil

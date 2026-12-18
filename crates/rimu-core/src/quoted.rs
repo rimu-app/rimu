@@ -344,7 +344,7 @@ impl Core {
     /// dark appearance.
     pub fn render_quoted(&self, html: &str, forward_of: Option<DocId>) -> Result<QuotedDocument> {
         let always = match forward_of {
-            Some(doc_id) => match self.raw_message(doc_id) {
+            Some(doc_id) => match self.readable_message(doc_id) {
                 Ok(raw) => self.sender_rule(doc_id, &raw)?.always,
                 Err(_) => false,
             },

@@ -14,6 +14,7 @@ extension ReaderModel {
     public func toggleRemoteContent(for messageID: UInt64) {
         remoteContentPopover = remoteContentPopover == messageID ? nil : messageID
         trackersPopover = nil
+        signingPopover = nil
         whyPopover = nil
         unsubscribePopover = nil
         translationMenu = nil

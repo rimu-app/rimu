@@ -22,6 +22,7 @@ mod recipient_name;
 mod reply;
 mod rules;
 mod sender_trust;
+mod signed_mail;
 mod snooze;
 mod system_search;
 mod trackers;
@@ -58,6 +59,7 @@ pub use rimu_mime::OutgoingAttachment;
 pub use rimu_mime::{AttachmentData, InlinePart};
 /// How much of the sender's design a rendered message keeps.
 pub use rimu_render::Layout;
+pub use signed_mail::{SigningStatus, PgpKeyOrigin};
 pub use rules::{ActionActivity, RuleActivity, RuleSkip, RulesReport};
 pub use system_search::SystemSearchDoc;
 pub use unsubscribe::{UnsubscribeMethod, UnsubscribeOffer, DEFAULT_UNSUBSCRIBE_SUBJECT};
@@ -365,12 +367,29 @@ impl Core {
     /// Inputs: as [`Core::ingest`], plus whether the copy is new mail
     /// ([`Arrival::New`]) or was already on the server when its mailbox was
     /// first synced. New mail in the Inbox is marked, together with being
-    /// stored, as waiting for [`Core::run_pending_rules`]. Returns as
+    /// stored, as waiting for [`Core::run_pending_rules`]. An S/MIME
+    /// opaque-signed message is parsed in its unwrapped form, so its row has
+    /// the text's preview; the stored bytes are the ones given. A verified
+    /// sender's `Autocrypt` key is kept for checking their signatures; a
+    /// failure there is logged and never loses the message. Returns as
     /// [`Core::ingest`].
     pub fn ingest_as(&self, location: &Location, raw: &[u8], arrival: Arrival) -> Result<Ingested> {
         // Attachment text is only needed for the index, so skip extraction here.
-        let parsed = rimu_mime::parse_message(raw, &rimu_mime::no_extract).ok_or(CoreError::NotAMessage)?;
-        Ok(self.store.ingest_as(location, raw, &parsed, arrival)?)
+        let parsed = if rimu_mime::is_opaque_signed(raw) {
+            // The list row (preview, attachments) describes the text
+            // wrapped inside the signature; the bytes are stored as sent.
+            rimu_mime::parse_message(&signed_mail::readable(raw.to_vec()), &rimu_mime::no_extract)
+        } else {
+            rimu_mime::parse_message(raw, &rimu_mime::no_extract)
+        }
+        .ok_or(CoreError::NotAMessage)?;
+        let ingested = self.store.ingest_as(location, raw, &parsed, arrival)?;
+        // A key the sender's mail program announces is kept for checking
+        // their signatures. Never a reason to lose the message.
+        if let Err(error) = self.learn_sender_key(ingested.doc_id, raw) {
+            tracing::warn!(%error, "could not read the sender's key");
+        }
+        Ok(ingested)
     }
 
     /// Index up to `batch` messages that are waiting for the keyword index.
@@ -491,7 +510,9 @@ impl Core {
     /// error.
     fn indexable(&self, id: DocId) -> Result<Option<(Vec<u8>, String)>> {
         let read = || -> Result<(Vec<u8>, String)> {
-            let raw = self.store.raw_message(id)?;
+            // Signed mail whose text is wrapped in its signature is indexed
+            // by that text.
+            let raw = signed_mail::readable(self.store.raw_message(id)?);
             let account = self.store.account(self.store.message_account(id)?)?;
             Ok((raw, account.email))
         };

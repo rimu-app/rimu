@@ -953,6 +953,27 @@ For snapshots, `RIMU_SNAPSHOT_INVITE=request` (or `repeating`, `allday`,
 open message with the Figma sample content, in memory only; nothing is sent
 or opened (`InviteSnapshotSample`).
 
+### Signed mail
+
+A message signed with OpenPGP or S/MIME has a mark after the sender's
+address in the reader, in the expanded message only (Figma "45 · Signed
+mail"; `SigningMark`, `SigningNote`, `ReaderModel+Signing`). The status
+comes with the message's details (`MessageDetailsInfo.signing`); the app
+checks nothing itself. The mark is a green seal with a check when the
+signature holds and is the sender's, a grey seal when there is no key to
+check a PGP signature with, and a red warning sign when the signature does
+not fit, was made by another address, or its certificate is not trusted or
+has expired. Unsigned mail has no mark. A click opens a popover that says
+which: "Signed" with the signer's address and the certificate's issuer and
+last day, or the PGP key id and where the key came from; otherwise one
+sentence. It closes on a second click, Esc or a click away, and never
+shows with another popover of the reader.
+
+For snapshots, `RIMU_SNAPSHOT_SIGNING=smime` (or `pgp`, `invalid`,
+`other-address`, `untrusted`, `expired`, `no-key`, each also with `-open`
+for its popover) shows the mark on the open message with the Figma sample
+content, in memory only (`SigningSnapshotSample`).
+
 ### Snooze
 
 A conversation in an Inbox can be hidden until a chosen time (Figma "32 ·

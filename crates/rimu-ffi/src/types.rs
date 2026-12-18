@@ -455,6 +455,10 @@ pub struct MessageDetailsInfo {
     pub attachments: Vec<AttachmentInfo>,
     /// The mailbox to act on, as in [`MessageRow::mailbox_id`].
     pub mailbox_id: Option<i64>,
+    /// What the message's OpenPGP or S/MIME signature says; `None` for
+    /// mail that is not signed. Filled in by `Rimu::message_details`.
+    #[uniffi(default = None)]
+    pub signing: Option<crate::signed_mail::SigningStatus>,
 }
 
 impl From<MessageDetails> for MessageDetailsInfo {
@@ -472,6 +476,7 @@ impl From<MessageDetails> for MessageDetailsInfo {
                 .map(|a| AttachmentInfo { filename: a.filename.unwrap_or_default(), mime: a.mime, size: a.size })
                 .collect(),
             mailbox_id: d.mailbox.map(|m| m.0),
+            signing: None,
         }
     }
 }

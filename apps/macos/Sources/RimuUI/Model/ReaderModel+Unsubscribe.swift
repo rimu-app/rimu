@@ -10,6 +10,7 @@ extension ReaderModel {
     public func toggleUnsubscribe(for messageID: UInt64) {
         unsubscribePopover = unsubscribePopover == messageID ? nil : messageID
         trackersPopover = nil
+        signingPopover = nil
         whyPopover = nil
         remoteContentPopover = nil
         translationMenu = nil

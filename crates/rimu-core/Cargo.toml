@@ -18,9 +18,13 @@ rimu-calendar.workspace = true
 # Only the URL shape check and the one-click POST trait: the core sends
 # nothing itself, the caller passes the client in.
 rimu-net.workspace = true
+# Checking the signatures on signed mail (OpenPGP and S/MIME).
+rimu-crypto.workspace = true
 anyhow.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
+# Writing a key into an Autocrypt header in the signed-mail tests.
+base64 = "0.22"

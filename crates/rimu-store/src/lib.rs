@@ -31,6 +31,7 @@ mod saved_searches;
 mod schema;
 mod sender_logos;
 mod senders;
+mod signing_keys;
 mod snooze;
 mod system_search;
 mod templates;
@@ -66,6 +67,7 @@ pub use saved_searches::{SavedSearch, SavedSearchId, SavedSearchSort};
 pub use templates::{SaveTemplate, Template, TemplateFile, TemplateId, TEMPLATE_FILES_LIMIT};
 pub use sender_logos::{CachedLogo, LogoSource};
 pub use senders::SenderAddress;
+pub use signing_keys::{NewPgpKey, PgpKeySource, StoredPgpKey};
 pub use tracker_list::{CachedTrackerList, TrackerListCheck};
 pub use types::{
     Account, AccountId, AuthKind, CopyIdentity, Flags, Ingested, Location, MailKind, Mailbox, MailboxId, MailboxRole,

@@ -226,7 +226,7 @@ impl Core {
     /// way. A message opened from a file has no mailbox. Returns the
     /// details, or [`CoreError::NotAMessage`] if the bytes do not parse.
     pub fn message_details(&self, doc_id: DocId) -> Result<MessageDetails> {
-        let raw = self.raw_message(doc_id)?;
+        let raw = self.readable_message(doc_id)?;
         let parsed = parse_message(&raw, &no_extract).ok_or(CoreError::NotAMessage)?;
         let hidden = self.hidden_calendar_attachments(doc_id, &raw)?;
         Ok(MessageDetails {
@@ -391,7 +391,7 @@ impl Core {
     /// (HTML mail as extracted text), or [`CoreError::NotAMessage`] when
     /// the stored bytes are not a message.
     pub fn message_text(&self, doc_id: DocId) -> Result<MessageText> {
-        let raw = self.raw_message(doc_id)?;
+        let raw = self.readable_message(doc_id)?;
         let parsed = parse_message(&raw, &no_extract).ok_or(CoreError::NotAMessage)?;
         Ok(MessageText { subject: parsed.subject, body: parsed.body_text })
     }
@@ -410,7 +410,7 @@ impl Core {
         let highlighter = Highlighter::from_term_list(terms);
         let find = |text: &str| highlighter.ranges(text);
         let matches: Option<&MatchFinder<'_>> = if highlighter.is_empty() { None } else { Some(&find) };
-        let raw = self.raw_message(doc_id)?;
+        let raw = self.readable_message(doc_id)?;
         let is_forward = parse_message(&raw, &no_extract).is_some_and(|parsed| is_forward_subject(&parsed.subject));
         let quotes = Quotes::Fold { is_forward };
         match display_body(&raw).ok_or(CoreError::NotAMessage)? {
@@ -494,7 +494,7 @@ impl Core {
     /// to the part it names. Returns the file, or `None` when the message
     /// has no attachment at that position.
     pub fn attachment(&self, doc_id: DocId, index: usize) -> Result<Option<AttachmentData>> {
-        let raw = self.raw_message(doc_id)?;
+        let raw = self.readable_message(doc_id)?;
         let hidden = self.hidden_calendar_attachments(doc_id, &raw)?;
         let mut position = index;
         for skipped in hidden {
@@ -510,7 +510,7 @@ impl Core {
     /// Inputs: the message and the content id from the URL. Returns the
     /// part's type and bytes, or `None` when the message has no such part.
     pub fn inline_image(&self, doc_id: DocId, content_id: &str) -> Result<Option<InlinePart>> {
-        let raw = self.raw_message(doc_id)?;
+        let raw = self.readable_message(doc_id)?;
         Ok(inline_part(&raw, content_id))
     }
 }

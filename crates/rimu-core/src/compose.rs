@@ -234,7 +234,7 @@ impl Core {
     fn outgoing_message(&self, draft: &Draft, message_id: String, date: i64) -> Result<OutgoingMessage> {
         let sender = self.store().sender_for(draft.account, draft.from.as_deref())?;
         let (in_reply_to, references) = match draft.in_reply_to {
-            Some(doc_id) => match self.raw_message(doc_id) {
+            Some(doc_id) => match self.readable_message(doc_id) {
                 Ok(original) => {
                     let parsed = parse_message(&original, &no_extract).ok_or(CoreError::NotAMessage)?;
                     let mut references = parsed.references;

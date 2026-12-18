@@ -17,6 +17,7 @@ mod rules;
 mod saved_searches;
 mod scheduled_send;
 mod search_model;
+mod signed_mail;
 mod snooze;
 mod system_search;
 mod templates;
@@ -53,6 +54,7 @@ pub use rules::{
     RuleMatchMode, RuleProblem, RuleRun, RuleSkipReason, RuleTest,
 };
 pub use saved_searches::SavedSearchInfo;
+pub use signed_mail::{PgpKeyOrigin, SigningStatus};
 pub use system_search::SystemSearchMessage;
 pub use templates::{SaveTemplateResult, TemplateFileInfo, TemplateInfo};
 pub use trackers::{
@@ -1089,9 +1091,16 @@ impl Rimu {
         Ok(self.core.unsubscribe_requested_senders()?)
     }
 
-    /// Header details of a message: people, attachments, mailbox to act on.
+    /// Header details of a message: people, attachments, mailbox to act
+    /// on, and what its OpenPGP or S/MIME signature says.
+    ///
+    /// Input: the message. A signature that cannot be looked at (a storage
+    /// failure while checking) is reported as none, so the message still
+    /// opens. Returns the details.
     pub fn message_details(&self, message_id: u64) -> Result<MessageDetailsInfo> {
-        Ok(self.core.message_details(message_id)?.into())
+        let mut details: MessageDetailsInfo = self.core.message_details(message_id)?.into();
+        details.signing = self.core.signing_status(message_id).ok().flatten().map(SigningStatus::from);
+        Ok(details)
     }
 
     /// Fetch one attachment of a message, to open or save it.

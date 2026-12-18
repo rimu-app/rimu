@@ -159,7 +159,7 @@ impl Core {
     /// [`Core::reply_draft`]. Returns the draft, ready to edit and pass to
     /// [`Core::send`].
     pub fn forward_draft(&self, doc_id: DocId) -> Result<Draft> {
-        let raw = self.raw_message(doc_id)?;
+        let raw = self.readable_message(doc_id)?;
         let parsed = parse_message(&raw, &no_extract).ok_or(CoreError::NotAMessage)?;
         let account_id = self.answering_account(doc_id, parsed.to.iter().chain(&parsed.cc))?;
         let regular = parsed.attachments.iter().filter(|attachment| !attachment.inline).count();

@@ -57,13 +57,14 @@ pub fn attachment_data(raw: &[u8], index: usize) -> Option<AttachmentData> {
 /// lists and [`attachment_data`] counts.
 ///
 /// Input: a part from the message's attachments. Returns false for a part
-/// marked inline and, mirroring `parse_message`, for a nameless image
-/// without a `Content-ID`; true otherwise.
+/// marked inline, for the signature half of a `multipart/signed` and,
+/// mirroring `parse_message`, for a nameless image without a `Content-ID`;
+/// true otherwise.
 pub(crate) fn is_regular_attachment(part: &mail_parser::MessagePart<'_>) -> bool {
     let nameless_image = part.attachment_name().is_none()
         && part.content_id().is_none()
         && part.content_type().is_some_and(|ct| ct.ctype().eq_ignore_ascii_case("image"));
-    !part.is_inline() && !nameless_image
+    !part.is_inline() && !nameless_image && !crate::signed::is_signature_part(part)
 }
 
 /// The lower-cased MIME type of a part.
