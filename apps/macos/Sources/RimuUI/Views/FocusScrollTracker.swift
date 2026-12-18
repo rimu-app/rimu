@@ -23,4 +23,8 @@ final class FocusScrollTracker {
     var quickReplyOpening: Bool = false
     /// Bumped with every layout change while `quickReplyOpening` is set.
     var quickReplyGeneration: Int = 0
+    /// Where the quick reply lies in the visible area, as last laid out (every
+    /// scroll moves it); what its growth and a change of its text are checked
+    /// against.
+    var quickReplyFrame: QuickReplyFrame?
 }

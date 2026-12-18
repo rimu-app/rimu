@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 
 /// Development aid for `RIMU_SNAPSHOT_QUICK_REPLY=<state>`: puts the open
@@ -38,6 +39,9 @@ enum QuickReplySnapshotSample {
         case signatureOn = "signature-on"
         /// The same with "Add signature" unticked (Figma 570:72029).
         case signatureOff = "signature-off"
+        /// A reply all whose text is typed line by line once the box has
+        /// settled: the pane follows, so the Send row stays in view.
+        case typing
 
         /// The state for an environment value.
         ///
@@ -109,7 +113,50 @@ enum QuickReplySnapshotSample {
             model.activeReader.quickReply?.setUserText(
                 "Works for me.\nLet's keep semantic search in v1. I'll update the **roadmap** tonight.")
             model.activeReader.quickReply?.setAddsSignature(state == .signatureOn)
+        case .typing:
+            await model.openQuickReply(.replyAll)
+            // Past the time the pane keeps a just-opened box in view anyway.
+            try? await Task.sleep(for: .seconds(ReadingPaneView.focusSettleSeconds + 1))
+            for line: Int in 1...typedLineCount {
+                type("Line \(line) of the reply.\n")
+                try? await Task.sleep(for: .seconds(0.1))
+            }
         }
+    }
+
+    /// How many lines the `typing` state types.
+    static let typedLineCount: Int = 12
+
+    /// Insert text into the quick reply's editor as the keyboard would
+    /// (through the text view, so the box measures it and grows).
+    ///
+    /// - Parameter text: The text.
+    private static func type(_ text: String) {
+        for window: NSWindow in NSApp.windows where window.isVisible {
+            if let editor: NSTextView = editor(in: window.contentView) {
+                editor.insertText(text, replacementRange: editor.selectedRange())
+                return
+            }
+        }
+    }
+
+    /// The first Markdown editor under a view.
+    ///
+    /// - Parameter view: The view to search.
+    /// - Returns: The editor's text view, or `nil` when there is none.
+    private static func editor(in view: NSView?) -> NSTextView? {
+        guard let view else {
+            return nil
+        }
+        if let editor = view as? MarkdownEditor.MarkdownTextView {
+            return editor
+        }
+        for child: NSView in view.subviews {
+            if let found: NSTextView = editor(in: child) {
+                return found
+            }
+        }
+        return nil
     }
 
     /// The Figma "Markdown markers" sample (173:22421).

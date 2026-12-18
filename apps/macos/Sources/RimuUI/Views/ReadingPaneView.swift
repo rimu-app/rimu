@@ -176,6 +176,7 @@ struct ReadingPaneView: View {
     /// - Returns: The pane.
     private func pane<Content: View>(_ row: MessageRow, count: Int, @ViewBuilder content: () -> Content) -> some View {
         let rows: Content = content()
+        let viewport: String = Self.viewportSpace
         return ScrollViewReader { proxy in
             ScrollView(.vertical) {
                 VStack(alignment: .leading, spacing: 0) {
@@ -194,6 +195,22 @@ struct ReadingPaneView: View {
                     QuickReplyBar(model: model, reader: reader, paneHeight: viewportHeight)
                         .padding(.top, 16)
                         .id(Self.quickReplyScrollID)
+                        .onGeometryChange(for: QuickReplyFrame.self, of: { geometry in
+                            let frame: CGRect = geometry.frame(in: .named(viewport))
+                            return QuickReplyFrame(bottom: frame.maxY, height: frame.height)
+                        }) { frame in
+                            let old: QuickReplyFrame? = focusTracker.quickReplyFrame
+                            focusTracker.quickReplyFrame = frame
+                            // The open box grew (a new line, recipients wrapping, an
+                            // attachment) under a reader who could see its end.
+                            if let old, Self.isWriting(reader.quickReply),
+                                QuickReplyFollow.followsGrowth(
+                                    oldBottom: old.bottom, oldHeight: old.height, newHeight: frame.height,
+                                    viewportHeight: focusTracker.viewportHeight)
+                            {
+                                scrollToEnd(proxy)
+                            }
+                        }
                 }
                 .padding(.top, 24)
                 .padding(.horizontal, sidePadding)
@@ -210,6 +227,20 @@ struct ReadingPaneView: View {
                 // The very end of the content, below the bottom padding: what
                 // an open quick reply scrolls to, so all of it is visible.
                 Color.clear.frame(height: 0).id(Self.endScrollID)
+                    .background(
+                        QuickReplyTextObserver(reader: reader) {
+                            // The text changed: bring the Send row back when the
+                            // reader had scrolled it out of view.
+                            let tracker: FocusScrollTracker = focusTracker
+                            DispatchQueue.main.async {
+                                if Self.isWriting(reader.quickReply),
+                                    QuickReplyFollow.followsTyping(
+                                        bottom: tracker.quickReplyFrame?.bottom, viewportHeight: tracker.viewportHeight)
+                                {
+                                    proxy.scrollTo(Self.endScrollID, anchor: .bottom)
+                                }
+                            }
+                        })
             }
             .scrollIndicators(.automatic)
             .coordinateSpace(name: Self.viewportSpace)
@@ -279,6 +310,27 @@ struct ReadingPaneView: View {
         }
     }
 
+    /// After the current layout pass, scroll to the end of the content (not
+    /// animated, so Reduce Motion needs no special case).
+    ///
+    /// - Parameter proxy: The pane's scroll proxy.
+    private func scrollToEnd(_ proxy: ScrollViewProxy) {
+        DispatchQueue.main.async {
+            proxy.scrollTo(Self.endScrollID, anchor: .bottom)
+        }
+    }
+
+    /// Whether a quick reply is open as the box (not the idle row).
+    ///
+    /// - Parameter quick: The reader's quick reply.
+    /// - Returns: `true` while the box shows.
+    static func isWriting(_ quick: QuickReplyModel?) -> Bool {
+        guard let quick else {
+            return false
+        }
+        return quick.isOpen && quick.isEditing
+    }
+
     /// After the current layout pass, scroll so that as much as possible of
     /// the pending focused message shows (`FocusScroll`: whole when it fits,
     /// else from its top), and end the pending focus once the layout has not
@@ -326,8 +378,8 @@ struct ReadingPaneView: View {
 
     /// How many times an open quick reply asked for the keyboard; `nil` while
     /// there is none or it is closed. A change to a number is the box opening
-    /// (`r`, `a`, `f`, a click on the idle field), the only time the pane
-    /// scrolls down to it: a saved draft restored into the closed idle row
+    /// (`r`, `a`, `f`, a click on the idle field), when the pane scrolls
+    /// down to it whatever is in view (afterwards `QuickReplyFollow` decides): a saved draft restored into the closed idle row
     /// when a conversation opens must leave the pane where it is.
     ///
     /// - Parameter quick: The reader's quick reply.
@@ -388,6 +440,31 @@ struct FocusBar: View {
         }
         .allowsHitTesting(false)
         .accessibilityHidden(true)
+    }
+}
+
+/// Where the quick reply lies in the reading pane's visible area.
+struct QuickReplyFrame: Equatable {
+    /// Its bottom, in the visible area's coordinates.
+    let bottom: CGFloat
+    /// Its height.
+    let height: CGFloat
+}
+
+/// Reports every change of the open quick reply's text. A view of its own,
+/// so that reading the text never redraws the reading pane.
+struct QuickReplyTextObserver: View {
+    /// The reader whose quick reply is watched.
+    let reader: ReaderModel
+    /// Called after the text changed.
+    let onChange: () -> Void
+
+    /// Nothing visible.
+    var body: some View {
+        Color.clear
+            .onChange(of: reader.quickReply?.userText) { _, _ in
+                onChange()
+            }
     }
 }
 
