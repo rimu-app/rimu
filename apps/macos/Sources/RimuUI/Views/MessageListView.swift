@@ -178,13 +178,8 @@ struct MessageListView: View {
             .focusable()
             .focusEffectDisabled()
             .focused(focus, equals: .list)
-            .onKeyPress(keys: [.downArrow, .upArrow]) { press in
-                guard let command = MessageListKeys.command(for: press.key, shift: press.modifiers.contains(.shift)) else {
-                    return .ignored
-                }
-                Task { await model.perform(command) }
-                return .handled
-            }
+            // Up and Down are read by `KeyCommandMonitor` (`listArrowCommand`), so they work wherever the
+            // keyboard is in the window; an `onKeyPress` here would only see them while the list has focus.
             .onChange(of: model.list.selection) { _, selection in
                 switch selection {
                 case .none:

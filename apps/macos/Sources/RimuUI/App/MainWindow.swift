@@ -139,6 +139,8 @@ public struct MainWindow: View {
             },
             resultInTab: { [model] in model.openSelectedResultInTab() },
             preset: { [model] in model.keymap.preset },
+            // In a mail tab there is no list: Up and Down stay with the message (they scroll it).
+            listArrows: { [model] in model.tabs.active == nil },
             isSuspended: { [model] in model.suspendsWindowShortcuts },
             quickReplyOwnsTyping: { [model] in model.quickReplyOwnsTyping },
             quickReplyKey: { [model] key in model.handleQuickReplyKey(key) }

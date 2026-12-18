@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import RimuCore
 import XCTest
@@ -198,6 +199,26 @@ final class ThreadedListTests: XCTestCase {
         XCTAssertTrue(model.list.isExpanded(1))
         XCTAssertEqual(model.list.children(of: 1).count, 4)
         XCTAssertEqual(model.list.selection, .child(row: 1, message: 3))
+    }
+
+    /// Up and Down reach the list from anywhere in the main window, like `j`
+    /// and `k`: with Shift they extend the selection; not while a text view
+    /// or a control has the keyboard, and not with Command, Control or Option.
+    func testUpAndDownReachTheListWithoutListFocus() {
+        let arrow: NSEvent.ModifierFlags = [.function, .numericPad]
+        XCTAssertEqual(KeyCommandMonitor.listArrowCommand(characters: "\u{F701}", modifiers: arrow, ownsArrows: false), .next)
+        XCTAssertEqual(KeyCommandMonitor.listArrowCommand(characters: "\u{F700}", modifiers: arrow, ownsArrows: false), .previous)
+        XCTAssertEqual(
+            KeyCommandMonitor.listArrowCommand(characters: "\u{F701}", modifiers: arrow.union(.shift), ownsArrows: false),
+            .extendSelectionDown)
+        XCTAssertEqual(
+            KeyCommandMonitor.listArrowCommand(characters: "\u{F700}", modifiers: arrow.union(.shift), ownsArrows: false),
+            .extendSelectionUp)
+        XCTAssertNil(KeyCommandMonitor.listArrowCommand(characters: "\u{F701}", modifiers: arrow, ownsArrows: true))
+        XCTAssertNil(KeyCommandMonitor.listArrowCommand(characters: "\u{F701}", modifiers: arrow.union(.command), ownsArrows: false))
+        XCTAssertNil(KeyCommandMonitor.listArrowCommand(characters: "\u{F700}", modifiers: arrow.union(.option), ownsArrows: false))
+        XCTAssertNil(KeyCommandMonitor.listArrowCommand(characters: "\u{F703}", modifiers: arrow, ownsArrows: false))
+        XCTAssertNil(KeyCommandMonitor.listArrowCommand(characters: "j", modifiers: [], ownsArrows: false))
     }
 
     /// Right and Left reach the list from anywhere in the main window, but not

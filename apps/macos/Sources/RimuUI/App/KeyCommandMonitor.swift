@@ -26,10 +26,15 @@ final class KeyCommandMonitor {
     var quickReplyKey: (@MainActor (QuickReplyKey) -> Bool)?
     /// The shortcut preset in use (Gmail when unset).
     var preset: (@MainActor () -> KeymapPreset)?
+    /// Whether Up and Down (with or without Shift) move through the message
+    /// list now: the window shows one. Unset in a window without a list.
+    var listArrows: (@MainActor () -> Bool)?
     /// The pending `g` of a "Go to Inbox" sequence.
     private var sequence: KeySequence = KeySequence()
     /// The characters AppKit reports for Arrow Down (`NSDownArrowFunctionKey`).
     static let downArrow: String = "\u{F701}"
+    /// The characters AppKit reports for Arrow Up (`NSUpArrowFunctionKey`).
+    static let upArrow: String = "\u{F700}"
 
     /// Start listening.
     ///
@@ -99,6 +104,15 @@ final class KeyCommandMonitor {
                     isTyping: KeyCommandMonitor.ownsArrows(window.firstResponder))
                 {
                     return threadKey(key)
+                }
+                if self?.listArrows?() == true,
+                    let command: MailCommand = KeyCommandMonitor.listArrowCommand(
+                        characters: event.charactersIgnoringModifiers ?? "", modifiers: modifiers,
+                        ownsArrows: KeyCommandMonitor.ownsArrows(window.firstResponder))
+                {
+                    // Wherever the keyboard is in the window (the list, the reading pane, nowhere), like `j` and `k`.
+                    perform(command)
+                    return true
                 }
                 let typing: Bool = window.firstResponder is NSTextView
                 if KeyCommandMonitor.selectsAll(characters: event.charactersIgnoringModifiers ?? "", modifiers: modifiers, isTyping: typing) {
@@ -303,6 +317,37 @@ final class KeyCommandMonitor {
         }
     }
 
+    /// The list command an arrow press stands for: Up and Down move the
+    /// cursor, with Shift they extend the selection (`MessageListKeys`), in
+    /// every preset.
+    ///
+    /// The press is read here and not by the list view, so it works wherever
+    /// the keyboard is in the window, as `j` and `k` do; SwiftUI's
+    /// `onKeyPress` would only see it while the list itself has focus.
+    ///
+    /// - Parameters:
+    ///   - characters: The characters ignoring modifiers.
+    ///   - modifiers: The device-independent modifier flags (arrows carry
+    ///     `.function` and `.numericPad`, which are ignored).
+    ///   - ownsArrows: Whether the control with the keyboard uses the arrows
+    ///     itself (`ownsArrows(_:)`).
+    /// - Returns: The command, or `nil` to let the key through.
+    static func listArrowCommand(characters: String, modifiers: NSEvent.ModifierFlags, ownsArrows: Bool) -> MailCommand? {
+        guard !ownsArrows, modifiers.isDisjoint(with: [.command, .control, .option]) else {
+            return nil
+        }
+        let shift: Bool = modifiers.contains(.shift)
+        switch characters {
+        case downArrow:
+            return MessageListKeys.command(for: .downArrow, shift: shift)
+        case upArrow:
+            return MessageListKeys.command(for: .upArrow, shift: shift)
+        default:
+            // Deliberate fallback: every other key is not a list arrow.
+            return nil
+        }
+    }
+
     /// Whether a key press moves the keyboard from the search field to the
     /// results: plain Arrow Down while a text field is being edited.
     ///
@@ -382,6 +427,8 @@ struct KeyCommands: ViewModifier {
     var resultInTab: @MainActor () -> Bool = { false }
     /// The shortcut preset in use (Gmail when unset).
     var preset: (@MainActor () -> KeymapPreset)?
+    /// Whether Up and Down move through the window's message list now.
+    var listArrows: (@MainActor () -> Bool)?
     /// While this returns `true`, shortcuts are off (the palette handles keys).
     var isSuspended: (@MainActor () -> Bool)?
     /// Whether the open quick-reply box takes typing keys.
@@ -401,6 +448,7 @@ struct KeyCommands: ViewModifier {
             .onAppear {
                 monitor.isSuspended = isSuspended
                 monitor.preset = preset
+                monitor.listArrows = listArrows
                 monitor.quickReplyOwnsTyping = quickReplyOwnsTyping
                 monitor.quickReplyKey = quickReplyKey
                 monitor.start(
