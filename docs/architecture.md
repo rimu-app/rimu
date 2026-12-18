@@ -2100,34 +2100,48 @@ no private key yet.
     the stored keys its issuer key id names. A signature that fits, from a
     key that was good at the signature's own time (not revoked, in its
     lifetime, allowed to sign; a subkey also needs a valid binding with a
-    back signature), is valid. One that names a known key and does not fit
-    is invalid. Anything else is "no key", which also covers an unusable
-    key and a signature that cannot be read.
+    back signature that was itself made by then and had not run out), is
+    valid. One that names a known key and does not fit
+    is invalid. Anything else is not checked, with the reason
+    (`PgpUnchecked`): no key that made it, a signature that cannot be
+    read, a weak hash, a date ahead of the clock, the signature's own
+    expiry, a key that was not good at the time, or a key without history
+    from that time. When signatures give different reasons, the one that
+    came closest to a result is reported.
   - What a key may do is read as of the signature's time
-    (`pgp_key.rs`, `in_force_at`): the self-signature or subkey binding
-    that was the newest then decides expiry and uses; when all are newer
-    (keys are often published with old signatures stripped) the newest
-    decides. That fallback means a copy that carries only a later leave to
-    sign is believed for earlier mail too; a key that still has the older
-    binding is judged by it. The addresses a key names are read the same
-    way (`emails_at`): an address counts from the oldest signature the
-    primary key put on its user id, so a user id added in 2025 did not
-    sign mail dated 2024, and a revoked user id never counts. A key left
-    with no address signs for nobody ("no key"). Only revocations the
-    primary key itself made count
-    (`revoked_at`); one that says "superseded" or "retired" leaves earlier
-    signatures good, any other ends the key for all time.
+    (`pgp_key.rs`, `standing_at` and `in_force_at`): the self-signature
+    or subkey binding that was the newest then, among those that had not
+    run out (a signature can carry its own expiry, RFC 9580 section
+    5.2.3.18), decides expiry and uses. A later one never counts: what a
+    key was allowed afterwards says nothing about the moment. So a copy
+    that holds only later self-signatures or bindings (keys are often
+    published with the older ones stripped) cannot vouch for earlier
+    mail: its standing is unknown, the message stays readable and gets no
+    verified mark ("no key history"). The cost is that mail older than a
+    key's last renewal is not checked until Rimu has a copy from that
+    time; copies are merged, so a key learned early keeps its history.
+    The addresses a key names are read the same way (`emails_at`): an
+    address counts while a signature the primary key put on its user id
+    covers the moment, so a user id added in 2025 did not sign mail dated
+    2024, one whose certification ran out no longer counts, and a revoked
+    user id never counts. A key left with no address signs for nobody.
+    Only revocations the primary key itself made count (`revoked_at`);
+    one that says "superseded" or "retired" leaves earlier signatures
+    good, any other ends the key for all time.
   - Hashes (`pgp_policy.rs`): rPGP checks with whatever hash a signature
-    names, so Rimu applies its own rule, the one Sequoia uses. MD5 and
-    RIPEMD-160 never count; SHA-1 never counts on a message signature and
-    counts on a key's own signatures only when made before February 2023.
-    A message signature with a weak hash, one past its own expiry, and
-    one dated more than a day ahead are passed over ("no key"), never
-    called valid or changed. The reader has no words of its own for these
-    yet: they show as "Signature not checked".
+    names, so Rimu applies its own rule. MD5, SHA-1 and RIPEMD-160 never
+    count, on a message signature or on a key's own signatures. The date
+    a signature carries is its maker's claim and does not bring a hash
+    back: Sequoia accepted SHA-1 self-signatures until February 2023 by
+    the checking program's clock, and that day has passed. A key with
+    only SHA-1 self-signatures names nobody until its owner signs it
+    again. A revocation is honoured whatever its hash. A message
+    signature with a weak hash, one past its own expiry, and one dated
+    more than a day ahead are passed over, never called valid or changed.
   - S/MIME (`verify_smime`, macOS): `CMSDecoder` checks the signature of
-    the first signer; the certificate chain is evaluated with the basic
-    X.509 policy against the roots this Mac trusts. Order of results:
+    the first signer; the certificate chain is evaluated with the Mac's
+    S/MIME policy, configured for signing (below), against the roots this
+    Mac trusts. Order of results:
     signature does not fit, certificate expired (by today's date),
     not trusted (no chain to a trusted root, an extended key usage that
     leaves out mail, or a key usage that allows neither `digitalSignature`
@@ -2139,14 +2153,61 @@ no private key yet.
     missing. The trust object is taken unevaluated, fetching is switched
     off, and it is evaluated once (a test listens on the address a
     sample certificate gives for its missing issuer and sees nobody
-    come). The policy stays basic X.509 with Rimu's own two usage checks,
-    not the system's S/MIME policy: basic X.509 is the one Apple documents
-    as not fetching missing issuers, and the S/MIME policy's address
-    check would turn "signed by another address" into "not trusted".
+    come). The policy is the system's S/MIME policy
+    (`kSecPolicyAppleSMIME`, made with `SecPolicyCreateWithProperties`
+    and no address, so it does not compare the sender: "signed by
+    another address" stays the core's to say). At its defaults (macOS
+    27) the policy is one for signing and encrypting at once: it refuses
+    a certificate whose key usage is `nonRepudiation` alone
+    (`errSecInvalidKeyUsageForPolicy`), which RFC 8550 section 4.4.2
+    lets sign, and accepts one that may only encrypt. Asked for
+    `kSecPolicyKU_DigitalSignature` and `kSecPolicyKU_NonRepudiation` it
+    accepts either usage and refuses the encryption-only certificate,
+    but also one with no Key Usage extension. So `verify_smime` reads
+    the signer's certificate from the CMS object first
+    (`CMSDecoderCopySignerCert`, nothing is judged by that) and asks for
+    the two usages exactly when the extension is present
+    (`signing_policy`). Rimu's own two usage checks
+    (`allows_signing_mail`) stay beside the policy, so the result does
+    not rest on what a system update makes of it.
+    `tests/smime_policy.rs` keeps these observations and fails if the
+    system's policy changes. Tests listen on the addresses
+    sample certificates give for a missing issuer (47613), an OCSP
+    responder (47614) and a revocation list (47615) and see nobody come;
+    a port that cannot be listened on fails the test. The tests show
+    that no connection is made; they could not show that switching
+    fetching off is what prevents one, because the trust service did not
+    connect to these local addresses with fetching allowed either. Other
+    macOS versions are not verified.
+    `fixtures/make-smime-policy.sh` makes the `smime-policy-*` samples
+    under an authority of their own and touches nothing else.
     Nothing is fetched: a certificate can name
     addresses for its issuer, revocation lists and OCSP, and a sender who
     makes their own certificate could use them to learn when a message is
     opened. So revocation is not checked.
+- Rows stored before the rule that only the inner `Content-` fields are
+  taken (schema 40, between `379fe44` and `a18aefb`) could carry the
+  sender and subject found inside the signature. `Core::open` puts them
+  right once per store (`rimu-core/src/stored_sender_repair.rs`,
+  recorded in the setting `stored-sender-repair`): it reads the start of
+  every stored message from disk, and for each opaque-signed one parses
+  it as ingest does now and lets `Store::relist_sender` replace the
+  row's sender and subject, correct the address book, and queue the
+  message for the keyword index and the system's search again. Nothing
+  is downloaded: the raw bytes of every stored message are local. A
+  message that cannot be read just then is logged and remembered in the
+  setting `stored-sender-repair-retry` (`id:failed retries` entries, at
+  most 500). Each later `Core::open` checks only those messages: one
+  that is repaired, needs nothing or is no longer stored is forgotten,
+  and one that fails again is kept for up to 5 starts after the pass,
+  then given up. A start with nothing remembered reads two settings and
+  no message. The row's date,
+  `Message-ID` and thread are not recalculated, and neither is its
+  vector for search by meaning. The pass costs about 75 microseconds a
+  message, once. Independently of the repair, `Core::signing_status`
+  returns no status while the row's sender address differs from the
+  message's one `From` address (`Core::listed_sender_is`), because the
+  reader shows the mark beside the row's sender.
 - The sender (`rimu-core/src/signed_mail.rs`, `Core::signing_status`): a
   signature proves that a key's holder wrote the bytes; the mark says the
   sender did. A message needs exactly one `From` field with one address
@@ -2159,7 +2220,11 @@ no private key yet.
   must also have been announced by that address (`key_owners`), so a key
   with user ids for A and B that only A's mail announced signs for A
   alone until B's own verified mail announces it too. Statuses: `SmimeValid`,
-  `PgpValid`, `Invalid`, `OtherAddress`, `Untrusted`, `Expired`, `NoKey`.
+  `PgpValid`, `Invalid`, `OtherAddress`, `Untrusted`, `Expired`, `NoKey`
+  (no key of the sender made the signature) and `NotChecked` with a
+  `SigningUnchecked` reason for everything else that was passed over.
+  The reader says "No key for …" for the first alone
+  (`SigningNote.why` has a sentence for each reason).
 - Keys (`pgp_key`, `pgp_key_id`, migration 0040; `pgp_key_address`,
   migration 0041, the addresses that announced each key): OpenPGP public
   keys come
@@ -2179,7 +2244,19 @@ no private key yet.
   revocation, and the new subkeys' ids are indexed. A copy in which the
   owner revoked every address names nobody: it is never learned as a new
   key (`PgpKey::from_bytes`), and it is still merged into a key Rimu has
-  (`PgpKey::from_bytes_unnamed`), which then signs for nobody. There is no key import, key server or WKD lookup
+  (`PgpKey::from_bytes_unnamed`), which then signs for nobody. A key is
+  at most a megabyte. When a merge would go over, the stored key takes
+  in only what can take a permission away and may pass the megabyte by
+  64 KiB for it: every revocation, also of a user id or subkey it has
+  not seen (which comes in with its revocations, so an older copy cannot
+  bring it in without them), and for the key, each user id and each
+  subkey the other copy's newest self-signature when it is newer than
+  all the stored ones, since the newest is the one in force and may
+  allow less (a binding without leave to sign, a shorter life). Older
+  self-signatures are left out. Should even that not fit, it is taken
+  all the same and the stored key is then too large to be read back, so
+  it signs for nobody from then on. News that a key or a permission
+  ended is never dropped for want of room. There is no key import, key server or WKD lookup
   yet, so mail from a sender whose provider result Rimu cannot read shows
   "Signature not checked".
 - Certificates (`smime_certificate`): the certificate of a valid S/MIME
@@ -2216,7 +2293,15 @@ Sending encrypted mail is a later slice.
   without a check is refused, and a message that fails its check is
   "damaged" and shows nothing. Limits: 64 MB encrypted, 256 MB opened. A
   signature inside the encryption is judged by the same rules as a
-  detached one.
+  detached one. The core remembers the last few opened messages
+  (`Opening`), and what such a signature said with them. That verdict
+  depends on the sender's stored key and on the clock, so a remembered
+  opening with a signature inside is used again only while it is fresh
+  (`Opening::fresh`): no stored public key was added or changed since
+  (`EncryptionState::keys_changed`, called when `save_pgp_key` reports a
+  change) and the signature's own expiry has not passed. Otherwise the
+  message is opened and checked again, so a revocation learned from
+  later mail takes the mark off without a restart.
 - S/MIME (`smime_decrypt.rs`, `ber.rs`): EnvelopedData and
   AuthEnvelopedData; key transport RSA PKCS#1 v1.5 and OAEP; content
   AES-CBC, 3DES-CBC and AES-GCM. The private-key step is behind the

@@ -73,8 +73,10 @@ import WebKit
 /// card in memory and shows that state; nothing is sent or opened (see
 /// `InviteSnapshotSample`).
 /// `RIMU_SNAPSHOT_SIGNING=smime` (or `pgp`, `invalid`, `other-address`,
-/// `untrusted`, `expired`, `no-key`, each also with `-open` for its
-/// popover) gives the open message a signature mark in memory (see
+/// `untrusted`, `expired`, `no-key`, `unreadable`, `weak-hash`,
+/// `future-date`, `expired-signature`, `no-key-history`, `key-not-good`,
+/// each also with `-open` for its popover) gives the open message a
+/// signature mark in memory (see
 /// `SigningSnapshotSample`).
 /// `RIMU_SNAPSHOT_ENCRYPTION=pgp` (or `smime`, each also with `-open`;
 /// `pgp-signed`, `no-key`, `no-certificate`, `damaged`; and `keys`,

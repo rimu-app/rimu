@@ -2,8 +2,11 @@
 //! `make.sh` there with throwaway keys and a throwaway certificate
 //! authority).
 
-use rimu_crypto::{autocrypt_key, pgp_signature_issuers, verify_pgp, verify_pgp_at, PgpKey, PgpOutcome};
+use rimu_crypto::{autocrypt_key, pgp_signature_issuers, verify_pgp, verify_pgp_at, PgpKey, PgpOutcome, PgpUnchecked};
 use rimu_mime::{autocrypt_headers, signed_message, SignatureKind, SignedMessage};
+
+#[cfg(target_os = "macos")]
+mod support;
 
 const ANNA_KEY: &[u8] = include_bytes!("fixtures/pgp-anna.key");
 const BILLING_KEY: &[u8] = include_bytes!("fixtures/pgp-billing.key");
@@ -93,10 +96,10 @@ fn changes_outside_the_signed_part_do_not_matter() {
 #[test]
 fn without_the_signers_key_nothing_is_checked() {
     let (content, signature) = pgp_parts(PGP_SIGNED);
-    assert_eq!(verify_pgp(&content, &signature, &[]), PgpOutcome::NoKey);
-    assert_eq!(verify_pgp(&content, &signature, &[key(BILLING_KEY)]), PgpOutcome::NoKey);
-    assert_eq!(verify_pgp(&content, b"not a signature", &[key(ANNA_KEY)]), PgpOutcome::NoKey);
-    assert_eq!(verify_pgp(&content, b"", &[key(ANNA_KEY)]), PgpOutcome::NoKey);
+    assert_eq!(verify_pgp(&content, &signature, &[]), PgpOutcome::NotChecked(PgpUnchecked::NoKey));
+    assert_eq!(verify_pgp(&content, &signature, &[key(BILLING_KEY)]), PgpOutcome::NotChecked(PgpUnchecked::NoKey));
+    assert_eq!(verify_pgp(&content, b"not a signature", &[key(ANNA_KEY)]), PgpOutcome::NotChecked(PgpUnchecked::Unreadable));
+    assert_eq!(verify_pgp(&content, b"", &[key(ANNA_KEY)]), PgpOutcome::NotChecked(PgpUnchecked::Unreadable));
     assert!(pgp_signature_issuers(b"not a signature").is_empty());
 }
 
@@ -127,13 +130,13 @@ fn checked(raw: &[u8], keys: &[PgpKey]) -> PgpOutcome {
 
 #[test]
 fn a_signature_made_with_sha1_is_passed_over() {
-    assert_eq!(checked(PGP_SHA1, &[key(BILLING_KEY)]), PgpOutcome::NoKey);
+    assert_eq!(checked(PGP_SHA1, &[key(BILLING_KEY)]), PgpOutcome::NotChecked(PgpUnchecked::WeakHash));
     // The same key's ordinary signature holds.
     assert!(matches!(checked(PGP_OTHER_ADDRESS, &[key(BILLING_KEY)]), PgpOutcome::Valid(_)));
     // A changed message under a SHA-1 signature is not called "changed"
     // either: the signature says nothing.
     let changed = replaced(PGP_SHA1, "next mail", "next mall");
-    assert_eq!(checked(&changed, &[key(BILLING_KEY)]), PgpOutcome::NoKey);
+    assert_eq!(checked(&changed, &[key(BILLING_KEY)]), PgpOutcome::NotChecked(PgpUnchecked::WeakHash));
 }
 
 #[test]
@@ -143,8 +146,8 @@ fn a_signature_that_has_run_out_is_passed_over() {
     let keys = [key(EXPIRED_KEY)];
     let made = 1_583_020_800;
     assert!(matches!(verify_pgp_at(&content, &signature, &keys, made + 3_600), PgpOutcome::Valid(_)));
-    assert_eq!(verify_pgp_at(&content, &signature, &keys, made + 86_400), PgpOutcome::NoKey);
-    assert_eq!(verify_pgp(&content, &signature, &keys), PgpOutcome::NoKey);
+    assert_eq!(verify_pgp_at(&content, &signature, &keys, made + 86_400), PgpOutcome::NotChecked(PgpUnchecked::Expired));
+    assert_eq!(verify_pgp(&content, &signature, &keys), PgpOutcome::NotChecked(PgpUnchecked::Expired));
 }
 
 #[test]
@@ -153,7 +156,7 @@ fn a_signature_dated_ahead_of_the_clock_is_passed_over() {
     let keys = [key(OLGA_KEY)];
     // Dated 1 June 2025.
     let made = 1_748_736_000;
-    assert_eq!(verify_pgp_at(&content, &signature, &keys, made - 2 * 86_400), PgpOutcome::NoKey);
+    assert_eq!(verify_pgp_at(&content, &signature, &keys, made - 2 * 86_400), PgpOutcome::NotChecked(PgpUnchecked::FutureDate));
     assert!(matches!(verify_pgp_at(&content, &signature, &keys, made - 3_600), PgpOutcome::Valid(_)));
 }
 
@@ -161,10 +164,10 @@ fn a_signature_dated_ahead_of_the_clock_is_passed_over() {
 fn a_revoked_subkey_signs_nothing_and_an_older_copy_of_the_key_does_not_undo_it() {
     let (first, revoked) = (key(IVAN_KEY), key(IVAN_REVOKED));
     assert!(matches!(checked(PGP_IVAN, std::slice::from_ref(&first)), PgpOutcome::Valid(_)));
-    assert_eq!(checked(PGP_IVAN, std::slice::from_ref(&revoked)), PgpOutcome::NoKey);
+    assert_eq!(checked(PGP_IVAN, std::slice::from_ref(&revoked)), PgpOutcome::NotChecked(PgpUnchecked::KeyNotGood));
     // Learned in either order, the revocation stays.
-    assert_eq!(checked(PGP_IVAN, &[first.merged_with(&revoked)]), PgpOutcome::NoKey);
-    assert_eq!(checked(PGP_IVAN, &[revoked.merged_with(&first)]), PgpOutcome::NoKey);
+    assert_eq!(checked(PGP_IVAN, &[first.merged_with(&revoked)]), PgpOutcome::NotChecked(PgpUnchecked::KeyNotGood));
+    assert_eq!(checked(PGP_IVAN, &[revoked.merged_with(&first)]), PgpOutcome::NotChecked(PgpUnchecked::KeyNotGood));
     // The subkey that was not revoked still signs.
     assert!(matches!(checked(PGP_IVAN_SECOND_SUBKEY, &[revoked]), PgpOutcome::Valid(_)));
 }
@@ -172,7 +175,7 @@ fn a_revoked_subkey_signs_nothing_and_an_older_copy_of_the_key_does_not_undo_it(
 #[test]
 fn a_newer_copy_of_a_key_brings_its_new_subkey() {
     let (first, second) = (key(IVAN_KEY), key(IVAN_SECOND_SUBKEY));
-    assert_eq!(checked(PGP_IVAN_SECOND_SUBKEY, std::slice::from_ref(&first)), PgpOutcome::NoKey);
+    assert_eq!(checked(PGP_IVAN_SECOND_SUBKEY, std::slice::from_ref(&first)), PgpOutcome::NotChecked(PgpUnchecked::NoKey));
     let merged = first.merged_with(&second);
     assert!(matches!(checked(PGP_IVAN_SECOND_SUBKEY, std::slice::from_ref(&merged)), PgpOutcome::Valid(_)));
     assert!(matches!(checked(PGP_IVAN, std::slice::from_ref(&merged)), PgpOutcome::Valid(_)));
@@ -191,9 +194,10 @@ fn what_a_subkey_may_do_is_read_as_of_the_signature() {
     let (early, limited) = (key(OLGA_KEY), key(OLGA_LIMITED));
     let both = early.merged_with(&limited);
     assert!(matches!(checked(PGP_OLGA, std::slice::from_ref(&both)), PgpOutcome::Valid(_)), "June 2024, while it could sign");
-    assert_eq!(checked(PGP_OLGA_LATE, &[both]), PgpOutcome::NoKey, "June 2025, after the limit");
-    // A copy that only has the newer state is judged by that.
-    assert_eq!(checked(PGP_OLGA, &[limited]), PgpOutcome::NoKey);
+    assert_eq!(checked(PGP_OLGA_LATE, &[both]), PgpOutcome::NotChecked(PgpUnchecked::KeyNotGood), "June 2025, after the limit");
+    // A copy that only has the newer state cannot say what the subkey
+    // was allowed before it.
+    assert_eq!(checked(PGP_OLGA, &[limited]), PgpOutcome::NotChecked(PgpUnchecked::NoKeyHistory));
     assert!(matches!(checked(PGP_OLGA_LATE, &[early]), PgpOutcome::Valid(_)));
 }
 
@@ -201,7 +205,7 @@ fn what_a_subkey_may_do_is_read_as_of_the_signature() {
 fn a_subkey_past_its_end_signs_nothing_until_a_copy_brings_the_renewal() {
     // The subkey ran out on 1 June 2024; the message claims September 2024.
     let (old, renewed) = (key(NINA_KEY), key(NINA_RENEWED));
-    assert_eq!(checked(PGP_NINA, std::slice::from_ref(&old)), PgpOutcome::NoKey);
+    assert_eq!(checked(PGP_NINA, std::slice::from_ref(&old)), PgpOutcome::NotChecked(PgpUnchecked::KeyNotGood));
     // Renewed in May 2024 until 2026: the newer copy brings the later end.
     assert!(matches!(checked(PGP_NINA, std::slice::from_ref(&renewed)), PgpOutcome::Valid(_)));
     assert!(matches!(checked(PGP_NINA, &[old.merged_with(&renewed)]), PgpOutcome::Valid(_)));
@@ -214,9 +218,25 @@ fn a_later_leave_to_sign_does_not_reach_back() {
     // allowed to sign in January 2025.
     let (before, granted) = (key(PAUL_KEY), key(PAUL_GRANTED));
     let both = before.merged_with(&granted);
-    assert_eq!(checked(PGP_PAUL_EARLY, std::slice::from_ref(&both)), PgpOutcome::NoKey, "June 2024, before the leave");
+    assert_eq!(
+        checked(PGP_PAUL_EARLY, std::slice::from_ref(&both)),
+        PgpOutcome::NotChecked(PgpUnchecked::KeyNotGood),
+        "June 2024, before the leave"
+    );
     assert!(matches!(checked(PGP_PAUL_LATE, &[both]), PgpOutcome::Valid(_)), "June 2025");
-    assert_eq!(checked(PGP_PAUL_LATE, &[before]), PgpOutcome::NoKey, "a copy that never heard of the leave");
+    assert_eq!(
+        checked(PGP_PAUL_LATE, &[before]),
+        PgpOutcome::NotChecked(PgpUnchecked::KeyNotGood),
+        "a copy that never heard of the leave"
+    );
+    // The later copy alone, as a reader who first met the key in 2025
+    // has it: it does not vouch for June 2024 either.
+    assert_eq!(
+        checked(PGP_PAUL_EARLY, std::slice::from_ref(&granted)),
+        PgpOutcome::NotChecked(PgpUnchecked::NoKeyHistory),
+        "June 2024, with the later copy alone"
+    );
+    assert!(matches!(checked(PGP_PAUL_LATE, &[granted]), PgpOutcome::Valid(_)));
 }
 
 #[test]
@@ -241,11 +261,11 @@ fn a_copy_that_revokes_the_only_address_ends_what_the_key_signs() {
     assert!(news.emails().is_empty());
     let merged = rita.merged_with(&news);
     assert!(merged.emails().is_empty());
-    assert_eq!(checked(PGP_RITA, std::slice::from_ref(&merged)), PgpOutcome::NoKey);
+    assert_eq!(checked(PGP_RITA, std::slice::from_ref(&merged)), PgpOutcome::NotChecked(PgpUnchecked::KeyNotGood));
     // The older copy does not bring the address back.
-    assert_eq!(checked(PGP_RITA, &[merged.merged_with(&rita)]), PgpOutcome::NoKey);
+    assert_eq!(checked(PGP_RITA, &[merged.merged_with(&rita)]), PgpOutcome::NotChecked(PgpUnchecked::KeyNotGood));
     let stored = PgpKey::from_bytes_unnamed(&merged.to_bytes()).expect("a key");
-    assert_eq!(checked(PGP_RITA, &[stored]), PgpOutcome::NoKey);
+    assert_eq!(checked(PGP_RITA, &[stored]), PgpOutcome::NotChecked(PgpUnchecked::KeyNotGood));
 }
 
 #[test]
@@ -304,6 +324,7 @@ mod smime {
     use rimu_mime::{signed_message, SignatureKind, SignedMessage};
 
     use super::replaced;
+    use super::support::watch_port;
 
     const ROOT: &[u8] = include_bytes!("fixtures/smime-ca.der");
     const SIGNED: &[u8] = include_bytes!("fixtures/smime-signed.eml");
@@ -410,20 +431,16 @@ mod smime {
     fn a_missing_issuer_is_not_fetched() {
         // The certificate names 127.0.0.1:47613 as the place to fetch its
         // issuer, which the message does not carry. Listen there: nobody
-        // may come. (When the port is taken the outcome is still checked.)
-        let listener = std::net::TcpListener::bind(("127.0.0.1", 47613)).ok();
-        if let Some(listener) = &listener {
-            listener.set_nonblocking(true).unwrap();
-        }
+        // may come. Without the listener nothing would be observed, so a
+        // port that is taken fails the test.
+        let issuer_address = watch_port(47613).unwrap_or_else(|error| panic!("{error}"));
         let Some(SmimeOutcome::Untrusted(signer)) = check(MISSING_INTERMEDIATE, true) else {
             panic!("{:?}", check(MISSING_INTERMEDIATE, true));
         };
         assert_eq!(signer.issuer, "Petrova Studio CA");
         // A fetch would be made by the system's trust service a moment later.
         std::thread::sleep(std::time::Duration::from_millis(1500));
-        if let Some(listener) = &listener {
-            assert!(listener.accept().is_err(), "something fetched the issuer");
-        }
+        assert_eq!(issuer_address.nobody_came(), Ok(()), "something fetched the issuer");
         // With the issuer at hand the same signature holds, so only the
         // missing certificate stood in the way.
         let Some(SignedMessage::Detached { content, signature, .. }) = signed_message(MISSING_INTERMEDIATE) else {

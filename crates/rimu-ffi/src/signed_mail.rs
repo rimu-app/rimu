@@ -19,6 +19,39 @@ impl From<rimu_core::PgpKeyOrigin> for PgpKeyOrigin {
     }
 }
 
+/// Why an OpenPGP signature was not relied on, when a missing key is not
+/// the reason.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum SigningUnchecked {
+    /// The signature part holds nothing that can be read as a signature.
+    Unreadable,
+    /// The signature is made with a hash too weak to rely on.
+    WeakHash,
+    /// The signature is dated more than a day ahead of this Mac's clock.
+    FutureDate,
+    /// The signature carries its own expiry, which has passed.
+    Expired,
+    /// The copy of the sender's key holds nothing as old as the message
+    /// that says what the key was allowed to do then.
+    NoKeyHistory,
+    /// The sender's key was not good when the message was signed.
+    KeyNotGood,
+}
+
+impl From<rimu_core::SigningUnchecked> for SigningUnchecked {
+    /// Convert the core's value.
+    fn from(reason: rimu_core::SigningUnchecked) -> Self {
+        match reason {
+            rimu_core::SigningUnchecked::Unreadable => Self::Unreadable,
+            rimu_core::SigningUnchecked::WeakHash => Self::WeakHash,
+            rimu_core::SigningUnchecked::FutureDate => Self::FutureDate,
+            rimu_core::SigningUnchecked::Expired => Self::Expired,
+            rimu_core::SigningUnchecked::NoKeyHistory => Self::NoKeyHistory,
+            rimu_core::SigningUnchecked::KeyNotGood => Self::KeyNotGood,
+        }
+    }
+}
+
 /// What the signature on a message says.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
 pub enum SigningStatus {
@@ -61,11 +94,17 @@ pub enum SigningStatus {
         /// When it expired, Unix seconds.
         expired: i64,
     },
-    /// OpenPGP: there is no usable key of the sender, so nothing was
-    /// checked.
+    /// OpenPGP: there is no key of the sender that made the signature, so
+    /// nothing was checked.
     NoKey {
         /// The message's `From` address.
         from: String,
+    },
+    /// OpenPGP: the signature was not relied on for another reason than a
+    /// missing key.
+    NotChecked {
+        /// The reason.
+        reason: SigningUnchecked,
     },
 }
 
@@ -84,6 +123,7 @@ impl From<rimu_core::SigningStatus> for SigningStatus {
             rimu_core::SigningStatus::Untrusted { issuer } => Self::Untrusted { issuer },
             rimu_core::SigningStatus::Expired { expired } => Self::Expired { expired },
             rimu_core::SigningStatus::NoKey { from } => Self::NoKey { from },
+            rimu_core::SigningStatus::NotChecked { reason } => Self::NotChecked { reason: reason.into() },
         }
     }
 }

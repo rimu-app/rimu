@@ -18,7 +18,7 @@
 //! its own text travels in the address of an image.
 
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use rimu_crypto::{
@@ -108,8 +108,32 @@ pub(crate) struct Opening {
     /// For OpenPGP mail signed and encrypted in one go: what the signature
     /// inside says, with the stored keys it was checked against.
     pub inner_signature: Option<(PgpOutcome, Vec<StoredPgpKey>)>,
+    /// The Unix second the first signature inside runs out at, if any
+    /// of them carries an expiry.
+    pub signature_expires: Option<u64>,
+    /// The count of changes to the stored public keys (see
+    /// [`EncryptionState::keys_changed`]) when the signature inside was
+    /// checked.
+    pub key_news: u64,
     /// Whether the encryption protects the content against changes.
     pub integrity: bool,
+}
+
+impl Opening {
+    /// Whether this opening can still be shown as it is.
+    ///
+    /// Inputs: the current count of changes to the stored public keys
+    /// and the current time in Unix seconds. What a signature inside the
+    /// encryption says depends on the sender's stored key and on the
+    /// clock: a copy of the key learned since may revoke it or be the
+    /// first one Rimu has, and a signature can run out. Returns false
+    /// when either happened since the signature was checked, so that the
+    /// message is opened and checked again; true for an opening with no
+    /// signature inside, which depends on neither.
+    fn fresh(&self, key_news: u64, now: u64) -> bool {
+        self.inner_signature.is_none()
+            || (self.key_news == key_news && self.signature_expires.is_none_or(|expires| now < expires))
+    }
 }
 
 /// One of the user's own OpenPGP keys, in the forms the app handles.
@@ -188,6 +212,9 @@ pub(crate) struct EncryptionState {
     search: AtomicBool,
     /// The messages opened last, newest at the back.
     opened: Mutex<VecDeque<(DocId, Arc<Opening>)>>,
+    /// How many times the stored public keys of other people changed
+    /// since launch.
+    key_news: AtomicU64,
 }
 
 impl EncryptionState {
@@ -197,6 +224,13 @@ impl EncryptionState {
     /// Returns the state with no keys yet.
     pub(crate) fn new(search: bool) -> Self {
         Self { search: AtomicBool::new(search), ..Default::default() }
+    }
+
+    /// Note that a stored public key was added or changed: a new key, a
+    /// revocation, a new subkey. Signatures checked before this are
+    /// checked again when their message is next read.
+    pub(crate) fn keys_changed(&self) {
+        self.key_news.fetch_add(1, Ordering::SeqCst);
     }
 
     /// Forget what was opened: the keys changed.
@@ -392,6 +426,8 @@ impl Core {
             status,
             message: with_body_entity(raw, EMPTY_ENTITY),
             inner_signature: None,
+            signature_expires: None,
+            key_news: 0,
             integrity: true,
         };
         match encrypted_body(raw)? {
@@ -409,6 +445,9 @@ impl Core {
                     *consulted.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = stored;
                     keys
                 };
+                // Read before the keys are looked up: a key that changes
+                // meanwhile makes this opening stale, not silently current.
+                let key_news = self.encryption.key_news.load(Ordering::SeqCst);
                 Some(match decrypt_pgp(&data, &keys, &signer_keys, unix_now().max(0) as u64) {
                     PgpDecryption::Opened(opened) => Opening {
                         status: EncryptionStatus::OpenedPgp { key_id: opened.key_id },
@@ -416,6 +455,8 @@ impl Core {
                         inner_signature: opened
                             .signature
                             .map(|outcome| (outcome, consulted.into_inner().unwrap_or_else(|poisoned| poisoned.into_inner()))),
+                        signature_expires: opened.signature_expires,
+                        key_news,
                         integrity: true,
                     },
                     PgpDecryption::NoKey => {
@@ -436,6 +477,8 @@ impl Core {
                         },
                         message: with_decrypted_entity(raw, &opened.content),
                         inner_signature: None,
+                        signature_expires: None,
+                        key_news: 0,
                         integrity: opened.authenticated,
                     }),
                     SmimeDecryption::NoKey => {
@@ -453,15 +496,19 @@ impl Core {
     /// Inputs: the id of a stored or file message and its raw bytes.
     /// Returns `None` for a message that is not encrypted. The sender's
     /// `Autocrypt` key is learned first, so a signature inside can be
-    /// checked with it. The result is remembered for a while, in memory.
+    /// checked with it. The result is remembered for a while, in memory,
+    /// and used again while it is fresh (see [`Opening::fresh`]).
     pub(crate) fn opening(&self, doc_id: DocId, raw: &[u8]) -> Result<Option<Arc<Opening>>> {
         if !is_encrypted(raw) {
             return Ok(None);
         }
         {
             let opened = self.encryption.opened.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            let key_news = self.encryption.key_news.load(Ordering::SeqCst);
             if let Some((_, found)) = opened.iter().find(|(id, _)| *id == doc_id) {
-                return Ok(Some(Arc::clone(found)));
+                if found.fresh(key_news, unix_now().max(0) as u64) {
+                    return Ok(Some(Arc::clone(found)));
+                }
             }
         }
         self.learn_sender_key(doc_id, raw)?;
@@ -508,5 +555,36 @@ impl Core {
                 (EncryptionStatus::NoKey { .. } | EncryptionStatus::Damaged, _) => RemoteLimit::None,
             },
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// An opening with a signature inside that held when it was checked.
+    ///
+    /// Inputs: the key change count at the check and when the signature
+    /// runs out. Returns the opening.
+    fn signed(key_news: u64, signature_expires: Option<u64>) -> Opening {
+        Opening {
+            status: EncryptionStatus::OpenedPgp { key_id: String::new() },
+            message: Vec::new(),
+            inner_signature: Some((PgpOutcome::Invalid, Vec::new())),
+            signature_expires,
+            key_news,
+            integrity: true,
+        }
+    }
+
+    #[test]
+    fn an_opening_with_a_signature_is_kept_until_a_key_changes_or_the_signature_runs_out() {
+        assert!(signed(3, None).fresh(3, 1_000));
+        assert!(!signed(3, None).fresh(4, 1_000), "a stored key changed");
+        assert!(signed(3, Some(1_001)).fresh(3, 1_000));
+        assert!(!signed(3, Some(1_000)).fresh(3, 1_000), "the signature ran out while remembered");
+        // Nothing inside to go stale.
+        let unsigned = Opening { inner_signature: None, ..signed(3, Some(10)) };
+        assert!(unsigned.fresh(9, 1_000));
     }
 }

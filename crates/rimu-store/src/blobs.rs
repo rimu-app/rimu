@@ -10,7 +10,7 @@
 //! still read, and [`BlobStore::compress_plain`] converts them in batches.
 
 use std::fs;
-use std::io::{ErrorKind, Write};
+use std::io::{ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -133,6 +133,31 @@ impl BlobStore {
         }
     }
 
+    /// Read the start of a raw message, without decompressing the rest.
+    ///
+    /// Inputs: its content hash and the most bytes wanted. For a pass that
+    /// only needs the header of every stored message. Returns the first
+    /// `limit` bytes of the raw message (all of it when it is shorter), or
+    /// an I/O error when the message is missing or its file is damaged.
+    pub fn get_head(&self, hash: &ContentHash, limit: usize) -> Result<Vec<u8>> {
+        let path = self.path_of(hash);
+        match read_compressed_head(&path, limit) {
+            Ok(head) => return Ok(head),
+            Err(e) if e.kind() == ErrorKind::NotFound => {}
+            Err(e) => return Err(StoreError::io(path, e)),
+        }
+        let plain = self.plain_path_of(hash);
+        match read_head(fs::File::open(&plain), limit) {
+            Ok(head) => Ok(head),
+            // As in `get`: the conversion pass may have replaced the plain
+            // file between the two looks.
+            Err(e) if e.kind() == ErrorKind::NotFound => {
+                read_compressed_head(&path, limit).map_err(|e| StoreError::io(path, e))
+            }
+            Err(e) => Err(StoreError::io(plain, e)),
+        }
+    }
+
     /// Delete a raw message in either form; a missing file is not an error.
     ///
     /// Input: its content hash. Returns an I/O error for any other failure.
@@ -234,6 +259,27 @@ fn read_compressed(path: &Path) -> std::io::Result<Vec<u8>> {
     zstd::decode_all(fs::File::open(path)?)
 }
 
+/// Read at most `limit` bytes from a file that may have failed to open.
+///
+/// Inputs: the result of opening the file and the most bytes to read.
+/// Returns the bytes read, or the error of opening or reading.
+fn read_head(file: std::io::Result<fs::File>, limit: usize) -> std::io::Result<Vec<u8>> {
+    let mut head = Vec::new();
+    file?.take(limit as u64).read_to_end(&mut head)?;
+    Ok(head)
+}
+
+/// Decompress the first bytes of a compressed message file.
+///
+/// Inputs: the file and the most decompressed bytes wanted. The rest of
+/// the file is not read. Returns the bytes, or the error of opening,
+/// reading or decompressing.
+fn read_compressed_head(path: &Path, limit: usize) -> std::io::Result<Vec<u8>> {
+    let mut head = Vec::new();
+    zstd::Decoder::new(fs::File::open(path)?)?.take(limit as u64).read_to_end(&mut head)?;
+    Ok(head)
+}
+
 /// The directories directly inside `dir`, sorted by name.
 fn subdirectories(dir: &Path) -> Result<Vec<PathBuf>> {
     let mut found = Vec::new();
@@ -281,6 +327,22 @@ mod tests {
         blobs.remove(&hash).unwrap();
         blobs.remove(&hash).unwrap();
         assert!(matches!(blobs.get(&hash), Err(StoreError::Io { .. })));
+    }
+
+    #[test]
+    fn the_start_of_a_message_is_read_in_either_form() {
+        let dir = tempfile::tempdir().unwrap();
+        let blobs = BlobStore::open(&dir.path().join("messages")).unwrap();
+        let raw = format!("Subject: hi\r\n\r\n{}", "text ".repeat(100_000)).into_bytes();
+        let hash = blobs.put(&raw).unwrap();
+        assert_eq!(blobs.get_head(&hash, 15).unwrap(), b"Subject: hi\r\n\r\n");
+        assert_eq!(blobs.get_head(&hash, raw.len() + 10).unwrap(), raw);
+        let plain_hash = ContentHash::of(b"Subject: plain\r\n\r\nbody");
+        let plain = blobs.plain_path_of(&plain_hash);
+        fs::create_dir_all(plain.parent().unwrap()).unwrap();
+        fs::write(&plain, b"Subject: plain\r\n\r\nbody").unwrap();
+        assert_eq!(blobs.get_head(&plain_hash, 7).unwrap(), b"Subject");
+        assert!(matches!(blobs.get_head(&ContentHash::of(b"missing"), 7), Err(StoreError::Io { .. })));
     }
 
     #[test]

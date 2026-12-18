@@ -8,6 +8,9 @@ import RimuCore
 /// - `smime`, `pgp`: the green mark of a signature that holds;
 /// - `invalid`, `other-address`, `untrusted`, `expired`: the red mark;
 /// - `no-key`: the grey mark;
+/// - `unreadable`, `weak-hash`, `future-date`, `expired-signature`,
+///   `no-key-history`, `key-not-good`: the grey mark of a signature that
+///   was not relied on for a reason of its own;
 ///
 /// and any of them followed by `-open` (`smime-open`) with its popover
 /// open. Open a message first (`RIMU_SNAPSHOT_KEYS=j`).
@@ -45,6 +48,18 @@ enum SigningSnapshotSample {
             status = .expired(expired: 1_772_539_200)
         case "no-key":
             status = .noKey(from: sender)
+        case "unreadable":
+            status = .notChecked(reason: .unreadable)
+        case "weak-hash":
+            status = .notChecked(reason: .weakHash)
+        case "future-date":
+            status = .notChecked(reason: .futureDate)
+        case "expired-signature":
+            status = .notChecked(reason: .expired)
+        case "no-key-history":
+            status = .notChecked(reason: .noKeyHistory)
+        case "key-not-good":
+            status = .notChecked(reason: .keyNotGood)
         default:
             // An unknown value: no mark.
             return

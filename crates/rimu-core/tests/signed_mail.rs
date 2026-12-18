@@ -2,7 +2,7 @@
 //! `rimu-crypto` the way sync does and ask what their signatures say.
 
 use base64::Engine;
-use rimu_core::{Core, PgpKeyOrigin, RemoteState, SenderTrust, SigningStatus};
+use rimu_core::{Core, PgpKeyOrigin, RemoteState, SenderTrust, SigningStatus, SigningUnchecked};
 use rimu_model::DocId;
 use rimu_store::{Flags, Location, MailboxId, MailboxRole};
 
@@ -14,6 +14,7 @@ const TWO_ADDRESSES_KEY: &[u8] = include_bytes!("../../rimu-crypto/tests/fixture
 const IVAN_KEY: &[u8] = include_bytes!("../../rimu-crypto/tests/fixtures/pgp-ivan.key");
 const IVAN_REVOKED: &[u8] = include_bytes!("../../rimu-crypto/tests/fixtures/pgp-ivan-revoked.key");
 const PGP_IVAN: &[u8] = include_bytes!("../../rimu-crypto/tests/fixtures/pgp-ivan.eml");
+const PGP_SHA1: &[u8] = include_bytes!("../../rimu-crypto/tests/fixtures/pgp-sha1.eml");
 const BILLING_KEY: &[u8] = include_bytes!("../../rimu-crypto/tests/fixtures/pgp-billing.key");
 const ANNA_KEY: &[u8] = include_bytes!("../../rimu-crypto/tests/fixtures/pgp-anna.key");
 const VERA_KEY: &[u8] = include_bytes!("../../rimu-crypto/tests/fixtures/pgp-vera.key");
@@ -197,6 +198,17 @@ fn announcing(address: &str, key: &[u8], id: &str) -> Vec<u8> {
 }
 
 #[test]
+fn a_signature_that_is_passed_over_says_why_and_not_that_a_key_is_missing() {
+    let mut f = Fixture::new();
+    // The signature is made with SHA-1. With or without the sender's
+    // key it is not relied on, and a key is not what is missing.
+    let doc = f.inbox(&with_headers(VOUCHED, PGP_SHA1));
+    assert_eq!(f.signature(doc), Some(SigningStatus::NotChecked { reason: SigningUnchecked::WeakHash }));
+    f.inbox(&announcing("billing@petrova.example", BILLING_KEY, "b1"));
+    assert_eq!(f.signature(doc), Some(SigningStatus::NotChecked { reason: SigningUnchecked::WeakHash }));
+}
+
+#[test]
 fn a_key_does_not_speak_for_an_address_that_never_announced_it() {
     let mut f = Fixture::new();
     // The key names team@ and mira@ in its user ids; only team@ announces it.
@@ -243,10 +255,10 @@ fn news_of_a_known_key_is_kept_and_older_mail_does_not_undo_it() {
     assert!(matches!(f.signature(doc), Some(SigningStatus::PgpValid { .. })));
     // A later message carries the key with its signing subkey revoked.
     f.inbox(&announcing("ivan@petrova.example", IVAN_REVOKED, "i2"));
-    assert_eq!(f.signature(doc), Some(SigningStatus::NoKey { from: "ivan@petrova.example".into() }));
+    assert_eq!(f.signature(doc), Some(SigningStatus::NotChecked { reason: SigningUnchecked::KeyNotGood }));
     // The first copy of the key arrives again; the revocation stays.
     f.inbox(&announcing("ivan@petrova.example", IVAN_KEY, "i3"));
-    assert_eq!(f.signature(doc), Some(SigningStatus::NoKey { from: "ivan@petrova.example".into() }));
+    assert_eq!(f.signature(doc), Some(SigningStatus::NotChecked { reason: SigningUnchecked::KeyNotGood }));
 }
 
 #[test]
@@ -328,10 +340,10 @@ fn a_copy_that_revokes_the_address_is_news_too() {
     assert!(matches!(f.signature(doc), Some(SigningStatus::PgpValid { .. })), "{:?}", f.signature(doc));
     // Her next mail carries the key with that address revoked.
     f.inbox(&announcing("rita@berg.example", RITA_REVOKED, "r2"));
-    assert_eq!(f.signature(doc), Some(SigningStatus::NoKey { from: "rita@berg.example".into() }));
+    assert_eq!(f.signature(doc), Some(SigningStatus::NotChecked { reason: SigningUnchecked::KeyNotGood }));
     // The first copy again changes nothing.
     f.inbox(&announcing("rita@berg.example", RITA_KEY, "r3"));
-    assert_eq!(f.signature(doc), Some(SigningStatus::NoKey { from: "rita@berg.example".into() }));
+    assert_eq!(f.signature(doc), Some(SigningStatus::NotChecked { reason: SigningUnchecked::KeyNotGood }));
 }
 
 #[test]
@@ -346,7 +358,7 @@ fn a_later_copy_brings_a_new_subkey_and_a_later_end() {
     // copy of the key that renews it.
     f.inbox(&announcing("nina@petrova.example", NINA_KEY, "n1"));
     let doc = f.inbox(&with_headers(VOUCHED, PGP_NINA));
-    assert_eq!(f.signature(doc), Some(SigningStatus::NoKey { from: "nina@petrova.example".into() }));
+    assert_eq!(f.signature(doc), Some(SigningStatus::NotChecked { reason: SigningUnchecked::KeyNotGood }));
     f.inbox(&announcing("nina@petrova.example", NINA_RENEWED, "n2"));
     assert!(matches!(f.signature(doc), Some(SigningStatus::PgpValid { .. })));
 }

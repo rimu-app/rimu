@@ -7,13 +7,16 @@ use std::sync::Arc;
 
 use rimu_core::{
     generate_pgp_key, import_pgp_key, Core, EncryptionKind, EncryptionStatus, KeyWrap, PgpImportError, RemoteState,
-    SharedSmimeIdentity, SigningStatus, SmimeIdentity, ENCRYPTED_PREVIEW,
+    SharedSmimeIdentity, SigningStatus, SigningUnchecked, SmimeIdentity, ENCRYPTED_PREVIEW,
 };
 use rimu_model::DocId;
 use rimu_store::{Flags, Location, MailboxId, MailboxRole, MessageSummary};
 use rsa::pkcs8::DecodePrivateKey;
 use rsa::{Oaep, Pkcs1v15Encrypt, RsaPrivateKey};
 use zeroize::Zeroizing;
+
+#[path = "../../rimu-crypto/tests/forge/mod.rs"]
+mod forge;
 
 const READER_KEY: &[u8] = include_bytes!("../../rimu-crypto/tests/fixtures/pgp-reader.secret.key");
 const LOCKED_KEY: &[u8] = include_bytes!("../../rimu-crypto/tests/fixtures/pgp-locked.secret.asc");
@@ -382,4 +385,104 @@ fn a_key_is_made_or_read_from_a_file_and_then_opens_mail() {
     assert_eq!(f.core.pgp_secret_key(READER).unwrap(), locked);
     assert!(matches!(f.core.encryption_status(doc).unwrap(), Some(EncryptionStatus::OpenedPgp { .. })));
     assert!(!f.core.set_pgp_secret_key(READER, Some(b"not a key")));
+}
+
+/// A message whose `Autocrypt` header announces a key, vouched for by the
+/// provider for the address's own domain.
+///
+/// Inputs: the sender's address, the key and a word for the message id.
+/// Returns the raw message.
+fn announcing(address: &str, key: &[u8], id: &str) -> Vec<u8> {
+    use base64::Engine as _;
+    let keydata = base64::engine::general_purpose::STANDARD.encode(key);
+    let domain = address.rsplit('@').next().unwrap();
+    let vouched = VOUCHED.replace("petrova.example", domain);
+    format!(
+        "{vouched}Autocrypt: addr={address}; keydata={keydata}\r\nFrom: {address}\r\n\
+         Message-ID: <{id}@{domain}>\r\nSubject: Hello\r\n\r\nHello\r\n"
+    )
+    .into_bytes()
+}
+
+/// Zoe's key, made for the test, in two copies, and a message she signed
+/// and encrypted to the reader in one go.
+struct Zoe {
+    /// Her key as she first published it.
+    key: Vec<u8>,
+    /// A later copy in which she says the key was stolen.
+    revoked: Vec<u8>,
+    /// Her PGP/MIME message to the reader, vouched for by the provider.
+    message: Vec<u8>,
+}
+
+impl Zoe {
+    /// Zoe's address.
+    const ADDRESS: &'static str = "zoe@forge.example";
+
+    /// Make the key and the message. Returns them.
+    fn new() -> Self {
+        let forge = forge::Forge::new(pgp::composed::KeyType::Ed25519Legacy);
+        let sha256 = pgp::crypto::hash::HashAlgorithm::Sha256;
+        let user = || vec![forge.user("Zoe <zoe@forge.example>", sha256, forge::year(2020), None)];
+        let binding = || vec![forge.binding(forge::year(2020), None)];
+        let key = forge.public(user(), binding());
+        let revoked = forge.public_with(vec![forge.key_revocation(forge::year(2026))], user(), binding());
+        let inside = b"Content-Type: text/plain\r\n\r\nThe gate code is 9913.\r\n";
+        let armored = forge.signed_and_encrypted(inside, READER_KEY);
+        let vouched = VOUCHED.replace("petrova.example", "forge.example");
+        let message = format!(
+            "{vouched}From: Zoe <{address}>\r\nTo: {READER}\r\nSubject: ...\r\n\
+             Message-ID: <zoe-encrypted@forge.example>\r\nMIME-Version: 1.0\r\n\
+             Content-Type: multipart/encrypted;\r\n protocol=\"application/pgp-encrypted\"; boundary=\"enc-z\"\r\n\r\n\
+             --enc-z\r\nContent-Type: application/pgp-encrypted\r\n\r\nVersion: 1\r\n\r\n\
+             --enc-z\r\nContent-Type: application/octet-stream; name=\"encrypted.asc\"\r\n\r\n\
+             {armored}\r\n--enc-z--\r\n",
+            address = Self::ADDRESS,
+            armored = armored.replace('\n', "\r\n"),
+        )
+        .into_bytes();
+        Self { key, revoked, message }
+    }
+}
+
+#[test]
+fn a_revocation_learned_after_a_message_was_opened_takes_its_mark_away() {
+    let zoe = Zoe::new();
+    let mut f = Fixture::with_keys();
+    f.inbox(&announcing(Zoe::ADDRESS, &zoe.key, "z1"));
+    let doc = f.inbox(&zoe.message);
+    assert!(f.core.message_details(doc).unwrap().body_text.contains("The gate code is 9913."));
+    assert!(
+        matches!(f.core.signing_status(doc).unwrap(), Some(SigningStatus::PgpValid { ref signer, .. }) if signer == Zoe::ADDRESS),
+        "{:?}",
+        f.core.signing_status(doc)
+    );
+    // Her next mail says the key was stolen. The opened message is still
+    // remembered; what its signature says is not kept past the news.
+    f.inbox(&announcing(Zoe::ADDRESS, &zoe.revoked, "z2"));
+    assert_eq!(
+        f.core.signing_status(doc).unwrap(),
+        Some(SigningStatus::NotChecked { reason: SigningUnchecked::KeyNotGood })
+    );
+    // An older copy of the key arriving again changes nothing back.
+    f.inbox(&announcing(Zoe::ADDRESS, &zoe.key, "z3"));
+    assert_eq!(
+        f.core.signing_status(doc).unwrap(),
+        Some(SigningStatus::NotChecked { reason: SigningUnchecked::KeyNotGood })
+    );
+    assert!(f.core.message_details(doc).unwrap().body_text.contains("The gate code is 9913."), "still readable");
+}
+
+#[test]
+fn a_key_learned_after_a_message_was_opened_checks_it() {
+    let zoe = Zoe::new();
+    let mut f = Fixture::with_keys();
+    let doc = f.inbox(&zoe.message);
+    assert_eq!(f.core.signing_status(doc).unwrap(), Some(SigningStatus::NoKey { from: Zoe::ADDRESS.into() }));
+    f.inbox(&announcing(Zoe::ADDRESS, &zoe.key, "z1"));
+    assert!(
+        matches!(f.core.signing_status(doc).unwrap(), Some(SigningStatus::PgpValid { .. })),
+        "{:?}",
+        f.core.signing_status(doc)
+    );
 }

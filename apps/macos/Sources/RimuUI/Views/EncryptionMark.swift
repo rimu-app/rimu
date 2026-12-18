@@ -35,12 +35,9 @@ struct EncryptionMark: View {
         .accessibilityLabel(details.title)
         .menuOpenerAccessibility(isOpen: isOpen)
         .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) { markFrame = $0 }
-        .overlay(alignment: .topLeading) {
-            if isOpen {
-                EncryptionPopover(details: details, anchor: markFrame, onClose: onClose)
-                    .fixedSize()
-                    .offset(x: -Metrics.scaled(16), y: Self.edge + Metrics.scaled(6))
-            }
+        // Drawn by the card, above its border and the reply bar under it.
+        .cardPopover(isOpen: isOpen, offset: CGSize(width: -Metrics.scaled(16), height: Self.edge + Metrics.scaled(6))) {
+            EncryptionPopover(details: details, anchor: markFrame, onClose: onClose)
         }
         // Shorter than the icon for layout, so the row keeps its height;
         // the icon hangs below this frame.

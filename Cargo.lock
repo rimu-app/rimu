@@ -4665,6 +4665,8 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
+ "pgp",
+ "rand 0.8.8",
  "rimu-calendar",
  "rimu-crypto",
  "rimu-embed",
@@ -4676,6 +4678,7 @@ dependencies = [
  "rimu-search",
  "rimu-store",
  "rsa",
+ "rusqlite",
  "sha1",
  "sha2 0.10.9",
  "tempfile",

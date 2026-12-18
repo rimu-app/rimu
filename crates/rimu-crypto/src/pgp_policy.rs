@@ -3,14 +3,16 @@
 //! rPGP 0.22 checks a signature with whatever hash it names, MD5 and SHA-1
 //! included. RFC 9580 (section 9.5) forbids relying on MD5, SHA-1 and
 //! RIPEMD-160 for new signatures: with a hash that collides, a signature
-//! made over one text also fits another. The rules here are the ones the
-//! Sequoia library applies by default, in short:
+//! made over one text also fits another. None of the three counts here,
+//! on a message or on a key's own signatures (over its user ids and its
+//! subkeys).
 //!
-//! - MD5 and RIPEMD-160 never count.
-//! - SHA-1 never counts on a signature over a message.
-//! - SHA-1 counts on a key's own signatures (over its user ids and its
-//!   subkeys) made before February 2023: keys from the 2000s still carry
-//!   them, and forging one needs more than a collision.
+//! The date a signature carries is its maker's claim and decides nothing
+//! about its hash: a forger writes any date. The Sequoia library accepted
+//! SHA-1 on a key's own signatures until February 2023, measured by the
+//! clock of the program that checks, and that day has passed. A key that
+//! has only SHA-1 self-signatures names nobody until its owner signs it
+//! again.
 //!
 //! A revocation is honoured whatever its hash: ignoring one is the unsafe
 //! direction.
@@ -18,28 +20,12 @@
 use pgp::crypto::hash::HashAlgorithm;
 use pgp::packet::Signature;
 
-/// The moment SHA-1 stops counting on a key's own signatures: 1 February
-/// 2023, 00:00 UTC, as Unix seconds.
-const SHA1_SELF_SIGNATURE_END: u32 = 1_675_209_600;
-
-/// What a signature is made over, which decides how strong its hash must be.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum SignatureUse {
-    /// A message.
-    Message,
-    /// The key's own user id, direct key data or subkey (a certification,
-    /// a direct key signature, a subkey binding or its back signature).
-    OwnKey,
-}
-
-/// Whether a signature's hash is strong enough for what it signs.
+/// Whether a signature's hash is strong enough to rely on.
 ///
-/// Inputs: the signature and what it is made over. Returns true for the
-/// SHA-2 and SHA-3 family; for SHA-1 only on a key's own signature made
-/// before February 2023; false for MD5, RIPEMD-160, a hash this build does
-/// not know, and a signature that names no hash or (for SHA-1) no creation
-/// time.
-pub(crate) fn hash_accepted(signature: &Signature, signed: SignatureUse) -> bool {
+/// Input: the signature, over a message or over a part of a key. Returns
+/// true for the SHA-2 and SHA-3 family; false for SHA-1, MD5, RIPEMD-160,
+/// a hash this build does not know, and a signature that names no hash.
+pub(crate) fn hash_accepted(signature: &Signature) -> bool {
     let Some(hash) = signature.hash_alg() else { return false };
     match hash {
         HashAlgorithm::Sha224
@@ -48,13 +34,11 @@ pub(crate) fn hash_accepted(signature: &Signature, signed: SignatureUse) -> bool
         | HashAlgorithm::Sha512
         | HashAlgorithm::Sha3_256
         | HashAlgorithm::Sha3_512 => true,
-        HashAlgorithm::Sha1 => match signed {
-            SignatureUse::Message => false,
-            SignatureUse::OwnKey => {
-                signature.created().is_some_and(|created| created.as_secs() < SHA1_SELF_SIGNATURE_END)
-            }
-        },
-        HashAlgorithm::None | HashAlgorithm::Md5 | HashAlgorithm::Ripemd160 | HashAlgorithm::Private10 => false,
+        HashAlgorithm::None
+        | HashAlgorithm::Md5
+        | HashAlgorithm::Sha1
+        | HashAlgorithm::Ripemd160
+        | HashAlgorithm::Private10 => false,
         // A hash number this build has no name for: not relied on.
         HashAlgorithm::Other(_) => false,
         // rPGP marks the list as one it may add to; a hash it adds later
@@ -63,11 +47,14 @@ pub(crate) fn hash_accepted(signature: &Signature, signed: SignatureUse) -> bool
     }
 }
 
-/// Whether a signature over a message has run out.
+/// Whether a signature has run out at a moment.
 ///
-/// Inputs: the signature and the current time in Unix seconds. A signature
-/// may say how long after its creation it stays valid. Returns true when it
-/// says so and that time has passed; false when it never expires.
+/// Inputs: the signature (over a message, a user id or a subkey) and the
+/// moment in Unix seconds: the current time for a message's signature,
+/// the message's signing time for a key's own signatures. A signature may
+/// say how long after its creation it stays valid (RFC 9580, section
+/// 5.2.3.18). Returns true when it says so and that time has passed by
+/// the moment; false when it never expires.
 pub(crate) fn signature_expired(signature: &Signature, now: u64) -> bool {
     let Some(lifetime) = signature.signature_expiration_time().and_then(|duration| duration.as_secs()) else {
         return false;

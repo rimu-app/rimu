@@ -31,6 +31,7 @@ mod rules;
 mod saved_searches;
 mod schema;
 mod sender_logos;
+mod sender_repair;
 mod senders;
 mod signing_keys;
 mod snooze;

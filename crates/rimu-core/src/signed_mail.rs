@@ -13,7 +13,7 @@
 //! carry the forger's key and the forgery would check out against itself.
 
 use rimu_crypto::{
-    autocrypt_key, pgp_signature_issuers, smime_content, verify_pgp, verify_smime, PgpKey, PgpOutcome, PgpSigner,
+    autocrypt_key, pgp_signature_issuers, smime_content, verify_pgp, verify_smime, PgpKey, PgpOutcome, PgpUnchecked, PgpSigner,
     SmimeOutcome, SmimeSigner,
 };
 use rimu_mime::{
@@ -37,6 +37,29 @@ pub enum PgpKeyOrigin {
     /// mail, and the provider's word that it came from the sender's
     /// domain, vouches for the key.
     SenderMail,
+}
+
+/// Why an OpenPGP signature was not relied on, when a missing key is not
+/// the reason.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SigningUnchecked {
+    /// The signature part holds nothing that can be read as a signature.
+    Unreadable,
+    /// The signature is made with a hash too weak to rely on (MD5, SHA-1,
+    /// RIPEMD-160).
+    WeakHash,
+    /// The signature is dated more than a day ahead of this Mac's clock.
+    FutureDate,
+    /// The signature carries its own expiry, which has passed.
+    Expired,
+    /// The signature fits the sender's key, and the copy of the key Rimu
+    /// has holds nothing as old as the message that says what the key was
+    /// allowed to do then.
+    NoKeyHistory,
+    /// The signature fits the sender's key, and the key was not good when
+    /// the message was signed: expired, revoked, not made yet or not for
+    /// signing.
+    KeyNotGood,
 }
 
 /// What the signature on a message says.
@@ -83,11 +106,17 @@ pub enum SigningStatus {
         /// When it expired, Unix seconds.
         expired: i64,
     },
-    /// OpenPGP: Rimu has no usable key of the sender, so nothing was
-    /// checked.
+    /// OpenPGP: Rimu has no key of the sender that made the signature, so
+    /// nothing was checked.
     NoKey {
         /// The message's `From` address.
         from: String,
+    },
+    /// OpenPGP: the signature was not relied on for another reason than a
+    /// missing key.
+    NotChecked {
+        /// The reason.
+        reason: SigningUnchecked,
     },
 }
 
@@ -187,7 +216,15 @@ fn smime_status(outcome: SmimeOutcome, from: &str) -> SigningStatus {
 fn pgp_outcome_status(outcome: PgpOutcome, stored: &[StoredPgpKey], from: &str) -> SigningStatus {
     match outcome {
         PgpOutcome::Invalid => SigningStatus::Invalid,
-        PgpOutcome::NoKey => SigningStatus::NoKey { from: from.to_string() },
+        PgpOutcome::NotChecked(why) => match why {
+            PgpUnchecked::NoKey => SigningStatus::NoKey { from: from.to_string() },
+            PgpUnchecked::Unreadable => SigningStatus::NotChecked { reason: SigningUnchecked::Unreadable },
+            PgpUnchecked::WeakHash => SigningStatus::NotChecked { reason: SigningUnchecked::WeakHash },
+            PgpUnchecked::FutureDate => SigningStatus::NotChecked { reason: SigningUnchecked::FutureDate },
+            PgpUnchecked::Expired => SigningStatus::NotChecked { reason: SigningUnchecked::Expired },
+            PgpUnchecked::NoKeyHistory => SigningStatus::NotChecked { reason: SigningUnchecked::NoKeyHistory },
+            PgpUnchecked::KeyNotGood => SigningStatus::NotChecked { reason: SigningUnchecked::KeyNotGood },
+        },
         PgpOutcome::Valid(signer) => {
             let owners = key_owners(stored, &signer);
             if owners.iter().any(|owner| owner == from) {
@@ -251,7 +288,9 @@ impl Core {
     /// For encrypted mail the signature looked at is the one inside the
     /// encryption, and a message that does not open has none.
     /// Returns the status, or `None` for mail that is not signed, has no
-    /// single sender, or is S/MIME on a system without an S/MIME backend.
+    /// single sender, is stored with another sender than its `From`
+    /// address (see [`Core::listed_sender_is`]), or is S/MIME on a system
+    /// without an S/MIME backend.
     pub fn signing_status_trusting(
         &self,
         doc_id: DocId,
@@ -259,6 +298,11 @@ impl Core {
     ) -> Result<Option<SigningStatus>> {
         let raw = self.raw_message(doc_id)?;
         let Some(from) = single_from(&raw) else { return Ok(None) };
+        // The mark is shown beside the sender of the list row: none while
+        // that row names another address (see `stored_sender_repair`).
+        if !self.listed_sender_is(doc_id, &from)? {
+            return Ok(None);
+        }
         // For encrypted mail the signature is inside: either an OpenPGP
         // signature made together with the encryption, or a signed part
         // that the decrypted text is.
@@ -358,6 +402,11 @@ impl Core {
             let merged = PgpKey::from_bytes_unnamed(stored)?.merged_with(&found.key);
             Some(MergedPgpKey { key: merged.to_bytes(), key_ids: merged.key_ids() })
         };
-        Ok(self.store().save_pgp_key(&key, unix_now(), &merge)?)
+        let changed = self.store().save_pgp_key(&key, unix_now(), &merge)?;
+        if changed {
+            // What an opened message's signature said may no longer hold.
+            self.encryption.keys_changed();
+        }
+        Ok(changed)
     }
 }

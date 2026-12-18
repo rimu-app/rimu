@@ -37,12 +37,9 @@ struct SigningMark: View {
         .accessibilityLabel(note.title)
         .menuOpenerAccessibility(isOpen: isOpen)
         .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) { markFrame = $0 }
-        .overlay(alignment: .topLeading) {
-            if isOpen {
-                SigningPopover(note: note, anchor: markFrame, onClose: onClose)
-                    .fixedSize()
-                    .offset(x: -Metrics.scaled(16), y: Self.edge + Metrics.scaled(6))
-            }
+        // Drawn by the card, above its border and the reply bar under it.
+        .cardPopover(isOpen: isOpen, offset: CGSize(width: -Metrics.scaled(16), height: Self.edge + Metrics.scaled(6))) {
+            SigningPopover(note: note, anchor: markFrame, onClose: onClose)
         }
         // Shorter than the icon for layout, so the row keeps its height;
         // the icon hangs below this frame.
@@ -53,7 +50,7 @@ struct SigningMark: View {
     /// The icon for the note's mark.
     private var icon: Icon {
         switch note.mark {
-        case .signed: return .sealCheck
+        case .signed, .signedUnverified: return .sealCheck
         case .unchecked: return .seal
         case .problem: return .alert
         }
@@ -63,6 +60,7 @@ struct SigningMark: View {
     private var color: Color {
         switch note.mark {
         case .signed: return Palette.success
+        case .signedUnverified: return Palette.textSecondary
         case .unchecked: return Palette.textTertiary
         case .problem: return Palette.danger
         }

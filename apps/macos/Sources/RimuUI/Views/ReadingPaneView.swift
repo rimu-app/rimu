@@ -192,6 +192,10 @@ struct ReadingPaneView: View {
                         RoundedRectangle(cornerRadius: Self.cardRadius, style: .continuous)
                             .strokeBorder(Palette.borderSubtle, lineWidth: 1)
                     )
+                    // The signature and encryption popovers, above the border;
+                    // while one is open the card is above the reply bar too.
+                    .drawsCardPopovers()
+                    .zIndex(reader.signingPopover != nil || reader.encryptionPopover != nil ? 1 : 0)
                     QuickReplyBar(model: model, reader: reader, paneHeight: viewportHeight)
                         .padding(.top, 16)
                         .id(Self.quickReplyScrollID)

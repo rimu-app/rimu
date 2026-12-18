@@ -4,7 +4,7 @@
 
 use pgp::composed::{Deserializable, MessageBuilder, SignedPublicKey};
 use pgp::crypto::sym::SymmetricKeyAlgorithm;
-use rimu_crypto::{decrypt_pgp, PgpDecryption, PgpKey, PgpOutcome, PgpSecretKey};
+use rimu_crypto::{decrypt_pgp, PgpDecryption, PgpKey, PgpOutcome, PgpSecretKey, PgpUnchecked};
 use rimu_mime::{encrypted_message, EncryptedMessage};
 
 const READER: &[u8] = include_bytes!("fixtures/pgp-reader.secret.key");
@@ -62,7 +62,7 @@ fn the_signature_inside_is_checked_with_the_senders_key() {
     // Without her key, or with somebody else's, nothing is checked.
     for senders in [&[][..], &[BILLING_KEY][..]] {
         let PgpDecryption::Opened(opened) = open(ENCRYPTED, &[reader()], senders) else { panic!("did not open") };
-        assert_eq!(opened.signature, Some(PgpOutcome::NoKey));
+        assert_eq!(opened.signature, Some(PgpOutcome::NotChecked(PgpUnchecked::NoKey)));
     }
 }
 

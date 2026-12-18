@@ -29,7 +29,7 @@ pub use certificate::{certificate_info, CertificateInfo};
 pub use pgp_decrypt::{decrypt_pgp, PgpDecryption, PgpOpened};
 pub use pgp_key::PgpKey;
 pub use pgp_secret::{PgpImportError, PgpSecretKey};
-pub use pgp_verify::{pgp_signature_issuers, verify_pgp, verify_pgp_at, PgpOutcome, PgpSigner};
+pub use pgp_verify::{pgp_signature_issuers, verify_pgp, verify_pgp_at, PgpOutcome, PgpSigner, PgpUnchecked};
 pub use smime::{smime_content, verify_smime, SmimeOutcome, SmimeSigner};
 pub use smime_identity::{keychain_identities, KeychainIdentity};
 pub use smime_decrypt::{decrypt_smime, is_smime_encrypted, KeyWrap, SmimeDecryption, SmimeIdentity, SmimeOpened};

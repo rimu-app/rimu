@@ -25,6 +25,7 @@ mod rules;
 mod sender_trust;
 mod signed_mail;
 mod snooze;
+mod stored_sender_repair;
 mod system_search;
 mod trackers;
 mod unsubscribe;
@@ -65,7 +66,7 @@ pub use rimu_mime::OutgoingAttachment;
 pub use rimu_mime::{AttachmentData, InlinePart};
 /// How much of the sender's design a rendered message keeps.
 pub use rimu_render::Layout;
-pub use signed_mail::{SigningStatus, PgpKeyOrigin};
+pub use signed_mail::{PgpKeyOrigin, SigningStatus, SigningUnchecked};
 pub use rules::{ActionActivity, RuleActivity, RuleSkip, RulesReport};
 pub use system_search::SystemSearchDoc;
 pub use unsubscribe::{UnsubscribeMethod, UnsubscribeOffer, DEFAULT_UNSUBSCRIBE_SUBJECT};
@@ -224,7 +225,9 @@ impl Core {
     /// when found open to other users ([`make_private`]). If the keyword
     /// index is new or was rebuilt for a schema change, every message is
     /// queued for indexing again. The tracker list in use is the stored
-    /// download when it is newer than the bundled one. Returns the core or
+    /// download when it is newer than the bundled one. Once per store,
+    /// rows of signed mail that name a sender from inside the signature
+    /// are put right (see `stored_sender_repair`). Returns the core or
     /// the first error from the store or the index.
     pub fn open(dir: &Path) -> Result<Self> {
         rimu_store::create_private_dir(dir)?;
@@ -248,6 +251,7 @@ impl Core {
             index_gate: Mutex::new(()),
         };
         core.build_address_book_if_missing()?;
+        core.repair_stored_senders()?;
         Ok(core)
     }
 

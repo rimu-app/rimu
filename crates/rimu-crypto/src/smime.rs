@@ -54,14 +54,18 @@ mod apple {
     use std::time::{SystemTime, UNIX_EPOCH};
 
     use core_foundation::array::CFArray;
-    use core_foundation::base::TCFType;
+    use core_foundation::base::{CFType, CFTypeRef, TCFType};
+    use core_foundation::boolean::CFBoolean;
+    use core_foundation::dictionary::{CFDictionary, CFDictionaryRef};
+    use core_foundation::string::{CFString, CFStringRef};
     use security_framework::certificate::SecCertificate;
     use security_framework::cms::CMSDecoder;
     use security_framework::policy::SecPolicy;
     use security_framework::trust::SecTrust;
-    use security_framework_sys::base::errSecSuccess;
+    use security_framework_sys::base::{errSecSuccess, SecCertificateRef, SecPolicyRef};
+    use security_framework_sys::certificate::kSecPolicyAppleSMIME;
+    use security_framework_sys::cms::{CMSDecoderCopySignerCert, CMSDecoderCopySignerStatus, CMSSignerStatus};
     use security_framework_sys::trust::SecTrustRef;
-    use security_framework_sys::cms::{CMSDecoderCopySignerStatus, CMSSignerStatus};
     use x509_cert::der::asn1::BitString;
     use x509_cert::der::oid::ObjectIdentifier;
     use x509_cert::der::Decode;
@@ -117,18 +121,91 @@ mod apple {
         decoder.get_content().ok().filter(|content| !content.is_empty())
     }
 
+    #[link(name = "Security", kind = "framework")]
+    extern "C" {
+        /// The policy property that lets a certificate whose key usage
+        /// includes `digitalSignature` pass (public, `SecPolicy.h`).
+        static kSecPolicyKU_DigitalSignature: CFStringRef;
+        /// The same for `nonRepudiation`.
+        static kSecPolicyKU_NonRepudiation: CFStringRef;
+
+        /// Make a policy from its identifier and, optionally, properties.
+        fn SecPolicyCreateWithProperties(policy_identifier: CFTypeRef, properties: CFDictionaryRef) -> SecPolicyRef;
+    }
+
+    /// The certificate of a message's first signer, before anything
+    /// judges it.
+    ///
+    /// Input: a decoder that has read the whole object. Returns the
+    /// certificate as DER, or `None` when the object does not carry it.
+    fn first_signer_certificate(decoder: &CMSDecoder) -> Option<Vec<u8>> {
+        let mut certificate: SecCertificateRef = std::ptr::null_mut();
+        // SAFETY: the decoder is live for the call and the out-pointer is
+        // valid for writing.
+        let status = unsafe { CMSDecoderCopySignerCert(decoder.as_concrete_TypeRef(), 0, &mut certificate) };
+        if certificate.is_null() {
+            return None;
+        }
+        // SAFETY: a non-null certificate returned by a Copy function is
+        // owned by the caller.
+        let certificate = unsafe { SecCertificate::wrap_under_create_rule(certificate) };
+        (status == errSecSuccess).then(|| certificate.to_der())
+    }
+
+    /// The system's policy for a certificate that signed mail.
+    ///
+    /// Input: whether the signer's certificate has a Key Usage extension.
+    /// The policy is the Mac's S/MIME policy (`kSecPolicyAppleSMIME`)
+    /// made without an address, so it does not compare the sender (the
+    /// caller does, and says "signed by another address"). Left at its
+    /// defaults the policy is one for signing and encrypting at once: it
+    /// refuses a certificate whose key usage is `nonRepudiation` alone,
+    /// which RFC 8550 section 4.4.2 lets sign, and accepts one that may
+    /// only encrypt. Asked for the two signing usages it accepts a
+    /// certificate with either and refuses the encryption-only one, but
+    /// also one with no Key Usage extension at all, which may do
+    /// anything. So the two usages are asked for exactly when the
+    /// extension is present. Returns the policy, or `None` when the
+    /// system does not make one.
+    fn signing_policy(has_key_usage: bool) -> Option<SecPolicy> {
+        let properties: Option<CFDictionary<CFString, CFType>> = has_key_usage.then(|| {
+            // SAFETY: the framework's constants live as long as the process.
+            let (signature, non_repudiation) = unsafe {
+                (
+                    CFString::wrap_under_get_rule(kSecPolicyKU_DigitalSignature),
+                    CFString::wrap_under_get_rule(kSecPolicyKU_NonRepudiation),
+                )
+            };
+            CFDictionary::from_CFType_pairs(&[
+                (signature, CFBoolean::true_value().as_CFType()),
+                (non_repudiation, CFBoolean::true_value().as_CFType()),
+            ])
+        });
+        let properties_ref = properties.as_ref().map_or(std::ptr::null(), |properties| properties.as_concrete_TypeRef());
+        // SAFETY: the identifier is the framework's own constant, and the
+        // properties are null or a dictionary that is live for the call.
+        let policy = unsafe { SecPolicyCreateWithProperties(kSecPolicyAppleSMIME.cast(), properties_ref) };
+        if policy.is_null() {
+            return None;
+        }
+        // SAFETY: a non-null policy returned by a Create function is owned
+        // by the caller.
+        Some(unsafe { SecPolicy::wrap_under_create_rule(policy) })
+    }
+
     /// The state of a message's first signature, with its certificate
     /// chain not judged yet.
     ///
-    /// Input: a decoder that has read the whole object (and has been given
-    /// the detached content, if any). The signature itself is checked
-    /// here; the trust object comes back unevaluated, so the caller can
-    /// forbid network use before anything looks at the chain. Returns the
-    /// signer's state and the trust object, or `None` when the framework
-    /// reports an error or hands back no trust object (as it does for a
-    /// signature whose content is missing).
-    fn first_signer(decoder: &CMSDecoder) -> Option<(CMSSignerStatus, SecTrust)> {
-        let policies = CFArray::from_CFTypes(&[SecPolicy::create_x509()]);
+    /// Inputs: a decoder that has read the whole object (and has been
+    /// given the detached content, if any), and the policy the chain is
+    /// to be judged by. The signature itself is checked here; the trust
+    /// object comes back unevaluated, so the caller can forbid network
+    /// use before anything looks at the chain. Returns the signer's state
+    /// and the trust object, or `None` when the framework reports an
+    /// error or hands back no trust object (as it does for a signature
+    /// whose content is missing).
+    fn first_signer(decoder: &CMSDecoder, policy: SecPolicy) -> Option<(CMSSignerStatus, SecTrust)> {
+        let policies = CFArray::from_CFTypes(&[policy]);
         let mut signer_status = CMSSignerStatus::kCMSSignerUnsigned;
         let mut trust: SecTrustRef = std::ptr::null_mut();
         // SAFETY: the decoder and the policy array are live for the call,
@@ -167,7 +244,8 @@ mod apple {
     /// signature does not fit, [`SmimeOutcome::Expired`] when the
     /// certificate's validity has ended, [`SmimeOutcome::Untrusted`] when
     /// its chain does not end in a trusted root or the certificate is not
-    /// one for signing mail (see [`allows_signing_mail`]), and
+    /// one for signing mail (by the Mac's S/MIME policy, see
+    /// [`signing_policy`], and by [`allows_signing_mail`]), and
     /// [`SmimeOutcome::Valid`]. Whether the certificate belongs to the
     /// sender is the caller's question: compare [`SmimeSigner::emails`]
     /// with `From`. Nothing is fetched from the network (fetching is
@@ -178,7 +256,11 @@ mod apple {
         if decoder.get_num_signers().ok()? == 0 {
             return None;
         }
-        let (signer_status, mut trust) = first_signer(&decoder)?;
+        // The certificate is read, not judged, to choose the policy: what
+        // the policy must be asked depends on its Key Usage extension.
+        let claimed = Certificate::from_der(&first_signer_certificate(&decoder)?).ok()?;
+        let policy = signing_policy(extension_of(&claimed, KEY_USAGE).is_some())?;
+        let (signer_status, mut trust) = first_signer(&decoder, policy)?;
         match signer_status {
             CMSSignerStatus::kCMSSignerValid | CMSSignerStatus::kCMSSignerInvalidCert => {}
             CMSSignerStatus::kCMSSignerInvalidSignature => return Some(SmimeOutcome::Invalid),
@@ -223,7 +305,18 @@ mod apple {
         }
     }
 
-    /// Whether a certificate may be used to sign mail.
+    /// One extension of a certificate.
+    ///
+    /// Inputs: the certificate and the extension's identifier. Returns
+    /// the extension, or `None` when the certificate does not have it.
+    fn extension_of(certificate: &Certificate, id: ObjectIdentifier) -> Option<&x509_cert::ext::Extension> {
+        certificate.tbs_certificate().extensions()?.iter().find(|extension| extension.extn_id == id)
+    }
+
+    /// Whether a certificate may be used to sign mail, by Rimu's own
+    /// reading of it. The Mac's policy is asked too (see
+    /// [`signing_policy`]); this check does not depend on what a system
+    /// update makes of that policy.
     ///
     /// Input: the certificate. Two extensions can limit it. Extended key
     /// usage: none means no limit; otherwise it must list mail protection

@@ -23,6 +23,12 @@ final class SigningNoteTests: XCTestCase {
             .untrusted(issuer: "Petrova Studio CA"),
             .expired(expired: 9),
             .noKey(from: "anna@petrova.studio"),
+            .notChecked(reason: .unreadable),
+            .notChecked(reason: .weakHash),
+            .notChecked(reason: .futureDate),
+            .notChecked(reason: .expired),
+            .notChecked(reason: .noKeyHistory),
+            .notChecked(reason: .keyNotGood),
         ]
     }
 
@@ -35,12 +41,14 @@ final class SigningNoteTests: XCTestCase {
         XCTAssertEqual(smime.rows.map(\.label), ["Certificate", "Valid until"])
         XCTAssertEqual(smime.rows.map(\.value), ["Sectigo", "day 7"])
 
+        // A PGP key learned from the sender's own mail: the signature
+        // holds, and the seal is neutral because nobody vouches for the key.
         let pgp: SigningNote = SigningNote(status: everyStatus[1], day: day)
-        XCTAssertEqual(pgp.mark, .signed)
-        XCTAssertEqual(pgp.heading, "SIGNED")
+        XCTAssertEqual(pgp.mark, .signedUnverified)
+        XCTAssertEqual(pgp.heading, "VALID SIGNATURE")
         XCTAssertEqual(pgp.text, "anna@petrova.studio")
-        XCTAssertEqual(pgp.rows.map(\.label), ["PGP key", "Key from"])
-        XCTAssertEqual(pgp.rows.map(\.value), ["41C7 D0B3 9E15 8F2A", "This sender's mail"])
+        XCTAssertEqual(pgp.rows.map(\.label), ["PGP key", "Key from", "Identity"])
+        XCTAssertEqual(pgp.rows.map(\.value), ["41C7 D0B3 9E15 8F2A", "This sender's mail", "Not verified"])
     }
 
     /// Each problem is red, says what is wrong and has no rows.
@@ -68,6 +76,27 @@ final class SigningNoteTests: XCTestCase {
         XCTAssertEqual(note.heading, "SIGNATURE NOT CHECKED")
         XCTAssertEqual(note.text, "No key for anna@petrova.studio.")
         XCTAssertTrue(note.rows.isEmpty)
+    }
+
+    /// A signature passed over for a reason of its own is grey, says the
+    /// reason, and does not say that a key is missing.
+    func testASignaturePassedOverSaysWhy() {
+        let expected: [(SigningUnchecked, String)] = [
+            (.unreadable, "The signature cannot be read."),
+            (.weakHash, "The signature uses an outdated method."),
+            (.futureDate, "The signature is dated in the future."),
+            (.expired, "The signature has expired."),
+            (.noKeyHistory, "Rimu's copy of the sender's key is newer than this message."),
+            (.keyNotGood, "The sender's key was not valid when this was signed."),
+        ]
+        for (reason, text) in expected {
+            let note: SigningNote = SigningNote(status: .notChecked(reason: reason), day: day)
+            XCTAssertEqual(note.mark, .unchecked, text)
+            XCTAssertEqual(note.heading, "SIGNATURE NOT CHECKED")
+            XCTAssertEqual(note.text, text)
+            XCTAssertFalse(note.text.contains("No key"), text)
+            XCTAssertTrue(note.rows.isEmpty, text)
+        }
     }
 
     /// Every status has a title (the mark's accessibility label) and text.
@@ -112,5 +141,14 @@ final class SigningNoteTests: XCTestCase {
         reader.toggleSigning(for: 3)
         reader.closeSigning()
         XCTAssertNil(reader.signingPopover)
+    }
+
+    /// A popover hangs from its mark, ends at the card's trailing edge when
+    /// the mark is too far right, and never starts left of the card.
+    func testACardPopoverStaysInsideTheCard() {
+        XCTAssertEqual(CardPopoverPlace.leading(wanted: 100, width: 300, cardWidth: 800), 100)
+        XCTAssertEqual(CardPopoverPlace.leading(wanted: 600, width: 300, cardWidth: 800), 500)
+        XCTAssertEqual(CardPopoverPlace.leading(wanted: 600, width: 900, cardWidth: 800), 0)
+        XCTAssertEqual(CardPopoverPlace.leading(wanted: -20, width: 300, cardWidth: 800), 0)
     }
 }

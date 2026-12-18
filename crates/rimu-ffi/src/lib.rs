@@ -56,7 +56,7 @@ pub use rules::{
 };
 pub use saved_searches::SavedSearchInfo;
 pub use encrypted_mail::{EncryptionKind, EncryptionStatus, NewPgpKey, OwnSmimeCertificate, PgpImport, PgpKeyInfo};
-pub use signed_mail::{PgpKeyOrigin, SigningStatus};
+pub use signed_mail::{PgpKeyOrigin, SigningStatus, SigningUnchecked};
 pub use system_search::SystemSearchMessage;
 pub use templates::{SaveTemplateResult, TemplateFileInfo, TemplateInfo};
 pub use trackers::{

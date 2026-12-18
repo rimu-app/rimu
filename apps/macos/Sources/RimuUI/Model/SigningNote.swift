@@ -7,11 +7,16 @@ import RimuCore
 public struct SigningNote: Equatable, Sendable {
     /// The mark after the sender's address.
     public enum Mark: Equatable, Sendable {
-        /// `icon/seal-check` in status/success: the sender signed, and the
-        /// signature holds.
+        /// `icon/seal-check` in status/success: the sender signed, the
+        /// signature holds, and the signer's identity is vouched for (an
+        /// S/MIME certificate this Mac trusts).
         case signed
-        /// `icon/seal` in text/tertiary: signed, and Rimu has no key to
-        /// check it with.
+        /// `icon/seal-check` in text/secondary: the signature holds, by a
+        /// PGP key Rimu learned from the sender's own mail; nobody else
+        /// vouches for whose key it is.
+        case signedUnverified
+        /// `icon/seal` in text/tertiary: signed, and the signature was not
+        /// relied on (no key to check it with, or a reason of its own).
         case unchecked
         /// `icon/alert` in status/danger: the signature does not vouch for
         /// this message.
@@ -58,12 +63,16 @@ public struct SigningNote: Equatable, Sendable {
                 Row(id: 1, label: "Valid until", value: day(validUntil)),
             ]
         case .pgpValid(let signer, let keyId, let keyFrom):
-            mark = .signed
-            title = "Signed"
+            switch keyFrom {
+            case .senderMail:
+                mark = .signedUnverified
+                title = "Valid signature"
+            }
             text = signer
             rows = [
                 Row(id: 0, label: "PGP key", value: SigningNote.grouped(keyId)),
                 Row(id: 1, label: "Key from", value: SigningNote.origin(keyFrom)),
+                Row(id: 2, label: "Identity", value: SigningNote.identity(keyFrom)),
             ]
         case .invalid:
             mark = .problem
@@ -90,6 +99,33 @@ public struct SigningNote: Equatable, Sendable {
             title = "Signature not checked"
             text = "No key for \(from)."
             rows = []
+        case .notChecked(let reason):
+            mark = .unchecked
+            title = "Signature not checked"
+            text = SigningNote.why(reason)
+            rows = []
+        }
+    }
+
+    /// Why a signature was not relied on, in words.
+    ///
+    /// - Parameter reason: The core's reason; a missing key is not one of
+    ///   them (it has its own status and names the sender).
+    /// - Returns: The popover's text.
+    static func why(_ reason: SigningUnchecked) -> String {
+        switch reason {
+        case .unreadable:
+            return "The signature cannot be read."
+        case .weakHash:
+            return "The signature uses an outdated method."
+        case .futureDate:
+            return "The signature is dated in the future."
+        case .expired:
+            return "The signature has expired."
+        case .noKeyHistory:
+            return "Rimu's copy of the sender's key is newer than this message."
+        case .keyNotGood:
+            return "The sender's key was not valid when this was signed."
         }
     }
 
@@ -113,6 +149,18 @@ public struct SigningNote: Equatable, Sendable {
             rest = rest.dropFirst(4)
         }
         return groups.joined(separator: " ")
+    }
+
+    /// Whether anything but the key's own source vouches for its owner,
+    /// in words.
+    ///
+    /// - Parameter origin: The key's origin.
+    /// - Returns: The words for the "Identity" row.
+    static func identity(_ origin: PgpKeyOrigin) -> String {
+        switch origin {
+        case .senderMail:
+            return "Not verified"
+        }
     }
 
     /// Where a key came from, in words.

@@ -965,8 +965,17 @@ address in the reader, in the expanded message only (Figma "45 · Signed
 mail"; `SigningMark`, `SigningNote`, `ReaderModel+Signing`). The status
 comes with the message's details (`MessageDetailsInfo.signing`); the app
 checks nothing itself. The mark is a green seal with a check when the
-signature holds and is the sender's, a grey seal when there is no key to
-check a PGP signature with, and a red warning sign when the signature does
+signature holds, is the sender's and the certificate is one this Mac trusts
+(S/MIME); the same seal in text/secondary when a PGP signature holds by a
+key Rimu learned from the sender's own mail, which nobody else vouches for
+(popover "Valid signature", with the row "Identity · Not verified"; the
+card draws this popover and the lock's above its border and the reply bar,
+and inside its own width, `CardPopover.swift`); a grey seal when a PGP signature was
+not relied on (no key to check it with, or a reason of its own: it cannot
+be read, uses an outdated hash, is dated ahead, has expired, or the
+sender's key was not valid then or has no record from that time; the
+popover says which, and "No key for …" only for a missing key), and a red
+warning sign when the signature does
 not fit, was made by another address, or its certificate is not trusted or
 has expired. Unsigned mail has no mark. A click opens a popover that says
 which: "Signed" with the signer's address and the certificate's issuer and
@@ -975,8 +984,10 @@ sentence. It closes on a second click, Esc or a click away, and never
 shows with another popover of the reader.
 
 For snapshots, `RIMU_SNAPSHOT_SIGNING=smime` (or `pgp`, `invalid`,
-`other-address`, `untrusted`, `expired`, `no-key`, each also with `-open`
-for its popover) shows the mark on the open message with the Figma sample
+`other-address`, `untrusted`, `expired`, `no-key`, and for a signature
+passed over for a reason of its own `unreadable`, `weak-hash`,
+`future-date`, `expired-signature`, `no-key-history`, `key-not-good`; each
+also with `-open` for its popover) shows the mark on the open message with the Figma sample
 content, in memory only (`SigningSnapshotSample`).
 
 ### Encrypted mail

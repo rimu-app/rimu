@@ -14,9 +14,9 @@ use pgp::composed::{DecryptionOptions, Esk, InnerRingResult, Message, TheRing};
 use pgp::packet::Signature;
 use pgp::types::{KeyDetails, Password};
 
-use crate::pgp_key::PgpKey;
+use crate::pgp_key::{runs_out_at, PgpKey};
 use crate::pgp_secret::PgpSecretKey;
-use crate::pgp_verify::{issuers, judge, PgpOutcome};
+use crate::pgp_verify::{issuers, judge, PgpOutcome, PgpUnchecked};
 
 /// The largest encrypted part read, in bytes.
 const MAX_ENCRYPTED_BYTES: usize = 64 * 1024 * 1024;
@@ -38,6 +38,10 @@ pub struct PgpOpened {
     /// signed and encrypted in one go; `None` when there is no signature
     /// there (the text may still be a signed part of its own).
     pub signature: Option<PgpOutcome>,
+    /// The Unix second the first of the signatures inside runs out at,
+    /// for a caller that keeps the outcome for a while; `None` when none
+    /// of them carries an expiry (or there is no signature).
+    pub signature_expires: Option<u64>,
 }
 
 /// What opening an encrypted OpenPGP message came to.
@@ -151,27 +155,35 @@ pub fn decrypt_pgp(
         Ok(read) if read as u64 <= MAX_PLAIN_BYTES => {}
         Ok(_) | Err(_) => return PgpDecryption::Damaged,
     }
-    let signature = inner_signature(&inner, signer_keys, now);
-    PgpDecryption::Opened(PgpOpened { content, key_id: keys[opener].public_key().key_id(), signature })
+    let (signature, signature_expires) = inner_signature(&inner, signer_keys, now);
+    PgpDecryption::Opened(PgpOpened {
+        content,
+        key_id: keys[opener].public_key().key_id(),
+        signature,
+        signature_expires,
+    })
 }
 
 /// What the signatures inside a decrypted message say.
 ///
 /// Inputs: the message, read to its end; the key lookup and the time, as
 /// [`decrypt_pgp`] takes them. Returns `None` for a message that is not
-/// signed, otherwise the outcome.
+/// signed, otherwise the outcome; and with it the Unix second the first
+/// of the signatures runs out at, if any of them does.
 fn inner_signature(
     message: &Message<'_>,
     signer_keys: &dyn Fn(&[String]) -> Vec<PgpKey>,
     now: u64,
-) -> Option<PgpOutcome> {
-    let Message::Signed { reader, .. } = message else { return None };
-    let count = reader.num_signatures().ok()?;
+) -> (Option<PgpOutcome>, Option<u64>) {
+    let Message::Signed { reader, .. } = message else { return (None, None) };
+    let Ok(count) = reader.num_signatures() else { return (None, None) };
     let signatures: Vec<&Signature> = (0..count).filter_map(|index| reader.signature(index).ok().flatten()).collect();
     if signatures.len() != count {
         // A signature that cannot be read is no signature to report on.
-        return Some(PgpOutcome::NoKey);
+        return (Some(PgpOutcome::NotChecked(PgpUnchecked::Unreadable)), None);
     }
+    let expires = signatures.iter().filter_map(|signature| runs_out_at(signature)).min();
     let keys = signer_keys(&issuers(signatures.iter().copied()));
-    Some(judge(&signatures, &keys, now, &|index, key, signer| key.verifies_inside(signer, message, index)))
+    let outcome = judge(&signatures, &keys, now, &|index, key, signer| key.verifies_inside(signer, message, index));
+    (Some(outcome), expires)
 }
