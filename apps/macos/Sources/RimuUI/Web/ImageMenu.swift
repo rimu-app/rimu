@@ -25,6 +25,14 @@ public enum ImageMenuIntent: Equatable, Sendable {
 /// image items are pointed at this controller, which notes what was asked and
 /// then sends WebKit's own open-image action; when the address arrives, it
 /// goes to `onImage` with the noted intent and no window is made.
+///
+/// WebKit offers the two image items for an image that did not load as well
+/// (remote content the message's policy blocks, an inline image the message
+/// does not have, a download that failed), drawn as a placeholder. There is
+/// nothing to open or save then, and asking would fetch a remote image the
+/// reader has not allowed, so both items are removed. WebKit adds "Copy
+/// Image" only for an image it has, which is how the two cases are told
+/// apart.
 @MainActor
 public final class ImageMenuController: NSObject, WKUIDelegate {
     /// WebKit's identifiers of the context menu items this controller knows.
@@ -33,6 +41,8 @@ public final class ImageMenuController: NSObject, WKUIDelegate {
         static let openImage: String = "WKMenuItemIdentifierOpenImageInNewWindow"
         /// "Download Image".
         static let downloadImage: String = "WKMenuItemIdentifierDownloadImage"
+        /// "Copy Image", which WebKit offers only for an image that loaded.
+        static let copyImage: String = "WKMenuItemIdentifierCopyImage"
         /// Items that cannot work in a message and are removed.
         static let removed: Set<String> = [
             "WKMenuItemIdentifierOpenLinkInNewWindow",
@@ -89,7 +99,8 @@ public final class ImageMenuController: NSObject, WKUIDelegate {
     /// Adapt a context menu WebKit is about to show: remove the items that
     /// cannot work and point the two image items at this controller. Without
     /// WebKit's open-image item there is no way to learn the image's address,
-    /// so "Download Image" is removed too.
+    /// so "Download Image" is removed too. Without "Copy Image" the image
+    /// did not load, so both image items are removed.
     ///
     /// - Parameter menu: The menu, changed in place.
     public func adapt(_ menu: NSMenu) {
@@ -99,6 +110,13 @@ public final class ImageMenuController: NSObject, WKUIDelegate {
         }
         let item: (String) -> NSMenuItem? = { identifier in
             menu.items.first { $0.identifier?.rawValue == identifier }
+        }
+        if item(Item.copyImage) == nil {
+            for identifier in [Item.openImage, Item.downloadImage] {
+                if let dead = item(identifier) {
+                    menu.removeItem(dead)
+                }
+            }
         }
         if let open = item(Item.openImage), let action = open.action {
             opener = (open, open.target, action)

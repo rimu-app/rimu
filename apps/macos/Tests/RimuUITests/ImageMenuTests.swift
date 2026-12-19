@@ -112,6 +112,33 @@ final class ImageMenuTests: XCTestCase {
         XCTAssertEqual(identifiers(odd), ["CopyImage"])
     }
 
+    /// An image that did not load (blocked remote content, a missing inline
+    /// image, a failed download) has no "Copy Image" in WebKit's menu. There
+    /// is nothing to open or save, so both image items are removed, and
+    /// choosing one that was captured before asks WebKit for nothing.
+    func testImageItemsAreRemovedForAnImageThatDidNotLoad() throws {
+        let webKit: WebKitTarget = WebKitTarget()
+        let controller: ImageMenuController = ImageMenuController(
+            send: { action, target, sender in _ = (target as? NSObject)?.perform(action, with: sender) })
+        var received: Int = 0
+        controller.onImage = { _, _ in received += 1 }
+
+        let broken: NSMenu = menu(["OpenImageInNewWindow", "DownloadImage", "-"], target: webKit)
+        controller.adapt(broken)
+        XCTAssertEqual(identifiers(broken), [])
+
+        let brokenInLink: NSMenu = menu(
+            ["OpenLink", "OpenLinkInNewWindow", "CopyLink", "-", "OpenImageInNewWindow", "DownloadImage"], target: webKit)
+        controller.adapt(brokenInLink)
+        XCTAssertEqual(identifiers(brokenInLink), ["OpenLink", "CopyLink"])
+
+        controller.openImage(nil)
+        controller.downloadImage(nil)
+        controller.receive(URL(string: "https://example.com/pixel.png"))
+        XCTAssertEqual(webKit.forwarded, [])
+        XCTAssertEqual(received, 0)
+    }
+
     /// A noted intent is used once and not after its lifetime.
     func testIntentExpires() throws {
         let webKit: WebKitTarget = WebKitTarget()
@@ -119,7 +146,7 @@ final class ImageMenuTests: XCTestCase {
         let controller: ImageMenuController = ImageMenuController(send: { _, _, _ in }, now: { time })
         var received: Int = 0
         controller.onImage = { _, _ in received += 1 }
-        let menu: NSMenu = menu(["OpenImageInNewWindow", "DownloadImage"], target: webKit)
+        let menu: NSMenu = menu(["OpenImageInNewWindow", "DownloadImage", "CopyImage"], target: webKit)
         controller.adapt(menu)
         try choose(menu.items[0])
         time = time.addingTimeInterval(ImageMenuController.intentLifetime + 1)
@@ -357,5 +384,63 @@ final class ImageMenuTests: XCTestCase {
 
         XCTAssertEqual(received, ["download rimu-cid:pic"])
         XCTAssertTrue(shown.contains(ImageMenuController.Item.openImage) && shown.contains(ImageMenuController.Item.downloadImage))
+    }
+
+    /// In a real message web view, a right click on an image that did not
+    /// load (here a remote one the mail's policy blocks, and an inline one
+    /// the message does not have) leaves nothing of WebKit's menu, so no
+    /// menu shows and nothing can fetch the image.
+    func testNoImageItemsInARealWebViewForAnImageThatDidNotLoad() async throws {
+        for source in ["https://example.invalid/pixel.png", "rimu-cid:missing"] {
+            let handler: CIDSchemeHandler = CIDSchemeHandler { _, _ in nil }
+            let webView: MessageWebView.FittingWebView = MessageWebView.FittingWebView(
+                frame: CGRect(x: 0, y: 0, width: 300, height: 200),
+                configuration: MessageWebViewConfiguration.make(schemeHandler: handler))
+            let window: NSWindow = NSWindow(
+                contentRect: CGRect(x: -20000, y: -20000, width: 300, height: 200), styleMask: [.borderless],
+                backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.contentView = webView
+            window.orderBack(nil)
+            addTeardownBlock { @MainActor in window.close() }
+
+            let controller: ImageMenuController = ImageMenuController()
+            webView.uiDelegate = controller
+            var received: [String] = []
+            controller.onImage = { intent, url in received.append("\(intent) \(url.absoluteString)") }
+            let opened: XCTestExpectation = expectation(description: "the menu was about to open for \(source)")
+            var offered: [String] = ["?"]
+            var left: [String] = ["?"]
+            webView.onWillOpenMenu = { menu in
+                offered = menu.items.compactMap { $0.identifier?.rawValue }
+                controller.adapt(menu)
+                left = menu.items.map { $0.identifier?.rawValue ?? "-" }
+                menu.removeAllItems()
+                opened.fulfill()
+            }
+
+            let finished: XCTestExpectation = expectation(description: "document loaded")
+            let loaded: Loaded = Loaded(finished: finished)
+            webView.navigationDelegate = loaded
+            webView.loadHTMLString(
+                "<html><head><meta http-equiv='Content-Security-Policy' content=\"default-src 'none'; "
+                    + "style-src 'unsafe-inline'; img-src data: rimu-cid:\"></head><body style='margin:0'>"
+                    + "<img src='\(source)' style='display:block;width:100px;height:100px'></body></html>",
+                baseURL: nil)
+            await fulfillment(of: [finished], timeout: 10)
+            try await Task.sleep(for: .milliseconds(300))
+
+            let point: NSPoint = webView.convert(NSPoint(x: 30, y: webView.isFlipped ? 30 : webView.bounds.height - 30), to: nil)
+            let click: NSEvent = try XCTUnwrap(
+                NSEvent.mouseEvent(
+                    with: .rightMouseDown, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                    windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+            webView.rightMouseDown(with: click)
+            await fulfillment(of: [opened], timeout: 10)
+
+            XCTAssertTrue(offered.contains(ImageMenuController.Item.openImage), "WebKit still offers the items for \(source)")
+            XCTAssertEqual(left, [], source)
+            XCTAssertEqual(received, [], source)
+        }
     }
 }

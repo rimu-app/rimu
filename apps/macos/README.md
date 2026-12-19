@@ -1509,7 +1509,7 @@ default app (Preview) and "Download Image" saves it to Downloads under a
 name not yet taken (`original.png`, `original 2.png`; `image.png` for an
 inline image), after which the Dock's Downloads stack bounces. The bytes
 come from the message for an inline image, and over the network without
-cookies or cache for a remote one (only shown, and so only in the menu, when
+cookies or cache for a remote one (only loaded, and so only in the menu, when
 remote content is allowed); the file's extension comes from the image type,
 files are quarantined, and an SVG is saved but never opened. A remote image
 is read as it arrives and refused once it passes 64 MB (or at once when the
@@ -1518,7 +1518,13 @@ the alert sound. WebKit does not say which image was clicked, so both items
 send its own open-image action and take the address it then passes to the
 UI delegate; no window is ever made. Items that cannot work in a message
 are removed: "Open Link in New Window" ("Open Link" opens the browser),
-"Download Linked File", Reload, Back and Forward.
+"Download Linked File", Reload, Back and Forward. An image that did not load
+(blocked remote content, an inline image the message lacks, a failed
+download) is drawn as a placeholder and WebKit still offers both image items
+for it; they are removed too, since there is nothing to open or save and
+asking would fetch a remote image the reader has not allowed. WebKit offers
+"Copy Image" only for an image it has, which tells the two apart; a
+placeholder with nothing else under the pointer has no menu.
 `RIMU_SNAPSHOT_TRACKERS=1` opens the open message's trackers popover,
 `RIMU_SNAPSHOT_WHY=1` its (i) popover,
 `RIMU_SNAPSHOT_REMOTE_POPOVER=1` the remote content popover of an
