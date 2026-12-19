@@ -82,6 +82,11 @@ public final class ComposeModel: Identifiable {
     /// The draft being written; every change schedules an autosave.
     public internal(set) var draft: ComposeDraft {
         didSet {
+            // Another account or address may sign differently, or not at all.
+            if draft.accountID != oldValue.accountID || draft.fromAddress != oldValue.fromAddress {
+                signing = nil
+                refreshSigning()
+            }
             // Recipients the draft gains later (a quick reply switched to
             // reply all, an address typed in the box) show their rows too;
             // a shown row stays when its last recipient is removed.
@@ -155,6 +160,12 @@ public final class ComposeModel: Identifiable {
     public private(set) var formatRequest: MarkdownFormatRequest?
     /// Whether Zen mode is on: only the draft text, chrome hidden.
     public private(set) var isZen: Bool = false
+    /// How the message will be signed when it is sent, which the mark
+    /// after the From address shows; `nil` when it goes unsigned (see
+    /// `ComposeModel+Signing`).
+    public internal(set) var signing: OutgoingSigning?
+    /// The running question to the core about `signing`; exposed so tests can await it.
+    @ObservationIgnored public internal(set) var signingTask: Task<Void, Never>?
     /// Whether the Cc row is shown: from the moment the draft has Cc
     /// recipients or the row was revealed.
     public private(set) var showsCc: Bool
@@ -242,6 +253,7 @@ public final class ComposeModel: Identifiable {
         self.initialFocus = initialFocus
         self.service = service
         self.previewDebounce = previewDebounce
+        refreshSigning()
     }
 
     // MARK: Editing

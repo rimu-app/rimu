@@ -112,8 +112,11 @@ import WebKit
 /// account (else the first) in Settings › Accounts (use it with
 /// `RIMU_SNAPSHOT_SETTINGS=accounts`); `dialog` also opens Add address
 /// (`dialog-empty` with nothing typed, so Add is disabled).
-/// `RIMU_SNAPSHOT_OUTBOX=normal` (or `offline`, `empty`, `forward`) shows the Outbox
+/// `RIMU_SNAPSHOT_OUTBOX=normal` (or `offline`, `empty`, `forward`, `unsigned`) shows the Outbox
 /// with the Figma sample messages, in memory only.
+/// `RIMU_SNAPSHOT_SIGN_OUTGOING=settings` (or `settings-menu`, `compose`,
+/// `zen`, `quick`) shows signing outgoing mail in memory (see
+/// `OutgoingSigningSnapshotSample`).
 /// `RIMU_SNAPSHOT_COMPOSE_FORWARD=1` opens a compose window with the Figma
 /// forward of an HTML message (its "Forwarded original" card; see
 /// `ForwardSnapshotSample`); nothing is saved or sent. `signed` instead of
@@ -465,6 +468,9 @@ public enum DevSnapshot {
             }
             if let model {
                 EncryptionSnapshotSample.apply(environment: environment, to: model)
+            }
+            if let model {
+                await OutgoingSigningSnapshotSample.apply(environment: environment, to: model)
             }
             if let model, let name = environment["RIMU_SNAPSHOT_SENDERS"],
                let state = RemoteSendersSnapshotSample.State(name: name) {

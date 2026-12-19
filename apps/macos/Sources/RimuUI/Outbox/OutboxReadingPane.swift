@@ -104,8 +104,11 @@ struct OutboxReadingPane: View {
             summary.map { OutboxPresentation.recipientList(people: $0.people, bcc: $0.bcc) }
             ?? entry.recipients.joined(separator: ", ")
         let account: String = model.accountName(entry.accountId) ?? ""
+        // A message that could not be signed was never tried (Figma 626:88311).
+        let unsigned: Bool = entry.error.flatMap(OutboxPresentation.couldNotSignReason) != nil
         return OutboxPresentation.metaLine(
-            recipients: recipients, account: account, attempts: entry.attempts, lastAttempt: entry.lastAttempt)
+            recipients: recipients, account: account, attempts: unsigned ? 0 : entry.attempts,
+            lastAttempt: entry.lastAttempt)
     }
 
     /// Carry out a strip link.

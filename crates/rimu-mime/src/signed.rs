@@ -126,7 +126,7 @@ pub fn signed_message(raw: &[u8]) -> Option<SignedMessage> {
 /// Input: any bytes. A LF that has no CR before it gets one; everything
 /// else is kept. Returns the bytes in the canonical form signatures are
 /// made over (mail read from a file may have bare LF line ends).
-fn with_crlf(bytes: &[u8]) -> Vec<u8> {
+pub(crate) fn with_crlf(bytes: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(bytes.len() + bytes.len() / 40);
     let mut previous = 0u8;
     for &byte in bytes {
@@ -146,7 +146,7 @@ fn with_crlf(bytes: &[u8]) -> Vec<u8> {
 /// copied whole, with its folded lines and line ends as they are; reading
 /// stops at the first empty line or after the first megabyte. Returns the
 /// rest of the input after the empty line (empty when there is none).
-fn copy_fields<'a>(bytes: &'a [u8], out: &mut Vec<u8>, keep: impl Fn(&[u8]) -> bool) -> &'a [u8] {
+pub(crate) fn copy_fields<'a>(bytes: &'a [u8], out: &mut Vec<u8>, keep: impl Fn(&[u8]) -> bool) -> &'a [u8] {
     let mut copying = false;
     let mut read = 0;
     for line in bytes.split_inclusive(|&byte| byte == b'\n') {
@@ -177,7 +177,7 @@ fn copy_fields<'a>(bytes: &'a [u8], out: &mut Vec<u8>, keep: impl Fn(&[u8]) -> b
 ///
 /// Input: a field's first line. Returns whether its name begins with
 /// `Content-`, ignoring ASCII case.
-fn is_content_field(line: &[u8]) -> bool {
+pub(crate) fn is_content_field(line: &[u8]) -> bool {
     line.len() >= 8 && line[..8].eq_ignore_ascii_case(b"content-")
 }
 

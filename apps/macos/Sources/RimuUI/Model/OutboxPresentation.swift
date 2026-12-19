@@ -13,6 +13,9 @@ public enum OutboxPhase: Equatable, Sendable {
     case waiting(attempts: UInt32)
     /// The last attempt failed: refused for good, or failed and waiting for a retry.
     case failed(short: String, plain: String, attempts: UInt32)
+    /// It was to be signed and could not be, so nothing was sent; the
+    /// reason is the core's ("S/MIME certificate expired").
+    case unsigned(reason: String)
 }
 
 /// The colour of a row's status line.
@@ -81,7 +84,8 @@ public struct SendStatusStripState: Equatable, Sendable {
 /// Error texts come in a few shapes: an SMTP reply ("Code: 550, Enhanced
 /// code: 5.1.1, Message: Mailbox unavailable"), a refused sign-in ("login
 /// failed: …"), or a broken connection ("network error: …", "TLS error: …",
-/// "timed out after …", "SMTP error: …").
+/// "timed out after …", "SMTP error: …"), or a message that could not be
+/// signed ("Could not sign: S/MIME certificate expired").
 public enum OutboxPresentation {
     /// The phase of a message.
     ///
@@ -100,8 +104,12 @@ public enum OutboxPresentation {
     ///   - host: The account's SMTP host, if known (for "couldn't reach …").
     /// - Returns: The phase.
     public static func phase(_ entry: OutboxEntry, now: Int64, offline: Bool, passRunning: Bool, host: String?) -> OutboxPhase {
-        let failure: OutboxPhase? = entry.error.map {
-            .failed(short: shortReason($0, host: host), plain: plainReason($0, host: host), attempts: entry.attempts)
+        let failure: OutboxPhase? = entry.error.map { error in
+            if let reason = couldNotSignReason(error) {
+                return .unsigned(reason: reason)
+            }
+            return .failed(
+                short: shortReason(error, host: host), plain: plainReason(error, host: host), attempts: entry.attempts)
         }
         switch entry.status {
         case .failed:
@@ -150,6 +158,9 @@ public enum OutboxPresentation {
             return attempts == 0 ? "Waiting for connection" : "Waiting for connection · \(tried(attempts))"
         case .failed(let short, _, let attempts):
             return "Not sent · \(short) · \(tried(attempts))"
+        case .unsigned:
+            // Figma 626:88311: the row does not count tries; the strip has the reason.
+            return "Not sent · could not sign"
         }
     }
 
@@ -165,7 +176,7 @@ public enum OutboxPresentation {
             return .secondary
         case .waiting:
             return .warning
-        case .failed:
+        case .failed, .unsigned:
             return .danger
         }
     }
@@ -192,6 +203,8 @@ public enum OutboxPresentation {
                 kind: .offline, text: "Waiting for connection · sends when you are back online", links: all)
         case .failed(_, let plain, _):
             return SendStatusStripState(kind: .failed, text: plain.isEmpty ? "Not sent" : "Not sent · \(plain)", links: all)
+        case .unsigned(let reason):
+            return SendStatusStripState(kind: .failed, text: reason.isEmpty ? "Not sent" : "Not sent · \(reason)", links: all)
         }
     }
 
@@ -230,7 +243,8 @@ public enum OutboxPresentation {
     /// - Parameters:
     ///   - recipients: The recipients as text.
     ///   - account: The account's name.
-    ///   - attempts: Failed attempts.
+    ///   - attempts: Failed attempts; 0 for a message that could not be
+    ///     signed, which was never handed to the server.
     ///   - lastAttempt: When the last one failed (Unix seconds).
     ///   - calendar: The calendar and time zone.
     /// - Returns: The line.
@@ -279,6 +293,22 @@ public enum OutboxPresentation {
     }
 
     // MARK: Reasons
+
+    /// What the core's error text starts with when a message could not be
+    /// signed (`rimu_core::COULD_NOT_SIGN`).
+    static let couldNotSignPrefix: String = "Could not sign:"
+
+    /// Why a message was not signed, if that is why it was not sent.
+    ///
+    /// - Parameter error: The stored error text.
+    /// - Returns: The core's reason ("S/MIME certificate expired"), or `nil` for any other error.
+    public static func couldNotSignReason(_ error: String) -> String? {
+        let text: String = error.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard text.hasPrefix(couldNotSignPrefix) else {
+            return nil
+        }
+        return text.dropFirst(couldNotSignPrefix.count).trimmingCharacters(in: .whitespaces)
+    }
 
     /// What kind of error a stored text is.
     private enum ErrorShape {

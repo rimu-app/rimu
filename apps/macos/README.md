@@ -1032,6 +1032,31 @@ For snapshots, `RIMU_SNAPSHOT_ENCRYPTION=pgp` (or `smime`, each also with
 on the open message, and `keys`, `passphrase` or `remove` a state of
 Settings › Accounts, in memory only (`EncryptionSnapshotSample`).
 
+### Signing outgoing mail
+
+An account can sign what it sends (Figma "48 · Signing outgoing mail").
+
+- Settings › Accounts, under the Encryption list: the pop-up "Sign
+  outgoing mail" with "Off", "With S/MIME certificate" and "With PGP key"
+  (`EncryptionBlock`, `GeneralMenu.signOutgoing`, menu 212 wide;
+  `AppModel.setSignOutgoing`, `EncryptionModel.signing`).
+- A draft that will be signed has a mark after its From address
+  (`SignedMark`: `icon/seal-check` in text/tertiary; 14 pt in the compose
+  window, 16 pt in the quick reply) and "Signed" in Zen's footer. The mark
+  only tells: there is no choice per message. It shows when the account
+  signs and the From address has a certificate or key of that kind
+  (`ComposeModel.signing`, asked of the core by `refreshSigning` when the
+  draft opens, when its account or From address changes and when the
+  setting or the keys change).
+- A message that could not be signed is not sent: its Outbox row reads
+  "Not sent · could not sign" and the strip gives the reason ("Not sent ·
+  S/MIME certificate expired") with Retry, Edit and Cancel
+  (`OutboxPhase.unsigned`).
+
+For snapshots, `RIMU_SNAPSHOT_SIGN_OUTGOING=settings` (or `settings-menu`,
+`compose`, `zen`, `quick`) and `RIMU_SNAPSHOT_OUTBOX=unsigned` show the
+states in memory (`OutgoingSigningSnapshotSample`).
+
 ### Snooze
 
 A conversation in an Inbox can be hidden until a chosen time (Figma "32 ·

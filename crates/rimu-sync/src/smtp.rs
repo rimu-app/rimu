@@ -3,7 +3,7 @@
 use mail_send::smtp::message::Parameters;
 use mail_send::smtp::AssertReply;
 use mail_send::{Credentials, SmtpClient, SmtpClientBuilder};
-use rimu_core::Core;
+use rimu_core::{Core, SignedForSending};
 use rimu_store::{AccountId, OutboxId, OutboxItem, StoreError, MAY_HAVE_BEEN_DELIVERED};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpStream;
@@ -140,7 +140,8 @@ pub async fn connect_smtp_with(
 /// cannot be read fails on its own with the reason on it, and the pass goes
 /// on; a database failure while reading it puts it back in the queue and
 /// ends the pass with that error. A message the server refuses stays in the
-/// outbox as failed; a temporary refusal leaves it queued; a connection that breaks
+/// outbox as failed, and so does one that was to be signed and cannot be
+/// (nothing of it is sent); a temporary refusal leaves it queued; a connection that breaks
 /// before the message data went out ends the pass with an error and leaves
 /// the message queued; one that breaks after that ends the pass with an
 /// error and parks the message as failed with an error text starting with
@@ -192,6 +193,28 @@ where
             Ok(Some(dated)) => raw = dated,
             Ok(None) => {}
             Err(e) => tracing::warn!(outbox = item.id.0, error = %e, "could not date a scheduled message"),
+        }
+        // A message queued to be signed is signed now, after its date is
+        // final, and stored so. One that cannot be signed is not sent: it
+        // stays in the outbox as failed with the reason, for the user to
+        // retry once the certificate or key is back. If the signed message
+        // cannot be stored nothing went out, and it waits for the next
+        // pass.
+        match blocking(|| core.sign_for_sending(item.id, &raw, &item.mail_from, now)) {
+            Ok(SignedForSending::AsItIs) => {}
+            Ok(SignedForSending::Signed(signed)) => raw = signed,
+            Ok(SignedForSending::Failed(failure)) => {
+                tracing::warn!(outbox = item.id.0, reason = failure.reason(), "could not sign a message");
+                settled(item.id, blocking(|| core.store().fail_outgoing(item.id, &failure.error_text(), true))?);
+                report.failed += 1;
+                continue;
+            }
+            Err(e) => {
+                tracing::warn!(outbox = item.id.0, error = %e, "could not store a signed message");
+                settled(item.id, blocking(|| core.store().fail_outgoing(item.id, &e.to_string(), false))?);
+                report.deferred += 1;
+                continue;
+            }
         }
         match attempt(client, &item, &raw).await {
             Attempt::Sent => {

@@ -22,6 +22,7 @@ mod invite_answers;
 mod mailbox_admin;
 mod mailbox_name;
 mod outbox;
+mod outgoing_signing;
 mod outgoing_threads;
 mod private_dir;
 mod query;
@@ -59,6 +60,7 @@ pub use mailbox_admin::{
 };
 pub use mailbox_name::{decode_mailbox_name, encode_mailbox_name};
 pub use outbox::{NewOutgoing, OutboxId, OutboxItem, OutboxState, MAY_HAVE_BEEN_DELIVERED};
+pub use outgoing_signing::OutgoingSigning;
 pub use private_dir::{create_private_dir, restrict_to_owner};
 pub use rule_queue::{Arrival, InboxMessage};
 pub use rules::{

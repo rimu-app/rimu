@@ -11,6 +11,7 @@ use crate::blobs::ContentHash;
 use crate::db::Store;
 use crate::drafts::{delete_draft_rows, set_reply_target, write_draft, DraftContent, DraftId};
 use crate::error::{Result, StoreError};
+use crate::outgoing_signing::OutgoingSigning;
 use crate::types::AccountId;
 
 /// The start of the error text of a message whose sending was cut off after
@@ -116,6 +117,9 @@ pub struct NewOutgoing<'a> {
     pub thread_anchor: Option<&'a str>,
     /// The start of its text.
     pub preview: &'a str,
+    /// How it is to be signed before it is handed to the server; `None`
+    /// for a message that goes as it is.
+    pub sign: Option<OutgoingSigning>,
 }
 
 /// Columns selected for an [`OutboxItem`], in the order [`item_from_row`] reads them.
@@ -186,7 +190,7 @@ impl Store {
         not_before: i64,
         scheduled: bool,
     ) -> Result<OutboxId> {
-        let NewOutgoing { account, raw, mail_from, rcpt_to, subject, thread_anchor, preview } = *message;
+        let NewOutgoing { account, raw, mail_from, rcpt_to, subject, thread_anchor, preview, sign } = *message;
         if rcpt_to.is_empty() {
             return Err(StoreError::NotFound("recipient"));
         }
@@ -195,8 +199,8 @@ impl Store {
             self.blobs.put_hashed(&hash, raw)?;
             tx.execute(
                 "INSERT INTO outbox (account_id, content_hash, mail_from, rcpt_to, subject, not_before, queued_at,
-                                     thread_anchor, preview, scheduled, date_on_send)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?10)",
+                                     thread_anchor, preview, scheduled, date_on_send, sign)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?10, ?11)",
                 params![
                     account.0,
                     &hash.0[..],
@@ -207,7 +211,8 @@ impl Store {
                     now,
                     thread_anchor,
                     preview,
-                    scheduled
+                    scheduled,
+                    sign.map(OutgoingSigning::as_str)
                 ],
             )?;
             let id = OutboxId(tx.last_insert_rowid());
@@ -724,6 +729,7 @@ mod tests {
             subject: "Hi",
             thread_anchor: None,
             preview: "",
+            sign: None,
         };
         assert!(store.enqueue_outgoing_replacing(&message, Some(draft), 0, 0).is_err());
         assert!(store.outbox(account).unwrap().is_empty(), "nothing is queued");

@@ -80,6 +80,8 @@ public enum GeneralMenu: Hashable, Sendable {
     case quotedMessages
     /// "In replies and forwards": where an account's signature goes.
     case signaturePosition(accountID: Int64)
+    /// "Sign outgoing mail": Off, With S/MIME certificate, With PGP key.
+    case signOutgoing(accountID: Int64)
     /// "Email font": System, New York and the installed families.
     case emailFont
     /// "Text size": the sizes in points.

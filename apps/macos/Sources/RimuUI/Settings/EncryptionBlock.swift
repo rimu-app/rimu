@@ -10,6 +10,10 @@ import SwiftUI
 /// text/accent): "Import…" and "Generate" without a key, "Export Public
 /// Key…" and "Remove…" with one; and "S/MIME certificate" with the issuer
 /// and end of validity of the Keychain's certificate, or "None in Keychain".
+/// 8 under the list (Figma "Settings · Accounts, sign outgoing mail"): the
+/// label "Sign outgoing mail", 6 above a pop-up button with the account's
+/// choice ("Off", "With S/MIME certificate", "With PGP key"), built as the
+/// signature's "In replies and forwards" pop-up is.
 struct EncryptionBlock: View {
     /// The window model.
     let model: AppModel
@@ -39,6 +43,15 @@ struct EncryptionBlock: View {
             .frame(width: 616)
             .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Palette.borderSubtle, lineWidth: 1))
+            VStack(alignment: .leading, spacing: 6) {
+                SettingsFieldLabel(text: OutgoingSigningText.row)
+                PopUpButton(
+                    title: OutgoingSigningText.title(of: model.encryption.signing[account.id]), dotIndex: nil,
+                    isOpen: model.settings.generalMenu?.menu == signingMenu,
+                    accessibilityName: signingMenu.accessibilityName
+                ) { model.toggleGeneralMenu(signingMenu) }
+                .popUpMenuAnchor(signingMenu)
+            }
         }
         // An account added since launch has not been asked about yet.
         .task(id: account.email) {
@@ -46,6 +59,11 @@ struct EncryptionBlock: View {
                 await model.reloadEncryption()
             }
         }
+    }
+
+    /// The "Sign outgoing mail" pop-up menu of this account.
+    private var signingMenu: GeneralMenu {
+        .signOutgoing(accountID: account.id)
     }
 
     /// Carry out a link of the "PGP key" row.

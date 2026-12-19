@@ -49,6 +49,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0041_pgp_key_addresses.sql"),
     include_str!("../migrations/0042_encrypted_mail.sql"),
     include_str!("../migrations/0043_draft_attachment_reduce_file_size.sql"),
+    include_str!("../migrations/0044_sign_outgoing.sql"),
 ];
 
 /// Bring the database up to the newest schema version.

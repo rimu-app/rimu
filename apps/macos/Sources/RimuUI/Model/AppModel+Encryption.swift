@@ -13,8 +13,8 @@ extension AppModel {
         let service: MailService = self.service
         let store: PgpKeyStore = self.pgpKeys
         let loaded: EncryptionSnapshot? = try? await Background.run {
-            let emails: [String] = try service.accounts().map(\.email)
-            for email in emails {
+            let accounts: [AccountInfo] = try service.accounts()
+            for email in accounts.map(\.email) {
                 if let key = store.key(for: email) {
                     _ = service.setPgpSecretKey(email: email, secret: key)
                 }
@@ -22,7 +22,7 @@ extension AppModel {
             if store.readsKeychainCertificates {
                 _ = service.loadKeychainIdentities()
             }
-            return EncryptionSnapshot.read(from: service, emails: emails)
+            return EncryptionSnapshot.read(from: service, accounts: accounts)
         }
         if let loaded {
             apply(loaded)
@@ -34,8 +34,8 @@ extension AppModel {
     /// changed, or an account was added).
     func reloadEncryption() async {
         let service: MailService = self.service
-        let emails: [String] = sidebar.accounts.map(\.email)
-        if let loaded = try? await Background.run({ EncryptionSnapshot.read(from: service, emails: emails) }) {
+        let accounts: [AccountInfo] = sidebar.accounts
+        if let loaded = try? await Background.run({ EncryptionSnapshot.read(from: service, accounts: accounts) }) {
             apply(loaded)
         }
     }
@@ -47,6 +47,36 @@ extension AppModel {
         encryption.keys = snapshot.keys
         encryption.certificates = snapshot.certificates
         encryption.searchesEncryptedMail = snapshot.searchesEncryptedMail
+        encryption.signing = snapshot.signing
+        refreshSigningOfOpenDrafts()
+    }
+
+    /// Have every open draft (compose windows and the quick reply) ask
+    /// again whether it will be signed, after an account's choice or the
+    /// user's keys changed.
+    func refreshSigningOfOpenDrafts() {
+        for draft in compose.models.values {
+            draft.refreshSigning()
+        }
+        reader.quickReply?.compose.refreshSigning()
+    }
+
+    /// Choose how an account signs the mail it sends ("Sign outgoing
+    /// mail"): store the choice and show it. Mail already in the Outbox
+    /// keeps what it was queued with; open drafts show their mark anew.
+    ///
+    /// - Parameters:
+    ///   - accountID: The account.
+    ///   - signing: The way; `nil` for off.
+    public func setSignOutgoing(for accountID: Int64, _ signing: OutgoingSigning?) async {
+        let service: MailService = self.service
+        do {
+            try await Background.run { try service.setSignOutgoing(accountID: accountID, signing: signing) }
+            encryption.signing[accountID] = signing
+            refreshSigningOfOpenDrafts()
+        } catch {
+            notice = "Could not save the setting"
+        }
     }
 
     /// Bring lists and search in line with the keys, off the main thread,
@@ -261,21 +291,26 @@ struct EncryptionSnapshot: Sendable {
     let certificates: [String: OwnSmimeCertificate]
     /// The search choice.
     let searchesEncryptedMail: Bool
+    /// How each account that signs its outgoing mail does it, by account id.
+    let signing: [Int64: OutgoingSigning]
 
     /// Read the core.
     ///
     /// - Parameters:
     ///   - service: The mail core.
-    ///   - emails: The accounts' addresses.
+    ///   - accounts: The accounts.
     /// - Returns: What it holds for them.
-    static func read(from service: MailService, emails: [String]) -> EncryptionSnapshot {
+    static func read(from service: MailService, accounts: [AccountInfo]) -> EncryptionSnapshot {
         var keys: [String: PgpKeyInfo] = [:]
         var certificates: [String: OwnSmimeCertificate] = [:]
-        for email in emails {
-            keys[email] = service.pgpKeyInfo(email: email)
-            certificates[email] = service.smimeCertificate(email: email)
+        var signing: [Int64: OutgoingSigning] = [:]
+        for account in accounts {
+            keys[account.email] = service.pgpKeyInfo(email: account.email)
+            certificates[account.email] = service.smimeCertificate(email: account.email)
+            signing[account.id] = (try? service.signOutgoing(accountID: account.id)) ?? nil
         }
         return EncryptionSnapshot(
-            keys: keys, certificates: certificates, searchesEncryptedMail: service.searchEncryptedMail())
+            keys: keys, certificates: certificates, searchesEncryptedMail: service.searchEncryptedMail(),
+            signing: signing)
     }
 }

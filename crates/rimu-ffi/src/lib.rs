@@ -13,6 +13,7 @@ mod invite;
 mod logos;
 mod message_source;
 mod oauth_sources;
+mod outgoing_signing;
 mod recipient_name;
 mod rules;
 mod saved_searches;
@@ -56,6 +57,7 @@ pub use rules::{
 };
 pub use saved_searches::SavedSearchInfo;
 pub use encrypted_mail::{EncryptionKind, EncryptionStatus, NewPgpKey, OwnSmimeCertificate, PgpImport, PgpKeyInfo};
+pub use outgoing_signing::OutgoingSigning;
 pub use signed_mail::{PgpKeyOrigin, SigningStatus, SigningUnchecked};
 pub use system_search::SystemSearchMessage;
 pub use templates::{SaveTemplateResult, TemplateFileInfo, TemplateInfo};

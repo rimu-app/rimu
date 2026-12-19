@@ -7,9 +7,11 @@ import RimuCore
 @MainActor
 enum OutboxSnapshotSample {
     /// Show a state: "normal" (sending, failed, queued; the failed one
-    /// selected), "offline" (two waiting; the first selected), "empty" or
+    /// selected), "offline" (two waiting; the first selected), "empty",
     /// "forward" (as "normal", the selected message being a forward whose
-    /// HTML original is light-only: on the paper card in a dark appearance).
+    /// HTML original is light-only: on the paper card in a dark appearance)
+    /// or "unsigned" (as "normal", the failed message being one that could
+    /// not be signed).
     ///
     /// - Parameters:
     ///   - state: The state's name.
@@ -34,7 +36,11 @@ enum OutboxSnapshotSample {
                 id: id, accountId: account, fromAddress: "", subject: subject, recipients: [to.email], status: status,
                 error: error, attempts: attempts, queuedAt: queued, notBefore: queued, lastAttempt: last)
         }
-        let refusal: String = "Code: 550, Enhanced code: 5.1.1, Message: Mailbox unavailable"
+        // "unsigned": the failed message could not be signed (Figma 626:88311).
+        let refusal: String =
+            state == "unsigned"
+            ? "Could not sign: S/MIME certificate expired"
+            : "Code: 550, Enhanced code: 5.1.1, Message: Mailbox unavailable"
         let invoice: String = "Re: Invoice #2026-114 for November"
         let roadmap: String = "Re: Q1 roadmap draft"
         let hike: String = "Re: Saturday hike: two trail options"

@@ -37,35 +37,41 @@ struct ComposeFields: View {
 
     /// From: the account's icon, "Name <address>" (the sending address with
     /// its own display name) and a chevron; clicking opens the From menu.
-    /// With only one address in all there is no chevron and no menu.
+    /// With only one address in all there is no chevron and no menu. A
+    /// draft that will be signed has the signed mark 10 after them.
     private var fromRow: some View {
         ComposeRow(label: "From", verticalPadding: 8) {
-            Button {
-                if model.fromMenu == nil {
-                    model.openFromMenu()
-                } else {
-                    model.closeFromMenu()
-                }
-            } label: {
-                HStack(spacing: 10) {
-                    if model.accounts.contains(where: { $0.id == model.draft.accountID }) {
-                        AccountIconView(accountID: model.draft.accountID)
+            HStack(spacing: 10) {
+                Button {
+                    if model.fromMenu == nil {
+                        model.openFromMenu()
+                    } else {
+                        model.closeFromMenu()
                     }
-                    Text(model.currentFrom.map(SenderAddresses.fromText) ?? "Choose an account")
-                        .font(Typography.body)
-                        .foregroundStyle(Palette.textPrimary)
-                        .frame(height: Metrics.scaled(18))
-                    if model.canChooseFrom {
-                        IconView(.chevronDown, size: Metrics.scaled(14), color: Palette.textTertiary)
+                } label: {
+                    HStack(spacing: 10) {
+                        if model.accounts.contains(where: { $0.id == model.draft.accountID }) {
+                            AccountIconView(accountID: model.draft.accountID)
+                        }
+                        Text(model.currentFrom.map(SenderAddresses.fromText) ?? "Choose an account")
+                            .font(Typography.body)
+                            .foregroundStyle(Palette.textPrimary)
+                            .frame(height: Metrics.scaled(18))
+                        if model.canChooseFrom {
+                            IconView(.chevronDown, size: Metrics.scaled(14), color: Palette.textTertiary)
+                        }
                     }
+                    .contentShape(Rectangle())
                 }
-                .contentShape(Rectangle())
+                .buttonStyle(.plain)
+                .fixedSize()
+                .disabled(!model.canChooseFrom)
+                .accessibilityLabel("From")
+                .menuOpenerAccessibility(isOpen: model.fromMenu != nil)
+                if model.signing != nil {
+                    SignedMark(size: 14)
+                }
             }
-            .buttonStyle(.plain)
-            .fixedSize()
-            .disabled(!model.canChooseFrom)
-            .accessibilityLabel("From")
-            .menuOpenerAccessibility(isOpen: model.fromMenu != nil)
         }
     }
 

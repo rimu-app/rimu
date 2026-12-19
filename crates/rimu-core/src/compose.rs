@@ -210,6 +210,7 @@ impl Core {
             subject: &draft.subject,
             thread_anchor: anchor.as_deref(),
             preview: &preview,
+            sign: self.signs_from(draft.account, draft.from.as_deref())?,
         };
         let queued = match when {
             SendTime::AfterUndo(undo_window) => {

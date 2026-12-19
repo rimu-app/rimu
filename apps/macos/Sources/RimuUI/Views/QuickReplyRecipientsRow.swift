@@ -171,7 +171,8 @@ struct QuickReplyRecipientsRow: View {
 /// The From control at the right end of the recipients row's first line:
 /// "From" (Callout, text/tertiary), the account icon, the sending address
 /// (Body, truncating in the middle when the row is narrow) and a chevron,
-/// 8 apart. With more than one address it opens the compose From menu (400
+/// 8 apart, and the signed mark (16 pt) after them when the reply will be
+/// signed. With more than one address it opens the compose From menu (400
 /// wide) under it, right-aligned with the box's right edge, 4 below.
 struct QuickReplyFromControl: View {
     /// The quick reply.
@@ -215,6 +216,9 @@ struct QuickReplyFromControl: View {
             .disabled(!compose.canChooseFrom)
             .accessibilityLabel("From")
             .menuOpenerAccessibility(isOpen: compose.fromMenu != nil)
+            if compose.signing != nil {
+                SignedMark(size: 16)
+            }
         }
         .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) { frame = $0 }
         .overlay(alignment: .topTrailing) {

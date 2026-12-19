@@ -3,7 +3,8 @@
 //!
 //! Rimu never holds such a private key. The Keychain keeps it (or a smart
 //! card does, which the Keychain shows the same way) and does the one
-//! operation asked of it: unwrapping a message key. The first time, macOS
+//! operation asked of it: unwrapping a message key, or signing a message
+//! that is being sent. The first time, macOS
 //! asks the user whether Rimu may use the key. Other systems have no
 //! backend yet and list no identities.
 
@@ -25,6 +26,10 @@ pub struct KeychainIdentity {
     /// The private key, as the system's handle to it.
     #[cfg(target_os = "macos")]
     key: security_framework::key::SecKey,
+    /// The certificate and its key together, as the system's CMS encoder
+    /// takes a signer.
+    #[cfg(target_os = "macos")]
+    identity: security_framework::identity::SecIdentity,
 }
 
 impl KeychainIdentity {
@@ -66,6 +71,25 @@ impl SmimeIdentity for KeychainIdentity {
     #[cfg(not(target_os = "macos"))]
     fn unwrap_key(&self, _wrap: KeyWrap, _wrapped: &[u8]) -> Option<Zeroizing<Vec<u8>>> {
         None
+    }
+
+    /// As the trait says. The system's CMS encoder makes the object: it
+    /// asks the Keychain for the one private-key operation, and adds the
+    /// signing time, the ciphers this Mac reads (so that a reply can be
+    /// encrypted) and the certificates between this one and its root that
+    /// the Keychain holds, the root left out.
+    #[cfg(target_os = "macos")]
+    fn sign_detached(&self, content: &[u8]) -> Option<Vec<u8>> {
+        use security_framework::cms::{CMSEncoder, SignedAttributes, CMS_DIGEST_ALGORITHM_SHA256};
+        use security_framework_sys::cms::CMSCertificateChainMode;
+        let encoder = CMSEncoder::create().ok()?;
+        encoder.set_signer_algorithm(CMS_DIGEST_ALGORITHM_SHA256).ok()?;
+        encoder.add_signers(std::slice::from_ref(&self.identity)).ok()?;
+        encoder.set_has_detached_content(true).ok()?;
+        encoder.add_signed_attributes(SignedAttributes::SIGNING_TIME | SignedAttributes::SMIME_CAPABILITIES).ok()?;
+        encoder.set_certificate_chain_mode(CMSCertificateChainMode::kCMSCertificateChain).ok()?;
+        encoder.update_content(content).ok()?;
+        encoder.get_encoded_content().ok()
     }
 }
 
@@ -115,6 +139,7 @@ mod apple {
             not_after: parsed.tbs_certificate().validity().not_after.to_unix_duration().as_secs() as i64,
             certificate: der,
             key,
+            identity: identity.clone(),
         })
     }
 
@@ -185,12 +210,14 @@ mod tests {
         base64::engine::general_purpose::STANDARD.decode(compact).unwrap()
     }
 
-    /// The private key stays in a keychain and still opens mail. The
-    /// keychain is a file of this test's own in a temporary directory: the
+    /// Run a check with the sample identity in a keychain of the test's
+    /// own: a file in a temporary directory, removed afterwards. The
     /// user's keychains are neither read nor changed.
-    #[test]
-    fn an_identity_in_a_keychain_opens_mail() {
-        let directory = std::env::temp_dir().join(format!("rimu-smime-test-{}", std::process::id()));
+    ///
+    /// Inputs: a name for the directory (unique per test) and the check,
+    /// which is given the one identity found there.
+    fn with_reader(name: &str, check: impl FnOnce(&super::KeychainIdentity)) {
+        let directory = std::env::temp_dir().join(format!("rimu-smime-{name}-{}", std::process::id()));
         std::fs::create_dir_all(&directory).unwrap();
         let path = directory.join("test.keychain-db");
         let _ = std::fs::remove_file(&path);
@@ -206,20 +233,52 @@ mod tests {
 
         let identities = identities_in(Some(std::slice::from_ref(&keychain)));
         assert_eq!(identities.len(), 1);
-        let reader = &identities[0];
-        assert_eq!(reader.emails(), ["reader@rimu.example".to_string()]);
-        assert_eq!(reader.issuer(), "Petrova Studio CA");
-        assert!(reader.not_after() > 1_798_761_600, "valid past 2027");
-        for sample in [ENCRYPTED, ENCRYPTED_GCM] {
-            let SmimeDecryption::Opened(opened) = decrypt_smime(&cms(sample), &[reader]) else {
-                panic!("did not open")
-            };
-            assert_eq!(opened.certificate, READER_CERTIFICATE);
-            assert!(String::from_utf8_lossy(&opened.content).contains("The contract is ready to sign."));
-        }
+        check(&identities[0]);
         drop(identities);
         drop(items);
         drop(keychain);
         std::fs::remove_dir_all(&directory).unwrap();
+    }
+
+    /// The private key stays in a keychain and still opens mail.
+    #[test]
+    fn an_identity_in_a_keychain_opens_mail() {
+        with_reader("open", |reader| {
+            assert_eq!(reader.emails(), ["reader@rimu.example".to_string()]);
+            assert_eq!(reader.issuer(), "Petrova Studio CA");
+            assert!(reader.not_after() > 1_798_761_600, "valid past 2027");
+            for sample in [ENCRYPTED, ENCRYPTED_GCM] {
+                let SmimeDecryption::Opened(opened) = decrypt_smime(&cms(sample), &[reader]) else {
+                    panic!("did not open")
+                };
+                assert_eq!(opened.certificate, READER_CERTIFICATE);
+                assert!(String::from_utf8_lossy(&opened.content).contains("The contract is ready to sign."));
+            }
+        });
+    }
+
+    /// The private key stays in a keychain and signs outgoing mail: the
+    /// check for incoming mail accepts the result, and no longer does
+    /// when the content changed.
+    #[test]
+    fn an_identity_in_a_keychain_signs_mail() {
+        use crate::smime::{verify_smime, SmimeOutcome};
+        use crate::smime_decrypt::SmimeIdentity;
+        const ROOT: &[u8] = include_bytes!("../tests/fixtures/smime-ca.der");
+        let content = b"Content-Type: text/plain\r\n\r\nThe contract is ready to sign.\r\n";
+        with_reader("sign", |reader| {
+            let signed = reader.sign_detached(content).expect("a signature");
+            match verify_smime(&signed, Some(content), &[ROOT.to_vec()]) {
+                Some(SmimeOutcome::Valid(signer)) => {
+                    assert_eq!(signer.emails, ["reader@rimu.example".to_string()]);
+                }
+                other => panic!("not valid: {other:?}"),
+            }
+            let changed = b"Content-Type: text/plain\r\n\r\nThe contract is ready to burn.\r\n";
+            assert!(matches!(verify_smime(&signed, Some(changed), &[ROOT.to_vec()]), Some(SmimeOutcome::Invalid)));
+            // SHA-256, not the encoder's old default.
+            let sha256 = [0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x01];
+            assert!(signed.windows(sha256.len()).any(|window| window == sha256));
+        });
     }
 }

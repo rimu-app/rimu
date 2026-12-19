@@ -302,6 +302,23 @@ impl Core {
         keys.iter().find(|(owner, _)| *owner == email).map(|(_, key)| OwnPgpKey::of(key))
     }
 
+    /// The OpenPGP key of the user's that names an address.
+    ///
+    /// Input: the address, lower-cased. Returns the first key the core
+    /// holds whose public half names it, whichever account it was handed
+    /// over for; `None` when none does.
+    pub(crate) fn pgp_key_naming(&self, email: &str) -> Option<PgpSecretKey> {
+        let keys = self.encryption.pgp_keys.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        keys.iter().find(|(_, key)| key.public_key().emails().iter().any(|named| named == email)).map(|(_, key)| key.clone())
+    }
+
+    /// The S/MIME identities the core holds.
+    ///
+    /// Returns them in the order they were handed over.
+    pub(crate) fn smime_identities(&self) -> Vec<SharedSmimeIdentity> {
+        self.encryption.smime.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone()
+    }
+
     /// Replace the S/MIME identities mail is opened with.
     ///
     /// Input: the identities. Tests pass their own; the app calls

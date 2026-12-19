@@ -87,6 +87,20 @@ pub trait SmimeIdentity {
     /// message key, or `None` when the private key does not open it (or
     /// may not be used).
     fn unwrap_key(&self, wrap: KeyWrap, wrapped: &[u8]) -> Option<Zeroizing<Vec<u8>>>;
+
+    /// Sign content with the certificate's private key, for outgoing
+    /// mail.
+    ///
+    /// Input: the bytes to sign (the MIME entity that becomes the first
+    /// part of a `multipart/signed` message, with CRLF line ends). Returns
+    /// a CMS signed-data object (DER) that carries the certificate and
+    /// not the content, made with SHA-256, or `None` when the private key
+    /// cannot be used: it is gone, the user refused, or this identity
+    /// cannot sign at all (which is what an identity that does not
+    /// override this says).
+    fn sign_detached(&self, _content: &[u8]) -> Option<Vec<u8>> {
+        None
+    }
 }
 
 /// An encrypted S/MIME body, opened.

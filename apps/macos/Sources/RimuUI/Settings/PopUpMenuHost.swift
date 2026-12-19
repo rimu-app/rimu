@@ -55,7 +55,8 @@ struct PopUpMenuHost: ViewModifier {
                 .contentShape(Rectangle())
                 .onTapGesture { model.settings.closeGeneralMenu() }
             PopUpMenu(
-                rows: rows, highlighted: state.highlighted, maxVisibleRows: placement.maxVisibleRows, peek: placement.peek,
+                rows: rows, highlighted: state.highlighted, width: placement.width,
+                maxVisibleRows: placement.maxVisibleRows, peek: placement.peek,
                 accessibilityName: state.menu.accessibilityName,
                 onHover: { model.settings.highlightGeneralMenuRow($0) },
                 onChoose: { model.chooseGeneralMenuRow($0) }
@@ -128,6 +129,8 @@ struct PopUpMenuPlacement: Equatable {
     let maxVisibleRows: Int?
     /// How much of the next row shows while the menu scrolls.
     let peek: CGFloat
+    /// The menu's width.
+    let width: CGFloat
 
     /// The placement of a menu.
     ///
@@ -141,6 +144,15 @@ struct PopUpMenuPlacement: Equatable {
             self.overlap = -3
             self.maxVisibleRows = nil
             self.peek = 0
+            self.width = PopUpMenu.width
+        case .signOutgoing:
+            // As the others, and 212 wide (Figma 626:88163) for "With
+            // S/MIME certificate" and its check.
+            self.leadingInset = 0
+            self.overlap = -3
+            self.maxVisibleRows = nil
+            self.peek = 0
+            self.width = Metrics.scaled(212)
         case .emailFont:
             // Anchored on the pop-up button: left edges aligned, 8 under it
             // as in Figma 466:54887, eight rows (234 high) then it scrolls.
@@ -148,12 +160,14 @@ struct PopUpMenuPlacement: Equatable {
             self.overlap = -8
             self.maxVisibleRows = 8
             self.peek = 0
+            self.width = PopUpMenu.width
         case .translateTo:
             // Anchored on the pop-up button like the others; eight rows then it scrolls.
             self.leadingInset = 0
             self.overlap = -3
             self.maxVisibleRows = 8
             self.peek = 0
+            self.width = PopUpMenu.width
         case .addReadLanguage, .addAlwaysLanguage:
             // Figma 455:54428: 8 in from the list's left edge (7 from the
             // row inside its border), its top 4 above the row's bottom,
@@ -162,6 +176,7 @@ struct PopUpMenuPlacement: Equatable {
             self.overlap = 4
             self.maxVisibleRows = 8
             self.peek = Metrics.scaled(12)
+            self.width = PopUpMenu.width
         }
     }
 

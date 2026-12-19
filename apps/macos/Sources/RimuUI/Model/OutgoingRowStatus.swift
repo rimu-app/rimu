@@ -69,7 +69,7 @@ public enum OutgoingRowStatus: Equatable, Sendable {
             return .sending
         case .waiting:
             return .waiting
-        case .failed:
+        case .failed, .unsigned:
             return .failed
         }
     }

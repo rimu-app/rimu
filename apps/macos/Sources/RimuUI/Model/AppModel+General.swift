@@ -57,6 +57,11 @@ extension AppModel {
             return SignatureText.positions.map { position in
                 GeneralMenuRow(title: SignatureText.title(of: position), dotIndex: nil, isCurrent: position == current)
             }
+        case .signOutgoing(let accountID):
+            let current: OutgoingSigning? = encryption.signing[accountID]
+            return OutgoingSigningText.choices.map { choice in
+                GeneralMenuRow(title: OutgoingSigningText.title(of: choice), dotIndex: nil, isCurrent: choice == current)
+            }
         case .emailFont:
             return readingFontMenuRows()
         case .textSize:
@@ -140,6 +145,11 @@ extension AppModel {
             if SignatureText.positions.indices.contains(index) {
                 let position: SignaturePosition = SignatureText.positions[index]
                 Task { await changeSignatureChoices(of: accountID) { $0.position = position } }
+            }
+        case .signOutgoing(let accountID):
+            if OutgoingSigningText.choices.indices.contains(index) {
+                let choice: OutgoingSigning? = OutgoingSigningText.choices[index]
+                Task { await setSignOutgoing(for: accountID, choice) }
             }
         case .emailFont:
             chooseReadingFont(index)

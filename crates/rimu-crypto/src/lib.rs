@@ -1,9 +1,12 @@
-//! Checking the signatures on signed mail: OpenPGP (RFC 9580, with rPGP)
-//! and S/MIME (RFC 8551, with the macOS Security framework).
+//! Signed and encrypted mail: checking signatures, opening mail encrypted
+//! to the user and signing what the user sends, with OpenPGP (RFC 9580,
+//! with rPGP) and S/MIME (RFC 8551, with the macOS Security framework).
 //!
 //! The crate works on bytes that `rimu-mime` took out of a message: the
 //! signed content, the signature and candidate keys. It never reads the
-//! mail store, the Keychain's private keys or the network, and it leaves
+//! mail store or the network; a private key is used only through a
+//! [`PgpSecretKey`] or [`SmimeIdentity`] the caller hands it (a Keychain
+//! key never leaves the Keychain). Checking a signature leaves
 //! the question "is this the sender's key?" to the caller, which knows the
 //! `From` address: each check reports the addresses the signing key or
 //! certificate names.
@@ -18,6 +21,7 @@ mod pgp_decrypt;
 mod pgp_key;
 mod pgp_policy;
 mod pgp_secret;
+mod pgp_sign;
 mod pgp_verify;
 mod smime;
 mod smime_decrypt;
@@ -29,6 +33,7 @@ pub use certificate::{certificate_info, CertificateInfo};
 pub use pgp_decrypt::{decrypt_pgp, PgpDecryption, PgpOpened};
 pub use pgp_key::PgpKey;
 pub use pgp_secret::{PgpImportError, PgpSecretKey};
+pub use pgp_sign::{sign_pgp, PgpSignError, PGP_MICALG};
 pub use pgp_verify::{pgp_signature_issuers, verify_pgp, verify_pgp_at, PgpOutcome, PgpSigner, PgpUnchecked};
 pub use smime::{smime_content, verify_smime, SmimeOutcome, SmimeSigner};
 pub use smime_identity::{keychain_identities, KeychainIdentity};

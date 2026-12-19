@@ -12,3 +12,5 @@ blake3.workspace = true
 mail-parser = "1"
 mail-builder = { version = "2", default-features = false }
 memchr = "2"
+# Writes the S/MIME signature part of signed outgoing mail.
+base64 = "0.22"

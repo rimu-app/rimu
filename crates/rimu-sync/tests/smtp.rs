@@ -371,3 +371,39 @@ async fn a_scheduled_message_sent_early_is_dated_when_it_goes_and_an_ordinary_on
     let kept = core.store().outgoing_raw(later).unwrap();
     assert_eq!(rimu_mime::parse_message(&kept, &rimu_mime::no_extract).unwrap().date, Some(now + 600));
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn mail_to_be_signed_goes_signed_or_not_at_all() {
+    use rimu_core::{generate_pgp_key, OutgoingSigning, COULD_NOT_SIGN};
+    let bag: Mailbag = Arc::new(Mutex::new(Vec::new()));
+    let addr = fake_smtp::start(bag.clone()).await;
+    let (_dir, core, account) = core();
+    let key = generate_pgp_key("Me", "me@example.com").unwrap();
+    assert!(core.set_pgp_secret_key("me@example.com", Some(&key.secret)));
+    core.set_sign_outgoing(account, Some(OutgoingSigning::Pgp)).unwrap();
+    let id = core.send(&draft(account, "anna@example.com", "Signed"), Duration::ZERO).unwrap();
+
+    // The key is gone when the message is due: nothing is handed to the
+    // server, and the Outbox says why.
+    core.set_pgp_secret_key("me@example.com", None);
+    let report = send(&core, account, addr, true, unix_now()).await;
+    assert_eq!(report, SendReport { failed: 1, ..Default::default() });
+    assert!(bag.lock().unwrap().is_empty(), "an unsigned copy never leaves");
+    let parked = core.store().outgoing(id).unwrap().unwrap();
+    assert_eq!(parked.state, OutboxState::Failed);
+    assert_eq!(parked.last_error.as_deref(), Some(format!("{COULD_NOT_SIGN} PGP key missing").as_str()));
+
+    // With the key back, Retry sends it signed, and the copy for Sent is
+    // the signed message.
+    assert!(core.set_pgp_secret_key("me@example.com", Some(&key.secret)));
+    assert!(core.store().retry_outgoing(id).unwrap());
+    let report = send(&core, account, addr, true, unix_now()).await;
+    assert_eq!(report, SendReport { sent: 1, ..Default::default() });
+    let delivered = bag.lock().unwrap();
+    assert_eq!(delivered.len(), 1);
+    assert!(delivered[0].data.contains("multipart/signed"), "{}", delivered[0].data);
+    assert!(delivered[0].data.contains("-----BEGIN PGP SIGNATURE-----"), "{}", delivered[0].data);
+    assert!(delivered[0].data.contains("Subject: Signed"), "{}", delivered[0].data);
+    let copy = String::from_utf8(core.store().outgoing_raw(id).unwrap()).unwrap();
+    assert!(copy.contains("multipart/signed") && copy.contains("-----BEGIN PGP SIGNATURE-----"), "{copy}");
+}

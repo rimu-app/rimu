@@ -9,6 +9,7 @@ extension GeneralMenu {
         case .undoSend: return "Undo send"
         case .quotedMessages: return "Show quoted messages"
         case .signaturePosition: return SignatureText.positionRow
+        case .signOutgoing: return OutgoingSigningText.row
         case .emailFont: return "Email font"
         case .textSize: return "Text size"
         case .translateTo: return "Translate to"

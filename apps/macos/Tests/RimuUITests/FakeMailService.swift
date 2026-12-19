@@ -22,6 +22,8 @@ final class FakeMailService: MailService, @unchecked Sendable {
     let templateStore: FakeTemplateStore = FakeTemplateStore()
     /// The user's keys and the search choice (see `FakeMailService+Encryption.swift`).
     let encryptionStore: FakeEncryptionStore = FakeEncryptionStore()
+    /// Each account's choice to sign outgoing mail and who can sign.
+    let outgoingSigningStore: FakeOutgoingSigningStore = FakeOutgoingSigningStore()
 
     /// The accounts.
     private var accountList: [AccountInfo] = []

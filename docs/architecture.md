@@ -28,7 +28,7 @@ rimu-core       facade: commands, queries, change events, wiring
    |-- rimu-store    SQLite metadata + raw message files
    |-- rimu-mime     parse raw mail, build outgoing mail, threading keys
    |-- rimu-calendar read meeting invitations (iCalendar), build the iTIP REPLY
-   |-- rimu-crypto   check OpenPGP and S/MIME signatures on mail, open encrypted mail
+   |-- rimu-crypto   check OpenPGP and S/MIME signatures on mail, open encrypted mail, sign outgoing mail
    |-- rimu-search   Tantivy index, query language, hybrid ranking
    |-- rimu-embed    embedding model + vector store
    |-- rimu-extract  attachment text (PDF, OOXML, ODF, RTF, HTML)
@@ -2276,7 +2276,8 @@ no private key yet.
 ## Encrypted mail
 
 Reading mail encrypted to the user with OpenPGP (PGP/MIME) or S/MIME.
-Sending encrypted mail is a later slice.
+Sending encrypted mail is a later slice; signing what is sent is under
+"Signing outgoing mail".
 
 - Recognising (`rimu-mime/src/encrypted.rs`): `is_encrypted` looks at the
   top part's content type only (`multipart/encrypted` with the PGP
@@ -2354,6 +2355,61 @@ Sending encrypted mail is a later slice.
   private-key operations) and `crypto-bigint` (RUSTSEC-2026-0387). Both
   need an attacker who can time many decryptions on this Mac; S/MIME
   private-key steps do not use them (they run in the Keychain).
+
+## Signing outgoing mail
+
+Mail the user sends can carry a detached signature, OpenPGP (PGP/MIME,
+RFC 3156) or S/MIME (RFC 8551). Encrypting what is sent is a later slice.
+
+- The choice is the account's: `account.sign_outgoing` (migration 0044;
+  NULL for off, `smime` or `pgp`; `OutgoingSigning`,
+  `Core::sign_outgoing`, `Core::set_sign_outgoing`). There is no choice
+  per message.
+- Which mail (`Core::signs_from`, `rimu-core/src/outgoing_signing.rs`): a
+  message is signed when its account signs and its `From` address has a
+  certificate (among the Keychain identities the core holds) or an
+  OpenPGP key (among the keys the app handed it) of that kind. Mail from
+  an address that has none goes unsigned. The same call tells the
+  composer whether to show its mark. `queue_message` stores the answer in
+  `outbox.sign`, so a later change of the setting does not touch mail
+  already queued.
+- When (`Core::sign_for_sending`, called by `send_due` in `rimu-sync`):
+  when the message is handed to the server, after `date_for_sending` made
+  its `Date` final. The signed message replaces the stored one and
+  `outbox.sign` is cleared in one transaction
+  (`Store::replace_outgoing_signed`), so a retry never signs twice and the
+  copy filed in Sent is the signed message.
+- What is signed (`rimu-mime/src/sign.rs`): the body entity, which is the
+  message's `Content-*` fields and its body with CRLF line ends
+  (`signable_entity`). `signed_multipart` wraps it in `multipart/signed`
+  with the signature as `smime.p7s` (`application/pkcs7-signature`,
+  base64, micalg `sha-256`) or `signature.asc`
+  (`application/pgp-signature`, micalg `pgp-sha256`). The other header
+  fields stay outside the signature, as in most mail programs.
+- S/MIME (`SmimeIdentity::sign_detached`, `smime_identity.rs`, macOS):
+  the system's `CMSEncoder` signs with the Keychain identity, so the
+  private key never leaves the Keychain or a smart card: SHA-256,
+  detached, with the signing time and S/MIME capabilities attributes and
+  the certificate chain without its root. The unexpired certificate that
+  names the sender and lasts longest is used.
+- OpenPGP (`sign_pgp`, `pgp_sign.rs`): a v4 binary signature with
+  SHA-256 by the first subkey that may sign now (`standing_at`), else the
+  primary key, with the issuer's fingerprint and key id.
+- Failure: a message that was to be signed is never sent unsigned. It
+  stays in the Outbox as failed with `Could not sign: <reason>`
+  (`COULD_NOT_SIGN`, `SigningFailure`: the certificate or key is missing
+  or expired, the key cannot sign, or the Keychain refused). Retry signs
+  again.
+- Not done: the public key is not attached and no `Autocrypt` header is
+  written, so a PGP recipient needs the key from elsewhere ("Export
+  Public Key…"); trailing white space is not canonicalised for OpenPGP;
+  S/MIME outside macOS.
+- Tests: `rimu-crypto` (`pgp_sign.rs`; `smime_identity.rs` signs with an
+  identity in a temporary keychain file and checks the result with
+  `verify_smime`), `rimu-mime/src/sign.rs`,
+  `rimu-store/tests/outgoing_signing.rs`,
+  `rimu-core/tests/outgoing_signing.rs` (each signed message is checked
+  with the verifier) and `rimu-sync/tests/smtp.rs`.
 
 ## Saving attachments
 

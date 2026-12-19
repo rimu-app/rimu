@@ -49,6 +49,9 @@ public final class EncryptionModel {
     public internal(set) var certificates: [String: OwnSmimeCertificate] = [:]
     /// Whether what is inside encrypted mail is listed and searched.
     public internal(set) var searchesEncryptedMail: Bool = false
+    /// How each account that signs its outgoing mail does it, by account
+    /// id; an account that is not here signs nothing.
+    public internal(set) var signing: [Int64: OutgoingSigning] = [:]
     /// The Import PGP key dialog's fields, while it is open.
     public var importForm: PgpImportForm?
     /// The account whose key the Remove dialog asks about, while it is open.

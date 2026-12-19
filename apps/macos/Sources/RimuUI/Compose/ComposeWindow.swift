@@ -504,11 +504,15 @@ struct ZenComposeView: View {
         .background(Palette.surface)
     }
 
-    /// "To …", the word count, and the send, leave Zen and preview keys.
+    /// "To …", the word count, "Signed" when the message will be signed,
+    /// and the send, leave Zen and preview keys.
     private var footer: some View {
         HStack(spacing: 16) {
             Text(recipients)
             Text(model.wordCount == 1 ? "1 word" : "\(model.wordCount) words")
+            if model.signing != nil {
+                Text(OutgoingSigningText.signed)
+            }
             hint(ComposeKey.sendLabel(in: preset), "send")
             hint("⌘ .", "leave Zen")
             hint("⌘ P", "preview")

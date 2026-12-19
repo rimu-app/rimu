@@ -16,6 +16,7 @@ mod ids;
 mod list_unsubscribe;
 mod parse;
 mod redate;
+mod sign;
 mod signed;
 mod text;
 
@@ -38,6 +39,7 @@ pub use parse::{
     PREVIEW_CHARS,
 };
 pub use redate::redate;
+pub use sign::{signable_entity, signed_multipart};
 pub use signed::{
     autocrypt_headers, is_opaque_signed, signed_message, with_body_entity, with_decrypted_entity, SignatureKind,
     SignedMessage,
