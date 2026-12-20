@@ -447,3 +447,136 @@ async fn a_run_without_the_keys_leaves_mail_to_be_signed_waiting() {
     assert_eq!(delivered.len(), 1);
     assert!(delivered[0].data.contains("-----BEGIN PGP SIGNATURE-----"), "{}", delivered[0].data);
 }
+
+/// The sample S/MIME certificate (it names reader@rimu.example) with a
+/// stand-in for its private key.
+struct TestIdentity;
+
+impl rimu_core::SmimeIdentity for TestIdentity {
+    fn certificate(&self) -> &[u8] {
+        include_bytes!("../../rimu-crypto/tests/fixtures/smime-reader.der")
+    }
+
+    fn unwrap_key(&self, _wrap: rimu_core::KeyWrap, _wrapped: &[u8]) -> Option<zeroize::Zeroizing<Vec<u8>>> {
+        None
+    }
+
+    fn sign_detached(&self, _content: &[u8]) -> Option<Vec<u8>> {
+        Some(b"a cms object".to_vec())
+    }
+}
+
+/// A time the sample certificate is valid at (15 January 2027).
+const SIGNING_NOW: i64 = 1_800_000_000;
+
+/// A core whose account is the sample certificate's address.
+fn signing_core() -> (tempfile::TempDir, Core, AccountId) {
+    let dir = tempfile::tempdir().unwrap();
+    let core = Core::open(dir.path()).unwrap();
+    let account = core.store().add_account("reader@rimu.example", "Reader").unwrap();
+    (dir, core, account)
+}
+
+/// As [`send`], signed in as the sample certificate's account.
+async fn send_signing(core: &Core, account: AccountId, addr: std::net::SocketAddr, now: i64) -> SendReport {
+    let mut client = SmtpClientBuilder::new_with_tls_connector("127.0.0.1", addr.port(), rimu_sync_test_connector())
+        .credentials(("reader@rimu.example", "test-password"))
+        .connect_plain()
+        .await
+        .unwrap();
+    let report = send_due(core, account, &mut client, false, now).await.unwrap();
+    client.quit().await.unwrap();
+    report
+}
+
+/// A lookup of keys or certificates that was not complete: stored bytes
+/// that are not a key, a Keychain identity that could not be read. Mail
+/// of an account that signs is not queued then, and what was queued
+/// before waits; nothing unsigned reaches the server.
+#[tokio::test(flavor = "multi_thread")]
+async fn nothing_unsigned_leaves_after_an_incomplete_lookup() {
+    use rimu_core::{generate_pgp_key, CredentialLookup, OutgoingSigning};
+    let bag: Mailbag = Arc::new(Mutex::new(Vec::new()));
+    let addr = fake_smtp::start(bag.clone()).await;
+    for way in OutgoingSigning::ALL {
+        let (_dir, core, account) = signing_core();
+        core.set_sign_outgoing(account, Some(way)).unwrap();
+        // A complete lookup with a key or certificate: one message is queued to be signed.
+        let key = generate_pgp_key("Reader", "reader@rimu.example").unwrap();
+        assert!(core.set_pgp_secret_keys(&[("reader@rimu.example".to_string(), key.secret)], true));
+        core.set_smime_identities(vec![Arc::new(TestIdentity)]);
+        let queued = core.send(&draft(account, "anna@example.com", "Before"), Duration::ZERO).unwrap();
+        // The next lookup is incomplete.
+        match way {
+            OutgoingSigning::Pgp => {
+                assert!(!core.set_pgp_secret_keys(&[("reader@rimu.example".to_string(), b"not a key".to_vec())], true));
+                assert_eq!(core.pgp_keys_lookup(), CredentialLookup::Failed);
+            }
+            OutgoingSigning::Smime => {
+                core.set_smime_identities_read(Vec::new(), false);
+                assert_eq!(core.smime_identities_lookup(), CredentialLookup::Failed);
+            }
+        }
+        let refused = core.send(&draft(account, "anna@example.com", "After"), Duration::ZERO);
+        assert!(matches!(refused, Err(CoreError::SigningUnavailable(w)) if w == way), "{refused:?}");
+        let report = send_signing(&core, account, addr, SIGNING_NOW).await;
+        assert_eq!(report, SendReport { deferred: 1, ..Default::default() }, "{way:?}");
+        assert!(bag.lock().unwrap().is_empty(), "{way:?}: nothing reached the server");
+        assert_eq!(core.store().outgoing(queued).unwrap().unwrap().state, OutboxState::Queued);
+        assert_eq!(core.store().outgoing_signing(queued).unwrap(), Some(way));
+    }
+}
+
+/// A store upgraded from schema 44 can hold messages that were signed
+/// and then refused by the server: their `sign` was cleared and nothing
+/// says what they were signed as but the message itself. Cancel and Undo
+/// send such a message signed again, and an unsigned one unsigned.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_signed_before_the_upgrade_is_signed_again_after_cancel_and_undo() {
+    use rimu_core::{generate_pgp_key, OutgoingSigning, SignedForSending};
+    for way in OutgoingSigning::ALL {
+        let bag: Mailbag = Arc::new(Mutex::new(Vec::new()));
+        let addr = fake_smtp::start(bag.clone()).await;
+        let (dir, core, account) = signing_core();
+        let key = generate_pgp_key("Reader", "reader@rimu.example").unwrap();
+        assert!(core.set_pgp_secret_keys(&[("reader@rimu.example".to_string(), key.secret)], true));
+        core.set_smime_identities(vec![Arc::new(TestIdentity)]);
+
+        // An unsigned message, queued while signing was off, and a signed
+        // one the server refused: both wait in the Outbox.
+        let plain = core.send(&draft(account, "anna@example.com", "Plain"), Duration::from_secs(3_600)).unwrap();
+        core.set_sign_outgoing(account, Some(way)).unwrap();
+        let signed = core.send(&draft(account, "anna@example.com", "Signed"), Duration::ZERO).unwrap();
+        assert!(core.store().claim_outgoing(signed).unwrap());
+        let raw = core.store().outgoing_raw(signed).unwrap();
+        let outcome = core.sign_for_sending(signed, &raw, "reader@rimu.example", SIGNING_NOW).unwrap();
+        assert!(matches!(outcome, SignedForSending::Signed(_)), "{outcome:?}");
+        assert!(core.store().fail_outgoing(signed, "550 5.7.1 refused", true).unwrap());
+        // As schema 44 left the rows: that version did not write `signed_as`.
+        rusqlite::Connection::open(dir.path().join("store").join("rimu.db"))
+            .unwrap()
+            .execute("UPDATE outbox SET signed_as = NULL", [])
+            .unwrap();
+        // Signing is off by now, so only the message can say it was signed.
+        core.set_sign_outgoing(account, None).unwrap();
+
+        for (id, subject) in [(signed, "Signed"), (plain, "Plain")] {
+            let saved = core.outgoing_to_draft(id).unwrap().expect("moved to Drafts");
+            core.send_cancelled_again(&draft(account, "anna@example.com", subject), saved, Duration::ZERO).unwrap();
+        }
+        let report = send_signing(&core, account, addr, SIGNING_NOW).await;
+        assert_eq!(report, SendReport { sent: 2, ..Default::default() }, "{way:?}");
+        let delivered = bag.lock().unwrap();
+        let of = |subject: &str| {
+            let line = format!("Subject: {subject}\r\n");
+            delivered.iter().find(|mail| mail.data.contains(&line)).unwrap_or_else(|| panic!("{subject} was not sent"))
+        };
+        let protocol = match way {
+            OutgoingSigning::Smime => "application/pkcs7-signature",
+            OutgoingSigning::Pgp => "application/pgp-signature",
+        };
+        assert!(of("Signed").data.contains("multipart/signed"), "{way:?}: {}", of("Signed").data);
+        assert!(of("Signed").data.contains(protocol), "{way:?}: {}", of("Signed").data);
+        assert!(!of("Plain").data.contains("multipart/signed"), "{way:?}: the unsigned one stays unsigned");
+    }
+}

@@ -2,19 +2,31 @@
 //!
 //! The signature is a detached one over the bytes given (RFC 3156: the
 //! MIME entity that becomes the first part of a `multipart/signed`
-//! message, with CRLF line ends), made with SHA-256.
+//! message, with CRLF line ends). It is made with SHA-256 wherever the
+//! signing key allows it, and with the shortest longer SHA-2 digest the
+//! key requires otherwise (RFC 9580 §5.2.3.2 and §5.2.3.5: SHA-384 for
+//! ECDSA over P-384, SHA-512 for P-521 and Ed448). The caller learns
+//! which one, for the message's `micalg`.
 
 use pgp::composed::{ArmorOptions, DetachedSignature};
+use pgp::crypto::ecc_curve::ECCCurve;
 use pgp::crypto::hash::HashAlgorithm;
 use pgp::packet::{SignatureConfig, SignatureType, Subpacket, SubpacketData};
-use pgp::types::{KeyDetails, KeyVersion, Password, SigningKey, Timestamp};
+use pgp::types::{EcdsaPublicParams, KeyDetails, KeyVersion, Password, PublicParams, SigningKey, Timestamp};
 
 use crate::pgp_key::{Signer, Standing};
 use crate::pgp_secret::PgpSecretKey;
 
-/// The `micalg` parameter of a `multipart/signed` message that carries a
-/// signature made by [`sign_pgp`].
-pub const PGP_MICALG: &str = "pgp-sha256";
+/// A detached signature made by [`sign_pgp`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PgpSignature {
+    /// The signature, ASCII-armored.
+    pub armored: String,
+    /// The `micalg` parameter of the `multipart/signed` message that
+    /// carries it (RFC 3156 §5): `pgp-sha256`, `pgp-sha384` or
+    /// `pgp-sha512`, after the digest the signature was made with.
+    pub micalg: &'static str,
+}
 
 /// Why a message could not be signed with an OpenPGP key.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -22,56 +34,163 @@ pub enum PgpSignError {
     /// No key of the certificate may sign at the moment: each is expired,
     /// revoked or limited to other uses.
     NoSigningKey,
-    /// The key that may sign could not make the signature.
+    /// The keys that may sign could not make the signature.
     Failed,
+}
+
+/// The digests a signature is made with here.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Digest {
+    /// SHA-256: every key that allows it.
+    Sha256,
+    /// SHA-384: ECDSA over a 384-bit curve.
+    Sha384,
+    /// SHA-512: ECDSA over P-521 or a 512-bit curve, and Ed448.
+    Sha512,
+}
+
+impl Digest {
+    /// The digest a key signs with.
+    ///
+    /// Input: the public parameters of the key that signs. RFC 9580
+    /// requires a digest at least as long as an ECDSA key's curve
+    /// (§5.2.3.2; 512 bits for P-521) and SHA-512 or longer for Ed448
+    /// (§5.2.3.5), and rPGP refuses to sign with less; every other
+    /// signing algorithm takes SHA-256. Returns the shortest of SHA-256,
+    /// SHA-384 and SHA-512 the key allows, or `None` for a key whose
+    /// algorithm does not sign (encryption only, or unknown).
+    fn for_key(params: &PublicParams) -> Option<Self> {
+        match params {
+            PublicParams::RSA(_) | PublicParams::DSA(_) | PublicParams::EdDSALegacy(_) | PublicParams::Ed25519(_) => {
+                Some(Self::Sha256)
+            }
+            PublicParams::ECDSA(ecdsa) => Some(match ecdsa {
+                EcdsaPublicParams::P256 { .. } | EcdsaPublicParams::Secp256k1 { .. } => Self::Sha256,
+                EcdsaPublicParams::P384 { .. } => Self::Sha384,
+                EcdsaPublicParams::P521 { .. } => Self::Sha512,
+                // rPGP cannot sign over these curves; the digest is
+                // still the one the curve requires.
+                EcdsaPublicParams::Unsupported { curve, .. } => Self::for_curve(curve),
+            }),
+            PublicParams::Ed448(_) => Some(Self::Sha512),
+            PublicParams::ECDH(_)
+            | PublicParams::Elgamal(_)
+            | PublicParams::X25519(_)
+            | PublicParams::X448(_)
+            | PublicParams::Unknown { .. } => None,
+        }
+    }
+
+    /// The digest an ECDSA key over a curve signs with.
+    ///
+    /// Input: the curve. Returns SHA-384 for 384-bit curves, SHA-512 for
+    /// P-521 and 512-bit curves, and SHA-256 for the rest, including a
+    /// curve this build has no name for (an open-ended set; rPGP cannot
+    /// sign over it whatever the digest).
+    fn for_curve(curve: &ECCCurve) -> Self {
+        match curve {
+            ECCCurve::P384 | ECCCurve::BrainpoolP384r1 => Self::Sha384,
+            ECCCurve::P521 | ECCCurve::BrainpoolP512r1 => Self::Sha512,
+            ECCCurve::P256
+            | ECCCurve::BrainpoolP256r1
+            | ECCCurve::Secp256k1
+            | ECCCurve::Curve25519Legacy
+            | ECCCurve::Ed25519Legacy => Self::Sha256,
+            ECCCurve::Unknown(_) => Self::Sha256,
+        }
+    }
+
+    /// The hash algorithm rPGP signs with for this digest.
+    ///
+    /// Returns it.
+    fn hash(self) -> HashAlgorithm {
+        match self {
+            Self::Sha256 => HashAlgorithm::Sha256,
+            Self::Sha384 => HashAlgorithm::Sha384,
+            Self::Sha512 => HashAlgorithm::Sha512,
+        }
+    }
+
+    /// The `micalg` that names this digest in a `multipart/signed`
+    /// message (RFC 3156 §5).
+    ///
+    /// Returns it.
+    fn micalg(self) -> &'static str {
+        match self {
+            Self::Sha256 => "pgp-sha256",
+            Self::Sha384 => "pgp-sha384",
+            Self::Sha512 => "pgp-sha512",
+        }
+    }
 }
 
 /// Sign content with one of the user's own keys.
 ///
 /// Inputs: the key, the bytes to sign and the current time in Unix
-/// seconds (the signature's creation time). The signature is made by the
-/// first subkey that may sign data at that time, or else by the primary
-/// key if it may (the rules are the ones a signature on incoming mail is
-/// judged by, so what is made here is what a reader will accept). Only
-/// subkeys whose secret half is at hand are tried, each judged as the
-/// subkey of the certificate with the same fingerprint: a key file may
-/// hold some subkeys as public halves only, so positions in the two lists
-/// differ. Returns the detached signature, ASCII-armored, or why there is
-/// none.
-pub fn sign_pgp(key: &PgpSecretKey, content: &[u8], now: u32) -> Result<String, PgpSignError> {
+/// seconds (the signature's creation time). The keys that may sign data
+/// at that time are tried in turn, the subkeys first and then the
+/// primary key (the rules are the ones a signature on incoming mail is
+/// judged by, so what is made here is what a reader will accept); the
+/// first that makes a signature signs, so one that cannot (a secret half
+/// still locked, an algorithm rPGP cannot sign with) does not stop the
+/// others. Only subkeys whose secret half is at hand are tried, each
+/// judged as the subkey of the certificate with the same fingerprint: a
+/// key file may hold some subkeys as public halves only, so positions in
+/// the two lists differ. Returns the detached signature, ASCII-armored,
+/// with the `micalg` of the digest it was made with; or
+/// [`PgpSignError::NoSigningKey`] when no key may sign then, and
+/// [`PgpSignError::Failed`] when none of those that may could.
+pub fn sign_pgp(key: &PgpSecretKey, content: &[u8], now: u32) -> Result<PgpSignature, PgpSignError> {
     let at = Timestamp::from_secs(now);
     let public = key.public_key();
-    let subkey = key.key.secret_subkeys.iter().find(|sub| {
+    let subkeys = key.key.secret_subkeys.iter().filter(|sub| {
         public
             .subkey_with(&sub.key.fingerprint())
             .is_some_and(|signer| public.standing_at(signer, at) == Standing::Good)
     });
-    let signature = match subkey {
-        Some(sub) => sign_with(&sub.key, content, at),
-        None if public.standing_at(Signer::Primary, at) == Standing::Good => {
-            sign_with(&key.key.primary_key, content, at)
+    let primary_signs = public.standing_at(Signer::Primary, at) == Standing::Good;
+    let mut tried = false;
+    let mut made = None;
+    for sub in subkeys {
+        tried = true;
+        made = sign_with(&sub.key, content, at).ok();
+        if made.is_some() {
+            break;
         }
+    }
+    if made.is_none() && primary_signs {
+        tried = true;
+        made = sign_with(&key.key.primary_key, content, at).ok();
+    }
+    let (signature, digest) = match made {
+        Some(made) => made,
+        None if tried => return Err(PgpSignError::Failed),
         None => return Err(PgpSignError::NoSigningKey),
-    }?;
-    DetachedSignature::new(signature).to_armored_string(ArmorOptions::default()).map_err(|_| PgpSignError::Failed)
+    };
+    let armored =
+        DetachedSignature::new(signature).to_armored_string(ArmorOptions::default()).map_err(|_| PgpSignError::Failed)?;
+    Ok(PgpSignature { armored, micalg: digest.micalg() })
 }
 
 /// Make one binary signature.
 ///
 /// Inputs: the key that signs (unlocked), the bytes and the creation
-/// time. The signature's version follows the key's (RFC 9580 §5.2.3): a
+/// time. The digest is the one the key allows (see [`Digest::for_key`]).
+/// The signature's version follows the key's (RFC 9580 §5.2.3): a
 /// version 4 key makes a version 4 signature that names its maker by
 /// fingerprint (hashed) and by key id (unhashed); a version 6 key makes a
 /// salted version 6 signature that names its maker by fingerprint alone,
-/// as that version requires. Returns the signature packet, or
-/// [`PgpSignError::Failed`] (also for a key of a version that cannot
-/// make data signatures here: 2, 3, 5 or unknown).
-fn sign_with<K>(signer: &K, content: &[u8], at: Timestamp) -> Result<pgp::packet::Signature, PgpSignError>
+/// as that version requires. Returns the signature packet with the digest
+/// it was made with, or [`PgpSignError::Failed`] (also for a key whose
+/// algorithm does not sign, and for a key of a version that cannot make
+/// data signatures here: 2, 3, 5 or unknown).
+fn sign_with<K>(signer: &K, content: &[u8], at: Timestamp) -> Result<(pgp::packet::Signature, Digest), PgpSignError>
 where
     K: SigningKey + KeyDetails,
 {
     let failed = |_| PgpSignError::Failed;
-    let (typ, algorithm, hash) = (SignatureType::Binary, signer.algorithm(), HashAlgorithm::Sha256);
+    let digest = Digest::for_key(signer.public_params()).ok_or(PgpSignError::Failed)?;
+    let (typ, algorithm, hash) = (SignatureType::Binary, signer.algorithm(), digest.hash());
     let created = Subpacket::regular(SubpacketData::SignatureCreationTime(at)).map_err(failed)?;
     let fingerprint = Subpacket::regular(SubpacketData::IssuerFingerprint(signer.fingerprint())).map_err(failed)?;
     let config = match signer.version() {
@@ -89,7 +208,8 @@ where
         }
         KeyVersion::V2 | KeyVersion::V3 | KeyVersion::V5 | KeyVersion::Other(_) => return Err(PgpSignError::Failed),
     };
-    config.sign(signer, &Password::empty(), content).map_err(failed)
+    let signature = config.sign(signer, &Password::empty(), content).map_err(failed)?;
+    Ok((signature, digest))
 }
 
 #[cfg(test)]
@@ -101,7 +221,6 @@ mod tests {
         Deserializable, EncryptionCaps, KeyType, SecretKeyParamsBuilder, SignedSecretKey, SubkeyParams,
         SubkeyParamsBuilder,
     };
-    use pgp::crypto::ecc_curve::ECCCurve;
     use pgp::ser::Serialize;
 
     use super::*;
@@ -188,17 +307,17 @@ mod tests {
 
     /// Sign [`CONTENT`] now and check the result as incoming mail would be.
     ///
-    /// Input: the key. Returns the armored signature after asserting that
-    /// the check finds it valid and made by a key that names [`ADDRESS`].
-    fn sign_and_check(key: &PgpSecretKey) -> String {
+    /// Input: the key. Returns the signature after asserting that the
+    /// check finds it valid and made by a key that names [`ADDRESS`].
+    fn sign_and_check(key: &PgpSecretKey) -> PgpSignature {
         let at = now();
-        let armored = sign_pgp(key, CONTENT, at).unwrap();
+        let signature = sign_pgp(key, CONTENT, at).unwrap();
         let keys = [key.public_key().clone()];
-        match verify_pgp_at(CONTENT, armored.as_bytes(), &keys, u64::from(at) + 60) {
+        match verify_pgp_at(CONTENT, signature.armored.as_bytes(), &keys, u64::from(at) + 60) {
             PgpOutcome::Valid(signer) => assert_eq!(signer.emails, [ADDRESS.to_string()]),
             other => panic!("not valid: {other:?}"),
         }
-        armored
+        signature
     }
 
     #[test]
@@ -214,7 +333,7 @@ mod tests {
         );
         let signing = key.secret_subkeys[1].key.fingerprint();
         let key = import_and_reload(&keep_public_half(key, 0));
-        let armored = sign_and_check(&key);
+        let armored = sign_and_check(&key).armored;
         assert_eq!(issuer_fingerprints(&armored), [signing]);
     }
 
@@ -239,7 +358,7 @@ mod tests {
     #[test]
     fn a_signing_only_primary_key_without_subkeys_signs() {
         let key = import_and_reload(&make_key(KeyVersion::V4, KeyType::Ed25519Legacy, true, Vec::new()));
-        let armored = sign_and_check(&key);
+        let armored = sign_and_check(&key).armored;
         assert_eq!(issuer_fingerprints(&armored), [key.key.primary_key.fingerprint()]);
     }
 
@@ -252,7 +371,7 @@ mod tests {
             vec![subkey(KeyVersion::V6, KeyType::X25519, false, true, false)],
         );
         let key = import_and_reload(&key);
-        let armored = sign_and_check(&key);
+        let armored = sign_and_check(&key).armored;
         let (parsed, _) = DetachedSignature::from_armor_single(Cursor::new(armored.as_bytes())).unwrap();
         assert!(parsed.signature.issuer_key_id().is_empty(), "a version 6 signature names its maker by fingerprint");
         assert_eq!(issuer_fingerprints(&armored), [key.key.primary_key.fingerprint()]);
@@ -264,7 +383,7 @@ mod tests {
         // Read after the key was made, so the key is never newer than the
         // signature whatever the date.
         let now = now();
-        let armored = sign_pgp(&key, CONTENT, now).unwrap();
+        let armored = sign_pgp(&key, CONTENT, now).unwrap().armored;
         assert!(armored.starts_with("-----BEGIN PGP SIGNATURE-----"), "{armored}");
         let keys = [key.public_key().clone()];
         match verify_pgp_at(CONTENT, armored.as_bytes(), &keys, u64::from(now) + 60) {
@@ -276,6 +395,97 @@ mod tests {
             verify_pgp_at(changed, armored.as_bytes(), &keys, u64::from(now) + 60),
             PgpOutcome::Invalid
         ));
+    }
+
+    /// The hash a signature was made with, as its packet names it.
+    ///
+    /// Input: an armored detached signature. Returns the hash algorithm.
+    fn signed_hash(armored: &str) -> HashAlgorithm {
+        let (parsed, _) = DetachedSignature::from_armor_single(Cursor::new(armored.as_bytes())).unwrap();
+        parsed.signature.hash_alg().unwrap()
+    }
+
+    /// Make a key whose primary key alone signs, sign with it and check
+    /// the digest.
+    ///
+    /// Inputs: the key's version, its algorithm, the hash the signature
+    /// must be made with and the `micalg` that must be reported for it.
+    /// Asserts that the key signs, that the check for incoming mail finds
+    /// the signature valid, and that the packet and the reported `micalg`
+    /// both name that hash.
+    fn assert_signs_with(version: KeyVersion, key_type: KeyType, hash: HashAlgorithm, micalg: &str) {
+        let key = import_and_reload(&make_key(version, key_type.clone(), true, Vec::new()));
+        let signature = sign_and_check(&key);
+        assert_eq!(signed_hash(&signature.armored), hash, "{version:?} {key_type:?}");
+        assert_eq!(signature.micalg, micalg, "{version:?} {key_type:?}");
+    }
+
+    #[test]
+    fn an_ecdsa_p256_key_signs_with_sha256() {
+        assert_signs_with(KeyVersion::V4, KeyType::ECDSA(ECCCurve::P256), HashAlgorithm::Sha256, "pgp-sha256");
+    }
+
+    #[test]
+    fn an_ecdsa_p384_key_signs_with_sha384() {
+        assert_signs_with(KeyVersion::V4, KeyType::ECDSA(ECCCurve::P384), HashAlgorithm::Sha384, "pgp-sha384");
+    }
+
+    #[test]
+    fn an_ecdsa_p521_key_signs_with_sha512() {
+        assert_signs_with(KeyVersion::V4, KeyType::ECDSA(ECCCurve::P521), HashAlgorithm::Sha512, "pgp-sha512");
+    }
+
+    #[test]
+    fn a_legacy_ed25519_key_signs_with_sha256() {
+        assert_signs_with(KeyVersion::V4, KeyType::Ed25519Legacy, HashAlgorithm::Sha256, "pgp-sha256");
+    }
+
+    #[test]
+    fn an_ed25519_key_signs_with_sha256() {
+        assert_signs_with(KeyVersion::V4, KeyType::Ed25519, HashAlgorithm::Sha256, "pgp-sha256");
+        assert_signs_with(KeyVersion::V6, KeyType::Ed25519, HashAlgorithm::Sha256, "pgp-sha256");
+    }
+
+    #[test]
+    fn an_ed448_key_signs_with_sha512() {
+        assert_signs_with(KeyVersion::V4, KeyType::Ed448, HashAlgorithm::Sha512, "pgp-sha512");
+        assert_signs_with(KeyVersion::V6, KeyType::Ed448, HashAlgorithm::Sha512, "pgp-sha512");
+    }
+
+    #[test]
+    fn a_signing_subkey_that_needs_a_longer_digest_signs() {
+        let key = make_key(
+            KeyVersion::V4,
+            KeyType::Ed25519Legacy,
+            false,
+            vec![subkey(KeyVersion::V4, KeyType::ECDSA(ECCCurve::P384), true, false, false)],
+        );
+        let signing = key.secret_subkeys[0].key.fingerprint();
+        let key = import_and_reload(&key);
+        let signature = sign_and_check(&key);
+        assert_eq!(issuer_fingerprints(&signature.armored), [signing]);
+        assert_eq!(signed_hash(&signature.armored), HashAlgorithm::Sha384);
+        assert_eq!(signature.micalg, "pgp-sha384");
+    }
+
+    #[test]
+    fn a_signing_subkey_that_cannot_sign_is_passed_over_for_the_next() {
+        let key = make_key(
+            KeyVersion::V4,
+            KeyType::Ed25519Legacy,
+            false,
+            vec![
+                subkey(KeyVersion::V4, KeyType::Ed25519Legacy, true, false, false),
+                subkey(KeyVersion::V4, KeyType::Ed25519Legacy, true, false, false),
+            ],
+        );
+        let second = key.secret_subkeys[1].key.fingerprint();
+        let mut key = import_and_reload(&key);
+        // The first subkey may sign by its binding, but its secret half
+        // is locked again, so it cannot make a signature.
+        key.key.secret_subkeys[0].key.set_password(rand::thread_rng(), &Password::from("locked")).unwrap();
+        let signature = sign_and_check(&key);
+        assert_eq!(issuer_fingerprints(&signature.armored), [second]);
     }
 
     #[test]

@@ -35,17 +35,20 @@ extension AppModel {
     ///   - store: Where the PGP keys are kept.
     ///   - accounts: The accounts.
     nonisolated static func handOverCredentials(to service: MailService, from store: PgpKeyStore, accounts: [AccountInfo]) {
-        var complete: Bool = true
+        var allRead: Bool = true
+        var keys: [StoredPgpSecret] = []
         for email in accounts.map(\.email) {
             do {
                 if let key = try store.key(for: email) {
-                    _ = service.setPgpSecretKey(email: email, secret: key)
+                    keys.append(StoredPgpSecret(email: email, secret: key))
                 }
             } catch {
-                complete = false
+                allRead = false
             }
         }
-        service.setPgpKeysRead(complete: complete)
+        // The keys and the outcome go over together; stored bytes the
+        // core cannot take as a key make the lookup incomplete there.
+        _ = service.setPgpSecretKeys(keys: keys, allRead: allRead)
         if store.readsKeychainCertificates {
             _ = service.loadKeychainIdentities()
         } else {
@@ -68,6 +71,15 @@ extension AppModel {
         if let loaded {
             apply(loaded)
         }
+    }
+
+    /// The Encryption block of an account in Settings › Accounts came on
+    /// screen: read the certificates and what the core holds again, every
+    /// time, whatever is shown already. A certificate replaced since
+    /// launch, or a first one for an account that has a PGP key, shows
+    /// and signs without a restart.
+    public func encryptionSettingsShown() async {
+        await reloadEncryption()
     }
 
     /// Read again what the core holds for every account (when the Accounts

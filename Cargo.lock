@@ -4852,6 +4852,7 @@ dependencies = [
  "rimu-model",
  "rimu-store",
  "ring",
+ "rusqlite",
  "rustls",
  "rustls-platform-verifier",
  "rustls-webpki",
@@ -4863,6 +4864,7 @@ dependencies = [
  "tokio-rustls",
  "tracing",
  "ureq",
+ "zeroize",
 ]
 
 [[package]]

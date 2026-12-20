@@ -225,7 +225,7 @@ impl Core {
             SendTime::AfterUndo(_) => now,
             SendTime::At(at) => at.max(now),
         };
-        let message = OutgoingMessage { calendar, ..self.outgoing_message(draft, message_id, date)? };
+        let message = OutgoingMessage { calendar, ..self.outgoing_message_from(draft, &sender, message_id, date)? };
         let recipients = envelope_recipients(&message);
         if recipients.is_empty() {
             return Err(CoreError::NoRecipients);
@@ -269,9 +269,30 @@ impl Core {
     /// [`Core::signature_after_quoted`], which honours the draft's
     /// `adds_signature` choice). A reply gets its threading headers from the
     /// original; a reply to a file message that is no longer open gets
-    /// none. Returns the message, with `date` (Unix seconds) as its date.
+    /// none. The sending address is resolved here; a caller that has
+    /// resolved it already uses [`Core::outgoing_message_from`]. Returns
+    /// the message, with `date` (Unix seconds) as its date.
     fn outgoing_message(&self, draft: &Draft, message_id: String, date: i64) -> Result<OutgoingMessage> {
         let sender = self.store().sender_for(draft.account, draft.from.as_deref())?;
+        self.outgoing_message_from(draft, &sender, message_id, date)
+    }
+
+    /// As [`Core::outgoing_message`], from a sending address that is
+    /// resolved already.
+    ///
+    /// Inputs: the draft, the address its `From` field gets (what
+    /// `Store::sender_for` gave the caller), the Message-ID and the date,
+    /// Unix seconds. Queueing resolves the sender once and passes it
+    /// here, so a change of the account's default address or aliases
+    /// meanwhile cannot put one address in `From` and another in the
+    /// envelope and the signing decision. Returns the message.
+    fn outgoing_message_from(
+        &self,
+        draft: &Draft,
+        sender: &rimu_store::SenderAddress,
+        message_id: String,
+        date: i64,
+    ) -> Result<OutgoingMessage> {
         let (in_reply_to, references) = match draft.in_reply_to {
             Some(doc_id) => match self.readable_message(doc_id) {
                 Ok(original) => {

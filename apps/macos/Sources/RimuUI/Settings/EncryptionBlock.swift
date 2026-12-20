@@ -53,11 +53,10 @@ struct EncryptionBlock: View {
                 .popUpMenuAnchor(signingMenu)
             }
         }
-        // An account added since launch has not been asked about yet.
+        // Every time the block comes on screen, whatever is shown
+        // already: a certificate added or replaced since is picked up.
         .task(id: account.email) {
-            if model.encryption.keys[account.email] == nil, model.encryption.certificates[account.email] == nil {
-                await model.reloadEncryption()
-            }
+            await model.encryptionSettingsShown()
         }
     }
 

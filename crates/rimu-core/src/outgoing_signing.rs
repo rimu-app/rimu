@@ -13,7 +13,7 @@
 //! once, for mail that really goes, and a queued message can still be
 //! edited. A message that cannot be signed then is not sent.
 
-use rimu_crypto::{certificate_info, sign_pgp, PGP_MICALG};
+use rimu_crypto::{certificate_info, sign_pgp, PgpSignature};
 use rimu_mime::{signable_entity, signed_multipart, SignatureKind};
 use rimu_store::{AccountId, OutboxId, OutgoingSigning};
 
@@ -170,15 +170,24 @@ impl Core {
             return Ok(None);
         };
         let sender = sender.trim().to_lowercase();
+        // The list and the outcome of its lookup are read together: a
+        // list emptied by a refresh that failed is never judged by the
+        // "complete" of the lookup before it.
         let (has, lookup) = match way {
-            OutgoingSigning::Smime => (
-                self.smime_identities()
+            OutgoingSigning::Smime => {
+                let held = self.smime_credentials();
+                let has = held
+                    .items
                     .iter()
                     .filter_map(|identity| certificate_info(identity.certificate()))
-                    .any(|info| info.emails.contains(&sender)),
-                self.smime_identities_lookup(),
-            ),
-            OutgoingSigning::Pgp => (self.pgp_key_naming(&sender).is_some(), self.pgp_keys_lookup()),
+                    .any(|info| info.emails.contains(&sender));
+                (has, held.lookup)
+            }
+            OutgoingSigning::Pgp => {
+                let held = self.pgp_credentials();
+                let has = held.items.iter().any(|(_, key)| key.public_key().emails().contains(&sender));
+                (has, held.lookup)
+            }
         };
         if has {
             return Ok(Some(way));
@@ -217,7 +226,10 @@ impl Core {
                     None => String::new(),
                 };
                 self.pgp_signature(&owner, &sender, &entity, now)
-                    .map(|armored| signed_multipart(raw, &entity, SignatureKind::Pgp, PGP_MICALG, armored.as_bytes()))
+                    .map(|signature| {
+                        let armored = signature.armored.as_bytes();
+                        signed_multipart(raw, &entity, SignatureKind::Pgp, signature.micalg, armored)
+                    })
             }
         };
         match signed {
@@ -241,14 +253,15 @@ impl Core {
     /// never displaces one that can sign. Returns the CMS object, or why
     /// not.
     fn smime_signature(&self, sender: &str, entity: &[u8], now: i64) -> std::result::Result<Vec<u8>, SigningFailure> {
-        let identities = self.smime_identities();
-        let named: Vec<_> = identities
+        let held = self.smime_credentials();
+        let named: Vec<_> = held
+            .items
             .iter()
             .filter_map(|identity| certificate_info(identity.certificate()).map(|info| (identity, info)))
             .filter(|(_, info)| info.emails.iter().any(|email| email == sender))
             .collect();
         if named.is_empty() {
-            return Err(match self.smime_identities_lookup() {
+            return Err(match held.lookup {
                 CredentialLookup::Complete => SigningFailure::NoCertificate,
                 CredentialLookup::NotDone | CredentialLookup::Failed => SigningFailure::CertificatesNotRead,
             });
@@ -277,18 +290,21 @@ impl Core {
     /// accounts follow in the order they were handed over, so an alias
     /// that only another account's key names is still signed, by that
     /// key. The first candidate that can sign now signs. Returns the
-    /// armored signature, or why not.
+    /// armored signature with the `micalg` of the digest it was made with
+    /// (the key decides it: SHA-384 or SHA-512 for keys that require a
+    /// longer digest, SHA-256 otherwise), or why not.
     fn pgp_signature(
         &self,
         owner: &str,
         sender: &str,
         entity: &[u8],
         now: i64,
-    ) -> std::result::Result<String, SigningFailure> {
-        let keys = self.pgp_keys();
+    ) -> std::result::Result<PgpSignature, SigningFailure> {
+        let held = self.pgp_credentials();
+        let keys = &held.items;
         let ever_named = keys.iter().any(|(_, key)| key.public_key().emails().iter().any(|named| named == sender));
         if !ever_named {
-            return Err(match self.pgp_keys_lookup() {
+            return Err(match held.lookup {
                 CredentialLookup::Complete => SigningFailure::NoKey,
                 CredentialLookup::NotDone | CredentialLookup::Failed => SigningFailure::KeysNotRead,
             });

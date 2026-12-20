@@ -216,20 +216,36 @@ pub enum CredentialLookup {
     Failed,
 }
 
+/// Keys or certificates of one kind together with how reading them went.
+///
+/// The two are kept under one lock and always written and read together:
+/// a reader never sees the list of one lookup with the outcome of
+/// another (an empty list of a refresh that failed beside the "complete"
+/// of the one before it would read as "the user has none").
+#[derive(Debug, Clone)]
+pub(crate) struct Held<T> {
+    /// What the core holds.
+    pub(crate) items: Vec<T>,
+    /// Whether that is all there is.
+    pub(crate) lookup: CredentialLookup,
+}
+
+impl<T> Default for Held<T> {
+    /// Nothing held and nothing looked for yet.
+    fn default() -> Self {
+        Self { items: Vec::new(), lookup: CredentialLookup::NotDone }
+    }
+}
+
 /// The keys encrypted mail is opened with and what was opened lately.
 /// All of it lives in memory only.
 #[derive(Default)]
 pub(crate) struct EncryptionState {
     /// The user's OpenPGP keys, by the lower-cased address of the account
     /// each belongs to.
-    pgp_keys: Mutex<Vec<(String, PgpSecretKey)>>,
+    pgp_keys: Mutex<Held<(String, PgpSecretKey)>>,
     /// The user's S/MIME identities.
-    smime: Mutex<Vec<SharedSmimeIdentity>>,
-    /// Whether the user's OpenPGP keys were read from where the app
-    /// keeps them.
-    pgp_read: Mutex<CredentialLookup>,
-    /// Whether the user's S/MIME identities were read.
-    smime_read: Mutex<CredentialLookup>,
+    smime: Mutex<Held<SharedSmimeIdentity>>,
     /// Whether "Search encrypted mail" is on.
     search: AtomicBool,
     /// The messages opened last, newest at the back.
@@ -253,6 +269,16 @@ impl EncryptionState {
     /// checked again when their message is next read.
     pub(crate) fn keys_changed(&self) {
         self.key_news.fetch_add(1, Ordering::SeqCst);
+    }
+
+    /// Lock the OpenPGP keys with the state of their lookup.
+    fn pgp(&self) -> std::sync::MutexGuard<'_, Held<(String, PgpSecretKey)>> {
+        self.pgp_keys.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// Lock the S/MIME identities with the state of their lookup.
+    fn smime(&self) -> std::sync::MutexGuard<'_, Held<SharedSmimeIdentity>> {
+        self.smime.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
     /// Forget what was opened: the keys changed.
@@ -295,23 +321,60 @@ impl Core {
     ///
     /// Inputs: the account's address and the key as [`OwnPgpKey::secret`]
     /// holds it (`None` removes the account's key). The key is kept in
-    /// memory only; the app hands it over at launch and whenever it
-    /// changes, and calls [`Core::relist_encrypted_mail`] afterwards when
-    /// stored mail should follow. Returns whether the account now has a
+    /// memory only; the app hands it over whenever it changes (at launch
+    /// it hands all of them over with [`Core::set_pgp_secret_keys`]), and
+    /// calls [`Core::relist_encrypted_mail`] afterwards when stored mail
+    /// should follow. Bytes that are not a key leave the account without
+    /// one and the lookup failed ([`Core::pgp_keys_lookup`]): a key was
+    /// stored and the core does not have it, so "no key names this
+    /// address" is not settled. Returns whether the account now has a
     /// key: false after a removal and for bytes that are not a key.
     pub fn set_pgp_secret_key(&self, email: &str, secret: Option<&[u8]>) -> bool {
         let email = email.trim().to_lowercase();
         let key = secret.and_then(PgpSecretKey::from_bytes);
         let has_key = key.is_some();
         {
-            let mut keys = self.encryption.pgp_keys.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-            keys.retain(|(owner, _)| *owner != email);
-            if let Some(key) = key {
-                keys.push((email, key));
+            let mut held = self.encryption.pgp();
+            held.items.retain(|(owner, _)| *owner != email);
+            match key {
+                Some(key) => held.items.push((email, key)),
+                None if secret.is_some() => held.lookup = CredentialLookup::Failed,
+                None => {}
             }
         }
         self.encryption.forget_opened();
         has_key
+    }
+
+    /// Replace every OpenPGP key the core holds, and how reading them
+    /// went, in one step: what the app does at launch and when it reads
+    /// its key stores again.
+    ///
+    /// Inputs: for each account that has a stored key, its address and
+    /// the stored bytes, in the order to keep them; and whether every
+    /// account's key store could be read (with or without a key in it).
+    /// Bytes that are not a key are left out and count as a failed read,
+    /// as an unreadable store does. The keys and the outcome are
+    /// published together, so no reader sees the new keys with the old
+    /// outcome or the other way round. Returns whether the lookup is
+    /// complete: every store was read and every stored key was taken.
+    pub fn set_pgp_secret_keys(&self, stored: &[(String, Vec<u8>)], all_read: bool) -> bool {
+        let mut complete = all_read;
+        let mut items = Vec::with_capacity(stored.len());
+        for (email, secret) in stored {
+            let email = email.trim().to_lowercase();
+            match PgpSecretKey::from_bytes(secret) {
+                Some(key) => {
+                    items.retain(|(owner, _): &(String, PgpSecretKey)| *owner != email);
+                    items.push((email, key));
+                }
+                None => complete = false,
+            }
+        }
+        let lookup = if complete { CredentialLookup::Complete } else { CredentialLookup::Failed };
+        *self.encryption.pgp() = Held { items, lookup };
+        self.encryption.forget_opened();
+        complete
     }
 
     /// The OpenPGP key the core holds for an account.
@@ -320,55 +383,52 @@ impl Core {
     /// when the account has none.
     pub fn pgp_secret_key(&self, email: &str) -> Option<OwnPgpKey> {
         let email = email.trim().to_lowercase();
-        let keys = self.encryption.pgp_keys.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        keys.iter().find(|(owner, _)| *owner == email).map(|(_, key)| OwnPgpKey::of(key))
+        let held = self.encryption.pgp();
+        held.items.iter().find(|(owner, _)| *owner == email).map(|(_, key)| OwnPgpKey::of(key))
     }
 
-    /// The OpenPGP key of the user's that names an address.
-    ///
-    /// Input: the address, lower-cased. Returns the first key the core
-    /// holds whose public half names it, whichever account it was handed
-    /// over for; `None` when none does.
-    pub(crate) fn pgp_key_naming(&self, email: &str) -> Option<PgpSecretKey> {
-        let keys = self.encryption.pgp_keys.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        keys.iter().find(|(_, key)| key.public_key().emails().iter().any(|named| named == email)).map(|(_, key)| key.clone())
-    }
-
-    /// The user's OpenPGP keys with the account each belongs to.
+    /// The user's OpenPGP keys with the account each belongs to, and
+    /// whether they are all there is, read together.
     ///
     /// Returns pairs of the account's lower-cased address and its key, in
-    /// the order the keys were handed over.
-    pub(crate) fn pgp_keys(&self) -> Vec<(String, PgpSecretKey)> {
-        self.encryption.pgp_keys.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone()
+    /// the order the keys were handed over, with the state of the lookup
+    /// they came from.
+    pub(crate) fn pgp_credentials(&self) -> Held<(String, PgpSecretKey)> {
+        self.encryption.pgp().clone()
     }
 
     /// Tell the core how reading the user's stored OpenPGP keys went.
     ///
     /// Input: true when every account's key store was read (whether or
-    /// not it held a key), false when reading any of them failed. The app
-    /// calls this at launch after handing over the keys it found
-    /// ([`Core::set_pgp_secret_key`]); until then, and after a failure,
-    /// the core does not take "no key for this address" as settled.
+    /// not it held a key), false when reading any of them failed. Until
+    /// then, and after a failure, the core does not take "no key for this
+    /// address" as settled. The app uses [`Core::set_pgp_secret_keys`],
+    /// which sets the keys and this in one step; this is for a caller
+    /// that hands keys over one by one.
     pub fn set_pgp_keys_read(&self, complete: bool) {
         let state = if complete { CredentialLookup::Complete } else { CredentialLookup::Failed };
-        *self.encryption.pgp_read.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = state;
+        self.encryption.pgp().lookup = state;
     }
 
     /// Whether the user's OpenPGP keys were read.
     pub fn pgp_keys_lookup(&self) -> CredentialLookup {
-        *self.encryption.pgp_read.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+        self.encryption.pgp().lookup
     }
 
     /// Whether the user's S/MIME identities were read.
     pub fn smime_identities_lookup(&self) -> CredentialLookup {
-        *self.encryption.smime_read.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+        self.encryption.smime().lookup
     }
 
-    /// The S/MIME identities the core holds.
-    ///
-    /// Returns them in the order they were handed over.
-    pub(crate) fn smime_identities(&self) -> Vec<SharedSmimeIdentity> {
-        self.encryption.smime.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone()
+    /// The S/MIME identities mail is opened with.
+    pub fn smime_identities(&self) -> Vec<SharedSmimeIdentity> {
+        self.encryption.smime().items.clone()
+    }
+
+    /// The S/MIME identities and whether they are all there is, read
+    /// together.
+    pub(crate) fn smime_credentials(&self) -> Held<SharedSmimeIdentity> {
+        self.encryption.smime().clone()
     }
 
     /// Replace the S/MIME identities mail is opened and signed with.
@@ -377,39 +437,47 @@ impl Core {
     /// complete). Tests pass their own; the app calls
     /// [`Core::load_keychain_identities`].
     pub fn set_smime_identities(&self, identities: Vec<SharedSmimeIdentity>) {
-        self.replace_smime_identities(identities, CredentialLookup::Complete);
+        self.set_smime_identities_read(identities, true);
     }
 
-    /// Replace the S/MIME identities and note how reading them went.
+    /// Replace the S/MIME identities and note how reading them went, in
+    /// one step.
     ///
-    /// Inputs: the identities and the state of the lookup they came from.
-    fn replace_smime_identities(&self, identities: Vec<SharedSmimeIdentity>, lookup: CredentialLookup) {
-        *self.encryption.smime.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = identities;
-        *self.encryption.smime_read.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = lookup;
+    /// Inputs: the identities that could be read, and whether they are
+    /// all the user has: false when the search failed or an identity that
+    /// may be for mail could not be read. After false, an address none of
+    /// these names is not known to have no certificate.
+    pub fn set_smime_identities_read(&self, identities: Vec<SharedSmimeIdentity>, complete: bool) {
+        let lookup = if complete { CredentialLookup::Complete } else { CredentialLookup::Failed };
+        *self.encryption.smime() = Held { items: identities, lookup };
         self.encryption.forget_opened();
     }
 
-    /// Read the user's S/MIME identities from the Keychain.
+    /// Read the user's S/MIME identities from the Keychain: the
+    /// certificates that name a mail address and have their private key
+    /// there.
     ///
     /// Reading the list asks the user nothing (using a private key later
     /// may). Call it again to pick up a certificate that was added or
     /// replaced. When the Keychain cannot be searched (always so on a
-    /// system without an S/MIME backend) the core holds no identities and
-    /// remembers that the lookup failed
+    /// system without an S/MIME backend), or an identity in it that may
+    /// be for mail cannot be read, the core holds the identities that
+    /// could be read and remembers that the lookup failed
     /// ([`Core::smime_identities_lookup`]), so mail that should be signed
     /// is not taken to have no certificate. Returns how many identities
-    /// with a mail address were found.
+    /// with a mail address were read.
     pub fn load_keychain_identities(&self) -> usize {
         match keychain_identities() {
             Ok(found) => {
+                let complete = found.complete;
                 let identities: Vec<SharedSmimeIdentity> =
-                    found.into_iter().map(|identity| Arc::new(identity) as SharedSmimeIdentity).collect();
+                    found.identities.into_iter().map(|identity| Arc::new(identity) as SharedSmimeIdentity).collect();
                 let count = identities.len();
-                self.replace_smime_identities(identities, CredentialLookup::Complete);
+                self.set_smime_identities_read(identities, complete);
                 count
             }
             Err(KeychainUnread) => {
-                self.replace_smime_identities(Vec::new(), CredentialLookup::Failed);
+                self.set_smime_identities_read(Vec::new(), false);
                 0
             }
         }
@@ -421,8 +489,8 @@ impl Core {
     /// valid longest, or `None` when no identity names the address.
     pub fn smime_certificate(&self, email: &str) -> Option<OwnSmimeCertificate> {
         let email = email.trim().to_lowercase();
-        let identities = self.encryption.smime.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        identities
+        let held = self.encryption.smime();
+        held.items
             .iter()
             .filter_map(|identity| certificate_info(identity.certificate()))
             .filter(|info| info.emails.contains(&email))
@@ -524,8 +592,8 @@ impl Core {
         match encrypted_body(raw)? {
             EncryptedMessage::Pgp { data } => {
                 let keys: Vec<PgpSecretKey> = {
-                    let keys = self.encryption.pgp_keys.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-                    keys.iter().map(|(_, key)| key.clone()).collect()
+                    let held = self.encryption.pgp();
+                    held.items.iter().map(|(_, key)| key.clone()).collect()
                 };
                 // The public keys a signature inside was checked against,
                 // kept for deciding whose they are.
@@ -557,8 +625,7 @@ impl Core {
                 })
             }
             EncryptedMessage::Smime { cms, .. } => {
-                let identities: Vec<SharedSmimeIdentity> =
-                    self.encryption.smime.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone();
+                let identities: Vec<SharedSmimeIdentity> = self.encryption.smime().items.clone();
                 let borrowed: Vec<&dyn SmimeIdentity> =
                     identities.iter().map(|identity| identity.as_ref() as &dyn SmimeIdentity).collect();
                 match decrypt_smime(&cms, &borrowed) {

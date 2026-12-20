@@ -33,12 +33,16 @@ public protocol OutgoingSigningService: AnyObject, Sendable {
     ///   failed: the answer is not known then, and such a message is not queued.
     func signsFrom(accountID: Int64, from: String?) throws -> OutgoingSigning?
 
-    /// Tell the core how reading the stored PGP keys went, after the keys
-    /// that were found are handed over.
+    /// Hand the core every stored PGP key and how reading them went, in
+    /// one step; they replace the keys it holds.
     ///
-    /// - Parameter complete: Whether every account's key store was read
-    ///   (with or without a key in it); `false` when reading any failed.
-    func setPgpKeysRead(complete: Bool)
+    /// - Parameters:
+    ///   - keys: Each account's stored key, for the accounts that have one.
+    ///   - allRead: Whether every account's key store was read (with or
+    ///     without a key in it); `false` when reading any failed.
+    /// - Returns: Whether the lookup is complete: every store was read and
+    ///   the core took every stored key.
+    func setPgpSecretKeys(keys: [StoredPgpSecret], allRead: Bool) -> Bool
 
     /// Tell the core that this run has no S/MIME certificates and reads
     /// none from the Keychain (a run on another data directory).
@@ -89,11 +93,14 @@ extension RimuMailService {
         try core.signsFrom(accountId: accountID, from: from)
     }
 
-    /// Forwards to `Rimu.setPgpKeysRead(complete:)`.
+    /// Forwards to `Rimu.setPgpSecretKeys(keys:allRead:)`.
     ///
-    /// - Parameter complete: Whether every account's key store was read.
-    public func setPgpKeysRead(complete: Bool) {
-        core.setPgpKeysRead(complete: complete)
+    /// - Parameters:
+    ///   - keys: Each account's stored key.
+    ///   - allRead: Whether every account's key store was read.
+    /// - Returns: Whether the lookup is complete.
+    public func setPgpSecretKeys(keys: [StoredPgpSecret], allRead: Bool) -> Bool {
+        core.setPgpSecretKeys(keys: keys, allRead: allRead)
     }
 
     /// Forwards to `Rimu.useNoKeychainIdentities()`.

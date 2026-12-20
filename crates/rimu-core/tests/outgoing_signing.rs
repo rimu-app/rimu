@@ -583,3 +583,42 @@ fn keys_that_name_the_address_and_cannot_sign_stop_the_message() {
     let outcome = core.sign_for_sending(id, &raw, &from, READER_KEY_MADE - 86_400).unwrap();
     assert_eq!(outcome, SignedForSending::Failed(SigningFailure::KeyCannotSign));
 }
+
+/// A key whose primary key signs over ECDSA P-384, naming [`ME`], made
+/// with rPGP (the app makes Ed25519 keys only).
+///
+/// Returns the secret key's bytes and the public key, armored.
+fn p384_key() -> (Vec<u8>, String) {
+    use pgp::composed::{KeyType, SecretKeyParamsBuilder};
+    use pgp::crypto::ecc_curve::ECCCurve;
+    use pgp::ser::Serialize;
+    let mut params = SecretKeyParamsBuilder::default();
+    params
+        .key_type(KeyType::ECDSA(ECCCurve::P384))
+        .can_certify(true)
+        .can_sign(true)
+        .primary_user_id(format!("<{ME}>"));
+    let key = params.build().unwrap().generate(rand::thread_rng()).unwrap();
+    let public = key.to_public_key().to_armored_string(Default::default()).unwrap();
+    (key.to_bytes().unwrap(), public)
+}
+
+#[test]
+fn a_key_that_needs_a_longer_digest_signs_with_it_and_says_so() {
+    let (_dir, core, account) = fixture();
+    let (secret, public) = p384_key();
+    assert!(core.set_pgp_secret_key(ME, Some(&secret)));
+    core.set_sign_outgoing(account, Some(OutgoingSigning::Pgp)).unwrap();
+    let now = clock();
+    let (id, raw, from) = claimed(&core, &draft(account, None));
+    let SignedForSending::Signed(signed) = core.sign_for_sending(id, &raw, &from, now).unwrap() else {
+        panic!("not signed")
+    };
+    let text = String::from_utf8_lossy(&signed).into_owned();
+    assert!(text.contains("micalg=pgp-sha384"), "{text}");
+    let Some(SignedMessage::Detached { kind: SignatureKind::Pgp, content, signature }) = signed_message(&signed) else {
+        panic!("not PGP/MIME")
+    };
+    let (_, emails) = pgp_signer(&content, &signature, public.as_bytes(), now).expect("valid for a reader");
+    assert_eq!(emails, [ME.to_string()]);
+}

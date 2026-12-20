@@ -17,6 +17,24 @@ use crate::smime_decrypt::{KeyWrap, SmimeIdentity};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct KeychainUnread;
 
+/// What a search of the Keychain for mail identities found.
+#[derive(Debug)]
+pub struct KeychainSearch {
+    /// The mail identities that could be read, in the Keychain's order.
+    pub identities: Vec<KeychainIdentity>,
+    /// Whether those are all the mail identities there are: false when
+    /// an identity that may be for mail could not be read (its
+    /// certificate, its addresses or its private key).
+    pub complete: bool,
+}
+
+impl Default for KeychainSearch {
+    /// Nothing found, and nothing left unread.
+    fn default() -> Self {
+        Self { identities: Vec::new(), complete: true }
+    }
+}
+
 /// A certificate in the Keychain whose private key is there too.
 #[derive(Debug, Clone)]
 pub struct KeychainIdentity {
@@ -114,37 +132,71 @@ mod apple {
 
     use security_framework_sys::base::errSecItemNotFound;
 
-    use super::{KeychainIdentity, KeychainUnread};
-    use crate::certificate::issuer_name;
+    use super::{KeychainIdentity, KeychainSearch, KeychainUnread};
+    use crate::certificate::{certificate_info, issuer_name};
 
-    /// Describe one identity.
+    /// What one identity of a keychain turned out to be.
+    enum Described {
+        /// A mail identity that can be used.
+        Mail(Box<KeychainIdentity>),
+        /// Known not to be for mail: its certificate was read and names
+        /// no mail address (a web server's, a VPN's).
+        NotForMail,
+        /// It may be for mail and could not be read: its certificate is
+        /// unreadable, or it names a mail address and its private key
+        /// cannot be reached.
+        Unreadable,
+    }
+
+    /// The mail addresses of a certificate, when they can be determined.
     ///
-    /// Input: the system's handle. Returns the identity, or `None` when
-    /// its certificate cannot be read, names no mail address (a web
-    /// server's, a VPN's), or its private key cannot be reached.
-    fn describe(identity: &SecIdentity) -> Option<KeychainIdentity> {
-        let certificate = identity.certificate().ok()?;
-        let key = identity.private_key().ok()?;
-        let der = certificate.to_der();
-        let parsed = Certificate::from_der(&der).ok()?;
+    /// Inputs: what the system says the certificate's addresses are
+    /// (`None` when it could not say) and the certificate, DER. The
+    /// system's answer is used when there is one; otherwise the
+    /// certificate is read here ([`certificate_info`]). Returns them
+    /// lower-cased without repeats, empty for a certificate known to name
+    /// none; `None` when neither source could tell.
+    pub(super) fn mail_addresses(system: Option<Vec<String>>, der: &[u8]) -> Option<Vec<String>> {
+        let listed = match system {
+            Some(listed) => listed,
+            None => certificate_info(der)?.emails,
+        };
         let mut emails: Vec<String> = Vec::new();
-        for email in certificate.email_addresses().unwrap_or_default() {
+        for email in listed {
             let email = email.trim().to_lowercase();
             if !email.is_empty() && !emails.contains(&email) {
                 emails.push(email);
             }
         }
+        Some(emails)
+    }
+
+    /// Describe one identity.
+    ///
+    /// Input: the system's handle. Returns what it is: a mail identity,
+    /// one known not to be for mail, or one that may be for mail and
+    /// could not be read. The last is not the same as the second: with
+    /// one of those in the Keychain, the list of mail identities is not
+    /// known to be complete.
+    fn describe(identity: &SecIdentity) -> Described {
+        let Ok(certificate) = identity.certificate() else { return Described::Unreadable };
+        let der = certificate.to_der();
+        let Ok(parsed) = Certificate::from_der(&der) else { return Described::Unreadable };
+        let Some(emails) = mail_addresses(certificate.email_addresses().ok(), &der) else {
+            return Described::Unreadable;
+        };
         if emails.is_empty() {
-            return None;
+            return Described::NotForMail;
         }
-        Some(KeychainIdentity {
+        let Ok(key) = identity.private_key() else { return Described::Unreadable };
+        Described::Mail(Box::new(KeychainIdentity {
             emails,
             issuer: issuer_name(&parsed),
             not_after: parsed.tbs_certificate().validity().not_after.to_unix_duration().as_secs() as i64,
             certificate: der,
             key,
             identity: identity.clone(),
-        })
+        }))
     }
 
     /// The mail identities in some keychains.
@@ -153,10 +205,12 @@ mod apple {
     /// account searches. Every identity is looked at (a Keychain holds
     /// web, VPN and device identities too, so a count limit before the
     /// mail ones are picked out could hide a mail identity). Returns the
-    /// identities whose certificate names a mail address, empty when the
-    /// keychains hold none; or [`KeychainUnread`] when the search itself
-    /// failed, which says nothing about what the keychains hold.
-    pub(super) fn identities_in(keychains: Option<&[SecKeychain]>) -> Result<Vec<KeychainIdentity>, KeychainUnread> {
+    /// identities whose certificate names a mail address (none when the
+    /// keychains hold none) and whether that is all of them: not when an
+    /// identity that may be for mail could not be read. Returns
+    /// [`KeychainUnread`] when the search itself failed, which says
+    /// nothing about what the keychains hold.
+    pub(super) fn identities_in(keychains: Option<&[SecKeychain]>) -> Result<KeychainSearch, KeychainUnread> {
         let mut search = ItemSearchOptions::new();
         search.class(ItemClass::identity()).load_refs(true).limit(Limit::All);
         if let Some(keychains) = keychains {
@@ -164,40 +218,44 @@ mod apple {
         }
         let found = match search.search() {
             Ok(found) => found,
-            Err(error) if error.code() == errSecItemNotFound => return Ok(Vec::new()),
+            Err(error) if error.code() == errSecItemNotFound => return Ok(KeychainSearch::default()),
             Err(_) => return Err(KeychainUnread),
         };
-        Ok(found
-            .iter()
-            .filter_map(|result| match result {
-                SearchResult::Ref(Reference::Identity(identity)) => describe(identity),
-                // The search asked for identity references only; anything
-                // else is not one.
-                _ => None,
-            })
-            .collect())
+        let mut result = KeychainSearch::default();
+        for item in &found {
+            // The search asked for identity references only; anything
+            // else is not one.
+            let SearchResult::Ref(Reference::Identity(identity)) = item else { continue };
+            match describe(identity) {
+                Described::Mail(identity) => result.identities.push(*identity),
+                Described::NotForMail => {}
+                Described::Unreadable => result.complete = false,
+            }
+        }
+        Ok(result)
     }
 
     /// The user's mail identities: the certificates in their Keychain
     /// that name a mail address and have their private key there.
     ///
-    /// Returns them in the Keychain's order, empty when there are none,
-    /// or [`KeychainUnread`] when the Keychain could not be searched.
-    /// Reading the list asks the user nothing; using a key may.
-    pub fn keychain_identities() -> Result<Vec<KeychainIdentity>, KeychainUnread> {
+    /// Returns them in the Keychain's order (none when there are none)
+    /// with whether that is all of them, or [`KeychainUnread`] when the
+    /// Keychain could not be searched. Reading the list asks the user
+    /// nothing; using a key may.
+    pub fn keychain_identities() -> Result<KeychainSearch, KeychainUnread> {
         identities_in(None)
     }
 }
 
 #[cfg(not(target_os = "macos"))]
 mod unsupported {
-    use super::{KeychainIdentity, KeychainUnread};
+    use super::{KeychainSearch, KeychainUnread};
 
     /// The user's mail identities.
     ///
     /// Returns [`KeychainUnread`]: this system has no S/MIME backend yet,
     /// so nothing can be said about the user's certificates.
-    pub fn keychain_identities() -> Result<Vec<KeychainIdentity>, KeychainUnread> {
+    pub fn keychain_identities() -> Result<KeychainSearch, KeychainUnread> {
         Err(KeychainUnread)
     }
 }
@@ -245,13 +303,32 @@ mod tests {
             .import(READER_P12)
             .unwrap();
 
-        let identities = identities_in(Some(std::slice::from_ref(&keychain))).unwrap();
+        let found = identities_in(Some(std::slice::from_ref(&keychain))).unwrap();
+        assert!(found.complete, "every identity in it was read");
+        let identities = found.identities;
         assert_eq!(identities.len(), 1);
         check(&identities[0]);
         drop(identities);
         drop(items);
         drop(keychain);
         std::fs::remove_dir_all(&directory).unwrap();
+    }
+
+    /// An identity is "not for mail" only when its certificate is known
+    /// to name no address; when nobody can tell, it is unreadable.
+    #[test]
+    fn addresses_that_cannot_be_determined_are_not_taken_for_none() {
+        use super::apple::mail_addresses;
+        let reader = include_bytes!("../tests/fixtures/smime-reader.der");
+        let named = Some(vec!["reader@rimu.example".to_string()]);
+        // The system's answer is used, tidied.
+        let system = Some(vec![" Reader@Rimu.Example ".to_string(), "reader@rimu.example".to_string()]);
+        assert_eq!(mail_addresses(system, reader), named);
+        assert_eq!(mail_addresses(Some(Vec::new()), reader), Some(Vec::new()), "the system says it names none");
+        // The system cannot say: the certificate is read here.
+        assert_eq!(mail_addresses(None, reader), named);
+        // Nobody can tell.
+        assert_eq!(mail_addresses(None, b"not a certificate"), None);
     }
 
     /// A keychain that could be searched and holds nothing is "none", not
@@ -263,7 +340,8 @@ mod tests {
         let path = directory.join("test.keychain-db");
         let _ = std::fs::remove_file(&path);
         let keychain = CreateOptions::new().password("rimu-test").create(&path).unwrap();
-        assert_eq!(identities_in(Some(std::slice::from_ref(&keychain))).map(|found| found.len()), Ok(0));
+        let found = identities_in(Some(std::slice::from_ref(&keychain))).unwrap();
+        assert!(found.identities.is_empty() && found.complete);
         drop(keychain);
         std::fs::remove_dir_all(&directory).unwrap();
     }

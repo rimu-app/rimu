@@ -2372,18 +2372,31 @@ RFC 3156) or S/MIME (RFC 8551). Encrypting what is sent is a later slice.
   that cannot sign now. Mail from an address that has none goes unsigned.
   The same call tells the composer whether to show its mark.
   `queue_message` resolves the sending address once
-  (`Store::sender_for`) for the `From` field, the envelope sender and
-  this decision, and stores the answer in `outbox.sign`, so a later
+  (`Store::sender_for`) and hands that one answer to the message
+  builder (`outgoing_message_from`), the envelope sender and this
+  decision, so a change of the default address meanwhile cannot make
+  them differ; the decision is stored in `outbox.sign`, so a later
   change of the setting does not touch mail already queued.
-- "None" needs a lookup that worked (`CredentialLookup`: not done,
+- "None" needs a lookup that was complete (`CredentialLookup`: not done,
   complete, failed; one state for the S/MIME identities and one for the
-  PGP keys). `Core::load_keychain_identities` records whether the
-  Keychain search succeeded (`keychain_identities` returns
-  `KeychainUnread` on failure and looks at every identity, with no count
-  limit); the app reports the PGP side with `set_pgp_keys_read` after
-  handing over the keys it found (`PgpKeyStore.key(for:)` throws when a
-  key may be there and could not be read; `SystemKeychain`
-  tells `errSecItemNotFound` from every other status), and a run that
+  PGP keys). Each list lives with its state under one lock (`Held`) and
+  the two are always written and read together, so a list emptied by a
+  refresh that failed is never judged by the "complete" of the lookup
+  before it. `Core::load_keychain_identities` records whether the
+  Keychain search succeeded and read everything: `keychain_identities`
+  returns `KeychainUnread` when the search fails, looks at every
+  identity with no count limit, and reports the lookup incomplete
+  (`KeychainSearch::complete`) when an identity that may be for mail
+  could not be read (its certificate, its addresses or the private key
+  of a certificate that names an address). Only an identity whose
+  certificate was read and names no address is passed over as not for
+  mail. The app hands every stored PGP key over with the outcome in one
+  call (`set_pgp_secret_keys`): the lookup is complete when every
+  account's store was read (`PgpKeyStore.key(for:)` throws when a key
+  may be there and could not be read; `SystemKeychain` tells
+  `errSecItemNotFound` from every other status) and the core took every
+  stored key; bytes it cannot read as a key are a failed read, also when
+  one key is set later (`set_pgp_secret_key`). A run that
   leaves the Keychain alone says so (`use_no_keychain_identities`). When
   no certificate or key names the address and the lookup is not complete,
   `signs_from` and queueing fail with `CoreError::SigningUnavailable` and
@@ -2397,7 +2410,13 @@ RFC 3156) or S/MIME (RFC 8551). Encrypting what is sent is a later slice.
   (`draft.cancelled_sign`, migration 0045, from `outbox.sign` or, once
   signed, `outbox.signed_as`); Undo queues it with that, whatever the
   account and the keys say by then. Any change to the draft clears it,
-  and Edit followed by Send decides anew.
+  and Edit followed by Send decides anew. A message signed by the
+  version before migration 0045 and still in the Outbox (the server
+  refused it) has neither column filled in; for it Cancel reads the
+  method from the stored message itself (`rimu_mime::signed_message`:
+  a `multipart/signed` with an S/MIME or PGP signature part), so it is
+  signed again after Undo. Only a message that is none of the three was
+  queued unsigned.
 - When (`Core::sign_for_sending`, called by `send_due` in `rimu-sync`):
   when the message is handed to the server, after `date_for_sending` made
   its `Date` final. The signed message replaces the stored one and
@@ -2409,7 +2428,8 @@ RFC 3156) or S/MIME (RFC 8551). Encrypting what is sent is a later slice.
   (`signable_entity`). `signed_multipart` wraps it in `multipart/signed`
   with the signature as `smime.p7s` (`application/pkcs7-signature`,
   base64, micalg `sha-256`) or `signature.asc`
-  (`application/pgp-signature`, micalg `pgp-sha256`). The other header
+  (`application/pgp-signature`, micalg after the digest the signature
+  was made with: `pgp-sha256`, `pgp-sha384` or `pgp-sha512`). The other header
   fields stay outside the signature, as in most mail programs.
 - S/MIME (`SmimeIdentity::sign_detached`, `smime_identity.rs`, macOS):
   the system's `CMSEncoder` signs with the Keychain identity, so the
@@ -2423,10 +2443,16 @@ RFC 3156) or S/MIME (RFC 8551). Encrypting what is sent is a later slice.
   (`CertificateInfo::can_sign_mail_at`). Certificates that name the
   sender and do not qualify stop the message ("S/MIME certificate cannot
   sign", or "expired" when all have run out).
-- OpenPGP (`sign_pgp`, `pgp_sign.rs`): a binary signature with SHA-256
-  by the first subkey whose secret half is at hand and which may sign now
+- OpenPGP (`sign_pgp`, `pgp_sign.rs`): a binary signature by the first
+  subkey whose secret half is at hand, which may sign now
   (`standing_at`, the subkey found in the certificate by fingerprint,
-  since a key file can hold public-only subkeys), else the primary key. A
+  since a key file can hold public-only subkeys) and which makes one,
+  else the primary key; a candidate that cannot make a signature is
+  passed over for the next. The digest follows the key (`Digest::for_key`,
+  RFC 9580 §5.2.3.2 and §5.2.3.5, which rPGP enforces when signing):
+  SHA-256 wherever it is allowed, SHA-384 for ECDSA over P-384, SHA-512
+  for ECDSA over P-521 and for Ed448. `sign_pgp` returns the signature
+  with the matching `micalg` (`PgpSignature`). A
   version 4 key makes a version 4 signature with the issuer's fingerprint
   and key id; a version 6 key a salted version 6 signature with the
   fingerprint. A key that only signs is accepted at import

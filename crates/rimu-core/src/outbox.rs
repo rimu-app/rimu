@@ -171,7 +171,21 @@ impl Core {
             adds_signature: None,
         };
         let answers = parsed.in_reply_to.first().map(String::as_str);
-        if let Some(draft) = self.store().take_outgoing_as_draft(id, &content, answers, unix_now())? {
+        // What the stored message is signed as, read from its own bytes:
+        // an entry signed before the outbox kept that (migration 0045)
+        // says nothing else about it, and Undo of Cancel must not send it
+        // unsigned for that.
+        let signed = match rimu_mime::signed_message(&raw) {
+            Some(rimu_mime::SignedMessage::Detached { kind: rimu_mime::SignatureKind::Smime, .. }) => {
+                Some(rimu_store::OutgoingSigning::Smime)
+            }
+            Some(rimu_mime::SignedMessage::Detached { kind: rimu_mime::SignatureKind::Pgp, .. }) => {
+                Some(rimu_store::OutgoingSigning::Pgp)
+            }
+            // Rimu signs detached only; anything else is not its signature.
+            Some(rimu_mime::SignedMessage::Opaque { .. }) | None => None,
+        };
+        if let Some(draft) = self.store().take_outgoing_as_draft(id, &content, answers, signed, unix_now())? {
             return Ok(Some(draft));
         }
         // A send pass claimed it (or it went) while the draft was being built.

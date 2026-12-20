@@ -56,15 +56,25 @@ const UNSIGNED: &str = "none";
 /// signed, in the transaction that takes the message out of the outbox.
 /// Call it before the outbox row is deleted.
 ///
-/// Inputs: the transaction, the outbox id and the new draft. The
-/// requirement is what the message was queued with: its `sign`, or what
-/// it was signed as when an attempt to send it got that far.
-pub(crate) fn remember_cancelled_sign(tx: &Transaction<'_>, id: OutboxId, draft: DraftId) -> Result<()> {
+/// Inputs: the transaction, the outbox id, the new draft and how the
+/// stored message itself is signed, as its bytes show (`None` for a
+/// message that is not `multipart/signed`). The requirement is what the
+/// message was queued with: its `sign`; or what it was signed as when an
+/// attempt to send it got that far (`signed_as`); or, for a message
+/// signed before `signed_as` existed (migration 0045 could not fill it
+/// in), what its bytes show. Only a message that is none of these was
+/// queued unsigned.
+pub(crate) fn remember_cancelled_sign(
+    tx: &Transaction<'_>,
+    id: OutboxId,
+    draft: DraftId,
+    signed: Option<OutgoingSigning>,
+) -> Result<()> {
     tx.execute(
         "UPDATE draft SET cancelled_sign =
-             COALESCE((SELECT COALESCE(sign, signed_as) FROM outbox WHERE id = ?1), ?3)
+             COALESCE((SELECT COALESCE(sign, signed_as) FROM outbox WHERE id = ?1), ?3, ?4)
          WHERE id = ?2",
-        params![id.0, draft.0, UNSIGNED],
+        params![id.0, draft.0, signed.map(OutgoingSigning::as_str), UNSIGNED],
     )?;
     Ok(())
 }

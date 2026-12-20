@@ -362,10 +362,10 @@ final class OutgoingSigningTests: XCTestCase {
         XCTAssertEqual(service.encryptionStore.keychainReadCount, 1, "at launch")
         XCTAssertNil(model.encryption.certificates["gleb@work.example"])
 
-        // A certificate arrives in the Keychain; Settings opens.
+        // A certificate arrives in the Keychain; the Encryption block comes on screen.
         service.encryptionStore.addCertificate(
             OwnSmimeCertificate(issuer: "Sectigo", notAfter: 1_804_075_200), for: "gleb@work.example")
-        await model.reloadEncryption()
+        await model.encryptionSettingsShown()
         XCTAssertEqual(service.encryptionStore.keychainReadCount, 2)
         XCTAssertEqual(model.encryption.certificates["gleb@work.example"]?.issuer, "Sectigo")
 
@@ -399,5 +399,52 @@ final class OutgoingSigningTests: XCTestCase {
             XCTAssertTrue(model.outbox.entries.contains { $0.subject == subject })
         }
         XCTAssertEqual(service.outgoingSigningStore.cancelledDraftsSentAgain.count, 2)
+    }
+
+    // MARK: Follow-up review at a99a8f0
+
+    /// The Encryption block reads the certificates again every time it
+    /// comes on screen, whatever is shown already: a certificate that was
+    /// replaced, and a first certificate for an account that has a PGP key.
+    func testTheEncryptionBlockAlwaysReadsCertificatesAgain() async throws {
+        let service: FakeMailService = FakeMailService()
+        service.addAccount(id: 1, email: "gleb@work.example", displayName: "Gleb Vodovozov")
+        service.addAccount(id: 2, email: "gleb@fastmail.example", displayName: "Gleb Vodovozov")
+        service.encryptionStore.addCertificate(
+            OwnSmimeCertificate(issuer: "Sectigo", notAfter: 1_804_075_200), for: "gleb@work.example")
+        let stored: Data = Data("key:9A3F62C17B0ED455:gleb@fastmail.example".utf8)
+        let keychain: PgpKeyStore = PgpKeyStore(
+            readsKeychainCertificates: true,
+            reader: { email in email == "gleb@fastmail.example" ? stored : nil }, writer: { _, _ in }, remover: { _ in })
+        let model: AppModel = await makeApp(service, pgpKeys: keychain)
+        XCTAssertEqual(model.encryption.certificates["gleb@work.example"]?.issuer, "Sectigo")
+        XCTAssertNotNil(model.encryption.keys["gleb@fastmail.example"])
+        XCTAssertNil(model.encryption.certificates["gleb@fastmail.example"])
+        let reads: Int = service.encryptionStore.keychainReadCount
+
+        // Work's certificate is replaced; Personal, which has a PGP key, gets its first.
+        service.encryptionStore.addCertificate(
+            OwnSmimeCertificate(issuer: "Actalis", notAfter: 1_900_000_000), for: "gleb@work.example")
+        service.encryptionStore.addCertificate(
+            OwnSmimeCertificate(issuer: "Actalis", notAfter: 1_900_000_000), for: "gleb@fastmail.example")
+        await model.encryptionSettingsShown()
+        XCTAssertEqual(service.encryptionStore.keychainReadCount, reads + 1)
+        XCTAssertEqual(model.encryption.certificates["gleb@work.example"]?.issuer, "Actalis")
+        XCTAssertEqual(model.encryption.certificates["gleb@fastmail.example"]?.issuer, "Actalis")
+    }
+
+    /// Stored bytes the core cannot take as a key are a failed read, not
+    /// "this account has no key": the keys go over with the outcome in one call.
+    func testStoredBytesThatAreNotAKeyAreReportedAsAnIncompleteRead() async throws {
+        let service: FakeMailService = FakeMailService()
+        service.addAccount(id: 1, email: "gleb@work.example", displayName: "Gleb Vodovozov")
+        service.addAccount(id: 2, email: "gleb@fastmail.example", displayName: "Gleb Vodovozov")
+        let store: PgpKeyStore = PgpKeyStore.files(dataDirectory: directory)
+        try store.store(Data("key:9A3F62C17B0ED455:gleb@work.example".utf8), for: "gleb@work.example")
+        try store.store(Data("damaged".utf8), for: "gleb@fastmail.example")
+        let model: AppModel = await makeApp(service, pgpKeys: store)
+        XCTAssertEqual(service.outgoingSigningStore.pgpKeysReadReports, [false])
+        XCTAssertNotNil(model.encryption.keys["gleb@work.example"], "the key that could be read is there")
+        XCTAssertNil(model.encryption.keys["gleb@fastmail.example"])
     }
 }

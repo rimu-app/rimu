@@ -36,6 +36,15 @@ impl From<OutgoingSigning> for rimu_core::OutgoingSigning {
     }
 }
 
+/// An account's OpenPGP key as the app keeps it between runs.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct StoredPgpSecret {
+    /// The account's address.
+    pub email: String,
+    /// The stored bytes: the key with its secret half, unlocked.
+    pub secret: Vec<u8>,
+}
+
 #[uniffi::export]
 impl Rimu {
     /// How an account signs the mail it sends ("Sign outgoing mail").
@@ -65,24 +74,27 @@ impl Rimu {
     /// [`Rimu::set_pgp_secret_key`]); `None` when the account signs
     /// nothing or the address has none, and such a message goes unsigned.
     /// When the address has none and the certificates or keys were not
-    /// read (see [`Rimu::set_pgp_keys_read`] and
+    /// read (see [`Rimu::set_pgp_secret_keys`] and
     /// [`Rimu::use_no_keychain_identities`]) or reading them failed, the
     /// answer is not known: an error, and such a message is not queued.
     pub fn signs_from(&self, account_id: i64, from: Option<String>) -> Result<Option<OutgoingSigning>> {
         Ok(self.core.signs_from(AccountId(account_id), from.as_deref())?.map(OutgoingSigning::from))
     }
 
-    /// Tell the core how reading the stored OpenPGP keys went, at launch
-    /// after the keys that were found are handed over
-    /// ([`Rimu::set_pgp_secret_key`]).
+    /// Hand the core every stored OpenPGP key and how reading them went,
+    /// in one step: at launch, and when the key stores are read again.
     ///
-    /// Input: true when every account's key store was read, with or
-    /// without a key in it; false when reading any failed. Until this is
-    /// called with true, "no key names this address" is not taken as
-    /// settled and mail of an account that signs with PGP from such an
-    /// address is not queued unsigned.
-    pub fn set_pgp_keys_read(&self, complete: bool) {
-        self.core.set_pgp_keys_read(complete);
+    /// Inputs: for each account that has a stored key, its address and
+    /// the stored bytes; and whether every account's key store could be
+    /// read (with or without a key in it). The keys replace the ones the
+    /// core holds. Stored bytes the core cannot take as a key count as a
+    /// failed read. Returns whether the lookup is complete; when it is
+    /// not, "no key names this address" is not taken as settled, and mail
+    /// of an account that signs with PGP from such an address is not
+    /// queued unsigned.
+    pub fn set_pgp_secret_keys(&self, keys: Vec<StoredPgpSecret>, all_read: bool) -> bool {
+        let stored: Vec<(String, Vec<u8>)> = keys.into_iter().map(|key| (key.email, key.secret)).collect();
+        self.core.set_pgp_secret_keys(&stored, all_read)
     }
 
     /// Tell the core that this run has no S/MIME identities and reads

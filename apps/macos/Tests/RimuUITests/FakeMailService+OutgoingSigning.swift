@@ -146,11 +146,26 @@ extension FakeMailService {
         return outgoingSigningStore.can(address, choice) ? choice : nil
     }
 
-    /// See `OutgoingSigningService.setPgpKeysRead(complete:)`.
+    /// See `OutgoingSigningService.setPgpSecretKeys(keys:allRead:)`. As
+    /// the core, it takes only bytes it can read as a key (the fake's
+    /// `key:<id>:<email>` form) and reports the lookup incomplete otherwise.
     ///
-    /// - Parameter complete: Whether every key store was read.
-    func setPgpKeysRead(complete: Bool) {
+    /// - Parameters:
+    ///   - keys: Each account's stored key.
+    ///   - allRead: Whether every key store was read.
+    /// - Returns: Whether the lookup is complete.
+    func setPgpSecretKeys(keys: [StoredPgpSecret], allRead: Bool) -> Bool {
+        var complete: Bool = allRead
+        for key in keys {
+            if FakeEncryptionStore.info(key.secret) != nil {
+                _ = encryptionStore.setSecret(email: key.email, secret: key.secret)
+            } else {
+                _ = encryptionStore.setSecret(email: key.email, secret: nil)
+                complete = false
+            }
+        }
         outgoingSigningStore.notePgpKeysRead(complete)
+        return complete
     }
 
     /// See `OutgoingSigningService.useNoKeychainIdentities()`.
