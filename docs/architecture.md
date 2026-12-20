@@ -2389,14 +2389,23 @@ RFC 3156) or S/MIME (RFC 8551). Encrypting what is sent is a later slice.
   (`KeychainSearch::complete`) when an identity that may be for mail
   could not be read (its certificate, its addresses or the private key
   of a certificate that names an address). Only an identity whose
-  certificate was read and names no address is passed over as not for
-  mail. The app hands every stored PGP key over with the outcome in one
+  certificate was read in full and names no address is passed over as
+  not for mail. The system's own list of a certificate's addresses does
+  not settle that (it can be empty, without an error, for names it could
+  not parse), so the certificate is always read here too
+  (`named_addresses` in `certificate.rs`, which reports a subject
+  alternative name extension or `emailAddress` attribute it could not
+  decode); an identity with such a place keeps the addresses that were
+  read and makes the lookup incomplete. The app hands every stored PGP key over with the outcome in one
   call (`set_pgp_secret_keys`): the lookup is complete when every
   account's store was read (`PgpKeyStore.key(for:)` throws when a key
   may be there and could not be read; `SystemKeychain` tells
   `errSecItemNotFound` from every other status) and the core took every
   stored key; bytes it cannot read as a key are a failed read, also when
-  one key is set later (`set_pgp_secret_key`). A run that
+  one key is set later (`set_pgp_secret_key`). In the app the reading
+  of every account's key with its publication, an import and a removal
+  each run whole, one after another (`PgpKeyStore.withKeysUnchanged`),
+  so a batch read before an import or a removal never replaces it. A run that
   leaves the Keychain alone says so (`use_no_keychain_identities`). When
   no certificate or key names the address and the lookup is not complete,
   `signs_from` and queueing fail with `CoreError::SigningUnavailable` and
@@ -2452,7 +2461,10 @@ RFC 3156) or S/MIME (RFC 8551). Encrypting what is sent is a later slice.
   RFC 9580 §5.2.3.2 and §5.2.3.5, which rPGP enforces when signing):
   SHA-256 wherever it is allowed, SHA-384 for ECDSA over P-384, SHA-512
   for ECDSA over P-521 and for Ed448. `sign_pgp` returns the signature
-  with the matching `micalg` (`PgpSignature`). A
+  with the matching `micalg` (`PgpSignature`). A DSA key makes no
+  signature (RFC 9580 §12.5) and is passed over like one that cannot
+  sign; a message only a DSA key could sign stops with "PGP key cannot
+  sign". The armor of a version 6 signature has no CRC24 line (§6.1). A
   version 4 key makes a version 4 signature with the issuer's fingerprint
   and key id; a version 6 key a salted version 6 signature with the
   fingerprint. A key that only signs is accepted at import

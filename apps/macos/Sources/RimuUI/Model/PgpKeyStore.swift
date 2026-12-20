@@ -28,6 +28,10 @@ public struct PgpKeyStore: Sendable {
     /// Whether this run reads the user's S/MIME certificates from the
     /// Keychain (`EncryptionService.loadKeychainIdentities`).
     public let readsKeychainCertificates: Bool
+    /// Held while the keys are read and handed to the core as a batch,
+    /// and while one key is changed here and in the core; shared by every
+    /// copy of the store.
+    private let changes: NSLock = NSLock()
 
     /// Create a store.
     ///
@@ -46,6 +50,24 @@ public struct PgpKeyStore: Sendable {
         self.reader = reader
         self.writer = writer
         self.remover = remover
+    }
+
+    /// Run work that reads or changes the stored keys and tells the core,
+    /// with no other such work in between. Reading every account's key
+    /// and publishing the batch takes a while; an import or a removal
+    /// that ran in the middle would be overwritten by the batch, which
+    /// was read before it, and the core would hold the old key (or none)
+    /// as the complete answer. With this, each of the three runs whole,
+    /// one after another. May block; call off the main thread, and do not
+    /// call it from inside itself.
+    ///
+    /// - Parameter work: The reads or the change, with the call to the core.
+    /// - Returns: What `work` returned.
+    /// - Throws: What `work` threw.
+    public func withKeysUnchanged<T>(_ work: () throws -> T) rethrows -> T {
+        changes.lock()
+        defer { changes.unlock() }
+        return try work()
     }
 
     /// The key of an account. May block; call off the main thread.

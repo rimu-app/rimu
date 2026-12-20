@@ -622,3 +622,33 @@ fn a_key_that_needs_a_longer_digest_signs_with_it_and_says_so() {
     let (_, emails) = pgp_signer(&content, &signature, public.as_bytes(), now).expect("valid for a reader");
     assert_eq!(emails, [ME.to_string()]);
 }
+
+/// A key whose only signer is DSA, naming [`ME`], made with rPGP.
+///
+/// Returns the secret key's bytes.
+fn dsa_key() -> Vec<u8> {
+    use pgp::composed::{DsaKeySize, KeyType, SecretKeyParamsBuilder};
+    use pgp::ser::Serialize;
+    let mut params = SecretKeyParamsBuilder::default();
+    params
+        .key_type(KeyType::Dsa(DsaKeySize::B1024))
+        .can_certify(true)
+        .can_sign(true)
+        .primary_user_id(format!("<{ME}>"));
+    params.build().unwrap().generate(rand::thread_rng()).unwrap().to_bytes().unwrap()
+}
+
+/// No DSA signature is made (RFC 9580, section 12.5): a message from an
+/// address only a DSA key names is not sent, and is not sent unsigned.
+#[test]
+fn a_message_only_a_dsa_key_could_sign_is_left_unsent() {
+    let (_dir, core, account) = fixture();
+    assert!(core.set_pgp_secret_keys(&[(ME.to_string(), dsa_key())], true), "the key itself is read");
+    core.set_sign_outgoing(account, Some(OutgoingSigning::Pgp)).unwrap();
+    assert_eq!(core.signs_from(account, None).unwrap(), Some(OutgoingSigning::Pgp), "its key names the address");
+    let (id, raw, from) = claimed(&core, &draft(account, None));
+    let outcome = core.sign_for_sending(id, &raw, &from, clock()).unwrap();
+    assert_eq!(outcome, SignedForSending::Failed(SigningFailure::KeyCannotSign));
+    assert_eq!(core.store().outgoing_signing(id).unwrap(), Some(OutgoingSigning::Pgp), "still to be signed");
+    assert_eq!(core.store().outgoing_raw(id).unwrap(), raw, "and unchanged");
+}

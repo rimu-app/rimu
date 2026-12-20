@@ -63,31 +63,7 @@ impl CertificateInfo {
 pub fn certificate_info(der: &[u8]) -> Option<CertificateInfo> {
     let certificate = Certificate::from_der(der).ok()?;
     let tbs = certificate.tbs_certificate();
-    let mut emails: Vec<String> = Vec::new();
-    let mut add = |email: &str| {
-        let email = email.trim().to_lowercase();
-        if !email.is_empty() && !emails.contains(&email) {
-            emails.push(email);
-        }
-    };
-    let alternative_names = tbs
-        .extensions()
-        .into_iter()
-        .flatten()
-        .filter(|extension| extension.extn_id == SUBJECT_ALT_NAME)
-        .filter_map(|extension| SubjectAltName::from_der(extension.extn_value.as_bytes()).ok());
-    for names in alternative_names {
-        for name in names.0 {
-            if let GeneralName::Rfc822Name(email) = name {
-                add(email.as_str());
-            }
-        }
-    }
-    for attribute in tbs.subject().iter_rdn().flat_map(|rdn| rdn.iter()).filter(|a| a.oid == EMAIL_ADDRESS) {
-        if let Ok(email) = attribute.value.decode_as::<x509_cert::der::asn1::Ia5StringRef<'_>>() {
-            add(email.as_str());
-        }
-    }
+    let emails = named_addresses(&certificate).emails;
     Some(CertificateInfo {
         emails,
         issuer: issuer_name(&certificate),
@@ -95,6 +71,58 @@ pub fn certificate_info(der: &[u8]) -> Option<CertificateInfo> {
         not_after: tbs.validity().not_after.to_unix_duration().as_secs() as i64,
         signs_mail: allows_signing_mail(&certificate),
     })
+}
+
+/// The mail addresses a certificate names, and whether that is all of
+/// them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct NamedAddresses {
+    /// The addresses that could be read, lower-cased, without repeats:
+    /// the `rfc822Name` entries of its subject alternative names, then
+    /// the `emailAddress` attributes of its subject.
+    pub(crate) emails: Vec<String>,
+    /// Whether every place an address can stand in was decoded. False
+    /// when a subject alternative name extension or an `emailAddress`
+    /// attribute is there and could not be read: the certificate may
+    /// name addresses that are not in `emails`.
+    pub(crate) all_read: bool,
+}
+
+/// Read the mail addresses a certificate names.
+///
+/// Input: the certificate. A place that cannot be decoded is passed over
+/// and remembered, so a caller that must know the certificate names
+/// nobody (or nobody else) can tell "none" from "could not tell".
+/// Returns the addresses that were read and whether that is all of them.
+pub(crate) fn named_addresses(certificate: &Certificate) -> NamedAddresses {
+    let tbs = certificate.tbs_certificate();
+    let mut emails: Vec<String> = Vec::new();
+    let mut all_read = true;
+    let mut add = |email: &str| {
+        let email = email.trim().to_lowercase();
+        if !email.is_empty() && !emails.contains(&email) {
+            emails.push(email);
+        }
+    };
+    for extension in tbs.extensions().into_iter().flatten().filter(|extension| extension.extn_id == SUBJECT_ALT_NAME) {
+        match SubjectAltName::from_der(extension.extn_value.as_bytes()) {
+            Ok(names) => {
+                for name in names.0 {
+                    if let GeneralName::Rfc822Name(email) = name {
+                        add(email.as_str());
+                    }
+                }
+            }
+            Err(_) => all_read = false,
+        }
+    }
+    for attribute in tbs.subject().iter_rdn().flat_map(|rdn| rdn.iter()).filter(|a| a.oid == EMAIL_ADDRESS) {
+        match attribute.value.decode_as::<x509_cert::der::asn1::Ia5StringRef<'_>>() {
+            Ok(email) => add(email.as_str()),
+            Err(_) => all_read = false,
+        }
+    }
+    NamedAddresses { emails, all_read }
 }
 
 /// Whether a certificate may be used to sign mail, by Rimu's own reading

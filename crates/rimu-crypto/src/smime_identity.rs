@@ -133,70 +133,80 @@ mod apple {
     use security_framework_sys::base::errSecItemNotFound;
 
     use super::{KeychainIdentity, KeychainSearch, KeychainUnread};
-    use crate::certificate::{certificate_info, issuer_name};
+    use crate::certificate::{issuer_name, named_addresses, NamedAddresses};
 
     /// What one identity of a keychain turned out to be.
     enum Described {
         /// A mail identity that can be used.
-        Mail(Box<KeychainIdentity>),
-        /// Known not to be for mail: its certificate was read and names
-        /// no mail address (a web server's, a VPN's).
+        Mail {
+            /// The identity, with the addresses that could be read.
+            identity: Box<KeychainIdentity>,
+            /// Whether those are all the addresses its certificate
+            /// names. When not, it may also be the identity of an
+            /// address that is not listed.
+            all_addresses_read: bool,
+        },
+        /// Known not to be for mail: its certificate was read in full
+        /// and names no mail address (a web server's, a VPN's).
         NotForMail,
         /// It may be for mail and could not be read: its certificate is
-        /// unreadable, or it names a mail address and its private key
-        /// cannot be reached.
+        /// unreadable, its addresses could not be decoded and none was
+        /// read, or it names a mail address and its private key cannot
+        /// be reached.
         Unreadable,
     }
 
-    /// The mail addresses of a certificate, when they can be determined.
+    /// The mail addresses of a certificate, and whether they are all it
+    /// names.
     ///
     /// Inputs: what the system says the certificate's addresses are
-    /// (`None` when it could not say) and the certificate, DER. The
-    /// system's answer is used when there is one; otherwise the
-    /// certificate is read here ([`certificate_info`]). Returns them
-    /// lower-cased without repeats, empty for a certificate known to name
-    /// none; `None` when neither source could tell.
-    pub(super) fn mail_addresses(system: Option<Vec<String>>, der: &[u8]) -> Option<Vec<String>> {
-        let listed = match system {
-            Some(listed) => listed,
-            None => certificate_info(der)?.emails,
-        };
+    /// (`None` when it reported an error) and the certificate. The
+    /// system's list alone settles nothing: it can be empty, without an
+    /// error, for a certificate whose names it could not parse. So the
+    /// certificate is always read here too ([`named_addresses`]), and
+    /// only that reading says whether every place an address can stand
+    /// in was decoded. Returns the addresses either source gave,
+    /// lower-cased without repeats, and whether the certificate is known
+    /// to name no others.
+    pub(super) fn mail_addresses(system: Option<Vec<String>>, certificate: &Certificate) -> NamedAddresses {
+        let own = named_addresses(certificate);
         let mut emails: Vec<String> = Vec::new();
-        for email in listed {
+        for email in system.into_iter().flatten().chain(own.emails) {
             let email = email.trim().to_lowercase();
             if !email.is_empty() && !emails.contains(&email) {
                 emails.push(email);
             }
         }
-        Some(emails)
+        NamedAddresses { emails, all_read: own.all_read }
     }
 
     /// Describe one identity.
     ///
-    /// Input: the system's handle. Returns what it is: a mail identity,
-    /// one known not to be for mail, or one that may be for mail and
-    /// could not be read. The last is not the same as the second: with
-    /// one of those in the Keychain, the list of mail identities is not
-    /// known to be complete.
+    /// Input: the system's handle. Returns what it is: a mail identity
+    /// (with whether all its addresses were read), one known not to be
+    /// for mail, or one that may be for mail and could not be read. The
+    /// last is not the same as the second: with one of those in the
+    /// Keychain, the list of mail identities is not known to be complete.
     fn describe(identity: &SecIdentity) -> Described {
         let Ok(certificate) = identity.certificate() else { return Described::Unreadable };
         let der = certificate.to_der();
         let Ok(parsed) = Certificate::from_der(&der) else { return Described::Unreadable };
-        let Some(emails) = mail_addresses(certificate.email_addresses().ok(), &der) else {
-            return Described::Unreadable;
-        };
-        if emails.is_empty() {
-            return Described::NotForMail;
+        let named = mail_addresses(certificate.email_addresses().ok(), &parsed);
+        if named.emails.is_empty() {
+            return if named.all_read { Described::NotForMail } else { Described::Unreadable };
         }
         let Ok(key) = identity.private_key() else { return Described::Unreadable };
-        Described::Mail(Box::new(KeychainIdentity {
-            emails,
-            issuer: issuer_name(&parsed),
-            not_after: parsed.tbs_certificate().validity().not_after.to_unix_duration().as_secs() as i64,
-            certificate: der,
-            key,
-            identity: identity.clone(),
-        }))
+        Described::Mail {
+            identity: Box::new(KeychainIdentity {
+                emails: named.emails,
+                issuer: issuer_name(&parsed),
+                not_after: parsed.tbs_certificate().validity().not_after.to_unix_duration().as_secs() as i64,
+                certificate: der,
+                key,
+                identity: identity.clone(),
+            }),
+            all_addresses_read: named.all_read,
+        }
     }
 
     /// The mail identities in some keychains.
@@ -207,7 +217,8 @@ mod apple {
     /// mail ones are picked out could hide a mail identity). Returns the
     /// identities whose certificate names a mail address (none when the
     /// keychains hold none) and whether that is all of them: not when an
-    /// identity that may be for mail could not be read. Returns
+    /// identity that may be for mail could not be read, or when not all
+    /// the addresses of one that was read could be decoded. Returns
     /// [`KeychainUnread`] when the search itself failed, which says
     /// nothing about what the keychains hold.
     pub(super) fn identities_in(keychains: Option<&[SecKeychain]>) -> Result<KeychainSearch, KeychainUnread> {
@@ -227,7 +238,10 @@ mod apple {
             // else is not one.
             let SearchResult::Ref(Reference::Identity(identity)) = item else { continue };
             match describe(identity) {
-                Described::Mail(identity) => result.identities.push(*identity),
+                Described::Mail { identity, all_addresses_read } => {
+                    result.identities.push(*identity);
+                    result.complete &= all_addresses_read;
+                }
                 Described::NotForMail => {}
                 Described::Unreadable => result.complete = false,
             }
@@ -314,21 +328,62 @@ mod tests {
         std::fs::remove_dir_all(&directory).unwrap();
     }
 
-    /// An identity is "not for mail" only when its certificate is known
-    /// to name no address; when nobody can tell, it is unreadable.
+    /// The certificate of `smime-signer-ok.der` (its one address stands
+    /// in its subject alternative names) with that extension's value
+    /// damaged: the certificate still parses, the names do not.
+    fn with_unreadable_names() -> Vec<u8> {
+        let mut der = include_bytes!("../tests/fixtures/smime-signer-ok.der").to_vec();
+        // The extension: its OID (2.5.29.17), then an OCTET STRING whose
+        // content is a SEQUENCE of names. The SEQUENCE's tag is changed.
+        let oid = [0x06, 0x03, 0x55, 0x1d, 0x11, 0x04];
+        let at = der.windows(oid.len()).position(|window| window == oid).expect("the extension") + oid.len();
+        assert_eq!(der[at + 1], 0x30, "the names start here");
+        der[at + 1] = 0x31;
+        der
+    }
+
+    /// An identity is "not for mail" only when its certificate was read
+    /// in full and names no address. An empty list from the system is
+    /// not that: it also comes back, without an error, for names the
+    /// system could not parse.
     #[test]
-    fn addresses_that_cannot_be_determined_are_not_taken_for_none() {
+    fn addresses_that_cannot_be_decoded_are_not_taken_for_none() {
+        use x509_cert::der::Decode;
+        use x509_cert::Certificate;
+
         use super::apple::mail_addresses;
-        let reader = include_bytes!("../tests/fixtures/smime-reader.der");
-        let named = Some(vec!["reader@rimu.example".to_string()]);
-        // The system's answer is used, tidied.
+        let read = |der: &[u8]| Certificate::from_der(der).expect("the certificate itself parses");
+        let reader = read(include_bytes!("../tests/fixtures/smime-reader.der"));
+        let named = vec!["reader@rimu.example".to_string()];
+
+        // Read in full: the system's answer and ours are joined, tidied.
         let system = Some(vec![" Reader@Rimu.Example ".to_string(), "reader@rimu.example".to_string()]);
-        assert_eq!(mail_addresses(system, reader), named);
-        assert_eq!(mail_addresses(Some(Vec::new()), reader), Some(Vec::new()), "the system says it names none");
-        // The system cannot say: the certificate is read here.
-        assert_eq!(mail_addresses(None, reader), named);
-        // Nobody can tell.
-        assert_eq!(mail_addresses(None, b"not a certificate"), None);
+        let found = mail_addresses(system, &reader);
+        assert_eq!((found.emails, found.all_read), (named.clone(), true));
+        // An empty list from the system does not hide what the certificate says.
+        let found = mail_addresses(Some(Vec::new()), &reader);
+        assert_eq!((found.emails, found.all_read), (named.clone(), true));
+        // The system reported an error: the certificate is read here.
+        let found = mail_addresses(None, &reader);
+        assert_eq!((found.emails, found.all_read), (named, true));
+
+        // Names that cannot be decoded: whether the system says "none"
+        // or reports an error, the certificate is not known to name nobody.
+        let damaged = read(&with_unreadable_names());
+        for system in [Some(Vec::new()), None] {
+            let found = mail_addresses(system, &damaged);
+            assert!(found.emails.is_empty() && !found.all_read);
+        }
+        // What the system could read is kept, and coverage stays uncertain.
+        let found = mail_addresses(Some(vec!["signer@rimu.example".to_string()]), &damaged);
+        assert_eq!((found.emails, found.all_read), (vec!["signer@rimu.example".to_string()], false));
+
+        // The control: a certificate with no mail address, read in full.
+        let authority = read(include_bytes!("../tests/fixtures/smime-ca.der"));
+        for system in [Some(Vec::new()), None] {
+            let found = mail_addresses(system, &authority);
+            assert!(found.emails.is_empty() && found.all_read, "known to name nobody");
+        }
     }
 
     /// A keychain that could be searched and holds nothing is "none", not
@@ -342,6 +397,38 @@ mod tests {
         let keychain = CreateOptions::new().password("rimu-test").create(&path).unwrap();
         let found = identities_in(Some(std::slice::from_ref(&keychain))).unwrap();
         assert!(found.identities.is_empty() && found.complete);
+        drop(keychain);
+        std::fs::remove_dir_all(&directory).unwrap();
+    }
+
+    /// An identity whose certificate has names that cannot be decoded,
+    /// in a keychain of the test's own: the search works, and it does
+    /// not say that the mail identities it found are all there are.
+    #[test]
+    fn a_keychain_identity_with_unreadable_names_makes_the_search_incomplete() {
+        const UNREADABLE_P12: &[u8] = include_bytes!("../tests/fixtures/smime-unreadable-names.p12");
+        let directory = std::env::temp_dir().join(format!("rimu-smime-unreadable-{}", std::process::id()));
+        std::fs::create_dir_all(&directory).unwrap();
+        let path = directory.join("test.keychain-db");
+        let _ = std::fs::remove_file(&path);
+        let keychain = CreateOptions::new().password("rimu-test").create(&path).unwrap();
+        let mut items = SecItems::default();
+        for (name, bytes) in [("reader.p12", READER_P12), ("unreadable.p12", UNREADABLE_P12)] {
+            ImportOptions::new()
+                .filename(name)
+                .passphrase("rimu")
+                .keychain(&keychain)
+                .items(&mut items)
+                .import(bytes)
+                .unwrap();
+        }
+        assert_eq!(items.identities.len(), 2, "the system keeps both");
+        let found = identities_in(Some(std::slice::from_ref(&keychain))).unwrap();
+        assert!(!found.complete, "one identity may be for an address nobody could read");
+        let emails: Vec<&[String]> = found.identities.iter().map(|identity| identity.emails()).collect();
+        assert_eq!(emails, [["reader@rimu.example".to_string()]], "the readable one is kept");
+        drop(found);
+        drop(items);
         drop(keychain);
         std::fs::remove_dir_all(&directory).unwrap();
     }

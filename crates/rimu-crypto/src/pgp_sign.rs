@@ -11,7 +11,7 @@
 use pgp::composed::{ArmorOptions, DetachedSignature};
 use pgp::crypto::ecc_curve::ECCCurve;
 use pgp::crypto::hash::HashAlgorithm;
-use pgp::packet::{SignatureConfig, SignatureType, Subpacket, SubpacketData};
+use pgp::packet::{SignatureConfig, SignatureType, SignatureVersion, Subpacket, SubpacketData};
 use pgp::types::{EcdsaPublicParams, KeyDetails, KeyVersion, Password, PublicParams, SigningKey, Timestamp};
 
 use crate::pgp_key::{Signer, Standing};
@@ -57,13 +57,17 @@ impl Digest {
     /// (§5.2.3.2; 512 bits for P-521) and SHA-512 or longer for Ed448
     /// (§5.2.3.5), and rPGP refuses to sign with less; every other
     /// signing algorithm takes SHA-256. Returns the shortest of SHA-256,
-    /// SHA-384 and SHA-512 the key allows, or `None` for a key whose
-    /// algorithm does not sign (encryption only, or unknown).
+    /// SHA-384 and SHA-512 the key allows, or `None` for a key that makes
+    /// no signature here: one whose algorithm does not sign (encryption
+    /// only, or unknown) and a DSA key, which RFC 9580 §12.5 forbids
+    /// signing with.
     fn for_key(params: &PublicParams) -> Option<Self> {
         match params {
-            PublicParams::RSA(_) | PublicParams::DSA(_) | PublicParams::EdDSALegacy(_) | PublicParams::Ed25519(_) => {
-                Some(Self::Sha256)
-            }
+            PublicParams::RSA(_) | PublicParams::EdDSALegacy(_) | PublicParams::Ed25519(_) => Some(Self::Sha256),
+            // RFC 9580 §12.5: an implementation must not make DSA
+            // signatures. A DSA key is passed over like one that cannot
+            // sign, so another key of the user's can.
+            PublicParams::DSA(_) => None,
             PublicParams::ECDSA(ecdsa) => Some(match ecdsa {
                 EcdsaPublicParams::P256 { .. } | EcdsaPublicParams::Secp256k1 { .. } => Self::Sha256,
                 EcdsaPublicParams::P384 { .. } => Self::Sha384,
@@ -136,7 +140,9 @@ impl Digest {
 /// others. Only subkeys whose secret half is at hand are tried, each
 /// judged as the subkey of the certificate with the same fingerprint: a
 /// key file may hold some subkeys as public halves only, so positions in
-/// the two lists differ. Returns the detached signature, ASCII-armored,
+/// the two lists differ. A DSA key is never one of them (RFC 9580 §12.5
+/// forbids making DSA signatures). The armor of a version 6 signature has
+/// no CRC24 line (§6.1). Returns the detached signature, ASCII-armored,
 /// with the `micalg` of the digest it was made with; or
 /// [`PgpSignError::NoSigningKey`] when no key may sign then, and
 /// [`PgpSignError::Failed`] when none of those that may could.
@@ -167,8 +173,16 @@ pub fn sign_pgp(key: &PgpSecretKey, content: &[u8], now: u32) -> Result<PgpSigna
         None if tried => return Err(PgpSignError::Failed),
         None => return Err(PgpSignError::NoSigningKey),
     };
-    let armored =
-        DetachedSignature::new(signature).to_armored_string(ArmorOptions::default()).map_err(|_| PgpSignError::Failed)?;
+    // RFC 9580 §6.1: the armor of a version 6 signature carries no CRC24
+    // line; that of a version 4 signature keeps it, for old readers.
+    let armor = match signature.version() {
+        SignatureVersion::V6 => ArmorOptions { include_checksum: false, ..ArmorOptions::default() },
+        SignatureVersion::V2 | SignatureVersion::V3 | SignatureVersion::V4 | SignatureVersion::V5 => {
+            ArmorOptions::default()
+        }
+        SignatureVersion::Other(_) => ArmorOptions::default(),
+    };
+    let armored = DetachedSignature::new(signature).to_armored_string(armor).map_err(|_| PgpSignError::Failed)?;
     Ok(PgpSignature { armored, micalg: digest.micalg() })
 }
 
@@ -218,7 +232,7 @@ mod tests {
     use std::time::{SystemTime, UNIX_EPOCH};
 
     use pgp::composed::{
-        Deserializable, EncryptionCaps, KeyType, SecretKeyParamsBuilder, SignedSecretKey, SubkeyParams,
+        Deserializable, DsaKeySize, EncryptionCaps, KeyType, SecretKeyParamsBuilder, SignedSecretKey, SubkeyParams,
         SubkeyParamsBuilder,
     };
     use pgp::ser::Serialize;
@@ -486,6 +500,59 @@ mod tests {
         key.key.secret_subkeys[0].key.set_password(rand::thread_rng(), &Password::from("locked")).unwrap();
         let signature = sign_and_check(&key);
         assert_eq!(issuer_fingerprints(&signature.armored), [second]);
+    }
+
+    /// Whether an armored block ends with a CRC24 line (`=` and four
+    /// Base64 characters before the last line).
+    ///
+    /// Input: the armor. Returns whether it has one.
+    fn has_checksum_line(armored: &str) -> bool {
+        armored.lines().any(|line| line.len() == 5 && line.starts_with('='))
+    }
+
+    #[test]
+    fn the_armor_of_a_version_6_signature_has_no_checksum_line() {
+        for key_type in [KeyType::Ed25519, KeyType::Ed448] {
+            let key = import_and_reload(&make_key(KeyVersion::V6, key_type, true, Vec::new()));
+            // Checked as valid by the reader, and without the line.
+            let signature = sign_and_check(&key);
+            assert!(!has_checksum_line(&signature.armored), "{}", signature.armored);
+            assert!(signature.armored.trim_end().ends_with("-----END PGP SIGNATURE-----"));
+        }
+        // A version 4 signature keeps it.
+        let key = import_and_reload(&make_key(KeyVersion::V4, KeyType::Ed25519Legacy, true, Vec::new()));
+        assert!(has_checksum_line(&sign_and_check(&key).armored));
+    }
+
+    #[test]
+    fn a_dsa_key_makes_no_signature() {
+        // A key whose only signer is DSA: it may sign by its flags, and
+        // no signature is made with it.
+        let dsa = KeyType::Dsa(DsaKeySize::B1024);
+        let key = import_and_reload(&make_key(KeyVersion::V4, dsa.clone(), true, Vec::new()));
+        assert_eq!(sign_pgp(&key, CONTENT, now()).unwrap_err(), PgpSignError::Failed);
+
+        // Beside a signer that is allowed, the DSA key is passed over.
+        let key = make_key(
+            KeyVersion::V4,
+            dsa,
+            true,
+            vec![subkey(KeyVersion::V4, KeyType::Ed25519Legacy, true, false, false)],
+        );
+        let subkey_fingerprint = key.secret_subkeys[0].key.fingerprint();
+        let signature = sign_and_check(&import_and_reload(&key));
+        assert_eq!(issuer_fingerprints(&signature.armored), [subkey_fingerprint]);
+
+        // A DSA subkey first, then the primary key that is allowed.
+        let key = make_key(
+            KeyVersion::V4,
+            KeyType::Ed25519Legacy,
+            true,
+            vec![subkey(KeyVersion::V4, KeyType::Dsa(DsaKeySize::B1024), true, false, false)],
+        );
+        let primary = key.primary_key.fingerprint();
+        let signature = sign_and_check(&import_and_reload(&key));
+        assert_eq!(issuer_fingerprints(&signature.armored), [primary]);
     }
 
     #[test]

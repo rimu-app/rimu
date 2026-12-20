@@ -12,6 +12,12 @@
 # - `smime-signer-web.der`: extended key usage serverAuth, to 2040.
 # - `smime-signer-expired.der`: may sign mail, valid 2020 to 2021.
 #
+# It also makes `smime-unreadable-names.p12` (passphrase `rimu`): an
+# identity whose certificate has its one address in a subject alternative
+# name extension that cannot be decoded (the tag of the list of names is
+# changed after signing, so the certificate still parses and its names do
+# not). The test imports it into a keychain of its own.
+#
 # Usage: ./make-smime-signers.sh
 set -euo pipefail
 
@@ -40,4 +46,24 @@ make future 20300101000000Z 20400101000000Z "${mail[@]}"
 make encrypt-only 20260101000000Z 20400101000000Z 'keyUsage=critical,keyEncipherment' 'extendedKeyUsage=emailProtection'
 make web 20260101000000Z 20400101000000Z 'keyUsage=critical,digitalSignature' 'extendedKeyUsage=serverAuth'
 make expired 20200101000000Z 20210101000000Z "${mail[@]}"
-echo "made smime-signer-*.der in $out"
+# The identity with names nobody can decode.
+openssl req -x509 -newkey rsa:2048 -noenc -keyout unreadable.key -out unreadable.pem \
+    -not_before 20260101000000Z -not_after 20400101000000Z \
+    -subj "/O=Rimu Signer Test/CN=Unreadable names" \
+    -addext 'subjectAltName=email:hidden@rimu.example' \
+    -addext 'keyUsage=critical,digitalSignature' -addext 'extendedKeyUsage=emailProtection' 2>/dev/null
+openssl x509 -in unreadable.pem -outform DER -out unreadable.der
+python3 - <<'PY'
+data = bytearray(open("unreadable.der", "rb").read())
+# The extension's OID (2.5.29.17), then the OCTET STRING that holds the names.
+oid = bytes([0x06, 0x03, 0x55, 0x1D, 0x11, 0x04])
+at = data.index(oid) + len(oid)
+assert data[at + 1] == 0x30
+data[at + 1] = 0x31
+open("damaged.der", "wb").write(data)
+PY
+# openssl reports the certificate as invalid here and still converts it.
+openssl x509 -inform DER -in damaged.der -out damaged.pem 2>/dev/null || true
+openssl pkcs12 -export -legacy -in damaged.pem -inkey unreadable.key -name 'Rimu test unreadable names' \
+    -passout pass:rimu -out "$out/smime-unreadable-names.p12"
+echo "made smime-signer-*.der and smime-unreadable-names.p12 in $out"

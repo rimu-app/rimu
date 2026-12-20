@@ -447,4 +447,132 @@ final class OutgoingSigningTests: XCTestCase {
         XCTAssertNotNil(model.encryption.keys["gleb@work.example"], "the key that could be read is there")
         XCTAssertNil(model.encryption.keys["gleb@fastmail.example"])
     }
+
+    // MARK: Third review round
+
+    /// While the keys are read again (Retry), a key is imported for an
+    /// account the batch has already read, and removed for another. The
+    /// batch, read before the changes, does not replace them: the core
+    /// ends with the imported key, and the removed key stays gone.
+    func testAKeyRereadInProgressDoesNotOverwriteANewerImportOrRemoval() async throws {
+        let work: String = "gleb@work.example"
+        let personal: String = "gleb@fastmail.example"
+        let service: FakeMailService = FakeMailService()
+        service.addAccount(id: 1, email: work, displayName: "Gleb Vodovozov")
+        service.addAccount(id: 2, email: personal, displayName: "Gleb Vodovozov")
+        service.addAccount(id: 3, email: "gleb@last.example", displayName: "Gleb Vodovozov")
+        let keys: PausingKeys = PausingKeys(pausesAt: "gleb@last.example")
+        // Personal has a key from the start; Work has none.
+        keys.put(Data("key:0000000000000001:\(personal)".utf8), for: personal)
+        let model: AppModel = await makeApp(service, pgpKeys: keys.store)
+        XCTAssertNil(service.encryptionStore.secret(for: work))
+        XCTAssertNotNil(service.encryptionStore.secret(for: personal))
+
+        // Retry reads Work (no key) and Personal (its key), then waits at the last account.
+        keys.pause()
+        let reread: Task<Void, Never> = Task { await model.rereadCredentials() }
+        await keys.waitUntilPaused()
+        // Meanwhile a key is imported for Work and Personal's is removed.
+        let imported: Task<Void, Never> = Task {
+            await model.importPgpKey(bytes: Data("key:9A3F62C17B0ED455".utf8), passphrase: nil, for: 1)
+        }
+        model.askToRemovePgpKey(for: 2)
+        let removed: Task<Void, Never> = Task { await model.removePgpKey() }
+        try await Task.sleep(for: .milliseconds(300))
+        keys.resume()
+        await reread.value
+        await imported.value
+        await removed.value
+
+        XCTAssertNotNil(service.encryptionStore.secret(for: work), "the imported key is what the core holds")
+        XCTAssertNotNil(model.encryption.keys[work])
+        XCTAssertNil(service.encryptionStore.secret(for: personal), "the removed key stays gone")
+        XCTAssertNil(model.encryption.keys[personal])
+        XCTAssertNotNil(keys.key(for: work))
+        XCTAssertNil(keys.key(for: personal))
+    }
+}
+
+/// A key store in memory whose reads of one address can be made to wait:
+/// a reread of every account's key stops there until it is let go.
+private final class PausingKeys: @unchecked Sendable {
+    /// Guards the fields.
+    private let lock: NSLock = NSLock()
+    /// The stored keys by address.
+    private var stored: [String: Data] = [:]
+    /// The address whose read waits.
+    private let address: String
+    /// Whether reads of the address wait now.
+    private var pausing: Bool = false
+    /// Whether a read is waiting.
+    private var waiting: Bool = false
+    /// Lets the waiting read go.
+    private let gate: DispatchSemaphore = DispatchSemaphore(value: 0)
+
+    /// Create the store.
+    ///
+    /// - Parameter address: The address whose read can be made to wait.
+    init(pausesAt address: String) {
+        self.address = address
+    }
+
+    /// The store the app is given.
+    var store: PgpKeyStore {
+        PgpKeyStore(
+            readsKeychainCertificates: false,
+            reader: { [self] email in read(email) },
+            writer: { [self] email, key in put(key, for: email) },
+            remover: { [self] email in lock.withLock { stored[email] = nil } })
+    }
+
+    /// Store a key.
+    ///
+    /// - Parameters:
+    ///   - key: The key.
+    ///   - email: The address.
+    func put(_ key: Data, for email: String) {
+        lock.withLock { stored[email] = key }
+    }
+
+    /// The stored key of an address, without waiting.
+    ///
+    /// - Parameter email: The address.
+    /// - Returns: The key, or `nil`.
+    func key(for email: String) -> Data? {
+        lock.withLock { stored[email] }
+    }
+
+    /// Make the next read of the address wait.
+    func pause() {
+        lock.withLock { pausing = true }
+    }
+
+    /// Let the waiting read go; later reads do not wait.
+    func resume() {
+        lock.withLock { pausing = false }
+        gate.signal()
+    }
+
+    /// Wait until a read is waiting.
+    func waitUntilPaused() async {
+        for _ in 0..<500 where !lock.withLock({ waiting }) {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+    }
+
+    /// Read a key as the app does, waiting at the address when asked to.
+    ///
+    /// - Parameter email: The address.
+    /// - Returns: The key, or `nil`.
+    private func read(_ email: String) -> Data? {
+        let waits: Bool = lock.withLock {
+            guard email == address, pausing else { return false }
+            waiting = true
+            return true
+        }
+        if waits {
+            gate.wait()
+        }
+        return lock.withLock { stored[email] }
+    }
 }

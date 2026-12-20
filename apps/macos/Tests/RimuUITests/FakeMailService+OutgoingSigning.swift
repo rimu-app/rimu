@@ -147,7 +147,7 @@ extension FakeMailService {
     }
 
     /// See `OutgoingSigningService.setPgpSecretKeys(keys:allRead:)`. As
-    /// the core, it takes only bytes it can read as a key (the fake's
+    /// the core, it replaces every key it held and takes only bytes it can read as a key (the fake's
     /// `key:<id>:<email>` form) and reports the lookup incomplete otherwise.
     ///
     /// - Parameters:
@@ -156,6 +156,11 @@ extension FakeMailService {
     /// - Returns: Whether the lookup is complete.
     func setPgpSecretKeys(keys: [StoredPgpSecret], allRead: Bool) -> Bool {
         var complete: Bool = allRead
+        // The batch replaces what was held: an account it does not name has no key.
+        let named: Set<String> = Set(keys.map(\.email))
+        for email in encryptionStore.secretOwners() where !named.contains(email) {
+            _ = encryptionStore.setSecret(email: email, secret: nil)
+        }
         for key in keys {
             if FakeEncryptionStore.info(key.secret) != nil {
                 _ = encryptionStore.setSecret(email: key.email, secret: key.secret)

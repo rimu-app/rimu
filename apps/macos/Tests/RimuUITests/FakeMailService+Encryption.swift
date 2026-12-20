@@ -107,6 +107,13 @@ final class FakeEncryptionStore: @unchecked Sendable {
         return .imported(key: NewPgpKey(secret: secret, info: info))
     }
 
+    /// The addresses a key is held for.
+    ///
+    /// - Returns: Them, in no particular order.
+    func secretOwners() -> [String] {
+        lock.withLock { Array(secrets.keys) }
+    }
+
     /// See `EncryptionService.setPgpSecretKey(email:secret:)`.
     ///
     /// - Parameters:

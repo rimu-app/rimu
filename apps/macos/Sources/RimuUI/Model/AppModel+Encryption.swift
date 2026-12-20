@@ -28,27 +28,33 @@ extension AppModel {
     /// S/MIME certificates (the packaged app) or the fact that this run
     /// has none. A key store that could not be read is reported as such,
     /// so the core does not take "no key" for settled and let mail that
-    /// should be signed go unsigned. Blocks; call off the main thread.
+    /// should be signed go unsigned. The keys are read and published with
+    /// no import or removal in between (`PgpKeyStore.withKeysUnchanged`).
+    /// Blocks; call off the main thread.
     ///
     /// - Parameters:
     ///   - service: The mail core.
     ///   - store: Where the PGP keys are kept.
     ///   - accounts: The accounts.
     nonisolated static func handOverCredentials(to service: MailService, from store: PgpKeyStore, accounts: [AccountInfo]) {
-        var allRead: Bool = true
-        var keys: [StoredPgpSecret] = []
-        for email in accounts.map(\.email) {
-            do {
-                if let key = try store.key(for: email) {
-                    keys.append(StoredPgpSecret(email: email, secret: key))
+        // Read and published as one step with respect to an import or a
+        // removal: a batch read before such a change never replaces it.
+        store.withKeysUnchanged {
+            var allRead: Bool = true
+            var keys: [StoredPgpSecret] = []
+            for email in accounts.map(\.email) {
+                do {
+                    if let key = try store.key(for: email) {
+                        keys.append(StoredPgpSecret(email: email, secret: key))
+                    }
+                } catch {
+                    allRead = false
                 }
-            } catch {
-                allRead = false
             }
+            // The keys and the outcome go over together; stored bytes the
+            // core cannot take as a key make the lookup incomplete there.
+            _ = service.setPgpSecretKeys(keys: keys, allRead: allRead)
         }
-        // The keys and the outcome go over together; stored bytes the
-        // core cannot take as a key make the lookup incomplete there.
-        _ = service.setPgpSecretKeys(keys: keys, allRead: allRead)
         if store.readsKeychainCertificates {
             _ = service.loadKeychainIdentities()
         } else {
@@ -256,8 +262,10 @@ extension AppModel {
         let store: PgpKeyStore = self.pgpKeys
         do {
             try await Background.run {
-                try store.store(key.secret, for: email)
-                _ = service.setPgpSecretKey(email: email, secret: key.secret)
+                try store.withKeysUnchanged {
+                    try store.store(key.secret, for: email)
+                    _ = service.setPgpSecretKey(email: email, secret: key.secret)
+                }
             }
         } catch {
             notice = "Could not keep the key: \(ErrorText.describe(error))"
@@ -314,8 +322,10 @@ extension AppModel {
         let email: String = account.email
         do {
             try await Background.run {
-                try store.remove(for: email)
-                _ = service.setPgpSecretKey(email: email, secret: nil)
+                try store.withKeysUnchanged {
+                    try store.remove(for: email)
+                    _ = service.setPgpSecretKey(email: email, secret: nil)
+                }
             }
         } catch {
             notice = "Could not remove the key: \(ErrorText.describe(error))"
