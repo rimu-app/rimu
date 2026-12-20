@@ -568,7 +568,7 @@ pub(crate) fn write_draft(
             let changed = tx.execute(
                 "UPDATE draft SET account_id = ?1, to_list = ?2, cc_list = ?3, bcc_list = ?4, subject = ?5,
                                       markdown = ?6, in_reply_to = ?7, updated_at = ?8, dirty = 1,
-                                      revision = revision + 1
+                                      revision = revision + 1, cancelled_sign = NULL
                  WHERE id = ?9",
                 params![
                     content.account.0,

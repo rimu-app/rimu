@@ -704,7 +704,16 @@ fn queue_mail(core: &Core, account: Option<&str>, mail: NewMail) -> anyhow::Resu
         attachments: mail.attachments,
         adds_signature: None,
     };
-    core.send(&draft, Duration::ZERO)?;
+    // This tool reads none of the user's certificates or keys, so it
+    // cannot tell whether mail of an account that signs is to be signed:
+    // the core refuses to queue it rather than let it go unsigned.
+    match core.send(&draft, Duration::ZERO) {
+        Ok(_) => {}
+        Err(rimu_core::CoreError::SigningUnavailable(_)) => {
+            bail!("{} signs its mail, which this tool cannot do; nothing was queued. Send it from Rimu.", account.email)
+        }
+        Err(e) => return Err(e.into()),
+    }
     println!("Queued for {}; `rimu sync` sends it.", mail.to.join(", "));
     Ok(())
 }
@@ -910,6 +919,41 @@ mod tests {
         });
         let bytes = captured.0.lock().unwrap().clone();
         String::from_utf8(bytes).unwrap()
+    }
+
+    /// A message to Anna with its body given.
+    fn mail_to_anna() -> NewMail {
+        NewMail {
+            to: vec!["anna@studio.example".into()],
+            cc: Vec::new(),
+            subject: "Invoice".into(),
+            body: Some("Attached.".into()),
+            reply_to: None,
+            attachments: Vec::new(),
+            signature: false,
+        }
+    }
+
+    #[test]
+    fn mail_of_an_account_that_signs_is_not_queued_by_this_tool() {
+        for way in rimu_core::OutgoingSigning::ALL {
+            let dir = tempfile::tempdir().unwrap();
+            let core = Core::open(dir.path()).unwrap();
+            let account = core.store().add_account("me@rimu.example", "Me").unwrap();
+            core.set_sign_outgoing(account, Some(way)).unwrap();
+            let refused = queue_mail(&core, None, mail_to_anna()).unwrap_err().to_string();
+            assert!(refused.contains("signs its mail") && refused.contains("nothing was queued"), "{refused}");
+            assert!(core.store().waiting_outgoing().unwrap().is_empty(), "nothing may wait to go out unsigned");
+        }
+    }
+
+    #[test]
+    fn mail_of_an_account_that_does_not_sign_is_queued() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = Core::open(dir.path()).unwrap();
+        core.store().add_account("me@rimu.example", "Me").unwrap();
+        queue_mail(&core, None, mail_to_anna()).unwrap();
+        assert_eq!(core.store().waiting_outgoing().unwrap().len(), 1);
     }
 
     #[test]

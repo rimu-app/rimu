@@ -380,6 +380,7 @@ async fn mail_to_be_signed_goes_signed_or_not_at_all() {
     let (_dir, core, account) = core();
     let key = generate_pgp_key("Me", "me@example.com").unwrap();
     assert!(core.set_pgp_secret_key("me@example.com", Some(&key.secret)));
+    core.set_pgp_keys_read(true);
     core.set_sign_outgoing(account, Some(OutgoingSigning::Pgp)).unwrap();
     let id = core.send(&draft(account, "anna@example.com", "Signed"), Duration::ZERO).unwrap();
 
@@ -406,4 +407,43 @@ async fn mail_to_be_signed_goes_signed_or_not_at_all() {
     assert!(delivered[0].data.contains("Subject: Signed"), "{}", delivered[0].data);
     let copy = String::from_utf8(core.store().outgoing_raw(id).unwrap()).unwrap();
     assert!(copy.contains("multipart/signed") && copy.contains("-----BEGIN PGP SIGNATURE-----"), "{copy}");
+}
+
+/// Review of outgoing signing, finding 1: a run that has not read the
+/// user's keys (the command-line tool's `sync`) meets a message the app
+/// queued to be signed. It neither sends it unsigned nor marks it as
+/// missing its key: the message waits for a run that has the keys.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_run_without_the_keys_leaves_mail_to_be_signed_waiting() {
+    use rimu_core::{generate_pgp_key, OutgoingSigning, COULD_NOT_SIGN};
+    let bag: Mailbag = Arc::new(Mutex::new(Vec::new()));
+    let addr = fake_smtp::start(bag.clone()).await;
+    let (dir, core, account) = core();
+    let key = generate_pgp_key("Me", "me@example.com").unwrap();
+    assert!(core.set_pgp_secret_key("me@example.com", Some(&key.secret)));
+    core.set_pgp_keys_read(true);
+    core.set_sign_outgoing(account, Some(OutgoingSigning::Pgp)).unwrap();
+    let id = core.send(&draft(account, "anna@example.com", "Signed"), Duration::ZERO).unwrap();
+    drop(core);
+
+    let bare = rimu_core::Core::open(dir.path()).unwrap();
+    let report = send(&bare, account, addr, true, unix_now()).await;
+    assert_eq!(report, SendReport { deferred: 1, ..Default::default() });
+    assert!(bag.lock().unwrap().is_empty(), "an unsigned copy never leaves");
+    let waiting = bare.store().outgoing(id).unwrap().unwrap();
+    assert_eq!(waiting.state, OutboxState::Queued, "not failed: nothing is known to be wrong with it");
+    assert_eq!(waiting.last_error.as_deref(), Some(format!("{COULD_NOT_SIGN} PGP keys not read").as_str()));
+    assert_eq!(bare.store().outgoing_signing(id).unwrap(), Some(OutgoingSigning::Pgp));
+    drop(bare);
+
+    // The app, with the key, then sends it signed.
+    let app = rimu_core::Core::open(dir.path()).unwrap();
+    assert!(app.set_pgp_secret_key("me@example.com", Some(&key.secret)));
+    app.set_pgp_keys_read(true);
+    assert!(app.store().retry_outgoing(id).unwrap());
+    let report = send(&app, account, addr, true, unix_now()).await;
+    assert_eq!(report, SendReport { sent: 1, ..Default::default() });
+    let delivered = bag.lock().unwrap();
+    assert_eq!(delivered.len(), 1);
+    assert!(delivered[0].data.contains("-----BEGIN PGP SIGNATURE-----"), "{}", delivered[0].data);
 }

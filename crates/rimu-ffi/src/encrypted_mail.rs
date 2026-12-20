@@ -174,10 +174,15 @@ impl Rimu {
     }
 
     /// Read the user's S/MIME identities from the Keychain, for opening
-    /// S/MIME mail. Asks the user nothing. Call it once at launch, off the
-    /// main thread, and again when the Accounts settings open.
+    /// S/MIME mail and signing. Asks the user nothing. Call it at launch,
+    /// off the main thread, and again when the Accounts settings open and
+    /// before a message that could not be signed is retried, so a
+    /// certificate added or replaced meanwhile is used without a restart.
     ///
-    /// Returns how many identities with a mail address were found.
+    /// Returns how many identities with a mail address were found; zero
+    /// too when the Keychain could not be searched, which the core
+    /// remembers (mail to be signed then waits instead of going
+    /// unsigned).
     pub fn load_keychain_identities(&self) -> u32 {
         self.core.load_keychain_identities() as u32
     }

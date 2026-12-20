@@ -14,14 +14,7 @@ extension AppModel {
         let store: PgpKeyStore = self.pgpKeys
         let loaded: EncryptionSnapshot? = try? await Background.run {
             let accounts: [AccountInfo] = try service.accounts()
-            for email in accounts.map(\.email) {
-                if let key = store.key(for: email) {
-                    _ = service.setPgpSecretKey(email: email, secret: key)
-                }
-            }
-            if store.readsKeychainCertificates {
-                _ = service.loadKeychainIdentities()
-            }
+            Self.handOverCredentials(to: service, from: store, accounts: accounts)
             return EncryptionSnapshot.read(from: service, accounts: accounts)
         }
         if let loaded {
@@ -30,12 +23,68 @@ extension AppModel {
         relistEncryptedMailInBackground()
     }
 
-    /// Read again what the core holds for every account (after a key
-    /// changed, or an account was added).
+    /// Hand the core what it signs and opens mail with, and tell it how
+    /// the reading went: each account's stored PGP key, and the Keychain's
+    /// S/MIME certificates (the packaged app) or the fact that this run
+    /// has none. A key store that could not be read is reported as such,
+    /// so the core does not take "no key" for settled and let mail that
+    /// should be signed go unsigned. Blocks; call off the main thread.
+    ///
+    /// - Parameters:
+    ///   - service: The mail core.
+    ///   - store: Where the PGP keys are kept.
+    ///   - accounts: The accounts.
+    nonisolated static func handOverCredentials(to service: MailService, from store: PgpKeyStore, accounts: [AccountInfo]) {
+        var complete: Bool = true
+        for email in accounts.map(\.email) {
+            do {
+                if let key = try store.key(for: email) {
+                    _ = service.setPgpSecretKey(email: email, secret: key)
+                }
+            } catch {
+                complete = false
+            }
+        }
+        service.setPgpKeysRead(complete: complete)
+        if store.readsKeychainCertificates {
+            _ = service.loadKeychainIdentities()
+        } else {
+            service.useNoKeychainIdentities()
+        }
+    }
+
+    /// Read the keys and certificates again and bring what is shown in
+    /// line: before a message that could not be signed is tried again, so
+    /// a certificate that was added or replaced, or a Keychain that was
+    /// locked at launch, is picked up without a restart.
+    func rereadCredentials() async {
+        let service: MailService = self.service
+        let store: PgpKeyStore = self.pgpKeys
+        let accounts: [AccountInfo] = sidebar.accounts
+        let loaded: EncryptionSnapshot? = await Background.value {
+            Self.handOverCredentials(to: service, from: store, accounts: accounts)
+            return EncryptionSnapshot.read(from: service, accounts: accounts)
+        }
+        if let loaded {
+            apply(loaded)
+        }
+    }
+
+    /// Read again what the core holds for every account (when the Accounts
+    /// settings open, after a key changed, or an account was added). The
+    /// packaged app reads the Keychain's certificates again first, so one
+    /// that was added or replaced since launch shows and signs.
     func reloadEncryption() async {
         let service: MailService = self.service
         let accounts: [AccountInfo] = sidebar.accounts
-        if let loaded = try? await Background.run({ EncryptionSnapshot.read(from: service, accounts: accounts) }) {
+        let readsKeychain: Bool = pgpKeys.readsKeychainCertificates
+        let loaded: EncryptionSnapshot? = await Background.value {
+            if readsKeychain {
+                _ = service.loadKeychainIdentities()
+            }
+            return EncryptionSnapshot.read(from: service, accounts: accounts)
+        }
+        if let loaded {
             apply(loaded)
         }
     }
@@ -51,14 +100,29 @@ extension AppModel {
         refreshSigningOfOpenDrafts()
     }
 
-    /// Have every open draft (compose windows and the quick reply) ask
-    /// again whether it will be signed, after an account's choice or the
-    /// user's keys changed.
+    /// Have every open draft (compose windows and the quick replies of the
+    /// mailbox tab, the mail tabs and a message window) ask again whether
+    /// it will be signed, after an account's choice or the user's keys
+    /// changed.
     func refreshSigningOfOpenDrafts() {
-        for draft in compose.models.values {
+        for draft in openDrafts {
             draft.refreshSigning()
         }
-        reader.quickReply?.compose.refreshSigning()
+    }
+
+    /// Give every open draft the accounts as they are now and have it ask
+    /// again whether it will be signed, after an account's sending
+    /// addresses changed (a new default, an alias added or removed). A
+    /// draft resolves its From address as the store does when it sends
+    /// (the chosen address if the account still has it, else the
+    /// default), so with fresh accounts the From line, the mark and what
+    /// goes out agree.
+    func refreshSendersOfOpenDrafts() {
+        let accounts: [AccountInfo] = sidebar.accounts
+        for draft in openDrafts {
+            draft.accounts = accounts
+            draft.refreshSigning()
+        }
     }
 
     /// Choose how an account signs the mail it sends ("Sign outgoing

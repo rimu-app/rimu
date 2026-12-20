@@ -24,20 +24,20 @@ final class PgpKeyStoreTests: XCTestCase {
     func testFileStoreKeepsAndRemovesAKey() throws {
         let store: PgpKeyStore = PgpKeyStore.files(dataDirectory: directory)
         XCTAssertFalse(store.readsKeychainCertificates)
-        XCTAssertNil(store.key(for: "me@example.com"))
+        XCTAssertNil(try store.key(for: "me@example.com"))
 
         let key: Data = Data([0, 1, 2, 255])
         try store.store(key, for: "me@example.com")
-        XCTAssertEqual(store.key(for: "me@example.com"), key)
+        XCTAssertEqual(try store.key(for: "me@example.com"), key)
         let file: URL = directory.appendingPathComponent("dev-secrets/me@example.com.pgp")
         let mode: NSNumber? = try FileManager.default.attributesOfItem(atPath: file.path)[.posixPermissions] as? NSNumber
         XCTAssertEqual(mode?.intValue, 0o600)
 
         try store.store(Data([9]), for: "me@example.com")
-        XCTAssertEqual(store.key(for: "me@example.com"), Data([9]), "a second key replaces the first")
+        XCTAssertEqual(try store.key(for: "me@example.com"), Data([9]), "a second key replaces the first")
 
         try store.remove(for: "me@example.com")
-        XCTAssertNil(store.key(for: "me@example.com"))
+        XCTAssertNil(try store.key(for: "me@example.com"))
         XCTAssertNoThrow(try store.remove(for: "me@example.com"), "a missing key is not an error")
     }
 
@@ -46,7 +46,7 @@ final class PgpKeyStoreTests: XCTestCase {
         let store: PgpKeyStore = PgpKeyStore.files(dataDirectory: directory)
         XCTAssertThrowsError(try store.store(Data([1]), for: "../evil"))
         XCTAssertThrowsError(try store.store(Data([1]), for: ".hidden"))
-        XCTAssertNil(store.key(for: "../evil"))
+        XCTAssertNil(try store.key(for: "../evil"))
     }
 
     /// A run on another data directory never uses the Keychain; the packaged app on its own data does.
@@ -62,7 +62,7 @@ final class PgpKeyStoreTests: XCTestCase {
     func testTheEmptyStoreKeepsNothing() throws {
         let store: PgpKeyStore = PgpKeyStore.none()
         try store.store(Data([1]), for: "me@example.com")
-        XCTAssertNil(store.key(for: "me@example.com"))
+        XCTAssertNil(try store.key(for: "me@example.com"))
         XCTAssertFalse(store.readsKeychainCertificates)
     }
 }

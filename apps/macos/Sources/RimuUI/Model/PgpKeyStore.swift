@@ -16,8 +16,11 @@ public struct PgpKeyStore: Sendable {
     /// The extension of a key file in `dev-secrets`.
     public static let fileExtension: String = "pgp"
 
-    /// Reads the key of an address, or `nil`.
-    private let reader: @Sendable (_ email: String) -> Data?
+    /// A stored key that is there and is not a key (not Base64).
+    public struct UnreadableKey: Error, Equatable {}
+
+    /// Reads the key of an address; `nil` when there is none, an error when it could not be read.
+    private let reader: @Sendable (_ email: String) throws -> Data?
     /// Stores the key of an address, replacing one that is there.
     private let writer: @Sendable (_ email: String, _ key: Data) throws -> Void
     /// Deletes the key of an address; a missing key is not an error.
@@ -35,7 +38,7 @@ public struct PgpKeyStore: Sendable {
     ///   - remover: Deletes a key.
     public init(
         readsKeychainCertificates: Bool,
-        reader: @escaping @Sendable (_ email: String) -> Data?,
+        reader: @escaping @Sendable (_ email: String) throws -> Data?,
         writer: @escaping @Sendable (_ email: String, _ key: Data) throws -> Void,
         remover: @escaping @Sendable (_ email: String) throws -> Void
     ) {
@@ -48,9 +51,12 @@ public struct PgpKeyStore: Sendable {
     /// The key of an account. May block; call off the main thread.
     ///
     /// - Parameter email: The account's address.
-    /// - Returns: The key, or `nil` without one.
-    public func key(for email: String) -> Data? {
-        reader(email)
+    /// - Returns: The key, or `nil` when the account has none.
+    /// - Throws: The store's error when a key may be there and could not be
+    ///   read (the Keychain refused, a file is unreadable): not the same as
+    ///   having none, since mail that should be signed must not go unsigned for it.
+    public func key(for email: String) throws -> Data? {
+        try reader(email)
     }
 
     /// Store an account's key, replacing one that is there. May block.
@@ -89,8 +95,14 @@ public struct PgpKeyStore: Sendable {
         PgpKeyStore(
             readsKeychainCertificates: true,
             reader: { email in
-                SystemKeychain.genericPassword(service: keychainService, account: email)
-                    .flatMap { Data(base64Encoded: $0) }
+                guard let stored = try SystemKeychain.genericPasswordIfPresent(service: keychainService, account: email)
+                else {
+                    return nil
+                }
+                guard let key = Data(base64Encoded: stored) else {
+                    throw UnreadableKey()
+                }
+                return key
             },
             writer: { email, key in
                 try SystemKeychain.setGenericPassword(
@@ -110,7 +122,10 @@ public struct PgpKeyStore: Sendable {
         return PgpKeyStore(
             readsKeychainCertificates: false,
             reader: { email in
-                file(for: email, in: folder).flatMap { try? Data(contentsOf: $0) }
+                guard let file = file(for: email, in: folder), FileManager.default.fileExists(atPath: file.path) else {
+                    return nil
+                }
+                return try Data(contentsOf: file)
             },
             writer: { email, key in
                 guard let file = file(for: email, in: folder) else {

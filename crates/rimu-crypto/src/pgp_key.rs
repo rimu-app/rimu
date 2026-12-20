@@ -25,7 +25,7 @@ use pgp::composed::{Deserializable, Message, SignedPublicKey, SignedPublicSubKey
 use pgp::composed::SignedKeyDetails;
 use pgp::packet::{RevocationCode, Signature, SignatureType};
 use pgp::ser::Serialize;
-use pgp::types::{KeyDetails, Tag, Timestamp};
+use pgp::types::{Fingerprint, KeyDetails, Tag, Timestamp};
 
 use crate::pgp_policy::{hash_accepted, signature_expired};
 use crate::user_id::email_of;
@@ -285,6 +285,16 @@ impl PgpKey {
         self.named.iter().filter(|(_, spans)| spans.iter().any(covers)).map(|(email, _)| email.clone()).collect()
     }
 
+    /// Whether the key names an address at a moment: what a reader of a
+    /// signature made then will hold it to (see [`PgpKey::emails_at`]).
+    ///
+    /// Inputs: the address, lower-cased, and the moment as Unix seconds.
+    /// Returns false for an address the key never named, and for one
+    /// whose user id had run out, was revoked or was not signed yet.
+    pub fn names_at(&self, email: &str, at: u32) -> bool {
+        self.emails_at(Timestamp::from_secs(at)).iter().any(|named| named == email)
+    }
+
     /// Find which key of this certificate a signature says made it.
     ///
     /// Input: a data signature. The signature names its maker by
@@ -302,6 +312,16 @@ impl PgpKey {
             return Some(Signer::Primary);
         }
         self.key.public_subkeys.iter().position(|sub| named(&sub.key)).map(Signer::Subkey)
+    }
+
+    /// Find a subkey of this certificate by its fingerprint.
+    ///
+    /// Input: the subkey's fingerprint. Returns the subkey as a
+    /// [`Signer`] (its position among this certificate's subkeys, which
+    /// is not its position in a secret key's lists), or `None` when no
+    /// subkey has that fingerprint.
+    pub(crate) fn subkey_with(&self, fingerprint: &Fingerprint) -> Option<Signer> {
+        self.key.public_subkeys.iter().position(|sub| sub.key.fingerprint() == *fingerprint).map(Signer::Subkey)
     }
 
     /// Check a data signature against one key of this certificate.
@@ -610,6 +630,17 @@ mod tests {
         assert!(key.usable_at(Signer::Primary, day(2020, 60)));
         assert!(!key.usable_at(Signer::Primary, day(2020, 200)), "after it expired");
         assert!(!key.usable_at(Signer::Subkey(0), day(2020, 60)), "it has no subkey");
+    }
+
+    #[test]
+    fn a_key_names_an_address_only_from_when_its_user_id_was_signed() {
+        // Made on 1 Jan 2020.
+        let key = PgpKey::from_bytes(EXPIRED).unwrap();
+        let address = key.emails()[0].clone();
+        let day = |y: u32, days: u32| (y - 1970) * 31_557_600 + days * 86_400;
+        assert!(!key.names_at(&address, day(2019, 300)), "before the user id was signed");
+        assert!(key.names_at(&address, day(2020, 60)));
+        assert!(!key.names_at("someone@else.example", day(2020, 60)), "an address it never named");
     }
 
     #[test]

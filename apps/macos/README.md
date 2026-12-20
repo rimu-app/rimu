@@ -1047,7 +1047,19 @@ An account can sign what it sends (Figma "48 · Signing outgoing mail").
   signs and the From address has a certificate or key of that kind
   (`ComposeModel.signing`, asked of the core by `refreshSigning` when the
   draft opens, when its account or From address changes and when the
-  setting or the keys change).
+  setting, the keys or the account's sending addresses change;
+  `AppModel.openDrafts` is every compose window and the quick replies of
+  the mailbox tab, each mail tab and each message window, and
+  `refreshSendersOfOpenDrafts` also gives them the accounts anew, so the
+  From line shows the address the store will send from).
+- At launch the app tells the core whether every PGP key store could be
+  read and reads the Keychain's certificates
+  (`AppModel.handOverCredentials`); the certificates are read again when
+  the Accounts settings open and, with the keys, before Retry of a
+  message that could not be signed. When they could not be read, mail
+  that might have to be signed is not sent: Send reports it.
+- Undo of "Moved to Drafts" queues the message to be signed as it was
+  before Cancel (`sendCancelledAgain`).
 - A message that could not be signed is not sent: its Outbox row reads
   "Not sent · could not sign" and the strip gives the reason ("Not sent ·
   S/MIME certificate expired") with Retry, Edit and Cancel

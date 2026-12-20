@@ -64,8 +64,48 @@ impl Rimu {
     /// [`Rimu::load_keychain_identities`] and
     /// [`Rimu::set_pgp_secret_key`]); `None` when the account signs
     /// nothing or the address has none, and such a message goes unsigned.
+    /// When the address has none and the certificates or keys were not
+    /// read (see [`Rimu::set_pgp_keys_read`] and
+    /// [`Rimu::use_no_keychain_identities`]) or reading them failed, the
+    /// answer is not known: an error, and such a message is not queued.
     pub fn signs_from(&self, account_id: i64, from: Option<String>) -> Result<Option<OutgoingSigning>> {
         Ok(self.core.signs_from(AccountId(account_id), from.as_deref())?.map(OutgoingSigning::from))
+    }
+
+    /// Tell the core how reading the stored OpenPGP keys went, at launch
+    /// after the keys that were found are handed over
+    /// ([`Rimu::set_pgp_secret_key`]).
+    ///
+    /// Input: true when every account's key store was read, with or
+    /// without a key in it; false when reading any failed. Until this is
+    /// called with true, "no key names this address" is not taken as
+    /// settled and mail of an account that signs with PGP from such an
+    /// address is not queued unsigned.
+    pub fn set_pgp_keys_read(&self, complete: bool) {
+        self.core.set_pgp_keys_read(complete);
+    }
+
+    /// Tell the core that this run has no S/MIME identities and reads
+    /// none from the Keychain (a development run on its own data
+    /// directory): an address then has no certificate, for certain.
+    /// A run that does read the Keychain calls
+    /// [`Rimu::load_keychain_identities`] instead.
+    pub fn use_no_keychain_identities(&self) {
+        self.core.set_smime_identities(Vec::new());
+    }
+
+    /// Undo of Cancel: queue again a message that Cancel moved to Drafts.
+    ///
+    /// Inputs: the draft as loaded, its saved draft's id and the undo-send
+    /// delay in seconds. As [`Rimu::send`], except that the message is to
+    /// be signed as it was before it was cancelled, whatever the account's
+    /// setting and the keys say now; a message that can no longer be
+    /// signed stops in the Outbox as "could not sign" when it is sent.
+    /// Returns the outbox id.
+    pub fn send_cancelled_again(&self, draft: crate::DraftInfo, saved_draft_id: i64, undo_seconds: u32) -> Result<i64> {
+        let draft = self.core_draft(draft, Some(saved_draft_id))?;
+        let undo = std::time::Duration::from_secs(u64::from(undo_seconds));
+        Ok(self.core.send_cancelled_again(&draft, rimu_store::DraftId(saved_draft_id), undo)?.0)
     }
 }
 

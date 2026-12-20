@@ -33,9 +33,9 @@ extension AppModel {
     }
 
     /// The drafts being written: compose windows and the quick replies of
-    /// the mailbox tab, the mail tabs and a message window.
-    private var openDrafts: [ComposeModel] {
-        let readers: [ReaderModel] = [reader] + tabs.tabs.map(\.reader) + [detached?.reader].compactMap { $0 }
+    /// the mailbox tab, every mail tab and every message window.
+    var openDrafts: [ComposeModel] {
+        let readers: [ReaderModel] = [reader] + conversationTabs.map(\.reader)
         return Array(compose.models.values) + readers.compactMap { $0.quickReply?.compose }
     }
 }

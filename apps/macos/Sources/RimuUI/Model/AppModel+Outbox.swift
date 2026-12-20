@@ -85,12 +85,17 @@ extension AppModel {
     }
 
     /// Retry: make the message due at once, then deliver its account now;
-    /// the Outbox and the open conversations' outgoing rows follow.
+    /// the Outbox and the open conversations' outgoing rows follow. A
+    /// message that could not be signed has the keys and certificates
+    /// read again first, so what was added or replaced since launch is used.
     ///
     /// - Parameter id: The outbox id.
     public func retryOutgoing(_ id: Int64) async {
         guard let entry = outbox.entries.first(where: { $0.id == id }) else {
             return
+        }
+        if entry.error.flatMap(OutboxPresentation.couldNotSignReason) != nil {
+            await rereadCredentials()
         }
         let service: MailService = self.service
         do {
@@ -177,10 +182,13 @@ extension AppModel {
         }
     }
 
-    /// Undo of Cancel: send the draft again through the core's send (the
-    /// core queues it with its undo-send delay; no new undo offer), deliver
-    /// its account once that delay has passed, and read the Outbox, the
-    /// drafts, the list and the open conversations again (its row comes back).
+    /// Undo of Cancel: queue the draft again (with its undo-send delay; no
+    /// new undo offer), deliver its account once that delay has passed, and
+    /// read the Outbox, the drafts, the list and the open conversations
+    /// again (its row comes back). The core queues it to be signed as it
+    /// was before Cancel, not as the account's setting and the keys say
+    /// now: a message that was to be signed never comes back unsigned, and
+    /// one that can no longer be signed stops as "could not sign".
     ///
     /// - Parameters:
     ///   - draftID: The saved draft.
@@ -191,7 +199,8 @@ extension AppModel {
         do {
             let outboxID: Int64 = try await Background.run {
                 let draft: DraftInfo = try service.loadDraft(draftId: draftID)
-                return try service.send(draft: draft, savedDraftId: draftID, undoSeconds: UInt32(undoSeconds))
+                return try service.sendCancelledAgain(
+                    draft: draft, savedDraftId: draftID, undoSeconds: UInt32(undoSeconds))
             }
             delivery.schedule(
                 .send(outboxID: outboxID, accountID: accountID),

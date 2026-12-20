@@ -28,8 +28,33 @@ public protocol OutgoingSigningService: AnyObject, Sendable {
     ///   - from: The chosen sending address; `nil` for the account's default.
     /// - Returns: The account's way when the address has a certificate or
     ///   key of that kind; `nil` when the message goes unsigned.
-    /// - Throws: `RimuError` when the store fails.
+    /// - Throws: `RimuError` when the store fails, and when the address has
+    ///   none but the certificates or keys were not read or reading them
+    ///   failed: the answer is not known then, and such a message is not queued.
     func signsFrom(accountID: Int64, from: String?) throws -> OutgoingSigning?
+
+    /// Tell the core how reading the stored PGP keys went, after the keys
+    /// that were found are handed over.
+    ///
+    /// - Parameter complete: Whether every account's key store was read
+    ///   (with or without a key in it); `false` when reading any failed.
+    func setPgpKeysRead(complete: Bool)
+
+    /// Tell the core that this run has no S/MIME certificates and reads
+    /// none from the Keychain (a run on another data directory).
+    func useNoKeychainIdentities()
+
+    /// Undo of Cancel: queue again a message that Cancel moved to Drafts,
+    /// to be signed as it was before, whatever the account's setting and
+    /// the keys say now.
+    ///
+    /// - Parameters:
+    ///   - draft: The draft as loaded.
+    ///   - savedDraftId: Its saved draft, which is deleted in the same step.
+    ///   - undoSeconds: The undo-send delay.
+    /// - Returns: The outbox id.
+    /// - Throws: `RimuError` when it cannot be queued; then nothing changed.
+    func sendCancelledAgain(draft: DraftInfo, savedDraftId: Int64, undoSeconds: UInt32) throws -> Int64
 }
 
 /// Signing outgoing mail: each call forwards to the method of the same name on `Rimu`.
@@ -62,6 +87,30 @@ extension RimuMailService {
     /// - Throws: `RimuError` when the store fails.
     public func signsFrom(accountID: Int64, from: String?) throws -> OutgoingSigning? {
         try core.signsFrom(accountId: accountID, from: from)
+    }
+
+    /// Forwards to `Rimu.setPgpKeysRead(complete:)`.
+    ///
+    /// - Parameter complete: Whether every account's key store was read.
+    public func setPgpKeysRead(complete: Bool) {
+        core.setPgpKeysRead(complete: complete)
+    }
+
+    /// Forwards to `Rimu.useNoKeychainIdentities()`.
+    public func useNoKeychainIdentities() {
+        core.useNoKeychainIdentities()
+    }
+
+    /// Forwards to `Rimu.sendCancelledAgain(draft:savedDraftId:undoSeconds:)`.
+    ///
+    /// - Parameters:
+    ///   - draft: The draft as loaded.
+    ///   - savedDraftId: Its saved draft.
+    ///   - undoSeconds: The undo-send delay.
+    /// - Returns: The outbox id.
+    /// - Throws: `RimuError` when it cannot be queued.
+    public func sendCancelledAgain(draft: DraftInfo, savedDraftId: Int64, undoSeconds: UInt32) throws -> Int64 {
+        try core.sendCancelledAgain(draft: draft, savedDraftId: savedDraftId, undoSeconds: undoSeconds)
     }
 }
 

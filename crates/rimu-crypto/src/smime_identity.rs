@@ -12,6 +12,11 @@ use zeroize::Zeroizing;
 
 use crate::smime_decrypt::{KeyWrap, SmimeIdentity};
 
+/// The Keychain could not be searched for identities, so it is not known
+/// which certificates the user has. Not the same as finding none.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct KeychainUnread;
+
 /// A certificate in the Keychain whose private key is there too.
 #[derive(Debug, Clone)]
 pub struct KeychainIdentity {
@@ -107,11 +112,10 @@ mod apple {
     use x509_cert::der::Decode;
     use x509_cert::Certificate;
 
-    use super::KeychainIdentity;
-    use crate::certificate::issuer_name;
+    use security_framework_sys::base::errSecItemNotFound;
 
-    /// The most identities read from the Keychain.
-    const MAX_IDENTITIES: i64 = 64;
+    use super::{KeychainIdentity, KeychainUnread};
+    use crate::certificate::issuer_name;
 
     /// Describe one identity.
     ///
@@ -146,16 +150,24 @@ mod apple {
     /// The mail identities in some keychains.
     ///
     /// Input: the keychains to look in; `None` for the ones the user's
-    /// account searches. Returns the identities whose certificate names a
-    /// mail address; empty when there are none or the search fails.
-    pub(super) fn identities_in(keychains: Option<&[SecKeychain]>) -> Vec<KeychainIdentity> {
+    /// account searches. Every identity is looked at (a Keychain holds
+    /// web, VPN and device identities too, so a count limit before the
+    /// mail ones are picked out could hide a mail identity). Returns the
+    /// identities whose certificate names a mail address, empty when the
+    /// keychains hold none; or [`KeychainUnread`] when the search itself
+    /// failed, which says nothing about what the keychains hold.
+    pub(super) fn identities_in(keychains: Option<&[SecKeychain]>) -> Result<Vec<KeychainIdentity>, KeychainUnread> {
         let mut search = ItemSearchOptions::new();
-        search.class(ItemClass::identity()).load_refs(true).limit(Limit::Max(MAX_IDENTITIES));
+        search.class(ItemClass::identity()).load_refs(true).limit(Limit::All);
         if let Some(keychains) = keychains {
             search.keychains(keychains);
         }
-        let Ok(found) = search.search() else { return Vec::new() };
-        found
+        let found = match search.search() {
+            Ok(found) => found,
+            Err(error) if error.code() == errSecItemNotFound => return Ok(Vec::new()),
+            Err(_) => return Err(KeychainUnread),
+        };
+        Ok(found
             .iter()
             .filter_map(|result| match result {
                 SearchResult::Ref(Reference::Identity(identity)) => describe(identity),
@@ -163,28 +175,30 @@ mod apple {
                 // else is not one.
                 _ => None,
             })
-            .collect()
+            .collect())
     }
 
     /// The user's mail identities: the certificates in their Keychain
     /// that name a mail address and have their private key there.
     ///
-    /// Returns them in the Keychain's order; empty when there are none.
+    /// Returns them in the Keychain's order, empty when there are none,
+    /// or [`KeychainUnread`] when the Keychain could not be searched.
     /// Reading the list asks the user nothing; using a key may.
-    pub fn keychain_identities() -> Vec<KeychainIdentity> {
+    pub fn keychain_identities() -> Result<Vec<KeychainIdentity>, KeychainUnread> {
         identities_in(None)
     }
 }
 
 #[cfg(not(target_os = "macos"))]
 mod unsupported {
-    use super::KeychainIdentity;
+    use super::{KeychainIdentity, KeychainUnread};
 
     /// The user's mail identities.
     ///
-    /// Returns an empty list: this system has no S/MIME backend yet.
-    pub fn keychain_identities() -> Vec<KeychainIdentity> {
-        Vec::new()
+    /// Returns [`KeychainUnread`]: this system has no S/MIME backend yet,
+    /// so nothing can be said about the user's certificates.
+    pub fn keychain_identities() -> Result<Vec<KeychainIdentity>, KeychainUnread> {
+        Err(KeychainUnread)
     }
 }
 
@@ -231,11 +245,25 @@ mod tests {
             .import(READER_P12)
             .unwrap();
 
-        let identities = identities_in(Some(std::slice::from_ref(&keychain)));
+        let identities = identities_in(Some(std::slice::from_ref(&keychain))).unwrap();
         assert_eq!(identities.len(), 1);
         check(&identities[0]);
         drop(identities);
         drop(items);
+        drop(keychain);
+        std::fs::remove_dir_all(&directory).unwrap();
+    }
+
+    /// A keychain that could be searched and holds nothing is "none", not
+    /// a failed search.
+    #[test]
+    fn an_empty_keychain_has_no_identities_and_says_so() {
+        let directory = std::env::temp_dir().join(format!("rimu-smime-empty-{}", std::process::id()));
+        std::fs::create_dir_all(&directory).unwrap();
+        let path = directory.join("test.keychain-db");
+        let _ = std::fs::remove_file(&path);
+        let keychain = CreateOptions::new().password("rimu-test").create(&path).unwrap();
+        assert_eq!(identities_in(Some(std::slice::from_ref(&keychain))).map(|found| found.len()), Ok(0));
         drop(keychain);
         std::fs::remove_dir_all(&directory).unwrap();
     }

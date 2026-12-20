@@ -45,6 +45,7 @@ extension AppModel {
             }
             settings.addressForm = nil
             await sidebar.load()
+            refreshSendersOfOpenDrafts()
         } catch {
             notice = "Could not add the address: \(ErrorText.describe(error))"
         }
@@ -60,6 +61,7 @@ extension AppModel {
         do {
             try await Background.run { try service.setDefaultSender(accountId: accountID, email: email) }
             await sidebar.load()
+            refreshSendersOfOpenDrafts()
         } catch {
             notice = "Could not change the default address: \(ErrorText.describe(error))"
         }
@@ -81,6 +83,7 @@ extension AppModel {
         do {
             _ = try await Background.run { try service.removeSenderAddress(accountId: accountID, email: email) }
             await sidebar.load()
+            refreshSendersOfOpenDrafts()
             undo.present(
                 UndoOffer(
                     kind: .senderAddress(
@@ -109,6 +112,7 @@ extension AppModel {
                 }
             }
             await sidebar.load()
+            refreshSendersOfOpenDrafts()
         } catch {
             notice = "Undo failed: \(ErrorText.describe(error))"
         }

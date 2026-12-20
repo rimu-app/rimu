@@ -135,6 +135,7 @@ final class OutgoingSigningTests: XCTestCase {
         XCTAssertEqual(draft.signing, .smime)
 
         // Another address of Work without a certificate of its own.
+        _ = try service.addSenderAddress(accountId: 1, email: "sales@work.example", displayName: "Sales")
         draft.chooseFrom(accountID: 1, email: "sales@work.example")
         await draft.signingTask?.value
         XCTAssertNil(draft.signing)
@@ -180,5 +181,223 @@ final class OutgoingSigningTests: XCTestCase {
         XCTAssertEqual(OutboxPresentation.couldNotSignReason("Could not sign: PGP key missing"), "PGP key missing")
         XCTAssertNil(OutboxPresentation.couldNotSignReason("Code: 550, Message: Mailbox unavailable"))
         XCTAssertNil(OutboxPresentation.couldNotSignReason("login failed: could not sign in"))
+    }
+
+    // MARK: Review of outgoing signing
+
+    /// An app over a fake and a key store.
+    ///
+    /// - Parameters:
+    ///   - service: The fake.
+    ///   - store: Where PGP keys are kept.
+    /// - Returns: The model, its keys and certificates read.
+    private func makeApp(_ service: FakeMailService, pgpKeys store: PgpKeyStore) async -> AppModel {
+        let model: AppModel = AppModel(
+            service: service,
+            secrets: SecretStore(dataDirectory: directory, keychain: { _, _ in nil }),
+            searchDebounce: .zero,
+            undo: UndoModel(window: .seconds(60)),
+            environment: AppEnvironment(
+                preferences: MemoryPreferences(), dock: NoDockBadge(), notifications: NoNotifications(),
+                isAppActive: { false }, activateApp: {}, openSettings: {}),
+            pgpKeys: store
+        )
+        await model.loadInitialState()
+        await model.prepareEncryption()
+        return model
+    }
+
+    /// A lookup that found nothing is "no such item"; any other failure
+    /// (a locked Keychain, access refused) is an error, not "no key".
+    func testAKeychainFailureIsNotTakenForAMissingItem() throws {
+        XCTAssertNil(try SystemKeychain.password(status: errSecItemNotFound, item: nil))
+        XCTAssertEqual(try SystemKeychain.password(status: errSecSuccess, item: Data("key".utf8) as CFData), "key")
+        for status: OSStatus in [errSecAuthFailed, errSecInteractionNotAllowed, errSecUserCanceled, errSecNotAvailable] {
+            XCTAssertThrowsError(try SystemKeychain.password(status: status, item: nil)) { error in
+                XCTAssertEqual(error as? SystemKeychain.ReadError, SystemKeychain.ReadError(status: status))
+            }
+        }
+        XCTAssertThrowsError(try SystemKeychain.password(status: errSecSuccess, item: nil))
+    }
+
+    /// A key file that is there and cannot be read is an error, not "no key".
+    func testAKeyFileThatCannotBeReadIsNotTakenForNoKey() throws {
+        let store: PgpKeyStore = PgpKeyStore.files(dataDirectory: directory)
+        try store.store(Data([1, 2, 3]), for: "gleb@work.example")
+        let file: URL = directory.appendingPathComponent("dev-secrets/gleb@work.example.pgp")
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: file.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path) }
+        XCTAssertThrowsError(try store.key(for: "gleb@work.example"))
+        XCTAssertNil(try store.key(for: "gleb@fastmail.example"), "an account without a file has no key")
+    }
+
+    /// At launch the app tells the core whether every key store was read:
+    /// one that failed is reported, so "no key" is not taken for settled.
+    func testAFailedKeyReadIsReportedToTheCore() async {
+        struct Denied: Error {}
+        let service: FakeMailService = FakeMailService()
+        service.addAccount(id: 1, email: "gleb@work.example", displayName: "Gleb Vodovozov")
+        service.addAccount(id: 2, email: "gleb@fastmail.example", displayName: "Gleb Vodovozov")
+        let denied: PgpKeyStore = PgpKeyStore(
+            readsKeychainCertificates: true,
+            reader: { email in
+                if email == "gleb@fastmail.example" { throw Denied() }
+                return nil
+            }, writer: { _, _ in }, remover: { _ in })
+        _ = await makeApp(service, pgpKeys: denied)
+        XCTAssertEqual(service.outgoingSigningStore.pgpKeysReadReports, [false])
+        XCTAssertEqual(service.encryptionStore.keychainReadCount, 1)
+        XCTAssertEqual(service.outgoingSigningStore.noKeychainIdentitiesCount, 0)
+    }
+
+    /// A read that worked is reported as complete; a run that leaves the
+    /// Keychain alone says it has no certificates, for certain.
+    func testACompleteReadIsReportedToTheCore() async {
+        let (service, _) = await makeApp()
+        XCTAssertEqual(service.outgoingSigningStore.pgpKeysReadReports, [true])
+        XCTAssertEqual(service.outgoingSigningStore.noKeychainIdentitiesCount, 1)
+        XCTAssertEqual(service.encryptionStore.keychainReadCount, 0)
+    }
+
+    /// A quick reply over a draft, as one being written in a reader.
+    ///
+    /// - Parameters:
+    ///   - model: The app.
+    ///   - threadID: Its conversation.
+    /// - Returns: The quick reply.
+    private func quickReply(in model: AppModel, threadID: Int64) throws -> QuickReplyModel {
+        let account: AccountInfo = try XCTUnwrap(model.sidebar.accounts.first { $0.id == 1 })
+        return QuickReplyModel(
+            compose: model.makeComposeModel(ComposeDraft.new(from: account), focus: .body), threadID: threadID,
+            mode: .reply, targetID: 1, newestID: 1, original: "", userText: "", isOpen: true)
+    }
+
+    /// Every open draft follows the setting: a compose window and the
+    /// quick replies of the mailbox tab, a mail tab and each message window.
+    func testEveryKindOfOpenDraftFollowsTheSetting() async throws {
+        let (service, model) = await makeApp()
+        service.addMessages([1, 2, 3, 4], to: 10)
+        await model.select(.mailbox(id: 10))
+        await model.openInNewTab(1)
+        await model.openInWindow(2)
+        await model.openInWindow(3)
+        let tab: MailTab = try XCTUnwrap(model.tabs.tabs.first)
+        XCTAssertEqual(model.messageWindows.windows.count, 2)
+
+        let account: AccountInfo = try XCTUnwrap(model.sidebar.accounts.first { $0.id == 1 })
+        let window: ComposeModel = model.makeComposeModel(ComposeDraft.new(from: account), focus: .body)
+        model.compose.track(window)
+        model.reader.quickReply = try quickReply(in: model, threadID: 100)
+        tab.reader.quickReply = try quickReply(in: model, threadID: 101)
+        for (index, messageWindow) in model.messageWindows.windows.enumerated() {
+            messageWindow.reader.quickReply = try quickReply(in: model, threadID: 102 + Int64(index))
+        }
+        let drafts: [ComposeModel] =
+            [window] + ([model.reader, tab.reader] + model.messageWindows.windows.map(\.reader)).compactMap { $0.quickReply?.compose }
+        XCTAssertEqual(drafts.count, 5)
+        for draft in drafts {
+            await draft.signingTask?.value
+            XCTAssertNil(draft.signing)
+        }
+
+        await model.setSignOutgoing(for: 1, .smime)
+        for (index, draft) in drafts.enumerated() {
+            await draft.signingTask?.value
+            XCTAssertEqual(draft.signing, .smime, "draft \(index)")
+        }
+
+        await model.setSignOutgoing(for: 1, nil)
+        for (index, draft) in drafts.enumerated() {
+            await draft.signingTask?.value
+            XCTAssertNil(draft.signing, "draft \(index)")
+        }
+    }
+
+    /// A new default address reaches an open draft: its From line and its
+    /// mark are about the address the store will send from.
+    func testAnOpenDraftFollowsTheDefaultSenderAndARemovedAlias() async throws {
+        let (service, model) = await makeApp()
+        _ = try service.addSenderAddress(accountId: 1, email: "sales@work.example", displayName: "Sales")
+        await model.sidebar.load()
+        await model.setSignOutgoing(for: 1, .smime)
+        let account: AccountInfo = try XCTUnwrap(model.sidebar.accounts.first { $0.id == 1 })
+        let draft: ComposeModel = model.makeComposeModel(ComposeDraft.new(from: account), focus: .body)
+        model.compose.track(draft)
+        await draft.signingTask?.value
+        XCTAssertEqual(draft.currentFrom?.email, "gleb@work.example")
+        XCTAssertEqual(draft.signing, .smime)
+
+        // The alias, which has no certificate, becomes the default.
+        await model.makeDefaultSender("sales@work.example", account: 1)
+        await draft.signingTask?.value
+        XCTAssertEqual(draft.currentFrom?.email, "sales@work.example", "the From line shows what will be sent from")
+        XCTAssertNil(draft.signing, "and the mark is about that address")
+
+        // The draft chooses the alias; the alias is removed: back to the default.
+        await model.makeDefaultSender("gleb@work.example", account: 1)
+        draft.chooseFrom(accountID: 1, email: "sales@work.example")
+        await draft.signingTask?.value
+        XCTAssertNil(draft.signing)
+        await model.removeSenderAddress("sales@work.example", account: 1)
+        await draft.signingTask?.value
+        XCTAssertEqual(draft.currentFrom?.email, "gleb@work.example")
+        XCTAssertEqual(draft.signing, .smime)
+    }
+
+    /// The Accounts settings and Retry of a message that could not be
+    /// signed read the Keychain's certificates again: one replaced since
+    /// launch is used without a restart.
+    func testCertificatesAreReadAgainForSettingsAndForRetry() async throws {
+        let service: FakeMailService = FakeMailService()
+        service.addAccount(id: 1, email: "gleb@work.example", displayName: "Gleb Vodovozov")
+        service.addMailbox(id: 10, accountID: 1, name: "INBOX", kind: .inbox)
+        let anna: Person = Person(name: "Anna", email: "anna@example.com")
+        service.addOutboxEntry(
+            id: 31, accountID: 1, subject: "Unsigned", to: [anna], status: .failed,
+            error: "Could not sign: S/MIME certificate expired")
+        service.addOutboxEntry(id: 32, accountID: 1, subject: "Refused", to: [anna], status: .failed, error: "550 no")
+        let keychain: PgpKeyStore = PgpKeyStore(
+            readsKeychainCertificates: true, reader: { _ in nil }, writer: { _, _ in }, remover: { _ in })
+        let model: AppModel = await makeApp(service, pgpKeys: keychain)
+        XCTAssertEqual(service.encryptionStore.keychainReadCount, 1, "at launch")
+        XCTAssertNil(model.encryption.certificates["gleb@work.example"])
+
+        // A certificate arrives in the Keychain; Settings opens.
+        service.encryptionStore.addCertificate(
+            OwnSmimeCertificate(issuer: "Sectigo", notAfter: 1_804_075_200), for: "gleb@work.example")
+        await model.reloadEncryption()
+        XCTAssertEqual(service.encryptionStore.keychainReadCount, 2)
+        XCTAssertEqual(model.encryption.certificates["gleb@work.example"]?.issuer, "Sectigo")
+
+        // Retry of the message that could not be signed reads them again first.
+        await model.outbox.refresh()
+        await model.retryOutgoing(31)
+        XCTAssertEqual(service.encryptionStore.keychainReadCount, 3)
+        XCTAssertEqual(service.outgoingSigningStore.pgpKeysReadReports, [true, true])
+        // Any other failure does not touch the Keychain.
+        await model.retryOutgoing(32)
+        XCTAssertEqual(service.encryptionStore.keychainReadCount, 3)
+    }
+
+    /// Undo of Cancel queues the message through the call that keeps what
+    /// it was to be signed with, not through the ordinary send.
+    func testUndoOfCancelKeepsTheSigningRequirement() async throws {
+        let (service, model) = await makeApp()
+        let anna: Person = Person(name: "Anna", email: "anna@example.com")
+        service.addOutboxEntry(id: 31, accountID: 1, subject: "Waiting", to: [anna])
+        service.addOutboxEntry(
+            id: 32, accountID: 1, subject: "Unsigned", to: [anna], status: .failed,
+            error: "Could not sign: PGP key missing")
+        await model.outbox.refresh()
+
+        for (id, subject) in [(Int64(31), "Waiting"), (Int64(32), "Unsigned")] {
+            await model.cancelOutgoing(id)
+            let draftID: Int64 = try XCTUnwrap(try service.drafts().first { $0.subject == subject }?.id)
+            XCTAssertEqual(model.undo.offer?.label, "Moved to Drafts")
+            await model.undoFromBar()
+            XCTAssertEqual(service.outgoingSigningStore.cancelledDraftsSentAgain.last, draftID, subject)
+            XCTAssertTrue(model.outbox.entries.contains { $0.subject == subject })
+        }
+        XCTAssertEqual(service.outgoingSigningStore.cancelledDraftsSentAgain.count, 2)
     }
 }

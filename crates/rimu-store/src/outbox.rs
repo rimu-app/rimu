@@ -286,10 +286,21 @@ impl Store {
             for (attachment, hash) in content.attachments.iter().zip(&hashes) {
                 self.blobs.put_hashed(hash, &attachment.data)?;
             }
+            let waiting: bool = tx.query_row(
+                "SELECT EXISTS (SELECT 1 FROM outbox WHERE id = ?1 AND state IN ('queued', 'failed'))",
+                [id.0],
+                |row| row.get(0),
+            )?;
+            if !waiting {
+                return Ok(None);
+            }
+            let (draft, _) = write_draft(tx, None, content, &hashes, now)?;
+            // Before the row goes: Undo of Cancel queues the message as
+            // it was to be signed, whatever the account says by then.
+            crate::outgoing_signing::remember_cancelled_sign(tx, id, draft)?;
             let Some(raw) = take_waiting(tx, id)? else {
                 return Ok(None);
             };
-            let (draft, _) = write_draft(tx, None, content, &hashes, now)?;
             if let Some(answered) = answers {
                 set_reply_target(tx, draft, content.account, answered)?;
             }

@@ -147,7 +147,8 @@ impl From<CoreError> for RimuError {
             | CoreError::AlreadySending
             | CoreError::NoUnsubscribe
             | CoreError::NotInInbox
-            | CoreError::InviteNotAnswerable => RimuError::Invalid { message },
+            | CoreError::InviteNotAnswerable
+            | CoreError::SigningUnavailable(_) => RimuError::Invalid { message },
             CoreError::Folder(refusal) => refusal.into(),
             // A refused link will be refused again; a failed request or a
             // status other than 2xx may work later, like a failed download.

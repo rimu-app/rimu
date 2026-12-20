@@ -1,6 +1,8 @@
 //! Reading what a certificate says about itself: who issued it, how long
-//! it is valid and which mail addresses it names.
+//! it is valid, which mail addresses it names and whether it may sign
+//! mail.
 
+use x509_cert::der::asn1::BitString;
 use x509_cert::der::oid::ObjectIdentifier;
 use x509_cert::der::Decode;
 use x509_cert::ext::pkix::name::GeneralName;
@@ -15,6 +17,14 @@ const COMMON_NAME: ObjectIdentifier = ObjectIdentifier::new_unwrap("2.5.4.3");
 const EMAIL_ADDRESS: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.2.840.113549.1.9.1");
 /// The subject alternative name extension.
 const SUBJECT_ALT_NAME: ObjectIdentifier = ObjectIdentifier::new_unwrap("2.5.29.17");
+/// The key usage extension.
+pub(crate) const KEY_USAGE: ObjectIdentifier = ObjectIdentifier::new_unwrap("2.5.29.15");
+/// The extended key usage extension.
+const EXTENDED_KEY_USAGE: ObjectIdentifier = ObjectIdentifier::new_unwrap("2.5.29.37");
+/// The extended key usage that allows everything.
+const ANY_USAGE: ObjectIdentifier = ObjectIdentifier::new_unwrap("2.5.29.37.0");
+/// The extended key usage for protecting mail.
+const EMAIL_PROTECTION: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.3.6.1.5.5.7.3.4");
 
 /// What a certificate says about itself.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -24,8 +34,26 @@ pub struct CertificateInfo {
     /// Who issued it: the issuer's organisation, or failing that its
     /// common name; empty when it has neither.
     pub issuer: String,
+    /// The start of its validity, as Unix seconds.
+    pub not_before: i64,
     /// The end of its validity, as Unix seconds.
     pub not_after: i64,
+    /// Whether its extensions let it sign mail (see
+    /// [`allows_signing_mail`]): the rule a signature on incoming mail is
+    /// judged by, so a certificate chosen for signing by it is one a
+    /// reader accepts.
+    pub signs_mail: bool,
+}
+
+impl CertificateInfo {
+    /// Whether the certificate can sign mail at a moment.
+    ///
+    /// Input: the moment, Unix seconds. Returns true when the moment is
+    /// inside its validity (the start included, the end not) and its
+    /// extensions let it sign mail.
+    pub fn can_sign_mail_at(&self, now: i64) -> bool {
+        self.signs_mail && self.not_before <= now && now < self.not_after
+    }
 }
 
 /// Read a certificate.
@@ -63,8 +91,41 @@ pub fn certificate_info(der: &[u8]) -> Option<CertificateInfo> {
     Some(CertificateInfo {
         emails,
         issuer: issuer_name(&certificate),
+        not_before: tbs.validity().not_before.to_unix_duration().as_secs() as i64,
         not_after: tbs.validity().not_after.to_unix_duration().as_secs() as i64,
+        signs_mail: allows_signing_mail(&certificate),
     })
+}
+
+/// Whether a certificate may be used to sign mail, by Rimu's own reading
+/// of it. For incoming mail the Mac's policy is asked too; this check
+/// does not depend on what a system update makes of that policy, and it
+/// is the one a certificate for signing outgoing mail is chosen by.
+///
+/// Input: the certificate. Two extensions can limit it. Extended key
+/// usage: none means no limit; otherwise it must list mail protection
+/// or "any" (a web server's certificate does not). Key usage: none
+/// means no limit; otherwise it must allow `digitalSignature` or
+/// `nonRepudiation` (RFC 8550, section 4.4.2), so a certificate made
+/// only for encrypting to its holder signs nothing. Returns false too
+/// when an extension that is present cannot be read.
+pub(crate) fn allows_signing_mail(certificate: &Certificate) -> bool {
+    let Some(extensions) = certificate.tbs_certificate().extensions() else {
+        return true;
+    };
+    let extension = |id: ObjectIdentifier| extensions.iter().find(|extension| extension.extn_id == id);
+    let for_mail = extension(EXTENDED_KEY_USAGE).is_none_or(|extension| {
+        Vec::<ObjectIdentifier>::from_der(extension.extn_value.as_bytes())
+            .is_ok_and(|usages| usages.iter().any(|usage| *usage == EMAIL_PROTECTION || *usage == ANY_USAGE))
+    });
+    let for_signing = extension(KEY_USAGE).is_none_or(|extension| {
+        // Bit 0 is digitalSignature and bit 1 nonRepudiation; DER
+        // numbers the bits of a bit string from the top of its first
+        // byte.
+        BitString::from_der(extension.extn_value.as_bytes())
+            .is_ok_and(|bits| bits.raw_bytes().first().is_some_and(|first| first & 0b1100_0000 != 0))
+    });
+    for_mail && for_signing
 }
 
 /// Who issued a certificate, in a word or two.
@@ -108,5 +169,30 @@ mod tests {
         assert_eq!(info.issuer, "Petrova Studio CA");
         assert!(info.not_after > 1_798_761_600, "valid past 2027");
         assert_eq!(certificate_info(b"not a certificate"), None);
+    }
+
+    /// 15 December 2026, inside the validity of the "ok" certificate.
+    const NOW: i64 = 1_797_000_000;
+
+    #[test]
+    fn only_a_certificate_valid_now_and_made_for_signing_mail_can_sign() {
+        let read = |der: &[u8]| certificate_info(der).unwrap();
+        let ok = read(include_bytes!("../tests/fixtures/smime-signer-ok.der"));
+        assert_eq!(ok.emails, ["signer@rimu.example".to_string()]);
+        assert!(ok.signs_mail && ok.can_sign_mail_at(NOW));
+        // The bounds: the first second counts, the last does not.
+        assert!(ok.can_sign_mail_at(ok.not_before) && !ok.can_sign_mail_at(ok.not_before - 1));
+        assert!(ok.can_sign_mail_at(ok.not_after - 1) && !ok.can_sign_mail_at(ok.not_after));
+
+        let future = read(include_bytes!("../tests/fixtures/smime-signer-future.der"));
+        assert!(future.signs_mail && !future.can_sign_mail_at(NOW), "not valid yet");
+        let expired = read(include_bytes!("../tests/fixtures/smime-signer-expired.der"));
+        assert!(expired.signs_mail && !expired.can_sign_mail_at(NOW), "no longer valid");
+        let encrypts = read(include_bytes!("../tests/fixtures/smime-signer-encrypt-only.der"));
+        assert!(!encrypts.signs_mail && !encrypts.can_sign_mail_at(NOW), "key usage keyEncipherment only");
+        let web = read(include_bytes!("../tests/fixtures/smime-signer-web.der"));
+        assert!(!web.signs_mail && !web.can_sign_mail_at(NOW), "extended key usage serverAuth only");
+        // A certificate without either extension is not limited.
+        assert!(read(include_bytes!("../tests/fixtures/smime-reader.der")).signs_mail);
     }
 }

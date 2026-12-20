@@ -53,6 +53,17 @@ pub struct Draft {
     pub adds_signature: Option<bool>,
 }
 
+/// How it is decided whether a message being queued is to be signed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Signing {
+    /// By the account's setting and the sending address's certificate or
+    /// key, as they are now.
+    AsTheAccountSays,
+    /// As the message was queued before it was cancelled: the way, or
+    /// `None` for unsigned.
+    AsBefore(Option<rimu_store::OutgoingSigning>),
+}
+
 /// When a queued message may be sent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum SendTime {
@@ -156,7 +167,7 @@ impl Core {
         calendar: OutgoingCalendar,
         now: i64,
     ) -> Result<OutboxId> {
-        self.queue_message(draft, None, SendTime::AfterUndo(undo_window), now, Some(calendar))
+        self.queue_message(draft, None, SendTime::AfterUndo(undo_window), now, Some(calendar), Signing::AsTheAccountSays)
     }
 
     /// The body of [`Core::send_replacing`] and [`Core::send_at`]: queue a
@@ -166,15 +177,38 @@ impl Core {
     /// it and the current time, Unix seconds. Returns the outbox id, or
     /// [`CoreError::NoRecipients`].
     fn queue(&self, draft: &Draft, saved: Option<DraftId>, when: SendTime, now: i64) -> Result<OutboxId> {
-        self.queue_message(draft, saved, when, now, None)
+        self.queue_message(draft, saved, when, now, None, Signing::AsTheAccountSays)
+    }
+
+    /// Queue again a message that was taken back out of the Outbox with
+    /// Cancel (Undo of "Moved to Drafts").
+    ///
+    /// Inputs: the draft as it was saved then, its saved draft's id and
+    /// the undo-send delay. Unlike [`Core::send_replacing`] the message
+    /// is queued to be signed as it was before it was cancelled, whatever
+    /// the account's setting and the user's keys say by now: one that was
+    /// to be signed still is (and stops in the Outbox with the reason if
+    /// it cannot be), one that was not still is not. A draft that was
+    /// changed since, or never came out of the Outbox, is queued as
+    /// [`Core::send_replacing`] does. Returns the outbox id, or
+    /// [`CoreError::NoRecipients`].
+    pub fn send_cancelled_again(&self, draft: &Draft, saved: DraftId, undo_window: Duration) -> Result<OutboxId> {
+        let signing = match self.store().draft_cancelled_sign(saved)? {
+            Some(requirement) => Signing::AsBefore(requirement),
+            None => Signing::AsTheAccountSays,
+        };
+        self.queue_message(draft, Some(saved), SendTime::AfterUndo(undo_window), unix_now(), None, signing)
     }
 
     /// Build a draft's message and queue it.
     ///
     /// Inputs: the draft, the saved draft to delete (or `None`), when to
-    /// send it, the current time, Unix seconds, and an iCalendar object for
-    /// the body, if any. Returns the outbox id, or
-    /// [`CoreError::NoRecipients`].
+    /// send it, the current time, Unix seconds, an iCalendar object for
+    /// the body, if any, and how to decide whether it is signed. The
+    /// sending address is resolved once: the `From` field, the envelope
+    /// sender and the signing decision all use it. Returns the outbox id,
+    /// [`CoreError::NoRecipients`], or [`CoreError::SigningUnavailable`]
+    /// (see [`Core::signs_from`]); on an error nothing is queued.
     fn queue_message(
         &self,
         draft: &Draft,
@@ -182,6 +216,7 @@ impl Core {
         when: SendTime,
         now: i64,
         calendar: Option<OutgoingCalendar>,
+        signing: Signing,
     ) -> Result<OutboxId> {
         let sender = self.store().sender_for(draft.account, draft.from.as_deref())?;
         let clock = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
@@ -210,7 +245,10 @@ impl Core {
             subject: &draft.subject,
             thread_anchor: anchor.as_deref(),
             preview: &preview,
-            sign: self.signs_from(draft.account, draft.from.as_deref())?,
+            sign: match signing {
+                Signing::AsTheAccountSays => self.signs_address(draft.account, &sender.email)?,
+                Signing::AsBefore(requirement) => requirement,
+            },
         };
         let queued = match when {
             SendTime::AfterUndo(undo_window) => {

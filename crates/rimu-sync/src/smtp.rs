@@ -197,7 +197,8 @@ where
         // A message queued to be signed is signed now, after its date is
         // final, and stored so. One that cannot be signed is not sent: it
         // stays in the outbox as failed with the reason, for the user to
-        // retry once the certificate or key is back. If the signed message
+        // retry once the certificate or key is back; or queued, when the
+        // certificates or keys were not read in this run. If the signed message
         // cannot be stored nothing went out, and it waits for the next
         // pass.
         match blocking(|| core.sign_for_sending(item.id, &raw, &item.mail_from, now)) {
@@ -205,8 +206,15 @@ where
             Ok(SignedForSending::Signed(signed)) => raw = signed,
             Ok(SignedForSending::Failed(failure)) => {
                 tracing::warn!(outbox = item.id.0, reason = failure.reason(), "could not sign a message");
-                settled(item.id, blocking(|| core.store().fail_outgoing(item.id, &failure.error_text(), true))?);
-                report.failed += 1;
+                // Keys or certificates that were not read say nothing
+                // about this message: it stays queued for a later pass.
+                let stops = failure.is_final();
+                settled(item.id, blocking(|| core.store().fail_outgoing(item.id, &failure.error_text(), stops))?);
+                if stops {
+                    report.failed += 1;
+                } else {
+                    report.deferred += 1;
+                }
                 continue;
             }
             Err(e) => {

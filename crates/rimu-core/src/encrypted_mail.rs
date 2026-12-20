@@ -22,7 +22,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use rimu_crypto::{
-    certificate_info, decrypt_pgp, decrypt_smime, is_smime_encrypted, keychain_identities, PgpDecryption,
+    certificate_info, decrypt_pgp, decrypt_smime, is_smime_encrypted, keychain_identities, KeychainUnread, PgpDecryption,
     PgpImportError, PgpKey, PgpOutcome, PgpSecretKey, SmimeDecryption, SmimeIdentity,
 };
 use rimu_mime::{encrypted_message, parse_message, with_body_entity, with_decrypted_entity, EncryptedMessage};
@@ -199,6 +199,23 @@ pub struct OwnSmimeCertificate {
 /// threads.
 pub type SharedSmimeIdentity = Arc<dyn SmimeIdentity + Send + Sync>;
 
+/// Whether the user's keys or certificates of one kind were read.
+///
+/// "None found" and "could not look" must not be mixed up when mail is to
+/// be signed: the first lets a message from an address without a key go
+/// unsigned, the second must not (see `outgoing_signing`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum CredentialLookup {
+    /// Nobody has looked yet in this run (a command-line run never does).
+    #[default]
+    NotDone,
+    /// They were read: what the core holds is all there is.
+    Complete,
+    /// Reading them failed, in whole or in part: there may be more than
+    /// the core holds.
+    Failed,
+}
+
 /// The keys encrypted mail is opened with and what was opened lately.
 /// All of it lives in memory only.
 #[derive(Default)]
@@ -208,6 +225,11 @@ pub(crate) struct EncryptionState {
     pgp_keys: Mutex<Vec<(String, PgpSecretKey)>>,
     /// The user's S/MIME identities.
     smime: Mutex<Vec<SharedSmimeIdentity>>,
+    /// Whether the user's OpenPGP keys were read from where the app
+    /// keeps them.
+    pgp_read: Mutex<CredentialLookup>,
+    /// Whether the user's S/MIME identities were read.
+    smime_read: Mutex<CredentialLookup>,
     /// Whether "Search encrypted mail" is on.
     search: AtomicBool,
     /// The messages opened last, newest at the back.
@@ -312,6 +334,36 @@ impl Core {
         keys.iter().find(|(_, key)| key.public_key().emails().iter().any(|named| named == email)).map(|(_, key)| key.clone())
     }
 
+    /// The user's OpenPGP keys with the account each belongs to.
+    ///
+    /// Returns pairs of the account's lower-cased address and its key, in
+    /// the order the keys were handed over.
+    pub(crate) fn pgp_keys(&self) -> Vec<(String, PgpSecretKey)> {
+        self.encryption.pgp_keys.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone()
+    }
+
+    /// Tell the core how reading the user's stored OpenPGP keys went.
+    ///
+    /// Input: true when every account's key store was read (whether or
+    /// not it held a key), false when reading any of them failed. The app
+    /// calls this at launch after handing over the keys it found
+    /// ([`Core::set_pgp_secret_key`]); until then, and after a failure,
+    /// the core does not take "no key for this address" as settled.
+    pub fn set_pgp_keys_read(&self, complete: bool) {
+        let state = if complete { CredentialLookup::Complete } else { CredentialLookup::Failed };
+        *self.encryption.pgp_read.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = state;
+    }
+
+    /// Whether the user's OpenPGP keys were read.
+    pub fn pgp_keys_lookup(&self) -> CredentialLookup {
+        *self.encryption.pgp_read.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// Whether the user's S/MIME identities were read.
+    pub fn smime_identities_lookup(&self) -> CredentialLookup {
+        *self.encryption.smime_read.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
     /// The S/MIME identities the core holds.
     ///
     /// Returns them in the order they were handed over.
@@ -319,26 +371,48 @@ impl Core {
         self.encryption.smime.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone()
     }
 
-    /// Replace the S/MIME identities mail is opened with.
+    /// Replace the S/MIME identities mail is opened and signed with.
     ///
-    /// Input: the identities. Tests pass their own; the app calls
+    /// Input: the identities, taken as all the user has (the lookup is
+    /// complete). Tests pass their own; the app calls
     /// [`Core::load_keychain_identities`].
     pub fn set_smime_identities(&self, identities: Vec<SharedSmimeIdentity>) {
+        self.replace_smime_identities(identities, CredentialLookup::Complete);
+    }
+
+    /// Replace the S/MIME identities and note how reading them went.
+    ///
+    /// Inputs: the identities and the state of the lookup they came from.
+    fn replace_smime_identities(&self, identities: Vec<SharedSmimeIdentity>, lookup: CredentialLookup) {
         *self.encryption.smime.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = identities;
+        *self.encryption.smime_read.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = lookup;
         self.encryption.forget_opened();
     }
 
     /// Read the user's S/MIME identities from the Keychain.
     ///
     /// Reading the list asks the user nothing (using a private key later
-    /// may). Returns how many identities with a mail address were found;
-    /// always zero on a system without an S/MIME backend.
+    /// may). Call it again to pick up a certificate that was added or
+    /// replaced. When the Keychain cannot be searched (always so on a
+    /// system without an S/MIME backend) the core holds no identities and
+    /// remembers that the lookup failed
+    /// ([`Core::smime_identities_lookup`]), so mail that should be signed
+    /// is not taken to have no certificate. Returns how many identities
+    /// with a mail address were found.
     pub fn load_keychain_identities(&self) -> usize {
-        let identities: Vec<SharedSmimeIdentity> =
-            keychain_identities().into_iter().map(|identity| Arc::new(identity) as SharedSmimeIdentity).collect();
-        let count = identities.len();
-        self.set_smime_identities(identities);
-        count
+        match keychain_identities() {
+            Ok(found) => {
+                let identities: Vec<SharedSmimeIdentity> =
+                    found.into_iter().map(|identity| Arc::new(identity) as SharedSmimeIdentity).collect();
+                let count = identities.len();
+                self.replace_smime_identities(identities, CredentialLookup::Complete);
+                count
+            }
+            Err(KeychainUnread) => {
+                self.replace_smime_identities(Vec::new(), CredentialLookup::Failed);
+                0
+            }
+        }
     }
 
     /// The certificate S/MIME mail to an address is opened with.

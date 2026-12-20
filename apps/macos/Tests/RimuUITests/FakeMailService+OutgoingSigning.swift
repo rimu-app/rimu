@@ -13,6 +13,46 @@ final class FakeOutgoingSigningStore: @unchecked Sendable {
     private var able: [OutgoingSigning: Set<String>] = [:]
     /// The error the store throws, if set.
     private var failure: RimuError?
+    /// What the app said about reading the PGP keys, each time it said so.
+    private var keysReadReports: [Bool] = []
+    /// How often the app said this run has no Keychain certificates.
+    private var noKeychainReports: Int = 0
+    /// The saved drafts queued again by Undo of Cancel.
+    private var cancelledSentAgain: [Int64] = []
+
+    /// What the app reported about reading the PGP keys, oldest first.
+    var pgpKeysReadReports: [Bool] {
+        lock.withLock { keysReadReports }
+    }
+
+    /// How often the app said this run has no Keychain certificates.
+    var noKeychainIdentitiesCount: Int {
+        lock.withLock { noKeychainReports }
+    }
+
+    /// The saved drafts Undo of Cancel queued again, oldest first.
+    var cancelledDraftsSentAgain: [Int64] {
+        lock.withLock { cancelledSentAgain }
+    }
+
+    /// Note a report about reading the PGP keys.
+    ///
+    /// - Parameter complete: Whether every key store was read.
+    func notePgpKeysRead(_ complete: Bool) {
+        lock.withLock { keysReadReports.append(complete) }
+    }
+
+    /// Note that the app said this run has no Keychain certificates.
+    func noteNoKeychainIdentities() {
+        lock.withLock { noKeychainReports += 1 }
+    }
+
+    /// Note an Undo of Cancel.
+    ///
+    /// - Parameter draftID: The saved draft queued again.
+    func noteCancelledSentAgain(_ draftID: Int64) {
+        lock.withLock { cancelledSentAgain.append(draftID) }
+    }
 
     /// Give an address something to sign with.
     ///
@@ -86,8 +126,9 @@ extension FakeMailService {
         try outgoingSigningStore.setChoice(of: accountID, signing)
     }
 
-    /// The account's choice when the sending address (the account's own
-    /// when none is chosen) was allowed that kind.
+    /// The account's choice when the sending address was allowed that
+    /// kind. The address is resolved as the store does: the chosen one if
+    /// the account has it, else the account's default.
     ///
     /// - Parameters:
     ///   - accountID: The account.
@@ -98,10 +139,37 @@ extension FakeMailService {
         guard let choice = try outgoingSigningStore.choice(of: accountID) else {
             return nil
         }
-        let address: String? = try from ?? accounts().first { $0.id == accountID }?.email
-        guard let address, outgoingSigningStore.can(address, choice) else {
+        guard let account = try accounts().first(where: { $0.id == accountID }) else {
             return nil
         }
-        return choice
+        let address: String = SenderAddresses.address(from, of: account).email
+        return outgoingSigningStore.can(address, choice) ? choice : nil
+    }
+
+    /// See `OutgoingSigningService.setPgpKeysRead(complete:)`.
+    ///
+    /// - Parameter complete: Whether every key store was read.
+    func setPgpKeysRead(complete: Bool) {
+        outgoingSigningStore.notePgpKeysRead(complete)
+    }
+
+    /// See `OutgoingSigningService.useNoKeychainIdentities()`.
+    func useNoKeychainIdentities() {
+        outgoingSigningStore.noteNoKeychainIdentities()
+    }
+
+    /// See `OutgoingSigningService.sendCancelledAgain(draft:savedDraftId:undoSeconds:)`;
+    /// queues as `send` does and notes that it came from Undo of Cancel.
+    ///
+    /// - Parameters:
+    ///   - draft: The draft.
+    ///   - savedDraftId: Its saved draft.
+    ///   - undoSeconds: The undo-send delay.
+    /// - Returns: A new outbox id.
+    /// - Throws: The fake's send error.
+    func sendCancelledAgain(draft: DraftInfo, savedDraftId: Int64, undoSeconds: UInt32) throws -> Int64 {
+        let id: Int64 = try send(draft: draft, savedDraftId: savedDraftId, undoSeconds: undoSeconds)
+        outgoingSigningStore.noteCancelledSentAgain(savedDraftId)
+        return id
     }
 }

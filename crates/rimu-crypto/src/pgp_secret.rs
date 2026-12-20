@@ -10,13 +10,15 @@
 use std::io::Cursor;
 
 use pgp::composed::{
-    ArmorOptions, Deserializable, EncryptionCaps, KeyType, SecretKeyParamsBuilder, SignedSecretKey, SubkeyParamsBuilder,
+    ArmorOptions, Deserializable, EncryptionCaps, KeyType, SecretKeyParamsBuilder, SignedPublicKey, SignedSecretKey,
+    SubkeyParamsBuilder,
 };
 use pgp::crypto::ecc_curve::ECCCurve;
 use pgp::crypto::hash::HashAlgorithm;
 use pgp::crypto::sym::SymmetricKeyAlgorithm;
+use pgp::packet::SignatureType;
 use pgp::ser::Serialize;
-use pgp::types::{CompressionAlgorithm, KeyDetails, Password, SecretParams};
+use pgp::types::{CompressionAlgorithm, KeyDetails, Password, SecretParams, Tag};
 use smallvec::smallvec;
 use zeroize::Zeroizing;
 
@@ -29,7 +31,7 @@ const MAX_KEY_BYTES: usize = 1024 * 1024;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PgpImportError {
     /// The bytes are not an OpenPGP secret key, or the key names no
-    /// address, or it has no key to decrypt with.
+    /// address, or it has no key to decrypt with and none to sign with.
     NotAKey,
     /// The key is locked and no passphrase was given.
     NeedsPassphrase,
@@ -120,13 +122,20 @@ impl PgpSecretKey {
 
     /// Wrap a parsed, unlocked key.
     ///
-    /// Input: the key. Returns it with its public half, or `None` when
-    /// the public half names no address the primary key signed (see
-    /// [`PgpKey`]) or the key has nothing to decrypt with.
+    /// Input: the key. A key is taken when it can do one of the two jobs
+    /// Rimu has for it: decrypt (the primary key or a subkey whose secret
+    /// half is here has an encryption algorithm) or sign (see
+    /// [`can_sign`]). Whether it may sign at a given moment is judged
+    /// again when it signs. Returns it with its public half, or `None`
+    /// when the public half names no address the primary key signed (see
+    /// [`PgpKey`]) or the key can neither decrypt nor sign.
     fn from_unlocked(key: SignedSecretKey) -> Option<Self> {
-        let public = Some(PgpKey::from_key(key.to_public_key())).filter(|public| !public.emails().is_empty())?;
-        let decrypts = key.primary_key.algorithm().can_encrypt() || !key.secret_subkeys.is_empty();
-        decrypts.then_some(Self { key, public })
+        let certificate = key.to_public_key();
+        let decrypts = key.primary_key.algorithm().can_encrypt()
+            || key.secret_subkeys.iter().any(|sub| sub.key.algorithm().can_encrypt());
+        let signs = can_sign(&key, &certificate);
+        let public = Some(PgpKey::from_key(certificate)).filter(|public| !public.emails().is_empty())?;
+        (decrypts || signs).then_some(Self { key, public })
     }
 
     /// The key with its secret half, in binary form, for the caller to
@@ -153,6 +162,40 @@ impl PgpSecretKey {
     }
 }
 
+/// Whether a key has a key that can sign data, its dates aside.
+///
+/// Inputs: the key and its public half. The primary key can when its
+/// algorithm signs and one of its self-signatures (a certification of a
+/// user id, or a direct key signature, made by the primary key itself)
+/// allows signing or limits it to no use at all, the rule a signature is
+/// judged by (see [`PgpKey`]). A subkey can when its secret half is here,
+/// its algorithm signs, and a binding the primary key made allows
+/// signing. Returns true when one of them can.
+fn can_sign(key: &SignedSecretKey, certificate: &SignedPublicKey) -> bool {
+    let primary = &certificate.primary_key;
+    let on_users = certificate.details.users.iter().flat_map(|user| {
+        user.signatures.iter().filter(move |sig| {
+            sig.is_certification() && sig.verify_certification(primary, Tag::UserId, &user.id).is_ok()
+        })
+    });
+    let direct = certificate.details.direct_signatures.iter().filter(|sig| sig.verify_key(primary).is_ok());
+    let primary_signs = primary.algorithm().can_sign()
+        && on_users.chain(direct).any(|sig| {
+            let flags = sig.key_flags();
+            let limited = flags.certify() || flags.encrypt_comms() || flags.encrypt_storage() || flags.authentication();
+            flags.sign() || !limited
+        });
+    primary_signs
+        || key.secret_subkeys.iter().any(|sub| {
+            sub.key.algorithm().can_sign()
+                && sub.signatures.iter().any(|sig| {
+                    sig.typ() == Some(SignatureType::SubkeyBinding)
+                        && sig.key_flags().sign()
+                        && sig.verify_subkey_binding(primary, sub.key.public_key()).is_ok()
+                })
+        })
+}
+
 /// Whether secret key material is protected by a passphrase.
 fn is_locked(params: &SecretParams) -> bool {
     match params {
@@ -163,6 +206,8 @@ fn is_locked(params: &SecretParams) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use pgp::composed::SubkeyParams;
+
     use super::*;
 
     const READER: &[u8] = include_bytes!("../tests/fixtures/pgp-reader.secret.key");
@@ -207,6 +252,46 @@ mod tests {
         assert_eq!(locked.public_key().emails(), ["locked@rimu.example".to_string()]);
         // What is stored afterwards opens without the passphrase.
         assert!(PgpSecretKey::from_bytes(&locked.to_bytes()).is_some());
+    }
+
+    /// Make a version 4 key that names `a@b.example`.
+    ///
+    /// Inputs: the primary key's algorithm, whether it may sign (it always
+    /// certifies) and the subkeys. Returns the key file's bytes.
+    fn key_file(key_type: KeyType, sign: bool, subkeys: Vec<SubkeyParams>) -> Vec<u8> {
+        let mut builder = SecretKeyParamsBuilder::default();
+        builder.key_type(key_type).can_certify(true).can_sign(sign).primary_user_id("<a@b.example>".into());
+        for params in subkeys {
+            builder.subkey(params);
+        }
+        builder.build().unwrap().generate(rand::thread_rng()).unwrap().to_bytes().unwrap()
+    }
+
+    #[test]
+    fn a_key_that_only_signs_is_taken_in() {
+        let bytes = key_file(KeyType::Ed25519Legacy, true, Vec::new());
+        let key = PgpSecretKey::import(&bytes, None).unwrap();
+        assert_eq!(key.public_key().emails(), ["a@b.example".to_string()]);
+        assert!(PgpSecretKey::from_bytes(&key.to_bytes()).is_some());
+    }
+
+    #[test]
+    fn a_key_that_can_neither_sign_nor_decrypt_is_not_a_key() {
+        // The primary key only certifies; its one subkey only authenticates.
+        let authenticates =
+            SubkeyParamsBuilder::default().key_type(KeyType::Ed25519Legacy).can_authenticate(true).build().unwrap();
+        let bytes = key_file(KeyType::Ed25519Legacy, false, vec![authenticates]);
+        assert_eq!(PgpSecretKey::import(&bytes, None).unwrap_err(), PgpImportError::NotAKey);
+        assert_eq!(
+            PgpSecretKey::import(&key_file(KeyType::Ed25519Legacy, false, Vec::new()), None).unwrap_err(),
+            PgpImportError::NotAKey
+        );
+    }
+
+    #[test]
+    fn a_key_with_a_signing_subkey_alone_is_taken_in() {
+        let signs = SubkeyParamsBuilder::default().key_type(KeyType::Ed25519Legacy).can_sign(true).build().unwrap();
+        assert!(PgpSecretKey::import(&key_file(KeyType::Ed25519Legacy, false, vec![signs]), None).is_ok());
     }
 
     #[test]

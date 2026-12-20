@@ -112,9 +112,9 @@ final class EncryptionSettingsTests: XCTestCase {
         await model.generatePgpKey(for: 1)
 
         XCTAssertEqual(model.encryption.keys["gleb@work.example"]?.keyId, "0123456789ABCDEF")
-        XCTAssertEqual(store.key(for: "gleb@work.example"), service.encryptionStore.secret(for: "gleb@work.example"))
-        XCTAssertNotNil(store.key(for: "gleb@work.example"))
-        XCTAssertNil(store.key(for: "gleb@fastmail.example"))
+        XCTAssertEqual(try store.key(for: "gleb@work.example"), service.encryptionStore.secret(for: "gleb@work.example"))
+        XCTAssertNotNil(try store.key(for: "gleb@work.example"))
+        XCTAssertNil(try store.key(for: "gleb@fastmail.example"))
         await waitUntil { service.encryptionStore.relistCount == 2 }
         XCTAssertEqual(service.encryptionStore.relistCount, 2)
     }
@@ -126,7 +126,7 @@ final class EncryptionSettingsTests: XCTestCase {
 
         XCTAssertNil(model.encryption.importForm)
         XCTAssertEqual(model.encryption.keys["gleb@fastmail.example"]?.keyId, "41C7D0B39E158F2A")
-        XCTAssertNotNil(store.key(for: "gleb@fastmail.example"))
+        XCTAssertNotNil(try store.key(for: "gleb@fastmail.example"))
     }
 
     /// A locked key opens the passphrase dialog; a wrong passphrase keeps it open, the right one imports.
@@ -136,7 +136,7 @@ final class EncryptionSettingsTests: XCTestCase {
 
         XCTAssertEqual(model.encryption.importForm?.accountID, 1)
         XCTAssertEqual(model.encryption.importForm?.canImport, false)
-        XCTAssertNil(store.key(for: "gleb@work.example"))
+        XCTAssertNil(try store.key(for: "gleb@work.example"))
         await model.submitPgpImport()
         XCTAssertNotNil(model.encryption.importForm, "nothing typed: nothing happens")
 
@@ -144,13 +144,13 @@ final class EncryptionSettingsTests: XCTestCase {
         await model.submitPgpImport()
         XCTAssertNotNil(model.encryption.importForm)
         XCTAssertEqual(model.notice, "Wrong passphrase")
-        XCTAssertNil(store.key(for: "gleb@work.example"))
+        XCTAssertNil(try store.key(for: "gleb@work.example"))
 
         model.encryption.importForm?.passphrase = "sesame"
         await model.submitPgpImport()
         XCTAssertNil(model.encryption.importForm)
         XCTAssertEqual(model.encryption.keys["gleb@work.example"]?.keyId, "41C7D0B39E158F2A")
-        XCTAssertNotNil(store.key(for: "gleb@work.example"))
+        XCTAssertNotNil(try store.key(for: "gleb@work.example"))
     }
 
     /// Cancel closes the passphrase dialog and keeps nothing.
@@ -160,7 +160,7 @@ final class EncryptionSettingsTests: XCTestCase {
         model.cancelPgpImport()
 
         XCTAssertNil(model.encryption.importForm)
-        XCTAssertNil(store.key(for: "gleb@work.example"))
+        XCTAssertNil(try store.key(for: "gleb@work.example"))
     }
 
     /// A file that is not a key, and a cancelled panel, keep nothing.
@@ -168,7 +168,7 @@ final class EncryptionSettingsTests: XCTestCase {
         let (_, store, model) = await makeApp()
         await model.importPgpKey(for: 1, panels: try panels(file: "hello"))
         XCTAssertEqual(model.notice, "Not a PGP secret key")
-        XCTAssertNil(store.key(for: "gleb@work.example"))
+        XCTAssertNil(try store.key(for: "gleb@work.example"))
 
         model.notice = nil
         await model.importPgpKey(for: 1, panels: try panels(file: nil))
@@ -194,15 +194,15 @@ final class EncryptionSettingsTests: XCTestCase {
 
         model.askToRemovePgpKey(for: 1)
         XCTAssertEqual(model.encryption.removalCandidate, 1)
-        XCTAssertNotNil(store.key(for: "gleb@work.example"), "asking removes nothing")
+        XCTAssertNotNil(try store.key(for: "gleb@work.example"), "asking removes nothing")
         model.cancelPgpKeyRemoval()
         XCTAssertNil(model.encryption.removalCandidate)
-        XCTAssertNotNil(store.key(for: "gleb@work.example"))
+        XCTAssertNotNil(try store.key(for: "gleb@work.example"))
 
         model.askToRemovePgpKey(for: 1)
         await model.removePgpKey()
         XCTAssertNil(model.encryption.removalCandidate)
-        XCTAssertNil(store.key(for: "gleb@work.example"))
+        XCTAssertNil(try store.key(for: "gleb@work.example"))
         XCTAssertNil(service.encryptionStore.secret(for: "gleb@work.example"))
         XCTAssertNil(model.encryption.keys["gleb@work.example"])
     }

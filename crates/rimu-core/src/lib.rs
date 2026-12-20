@@ -50,8 +50,8 @@ pub use actions::DEFAULT_UNDO_WINDOW;
 pub use attachment_mention::{attachment_mention, own_markdown};
 pub use compose::Draft;
 pub use encrypted_mail::{
-    generate_pgp_key, import_pgp_key, EncryptionKind, EncryptionStatus, OwnPgpKey, OwnSmimeCertificate,
-    SharedSmimeIdentity, ENCRYPTED_PREVIEW,
+    generate_pgp_key, import_pgp_key, CredentialLookup, EncryptionKind, EncryptionStatus, OwnPgpKey,
+    OwnSmimeCertificate, SharedSmimeIdentity, ENCRYPTED_PREVIEW,
 };
 pub use error::{CoreError, Result};
 pub use rimu_crypto::{KeyWrap, PgpImportError, SmimeIdentity};

@@ -7,9 +7,10 @@
 //! to be signed from the moment it is queued, so a change of the account's
 //! choice meanwhile does not change mail already on its way.
 
-use rusqlite::{params, OptionalExtension};
+use rusqlite::{params, OptionalExtension, Transaction};
 
 use crate::db::Store;
+use crate::drafts::DraftId;
 use crate::error::{Result, StoreError};
 use crate::outbox::OutboxId;
 use crate::types::AccountId;
@@ -45,6 +46,27 @@ impl OutgoingSigning {
             .find(|way| way.as_str() == text)
             .ok_or_else(|| StoreError::Corrupt(format!("signing {text:?}")))
     }
+}
+
+/// What `draft.cancelled_sign` holds for a message that was queued
+/// unsigned.
+const UNSIGNED: &str = "none";
+
+/// Note on a draft how the outbox message it is made from was to be
+/// signed, in the transaction that takes the message out of the outbox.
+/// Call it before the outbox row is deleted.
+///
+/// Inputs: the transaction, the outbox id and the new draft. The
+/// requirement is what the message was queued with: its `sign`, or what
+/// it was signed as when an attempt to send it got that far.
+pub(crate) fn remember_cancelled_sign(tx: &Transaction<'_>, id: OutboxId, draft: DraftId) -> Result<()> {
+    tx.execute(
+        "UPDATE draft SET cancelled_sign =
+             COALESCE((SELECT COALESCE(sign, signed_as) FROM outbox WHERE id = ?1), ?3)
+         WHERE id = ?2",
+        params![id.0, draft.0, UNSIGNED],
+    )?;
+    Ok(())
 }
 
 /// Parse a stored, optional name.
@@ -102,6 +124,28 @@ impl Store {
         parse_optional(stored)
     }
 
+    /// How a draft's message was to be signed when it was taken back out
+    /// of the Outbox.
+    ///
+    /// Input: the draft. Returns `None` for a draft that is not such a
+    /// message any more (never was, or was changed since, or is gone);
+    /// else the requirement: `Some(None)` for a message that was queued
+    /// unsigned, `Some(Some(way))` for one that was to be signed or was
+    /// signed already.
+    pub fn draft_cancelled_sign(&self, draft: DraftId) -> Result<Option<Option<OutgoingSigning>>> {
+        let stored: Option<String> = self.read(|conn| {
+            Ok(conn
+                .query_row("SELECT cancelled_sign FROM draft WHERE id = ?1", [draft.0], |row| row.get(0))
+                .optional()?
+                .flatten())
+        })?;
+        match stored.as_deref() {
+            None => Ok(None),
+            Some(UNSIGNED) => Ok(Some(None)),
+            Some(name) => Ok(Some(Some(OutgoingSigning::parse(name)?))),
+        }
+    }
+
     /// Replace the raw bytes of a message claimed with
     /// [`Store::claim_outgoing`] by its signed form, and note that it
     /// waits for no signature any more, in one transaction: a message is
@@ -119,7 +163,7 @@ impl Store {
                 .optional()?;
             if old.is_some() {
                 tx.execute(
-                    "UPDATE outbox SET content_hash = ?2, sign = NULL WHERE id = ?1",
+                    "UPDATE outbox SET content_hash = ?2, signed_as = sign, sign = NULL WHERE id = ?1",
                     params![id.0, &hash.0[..]],
                 )?;
             }

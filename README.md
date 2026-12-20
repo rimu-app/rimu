@@ -125,6 +125,11 @@ unless `--no-signature` is given or the account does not sign that kind of
 mail (new mail, or replies with `--reply-to`; the switches are in the app's
 Settings › Accounts). `rimu outbox` lists what is waiting or was refused.
 
+The command line reads none of your certificates or keys. `rimu send`
+therefore refuses mail of an account that signs its mail ("Sign outgoing
+mail" in the app), and `rimu sync` leaves a message the app queued to be
+signed waiting for the app instead of sending it unsigned.
+
 `rimu watch` syncs, then stays connected and fetches new inbox mail as it
 arrives (IMAP IDLE) until Ctrl-C.
 

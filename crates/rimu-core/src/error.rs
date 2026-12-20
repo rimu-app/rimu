@@ -42,10 +42,30 @@ pub enum CoreError {
     /// cancelled event, or one whose card is read-only.
     #[error("this invitation cannot be answered")]
     InviteNotAnswerable,
+    /// A message from an account that signs its mail cannot be queued:
+    /// no certificate or key the core holds names the sending address,
+    /// and they were not read in this run or reading them failed, so
+    /// there may be one. Sending it unsigned would be a guess.
+    #[error("{}", signing_unavailable(.0))]
+    SigningUnavailable(rimu_store::OutgoingSigning),
     /// A folder cannot be created, renamed or deleted as asked; nothing was
     /// sent to the server (or the server refused it for this reason).
     #[error(transparent)]
     Folder(#[from] crate::mailbox_admin::FolderRefusal),
+}
+
+/// The text of [`CoreError::SigningUnavailable`].
+///
+/// Input: the account's way of signing. Returns a sentence for the user.
+fn signing_unavailable(way: &rimu_store::OutgoingSigning) -> &'static str {
+    match way {
+        rimu_store::OutgoingSigning::Smime => {
+            "The S/MIME certificates could not be read, so the message cannot be signed"
+        }
+        rimu_store::OutgoingSigning::Pgp => {
+            "The PGP keys could not be read, so the message cannot be signed"
+        }
+    }
 }
 
 /// Result alias used across the core.

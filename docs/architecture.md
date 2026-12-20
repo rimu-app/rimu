@@ -2368,11 +2368,36 @@ RFC 3156) or S/MIME (RFC 8551). Encrypting what is sent is a later slice.
 - Which mail (`Core::signs_from`, `rimu-core/src/outgoing_signing.rs`): a
   message is signed when its account signs and its `From` address has a
   certificate (among the Keychain identities the core holds) or an
-  OpenPGP key (among the keys the app handed it) of that kind. Mail from
-  an address that has none goes unsigned. The same call tells the
-  composer whether to show its mark. `queue_message` stores the answer in
-  `outbox.sign`, so a later change of the setting does not touch mail
-  already queued.
+  OpenPGP key (among the keys the app handed it) of that kind, even one
+  that cannot sign now. Mail from an address that has none goes unsigned.
+  The same call tells the composer whether to show its mark.
+  `queue_message` resolves the sending address once
+  (`Store::sender_for`) for the `From` field, the envelope sender and
+  this decision, and stores the answer in `outbox.sign`, so a later
+  change of the setting does not touch mail already queued.
+- "None" needs a lookup that worked (`CredentialLookup`: not done,
+  complete, failed; one state for the S/MIME identities and one for the
+  PGP keys). `Core::load_keychain_identities` records whether the
+  Keychain search succeeded (`keychain_identities` returns
+  `KeychainUnread` on failure and looks at every identity, with no count
+  limit); the app reports the PGP side with `set_pgp_keys_read` after
+  handing over the keys it found (`PgpKeyStore.key(for:)` throws when a
+  key may be there and could not be read; `SystemKeychain`
+  tells `errSecItemNotFound` from every other status), and a run that
+  leaves the Keychain alone says so (`use_no_keychain_identities`). When
+  no certificate or key names the address and the lookup is not complete,
+  `signs_from` and queueing fail with `CoreError::SigningUnavailable` and
+  nothing is queued. A message that is queued already and meets such a
+  run (`rimu sync`, which reads no keys) is neither sent nor failed: it
+  stays queued with "Could not sign: … not read"
+  (`SigningFailure::is_final` is false) for a run that has the keys.
+  `rimu send` refuses mail of an account that signs.
+- Undo of Cancel (`Core::send_cancelled_again`): a message taken back out
+  of the Outbox leaves what it was queued to be signed with on its draft
+  (`draft.cancelled_sign`, migration 0045, from `outbox.sign` or, once
+  signed, `outbox.signed_as`); Undo queues it with that, whatever the
+  account and the keys say by then. Any change to the draft clears it,
+  and Edit followed by Send decides anew.
 - When (`Core::sign_for_sending`, called by `send_due` in `rimu-sync`):
   when the message is handed to the server, after `date_for_sending` made
   its `Date` final. The signed message replaces the stored one and
@@ -2390,16 +2415,31 @@ RFC 3156) or S/MIME (RFC 8551). Encrypting what is sent is a later slice.
   the system's `CMSEncoder` signs with the Keychain identity, so the
   private key never leaves the Keychain or a smart card: SHA-256,
   detached, with the signing time and S/MIME capabilities attributes and
-  the certificate chain without its root. The unexpired certificate that
-  names the sender and lasts longest is used.
-- OpenPGP (`sign_pgp`, `pgp_sign.rs`): a v4 binary signature with
-  SHA-256 by the first subkey that may sign now (`standing_at`), else the
-  primary key, with the issuer's fingerprint and key id.
+  the certificate chain without its root. The certificate is chosen
+  among those that name the sender, are inside their validity now (both
+  bounds) and may sign mail by the rule incoming signatures are judged by
+  (`allows_signing_mail` in `certificate.rs`, shared by the reader:
+  Key Usage and Extended Key Usage); of those, the one valid longest
+  (`CertificateInfo::can_sign_mail_at`). Certificates that name the
+  sender and do not qualify stop the message ("S/MIME certificate cannot
+  sign", or "expired" when all have run out).
+- OpenPGP (`sign_pgp`, `pgp_sign.rs`): a binary signature with SHA-256
+  by the first subkey whose secret half is at hand and which may sign now
+  (`standing_at`, the subkey found in the certificate by fingerprint,
+  since a key file can hold public-only subkeys), else the primary key. A
+  version 4 key makes a version 4 signature with the issuer's fingerprint
+  and key id; a version 6 key a salted version 6 signature with the
+  fingerprint. A key that only signs is accepted at import
+  (`PgpSecretKey::from_unlocked`: it must be able to decrypt or to sign).
+  The key (`Core::pgp_signature`): among the keys that name the sender at
+  the signing time (`PgpKey::names_at`), the sending account's own first,
+  then the other accounts' in the order they were handed over; the first
+  that can sign does.
 - Failure: a message that was to be signed is never sent unsigned. It
   stays in the Outbox as failed with `Could not sign: <reason>`
-  (`COULD_NOT_SIGN`, `SigningFailure`: the certificate or key is missing
-  or expired, the key cannot sign, or the Keychain refused). Retry signs
-  again.
+  (`COULD_NOT_SIGN`, `SigningFailure`: the certificate or key is missing,
+  expired or cannot sign, or the Keychain refused). Retry reads the keys
+  and certificates again and signs again.
 - Not done: the public key is not attached and no `Autocrypt` header is
   written, so a PGP recipient needs the key from elsewhere ("Export
   Public Key…"); trailing white space is not canonicalised for OpenPGP;

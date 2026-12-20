@@ -66,27 +66,17 @@ mod apple {
     use security_framework_sys::certificate::kSecPolicyAppleSMIME;
     use security_framework_sys::cms::{CMSDecoderCopySignerCert, CMSDecoderCopySignerStatus, CMSSignerStatus};
     use security_framework_sys::trust::SecTrustRef;
-    use x509_cert::der::asn1::BitString;
     use x509_cert::der::oid::ObjectIdentifier;
     use x509_cert::der::Decode;
     use x509_cert::Certificate;
 
-    use crate::certificate::issuer_name;
+    use crate::certificate::{allows_signing_mail, issuer_name, KEY_USAGE};
 
     use super::{SmimeOutcome, SmimeSigner};
 
     /// The largest CMS object read, in bytes: mail is at most tens of
     /// megabytes, and an opaque-signed message carries its whole body.
     const MAX_CMS_BYTES: usize = 64 * 1024 * 1024;
-
-    /// The key usage extension.
-    const KEY_USAGE: ObjectIdentifier = ObjectIdentifier::new_unwrap("2.5.29.15");
-    /// The extended key usage extension.
-    const EXTENDED_KEY_USAGE: ObjectIdentifier = ObjectIdentifier::new_unwrap("2.5.29.37");
-    /// "Any" extended key usage.
-    const ANY_USAGE: ObjectIdentifier = ObjectIdentifier::new_unwrap("2.5.29.37.0");
-    /// The "mail protection" extended key usage.
-    const EMAIL_PROTECTION: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.3.6.1.5.5.7.3.4");
 
     /// Decode a CMS object.
     ///
@@ -311,37 +301,6 @@ mod apple {
     /// the extension, or `None` when the certificate does not have it.
     fn extension_of(certificate: &Certificate, id: ObjectIdentifier) -> Option<&x509_cert::ext::Extension> {
         certificate.tbs_certificate().extensions()?.iter().find(|extension| extension.extn_id == id)
-    }
-
-    /// Whether a certificate may be used to sign mail, by Rimu's own
-    /// reading of it. The Mac's policy is asked too (see
-    /// [`signing_policy`]); this check does not depend on what a system
-    /// update makes of that policy.
-    ///
-    /// Input: the certificate. Two extensions can limit it. Extended key
-    /// usage: none means no limit; otherwise it must list mail protection
-    /// or "any" (a web server's certificate does not). Key usage: none
-    /// means no limit; otherwise it must allow `digitalSignature` or
-    /// `nonRepudiation` (RFC 8550, section 4.4.2), so a certificate made
-    /// only for encrypting to its holder signs nothing. Returns false too
-    /// when an extension that is present cannot be read.
-    fn allows_signing_mail(certificate: &Certificate) -> bool {
-        let Some(extensions) = certificate.tbs_certificate().extensions() else {
-            return true;
-        };
-        let extension = |id: ObjectIdentifier| extensions.iter().find(|extension| extension.extn_id == id);
-        let for_mail = extension(EXTENDED_KEY_USAGE).is_none_or(|extension| {
-            Vec::<ObjectIdentifier>::from_der(extension.extn_value.as_bytes())
-                .is_ok_and(|usages| usages.iter().any(|usage| *usage == EMAIL_PROTECTION || *usage == ANY_USAGE))
-        });
-        let for_signing = extension(KEY_USAGE).is_none_or(|extension| {
-            // Bit 0 is digitalSignature and bit 1 nonRepudiation; DER
-            // numbers the bits of a bit string from the top of its first
-            // byte.
-            BitString::from_der(extension.extn_value.as_bytes())
-                .is_ok_and(|bits| bits.raw_bytes().first().is_some_and(|first| first & 0b1100_0000 != 0))
-        });
-        for_mail && for_signing
     }
 }
 

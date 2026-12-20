@@ -4,17 +4,21 @@
 //! Each account chooses once ("Sign outgoing mail": off, S/MIME or PGP).
 //! A message is signed when its account says so and the address it is
 //! sent from has a certificate or key of that kind; mail from an address
-//! without one goes unsigned, as before. The way is fixed when the
+//! without one goes unsigned, as before, but only when the certificates
+//! or keys were really read: after a lookup that failed or never ran,
+//! "none found" proves nothing, and the message is not queued (or, if it
+//! is queued already, waits). The way is fixed when the
 //! message is queued and the signature is made when the message is handed
 //! to the server ([`Core::sign_for_sending`]), so the private key is used
 //! once, for mail that really goes, and a queued message can still be
 //! edited. A message that cannot be signed then is not sent.
 
-use rimu_crypto::{certificate_info, sign_pgp, PgpSignError, PGP_MICALG};
+use rimu_crypto::{certificate_info, sign_pgp, PGP_MICALG};
 use rimu_mime::{signable_entity, signed_multipart, SignatureKind};
 use rimu_store::{AccountId, OutboxId, OutgoingSigning};
 
-use crate::error::Result;
+use crate::encrypted_mail::CredentialLookup;
+use crate::error::{CoreError, Result};
 use crate::Core;
 
 /// The start of the error text of a message that was not sent because it
@@ -32,24 +36,40 @@ pub enum SigningFailure {
     NoCertificate,
     /// The sending address's S/MIME certificates have all expired.
     CertificateExpired,
+    /// The sending address has S/MIME certificates that have not
+    /// expired, but none may sign mail now: not valid yet, or made for
+    /// something else (encrypting only, a web server).
+    CertificateCannotSign,
     /// The private key did not sign: it is gone from the Keychain, or
     /// the user did not let Rimu use it.
     KeychainRefused,
+    /// The S/MIME certificates were not read in this run, or reading them
+    /// failed, and none the core holds names the sending address: there
+    /// may be one. The message waits.
+    CertificatesNotRead,
     /// No OpenPGP key of the user's names the sending address any more.
     NoKey,
     /// The OpenPGP key may not sign now (expired, revoked or limited to
-    /// other uses), or signing with it failed.
+    /// other uses), it no longer names the sending address, or signing
+    /// with it failed.
     KeyCannotSign,
+    /// The OpenPGP keys were not read in this run, or reading them
+    /// failed, and none the core holds names the sending address: there
+    /// may be one. The message waits.
+    KeysNotRead,
 }
 
 impl SigningFailure {
     /// Every reason, for iteration in tests.
-    pub const ALL: [SigningFailure; 5] = [
+    pub const ALL: [SigningFailure; 8] = [
         SigningFailure::NoCertificate,
         SigningFailure::CertificateExpired,
+        SigningFailure::CertificateCannotSign,
         SigningFailure::KeychainRefused,
+        SigningFailure::CertificatesNotRead,
         SigningFailure::NoKey,
         SigningFailure::KeyCannotSign,
+        SigningFailure::KeysNotRead,
     ];
 
     /// The reason in a few words, as the Outbox shows it.
@@ -57,9 +77,30 @@ impl SigningFailure {
         match self {
             SigningFailure::NoCertificate => "S/MIME certificate missing",
             SigningFailure::CertificateExpired => "S/MIME certificate expired",
+            SigningFailure::CertificateCannotSign => "S/MIME certificate cannot sign",
             SigningFailure::KeychainRefused => "Keychain did not sign",
+            SigningFailure::CertificatesNotRead => "S/MIME certificates not read",
             SigningFailure::NoKey => "PGP key missing",
             SigningFailure::KeyCannotSign => "PGP key cannot sign",
+            SigningFailure::KeysNotRead => "PGP keys not read",
+        }
+    }
+
+    /// Whether the message stops for good, until the user retries it.
+    ///
+    /// Returns false for the two reasons that say the keys or
+    /// certificates were not read: nothing is known to be wrong with the
+    /// message, so it stays queued and is tried again by a later pass
+    /// (of the app, when a command-line run met it).
+    pub fn is_final(self) -> bool {
+        match self {
+            SigningFailure::NoCertificate
+            | SigningFailure::CertificateExpired
+            | SigningFailure::CertificateCannotSign
+            | SigningFailure::KeychainRefused
+            | SigningFailure::NoKey
+            | SigningFailure::KeyCannotSign => true,
+            SigningFailure::CertificatesNotRead | SigningFailure::KeysNotRead => false,
         }
     }
 
@@ -100,28 +141,52 @@ impl Core {
     }
 
     /// How a message from an address of an account will be signed: what
-    /// the mark next to `From` shows.
+    /// the mark next to `From` shows, and what a message is queued with.
     ///
     /// Inputs: the account and the chosen sending address (`None` for the
     /// account's default). Returns the account's way when the address has
-    /// a certificate (even an expired one, which stops the message when it
-    /// is sent rather than letting it go unsigned unnoticed) or key of
-    /// that kind; `None` when the account signs nothing or the address
-    /// has none.
+    /// a certificate or key of that kind, even one that cannot sign now
+    /// (expired, not valid yet): such a message stops when it is sent
+    /// rather than going unsigned unnoticed. Returns `None` when the
+    /// account signs nothing, or when the user's certificates or keys
+    /// were read and none names the address: that mail goes unsigned.
+    /// When none names the address and they were not read, or reading
+    /// them failed, there may be one, so the answer is
+    /// [`CoreError::SigningUnavailable`] and nothing is queued.
     pub fn signs_from(&self, account: AccountId, from: Option<&str>) -> Result<Option<OutgoingSigning>> {
+        let sender = self.store().sender_for(account, from)?.email;
+        self.signs_address(account, &sender)
+    }
+
+    /// As [`Core::signs_from`], for a sending address that is resolved
+    /// already.
+    ///
+    /// Inputs: the account and the address mail goes out from (what
+    /// `Store::sender_for` gave). Queueing resolves the sender once and
+    /// asks with it, so the `From` field, the envelope sender and this
+    /// decision are about the same address.
+    pub(crate) fn signs_address(&self, account: AccountId, sender: &str) -> Result<Option<OutgoingSigning>> {
         let Some(way) = self.store().sign_outgoing(account)? else {
             return Ok(None);
         };
-        let sender = self.store().sender_for(account, from)?.email.trim().to_lowercase();
-        let has = match way {
-            OutgoingSigning::Smime => self
-                .smime_identities()
-                .iter()
-                .filter_map(|identity| certificate_info(identity.certificate()))
-                .any(|info| info.emails.contains(&sender)),
-            OutgoingSigning::Pgp => self.pgp_key_naming(&sender).is_some(),
+        let sender = sender.trim().to_lowercase();
+        let (has, lookup) = match way {
+            OutgoingSigning::Smime => (
+                self.smime_identities()
+                    .iter()
+                    .filter_map(|identity| certificate_info(identity.certificate()))
+                    .any(|info| info.emails.contains(&sender)),
+                self.smime_identities_lookup(),
+            ),
+            OutgoingSigning::Pgp => (self.pgp_key_naming(&sender).is_some(), self.pgp_keys_lookup()),
         };
-        Ok(has.then_some(way))
+        if has {
+            return Ok(Some(way));
+        }
+        match lookup {
+            CredentialLookup::Complete => Ok(None),
+            CredentialLookup::NotDone | CredentialLookup::Failed => Err(CoreError::SigningUnavailable(way)),
+        }
     }
 
     /// Sign a claimed message for the moment it is handed to the server.
@@ -130,11 +195,12 @@ impl Core {
     /// [`Core::date_for_sending`]), its envelope sender and the current
     /// time, Unix seconds. A message queued to be signed gets its body
     /// wrapped in `multipart/signed` with a signature by the sender's
-    /// certificate (the one valid longest among those not expired) or
-    /// key; the signed bytes replace the stored ones, so the copy in Sent
-    /// is the message that went out, and the entry waits for no signature
-    /// after that. Returns what became of it; a store failure is an error
-    /// and leaves the message unsigned and still waiting.
+    /// certificate or key (chosen by [`Core::smime_signature`] and
+    /// [`Core::pgp_signature`]); the signed bytes replace the stored
+    /// ones, so the copy in Sent is the message that went out, and the
+    /// entry waits for no signature after that. Returns what became of
+    /// it; a store failure is an error and leaves the message unsigned
+    /// and still waiting.
     pub fn sign_for_sending(&self, id: OutboxId, raw: &[u8], mail_from: &str, now: i64) -> Result<SignedForSending> {
         let Some(way) = self.store().outgoing_signing(id)? else {
             return Ok(SignedForSending::AsItIs);
@@ -145,9 +211,14 @@ impl Core {
             OutgoingSigning::Smime => self
                 .smime_signature(&sender, &entity, now)
                 .map(|cms| signed_multipart(raw, &entity, SignatureKind::Smime, SMIME_MICALG, &cms)),
-            OutgoingSigning::Pgp => self
-                .pgp_signature(&sender, &entity, now)
-                .map(|armored| signed_multipart(raw, &entity, SignatureKind::Pgp, PGP_MICALG, armored.as_bytes())),
+            OutgoingSigning::Pgp => {
+                let owner = match self.store().outgoing(id)? {
+                    Some(item) => self.store().account(item.account)?.email.trim().to_lowercase(),
+                    None => String::new(),
+                };
+                self.pgp_signature(&owner, &sender, &entity, now)
+                    .map(|armored| signed_multipart(raw, &entity, SignatureKind::Pgp, PGP_MICALG, armored.as_bytes()))
+            }
         };
         match signed {
             Ok(signed) => {
@@ -161,7 +232,14 @@ impl Core {
     /// Make the S/MIME signature of an entity.
     ///
     /// Inputs: the sending address, lower-cased, the entity and the
-    /// current time, Unix seconds. Returns the CMS object, or why not.
+    /// current time, Unix seconds. Only a certificate that names the
+    /// sender, is inside its validity now and may sign mail by the rule
+    /// incoming signatures are judged by
+    /// ([`rimu_crypto::CertificateInfo::can_sign_mail_at`]) is used; of
+    /// several, the one valid longest. A certificate that lasts longer
+    /// but is not valid yet, or is for encrypting or for a web server,
+    /// never displaces one that can sign. Returns the CMS object, or why
+    /// not.
     fn smime_signature(&self, sender: &str, entity: &[u8], now: i64) -> std::result::Result<Vec<u8>, SigningFailure> {
         let identities = self.smime_identities();
         let named: Vec<_> = identities
@@ -170,26 +248,57 @@ impl Core {
             .filter(|(_, info)| info.emails.iter().any(|email| email == sender))
             .collect();
         if named.is_empty() {
-            return Err(SigningFailure::NoCertificate);
+            return Err(match self.smime_identities_lookup() {
+                CredentialLookup::Complete => SigningFailure::NoCertificate,
+                CredentialLookup::NotDone | CredentialLookup::Failed => SigningFailure::CertificatesNotRead,
+            });
         }
-        let (identity, _) = named
-            .iter()
-            .filter(|(_, info)| info.not_after > now)
-            .max_by_key(|(_, info)| info.not_after)
-            .ok_or(SigningFailure::CertificateExpired)?;
+        let Some((identity, _)) =
+            named.iter().filter(|(_, info)| info.can_sign_mail_at(now)).max_by_key(|(_, info)| info.not_after)
+        else {
+            let all_expired = named.iter().all(|(_, info)| info.not_after <= now);
+            return Err(if all_expired {
+                SigningFailure::CertificateExpired
+            } else {
+                SigningFailure::CertificateCannotSign
+            });
+        };
         identity.sign_detached(entity).ok_or(SigningFailure::KeychainRefused)
     }
 
     /// Make the OpenPGP signature of an entity.
     ///
-    /// Inputs: the sending address, lower-cased, the entity and the
-    /// current time, Unix seconds. Returns the armored signature, or why
-    /// not.
-    fn pgp_signature(&self, sender: &str, entity: &[u8], now: i64) -> std::result::Result<String, SigningFailure> {
-        let key = self.pgp_key_naming(sender).ok_or(SigningFailure::NoKey)?;
+    /// Inputs: the lower-cased address of the sending account (empty when
+    /// unknown), the sending address, lower-cased, the entity and the
+    /// current time, Unix seconds. A key is a candidate when it names the
+    /// sending address at that time (a user id that ran out or was
+    /// revoked does not count, as it would not for a reader). The sending
+    /// account's own key is tried first; the keys of the user's other
+    /// accounts follow in the order they were handed over, so an alias
+    /// that only another account's key names is still signed, by that
+    /// key. The first candidate that can sign now signs. Returns the
+    /// armored signature, or why not.
+    fn pgp_signature(
+        &self,
+        owner: &str,
+        sender: &str,
+        entity: &[u8],
+        now: i64,
+    ) -> std::result::Result<String, SigningFailure> {
+        let keys = self.pgp_keys();
+        let ever_named = keys.iter().any(|(_, key)| key.public_key().emails().iter().any(|named| named == sender));
+        if !ever_named {
+            return Err(match self.pgp_keys_lookup() {
+                CredentialLookup::Complete => SigningFailure::NoKey,
+                CredentialLookup::NotDone | CredentialLookup::Failed => SigningFailure::KeysNotRead,
+            });
+        }
         let now = u32::try_from(now).map_err(|_| SigningFailure::KeyCannotSign)?;
-        sign_pgp(&key, entity, now).map_err(|error| match error {
-            PgpSignError::NoSigningKey | PgpSignError::Failed => SigningFailure::KeyCannotSign,
-        })
+        let own = keys.iter().filter(|(account, _)| account == owner);
+        let others = keys.iter().filter(|(account, _)| account != owner);
+        own.chain(others)
+            .filter(|(_, key)| key.public_key().names_at(sender, now))
+            .find_map(|(_, key)| sign_pgp(key, entity, now).ok())
+            .ok_or(SigningFailure::KeyCannotSign)
     }
 }
