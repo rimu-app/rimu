@@ -11,6 +11,8 @@
 # - `smime-signer-encrypt-only.der`: key usage keyEncipherment, to 2040.
 # - `smime-signer-web.der`: extended key usage serverAuth, to 2040.
 # - `smime-signer-expired.der`: may sign mail, valid 2020 to 2021.
+# - `smime-signer-utf8.der`: may sign mail, to 2040; its one address,
+#   rémi@rimu.example, stands in an `SmtpUTF8Mailbox` other name (RFC 8398).
 #
 # It also makes `smime-unreadable-names.p12` (passphrase `rimu`): an
 # identity whose certificate has its one address in a subject alternative
@@ -46,6 +48,18 @@ make future 20300101000000Z 20400101000000Z "${mail[@]}"
 make encrypt-only 20260101000000Z 20400101000000Z 'keyUsage=critical,keyEncipherment' 'extendedKeyUsage=emailProtection'
 make web 20260101000000Z 20400101000000Z 'keyUsage=critical,digitalSignature' 'extendedKeyUsage=serverAuth'
 make expired 20200101000000Z 20210101000000Z "${mail[@]}"
+# The certificate with an internationalized address.
+# The extension is given as DER, since openssl's own syntax for an other
+# name does not take UTF-8 from the command line: a list of names with one
+# [0] other name, id-on-SmtpUTF8Mailbox, holding the UTF8String
+# "rémi@rimu.example".
+openssl req -x509 -newkey rsa:2048 -noenc -keyout utf8.key -out utf8.pem \
+    -not_before 20260101000000Z -not_after 20400101000000Z \
+    -subj "/O=Rimu Signer Test/CN=Remi" \
+    -addext 'subjectAltName=DER:3022a02006082b06010505070809a0140c1272c3a96d694072696d752e6578616d706c65' \
+    -addext 'keyUsage=critical,digitalSignature' -addext 'extendedKeyUsage=emailProtection' 2>/dev/null
+openssl x509 -in utf8.pem -outform DER -out "$out/smime-signer-utf8.der"
+
 # The identity with names nobody can decode.
 openssl req -x509 -newkey rsa:2048 -noenc -keyout unreadable.key -out unreadable.pem \
     -not_before 20260101000000Z -not_after 20400101000000Z \

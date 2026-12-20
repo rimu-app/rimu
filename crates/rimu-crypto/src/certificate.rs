@@ -16,6 +16,9 @@ const COMMON_NAME: ObjectIdentifier = ObjectIdentifier::new_unwrap("2.5.4.3");
 /// The mail address attribute old certificates put in their subject.
 const EMAIL_ADDRESS: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.2.840.113549.1.9.1");
 /// The subject alternative name extension.
+/// `id-on-SmtpUTF8Mailbox` (RFC 8398 §3): an `otherName` that holds a
+/// mail address whose local part is not ASCII.
+const SMTP_UTF8_MAILBOX: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.3.6.1.5.5.7.8.9");
 const SUBJECT_ALT_NAME: ObjectIdentifier = ObjectIdentifier::new_unwrap("2.5.29.17");
 /// The key usage extension.
 pub(crate) const KEY_USAGE: ObjectIdentifier = ObjectIdentifier::new_unwrap("2.5.29.15");
@@ -78,12 +81,14 @@ pub fn certificate_info(der: &[u8]) -> Option<CertificateInfo> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct NamedAddresses {
     /// The addresses that could be read, lower-cased, without repeats:
-    /// the `rfc822Name` entries of its subject alternative names, then
-    /// the `emailAddress` attributes of its subject.
+    /// the `rfc822Name` and `SmtpUTF8Mailbox` (RFC 8398, for an address
+    /// with a non-ASCII local part) entries of its subject alternative
+    /// names, then the `emailAddress` attributes of its subject.
     pub(crate) emails: Vec<String>,
     /// Whether every place an address can stand in was decoded. False
-    /// when a subject alternative name extension or an `emailAddress`
-    /// attribute is there and could not be read: the certificate may
+    /// when a subject alternative name extension, an `SmtpUTF8Mailbox`
+    /// in it or an `emailAddress` attribute is there and could not be
+    /// read: the certificate may
     /// name addresses that are not in `emails`.
     pub(crate) all_read: bool,
 }
@@ -108,8 +113,24 @@ pub(crate) fn named_addresses(certificate: &Certificate) -> NamedAddresses {
         match SubjectAltName::from_der(extension.extn_value.as_bytes()) {
             Ok(names) => {
                 for name in names.0 {
-                    if let GeneralName::Rfc822Name(email) = name {
-                        add(email.as_str());
+                    match name {
+                        GeneralName::Rfc822Name(email) => add(email.as_str()),
+                        // RFC 8398 §3: an address with a non-ASCII local
+                        // part stands here, as a UTF-8 string.
+                        GeneralName::OtherName(other) if other.type_id == SMTP_UTF8_MAILBOX => {
+                            match other.value.decode_as::<x509_cert::der::asn1::Utf8StringRef<'_>>() {
+                                Ok(email) => add(email.as_str()),
+                                Err(_) => all_read = false,
+                            }
+                        }
+                        // Other names are not mail addresses.
+                        GeneralName::OtherName(_)
+                        | GeneralName::DnsName(_)
+                        | GeneralName::DirectoryName(_)
+                        | GeneralName::EdiPartyName(_)
+                        | GeneralName::UniformResourceIdentifier(_)
+                        | GeneralName::IpAddress(_)
+                        | GeneralName::RegisteredId(_) => {}
                     }
                 }
             }
@@ -197,6 +218,35 @@ mod tests {
         assert_eq!(info.issuer, "Petrova Studio CA");
         assert!(info.not_after > 1_798_761_600, "valid past 2027");
         assert_eq!(certificate_info(b"not a certificate"), None);
+    }
+
+    /// An address with a non-ASCII local part stands in an
+    /// `SmtpUTF8Mailbox` other name (RFC 8398), not in an `rfc822Name`.
+    #[test]
+    fn reads_an_internationalized_address() {
+        let der = include_bytes!("../tests/fixtures/smime-signer-utf8.der");
+        let info = certificate_info(der).unwrap();
+        assert_eq!(info.emails, ["rémi@rimu.example".to_string()]);
+        assert!(info.signs_mail);
+        let named = named_addresses(&Certificate::from_der(der).unwrap());
+        assert!(named.all_read);
+
+        // The same name with a value that is not a UTF-8 string: the
+        // certificate is not known to name nobody.
+        let mut damaged = der.to_vec();
+        let oid = [0x06, 0x08, 0x2b, 0x06, 0x01, 0x05, 0x05, 0x07, 0x08, 0x09];
+        let at = damaged.windows(oid.len()).position(|window| window == oid).expect("the other name") + oid.len();
+        // After the OID: the [0] wrapper, its length, then the string's tag.
+        assert_eq!((damaged[at], damaged[at + 2]), (0xa0, 0x0c), "a UTF8String in [0]");
+        damaged[at + 2] = 0x04;
+        let named = named_addresses(&Certificate::from_der(&damaged).unwrap());
+        assert!(named.emails.is_empty() && !named.all_read);
+
+        // The controls: an ordinary address, and a certificate with none.
+        let ordinary = named_addresses(&Certificate::from_der(include_bytes!("../tests/fixtures/smime-signer-ok.der")).unwrap());
+        assert_eq!((ordinary.emails, ordinary.all_read), (vec!["signer@rimu.example".to_string()], true));
+        let none = named_addresses(&Certificate::from_der(include_bytes!("../tests/fixtures/smime-ca.der")).unwrap());
+        assert!(none.emails.is_empty() && none.all_read);
     }
 
     /// 15 December 2026, inside the validity of the "ok" certificate.

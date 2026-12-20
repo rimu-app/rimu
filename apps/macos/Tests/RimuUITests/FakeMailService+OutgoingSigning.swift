@@ -15,6 +15,8 @@ final class FakeOutgoingSigningStore: @unchecked Sendable {
     private var failure: RimuError?
     /// What the app said about reading the PGP keys, each time it said so.
     private var keysReadReports: [Bool] = []
+    /// The accounts named in each handover of the PGP keys.
+    private var accountsReadReports: [[String]] = []
     /// How often the app said this run has no Keychain certificates.
     private var noKeychainReports: Int = 0
     /// The saved drafts queued again by Undo of Cancel.
@@ -40,6 +42,18 @@ final class FakeOutgoingSigningStore: @unchecked Sendable {
     /// - Parameter complete: Whether every key store was read.
     func notePgpKeysRead(_ complete: Bool) {
         lock.withLock { keysReadReports.append(complete) }
+    }
+
+    /// Note which accounts' key stores the app said it read.
+    ///
+    /// - Parameter accounts: Their addresses.
+    func noteAccountsRead(_ accounts: [String]) {
+        lock.withLock { accountsReadReports.append(accounts) }
+    }
+
+    /// The accounts named in each handover of the PGP keys, oldest first.
+    var pgpAccountsReadReports: [[String]] {
+        lock.withLock { accountsReadReports }
     }
 
     /// Note that the app said this run has no Keychain certificates.
@@ -146,16 +160,19 @@ extension FakeMailService {
         return outgoingSigningStore.can(address, choice) ? choice : nil
     }
 
-    /// See `OutgoingSigningService.setPgpSecretKeys(keys:allRead:)`. As
-    /// the core, it replaces every key it held and takes only bytes it can read as a key (the fake's
-    /// `key:<id>:<email>` form) and reports the lookup incomplete otherwise.
+    /// See `OutgoingSigningService.setPgpSecretKeys(keys:accountsRead:)`.
+    /// As the core, it replaces every key it held, takes only bytes it
+    /// can read as a key (the fake's `key:<id>:<email>` form), and reports
+    /// the lookup complete only when every key was taken and every account
+    /// it has was read.
     ///
     /// - Parameters:
     ///   - keys: Each account's stored key.
-    ///   - allRead: Whether every key store was read.
+    ///   - accountsRead: The accounts whose key store was read.
     /// - Returns: Whether the lookup is complete.
-    func setPgpSecretKeys(keys: [StoredPgpSecret], allRead: Bool) -> Bool {
-        var complete: Bool = allRead
+    func setPgpSecretKeys(keys: [StoredPgpSecret], accountsRead: [String]) -> Bool {
+        let existing: [String] = ((try? accounts()) ?? []).map(\.email)
+        var complete: Bool = existing.allSatisfy { accountsRead.contains($0) }
         // The batch replaces what was held: an account it does not name has no key.
         let named: Set<String> = Set(keys.map(\.email))
         for email in encryptionStore.secretOwners() where !named.contains(email) {
@@ -170,6 +187,7 @@ extension FakeMailService {
             }
         }
         outgoingSigningStore.notePgpKeysRead(complete)
+        outgoingSigningStore.noteAccountsRead(accountsRead)
         return complete
     }
 

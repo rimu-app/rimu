@@ -81,20 +81,24 @@ impl Rimu {
         Ok(self.core.signs_from(AccountId(account_id), from.as_deref())?.map(OutgoingSigning::from))
     }
 
-    /// Hand the core every stored OpenPGP key and how reading them went,
-    /// in one step: at launch, and when the key stores are read again.
+    /// Hand the core every stored OpenPGP key and which accounts' key
+    /// stores were read, in one step: at launch, when the key stores are
+    /// read again, and when an account was added.
     ///
     /// Inputs: for each account that has a stored key, its address and
-    /// the stored bytes; and whether every account's key store could be
-    /// read (with or without a key in it). The keys replace the ones the
-    /// core holds. Stored bytes the core cannot take as a key count as a
-    /// failed read. Returns whether the lookup is complete; when it is
+    /// the stored bytes; and the addresses of the accounts whose store
+    /// could be read (with or without a key in it). The keys replace the
+    /// ones the core holds. Stored bytes the core cannot take as a key
+    /// count as a failed read. The lookup is complete only while every
+    /// account there is was read: an account whose store failed, and one
+    /// added after these were read, leave it incomplete until a call
+    /// that names it. Returns whether the lookup is complete; when it is
     /// not, "no key names this address" is not taken as settled, and mail
     /// of an account that signs with PGP from such an address is not
     /// queued unsigned.
-    pub fn set_pgp_secret_keys(&self, keys: Vec<StoredPgpSecret>, all_read: bool) -> bool {
+    pub fn set_pgp_secret_keys(&self, keys: Vec<StoredPgpSecret>, accounts_read: Vec<String>) -> bool {
         let stored: Vec<(String, Vec<u8>)> = keys.into_iter().map(|key| (key.email, key.secret)).collect();
-        self.core.set_pgp_secret_keys(&stored, all_read)
+        self.core.set_pgp_secret_keys_of(&stored, &accounts_read)
     }
 
     /// Tell the core that this run has no S/MIME identities and reads

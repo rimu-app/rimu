@@ -491,6 +491,53 @@ final class OutgoingSigningTests: XCTestCase {
         XCTAssertNotNil(keys.key(for: work))
         XCTAssertNil(keys.key(for: personal))
     }
+
+    // MARK: Fourth review round
+
+    /// An account added while the app runs has its key store read at
+    /// once: a key kept there from before reaches the core without Retry,
+    /// with the new account among those that were read.
+    func testAnAddedAccountHasItsStoredKeyLoaded() async throws {
+        let added: String = "gleb@fastmail.example"
+        let service: FakeMailService = FakeMailService()
+        service.addAccount(id: 1, email: "gleb@work.example", displayName: "Gleb Vodovozov")
+        let store: PgpKeyStore = PgpKeyStore.files(dataDirectory: directory)
+        try store.store(Data("key:9A3F62C17B0ED455:\(added)".utf8), for: added)
+        let model: AppModel = await makeApp(service, pgpKeys: store)
+        XCTAssertEqual(service.outgoingSigningStore.pgpAccountsReadReports, [["gleb@work.example"]])
+        XCTAssertNil(service.encryptionStore.secret(for: added))
+
+        service.addAccount(id: 2, email: added, displayName: "Gleb Vodovozov")
+        await model.accountAdded(2, fixed: false)
+
+        XCTAssertEqual(service.outgoingSigningStore.pgpAccountsReadReports.last, ["gleb@work.example", added])
+        XCTAssertEqual(service.outgoingSigningStore.pgpKeysReadReports.last, true)
+        XCTAssertNotNil(service.encryptionStore.secret(for: added), "the core holds the key without Retry")
+        XCTAssertEqual(model.encryption.keys[added]?.keyId, "9A3F62C17B0ED455")
+    }
+
+    /// When the added account's key store cannot be read, the core is not
+    /// told that the account was read, so it does not take it to have no key.
+    func testAnAddedAccountWithAnUnreadableKeyStoreIsNotReportedAsRead() async {
+        struct Denied: Error {}
+        let added: String = "gleb@fastmail.example"
+        let service: FakeMailService = FakeMailService()
+        service.addAccount(id: 1, email: "gleb@work.example", displayName: "Gleb Vodovozov")
+        let denied: PgpKeyStore = PgpKeyStore(
+            readsKeychainCertificates: false,
+            reader: { email in
+                if email == added { throw Denied() }
+                return nil
+            }, writer: { _, _ in }, remover: { _ in })
+        let model: AppModel = await makeApp(service, pgpKeys: denied)
+        XCTAssertEqual(service.outgoingSigningStore.pgpKeysReadReports, [true])
+
+        service.addAccount(id: 2, email: added, displayName: "Gleb Vodovozov")
+        await model.accountAdded(2, fixed: false)
+
+        XCTAssertEqual(service.outgoingSigningStore.pgpAccountsReadReports.last, ["gleb@work.example"])
+        XCTAssertEqual(service.outgoingSigningStore.pgpKeysReadReports.last, false, "the lookup is not complete")
+    }
 }
 
 /// A key store in memory whose reads of one address can be made to wait:

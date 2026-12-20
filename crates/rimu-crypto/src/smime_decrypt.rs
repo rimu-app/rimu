@@ -81,6 +81,19 @@ pub trait SmimeIdentity {
     /// The certificate, DER.
     fn certificate(&self) -> &[u8];
 
+    /// The mail addresses the identity is for, lower-cased.
+    ///
+    /// Returns the addresses its certificate names as this crate reads
+    /// them ([`crate::certificate_info`]), which is what an identity that
+    /// does not override this says. An identity from the Keychain
+    /// overrides it with the list made when it was found, which also
+    /// holds addresses only the system could read from the certificate;
+    /// whoever decides by address asks here, not the certificate, so
+    /// such an address is not lost on the way.
+    fn mail_addresses(&self) -> Vec<String> {
+        crate::certificate_info(self.certificate()).map(|info| info.emails).unwrap_or_default()
+    }
+
     /// Unwrap a message key with the certificate's private key.
     ///
     /// Inputs: how the key was wrapped and the wrapped bytes. Returns the

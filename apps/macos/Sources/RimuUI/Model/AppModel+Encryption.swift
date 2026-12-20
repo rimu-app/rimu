@@ -40,20 +40,23 @@ extension AppModel {
         // Read and published as one step with respect to an import or a
         // removal: a batch read before such a change never replaces it.
         store.withKeysUnchanged {
-            var allRead: Bool = true
+            var accountsRead: [String] = []
             var keys: [StoredPgpSecret] = []
             for email in accounts.map(\.email) {
                 do {
                     if let key = try store.key(for: email) {
                         keys.append(StoredPgpSecret(email: email, secret: key))
                     }
+                    accountsRead.append(email)
                 } catch {
-                    allRead = false
+                    // Left out: the core does not take this account for read.
                 }
             }
-            // The keys and the outcome go over together; stored bytes the
-            // core cannot take as a key make the lookup incomplete there.
-            _ = service.setPgpSecretKeys(keys: keys, allRead: allRead)
+            // The keys go over together with the accounts they were read
+            // for. Stored bytes the core cannot take as a key make the
+            // lookup incomplete there, and so does an account that is not
+            // named: one whose store failed, or one added since.
+            _ = service.setPgpSecretKeys(keys: keys, accountsRead: accountsRead)
         }
         if store.readsKeychainCertificates {
             _ = service.loadKeychainIdentities()
@@ -65,7 +68,11 @@ extension AppModel {
     /// Read the keys and certificates again and bring what is shown in
     /// line: before a message that could not be signed is tried again, so
     /// a certificate that was added or replaced, or a Keychain that was
-    /// locked at launch, is picked up without a restart.
+    /// locked at launch, is picked up without a restart; and after an
+    /// account was added, whose key store nobody has read yet (a key kept
+    /// from an earlier time the account was here signs from its first
+    /// message, and until its store is read the core does not take the
+    /// account to have none).
     func rereadCredentials() async {
         let service: MailService = self.service
         let store: PgpKeyStore = self.pgpKeys

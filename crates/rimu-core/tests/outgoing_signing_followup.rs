@@ -327,3 +327,177 @@ fn the_header_the_envelope_and_the_signing_decision_agree_while_the_default_chan
     switcher.join().unwrap();
     assert!(!seen.is_empty());
 }
+
+// Fourth round, 1c: an account added after the keys were read.
+
+#[test]
+fn an_account_added_after_the_keys_were_read_is_not_judged_before_its_store_is_read() {
+    let (_dir, core, first) = fixture();
+    // The app read the one account there was: complete, no keys.
+    assert!(core.set_pgp_secret_keys_of(&[], &[ME.to_string()]));
+    assert_eq!(core.pgp_keys_lookup(), CredentialLookup::Complete);
+
+    // An account is added; its key store (which may hold a key from an
+    // earlier time the account was here) has not been read.
+    const NEW: &str = "new@rimu.example";
+    let added = core.store().add_account(NEW, "New").unwrap();
+    core.set_sign_outgoing(added, Some(OutgoingSigning::Pgp)).unwrap();
+    assert_eq!(core.pgp_keys_lookup(), CredentialLookup::NotDone);
+    assert!(is_unavailable(&core.signs_from(added, None), OutgoingSigning::Pgp));
+    assert!(is_unavailable(&core.send(&draft(added, None), Duration::ZERO), OutgoingSigning::Pgp));
+    assert!(core.store().waiting_outgoing().unwrap().is_empty(), "nothing is queued unsigned");
+
+    // A batch that was read before the account existed and arrives now
+    // does not make the lookup complete either.
+    assert!(!core.set_pgp_secret_keys_of(&[], &[ME.to_string()]));
+    assert!(is_unavailable(&core.send(&draft(added, None), Duration::ZERO), OutgoingSigning::Pgp));
+
+    // A read in which the new account's store failed: still not settled.
+    assert!(!core.set_pgp_secret_keys_of(&[], &[ME.to_string()]));
+    assert!(is_unavailable(&core.signs_from(added, None), OutgoingSigning::Pgp));
+
+    // The read that covers it finds its key: the first message is signed.
+    let key = generate_pgp_key("New", NEW).unwrap();
+    assert!(core.set_pgp_secret_keys_of(&[(NEW.to_string(), key.secret)], &[ME.to_string(), NEW.to_string()]));
+    let id = core.send(&draft(added, None), Duration::ZERO).unwrap();
+    assert_eq!(core.store().outgoing_signing(id).unwrap(), Some(OutgoingSigning::Pgp));
+    // And the first account, which has none, is known to have none.
+    core.set_sign_outgoing(first, Some(OutgoingSigning::Pgp)).unwrap();
+    assert_eq!(core.signs_from(first, None).unwrap(), None);
+}
+
+#[test]
+fn a_key_set_for_one_account_settles_that_account() {
+    let (_dir, core, _first) = fixture();
+    assert!(core.set_pgp_secret_keys_of(&[], &[ME.to_string()]));
+    const NEW: &str = "new@rimu.example";
+    let added = core.store().add_account(NEW, "New").unwrap();
+    core.set_sign_outgoing(added, Some(OutgoingSigning::Pgp)).unwrap();
+    assert_eq!(core.pgp_keys_lookup(), CredentialLookup::NotDone);
+    // Generate or Import for the new account: its store is known now.
+    let key = generate_pgp_key("New", NEW).unwrap();
+    assert!(core.set_pgp_secret_key(NEW, Some(&key.secret)));
+    assert_eq!(core.pgp_keys_lookup(), CredentialLookup::Complete);
+    assert_eq!(core.signs_from(added, None).unwrap(), Some(OutgoingSigning::Pgp));
+}
+
+// Fourth round, 1d: an internationalized address in a certificate.
+
+/// An identity made of a certificate, for the addresses the certificate
+/// names; it signs with a stand-in.
+struct CertificateIdentity(Vec<u8>);
+
+impl SmimeIdentity for CertificateIdentity {
+    fn certificate(&self) -> &[u8] {
+        &self.0
+    }
+
+    fn unwrap_key(&self, _wrap: KeyWrap, _wrapped: &[u8]) -> Option<Zeroizing<Vec<u8>>> {
+        None
+    }
+
+    fn sign_detached(&self, _content: &[u8]) -> Option<Vec<u8>> {
+        Some(b"a cms object".to_vec())
+    }
+}
+
+/// An identity made of a certificate and the addresses it is said to be
+/// for, as one from the Keychain; it signs with a stand-in.
+struct NamedIdentity {
+    /// The certificate, DER.
+    certificate: Vec<u8>,
+    /// The addresses it reports, whatever the certificate says here.
+    addresses: Vec<String>,
+}
+
+impl SmimeIdentity for NamedIdentity {
+    fn certificate(&self) -> &[u8] {
+        &self.certificate
+    }
+
+    fn mail_addresses(&self) -> Vec<String> {
+        self.addresses.clone()
+    }
+
+    fn unwrap_key(&self, _wrap: KeyWrap, _wrapped: &[u8]) -> Option<Zeroizing<Vec<u8>>> {
+        None
+    }
+
+    fn sign_detached(&self, _content: &[u8]) -> Option<Vec<u8>> {
+        Some(b"a cms object".to_vec())
+    }
+}
+
+#[test]
+fn mail_from_an_internationalized_address_its_certificate_names_is_signed() {
+    const REMI: &str = "rémi@rimu.example";
+    let (_dir, core, account) = fixture();
+    core.store().add_sender_address(account, REMI, "Rémi").unwrap();
+    core.set_sign_outgoing(account, Some(OutgoingSigning::Smime)).unwrap();
+    let utf8 = include_bytes!("../../rimu-crypto/tests/fixtures/smime-signer-utf8.der").to_vec();
+    let identity: SharedSmimeIdentity = Arc::new(CertificateIdentity(utf8));
+    core.set_smime_identities(vec![identity]);
+
+    assert_eq!(core.signs_from(account, Some(REMI)).unwrap(), Some(OutgoingSigning::Smime));
+    let id = core.send(&draft(account, Some(REMI)), Duration::ZERO).unwrap();
+    assert_eq!(core.store().outgoing_signing(id).unwrap(), Some(OutgoingSigning::Smime));
+    assert!(core.store().claim_outgoing(id).unwrap());
+    let raw = core.store().outgoing_raw(id).unwrap();
+    let outcome = core.sign_for_sending(id, &raw, REMI, NOW).unwrap();
+    assert!(matches!(outcome, SignedForSending::Signed(_)), "{outcome:?}");
+    // The controls: an address no certificate names goes unsigned after
+    // this complete lookup, as before.
+    assert_eq!(core.signs_from(account, Some(ALIAS)).unwrap(), None);
+}
+
+// Fourth round, 1e: an address only the system could read.
+
+/// The certificate of `smime-signer-ok.der` with its subject alternative
+/// names made undecodable: read here, it names nobody.
+fn certificate_with_unreadable_names() -> Vec<u8> {
+    let mut der = include_bytes!("../../rimu-crypto/tests/fixtures/smime-signer-ok.der").to_vec();
+    let oid = [0x06, 0x03, 0x55, 0x1d, 0x11, 0x04];
+    let at = der.windows(oid.len()).position(|window| window == oid).expect("the extension") + oid.len();
+    assert_eq!(der[at + 1], 0x30);
+    der[at + 1] = 0x31;
+    der
+}
+
+#[test]
+fn an_address_only_the_system_could_read_selects_its_identity() {
+    const KNOWN: &str = "signer@rimu.example";
+    let (_dir, core, account) = fixture();
+    core.store().add_sender_address(account, KNOWN, "Signer").unwrap();
+    core.set_sign_outgoing(account, Some(OutgoingSigning::Smime)).unwrap();
+    let certificate = certificate_with_unreadable_names();
+    // Read here, the certificate names nobody: an identity that only
+    // has the certificate to go by is for no address.
+    core.set_smime_identities(vec![Arc::new(CertificateIdentity(certificate.clone()))]);
+    assert_eq!(core.signs_from(account, Some(KNOWN)).unwrap(), None);
+    // As the Keychain search hands it over: the address the system
+    // recovered, and a lookup that is not complete.
+    let identity: SharedSmimeIdentity =
+        Arc::new(NamedIdentity { certificate, addresses: vec![KNOWN.to_string()] });
+    core.set_smime_identities_read(vec![identity], false);
+
+    // The known address: decided at queueing, and signed at the handoff.
+    assert_eq!(core.signs_from(account, Some(KNOWN)).unwrap(), Some(OutgoingSigning::Smime));
+    let id = core.send(&draft(account, Some(KNOWN)), Duration::ZERO).unwrap();
+    assert_eq!(core.store().outgoing_signing(id).unwrap(), Some(OutgoingSigning::Smime));
+    assert!(core.store().claim_outgoing(id).unwrap());
+    let raw = core.store().outgoing_raw(id).unwrap();
+    let outcome = core.sign_for_sending(id, &raw, KNOWN, NOW).unwrap();
+    assert!(matches!(outcome, SignedForSending::Signed(_)), "{outcome:?}");
+    assert_eq!(core.smime_certificate(KNOWN).map(|own| own.issuer), Some("Rimu Signer Test".to_string()));
+
+    // Validity and usage still come from the certificate: after it ran out it signs nothing.
+    let later = core.send(&draft(account, Some(KNOWN)), Duration::ZERO).unwrap();
+    assert!(core.store().claim_outgoing(later).unwrap());
+    let raw = core.store().outgoing_raw(later).unwrap();
+    let outcome = core.sign_for_sending(later, &raw, KNOWN, 1_900_000_000).unwrap();
+    assert_eq!(outcome, SignedForSending::Failed(rimu_core::SigningFailure::CertificateExpired));
+
+    // An address nobody could read stays blocked while the lookup is incomplete.
+    assert!(is_unavailable(&core.signs_from(account, Some(ALIAS)), OutgoingSigning::Smime));
+    assert!(is_unavailable(&core.send(&draft(account, Some(ALIAS)), Duration::ZERO), OutgoingSigning::Smime));
+}

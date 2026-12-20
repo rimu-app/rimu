@@ -78,6 +78,12 @@ impl SmimeIdentity for KeychainIdentity {
         &self.certificate
     }
 
+    /// As the trait says: the addresses read when the identity was
+    /// found, the system's and this crate's joined.
+    fn mail_addresses(&self) -> Vec<String> {
+        self.emails.clone()
+    }
+
     #[cfg(target_os = "macos")]
     fn unwrap_key(&self, wrap: KeyWrap, wrapped: &[u8]) -> Option<Zeroizing<Vec<u8>>> {
         use security_framework::key::Algorithm;

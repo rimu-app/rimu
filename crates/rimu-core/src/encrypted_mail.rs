@@ -228,12 +228,34 @@ pub(crate) struct Held<T> {
     pub(crate) items: Vec<T>,
     /// Whether that is all there is.
     pub(crate) lookup: CredentialLookup,
+    /// The accounts the lookup read, by lower-cased address, when it
+    /// went account by account (the OpenPGP keys, one store per
+    /// account); `None` for a lookup that is not per account. A complete
+    /// lookup with such a list is complete only while every account
+    /// there is stands in it: an account added since has a store nobody
+    /// has read.
+    pub(crate) accounts: Option<Vec<String>>,
+}
+
+impl<T> Held<T> {
+    /// Note that one account's store is known now: its key was just set
+    /// or taken away. Nothing to note for a lookup that is not per
+    /// account.
+    ///
+    /// Input: the account's lower-cased address.
+    fn note_account_read(&mut self, email: String) {
+        if let Some(accounts) = &mut self.accounts {
+            if !accounts.contains(&email) {
+                accounts.push(email);
+            }
+        }
+    }
 }
 
 impl<T> Default for Held<T> {
     /// Nothing held and nothing looked for yet.
     fn default() -> Self {
-        Self { items: Vec::new(), lookup: CredentialLookup::NotDone }
+        Self { items: Vec::new(), lookup: CredentialLookup::NotDone, accounts: None }
     }
 }
 
@@ -337,9 +359,13 @@ impl Core {
             let mut held = self.encryption.pgp();
             held.items.retain(|(owner, _)| *owner != email);
             match key {
-                Some(key) => held.items.push((email, key)),
+                Some(key) => {
+                    held.items.push((email.clone(), key));
+                    held.note_account_read(email);
+                }
                 None if secret.is_some() => held.lookup = CredentialLookup::Failed,
-                None => {}
+                // Taken away on purpose: the account is known to have none.
+                None => held.note_account_read(email),
             }
         }
         self.encryption.forget_opened();
@@ -359,6 +385,39 @@ impl Core {
     /// outcome or the other way round. Returns whether the lookup is
     /// complete: every store was read and every stored key was taken.
     pub fn set_pgp_secret_keys(&self, stored: &[(String, Vec<u8>)], all_read: bool) -> bool {
+        self.replace_pgp_keys(stored, all_read, None)
+    }
+
+    /// As [`Core::set_pgp_secret_keys`], for a caller that reads one key
+    /// store per account and whose accounts can change while it runs:
+    /// the app.
+    ///
+    /// Inputs: for each account that has a stored key, its address and
+    /// the stored bytes; and the addresses of the accounts whose store
+    /// was read (with or without a key in it), an account whose store
+    /// could not be read left out. The lookup is complete only for those
+    /// accounts: while the store has an account that is not among them
+    /// (one whose store failed, or one added after this batch was read),
+    /// [`Core::pgp_keys_lookup`] says the lookup is not done, and mail
+    /// that an unread key might sign is not queued unsigned. So a batch
+    /// read before an account was added cannot say "complete" for it,
+    /// whenever it is published. Returns whether the lookup is complete
+    /// now: every stored key was taken and every account there is was
+    /// read.
+    pub fn set_pgp_secret_keys_of(&self, stored: &[(String, Vec<u8>)], accounts_read: &[String]) -> bool {
+        let read: Vec<String> = accounts_read.iter().map(|email| email.trim().to_lowercase()).collect();
+        self.replace_pgp_keys(stored, true, Some(read));
+        self.pgp_keys_lookup() == CredentialLookup::Complete
+    }
+
+    /// Replace the OpenPGP keys and the state of their lookup in one
+    /// step.
+    ///
+    /// Inputs: the stored keys by account address, whether every store
+    /// that was asked could be read, and the accounts that were read
+    /// when the lookup went account by account. Returns whether every
+    /// store was read and every stored key was taken.
+    fn replace_pgp_keys(&self, stored: &[(String, Vec<u8>)], all_read: bool, accounts: Option<Vec<String>>) -> bool {
         let mut complete = all_read;
         let mut items = Vec::with_capacity(stored.len());
         for (email, secret) in stored {
@@ -372,7 +431,7 @@ impl Core {
             }
         }
         let lookup = if complete { CredentialLookup::Complete } else { CredentialLookup::Failed };
-        *self.encryption.pgp() = Held { items, lookup };
+        *self.encryption.pgp() = Held { items, lookup, accounts };
         self.encryption.forget_opened();
         complete
     }
@@ -394,7 +453,28 @@ impl Core {
     /// the order the keys were handed over, with the state of the lookup
     /// they came from.
     pub(crate) fn pgp_credentials(&self) -> Held<(String, PgpSecretKey)> {
-        self.encryption.pgp().clone()
+        let mut held = self.encryption.pgp().clone();
+        held.lookup = self.lookup_for_the_accounts_there_are(&held);
+        held
+    }
+
+    /// The state of a lookup, given the accounts there are now.
+    ///
+    /// Input: the keys with the lookup they came from. A complete lookup
+    /// that went account by account is complete only when it read every
+    /// account the store has; otherwise (an account added since, or the
+    /// accounts cannot be listed) it is not done. Returns the state to
+    /// decide by.
+    fn lookup_for_the_accounts_there_are(&self, held: &Held<(String, PgpSecretKey)>) -> CredentialLookup {
+        let (CredentialLookup::Complete, Some(read)) = (held.lookup, &held.accounts) else {
+            return held.lookup;
+        };
+        match self.store().accounts() {
+            Ok(accounts) if accounts.iter().all(|account| read.contains(&account.email.trim().to_lowercase())) => {
+                CredentialLookup::Complete
+            }
+            Ok(_) | Err(_) => CredentialLookup::NotDone,
+        }
     }
 
     /// Tell the core how reading the user's stored OpenPGP keys went.
@@ -407,12 +487,15 @@ impl Core {
     /// that hands keys over one by one.
     pub fn set_pgp_keys_read(&self, complete: bool) {
         let state = if complete { CredentialLookup::Complete } else { CredentialLookup::Failed };
-        self.encryption.pgp().lookup = state;
+        let mut held = self.encryption.pgp();
+        held.lookup = state;
+        held.accounts = None;
     }
 
-    /// Whether the user's OpenPGP keys were read.
+    /// Whether the user's OpenPGP keys were read: all of them, for every
+    /// account there is now (see [`Core::set_pgp_secret_keys_of`]).
     pub fn pgp_keys_lookup(&self) -> CredentialLookup {
-        self.encryption.pgp().lookup
+        self.pgp_credentials().lookup
     }
 
     /// Whether the user's S/MIME identities were read.
@@ -449,7 +532,7 @@ impl Core {
     /// these names is not known to have no certificate.
     pub fn set_smime_identities_read(&self, identities: Vec<SharedSmimeIdentity>, complete: bool) {
         let lookup = if complete { CredentialLookup::Complete } else { CredentialLookup::Failed };
-        *self.encryption.smime() = Held { items: identities, lookup };
+        *self.encryption.smime() = Held { items: identities, lookup, accounts: None };
         self.encryption.forget_opened();
     }
 
@@ -492,8 +575,8 @@ impl Core {
         let held = self.encryption.smime();
         held.items
             .iter()
+            .filter(|identity| identity.mail_addresses().contains(&email))
             .filter_map(|identity| certificate_info(identity.certificate()))
-            .filter(|info| info.emails.contains(&email))
             .max_by_key(|info| info.not_after)
             .map(|info| OwnSmimeCertificate { issuer: info.issuer, not_after: info.not_after })
     }

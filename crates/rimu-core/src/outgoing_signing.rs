@@ -176,11 +176,9 @@ impl Core {
         let (has, lookup) = match way {
             OutgoingSigning::Smime => {
                 let held = self.smime_credentials();
-                let has = held
-                    .items
-                    .iter()
-                    .filter_map(|identity| certificate_info(identity.certificate()))
-                    .any(|info| info.emails.contains(&sender));
+                // The identity says whom it is for: its list can hold an
+                // address only the system could read from the certificate.
+                let has = held.items.iter().any(|identity| identity.mail_addresses().contains(&sender));
                 (has, held.lookup)
             }
             OutgoingSigning::Pgp => {
@@ -244,7 +242,10 @@ impl Core {
     /// Make the S/MIME signature of an entity.
     ///
     /// Inputs: the sending address, lower-cased, the entity and the
-    /// current time, Unix seconds. Only a certificate that names the
+    /// current time, Unix seconds. Whether an identity is for the sender
+    /// is what the identity says ([`rimu_crypto::SmimeIdentity::mail_addresses`]);
+    /// its validity and usages are read from its certificate. Only a
+    /// certificate that names the
     /// sender, is inside its validity now and may sign mail by the rule
     /// incoming signatures are judged by
     /// ([`rimu_crypto::CertificateInfo::can_sign_mail_at`]) is used; of
@@ -257,8 +258,8 @@ impl Core {
         let named: Vec<_> = held
             .items
             .iter()
+            .filter(|identity| identity.mail_addresses().iter().any(|email| email == sender))
             .filter_map(|identity| certificate_info(identity.certificate()).map(|info| (identity, info)))
-            .filter(|(_, info)| info.emails.iter().any(|email| email == sender))
             .collect();
         if named.is_empty() {
             return Err(match held.lookup {

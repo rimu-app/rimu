@@ -236,6 +236,12 @@ extension AppModel {
             push.endRemoval(accountID)
         }
         await sidebar.load()
+        if !fixed {
+            // Its key store has not been read: a key kept there signs from
+            // the first message, and the core waits for this read before
+            // it takes the account to have none.
+            await rereadCredentials()
+        }
         guard let account = sidebar.accounts.first(where: { $0.id == accountID }) else {
             return
         }

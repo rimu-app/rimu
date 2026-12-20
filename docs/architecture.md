@@ -2396,13 +2396,28 @@ RFC 3156) or S/MIME (RFC 8551). Encrypting what is sent is a later slice.
   (`named_addresses` in `certificate.rs`, which reports a subject
   alternative name extension or `emailAddress` attribute it could not
   decode); an identity with such a place keeps the addresses that were
-  read and makes the lookup incomplete. The app hands every stored PGP key over with the outcome in one
-  call (`set_pgp_secret_keys`): the lookup is complete when every
-  account's store was read (`PgpKeyStore.key(for:)` throws when a key
-  may be there and could not be read; `SystemKeychain` tells
-  `errSecItemNotFound` from every other status) and the core took every
-  stored key; bytes it cannot read as a key are a failed read, also when
-  one key is set later (`set_pgp_secret_key`). In the app the reading
+  read and makes the lookup incomplete. Besides `rfc822Name`, an
+  `SmtpUTF8Mailbox` other name (RFC 8398, an address with a non-ASCII
+  local part) is read as an address. An identity says which addresses
+  it is for (`SmimeIdentity::mail_addresses`: the Keychain identity's
+  joined list, by default the certificate's own), and queueing, signing
+  and Settings ask the identity, so an address only the system could
+  read still selects it; validity and usages always come from the
+  certificate. The app hands every stored PGP key over in one call, with the
+  accounts whose key store it read (`Rimu::set_pgp_secret_keys`,
+  `Core::set_pgp_secret_keys_of`; `PgpKeyStore.key(for:)` throws when a
+  key may be there and could not be read, and that account is left out;
+  `SystemKeychain` tells `errSecItemNotFound` from every other status).
+  The lookup is complete when the core took every stored key and every
+  account the store has now is among those read (`Held::accounts`,
+  checked at each decision): an account added since is not, so its mail
+  is not judged until the app has read its store, and a batch read
+  before it was added cannot say "complete" for it whenever it arrives.
+  The app reads the keys again when an account is added
+  (`accountAdded`), so a key kept from an earlier time signs from the
+  first message. Bytes the core cannot read as a key are a failed read,
+  also when one key is set later (`set_pgp_secret_key`, which otherwise
+  settles that one account). In the app the reading
   of every account's key with its publication, an import and a removal
   each run whole, one after another (`PgpKeyStore.withKeysUnchanged`),
   so a batch read before an import or a removal never replaces it. A run that
