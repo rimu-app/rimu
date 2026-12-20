@@ -75,7 +75,8 @@ extension AppModel {
     ///   - accountID: The account.
     public func removeSenderAddress(_ email: String, account accountID: Int64) async {
         guard let account = sidebar.accounts.first(where: { $0.id == accountID }),
-            let address = SenderAddresses.all(of: account).first(where: { $0.email == email }), !address.isMain
+            let address = SenderAddresses.all(of: account).first(where: { SenderAddresses.exact($0.email, email) }),
+            !address.isMain
         else {
             return
         }

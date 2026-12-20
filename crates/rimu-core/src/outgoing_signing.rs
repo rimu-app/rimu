@@ -169,11 +169,10 @@ impl Core {
         let Some(way) = self.store().sign_outgoing(account)? else {
             return Ok(None);
         };
-        // An S/MIME certificate's mailbox is compared as RFC 9598 has it
-        // (exact local part outside ASCII, domain as A-labels); a PGP
-        // user id by its lower-cased address, as incoming mail is.
+        // A certificate's mailbox and a key's user id are both compared
+        // as RFC 9598 has it (exact local part outside ASCII, domain as
+        // A-labels): what names `rémi@` does not sign for `Rémi@`.
         let mailbox = rimu_model::mailbox_key(sender);
-        let sender = sender.trim().to_lowercase();
         // The list and the outcome of its lookup are read together: a
         // list emptied by a refresh that failed is never judged by the
         // "complete" of the lookup before it.
@@ -187,7 +186,7 @@ impl Core {
             }
             OutgoingSigning::Pgp => {
                 let held = self.pgp_credentials();
-                let has = held.items.iter().any(|(_, key)| key.public_key().emails().contains(&sender));
+                let has = held.items.iter().any(|(_, key)| key.public_key().names_mailbox(&mailbox));
                 (has, held.lookup)
             }
         };
@@ -216,11 +215,11 @@ impl Core {
         let Some(way) = self.store().outgoing_signing(id)? else {
             return Ok(SignedForSending::AsItIs);
         };
-        let sender = mail_from.trim().to_lowercase();
+        let sender = rimu_model::mailbox_key(mail_from);
         let entity = signable_entity(raw);
         let signed = match way {
             OutgoingSigning::Smime => self
-                .smime_signature(&rimu_model::mailbox_key(mail_from), &entity, now)
+                .smime_signature(&sender, &entity, now)
                 .map(|cms| signed_multipart(raw, &entity, SignatureKind::Smime, SMIME_MICALG, &cms)),
             OutgoingSigning::Pgp => {
                 let owner = self.store().outgoing(id)?.map(|item| item.account);
@@ -285,7 +284,8 @@ impl Core {
     /// Make the OpenPGP signature of an entity.
     ///
     /// Inputs: the sending account (`None` when
-    /// unknown), the sending address, lower-cased, the entity and the
+    /// unknown), the sending address as a mailbox
+    /// ([`rimu_model::mailbox_key`]), the entity and the
     /// current time, Unix seconds. A key is a candidate when it names the
     /// sending address at that time (a user id that ran out or was
     /// revoked does not count, as it would not for a reader). The sending
@@ -305,7 +305,7 @@ impl Core {
     ) -> std::result::Result<PgpSignature, SigningFailure> {
         let held = self.pgp_credentials();
         let keys = &held.items;
-        let ever_named = keys.iter().any(|(_, key)| key.public_key().emails().iter().any(|named| named == sender));
+        let ever_named = keys.iter().any(|(_, key)| key.public_key().names_mailbox(sender));
         if !ever_named {
             return Err(match held.lookup {
                 CredentialLookup::Complete => SigningFailure::NoKey,
@@ -316,7 +316,7 @@ impl Core {
         let own = keys.iter().filter(|(account, _)| Some(*account) == owner);
         let others = keys.iter().filter(|(account, _)| Some(*account) != owner);
         own.chain(others)
-            .filter(|(_, key)| key.public_key().names_at(sender, now))
+            .filter(|(_, key)| key.public_key().names_mailbox_at(sender, now))
             .find_map(|(_, key)| sign_pgp(key, entity, now).ok())
             .ok_or(SigningFailure::KeyCannotSign)
     }

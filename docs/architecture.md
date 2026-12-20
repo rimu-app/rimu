@@ -2419,12 +2419,21 @@ RFC 3156) or S/MIME (RFC 8551). Encrypting what is sent is a later slice.
   what comes back is the address as the account has it stored:
   `Store::sender_for` (also `add_sender_address`,
   `remove_sender_address` and `set_default_sender`, so one mailbox is
-  one alias in either spelling of its domain), and `addressed_to` for
+  one alias in either spelling of its domain; a store from before that
+  can hold one mailbox twice, which `reconcile_equivalent_aliases`
+  makes one alias of when the store is opened, keeping the default and
+  its name, and until then an edit reaches the row it names exactly),
+  and `addressed_to` for
   Reply, Reply All, Forward and a draft taken over from the server
   (`edit_draft_message`). The app compares with the same rule
   (`same_mailbox` over the bridge, `SenderAddresses.same`): the From
   line, the one checked row of the From menu and the Add address
-  dialog. The app hands every stored PGP key over in one call, with the
+  dialog. Where the app compares two addresses as text it compares
+  their bytes (`SenderAddresses.exact`), since Swift's `==` takes a
+  composed and a decomposed accented letter for equal and the core
+  does not. The Bcc recipients of a queued message are the envelope
+  recipients whose mailbox neither To nor Cc has (`hidden_recipients`),
+  in the Outbox view and when the message becomes a draft again. The app hands every stored PGP key over in one call, with the
   accounts whose key store it read (`Rimu::set_pgp_secret_keys`,
   `Core::set_pgp_secret_keys_of`; `PgpKeyStore.key(for:)` throws when a
   key may be there and could not be read, and that account is left out;
@@ -2452,7 +2461,18 @@ RFC 3156) or S/MIME (RFC 8551). Encrypting what is sent is a later slice.
   was read", a rejection and the forgetting at removal. Two accounts
   whose addresses differ only in case therefore never share any of
   them; the address is used only where the app keeps the stored key
-  (`PgpKeyStore`) and for matching a key's user ids to the sender. In the app the reading
+  (`PgpKeyStore`) and for matching a key's user ids to the sender. A
+  key signs for the mailbox a user id of it names
+  (`PgpKey::names_mailbox`, `names_mailbox_at`, from
+  `user_id::mailbox_of`): compared as a mailbox like a certificate's
+  address, so a key for `rémi@` does not sign for `Rémi@`, from its
+  own account or as another account's key. (Checking incoming
+  signatures still uses the lower-cased address, `emails`.) The file
+  store of a development run gives every address its own file
+  (`KeyFiles`: `<email>.pgp` for lower-case ASCII, else
+  `key-<SHA-256 of the address>.pgp`), since the volume takes names
+  that differ in case or composition for one; a file from before
+  belongs to the address whose letters its name has. In the app the reading
   of every account's key with its publication, an import and a removal
   each run whole, one after another (`PgpKeyStore.withKeysUnchanged`),
   so a batch read before an import or a removal never replaces it. A run that

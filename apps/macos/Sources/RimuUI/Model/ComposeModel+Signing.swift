@@ -23,7 +23,10 @@ extension ComposeModel {
                 return
             }
             // The draft may have moved to another address meanwhile.
-            if self.draft.accountID == accountID, self.draft.fromAddress == from {
+            // (Compared byte for byte: two spellings of an accented
+            // letter are two addresses.)
+            let chosen: [UInt8]? = self.draft.fromAddress.map { Array($0.utf8) }
+            if self.draft.accountID == accountID, chosen == from.map({ Array($0.utf8) }) {
                 self.signing = signing
             }
         }

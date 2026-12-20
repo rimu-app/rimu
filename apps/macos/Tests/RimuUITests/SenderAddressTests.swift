@@ -339,4 +339,70 @@ final class SenderAddressTests: XCTestCase {
         let menu: FromMenu = FromMenu(accounts: [work], currentAccount: 1, currentEmail: "Rémi@bücher.example")
         XCTAssertEqual(menu.items.filter(\.isCurrent).map(\.email), [Self.upper])
     }
+
+    // MARK: An accented letter typed as one character or as two
+
+    /// `rémi@…` with é as one character.
+    private static let composed: String = "r\u{e9}mi@xn--bcher-kva.example"
+    /// The same visible text with e and a combining accent: another address to the core.
+    private static let decomposed: String = "re\u{301}mi@xn--bcher-kva.example"
+
+    /// The app tells the two spellings apart as the core does: both can
+    /// be added, each selection checks exactly one row, and the chosen
+    /// address keeps its bytes into what is queued.
+    func testComposedAndDecomposedLocalPartsAreTwoAddresses() async throws {
+        XCTAssertFalse(SenderAddresses.same(Self.composed, Self.decomposed))
+        XCTAssertTrue(SenderAddresses.same(Self.composed, "r\u{e9}mi@b\u{fc}cher.example"))
+        let (service, model) = try await makeApp()
+        for alias in [Self.composed, Self.decomposed] {
+            model.beginAddAddress(for: 1)
+            model.settings.addressForm?.setEmail(alias)
+            XCTAssertTrue(model.canAddAddress, "the address with bytes \(Array(alias.utf8)) can be added")
+            await model.submitAddAddress()
+        }
+        let work: AccountInfo = try XCTUnwrap(model.sidebar.accounts.first { $0.id == 1 })
+        XCTAssertEqual(work.addresses.map { Array($0.email.utf8) }.count, 3)
+        // Only the composed one has a certificate.
+        service.outgoingSigningStore.allow(Self.composed, .smime)
+        await model.setSignOutgoing(for: 1, .smime)
+
+        let draft: ComposeModel = model.makeComposeModel(ComposeDraft.new(from: work), focus: .body)
+        model.compose.track(draft)
+        for (chosen, signing) in [(Self.decomposed, nil), (Self.composed, OutgoingSigning.smime), (Self.decomposed, nil)] {
+            draft.chooseFrom(accountID: 1, email: chosen)
+            await draft.signingTask?.value
+            let bytes: [UInt8] = Array(chosen.utf8)
+            XCTAssertEqual(draft.currentFrom.map { Array($0.email.utf8) }, bytes, "the From line")
+            XCTAssertEqual(draft.signing, signing)
+            draft.openFromMenu()
+            let menu: FromMenu = try XCTUnwrap(draft.fromMenu)
+            XCTAssertEqual(menu.items.filter(\.isCurrent).map { Array($0.email.utf8) }, [bytes], "exactly one row is checked")
+            XCTAssertEqual(menu.highlighted.map { Array($0.email.utf8) }, bytes)
+            XCTAssertEqual(Set(menu.items.map(\.id)).count, menu.items.count, "every row has its own identity")
+            // Choosing through the menu's own row keeps the bytes too.
+            let row: FromMenuItem = try XCTUnwrap(menu.items.first { Array($0.email.utf8) == bytes })
+            draft.highlightFrom(row)
+            draft.chooseHighlightedFrom()
+            XCTAssertEqual(draft.draft.fromAddress.map { Array($0.utf8) }, bytes)
+        }
+        draft.setAddresses(.to, "anna@example.com")
+        draft.setSubject("Hi")
+        _ = await draft.send()
+        XCTAssertEqual(service.sentDrafts.last?.fromAddress.map { Array($0.utf8) }, Array(Self.decomposed.utf8))
+    }
+
+    /// A store from an older version can still list one mailbox twice,
+    /// its domain spelled both ways: the menu checks the row the draft
+    /// names and no other.
+    func testOneMailboxListedTwiceChecksOneRow() {
+        let unicode: String = "r\u{e9}mi@b\u{fc}cher.example"
+        var work: AccountInfo = accounts[0]
+        work.addresses.append(address(unicode, "Rémi U"))
+        work.addresses.append(address(Self.composed, "Rémi P"))
+        for chosen in [unicode, Self.composed] {
+            let menu: FromMenu = FromMenu(accounts: [work], currentAccount: 1, currentEmail: chosen)
+            XCTAssertEqual(menu.items.filter(\.isCurrent).map(\.email), [chosen])
+            XCTAssertEqual(SenderAddresses.address(chosen, of: work).displayName, chosen == unicode ? "Rémi U" : "Rémi P")
+        }
+    }
 }

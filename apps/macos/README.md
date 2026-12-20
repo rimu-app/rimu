@@ -1025,7 +1025,10 @@ mail"). The core opens it; the app shows what happened
   core at launch, before any mail is shown (`prepareEncryption`); it also
   lets the core read the Keychain's S/MIME certificates. A run on another
   data directory (`RIMU_DATA`) never touches the Keychain: keys are files
-  `<data>/dev-secrets/<address>.pgp`, and no certificates are read.
+  in `<data>/dev-secrets`, `<address>.pgp` for an address in lower-case
+  ASCII and `key-<SHA-256 of the address>.pgp` for any other (so two
+  addresses that differ only in case never share a file), and no
+  certificates are read.
 
 For snapshots, `RIMU_SNAPSHOT_ENCRYPTION=pgp` (or `smime`, each also with
 `-open`; `pgp-signed`, `no-key`, `no-certificate`, `damaged`) shows a state

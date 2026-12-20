@@ -226,6 +226,22 @@ fn no_card_for_the_users_own_mail() {
 }
 
 #[test]
+fn own_mail_is_told_by_the_address_as_written() {
+    // The user's address has a capital outside ASCII: an invitation
+    // from it is the user's own; one from the same letters with a small
+    // one comes from somebody else and gets its card.
+    let mut fx = Fixture::new();
+    let auth = gmail("example.com", "pass");
+    let inbox = fx.inbox;
+    let other = fx.core.store().add_account("Élodie@example.com", "Élodie").unwrap();
+    assert!(other.0 > 0);
+    let mine = fx.store(inbox, &google_mail("mine@x", &auth, "Élodie <Élodie@example.com>", GOOGLE, ""));
+    assert_eq!(fx.card(mine), None, "the user's own address, as written");
+    let theirs = fx.store(inbox, &google_mail("theirs@x", &auth, "Élodie <élodie@example.com>", GOOGLE, ""));
+    assert!(fx.card(theirs).is_some(), "another mailbox: an invitation like any other");
+}
+
+#[test]
 fn cancellations_are_shown_as_cancelled() {
     let mut fx = Fixture::new();
     let inbox = fx.inbox;

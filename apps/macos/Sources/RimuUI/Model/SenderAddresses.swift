@@ -36,7 +36,20 @@ public enum SenderAddresses {
     ///   - other: Another.
     /// - Returns: `true` when mail from either goes out from the same mailbox.
     public static func same(_ one: String, _ other: String) -> Bool {
-        one == other || sameMailbox(one: one, other: other)
+        exact(one, other) || sameMailbox(one: one, other: other)
+    }
+
+    /// Whether two addresses are the same text, byte for byte. Swift's
+    /// own `==` takes an accented letter typed as one character and the
+    /// same letter typed as a letter with a combining accent for equal;
+    /// the core, and mail servers, take them for two addresses.
+    ///
+    /// - Parameters:
+    ///   - one: An address.
+    ///   - other: Another.
+    /// - Returns: `true` when their UTF-8 bytes are the same.
+    public static func exact(_ one: String, _ other: String) -> Bool {
+        one.utf8.elementsEqual(other.utf8)
     }
 
     /// One of the account's addresses by email, or the default: the
@@ -47,7 +60,12 @@ public enum SenderAddresses {
     ///   - account: The account.
     /// - Returns: The address.
     public static func address(_ email: String?, of account: AccountInfo) -> SenderAddressInfo {
-        guard let email, let found = all(of: account).first(where: { same($0.email, email) }) else {
+        // The address stored exactly as chosen first, then its mailbox in
+        // another spelling, as the store resolves a sender.
+        let addresses: [SenderAddressInfo] = all(of: account)
+        guard let email,
+            let found = addresses.first(where: { exact($0.email, email) }) ?? addresses.first(where: { same($0.email, email) })
+        else {
             return defaultAddress(of: account)
         }
         return found
@@ -81,9 +99,11 @@ public struct FromMenuItem: Equatable, Identifiable, Sendable {
     /// Whether the draft sends from it now (the check).
     public let isCurrent: Bool
 
-    /// Identifies the row by account and address.
+    /// Identifies the row by account and the address's bytes, so two
+    /// addresses that differ only in how an accented letter is typed are
+    /// two rows.
     public var id: String {
-        "\(accountID)|\(email)"
+        "\(accountID)|\(Data(email.utf8).base64EncodedString())"
     }
 }
 
@@ -124,12 +144,15 @@ public struct FromMenu: Equatable, Sendable {
         let ordered: [(offset: Int, element: AccountInfo)] = accounts.enumerated()
             .filter { $0.element.id == currentAccount } + accounts.enumerated().filter { $0.element.id != currentAccount }
         sections = ordered.map { index, account in
-            FromMenuSection(
+            // The one address the draft sends from: exactly one row is checked.
+            let current: String? =
+                account.id == currentAccount ? SenderAddresses.address(currentEmail, of: account).email : nil
+            return FromMenuSection(
                 accountID: account.id, index: index, name: AccountText.name(of: account),
                 items: SenderAddresses.all(of: account).map { address in
                     FromMenuItem(
                         accountID: account.id, email: address.email, displayName: address.displayName,
-                        isCurrent: account.id == currentAccount && SenderAddresses.same(address.email, currentEmail))
+                        isCurrent: current.map { SenderAddresses.exact(address.email, $0) } ?? false)
                 })
         }
         let flat: [FromMenuItem] = sections.flatMap(\.items)
@@ -162,7 +185,7 @@ public struct FromMenu: Equatable, Sendable {
     ///
     /// - Parameter item: The row.
     public mutating func highlight(_ item: FromMenuItem) {
-        if let index = items.firstIndex(of: item) {
+        if let index = items.firstIndex(where: { $0.id == item.id }) {
             highlightedIndex = index
         }
     }

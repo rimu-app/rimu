@@ -133,7 +133,10 @@ impl Core {
         let account_id = self.store().message_account(doc_id)?;
         let account = self.store().account(account_id)?;
         let host = account.imap.as_ref().map(|(host, _)| host.as_str());
-        if !sender_verified(&raw, host, &sender) || self.is_own_address(&sender)? {
+        // Whether it is the user's own mail is asked about the address
+        // as written: the user's `Rémi@` is not the mailbox `rémi@`.
+        let written = from.email.as_deref().unwrap_or_default();
+        if !sender_verified(&raw, host, &sender) || self.is_own_address(written)? {
             return Ok(None);
         }
         let mine = self.own_addresses(account_id)?;

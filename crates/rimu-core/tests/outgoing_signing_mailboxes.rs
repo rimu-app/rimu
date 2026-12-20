@@ -8,7 +8,9 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use rimu_core::{generate_pgp_key, Core, CoreError, CredentialLookup, Draft, OutgoingSigning, SignedForSending};
+use rimu_core::{
+    generate_pgp_key, Core, CoreError, CredentialLookup, Draft, OutgoingSigning, SignedForSending, SigningFailure,
+};
 use rimu_crypto::{KeyWrap, SmimeIdentity};
 use rimu_mime::{no_extract, parse_message, signed_message, SignedMessage};
 use rimu_model::Address;
@@ -343,14 +345,24 @@ fn nothing_queued(core: &Core, account: AccountId) -> bool {
     core.store().outbox(account).unwrap().is_empty()
 }
 
-/// Hand a queued message over for signing.
+/// The time now, Unix seconds: what a PGP signature is made at. Read
+/// after the test's keys were generated, so a key made a moment ago
+/// exists at the time it signs (the fixed [`NOW`] is for the
+/// certificate fixtures, whose validity is fixed).
+fn clock() -> i64 {
+    let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap();
+    i64::try_from(since.as_secs()).unwrap()
+}
+
+/// Hand a queued message over for signing with a PGP key, now.
 ///
 /// Inputs: the core and the outbox id. Returns what became of it.
 fn handed_over(core: &Core, id: OutboxId) -> SignedForSending {
     let item = core.store().outgoing(id).unwrap().unwrap();
-    assert!(core.store().claim_outgoing(id).unwrap());
+    // Claimed once; a message handed over a second time is claimed already.
+    core.store().claim_outgoing(id).unwrap();
     let raw = core.store().outgoing_raw(id).unwrap();
-    core.sign_for_sending(id, &raw, &item.mail_from, NOW).unwrap()
+    core.sign_for_sending(id, &raw, &item.mail_from, clock()).unwrap()
 }
 
 #[test]
@@ -420,4 +432,124 @@ fn a_key_of_another_account_that_is_here_still_signs_for_an_alias() {
     assert!(core.set_pgp_secret_keys_of(&[(second, key.secret)], &[first, second]));
     let id = core.send(&draft(first, Some("billing@rimu.example")), Duration::ZERO).unwrap();
     assert!(matches!(handed_over(&core, id), SignedForSending::Signed(_)));
+}
+
+// Seventh round, 1m: a key signs for the mailbox its user id names.
+
+#[test]
+fn a_key_for_a_mailbox_that_differs_in_case_does_not_sign_for_the_other() {
+    let (_dir, core, lower, upper) = two_accounts_apart_by_case();
+    // The first account's key names that account's own address.
+    let lower_key = generate_pgp_key("Rémi", "rémi@domain.test").unwrap();
+    let upper_key = generate_pgp_key("Rémi", "Rémi@domain.test").unwrap();
+
+    // A message of the second account, queued to be signed while it had its key.
+    let both = [(lower, lower_key.secret.clone()), (upper, upper_key.secret.clone())];
+    assert!(core.set_pgp_secret_keys_of(&both, &[lower, upper]));
+    let waiting = core.send(&draft(upper, None), Duration::ZERO).unwrap();
+    assert_eq!(core.store().outgoing_signing(waiting).unwrap(), Some(OutgoingSigning::Pgp));
+    let raw = core.store().outgoing_raw(waiting).unwrap();
+
+    // Only the first account's store is read now. Its key does not name
+    // Rémi@: the second account's sender is blocked, nothing is queued,
+    // and the waiting message is put off, not signed with that key.
+    assert!(!core.set_pgp_secret_keys_of(&[(lower, lower_key.secret.clone())], &[lower]));
+    assert!(is_unavailable(&core.signs_from(upper, None)));
+    assert!(is_unavailable(&core.send(&draft(upper, None), Duration::ZERO)));
+    assert_eq!(core.store().outbox(upper).unwrap().len(), 1, "nothing new was queued");
+    assert_eq!(handed_over(&core, waiting), SignedForSending::Failed(SigningFailure::KeysNotRead));
+    assert_eq!(core.store().outgoing_raw(waiting).unwrap(), raw, "unchanged");
+    // The first account's own mail is signed as ever.
+    assert_eq!(core.signs_from(lower, None).unwrap(), Some(OutgoingSigning::Pgp));
+
+    // Read in full, the second account has no key: its mail goes
+    // unsigned, and what was queued to be signed is not sent.
+    assert!(core.set_pgp_secret_keys_of(&[(lower, lower_key.secret)], &[lower, upper]));
+    assert_eq!(core.signs_from(upper, None).unwrap(), None);
+    assert_eq!(handed_over(&core, waiting), SignedForSending::Failed(SigningFailure::NoKey));
+}
+
+#[test]
+fn another_accounts_key_signs_for_an_alias_only_when_it_names_that_very_mailbox() {
+    let (_dir, core, lower, upper) = two_accounts_apart_by_case();
+    let first = core.store().add_account(ME, "Reader").unwrap();
+    core.store().add_sender_address(first, "Rémi@domain.test", "Rémi").unwrap();
+    core.set_sign_outgoing(first, Some(OutgoingSigning::Pgp)).unwrap();
+    let lower_key = generate_pgp_key("Rémi", "rémi@domain.test").unwrap();
+    let upper_key = generate_pgp_key("Rémi", "Rémi@domain.test").unwrap();
+    let upper_secret = upper_key.secret.clone();
+    let everyone = [first, lower, upper];
+
+    // Only the key for rémi@ is there: it does not name the alias Rémi@.
+    assert!(core.set_pgp_secret_keys_of(&[(lower, lower_key.secret.clone())], &everyone));
+    assert_eq!(core.signs_from(first, Some("Rémi@domain.test")).unwrap(), None);
+
+    // The key that names Rémi@ signs for the alias, from the other account.
+    assert!(core.set_pgp_secret_keys_of(&[(lower, lower_key.secret), (upper, upper_secret)], &everyone));
+    let id = core.send(&draft(first, Some("Rémi@domain.test")), Duration::ZERO).unwrap();
+    assert_eq!(core.store().outgoing_signing(id).unwrap(), Some(OutgoingSigning::Pgp));
+    let SignedForSending::Signed(signed) = handed_over(&core, id) else { panic!("not signed") };
+    let Some(SignedMessage::Detached { signature, .. }) = signed_message(&signed) else { panic!("not detached") };
+    let made_by = rimu_crypto::pgp_signature_issuers(&signature);
+    let uppers = rimu_crypto::PgpKey::from_bytes(upper_key.public_armored.as_bytes()).unwrap().key_ids();
+    assert!(!made_by.is_empty() && made_by.iter().all(|id| uppers.contains(id)), "the key that names the mailbox");
+}
+
+// Seventh round, 1o: a hidden recipient that differs from a named one in case.
+
+/// The draft a queued message turns back into, as a draft to send again.
+///
+/// Inputs: the core and the saved draft's id.
+fn as_draft(core: &Core, id: rimu_store::DraftId) -> Draft {
+    let content = core.store().draft(id).unwrap();
+    let addresses =
+        |list: &[String]| list.iter().map(|email| Address { name: None, email: Some(email.clone()) }).collect::<Vec<_>>();
+    Draft {
+        account: content.account,
+        from: content.from.clone(),
+        to: addresses(&content.to),
+        cc: addresses(&content.cc),
+        bcc: addresses(&content.bcc),
+        subject: content.subject.clone(),
+        markdown: content.markdown.clone(),
+        in_reply_to: None,
+        forward_of: None,
+        quoted: None,
+        attachments: Vec::new(),
+        adds_signature: None,
+    }
+}
+
+#[test]
+fn a_bcc_recipient_that_differs_from_to_only_in_case_survives_editing() {
+    const SHOWN: &str = "Rémi@example.test";
+    const HIDDEN: &str = "rémi@example.test";
+    let (_dir, core, account) = fixture(&[]);
+    core.set_sign_outgoing(account, None).unwrap();
+    let mut first = draft(account, None);
+    first.to = vec![Address { name: None, email: Some(SHOWN.into()) }];
+    first.bcc = vec![Address { name: None, email: Some(HIDDEN.into()) }];
+
+    let check = |id: OutboxId| {
+        let item = core.store().outgoing(id).unwrap().unwrap();
+        assert_eq!(item.rcpt_to, [SHOWN, HIDDEN], "the envelope has both");
+        let view = core.outgoing_view(id).unwrap().unwrap();
+        assert_eq!(view.bcc, [HIDDEN], "the Outbox shows the hidden recipient");
+        let raw = String::from_utf8(core.store().outgoing_raw(id).unwrap()).unwrap();
+        let headers = raw.split("\r\n\r\n").next().unwrap();
+        assert!(!headers.to_lowercase().contains("bcc:"), "no Bcc header");
+        assert!(headers.contains(SHOWN) && !headers.contains(HIDDEN), "only the To address is in the headers");
+    };
+    let queued = core.send(&first, Duration::from_secs(600)).unwrap();
+    check(queued);
+
+    // Edit: the draft it turns into has the hidden recipient, and so has
+    // the message queued from it again (Undo of Cancel goes the same way).
+    let saved = core.outgoing_to_draft(queued).unwrap().expect("back to a draft");
+    assert_eq!(core.store().draft(saved).unwrap().bcc, [HIDDEN]);
+    let again = core.send_cancelled_again(&as_draft(&core, saved), saved, Duration::from_secs(600)).unwrap();
+    check(again);
+    let saved = core.outgoing_to_draft(again).unwrap().expect("back to a draft");
+    let third = core.send_replacing(&as_draft(&core, saved), Duration::from_secs(600), Some(saved)).unwrap();
+    check(third);
 }

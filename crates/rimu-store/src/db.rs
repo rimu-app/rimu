@@ -71,6 +71,8 @@ impl Store {
         writer.pragma_update(None, "synchronous", "NORMAL")?;
         configure(&writer)?;
         schema::migrate(&mut writer)?;
+        // One alias for a mailbox an older version stored twice.
+        crate::senders::reconcile_equivalent_aliases(&mut writer)?;
         let template_files = dir.join(TEMPLATE_FILES_DIR);
         crate::private_dir::create_private_dir(&template_files)?;
         Ok(Self {

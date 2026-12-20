@@ -33,9 +33,23 @@ pub struct OutgoingView {
     pub attachments: Vec<ParsedAttachment>,
 }
 
-/// Lower-cased e-mail parts of a header's addresses.
-fn emails(list: &[Address]) -> Vec<String> {
-    list.iter().filter_map(|address| address.email.as_deref()).map(|email| email.trim().to_lowercase()).collect()
+/// The mailboxes of a header's addresses, each in the form mailboxes
+/// are compared by ([`rimu_model::mailbox_key`]).
+fn mailboxes(list: &[Address]) -> Vec<String> {
+    list.iter().filter_map(|address| address.email.as_deref()).map(rimu_model::mailbox_key).collect()
+}
+
+/// The `Bcc` recipients of a queued message: the envelope recipients
+/// that neither `To` nor `Cc` names.
+///
+/// Inputs: the envelope recipients and the parsed `To` and `Cc`. A
+/// recipient is named when a header has its mailbox
+/// ([`rimu_model::mailbox_key`]), so `rémi@` in `Bcc` beside `Rémi@` in
+/// `To` is kept: they are two mailboxes. Returns the hidden recipients
+/// as the envelope has them.
+fn hidden_recipients(rcpt_to: &[String], to: &[Address], cc: &[Address]) -> Vec<String> {
+    let named: Vec<String> = mailboxes(to).into_iter().chain(mailboxes(cc)).collect();
+    rcpt_to.iter().filter(|rcpt| !named.contains(&rimu_model::mailbox_key(rcpt))).cloned().collect()
 }
 
 impl Core {
@@ -64,8 +78,7 @@ impl Core {
             }
             DisplayBody::Text(text) => (render_plain_text(&text), None),
         };
-        let named: Vec<String> = emails(&parsed.to).into_iter().chain(emails(&parsed.cc)).collect();
-        let bcc = item.rcpt_to.iter().filter(|rcpt| !named.contains(&rcpt.trim().to_lowercase())).cloned().collect();
+        let bcc = hidden_recipients(&item.rcpt_to, &parsed.to, &parsed.cc);
         Ok(Some(OutgoingView {
             document,
             quoted,
@@ -122,7 +135,6 @@ impl Core {
         }
         let raw = self.store().outgoing_raw(id)?;
         let parsed = parse_message_uncapped(&raw, &no_extract).ok_or(CoreError::NotAMessage)?;
-        let named: Vec<String> = emails(&parsed.to).into_iter().chain(emails(&parsed.cc)).collect();
         let mut attachments = Vec::new();
         let mut regular = 0usize;
         for attachment in &parsed.attachments {
@@ -162,7 +174,7 @@ impl Core {
             from: Some(item.mail_from.clone()),
             to: parsed.to.iter().filter_map(|address| address.email.clone()).collect(),
             cc: parsed.cc.iter().filter_map(|address| address.email.clone()).collect(),
-            bcc: item.rcpt_to.iter().filter(|rcpt| !named.contains(&rcpt.trim().to_lowercase())).cloned().collect(),
+            bcc: hidden_recipients(&item.rcpt_to, &parsed.to, &parsed.cc),
             subject: parsed.subject.clone(),
             markdown,
             in_reply_to: None,

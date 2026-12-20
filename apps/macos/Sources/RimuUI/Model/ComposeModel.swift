@@ -83,7 +83,9 @@ public final class ComposeModel: Identifiable {
     public internal(set) var draft: ComposeDraft {
         didSet {
             // Another account or address may sign differently, or not at all.
-            if draft.accountID != oldValue.accountID || draft.fromAddress != oldValue.fromAddress {
+            // Byte for byte: two spellings of an accented letter are two addresses.
+            let from: [UInt8]? = draft.fromAddress.map { Array($0.utf8) }
+            if draft.accountID != oldValue.accountID || from != oldValue.fromAddress.map({ Array($0.utf8) }) {
                 signing = nil
                 refreshSigning()
             }

@@ -229,6 +229,18 @@ fn no_offer_for_mail_from_the_users_own_addresses() {
     );
     let doc = fx.store(inbox, &own);
     assert_eq!(fx.offer(doc), None);
+
+    // An own address with a capital outside ASCII is the user's own as
+    // written; the same letters with a small one are another sender.
+    let account = fx.account;
+    fx.core.store().add_sender_address(account, "Édition@news.example.com", "Me").unwrap();
+    let headers = format!("{}{BOTH_LINKS}", gmail("pass"));
+    let mine = mail("mine@x", &headers, "Me <Édition@news.example.com>", "me@home.example");
+    let doc = fx.store(inbox, &mine);
+    assert_eq!(fx.offer(doc), None, "the user's own address, as written");
+    let theirs = mail("theirs@x", &headers, "News <édition@news.example.com>", "me@home.example");
+    let doc = fx.store(inbox, &theirs);
+    assert!(fx.offer(doc).is_some(), "another mailbox: a sender like any other");
 }
 
 #[test]

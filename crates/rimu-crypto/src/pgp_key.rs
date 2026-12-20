@@ -28,7 +28,7 @@ use pgp::ser::Serialize;
 use pgp::types::{Fingerprint, KeyDetails, Tag, Timestamp};
 
 use crate::pgp_policy::{hash_accepted, signature_expired};
-use crate::user_id::email_of;
+use crate::user_id::{email_of, mailbox_of};
 
 /// The largest key accepted, in bytes. Keys with thousands of third-party
 /// signatures exist; nothing in mail needs one over a megabyte.
@@ -80,6 +80,11 @@ pub struct PgpKey {
     named: Vec<(String, Vec<Span>)>,
     /// Those addresses alone, in the key's order.
     emails: Vec<String>,
+    /// The same user ids as mailboxes ([`rimu_model::mailbox_key`]: a
+    /// local part outside ASCII as the user id has it), each with the
+    /// stretches of time its certifications cover: what decides whether
+    /// the key may sign mail from a sending address.
+    mailboxes: Vec<(String, Vec<Span>)>,
 }
 
 impl PgpKey {
@@ -119,6 +124,7 @@ impl PgpKey {
     /// may be none.
     pub(crate) fn from_key(key: SignedPublicKey) -> Self {
         let mut named: Vec<(String, Vec<Span>)> = Vec::new();
+        let mut mailboxes: Vec<(String, Vec<Span>)> = Vec::new();
         for user in &key.details.users {
             let by_primary =
                 |sig: &&Signature| sig.verify_certification(&key.primary_key, Tag::UserId, &user.id).is_ok();
@@ -134,14 +140,19 @@ impl PgpKey {
             if revoked || spans.is_empty() {
                 continue;
             }
-            let Some(email) = user.id.as_str().and_then(email_of) else { continue };
+            let Some(text) = user.id.as_str() else { continue };
+            let (Some(email), Some(mailbox)) = (email_of(text), mailbox_of(text)) else { continue };
+            match mailboxes.iter_mut().find(|(known, _)| *known == mailbox) {
+                Some((_, known)) => known.extend(spans.iter().copied()),
+                None => mailboxes.push((mailbox, spans.clone())),
+            }
             match named.iter_mut().find(|(known, _)| *known == email) {
                 Some((_, known)) => known.extend(spans),
                 None => named.push((email, spans)),
             }
         }
         let emails = named.iter().map(|(email, _)| email.clone()).collect();
-        Self { key, named, emails }
+        Self { key, named, emails, mailboxes }
     }
 
     /// This key with everything another copy of it adds.
@@ -293,6 +304,29 @@ impl PgpKey {
     /// whose user id had run out, was revoked or was not signed yet.
     pub fn names_at(&self, email: &str, at: u32) -> bool {
         self.emails_at(Timestamp::from_secs(at)).iter().any(|named| named == email)
+    }
+
+    /// Whether the key has ever named a mailbox: one of its user ids,
+    /// signed by the primary key and not revoked, is that mailbox.
+    ///
+    /// Input: the mailbox in the form mailboxes are compared by
+    /// ([`rimu_model::mailbox_key`]). A local part outside ASCII is
+    /// compared exactly, so a key for `rémi@` does not name `Rémi@`.
+    pub fn names_mailbox(&self, mailbox: &str) -> bool {
+        self.mailboxes.iter().any(|(named, _)| named == mailbox)
+    }
+
+    /// Whether the key names a mailbox at a moment: as
+    /// [`PgpKey::names_at`], for a sending address compared as a mailbox.
+    ///
+    /// Inputs: the mailbox ([`rimu_model::mailbox_key`]) and the moment
+    /// as Unix seconds. Returns false for a mailbox the key never named,
+    /// and for one whose user id had run out, was revoked or was not
+    /// signed yet.
+    pub fn names_mailbox_at(&self, mailbox: &str, at: u32) -> bool {
+        let at = Timestamp::from_secs(at);
+        let covers = |span: &Span| span.from <= at && span.until.is_none_or(|until| u64::from(at.as_secs()) < until);
+        self.mailboxes.iter().any(|(named, spans)| named == mailbox && spans.iter().any(covers))
     }
 
     /// Find which key of this certificate a signature says made it.

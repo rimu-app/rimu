@@ -40,12 +40,75 @@ fn same_mailbox(one: &str, other: &str) -> bool {
 /// The alias of an account that is a given mailbox, as it is stored.
 ///
 /// Inputs: the transaction, the account and an address in any spelling
-/// of the mailbox. Returns the stored spelling, or `None` when the
+/// of the mailbox. An alias stored exactly as asked comes first, so
+/// that in a store that still holds one mailbox twice (see
+/// [`reconcile_equivalent_aliases`]) an edit or a removal reaches the
+/// row it names. Returns the stored spelling, or `None` when the
 /// account has no such alias.
 fn stored_alias(tx: &rusqlite::Transaction<'_>, account: AccountId, email: &str) -> Result<Option<String>> {
     let mut stmt = tx.prepare_cached("SELECT email FROM account_address WHERE account_id = ?1 ORDER BY email")?;
     let aliases = stmt.query_map([account.0], |row| row.get::<_, String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    let exact = key(email);
+    if aliases.contains(&exact) {
+        return Ok(Some(exact));
+    }
     Ok(aliases.into_iter().find(|alias| same_mailbox(alias, email)))
+}
+
+/// Make one alias of every mailbox an account has twice, once when the
+/// store is opened.
+///
+/// Input: the connection, before the store is used. Versions before
+/// mailboxes were compared as such could hold `rémi@bücher.example` and
+/// `rémi@xn--bcher-kva.example` as two aliases of one account, or an
+/// alias that is the account's own address spelled the other way. Of
+/// such a group the alias that is the account's default is kept, with
+/// its display name; without one, the first by address. The others are
+/// deleted. An alias that is the account's own address is deleted, and
+/// if it was the default the own address is the default again (it is
+/// the same mailbox). Returns how many aliases were deleted; nothing
+/// changes in a store without such rows.
+pub(crate) fn reconcile_equivalent_aliases(conn: &mut rusqlite::Connection) -> rusqlite::Result<usize> {
+    let tx = conn.transaction()?;
+    let rows: Vec<(i64, String, Option<String>, String)> = {
+        let mut stmt = tx.prepare(
+            "SELECT account.id, account.email, account.default_from, account_address.email
+             FROM account_address JOIN account ON account.id = account_address.account_id
+             ORDER BY account.id, account_address.email",
+        )?;
+        let rows = stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)))?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()?
+    };
+    // For each account and mailbox, the alias that stays.
+    let mut kept: Vec<(i64, String, String)> = Vec::new();
+    let mut deleted = 0usize;
+    for (account, main, default_from, alias) in &rows {
+        let mailbox = rimu_model::mailbox_key(alias);
+        let is_default = default_from.as_deref() == Some(alias.as_str());
+        if mailbox == rimu_model::mailbox_key(main) {
+            // The account's own address: the alias goes.
+            tx.execute("DELETE FROM account_address WHERE account_id = ?1 AND email = ?2", params![account, alias])?;
+            if is_default {
+                tx.execute("UPDATE account SET default_from = NULL WHERE id = ?1", [account])?;
+            }
+            deleted += 1;
+            continue;
+        }
+        let known = kept.iter_mut().find(|(owner, known, _)| owner == account && *known == mailbox);
+        let gone = match known {
+            None => {
+                kept.push((*account, mailbox, alias.clone()));
+                continue;
+            }
+            // The default is the one that stays.
+            Some((_, _, staying)) if is_default => std::mem::replace(staying, alias.clone()),
+            Some(_) => alias.clone(),
+        };
+        tx.execute("DELETE FROM account_address WHERE account_id = ?1 AND email = ?2", params![account, gone])?;
+        deleted += 1;
+    }
+    tx.commit()?;
+    Ok(deleted)
 }
 
 impl Store {
@@ -90,7 +153,12 @@ impl Store {
     /// A-labels). Returns the address as the account has it stored.
     pub fn sender_for(&self, account: AccountId, wanted: Option<&str>) -> Result<SenderAddress> {
         let all = self.sender_addresses(account)?;
-        let chosen = wanted.and_then(|wanted| all.iter().find(|address| same_mailbox(&address.email, wanted)).cloned());
+        // The address stored exactly as asked first, then its mailbox in
+        // another spelling.
+        let chosen = wanted.and_then(|wanted| {
+            let exact = all.iter().find(|address| address.email == key(wanted));
+            exact.or_else(|| all.iter().find(|address| same_mailbox(&address.email, wanted))).cloned()
+        });
         match chosen {
             Some(address) => Ok(address),
             None => all.into_iter().find(|address| address.is_default).ok_or(StoreError::NotFound("account")),

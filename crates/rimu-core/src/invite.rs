@@ -363,8 +363,10 @@ impl Core {
             }
         }
         let sender = sender_of(&parsed);
-        if let Some(sender) = &sender {
-            if self.is_own_address(sender)? {
+        // Whether it is the user's own mail is asked about the address
+        // as written: the user's `Rémi@` is not the mailbox `rémi@`.
+        if let Some(written) = parsed.from.iter().find_map(|address| address.email.as_deref()) {
+            if self.is_own_address(written)? {
                 return Ok(None);
             }
         }
