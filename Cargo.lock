@@ -4700,6 +4700,7 @@ dependencies = [
  "pgp",
  "rand 0.8.8",
  "rimu-mime",
+ "rimu-model",
  "rsa",
  "security-framework",
  "security-framework-sys",
@@ -4788,6 +4789,7 @@ dependencies = [
 name = "rimu-model"
 version = "0.1.0"
 dependencies = [
+ "idna",
  "serde",
 ]
 

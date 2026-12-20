@@ -5,10 +5,12 @@
 //! crate does no I/O.
 
 mod docset;
+mod mailbox;
 mod message;
 mod quoted;
 
 pub use docset::DocSet;
+pub use mailbox::{mailbox_as_kept, mailbox_key};
 pub use message::{ParsedAttachment, ParsedMessage};
 pub use quoted::QuotedOriginal;
 

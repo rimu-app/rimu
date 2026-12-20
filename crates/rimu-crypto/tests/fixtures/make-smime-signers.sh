@@ -60,6 +60,22 @@ openssl req -x509 -newkey rsa:2048 -noenc -keyout utf8.key -out utf8.pem \
     -addext 'keyUsage=critical,digitalSignature' -addext 'extendedKeyUsage=emailProtection' 2>/dev/null
 openssl x509 -in utf8.pem -outform DER -out "$out/smime-signer-utf8.der"
 
+# Two more of the same kind, for comparing mailboxes: one address with
+# its domain as A-labels, and the same with a capital in the local part,
+# which is another mailbox.
+#   smime-signer-idn.der:       rémi@xn--bcher-kva.example
+#   smime-signer-idn-upper.der: Rémi@xn--bcher-kva.example
+idn() {
+    local name="$1" names="$2"
+    openssl req -x509 -newkey rsa:2048 -noenc -keyout "$name.key" -out "$name.pem" \
+        -not_before 20260101000000Z -not_after 20400101000000Z \
+        -subj "/O=Rimu Signer Test/CN=$name" -addext "subjectAltName=DER:$names" \
+        -addext 'keyUsage=critical,digitalSignature' -addext 'extendedKeyUsage=emailProtection' 2>/dev/null
+    openssl x509 -in "$name.pem" -outform DER -out "$out/smime-signer-$name.der"
+}
+idn idn 302ba02906082b06010505070809a01d0c1b72c3a96d6940786e2d2d62636865722d6b76612e6578616d706c65
+idn idn-upper 302ba02906082b06010505070809a01d0c1b52c3a96d6940786e2d2d62636865722d6b76612e6578616d706c65
+
 # The identity with names nobody can decode.
 openssl req -x509 -newkey rsa:2048 -noenc -keyout unreadable.key -out unreadable.pem \
     -not_before 20260101000000Z -not_after 20400101000000Z \

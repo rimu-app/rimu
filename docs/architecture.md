@@ -2403,7 +2403,16 @@ RFC 3156) or S/MIME (RFC 8551). Encrypting what is sent is a later slice.
   joined list, by default the certificate's own), and queueing, signing
   and Settings ask the identity, so an address only the system could
   read still selects it; validity and usages always come from the
-  certificate. The app hands every stored PGP key over in one call, with the
+  certificate. Mailboxes are compared in one form
+  (`rimu_model::mailbox_key`, used for a certificate's addresses, for
+  the sender at queueing and at signing, and in Settings): the domain
+  lower-cased with internationalized labels as A-labels, so
+  `bücher.example` and `xn--bcher-kva.example` are one domain; a local
+  part with a character outside ASCII byte for byte, with no case
+  folding and no normalization (RFC 9598 §5), so `Rémi@` and `rémi@`
+  are two mailboxes; an ASCII local part lower-cased, as everywhere in
+  Rimu. Sending addresses are kept the same way
+  (`mailbox_as_kept`, the domain as typed). The app hands every stored PGP key over in one call, with the
   accounts whose key store it read (`Rimu::set_pgp_secret_keys`,
   `Core::set_pgp_secret_keys_of`; `PgpKeyStore.key(for:)` throws when a
   key may be there and could not be read, and that account is left out;
@@ -2415,9 +2424,17 @@ RFC 3156) or S/MIME (RFC 8551). Encrypting what is sent is a later slice.
   before it was added cannot say "complete" for it whenever it arrives.
   The app reads the keys again when an account is added
   (`accountAdded`), so a key kept from an earlier time signs from the
-  first message. Bytes the core cannot read as a key are a failed read,
-  also when one key is set later (`set_pgp_secret_key`, which otherwise
-  settles that one account). In the app the reading
+  first message; it lists the accounts inside the step that reads the
+  keys (`handOverCredentials`), so a reread that had to wait never works
+  from a list made before an account was added. Bytes the core cannot
+  read as a key are a failed read, kept by account (`Held::rejected`):
+  a key that can be read in their place, or taking the account's key
+  away (`set_pgp_secret_key`), settles that account and ends the
+  failure. A key signs only while its account is here: removing an
+  account forgets its key in the core (`forget_pgp_account`; the app
+  keeps the stored key for the day the account is added again), and a
+  key whose account is gone from the store is not offered at queueing
+  or signing. In the app the reading
   of every account's key with its publication, an import and a removal
   each run whole, one after another (`PgpKeyStore.withKeysUnchanged`),
   so a batch read before an import or a removal never replaces it. A run that

@@ -169,6 +169,10 @@ impl Core {
         let Some(way) = self.store().sign_outgoing(account)? else {
             return Ok(None);
         };
+        // An S/MIME certificate's mailbox is compared as RFC 9598 has it
+        // (exact local part outside ASCII, domain as A-labels); a PGP
+        // user id by its lower-cased address, as incoming mail is.
+        let mailbox = rimu_model::mailbox_key(sender);
         let sender = sender.trim().to_lowercase();
         // The list and the outcome of its lookup are read together: a
         // list emptied by a refresh that failed is never judged by the
@@ -178,7 +182,7 @@ impl Core {
                 let held = self.smime_credentials();
                 // The identity says whom it is for: its list can hold an
                 // address only the system could read from the certificate.
-                let has = held.items.iter().any(|identity| identity.mail_addresses().contains(&sender));
+                let has = held.items.iter().any(|identity| identity.mail_addresses().contains(&mailbox));
                 (has, held.lookup)
             }
             OutgoingSigning::Pgp => {
@@ -216,7 +220,7 @@ impl Core {
         let entity = signable_entity(raw);
         let signed = match way {
             OutgoingSigning::Smime => self
-                .smime_signature(&sender, &entity, now)
+                .smime_signature(&rimu_model::mailbox_key(mail_from), &entity, now)
                 .map(|cms| signed_multipart(raw, &entity, SignatureKind::Smime, SMIME_MICALG, &cms)),
             OutgoingSigning::Pgp => {
                 let owner = match self.store().outgoing(id)? {
@@ -241,7 +245,8 @@ impl Core {
 
     /// Make the S/MIME signature of an entity.
     ///
-    /// Inputs: the sending address, lower-cased, the entity and the
+    /// Inputs: the sending address in the form mailboxes are compared by
+    /// ([`rimu_model::mailbox_key`]), the entity and the
     /// current time, Unix seconds. Whether an identity is for the sender
     /// is what the identity says ([`rimu_crypto::SmimeIdentity::mail_addresses`]);
     /// its validity and usages are read from its certificate. Only a

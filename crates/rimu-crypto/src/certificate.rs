@@ -80,7 +80,8 @@ pub fn certificate_info(der: &[u8]) -> Option<CertificateInfo> {
 /// them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct NamedAddresses {
-    /// The addresses that could be read, lower-cased, without repeats:
+    /// The addresses that could be read, each in the form mailboxes are
+    /// compared by ([`rimu_model::mailbox_key`]), without repeats:
     /// the `rfc822Name` and `SmtpUTF8Mailbox` (RFC 8398, for an address
     /// with a non-ASCII local part) entries of its subject alternative
     /// names, then the `emailAddress` attributes of its subject.
@@ -103,8 +104,10 @@ pub(crate) fn named_addresses(certificate: &Certificate) -> NamedAddresses {
     let tbs = certificate.tbs_certificate();
     let mut emails: Vec<String> = Vec::new();
     let mut all_read = true;
+    // In the form mailboxes are compared by: a local part outside ASCII
+    // is kept as the certificate has it.
     let mut add = |email: &str| {
-        let email = email.trim().to_lowercase();
+        let email = rimu_model::mailbox_key(email);
         if !email.is_empty() && !emails.contains(&email) {
             emails.push(email);
         }

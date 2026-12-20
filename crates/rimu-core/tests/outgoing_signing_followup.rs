@@ -103,6 +103,7 @@ fn stored_bytes_that_are_not_a_key_make_the_lookup_incomplete() {
 
     // A good key for one account beside unreadable bytes for another:
     // the good one signs, and "none" is still not settled for the rest.
+    core.store().add_account("other@rimu.example", "Other").unwrap();
     let key = generate_pgp_key("Reader", ME).unwrap();
     let stored = [(ME.to_string(), key.secret.clone()), ("other@rimu.example".to_string(), b"junk".to_vec())];
     assert!(!core.set_pgp_secret_keys(&stored, true));
@@ -500,4 +501,213 @@ fn an_address_only_the_system_could_read_selects_its_identity() {
     // An address nobody could read stays blocked while the lookup is incomplete.
     assert!(is_unavailable(&core.signs_from(account, Some(ALIAS)), OutgoingSigning::Smime));
     assert!(is_unavailable(&core.send(&draft(account, Some(ALIAS)), Duration::ZERO), OutgoingSigning::Smime));
+}
+
+// Fifth round, 1d: comparing internationalized mailboxes.
+
+/// An identity made of a certificate that signs with its own label, so
+/// a test can tell which identity signed.
+struct LabelledIdentity {
+    /// The certificate, DER.
+    certificate: &'static [u8],
+    /// What its "signature" is.
+    label: &'static str,
+}
+
+impl SmimeIdentity for LabelledIdentity {
+    fn certificate(&self) -> &[u8] {
+        self.certificate
+    }
+
+    fn unwrap_key(&self, _wrap: KeyWrap, _wrapped: &[u8]) -> Option<Zeroizing<Vec<u8>>> {
+        None
+    }
+
+    fn sign_detached(&self, _content: &[u8]) -> Option<Vec<u8>> {
+        Some(self.label.as_bytes().to_vec())
+    }
+}
+
+/// The certificate for `rémi@xn--bcher-kva.example`.
+const IDN: &[u8] = include_bytes!("../../rimu-crypto/tests/fixtures/smime-signer-idn.der");
+/// The certificate for `Rémi@xn--bcher-kva.example`: another mailbox.
+const IDN_UPPER: &[u8] = include_bytes!("../../rimu-crypto/tests/fixtures/smime-signer-idn-upper.der");
+
+/// Queue a draft from an address and hand it over for signing.
+///
+/// Inputs: the core, the account and the address to send from. Returns
+/// what the message was queued to be signed with and, when it was
+/// signed, the label of the identity that signed (the stand-in
+/// signature, read back from the signed message).
+fn queued_and_handed_over(core: &Core, account: AccountId, from: &str) -> (Option<OutgoingSigning>, Option<String>) {
+    let id = core.send(&draft(account, Some(from)), Duration::ZERO).unwrap();
+    let queued = core.store().outgoing_signing(id).unwrap();
+    let item = core.store().outgoing(id).unwrap().unwrap();
+    assert!(core.store().claim_outgoing(id).unwrap());
+    let raw = core.store().outgoing_raw(id).unwrap();
+    let label = match core.sign_for_sending(id, &raw, &item.mail_from, NOW).unwrap() {
+        SignedForSending::Signed(signed) => match signed_message(&signed) {
+            Some(SignedMessage::Detached { signature, .. }) => Some(String::from_utf8(signature).unwrap()),
+            other => panic!("not a detached signature: {other:?}"),
+        },
+        SignedForSending::AsItIs => None,
+        SignedForSending::Failed(failure) => panic!("{failure:?}"),
+    };
+    (queued, label)
+}
+
+#[test]
+fn a_mailbox_is_the_same_in_either_spelling_of_its_domain_and_never_in_another_case() {
+    let (_dir, core, account) = fixture();
+    core.set_sign_outgoing(account, Some(OutgoingSigning::Smime)).unwrap();
+    // Three sending addresses, kept as typed: the domain with its own
+    // letters, the domain as A-labels, and another local part.
+    for alias in ["rémi@bücher.example", "rémi@xn--bcher-kva.example", "Rémi@xn--bcher-kva.example"] {
+        assert!(core.store().add_sender_address(account, alias, "Rémi").unwrap(), "{alias} is an address of its own");
+    }
+    let kept: Vec<String> = core.store().sender_addresses(account).unwrap().into_iter().map(|a| a.email).collect();
+    assert!(kept.contains(&"Rémi@xn--bcher-kva.example".to_string()), "the capital is kept: {kept:?}");
+
+    // Only the certificate of the other mailbox: it is never selected
+    // for rémi, in either spelling of the domain.
+    core.set_smime_identities(vec![Arc::new(LabelledIdentity { certificate: IDN_UPPER, label: "upper" })]);
+    for sender in ["rémi@bücher.example", "rémi@xn--bcher-kva.example"] {
+        assert_eq!(core.signs_from(account, Some(sender)).unwrap(), None, "{sender}");
+        assert_eq!(core.smime_certificate(sender), None, "{sender}");
+    }
+    assert_eq!(queued_and_handed_over(&core, account, "Rémi@xn--bcher-kva.example").1.as_deref(), Some("upper"));
+
+    // Both certificates: each spelling of rémi's domain selects rémi's
+    // identity, at queueing and at the handoff; Rémi selects the other.
+    core.set_smime_identities(vec![
+        Arc::new(LabelledIdentity { certificate: IDN_UPPER, label: "upper" }),
+        Arc::new(LabelledIdentity { certificate: IDN, label: "lower" }),
+    ]);
+    for sender in ["rémi@bücher.example", "rémi@xn--bcher-kva.example"] {
+        let (queued, signer) = queued_and_handed_over(&core, account, sender);
+        assert_eq!(queued, Some(OutgoingSigning::Smime), "{sender}");
+        assert_eq!(signer.as_deref(), Some("lower"), "{sender}");
+        assert!(core.smime_certificate(sender).is_some(), "{sender}: shown in Settings");
+    }
+    assert_eq!(queued_and_handed_over(&core, account, "Rémi@xn--bcher-kva.example").1.as_deref(), Some("upper"));
+
+    // An ASCII address is still compared without case.
+    core.set_smime_identities(vec![certificate()]);
+    assert_eq!(core.signs_from(account, Some("Reader@Rimu.Example")).unwrap(), Some(OutgoingSigning::Smime));
+}
+
+// Fifth round, 1f: the key of an account that was removed.
+
+/// A second account whose address the first also sends from, with a PGP
+/// key of its own; the first account signs with PGP and has no key.
+///
+/// Returns the core's directory guard, the core, the first account and
+/// the second.
+fn two_accounts_sharing_an_address() -> (tempfile::TempDir, Core, AccountId, AccountId) {
+    let (dir, core, first) = fixture();
+    let second = core.store().add_account(ALIAS, "Billing").unwrap();
+    let key = generate_pgp_key("Billing", ALIAS).unwrap();
+    assert!(core.set_pgp_secret_keys_of(&[(ALIAS.to_string(), key.secret)], &[ME.to_string(), ALIAS.to_string()]));
+    core.set_sign_outgoing(first, Some(OutgoingSigning::Pgp)).unwrap();
+    (dir, core, first, second)
+}
+
+/// Hand a queued message over for signing.
+///
+/// Inputs: the core and the outbox id. Returns what became of it.
+fn handed_over(core: &Core, id: OutboxId) -> SignedForSending {
+    let item = core.store().outgoing(id).unwrap().unwrap();
+    assert!(core.store().claim_outgoing(id).unwrap());
+    let raw = core.store().outgoing_raw(id).unwrap();
+    core.sign_for_sending(id, &raw, &item.mail_from, now()).unwrap()
+}
+
+#[test]
+fn the_key_of_a_removed_account_signs_nothing() {
+    // While both accounts are here, the other account's key signs for the alias.
+    let (_dir, core, first, second) = two_accounts_sharing_an_address();
+    assert_eq!(core.signs_from(first, Some(ALIAS)).unwrap(), Some(OutgoingSigning::Pgp));
+    let before = core.send(&draft(first, Some(ALIAS)), Duration::ZERO).unwrap();
+    assert!(matches!(handed_over(&core, before), SignedForSending::Signed(_)), "fallback between accounts that are here");
+
+    // Removed between queueing and the handoff: the message that was to
+    // be signed is not signed with the removed account's key, and is not
+    // sent unsigned.
+    let waiting = core.send(&draft(first, Some(ALIAS)), Duration::ZERO).unwrap();
+    assert_eq!(core.store().outgoing_signing(waiting).unwrap(), Some(OutgoingSigning::Pgp));
+    core.remove_account(second).unwrap();
+    let raw = core.store().outgoing_raw(waiting).unwrap();
+    assert_eq!(handed_over(&core, waiting), SignedForSending::Failed(rimu_core::SigningFailure::NoKey));
+    assert_eq!(core.store().outgoing_signing(waiting).unwrap(), Some(OutgoingSigning::Pgp), "still to be signed");
+    assert_eq!(core.store().outgoing_raw(waiting).unwrap(), raw, "and unchanged");
+
+    // Removed before queueing: no key names the alias any more, which is
+    // settled (every account there is was read), so it goes unsigned as
+    // any address without a key does.
+    assert_eq!(core.pgp_keys_lookup(), CredentialLookup::Complete);
+    assert_eq!(core.signs_from(first, Some(ALIAS)).unwrap(), None);
+    assert_eq!(core.pgp_secret_key(ALIAS), None, "the core no longer holds it");
+}
+
+#[test]
+fn a_key_whose_account_is_gone_from_the_store_is_not_offered() {
+    // The account's rows go without the core being told (another tool on
+    // the same data): the key it still holds is not used.
+    let (_dir, core, first, second) = two_accounts_sharing_an_address();
+    let waiting = core.send(&draft(first, Some(ALIAS)), Duration::ZERO).unwrap();
+    core.store().remove_account(second).unwrap();
+    assert_eq!(core.signs_from(first, Some(ALIAS)).unwrap(), None);
+    assert_eq!(handed_over(&core, waiting), SignedForSending::Failed(rimu_core::SigningFailure::NoKey));
+}
+
+// Fifth round, 1h: repairing a key that was rejected.
+
+#[test]
+fn repairing_a_rejected_key_completes_the_lookup_again() {
+    for repair_with_a_key in [true, false] {
+        let (_dir, core, account) = fixture();
+        core.set_sign_outgoing(account, Some(OutgoingSigning::Pgp)).unwrap();
+        assert!(!core.set_pgp_secret_keys_of(&[(ME.to_string(), b"not a key".to_vec())], &[ME.to_string()]));
+        assert_eq!(core.pgp_keys_lookup(), CredentialLookup::Failed);
+        assert!(is_unavailable(&core.signs_from(account, Some(ALIAS)), OutgoingSigning::Pgp));
+
+        if repair_with_a_key {
+            // Import or Generate puts a key that can be read in its place.
+            let key = generate_pgp_key("Reader", ME).unwrap();
+            assert!(core.set_pgp_secret_key(ME, Some(&key.secret)));
+            assert_eq!(core.signs_from(account, None).unwrap(), Some(OutgoingSigning::Pgp));
+        } else {
+            // Remove takes the account's key away.
+            assert!(!core.set_pgp_secret_key(ME, None));
+            assert_eq!(core.signs_from(account, None).unwrap(), None);
+        }
+        // Every store has been read now: an address no key names follows
+        // the usual rule and goes unsigned.
+        assert_eq!(core.pgp_keys_lookup(), CredentialLookup::Complete, "repaired with a key: {repair_with_a_key}");
+        assert_eq!(core.signs_from(account, Some(ALIAS)).unwrap(), None);
+    }
+}
+
+#[test]
+fn a_repair_does_not_settle_another_account_that_is_still_unread() {
+    const OTHER: &str = "other@rimu.example";
+    for other_was_rejected in [true, false] {
+        let (_dir, core, account) = fixture();
+        core.store().add_account(OTHER, "Other").unwrap();
+        core.set_sign_outgoing(account, Some(OutgoingSigning::Pgp)).unwrap();
+        let junk = b"not a key".to_vec();
+        if other_was_rejected {
+            // Both accounts' stores were read; both hold bytes that are not a key.
+            let stored = [(ME.to_string(), junk.clone()), (OTHER.to_string(), junk)];
+            assert!(!core.set_pgp_secret_keys_of(&stored, &[ME.to_string(), OTHER.to_string()]));
+        } else {
+            // The other account's store could not be read at all.
+            assert!(!core.set_pgp_secret_keys_of(&[(ME.to_string(), junk)], &[ME.to_string()]));
+        }
+        let key = generate_pgp_key("Reader", ME).unwrap();
+        assert!(core.set_pgp_secret_key(ME, Some(&key.secret)));
+        assert_eq!(core.signs_from(account, None).unwrap(), Some(OutgoingSigning::Pgp), "its own address signs");
+        assert_ne!(core.pgp_keys_lookup(), CredentialLookup::Complete, "the other account is not settled");
+        assert!(is_unavailable(&core.signs_from(account, Some(ALIAS)), OutgoingSigning::Pgp));
+    }
 }

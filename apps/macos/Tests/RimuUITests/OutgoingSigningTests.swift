@@ -538,6 +538,52 @@ final class OutgoingSigningTests: XCTestCase {
         XCTAssertEqual(service.outgoingSigningStore.pgpAccountsReadReports.last, ["gleb@work.example"])
         XCTAssertEqual(service.outgoingSigningStore.pgpKeysReadReports.last, false, "the lookup is not complete")
     }
+
+    // MARK: Fifth review round
+
+    /// A Retry that starts before an account is added and gets to read
+    /// the keys only afterwards works from the accounts there are then:
+    /// the new account's stored key is loaded, not dropped.
+    func testADelayedRetryKeepsTheKeyOfAnAccountAddedMeanwhile() async throws {
+        let added: String = "gleb@fastmail.example"
+        let service: FakeMailService = FakeMailService()
+        service.addAccount(id: 1, email: "gleb@work.example", displayName: "Gleb Vodovozov")
+        let store: PgpKeyStore = PgpKeyStore.files(dataDirectory: directory)
+        try store.store(Data("key:9A3F62C17B0ED455:\(added)".utf8), for: added)
+        let model: AppModel = await makeApp(service, pgpKeys: store)
+
+        // Something else holds the key store, so Retry waits before it reads anything.
+        let held: DispatchSemaphore = DispatchSemaphore(value: 0)
+        let release: DispatchSemaphore = DispatchSemaphore(value: 0)
+        DispatchQueue.global().async {
+            store.withKeysUnchanged {
+                held.signal()
+                release.wait()
+            }
+        }
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            DispatchQueue.global().async {
+                held.wait()
+                continuation.resume()
+            }
+        }
+        let retry: Task<Void, Never> = Task { await model.rereadCredentials() }
+        try await Task.sleep(for: .milliseconds(200))
+        // The account is added while Retry waits; its own reread waits behind it.
+        service.addAccount(id: 2, email: added, displayName: "Gleb Vodovozov")
+        let adding: Task<Void, Never> = Task { await model.accountAdded(2, fixed: false) }
+        try await Task.sleep(for: .milliseconds(200))
+        release.signal()
+        await retry.value
+        await adding.value
+
+        XCTAssertNotNil(service.encryptionStore.secret(for: added), "the key is still in the core")
+        XCTAssertEqual(model.encryption.keys[added]?.keyId, "9A3F62C17B0ED455")
+        for report in service.outgoingSigningStore.pgpAccountsReadReports.dropFirst() {
+            XCTAssertEqual(report, ["gleb@work.example", added], "no handover after the account was added leaves it out")
+        }
+        XCTAssertEqual(service.outgoingSigningStore.pgpKeysReadReports.last, true)
+    }
 }
 
 /// A key store in memory whose reads of one address can be made to wait:

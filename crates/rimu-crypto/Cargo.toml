@@ -6,6 +6,8 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+# How two spellings of one mailbox are compared.
+rimu-model.workspace = true
 # OpenPGP in pure Rust (rPGP). No compression codecs beyond its built-in
 # zlib: signatures on mail are not compressed.
 pgp = { version = "0.22", default-features = false }

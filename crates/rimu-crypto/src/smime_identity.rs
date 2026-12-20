@@ -171,14 +171,14 @@ mod apple {
     /// error, for a certificate whose names it could not parse. So the
     /// certificate is always read here too ([`named_addresses`]), and
     /// only that reading says whether every place an address can stand
-    /// in was decoded. Returns the addresses either source gave,
-    /// lower-cased without repeats, and whether the certificate is known
+    /// in was decoded. Returns the addresses either source gave, each in
+    /// the form mailboxes are compared by, without repeats, and whether the certificate is known
     /// to name no others.
     pub(super) fn mail_addresses(system: Option<Vec<String>>, certificate: &Certificate) -> NamedAddresses {
         let own = named_addresses(certificate);
         let mut emails: Vec<String> = Vec::new();
         for email in system.into_iter().flatten().chain(own.emails) {
-            let email = email.trim().to_lowercase();
+            let email = rimu_model::mailbox_key(&email);
             if !email.is_empty() && !emails.contains(&email) {
                 emails.push(email);
             }

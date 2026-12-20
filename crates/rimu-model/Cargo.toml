@@ -7,3 +7,5 @@ license.workspace = true
 
 [dependencies]
 serde.workspace = true
+# Domain names in their ASCII form, to compare mail addresses.
+idna = "1"

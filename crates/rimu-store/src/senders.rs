@@ -19,9 +19,12 @@ pub struct SenderAddress {
     pub is_default: bool,
 }
 
-/// The key an address is stored and compared by.
+/// The key an address is stored and compared by: trimmed, the domain
+/// lower-cased, the local part lower-cased when it is ASCII and kept as
+/// typed when it is not (see [`rimu_model::mailbox_as_kept`]; `Rémi@`
+/// and `rémi@` are two mailboxes).
 fn key(email: &str) -> String {
-    email.trim().to_lowercase()
+    rimu_model::mailbox_as_kept(email)
 }
 
 impl Store {

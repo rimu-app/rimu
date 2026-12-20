@@ -81,7 +81,8 @@ pub trait SmimeIdentity {
     /// The certificate, DER.
     fn certificate(&self) -> &[u8];
 
-    /// The mail addresses the identity is for, lower-cased.
+    /// The mail addresses the identity is for, each in the form mailboxes
+    /// are compared by ([`rimu_model::mailbox_key`]).
     ///
     /// Returns the addresses its certificate names as this crate reads
     /// them ([`crate::certificate_info`]), which is what an identity that

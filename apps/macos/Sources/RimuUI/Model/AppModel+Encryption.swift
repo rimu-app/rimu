@@ -13,8 +13,7 @@ extension AppModel {
         let service: MailService = self.service
         let store: PgpKeyStore = self.pgpKeys
         let loaded: EncryptionSnapshot? = try? await Background.run {
-            let accounts: [AccountInfo] = try service.accounts()
-            Self.handOverCredentials(to: service, from: store, accounts: accounts)
+            let accounts: [AccountInfo] = try Self.handOverCredentials(to: service, from: store)
             return EncryptionSnapshot.read(from: service, accounts: accounts)
         }
         if let loaded {
@@ -35,11 +34,18 @@ extension AppModel {
     /// - Parameters:
     ///   - service: The mail core.
     ///   - store: Where the PGP keys are kept.
-    ///   - accounts: The accounts.
-    nonisolated static func handOverCredentials(to service: MailService, from store: PgpKeyStore, accounts: [AccountInfo]) {
+    /// - Returns: The accounts the keys were read for: the ones there are
+    ///   when the reading starts, listed inside the same step, so a
+    ///   handover that waited for another one never works from a list
+    ///   made before an account was added (and drops that account's key).
+    /// - Throws: When the accounts cannot be listed; nothing is handed
+    ///   over then, and the core keeps what it has.
+    @discardableResult
+    nonisolated static func handOverCredentials(to service: MailService, from store: PgpKeyStore) throws -> [AccountInfo] {
         // Read and published as one step with respect to an import or a
         // removal: a batch read before such a change never replaces it.
-        store.withKeysUnchanged {
+        let accounts: [AccountInfo] = try store.withKeysUnchanged {
+            let accounts: [AccountInfo] = try service.accounts()
             var accountsRead: [String] = []
             var keys: [StoredPgpSecret] = []
             for email in accounts.map(\.email) {
@@ -57,12 +63,14 @@ extension AppModel {
             // lookup incomplete there, and so does an account that is not
             // named: one whose store failed, or one added since.
             _ = service.setPgpSecretKeys(keys: keys, accountsRead: accountsRead)
+            return accounts
         }
         if store.readsKeychainCertificates {
             _ = service.loadKeychainIdentities()
         } else {
             service.useNoKeychainIdentities()
         }
+        return accounts
     }
 
     /// Read the keys and certificates again and bring what is shown in
@@ -76,9 +84,8 @@ extension AppModel {
     func rereadCredentials() async {
         let service: MailService = self.service
         let store: PgpKeyStore = self.pgpKeys
-        let accounts: [AccountInfo] = sidebar.accounts
-        let loaded: EncryptionSnapshot? = await Background.value {
-            Self.handOverCredentials(to: service, from: store, accounts: accounts)
+        let loaded: EncryptionSnapshot? = try? await Background.run {
+            let accounts: [AccountInfo] = try Self.handOverCredentials(to: service, from: store)
             return EncryptionSnapshot.read(from: service, accounts: accounts)
         }
         if let loaded {

@@ -235,6 +235,12 @@ pub(crate) struct Held<T> {
     /// there is stands in it: an account added since has a store nobody
     /// has read.
     pub(crate) accounts: Option<Vec<String>>,
+    /// The accounts, by lower-cased address, whose stored bytes were not
+    /// a key (OpenPGP only). While there is one, the lookup has failed:
+    /// a key was stored and is not held. Putting a key that can be read
+    /// in its place, or taking the account's key away, clears it, so the
+    /// failure does not outlive its repair.
+    pub(crate) rejected: Vec<String>,
 }
 
 impl<T> Held<T> {
@@ -255,7 +261,31 @@ impl<T> Held<T> {
 impl<T> Default for Held<T> {
     /// Nothing held and nothing looked for yet.
     fn default() -> Self {
-        Self { items: Vec::new(), lookup: CredentialLookup::NotDone, accounts: None }
+        Self { items: Vec::new(), lookup: CredentialLookup::NotDone, accounts: None, rejected: Vec::new() }
+    }
+}
+
+/// The state of the OpenPGP lookup, given the accounts there are now.
+///
+/// Inputs: the keys with the lookup they came from, and the lower-cased
+/// addresses of the accounts the store has. The lookup is complete when
+/// the stores could be read, no account that is still here has stored
+/// bytes that were not a key, and, for a lookup that went account by
+/// account, it read every account there is (one added since has a store
+/// nobody has read). Returns the state to decide by: failed for
+/// rejected bytes, not done for an unread account.
+fn lookup_for(held: &Held<(String, PgpSecretKey)>, existing: &[String]) -> CredentialLookup {
+    match held.lookup {
+        CredentialLookup::NotDone => return CredentialLookup::NotDone,
+        CredentialLookup::Failed => return CredentialLookup::Failed,
+        CredentialLookup::Complete => {}
+    }
+    if held.rejected.iter().any(|owner| existing.contains(owner)) {
+        return CredentialLookup::Failed;
+    }
+    match &held.accounts {
+        Some(read) if !existing.iter().all(|account| read.contains(account)) => CredentialLookup::NotDone,
+        Some(_) | None => CredentialLookup::Complete,
     }
 }
 
@@ -349,7 +379,10 @@ impl Core {
     /// should follow. Bytes that are not a key leave the account without
     /// one and the lookup failed ([`Core::pgp_keys_lookup`]): a key was
     /// stored and the core does not have it, so "no key names this
-    /// address" is not settled. Returns whether the account now has a
+    /// address" is not settled. That lasts until the account gets a key
+    /// that can be read or its key is taken away; either settles the
+    /// account, and the lookup is complete again when nothing else is
+    /// unread. Returns whether the account now has a
     /// key: false after a removal and for bytes that are not a key.
     pub fn set_pgp_secret_key(&self, email: &str, secret: Option<&[u8]>) -> bool {
         let email = email.trim().to_lowercase();
@@ -358,12 +391,14 @@ impl Core {
         {
             let mut held = self.encryption.pgp();
             held.items.retain(|(owner, _)| *owner != email);
+            held.rejected.retain(|owner| *owner != email);
             match key {
                 Some(key) => {
                     held.items.push((email.clone(), key));
                     held.note_account_read(email);
                 }
-                None if secret.is_some() => held.lookup = CredentialLookup::Failed,
+                // Stored and not held: failed for as long as that is so.
+                None if secret.is_some() => held.rejected.push(email),
                 // Taken away on purpose: the account is known to have none.
                 None => held.note_account_read(email),
             }
@@ -419,6 +454,7 @@ impl Core {
     /// store was read and every stored key was taken.
     fn replace_pgp_keys(&self, stored: &[(String, Vec<u8>)], all_read: bool, accounts: Option<Vec<String>>) -> bool {
         let mut complete = all_read;
+        let mut rejected: Vec<String> = Vec::new();
         let mut items = Vec::with_capacity(stored.len());
         for (email, secret) in stored {
             let email = email.trim().to_lowercase();
@@ -427,11 +463,16 @@ impl Core {
                     items.retain(|(owner, _): &(String, PgpSecretKey)| *owner != email);
                     items.push((email, key));
                 }
-                None => complete = false,
+                None => {
+                    complete = false;
+                    rejected.push(email);
+                }
             }
         }
-        let lookup = if complete { CredentialLookup::Complete } else { CredentialLookup::Failed };
-        *self.encryption.pgp() = Held { items, lookup, accounts };
+        // Whether the stores could be read; a key that was read and
+        // rejected is kept apart, by account, so that it can be repaired.
+        let lookup = if all_read { CredentialLookup::Complete } else { CredentialLookup::Failed };
+        *self.encryption.pgp() = Held { items, lookup, accounts, rejected };
         self.encryption.forget_opened();
         complete
     }
@@ -454,27 +495,38 @@ impl Core {
     /// they came from.
     pub(crate) fn pgp_credentials(&self) -> Held<(String, PgpSecretKey)> {
         let mut held = self.encryption.pgp().clone();
-        held.lookup = self.lookup_for_the_accounts_there_are(&held);
+        // The accounts there are now. Without them nothing can be
+        // decided: no key is offered and the lookup is not done.
+        let Ok(accounts) = self.store().accounts() else {
+            held.items.clear();
+            held.lookup = CredentialLookup::NotDone;
+            return held;
+        };
+        let existing: Vec<String> = accounts.iter().map(|account| account.email.trim().to_lowercase()).collect();
+        // A key signs only for as long as its account is here: the key
+        // of an account that was removed is not the user's to sign with
+        // from another account (it stays where the app keeps it, for the
+        // day the account is added again).
+        held.items.retain(|(owner, _)| existing.contains(owner));
+        held.lookup = lookup_for(&held, &existing);
         held
     }
 
-    /// The state of a lookup, given the accounts there are now.
+    /// Forget an account's OpenPGP key and that its store was read: the
+    /// account was removed. Added again, it is read anew.
     ///
-    /// Input: the keys with the lookup they came from. A complete lookup
-    /// that went account by account is complete only when it read every
-    /// account the store has; otherwise (an account added since, or the
-    /// accounts cannot be listed) it is not done. Returns the state to
-    /// decide by.
-    fn lookup_for_the_accounts_there_are(&self, held: &Held<(String, PgpSecretKey)>) -> CredentialLookup {
-        let (CredentialLookup::Complete, Some(read)) = (held.lookup, &held.accounts) else {
-            return held.lookup;
-        };
-        match self.store().accounts() {
-            Ok(accounts) if accounts.iter().all(|account| read.contains(&account.email.trim().to_lowercase())) => {
-                CredentialLookup::Complete
+    /// Input: the account's address.
+    pub(crate) fn forget_pgp_account(&self, email: &str) {
+        let email = email.trim().to_lowercase();
+        {
+            let mut held = self.encryption.pgp();
+            held.items.retain(|(owner, _)| *owner != email);
+            held.rejected.retain(|owner| *owner != email);
+            if let Some(accounts) = &mut held.accounts {
+                accounts.retain(|owner| *owner != email);
             }
-            Ok(_) | Err(_) => CredentialLookup::NotDone,
         }
+        self.encryption.forget_opened();
     }
 
     /// Tell the core how reading the user's stored OpenPGP keys went.
@@ -532,7 +584,7 @@ impl Core {
     /// these names is not known to have no certificate.
     pub fn set_smime_identities_read(&self, identities: Vec<SharedSmimeIdentity>, complete: bool) {
         let lookup = if complete { CredentialLookup::Complete } else { CredentialLookup::Failed };
-        *self.encryption.smime() = Held { items: identities, lookup, accounts: None };
+        *self.encryption.smime() = Held { items: identities, lookup, accounts: None, rejected: Vec::new() };
         self.encryption.forget_opened();
     }
 
@@ -571,7 +623,7 @@ impl Core {
     /// Input: the address. Returns the certificate that names it and is
     /// valid longest, or `None` when no identity names the address.
     pub fn smime_certificate(&self, email: &str) -> Option<OwnSmimeCertificate> {
-        let email = email.trim().to_lowercase();
+        let email = rimu_model::mailbox_key(email);
         let held = self.encryption.smime();
         held.items
             .iter()
