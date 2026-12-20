@@ -10,13 +10,13 @@ final class FakeOutgoingSigningStore: @unchecked Sendable {
     /// Each account's choice.
     private var choices: [Int64: OutgoingSigning] = [:]
     /// The lower-cased addresses that have a certificate or key, by kind.
-    private var able: [OutgoingSigning: Set<String>] = [:]
+    private var able: [OutgoingSigning: [String]] = [:]
     /// The error the store throws, if set.
     private var failure: RimuError?
     /// What the app said about reading the PGP keys, each time it said so.
     private var keysReadReports: [Bool] = []
     /// The accounts named in each handover of the PGP keys.
-    private var accountsReadReports: [[String]] = []
+    private var accountsReadReports: [[Int64]] = []
     /// How often the app said this run has no Keychain certificates.
     private var noKeychainReports: Int = 0
     /// The saved drafts queued again by Undo of Cancel.
@@ -46,13 +46,13 @@ final class FakeOutgoingSigningStore: @unchecked Sendable {
 
     /// Note which accounts' key stores the app said it read.
     ///
-    /// - Parameter accounts: Their addresses.
-    func noteAccountsRead(_ accounts: [String]) {
+    /// - Parameter accounts: Their ids.
+    func noteAccountsRead(_ accounts: [Int64]) {
         lock.withLock { accountsReadReports.append(accounts) }
     }
 
     /// The accounts named in each handover of the PGP keys, oldest first.
-    var pgpAccountsReadReports: [[String]] {
+    var pgpAccountsReadReports: [[Int64]] {
         lock.withLock { accountsReadReports }
     }
 
@@ -74,7 +74,7 @@ final class FakeOutgoingSigningStore: @unchecked Sendable {
     ///   - email: The address.
     ///   - signing: The kind of certificate or key.
     func allow(_ email: String, _ signing: OutgoingSigning) {
-        lock.withLock { able[signing, default: []].insert(email.lowercased()) }
+        lock.withLock { able[signing, default: []].append(email) }
     }
 
     /// Make the store fail, or stop failing.
@@ -116,7 +116,7 @@ final class FakeOutgoingSigningStore: @unchecked Sendable {
     ///   - signing: The kind.
     /// - Returns: Whether it was allowed.
     func can(_ email: String, _ signing: OutgoingSigning) -> Bool {
-        lock.withLock { able[signing]?.contains(email.lowercased()) ?? false }
+        lock.withLock { able[signing]?.contains { SenderAddresses.same($0, email) } ?? false }
     }
 }
 
@@ -170,19 +170,19 @@ extension FakeMailService {
     ///   - keys: Each account's stored key.
     ///   - accountsRead: The accounts whose key store was read.
     /// - Returns: Whether the lookup is complete.
-    func setPgpSecretKeys(keys: [StoredPgpSecret], accountsRead: [String]) -> Bool {
-        let existing: [String] = ((try? accounts()) ?? []).map(\.email)
+    func setPgpSecretKeys(keys: [StoredPgpSecret], accountsRead: [Int64]) -> Bool {
+        let existing: [Int64] = ((try? accounts()) ?? []).map(\.id)
         var complete: Bool = existing.allSatisfy { accountsRead.contains($0) }
         // The batch replaces what was held: an account it does not name has no key.
-        let named: Set<String> = Set(keys.map(\.email))
-        for email in encryptionStore.secretOwners() where !named.contains(email) {
-            _ = encryptionStore.setSecret(email: email, secret: nil)
+        let named: Set<Int64> = Set(keys.map(\.accountId))
+        for owner in encryptionStore.secretOwners() where !named.contains(owner) {
+            _ = encryptionStore.setSecret(accountID: owner, secret: nil)
         }
         for key in keys {
             if FakeEncryptionStore.info(key.secret) != nil {
-                _ = encryptionStore.setSecret(email: key.email, secret: key.secret)
+                _ = encryptionStore.setSecret(accountID: key.accountId, secret: key.secret)
             } else {
-                _ = encryptionStore.setSecret(email: key.email, secret: nil)
+                _ = encryptionStore.setSecret(accountID: key.accountId, secret: nil)
                 complete = false
             }
         }

@@ -573,11 +573,8 @@ impl Core {
     pub fn remove_account(&self, account: rimu_store::AccountId) -> Result<usize> {
         // Its key signs and opens nothing from now on (the app keeps the
         // stored key, for the day the account is added again).
-        let email = self.store.account(account).ok().map(|account| account.email);
         let ids = self.store.remove_account(account)?;
-        if let Some(email) = email {
-            self.forget_pgp_account(&email);
-        }
+        self.forget_pgp_account(account);
         self.forget_indexed(&ids)?;
         Ok(ids.len())
     }

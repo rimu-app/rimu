@@ -27,7 +27,7 @@ use rimu_crypto::{
 };
 use rimu_mime::{encrypted_message, parse_message, with_body_entity, with_decrypted_entity, EncryptedMessage};
 use rimu_model::{DocId, ParsedMessage};
-use rimu_store::StoredPgpKey;
+use rimu_store::{AccountId, StoredPgpKey};
 
 use crate::actions::unix_now;
 use crate::error::Result;
@@ -234,13 +234,13 @@ pub(crate) struct Held<T> {
     /// lookup with such a list is complete only while every account
     /// there is stands in it: an account added since has a store nobody
     /// has read.
-    pub(crate) accounts: Option<Vec<String>>,
-    /// The accounts, by lower-cased address, whose stored bytes were not
+    pub(crate) accounts: Option<Vec<AccountId>>,
+    /// The accounts whose stored bytes were not
     /// a key (OpenPGP only). While there is one, the lookup has failed:
     /// a key was stored and is not held. Putting a key that can be read
     /// in its place, or taking the account's key away, clears it, so the
     /// failure does not outlive its repair.
-    pub(crate) rejected: Vec<String>,
+    pub(crate) rejected: Vec<AccountId>,
 }
 
 impl<T> Held<T> {
@@ -248,11 +248,11 @@ impl<T> Held<T> {
     /// or taken away. Nothing to note for a lookup that is not per
     /// account.
     ///
-    /// Input: the account's lower-cased address.
-    fn note_account_read(&mut self, email: String) {
+    /// Input: the account.
+    fn note_account_read(&mut self, account: AccountId) {
         if let Some(accounts) = &mut self.accounts {
-            if !accounts.contains(&email) {
-                accounts.push(email);
+            if !accounts.contains(&account) {
+                accounts.push(account);
             }
         }
     }
@@ -267,14 +267,14 @@ impl<T> Default for Held<T> {
 
 /// The state of the OpenPGP lookup, given the accounts there are now.
 ///
-/// Inputs: the keys with the lookup they came from, and the lower-cased
-/// addresses of the accounts the store has. The lookup is complete when
+/// Inputs: the keys with the lookup they came from, and the accounts
+/// the store has. The lookup is complete when
 /// the stores could be read, no account that is still here has stored
 /// bytes that were not a key, and, for a lookup that went account by
 /// account, it read every account there is (one added since has a store
 /// nobody has read). Returns the state to decide by: failed for
 /// rejected bytes, not done for an unread account.
-fn lookup_for(held: &Held<(String, PgpSecretKey)>, existing: &[String]) -> CredentialLookup {
+fn lookup_for(held: &Held<(AccountId, PgpSecretKey)>, existing: &[AccountId]) -> CredentialLookup {
     match held.lookup {
         CredentialLookup::NotDone => return CredentialLookup::NotDone,
         CredentialLookup::Failed => return CredentialLookup::Failed,
@@ -295,7 +295,7 @@ fn lookup_for(held: &Held<(String, PgpSecretKey)>, existing: &[String]) -> Crede
 pub(crate) struct EncryptionState {
     /// The user's OpenPGP keys, by the lower-cased address of the account
     /// each belongs to.
-    pgp_keys: Mutex<Held<(String, PgpSecretKey)>>,
+    pgp_keys: Mutex<Held<(AccountId, PgpSecretKey)>>,
     /// The user's S/MIME identities.
     smime: Mutex<Held<SharedSmimeIdentity>>,
     /// Whether "Search encrypted mail" is on.
@@ -324,7 +324,7 @@ impl EncryptionState {
     }
 
     /// Lock the OpenPGP keys with the state of their lookup.
-    fn pgp(&self) -> std::sync::MutexGuard<'_, Held<(String, PgpSecretKey)>> {
+    fn pgp(&self) -> std::sync::MutexGuard<'_, Held<(AccountId, PgpSecretKey)>> {
         self.pgp_keys.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
@@ -371,10 +371,10 @@ pub(crate) fn is_encrypted(raw: &[u8]) -> bool {
 impl Core {
     /// Give the core an account's OpenPGP key, or take it away.
     ///
-    /// Inputs: the account's address and the key as [`OwnPgpKey::secret`]
-    /// holds it (`None` removes the account's key). The key is kept in
-    /// memory only; the app hands it over whenever it changes (at launch
-    /// it hands all of them over with [`Core::set_pgp_secret_keys`]), and
+    /// Inputs: the account and the key as [`OwnPgpKey::secret`] holds it
+    /// (`None` removes the account's key). The key is kept in memory
+    /// only; the app hands it over whenever it changes (at launch it
+    /// hands all of them over with [`Core::set_pgp_secret_keys_of`]), and
     /// calls [`Core::relist_encrypted_mail`] afterwards when stored mail
     /// should follow. Bytes that are not a key leave the account without
     /// one and the lookup failed ([`Core::pgp_keys_lookup`]): a key was
@@ -384,23 +384,22 @@ impl Core {
     /// account, and the lookup is complete again when nothing else is
     /// unread. Returns whether the account now has a
     /// key: false after a removal and for bytes that are not a key.
-    pub fn set_pgp_secret_key(&self, email: &str, secret: Option<&[u8]>) -> bool {
-        let email = email.trim().to_lowercase();
+    pub fn set_pgp_secret_key(&self, account: AccountId, secret: Option<&[u8]>) -> bool {
         let key = secret.and_then(PgpSecretKey::from_bytes);
         let has_key = key.is_some();
         {
             let mut held = self.encryption.pgp();
-            held.items.retain(|(owner, _)| *owner != email);
-            held.rejected.retain(|owner| *owner != email);
+            held.items.retain(|(owner, _)| *owner != account);
+            held.rejected.retain(|owner| *owner != account);
             match key {
                 Some(key) => {
-                    held.items.push((email.clone(), key));
-                    held.note_account_read(email);
+                    held.items.push((account, key));
+                    held.note_account_read(account);
                 }
                 // Stored and not held: failed for as long as that is so.
-                None if secret.is_some() => held.rejected.push(email),
+                None if secret.is_some() => held.rejected.push(account),
                 // Taken away on purpose: the account is known to have none.
-                None => held.note_account_read(email),
+                None => held.note_account_read(account),
             }
         }
         self.encryption.forget_opened();
@@ -408,10 +407,10 @@ impl Core {
     }
 
     /// Replace every OpenPGP key the core holds, and how reading them
-    /// went, in one step: what the app does at launch and when it reads
-    /// its key stores again.
+    /// went, in one step, for a caller whose accounts do not change
+    /// while it runs (a tool, a test).
     ///
-    /// Inputs: for each account that has a stored key, its address and
+    /// Inputs: for each account that has a stored key, the account and
     /// the stored bytes, in the order to keep them; and whether every
     /// account's key store could be read (with or without a key in it).
     /// Bytes that are not a key are left out and count as a failed read,
@@ -419,7 +418,7 @@ impl Core {
     /// published together, so no reader sees the new keys with the old
     /// outcome or the other way round. Returns whether the lookup is
     /// complete: every store was read and every stored key was taken.
-    pub fn set_pgp_secret_keys(&self, stored: &[(String, Vec<u8>)], all_read: bool) -> bool {
+    pub fn set_pgp_secret_keys(&self, stored: &[(AccountId, Vec<u8>)], all_read: bool) -> bool {
         self.replace_pgp_keys(stored, all_read, None)
     }
 
@@ -427,45 +426,51 @@ impl Core {
     /// store per account and whose accounts can change while it runs:
     /// the app.
     ///
-    /// Inputs: for each account that has a stored key, its address and
-    /// the stored bytes; and the addresses of the accounts whose store
-    /// was read (with or without a key in it), an account whose store
-    /// could not be read left out. The lookup is complete only for those
-    /// accounts: while the store has an account that is not among them
-    /// (one whose store failed, or one added after this batch was read),
-    /// [`Core::pgp_keys_lookup`] says the lookup is not done, and mail
-    /// that an unread key might sign is not queued unsigned. So a batch
-    /// read before an account was added cannot say "complete" for it,
-    /// whenever it is published. Returns whether the lookup is complete
-    /// now: every stored key was taken and every account there is was
-    /// read.
-    pub fn set_pgp_secret_keys_of(&self, stored: &[(String, Vec<u8>)], accounts_read: &[String]) -> bool {
-        let read: Vec<String> = accounts_read.iter().map(|email| email.trim().to_lowercase()).collect();
-        self.replace_pgp_keys(stored, true, Some(read));
+    /// Inputs: for each account that has a stored key, the account and
+    /// the stored bytes; and the accounts whose store was read (with or
+    /// without a key in it), an account whose store could not be read
+    /// left out. Accounts are told apart by id, never by address: two
+    /// accounts whose addresses differ only in the case of a letter
+    /// outside ASCII are two accounts, each with its own key, its own
+    /// "was read" and its own failure. The lookup is complete only for
+    /// the accounts named: while the store has an account that is not
+    /// among them (one whose store failed, or one added after this batch
+    /// was read), [`Core::pgp_keys_lookup`] says the lookup is not done,
+    /// and mail that an unread key might sign is not queued unsigned. So
+    /// a batch read before an account was added cannot say "complete"
+    /// for it, whenever it is published. Returns whether the lookup is
+    /// complete now: every stored key was taken and every account there
+    /// is was read.
+    pub fn set_pgp_secret_keys_of(&self, stored: &[(AccountId, Vec<u8>)], accounts_read: &[AccountId]) -> bool {
+        self.replace_pgp_keys(stored, true, Some(accounts_read.to_vec()));
         self.pgp_keys_lookup() == CredentialLookup::Complete
     }
 
     /// Replace the OpenPGP keys and the state of their lookup in one
     /// step.
     ///
-    /// Inputs: the stored keys by account address, whether every store
-    /// that was asked could be read, and the accounts that were read
-    /// when the lookup went account by account. Returns whether every
-    /// store was read and every stored key was taken.
-    fn replace_pgp_keys(&self, stored: &[(String, Vec<u8>)], all_read: bool, accounts: Option<Vec<String>>) -> bool {
+    /// Inputs: the stored keys by account, whether every store that was
+    /// asked could be read, and the accounts that were read when the
+    /// lookup went account by account. Returns whether every store was
+    /// read and every stored key was taken.
+    fn replace_pgp_keys(
+        &self,
+        stored: &[(AccountId, Vec<u8>)],
+        all_read: bool,
+        accounts: Option<Vec<AccountId>>,
+    ) -> bool {
         let mut complete = all_read;
-        let mut rejected: Vec<String> = Vec::new();
+        let mut rejected: Vec<AccountId> = Vec::new();
         let mut items = Vec::with_capacity(stored.len());
-        for (email, secret) in stored {
-            let email = email.trim().to_lowercase();
+        for (account, secret) in stored {
             match PgpSecretKey::from_bytes(secret) {
                 Some(key) => {
-                    items.retain(|(owner, _): &(String, PgpSecretKey)| *owner != email);
-                    items.push((email, key));
+                    items.retain(|(owner, _): &(AccountId, PgpSecretKey)| owner != account);
+                    items.push((*account, key));
                 }
                 None => {
                     complete = false;
-                    rejected.push(email);
+                    rejected.push(*account);
                 }
             }
         }
@@ -479,21 +484,19 @@ impl Core {
 
     /// The OpenPGP key the core holds for an account.
     ///
-    /// Input: the account's address. Returns the key's forms, or `None`
-    /// when the account has none.
-    pub fn pgp_secret_key(&self, email: &str) -> Option<OwnPgpKey> {
-        let email = email.trim().to_lowercase();
+    /// Input: the account. Returns the key's forms, or `None` when the
+    /// account has none.
+    pub fn pgp_secret_key(&self, account: AccountId) -> Option<OwnPgpKey> {
         let held = self.encryption.pgp();
-        held.items.iter().find(|(owner, _)| *owner == email).map(|(_, key)| OwnPgpKey::of(key))
+        held.items.iter().find(|(owner, _)| *owner == account).map(|(_, key)| OwnPgpKey::of(key))
     }
 
     /// The user's OpenPGP keys with the account each belongs to, and
     /// whether they are all there is, read together.
     ///
-    /// Returns pairs of the account's lower-cased address and its key, in
-    /// the order the keys were handed over, with the state of the lookup
-    /// they came from.
-    pub(crate) fn pgp_credentials(&self) -> Held<(String, PgpSecretKey)> {
+    /// Returns pairs of the account and its key, in the order the keys
+    /// were handed over, with the state of the lookup they came from.
+    pub(crate) fn pgp_credentials(&self) -> Held<(AccountId, PgpSecretKey)> {
         let mut held = self.encryption.pgp().clone();
         // The accounts there are now. Without them nothing can be
         // decided: no key is offered and the lookup is not done.
@@ -502,7 +505,7 @@ impl Core {
             held.lookup = CredentialLookup::NotDone;
             return held;
         };
-        let existing: Vec<String> = accounts.iter().map(|account| account.email.trim().to_lowercase()).collect();
+        let existing: Vec<AccountId> = accounts.iter().map(|account| account.id).collect();
         // A key signs only for as long as its account is here: the key
         // of an account that was removed is not the user's to sign with
         // from another account (it stays where the app keeps it, for the
@@ -513,17 +516,17 @@ impl Core {
     }
 
     /// Forget an account's OpenPGP key and that its store was read: the
-    /// account was removed. Added again, it is read anew.
+    /// account was removed. Added again, it is another account (a new
+    /// id) and is read anew.
     ///
-    /// Input: the account's address.
-    pub(crate) fn forget_pgp_account(&self, email: &str) {
-        let email = email.trim().to_lowercase();
+    /// Input: the account.
+    pub(crate) fn forget_pgp_account(&self, account: AccountId) {
         {
             let mut held = self.encryption.pgp();
-            held.items.retain(|(owner, _)| *owner != email);
-            held.rejected.retain(|owner| *owner != email);
+            held.items.retain(|(owner, _)| *owner != account);
+            held.rejected.retain(|owner| *owner != account);
             if let Some(accounts) = &mut held.accounts {
-                accounts.retain(|owner| *owner != email);
+                accounts.retain(|owner| *owner != account);
             }
         }
         self.encryption.forget_opened();

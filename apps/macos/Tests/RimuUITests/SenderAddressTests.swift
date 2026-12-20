@@ -268,4 +268,75 @@ final class SenderAddressTests: XCTestCase {
         XCTAssertTrue(
             NewMailNotifier.shouldNotify(row, account: personal, suppressedThread: nil, now: Date(timeIntervalSince1970: 1_700_000_000)))
     }
+
+    // MARK: Addresses that differ only in case or in the spelling of the domain
+
+    /// An alias with a capital outside ASCII, its domain in Punycode.
+    private static let upper: String = "Rémi@xn--bcher-kva.example"
+    /// Another mailbox: the same letters, a small one first.
+    private static let lower: String = "rémi@xn--bcher-kva.example"
+
+    /// The Add address dialog refuses the mailbox that is listed, in
+    /// either spelling of its domain, and takes the other mailbox.
+    func testAddTellsMailboxesApart() {
+        var form: AddAddressForm = AddAddressForm(accountID: 1, accountName: "Work", name: "Rémi")
+        let existing: [SenderAddressInfo] = [address("gleb@work.example", "Gleb", main: true), address(Self.upper, "Rémi")]
+        form.setEmail(Self.lower)
+        XCTAssertTrue(form.canAdd(existing: existing), "rémi is not Rémi")
+        form.setEmail("Rémi@bücher.example")
+        XCTAssertFalse(form.canAdd(existing: existing), "the same mailbox, its domain spelled the other way")
+        form.setEmail(Self.upper)
+        XCTAssertFalse(form.canAdd(existing: existing))
+        form.setEmail("GLEB@Work.Example")
+        XCTAssertFalse(form.canAdd(existing: existing), "an ASCII address is the same in any case")
+    }
+
+    /// With both aliases, the From menu checks exactly the one the draft
+    /// sends from, and the From line, the signing mark and what is queued
+    /// are about that one.
+    func testComposeTellsAliasesThatDifferInCaseApart() async throws {
+        let (service, model) = try await makeApp()
+        for alias in [Self.upper, Self.lower] {
+            model.beginAddAddress(for: 1)
+            model.settings.addressForm?.setEmail(alias)
+            XCTAssertTrue(model.canAddAddress, "\(alias) can be added")
+            await model.submitAddAddress()
+        }
+        let work: AccountInfo = try XCTUnwrap(model.sidebar.accounts.first { $0.id == 1 })
+        XCTAssertEqual(work.addresses.map(\.email), ["gleb@work.example", Self.upper, Self.lower])
+        // Only the address with the capital has a certificate.
+        service.outgoingSigningStore.allow(Self.upper, .smime)
+        await model.setSignOutgoing(for: 1, .smime)
+
+        let draft: ComposeModel = model.makeComposeModel(ComposeDraft.new(from: work), focus: .body)
+        model.compose.track(draft)
+        for (chosen, signing) in [(Self.lower, nil), (Self.upper, OutgoingSigning.smime), (Self.lower, nil)] {
+            draft.chooseFrom(accountID: 1, email: chosen)
+            await draft.signingTask?.value
+            XCTAssertEqual(draft.currentFrom?.email, chosen, "the From line")
+            XCTAssertEqual(draft.signing, signing, "the mark for \(chosen)")
+            draft.openFromMenu()
+            let checked: [String] = try XCTUnwrap(draft.fromMenu).items.filter(\.isCurrent).map(\.email)
+            XCTAssertEqual(checked, [chosen], "exactly one row is checked")
+            XCTAssertEqual(draft.fromMenu?.highlighted?.email, chosen)
+            draft.closeFromMenu()
+            XCTAssertEqual(try service.signsFrom(accountID: 1, from: draft.draft.fromAddress), signing, "what the core would queue")
+        }
+        draft.chooseFrom(accountID: 1, email: Self.upper)
+        draft.setAddresses(.to, "anna@example.com")
+        draft.setSubject("Hi")
+        _ = await draft.send()
+        XCTAssertEqual(service.sentDrafts.last?.fromAddress, Self.upper)
+    }
+
+    /// An address chosen with its domain spelled the other way is the
+    /// stored alias, in the From line and in the menu.
+    func testAnAliasIsFoundByEitherSpellingOfItsDomain() {
+        var work: AccountInfo = accounts[0]
+        work.addresses.append(address(Self.upper, "Rémi"))
+        XCTAssertEqual(SenderAddresses.address("Rémi@bücher.example", of: work).email, Self.upper)
+        XCTAssertEqual(SenderAddresses.address("rémi@bücher.example", of: work).email, "gleb@work.example", "not an alias: the default")
+        let menu: FromMenu = FromMenu(accounts: [work], currentAccount: 1, currentEmail: "Rémi@bücher.example")
+        XCTAssertEqual(menu.items.filter(\.isCurrent).map(\.email), [Self.upper])
+    }
 }

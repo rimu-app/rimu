@@ -213,10 +213,7 @@ impl Core {
         let accounts = self.store().accounts()?;
         for account in &accounts {
             let mine = self.own_addresses(account.id)?;
-            let addressed = recipients.clone().filter_map(|address| address.email.as_deref()).any(|email| {
-                let email = email.trim().to_lowercase();
-                mine.contains(&email)
-            });
+            let addressed = crate::reply::addressed_to(&mine, recipients.clone()).is_some();
             if addressed {
                 return Ok(account.id);
             }

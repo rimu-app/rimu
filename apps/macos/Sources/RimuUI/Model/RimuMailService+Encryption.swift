@@ -23,22 +23,22 @@ extension RimuMailService {
         core.importPgpKey(bytes: bytes, passphrase: passphrase)
     }
 
-    /// Forwards to `Rimu.setPgpSecretKey(email:secret:)`.
+    /// Forwards to `Rimu.setPgpSecretKey(accountId:secret:)`.
     ///
     /// - Parameters:
-    ///   - email: The account's address.
+    ///   - accountID: The account.
     ///   - secret: The key, or `nil` to remove it.
     /// - Returns: Whether the core's keys changed.
-    public func setPgpSecretKey(email: String, secret: Data?) -> Bool {
-        core.setPgpSecretKey(email: email, secret: secret)
+    public func setPgpSecretKey(accountID: Int64, secret: Data?) -> Bool {
+        core.setPgpSecretKey(accountId: accountID, secret: secret)
     }
 
-    /// Forwards to `Rimu.pgpKeyInfo(email:)`.
+    /// Forwards to `Rimu.pgpKeyInfo(accountId:)`.
     ///
-    /// - Parameter email: The account's address.
+    /// - Parameter accountID: The account.
     /// - Returns: What the key is, or `nil`.
-    public func pgpKeyInfo(email: String) -> PgpKeyInfo? {
-        core.pgpKeyInfo(email: email)
+    public func pgpKeyInfo(accountID: Int64) -> PgpKeyInfo? {
+        core.pgpKeyInfo(accountId: accountID)
     }
 
     /// Forwards to `Rimu.loadKeychainIdentities()`.

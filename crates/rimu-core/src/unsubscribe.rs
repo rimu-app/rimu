@@ -238,15 +238,10 @@ impl Core {
 
     /// Whether an address is one of the user's own, in any account.
     ///
-    /// Input: the address, lower-cased. Returns true when it is an
-    /// account's address or one of its aliases.
+    /// Input: the address, in any spelling. Returns true when it is the
+    /// mailbox of an account's address or of one of its aliases.
     pub(crate) fn is_own_address(&self, email: &str) -> Result<bool> {
-        for account in self.store().accounts()? {
-            if self.own_addresses(account.id)?.iter().any(|own| own == email) {
-                return Ok(true);
-            }
-        }
-        Ok(false)
+        Ok(self.all_own_addresses()?.contains(&rimu_model::mailbox_key(email)))
     }
 }
 

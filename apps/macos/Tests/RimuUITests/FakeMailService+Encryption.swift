@@ -8,8 +8,8 @@ import RimuUI
 final class FakeEncryptionStore: @unchecked Sendable {
     /// Guards all mutable state.
     private let lock: NSLock = NSLock()
-    /// The secret keys the core holds, by address.
-    private var secrets: [String: Data] = [:]
+    /// The secret keys the core holds, by account id.
+    private var secrets: [Int64: Data] = [:]
     /// The certificates "in the Keychain", by address.
     private var certificates: [String: OwnSmimeCertificate] = [:]
     /// The search choice.
@@ -23,12 +23,12 @@ final class FakeEncryptionStore: @unchecked Sendable {
     /// The error `setSearchEncryptedMail` throws, if set.
     private var failure: RimuError?
 
-    /// The secret key the core holds for an address.
+    /// The secret key the core holds for an account.
     ///
-    /// - Parameter email: The address.
+    /// - Parameter accountID: The account.
     /// - Returns: The key, or `nil`.
-    func secret(for email: String) -> Data? {
-        lock.withLock { secrets[email] }
+    func secret(forAccount accountID: Int64) -> Data? {
+        lock.withLock { secrets[accountID] }
     }
 
     /// How many times lists were brought in line.
@@ -107,23 +107,23 @@ final class FakeEncryptionStore: @unchecked Sendable {
         return .imported(key: NewPgpKey(secret: secret, info: info))
     }
 
-    /// The addresses a key is held for.
+    /// The accounts a key is held for.
     ///
-    /// - Returns: Them, in no particular order.
-    func secretOwners() -> [String] {
+    /// - Returns: Their ids, in no particular order.
+    func secretOwners() -> [Int64] {
         lock.withLock { Array(secrets.keys) }
     }
 
-    /// See `EncryptionService.setPgpSecretKey(email:secret:)`.
+    /// See `EncryptionService.setPgpSecretKey(accountID:secret:)`.
     ///
     /// - Parameters:
-    ///   - email: The address.
+    ///   - accountID: The account.
     ///   - secret: The key, or `nil`.
     /// - Returns: Whether anything changed.
-    func setSecret(email: String, secret: Data?) -> Bool {
+    func setSecret(accountID: Int64, secret: Data?) -> Bool {
         lock.withLock {
-            let changed: Bool = secrets[email] != secret
-            secrets[email] = secret
+            let changed: Bool = secrets[accountID] != secret
+            secrets[accountID] = secret
             return changed
         }
     }
@@ -197,22 +197,33 @@ extension FakeMailService {
         encryptionStore.importKey(bytes: bytes, passphrase: passphrase)
     }
 
-    /// See `EncryptionService.setPgpSecretKey(email:secret:)`.
+    /// See `EncryptionService.setPgpSecretKey(accountID:secret:)`.
     ///
     /// - Parameters:
-    ///   - email: The address.
+    ///   - accountID: The account.
     ///   - secret: The key, or `nil`.
     /// - Returns: Whether anything changed.
-    func setPgpSecretKey(email: String, secret: Data?) -> Bool {
-        encryptionStore.setSecret(email: email, secret: secret)
+    func setPgpSecretKey(accountID: Int64, secret: Data?) -> Bool {
+        encryptionStore.setSecret(accountID: accountID, secret: secret)
     }
 
-    /// See `EncryptionService.pgpKeyInfo(email:)`.
+    /// See `EncryptionService.pgpKeyInfo(accountID:)`.
     ///
-    /// - Parameter email: The address.
+    /// - Parameter accountID: The account.
     /// - Returns: The key's description, or `nil`.
-    func pgpKeyInfo(email: String) -> PgpKeyInfo? {
-        encryptionStore.secret(for: email).flatMap(FakeEncryptionStore.info)
+    func pgpKeyInfo(accountID: Int64) -> PgpKeyInfo? {
+        encryptionStore.secret(forAccount: accountID).flatMap(FakeEncryptionStore.info)
+    }
+
+    /// The secret key the fake core holds for the account with an address.
+    ///
+    /// - Parameter email: The account's address, exactly as it was added.
+    /// - Returns: The key, or `nil` without one or without such an account.
+    func pgpSecret(for email: String) -> Data? {
+        guard let account = ((try? accounts()) ?? []).first(where: { $0.email == email }) else {
+            return nil
+        }
+        return encryptionStore.secret(forAccount: account.id)
     }
 
     /// See `EncryptionService.loadKeychainIdentities()`.

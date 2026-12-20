@@ -24,16 +24,30 @@ public enum SenderAddresses {
         return addresses.first(where: \.isDefault) ?? addresses[0]
     }
 
-    /// One of the account's addresses by email, or the default.
+    /// Whether two addresses are one mailbox, as the core compares them
+    /// when it picks the sender and the certificate (`sameMailbox` of the
+    /// core): a domain is the same in its own letters and in Punycode, an
+    /// ASCII local part is compared without case, and a local part with a
+    /// letter outside ASCII exactly, so `Rémi@` and `rémi@` are two
+    /// addresses.
+    ///
+    /// - Parameters:
+    ///   - one: An address.
+    ///   - other: Another.
+    /// - Returns: `true` when mail from either goes out from the same mailbox.
+    public static func same(_ one: String, _ other: String) -> Bool {
+        one == other || sameMailbox(one: one, other: other)
+    }
+
+    /// One of the account's addresses by email, or the default: the
+    /// address the core sends from for that choice (`Store::sender_for`).
     ///
     /// - Parameters:
     ///   - email: The chosen address, or `nil` for the default.
     ///   - account: The account.
     /// - Returns: The address.
     public static func address(_ email: String?, of account: AccountInfo) -> SenderAddressInfo {
-        guard let email,
-            let found = all(of: account).first(where: { $0.email.caseInsensitiveCompare(email) == .orderedSame })
-        else {
+        guard let email, let found = all(of: account).first(where: { same($0.email, email) }) else {
             return defaultAddress(of: account)
         }
         return found
@@ -115,8 +129,7 @@ public struct FromMenu: Equatable, Sendable {
                 items: SenderAddresses.all(of: account).map { address in
                     FromMenuItem(
                         accountID: account.id, email: address.email, displayName: address.displayName,
-                        isCurrent: account.id == currentAccount
-                            && address.email.caseInsensitiveCompare(currentEmail) == .orderedSame)
+                        isCurrent: account.id == currentAccount && SenderAddresses.same(address.email, currentEmail))
                 })
         }
         let flat: [FromMenuItem] = sections.flatMap(\.items)
@@ -236,7 +249,10 @@ public struct AddAddressForm: Equatable, Sendable {
         name = FormText.oneLine(text)
     }
 
-    /// Whether Add is enabled: a valid address that is not already listed.
+    /// Whether Add is enabled: a valid address that is not already listed
+    /// (as the same mailbox, `SenderAddresses.same`: `rémi@` can be added
+    /// beside `Rémi@`, the same address with its domain spelled the other
+    /// way cannot).
     ///
     /// - Parameter existing: The account's addresses.
     /// - Returns: `true` when the address can be added.
@@ -245,6 +261,6 @@ public struct AddAddressForm: Equatable, Sendable {
         guard AddressList.isValid(address) else {
             return false
         }
-        return !existing.contains { $0.email.caseInsensitiveCompare(address) == .orderedSame }
+        return !existing.contains { SenderAddresses.same($0.email, address) }
     }
 }

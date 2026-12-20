@@ -45,6 +45,16 @@ impl SmimeIdentity for TestIdentity {
     }
 }
 
+/// The account with an address.
+///
+/// Inputs: the core and the account's address, exactly as it was added.
+/// Returns its id; panics when there is no such account.
+fn acct(core: &Core, email: &str) -> AccountId {
+    let accounts = core.store().accounts().unwrap();
+    accounts.iter().find(|account| account.email == email).unwrap_or_else(|| panic!("no account {email}")).id
+}
+
+
 /// The sample certificate as an identity.
 fn certificate() -> SharedSmimeIdentity {
     Arc::new(TestIdentity)
@@ -94,7 +104,7 @@ fn stored_bytes_that_are_not_a_key_make_the_lookup_incomplete() {
     // The store was read without an error, and what it holds for the
     // account is not a key (a damaged item, a form this version cannot
     // read).
-    let complete = core.set_pgp_secret_keys(&[(ME.to_string(), b"not a key".to_vec())], true);
+    let complete = core.set_pgp_secret_keys(&[(acct(&core, ME), b"not a key".to_vec())], true);
     assert!(!complete);
     assert_eq!(core.pgp_keys_lookup(), CredentialLookup::Failed);
     assert!(is_unavailable(&core.signs_from(account, None), OutgoingSigning::Pgp));
@@ -105,13 +115,13 @@ fn stored_bytes_that_are_not_a_key_make_the_lookup_incomplete() {
     // the good one signs, and "none" is still not settled for the rest.
     core.store().add_account("other@rimu.example", "Other").unwrap();
     let key = generate_pgp_key("Reader", ME).unwrap();
-    let stored = [(ME.to_string(), key.secret.clone()), ("other@rimu.example".to_string(), b"junk".to_vec())];
+    let stored = [(acct(&core, ME), key.secret.clone()), (acct(&core, "other@rimu.example"), b"junk".to_vec())];
     assert!(!core.set_pgp_secret_keys(&stored, true));
     assert_eq!(core.signs_from(account, None).unwrap(), Some(OutgoingSigning::Pgp));
     assert!(is_unavailable(&core.signs_from(account, Some(ALIAS)), OutgoingSigning::Pgp));
 
     // Read in full, the alias is known to have no key and goes unsigned.
-    assert!(core.set_pgp_secret_keys(&[(ME.to_string(), key.secret)], true));
+    assert!(core.set_pgp_secret_keys(&[(acct(&core, ME), key.secret)], true));
     assert_eq!(core.pgp_keys_lookup(), CredentialLookup::Complete);
     assert_eq!(core.signs_from(account, Some(ALIAS)).unwrap(), None);
 }
@@ -121,16 +131,16 @@ fn one_key_rejected_later_takes_the_lookup_back_to_failed() {
     let (_dir, core, account) = fixture();
     core.set_sign_outgoing(account, Some(OutgoingSigning::Pgp)).unwrap();
     let key = generate_pgp_key("Reader", ME).unwrap();
-    assert!(core.set_pgp_secret_keys(&[(ME.to_string(), key.secret)], true));
+    assert!(core.set_pgp_secret_keys(&[(acct(&core, ME), key.secret)], true));
     // The account's key is replaced by bytes the core cannot take: the
     // old key is gone and the core no longer knows all the keys.
-    assert!(!core.set_pgp_secret_key(ME, Some(b"not a key")));
+    assert!(!core.set_pgp_secret_key(acct(&core, ME), Some(b"not a key")));
     assert_eq!(core.pgp_keys_lookup(), CredentialLookup::Failed);
     assert!(is_unavailable(&core.send(&draft(account, None), Duration::ZERO), OutgoingSigning::Pgp));
     assert!(core.store().waiting_outgoing().unwrap().is_empty());
     // Taking a key away on purpose is not a failed read.
     assert!(core.set_pgp_secret_keys(&[], true));
-    assert!(!core.set_pgp_secret_key(ME, None));
+    assert!(!core.set_pgp_secret_key(acct(&core, ME), None));
     assert_eq!(core.pgp_keys_lookup(), CredentialLookup::Complete);
 }
 
@@ -193,7 +203,7 @@ fn replacing_all_pgp_keys_is_one_step_for_a_reader() {
     let (_dir, core, account) = fixture();
     core.set_sign_outgoing(account, Some(OutgoingSigning::Pgp)).unwrap();
     let key = generate_pgp_key("Reader", ME).unwrap();
-    let stored = vec![(ME.to_string(), key.secret)];
+    let stored = vec![(acct(&core, ME), key.secret)];
     assert!(core.set_pgp_secret_keys(&stored, true));
     let core = Arc::new(core);
     let stop = Arc::new(AtomicBool::new(false));
@@ -252,7 +262,7 @@ fn a_message_signed_before_the_upgrade_keeps_its_signing_through_cancel_and_undo
             OutgoingSigning::Smime => core.set_smime_identities(vec![certificate()]),
             OutgoingSigning::Pgp => {
                 let key = generate_pgp_key("Reader", ME).unwrap();
-                assert!(core.set_pgp_secret_keys(&[(ME.to_string(), key.secret)], true));
+                assert!(core.set_pgp_secret_keys(&[(acct(&core, ME), key.secret)], true));
             }
         }
         core.set_sign_outgoing(account, Some(way)).unwrap();
@@ -335,7 +345,7 @@ fn the_header_the_envelope_and_the_signing_decision_agree_while_the_default_chan
 fn an_account_added_after_the_keys_were_read_is_not_judged_before_its_store_is_read() {
     let (_dir, core, first) = fixture();
     // The app read the one account there was: complete, no keys.
-    assert!(core.set_pgp_secret_keys_of(&[], &[ME.to_string()]));
+    assert!(core.set_pgp_secret_keys_of(&[], &[acct(&core, ME)]));
     assert_eq!(core.pgp_keys_lookup(), CredentialLookup::Complete);
 
     // An account is added; its key store (which may hold a key from an
@@ -350,16 +360,16 @@ fn an_account_added_after_the_keys_were_read_is_not_judged_before_its_store_is_r
 
     // A batch that was read before the account existed and arrives now
     // does not make the lookup complete either.
-    assert!(!core.set_pgp_secret_keys_of(&[], &[ME.to_string()]));
+    assert!(!core.set_pgp_secret_keys_of(&[], &[acct(&core, ME)]));
     assert!(is_unavailable(&core.send(&draft(added, None), Duration::ZERO), OutgoingSigning::Pgp));
 
     // A read in which the new account's store failed: still not settled.
-    assert!(!core.set_pgp_secret_keys_of(&[], &[ME.to_string()]));
+    assert!(!core.set_pgp_secret_keys_of(&[], &[acct(&core, ME)]));
     assert!(is_unavailable(&core.signs_from(added, None), OutgoingSigning::Pgp));
 
     // The read that covers it finds its key: the first message is signed.
     let key = generate_pgp_key("New", NEW).unwrap();
-    assert!(core.set_pgp_secret_keys_of(&[(NEW.to_string(), key.secret)], &[ME.to_string(), NEW.to_string()]));
+    assert!(core.set_pgp_secret_keys_of(&[(acct(&core, NEW), key.secret)], &[acct(&core, ME), acct(&core, NEW)]));
     let id = core.send(&draft(added, None), Duration::ZERO).unwrap();
     assert_eq!(core.store().outgoing_signing(id).unwrap(), Some(OutgoingSigning::Pgp));
     // And the first account, which has none, is known to have none.
@@ -370,14 +380,14 @@ fn an_account_added_after_the_keys_were_read_is_not_judged_before_its_store_is_r
 #[test]
 fn a_key_set_for_one_account_settles_that_account() {
     let (_dir, core, _first) = fixture();
-    assert!(core.set_pgp_secret_keys_of(&[], &[ME.to_string()]));
+    assert!(core.set_pgp_secret_keys_of(&[], &[acct(&core, ME)]));
     const NEW: &str = "new@rimu.example";
     let added = core.store().add_account(NEW, "New").unwrap();
     core.set_sign_outgoing(added, Some(OutgoingSigning::Pgp)).unwrap();
     assert_eq!(core.pgp_keys_lookup(), CredentialLookup::NotDone);
     // Generate or Import for the new account: its store is known now.
     let key = generate_pgp_key("New", NEW).unwrap();
-    assert!(core.set_pgp_secret_key(NEW, Some(&key.secret)));
+    assert!(core.set_pgp_secret_key(acct(&core, NEW), Some(&key.secret)));
     assert_eq!(core.pgp_keys_lookup(), CredentialLookup::Complete);
     assert_eq!(core.signs_from(added, None).unwrap(), Some(OutgoingSigning::Pgp));
 }
@@ -607,7 +617,7 @@ fn two_accounts_sharing_an_address() -> (tempfile::TempDir, Core, AccountId, Acc
     let (dir, core, first) = fixture();
     let second = core.store().add_account(ALIAS, "Billing").unwrap();
     let key = generate_pgp_key("Billing", ALIAS).unwrap();
-    assert!(core.set_pgp_secret_keys_of(&[(ALIAS.to_string(), key.secret)], &[ME.to_string(), ALIAS.to_string()]));
+    assert!(core.set_pgp_secret_keys_of(&[(acct(&core, ALIAS), key.secret)], &[acct(&core, ME), acct(&core, ALIAS)]));
     core.set_sign_outgoing(first, Some(OutgoingSigning::Pgp)).unwrap();
     (dir, core, first, second)
 }
@@ -646,7 +656,7 @@ fn the_key_of_a_removed_account_signs_nothing() {
     // any address without a key does.
     assert_eq!(core.pgp_keys_lookup(), CredentialLookup::Complete);
     assert_eq!(core.signs_from(first, Some(ALIAS)).unwrap(), None);
-    assert_eq!(core.pgp_secret_key(ALIAS), None, "the core no longer holds it");
+    assert_eq!(core.pgp_secret_key(second), None, "the core no longer holds it");
 }
 
 #[test]
@@ -667,18 +677,18 @@ fn repairing_a_rejected_key_completes_the_lookup_again() {
     for repair_with_a_key in [true, false] {
         let (_dir, core, account) = fixture();
         core.set_sign_outgoing(account, Some(OutgoingSigning::Pgp)).unwrap();
-        assert!(!core.set_pgp_secret_keys_of(&[(ME.to_string(), b"not a key".to_vec())], &[ME.to_string()]));
+        assert!(!core.set_pgp_secret_keys_of(&[(acct(&core, ME), b"not a key".to_vec())], &[acct(&core, ME)]));
         assert_eq!(core.pgp_keys_lookup(), CredentialLookup::Failed);
         assert!(is_unavailable(&core.signs_from(account, Some(ALIAS)), OutgoingSigning::Pgp));
 
         if repair_with_a_key {
             // Import or Generate puts a key that can be read in its place.
             let key = generate_pgp_key("Reader", ME).unwrap();
-            assert!(core.set_pgp_secret_key(ME, Some(&key.secret)));
+            assert!(core.set_pgp_secret_key(acct(&core, ME), Some(&key.secret)));
             assert_eq!(core.signs_from(account, None).unwrap(), Some(OutgoingSigning::Pgp));
         } else {
             // Remove takes the account's key away.
-            assert!(!core.set_pgp_secret_key(ME, None));
+            assert!(!core.set_pgp_secret_key(acct(&core, ME), None));
             assert_eq!(core.signs_from(account, None).unwrap(), None);
         }
         // Every store has been read now: an address no key names follows
@@ -698,14 +708,14 @@ fn a_repair_does_not_settle_another_account_that_is_still_unread() {
         let junk = b"not a key".to_vec();
         if other_was_rejected {
             // Both accounts' stores were read; both hold bytes that are not a key.
-            let stored = [(ME.to_string(), junk.clone()), (OTHER.to_string(), junk)];
-            assert!(!core.set_pgp_secret_keys_of(&stored, &[ME.to_string(), OTHER.to_string()]));
+            let stored = [(acct(&core, ME), junk.clone()), (acct(&core, OTHER), junk)];
+            assert!(!core.set_pgp_secret_keys_of(&stored, &[acct(&core, ME), acct(&core, OTHER)]));
         } else {
             // The other account's store could not be read at all.
-            assert!(!core.set_pgp_secret_keys_of(&[(ME.to_string(), junk)], &[ME.to_string()]));
+            assert!(!core.set_pgp_secret_keys_of(&[(acct(&core, ME), junk)], &[acct(&core, ME)]));
         }
         let key = generate_pgp_key("Reader", ME).unwrap();
-        assert!(core.set_pgp_secret_key(ME, Some(&key.secret)));
+        assert!(core.set_pgp_secret_key(acct(&core, ME), Some(&key.secret)));
         assert_eq!(core.signs_from(account, None).unwrap(), Some(OutgoingSigning::Pgp), "its own address signs");
         assert_ne!(core.pgp_keys_lookup(), CredentialLookup::Complete, "the other account is not settled");
         assert!(is_unavailable(&core.signs_from(account, Some(ALIAS)), OutgoingSigning::Pgp));

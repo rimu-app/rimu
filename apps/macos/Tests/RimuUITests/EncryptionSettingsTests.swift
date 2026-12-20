@@ -83,7 +83,7 @@ final class EncryptionSettingsTests: XCTestCase {
 
         XCTAssertEqual(model.encryption.keys["gleb@work.example"]?.keyId, "9A3F62C17B0ED455")
         XCTAssertNil(model.encryption.keys["gleb@fastmail.example"])
-        XCTAssertNotNil(service.encryptionStore.secret(for: "gleb@work.example"))
+        XCTAssertNotNil(service.pgpSecret(for: "gleb@work.example"))
         XCTAssertEqual(service.encryptionStore.keychainReadCount, 0)
         await waitUntil { service.encryptionStore.relistCount == 1 }
         XCTAssertEqual(service.encryptionStore.relistCount, 1, "lists are brought in line once")
@@ -112,7 +112,7 @@ final class EncryptionSettingsTests: XCTestCase {
         await model.generatePgpKey(for: 1)
 
         XCTAssertEqual(model.encryption.keys["gleb@work.example"]?.keyId, "0123456789ABCDEF")
-        XCTAssertEqual(try store.key(for: "gleb@work.example"), service.encryptionStore.secret(for: "gleb@work.example"))
+        XCTAssertEqual(try store.key(for: "gleb@work.example"), service.pgpSecret(for: "gleb@work.example"))
         XCTAssertNotNil(try store.key(for: "gleb@work.example"))
         XCTAssertNil(try store.key(for: "gleb@fastmail.example"))
         await waitUntil { service.encryptionStore.relistCount == 2 }
@@ -203,7 +203,7 @@ final class EncryptionSettingsTests: XCTestCase {
         await model.removePgpKey()
         XCTAssertNil(model.encryption.removalCandidate)
         XCTAssertNil(try store.key(for: "gleb@work.example"))
-        XCTAssertNil(service.encryptionStore.secret(for: "gleb@work.example"))
+        XCTAssertNil(service.pgpSecret(for: "gleb@work.example"))
         XCTAssertNil(model.encryption.keys["gleb@work.example"])
     }
 

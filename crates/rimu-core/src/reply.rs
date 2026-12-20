@@ -97,12 +97,7 @@ impl Core {
             })
             .collect();
         let mine = self.own_addresses(account)?;
-        let from = parsed
-            .from
-            .iter()
-            .filter_map(|address| address.email.as_deref())
-            .map(|email| email.trim().to_lowercase())
-            .find(|email| mine.contains(email));
+        let from = addressed_to(&mine, parsed.from.iter());
         let content = rimu_store::DraftContent {
             account,
             from,
@@ -120,27 +115,24 @@ impl Core {
         Ok(Some(self.store().adopt_draft(doc_id, &content, answers, crate::actions::unix_now())?))
     }
 
-    /// Every address an account can send from, lower-cased.
+    /// Every address an account can send from, as it is stored.
     ///
     /// Input: the account. Returns its own address and its aliases, or
-    /// a not-found error when the account does not exist.
+    /// a not-found error when the account does not exist. Compare them
+    /// as mailboxes ([`rimu_model::mailbox_key`]), not as text.
     pub(crate) fn own_addresses(&self, account: rimu_store::AccountId) -> Result<Vec<String>> {
-        Ok(self
-            .store()
-            .sender_addresses(account)?
-            .into_iter()
-            .map(|address| address.email.trim().to_lowercase())
-            .collect())
+        Ok(self.store().sender_addresses(account)?.into_iter().map(|address| address.email).collect())
     }
 
-    /// Every address the user can send from, in any account, lower-cased.
+    /// Every address the user can send from, in any account, each in the
+    /// form mailboxes are compared by ([`rimu_model::mailbox_key`]).
     ///
     /// Returns each account's own address and its aliases; empty when there
     /// is no account.
     pub(crate) fn all_own_addresses(&self) -> Result<Vec<String>> {
         let mut all: Vec<String> = Vec::new();
         for account in self.store().accounts()? {
-            all.extend(self.own_addresses(account.id)?);
+            all.extend(self.own_addresses(account.id)?.iter().map(|own| rimu_model::mailbox_key(own)));
         }
         Ok(all)
     }
@@ -213,14 +205,19 @@ impl Core {
 /// The address to answer from: the first of the original's recipients that
 /// is one of the user's own addresses.
 ///
-/// Inputs: the user's addresses (lower-cased) and the original's `To` then
-/// `Cc`. Returns `None` when the original was sent to none of them (a
-/// mailing list, a Bcc), which means the account's default.
+/// Inputs: the user's addresses as they are stored and the original's
+/// `To` then `Cc`. An address is the user's when it is the same mailbox
+/// ([`rimu_model::mailbox_key`]: the domain in either spelling, a local
+/// part outside ASCII exactly). Returns the user's address as stored,
+/// so the draft sends from that very alias; `None` when the original
+/// was sent to none of them (a mailing list, a Bcc), which means the
+/// account's default.
 pub(crate) fn addressed_to<'a>(mine: &[String], recipients: impl Iterator<Item = &'a Address>) -> Option<String> {
+    let keyed: Vec<(String, &String)> = mine.iter().map(|own| (rimu_model::mailbox_key(own), own)).collect();
     recipients
         .filter_map(|address| address.email.as_deref())
-        .map(|email| email.trim().to_lowercase())
-        .find(|email| mine.contains(email))
+        .map(rimu_model::mailbox_key)
+        .find_map(|key| keyed.iter().find(|(own, _)| *own == key).map(|(_, stored)| (*stored).clone()))
 }
 
 /// The subject of a forward.

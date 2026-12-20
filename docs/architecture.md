@@ -2412,7 +2412,19 @@ RFC 3156) or S/MIME (RFC 8551). Encrypting what is sent is a later slice.
   folding and no normalization (RFC 9598 §5), so `Rémi@` and `rémi@`
   are two mailboxes; an ASCII local part lower-cased, as everywhere in
   Rimu. Sending addresses are kept the same way
-  (`mailbox_as_kept`, the domain as typed). The app hands every stored PGP key over in one call, with the
+  (`mailbox_as_kept`, the domain as typed), and so are the addresses
+  read from a message's headers (`rimu-mime`'s parser), so a capital
+  outside ASCII survives from the mail that was received to the reply.
+  Wherever a sender is chosen the address is matched as a mailbox and
+  what comes back is the address as the account has it stored:
+  `Store::sender_for` (also `add_sender_address`,
+  `remove_sender_address` and `set_default_sender`, so one mailbox is
+  one alias in either spelling of its domain), and `addressed_to` for
+  Reply, Reply All, Forward and a draft taken over from the server
+  (`edit_draft_message`). The app compares with the same rule
+  (`same_mailbox` over the bridge, `SenderAddresses.same`): the From
+  line, the one checked row of the From menu and the Add address
+  dialog. The app hands every stored PGP key over in one call, with the
   accounts whose key store it read (`Rimu::set_pgp_secret_keys`,
   `Core::set_pgp_secret_keys_of`; `PgpKeyStore.key(for:)` throws when a
   key may be there and could not be read, and that account is left out;
@@ -2434,7 +2446,13 @@ RFC 3156) or S/MIME (RFC 8551). Encrypting what is sent is a later slice.
   account forgets its key in the core (`forget_pgp_account`; the app
   keeps the stored key for the day the account is added again), and a
   key whose account is gone from the store is not offered at queueing
-  or signing. In the app the reading
+  or signing. Keys belong to accounts by id (`AccountId`), in the
+  core, over the bridge (`StoredPgpSecret.account_id`, the ids of the
+  accounts read) and in the app: the key itself, "this account's store
+  was read", a rejection and the forgetting at removal. Two accounts
+  whose addresses differ only in case therefore never share any of
+  them; the address is used only where the app keeps the stored key
+  (`PgpKeyStore`) and for matching a key's user ids to the sender. In the app the reading
   of every account's key with its publication, an import and a removal
   each run whole, one after another (`PgpKeyStore.withKeysUnchanged`),
   so a batch read before an import or a removal never replaces it. A run that

@@ -24,16 +24,17 @@ public protocol EncryptionService: AnyObject, Sendable {
     /// Give the core an account's secret key for this run, or take it away.
     ///
     /// - Parameters:
-    ///   - email: The account's address.
+    ///   - accountID: The account. Keys belong to accounts by id, so two
+    ///     accounts whose addresses differ only in case are kept apart.
     ///   - secret: The key as `NewPgpKey.secret` has it; `nil` removes it.
     /// - Returns: Whether the core's keys changed.
-    func setPgpSecretKey(email: String, secret: Data?) -> Bool
+    func setPgpSecretKey(accountID: Int64, secret: Data?) -> Bool
 
     /// The key the core holds for an account.
     ///
-    /// - Parameter email: The account's address.
+    /// - Parameter accountID: The account.
     /// - Returns: What the key is, or `nil` without one.
-    func pgpKeyInfo(email: String) -> PgpKeyInfo?
+    func pgpKeyInfo(accountID: Int64) -> PgpKeyInfo?
 
     /// Read the S/MIME certificates with private keys from the Keychain.
     ///

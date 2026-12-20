@@ -39,8 +39,8 @@ impl From<OutgoingSigning> for rimu_core::OutgoingSigning {
 /// An account's OpenPGP key as the app keeps it between runs.
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct StoredPgpSecret {
-    /// The account's address.
-    pub email: String,
+    /// The account the key belongs to.
+    pub account_id: i64,
     /// The stored bytes: the key with its secret half, unlocked.
     pub secret: Vec<u8>,
 }
@@ -85,9 +85,11 @@ impl Rimu {
     /// stores were read, in one step: at launch, when the key stores are
     /// read again, and when an account was added.
     ///
-    /// Inputs: for each account that has a stored key, its address and
-    /// the stored bytes; and the addresses of the accounts whose store
-    /// could be read (with or without a key in it). The keys replace the
+    /// Inputs: for each account that has a stored key, its id and the
+    /// stored bytes; and the ids of the accounts whose store could be
+    /// read (with or without a key in it). Accounts are named by id, so
+    /// two accounts with addresses that differ only in case are kept
+    /// apart. The keys replace the
     /// ones the core holds. Stored bytes the core cannot take as a key
     /// count as a failed read. The lookup is complete only while every
     /// account there is was read: an account whose store failed, and one
@@ -96,9 +98,11 @@ impl Rimu {
     /// not, "no key names this address" is not taken as settled, and mail
     /// of an account that signs with PGP from such an address is not
     /// queued unsigned.
-    pub fn set_pgp_secret_keys(&self, keys: Vec<StoredPgpSecret>, accounts_read: Vec<String>) -> bool {
-        let stored: Vec<(String, Vec<u8>)> = keys.into_iter().map(|key| (key.email, key.secret)).collect();
-        self.core.set_pgp_secret_keys_of(&stored, &accounts_read)
+    pub fn set_pgp_secret_keys(&self, keys: Vec<StoredPgpSecret>, accounts_read: Vec<i64>) -> bool {
+        let stored: Vec<(AccountId, Vec<u8>)> =
+            keys.into_iter().map(|key| (AccountId(key.account_id), key.secret)).collect();
+        let read: Vec<AccountId> = accounts_read.into_iter().map(AccountId).collect();
+        self.core.set_pgp_secret_keys_of(&stored, &read)
     }
 
     /// Tell the core that this run has no S/MIME identities and reads

@@ -46,14 +46,16 @@ extension AppModel {
         // removal: a batch read before such a change never replaces it.
         let accounts: [AccountInfo] = try store.withKeysUnchanged {
             let accounts: [AccountInfo] = try service.accounts()
-            var accountsRead: [String] = []
+            // By id: two accounts whose addresses differ only in case
+            // are two accounts to the core, each read (or not) by itself.
+            var accountsRead: [Int64] = []
             var keys: [StoredPgpSecret] = []
-            for email in accounts.map(\.email) {
+            for account in accounts {
                 do {
-                    if let key = try store.key(for: email) {
-                        keys.append(StoredPgpSecret(email: email, secret: key))
+                    if let key = try store.key(for: account.email) {
+                        keys.append(StoredPgpSecret(accountId: account.id, secret: key))
                     }
-                    accountsRead.append(email)
+                    accountsRead.append(account.id)
                 } catch {
                     // Left out: the core does not take this account for read.
                 }
@@ -202,7 +204,7 @@ extension AppModel {
             notice = "Could not make a key"
             return
         }
-        await keep(key, for: email)
+        await keep(key, for: account)
     }
 
     /// "Import…": ask for a key file and keep its key; a locked key opens
@@ -255,7 +257,7 @@ extension AppModel {
         switch result {
         case .imported(let key):
             encryption.importForm = nil
-            await keep(key, for: account.email)
+            await keep(key, for: account)
         case .notAKey:
             encryption.importForm = nil
             notice = "Not a PGP secret key"
@@ -270,15 +272,18 @@ extension AppModel {
     ///
     /// - Parameters:
     ///   - key: The key with its secret half.
-    ///   - email: The account's address.
-    private func keep(_ key: NewPgpKey, for email: String) async {
+    ///   - account: The account: the key is stored under its address and
+    ///     handed to the core under its id.
+    private func keep(_ key: NewPgpKey, for account: AccountInfo) async {
         let service: MailService = self.service
         let store: PgpKeyStore = self.pgpKeys
+        let email: String = account.email
+        let accountID: Int64 = account.id
         do {
             try await Background.run {
                 try store.withKeysUnchanged {
                     try store.store(key.secret, for: email)
-                    _ = service.setPgpSecretKey(email: email, secret: key.secret)
+                    _ = service.setPgpSecretKey(accountID: accountID, secret: key.secret)
                 }
             }
         } catch {
@@ -338,7 +343,7 @@ extension AppModel {
             try await Background.run {
                 try store.withKeysUnchanged {
                     try store.remove(for: email)
-                    _ = service.setPgpSecretKey(email: email, secret: nil)
+                    _ = service.setPgpSecretKey(accountID: accountID, secret: nil)
                 }
             }
         } catch {
@@ -405,7 +410,7 @@ struct EncryptionSnapshot: Sendable {
         var certificates: [String: OwnSmimeCertificate] = [:]
         var signing: [Int64: OutgoingSigning] = [:]
         for account in accounts {
-            keys[account.email] = service.pgpKeyInfo(email: account.email)
+            keys[account.email] = service.pgpKeyInfo(accountID: account.id)
             certificates[account.email] = service.smimeCertificate(email: account.email)
             signing[account.id] = (try? service.signOutgoing(accountID: account.id)) ?? nil
         }

@@ -144,6 +144,15 @@ fn claimed(core: &Core, draft: &Draft) -> (OutboxId, Vec<u8>, String) {
     (id, core.store().outgoing_raw(id).unwrap(), item.mail_from)
 }
 
+/// The account with an address.
+///
+/// Inputs: the core and the account's address, exactly as it was added.
+/// Returns its id; panics when there is no such account.
+fn acct(core: &Core, email: &str) -> AccountId {
+    let accounts = core.store().accounts().unwrap();
+    accounts.iter().find(|account| account.email == email).unwrap_or_else(|| panic!("no account {email}")).id
+}
+
 #[test]
 fn nothing_is_signed_until_the_account_says_so() {
     let (_dir, core, account) = fixture();
@@ -159,7 +168,7 @@ fn nothing_is_signed_until_the_account_says_so() {
 fn mail_is_signed_with_the_senders_pgp_key_when_it_goes() {
     let (_dir, core, account) = fixture();
     let key = generate_pgp_key("Reader", ME).unwrap();
-    assert!(core.set_pgp_secret_key(ME, Some(&key.secret)));
+    assert!(core.set_pgp_secret_key(acct(&core, ME), Some(&key.secret)));
     core.set_sign_outgoing(account, Some(OutgoingSigning::Pgp)).unwrap();
     assert_eq!(core.signs_from(account, None).unwrap(), Some(OutgoingSigning::Pgp));
     assert_eq!(core.signs_from(account, Some(ME)).unwrap(), Some(OutgoingSigning::Pgp));
@@ -193,7 +202,7 @@ fn mail_is_signed_with_the_senders_pgp_key_when_it_goes() {
 fn an_address_without_a_key_sends_unsigned() {
     let (_dir, core, account) = fixture();
     let key = generate_pgp_key("Reader", ME).unwrap();
-    assert!(core.set_pgp_secret_key(ME, Some(&key.secret)));
+    assert!(core.set_pgp_secret_key(acct(&core, ME), Some(&key.secret)));
     core.set_sign_outgoing(account, Some(OutgoingSigning::Pgp)).unwrap();
     assert_eq!(core.signs_from(account, Some(ALIAS)).unwrap(), None);
     let (id, raw, from) = claimed(&core, &draft(account, Some(ALIAS)));
@@ -261,7 +270,7 @@ fn a_message_that_cannot_be_signed_is_stopped_with_the_reason() {
 fn a_pgp_key_that_is_gone_or_cannot_sign_stops_the_message() {
     let (_dir, core, account) = fixture();
     let key = generate_pgp_key("Reader", ME).unwrap();
-    assert!(core.set_pgp_secret_key(ME, Some(&key.secret)));
+    assert!(core.set_pgp_secret_key(acct(&core, ME), Some(&key.secret)));
     core.set_sign_outgoing(account, Some(OutgoingSigning::Pgp)).unwrap();
     let (id, raw, from) = claimed(&core, &draft(account, None));
 
@@ -269,7 +278,7 @@ fn a_pgp_key_that_is_gone_or_cannot_sign_stops_the_message() {
     let early = core.sign_for_sending(id, &raw, &from, 1_000_000_000).unwrap();
     assert_eq!(early, SignedForSending::Failed(SigningFailure::KeyCannotSign));
 
-    core.set_pgp_secret_key(ME, None);
+    core.set_pgp_secret_key(acct(&core, ME), None);
     let gone = core.sign_for_sending(id, &raw, &from, NOW).unwrap();
     assert_eq!(gone, SignedForSending::Failed(SigningFailure::NoKey));
 }
@@ -335,7 +344,7 @@ fn a_failed_lookup_is_not_taken_for_no_key() {
     core.set_sign_outgoing(account, Some(OutgoingSigning::Pgp)).unwrap();
     // One account's key was read, another's could not be.
     let key = generate_pgp_key("Reader", ME).unwrap();
-    assert!(core.set_pgp_secret_key(ME, Some(&key.secret)));
+    assert!(core.set_pgp_secret_key(acct(&core, ME), Some(&key.secret)));
     core.set_pgp_keys_read(false);
     assert_eq!(core.pgp_keys_lookup(), CredentialLookup::Failed);
     // The address a key was found for is signed; the other is unknown.
@@ -355,7 +364,7 @@ fn a_queued_message_waits_while_the_certificates_or_keys_are_not_read() {
         let (dir, core, account) = fixture();
         give_certificate(&core, Some(b"cms"));
         let key = generate_pgp_key("Reader", ME).unwrap();
-        assert!(core.set_pgp_secret_key(ME, Some(&key.secret)));
+        assert!(core.set_pgp_secret_key(acct(&core, ME), Some(&key.secret)));
         core.set_sign_outgoing(account, Some(way)).unwrap();
         let id = core.send(&draft(account, None), Duration::ZERO).unwrap();
         drop(core);
@@ -391,14 +400,14 @@ fn only_an_unread_lookup_leaves_a_message_waiting() {
 fn undo_of_cancel_keeps_the_signing_the_message_was_queued_with() {
     let (_dir, core, account) = fixture();
     let key = generate_pgp_key("Reader", ME).unwrap();
-    assert!(core.set_pgp_secret_key(ME, Some(&key.secret)));
+    assert!(core.set_pgp_secret_key(acct(&core, ME), Some(&key.secret)));
     core.set_sign_outgoing(account, Some(OutgoingSigning::Pgp)).unwrap();
     let waiting = core.send(&draft(account, None), Duration::from_secs(60)).unwrap();
     let saved = core.outgoing_to_draft(waiting).unwrap().expect("moved to Drafts");
 
     // Meanwhile signing is turned off and the key removed.
     core.set_sign_outgoing(account, None).unwrap();
-    core.set_pgp_secret_key(ME, None);
+    core.set_pgp_secret_key(acct(&core, ME), None);
     assert_eq!(core.signs_from(account, None).unwrap(), None);
 
     let again = core.send_cancelled_again(&draft(account, None), saved, Duration::ZERO).unwrap();
@@ -512,11 +521,11 @@ fn the_sending_accounts_own_key_signs_whatever_order_the_keys_came_in() {
         let own = generate_pgp_key("Reader", ME).unwrap();
         let stray = generate_pgp_key("Reader, old", ME).unwrap();
         if own_first {
-            assert!(core.set_pgp_secret_key(ME, Some(&own.secret)));
-            assert!(core.set_pgp_secret_key(OTHER, Some(&stray.secret)));
+            assert!(core.set_pgp_secret_key(acct(&core, ME), Some(&own.secret)));
+            assert!(core.set_pgp_secret_key(acct(&core, OTHER), Some(&stray.secret)));
         } else {
-            assert!(core.set_pgp_secret_key(OTHER, Some(&stray.secret)));
-            assert!(core.set_pgp_secret_key(ME, Some(&own.secret)));
+            assert!(core.set_pgp_secret_key(acct(&core, OTHER), Some(&stray.secret)));
+            assert!(core.set_pgp_secret_key(acct(&core, ME), Some(&own.secret)));
         }
         core.set_sign_outgoing(account, Some(OutgoingSigning::Pgp)).unwrap();
         let now = clock();
@@ -535,8 +544,8 @@ fn an_alias_only_another_accounts_key_names_is_signed_by_that_key() {
     core.store().add_account(OTHER, "Other").unwrap();
     let own = generate_pgp_key("Reader", ME).unwrap();
     let billing = generate_pgp_key("Billing", ALIAS).unwrap();
-    assert!(core.set_pgp_secret_key(ME, Some(&own.secret)));
-    assert!(core.set_pgp_secret_key(OTHER, Some(&billing.secret)));
+    assert!(core.set_pgp_secret_key(acct(&core, ME), Some(&own.secret)));
+    assert!(core.set_pgp_secret_key(acct(&core, OTHER), Some(&billing.secret)));
     core.set_sign_outgoing(account, Some(OutgoingSigning::Pgp)).unwrap();
     assert_eq!(core.signs_from(account, Some(ALIAS)).unwrap(), Some(OutgoingSigning::Pgp));
     let now = clock();
@@ -557,11 +566,11 @@ fn a_key_that_cannot_sign_at_the_moment_is_passed_over_for_one_that_can() {
         // below: it neither names the address then nor may sign then.
         let own = generate_pgp_key("Reader", ME).unwrap();
         if own_first {
-            assert!(core.set_pgp_secret_key(ME, Some(&own.secret)));
-            assert!(core.set_pgp_secret_key(OTHER, Some(PGP_READER_SECRET)));
+            assert!(core.set_pgp_secret_key(acct(&core, ME), Some(&own.secret)));
+            assert!(core.set_pgp_secret_key(acct(&core, OTHER), Some(PGP_READER_SECRET)));
         } else {
-            assert!(core.set_pgp_secret_key(OTHER, Some(PGP_READER_SECRET)));
-            assert!(core.set_pgp_secret_key(ME, Some(&own.secret)));
+            assert!(core.set_pgp_secret_key(acct(&core, OTHER), Some(PGP_READER_SECRET)));
+            assert!(core.set_pgp_secret_key(acct(&core, ME), Some(&own.secret)));
         }
         core.set_sign_outgoing(account, Some(OutgoingSigning::Pgp)).unwrap();
         let then = READER_KEY_MADE + 3_600;
@@ -576,7 +585,7 @@ fn a_key_that_cannot_sign_at_the_moment_is_passed_over_for_one_that_can() {
 fn keys_that_name_the_address_and_cannot_sign_stop_the_message() {
     let (_dir, core, account) = fixture();
     let own = generate_pgp_key("Reader", ME).unwrap();
-    assert!(core.set_pgp_secret_key(ME, Some(&own.secret)));
+    assert!(core.set_pgp_secret_key(acct(&core, ME), Some(&own.secret)));
     core.set_sign_outgoing(account, Some(OutgoingSigning::Pgp)).unwrap();
     let (id, raw, from) = claimed(&core, &draft(account, None));
     // Before any key at hand was made.
@@ -607,7 +616,7 @@ fn p384_key() -> (Vec<u8>, String) {
 fn a_key_that_needs_a_longer_digest_signs_with_it_and_says_so() {
     let (_dir, core, account) = fixture();
     let (secret, public) = p384_key();
-    assert!(core.set_pgp_secret_key(ME, Some(&secret)));
+    assert!(core.set_pgp_secret_key(acct(&core, ME), Some(&secret)));
     core.set_sign_outgoing(account, Some(OutgoingSigning::Pgp)).unwrap();
     let now = clock();
     let (id, raw, from) = claimed(&core, &draft(account, None));
@@ -643,7 +652,7 @@ fn dsa_key() -> Vec<u8> {
 #[test]
 fn a_message_only_a_dsa_key_could_sign_is_left_unsent() {
     let (_dir, core, account) = fixture();
-    assert!(core.set_pgp_secret_keys(&[(ME.to_string(), dsa_key())], true), "the key itself is read");
+    assert!(core.set_pgp_secret_keys(&[(acct(&core, ME), dsa_key())], true), "the key itself is read");
     core.set_sign_outgoing(account, Some(OutgoingSigning::Pgp)).unwrap();
     assert_eq!(core.signs_from(account, None).unwrap(), Some(OutgoingSigning::Pgp), "its key names the address");
     let (id, raw, from) = claimed(&core, &draft(account, None));

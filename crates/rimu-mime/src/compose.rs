@@ -171,7 +171,7 @@ pub fn envelope_recipients(message: &OutgoingMessage) -> Vec<String> {
         .chain(&message.cc)
         .chain(&message.bcc)
         .filter_map(|address| address.email.clone())
-        .filter(|email| seen.insert(email.to_lowercase()))
+        .filter(|email| seen.insert(rimu_model::mailbox_key(email)))
         .collect()
 }
 

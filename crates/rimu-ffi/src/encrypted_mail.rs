@@ -157,20 +157,20 @@ impl Rimu {
     /// Give the core an account's OpenPGP key for this run, or take it
     /// away.
     ///
-    /// Inputs: the account's address and the key's stored bytes (`None`
+    /// Inputs: the account's id and the key's stored bytes (`None`
     /// removes it). Kept in memory only. Call
     /// [`Rimu::relist_encrypted_mail`] afterwards, off the main thread.
     /// Returns whether the account now has a key.
-    pub fn set_pgp_secret_key(&self, email: String, secret: Option<Vec<u8>>) -> bool {
-        self.core.set_pgp_secret_key(&email, secret.as_deref())
+    pub fn set_pgp_secret_key(&self, account_id: i64, secret: Option<Vec<u8>>) -> bool {
+        self.core.set_pgp_secret_key(rimu_store::AccountId(account_id), secret.as_deref())
     }
 
     /// The OpenPGP key the core holds for an account.
     ///
-    /// Input: the account's address. Returns what the key is, or `None`
+    /// Input: the account's id. Returns what the key is, or `None`
     /// when the account has none.
-    pub fn pgp_key_info(&self, email: String) -> Option<PgpKeyInfo> {
-        self.core.pgp_secret_key(&email).map(|key| NewPgpKey::from(key).info)
+    pub fn pgp_key_info(&self, account_id: i64) -> Option<PgpKeyInfo> {
+        self.core.pgp_secret_key(rimu_store::AccountId(account_id)).map(|key| NewPgpKey::from(key).info)
     }
 
     /// Read the user's S/MIME identities from the Keychain, for opening
@@ -220,4 +220,17 @@ impl Rimu {
     pub fn relist_encrypted_mail(&self) -> Result<u64> {
         Ok(self.core.relist_encrypted_mail()? as u64)
     }
+}
+
+/// Whether two addresses are one mailbox: what the core compares
+/// sending addresses and certificates by (`rimu_model::mailbox_key`).
+///
+/// Inputs: the two addresses, in any spelling. A domain is the same in
+/// its own letters and as A-labels; an ASCII local part is compared
+/// without case; a local part with a character outside ASCII exactly, so
+/// `Rémi@` and `rémi@` are two mailboxes. Returns whether they are the
+/// same mailbox.
+#[uniffi::export]
+pub fn same_mailbox(one: String, other: String) -> bool {
+    rimu_model::mailbox_key(&one) == rimu_model::mailbox_key(&other)
 }

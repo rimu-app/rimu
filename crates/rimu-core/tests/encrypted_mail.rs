@@ -10,7 +10,7 @@ use rimu_core::{
     SharedSmimeIdentity, SigningStatus, SigningUnchecked, SmimeIdentity, ENCRYPTED_PREVIEW,
 };
 use rimu_model::DocId;
-use rimu_store::{Flags, Location, MailboxId, MailboxRole, MessageSummary};
+use rimu_store::{AccountId, Flags, Location, MailboxId, MailboxRole, MessageSummary};
 use rsa::pkcs8::DecodePrivateKey;
 use rsa::{Oaep, Pkcs1v15Encrypt, RsaPrivateKey};
 use zeroize::Zeroizing;
@@ -41,6 +41,16 @@ const VOUCHED: &str = "Authentication-Results: mx.google.com;\r\n       dkim=pas
 
 /// The reader's account address.
 const READER: &str = "reader@rimu.example";
+
+/// The account with an address.
+///
+/// Inputs: the core and the account's address, exactly as it was added.
+/// Returns its id; panics when there is no such account.
+fn acct(core: &Core, email: &str) -> AccountId {
+    let accounts = core.store().accounts().unwrap();
+    accounts.iter().find(|account| account.email == email).unwrap_or_else(|| panic!("no account {email}")).id
+}
+
 
 /// Put header lines in front of a message.
 fn with_headers(headers: &str, raw: &[u8]) -> Vec<u8> {
@@ -98,7 +108,7 @@ impl Fixture {
     /// identity.
     fn with_keys() -> Self {
         let f = Self::new();
-        assert!(f.core.set_pgp_secret_key(READER, Some(READER_KEY)));
+        assert!(f.core.set_pgp_secret_key(acct(&f.core, READER), Some(READER_KEY)));
         f.give_smime_identity();
         f
     }
@@ -148,7 +158,7 @@ fn a_pgp_message_opens_with_the_accounts_key() {
     let Some(EncryptionStatus::OpenedPgp { key_id }) = f.core.encryption_status(doc).unwrap() else {
         panic!("did not open: {:?}", f.core.encryption_status(doc));
     };
-    assert_eq!(key_id, f.core.pgp_secret_key(READER).unwrap().key_id);
+    assert_eq!(key_id, f.core.pgp_secret_key(acct(&f.core, READER)).unwrap().key_id);
     let details = f.core.message_details(doc).unwrap();
     assert_eq!(details.subject, "Offer for the studio", "the subject from inside the encryption");
     assert!(details.body_text.contains("The offer is 4,200 euros."), "{}", details.body_text);
@@ -236,15 +246,15 @@ fn a_message_for_another_key_says_which_key_is_missing() {
     assert_eq!(f.core.signing_status(doc).unwrap(), None);
 
     // The key is added: the same message opens.
-    assert!(f.core.set_pgp_secret_key(READER, Some(READER_KEY)));
+    assert!(f.core.set_pgp_secret_key(acct(&f.core, READER), Some(READER_KEY)));
     assert!(matches!(f.core.encryption_status(doc).unwrap(), Some(EncryptionStatus::OpenedPgp { .. })));
     assert!(f.core.message_details(doc).unwrap().body_text.contains("The door code is 4471."));
     // Somebody else's mail stays closed, and the key can be taken away.
     let other = f.inbox(PGP_FOR_OTHER);
     assert_eq!(f.core.encryption_status(other).unwrap(), no_key);
-    assert!(!f.core.set_pgp_secret_key(READER, None));
+    assert!(!f.core.set_pgp_secret_key(acct(&f.core, READER), None));
     assert_eq!(f.core.encryption_status(doc).unwrap(), no_key);
-    assert_eq!(f.core.pgp_secret_key(READER), None);
+    assert_eq!(f.core.pgp_secret_key(acct(&f.core, READER)), None);
 }
 
 #[test]
@@ -254,7 +264,7 @@ fn stored_mail_follows_a_new_key_when_search_is_on() {
     let doc = f.inbox(PGP_UNSIGNED);
     assert_eq!(f.row(doc).preview, ENCRYPTED_PREVIEW);
     assert!(!f.found("4471", doc));
-    f.core.set_pgp_secret_key(READER, Some(READER_KEY));
+    f.core.set_pgp_secret_key(acct(&f.core, READER), Some(READER_KEY));
     assert_eq!(f.core.relist_encrypted_mail().unwrap(), 1);
     assert!(f.found("4471", doc));
     assert_eq!(f.core.relist_encrypted_mail().unwrap(), 0, "nothing left to change");
@@ -379,12 +389,12 @@ fn a_key_is_made_or_read_from_a_file_and_then_opens_mail() {
     // What the app keeps is what the core takes back.
     let mut f = Fixture::new();
     let doc = f.inbox(PGP_FOR_LOCKED);
-    assert!(f.core.set_pgp_secret_key(READER, Some(&made.secret)));
+    assert!(f.core.set_pgp_secret_key(acct(&f.core, READER), Some(&made.secret)));
     assert!(matches!(f.core.encryption_status(doc).unwrap(), Some(EncryptionStatus::NoKey { .. })));
-    assert!(f.core.set_pgp_secret_key(READER, Some(&locked.secret)));
-    assert_eq!(f.core.pgp_secret_key(READER).unwrap(), locked);
+    assert!(f.core.set_pgp_secret_key(acct(&f.core, READER), Some(&locked.secret)));
+    assert_eq!(f.core.pgp_secret_key(acct(&f.core, READER)).unwrap(), locked);
     assert!(matches!(f.core.encryption_status(doc).unwrap(), Some(EncryptionStatus::OpenedPgp { .. })));
-    assert!(!f.core.set_pgp_secret_key(READER, Some(b"not a key")));
+    assert!(!f.core.set_pgp_secret_key(acct(&f.core, READER), Some(b"not a key")));
 }
 
 /// A message whose `Autocrypt` header announces a key, vouched for by the

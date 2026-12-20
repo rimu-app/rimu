@@ -74,6 +74,15 @@ fn rimu_sync_test_connector() -> tokio_rustls::TlsConnector {
     tokio_rustls::TlsConnector::from(Arc::new(config))
 }
 
+/// The account with an address.
+///
+/// Inputs: the core and the account's address, exactly as it was added.
+/// Returns its id; panics when there is no such account.
+fn acct(core: &Core, email: &str) -> AccountId {
+    let accounts = core.store().accounts().unwrap();
+    accounts.iter().find(|account| account.email == email).unwrap_or_else(|| panic!("no account {email}")).id
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn due_mail_is_delivered_once_and_leaves_the_outbox() {
     let bag: Mailbag = Arc::new(Mutex::new(Vec::new()));
@@ -379,14 +388,14 @@ async fn mail_to_be_signed_goes_signed_or_not_at_all() {
     let addr = fake_smtp::start(bag.clone()).await;
     let (_dir, core, account) = core();
     let key = generate_pgp_key("Me", "me@example.com").unwrap();
-    assert!(core.set_pgp_secret_key("me@example.com", Some(&key.secret)));
+    assert!(core.set_pgp_secret_key(acct(&core, "me@example.com"), Some(&key.secret)));
     core.set_pgp_keys_read(true);
     core.set_sign_outgoing(account, Some(OutgoingSigning::Pgp)).unwrap();
     let id = core.send(&draft(account, "anna@example.com", "Signed"), Duration::ZERO).unwrap();
 
     // The key is gone when the message is due: nothing is handed to the
     // server, and the Outbox says why.
-    core.set_pgp_secret_key("me@example.com", None);
+    core.set_pgp_secret_key(acct(&core, "me@example.com"), None);
     let report = send(&core, account, addr, true, unix_now()).await;
     assert_eq!(report, SendReport { failed: 1, ..Default::default() });
     assert!(bag.lock().unwrap().is_empty(), "an unsigned copy never leaves");
@@ -396,7 +405,7 @@ async fn mail_to_be_signed_goes_signed_or_not_at_all() {
 
     // With the key back, Retry sends it signed, and the copy for Sent is
     // the signed message.
-    assert!(core.set_pgp_secret_key("me@example.com", Some(&key.secret)));
+    assert!(core.set_pgp_secret_key(acct(&core, "me@example.com"), Some(&key.secret)));
     assert!(core.store().retry_outgoing(id).unwrap());
     let report = send(&core, account, addr, true, unix_now()).await;
     assert_eq!(report, SendReport { sent: 1, ..Default::default() });
@@ -420,7 +429,7 @@ async fn a_run_without_the_keys_leaves_mail_to_be_signed_waiting() {
     let addr = fake_smtp::start(bag.clone()).await;
     let (dir, core, account) = core();
     let key = generate_pgp_key("Me", "me@example.com").unwrap();
-    assert!(core.set_pgp_secret_key("me@example.com", Some(&key.secret)));
+    assert!(core.set_pgp_secret_key(acct(&core, "me@example.com"), Some(&key.secret)));
     core.set_pgp_keys_read(true);
     core.set_sign_outgoing(account, Some(OutgoingSigning::Pgp)).unwrap();
     let id = core.send(&draft(account, "anna@example.com", "Signed"), Duration::ZERO).unwrap();
@@ -438,7 +447,7 @@ async fn a_run_without_the_keys_leaves_mail_to_be_signed_waiting() {
 
     // The app, with the key, then sends it signed.
     let app = rimu_core::Core::open(dir.path()).unwrap();
-    assert!(app.set_pgp_secret_key("me@example.com", Some(&key.secret)));
+    assert!(app.set_pgp_secret_key(acct(&app, "me@example.com"), Some(&key.secret)));
     app.set_pgp_keys_read(true);
     assert!(app.store().retry_outgoing(id).unwrap());
     let report = send(&app, account, addr, true, unix_now()).await;
@@ -503,13 +512,13 @@ async fn nothing_unsigned_leaves_after_an_incomplete_lookup() {
         core.set_sign_outgoing(account, Some(way)).unwrap();
         // A complete lookup with a key or certificate: one message is queued to be signed.
         let key = generate_pgp_key("Reader", "reader@rimu.example").unwrap();
-        assert!(core.set_pgp_secret_keys(&[("reader@rimu.example".to_string(), key.secret)], true));
+        assert!(core.set_pgp_secret_keys(&[(acct(&core, "reader@rimu.example"), key.secret)], true));
         core.set_smime_identities(vec![Arc::new(TestIdentity)]);
         let queued = core.send(&draft(account, "anna@example.com", "Before"), Duration::ZERO).unwrap();
         // The next lookup is incomplete.
         match way {
             OutgoingSigning::Pgp => {
-                assert!(!core.set_pgp_secret_keys(&[("reader@rimu.example".to_string(), b"not a key".to_vec())], true));
+                assert!(!core.set_pgp_secret_keys(&[(acct(&core, "reader@rimu.example"), b"not a key".to_vec())], true));
                 assert_eq!(core.pgp_keys_lookup(), CredentialLookup::Failed);
             }
             OutgoingSigning::Smime => {
@@ -539,7 +548,7 @@ async fn a_message_signed_before_the_upgrade_is_signed_again_after_cancel_and_un
         let addr = fake_smtp::start(bag.clone()).await;
         let (dir, core, account) = signing_core();
         let key = generate_pgp_key("Reader", "reader@rimu.example").unwrap();
-        assert!(core.set_pgp_secret_keys(&[("reader@rimu.example".to_string(), key.secret)], true));
+        assert!(core.set_pgp_secret_keys(&[(acct(&core, "reader@rimu.example"), key.secret)], true));
         core.set_smime_identities(vec![Arc::new(TestIdentity)]);
 
         // An unsigned message, queued while signing was off, and a signed

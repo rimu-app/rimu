@@ -77,10 +77,10 @@ pub(crate) fn reply_recipients(original: &Original<'_>, mine: &[String], reply_a
     ReplyRecipients { to, cc }
 }
 
-/// The form an address is compared in: its e-mail address, trimmed and
-/// lower-cased; empty when it has none.
+/// The form an address is compared in: its e-mail address as a mailbox
+/// ([`rimu_model::mailbox_key`]); empty when it has none.
 fn key(address: &Address) -> String {
-    address.email.as_deref().unwrap_or_default().trim().to_lowercase()
+    rimu_model::mailbox_key(address.email.as_deref().unwrap_or_default())
 }
 
 /// Remove repeated addresses, and addresses already in another list.

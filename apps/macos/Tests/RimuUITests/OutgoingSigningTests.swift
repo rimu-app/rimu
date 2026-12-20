@@ -465,8 +465,8 @@ final class OutgoingSigningTests: XCTestCase {
         // Personal has a key from the start; Work has none.
         keys.put(Data("key:0000000000000001:\(personal)".utf8), for: personal)
         let model: AppModel = await makeApp(service, pgpKeys: keys.store)
-        XCTAssertNil(service.encryptionStore.secret(for: work))
-        XCTAssertNotNil(service.encryptionStore.secret(for: personal))
+        XCTAssertNil(service.pgpSecret(for: work))
+        XCTAssertNotNil(service.pgpSecret(for: personal))
 
         // Retry reads Work (no key) and Personal (its key), then waits at the last account.
         keys.pause()
@@ -484,9 +484,9 @@ final class OutgoingSigningTests: XCTestCase {
         await imported.value
         await removed.value
 
-        XCTAssertNotNil(service.encryptionStore.secret(for: work), "the imported key is what the core holds")
+        XCTAssertNotNil(service.pgpSecret(for: work), "the imported key is what the core holds")
         XCTAssertNotNil(model.encryption.keys[work])
-        XCTAssertNil(service.encryptionStore.secret(for: personal), "the removed key stays gone")
+        XCTAssertNil(service.pgpSecret(for: personal), "the removed key stays gone")
         XCTAssertNil(model.encryption.keys[personal])
         XCTAssertNotNil(keys.key(for: work))
         XCTAssertNil(keys.key(for: personal))
@@ -504,15 +504,15 @@ final class OutgoingSigningTests: XCTestCase {
         let store: PgpKeyStore = PgpKeyStore.files(dataDirectory: directory)
         try store.store(Data("key:9A3F62C17B0ED455:\(added)".utf8), for: added)
         let model: AppModel = await makeApp(service, pgpKeys: store)
-        XCTAssertEqual(service.outgoingSigningStore.pgpAccountsReadReports, [["gleb@work.example"]])
-        XCTAssertNil(service.encryptionStore.secret(for: added))
+        XCTAssertEqual(service.outgoingSigningStore.pgpAccountsReadReports, [[1]])
+        XCTAssertNil(service.pgpSecret(for: added))
 
         service.addAccount(id: 2, email: added, displayName: "Gleb Vodovozov")
         await model.accountAdded(2, fixed: false)
 
-        XCTAssertEqual(service.outgoingSigningStore.pgpAccountsReadReports.last, ["gleb@work.example", added])
+        XCTAssertEqual(service.outgoingSigningStore.pgpAccountsReadReports.last, [1, 2])
         XCTAssertEqual(service.outgoingSigningStore.pgpKeysReadReports.last, true)
-        XCTAssertNotNil(service.encryptionStore.secret(for: added), "the core holds the key without Retry")
+        XCTAssertNotNil(service.pgpSecret(for: added), "the core holds the key without Retry")
         XCTAssertEqual(model.encryption.keys[added]?.keyId, "9A3F62C17B0ED455")
     }
 
@@ -535,7 +535,7 @@ final class OutgoingSigningTests: XCTestCase {
         service.addAccount(id: 2, email: added, displayName: "Gleb Vodovozov")
         await model.accountAdded(2, fixed: false)
 
-        XCTAssertEqual(service.outgoingSigningStore.pgpAccountsReadReports.last, ["gleb@work.example"])
+        XCTAssertEqual(service.outgoingSigningStore.pgpAccountsReadReports.last, [1])
         XCTAssertEqual(service.outgoingSigningStore.pgpKeysReadReports.last, false, "the lookup is not complete")
     }
 
@@ -577,12 +577,55 @@ final class OutgoingSigningTests: XCTestCase {
         await retry.value
         await adding.value
 
-        XCTAssertNotNil(service.encryptionStore.secret(for: added), "the key is still in the core")
+        XCTAssertNotNil(service.pgpSecret(for: added), "the key is still in the core")
         XCTAssertEqual(model.encryption.keys[added]?.keyId, "9A3F62C17B0ED455")
         for report in service.outgoingSigningStore.pgpAccountsReadReports.dropFirst() {
-            XCTAssertEqual(report, ["gleb@work.example", added], "no handover after the account was added leaves it out")
+            XCTAssertEqual(report, [1, 2], "no handover after the account was added leaves it out")
         }
         XCTAssertEqual(service.outgoingSigningStore.pgpKeysReadReports.last, true)
+    }
+
+    // MARK: Sixth review round
+
+    /// Two accounts whose addresses differ only in the case of a letter
+    /// outside ASCII are handed over apart, by id: each with its own key,
+    /// and a store that could not be read leaves out only its account.
+    func testAccountsThatDifferInCaseAreHandedOverApart() async {
+        struct Denied: Error {}
+        let lower: String = "rémi@domain.test"
+        let upper: String = "Rémi@domain.test"
+        let service: FakeMailService = FakeMailService()
+        service.addAccount(id: 1, email: lower, displayName: "Rémi")
+        service.addAccount(id: 2, email: upper, displayName: "Rémi")
+        let denied: Toggle = Toggle(true)
+        let store: PgpKeyStore = PgpKeyStore(
+            readsKeychainCertificates: false,
+            reader: { email in
+                if email == upper {
+                    if denied.isOn { throw Denied() }
+                    return Data("key:BBBBBBBBBBBBBBBB:\(upper)".utf8)
+                }
+                return email == lower ? Data("key:AAAAAAAAAAAAAAAA:\(lower)".utf8) : nil
+            }, writer: { _, _ in }, remover: { _ in })
+        let model: AppModel = await makeApp(service, pgpKeys: store)
+
+        // The second account's store failed: it is not among those read,
+        // and the first account's key is not taken for its key.
+        XCTAssertEqual(service.outgoingSigningStore.pgpAccountsReadReports, [[1]])
+        XCTAssertEqual(service.outgoingSigningStore.pgpKeysReadReports, [false])
+        XCTAssertEqual(service.pgpKeyInfo(accountID: 1)?.keyId, "AAAAAAAAAAAAAAAA")
+        XCTAssertNil(service.pgpKeyInfo(accountID: 2))
+        XCTAssertEqual(model.encryption.keys[lower]?.keyId, "AAAAAAAAAAAAAAAA")
+        XCTAssertNil(model.encryption.keys[upper])
+
+        // Read again once the store answers: each account has its own key.
+        denied.set(false)
+        await model.rereadCredentials()
+        XCTAssertEqual(service.outgoingSigningStore.pgpAccountsReadReports.last, [1, 2])
+        XCTAssertEqual(service.outgoingSigningStore.pgpKeysReadReports.last, true)
+        XCTAssertEqual(service.pgpKeyInfo(accountID: 1)?.keyId, "AAAAAAAAAAAAAAAA")
+        XCTAssertEqual(service.pgpKeyInfo(accountID: 2)?.keyId, "BBBBBBBBBBBBBBBB")
+        XCTAssertEqual(model.encryption.keys[upper]?.keyId, "BBBBBBBBBBBBBBBB")
     }
 }
 
@@ -667,5 +710,32 @@ private final class PausingKeys: @unchecked Sendable {
             gate.wait()
         }
         return lock.withLock { stored[email] }
+    }
+}
+
+/// A yes or no that a test changes while closures on other threads read it.
+final class Toggle: @unchecked Sendable {
+    /// Guards the value.
+    private let lock: NSLock = NSLock()
+    /// The value.
+    private var value: Bool
+
+    /// Start with a value.
+    ///
+    /// - Parameter value: The first value.
+    init(_ value: Bool) {
+        self.value = value
+    }
+
+    /// The value now.
+    var isOn: Bool {
+        lock.withLock { value }
+    }
+
+    /// Change the value.
+    ///
+    /// - Parameter value: The new value.
+    func set(_ value: Bool) {
+        lock.withLock { self.value = value }
     }
 }

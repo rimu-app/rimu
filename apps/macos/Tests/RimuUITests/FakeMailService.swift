@@ -812,7 +812,7 @@ final class FakeMailService: MailService, @unchecked Sendable {
         let chosen: String = defaultSenders[account.id] ?? account.email
         return all.map { address in
             var marked: SenderAddressInfo = address
-            marked.isDefault = address.email.caseInsensitiveCompare(chosen) == .orderedSame
+            marked.isDefault = SenderAddresses.same(address.email, chosen)
             return marked
         }
     }
@@ -823,13 +823,13 @@ final class FakeMailService: MailService, @unchecked Sendable {
     func addSenderAddress(accountId: Int64, email: String, displayName: String) throws -> Bool {
         record("addSenderAddress") {
             guard let account = accountList.first(where: { $0.id == accountId }),
-                account.email.caseInsensitiveCompare(email) != .orderedSame
+                !SenderAddresses.same(account.email, email)
             else {
                 return false
             }
             var list: [SenderAddressInfo] = aliases[accountId] ?? []
             let alias: SenderAddressInfo = SenderAddressInfo(email: email, displayName: displayName, isMain: false, isDefault: false)
-            if let index = list.firstIndex(where: { $0.email.caseInsensitiveCompare(email) == .orderedSame }) {
+            if let index = list.firstIndex(where: { SenderAddresses.same($0.email, email) }) {
                 list[index] = alias
             } else {
                 list.append(alias)
@@ -845,8 +845,8 @@ final class FakeMailService: MailService, @unchecked Sendable {
     func removeSenderAddress(accountId: Int64, email: String) throws -> Bool {
         record("removeSenderAddress") {
             let before: Int = aliases[accountId]?.count ?? 0
-            aliases[accountId]?.removeAll { $0.email.caseInsensitiveCompare(email) == .orderedSame }
-            if defaultSenders[accountId]?.caseInsensitiveCompare(email) == .orderedSame {
+            aliases[accountId]?.removeAll { SenderAddresses.same($0.email, email) }
+            if let chosen = defaultSenders[accountId], SenderAddresses.same(chosen, email) {
                 defaultSenders[accountId] = nil
             }
             return (aliases[accountId]?.count ?? 0) < before

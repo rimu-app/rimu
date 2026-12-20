@@ -38,13 +38,13 @@ public protocol OutgoingSigningService: AnyObject, Sendable {
     ///
     /// - Parameters:
     ///   - keys: Each account's stored key, for the accounts that have one.
-    ///   - accountsRead: The addresses of the accounts whose key store was
+    ///   - accountsRead: The ids of the accounts whose key store was
     ///     read (with or without a key in it); one whose store could not
     ///     be read is left out.
     /// - Returns: Whether the lookup is complete: every account there is
     ///   was read and the core took every stored key. An account added
     ///   later makes it incomplete until a call that names it.
-    func setPgpSecretKeys(keys: [StoredPgpSecret], accountsRead: [String]) -> Bool
+    func setPgpSecretKeys(keys: [StoredPgpSecret], accountsRead: [Int64]) -> Bool
 
     /// Tell the core that this run has no S/MIME certificates and reads
     /// none from the Keychain (a run on another data directory).
@@ -101,7 +101,7 @@ extension RimuMailService {
     ///   - keys: Each account's stored key.
     ///   - accountsRead: The accounts whose key store was read.
     /// - Returns: Whether the lookup is complete.
-    public func setPgpSecretKeys(keys: [StoredPgpSecret], accountsRead: [String]) -> Bool {
+    public func setPgpSecretKeys(keys: [StoredPgpSecret], accountsRead: [Int64]) -> Bool {
         core.setPgpSecretKeys(keys: keys, accountsRead: accountsRead)
     }
 

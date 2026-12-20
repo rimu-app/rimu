@@ -223,11 +223,8 @@ impl Core {
                 .smime_signature(&rimu_model::mailbox_key(mail_from), &entity, now)
                 .map(|cms| signed_multipart(raw, &entity, SignatureKind::Smime, SMIME_MICALG, &cms)),
             OutgoingSigning::Pgp => {
-                let owner = match self.store().outgoing(id)? {
-                    Some(item) => self.store().account(item.account)?.email.trim().to_lowercase(),
-                    None => String::new(),
-                };
-                self.pgp_signature(&owner, &sender, &entity, now)
+                let owner = self.store().outgoing(id)?.map(|item| item.account);
+                self.pgp_signature(owner, &sender, &entity, now)
                     .map(|signature| {
                         let armored = signature.armored.as_bytes();
                         signed_multipart(raw, &entity, SignatureKind::Pgp, signature.micalg, armored)
@@ -287,7 +284,7 @@ impl Core {
 
     /// Make the OpenPGP signature of an entity.
     ///
-    /// Inputs: the lower-cased address of the sending account (empty when
+    /// Inputs: the sending account (`None` when
     /// unknown), the sending address, lower-cased, the entity and the
     /// current time, Unix seconds. A key is a candidate when it names the
     /// sending address at that time (a user id that ran out or was
@@ -301,7 +298,7 @@ impl Core {
     /// longer digest, SHA-256 otherwise), or why not.
     fn pgp_signature(
         &self,
-        owner: &str,
+        owner: Option<AccountId>,
         sender: &str,
         entity: &[u8],
         now: i64,
@@ -316,8 +313,8 @@ impl Core {
             });
         }
         let now = u32::try_from(now).map_err(|_| SigningFailure::KeyCannotSign)?;
-        let own = keys.iter().filter(|(account, _)| account == owner);
-        let others = keys.iter().filter(|(account, _)| account != owner);
+        let own = keys.iter().filter(|(account, _)| Some(*account) == owner);
+        let others = keys.iter().filter(|(account, _)| Some(*account) != owner);
         own.chain(others)
             .filter(|(_, key)| key.public_key().names_at(sender, now))
             .find_map(|(_, key)| sign_pgp(key, entity, now).ok())

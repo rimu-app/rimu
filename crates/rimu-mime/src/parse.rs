@@ -137,13 +137,18 @@ fn id_list(value: Option<TextList<'_>>) -> Vec<String> {
 /// Convert a parsed address header into owned [`Address`]es.
 ///
 /// Input: the header's address value, if present. Groups are flattened and
-/// e-mail addresses are lower-cased. Returns the addresses in header order.
+/// e-mail addresses are tidied as Rimu keeps them
+/// ([`rimu_model::mailbox_as_kept`]): the domain and an ASCII local part
+/// lower-cased, a local part with a character outside ASCII as written,
+/// since `Rémi@` and `rémi@` are two mailboxes and a reply must go to,
+/// and be sent from, the one that was written. Returns the addresses in
+/// header order.
 fn addresses(list: Option<AddressList<'_>>) -> Vec<Address> {
     let Some(list) = list else { return Vec::new() };
     list.mailboxes()
         .map(|m| Address {
             name: m.name().map(|s| s.trim().to_string()).filter(|s| !s.is_empty()),
-            email: m.address().map(|s| s.trim().to_lowercase()).filter(|s| !s.is_empty()),
+            email: m.address().map(rimu_model::mailbox_as_kept).filter(|s| !s.is_empty()),
         })
         .filter(|a| a.name.is_some() || a.email.is_some())
         .collect()

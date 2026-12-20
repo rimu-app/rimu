@@ -27,6 +27,27 @@ fn key(email: &str) -> String {
     rimu_model::mailbox_as_kept(email)
 }
 
+/// Whether two addresses are one mailbox ([`rimu_model::mailbox_key`]):
+/// `bücher.example` and `xn--bcher-kva.example` are one domain, `Rémi@`
+/// and `rémi@` two mailboxes.
+///
+/// Inputs: the two addresses, in any spelling. Returns whether they are
+/// the same mailbox.
+fn same_mailbox(one: &str, other: &str) -> bool {
+    rimu_model::mailbox_key(one) == rimu_model::mailbox_key(other)
+}
+
+/// The alias of an account that is a given mailbox, as it is stored.
+///
+/// Inputs: the transaction, the account and an address in any spelling
+/// of the mailbox. Returns the stored spelling, or `None` when the
+/// account has no such alias.
+fn stored_alias(tx: &rusqlite::Transaction<'_>, account: AccountId, email: &str) -> Result<Option<String>> {
+    let mut stmt = tx.prepare_cached("SELECT email FROM account_address WHERE account_id = ?1 ORDER BY email")?;
+    let aliases = stmt.query_map([account.0], |row| row.get::<_, String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(aliases.into_iter().find(|alias| same_mailbox(alias, email)))
+}
+
 impl Store {
     /// The addresses an account can send from: its own address first, then
     /// its aliases by address. Exactly one is the default.
@@ -64,11 +85,12 @@ impl Store {
     /// The address to send from: the wanted one if the account has it,
     /// otherwise the account's default.
     ///
-    /// Inputs: the account and the address a draft asks for, if any.
+    /// Inputs: the account and the address a draft asks for, if any, in
+    /// any spelling of the mailbox (the domain in its own letters or as
+    /// A-labels). Returns the address as the account has it stored.
     pub fn sender_for(&self, account: AccountId, wanted: Option<&str>) -> Result<SenderAddress> {
         let all = self.sender_addresses(account)?;
-        let wanted = wanted.map(key);
-        let chosen = wanted.and_then(|wanted| all.iter().find(|address| key(&address.email) == wanted).cloned());
+        let chosen = wanted.and_then(|wanted| all.iter().find(|address| same_mailbox(&address.email, wanted)).cloned());
         match chosen {
             Some(address) => Ok(address),
             None => all.into_iter().find(|address| address.is_default).ok_or(StoreError::NotFound("account")),
@@ -78,8 +100,11 @@ impl Store {
     /// Add an alias to an account, or change the display name of an existing alias.
     ///
     /// Inputs: the account, the address and the name shown to recipients.
-    /// Returns false (and changes nothing) when the address is the account's
-    /// own; [`StoreError::NotFound`] if the account does not exist.
+    /// An address that is the mailbox of an alias the account has (the
+    /// same domain spelled the other way) is that alias: its name
+    /// changes and its stored spelling stays. Returns false (and changes
+    /// nothing) when the address is the account's own;
+    /// [`StoreError::NotFound`] if the account does not exist.
     pub fn add_sender_address(&self, account: AccountId, email: &str, display_name: &str) -> Result<bool> {
         self.write(|tx| {
             let main: Option<String> =
@@ -87,13 +112,14 @@ impl Store {
             let Some(main) = main else {
                 return Err(StoreError::NotFound("account"));
             };
-            if key(&main) == key(email) || key(email).is_empty() {
+            if same_mailbox(&main, email) || key(email).is_empty() {
                 return Ok(false);
             }
+            let email = stored_alias(tx, account, email)?.unwrap_or_else(|| key(email));
             tx.execute(
                 "INSERT INTO account_address (account_id, email, display_name) VALUES (?1, ?2, ?3)
                  ON CONFLICT (account_id, email) DO UPDATE SET display_name = excluded.display_name",
-                params![account.0, key(email), display_name.trim()],
+                params![account.0, email, display_name.trim()],
             )?;
             Ok(true)
         })
@@ -102,28 +128,28 @@ impl Store {
     /// Remove an alias; if it was the default, the account's own address
     /// becomes the default again.
     ///
-    /// Inputs: the account and the address. Returns whether an alias was
-    /// removed (the account's own address never is).
+    /// Inputs: the account and the address, in any spelling of the
+    /// mailbox. Returns whether an alias was removed (the account's own
+    /// address never is).
     pub fn remove_sender_address(&self, account: AccountId, email: &str) -> Result<bool> {
         self.write(|tx| {
-            let removed = tx.execute(
-                "DELETE FROM account_address WHERE account_id = ?1 AND email = ?2",
-                params![account.0, key(email)],
-            )? > 0;
-            if removed {
-                tx.execute(
-                    "UPDATE account SET default_from = NULL WHERE id = ?1 AND default_from = ?2",
-                    params![account.0, key(email)],
-                )?;
-            }
-            Ok(removed)
+            let Some(email) = stored_alias(tx, account, email)? else {
+                return Ok(false);
+            };
+            tx.execute("DELETE FROM account_address WHERE account_id = ?1 AND email = ?2", params![account.0, email])?;
+            tx.execute(
+                "UPDATE account SET default_from = NULL WHERE id = ?1 AND default_from = ?2",
+                params![account.0, email],
+            )?;
+            Ok(true)
         })
     }
 
     /// Choose the address new mail is sent from.
     ///
-    /// Inputs: the account and one of its sender addresses. Returns
-    /// [`StoreError::NotFound`] when the account does not have that address.
+    /// Inputs: the account and one of its sender addresses, in any
+    /// spelling of the mailbox. Returns [`StoreError::NotFound`] when the
+    /// account does not have that address.
     pub fn set_default_sender(&self, account: AccountId, email: &str) -> Result<()> {
         self.write(|tx| {
             let main: Option<String> =
@@ -131,19 +157,14 @@ impl Store {
             let Some(main) = main else {
                 return Err(StoreError::NotFound("account"));
             };
-            if key(&main) == key(email) {
+            if same_mailbox(&main, email) {
                 tx.execute("UPDATE account SET default_from = NULL WHERE id = ?1", [account.0])?;
                 return Ok(());
             }
-            let known: bool = tx.query_row(
-                "SELECT EXISTS (SELECT 1 FROM account_address WHERE account_id = ?1 AND email = ?2)",
-                params![account.0, key(email)],
-                |row| row.get(0),
-            )?;
-            if !known {
+            let Some(email) = stored_alias(tx, account, email)? else {
                 return Err(StoreError::NotFound("sender address"));
-            }
-            tx.execute("UPDATE account SET default_from = ?2 WHERE id = ?1", params![account.0, key(email)])?;
+            };
+            tx.execute("UPDATE account SET default_from = ?2 WHERE id = ?1", params![account.0, email])?;
             Ok(())
         })
     }
