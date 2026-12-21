@@ -94,20 +94,31 @@ pub(crate) fn with_signature_after(quoted: &QuotedOriginal, block: &str) -> Quot
 /// original again.
 ///
 /// Inputs: the quoted HTML and text of a sent message. Without
-/// [`SIGNATURE_MARKER`] both are returned as they are. With it, the HTML
-/// ends before the marker and the text before its last signature separator
-/// (a signature has no such separator inside it, since it is written after
-/// one). Returns the original's HTML and text.
-fn without_signature_after(quoted_html: &str, quoted_text: &str) -> (String, String) {
-    let Some((html, _)) = quoted_html.split_once(SIGNATURE_MARKER) else {
-        return (quoted_html.to_string(), quoted_text.to_string());
+/// [`SIGNATURE_MARKER`] both are returned as they are, with no
+/// signature. With it, the HTML ends before the marker. The text ends
+/// where the signature was added: the original and the signature may
+/// each hold a signature separator of their own, so of every separator
+/// in the text the one is taken whose text after it, as a signature
+/// block, renders to exactly the HTML after the marker; when none does
+/// (a message from another build), the last. Returns the original's HTML
+/// and text, and the signature block as it was written (`-- ` line
+/// first), if there was one.
+fn without_signature_after(quoted_html: &str, quoted_text: &str) -> (String, String, Option<String>) {
+    let Some((html, signature_html)) = quoted_html.split_once(SIGNATURE_MARKER) else {
+        return (quoted_html.to_string(), quoted_text.to_string(), None);
     };
     let html = html.strip_suffix('\n').unwrap_or(html);
-    let text = match quoted_text.rfind(TEXT_SIGNATURE_SEPARATOR) {
-        Some(at) => format!("{}\n", &quoted_text[..at]),
-        None => quoted_text.to_string(),
+    let block_at = |at: usize| {
+        let signature = &quoted_text[at + TEXT_SIGNATURE_SEPARATOR.len()..];
+        format!("-- \n{}", signature.strip_suffix('\n').unwrap_or(signature))
     };
-    (html.to_string(), text)
+    let cuts: Vec<usize> = quoted_text.match_indices(TEXT_SIGNATURE_SEPARATOR).map(|(at, _)| at).collect();
+    let exact = cuts.iter().find(|&&at| markdown_to_email(&block_at(at)).html.trim() == signature_html.trim());
+    match exact.or(cuts.last()) {
+        Some(&at) => (html.to_string(), format!("{}\n", &quoted_text[..at]), Some(block_at(at))),
+        // The marker without the text: the signature as the HTML shows it is not Markdown to keep.
+        None => (html.to_string(), quoted_text.to_string(), None),
+    }
 }
 
 /// The first line of a forwarded original, in both parts.
@@ -461,18 +472,6 @@ pub(crate) fn split_html(html: &str) -> (&str, Option<&str>) {
     }
 }
 
-/// Whether a message this app sent has the account's signature after its
-/// quoted original.
-///
-/// Input: the HTML part with `\n` line endings (`None` for a text-only
-/// message). Returns `None` for a message without a quoted original,
-/// else whether [`with_signature_after`] put a signature there
-/// ([`SIGNATURE_MARKER`] follows the original).
-pub(crate) fn signed_after_original(html: Option<&str>) -> Option<bool> {
-    let (_, quoted) = html.map(split_html)?;
-    Some(quoted?.contains(SIGNATURE_MARKER))
-}
-
 /// Split a message this app sent back into the Markdown the user wrote and
 /// the quoted original.
 ///
@@ -487,9 +486,23 @@ pub(crate) fn signed_after_original(html: Option<&str>) -> Option<bool> {
 /// and the quoted text is empty. A signature the account put after the
 /// original is left out: it is added again when the message is sent again.
 /// Returns the Markdown and the quoted original, if any.
+#[cfg(test)]
 pub(crate) fn split_sent(html: Option<&str>, text: &str) -> (String, Option<QuotedOriginal>) {
+    let (markdown, quoted, _) = split_sent_with_signature(html, text);
+    (markdown, quoted)
+}
+
+/// As [`split_sent`], with the signature that was left out.
+///
+/// Inputs: as [`split_sent`]. Returns the Markdown, the quoted original,
+/// if any, and the signature block the core had put after the original
+/// (`-- ` line first, as written), if any.
+pub(crate) fn split_sent_with_signature(
+    html: Option<&str>,
+    text: &str,
+) -> (String, Option<QuotedOriginal>, Option<String>) {
     let Some((note_html, Some(quoted_html))) = html.map(split_html) else {
-        return (text.to_string(), None);
+        return (text.to_string(), None, None);
     };
     let first_line =
         header_block_lines(split_header(quoted_html).0).into_iter().next().unwrap_or_else(|| FORWARD_LINE.to_string());
@@ -500,8 +513,8 @@ pub(crate) fn split_sent(html: Option<&str>, text: &str) -> (String, Option<Quot
         Some(&at) => (&text[..at], &text[at + TEXT_SEPARATOR.len()..]),
         None => (text, ""),
     };
-    let (html, text) = without_signature_after(quoted_html, quoted_text);
-    (markdown.to_string(), Some(QuotedOriginal { html, text }))
+    let (html, text, signature) = without_signature_after(quoted_html, quoted_text);
+    (markdown.to_string(), Some(QuotedOriginal { html, text }), signature)
 }
 
 impl Core {

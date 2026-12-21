@@ -2478,7 +2478,14 @@ RFC 3156) or S/MIME (RFC 8551). Encrypting what is sent is a later slice.
   its original says the box was ticked, none there for an account
   that signs at the very end says it was not
   (`footer_choice_of_sent`), so Undo of Cancel sends the footer the
-  user chose and not the account's switch. Any change
+  user chose and not the account's switch. The signature is cut off
+  where it was added: of every `-- ` line in the plain-text part, the
+  one whose text after it renders to the HTML after the signature
+  marker (`without_signature_after`), since the original and the
+  signature may each have such a line. The block cut off is kept on
+  the draft (`draft.cancelled_footer`, empty for none), and Undo of
+  Cancel puts that text back, whatever the account's signature is by
+  then (`Footer::AsBefore`). Any change
   clears that and the draft is sent as the account says then. The Bcc recipients of a queued message are the envelope
   recipients whose mailbox neither To nor Cc has (`hidden_recipients`),
   in the Outbox view and when the message becomes a draft again. The app hands every stored PGP key over in one call, with the

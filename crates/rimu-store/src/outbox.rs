@@ -268,7 +268,10 @@ impl Store {
     /// message it answers (if any; linked when that message is stored),
     /// how the stored message is signed as its bytes show (`None` when it
     /// is not; kept on the draft with what it was queued to be signed
-    /// with, see [`Store::draft_cancelled_sign`]) and
+    /// with, see [`Store::draft_cancelled_sign`]), the signature the core
+    /// had put after the message's quoted original (the block as written,
+    /// empty for none, `None` when the message does not say; kept on the
+    /// draft, see [`Store::draft_cancelled_footer`]) and
     /// the current time in Unix seconds. Returns the new draft's id, or
     /// `None` when the message is no longer queued or failed (being sent,
     /// sent or gone), in which case nothing is changed and no draft is left.
@@ -280,6 +283,7 @@ impl Store {
         content: &DraftContent,
         answers: Option<&str>,
         signed: Option<crate::OutgoingSigning>,
+        footer: Option<&str>,
         now: i64,
     ) -> Result<Option<DraftId>> {
         let mut hashes = Vec::with_capacity(content.attachments.len());
@@ -302,6 +306,7 @@ impl Store {
             // Before the row goes: Undo of Cancel queues the message as
             // it was to be signed, whatever the account says by then.
             crate::outgoing_signing::remember_cancelled_sign(tx, id, draft, signed)?;
+            crate::outgoing_signing::remember_cancelled_footer(tx, draft, footer)?;
             let Some(raw) = take_waiting(tx, id)? else {
                 return Ok(None);
             };

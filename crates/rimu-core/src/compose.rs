@@ -64,6 +64,17 @@ enum Signing {
     AsBefore(Option<rimu_store::OutgoingSigning>),
 }
 
+/// Which signature follows the quoted original of a message being built.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Footer {
+    /// The account's, as it is now, when the draft's choice and the
+    /// account's settings ask for one.
+    AsTheAccountSays,
+    /// What the message had when it was queued before it was cancelled:
+    /// the block as written, or `None` for no signature there.
+    AsBefore(Option<String>),
+}
+
 /// When a queued message may be sent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum SendTime {
@@ -188,16 +199,27 @@ impl Core {
     /// is queued to be signed as it was before it was cancelled, whatever
     /// the account's setting and the user's keys say by now: one that was
     /// to be signed still is (and stops in the Outbox with the reason if
-    /// it cannot be), one that was not still is not. A draft that was
+    /// it cannot be), one that was not still is not; and the signature
+    /// after its quoted original is the text it had then, or none, not
+    /// the account's signature by now. A draft that was
     /// changed since, or never came out of the Outbox, is queued as
     /// [`Core::send_replacing`] does. Returns the outbox id, or
     /// [`CoreError::NoRecipients`].
     pub fn send_cancelled_again(&self, draft: &Draft, saved: DraftId, undo_window: Duration) -> Result<OutboxId> {
-        let signing = match self.store().draft_cancelled_sign(saved)? {
-            Some(requirement) => Signing::AsBefore(requirement),
-            None => Signing::AsTheAccountSays,
+        let (signing, footer) = match self.store().draft_cancelled_sign(saved)? {
+            Some(requirement) => {
+                // The same message again: the signature after its original
+                // is the one it was queued with, not the account's by now.
+                let footer = match self.store().draft_cancelled_footer(saved)? {
+                    Some(block) => Footer::AsBefore(Some(block).filter(|block| !block.is_empty())),
+                    // Cancelled before the signature was kept.
+                    None => Footer::AsTheAccountSays,
+                };
+                (Signing::AsBefore(requirement), footer)
+            }
+            None => (Signing::AsTheAccountSays, Footer::AsTheAccountSays),
         };
-        self.queue_message(draft, Some(saved), SendTime::AfterUndo(undo_window), unix_now(), None, signing)
+        self.queue_message_with(draft, Some(saved), SendTime::AfterUndo(undo_window), unix_now(), None, signing, &footer)
     }
 
     /// Build a draft's message and queue it.
@@ -218,6 +240,25 @@ impl Core {
         calendar: Option<OutgoingCalendar>,
         signing: Signing,
     ) -> Result<OutboxId> {
+        self.queue_message_with(draft, saved, when, now, calendar, signing, &Footer::AsTheAccountSays)
+    }
+
+    /// As [`Core::queue_message`], saying which signature follows the
+    /// quoted original.
+    ///
+    /// Inputs: as [`Core::queue_message`], and the signature to put after
+    /// the draft's quoted original. Returns as [`Core::queue_message`].
+    #[allow(clippy::too_many_arguments)]
+    fn queue_message_with(
+        &self,
+        draft: &Draft,
+        saved: Option<DraftId>,
+        when: SendTime,
+        now: i64,
+        calendar: Option<OutgoingCalendar>,
+        signing: Signing,
+        footer: &Footer,
+    ) -> Result<OutboxId> {
         let sender = self.store().sender_for(draft.account, draft.from.as_deref())?;
         let clock = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
         let message_id = new_message_id(&sender.email, clock.as_nanos());
@@ -225,7 +266,8 @@ impl Core {
             SendTime::AfterUndo(_) => now,
             SendTime::At(at) => at.max(now),
         };
-        let message = OutgoingMessage { calendar, ..self.outgoing_message_from(draft, &sender, message_id, date)? };
+        let message =
+            OutgoingMessage { calendar, ..self.outgoing_message_from(draft, &sender, message_id, date, footer)? };
         let recipients = envelope_recipients(&message);
         if recipients.is_empty() {
             return Err(CoreError::NoRecipients);
@@ -274,7 +316,7 @@ impl Core {
     /// the message, with `date` (Unix seconds) as its date.
     fn outgoing_message(&self, draft: &Draft, message_id: String, date: i64) -> Result<OutgoingMessage> {
         let sender = self.store().sender_for(draft.account, draft.from.as_deref())?;
-        self.outgoing_message_from(draft, &sender, message_id, date)
+        self.outgoing_message_from(draft, &sender, message_id, date, &Footer::AsTheAccountSays)
     }
 
     /// As [`Core::outgoing_message`], from a sending address that is
@@ -285,13 +327,15 @@ impl Core {
     /// Unix seconds. Queueing resolves the sender once and passes it
     /// here, so a change of the account's default address or aliases
     /// meanwhile cannot put one address in `From` and another in the
-    /// envelope and the signing decision. Returns the message.
+    /// envelope and the signing decision. `footer` says which signature
+    /// follows a quoted original. Returns the message.
     fn outgoing_message_from(
         &self,
         draft: &Draft,
         sender: &rimu_store::SenderAddress,
         message_id: String,
         date: i64,
+        footer: &Footer,
     ) -> Result<OutgoingMessage> {
         let (in_reply_to, references) = match draft.in_reply_to {
             Some(doc_id) => match self.readable_message(doc_id) {
@@ -311,7 +355,11 @@ impl Core {
         let body = markdown_to_email(&draft.markdown);
         let (text, html) = match &draft.quoted {
             Some(quoted) => {
-                let quoted = match self.signature_after_quoted(draft)? {
+                let block = match footer {
+                    Footer::AsTheAccountSays => self.signature_after_quoted(draft)?,
+                    Footer::AsBefore(block) => block.clone(),
+                };
+                let quoted = match block {
                     Some(block) => with_signature_after(quoted, &block),
                     None => quoted.clone(),
                 };

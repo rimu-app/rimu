@@ -567,14 +567,16 @@ pub(crate) fn write_draft(
             )?;
             // A save that changes nothing (a window opened and closed)
             // leaves the draft what came out of the Outbox: how it was
-            // to be signed stays with it. Any change makes it a draft
+            // to be signed, and the signature it had after its original,
+            // stay with it. Any change makes it a draft
             // like another, sent as the account says then.
             let unchanged = same_as_stored(tx, id, content, hashes)?;
             let changed = tx.execute(
                 "UPDATE draft SET account_id = ?1, to_list = ?2, cc_list = ?3, bcc_list = ?4, subject = ?5,
                                       markdown = ?6, in_reply_to = ?7, updated_at = ?8, dirty = 1,
                                       revision = revision + 1,
-                                      cancelled_sign = CASE WHEN ?10 THEN cancelled_sign ELSE NULL END
+                                      cancelled_sign = CASE WHEN ?10 THEN cancelled_sign ELSE NULL END,
+                                      cancelled_footer = CASE WHEN ?10 THEN cancelled_footer ELSE NULL END
                  WHERE id = ?9",
                 params![
                     content.account.0,

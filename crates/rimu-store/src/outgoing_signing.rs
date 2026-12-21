@@ -79,6 +79,19 @@ pub(crate) fn remember_cancelled_sign(
     Ok(())
 }
 
+/// Note on a draft the signature the core had put after the quoted
+/// original of the outbox message it is made from, in the transaction
+/// that takes the message out of the outbox.
+///
+/// Inputs: the transaction, the new draft and the signature: the block
+/// as written (`-- ` line first), an empty text for a message with an
+/// original and no signature after it, or `None` when the message does
+/// not say (no original), which leaves the draft to follow the account.
+pub(crate) fn remember_cancelled_footer(tx: &Transaction<'_>, draft: DraftId, footer: Option<&str>) -> Result<()> {
+    tx.execute("UPDATE draft SET cancelled_footer = ?2 WHERE id = ?1", params![draft.0, footer])?;
+    Ok(())
+}
+
 /// Parse a stored, optional name.
 ///
 /// Input: the column's value. Returns `None` for NULL, else as
@@ -154,6 +167,23 @@ impl Store {
             Some(UNSIGNED) => Ok(Some(None)),
             Some(name) => Ok(Some(Some(OutgoingSigning::parse(name)?))),
         }
+    }
+
+    /// The signature the core had put after the quoted original of a
+    /// draft's message when it was taken back out of the Outbox.
+    ///
+    /// Input: the draft. Returns `None` for a draft that is not such a
+    /// message any more (never was, or was changed since, or is gone),
+    /// for one whose message did not say, and for one cancelled before
+    /// this was kept; else the block as written, empty for a message
+    /// that had none.
+    pub fn draft_cancelled_footer(&self, draft: DraftId) -> Result<Option<String>> {
+        self.read(|conn| {
+            Ok(conn
+                .query_row("SELECT cancelled_footer FROM draft WHERE id = ?1", [draft.0], |row| row.get(0))
+                .optional()?
+                .flatten())
+        })
     }
 
     /// Replace the raw bytes of a message claimed with

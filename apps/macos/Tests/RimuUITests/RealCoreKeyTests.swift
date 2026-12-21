@@ -468,9 +468,14 @@ final class RealCoreKeyTests: XCTestCase {
     /// footer the user added or without the one the user took out, and
     /// is still to be signed. So it is after the draft was opened and
     /// closed without an edit. Changing the box after Cancel is an edit
-    /// and changes the footer. (The plain-text part, and a reply, which
-    /// needs a stored message to answer, are compared in the core's
-    /// `a_footer_choice_made_before_queueing_survives_cancel_and_undo`.)
+    /// and changes the footer. The account's footer text is changed
+    /// after the message was queued: the message queued again without
+    /// an edit has the footer it was queued with, and one whose box was
+    /// ticked after Cancel gets the account's footer of now. (The
+    /// plain-text part, and a reply, which needs a stored message to
+    /// answer, are compared in the core's
+    /// `a_footer_choice_made_before_queueing_survives_cancel_and_undo`
+    /// and `the_footer_a_message_was_queued_with_comes_back_whole_and_as_it_was`.)
     func testUndoOfCancelKeepsAFooterChoiceMadeBeforeQueueing() async throws {
         /// What is done with the draft between Cancel and Undo.
         enum Between: CaseIterable {
@@ -482,11 +487,10 @@ final class RealCoreKeyTests: XCTestCase {
             case boxChanged
         }
         let footer: String = "Reader of Rimu, +31 20 555 0100"
+        let newFooter: String = "Other contact"
         let service: RimuMailService = try RimuMailService.open(dataDirectory: directory, semantic: false)
         let accountID: Int64 = try addAccount(service, "me@example.test")
         let model: AppModel = await makeModel(service)
-        let named: Bool = await model.updateAccount(accountID, displayName: "Me", signature: footer)
-        XCTAssertTrue(named)
         await model.generatePgpKey(for: accountID)
         await model.setSignOutgoing(for: accountID, .pgp)
 
@@ -503,6 +507,8 @@ final class RealCoreKeyTests: XCTestCase {
                 SignatureChoices(onNew: false, onReplies: false, onForwards: switchOn, position: .atEnd), for: accountID)
             for between in Between.allCases {
                 let name: String = "switch \(switchOn), box \(box), \(between)"
+                let named: Bool = await model.updateAccount(accountID, displayName: "Me", signature: footer)
+                XCTAssertTrue(named)
                 var forward: ComposeDraft = ComposeDraft(
                     accountID: accountID, to: "anna@studio.example", subject: "Fwd: Invoice", markdown: "See below.")
                 forward.quoted = QuotedOriginal(
@@ -515,6 +521,9 @@ final class RealCoreKeyTests: XCTestCase {
                 XCTAssertEqual(try queuedSigning(), ["pgp"], name)
                 await model.outbox.refresh()
 
+                // The account's footer changes, then Cancel.
+                let changed: Bool = await model.updateAccount(accountID, displayName: "Me", signature: newFooter)
+                XCTAssertTrue(changed)
                 await model.cancelOutgoing(outboxID)
                 guard case .outgoingCancelled(let draftID, _) = model.undo.offer?.kind else {
                     return XCTFail("\(name): no undo offer")
@@ -539,9 +548,12 @@ final class RealCoreKeyTests: XCTestCase {
                 XCTAssertEqual(try queuedSigning(), ["pgp"], "\(name): still to be signed")
                 let again: [String?] = try queuedBody()
                 if between == .boxChanged {
-                    XCTAssertEqual(again.contains { $0?.contains(footer) ?? false }, !box, "\(name): the edit is sent")
+                    // An edit: the account's footer of now, or none.
+                    XCTAssertEqual(again.contains { $0?.contains(newFooter) ?? false }, !box, "\(name): the edit is sent")
+                    XCTAssertFalse(again.contains { $0?.contains(footer) ?? false }, "\(name): not the earlier footer")
                 } else {
                     XCTAssertEqual(again, original, "\(name): the body as it was queued")
+                    XCTAssertFalse(again.contains { $0?.contains(newFooter) ?? false }, "\(name): not the new footer")
                 }
 
                 // Clear the Outbox for the next case.

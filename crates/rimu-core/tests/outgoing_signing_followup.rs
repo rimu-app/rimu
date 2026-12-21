@@ -473,7 +473,10 @@ fn a_footer_choice_that_changes_a_cancelled_forward_is_an_edit() {
         let expected = if is_edit { Some(OutgoingSigning::Pgp) } else { None };
         assert_eq!(core.store().outgoing_signing(again).unwrap(), expected, "switch {on_forwards}, choice {choice}");
         let raw = String::from_utf8_lossy(&core.store().outgoing_raw(again).unwrap()).into_owned();
-        assert_eq!(raw.contains(FOOTER), choice, "the footer in what is queued: switch {on_forwards}, choice {choice}");
+        // An edit is sent with the footer chosen; the same message again
+        // has none after its original, as when it was queued.
+        let footer = is_edit && choice;
+        assert_eq!(raw.contains(FOOTER), footer, "the footer in what is queued: switch {on_forwards}, choice {choice}");
     }
 }
 
@@ -521,7 +524,7 @@ Subject: Breakdown\r\nDate: Mon, 16 Nov 2026 10:00:00 +0000\r\n\r\nPlease send i
         let expected = if is_edit { Some(OutgoingSigning::Pgp) } else { None };
         assert_eq!(core.store().outgoing_signing(again).unwrap(), expected, "choice {choice}");
         let raw = String::from_utf8_lossy(&core.store().outgoing_raw(again).unwrap()).into_owned();
-        assert_eq!(raw.contains(FOOTER), choice, "the footer in what is queued, choice {choice}");
+        assert_eq!(raw.contains(FOOTER), is_edit && choice, "the footer in what is queued, choice {choice}");
     }
 }
 
@@ -602,6 +605,118 @@ Subject: Breakdown\r\nDate: Mon, 16 Nov 2026 10:00:00 +0000\r\n\r\nPlease send i
             let again = core.send_cancelled_again(&again, saved, Duration::ZERO).unwrap();
             assert_eq!(both_parts(&core, again), original, "{what}: both parts as they were queued");
             assert_eq!(core.store().outgoing_signing(again).unwrap(), Some(OutgoingSigning::Pgp), "{what}");
+        }
+    }
+}
+
+#[test]
+fn the_footer_a_message_was_queued_with_comes_back_whole_and_as_it_was() {
+    use rimu_store::{Flags, Location, MailboxRole, SignatureOptions, SignaturePlacement};
+    // The original has a signature of its own under the conventional line.
+    const REQUEST: &[u8] = b"Message-ID: <ask@x>\r\nFrom: Anna <anna@studio.example>\r\nTo: me@example.com\r\n\
+Subject: Breakdown\r\nDate: Mon, 16 Nov 2026 10:00:00 +0000\r\n\r\nPlease send it.\r\n\r\n-- \r\nAnna, Studio\r\n";
+    const NEW_FOOTER: &str = "New contact";
+    /// How often a line is in a text.
+    fn count(text: &str, line: &str) -> usize {
+        text.matches(line).count()
+    }
+    let mut cases = Vec::new();
+    for is_reply in [false, true] {
+        // One line, and two lines with the conventional line between them.
+        for footer in [["Footer test", "Footer test"], ["Footer test", "Other contact"]] {
+            // The account's footer is changed after the message was queued.
+            for footer_changed in [false, true] {
+                // Undo right away, or after an unchanged save.
+                for saved_unchanged in [false, true] {
+                    cases.push((is_reply, footer, footer_changed, saved_unchanged));
+                }
+            }
+        }
+    }
+    for (is_reply, lines, footer_changed, saved_unchanged) in cases {
+        let what = format!("reply {is_reply}, footer {lines:?}, changed {footer_changed}, saved {saved_unchanged}");
+        let footer = if lines[0] == lines[1] { lines[0].to_string() } else { format!("{}\n\n-- \n{}", lines[0], lines[1]) };
+        let (_dir, core, account) = fixture();
+        core.set_smime_identities(Vec::new());
+        let key = generate_pgp_key("Reader", ME).unwrap();
+        assert!(core.set_pgp_secret_keys(&[(account, key.secret)], true));
+        core.set_sign_outgoing(account, Some(OutgoingSigning::Pgp)).unwrap();
+        core.store().set_signature(account, &footer).unwrap();
+        let options =
+            SignatureOptions { on_new: false, on_replies: false, on_forwards: false, placement: SignaturePlacement::AtEnd };
+        core.store().set_signature_options(account, &options).unwrap();
+        let inbox = core.store().upsert_mailbox(account, "INBOX", Some(MailboxRole::Inbox)).unwrap();
+        let location = Location { mailbox: inbox, uid: 1, flags: Flags::default(), modseq: None };
+        let doc = core.ingest(&location, REQUEST).unwrap().doc_id;
+        let started = if is_reply { core.reply_draft(doc, false).unwrap() } else { core.forward_draft(doc).unwrap() };
+        let message = Draft {
+            to: vec![Address { name: None, email: Some("anna@studio.example".into()) }],
+            markdown: "Here it is.".into(),
+            ..started
+        };
+        // The draft a cancelled message became, as the app queues it again.
+        let requeued = |saved| {
+            let content = core.store().draft(saved).unwrap();
+            Draft { in_reply_to: content.in_reply_to, attachments: Vec::new(), ..to_queue(&content) }
+        };
+
+        // The message without the footer, to compare with.
+        let unsigned = core.send(&Draft { adds_signature: Some(false), ..message.clone() }, Duration::from_secs(600)).unwrap();
+        let bare = both_parts(&core, unsigned);
+        assert!(bare.0.contains("Anna, Studio") && !bare.0.contains(lines[0]), "{what}: {}", bare.0);
+        let left = core.outgoing_to_draft(unsigned).unwrap().expect("moved to Drafts");
+        core.store().delete_draft(left).unwrap();
+
+        // Queued with the box ticked.
+        let queued = core.send(&Draft { adds_signature: Some(true), ..message.clone() }, Duration::from_secs(600)).unwrap();
+        let original = both_parts(&core, queued);
+        for line in lines {
+            let expected = if lines[0] == lines[1] { 1 } else { count(&footer, line) };
+            assert_eq!(count(&original.0, line), expected, "{what}: {line} in the text part as queued");
+            assert_eq!(count(&original.1, line), expected, "{what}: {line} in the HTML part as queued");
+        }
+        if footer_changed {
+            core.store().set_signature(account, NEW_FOOTER).unwrap();
+        }
+
+        // Cancel and Undo without an edit: both parts exactly as queued.
+        let saved = core.outgoing_to_draft(queued).unwrap().expect("moved to Drafts");
+        let content = core.store().draft(saved).unwrap();
+        assert_eq!(content.adds_signature, Some(true), "{what}: the box of the cancelled draft");
+        let quoted = content.quoted.clone().expect("the original");
+        assert!(!quoted.text.contains(lines[0]) && !quoted.html.contains(lines[0]), "{what}: {quoted:?}");
+        if saved_unchanged {
+            core.save_draft(Some(saved), &content, now()).unwrap();
+        }
+        let again = core.send_cancelled_again(&requeued(saved), saved, Duration::ZERO).unwrap();
+        assert_eq!(both_parts(&core, again), original, "{what}: both parts as they were queued");
+        assert_eq!(core.store().outgoing_signing(again).unwrap(), Some(OutgoingSigning::Pgp), "{what}");
+
+        // Cancel, clear the box, Undo: the whole footer is gone and the
+        // original, with its own signature, is as in a message never signed.
+        let saved = core.outgoing_to_draft(again).unwrap().expect("moved to Drafts");
+        let mut content = core.store().draft(saved).unwrap();
+        assert_eq!(content.adds_signature, Some(true), "{what}");
+        content.adds_signature = Some(false);
+        core.save_draft(Some(saved), &content, now()).unwrap();
+        assert_eq!(core.store().draft_cancelled_sign(saved).unwrap(), None, "{what}: an edit");
+        let cleared = core.send_cancelled_again(&requeued(saved), saved, Duration::ZERO).unwrap();
+        assert_eq!(both_parts(&core, cleared), bare, "{what}: nothing of the footer is left");
+
+        // The control: ticking it again is an edit, and an edited
+        // message gets the footer the account has now.
+        let saved = core.outgoing_to_draft(cleared).unwrap().expect("moved to Drafts");
+        let mut content = core.store().draft(saved).unwrap();
+        assert_eq!(content.adds_signature, Some(false), "{what}");
+        content.adds_signature = Some(true);
+        core.save_draft(Some(saved), &content, now()).unwrap();
+        let edited = core.send_cancelled_again(&requeued(saved), saved, Duration::ZERO).unwrap();
+        let parts = both_parts(&core, edited);
+        if footer_changed {
+            assert!(parts.0.contains(NEW_FOOTER) && parts.1.contains(NEW_FOOTER), "{what}: {}", parts.0);
+            assert!(!parts.0.contains(lines[0]) && !parts.1.contains(lines[0]), "{what}: {}", parts.0);
+        } else {
+            assert_eq!(parts, original, "{what}: the same footer again");
         }
     }
 }

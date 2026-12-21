@@ -10,7 +10,7 @@ use rimu_store::{AccountId, DraftAttachment, DraftContent, DraftId, OutboxId, Ou
 
 use crate::actions::unix_now;
 use crate::error::{CoreError, Result};
-use crate::quoted::{quoted_document, signature_block, signed_after_original, split_html, split_sent, QuotedDocument};
+use crate::quoted::{quoted_document, signature_block, split_html, split_sent_with_signature, QuotedDocument};
 use crate::Core;
 
 /// An outgoing message as the recipient will get it, for the Outbox reading pane.
@@ -114,21 +114,28 @@ impl Core {
     /// The choice to add the account's signature that a queued message
     /// was built with, for the draft it becomes again.
     ///
-    /// Inputs: the account, the message's HTML part with `\n` line endings
-    /// (`None` for a text-only message) and the Markdown cut from it. The
-    /// choice shows in the message only where the core adds the signature
-    /// itself, after a quoted original: a signature there says the message
-    /// was to have one, whatever the account's switch says. None there,
-    /// for an account that places a signature at the very end, says it
-    /// was not to have one, unless the text carries the signature
-    /// already (then none is added after the original either way).
-    /// Returns the choice; `None` where the message does not say, and the
-    /// draft follows the account as a new one does.
-    fn footer_choice_of_sent(&self, account: AccountId, html: Option<&str>, markdown: &str) -> Result<Option<bool>> {
-        let Some(signed) = signed_after_original(html) else {
+    /// Inputs: the account, whether the message has a quoted original,
+    /// the signature the core had put after it, if any, and the Markdown
+    /// cut from the message. The choice shows in the message only where
+    /// the core adds the signature itself, after a quoted original: a
+    /// signature there says the message was to have one, whatever the
+    /// account's switch says. None there, for an account that places a
+    /// signature at the very end, says it was not to have one, unless
+    /// the text carries the signature already (then none is added after
+    /// the original either way). Returns the choice; `None` where the
+    /// message does not say, and the draft follows the account as a new
+    /// one does.
+    fn footer_choice_of_sent(
+        &self,
+        account: AccountId,
+        has_original: bool,
+        signature: Option<&str>,
+        markdown: &str,
+    ) -> Result<Option<bool>> {
+        if !has_original {
             return Ok(None);
-        };
-        if signed {
+        }
+        if signature.is_some() {
             return Ok(Some(true));
         }
         let account = self.store().account(account)?;
@@ -151,7 +158,9 @@ impl Core {
     /// recipients (Bcc from the envelope), subject, the Markdown it was
     /// written in (kept as the plain-text part), the quoted original of a
     /// forward or reply (cut from both parts again), the choice to add the
-    /// account's signature it was built with (`footer_choice_of_sent`), its
+    /// account's signature it was built with (`footer_choice_of_sent`) and
+    /// the signature it then had after its original (kept for Undo of
+    /// Cancel, see [`Core::send_cancelled_again`]), its
     /// attachments and inline images, and the message it answered when
     /// that one is stored. The
     /// message leaves the outbox and the draft is saved in one store
@@ -203,8 +212,14 @@ impl Core {
             Some(DisplayBody::Html(html)) => Some(html.replace("\r\n", "\n")),
             Some(DisplayBody::Text(_)) | None => None,
         };
-        let (markdown, quoted) = split_sent(html.as_deref(), &parsed.body_text.replace("\r\n", "\n"));
-        let adds_signature = self.footer_choice_of_sent(item.account, html.as_deref(), &markdown)?;
+        let (markdown, quoted, signature) =
+            split_sent_with_signature(html.as_deref(), &parsed.body_text.replace("\r\n", "\n"));
+        let adds_signature =
+            self.footer_choice_of_sent(item.account, quoted.is_some(), signature.as_deref(), &markdown)?;
+        // What Undo of Cancel puts after the original again: the
+        // signature as it was written, none, or (without an original)
+        // nothing to say.
+        let footer = quoted.as_ref().map(|_| signature.unwrap_or_default());
         let content = DraftContent {
             account: item.account,
             from: Some(item.mail_from.clone()),
@@ -233,7 +248,7 @@ impl Core {
             // Rimu signs detached only; anything else is not its signature.
             Some(rimu_mime::SignedMessage::Opaque { .. }) | None => None,
         };
-        if let Some(draft) = self.store().take_outgoing_as_draft(id, &content, answers, signed, unix_now())? {
+        if let Some(draft) = self.store().take_outgoing_as_draft(id, &content, answers, signed, footer.as_deref(), unix_now())? {
             return Ok(Some(draft));
         }
         // A send pass claimed it (or it went) while the draft was being built.
