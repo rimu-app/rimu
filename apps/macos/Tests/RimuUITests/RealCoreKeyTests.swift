@@ -460,4 +460,96 @@ final class RealCoreKeyTests: XCTestCase {
             }
         }
     }
+
+    /// A forward whose "Add signature" box the user set against the
+    /// account's switch before sending keeps that through Cancel and
+    /// Undo: the draft that comes out of the Outbox has the box as it
+    /// was, and the message queued again has the same body, with the
+    /// footer the user added or without the one the user took out, and
+    /// is still to be signed. So it is after the draft was opened and
+    /// closed without an edit. Changing the box after Cancel is an edit
+    /// and changes the footer. (The plain-text part, and a reply, which
+    /// needs a stored message to answer, are compared in the core's
+    /// `a_footer_choice_made_before_queueing_survives_cancel_and_undo`.)
+    func testUndoOfCancelKeepsAFooterChoiceMadeBeforeQueueing() async throws {
+        /// What is done with the draft between Cancel and Undo.
+        enum Between: CaseIterable {
+            /// Nothing.
+            case nothing
+            /// Opened and closed without an edit.
+            case openedAndClosed
+            /// Opened, the box set the other way, closed.
+            case boxChanged
+        }
+        let footer: String = "Reader of Rimu, +31 20 555 0100"
+        let service: RimuMailService = try RimuMailService.open(dataDirectory: directory, semantic: false)
+        let accountID: Int64 = try addAccount(service, "me@example.test")
+        let model: AppModel = await makeModel(service)
+        let named: Bool = await model.updateAccount(accountID, displayName: "Me", signature: footer)
+        XCTAssertTrue(named)
+        await model.generatePgpKey(for: accountID)
+        await model.setSignOutgoing(for: accountID, .pgp)
+
+        /// The body of the one queued message, as the Outbox shows it.
+        func queuedBody() throws -> [String?] {
+            let id: Int64 = try XCTUnwrap(try service.outbox(accountId: accountID).first?.id)
+            let message: OutgoingMessage = try XCTUnwrap(try service.outgoingMessage(outboxId: id))
+            return [message.document, message.quotedDocument]
+        }
+
+        // (the account's switch for forwards, the box before queueing)
+        for (switchOn, box) in [(true, false), (false, true)] {
+            await model.setSignatureChoices(
+                SignatureChoices(onNew: false, onReplies: false, onForwards: switchOn, position: .atEnd), for: accountID)
+            for between in Between.allCases {
+                let name: String = "switch \(switchOn), box \(box), \(between)"
+                var forward: ComposeDraft = ComposeDraft(
+                    accountID: accountID, to: "anna@studio.example", subject: "Fwd: Invoice", markdown: "See below.")
+                forward.quoted = QuotedOriginal(
+                    html: "<p>---------- Forwarded message ----------</p><p>The original</p>",
+                    text: "---------- Forwarded message ----------\nThe original\n")
+                forward.addsSignature = box
+                let outboxID: Int64 = try service.send(draft: forward.info(), savedDraftId: nil, undoSeconds: 600)
+                let original: [String?] = try queuedBody()
+                XCTAssertEqual(original.contains { $0?.contains(footer) ?? false }, box, "\(name): as queued")
+                XCTAssertEqual(try queuedSigning(), ["pgp"], name)
+                await model.outbox.refresh()
+
+                await model.cancelOutgoing(outboxID)
+                guard case .outgoingCancelled(let draftID, _) = model.undo.offer?.kind else {
+                    return XCTFail("\(name): no undo offer")
+                }
+                XCTAssertEqual(try service.loadDraft(draftId: draftID).addsSignature, box, "\(name): the cancelled draft")
+                switch between {
+                case .nothing:
+                    break
+                case .openedAndClosed, .boxChanged:
+                    await model.openSavedDraft(draftID)
+                    let window: ComposeModel = try XCTUnwrap(model.compose.models.values.first { $0.savedDraftID == draftID })
+                    XCTAssertEqual(window.addsSignature, box, "\(name): the box of the reopened draft")
+                    XCTAssertTrue(window.isUntouched, name)
+                    if between == .boxChanged {
+                        window.setAddsSignature(!box)
+                    }
+                    await window.windowDidClose()
+                    model.compose.remove(window.id)
+                }
+
+                await model.perform(.undo)
+                XCTAssertEqual(try queuedSigning(), ["pgp"], "\(name): still to be signed")
+                let again: [String?] = try queuedBody()
+                if between == .boxChanged {
+                    XCTAssertEqual(again.contains { $0?.contains(footer) ?? false }, !box, "\(name): the edit is sent")
+                } else {
+                    XCTAssertEqual(again, original, "\(name): the body as it was queued")
+                }
+
+                // Clear the Outbox for the next case.
+                let left: Int64 = try XCTUnwrap(try service.outbox(accountId: accountID).first?.id)
+                if let draft = try service.outgoingToDraft(outboxId: left) {
+                    _ = try service.deleteDraft(draftId: draft)
+                }
+            }
+        }
+    }
 }

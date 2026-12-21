@@ -2464,7 +2464,8 @@ RFC 3156) or S/MIME (RFC 8551). Encrypting what is sent is a later slice.
   already holds is not made (`ComposeModel.savedContent`); what a
   save does besides writing still happens then: a save error from
   other text is cleared and a forward's link whose storing failed is
-  stored. The store
+  stored, and the app's list of drafts is read again when that link
+  changed. The store
   agrees: a save that changes nothing of a draft that came out of the
   Outbox keeps how the message was to be signed (`same_as_stored` in
   `write_draft`), so Undo of Cancel queues it as before. The first
@@ -2472,7 +2473,12 @@ RFC 3156) or S/MIME (RFC 8551). Encrypting what is sent is a later slice.
   message the footer it would have had without a choice, which is
   what a window chooses when it opens; ticking the box to the other
   side on a forward whose footer the core adds after the original is
-  an edit (`same_footer_as_unchosen`). Any change
+  an edit (`same_footer_as_unchosen`). A message that comes out of
+  the Outbox brings the choice it was built with: a signature after
+  its original says the box was ticked, none there for an account
+  that signs at the very end says it was not
+  (`footer_choice_of_sent`), so Undo of Cancel sends the footer the
+  user chose and not the account's switch. Any change
   clears that and the draft is sent as the account says then. The Bcc recipients of a queued message are the envelope
   recipients whose mailbox neither To nor Cc has (`hidden_recipients`),
   in the Outbox view and when the message becomes a draft again. The app hands every stored PGP key over in one call, with the

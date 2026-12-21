@@ -76,7 +76,8 @@ extension ComposeModel {
 
     /// Write the draft with `saveDraft`, keeping its id. A draft the
     /// saved draft already holds (`savedContent`) is not written again;
-    /// its save error, if any, is cleared and its forward link stored.
+    /// its save error, if any, is cleared and its forward link stored,
+    /// and `onDraftsChanged` is called when that link changed.
     ///
     /// - Parameter force: Save even when `shouldSave` is false.
     private func performSave(force: Bool) async {
@@ -87,10 +88,13 @@ extension ComposeModel {
         // What a save does besides writing still happens: an error from
         // a save of other text no longer applies (the text was changed
         // back to what is saved), and a forward's link whose storing
-        // failed is tried again.
+        // failed is tried again. The app hears of a link that changed,
+        // since its list of drafts carries the link.
         if !force, let id = savedDraftID, savedContent == draft {
             saveError = nil
-            await storeForwardLink(draftID: id)
+            if await storeForwardLink(draftID: id) {
+                onDraftsChanged?()
+            }
             return
         }
         let service: MailService = mailService
@@ -116,19 +120,23 @@ extension ComposeModel {
     /// keeps the link across later saves. A draft never linked stays unlinked.
     ///
     /// - Parameter draftID: The saved draft.
-    func storeForwardLink(draftID: Int64) async {
+    /// - Returns: Whether the stored link changed (set or cleared) just now.
+    @discardableResult
+    func storeForwardLink(draftID: Int64) async -> Bool {
         let wanted: ForwardLink = ForwardLink(draftID: draftID, messageID: forwardOf)
         let unlinkedNew: Bool = forwardOf == nil && storedForwardLink?.draftID != draftID
         guard wanted != storedForwardLink, !unlinkedNew else {
-            return
+            return false
         }
         let service: MailService = mailService
         let messageID: UInt64? = forwardOf
         do {
             try await Background.run { try service.setDraftForwardOf(draftId: draftID, messageId: messageID) }
             storedForwardLink = wanted
+            return true
         } catch {
             // The next save tries again; the draft itself is saved.
+            return false
         }
     }
 

@@ -442,9 +442,14 @@ fn a_footer_choice_that_changes_a_cancelled_forward_is_an_edit() {
         let key = generate_pgp_key("Reader", ME).unwrap();
         assert!(core.set_pgp_secret_keys(&[(account, key.secret)], true));
         core.store().set_signature(account, FOOTER).unwrap();
-        let options =
+        let at_end =
             SignatureOptions { on_new: false, on_replies: false, on_forwards, placement: SignaturePlacement::AtEnd };
-        core.store().set_signature_options(account, &options).unwrap();
+        // Queued and cancelled while the account kept its footer in the
+        // text: the message does not say what the box was, so the draft
+        // has no choice stored. Then the account moves its footer to the
+        // end, and the first choice saved is judged against its switch.
+        let in_text = SignatureOptions { placement: SignaturePlacement::AfterText, ..at_end };
+        core.store().set_signature_options(account, &in_text).unwrap();
 
         // A forward queued unsigned; then signing is turned on and it is cancelled.
         let mut forward = draft(account, None);
@@ -454,7 +459,9 @@ fn a_footer_choice_that_changes_a_cancelled_forward_is_an_edit() {
         core.set_sign_outgoing(account, Some(OutgoingSigning::Pgp)).unwrap();
         let saved = core.outgoing_to_draft(queued).unwrap().expect("moved to Drafts");
         let mut content = core.store().draft(saved).unwrap();
-        assert!(content.quoted.is_some() && content.adds_signature.is_none(), "as it comes out of the Outbox");
+        assert!(content.quoted.is_some(), "a forward with its original");
+        assert_eq!(content.adds_signature, None, "the message does not say");
+        core.store().set_signature_options(account, &at_end).unwrap();
 
         // The first save of the draft is the footer choice alone.
         content.adds_signature = Some(choice);
@@ -485,9 +492,12 @@ Subject: Breakdown\r\nDate: Mon, 16 Nov 2026 10:00:00 +0000\r\n\r\nPlease send i
         let key = generate_pgp_key("Reader", ME).unwrap();
         assert!(core.set_pgp_secret_keys(&[(account, key.secret)], true));
         core.store().set_signature(account, FOOTER).unwrap();
-        let options =
+        let at_end =
             SignatureOptions { on_new: false, on_replies: false, on_forwards: true, placement: SignaturePlacement::AtEnd };
-        core.store().set_signature_options(account, &options).unwrap();
+        // Cancelled while the footer was kept in the text, so the draft
+        // has no choice stored; see the forward's test above.
+        let in_text = SignatureOptions { placement: SignaturePlacement::AfterText, ..at_end };
+        core.store().set_signature_options(account, &in_text).unwrap();
         let inbox = core.store().upsert_mailbox(account, "INBOX", Some(MailboxRole::Inbox)).unwrap();
         let location = Location { mailbox: inbox, uid: 1, flags: Flags::default(), modseq: None };
         let doc = core.ingest(&location, REQUEST).unwrap().doc_id;
@@ -500,6 +510,8 @@ Subject: Breakdown\r\nDate: Mon, 16 Nov 2026 10:00:00 +0000\r\n\r\nPlease send i
         let saved = core.outgoing_to_draft(queued).unwrap().expect("moved to Drafts");
         let mut content = core.store().draft(saved).unwrap();
         assert_eq!(content.in_reply_to, Some(doc));
+        assert_eq!(content.adds_signature, None, "the message does not say");
+        core.store().set_signature_options(account, &at_end).unwrap();
 
         content.adds_signature = Some(choice);
         core.save_draft(Some(saved), &content, now()).unwrap();
@@ -510,6 +522,87 @@ Subject: Breakdown\r\nDate: Mon, 16 Nov 2026 10:00:00 +0000\r\n\r\nPlease send i
         assert_eq!(core.store().outgoing_signing(again).unwrap(), expected, "choice {choice}");
         let raw = String::from_utf8_lossy(&core.store().outgoing_raw(again).unwrap()).into_owned();
         assert_eq!(raw.contains(FOOTER), choice, "the footer in what is queued, choice {choice}");
+    }
+}
+
+/// The plain-text and HTML parts of a queued message, with `\n` line endings.
+///
+/// Inputs: the core and the outbox id.
+fn both_parts(core: &Core, id: OutboxId) -> (String, String) {
+    let raw = core.store().outgoing_raw(id).unwrap();
+    let text = parse_message(&raw, &rimu_mime::no_extract).unwrap().body_text.replace("\r\n", "\n");
+    let html = match rimu_mime::display_body(&raw) {
+        Some(rimu_mime::DisplayBody::Html(html)) => html.replace("\r\n", "\n"),
+        Some(rimu_mime::DisplayBody::Text(_)) | None => panic!("no HTML part"),
+    };
+    (text, html)
+}
+
+#[test]
+fn a_footer_choice_made_before_queueing_survives_cancel_and_undo() {
+    use rimu_store::{Flags, Location, MailboxRole, SignatureOptions, SignaturePlacement};
+    const FOOTER: &str = "Reader of Rimu, +31 20 555 0100";
+    const REQUEST: &[u8] = b"Message-ID: <ask@x>\r\nFrom: Anna <anna@studio.example>\r\nTo: me@example.com\r\n\
+Subject: Breakdown\r\nDate: Mon, 16 Nov 2026 10:00:00 +0000\r\n\r\nPlease send it.\r\n";
+    // (a reply instead of a forward, the account's switch for that kind,
+    //  the box as the user left it before queueing; `None` leaves it alone)
+    let mut cases = Vec::new();
+    for is_reply in [false, true] {
+        for (switch, choice) in [(true, Some(false)), (false, Some(true)), (true, None), (false, None)] {
+            cases.push((is_reply, switch, choice));
+        }
+    }
+    for (is_reply, switch, choice) in cases {
+        // Undo right away, or after the draft was saved as a window that
+        // opened and closed without an edit leaves it.
+        for saved_unchanged in [false, true] {
+            let what = format!("reply {is_reply}, switch {switch}, choice {choice:?}, saved {saved_unchanged}");
+            let (_dir, core, account) = fixture();
+            core.set_smime_identities(Vec::new());
+            let key = generate_pgp_key("Reader", ME).unwrap();
+            assert!(core.set_pgp_secret_keys(&[(account, key.secret)], true));
+            core.set_sign_outgoing(account, Some(OutgoingSigning::Pgp)).unwrap();
+            core.store().set_signature(account, FOOTER).unwrap();
+            let options = SignatureOptions {
+                on_new: false,
+                on_replies: switch,
+                on_forwards: switch,
+                placement: SignaturePlacement::AtEnd,
+            };
+            core.store().set_signature_options(account, &options).unwrap();
+            let inbox = core.store().upsert_mailbox(account, "INBOX", Some(MailboxRole::Inbox)).unwrap();
+            let location = Location { mailbox: inbox, uid: 1, flags: Flags::default(), modseq: None };
+            let doc = core.ingest(&location, REQUEST).unwrap().doc_id;
+
+            let started = if is_reply { core.reply_draft(doc, false).unwrap() } else { core.forward_draft(doc).unwrap() };
+            let message = Draft {
+                to: vec![Address { name: None, email: Some("anna@studio.example".into()) }],
+                markdown: "Here it is.".into(),
+                adds_signature: choice,
+                ..started
+            };
+            let queued = core.send(&message, Duration::from_secs(600)).unwrap();
+            let original = both_parts(&core, queued);
+            let has_footer = choice.unwrap_or(switch);
+            assert_eq!(original.0.contains(FOOTER), has_footer, "{what}: the text part as queued");
+            assert_eq!(original.1.contains(FOOTER), has_footer, "{what}: the HTML part as queued");
+
+            let saved = core.outgoing_to_draft(queued).unwrap().expect("moved to Drafts");
+            let content = core.store().draft(saved).unwrap();
+            assert_eq!(content.adds_signature, Some(has_footer), "{what}: the box of the reopened draft");
+            if saved_unchanged {
+                core.save_draft(Some(saved), &content, now()).unwrap();
+                core.save_draft(Some(saved), &content, now()).unwrap();
+            }
+            let again = Draft {
+                in_reply_to: content.in_reply_to,
+                attachments: Vec::new(),
+                ..to_queue(&core.store().draft(saved).unwrap())
+            };
+            let again = core.send_cancelled_again(&again, saved, Duration::ZERO).unwrap();
+            assert_eq!(both_parts(&core, again), original, "{what}: both parts as they were queued");
+            assert_eq!(core.store().outgoing_signing(again).unwrap(), Some(OutgoingSigning::Pgp), "{what}");
+        }
     }
 }
 

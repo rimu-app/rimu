@@ -461,6 +461,18 @@ pub(crate) fn split_html(html: &str) -> (&str, Option<&str>) {
     }
 }
 
+/// Whether a message this app sent has the account's signature after its
+/// quoted original.
+///
+/// Input: the HTML part with `\n` line endings (`None` for a text-only
+/// message). Returns `None` for a message without a quoted original,
+/// else whether [`with_signature_after`] put a signature there
+/// ([`SIGNATURE_MARKER`] follows the original).
+pub(crate) fn signed_after_original(html: Option<&str>) -> Option<bool> {
+    let (_, quoted) = html.map(split_html)?;
+    Some(quoted?.contains(SIGNATURE_MARKER))
+}
+
 /// Split a message this app sent back into the Markdown the user wrote and
 /// the quoted original.
 ///

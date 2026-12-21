@@ -70,8 +70,10 @@ final class SkippedSaveRecoveryTests: XCTestCase {
     }
 
     /// A quick forward's text is saved and the link to the forwarded
-    /// message fails to store. Closing without another edit stores the
-    /// link, and does not write the draft again.
+    /// message fails to store; the list of drafts has the draft without
+    /// its link. Closing without another edit stores the link, does not
+    /// write the draft again, and tells the app: the conversation finds
+    /// its forward again, with nothing refreshed by hand.
     func testAForwardLinkThatFailedIsStoredOnAnUnchangedClose() async throws {
         let service: FakeMailService = QuickReplyFixtures.makeService()
         let model: AppModel = await QuickReplyFixtures.makeModel(service)
@@ -81,15 +83,58 @@ final class SkippedSaveRecoveryTests: XCTestCase {
         quick.compose.typeAddress("anna@example.org,", in: .to)
 
         service.failForwardLink(with: RimuError.Storage(message: "busy"))
+        let before: Int = saves(service)
         await quick.compose.saveNow()
         let draftID: Int64 = try XCTUnwrap(quick.compose.savedDraftID)
         XCTAssertNil(service.forwardLink(of: draftID), "the first link failed")
         XCTAssertNil(quick.compose.saveError, "the text is saved")
+        // The app's list has the draft, not linked to the conversation.
+        try await QuickReplyFixtures.waitUntil { model.drafts.contains { $0.id == draftID } }
+        XCTAssertNil(model.savedQuickReplyEntry(threadID: 100))
+
+        service.failForwardLink(with: nil)
+        model.closeQuickReply()
+        try await QuickReplyFixtures.waitUntil { service.forwardLink(of: draftID) == 1 }
+        try await QuickReplyFixtures.waitUntil { model.savedQuickReplyEntry(threadID: 100)?.id == draftID }
+
+        // The box is gone from memory and the conversation opened again.
+        model.reader.dropQuickReply()
+        await model.open(1)
+        await model.loadSavedQuickReply(in: model.reader)
+        await model.perform(.reply)
+        let reopened: QuickReplyModel = try XCTUnwrap(model.reader.quickReply)
+        XCTAssertEqual(reopened.compose.savedDraftID, draftID, "the same draft")
+        XCTAssertEqual(reopened.mode, .forward)
+        XCTAssertEqual(reopened.compose.chips(in: .to).map(\.label), ["anna@example.org"])
+        XCTAssertEqual(reopened.userText, "See below.")
+        XCTAssertEqual(saves(service), before + 1, "the text was written once")
+    }
+
+    /// The link is cleared the same way: a quick forward turned into a
+    /// reply while clearing its link fails is no longer found as the
+    /// conversation's forward after an unchanged close.
+    func testAForwardLinkThatFailedToClearIsClearedOnAnUnchangedClose() async throws {
+        let service: FakeMailService = QuickReplyFixtures.makeService()
+        let model: AppModel = await QuickReplyFixtures.makeModel(service)
+        await model.perform(.forward)
+        let quick: QuickReplyModel = try XCTUnwrap(model.reader.quickReply)
+        quick.setUserText("See below.")
+        quick.compose.typeAddress("anna@example.org,", in: .to)
+        await quick.compose.saveNow()
+        let draftID: Int64 = try XCTUnwrap(quick.compose.savedDraftID)
+        try await QuickReplyFixtures.waitUntil { model.savedQuickReplyEntry(threadID: 100)?.forwardOf == 1 }
+
+        service.failForwardLink(with: RimuError.Storage(message: "busy"))
+        await model.setQuickReplyMode(.reply)
+        await quick.compose.saveNow()
+        XCTAssertEqual(service.forwardLink(of: draftID), 1, "clearing the link failed")
+        try await QuickReplyFixtures.waitUntil { model.drafts.first { $0.id == draftID }?.forwardOf == 1 }
 
         service.failForwardLink(with: nil)
         let before: Int = saves(service)
         model.closeQuickReply()
-        try await QuickReplyFixtures.waitUntil { service.forwardLink(of: draftID) == 1 }
+        try await QuickReplyFixtures.waitUntil { service.forwardLink(of: draftID) == nil }
+        try await QuickReplyFixtures.waitUntil { model.drafts.first { $0.id == draftID }?.forwardOf == nil }
         XCTAssertEqual(saves(service), before, "the draft is not written again")
     }
 }

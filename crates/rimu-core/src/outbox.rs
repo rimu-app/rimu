@@ -6,11 +6,11 @@ use rimu_mime::{
 };
 use rimu_model::{Address, ParsedAttachment};
 use rimu_render::{render_html, render_plain_text, ContentPolicy, Layout, Quotes, RemoteContent};
-use rimu_store::{DraftAttachment, DraftContent, DraftId, OutboxId, OutboxState};
+use rimu_store::{AccountId, DraftAttachment, DraftContent, DraftId, OutboxId, OutboxState, SignaturePlacement};
 
 use crate::actions::unix_now;
 use crate::error::{CoreError, Result};
-use crate::quoted::{quoted_document, split_html, split_sent, QuotedDocument};
+use crate::quoted::{quoted_document, signature_block, signed_after_original, split_html, split_sent, QuotedDocument};
 use crate::Core;
 
 /// An outgoing message as the recipient will get it, for the Outbox reading pane.
@@ -111,14 +111,49 @@ impl Core {
         Ok(attachment_data(&self.store().outgoing_raw(id)?, index))
     }
 
+    /// The choice to add the account's signature that a queued message
+    /// was built with, for the draft it becomes again.
+    ///
+    /// Inputs: the account, the message's HTML part with `\n` line endings
+    /// (`None` for a text-only message) and the Markdown cut from it. The
+    /// choice shows in the message only where the core adds the signature
+    /// itself, after a quoted original: a signature there says the message
+    /// was to have one, whatever the account's switch says. None there,
+    /// for an account that places a signature at the very end, says it
+    /// was not to have one, unless the text carries the signature
+    /// already (then none is added after the original either way).
+    /// Returns the choice; `None` where the message does not say, and the
+    /// draft follows the account as a new one does.
+    fn footer_choice_of_sent(&self, account: AccountId, html: Option<&str>, markdown: &str) -> Result<Option<bool>> {
+        let Some(signed) = signed_after_original(html) else {
+            return Ok(None);
+        };
+        if signed {
+            return Ok(Some(true));
+        }
+        let account = self.store().account(account)?;
+        let at_end = match account.signature_options.placement {
+            SignaturePlacement::AfterText => false,
+            SignaturePlacement::AtEnd => true,
+        };
+        let in_text = signature_block(&account.signature).map(|block| markdown.contains(block.as_str()));
+        match (at_end, in_text) {
+            (true, Some(false)) => Ok(Some(false)),
+            // No signature to add, one kept in the text, or one in the text already.
+            (true, Some(true) | None) | (false, _) => Ok(None),
+        }
+    }
+
     /// Take a waiting message out of the outbox and turn it back into a saved
     /// draft (Edit, and Cancel which "moves it to Drafts").
     ///
     /// Input: the outbox id. The draft gets the message's sender address,
     /// recipients (Bcc from the envelope), subject, the Markdown it was
     /// written in (kept as the plain-text part), the quoted original of a
-    /// forward (cut from both parts again), its attachments and inline
-    /// images, and the message it answered when that one is stored. The
+    /// forward or reply (cut from both parts again), the choice to add the
+    /// account's signature it was built with (`footer_choice_of_sent`), its
+    /// attachments and inline images, and the message it answered when
+    /// that one is stored. The
     /// message leaves the outbox and the draft is saved in one store
     /// transaction. Returns the draft's id; `None` when the message is no
     /// longer waiting (already sent or cancelled); or
@@ -169,6 +204,7 @@ impl Core {
             Some(DisplayBody::Text(_)) | None => None,
         };
         let (markdown, quoted) = split_sent(html.as_deref(), &parsed.body_text.replace("\r\n", "\n"));
+        let adds_signature = self.footer_choice_of_sent(item.account, html.as_deref(), &markdown)?;
         let content = DraftContent {
             account: item.account,
             from: Some(item.mail_from.clone()),
@@ -180,7 +216,7 @@ impl Core {
             in_reply_to: None,
             quoted,
             attachments,
-            adds_signature: None,
+            adds_signature,
         };
         let answers = parsed.in_reply_to.first().map(String::as_str);
         // What the stored message is signed as, read from its own bytes:
