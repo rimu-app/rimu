@@ -18,8 +18,124 @@ public final class ComposeCenter {
     /// "Insert Template…" writes into it).
     public private(set) var activeID: UUID?
 
+    /// Every editor the app made, held weakly: compose windows, quick
+    /// replies, and editors that closed and are still saving (their
+    /// closing task keeps them alive until the save is done).
+    @ObservationIgnored private var made: [WeakEditor] = []
+
+    /// The saved drafts that Undo of Cancel is queuing right now: none of
+    /// them is opened in a new editor meanwhile.
+    @ObservationIgnored private var queueing: Set<Int64> = []
+
+    /// How many times Undo of Cancel has queued each saved draft. A read
+    /// of a draft that began before the draft was queued is told from
+    /// one that began after by this count.
+    @ObservationIgnored private var queuedTimes: [Int64: Int] = [:]
+    /// The editors kept after they closed because their last save
+    /// failed: registered, with no window and no keyboard.
+    @ObservationIgnored private var kept: Set<UUID> = []
+
+    /// A weak reference to an editor.
+    private struct WeakEditor {
+        /// The editor, while something still holds it.
+        weak var model: ComposeModel?
+    }
+
     /// Create an empty center.
     public init() {}
+
+    /// Note an editor the app made, so it is found by its saved draft
+    /// whether or not it has a window.
+    ///
+    /// - Parameter model: The editor.
+    public func note(_ model: ComposeModel) {
+        made.removeAll { $0.model == nil }
+        made.append(WeakEditor(model: model))
+    }
+
+    /// Mark a saved draft as being queued, or take the mark off.
+    ///
+    /// - Parameters:
+    ///   - draftID: The saved draft.
+    ///   - active: Whether it is being queued.
+    public func setQueueing(_ draftID: Int64, _ active: Bool) {
+        if active {
+            queueing.insert(draftID)
+        } else {
+            queueing.remove(draftID)
+        }
+    }
+
+    /// Note that Undo of Cancel queued a saved draft, which is gone with that.
+    ///
+    /// - Parameter draftID: The saved draft.
+    public func noteQueued(_ draftID: Int64) {
+        queuedTimes[draftID, default: 0] += 1
+    }
+
+    /// How many times Undo of Cancel has queued a saved draft so far.
+    /// Whoever reads a draft to open it takes this before the read and
+    /// drops what was read when it is another number afterwards.
+    ///
+    /// - Parameter draftID: The saved draft.
+    /// - Returns: The count.
+    public func timesQueued(_ draftID: Int64) -> Int {
+        queuedTimes[draftID, default: 0]
+    }
+
+    /// Wait until no editor of a saved draft is still closing: a quick
+    /// reply whose reader moved on writes what it holds in a task of its
+    /// own, and a read of the draft before that ends would miss it.
+    ///
+    /// - Parameter draftID: The saved draft.
+    public func closingFinished(ofDraft draftID: Int64) async {
+        for editor in editors(ofDraft: draftID) {
+            await editor.closeFinished()
+        }
+    }
+
+    /// Keep an editor that closed with a save that failed: it stays
+    /// registered, so opening its draft brings the text back and Undo of
+    /// Cancel saves it first, but it has no window, so it is not where
+    /// "Insert Template…" writes.
+    ///
+    /// - Parameter model: The editor.
+    public func keepUnsaved(_ model: ComposeModel) {
+        models[model.id] = model
+        kept.insert(model.id)
+        if activeID == model.id {
+            activeID = nil
+        }
+    }
+
+    /// Forget a kept editor that has nothing unsaved any more (its save
+    /// or deletion worked when tried again).
+    ///
+    /// - Parameter id: The editor's id.
+    public func forgetIfSettled(_ id: UUID) {
+        guard kept.contains(id), let model = models[id], model.saveError == nil, !model.hasUnsavedEdit else {
+            return
+        }
+        remove(id)
+    }
+
+    /// Whether a saved draft is being queued by Undo of Cancel.
+    ///
+    /// - Parameter draftID: The saved draft.
+    /// - Returns: `true` from the start of that Undo to its end.
+    public func isQueueing(_ draftID: Int64) -> Bool {
+        queueing.contains(draftID)
+    }
+
+    /// The editors that hold a saved draft: a compose window, a quick
+    /// reply's box (open or closed), or one that closed and is still
+    /// saving.
+    ///
+    /// - Parameter draftID: The saved draft.
+    /// - Returns: The editors, in the order they were made.
+    public func editors(ofDraft draftID: Int64) -> [ComposeModel] {
+        made.compactMap(\.model).filter { $0.savedDraftID == draftID }
+    }
 
     /// The draft for a window.
     ///
@@ -52,6 +168,7 @@ public final class ComposeCenter {
         guard models[id] != nil, !pendingOpen.contains(id) else {
             return
         }
+        kept.remove(id)
         pendingOpen.append(id)
     }
 
@@ -92,27 +209,18 @@ public final class ComposeCenter {
     /// - Parameter id: The window id.
     public func remove(_ id: UUID) {
         models[id] = nil
+        kept.remove(id)
         if activeID == id {
             activeID = nil
         }
         pendingOpen.removeAll { $0 == id }
     }
 
-    /// Have every registered window on a saved draft write what it holds,
-    /// and wait for those saves (and any save of theirs already running).
-    /// A window that closed stays registered until its last save is done,
-    /// so this also waits for a close that is still saving.
-    ///
-    /// - Parameter draftID: The saved draft.
-    public func settleSaves(ofDraft draftID: Int64) async {
-        let windows: [ComposeModel] = models.values.filter { $0.savedDraftID == draftID }
-        for window in windows {
-            await window.settleSave()
-        }
-    }
-
     /// Forget a draft when its window closed without sending; a discarded
-    /// draft stays registered so its undo can reopen the window.
+    /// draft stays registered so its undo can reopen the window, and so
+    /// does a saved draft whose last save failed: the window holds text
+    /// the saved draft does not, which opening the draft again brings
+    /// back and Undo of Cancel saves before it queues anything.
     ///
     /// - Parameter id: The window id.
     public func windowClosed(_ id: UUID) {
@@ -121,6 +229,10 @@ public final class ComposeCenter {
         }
         switch model.phase {
         case .editing:
+            if model.saveError != nil, model.savedDraftID != nil {
+                keepUnsaved(model)
+                return
+            }
             remove(id)
         case .sending, .sent:
             return

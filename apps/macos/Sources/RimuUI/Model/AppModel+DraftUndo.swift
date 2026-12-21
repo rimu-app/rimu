@@ -35,13 +35,21 @@ extension AppModel {
     /// Retry at the bottom of the main window; the box keeps its text. A
     /// compose window shows the failure in its own bottom bar instead.
     ///
+    /// A box no reader shows any more (the reader moved on while it was
+    /// closing) stays with the compose center when its saved draft could
+    /// not be written: opening that draft again brings the text back,
+    /// and Undo of Cancel saves it before it queues anything.
+    ///
     /// - Parameter model: The draft whose save failed.
     func reportSaveFailure(_ model: ComposeModel) {
         guard quickReply(composeID: model.id) != nil else {
+            if compose.model(for: model.id) == nil, model.savedDraftID != nil {
+                compose.keepUnsaved(model)
+            }
             return
         }
         showErrorToast(.draftNotSaved) {
-            await model.saveNow()
+            await model.writeOrDrop()
         }
     }
 

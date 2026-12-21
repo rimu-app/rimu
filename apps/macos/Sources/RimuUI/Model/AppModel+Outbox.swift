@@ -190,28 +190,85 @@ extension AppModel {
     /// now: a message that was to be signed never comes back unsigned, and
     /// one that can no longer be signed stops as "could not sign".
     ///
-    /// A compose window on that draft (open, or closed a moment ago with
-    /// its last save still on its way) writes what it holds first, so
-    /// the message is the draft as the user left it. The core then reads
-    /// the saved draft itself and queues that version only.
+    /// Every editor on that draft (a compose window, a quick reply's
+    /// box, or one that closed a moment ago with its last save still on
+    /// its way) first writes what it holds and is held, so the message
+    /// is the draft as the user left it and no editor saves or sends it
+    /// meanwhile. When one of them cannot save, nothing is queued: the
+    /// editors and the saved draft stay as they are and the offer comes
+    /// back, to try again. The core then reads the saved draft itself
+    /// and queues that version only. Once it is queued the editors are
+    /// done (a window closes, a quick reply's box goes), so none of them
+    /// can queue the message a second time; and while Undo runs the draft
+    /// is marked as being queued, so no new editor opens on it. A saved
+    /// draft has one editor (`openSavedDraft`); should two hold different
+    /// unsaved text all the same, nothing is saved or queued. The account that delivers
+    /// is the one the queued message belongs to, which is another than
+    /// the offer's when the draft was moved to another account.
     ///
     /// - Parameters:
     ///   - draftID: The saved draft.
-    ///   - accountID: Its account.
+    ///   - accountID: Its account when it was cancelled.
     func sendCancelledAgain(draftID: Int64, accountID: Int64) async {
-        await compose.settleSaves(ofDraft: draftID)
+        guard !compose.isQueueing(draftID) else {
+            return
+        }
+        // From here to the end no new editor opens on the draft.
+        compose.setQueueing(draftID, true)
+        defer { compose.setQueueing(draftID, false) }
+        let editors: [ComposeModel] = compose.editors(ofDraft: draftID)
+        guard editors.filter(\.hasUnsavedEdit).count <= 1 else {
+            // Two editors with text of their own: saving one would write over the other.
+            notice = "Undo failed: the draft is open twice with different edits"
+            undo.present(
+                UndoOffer(
+                    kind: .outgoingCancelled(draftID: draftID, accountID: accountID), label: "Moved to Drafts",
+                    accountID: accountID))
+            return
+        }
+        var held: [ComposeModel] = []
+        for editor in editors {
+            guard await editor.holdForQueueing() else {
+                held.forEach { $0.endHold(queued: nil) }
+                // A kept editor whose text was written now, or whose
+                // emptied draft was deleted now, has nothing left to keep.
+                editors.forEach { compose.forgetIfSettled($0.id) }
+                if editor.savedDraftID == nil {
+                    // An emptied reply: its draft is deleted, there is nothing to queue.
+                    await refreshDrafts()
+                } else if let failed = editor.saveError {
+                    notice = failed
+                    undo.present(
+                        UndoOffer(
+                            kind: .outgoingCancelled(draftID: draftID, accountID: accountID), label: "Moved to Drafts",
+                            accountID: accountID))
+                }
+                // Else it is being sent, or was sent or discarded just now: that decides what becomes of the draft.
+                return
+            }
+            held.append(editor)
+        }
         let service: MailService = self.service
         let undoSeconds: Int = general.undoSendSeconds
         do {
             let outboxID: Int64 = try await Background.run {
                 try service.sendCancelledAgain(savedDraftId: draftID, undoSeconds: UInt32(undoSeconds))
             }
-            delivery.schedule(
-                .send(outboxID: outboxID, accountID: accountID),
-                after: DeliveryCoordinator.sendDelay(undoSeconds: undoSeconds))
+            // A read of the draft still under way must not open it.
+            compose.noteQueued(draftID)
+            for editor in held {
+                editor.endHold(queued: outboxID)
+                compose.remove(editor.id)
+            }
             await outbox.refresh()
+            let owner: Int64 = outbox.entries.first { $0.id == outboxID }?.accountId ?? accountID
+            delivery.schedule(
+                .send(outboxID: outboxID, accountID: owner),
+                after: DeliveryCoordinator.sendDelay(undoSeconds: undoSeconds))
             await refreshLive()
+            await refreshDrafts()
         } catch {
+            held.forEach { $0.endHold(queued: nil) }
             notice = "Undo failed: \(ErrorText.describe(error))"
         }
     }

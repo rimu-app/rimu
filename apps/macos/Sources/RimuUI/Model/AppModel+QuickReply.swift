@@ -31,12 +31,29 @@ extension AppModel {
             await reopen(existing, mode: mode, to: messageID ?? (mode == nil && !reader.showsFocus ? existing.targetID : target))
             return
         }
-        if let entry = savedQuickReplyEntry(threadID: row.threadId),
-            let restored = await restoreQuickReply(entry, threadID: row.threadId, newest: newest)
-        {
-            reader.quickReply = restored
-            await reopen(restored, mode: mode, to: messageID ?? (mode == nil && !reader.showsFocus ? restored.targetID : target))
-            return
+        if let entry = savedQuickReplyEntry(threadID: row.threadId) {
+            // The saved draft has one editor: where it is open already, that one is shown.
+            if compose.isQueueing(entry.id) {
+                return
+            }
+            if let editor = editor(ofDraft: entry.id) {
+                showInWindow(editor)
+                return
+            }
+            if let restored = await restoreQuickReply(entry, threadID: row.threadId, newest: newest) {
+                reader.quickReply = restored
+                await reopen(
+                    restored, mode: mode, to: messageID ?? (mode == nil && !reader.showsFocus ? restored.targetID : target))
+                return
+            }
+            // Not restored because it was opened elsewhere, or began to be queued, meanwhile.
+            if compose.isQueueing(entry.id) {
+                return
+            }
+            if let editor = editor(ofDraft: entry.id) {
+                showInWindow(editor)
+                return
+            }
         }
         let newMode: QuickReplyMode = mode ?? .reply
         guard let info = await quickReplyDraft(newMode, to: target) else {
@@ -74,7 +91,8 @@ extension AppModel {
     /// - Parameter reader: The reader showing the conversation.
     public func loadSavedQuickReply(in reader: ReaderModel) async {
         guard let row = reader.state.row, reader.quickReply?.isEditing != true,
-            let entry = savedQuickReplyEntry(threadID: row.threadId)
+            let entry = savedQuickReplyEntry(threadID: row.threadId), !compose.isQueueing(entry.id),
+            editor(ofDraft: entry.id) == nil
         else {
             return
         }
@@ -316,11 +334,17 @@ extension AppModel {
     ///   - entry: The saved draft.
     ///   - threadID: The conversation.
     ///   - newest: The conversation's newest message.
-    /// - Returns: The quick reply, or `nil` when the draft could not be read.
+    /// - Returns: The quick reply, or `nil` when the draft could not be read,
+    ///   or is open in another editor or being queued by the time it was read.
     private func restoreQuickReply(_ entry: DraftEntry, threadID: Int64, newest: UInt64) async -> QuickReplyModel? {
         let service: MailService = self.service
         let draftID: Int64 = entry.id
-        guard let info = try? await Background.run({ try service.loadDraft(draftId: draftID) }) else {
+        // A box that is closing on this draft writes its last text first.
+        await compose.closingFinished(ofDraft: draftID)
+        let queuedBefore: Int = compose.timesQueued(draftID)
+        guard !compose.isQueueing(draftID), editor(ofDraft: draftID) == nil,
+            let info = try? await Background.run({ try service.loadDraft(draftId: draftID) })
+        else {
             return nil
         }
         let mode: QuickReplyMode
@@ -351,6 +375,12 @@ extension AppModel {
         let user: String? = original == nil ? nil : QuickReplyText.userPart(of: info.markdown, tail: tail)
         var saved: ComposeDraft = QuickReplyModel.committingRecipients(ComposeDraft(info: info))
         saved.addsSignature = adds
+        // While it was read: Undo began to queue it or has queued it (the
+        // draft read is gone then), or it was opened elsewhere.
+        guard !compose.isQueueing(draftID), compose.timesQueued(draftID) == queuedBefore, editor(ofDraft: draftID) == nil
+        else {
+            return nil
+        }
         let model: ComposeModel = makeComposeModel(saved, focus: .body, savedDraftID: draftID)
         model.storedForwardLink = ForwardLink(draftID: draftID, messageID: entry.forwardOf)
         if let fresh, user != nil {

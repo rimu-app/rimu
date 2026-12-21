@@ -686,7 +686,7 @@ public final class ReaderModel {
             return
         }
         quickReply = nil
-        Task { await old.compose.windowDidClose() }
+        old.compose.beginClose()
     }
 
     /// Show nothing.

@@ -182,6 +182,10 @@ final class FakeMailService: MailService, @unchecked Sendable {
     private var draftClock: Int64 = 1_700_000_000
     /// How long `saveDraft` blocks (to test the quit bound).
     var saveDelay: TimeInterval = 0
+    /// How long `loadDraft` blocks after it has read the draft.
+    var loadDelay: TimeInterval = 0
+    /// The error `deleteDraft` throws, if set.
+    private var deleteError: Error?
     /// The error `checkLogin` throws, if set.
     private var loginError: Error?
     /// The error `addAccount` throws, if set.
@@ -2530,12 +2534,17 @@ final class FakeMailService: MailService, @unchecked Sendable {
     ///
     /// - Returns: The saved draft.
     func loadDraft(draftId: Int64) throws -> DraftInfo {
-        try recordThrowing("loadDraft") {
+        let read: DraftInfo = try recordThrowing("loadDraft") {
             guard let saved = savedDrafts[draftId] else {
                 throw RimuError.NotFound(message: "no draft \(draftId)")
             }
             return saved.draft
         }
+        let delay: TimeInterval = locked { loadDelay }
+        if delay > 0 {
+            Thread.sleep(forTimeInterval: delay)
+        }
+        return read
     }
 
     /// See `MailService.setDraftForwardOf(draftId:messageId:)`: the link
@@ -2564,6 +2573,13 @@ final class FakeMailService: MailService, @unchecked Sendable {
         locked { forwardLinkError = error }
     }
 
+    /// Make `deleteDraft` throw (or succeed again with `nil`).
+    ///
+    /// - Parameter error: The error.
+    func failDelete(with error: Error?) {
+        locked { deleteError = error }
+    }
+
     /// Make `saveDraft` throw (or succeed again with `nil`).
     ///
     /// - Parameter error: The error.
@@ -2583,7 +2599,10 @@ final class FakeMailService: MailService, @unchecked Sendable {
     ///
     /// - Returns: Whether it existed.
     func deleteDraft(draftId: Int64) throws -> Bool {
-        record("deleteDraft") {
+        try recordThrowing("deleteDraft") {
+            if let deleteError {
+                throw deleteError
+            }
             forwardLinks[draftId] = nil
             return savedDrafts.removeValue(forKey: draftId) != nil
         }

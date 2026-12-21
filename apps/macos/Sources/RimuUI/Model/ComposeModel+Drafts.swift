@@ -168,15 +168,29 @@ extension ComposeModel {
     /// Delete the saved draft of an emptied reply or forward, after any save
     /// already running. Unlike `discard()` the model stays in use (a quick
     /// reply's closed box) and no undo is offered: nothing of the user's is lost.
+    /// A deletion that fails leaves the draft's id and says why in `saveError`.
     private func dropEmptiedAnswer() async {
         let previous: Task<Void, Never>? = saveChain
         let chain: Task<Void, Never> = Task { @MainActor [weak self] in
             await previous?.value
-            guard let self, self.isEmptiedAnswer else {
+            guard let self, self.isEmptiedAnswer, let id = self.savedDraftID else {
                 return
             }
-            await self.deleteSavedDraft()
-            self.lastSavedAt = nil
+            let service: MailService = self.mailService
+            do {
+                _ = try await Background.run { try service.deleteDraft(draftId: id) }
+                self.savedDraftID = nil
+                self.savedContent = nil
+                self.lastSavedAt = nil
+                self.saveError = nil
+                self.onDraftsChanged?()
+            } catch {
+                // The saved draft still holds what was erased here: the
+                // editor keeps its id, so the deletion can be tried again
+                // and nothing queues the old text meanwhile.
+                self.saveError = "Could not delete the draft: \(ErrorText.describe(error))"
+                self.onSaveFailed?(self)
+            }
         }
         saveChain = chain
         await chain.value
@@ -193,12 +207,61 @@ extension ComposeModel {
         }
     }
 
-    /// Write the draft now if it is worth keeping, instead of at the next
-    /// autosave, after any save already running. For a caller about to
-    /// use the saved draft (Undo of Cancel queues it).
-    public func settleSave() async {
+    /// Whether the editor holds something its saved draft does not.
+    public var hasUnsavedEdit: Bool {
+        phase == .editing && !isDiscarded && savedContent != draft
+    }
+
+    /// Hand the saved draft to a caller that queues it (Undo of Cancel):
+    /// write what the editor holds, after any save already running, and
+    /// stop the editor (`phase` becomes `.sending`, so it neither saves
+    /// nor sends meanwhile). The caller ends the hold with
+    /// `endHold(queued:)`.
+    ///
+    /// - Returns: Whether the editor is held with everything it has
+    ///   saved. `false`, with the editor as it was, when its save failed
+    ///   (`saveError` says why) or it is not being edited (it is being
+    ///   sent, was sent or was discarded).
+    public func holdForQueueing() async -> Bool {
         autosaveTask?.cancel()
-        await saveNow()
+        // An edit made while a save ran is saved in the next turn.
+        for _ in 0..<3 {
+            guard phase == .editing, !isDiscarded else {
+                return false
+            }
+            if isEmptiedAnswer {
+                // Nothing of the user's is left: the saved draft is to be
+                // deleted, not queued.
+                await dropEmptiedAnswer()
+                return false
+            }
+            await saveNow()
+            guard phase == .editing, !isDiscarded, saveError == nil else {
+                return false
+            }
+            if savedContent == draft {
+                phase = .sending
+                return true
+            }
+        }
+        return false
+    }
+
+    /// End a hold taken with `holdForQueueing()`.
+    ///
+    /// - Parameter outboxID: The message the saved draft became: the
+    ///   editor is done (`phase` becomes `.sent`, which closes a window
+    ///   and a quick reply's box) and holds no saved draft any more.
+    ///   `nil` when nothing was queued: the editor is edited again.
+    public func endHold(queued outboxID: Int64?) {
+        guard let outboxID else {
+            phase = .editing
+            return
+        }
+        savedDraftID = nil
+        savedContent = nil
+        lastSavedAt = nil
+        phase = .sent(outboxID: outboxID)
     }
 
     /// Called when the window (or a quick reply's box) closed: save a draft
@@ -206,10 +269,32 @@ extension ComposeModel {
     /// holds nothing of the user's any more (`isEmptiedAnswer`).
     public func windowDidClose() async {
         autosaveTask?.cancel()
+        await writeOrDrop()
+    }
+
+    /// Write what the editor holds, as a close does: an emptied reply or
+    /// forward loses its saved draft, anything else worth keeping is saved.
+    public func writeOrDrop() async {
         if isEmptiedAnswer {
             await dropEmptiedAnswer()
         } else if shouldSave {
             await saveNow()
         }
+    }
+
+    /// Close an editor nothing shows any more (a quick reply whose reader
+    /// moved on or closed): `windowDidClose` runs in a task of its own,
+    /// which `closeFinished()` waits for.
+    public func beginClose() {
+        let previous: Task<Void, Never>? = closing
+        closing = Task { @MainActor in
+            await previous?.value
+            await self.windowDidClose()
+        }
+    }
+
+    /// Wait for the close begun with `beginClose()`, if one is running.
+    public func closeFinished() async {
+        await closing?.value
     }
 }

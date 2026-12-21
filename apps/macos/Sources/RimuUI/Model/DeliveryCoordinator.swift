@@ -94,6 +94,12 @@ public final class DeliveryCoordinator {
         self.sleep = sleep
     }
 
+    /// What is waiting to be delivered: one timer per queued message
+    /// still in its undo window and per account with actions to send.
+    public var pending: [Timer] {
+        Array(timers.keys)
+    }
+
     /// Deliver an account after a wait; a timer with the same key restarts.
     /// Nothing is scheduled for an account being removed.
     ///

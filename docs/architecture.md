@@ -2497,9 +2497,36 @@ RFC 3156) or S/MIME (RFC 8551). Encrypting what is sent is a later slice.
   the core reads the content, the signing decision and the kept
   signature as one version (`Store::draft_version`) and queues the
   message, deleting the draft, only while the draft is still at that
-  revision (`enqueue_outgoing_replacing_version`); a draft saved
-  meanwhile is read again. The app first has any compose window on
-  that draft write what it holds (`ComposeCenter.settleSaves`). Any change
+  revision and still has that forward link, which is stored without
+  moving the revision (`enqueue_outgoing_replacing_version`); a draft
+  saved or linked meanwhile is read again. The app first holds every
+  editor of that draft (`ComposeCenter.editors(ofDraft:)`: compose
+  windows, quick replies and editors still saving after they closed,
+  all noted weakly when made): each writes what it holds and stops
+  (`ComposeModel.holdForQueueing`). A save that fails stops Undo with
+  nothing queued and the offer back. Once the message is queued the
+  editors are done (`endHold(queued:)`), so none can send it again,
+  and delivery is scheduled for the account of the new Outbox row.
+  A saved draft has one editor: opening it where another editor holds
+  it shows that editor (`AppModel.editor(ofDraft:)`, `showInWindow`),
+  and an editor that closed with a save that failed stays with the
+  compose center until its text is saved or discarded. While Undo
+  runs, the draft is marked (`ComposeCenter.setQueueing`) and is not
+  opened. Cancel puts the forward link back on the draft from the
+  conversation the message was queued in (`set_forward_target`).
+  A read of the draft that began before Undo queued it opens nothing
+  (`ComposeCenter.timesQueued`), and a read waits for a quick reply
+  that is still closing on the draft (`ComposeModel.beginClose`,
+  `closingFinished(ofDraft:)`); closing a conversation tab or a
+  message window closes its quick reply that way too. An emptied
+  reply whose draft could not be deleted keeps the draft's id and the
+  error, and Undo tries the deletion again instead of queueing. A
+  kept editor has no window and is not the template target
+  (`keepUnsaved`). Cancel also keeps the Message-ID the message was
+  anchored to (`draft.cancelled_anchor`, migration 0048), which
+  Undo of the unchanged draft uses when the message answered or
+  forwarded is no longer stored.
+  A recorded signature is compared with `\n` line endings. Any change
   clears that and the draft is sent as the account says then. The Bcc recipients of a queued message are the envelope
   recipients whose mailbox neither To nor Cc has (`hidden_recipients`),
   in the Outbox view and when the message becomes a draft again. The app hands every stored PGP key over in one call, with the

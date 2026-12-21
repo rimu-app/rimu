@@ -122,7 +122,7 @@ public final class ComposeModel: Identifiable {
     /// before the first render and without a quoted original.
     public internal(set) var quotedRendering: QuotedRendering?
     /// Where the window stands.
-    public private(set) var phase: ComposePhase = .editing
+    public internal(set) var phase: ComposePhase = .editing
     /// Why the last send failed, shown in the window.
     public private(set) var sendError: String?
     /// Whether the user tried to send; from then on every entry is validated.
@@ -215,6 +215,9 @@ public final class ComposeModel: Identifiable {
     @ObservationIgnored public private(set) var sentScheduledFor: Date?
     /// Called after the saved draft was created, updated or deleted.
     @ObservationIgnored var onDraftsChanged: (@MainActor () -> Void)?
+    /// The save (or deletion) an editor makes when its box closed
+    /// (`beginClose`), while it runs.
+    @ObservationIgnored var closing: Task<Void, Never>?
     /// Called after a save failed (`saveError` holds why).
     @ObservationIgnored var onSaveFailed: (@MainActor (ComposeModel) -> Void)?
     /// Called after the draft was discarded, so the app can offer undo.

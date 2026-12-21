@@ -111,8 +111,10 @@ pub(crate) enum SentSignature {
 /// the message was built with, if that was kept when it was queued (the
 /// block, or an empty text for none; `None` for a message of an earlier
 /// version). A kept signature is cut off as it was added: the HTML at its
-/// last [`SIGNATURE_MARKER`], the text where it ends with that signature,
-/// and nothing when none was added. Without one, the message itself is
+/// last [`SIGNATURE_MARKER`], the text where it ends with that signature
+/// (compared with `\n` line endings, as the text has them here; the
+/// block returned is the kept one, as it was written), and nothing when
+/// none was added. Without one, the message itself is
 /// asked ([`find_signature`]); a signature that cannot be placed stays in
 /// both parts. Returns the original's HTML and text, and what became of
 /// the signature.
@@ -131,7 +133,9 @@ fn without_signature_after(
     let html = html.strip_suffix('\n').unwrap_or(html);
     let cut = |at: usize, block: String| (html.to_string(), format!("{}\n", &quoted_text[..at]), SentSignature::Cut(block));
     if let Some(block) = recorded {
-        let (_, signature) = block.split_once('\n').unwrap_or(("", block));
+        // The text here has `\n` line endings, whatever the signature was written with.
+        let written = block.replace("\r\n", "\n");
+        let (_, signature) = written.split_once('\n').unwrap_or(("", &written));
         let tail = format!("{TEXT_SIGNATURE_SEPARATOR}{signature}");
         if let Some(before) = quoted_text.trim_end().strip_suffix(&tail) {
             return cut(before.len(), block.to_string());
@@ -892,6 +896,30 @@ mod tests {
             without_signature_after(&twice.html, &twice.text, Some("-- \nGleb")),
             (signed.html.clone(), signed.text.clone(), SentSignature::Cut("-- \nGleb".into()))
         );
+    }
+
+    /// A signature written with `\r\n` line endings is cut off by what
+    /// was kept, as one written with `\n` is: the text part is compared
+    /// with `\n` endings. Its unused link definition makes it far longer
+    /// than its HTML, so a search of the message would not find it.
+    #[test]
+    fn a_kept_signature_is_cut_off_whatever_its_line_endings() {
+        let quoted = original_with_a_signature();
+        let unused = format!("[unused]: https://example.org/{}", "a".repeat(3_000));
+        for ending in ["\n", "\r\n"] {
+            let signature = ["Footer test", "", "-- ", "Other contact", "", unused.as_str()].join(ending);
+            let block = signature_block(&signature).unwrap();
+            let signed = with_signature_after(&quoted, &block);
+            // As Cancel reads the text part.
+            let text = signed.text.replace("\r\n", "\n");
+            assert_eq!(
+                without_signature_after(&signed.html, &text, Some(&block)),
+                (quoted.html.clone(), quoted.text.clone(), SentSignature::Cut(block.clone())),
+                "{ending:?}"
+            );
+            // Without the kept block no candidate is short enough to render.
+            assert_eq!(without_signature_after(&signed.html, &text, None).2, SentSignature::LeftIn, "{ending:?}");
+        }
     }
 
     #[test]

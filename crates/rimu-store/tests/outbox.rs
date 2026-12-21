@@ -386,7 +386,7 @@ fn a_message_is_queued_from_the_version_of_the_draft_it_was_built_from() {
     let newer = DraftContent { markdown: "Hello again".into(), ..draft_content(account) };
     store.save_draft(Some(draft), &newer, 2).unwrap();
     let stale = mail(account, b"built from the first version", &rcpt, "Hi");
-    assert_eq!(store.enqueue_outgoing_replacing_version(&stale, draft, read.revision, 3, 0).unwrap(), None);
+    assert_eq!(store.enqueue_outgoing_replacing_version(&stale, draft, (read.revision, None), 3, 0).unwrap(), None);
     assert!(store.outbox(account).unwrap().is_empty(), "nothing is queued");
     assert_eq!(store.draft(draft).unwrap(), newer, "the newer draft stays");
 
@@ -394,16 +394,30 @@ fn a_message_is_queued_from_the_version_of_the_draft_it_was_built_from() {
     let current = store.draft_version(draft).unwrap().expect("the draft");
     assert_ne!(current.revision, read.revision);
     store.save_draft(Some(draft), &newer, 4).unwrap();
-    assert_eq!(store.enqueue_outgoing_replacing_version(&stale, draft, current.revision, 5, 0).unwrap(), None);
+    assert_eq!(store.enqueue_outgoing_replacing_version(&stale, draft, (current.revision, None), 5, 0).unwrap(), None);
+
+    // Linked to a message as a forward after it was read: the link moves
+    // no revision, and the message built without it is not queued either.
+    let current = store.draft_version(draft).unwrap().expect("the draft");
+    let original = store_message(&store, account);
+    store.set_draft_forward_of(draft, Some(original)).unwrap();
+    assert_eq!(store.draft_version(draft).unwrap().expect("the draft").revision, current.revision);
+    assert_eq!(store.enqueue_outgoing_replacing_version(&stale, draft, (current.revision, None), 5, 0).unwrap(), None);
+    store.set_draft_forward_of(draft, None).unwrap();
+    assert_eq!(
+        store.enqueue_outgoing_replacing_version(&stale, draft, (current.revision, Some(original)), 5, 0).unwrap(),
+        None
+    );
+    assert!(store.outbox(account).unwrap().is_empty(), "nothing is queued");
 
     // At the version it was read at: queued, and the draft is gone.
     let current = store.draft_version(draft).unwrap().expect("the draft");
     let fresh = mail(account, b"built from the last version", &rcpt, "Hi");
-    let id = store.enqueue_outgoing_replacing_version(&fresh, draft, current.revision, 6, 0).unwrap().expect("queued");
+    let id = store.enqueue_outgoing_replacing_version(&fresh, draft, (current.revision, None), 6, 0).unwrap().expect("queued");
     assert_eq!(store.outgoing_raw(id).unwrap(), b"built from the last version");
     assert_eq!(store.draft_version(draft).unwrap(), None);
     // A draft that is gone holds no version to queue from.
-    assert_eq!(store.enqueue_outgoing_replacing_version(&fresh, draft, current.revision, 7, 0).unwrap(), None);
+    assert_eq!(store.enqueue_outgoing_replacing_version(&fresh, draft, (current.revision, None), 7, 0).unwrap(), None);
     assert_eq!(store.outbox(account).unwrap().len(), 1);
 }
 
@@ -424,4 +438,15 @@ fn the_signature_a_message_was_built_with_is_kept_with_it() {
         assert_eq!(version.cancelled_sign, Some(None), "queued unsigned");
         assert!(store.delete_draft(draft).unwrap());
     }
+}
+
+/// A stored message of the account, for a draft to be linked to.
+///
+/// Inputs: the store and the account. Returns the message's id.
+fn store_message(store: &Store, account: AccountId) -> rimu_model::DocId {
+    use rimu_store::{Flags, Location, MailboxRole};
+    let inbox = store.upsert_mailbox(account, "INBOX", Some(MailboxRole::Inbox)).unwrap();
+    let location = Location { mailbox: inbox, uid: 1, flags: Flags::default(), modseq: None };
+    let parsed = rimu_model::ParsedMessage { message_id: "a@x".into(), ..Default::default() };
+    store.ingest(&location, b"anna's mail", &parsed).unwrap().doc_id
 }

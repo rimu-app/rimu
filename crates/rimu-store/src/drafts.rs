@@ -225,7 +225,11 @@ impl Store {
     pub fn set_draft_forward_of(&self, draft: DraftId, message: Option<DocId>) -> Result<()> {
         self.write(|tx| {
             let changed = tx.execute(
-                "UPDATE draft SET forward_of = ?2 WHERE id = ?1",
+                // A link set to something else is the user's choice of
+                // conversation: the one kept from the Outbox no longer applies.
+                "UPDATE draft SET cancelled_anchor = CASE WHEN forward_of IS ?2 THEN cancelled_anchor ELSE NULL END,
+                                  forward_of = ?2
+                 WHERE id = ?1",
                 params![draft.0, message.map(|d| d as i64)],
             )?;
             if changed == 0 {
@@ -265,13 +269,14 @@ impl Store {
             };
             let kept = snapshot.kept.clone();
             if let Some((content, revision)) = self.draft_with_files(snapshot)? {
-                let DraftKept { forward_of, cancelled_sign, cancelled_footer } = kept;
+                let DraftKept { forward_of, cancelled_sign, cancelled_footer, cancelled_anchor } = kept;
                 return Ok(Some(DraftVersion {
                     content,
                     revision,
                     forward_of,
                     cancelled_sign: crate::outgoing_signing::cancelled_requirement(cancelled_sign.as_deref())?,
                     cancelled_footer,
+                    cancelled_anchor,
                 }));
             }
             // A file was gone: a newer version is committed by now, read that one.
@@ -309,7 +314,7 @@ impl Store {
                 .query_row(
                     "SELECT account_id, to_list, cc_list, bcc_list, subject, markdown, in_reply_to, from_address,
                             quoted_html, quoted_text, revision, adds_signature, forward_of, cancelled_sign,
-                            cancelled_footer
+                            cancelled_footer, cancelled_anchor
                      FROM draft WHERE id = ?1 AND (?2 IS NULL OR account_id = ?2)",
                     params![id.0, account.map(|account| account.0)],
                     |row| {
@@ -338,6 +343,7 @@ impl Store {
                             forward_of: row.get::<_, Option<i64>>(12)?.map(|id| id as DocId),
                             cancelled_sign: row.get(13)?,
                             cancelled_footer: row.get(14)?,
+                            cancelled_anchor: row.get(15)?,
                         };
                         Ok((content, row.get::<_, i64>(10)?, kept))
                     },
@@ -475,6 +481,8 @@ struct DraftKept {
     cancelled_sign: Option<String>,
     /// The signature that message had after its quoted original.
     cancelled_footer: Option<String>,
+    /// The Message-ID that message was anchored to in its conversation.
+    cancelled_anchor: Option<String>,
 }
 
 /// One version of a saved draft, with what it keeps of the outbox message
@@ -491,6 +499,9 @@ pub struct DraftVersion {
     pub cancelled_sign: Option<Option<crate::OutgoingSigning>>,
     /// As [`Store::draft_cancelled_footer`] returns it.
     pub cancelled_footer: Option<String>,
+    /// The Message-ID the cancelled message was anchored to in its
+    /// conversation, while the draft is still that message.
+    pub cancelled_anchor: Option<String>,
 }
 
 /// One attachment of a draft as read from the table, without its bytes: file
@@ -638,7 +649,8 @@ pub(crate) fn write_draft(
                                       markdown = ?6, in_reply_to = ?7, updated_at = ?8, dirty = 1,
                                       revision = revision + 1,
                                       cancelled_sign = CASE WHEN ?10 THEN cancelled_sign ELSE NULL END,
-                                      cancelled_footer = CASE WHEN ?10 THEN cancelled_footer ELSE NULL END
+                                      cancelled_footer = CASE WHEN ?10 THEN cancelled_footer ELSE NULL END,
+                                      cancelled_anchor = CASE WHEN ?10 THEN cancelled_anchor ELSE NULL END
                  WHERE id = ?9",
                 params![
                     content.account.0,
@@ -810,6 +822,20 @@ pub(crate) fn set_reply_target(tx: &Transaction<'_>, draft: DraftId, account: Ac
         "UPDATE draft SET in_reply_to = (SELECT id FROM message WHERE account_id = ?2 AND message_id = ?3 ORDER BY id LIMIT 1)
          WHERE id = ?1 AND EXISTS (SELECT 1 FROM message WHERE account_id = ?2 AND message_id = ?3)",
         params![draft.0, account.0, answers],
+    )?;
+    Ok(())
+}
+
+/// Record which stored message a draft forwards, in a transaction.
+///
+/// Inputs: the transaction, the draft, its account and the `Message-ID`
+/// of the forwarded message. Does nothing when no such message is
+/// stored. Returns an error only when the update fails.
+pub(crate) fn set_forward_target(tx: &Transaction<'_>, draft: DraftId, account: AccountId, forwarded: &str) -> Result<()> {
+    tx.execute(
+        "UPDATE draft SET forward_of = (SELECT id FROM message WHERE account_id = ?2 AND message_id = ?3 ORDER BY id LIMIT 1)
+         WHERE id = ?1 AND EXISTS (SELECT 1 FROM message WHERE account_id = ?2 AND message_id = ?3)",
+        params![draft.0, account.0, forwarded],
     )?;
     Ok(())
 }

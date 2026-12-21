@@ -333,3 +333,156 @@ fn a_signature_whose_start_is_not_certain_stays_in_the_message() {
     let third = core.send_cancelled_again(saved, Duration::ZERO).unwrap();
     assert_eq!(both_parts(&core, third), original);
 }
+
+/// The conversation a queued message is put in: the Message-ID it is
+/// anchored to, if any.
+///
+/// Inputs: the directory of the store and the outbox id.
+fn thread_anchor(dir: &tempfile::TempDir, id: OutboxId) -> Option<String> {
+    let db = rusqlite::Connection::open(dir.path().join("store").join("rimu.db")).unwrap();
+    db.query_row("SELECT thread_anchor FROM outbox WHERE id = ?1", [id.0], |row| row.get(0)).unwrap()
+}
+
+/// A forward is queued in the conversation of the message it forwards.
+/// Cancel keeps that on the draft, so Undo without an edit, or after a
+/// save that changes nothing, queues it in the same conversation.
+#[test]
+fn an_unchanged_forward_keeps_its_conversation_through_cancel_and_undo() {
+    for saved_unchanged in [false, true] {
+        let (dir, core, _account, forward) = forward_with_footer("Footer test", "Keep signed");
+        let original = forward.forward_of.expect("a forward of the request");
+        let queued = core.send(&forward, Duration::from_secs(600)).unwrap();
+        let conversation = thread_anchor(&dir, queued);
+        assert!(conversation.is_some(), "queued in the request's conversation");
+
+        let saved = core.outgoing_to_draft(queued).unwrap().expect("moved to Drafts");
+        assert_eq!(core.store().draft_version(saved).unwrap().unwrap().forward_of, Some(original));
+        if saved_unchanged {
+            let content = core.store().draft(saved).unwrap();
+            core.save_draft(Some(saved), &content, now()).unwrap();
+        }
+        let again = core.send_cancelled_again(saved, Duration::ZERO).unwrap();
+        assert_eq!(thread_anchor(&dir, again), conversation, "saved {saved_unchanged}");
+        assert_eq!(core.store().outgoing_signing(again).unwrap(), Some(OutgoingSigning::Pgp));
+    }
+}
+
+/// The message a forward or a reply was made from is gone from the
+/// store by the time the queued message is cancelled, while the
+/// conversation lives on in a later message. Undo without an edit
+/// queues the message in that conversation all the same; a link set by
+/// hand afterwards, or a changed draft, does not use what was kept.
+#[test]
+fn undo_keeps_the_conversation_when_the_original_is_gone() {
+    const CHILD: &[u8] = b"Message-ID: <child@x>\r\nIn-Reply-To: <ask@x>\r\nReferences: <ask@x>\r\n\
+From: Anna <anna@studio.example>\r\nTo: me@example.com\r\nSubject: Re: Breakdown\r\n\
+Date: Mon, 16 Nov 2026 11:00:00 +0000\r\n\r\nAny news?\r\n";
+    for (reply, then) in [(false, "undo"), (true, "undo"), (false, "clear the link"), (false, "edit")] {
+        let (_dir, core, account, forward) = forward_with_footer("Footer test", "Keep signed");
+        let original = forward.forward_of.expect("a forward of the request");
+        let inbox = core.store().upsert_mailbox(account, "INBOX", Some(MailboxRole::Inbox)).unwrap();
+        let location = Location { mailbox: inbox, uid: 2, flags: Flags::default(), modseq: None };
+        core.ingest(&location, CHILD).unwrap();
+        let draft = if reply {
+            Draft { markdown: "Keep signed".into(), ..core.reply_draft(original, false).unwrap() }
+        } else {
+            forward
+        };
+        let queued = core.send(&draft, Duration::from_secs(600)).unwrap();
+        core.store().remove_copy(inbox, 1).unwrap();
+        core.store().purge_orphans(account).unwrap();
+        let conversation = core.store().outgoing_thread(queued).unwrap();
+        assert!(conversation.is_some(), "the conversation lives on in the later message");
+
+        let saved = core.outgoing_to_draft(queued).unwrap().expect("moved to Drafts");
+        let version = core.store().draft_version(saved).unwrap().unwrap();
+        assert_eq!((version.forward_of, version.content.in_reply_to), (None, None), "nothing to link to");
+        let expected = match then {
+            "undo" => conversation,
+            "clear the link" => {
+                // Already clear: not a change, the conversation stays.
+                core.store().set_draft_forward_of(saved, None).unwrap();
+                conversation
+            }
+            "edit" => {
+                let content = rimu_store::DraftContent { markdown: "Changed".into(), ..version.content };
+                core.save_draft(Some(saved), &content, now()).unwrap();
+                None
+            }
+            other => unreachable!("{other}"),
+        };
+        let again = core.send_cancelled_again(saved, Duration::ZERO).unwrap();
+        assert_eq!(core.store().outgoing_thread(again).unwrap(), expected, "reply {reply}, then {then}");
+        if then != "edit" {
+            assert_eq!(core.store().outgoing_signing(again).unwrap(), Some(OutgoingSigning::Pgp));
+        }
+    }
+}
+
+/// The forward link of a draft decides the conversation of its message
+/// and is stored without a save of the draft. A link set or cleared
+/// after Undo of Cancel read the draft makes Undo read it again: the
+/// message is in the conversation of the link as it is last.
+#[test]
+fn a_forward_link_changed_while_undo_reads_the_draft_is_the_one_used() {
+    // (the link before Undo starts, the link stored after its first read)
+    for (linked_before, linked_after) in [(false, true), (true, false)] {
+        let what = format!("linked before {linked_before}, after {linked_after}");
+        let (dir, core, _account, forward) = forward_with_footer("Footer test", "Keep signed");
+        let original = forward.forward_of.expect("a forward of the request");
+        let queued = core.send(&forward, Duration::from_secs(600)).unwrap();
+        assert!(thread_anchor(&dir, queued).is_some(), "{what}: queued in the request's conversation");
+        let saved = core.outgoing_to_draft(queued).unwrap().expect("moved to Drafts");
+        core.set_draft_forward_of(saved, linked_before.then_some(original)).unwrap();
+
+        let mut reads = Vec::new();
+        let again = core
+            .send_cancelled_again_observed(saved, Duration::ZERO, &mut |read| {
+                reads.push(read);
+                if read == 0 {
+                    core.set_draft_forward_of(saved, linked_after.then_some(original)).unwrap();
+                }
+            })
+            .unwrap();
+        assert_eq!(reads, [0, 1], "{what}: the draft was read again");
+        assert_eq!(thread_anchor(&dir, again).is_some(), linked_after, "{what}: the conversation of the last link");
+        assert!(core.store().draft_version(saved).unwrap().is_none(), "{what}");
+    }
+}
+
+/// A signature written with `\r\n` line endings, and far longer than
+/// its HTML (an unused link definition), is taken off the original on
+/// Cancel as one written with `\n` is: the box is ticked, an unchanged
+/// Undo sends both parts as queued, and clearing the box removes the
+/// signature from both parts.
+#[test]
+fn a_signature_with_mail_line_endings_is_cut_off_by_what_was_kept() {
+    let unused = format!("[unused]: https://example.org/{}", "a".repeat(3_000));
+    for ending in ["\n", "\r\n"] {
+        let footer = ["Footer test", "", "-- ", "Other contact", "", unused.as_str()].join(ending);
+        let (_dir, core, _account, forward) = forward_with_footer(&footer, "Here it is.");
+        let bare = {
+            let id = core.send(&Draft { adds_signature: Some(false), ..forward.clone() }, Duration::from_secs(600)).unwrap();
+            let parts = both_parts(&core, id);
+            assert!(core.store().cancel_outgoing(id).unwrap());
+            parts
+        };
+        let queued = core.send(&forward, Duration::from_secs(600)).unwrap();
+        let original = both_parts(&core, queued);
+        let words = ["Footer test", "Other contact"];
+        assert_eq!(counts(&original, &words), [(1, 1); 2], "{ending:?}: as queued");
+
+        let saved = core.outgoing_to_draft(queued).unwrap().expect("moved to Drafts");
+        let content = core.store().draft(saved).unwrap();
+        assert_eq!(content.adds_signature, Some(true), "{ending:?}: the box");
+        let quoted = content.quoted.clone().expect("the original");
+        assert_eq!(counts(&(quoted.text, quoted.html), &words), [(0, 0); 2], "{ending:?}: off the original");
+
+        let again = core.send_cancelled_again(saved, Duration::ZERO).unwrap();
+        assert_eq!(both_parts(&core, again), original, "{ending:?}: both parts as they were queued");
+        let saved = core.outgoing_to_draft(again).unwrap().expect("moved to Drafts");
+        clear_the_box(&core, saved);
+        let cleared = core.send_cancelled_again(saved, Duration::ZERO).unwrap();
+        assert_eq!(both_parts(&core, cleared), bare, "{ending:?}: the message without the signature");
+    }
+}

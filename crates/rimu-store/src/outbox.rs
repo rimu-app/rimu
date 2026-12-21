@@ -9,10 +9,11 @@ use rusqlite::{params, OptionalExtension, Row, Transaction};
 
 use crate::blobs::ContentHash;
 use crate::db::Store;
-use crate::drafts::{delete_draft_rows, set_reply_target, write_draft, DraftContent, DraftId};
+use crate::drafts::{delete_draft_rows, set_forward_target, set_reply_target, write_draft, DraftContent, DraftId};
 use crate::error::{Result, StoreError};
 use crate::outgoing_signing::OutgoingSigning;
 use crate::types::AccountId;
+use rimu_model::DocId;
 
 /// The start of the error text of a message whose sending was cut off after
 /// the server may already have taken it: a connection lost after the message
@@ -99,6 +100,9 @@ pub struct OutboxItem {
     pub scheduled: bool,
 }
 
+/// What a saved draft was read at: its revision and its forward link.
+type ReadAt = (i64, Option<DocId>);
+
 /// A message to put in the outbox.
 #[derive(Debug, Clone, Copy)]
 pub struct NewOutgoing<'a> {
@@ -166,21 +170,23 @@ impl Store {
     /// delete that draft, unless the draft was saved again meanwhile.
     ///
     /// Inputs: as [`Store::enqueue_outgoing_replacing`], with the saved
-    /// draft and the revision the message was built from (what
-    /// [`Store::draft_version`] gave). The revision is compared in the
-    /// transaction that queues the message and deletes the draft.
-    /// Returns the outbox id; `None`, with nothing queued and the draft
-    /// as it is, when the draft is at another revision by now or is
-    /// gone; or [`StoreError::NotFound`] when there are no recipients.
+    /// draft and the revision and forward link the message was built
+    /// from (what [`Store::draft_version`] gave; the link decides the
+    /// message's conversation and is stored without moving the revision
+    /// on). Both are compared in the transaction that queues the message
+    /// and deletes the draft. Returns the outbox id; `None`, with
+    /// nothing queued and the draft as it is, when the draft is at
+    /// another revision or has another link by now, or is gone; or
+    /// [`StoreError::NotFound`] when there are no recipients.
     pub fn enqueue_outgoing_replacing_version(
         &self,
         message: &NewOutgoing<'_>,
         draft: DraftId,
-        revision: i64,
+        (revision, forward_of): (i64, Option<DocId>),
         now: i64,
         delay: i64,
     ) -> Result<Option<OutboxId>> {
-        self.enqueue(message, Some((draft, Some(revision))), now, now + delay, false)
+        self.enqueue(message, Some((draft, Some((revision, forward_of)))), now, now + delay, false)
     }
 
     /// Queue a message to be sent at a time the user chose ("Send Later")
@@ -205,7 +211,8 @@ impl Store {
     /// [`Store::enqueue_outgoing_scheduled`].
     ///
     /// Inputs: the message, the saved draft to delete (or `None`) with
-    /// the revision it must still be at (or `None` for whatever it is at),
+    /// the revision and forward link it must still have (or `None` for
+    /// whatever it has),
     /// the current time, the time before which it is not sent, Unix
     /// seconds, and whether that time is the user's choice. Returns the
     /// outbox id; `None`, with nothing queued or deleted, when the draft
@@ -214,7 +221,7 @@ impl Store {
     fn enqueue(
         &self,
         message: &NewOutgoing<'_>,
-        draft: Option<(DraftId, Option<i64>)>,
+        draft: Option<(DraftId, Option<ReadAt>)>,
         now: i64,
         not_before: i64,
         scheduled: bool,
@@ -225,13 +232,15 @@ impl Store {
         }
         let hash = self.blobs.put(raw)?;
         let queued = self.write(|tx| {
-            if let Some((draft, Some(revision))) = draft {
-                // The message was built from that revision: a draft saved
-                // again since holds something else, and stays.
-                let now_at: Option<i64> = tx
-                    .query_row("SELECT revision FROM draft WHERE id = ?1", [draft.0], |row| row.get(0))
+            if let Some((draft, Some(version))) = draft {
+                // The message was built from that version: a draft saved
+                // or linked again since holds something else, and stays.
+                let now_at: Option<(i64, Option<i64>)> = tx
+                    .query_row("SELECT revision, forward_of FROM draft WHERE id = ?1", [draft.0], |row| {
+                        Ok((row.get(0)?, row.get(1)?))
+                    })
                     .optional()?;
-                if now_at != Some(revision) {
+                if now_at.map(|(revision, link)| (revision, link.map(|id| id as DocId))) != Some(version) {
                     return Ok(None);
                 }
             }
@@ -360,6 +369,9 @@ impl Store {
                 return Ok(None);
             }
             let (draft, _) = write_draft(tx, None, content, &hashes, now)?;
+            // Before the row goes: the conversation it was queued in.
+            let anchor: Option<String> =
+                tx.query_row("SELECT thread_anchor FROM outbox WHERE id = ?1", [id.0], |row| row.get(0))?;
             // Before the row goes: Undo of Cancel queues the message as
             // it was to be signed, whatever the account says by then.
             crate::outgoing_signing::remember_cancelled_sign(tx, id, draft, signed)?;
@@ -367,9 +379,16 @@ impl Store {
             let Some(raw) = take_waiting(tx, id)? else {
                 return Ok(None);
             };
-            if let Some(answered) = answers {
-                set_reply_target(tx, draft, content.account, answered)?;
+            match (answers, &anchor) {
+                (Some(answered), _) => set_reply_target(tx, draft, content.account, answered)?,
+                // Not a reply and yet in a conversation: a forward of that message.
+                (None, Some(forwarded)) => set_forward_target(tx, draft, content.account, forwarded)?,
+                (None, None) => {}
             }
+            // The message answered or forwarded may not be stored any
+            // more, and then neither link is set: the conversation
+            // itself is kept for Undo.
+            tx.execute("UPDATE draft SET cancelled_anchor = ?2 WHERE id = ?1", params![draft.0, anchor])?;
             Ok(Some((draft, raw)))
         });
         match taken {

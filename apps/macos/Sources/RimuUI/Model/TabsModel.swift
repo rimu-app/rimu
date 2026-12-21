@@ -105,6 +105,8 @@ public final class TabsModel {
             return
         }
         tabs.remove(at: index)
+        // The tab's reader goes with it: its quick reply saves what it holds.
+        tab.reader.dropQuickReply()
         if active === tab {
             active = index > 0 ? tabs[index - 1] : nil
         }

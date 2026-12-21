@@ -87,6 +87,8 @@ public final class MessageWindowCenter {
     ///
     /// - Parameter id: The window id.
     public func windowClosed(_ id: UUID) {
+        // The window's reader goes with it: its quick reply saves what it holds.
+        windows.first { $0.id == id }?.reader.dropQuickReply()
         windows.removeAll { $0.id == id }
         pendingOpen.removeAll { $0 == id }
         if focused?.id == id {

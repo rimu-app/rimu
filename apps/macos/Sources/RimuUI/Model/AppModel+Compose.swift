@@ -98,23 +98,82 @@ extension AppModel {
         }
     }
 
-    /// Reopen a saved draft: bring its window forward if it is open, else load
-    /// it and open a compose window that keeps saving to the same draft.
+    /// Reopen a saved draft: bring its window forward if it is open, move
+    /// it into a window if a quick reply holds it, else load it and open
+    /// a compose window that keeps saving to the same draft. A saved
+    /// draft has one editor: a second one would write over the first.
+    /// A draft that Undo of Cancel is queuing is not opened.
     ///
     /// - Parameter id: The draft id.
     public func openSavedDraft(_ id: Int64) async {
-        if let open = compose.models.values.first(where: { $0.savedDraftID == id }) {
-            compose.requestWindow(open.id)
+        guard !compose.isQueueing(id) else {
+            return
+        }
+        if let editor = editor(ofDraft: id) {
+            showInWindow(editor)
+            return
+        }
+        // A quick reply that is closing writes its last text first.
+        await compose.closingFinished(ofDraft: id)
+        guard !compose.isQueueing(id) else {
+            return
+        }
+        if let editor = editor(ofDraft: id) {
+            showInWindow(editor)
             return
         }
         let service: MailService = self.service
+        let queuedBefore: Int = compose.timesQueued(id)
         do {
             let info: DraftInfo = try await Background.run { try service.loadDraft(draftId: id) }
+            // While it was read: Undo began to queue it or has queued it
+            // (the draft read is gone then), or it was opened elsewhere.
+            guard !compose.isQueueing(id), compose.timesQueued(id) == queuedBefore else {
+                return
+            }
+            if let editor = editor(ofDraft: id) {
+                showInWindow(editor)
+                return
+            }
             openCompose(ComposeDraft(info: info), focus: .body, savedDraftID: id)
         } catch {
             notice = "Could not open the draft: \(ErrorText.describe(error))"
             await refreshDrafts()
         }
+    }
+
+    /// The editor a saved draft is being written in, if any: a compose
+    /// window's, one that closed with text it could not save (both are
+    /// with the compose center), or the quick reply of a reader. A box a
+    /// reader has left is not one: it saves what it holds and is done.
+    ///
+    /// - Parameter id: The saved draft.
+    /// - Returns: The editor, or `nil` when the draft is not open.
+    func editor(ofDraft id: Int64) -> ComposeModel? {
+        let boxes: [ComposeModel] = ([reader] + conversationTabs.map(\.reader)).compactMap(\.quickReply)
+            .filter(\.isEditing).map(\.compose)
+        return (Array(compose.models.values) + boxes).first {
+            $0.savedDraftID == id && $0.phase == .editing && !$0.isDiscarded
+        }
+    }
+
+    /// Show an editor in its compose window: the window comes forward,
+    /// or the quick reply that holds the editor gives it to a window, as
+    /// `⌘O` does.
+    ///
+    /// - Parameter editor: The editor.
+    func showInWindow(_ editor: ComposeModel) {
+        if compose.model(for: editor.id) != nil {
+            compose.requestWindow(editor.id)
+            return
+        }
+        for reader in [reader] + conversationTabs.map(\.reader) where reader.quickReply?.compose === editor {
+            reader.quickReply = nil
+        }
+        // The compose window shows the whole text: the attachment check reads all of it.
+        editor.attachmentWarning.ownText = nil
+        editor.templates.fillsLater = true
+        compose.open(editor)
     }
 
     /// Register a draft and ask the view to open its window.
@@ -160,6 +219,7 @@ extension AppModel {
         }
         wireDraftCallbacks(model)
         wireAttachmentWarning(model)
+        compose.note(model)
         return model
     }
 

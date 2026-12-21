@@ -64,6 +64,19 @@ enum Signing {
     AsBefore(Option<rimu_store::OutgoingSigning>),
 }
 
+/// What a saved draft was read at: its revision and its forward link.
+type ReadAt = (i64, Option<DocId>);
+
+/// Where a message being queued comes from.
+struct QueueSource<'a> {
+    /// The saved draft it replaces, with the revision and forward link
+    /// the draft was read at (`None` for whatever it has).
+    saved: Option<(DraftId, Option<ReadAt>)>,
+    /// The Message-ID that anchors its conversation when the draft's own
+    /// links give none: a cancelled message queued again.
+    conversation: Option<&'a str>,
+}
+
 /// Which signature follows the quoted original of a message being built.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Footer {
@@ -251,10 +264,14 @@ impl Core {
                 }
                 None => (Signing::AsTheAccountSays, Footer::AsTheAccountSays),
             };
+            // The same message again goes where it was, also when what it
+            // answered or forwarded is no longer stored.
+            let conversation = version.cancelled_anchor.filter(|_| version.cancelled_sign.is_some());
+            let read_at = (version.revision, version.forward_of);
             let draft = self.draft_to_queue(saved, version.content, version.forward_of);
             let when = SendTime::AfterUndo(undo_window);
-            let queued =
-                self.queue_message_with(&draft, Some((saved, Some(version.revision))), when, unix_now(), None, signing, &footer)?;
+            let source = QueueSource { saved: Some((saved, Some(read_at))), conversation: conversation.as_deref() };
+            let queued = self.queue_message_with(&draft, source, when, unix_now(), None, signing, &footer)?;
             if let Some(id) = queued {
                 return Ok(id);
             }
@@ -314,8 +331,8 @@ impl Core {
         calendar: Option<OutgoingCalendar>,
         signing: Signing,
     ) -> Result<OutboxId> {
-        let saved = saved.map(|saved| (saved, None));
-        let queued = self.queue_message_with(draft, saved, when, now, calendar, signing, &Footer::AsTheAccountSays)?;
+        let source = QueueSource { saved: saved.map(|saved| (saved, None)), conversation: None };
+        let queued = self.queue_message_with(draft, source, when, now, calendar, signing, &Footer::AsTheAccountSays)?;
         // Without a revision to hold the draft to, a message is always queued.
         queued.ok_or_else(|| rimu_store::StoreError::NotFound("draft").into())
     }
@@ -324,23 +341,25 @@ impl Core {
     /// quoted original.
     ///
     /// Inputs: as [`Core::queue_message`], with the saved draft's
-    /// revision the draft was read at (`None` for whatever it is at),
+    /// revision and forward link the draft was read at (`None` for
+    /// whatever it has),
     /// and the signature to put after the draft's quoted original. The
     /// signature that was put there is kept with the queued message.
     /// Returns as [`Core::queue_message`], or `None`, with nothing
     /// queued and the saved draft as it is, when that draft is not at
-    /// the revision given any more.
+    /// the revision given, or has another link, by now.
     #[allow(clippy::too_many_arguments)]
     fn queue_message_with(
         &self,
         draft: &Draft,
-        saved: Option<(DraftId, Option<i64>)>,
+        source: QueueSource<'_>,
         when: SendTime,
         now: i64,
         calendar: Option<OutgoingCalendar>,
         signing: Signing,
         footer: &Footer,
     ) -> Result<Option<OutboxId>> {
+        let QueueSource { saved, conversation } = source;
         let sender = self.store().sender_for(draft.account, draft.from.as_deref())?;
         let clock = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
         let message_id = new_message_id(&sender.email, clock.as_nanos());
@@ -359,7 +378,8 @@ impl Core {
             (Some(original), _) => Some(original.clone()),
             (None, Some(source)) => self.store().message_header_id(source)?,
             (None, None) => None,
-        };
+        }
+        .or_else(|| conversation.map(str::to_owned));
         let preview = parse_message(&raw, &no_extract).map(|parsed| parsed.preview).unwrap_or_default();
         let outgoing = NewOutgoing {
             account: draft.account,
@@ -376,9 +396,9 @@ impl Core {
             footer: Some(&footer),
         };
         let queued = match (when, saved) {
-            (SendTime::AfterUndo(undo_window), Some((saved, Some(revision)))) => self
+            (SendTime::AfterUndo(undo_window), Some((saved, Some(read_at)))) => self
                 .store()
-                .enqueue_outgoing_replacing_version(&outgoing, saved, revision, now, undo_window.as_secs() as i64)?,
+                .enqueue_outgoing_replacing_version(&outgoing, saved, read_at, now, undo_window.as_secs() as i64)?,
             (SendTime::AfterUndo(undo_window), Some((saved, None))) => {
                 Some(self.store().enqueue_outgoing_replacing(&outgoing, Some(saved), now, undo_window.as_secs() as i64)?)
             }

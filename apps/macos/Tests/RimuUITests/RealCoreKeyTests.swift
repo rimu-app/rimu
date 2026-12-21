@@ -633,7 +633,10 @@ final class RealCoreKeyTests: XCTestCase {
                     await closing.value
                 case .notStarted:
                     await model.perform(.undo)
-                    model.compose.remove(window.id)
+                    // The window is done: Send in it queues no second copy.
+                    XCTAssertNotEqual(window.phase, .editing, name)
+                    let second: Int64? = await window.send()
+                    XCTAssertNil(second, name)
                 }
 
                 XCTAssertNil(model.notice, name)
@@ -656,5 +659,111 @@ final class RealCoreKeyTests: XCTestCase {
                 }
             }
         }
+    }
+
+    /// Run SQL on the store's database file, beside the core.
+    ///
+    /// - Parameter sql: The statements.
+    /// - Throws: When the database cannot be opened or refuses them.
+    private func runSQL(_ sql: String) throws {
+        var db: OpaquePointer?
+        let path: String = directory.appendingPathComponent("store").appendingPathComponent("rimu.db").path
+        guard sqlite3_open(path, &db) == SQLITE_OK else {
+            throw RimuError.Storage(message: "cannot open \(path)")
+        }
+        defer { sqlite3_close(db) }
+        sqlite3_busy_timeout(db, 5_000)
+        guard sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK else {
+            throw RimuError.Storage(message: String(cString: sqlite3_errmsg(db)))
+        }
+    }
+
+    /// The window's last save is refused by the database (a trigger
+    /// rejects the update that carries the new text). Undo with the
+    /// window open queues nothing: the saved draft is still the
+    /// cancelled message, the window keeps the edit and says the save
+    /// failed, and the offer is back. With the trigger gone, Undo queues
+    /// one message: the edit, without the footer the edit cleared, to
+    /// be signed.
+    func testUndoOfCancelQueuesNothingWhenTheLastSaveFails() async throws {
+        try await undoWithAFailingSave(closedFirst: false)
+    }
+
+    /// The same when the window was closed before Undo, its closing save
+    /// refused, and nothing but the app holds its editor.
+    func testUndoOfCancelQueuesNothingAfterAFailedClose() async throws {
+        try await undoWithAFailingSave(closedFirst: true)
+    }
+
+    /// The body of the two tests above.
+    ///
+    /// - Parameter closedFirst: Whether the window closes, and the test
+    ///   lets go of its editor, before Undo.
+    /// - Throws: When a step of the setup fails.
+    private func undoWithAFailingSave(closedFirst: Bool) async throws {
+        let service: RimuMailService = try RimuMailService.open(dataDirectory: directory, semantic: false)
+        let accountID: Int64 = try addAccount(service, "me@example.test")
+        let model: AppModel = await makeModel(service)
+        await model.generatePgpKey(for: accountID)
+        await model.setSignOutgoing(for: accountID, .pgp)
+        await model.setSignatureChoices(
+            SignatureChoices(onNew: false, onReplies: false, onForwards: false, position: .atEnd), for: accountID)
+        let named: Bool = await model.updateAccount(accountID, displayName: "Me", signature: "Footer test")
+        XCTAssertTrue(named)
+        var forward: ComposeDraft = ComposeDraft(
+            accountID: accountID, to: "anna@studio.example", subject: "Fwd: Invoice", markdown: "Keep signed")
+        forward.quoted = QuotedOriginal(
+            html: "<p>---------- Forwarded message ----------</p><p>The original</p>",
+            text: "---------- Forwarded message ----------\nThe original\n")
+        forward.addsSignature = true
+        let outboxID: Int64 = try service.send(draft: forward.info(), savedDraftId: nil, undoSeconds: 600)
+        await model.outbox.refresh()
+        await model.cancelOutgoing(outboxID)
+        guard case .outgoingCancelled(let draftID, _) = model.undo.offer?.kind else {
+            return XCTFail("no undo offer")
+        }
+        await model.openSavedDraft(draftID)
+        try runSQL(
+            """
+            CREATE TRIGGER reject_edit BEFORE UPDATE ON draft WHEN NEW.markdown LIKE '%Updated message%'
+            BEGIN SELECT RAISE(ABORT, 'rejected for the test'); END;
+            """)
+        try await { @MainActor in
+            let opened: ComposeModel = try XCTUnwrap(model.compose.models.values.first { $0.savedDraftID == draftID })
+            opened.setAddsSignature(false)
+            opened.setMarkdown("Updated message")
+            if closedFirst {
+                await opened.windowDidClose()
+                model.compose.windowClosed(opened.id)
+                XCTAssertNotNil(opened.saveError, "the close reported the error")
+            }
+        }()
+        await model.perform(.undo)
+        XCTAssertEqual(try service.outbox(accountId: accountID).count, 0, "nothing is queued")
+        XCTAssertEqual(try service.loadDraft(draftId: draftID).markdown, "Keep signed", "the saved draft stays")
+        let window: ComposeModel = try XCTUnwrap(model.compose.editors(ofDraft: draftID).first, "the edit is kept")
+        XCTAssertEqual(model.compose.editors(ofDraft: draftID).count, 1)
+        XCTAssertEqual(window.phase, .editing)
+        XCTAssertEqual(window.draft.markdown, "Updated message")
+        XCTAssertNotNil(window.saveError)
+        guard case .outgoingCancelled(let offered, _) = model.undo.offer?.kind else {
+            return XCTFail("the offer is not back")
+        }
+        XCTAssertEqual(offered, draftID)
+
+        try runSQL("DROP TRIGGER reject_edit;")
+        await model.perform(.undo)
+        let queued: [OutboxEntry] = try service.outbox(accountId: accountID)
+        XCTAssertEqual(queued.count, 1)
+        let id: Int64 = try XCTUnwrap(queued.first?.id)
+        let message: OutgoingMessage = try XCTUnwrap(try service.outgoingMessage(outboxId: id))
+        let body: String = [message.document, message.quotedDocument].compactMap { $0 }.joined(separator: "\n")
+        XCTAssertTrue(body.contains("Updated message"), body)
+        XCTAssertFalse(body.contains("Keep signed") || body.contains("Footer test"), body)
+        XCTAssertEqual(try queuedSigning(), ["pgp"])
+        XCTAssertNil(window.saveError)
+        let second: Int64? = await window.send()
+        XCTAssertNil(second)
+        XCTAssertEqual(try service.outbox(accountId: accountID).count, 1, "one copy")
     }
 }
