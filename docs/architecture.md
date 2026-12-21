@@ -2461,11 +2461,18 @@ RFC 3156) or S/MIME (RFC 8551). Encrypting what is sent is a later slice.
   new window or box begins with (`ComposeModel.startsFresh`) is
   deleted on close for being equal to it. All of a draft's text is
   compared by bytes, and a save that would write what the saved draft
-  already holds is not made (`ComposeModel.savedContent`). The store
+  already holds is not made (`ComposeModel.savedContent`); what a
+  save does besides writing still happens then: a save error from
+  other text is cleared and a forward's link whose storing failed is
+  stored. The store
   agrees: a save that changes nothing of a draft that came out of the
   Outbox keeps how the message was to be signed (`same_as_stored` in
-  `write_draft`, where the first choice of the footer signature counts
-  as no change), so Undo of Cancel queues it as before; any change
+  `write_draft`), so Undo of Cancel queues it as before. The first
+  choice of the footer signature is no change when it gives the
+  message the footer it would have had without a choice, which is
+  what a window chooses when it opens; ticking the box to the other
+  side on a forward whose footer the core adds after the original is
+  an edit (`same_footer_as_unchosen`). Any change
   clears that and the draft is sent as the account says then. The Bcc recipients of a queued message are the envelope
   recipients whose mailbox neither To nor Cc has (`hidden_recipients`),
   in the Outbox view and when the message becomes a draft again. The app hands every stored PGP key over in one call, with the
@@ -2508,11 +2515,17 @@ RFC 3156) or S/MIME (RFC 8551). Encrypting what is sent is a later slice.
   takes names that differ in case, in the composition or order of
   accents, or in a letter with a second code point for one name. A
   file from an earlier version, `<email>.pgp`, can therefore hold the
-  key of more than one address, and is shared: read for an address
-  whose name the volume's normalization makes the file's (same case)
-  until that address has its own key or removed it, never written to
-  and never deleted (a removal leaves `key-<SHA-256>.removed`, so the
-  older key does not come back for that address). The store decides from a
+  key of more than one address, and its name does not say whose. It
+  is asked for an address whose name the volume could take for the
+  file's (accents, marks and case folded), until that address has its
+  own key or removed it, and it is that address's key when the key
+  names the address in a user id (`pgp_key_names_mailbox`, the rule
+  the core signs by). When the key names another address, the
+  address's own key may have been written over: reading fails
+  (`KeyFiles.OwnerUnknown`), which is not "no key". Such a file is
+  never written to and never deleted (a removal leaves
+  `key-<SHA-256>.removed`, so the older key does not come back for
+  that address). The store decides from a
   listing of the folder: a folder that is not there holds no keys, and
   one that cannot be listed is an error, so the account is not taken
   for read and its mail is not queued unsigned. What Settings shows

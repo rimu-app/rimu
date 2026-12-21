@@ -646,16 +646,19 @@ pub(crate) fn write_draft(
 ///
 /// Inputs: the transaction, the stored draft, the content to save and
 /// the blob hashes of its attachments, in order. The choice to add the
-/// account's signature counts as the same when the stored draft has
-/// none yet (a window makes that choice when it opens, from the
-/// account's settings) or has the same one. Returns false for a draft
-/// that does not exist.
+/// account's signature counts as the same when it is the stored one, or
+/// when the stored draft has none yet and the choice saved gives the
+/// message the footer it would have had without one
+/// ([`same_footer_as_unchosen`]: a window makes the choice when it
+/// opens, from the account's settings; the user ticking the box to the
+/// other side is an edit). Returns false for a draft that does not
+/// exist.
 fn same_as_stored(tx: &Transaction<'_>, id: DraftId, content: &DraftContent, hashes: &[ContentHash]) -> Result<bool> {
     let same_row: Option<bool> = tx
         .query_row(
             "SELECT account_id = ?2 AND to_list = ?3 AND cc_list = ?4 AND bcc_list = ?5 AND subject = ?6
                     AND markdown = ?7 AND in_reply_to IS ?8 AND from_address IS ?9 AND quoted_html IS ?10
-                    AND quoted_text IS ?11 AND (adds_signature IS NULL OR adds_signature IS ?12)
+                    AND quoted_text IS ?11 AND (adds_signature IS ?12 OR (adds_signature IS NULL AND ?13))
              FROM draft WHERE id = ?1",
             params![
                 id.0,
@@ -669,7 +672,8 @@ fn same_as_stored(tx: &Transaction<'_>, id: DraftId, content: &DraftContent, has
                 content.from,
                 content.quoted.as_ref().map(|quoted| quoted.html.as_str()),
                 content.quoted.as_ref().map(|quoted| quoted.text.as_str()),
-                content.adds_signature
+                content.adds_signature,
+                same_footer_as_unchosen(tx, content)?
             ],
             |row| row.get(0),
         )
@@ -694,6 +698,42 @@ fn same_as_stored(tx: &Transaction<'_>, id: DraftId, content: &DraftContent, has
                 && old.4[..] == hash.0[..]
         });
     Ok(same_files)
+}
+
+/// Whether a content's choice to add the account's signature gives the
+/// message the same footer as no choice would.
+///
+/// Inputs: the transaction and the content to save. The choice reaches
+/// the message only where the core adds the signature itself: after the
+/// quoted original of a forward or a reply, for an account that places
+/// its signature at the very end and has one. There, no choice follows
+/// the account's switch for that kind of mail (a draft that answers a
+/// message is a reply, any other with an original a forward, as the
+/// core has it when it builds the message), so a choice equal to that
+/// switch changes nothing and the other one does. Everywhere else the
+/// signature is part of the text, which is compared by itself. Returns
+/// true when the footer is the same, also for a content without a
+/// choice.
+fn same_footer_as_unchosen(tx: &Transaction<'_>, content: &DraftContent) -> Result<bool> {
+    let Some(choice) = content.adds_signature else {
+        return Ok(true);
+    };
+    if content.quoted.is_none() {
+        return Ok(true);
+    }
+    let account: Option<(String, bool, bool, bool)> = tx
+        .query_row(
+            "SELECT signature, signature_at_end, signature_on_replies, signature_on_forwards
+             FROM account WHERE id = ?1",
+            [content.account.0],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+        )
+        .optional()?;
+    let Some((signature, at_end, on_replies, on_forwards)) = account else {
+        return Ok(false);
+    };
+    let unchosen = if content.in_reply_to.is_some() { on_replies } else { on_forwards };
+    Ok(!at_end || signature.trim().is_empty() || choice == unchosen)
 }
 
 /// Record which stored message a draft answers, in a transaction.

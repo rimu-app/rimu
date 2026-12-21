@@ -204,6 +204,96 @@ final class RealCoreKeyTests: XCTestCase {
         }
     }
 
+    // MARK: A key file of an earlier version, named in another case
+
+    /// `testAnOlderKeyFileNamedInAnotherCase…`, for one order of the two writes.
+    ///
+    /// The file writer of an earlier version wrote the keys of two
+    /// accounts whose addresses differ in the case of an accented
+    /// letter, one after the other, to `<email>.pgp`. Only the account
+    /// written last is here now, with PGP signing on. Its key is found
+    /// in the file whatever case the file's name kept, and its mail is
+    /// queued to be signed. The account written first, added back, lost
+    /// its key to the second write: that is not "no key", so its mail is
+    /// refused, not queued unsigned. A removal settles it as an account
+    /// without a key and an import as one with its own; the file from
+    /// before keeps its bytes and an unrelated account gets no key.
+    ///
+    /// - Parameters:
+    ///   - first: The address written first.
+    ///   - second: The address written second.
+    private func checkOlderWrites(first: String, second: String) throws {
+        let service: RimuMailService = try RimuMailService.open(dataDirectory: directory, semantic: false)
+        XCTAssertFalse(sameMailbox(one: first, other: second), "two mailboxes to the core")
+        let secondID: Int64 = try addAccount(service, second)
+        try service.setSignOutgoing(accountID: secondID, signing: .pgp)
+        let firstKey: NewPgpKey = try XCTUnwrap(service.generatePgpKey(name: "First", email: first))
+        let secondKey: NewPgpKey = try XCTUnwrap(service.generatePgpKey(name: "Second", email: second))
+        try FileManager.default.createDirectory(at: secretsFolder, withIntermediateDirectories: true)
+        try firstKey.secret.write(to: secretsFolder.appendingPathComponent("\(first).pgp"), options: [.atomic])
+        try secondKey.secret.write(to: secretsFolder.appendingPathComponent("\(second).pgp"), options: [.atomic])
+        let names: [String] = try FileManager.default.contentsOfDirectory(atPath: secretsFolder.path)
+        let seeded: [Data] = try names.map { try Data(contentsOf: secretsFolder.appendingPathComponent($0)) }
+        let store: PgpKeyStore = PgpKeyStore.files(dataDirectory: directory)
+
+        // The account that is here signs with its key from the older file.
+        try AppModel.handOverCredentials(to: service, from: store)
+        XCTAssertEqual(service.pgpKeyInfo(accountID: secondID)?.keyId, secondKey.info.keyId, "\(names)")
+        XCTAssertEqual(try service.signsFrom(accountID: secondID, from: nil), .pgp)
+        _ = try service.send(draft: draft(from: secondID), savedDraftId: nil, undoSeconds: 600)
+        XCTAssertEqual(try queuedSigning(), ["pgp"], "\(names)")
+
+        // The account written first comes back, with signing on.
+        let firstID: Int64 = try addAccount(service, first)
+        try service.setSignOutgoing(accountID: firstID, signing: .pgp)
+        try AppModel.handOverCredentials(to: service, from: store)
+        if names.count == 1 {
+            // The volume ignores case: its key was written over.
+            XCTAssertNil(service.pgpKeyInfo(accountID: firstID), "the other account's key is not its key")
+            XCTAssertThrowsError(try service.signsFrom(accountID: firstID, from: nil), "not settled as unsigned")
+            XCTAssertThrowsError(try service.send(draft: draft(from: firstID), savedDraftId: nil, undoSeconds: 600))
+            XCTAssertEqual(try queuedSigning(), ["pgp"], "no unsigned row was added")
+        } else {
+            XCTAssertEqual(service.pgpKeyInfo(accountID: firstID)?.keyId, firstKey.info.keyId)
+        }
+        XCTAssertEqual(try service.signsFrom(accountID: secondID, from: nil), .pgp, "the second account signs on")
+
+        // A removal: the first account is known to have no key.
+        try store.remove(for: first)
+        try AppModel.handOverCredentials(to: service, from: store)
+        XCTAssertNil(try service.signsFrom(accountID: firstID, from: nil))
+        _ = try service.send(draft: draft(from: firstID), savedDraftId: nil, undoSeconds: 600)
+        XCTAssertEqual(try queuedSigning(), ["pgp", nil])
+
+        // An import: it signs with its own key.
+        let imported: NewPgpKey = try XCTUnwrap(service.generatePgpKey(name: "First", email: first))
+        try store.store(imported.secret, for: first)
+        try AppModel.handOverCredentials(to: service, from: store)
+        XCTAssertEqual(service.pgpKeyInfo(accountID: firstID)?.keyId, imported.info.keyId)
+        _ = try service.send(draft: draft(from: firstID), savedDraftId: nil, undoSeconds: 600)
+        _ = try service.send(draft: draft(from: secondID), savedDraftId: nil, undoSeconds: 600)
+        XCTAssertEqual(try queuedSigning(), ["pgp", nil, "pgp", "pgp"])
+        XCTAssertEqual(service.pgpKeyInfo(accountID: secondID)?.keyId, secondKey.info.keyId)
+
+        // An unrelated account gets no key, and the older files are as they were.
+        let otherID: Int64 = try addAccount(service, "other@legacy.test")
+        try AppModel.handOverCredentials(to: service, from: store)
+        XCTAssertNil(service.pgpKeyInfo(accountID: otherID))
+        for (name, bytes) in zip(names, seeded) {
+            XCTAssertEqual(try Data(contentsOf: secretsFolder.appendingPathComponent(name)), bytes, "\(name) is as it was")
+        }
+    }
+
+    /// The lower-case address written first, the upper-case one second.
+    func testAnOlderKeyFileNamedInAnotherCaseSignsForTheUpperCaseAccount() throws {
+        try checkOlderWrites(first: "r\u{e9}mi@legacy.test", second: "R\u{e9}mi@legacy.test")
+    }
+
+    /// The upper-case address written first, the lower-case one second.
+    func testAnOlderKeyFileNamedInAnotherCaseSignsForTheLowerCaseAccount() throws {
+        try checkOlderWrites(first: "R\u{e9}mi@legacy.test", second: "r\u{e9}mi@legacy.test")
+    }
+
     // MARK: Undo of Cancel
 
     /// A message taken back out of the Outbox with Cancel, whose draft
@@ -286,6 +376,87 @@ final class RealCoreKeyTests: XCTestCase {
                     try service.deleteDraft(draftId: left)
                 }
                 XCTAssertEqual(try queuedSigning(), [], name)
+            }
+        }
+    }
+
+    /// A model over the real core with the file key store of the data
+    /// directory, nothing sent and nothing saved by a timer.
+    ///
+    /// - Parameter service: The core.
+    /// - Returns: The model, loaded.
+    private func makeModel(_ service: RimuMailService) async -> AppModel {
+        let model: AppModel = AppModel(
+            service: service,
+            secrets: SecretStore(dataDirectory: directory, keychain: { _, _ in nil }),
+            searchDebounce: .zero,
+            undo: UndoModel(window: .seconds(60)),
+            sendSyncDelay: .seconds(3600),
+            autosaveDelay: .seconds(3600),
+            environment: AppEnvironment(
+                preferences: MemoryPreferences(), dock: NoDockBadge(), notifications: NoNotifications(),
+                isAppActive: { false }, activateApp: {}, openSettings: {}),
+            pgpKeys: PgpKeyStore.files(dataDirectory: directory)
+        )
+        await model.prepareEncryption()
+        await model.loadInitialState()
+        return model
+    }
+
+    /// A forward queued unsigned by an account that puts its text
+    /// footer at the end and does not add it to forwards by itself;
+    /// then PGP signing is turned on and the forward cancelled. Ticking
+    /// "Add signature" in its draft, as the first and only change, is
+    /// an edit: Undo queues the message with the footer and to be
+    /// signed, as the account says now. Opened and closed without that,
+    /// it comes back unsigned and without the footer, as it was queued.
+    func testUndoOfCancelTakesAFooterChoiceOnAForwardForAnEdit() async throws {
+        let footer: String = "Reader of Rimu"
+        let service: RimuMailService = try RimuMailService.open(dataDirectory: directory, semantic: false)
+        let accountID: Int64 = try addAccount(service, "me@example.test")
+        try service.updateAccount(accountId: accountID, displayName: "Me", signature: footer)
+        try service.setSignatureOptions(
+            accountId: accountID,
+            options: SignatureChoices(onNew: false, onReplies: false, onForwards: false, position: .atEnd))
+        let model: AppModel = await makeModel(service)
+        await model.generatePgpKey(for: accountID)
+        var forward: ComposeDraft = ComposeDraft(
+            accountID: accountID, to: "anna@studio.example", subject: "Fwd: Invoice", markdown: "See below.")
+        forward.quoted = QuotedOriginal(
+            html: "<p>---------- Forwarded message ----------</p><p>The original</p>",
+            text: "---------- Forwarded message ----------\nThe original\n")
+
+        for ticks in [true, false] {
+            await model.setSignOutgoing(for: accountID, nil)
+            let outboxID: Int64 = try service.send(draft: forward.info(), savedDraftId: nil, undoSeconds: 600)
+            XCTAssertEqual(try queuedSigning(), [nil])
+            await model.outbox.refresh()
+            await model.setSignOutgoing(for: accountID, .pgp)
+            await model.cancelOutgoing(outboxID)
+            guard case .outgoingCancelled(let draftID, _) = model.undo.offer?.kind else {
+                return XCTFail("no undo offer")
+            }
+
+            await model.openSavedDraft(draftID)
+            let window: ComposeModel = try XCTUnwrap(model.compose.models.values.first { $0.savedDraftID == draftID })
+            XCTAssertNotNil(window.draft.quoted, "a forward with its original")
+            XCTAssertFalse(window.addsSignature, "not added by itself")
+            if ticks {
+                window.setAddsSignature(true)
+                XCTAssertFalse(window.isUntouched, "the checkbox is an edit")
+            }
+            await window.windowDidClose()
+            model.compose.remove(window.id)
+            await model.perform(.undo)
+
+            XCTAssertEqual(try queuedSigning(), [ticks ? "pgp" : nil], "ticked: \(ticks)")
+            let again: Int64 = try XCTUnwrap(try service.outbox(accountId: accountID).first?.id)
+            let message: OutgoingMessage = try XCTUnwrap(try service.outgoingMessage(outboxId: again))
+            let shown: String = message.document + (message.quotedDocument ?? "")
+            XCTAssertEqual(shown.contains(footer), ticks, "the footer in the queued message, ticked: \(ticks)")
+
+            if let left = try service.outgoingToDraft(outboxId: again) {
+                _ = try service.deleteDraft(draftId: left)
             }
         }
     }

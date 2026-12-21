@@ -1028,10 +1028,15 @@ mail"). The core opens it; the app shows what happened
   in `<data>/dev-secrets`, each named `key-<SHA-256 of the address>.pgp`
   (so two addresses the volume would take for one file name never
   share a file), and no certificates are read. A file from an earlier
-  version, `<address>.pgp`, is read until the address has a key of its
-  own or removed its key, and is never changed or deleted by the app;
-  delete it by hand once no account needs it. A `dev-secrets` folder that cannot be read stops mail that
-  should be signed from being queued, until it can be read again.
+  version, `<address>.pgp`, is read for the address its key names,
+  whatever case its name has, until that address has a key of its own
+  or removed its key. It is never changed or deleted by the app; delete
+  it by hand once no account needs it. An account whose address such a
+  file's name fits while the key in it is another address's cannot
+  queue mail that should be signed until it has a key of its own
+  (Generate or Import) or signing is turned off for it. A `dev-secrets`
+  folder that cannot be read stops mail that should be signed from
+  being queued too, until it can be read again.
 
 For snapshots, `RIMU_SNAPSHOT_ENCRYPTION=pgp` (or `smime`, each also with
 `-open`; `pgp-signed`, `no-key`, `no-certificate`, `damaged`) shows a state

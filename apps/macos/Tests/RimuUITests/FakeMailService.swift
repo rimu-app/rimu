@@ -174,6 +174,8 @@ final class FakeMailService: MailService, @unchecked Sendable {
     private var nextDraftID: Int64 = 500
     /// Forward links set with `setDraftForwardOf`, by draft id.
     private var forwardLinks: [Int64: UInt64] = [:]
+    /// What `setDraftForwardOf` throws, when set (`failForwardLink(with:)`).
+    private var forwardLinkError: Error?
     /// The error `saveDraft` throws, if set.
     private var saveError: Error?
     /// A clock for draft timestamps, advanced on every save.
@@ -2545,11 +2547,21 @@ final class FakeMailService: MailService, @unchecked Sendable {
     /// - Throws: `RimuError.NotFound` when the draft does not exist.
     func setDraftForwardOf(draftId: Int64, messageId: UInt64?) throws {
         try recordThrowing("setDraftForwardOf") {
+            if let forwardLinkError {
+                throw forwardLinkError
+            }
             guard savedDrafts[draftId] != nil else {
                 throw RimuError.NotFound(message: "no draft \(draftId)")
             }
             forwardLinks[draftId] = messageId
         }
+    }
+
+    /// Make `setDraftForwardOf` throw (or succeed again with `nil`).
+    ///
+    /// - Parameter error: The error.
+    func failForwardLink(with error: Error?) {
+        locked { forwardLinkError = error }
     }
 
     /// Make `saveDraft` throw (or succeed again with `nil`).

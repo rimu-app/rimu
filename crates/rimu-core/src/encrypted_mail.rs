@@ -167,6 +167,18 @@ impl OwnPgpKey {
     }
 }
 
+/// Whether an OpenPGP secret key names a mailbox in one of its user ids:
+/// whether it is that mailbox's own key, as the core asks before it
+/// signs with it.
+///
+/// Inputs: the key as the app stores it ([`NewPgpKey::secret`]) and the
+/// address, in any spelling of its domain. Returns false for bytes that
+/// are not a key.
+pub fn pgp_key_names_mailbox(secret: &[u8], address: &str) -> bool {
+    PgpSecretKey::from_bytes(secret)
+        .is_some_and(|key| key.public_key().names_mailbox(&rimu_model::mailbox_key(address)))
+}
+
 /// Make a new OpenPGP key for an account.
 ///
 /// Inputs: the name and the address to put in the key. Returns the key

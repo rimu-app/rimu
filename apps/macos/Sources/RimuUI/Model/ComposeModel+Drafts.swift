@@ -74,7 +74,9 @@ extension ComposeModel {
         await chain.value
     }
 
-    /// Write the draft with `saveDraft`, keeping its id.
+    /// Write the draft with `saveDraft`, keeping its id. A draft the
+    /// saved draft already holds (`savedContent`) is not written again;
+    /// its save error, if any, is cleared and its forward link stored.
     ///
     /// - Parameter force: Save even when `shouldSave` is false.
     private func performSave(force: Bool) async {
@@ -82,7 +84,13 @@ extension ComposeModel {
             return
         }
         // Nothing to write: the saved draft holds exactly this already.
-        if !force, savedDraftID != nil, savedContent == draft {
+        // What a save does besides writing still happens: an error from
+        // a save of other text no longer applies (the text was changed
+        // back to what is saved), and a forward's link whose storing
+        // failed is tried again.
+        if !force, let id = savedDraftID, savedContent == draft {
+            saveError = nil
+            await storeForwardLink(draftID: id)
             return
         }
         let service: MailService = mailService

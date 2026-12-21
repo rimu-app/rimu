@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import RimuCore
 
 /// Keeps the accounts' OpenPGP secret keys between runs; the only place the
 /// app stores them. A key is kept unlocked, as the core hands it out
@@ -142,11 +143,21 @@ public struct PgpKeyStore: Sendable {
 
     /// A store of files in a data directory's `dev-secrets`; the Keychain is never touched.
     ///
-    /// - Parameter dataDirectory: The data directory.
+    /// - Parameters:
+    ///   - dataDirectory: The data directory.
+    ///   - namesMailbox: Whether a stored key names an address in one of
+    ///     its user ids; the core's own check unless a test replaces it.
+    ///     It decides whose key a file of an earlier version holds.
     /// - Returns: The store.
-    public static func files(dataDirectory: URL) -> PgpKeyStore {
+    public static func files(
+        dataDirectory: URL,
+        namesMailbox: @escaping @Sendable (Data, String) -> Bool = { key, email in
+            pgpKeyNamesMailbox(secret: key, address: email)
+        }
+    ) -> PgpKeyStore {
         let files: KeyFiles = KeyFiles(
-            folder: dataDirectory.appendingPathComponent(SecretStore.devSecretsDirectory, isDirectory: true))
+            folder: dataDirectory.appendingPathComponent(SecretStore.devSecretsDirectory, isDirectory: true),
+            namesMailbox: namesMailbox)
         return PgpKeyStore(
             readsKeychainCertificates: false,
             reader: { email in try files.key(for: email) },
@@ -172,31 +183,47 @@ public struct PgpKeyStore: Sendable {
 /// such names for one file: names that differ in case, in how an accent
 /// is composed, in the order of two combining marks, or in a letter
 /// that has a second code point (the Kelvin sign for `K`). So the name
-/// of such a file never says which address wrote it last, and every
-/// file of that form is shared: it is read for an address whose name
-/// the volume's normalization makes the file's name (same case), until
-/// that address has a key of its own or removed its key, and it is
-/// never written to and never deleted. A new key goes to the address's
-/// own file, and a removal leaves a mark (`key-<SHA-256>.removed`) that
-/// this address no longer reads the shared file, so every other address
-/// keeps what it read and the older key does not come back for this one.
+/// of such a file never says which address wrote it last. Whose key it
+/// holds is read from the key: a file whose name the volume could take
+/// for the address's (`isOlderName`) is the address's key when the key
+/// names the address in a user id, by the rule the core signs by. Such
+/// a file with a key that names another address (or with bytes that are
+/// no key) is not "no key": the address's own key may have been written
+/// over, so reading fails (`OwnerUnknown`), the account is not taken
+/// for read, and its mail is not queued unsigned. The address gets out
+/// of that with a key of its own or by removing its key: a file of an
+/// earlier version is no longer asked once the address has its hashed
+/// file or the mark a removal leaves (`key-<SHA-256>.removed`). Such a
+/// file is never written to and never deleted, so every other address
+/// keeps what it holds.
 ///
 /// Everything is decided from a listing of the folder. A folder that is
 /// not there holds no keys; a folder that cannot be listed is an error,
 /// since a key may be in it, and mail that should be signed must not go
 /// unsigned for that.
 struct KeyFiles: Sendable {
+    /// A file of an earlier version could be an address's, and its key
+    /// is not that address's: whether the address had a key is not known.
+    struct OwnerUnknown: Error, Equatable {}
+
     /// The `dev-secrets` folder.
     let folder: URL
 
-    /// The extension of the mark a removal leaves beside a shared file.
+    /// Whether a stored key names an address in one of its user ids.
+    let namesMailbox: @Sendable (Data, String) -> Bool
+
+    /// The extension of the mark a removal leaves beside a file of an earlier version.
     static let removedExtension: String = "removed"
 
     /// The key of an address.
     ///
     /// - Parameter email: The address.
-    /// - Returns: The key, or `nil` when the address has none.
-    /// - Throws: When the folder cannot be listed or the key's file cannot be read.
+    /// - Returns: The key, or `nil` when the address has none: no file
+    ///   of its own and no file of an earlier version its name fits, or
+    ///   its key was removed.
+    /// - Throws: When the folder cannot be listed or a file cannot be
+    ///   read; `OwnerUnknown` when files of an earlier version fit the
+    ///   address's name and it is not the one address the key in them names.
     func key(for email: String) throws -> Data? {
         guard Self.isUsable(email) else {
             return nil
@@ -205,10 +232,26 @@ struct KeyFiles: Sendable {
         if names.contains(hashedName(for: email)) {
             return try Data(contentsOf: file(hashedName(for: email)))
         }
-        guard hasSharedFile(email, among: names), !names.contains(removedName(for: email)) else {
+        let older: [String] = olderNames(for: email, among: names)
+        guard !older.isEmpty, !names.contains(removedName(for: email)) else {
             return nil
         }
-        return try Data(contentsOf: sharedFile(for: email))
+        var own: Data?
+        for name in older {
+            let key: Data = try Data(contentsOf: file(name))
+            guard namesMailbox(key, email) else {
+                continue
+            }
+            if let own, own != key {
+                // Two files, two keys that name the address: which one is not known.
+                throw OwnerUnknown()
+            }
+            own = key
+        }
+        guard let own else {
+            throw OwnerUnknown()
+        }
+        return own
     }
 
     /// Store the key of an address in its own file, replacing the one it has there.
@@ -234,16 +277,17 @@ struct KeyFiles: Sendable {
     ///
     /// - Parameter email: The address.
     /// - Throws: When the folder cannot be listed, the address's file
-    ///   cannot be deleted or the mark beside a shared file cannot be written.
+    ///   cannot be deleted or the mark beside a file of an earlier
+    ///   version cannot be written.
     func remove(for email: String) throws {
         guard Self.isUsable(email) else {
             return
         }
         let names: [String] = try names()
         // The mark first: were it written after the address's own file
-        // was deleted and failed, the shared file's older key would be
-        // this address's key again.
-        if hasSharedFile(email, among: names), !names.contains(removedName(for: email)) {
+        // was deleted and failed, the older file's key would be this
+        // address's key again.
+        if !olderNames(for: email, among: names).isEmpty, !names.contains(removedName(for: email)) {
             let mark: URL = file(removedName(for: email))
             try Data().write(to: mark, options: [.atomic])
             try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: mark.path)
@@ -265,27 +309,30 @@ struct KeyFiles: Sendable {
         }
     }
 
-    /// Whether the folder has a file from an earlier version named after an address.
+    /// The files of an earlier version that could be an address's.
     ///
     /// - Parameters:
     ///   - email: The address.
     ///   - names: The names in the folder.
-    /// - Returns: `true` when a name there is `<email>.pgp` once both are
-    ///   normalized as the volume does (accents decomposed, marks in
-    ///   canonical order, singletons like the Kelvin sign replaced);
-    ///   case is compared exactly. Such a file may hold the key of any
-    ///   address with that property, so it is only ever read.
-    private func hasSharedFile(_ email: String, among names: [String]) -> Bool {
-        let wanted: [UInt8] = Array("\(email).\(PgpKeyStore.fileExtension)".decomposedStringWithCanonicalMapping.utf8)
-        return names.contains { Array($0.decomposedStringWithCanonicalMapping.utf8) == wanted }
+    /// - Returns: The names there that a volume could take for
+    ///   `<email>.pgp`: equal once both are folded as `folded` does.
+    private func olderNames(for email: String, among names: [String]) -> [String] {
+        let wanted: [UInt8] = Self.folded("\(email).\(PgpKeyStore.fileExtension)")
+        let own: Set<String> = [hashedName(for: email), removedName(for: email)]
+        return names.filter { !own.contains($0) && Self.folded($0) == wanted }
     }
 
-    /// The file of an earlier version named after an address, `<email>.pgp`.
+    /// A file name as a volume that ignores case and normalizes names compares it.
     ///
-    /// - Parameter email: The address.
-    /// - Returns: The file.
-    private func sharedFile(for email: String) -> URL {
-        file("\(email).\(PgpKeyStore.fileExtension)")
+    /// - Parameter name: The name.
+    /// - Returns: Its bytes with accents decomposed, marks in canonical
+    ///   order, singletons like the Kelvin sign replaced, and case
+    ///   folded. Two names a volume takes for one file are equal here;
+    ///   so may be two it keeps apart, which only makes more files
+    ///   count as possibly an address's.
+    private static func folded(_ name: String) -> [UInt8] {
+        let caseless: String = name.decomposedStringWithCanonicalMapping.folding(options: [.caseInsensitive], locale: nil)
+        return Array(caseless.decomposedStringWithCanonicalMapping.utf8)
     }
 
     /// A file of the folder.
@@ -305,7 +352,7 @@ struct KeyFiles: Sendable {
         "key-\(Self.digest(of: email)).\(PgpKeyStore.fileExtension)"
     }
 
-    /// The name of the mark that an address no longer reads a shared file, `key-<SHA-256>.removed`.
+    /// The name of the mark that an address no longer asks the files of an earlier version, `key-<SHA-256>.removed`.
     ///
     /// - Parameter email: The address.
     /// - Returns: The name.

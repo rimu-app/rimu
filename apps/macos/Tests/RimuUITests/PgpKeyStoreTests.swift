@@ -111,41 +111,126 @@ final class PgpKeyStoreTests: XCTestCase {
         }
     }
 
+    /// What a store opened anew reads for an address.
+    private enum Read: Equatable {
+        /// These bytes.
+        case key(Data)
+        /// No key.
+        case none
+        /// A file from before fits the address's name and its key is another address's.
+        case ownerUnknown
+    }
+
+    /// Read an address's key from a store opened anew.
+    ///
+    /// - Parameter email: The address.
+    /// - Returns: What the store says.
+    private func read(_ email: String) throws -> Read {
+        do {
+            guard let key = try PgpKeyStore.files(dataDirectory: directory).key(for: email) else {
+                return .none
+            }
+            return .key(key)
+        } catch is KeyFiles.OwnerUnknown {
+            return .ownerUnknown
+        }
+    }
+
+    /// A core of the test's own, for real keys.
+    private func makeCore() throws -> RimuMailService {
+        try RimuMailService.open(dataDirectory: directory.appendingPathComponent("core"), semantic: false)
+    }
+
     /// A key file written before each address had its own file belongs
-    /// to the address whose letters its name has: it is read for that
-    /// address alone, and nothing done for an address that differs in
-    /// case overwrites or deletes it. (Letters that can be typed one way
-    /// only: the name says which address wrote the file.)
-    func testAKeyFileFromBeforeStaysWithTheAddressItIsNamedAfter() throws {
+    /// to the address its key names. An address that differs in case
+    /// could have had that file too (the volume takes both names for
+    /// one), and the key in it is not its own: whether it had a key is
+    /// not known, which is an error and not "no key". It gets out of
+    /// that with a key of its own or a removal, and nothing done for it
+    /// overwrites or deletes the file.
+    func testAKeyFileFromBeforeStaysWithTheAddressItsKeyNames() throws {
         let lower: String = "\u{433}\u{43b}\u{435}\u{431}@domain.test"
         let upper: String = "\u{413}\u{43b}\u{435}\u{431}@domain.test"
+        let service: RimuMailService = try makeCore()
+        XCTAssertFalse(sameMailbox(one: lower, other: upper), "two mailboxes to the core")
         let folder: URL = directory.appendingPathComponent("dev-secrets")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let old: Data = Data("the key of lower, from before".utf8)
-        try old.write(to: folder.appendingPathComponent("\(lower).pgp"))
+        let old: Data = try realKey(service, for: lower).secret
+        let file: URL = folder.appendingPathComponent("\(lower).pgp")
+        try old.write(to: file)
         let store: PgpKeyStore = PgpKeyStore.files(dataDirectory: directory)
 
-        XCTAssertEqual(try store.key(for: lower), old, "read where it was")
-        XCTAssertNil(try store.key(for: upper), "not the other address's key")
+        XCTAssertEqual(try read(lower), .key(old), "read where it was")
+        XCTAssertEqual(try read(upper), .ownerUnknown, "not the other address's key, and not no key")
+        XCTAssertEqual(try read("other@domain.test"), .none, "an address the name does not fit has none")
 
         // The other address gets a key, then loses it: the old file is untouched.
-        let new: Data = Data("the key of upper".utf8)
+        let new: Data = try realKey(service, for: upper).secret
         try store.store(new, for: upper)
-        XCTAssertEqual(try store.key(for: upper), new)
-        XCTAssertEqual(try store.key(for: lower), old)
+        XCTAssertEqual(try read(upper), .key(new))
+        XCTAssertEqual(try read(lower), .key(old))
         try store.remove(for: upper)
-        XCTAssertNil(try store.key(for: upper))
-        XCTAssertEqual(try store.key(for: lower), old)
+        XCTAssertEqual(try read(upper), .none, "removed: known to have none")
+        XCTAssertEqual(try read(lower), .key(old))
 
         // Its own address gets a new key beside it and removes that:
         // the file from before is never written to or deleted.
-        let file: URL = folder.appendingPathComponent("\(lower).pgp")
-        try store.store(Data("newer".utf8), for: lower)
-        XCTAssertEqual(try PgpKeyStore.files(dataDirectory: directory).key(for: lower), Data("newer".utf8))
+        let newer: Data = try realKey(service, for: lower).secret
+        try store.store(newer, for: lower)
+        XCTAssertEqual(try read(lower), .key(newer))
         XCTAssertEqual(try Data(contentsOf: file), old)
         try store.remove(for: lower)
-        XCTAssertNil(try PgpKeyStore.files(dataDirectory: directory).key(for: lower), "the older key does not come back")
+        XCTAssertEqual(try read(lower), .none, "the older key does not come back")
         XCTAssertEqual(try Data(contentsOf: file), old)
+    }
+
+    /// What the file writer of an earlier version did for two accounts
+    /// whose addresses differ in the case of a letter outside ASCII:
+    /// one write after the other to `<email>.pgp`. On a volume that
+    /// ignores case one file is left, named after the first and holding
+    /// the second's key. The second address reads its key from it, in
+    /// either order of the writes; the first, whose key was written
+    /// over, is not taken to have none; an unrelated address has none.
+    /// Removing for the first settles it and leaves the file.
+    func testAnOlderFileNamedInAnotherCaseIsReadForTheAddressItsKeyNames() throws {
+        let lower: String = "r\u{e9}mi@legacy.test"
+        let upper: String = "R\u{e9}mi@legacy.test"
+        let service: RimuMailService = try makeCore()
+        XCTAssertFalse(sameMailbox(one: lower, other: upper), "two mailboxes to the core")
+        let folder: URL = directory.appendingPathComponent("dev-secrets")
+        for (first, second) in [(lower, upper), (upper, lower)] {
+            try? FileManager.default.removeItem(at: folder)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let firstKey: Data = try realKey(service, for: first).secret
+            let secondKey: Data = try realKey(service, for: second).secret
+            // As the earlier writer wrote: atomically, to the address's name.
+            try firstKey.write(to: folder.appendingPathComponent("\(first).pgp"), options: [.atomic])
+            try secondKey.write(to: folder.appendingPathComponent("\(second).pgp"), options: [.atomic])
+            let names: [String] = try storedNames()
+            let seeded: [Data] = try names.map { try Data(contentsOf: folder.appendingPathComponent($0)) }
+
+            XCTAssertEqual(try read(second), .key(secondKey), "\(names): found by the address its key names")
+            XCTAssertEqual(try read("other@legacy.test"), .none)
+            if names.count == 1 {
+                // The volume ignores case: the first key is gone.
+                XCTAssertEqual(try read(first), .ownerUnknown, "\(names): not confirmed to have no key")
+            } else {
+                XCTAssertEqual(try read(first), .key(firstKey), "\(names): a volume that keeps both")
+            }
+
+            // A removal for the first address settles it; the file stays.
+            try PgpKeyStore.files(dataDirectory: directory).remove(for: first)
+            XCTAssertEqual(try read(first), .none)
+            XCTAssertEqual(try read(second), .key(secondKey))
+            // So does a key of its own.
+            let own: Data = try realKey(service, for: first).secret
+            try PgpKeyStore.files(dataDirectory: directory).store(own, for: first)
+            XCTAssertEqual(try read(first), .key(own))
+            XCTAssertEqual(try read(second), .key(secondKey))
+            for (name, bytes) in zip(names, seeded) {
+                XCTAssertEqual(try Data(contentsOf: folder.appendingPathComponent(name)), bytes, "\(name) is as it was")
+            }
+        }
     }
 
     /// A real key for an address, from a core of the test's own.
@@ -181,35 +266,39 @@ final class PgpKeyStoreTests: XCTestCase {
         ("K@further.test", "\u{212a}@further.test"),
     ]
 
-    /// A file from before whose name fits two addresses is shared: it
-    /// is read for both, and neither a new key nor a removal for one of
-    /// them touches it. Each address's new key goes to its own file, a
-    /// removal does not bring the older key back, and the other address
-    /// keeps reading what it read. Checked for every pair, in both
-    /// orders, with real keys, by key id, through a store opened anew at
-    /// every step.
-    func testAFileSharedByTwoSpellingsIsNeverWrittenOrDeleted() throws {
-        let coreDirectory: URL = directory.appendingPathComponent("core")
-        let service: RimuMailService = try RimuMailService.open(dataDirectory: coreDirectory, semantic: false)
+    /// A file from before whose name fits two addresses is read for
+    /// the one its key names; for the other, whether it had a key is not
+    /// known until it has one of its own or removes its key. Neither a
+    /// new key nor a removal for either touches the file. Each address's
+    /// new key goes to its own file and a removal does not bring the
+    /// older key back. Checked for every pair, in both orders, with
+    /// real keys, by key id, through a store opened anew at every step.
+    func testAFileThatFitsTwoSpellingsIsNeverWrittenOrDeleted() throws {
+        let service: RimuMailService = try makeCore()
         for (one, other) in Self.sameFileName {
             XCTAssertFalse(sameMailbox(one: one, other: other), "two mailboxes to the core")
-            try checkSharedFile(named: one, service: service, pair: (one, other))
+            try checkOlderFile(named: one, service: service, pair: (one, other))
         }
     }
 
-    /// One pair of `testAFileSharedByTwoSpellingsIsNeverWrittenOrDeleted`.
+    /// What `checkOlderFile` reads for an address: a key id, `nil` for
+    /// no key, or this for a key that is not known to be the address's.
+    private static let unknown: String = "owner unknown"
+
+    /// One pair of `testAFileThatFitsTwoSpellingsIsNeverWrittenOrDeleted`.
     ///
     /// - Parameters:
-    ///   - composed: The address the file from before is named after.
+    ///   - owner: The address the file from before is named after and its key names.
     ///   - service: A core, for real keys.
     ///   - pair: The two addresses.
-    private func checkSharedFile(named composed: String, service: RimuMailService, pair: (String, String)) throws {
-        let decomposed: String = pair.1
-        let legacy: NewPgpKey = try realKey(service, for: composed)
+    private func checkOlderFile(named owner: String, service: RimuMailService, pair: (String, String)) throws {
+        let stranger: String = pair.1
+        let legacy: NewPgpKey = try realKey(service, for: owner)
         let folder: URL = directory.appendingPathComponent("dev-secrets")
-        let legacyFile: URL = folder.appendingPathComponent("\(composed).pgp")
+        let legacyFile: URL = folder.appendingPathComponent("\(owner).pgp")
+        let old: String = legacy.info.keyId
 
-        for (first, second) in [(composed, decomposed), (decomposed, composed)] {
+        for (first, second) in [(owner, stranger), (stranger, owner)] {
             try? FileManager.default.removeItem(at: folder)
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             try legacy.secret.write(to: legacyFile)
@@ -217,29 +306,43 @@ final class PgpKeyStoreTests: XCTestCase {
             func store() -> PgpKeyStore {
                 PgpKeyStore.files(dataDirectory: directory)
             }
-            /// The key ids the two spellings read now, and the shared file's bytes are as seeded.
-            func ids(_ line: UInt = #line) throws -> [String?] {
-                XCTAssertEqual(try Data(contentsOf: legacyFile), legacy.secret, "the shared file is as it was", line: line)
-                return [keyID(service, of: try store().key(for: first)), keyID(service, of: try store().key(for: second))]
+            /// What an address reads while it has no file and no mark of its own.
+            func untouched(_ email: String) -> String? {
+                email.utf8.elementsEqual(owner.utf8) ? old : Self.unknown
             }
-            let old: String = legacy.info.keyId
-            XCTAssertEqual(try ids(), [old, old], "both spellings read the file from before")
+            /// What one address reads now.
+            func id(_ email: String) throws -> String? {
+                switch try read(email) {
+                case .key(let bytes):
+                    return keyID(service, of: bytes)
+                case .none:
+                    return nil
+                case .ownerUnknown:
+                    return Self.unknown
+                }
+            }
+            /// What the two spellings read now; the file from before is as seeded.
+            func ids(_ line: UInt = #line) throws -> [String?] {
+                XCTAssertEqual(try Data(contentsOf: legacyFile), legacy.secret, "the file from before is as it was", line: line)
+                return [try id(first), try id(second)]
+            }
+            XCTAssertEqual(try ids(), [untouched(first), untouched(second)], "only the address the key names reads it")
 
             // The first spelling gets a key of its own.
             let firstKey: NewPgpKey = try realKey(service, for: first)
             try store().store(firstKey.secret, for: first)
-            XCTAssertEqual(try ids(), [firstKey.info.keyId, old])
+            XCTAssertEqual(try ids(), [firstKey.info.keyId, untouched(second)])
             // Replacing it again stays with that spelling.
             let newer: NewPgpKey = try realKey(service, for: first)
             try store().store(newer.secret, for: first)
-            XCTAssertEqual(try ids(), [newer.info.keyId, old])
+            XCTAssertEqual(try ids(), [newer.info.keyId, untouched(second)])
 
             // Removing it: no key for the first (the older one does not
-            // come back), the second reads on.
+            // come back), the second reads as before.
             try store().remove(for: first)
-            XCTAssertEqual(try ids(), [nil, old])
+            XCTAssertEqual(try ids(), [nil, untouched(second)])
             XCTAssertNoThrow(try store().remove(for: first), "removing twice is not an error")
-            XCTAssertEqual(try ids(), [nil, old])
+            XCTAssertEqual(try ids(), [nil, untouched(second)])
 
             // The second spelling gets its own key and removes it.
             let secondKey: NewPgpKey = try realKey(service, for: second)
@@ -255,19 +358,23 @@ final class PgpKeyStoreTests: XCTestCase {
     }
 
     /// A removal for a spelling that never had its own key leaves the
-    /// shared file to the other spelling.
-    func testRemovingForOneSpellingLeavesTheSharedFileToTheOther() throws {
+    /// file from before, and what the other spelling reads, as they were.
+    func testRemovingForOneSpellingLeavesTheOlderFileToTheOther() throws {
         let composed: String = "r\u{e9}mi@legacy.example"
         let decomposed: String = "re\u{301}mi@legacy.example"
+        let service: RimuMailService = try makeCore()
         let folder: URL = directory.appendingPathComponent("dev-secrets")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let old: Data = Data("the key from before".utf8)
-        try old.write(to: folder.appendingPathComponent("\(composed).pgp"))
+        let old: Data = try realKey(service, for: composed).secret
+        let file: URL = folder.appendingPathComponent("\(composed).pgp")
+        try old.write(to: file)
         for (removed, other) in [(decomposed, composed), (composed, decomposed)] {
-            let store: PgpKeyStore = PgpKeyStore.files(dataDirectory: directory)
-            try store.remove(for: removed)
-            XCTAssertNil(try PgpKeyStore.files(dataDirectory: directory).key(for: removed))
-            XCTAssertEqual(try PgpKeyStore.files(dataDirectory: directory).key(for: other), old)
+            let before: Read = try read(other)
+            XCTAssertEqual(before, other.utf8.elementsEqual(composed.utf8) ? .key(old) : .ownerUnknown)
+            try PgpKeyStore.files(dataDirectory: directory).remove(for: removed)
+            XCTAssertEqual(try read(removed), .none)
+            XCTAssertEqual(try read(other), before)
+            XCTAssertEqual(try Data(contentsOf: file), old)
             // Start over for the other order.
             for name in try storedNames() where name.hasSuffix(".\(KeyFiles.removedExtension)") {
                 try FileManager.default.removeItem(at: folder.appendingPathComponent(name))
@@ -305,21 +412,39 @@ final class PgpKeyStoreTests: XCTestCase {
         XCTAssertNil(try store.key(for: "nobody@example.com"))
     }
 
-    /// An address in lower-case ASCII keeps its plain file name unless a
-    /// file from before, named for an address in another case, has it.
-    func testAPlainAddressDoesNotTakeAnotherAddresssFile() throws {
+    /// Two spellings of an address that differ in the case of an ASCII
+    /// letter are one mailbox, and a key names both: a file from before
+    /// named in the other case is read for either, and a new key or a
+    /// removal for one spelling leaves it as it was.
+    func testAnOlderFileNamedInAnotherAsciiCaseIsReadForTheMailbox() throws {
+        let service: RimuMailService = try makeCore()
+        XCTAssertTrue(sameMailbox(one: "anna@example.com", other: "Anna@example.com"))
         let folder: URL = directory.appendingPathComponent("dev-secrets")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let old: Data = Data("the key of Anna".utf8)
-        try old.write(to: folder.appendingPathComponent("Anna@example.com.pgp"))
+        let old: Data = try realKey(service, for: "Anna@example.com").secret
+        let file: URL = folder.appendingPathComponent("Anna@example.com.pgp")
+        try old.write(to: file)
         let store: PgpKeyStore = PgpKeyStore.files(dataDirectory: directory)
 
-        XCTAssertNil(try store.key(for: "anna@example.com"))
-        XCTAssertEqual(try store.key(for: "Anna@example.com"), old)
-        try store.store(Data("the key of anna".utf8), for: "anna@example.com")
-        XCTAssertEqual(try store.key(for: "Anna@example.com"), old, "not overwritten")
-        XCTAssertEqual(try store.key(for: "anna@example.com"), Data("the key of anna".utf8))
+        XCTAssertEqual(try read("anna@example.com"), .key(old))
+        XCTAssertEqual(try read("Anna@example.com"), .key(old))
+        let new: Data = try realKey(service, for: "anna@example.com").secret
+        try store.store(new, for: "anna@example.com")
+        XCTAssertEqual(try read("Anna@example.com"), .key(old), "not overwritten")
+        XCTAssertEqual(try read("anna@example.com"), .key(new))
         try store.remove(for: "anna@example.com")
-        XCTAssertEqual(try store.key(for: "Anna@example.com"), old, "not deleted")
+        XCTAssertEqual(try read("anna@example.com"), .none)
+        XCTAssertEqual(try read("Anna@example.com"), .key(old), "not deleted")
+        XCTAssertEqual(try Data(contentsOf: file), old)
+    }
+
+    /// Bytes in a file from before that are no key are not "no key"
+    /// for the address the file is named after.
+    func testAnOlderFileThatIsNoKeyIsNotNoKey() throws {
+        let folder: URL = directory.appendingPathComponent("dev-secrets")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try Data("not a key".utf8).write(to: folder.appendingPathComponent("me@example.com.pgp"))
+        XCTAssertEqual(try read("me@example.com"), .ownerUnknown)
+        XCTAssertEqual(try read("you@example.com"), .none)
     }
 }

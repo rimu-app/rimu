@@ -234,3 +234,17 @@ impl Rimu {
 pub fn same_mailbox(one: String, other: String) -> bool {
     rimu_model::mailbox_key(&one) == rimu_model::mailbox_key(&other)
 }
+
+/// Whether an OpenPGP secret key names a mailbox in one of its user ids:
+/// whether it is that mailbox's own key, as the core asks before it
+/// signs with it.
+///
+/// Inputs: the key as the app stores it ([`NewPgpKey::secret`]) and the
+/// address, in any spelling of its domain. The app asks this of a key
+/// it read from a place that does not say whose key it is (a key file
+/// of an earlier version, which several addresses shared). Returns
+/// false for bytes that are not a key.
+#[uniffi::export]
+pub fn pgp_key_names_mailbox(secret: Vec<u8>, address: String) -> bool {
+    rimu_core::pgp_key_names_mailbox(&secret, &address)
+}
