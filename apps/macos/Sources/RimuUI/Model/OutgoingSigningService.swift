@@ -54,13 +54,17 @@ public protocol OutgoingSigningService: AnyObject, Sendable {
     /// to be signed as it was before, whatever the account's setting and
     /// the keys say now.
     ///
+    /// The core reads the saved draft itself, as it is saved at that
+    /// moment, and queues that version only, so a text read earlier is
+    /// never what goes out.
+    ///
     /// - Parameters:
-    ///   - draft: The draft as loaded.
-    ///   - savedDraftId: Its saved draft, which is deleted in the same step.
+    ///   - savedDraftId: The saved draft, which is deleted in the same step.
     ///   - undoSeconds: The undo-send delay.
     /// - Returns: The outbox id.
-    /// - Throws: `RimuError` when it cannot be queued; then nothing changed.
-    func sendCancelledAgain(draft: DraftInfo, savedDraftId: Int64, undoSeconds: UInt32) throws -> Int64
+    /// - Throws: `RimuError` when it cannot be queued (the draft is gone,
+    ///   for one); then nothing changed.
+    func sendCancelledAgain(savedDraftId: Int64, undoSeconds: UInt32) throws -> Int64
 }
 
 /// Signing outgoing mail: each call forwards to the method of the same name on `Rimu`.
@@ -110,16 +114,15 @@ extension RimuMailService {
         core.useNoKeychainIdentities()
     }
 
-    /// Forwards to `Rimu.sendCancelledAgain(draft:savedDraftId:undoSeconds:)`.
+    /// Forwards to `Rimu.sendCancelledAgain(savedDraftId:undoSeconds:)`.
     ///
     /// - Parameters:
-    ///   - draft: The draft as loaded.
-    ///   - savedDraftId: Its saved draft.
+    ///   - savedDraftId: The saved draft.
     ///   - undoSeconds: The undo-send delay.
     /// - Returns: The outbox id.
     /// - Throws: `RimuError` when it cannot be queued.
-    public func sendCancelledAgain(draft: DraftInfo, savedDraftId: Int64, undoSeconds: UInt32) throws -> Int64 {
-        try core.sendCancelledAgain(draft: draft, savedDraftId: savedDraftId, undoSeconds: undoSeconds)
+    public func sendCancelledAgain(savedDraftId: Int64, undoSeconds: UInt32) throws -> Int64 {
+        try core.sendCancelledAgain(savedDraftId: savedDraftId, undoSeconds: undoSeconds)
     }
 }
 

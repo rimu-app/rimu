@@ -14,7 +14,7 @@ fn fixture() -> (tempfile::TempDir, Store, AccountId) {
 
 /// An outgoing message from the test account.
 fn mail<'a>(account: AccountId, raw: &'a [u8], rcpt_to: &'a [String], subject: &'a str) -> NewOutgoing<'a> {
-    NewOutgoing { account, raw, mail_from: "me@example.com", rcpt_to, subject, thread_anchor: None, preview: "", sign: None }
+    NewOutgoing { account, raw, mail_from: "me@example.com", rcpt_to, subject, thread_anchor: None, preview: "", sign: None, footer: None }
 }
 
 /// Recipients as owned strings.
@@ -368,4 +368,60 @@ fn a_scheduled_message_can_be_sent_now_edited_or_cancelled() {
     let past =
         store.enqueue_outgoing_scheduled(&mail(account, b"four", &to(&["a@x.io"]), "Past"), None, 100, 50).unwrap();
     assert!(store.due_outgoing(account, 100).unwrap().iter().any(|i| i.id == past), "a time in the past is due now");
+}
+
+/// A message built from one version of a saved draft is queued, and the
+/// draft deleted, only while the draft is still at that version: a draft
+/// saved again meanwhile stays, with nothing queued.
+#[test]
+fn a_message_is_queued_from_the_version_of_the_draft_it_was_built_from() {
+    let (_dir, store, account) = fixture();
+    let rcpt = to(&["a@x.io"]);
+    let draft = store.save_draft(None, &draft_content(account), 1).unwrap();
+    let read = store.draft_version(draft).unwrap().expect("the draft");
+    assert_eq!(read.content, draft_content(account));
+    assert_eq!((read.cancelled_sign, read.cancelled_footer.clone(), read.forward_of), (None, None, None));
+
+    // Saved again after it was read, with other text.
+    let newer = DraftContent { markdown: "Hello again".into(), ..draft_content(account) };
+    store.save_draft(Some(draft), &newer, 2).unwrap();
+    let stale = mail(account, b"built from the first version", &rcpt, "Hi");
+    assert_eq!(store.enqueue_outgoing_replacing_version(&stale, draft, read.revision, 3, 0).unwrap(), None);
+    assert!(store.outbox(account).unwrap().is_empty(), "nothing is queued");
+    assert_eq!(store.draft(draft).unwrap(), newer, "the newer draft stays");
+
+    // A save that changes nothing moves the draft on as well.
+    let current = store.draft_version(draft).unwrap().expect("the draft");
+    assert_ne!(current.revision, read.revision);
+    store.save_draft(Some(draft), &newer, 4).unwrap();
+    assert_eq!(store.enqueue_outgoing_replacing_version(&stale, draft, current.revision, 5, 0).unwrap(), None);
+
+    // At the version it was read at: queued, and the draft is gone.
+    let current = store.draft_version(draft).unwrap().expect("the draft");
+    let fresh = mail(account, b"built from the last version", &rcpt, "Hi");
+    let id = store.enqueue_outgoing_replacing_version(&fresh, draft, current.revision, 6, 0).unwrap().expect("queued");
+    assert_eq!(store.outgoing_raw(id).unwrap(), b"built from the last version");
+    assert_eq!(store.draft_version(draft).unwrap(), None);
+    // A draft that is gone holds no version to queue from.
+    assert_eq!(store.enqueue_outgoing_replacing_version(&fresh, draft, current.revision, 7, 0).unwrap(), None);
+    assert_eq!(store.outbox(account).unwrap().len(), 1);
+}
+
+/// The signature a message was built with stays with it in the outbox
+/// and, once the message is cancelled, with its draft, as one version
+/// with the draft's content.
+#[test]
+fn the_signature_a_message_was_built_with_is_kept_with_it() {
+    let (_dir, store, account) = fixture();
+    let rcpt = to(&["a@x.io"]);
+    for footer in [None, Some(""), Some("-- \nReader")] {
+        let message = NewOutgoing { footer, ..mail(account, b"queued", &rcpt, "Hi") };
+        let id = store.enqueue_outgoing(&message, 0, 600).unwrap();
+        assert_eq!(store.outgoing_footer(id).unwrap().as_deref(), footer);
+        let draft = store.take_outgoing_as_draft(id, &draft_content(account), None, None, footer, 1).unwrap().unwrap();
+        let version = store.draft_version(draft).unwrap().expect("the draft");
+        assert_eq!(version.cancelled_footer.as_deref(), footer);
+        assert_eq!(version.cancelled_sign, Some(None), "queued unsigned");
+        assert!(store.delete_draft(draft).unwrap());
+    }
 }

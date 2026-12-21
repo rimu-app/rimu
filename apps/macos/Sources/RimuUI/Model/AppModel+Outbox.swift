@@ -190,17 +190,21 @@ extension AppModel {
     /// now: a message that was to be signed never comes back unsigned, and
     /// one that can no longer be signed stops as "could not sign".
     ///
+    /// A compose window on that draft (open, or closed a moment ago with
+    /// its last save still on its way) writes what it holds first, so
+    /// the message is the draft as the user left it. The core then reads
+    /// the saved draft itself and queues that version only.
+    ///
     /// - Parameters:
     ///   - draftID: The saved draft.
     ///   - accountID: Its account.
     func sendCancelledAgain(draftID: Int64, accountID: Int64) async {
+        await compose.settleSaves(ofDraft: draftID)
         let service: MailService = self.service
         let undoSeconds: Int = general.undoSendSeconds
         do {
             let outboxID: Int64 = try await Background.run {
-                let draft: DraftInfo = try service.loadDraft(draftId: draftID)
-                return try service.sendCancelledAgain(
-                    draft: draft, savedDraftId: draftID, undoSeconds: UInt32(undoSeconds))
+                try service.sendCancelledAgain(savedDraftId: draftID, undoSeconds: UInt32(undoSeconds))
             }
             delivery.schedule(
                 .send(outboxID: outboxID, accountID: accountID),

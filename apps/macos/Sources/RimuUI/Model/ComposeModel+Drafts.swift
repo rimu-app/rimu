@@ -193,6 +193,14 @@ extension ComposeModel {
         }
     }
 
+    /// Write the draft now if it is worth keeping, instead of at the next
+    /// autosave, after any save already running. For a caller about to
+    /// use the saved draft (Undo of Cancel queues it).
+    public func settleSave() async {
+        autosaveTask?.cancel()
+        await saveNow()
+    }
+
     /// Called when the window (or a quick reply's box) closed: save a draft
     /// worth keeping; delete the saved draft of a reply or forward that
     /// holds nothing of the user's any more (`isEmptiedAnswer`).

@@ -410,7 +410,7 @@ fn undo_of_cancel_keeps_the_signing_the_message_was_queued_with() {
     core.set_pgp_secret_key(acct(&core, ME), None);
     assert_eq!(core.signs_from(account, None).unwrap(), None);
 
-    let again = core.send_cancelled_again(&draft(account, None), saved, Duration::ZERO).unwrap();
+    let again = core.send_cancelled_again(saved, Duration::ZERO).unwrap();
     assert_eq!(core.store().outgoing_signing(again).unwrap(), Some(OutgoingSigning::Pgp), "still to be signed");
     // It cannot be: it stops with the reason instead of going unsigned.
     assert!(core.store().claim_outgoing(again).unwrap());
@@ -431,7 +431,7 @@ fn undo_of_cancel_of_a_message_that_could_not_be_signed_keeps_it_to_be_signed() 
     let saved = core.outgoing_to_draft(id).unwrap().expect("moved to Drafts");
 
     core.set_sign_outgoing(account, None).unwrap();
-    let again = core.send_cancelled_again(&draft(account, None), saved, Duration::ZERO).unwrap();
+    let again = core.send_cancelled_again(saved, Duration::ZERO).unwrap();
     assert_eq!(core.store().outgoing_signing(again).unwrap(), Some(OutgoingSigning::Smime));
 }
 
@@ -442,7 +442,7 @@ fn undo_of_cancel_of_an_unsigned_message_does_not_start_signing_it() {
     let saved = core.outgoing_to_draft(waiting).unwrap().expect("moved to Drafts");
     give_certificate(&core, Some(b"cms"));
     core.set_sign_outgoing(account, Some(OutgoingSigning::Smime)).unwrap();
-    let again = core.send_cancelled_again(&draft(account, None), saved, Duration::ZERO).unwrap();
+    let again = core.send_cancelled_again(saved, Duration::ZERO).unwrap();
     assert_eq!(core.store().outgoing_signing(again).unwrap(), None);
 }
 

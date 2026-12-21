@@ -98,6 +98,19 @@ public final class ComposeCenter {
         pendingOpen.removeAll { $0 == id }
     }
 
+    /// Have every registered window on a saved draft write what it holds,
+    /// and wait for those saves (and any save of theirs already running).
+    /// A window that closed stays registered until its last save is done,
+    /// so this also waits for a close that is still saving.
+    ///
+    /// - Parameter draftID: The saved draft.
+    public func settleSaves(ofDraft draftID: Int64) async {
+        let windows: [ComposeModel] = models.values.filter { $0.savedDraftID == draftID }
+        for window in windows {
+            await window.settleSave()
+        }
+    }
+
     /// Forget a draft when its window closed without sending; a discarded
     /// draft stays registered so its undo can reopen the window.
     ///

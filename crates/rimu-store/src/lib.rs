@@ -49,7 +49,7 @@ pub use blobs::{CompressionPass, ContentHash};
 pub use blocked_senders::BlockedSender;
 pub use conversations::{Conversation, ConversationFilter, Scope};
 pub use db::Store;
-pub use drafts::{DraftAttachment, DraftContent, DraftId, DraftSummary, DraftUpload};
+pub use drafts::{DraftAttachment, DraftContent, DraftId, DraftSummary, DraftUpload, DraftVersion};
 pub use error::{Result, StoreError};
 pub use fence::{Fenced, PassFence, Superseded};
 pub use hosts::{host_is_or_under, is_gmail_host};

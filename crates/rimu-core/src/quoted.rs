@@ -90,35 +90,133 @@ pub(crate) fn with_signature_after(quoted: &QuotedOriginal, block: &str) -> Quot
     }
 }
 
+/// What became of the signature after a sent message's quoted original
+/// when the message was split back into a draft.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum SentSignature {
+    /// The core had put none there.
+    None,
+    /// It was cut off both parts: the block as it was written (`-- ` line
+    /// first).
+    Cut(String),
+    /// There is one, but where it starts in the plain-text part is not
+    /// certain: both parts keep it, as part of the original.
+    LeftIn,
+}
+
 /// Take the signature that [`with_signature_after`] added off a quoted
 /// original again.
 ///
-/// Inputs: the quoted HTML and text of a sent message. Without
-/// [`SIGNATURE_MARKER`] both are returned as they are, with no
-/// signature. With it, the HTML ends before the marker. The text ends
-/// where the signature was added: the original and the signature may
-/// each hold a signature separator of their own, so of every separator
-/// in the text the one is taken whose text after it, as a signature
-/// block, renders to exactly the HTML after the marker; when none does
-/// (a message from another build), the last. Returns the original's HTML
-/// and text, and the signature block as it was written (`-- ` line
-/// first), if there was one.
-fn without_signature_after(quoted_html: &str, quoted_text: &str) -> (String, String, Option<String>) {
-    let Some((html, signature_html)) = quoted_html.split_once(SIGNATURE_MARKER) else {
-        return (quoted_html.to_string(), quoted_text.to_string(), None);
+/// Inputs: the quoted HTML and text of a sent message, and the signature
+/// the message was built with, if that was kept when it was queued (the
+/// block, or an empty text for none; `None` for a message of an earlier
+/// version). A kept signature is cut off as it was added: the HTML at its
+/// last [`SIGNATURE_MARKER`], the text where it ends with that signature,
+/// and nothing when none was added. Without one, the message itself is
+/// asked ([`find_signature`]); a signature that cannot be placed stays in
+/// both parts. Returns the original's HTML and text, and what became of
+/// the signature.
+fn without_signature_after(
+    quoted_html: &str,
+    quoted_text: &str,
+    recorded: Option<&str>,
+) -> (String, String, SentSignature) {
+    let whole = |signature| (quoted_html.to_string(), quoted_text.to_string(), signature);
+    if recorded == Some("") {
+        return whole(SentSignature::None);
+    }
+    let Some((html, signature_html)) = quoted_html.rsplit_once(SIGNATURE_MARKER) else {
+        return whole(SentSignature::None);
     };
     let html = html.strip_suffix('\n').unwrap_or(html);
-    let block_at = |at: usize| {
-        let signature = &quoted_text[at + TEXT_SIGNATURE_SEPARATOR.len()..];
-        format!("-- \n{}", signature.strip_suffix('\n').unwrap_or(signature))
-    };
-    let cuts: Vec<usize> = quoted_text.match_indices(TEXT_SIGNATURE_SEPARATOR).map(|(at, _)| at).collect();
-    let exact = cuts.iter().find(|&&at| markdown_to_email(&block_at(at)).html.trim() == signature_html.trim());
-    match exact.or(cuts.last()) {
-        Some(&at) => (html.to_string(), format!("{}\n", &quoted_text[..at]), Some(block_at(at))),
-        // The marker without the text: the signature as the HTML shows it is not Markdown to keep.
-        None => (html.to_string(), quoted_text.to_string(), None),
+    let cut = |at: usize, block: String| (html.to_string(), format!("{}\n", &quoted_text[..at]), SentSignature::Cut(block));
+    if let Some(block) = recorded {
+        let (_, signature) = block.split_once('\n').unwrap_or(("", block));
+        let tail = format!("{TEXT_SIGNATURE_SEPARATOR}{signature}");
+        if let Some(before) = quoted_text.trim_end().strip_suffix(&tail) {
+            return cut(before.len(), block.to_string());
+        }
     }
+    match find_signature(quoted_text, signature_html, &|block| markdown_to_email(block).html) {
+        Some(at) => cut(at, signature_block_at(quoted_text, at)),
+        None => whole(SentSignature::LeftIn),
+    }
+}
+
+/// The signature block that starts at a signature separator of a quoted
+/// text.
+///
+/// Inputs: the quoted text and where the separator starts. Returns the
+/// block as [`signature_block`] writes it: the `-- ` line, then the text
+/// up to the end, without its last line break.
+fn signature_block_at(quoted_text: &str, at: usize) -> String {
+    let signature = &quoted_text[at + TEXT_SIGNATURE_SEPARATOR.len()..];
+    format!("-- \n{}", signature.strip_suffix('\n').unwrap_or(signature))
+}
+
+/// Find where the signature after a quoted original starts in the
+/// plain-text part of a message that does not say.
+///
+/// Inputs: the quoted text, the HTML after [`SIGNATURE_MARKER`] and the
+/// function that renders a signature block to HTML. The original and the
+/// signature may each hold a signature separator of their own, so every
+/// separator is a candidate, the last one first (a signature of one
+/// paragraph is found with one rendering): it is the place when the text
+/// after it, as a block, renders to exactly that HTML. A message of an
+/// earlier version was rendered with other markup (a table had no inline
+/// styles then), so failing that, the candidate nearest the end whose
+/// rendering shows the same text is taken. A candidate far longer than
+/// the HTML it would have to render to is not rendered, nor is any
+/// before it: the work is bounded by the signature, not by the quoted
+/// text. Returns where the separator starts; with a single separator
+/// that one, since the signature was written after one; else `None`
+/// when no candidate fits.
+fn find_signature(quoted_text: &str, signature_html: &str, render: &dyn Fn(&str) -> String) -> Option<usize> {
+    let wanted = signature_html.trim();
+    let wanted_text = visible_text(wanted);
+    let limit = wanted.len() * 8 + 1024;
+    let cuts: Vec<usize> = quoted_text.match_indices(TEXT_SIGNATURE_SEPARATOR).map(|(at, _)| at).collect();
+    let mut same_text = None;
+    for &at in cuts.iter().rev() {
+        if quoted_text.len() - at > limit {
+            break;
+        }
+        let html = render(&signature_block_at(quoted_text, at));
+        if html.trim() == wanted {
+            return Some(at);
+        }
+        if same_text.is_none() && visible_text(&html) == wanted_text {
+            same_text = Some(at);
+        }
+    }
+    match (same_text, cuts.as_slice()) {
+        (Some(at), _) => Some(at),
+        (None, [only]) => Some(*only),
+        (None, _) => None,
+    }
+}
+
+/// The text an HTML fragment shows, for comparing two renderings of the
+/// same Markdown that differ in markup only.
+///
+/// Input: the fragment. Returns its text outside tags, with every run of
+/// white space as one space. Entities are left as written: both sides
+/// come from the same writer.
+fn visible_text(html: &str) -> String {
+    let mut text = String::with_capacity(html.len());
+    let mut in_tag = false;
+    for c in html.chars() {
+        match c {
+            '<' => in_tag = true,
+            '>' if in_tag => {
+                in_tag = false;
+                text.push(' ');
+            }
+            _ if in_tag => {}
+            _ => text.push(c),
+        }
+    }
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// The first line of a forwarded original, in both parts.
@@ -488,21 +586,24 @@ pub(crate) fn split_html(html: &str) -> (&str, Option<&str>) {
 /// Returns the Markdown and the quoted original, if any.
 #[cfg(test)]
 pub(crate) fn split_sent(html: Option<&str>, text: &str) -> (String, Option<QuotedOriginal>) {
-    let (markdown, quoted, _) = split_sent_with_signature(html, text);
+    let (markdown, quoted, _) = split_sent_with_signature(html, text, None);
     (markdown, quoted)
 }
 
-/// As [`split_sent`], with the signature that was left out.
+/// As [`split_sent`], saying what became of the signature after the
+/// original.
 ///
-/// Inputs: as [`split_sent`]. Returns the Markdown, the quoted original,
-/// if any, and the signature block the core had put after the original
-/// (`-- ` line first, as written), if any.
+/// Inputs: as [`split_sent`], and the signature the message was built
+/// with, if the outbox kept it (see [`without_signature_after`]). Returns
+/// the Markdown, the quoted original, if any, and what became of the
+/// signature the core had put after it.
 pub(crate) fn split_sent_with_signature(
     html: Option<&str>,
     text: &str,
-) -> (String, Option<QuotedOriginal>, Option<String>) {
+    recorded: Option<&str>,
+) -> (String, Option<QuotedOriginal>, SentSignature) {
     let Some((note_html, Some(quoted_html))) = html.map(split_html) else {
-        return (text.to_string(), None, None);
+        return (text.to_string(), None, SentSignature::None);
     };
     let first_line =
         header_block_lines(split_header(quoted_html).0).into_iter().next().unwrap_or_else(|| FORWARD_LINE.to_string());
@@ -513,7 +614,7 @@ pub(crate) fn split_sent_with_signature(
         Some(&at) => (&text[..at], &text[at + TEXT_SEPARATOR.len()..]),
         None => (text, ""),
     };
-    let (html, text, signature) = without_signature_after(quoted_html, quoted_text);
+    let (html, text, signature) = without_signature_after(quoted_html, quoted_text, recorded);
     (markdown.to_string(), Some(QuotedOriginal { html, text }), signature)
 }
 
@@ -755,6 +856,144 @@ mod tests {
             let text = join_text(markdown, &signed.text);
             assert_eq!(split_sent(Some(&html), &text), (markdown.to_string(), Some(quoted.clone())), "{markdown:?}");
         }
+    }
+
+    /// A forwarded original whose text has a signature of its own.
+    fn original_with_a_signature() -> QuotedOriginal {
+        QuotedOriginal {
+            html: "<div>---------- Forwarded message ----------</div><p>Body</p>".into(),
+            text: "---------- Forwarded message ----------\nFrom: Anna\n\nBody\n\n-- \nAnna\n".into(),
+        }
+    }
+
+    /// A signature with a table and a signature separator of its own.
+    const TABLE_SIGNATURE: &str = "Footer test\n\n| Phone |\n| --- |\n| 1234 |\n\n-- \nOther contact";
+
+    #[test]
+    fn a_signature_kept_at_queue_time_is_cut_off_as_it_was_added() {
+        let quoted = original_with_a_signature();
+        let block = signature_block(TABLE_SIGNATURE).unwrap();
+        let signed = with_signature_after(&quoted, &block);
+        // However the HTML after the marker reads: the kept block decides.
+        for html in [signed.html.clone(), signed.html.replace("1234", "5678").replace(" style=\"", " data-was=\"")] {
+            assert_eq!(
+                without_signature_after(&html, &signed.text, Some(&block)),
+                (quoted.html.clone(), quoted.text.clone(), SentSignature::Cut(block.clone()))
+            );
+        }
+        // None was added: a marker the original brought along is the original's.
+        assert_eq!(
+            without_signature_after(&signed.html, &signed.text, Some("")),
+            (signed.html.clone(), signed.text.clone(), SentSignature::None)
+        );
+        // The last marker is the one that was added.
+        let twice = with_signature_after(&signed, "-- \nGleb");
+        assert_eq!(
+            without_signature_after(&twice.html, &twice.text, Some("-- \nGleb")),
+            (signed.html.clone(), signed.text.clone(), SentSignature::Cut("-- \nGleb".into()))
+        );
+    }
+
+    #[test]
+    fn a_signature_that_was_not_kept_is_found_in_the_message() {
+        let quoted = original_with_a_signature();
+        for signature in ["Gleb", "Best,\nGleb", "Footer test\n\n-- \nOther contact", TABLE_SIGNATURE] {
+            let block = signature_block(signature).unwrap();
+            let signed = with_signature_after(&quoted, &block);
+            let found = (quoted.html.clone(), quoted.text.clone(), SentSignature::Cut(block.clone()));
+            assert_eq!(without_signature_after(&signed.html, &signed.text, None), found, "{signature:?}");
+            // As an earlier version rendered it: the same text in other markup.
+            let earlier = strip_styles(&signed.html);
+            assert_eq!(without_signature_after(&earlier, &signed.text, None), found, "{signature:?}, earlier markup");
+        }
+    }
+
+    /// An HTML fragment without any `style` attribute.
+    fn strip_styles(html: &str) -> String {
+        let mut out = String::new();
+        let mut rest = html;
+        while let Some(at) = rest.find(" style=\"") {
+            out.push_str(&rest[..at]);
+            let value = &rest[at + " style=\"".len()..];
+            rest = &value[value.find('"').map_or(value.len(), |end| end + 1)..];
+        }
+        out.push_str(rest);
+        out
+    }
+
+    #[test]
+    fn a_signature_that_cannot_be_placed_stays_in_both_parts() {
+        let quoted = original_with_a_signature();
+        let signed = with_signature_after(&quoted, &signature_block(TABLE_SIGNATURE).unwrap());
+        // The HTML shows other text than any candidate renders to.
+        let other = signed.html.replace("1234", "5678");
+        assert_eq!(
+            without_signature_after(&other, &signed.text, None),
+            (other.clone(), signed.text.clone(), SentSignature::LeftIn)
+        );
+        // With one separator in the text there is nothing to choose between.
+        let plain = QuotedOriginal { html: "<p>Body</p>".into(), text: format!("{FORWARD_LINE}\n\nBody\n") };
+        let signed = with_signature_after(&plain, "-- \nGleb");
+        let other = signed.html.replace("Gleb", "G.");
+        assert_eq!(
+            without_signature_after(&other, &signed.text, None),
+            (plain.html.clone(), plain.text.clone(), SentSignature::Cut("-- \nGleb".into()))
+        );
+        // A marker without a signature in the text: nothing is cut from either part.
+        assert_eq!(
+            without_signature_after(&signed.html, &plain.text, None),
+            (signed.html.clone(), plain.text.clone(), SentSignature::LeftIn)
+        );
+    }
+
+    #[test]
+    fn finding_a_signature_renders_no_more_than_the_signature_needs() {
+        use std::cell::Cell;
+        /// A quoted text of that many sections, each with a signature
+        /// separator, and a signature after it.
+        fn long_forward(sections: usize, signature: &str) -> QuotedOriginal {
+            let mut text = format!("{FORWARD_LINE}\n");
+            for section in 0..sections {
+                text.push_str(&format!("\nSection {section} of a long thread, with words to fill a line of text up.\n\n-- \nSender {section}\n"));
+            }
+            let quoted = QuotedOriginal { html: "<p>Body</p>".into(), text };
+            with_signature_after(&quoted, &signature_block(signature).unwrap())
+        }
+        /// How many candidates are rendered, and how many bytes, to find
+        /// the signature of a message.
+        fn work(signed: &QuotedOriginal, signature_html: &str) -> (usize, usize, Option<usize>) {
+            let (renders, bytes) = (Cell::new(0), Cell::new(0));
+            let found = find_signature(&signed.text, signature_html, &|block| {
+                renders.set(renders.get() + 1);
+                bytes.set(bytes.get() + block.len());
+                markdown_to_email(block).html
+            });
+            (renders.get(), bytes.get(), found)
+        }
+        for sections in [400, 1_600] {
+            // A signature of one paragraph: the last candidate, one rendering.
+            let signed = long_forward(sections, "Gleb");
+            let html = signed.html.rsplit_once(SIGNATURE_MARKER).unwrap().1;
+            let (renders, _, found) = work(&signed, html);
+            assert_eq!(renders, 1, "{sections} sections");
+            assert_eq!(found, signed.text.rfind(TEXT_SIGNATURE_SEPARATOR));
+
+            // One with a separator inside it: two.
+            let signed = long_forward(sections, "Footer test\n\n-- \nOther contact");
+            let html = signed.html.rsplit_once(SIGNATURE_MARKER).unwrap().1;
+            let (renders, _, found) = work(&signed, html);
+            assert_eq!(renders, 2, "{sections} sections");
+            assert_eq!(signature_block_at(&signed.text, found.unwrap()), "-- \nFooter test\n\n-- \nOther contact");
+        }
+        // HTML no candidate renders to: the work does not grow with the thread.
+        let unknown = "<p>Nothing like it</p>";
+        let short = work(&long_forward(400, "Gleb"), unknown);
+        let long = work(&long_forward(1_600, "Gleb"), unknown);
+        assert_eq!(short.2, None);
+        assert_eq!(long.2, None);
+        assert_eq!(long.0, short.0, "as many candidates, however long the thread");
+        // (The sections of the longer thread have longer numbers in them.)
+        assert!(short.1 <= 16 * 1024 && long.1 <= 16 * 1024, "{short:?} {long:?}");
     }
 
     #[test]

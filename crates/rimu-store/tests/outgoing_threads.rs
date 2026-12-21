@@ -58,6 +58,7 @@ impl Fixture {
             thread_anchor: anchor,
             preview: "Yes, Friday works.",
             sign: None,
+            footer: None,
         };
         self.store.enqueue_outgoing(&outgoing, now, 5).unwrap()
     }

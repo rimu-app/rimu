@@ -196,16 +196,17 @@ extension FakeMailService {
         outgoingSigningStore.noteNoKeychainIdentities()
     }
 
-    /// See `OutgoingSigningService.sendCancelledAgain(draft:savedDraftId:undoSeconds:)`;
-    /// queues as `send` does and notes that it came from Undo of Cancel.
+    /// See `OutgoingSigningService.sendCancelledAgain(savedDraftId:undoSeconds:)`;
+    /// queues the saved draft as it is at this moment, as `send` does,
+    /// and notes that it came from Undo of Cancel.
     ///
     /// - Parameters:
-    ///   - draft: The draft.
-    ///   - savedDraftId: Its saved draft.
+    ///   - savedDraftId: The saved draft.
     ///   - undoSeconds: The undo-send delay.
     /// - Returns: A new outbox id.
-    /// - Throws: The fake's send error.
-    func sendCancelledAgain(draft: DraftInfo, savedDraftId: Int64, undoSeconds: UInt32) throws -> Int64 {
+    /// - Throws: The fake's send error, or `RimuError.NotFound` for a draft that is gone.
+    func sendCancelledAgain(savedDraftId: Int64, undoSeconds: UInt32) throws -> Int64 {
+        let draft: DraftInfo = try loadDraft(draftId: savedDraftId)
         let id: Int64 = try send(draft: draft, savedDraftId: savedDraftId, undoSeconds: undoSeconds)
         outgoingSigningStore.noteCancelledSentAgain(savedDraftId)
         return id

@@ -2479,13 +2479,27 @@ RFC 3156) or S/MIME (RFC 8551). Encrypting what is sent is a later slice.
   that signs at the very end says it was not
   (`footer_choice_of_sent`), so Undo of Cancel sends the footer the
   user chose and not the account's switch. The signature is cut off
-  where it was added: of every `-- ` line in the plain-text part, the
-  one whose text after it renders to the HTML after the signature
-  marker (`without_signature_after`), since the original and the
-  signature may each have such a line. The block cut off is kept on
-  the draft (`draft.cancelled_footer`, empty for none), and Undo of
-  Cancel puts that text back, whatever the account's signature is by
-  then (`Footer::AsBefore`). Any change
+  where it was added. A message queued by this version says what was
+  added (`outbox.footer`, migration 0047: the block, or empty for
+  none), and exactly that is cut off, with no rendering. A message of
+  an earlier version is asked itself (`find_signature`): of every
+  `-- ` line in the plain-text part, last one first, the one whose
+  text after it renders to the HTML after the signature marker, or
+  failing that shows the same text in other markup (an earlier
+  version wrote tables without inline styles); candidates far longer
+  than that HTML are not rendered, so the work does not grow with the
+  quoted text. A signature that cannot be placed stays in both parts
+  as part of the original, with the draft's box cleared
+  (`SentSignature::LeftIn`). The block cut off is kept on the draft
+  (`draft.cancelled_footer`, empty for none), and Undo of Cancel puts
+  that text back, whatever the account's signature is by then
+  (`Footer::AsBefore`). Undo of Cancel is given the draft's id only:
+  the core reads the content, the signing decision and the kept
+  signature as one version (`Store::draft_version`) and queues the
+  message, deleting the draft, only while the draft is still at that
+  revision (`enqueue_outgoing_replacing_version`); a draft saved
+  meanwhile is read again. The app first has any compose window on
+  that draft write what it holds (`ComposeCenter.settleSaves`). Any change
   clears that and the draft is sent as the account says then. The Bcc recipients of a queued message are the envelope
   recipients whose mailbox neither To nor Cc has (`hidden_recipients`),
   in the Outbox view and when the message becomes a draft again. The app hands every stored PGP key over in one call, with the

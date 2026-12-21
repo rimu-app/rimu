@@ -10,7 +10,9 @@ use rimu_store::{AccountId, DraftAttachment, DraftContent, DraftId, OutboxId, Ou
 
 use crate::actions::unix_now;
 use crate::error::{CoreError, Result};
-use crate::quoted::{quoted_document, signature_block, split_html, split_sent_with_signature, QuotedDocument};
+use crate::quoted::{
+    quoted_document, signature_block, split_html, split_sent_with_signature, QuotedDocument, SentSignature,
+};
 use crate::Core;
 
 /// An outgoing message as the recipient will get it, for the Outbox reading pane.
@@ -115,28 +117,32 @@ impl Core {
     /// was built with, for the draft it becomes again.
     ///
     /// Inputs: the account, whether the message has a quoted original,
-    /// the signature the core had put after it, if any, and the Markdown
-    /// cut from the message. The choice shows in the message only where
-    /// the core adds the signature itself, after a quoted original: a
-    /// signature there says the message was to have one, whatever the
-    /// account's switch says. None there, for an account that places a
-    /// signature at the very end, says it was not to have one, unless
-    /// the text carries the signature already (then none is added after
-    /// the original either way). Returns the choice; `None` where the
+    /// what became of the signature the core had put after it, and the
+    /// Markdown cut from the message. The choice shows in the message
+    /// only where the core adds the signature itself, after a quoted
+    /// original: a signature cut off there says the message was to have
+    /// one, whatever the account's switch says. One left in the original
+    /// (its start was not certain) goes with the original, and none is
+    /// added to it. None there, for an account that places a signature
+    /// at the very end, says it was not to have one, unless the text
+    /// carries the signature already (then none is added after the
+    /// original either way). Returns the choice; `None` where the
     /// message does not say, and the draft follows the account as a new
     /// one does.
     fn footer_choice_of_sent(
         &self,
         account: AccountId,
         has_original: bool,
-        signature: Option<&str>,
+        signature: &SentSignature,
         markdown: &str,
     ) -> Result<Option<bool>> {
         if !has_original {
             return Ok(None);
         }
-        if signature.is_some() {
-            return Ok(Some(true));
+        match signature {
+            SentSignature::Cut(_) => return Ok(Some(true)),
+            SentSignature::LeftIn => return Ok(Some(false)),
+            SentSignature::None => {}
         }
         let account = self.store().account(account)?;
         let at_end = match account.signature_options.placement {
@@ -212,14 +218,23 @@ impl Core {
             Some(DisplayBody::Html(html)) => Some(html.replace("\r\n", "\n")),
             Some(DisplayBody::Text(_)) | None => None,
         };
-        let (markdown, quoted, signature) =
-            split_sent_with_signature(html.as_deref(), &parsed.body_text.replace("\r\n", "\n"));
-        let adds_signature =
-            self.footer_choice_of_sent(item.account, quoted.is_some(), signature.as_deref(), &markdown)?;
+        // What the message was built with, when it was queued by a
+        // version that kept that; else the message itself is asked.
+        let recorded = self.store().outgoing_footer(id)?;
+        let (markdown, quoted, signature) = split_sent_with_signature(
+            html.as_deref(),
+            &parsed.body_text.replace("\r\n", "\n"),
+            recorded.as_deref(),
+        );
+        let adds_signature = self.footer_choice_of_sent(item.account, quoted.is_some(), &signature, &markdown)?;
         // What Undo of Cancel puts after the original again: the
-        // signature as it was written, none, or (without an original)
+        // signature as it was written; none (also for one left in the
+        // original, which goes with it); or, without an original,
         // nothing to say.
-        let footer = quoted.as_ref().map(|_| signature.unwrap_or_default());
+        let footer = quoted.as_ref().map(|_| match signature {
+            SentSignature::Cut(block) => block,
+            SentSignature::None | SentSignature::LeftIn => String::new(),
+        });
         let content = DraftContent {
             account: item.account,
             from: Some(item.mail_from.clone()),

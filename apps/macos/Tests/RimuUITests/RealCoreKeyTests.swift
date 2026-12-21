@@ -564,4 +564,97 @@ final class RealCoreKeyTests: XCTestCase {
             }
         }
     }
+
+    /// A forward queued with the box ticked, to be signed with PGP; the
+    /// account's footer is changed, the forward cancelled and its draft
+    /// opened, the box cleared and the text changed. Undo then queues
+    /// the draft as the window holds it, whether the window was closed
+    /// and saved before Undo, is closing with its last save still to
+    /// run, or is still open with the edit not saved yet: never the
+    /// text and the footer that were saved before the edit. The draft
+    /// is gone afterwards and the window reports no failed save. (That
+    /// the core itself never queues an older version than the one
+    /// saved is tested there, in `outgoing_cancel_undo.rs`.)
+    func testUndoOfCancelQueuesWhatTheWindowWasStillSaving() async throws {
+        /// Where the window's last save is when Undo is pressed.
+        enum LastSave: CaseIterable {
+            /// Done: the window closed and its save was awaited.
+            case done
+            /// On its way: the close has started and Undo follows at once.
+            case onItsWay
+            /// Not started: the window is open, the autosave not due yet.
+            case notStarted
+        }
+        let service: RimuMailService = try RimuMailService.open(dataDirectory: directory, semantic: false)
+        let accountID: Int64 = try addAccount(service, "me@example.test")
+        let model: AppModel = await makeModel(service)
+        await model.generatePgpKey(for: accountID)
+        await model.setSignOutgoing(for: accountID, .pgp)
+        await model.setSignatureChoices(
+            SignatureChoices(onNew: false, onReplies: false, onForwards: false, position: .atEnd), for: accountID)
+
+        for lastSave in LastSave.allCases {
+            // The overlapping case more than once: its order is up to the scheduler.
+            for run in 0..<(lastSave == .onItsWay ? 5 : 1) {
+                let name: String = "\(lastSave), run \(run)"
+                let named: Bool = await model.updateAccount(accountID, displayName: "Me", signature: "Footer test")
+                XCTAssertTrue(named)
+                var forward: ComposeDraft = ComposeDraft(
+                    accountID: accountID, to: "anna@studio.example", subject: "Fwd: Invoice", markdown: "Keep signed")
+                forward.quoted = QuotedOriginal(
+                    html: "<p>---------- Forwarded message ----------</p><p>The original</p>",
+                    text: "---------- Forwarded message ----------\nThe original\n")
+                forward.addsSignature = true
+                let outboxID: Int64 = try service.send(draft: forward.info(), savedDraftId: nil, undoSeconds: 600)
+                await model.outbox.refresh()
+                let changed: Bool = await model.updateAccount(accountID, displayName: "Me", signature: "Other contact")
+                XCTAssertTrue(changed)
+                await model.cancelOutgoing(outboxID)
+                guard case .outgoingCancelled(let draftID, _) = model.undo.offer?.kind else {
+                    return XCTFail("\(name): no undo offer")
+                }
+                await model.openSavedDraft(draftID)
+                let window: ComposeModel = try XCTUnwrap(model.compose.models.values.first { $0.savedDraftID == draftID })
+                window.setAddsSignature(false)
+                window.setMarkdown("Updated message")
+
+                switch lastSave {
+                case .done:
+                    await window.windowDidClose()
+                    model.compose.windowClosed(window.id)
+                    await model.perform(.undo)
+                case .onItsWay:
+                    // As the window's `onDisappear` does.
+                    let closing: Task<Void, Never> = Task { @MainActor in
+                        await window.windowDidClose()
+                        model.compose.windowClosed(window.id)
+                    }
+                    await model.perform(.undo)
+                    await closing.value
+                case .notStarted:
+                    await model.perform(.undo)
+                    model.compose.remove(window.id)
+                }
+
+                XCTAssertNil(model.notice, name)
+                XCTAssertNil(window.saveError, "\(name): no save was lost")
+                let queued: [OutboxEntry] = try service.outbox(accountId: accountID)
+                XCTAssertEqual(queued.count, 1, name)
+                let id: Int64 = try XCTUnwrap(queued.first?.id)
+                let message: OutgoingMessage = try XCTUnwrap(try service.outgoingMessage(outboxId: id))
+                let body: String = [message.document, message.quotedDocument].compactMap { $0 }.joined(separator: "\n")
+                XCTAssertTrue(body.contains("Updated message"), "\(name): \(body)")
+                for stale in ["Keep signed", "Footer test", "Other contact"] {
+                    XCTAssertFalse(body.contains(stale), "\(name): \(stale) in \(body)")
+                }
+                XCTAssertEqual(try queuedSigning(), ["pgp"], "\(name): still to be signed")
+                XCTAssertThrowsError(try service.loadDraft(draftId: draftID), "\(name): the draft is the message now")
+
+                // Clear the Outbox for the next case.
+                if let draft = try service.outgoingToDraft(outboxId: id) {
+                    _ = try service.deleteDraft(draftId: draft)
+                }
+            }
+        }
+    }
 }

@@ -194,32 +194,106 @@ impl Core {
     /// Queue again a message that was taken back out of the Outbox with
     /// Cancel (Undo of "Moved to Drafts").
     ///
-    /// Inputs: the draft as it was saved then, its saved draft's id and
-    /// the undo-send delay. Unlike [`Core::send_replacing`] the message
-    /// is queued to be signed as it was before it was cancelled, whatever
-    /// the account's setting and the user's keys say by now: one that was
-    /// to be signed still is (and stops in the Outbox with the reason if
-    /// it cannot be), one that was not still is not; and the signature
-    /// after its quoted original is the text it had then, or none, not
-    /// the account's signature by now. A draft that was
-    /// changed since, or never came out of the Outbox, is queued as
-    /// [`Core::send_replacing`] does. Returns the outbox id, or
-    /// [`CoreError::NoRecipients`].
-    pub fn send_cancelled_again(&self, draft: &Draft, saved: DraftId, undo_window: Duration) -> Result<OutboxId> {
-        let (signing, footer) = match self.store().draft_cancelled_sign(saved)? {
-            Some(requirement) => {
-                // The same message again: the signature after its original
-                // is the one it was queued with, not the account's by now.
-                let footer = match self.store().draft_cancelled_footer(saved)? {
-                    Some(block) => Footer::AsBefore(Some(block).filter(|block| !block.is_empty())),
-                    // Cancelled before the signature was kept.
-                    None => Footer::AsTheAccountSays,
-                };
-                (Signing::AsBefore(requirement), footer)
+    /// Inputs: the saved draft the message became and the undo-send
+    /// delay. The draft is read here, as one version: its content, how
+    /// its message was to be signed and the signature that message had
+    /// after its quoted original all come from the same save, and the
+    /// message is queued, and the draft deleted, only while the draft is
+    /// still at that version. A draft saved again meanwhile is read
+    /// again, so what is queued is never older than what is saved.
+    /// Unlike [`Core::send_replacing`] a message that came out of the
+    /// Outbox and was not changed is queued to be signed as it was
+    /// before it was cancelled, whatever the account's setting and the
+    /// user's keys say by now: one that was to be signed still is (and
+    /// stops in the Outbox with the reason if it cannot be), one that
+    /// was not still is not; and the signature after its quoted original
+    /// is the text it had then, or none, not the account's signature by
+    /// now. A draft that was changed since, or never came out of the
+    /// Outbox, is queued as [`Core::send_replacing`] does. Returns the
+    /// outbox id, [`CoreError::NoRecipients`], or a store error saying
+    /// the draft is not found when it is gone.
+    pub fn send_cancelled_again(&self, saved: DraftId, undo_window: Duration) -> Result<OutboxId> {
+        self.send_cancelled_again_observed(saved, undo_window, &mut |_| {})
+    }
+
+    /// [`Core::send_cancelled_again`], telling the caller each time the
+    /// draft was read. For tests, which save the draft again at that
+    /// moment.
+    ///
+    /// Inputs: as [`Core::send_cancelled_again`], and a function called
+    /// after each read of the draft, before its message is built, with
+    /// the number of reads before this one. Returns as
+    /// [`Core::send_cancelled_again`].
+    #[doc(hidden)]
+    pub fn send_cancelled_again_observed(
+        &self,
+        saved: DraftId,
+        undo_window: Duration,
+        loaded: &mut dyn FnMut(usize),
+    ) -> Result<OutboxId> {
+        let mut read = 0;
+        // Each further turn needs a save committed during the one before.
+        loop {
+            let Some(version) = self.store().draft_version(saved)? else {
+                return Err(rimu_store::StoreError::NotFound("draft").into());
+            };
+            loaded(read);
+            let (signing, footer) = match version.cancelled_sign {
+                Some(requirement) => {
+                    // The same message again: the signature after its original
+                    // is the one it was queued with, not the account's by now.
+                    let footer = match version.cancelled_footer {
+                        Some(block) => Footer::AsBefore(Some(block).filter(|block| !block.is_empty())),
+                        // Cancelled before the signature was kept.
+                        None => Footer::AsTheAccountSays,
+                    };
+                    (Signing::AsBefore(requirement), footer)
+                }
+                None => (Signing::AsTheAccountSays, Footer::AsTheAccountSays),
+            };
+            let draft = self.draft_to_queue(saved, version.content, version.forward_of);
+            let when = SendTime::AfterUndo(undo_window);
+            let queued =
+                self.queue_message_with(&draft, Some((saved, Some(version.revision))), when, unix_now(), None, signing, &footer)?;
+            if let Some(id) = queued {
+                return Ok(id);
             }
-            None => (Signing::AsTheAccountSays, Footer::AsTheAccountSays),
-        };
-        self.queue_message_with(draft, Some(saved), SendTime::AfterUndo(undo_window), unix_now(), None, signing, &footer)
+            read += 1;
+        }
+    }
+
+    /// A saved draft's content as the draft to queue.
+    ///
+    /// Inputs: the saved draft's id, its content and the message the
+    /// store links it to as a forward. A draft that answers or forwards
+    /// a file message names that message while the file is open. Returns
+    /// the draft, with every address as written.
+    fn draft_to_queue(&self, id: DraftId, content: rimu_store::DraftContent, forward_of: Option<DocId>) -> Draft {
+        let addresses =
+            |list: Vec<String>| list.into_iter().map(|email| Address { name: None, email: Some(email) }).collect();
+        Draft {
+            account: content.account,
+            from: content.from,
+            to: addresses(content.to),
+            cc: addresses(content.cc),
+            bcc: addresses(content.bcc),
+            subject: content.subject,
+            markdown: content.markdown,
+            in_reply_to: content.in_reply_to.or_else(|| self.draft_reply_file(id)),
+            forward_of: forward_of.or_else(|| self.draft_forward_of_file(id)),
+            quoted: content.quoted,
+            attachments: content
+                .attachments
+                .into_iter()
+                .map(|file| OutgoingAttachment {
+                    filename: file.filename,
+                    mime: file.mime,
+                    data: file.data,
+                    inline_cid: file.inline_cid,
+                })
+                .collect(),
+            adds_signature: content.adds_signature,
+        }
     }
 
     /// Build a draft's message and queue it.
@@ -240,25 +314,33 @@ impl Core {
         calendar: Option<OutgoingCalendar>,
         signing: Signing,
     ) -> Result<OutboxId> {
-        self.queue_message_with(draft, saved, when, now, calendar, signing, &Footer::AsTheAccountSays)
+        let saved = saved.map(|saved| (saved, None));
+        let queued = self.queue_message_with(draft, saved, when, now, calendar, signing, &Footer::AsTheAccountSays)?;
+        // Without a revision to hold the draft to, a message is always queued.
+        queued.ok_or_else(|| rimu_store::StoreError::NotFound("draft").into())
     }
 
     /// As [`Core::queue_message`], saying which signature follows the
     /// quoted original.
     ///
-    /// Inputs: as [`Core::queue_message`], and the signature to put after
-    /// the draft's quoted original. Returns as [`Core::queue_message`].
+    /// Inputs: as [`Core::queue_message`], with the saved draft's
+    /// revision the draft was read at (`None` for whatever it is at),
+    /// and the signature to put after the draft's quoted original. The
+    /// signature that was put there is kept with the queued message.
+    /// Returns as [`Core::queue_message`], or `None`, with nothing
+    /// queued and the saved draft as it is, when that draft is not at
+    /// the revision given any more.
     #[allow(clippy::too_many_arguments)]
     fn queue_message_with(
         &self,
         draft: &Draft,
-        saved: Option<DraftId>,
+        saved: Option<(DraftId, Option<i64>)>,
         when: SendTime,
         now: i64,
         calendar: Option<OutgoingCalendar>,
         signing: Signing,
         footer: &Footer,
-    ) -> Result<OutboxId> {
+    ) -> Result<Option<OutboxId>> {
         let sender = self.store().sender_for(draft.account, draft.from.as_deref())?;
         let clock = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
         let message_id = new_message_id(&sender.email, clock.as_nanos());
@@ -266,8 +348,8 @@ impl Core {
             SendTime::AfterUndo(_) => now,
             SendTime::At(at) => at.max(now),
         };
-        let message =
-            OutgoingMessage { calendar, ..self.outgoing_message_from(draft, &sender, message_id, date, footer)? };
+        let (message, footer) = self.outgoing_message_from(draft, &sender, message_id, date, footer)?;
+        let message = OutgoingMessage { calendar, ..message };
         let recipients = envelope_recipients(&message);
         if recipients.is_empty() {
             return Err(CoreError::NoRecipients);
@@ -291,12 +373,22 @@ impl Core {
                 Signing::AsTheAccountSays => self.signs_address(draft.account, &sender.email)?,
                 Signing::AsBefore(requirement) => requirement,
             },
+            footer: Some(&footer),
         };
-        let queued = match when {
-            SendTime::AfterUndo(undo_window) => {
-                self.store().enqueue_outgoing_replacing(&outgoing, saved, now, undo_window.as_secs() as i64)?
+        let queued = match (when, saved) {
+            (SendTime::AfterUndo(undo_window), Some((saved, Some(revision)))) => self
+                .store()
+                .enqueue_outgoing_replacing_version(&outgoing, saved, revision, now, undo_window.as_secs() as i64)?,
+            (SendTime::AfterUndo(undo_window), Some((saved, None))) => {
+                Some(self.store().enqueue_outgoing_replacing(&outgoing, Some(saved), now, undo_window.as_secs() as i64)?)
             }
-            SendTime::At(at) => self.store().enqueue_outgoing_scheduled(&outgoing, saved, now, at)?,
+            (SendTime::AfterUndo(undo_window), None) => {
+                Some(self.store().enqueue_outgoing_replacing(&outgoing, None, now, undo_window.as_secs() as i64)?)
+            }
+            // A time the user chose is given to a draft as it is sent, never to a version read earlier.
+            (SendTime::At(at), saved) => {
+                Some(self.store().enqueue_outgoing_scheduled(&outgoing, saved.map(|(saved, _)| saved), now, at)?)
+            }
         };
         Ok(queued)
     }
@@ -316,7 +408,7 @@ impl Core {
     /// the message, with `date` (Unix seconds) as its date.
     fn outgoing_message(&self, draft: &Draft, message_id: String, date: i64) -> Result<OutgoingMessage> {
         let sender = self.store().sender_for(draft.account, draft.from.as_deref())?;
-        self.outgoing_message_from(draft, &sender, message_id, date, &Footer::AsTheAccountSays)
+        Ok(self.outgoing_message_from(draft, &sender, message_id, date, &Footer::AsTheAccountSays)?.0)
     }
 
     /// As [`Core::outgoing_message`], from a sending address that is
@@ -328,7 +420,9 @@ impl Core {
     /// here, so a change of the account's default address or aliases
     /// meanwhile cannot put one address in `From` and another in the
     /// envelope and the signing decision. `footer` says which signature
-    /// follows a quoted original. Returns the message.
+    /// follows a quoted original. Returns the message and the signature
+    /// block that was put after its quoted original (`-- ` line first),
+    /// empty when none was.
     fn outgoing_message_from(
         &self,
         draft: &Draft,
@@ -336,7 +430,7 @@ impl Core {
         message_id: String,
         date: i64,
         footer: &Footer,
-    ) -> Result<OutgoingMessage> {
+    ) -> Result<(OutgoingMessage, String)> {
         let (in_reply_to, references) = match draft.in_reply_to {
             Some(doc_id) => match self.readable_message(doc_id) {
                 Ok(original) => {
@@ -353,21 +447,21 @@ impl Core {
             None => (None, Vec::new()),
         };
         let body = markdown_to_email(&draft.markdown);
-        let (text, html) = match &draft.quoted {
+        let (text, html, added) = match &draft.quoted {
             Some(quoted) => {
                 let block = match footer {
                     Footer::AsTheAccountSays => self.signature_after_quoted(draft)?,
                     Footer::AsBefore(block) => block.clone(),
                 };
-                let quoted = match block {
-                    Some(block) => with_signature_after(quoted, &block),
+                let quoted = match &block {
+                    Some(block) => with_signature_after(quoted, block),
                     None => quoted.clone(),
                 };
-                (join_text(&body.text, &quoted.text), join_html(&body.html, &quoted.html))
+                (join_text(&body.text, &quoted.text), join_html(&body.html, &quoted.html), block.unwrap_or_default())
             }
-            None => (body.text, body.html),
+            None => (body.text, body.html, String::new()),
         };
-        Ok(OutgoingMessage {
+        let message = OutgoingMessage {
             message_id,
             date,
             from: Address {
@@ -384,7 +478,8 @@ impl Core {
             references,
             attachments: draft.attachments.clone(),
             calendar: None,
-        })
+        };
+        Ok((message, added))
     }
 
     /// The signature to put after a draft's quoted original.

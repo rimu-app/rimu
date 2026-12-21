@@ -569,9 +569,9 @@ async fn a_message_signed_before_the_upgrade_is_signed_again_after_cancel_and_un
         // Signing is off by now, so only the message can say it was signed.
         core.set_sign_outgoing(account, None).unwrap();
 
-        for (id, subject) in [(signed, "Signed"), (plain, "Plain")] {
+        for id in [signed, plain] {
             let saved = core.outgoing_to_draft(id).unwrap().expect("moved to Drafts");
-            core.send_cancelled_again(&draft(account, "anna@example.com", subject), saved, Duration::ZERO).unwrap();
+            core.send_cancelled_again(saved, Duration::ZERO).unwrap();
         }
         let report = send_signing(&core, account, addr, SIGNING_NOW).await;
         assert_eq!(report, SendReport { sent: 2, ..Default::default() }, "{way:?}");

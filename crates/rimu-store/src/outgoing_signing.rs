@@ -92,6 +92,19 @@ pub(crate) fn remember_cancelled_footer(tx: &Transaction<'_>, draft: DraftId, fo
     Ok(())
 }
 
+/// Read a draft's stored `cancelled_sign`.
+///
+/// Input: the column's value. Returns `None` for NULL (not a cancelled
+/// message any more), `Some(None)` for one that was queued unsigned and
+/// `Some(Some(way))` for one that was to be signed.
+pub(crate) fn cancelled_requirement(stored: Option<&str>) -> Result<Option<Option<OutgoingSigning>>> {
+    match stored {
+        None => Ok(None),
+        Some(UNSIGNED) => Ok(Some(None)),
+        Some(name) => Ok(Some(Some(OutgoingSigning::parse(name)?))),
+    }
+}
+
 /// Parse a stored, optional name.
 ///
 /// Input: the column's value. Returns `None` for NULL, else as
@@ -162,11 +175,7 @@ impl Store {
                 .optional()?
                 .flatten())
         })?;
-        match stored.as_deref() {
-            None => Ok(None),
-            Some(UNSIGNED) => Ok(Some(None)),
-            Some(name) => Ok(Some(Some(OutgoingSigning::parse(name)?))),
-        }
+        cancelled_requirement(stored.as_deref())
     }
 
     /// The signature the core had put after the quoted original of a

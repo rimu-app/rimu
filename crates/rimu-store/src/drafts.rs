@@ -251,6 +251,33 @@ impl Store {
         }
     }
 
+    /// Load a saved draft as one version, with what it keeps of the
+    /// outbox message it was made from, to queue it again.
+    ///
+    /// Input: the draft id. The content, the revision, the forward link
+    /// and what the draft remembers of a cancelled message are read in
+    /// one read transaction, so they all describe the same save. Returns
+    /// the version, or `None` when the draft is gone.
+    pub fn draft_version(&self, id: DraftId) -> Result<Option<DraftVersion>> {
+        loop {
+            let Some(snapshot) = self.draft_snapshot(id, None)? else {
+                return Ok(None);
+            };
+            let kept = snapshot.kept.clone();
+            if let Some((content, revision)) = self.draft_with_files(snapshot)? {
+                let DraftKept { forward_of, cancelled_sign, cancelled_footer } = kept;
+                return Ok(Some(DraftVersion {
+                    content,
+                    revision,
+                    forward_of,
+                    cancelled_sign: crate::outgoing_signing::cancelled_requirement(cancelled_sign.as_deref())?,
+                    cancelled_footer,
+                }));
+            }
+            // A file was gone: a newer version is committed by now, read that one.
+        }
+    }
+
     /// Load a draft to upload to an account's server.
     ///
     /// Inputs: the draft and the account being synced. The draft, its
@@ -281,7 +308,8 @@ impl Store {
             let content = tx
                 .query_row(
                     "SELECT account_id, to_list, cc_list, bcc_list, subject, markdown, in_reply_to, from_address,
-                            quoted_html, quoted_text, revision, adds_signature
+                            quoted_html, quoted_text, revision, adds_signature, forward_of, cancelled_sign,
+                            cancelled_footer
                      FROM draft WHERE id = ?1 AND (?2 IS NULL OR account_id = ?2)",
                     params![id.0, account.map(|account| account.0)],
                     |row| {
@@ -306,11 +334,16 @@ impl Store {
                             attachments: Vec::new(),
                             adds_signature: row.get::<_, Option<bool>>(11)?,
                         };
-                        Ok((content, row.get::<_, i64>(10)?))
+                        let kept = DraftKept {
+                            forward_of: row.get::<_, Option<i64>>(12)?.map(|id| id as DocId),
+                            cancelled_sign: row.get(13)?,
+                            cancelled_footer: row.get(14)?,
+                        };
+                        Ok((content, row.get::<_, i64>(10)?, kept))
                     },
                 )
                 .optional()?;
-            let Some((content, revision)) = content else {
+            let Some((content, revision, kept)) = content else {
                 return Ok(None);
             };
             let mut stmt = tx.prepare_cached(
@@ -327,7 +360,7 @@ impl Store {
                     ))
                 })?
                 .collect::<rusqlite::Result<Vec<_>>>()?;
-            Ok(Some(DraftSnapshot { id, content, revision, parts }))
+            Ok(Some(DraftSnapshot { id, content, revision, parts, kept }))
         })
     }
 
@@ -341,7 +374,7 @@ impl Store {
     /// date snapshot, or an error when a file cannot be read although the
     /// draft is unchanged.
     fn draft_with_files(&self, snapshot: DraftSnapshot) -> Result<Option<(DraftContent, i64)>> {
-        let DraftSnapshot { id, mut content, revision, parts } = snapshot;
+        let DraftSnapshot { id, mut content, revision, parts, kept: _ } = snapshot;
         for (filename, mime, inline_cid, reduce_file_size, hash) in parts {
             let data = match self.blobs.get(&ContentHash::from_slice(&hash)?) {
                 Ok(data) => data,
@@ -429,6 +462,35 @@ struct DraftSnapshot {
     /// File name, MIME type, inline content id, "reduce file size" choice and
     /// stored content hash of each attachment, in order.
     parts: Vec<DraftPart>,
+    /// What else the same row holds.
+    kept: DraftKept,
+}
+
+/// The columns of a draft's row beside its content, as stored.
+#[derive(Debug, Clone)]
+struct DraftKept {
+    /// The message a forward was started from.
+    forward_of: Option<DocId>,
+    /// The stored signing requirement of the cancelled message it is.
+    cancelled_sign: Option<String>,
+    /// The signature that message had after its quoted original.
+    cancelled_footer: Option<String>,
+}
+
+/// One version of a saved draft, with what it keeps of the outbox message
+/// it was made from. See [`Store::draft_version`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DraftVersion {
+    /// The draft's content, with its attachments.
+    pub content: DraftContent,
+    /// The revision this content is; every save moves it on.
+    pub revision: i64,
+    /// The message a forward was started from, if the store links one.
+    pub forward_of: Option<DocId>,
+    /// As [`Store::draft_cancelled_sign`] returns it.
+    pub cancelled_sign: Option<Option<crate::OutgoingSigning>>,
+    /// As [`Store::draft_cancelled_footer`] returns it.
+    pub cancelled_footer: Option<String>,
 }
 
 /// One attachment of a draft as read from the table, without its bytes: file

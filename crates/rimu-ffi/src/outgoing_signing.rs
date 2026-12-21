@@ -116,16 +116,20 @@ impl Rimu {
 
     /// Undo of Cancel: queue again a message that Cancel moved to Drafts.
     ///
-    /// Inputs: the draft as loaded, its saved draft's id and the undo-send
-    /// delay in seconds. As [`Rimu::send`], except that the message is to
-    /// be signed as it was before it was cancelled, whatever the account's
-    /// setting and the keys say now; a message that can no longer be
-    /// signed stops in the Outbox as "could not sign" when it is sent.
-    /// Returns the outbox id.
-    pub fn send_cancelled_again(&self, draft: crate::DraftInfo, saved_draft_id: i64, undo_seconds: u32) -> Result<i64> {
-        let draft = self.core_draft(draft, Some(saved_draft_id))?;
+    /// Inputs: the saved draft's id and the undo-send delay in seconds.
+    /// The core reads the draft itself, as it is saved at that moment,
+    /// and queues that version only: a draft saved again meanwhile is
+    /// read again, so the app cannot hand in an older text. As
+    /// [`Rimu::send`], except that a message that was not changed since
+    /// Cancel is to be signed as it was before it was cancelled,
+    /// whatever the account's setting and the keys say now (one that
+    /// can no longer be signed stops in the Outbox as "could not sign"
+    /// when it is sent), and has the signature after its quoted original
+    /// that it had then. Returns the outbox id, or an error when the
+    /// draft is gone.
+    pub fn send_cancelled_again(&self, saved_draft_id: i64, undo_seconds: u32) -> Result<i64> {
         let undo = std::time::Duration::from_secs(u64::from(undo_seconds));
-        Ok(self.core.send_cancelled_again(&draft, rimu_store::DraftId(saved_draft_id), undo)?.0)
+        Ok(self.core.send_cancelled_again(rimu_store::DraftId(saved_draft_id), undo)?.0)
     }
 }
 

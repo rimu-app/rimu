@@ -547,7 +547,7 @@ fn a_bcc_recipient_that_differs_from_to_only_in_case_survives_editing() {
     // the message queued from it again (Undo of Cancel goes the same way).
     let saved = core.outgoing_to_draft(queued).unwrap().expect("back to a draft");
     assert_eq!(core.store().draft(saved).unwrap().bcc, [HIDDEN]);
-    let again = core.send_cancelled_again(&as_draft(&core, saved), saved, Duration::from_secs(600)).unwrap();
+    let again = core.send_cancelled_again(saved, Duration::from_secs(600)).unwrap();
     check(again);
     let saved = core.outgoing_to_draft(again).unwrap().expect("back to a draft");
     let third = core.send_replacing(&as_draft(&core, saved), Duration::from_secs(600), Some(saved)).unwrap();

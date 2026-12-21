@@ -276,7 +276,7 @@ fn a_message_signed_before_the_upgrade_keeps_its_signing_through_cancel_and_undo
         // Cancel, then Undo, with signing off by now.
         let saved = core.outgoing_to_draft(signed).unwrap().expect("moved to Drafts");
         assert_eq!(core.store().draft_cancelled_sign(saved).unwrap(), Some(Some(way)), "read from the message itself");
-        let again = core.send_cancelled_again(&draft(account, None), saved, Duration::ZERO).unwrap();
+        let again = core.send_cancelled_again(saved, Duration::ZERO).unwrap();
         assert_eq!(core.store().outgoing_signing(again).unwrap(), Some(way), "{way:?}: it comes back to be signed");
 
         // What then goes to the server is signed.
@@ -297,7 +297,7 @@ fn a_message_signed_before_the_upgrade_keeps_its_signing_through_cancel_and_undo
         let saved = core.outgoing_to_draft(plain).unwrap().expect("moved to Drafts");
         assert_eq!(core.store().draft_cancelled_sign(saved).unwrap(), Some(None));
         core.set_sign_outgoing(account, Some(way)).unwrap();
-        let again = core.send_cancelled_again(&draft(account, None), saved, Duration::ZERO).unwrap();
+        let again = core.send_cancelled_again(saved, Duration::ZERO).unwrap();
         assert_eq!(core.store().outgoing_signing(again).unwrap(), None);
     }
 }
@@ -341,7 +341,7 @@ fn a_cancelled_message_saved_unchanged_keeps_its_signing_through_undo() {
             assert_eq!(core.save_draft(Some(saved), &content, now()).unwrap(), saved);
         }
         assert_eq!(core.store().draft_cancelled_sign(saved).unwrap(), Some(queued_with), "{queued_with:?}");
-        let again = core.send_cancelled_again(&draft(account, None), saved, Duration::ZERO).unwrap();
+        let again = core.send_cancelled_again(saved, Duration::ZERO).unwrap();
         assert_eq!(core.store().outgoing_signing(again).unwrap(), queued_with, "as before Cancel: {queued_with:?}");
     }
 }
@@ -386,31 +386,8 @@ fn a_cancelled_message_that_was_edited_is_sent_as_the_account_says() {
         // Taking the edit back does not bring the old decision back.
         core.save_draft(Some(saved), &opened, now()).unwrap();
         assert_eq!(core.store().draft_cancelled_sign(saved).unwrap(), None, "{what}: reverted");
-        let again = core.send_cancelled_again(&draft(account, None), saved, Duration::ZERO).unwrap();
+        let again = core.send_cancelled_again(saved, Duration::ZERO).unwrap();
         assert_eq!(core.store().outgoing_signing(again).unwrap(), None, "{what}: as the account says now");
-    }
-}
-
-/// A saved draft's content as the draft to queue, as the app loads it for Undo.
-///
-/// Input: the content.
-fn to_queue(content: &rimu_store::DraftContent) -> Draft {
-    let addresses = |list: &[String]| {
-        list.iter().map(|email| Address { name: None, email: Some(email.clone()) }).collect::<Vec<_>>()
-    };
-    Draft {
-        account: content.account,
-        from: content.from.clone(),
-        to: addresses(&content.to),
-        cc: addresses(&content.cc),
-        bcc: addresses(&content.bcc),
-        subject: content.subject.clone(),
-        markdown: content.markdown.clone(),
-        in_reply_to: None,
-        forward_of: None,
-        quoted: content.quoted.clone(),
-        attachments: Vec::new(),
-        adds_signature: content.adds_signature,
     }
 }
 
@@ -469,7 +446,7 @@ fn a_footer_choice_that_changes_a_cancelled_forward_is_an_edit() {
         let kept = core.store().draft_cancelled_sign(saved).unwrap();
         assert_eq!(kept.is_none(), is_edit, "switch {on_forwards}, choice {choice}");
 
-        let again = core.send_cancelled_again(&to_queue(&content), saved, Duration::ZERO).unwrap();
+        let again = core.send_cancelled_again(saved, Duration::ZERO).unwrap();
         let expected = if is_edit { Some(OutgoingSigning::Pgp) } else { None };
         assert_eq!(core.store().outgoing_signing(again).unwrap(), expected, "switch {on_forwards}, choice {choice}");
         let raw = String::from_utf8_lossy(&core.store().outgoing_raw(again).unwrap()).into_owned();
@@ -519,8 +496,7 @@ Subject: Breakdown\r\nDate: Mon, 16 Nov 2026 10:00:00 +0000\r\n\r\nPlease send i
         content.adds_signature = Some(choice);
         core.save_draft(Some(saved), &content, now()).unwrap();
         assert_eq!(core.store().draft_cancelled_sign(saved).unwrap().is_none(), is_edit, "choice {choice}");
-        let again = Draft { in_reply_to: content.in_reply_to, ..to_queue(&content) };
-        let again = core.send_cancelled_again(&again, saved, Duration::ZERO).unwrap();
+        let again = core.send_cancelled_again(saved, Duration::ZERO).unwrap();
         let expected = if is_edit { Some(OutgoingSigning::Pgp) } else { None };
         assert_eq!(core.store().outgoing_signing(again).unwrap(), expected, "choice {choice}");
         let raw = String::from_utf8_lossy(&core.store().outgoing_raw(again).unwrap()).into_owned();
@@ -597,12 +573,7 @@ Subject: Breakdown\r\nDate: Mon, 16 Nov 2026 10:00:00 +0000\r\n\r\nPlease send i
                 core.save_draft(Some(saved), &content, now()).unwrap();
                 core.save_draft(Some(saved), &content, now()).unwrap();
             }
-            let again = Draft {
-                in_reply_to: content.in_reply_to,
-                attachments: Vec::new(),
-                ..to_queue(&core.store().draft(saved).unwrap())
-            };
-            let again = core.send_cancelled_again(&again, saved, Duration::ZERO).unwrap();
+            let again = core.send_cancelled_again(saved, Duration::ZERO).unwrap();
             assert_eq!(both_parts(&core, again), original, "{what}: both parts as they were queued");
             assert_eq!(core.store().outgoing_signing(again).unwrap(), Some(OutgoingSigning::Pgp), "{what}");
         }
@@ -654,11 +625,6 @@ Subject: Breakdown\r\nDate: Mon, 16 Nov 2026 10:00:00 +0000\r\n\r\nPlease send i
             markdown: "Here it is.".into(),
             ..started
         };
-        // The draft a cancelled message became, as the app queues it again.
-        let requeued = |saved| {
-            let content = core.store().draft(saved).unwrap();
-            Draft { in_reply_to: content.in_reply_to, attachments: Vec::new(), ..to_queue(&content) }
-        };
 
         // The message without the footer, to compare with.
         let unsigned = core.send(&Draft { adds_signature: Some(false), ..message.clone() }, Duration::from_secs(600)).unwrap();
@@ -688,7 +654,7 @@ Subject: Breakdown\r\nDate: Mon, 16 Nov 2026 10:00:00 +0000\r\n\r\nPlease send i
         if saved_unchanged {
             core.save_draft(Some(saved), &content, now()).unwrap();
         }
-        let again = core.send_cancelled_again(&requeued(saved), saved, Duration::ZERO).unwrap();
+        let again = core.send_cancelled_again(saved, Duration::ZERO).unwrap();
         assert_eq!(both_parts(&core, again), original, "{what}: both parts as they were queued");
         assert_eq!(core.store().outgoing_signing(again).unwrap(), Some(OutgoingSigning::Pgp), "{what}");
 
@@ -700,7 +666,7 @@ Subject: Breakdown\r\nDate: Mon, 16 Nov 2026 10:00:00 +0000\r\n\r\nPlease send i
         content.adds_signature = Some(false);
         core.save_draft(Some(saved), &content, now()).unwrap();
         assert_eq!(core.store().draft_cancelled_sign(saved).unwrap(), None, "{what}: an edit");
-        let cleared = core.send_cancelled_again(&requeued(saved), saved, Duration::ZERO).unwrap();
+        let cleared = core.send_cancelled_again(saved, Duration::ZERO).unwrap();
         assert_eq!(both_parts(&core, cleared), bare, "{what}: nothing of the footer is left");
 
         // The control: ticking it again is an edit, and an edited
@@ -710,7 +676,7 @@ Subject: Breakdown\r\nDate: Mon, 16 Nov 2026 10:00:00 +0000\r\n\r\nPlease send i
         assert_eq!(content.adds_signature, Some(false), "{what}");
         content.adds_signature = Some(true);
         core.save_draft(Some(saved), &content, now()).unwrap();
-        let edited = core.send_cancelled_again(&requeued(saved), saved, Duration::ZERO).unwrap();
+        let edited = core.send_cancelled_again(saved, Duration::ZERO).unwrap();
         let parts = both_parts(&core, edited);
         if footer_changed {
             assert!(parts.0.contains(NEW_FOOTER) && parts.1.contains(NEW_FOOTER), "{what}: {}", parts.0);
@@ -751,7 +717,7 @@ fn a_footer_choice_that_reaches_no_message_is_not_an_edit() {
         content.adds_signature = Some(true);
         core.save_draft(Some(saved), &content, now()).unwrap();
         assert_eq!(core.store().draft_cancelled_sign(saved).unwrap(), Some(Some(OutgoingSigning::Pgp)), "{what}");
-        let again = core.send_cancelled_again(&to_queue(&content), saved, Duration::ZERO).unwrap();
+        let again = core.send_cancelled_again(saved, Duration::ZERO).unwrap();
         assert_eq!(core.store().outgoing_signing(again).unwrap(), Some(OutgoingSigning::Pgp), "{what}");
     }
 }

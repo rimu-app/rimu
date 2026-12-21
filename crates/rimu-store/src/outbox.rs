@@ -120,6 +120,11 @@ pub struct NewOutgoing<'a> {
     /// How it is to be signed before it is handed to the server; `None`
     /// for a message that goes as it is.
     pub sign: Option<OutgoingSigning>,
+    /// The signature the builder put after the message's quoted original:
+    /// the block as written (`-- ` line first), an empty text for none.
+    /// `None` when that is not known (a message built by an earlier
+    /// version); see [`Store::outgoing_footer`].
+    pub footer: Option<&'a str>,
 }
 
 /// Columns selected for an [`OutboxItem`], in the order [`item_from_row`] reads them.
@@ -154,7 +159,28 @@ impl Store {
         now: i64,
         delay: i64,
     ) -> Result<OutboxId> {
-        self.enqueue(message, draft, now, now + delay, false)
+        self.enqueue(message, draft.map(|draft| (draft, None)), now, now + delay, false)?.ok_or(StoreError::NotFound("draft"))
+    }
+
+    /// Queue the message built from one version of a saved draft and
+    /// delete that draft, unless the draft was saved again meanwhile.
+    ///
+    /// Inputs: as [`Store::enqueue_outgoing_replacing`], with the saved
+    /// draft and the revision the message was built from (what
+    /// [`Store::draft_version`] gave). The revision is compared in the
+    /// transaction that queues the message and deletes the draft.
+    /// Returns the outbox id; `None`, with nothing queued and the draft
+    /// as it is, when the draft is at another revision by now or is
+    /// gone; or [`StoreError::NotFound`] when there are no recipients.
+    pub fn enqueue_outgoing_replacing_version(
+        &self,
+        message: &NewOutgoing<'_>,
+        draft: DraftId,
+        revision: i64,
+        now: i64,
+        delay: i64,
+    ) -> Result<Option<OutboxId>> {
+        self.enqueue(message, Some((draft, Some(revision))), now, now + delay, false)
     }
 
     /// Queue a message to be sent at a time the user chose ("Send Later")
@@ -172,35 +198,48 @@ impl Store {
         now: i64,
         send_at: i64,
     ) -> Result<OutboxId> {
-        self.enqueue(message, draft, now, send_at, true)
+        self.enqueue(message, draft.map(|draft| (draft, None)), now, send_at, true)?.ok_or(StoreError::NotFound("draft"))
     }
 
     /// The body of [`Store::enqueue_outgoing_replacing`] and
     /// [`Store::enqueue_outgoing_scheduled`].
     ///
-    /// Inputs: the message, the saved draft to delete (or `None`), the
-    /// current time, the time before which it is not sent, Unix seconds, and
-    /// whether that time is the user's choice. Returns the outbox id, or
-    /// [`StoreError::NotFound`] when there are no recipients.
+    /// Inputs: the message, the saved draft to delete (or `None`) with
+    /// the revision it must still be at (or `None` for whatever it is at),
+    /// the current time, the time before which it is not sent, Unix
+    /// seconds, and whether that time is the user's choice. Returns the
+    /// outbox id; `None`, with nothing queued or deleted, when the draft
+    /// is not at the revision asked for; or [`StoreError::NotFound`] when
+    /// there are no recipients.
     fn enqueue(
         &self,
         message: &NewOutgoing<'_>,
-        draft: Option<DraftId>,
+        draft: Option<(DraftId, Option<i64>)>,
         now: i64,
         not_before: i64,
         scheduled: bool,
-    ) -> Result<OutboxId> {
-        let NewOutgoing { account, raw, mail_from, rcpt_to, subject, thread_anchor, preview, sign } = *message;
+    ) -> Result<Option<OutboxId>> {
+        let NewOutgoing { account, raw, mail_from, rcpt_to, subject, thread_anchor, preview, sign, footer } = *message;
         if rcpt_to.is_empty() {
             return Err(StoreError::NotFound("recipient"));
         }
         let hash = self.blobs.put(raw)?;
         let queued = self.write(|tx| {
+            if let Some((draft, Some(revision))) = draft {
+                // The message was built from that revision: a draft saved
+                // again since holds something else, and stays.
+                let now_at: Option<i64> = tx
+                    .query_row("SELECT revision FROM draft WHERE id = ?1", [draft.0], |row| row.get(0))
+                    .optional()?;
+                if now_at != Some(revision) {
+                    return Ok(None);
+                }
+            }
             self.blobs.put_hashed(&hash, raw)?;
             tx.execute(
                 "INSERT INTO outbox (account_id, content_hash, mail_from, rcpt_to, subject, not_before, queued_at,
-                                     thread_anchor, preview, scheduled, date_on_send, sign)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?10, ?11)",
+                                     thread_anchor, preview, scheduled, date_on_send, sign, footer)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?10, ?11, ?12)",
                 params![
                     account.0,
                     &hash.0[..],
@@ -212,18 +251,24 @@ impl Store {
                     thread_anchor,
                     preview,
                     scheduled,
-                    sign.map(OutgoingSigning::as_str)
+                    sign.map(OutgoingSigning::as_str),
+                    footer
                 ],
             )?;
             let id = OutboxId(tx.last_insert_rowid());
             let replaced = match draft {
-                Some(draft) => delete_draft_rows(tx, draft)?.1,
+                Some((draft, _)) => delete_draft_rows(tx, draft)?.1,
                 None => Vec::new(),
             };
-            Ok((id, replaced))
+            Ok(Some((id, replaced)))
         });
         let (id, replaced) = match queued {
-            Ok(queued) => queued,
+            Ok(Some(queued)) => queued,
+            Ok(None) => {
+                // Nothing was queued: the message file goes unless something else uses it.
+                self.discard_blob_if_unused(&hash);
+                return Ok(None);
+            }
             Err(e) => {
                 // Nothing was queued: the message file goes unless something else uses it.
                 self.discard_blob_if_unused(&hash);
@@ -233,7 +278,19 @@ impl Store {
         for hash in replaced {
             self.discard_blob_if_unused(&hash);
         }
-        Ok(id)
+        Ok(Some(id))
+    }
+
+    /// The signature the core put after a queued message's quoted
+    /// original when it built the message.
+    ///
+    /// Input: the outbox id. Returns the block as written (`-- ` line
+    /// first), an empty text for a message that got none, and `None` for
+    /// a message queued before this was kept or one that is gone.
+    pub fn outgoing_footer(&self, id: OutboxId) -> Result<Option<String>> {
+        self.read(|conn| {
+            Ok(conn.query_row("SELECT footer FROM outbox WHERE id = ?1", [id.0], |row| row.get(0)).optional()?.flatten())
+        })
     }
 
     /// Cancel a queued message (undo send).
@@ -750,6 +807,7 @@ mod tests {
             thread_anchor: None,
             preview: "",
             sign: None,
+            footer: None,
         };
         assert!(store.enqueue_outgoing_replacing(&message, Some(draft), 0, 0).is_err());
         assert!(store.outbox(account).unwrap().is_empty(), "nothing is queued");
