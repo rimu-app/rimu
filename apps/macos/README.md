@@ -1028,7 +1028,11 @@ mail"). The core opens it; the app shows what happened
   in `<data>/dev-secrets`, `<address>.pgp` for an address in lower-case
   ASCII and `key-<SHA-256 of the address>.pgp` for any other (so two
   addresses that differ only in case never share a file), and no
-  certificates are read.
+  certificates are read. A file from an earlier version whose name
+  fits two spellings of an accented letter is read for both and never
+  changed or deleted by the app; delete it by hand once no account
+  needs it. A `dev-secrets` folder that cannot be read stops mail that
+  should be signed from being queued, until it can be read again.
 
 For snapshots, `RIMU_SNAPSHOT_ENCRYPTION=pgp` (or `smime`, each also with
 `-open`; `pgp-signed`, `no-key`, `no-certificate`, `damaged`) shows a state

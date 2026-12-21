@@ -553,3 +553,40 @@ fn a_bcc_recipient_that_differs_from_to_only_in_case_survives_editing() {
     let third = core.send_replacing(&as_draft(&core, saved), Duration::from_secs(600), Some(saved)).unwrap();
     check(third);
 }
+
+// Eighth round, 1p: the default sender's name outlives the merge of its
+// alias into the account's own address.
+
+#[test]
+fn a_default_alias_merged_into_the_own_address_keeps_its_name_in_from() {
+    const UNICODE: &str = "rémi@bücher.example";
+    const PUNYCODE: &str = "rémi@xn--bcher-kva.example";
+    let dir = tempfile::tempdir().unwrap();
+    let account = {
+        let core = Core::open(dir.path()).unwrap();
+        core.store().add_account(UNICODE, "Rémi").unwrap()
+    };
+    // As an older version could store it: the own address spelled the
+    // other way as an alias, named differently, and the default.
+    let db = rusqlite::Connection::open(dir.path().join("store").join("rimu.db")).unwrap();
+    db.execute(
+        "INSERT INTO account_address (account_id, email, display_name) VALUES (?1, ?2, 'Rémi P')",
+        rusqlite::params![account.0, PUNYCODE],
+    )
+    .unwrap();
+    db.execute("UPDATE account SET default_from = ?2 WHERE id = ?1", rusqlite::params![account.0, PUNYCODE]).unwrap();
+    drop(db);
+
+    let core = Core::open(dir.path()).unwrap();
+    assert!(core.set_pgp_secret_keys(&[], true));
+    core.set_smime_identities(Vec::new());
+    let sender = core.store().sender_for(account, None).unwrap();
+    assert_eq!((sender.email.as_str(), sender.display_name.as_str(), sender.is_main), (UNICODE, "Rémi P", true));
+
+    let id = core.send(&draft(account, None), Duration::ZERO).unwrap();
+    let raw = core.store().outgoing_raw(id).unwrap();
+    let from = parse_message(&raw, &no_extract).unwrap().from;
+    assert_eq!(from.len(), 1);
+    assert_eq!(from[0].name.as_deref(), Some("Rémi P"), "the name mail went out under by default");
+    assert_eq!(from[0].email.as_deref().map(rimu_model::mailbox_key), Some(rimu_model::mailbox_key(UNICODE)));
+}

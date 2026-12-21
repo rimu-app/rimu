@@ -81,8 +81,8 @@ final class EncryptionSettingsTests: XCTestCase {
         try store.store(Data("key:9A3F62C17B0ED455:gleb@work.example".utf8), for: "gleb@work.example")
         let (service, _, model) = await makeApp()
 
-        XCTAssertEqual(model.encryption.keys["gleb@work.example"]?.keyId, "9A3F62C17B0ED455")
-        XCTAssertNil(model.encryption.keys["gleb@fastmail.example"])
+        XCTAssertEqual(model.encryption.keys[1]?.keyId, "9A3F62C17B0ED455")
+        XCTAssertNil(model.encryption.keys[2])
         XCTAssertNotNil(service.pgpSecret(for: "gleb@work.example"))
         XCTAssertEqual(service.encryptionStore.keychainReadCount, 0)
         await waitUntil { service.encryptionStore.relistCount == 1 }
@@ -102,7 +102,7 @@ final class EncryptionSettingsTests: XCTestCase {
         await model.prepareEncryption()
 
         XCTAssertEqual(service.encryptionStore.keychainReadCount, 1)
-        XCTAssertEqual(model.encryption.certificates["gleb@work.example"]?.issuer, "Sectigo")
+        XCTAssertEqual(model.encryption.certificates[1]?.issuer, "Sectigo")
     }
 
     /// "Generate" makes a key for the account's address, keeps it, hands it to the core and relists.
@@ -111,7 +111,7 @@ final class EncryptionSettingsTests: XCTestCase {
         await waitUntil { service.encryptionStore.relistCount == 1 }
         await model.generatePgpKey(for: 1)
 
-        XCTAssertEqual(model.encryption.keys["gleb@work.example"]?.keyId, "0123456789ABCDEF")
+        XCTAssertEqual(model.encryption.keys[1]?.keyId, "0123456789ABCDEF")
         XCTAssertEqual(try store.key(for: "gleb@work.example"), service.pgpSecret(for: "gleb@work.example"))
         XCTAssertNotNil(try store.key(for: "gleb@work.example"))
         XCTAssertNil(try store.key(for: "gleb@fastmail.example"))
@@ -125,7 +125,7 @@ final class EncryptionSettingsTests: XCTestCase {
         await model.importPgpKey(for: 2, panels: try panels(file: "key:41C7D0B39E158F2A"))
 
         XCTAssertNil(model.encryption.importForm)
-        XCTAssertEqual(model.encryption.keys["gleb@fastmail.example"]?.keyId, "41C7D0B39E158F2A")
+        XCTAssertEqual(model.encryption.keys[2]?.keyId, "41C7D0B39E158F2A")
         XCTAssertNotNil(try store.key(for: "gleb@fastmail.example"))
     }
 
@@ -149,7 +149,7 @@ final class EncryptionSettingsTests: XCTestCase {
         model.encryption.importForm?.passphrase = "sesame"
         await model.submitPgpImport()
         XCTAssertNil(model.encryption.importForm)
-        XCTAssertEqual(model.encryption.keys["gleb@work.example"]?.keyId, "41C7D0B39E158F2A")
+        XCTAssertEqual(model.encryption.keys[1]?.keyId, "41C7D0B39E158F2A")
         XCTAssertNotNil(try store.key(for: "gleb@work.example"))
     }
 
@@ -204,7 +204,7 @@ final class EncryptionSettingsTests: XCTestCase {
         XCTAssertNil(model.encryption.removalCandidate)
         XCTAssertNil(try store.key(for: "gleb@work.example"))
         XCTAssertNil(service.pgpSecret(for: "gleb@work.example"))
-        XCTAssertNil(model.encryption.keys["gleb@work.example"])
+        XCTAssertNil(model.encryption.keys[1])
     }
 
     /// The search choice is off at first, reaches the core, and goes back when the core fails.

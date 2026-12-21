@@ -24,7 +24,8 @@ struct AddressesBlock: View {
                 .foregroundStyle(Palette.textTertiary)
                 .frame(height: Metrics.scaled(14))
             VStack(spacing: 0) {
-                ForEach(SenderAddresses.all(of: account), id: \.email) { address in
+                // By bytes: two spellings of an accented letter are two rows.
+                ForEach(SenderAddresses.all(of: account), id: \.rowID) { address in
                     AddressRow(
                         address: address,
                         displayName: address.isMain ? account.displayName : address.displayName,
@@ -144,5 +145,12 @@ private struct AddressActionsModifier: ViewModifier {
                 AnyView(view.accessibilityAction(named: Text(action.title)) { onAction(action) })
             }
         }
+    }
+}
+
+extension SenderAddressInfo {
+    /// Identifies the address's row in the Addresses list (`SenderAddresses.identity(of:)`).
+    var rowID: String {
+        SenderAddresses.identity(of: email)
     }
 }

@@ -43,10 +43,12 @@ public struct KeyPanels {
 @MainActor
 @Observable
 public final class EncryptionModel {
-    /// The OpenPGP key of each account that has one, by the account's address.
-    public internal(set) var keys: [String: PgpKeyInfo] = [:]
-    /// The S/MIME certificate of each account the Keychain has one for, by the account's address.
-    public internal(set) var certificates: [String: OwnSmimeCertificate] = [:]
+    /// The OpenPGP key of each account that has one, by account id (two
+    /// accounts whose addresses differ only in case, or in how an
+    /// accented letter is typed, are one key as text and two accounts).
+    public internal(set) var keys: [Int64: PgpKeyInfo] = [:]
+    /// The S/MIME certificate of each account the Keychain has one for, by account id.
+    public internal(set) var certificates: [Int64: OwnSmimeCertificate] = [:]
     /// Whether what is inside encrypted mail is listed and searched.
     public internal(set) var searchesEncryptedMail: Bool = false
     /// How each account that signs its outgoing mail does it, by account

@@ -344,11 +344,12 @@ public final class QuickReplyModel {
         // alone leaves the reply untouched, so it is not saved as a draft.
         let start: ComposeDraft = compose.initialDraft
         let startAccount: AccountInfo? = compose.accounts.first { $0.id == start.accountID }
-        compose.initialDraft = Self.answering(
-            fresh, from: start, attachments: fresh.attachments,
-            markdown: QuickReplyText.tail(
-                original: original, signature: startAccount?.draftSignature(for: mode.kind) ?? .none),
-            addsSignature: startAccount?.signs(mode.kind) ?? false)
+        compose.startsFresh(
+            with: Self.answering(
+                fresh, from: start, attachments: fresh.attachments,
+                markdown: QuickReplyText.tail(
+                    original: original, signature: startAccount?.draftSignature(for: mode.kind) ?? .none),
+                addsSignature: startAccount?.signs(mode.kind) ?? false))
         compose.draft = Self.answering(
             fresh, from: compose.draft, attachments: fresh.attachments + own,
             markdown: QuickReplyText.join(user: userText, tail: tail(adding: adds)), addsSignature: adds)

@@ -1,4 +1,5 @@
 import Foundation
+import RimuCore
 import XCTest
 
 @testable import RimuUI
@@ -108,11 +109,12 @@ final class PgpKeyStoreTests: XCTestCase {
 
     /// A key file written before each address had its own file belongs
     /// to the address whose letters its name has: it is read for that
-    /// address alone, and nothing done for the other address overwrites
-    /// or deletes it.
+    /// address alone, and nothing done for an address that differs in
+    /// case overwrites or deletes it. (Letters that can be typed one way
+    /// only: the name says which address wrote the file.)
     func testAKeyFileFromBeforeStaysWithTheAddressItIsNamedAfter() throws {
-        let lower: String = "r\u{e9}mi@domain.test"
-        let upper: String = "R\u{e9}mi@domain.test"
+        let lower: String = "\u{433}\u{43b}\u{435}\u{431}@domain.test"
+        let upper: String = "\u{413}\u{43b}\u{435}\u{431}@domain.test"
         let folder: URL = directory.appendingPathComponent("dev-secrets")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let old: Data = Data("the key of lower, from before".utf8)
@@ -138,6 +140,140 @@ final class PgpKeyStoreTests: XCTestCase {
         try store.remove(for: lower)
         XCTAssertNil(try store.key(for: lower))
         XCTAssertEqual(try storedNames(), [])
+    }
+
+    /// A real key for an address, from a core of the test's own.
+    ///
+    /// - Parameters:
+    ///   - service: The core.
+    ///   - email: The address the key names.
+    /// - Returns: The key with its secret half.
+    private func realKey(_ service: RimuMailService, for email: String) throws -> NewPgpKey {
+        try XCTUnwrap(service.generatePgpKey(name: "R\u{e9}mi", email: email))
+    }
+
+    /// The key id of stored bytes, as the core reads them.
+    ///
+    /// - Parameters:
+    ///   - service: The core.
+    ///   - bytes: What the store returned.
+    /// - Returns: The key id, or `nil` for no bytes or bytes that are not a key.
+    private func keyID(_ service: RimuMailService, of bytes: Data?) -> String? {
+        guard let bytes, case .imported(let key) = service.importPgpKey(bytes: bytes, passphrase: nil) else {
+            return nil
+        }
+        return key.info.keyId
+    }
+
+    /// A file from before whose name fits two spellings of an accented
+    /// letter is shared: it is read for both, and neither a new key nor a
+    /// removal for one of them touches it. Each spelling's new key goes
+    /// to its own file, a removal does not bring the older key back, and
+    /// the other spelling keeps reading what it read. Checked with real
+    /// keys, by key id, through a store opened anew at every step.
+    func testAFileSharedByTwoSpellingsIsNeverWrittenOrDeleted() throws {
+        let composed: String = "r\u{e9}mi@legacy.example"
+        let decomposed: String = "re\u{301}mi@legacy.example"
+        let coreDirectory: URL = directory.appendingPathComponent("core")
+        let service: RimuMailService = try RimuMailService.open(dataDirectory: coreDirectory, semantic: false)
+        let legacy: NewPgpKey = try realKey(service, for: composed)
+        let folder: URL = directory.appendingPathComponent("dev-secrets")
+        let legacyFile: URL = folder.appendingPathComponent("\(composed).pgp")
+
+        for (first, second) in [(composed, decomposed), (decomposed, composed)] {
+            try? FileManager.default.removeItem(at: folder)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try legacy.secret.write(to: legacyFile)
+            /// A store opened anew.
+            func store() -> PgpKeyStore {
+                PgpKeyStore.files(dataDirectory: directory)
+            }
+            /// The key ids the two spellings read now, and the shared file's bytes are as seeded.
+            func ids(_ line: UInt = #line) throws -> [String?] {
+                XCTAssertEqual(try Data(contentsOf: legacyFile), legacy.secret, "the shared file is as it was", line: line)
+                return [keyID(service, of: try store().key(for: first)), keyID(service, of: try store().key(for: second))]
+            }
+            let old: String = legacy.info.keyId
+            XCTAssertEqual(try ids(), [old, old], "both spellings read the file from before")
+
+            // The first spelling gets a key of its own.
+            let firstKey: NewPgpKey = try realKey(service, for: first)
+            try store().store(firstKey.secret, for: first)
+            XCTAssertEqual(try ids(), [firstKey.info.keyId, old])
+            // Replacing it again stays with that spelling.
+            let newer: NewPgpKey = try realKey(service, for: first)
+            try store().store(newer.secret, for: first)
+            XCTAssertEqual(try ids(), [newer.info.keyId, old])
+
+            // Removing it: no key for the first (the older one does not
+            // come back), the second reads on.
+            try store().remove(for: first)
+            XCTAssertEqual(try ids(), [nil, old])
+            XCTAssertNoThrow(try store().remove(for: first), "removing twice is not an error")
+            XCTAssertEqual(try ids(), [nil, old])
+
+            // The second spelling gets its own key and removes it.
+            let secondKey: NewPgpKey = try realKey(service, for: second)
+            try store().store(secondKey.secret, for: second)
+            XCTAssertEqual(try ids(), [nil, secondKey.info.keyId])
+            try store().remove(for: second)
+            XCTAssertEqual(try ids(), [nil, nil])
+
+            // A key after a removal is that spelling's alone.
+            try store().store(firstKey.secret, for: first)
+            XCTAssertEqual(try ids(), [firstKey.info.keyId, nil])
+        }
+    }
+
+    /// A removal for a spelling that never had its own key leaves the
+    /// shared file to the other spelling.
+    func testRemovingForOneSpellingLeavesTheSharedFileToTheOther() throws {
+        let composed: String = "r\u{e9}mi@legacy.example"
+        let decomposed: String = "re\u{301}mi@legacy.example"
+        let folder: URL = directory.appendingPathComponent("dev-secrets")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let old: Data = Data("the key from before".utf8)
+        try old.write(to: folder.appendingPathComponent("\(composed).pgp"))
+        for (removed, other) in [(decomposed, composed), (composed, decomposed)] {
+            let store: PgpKeyStore = PgpKeyStore.files(dataDirectory: directory)
+            try store.remove(for: removed)
+            XCTAssertNil(try PgpKeyStore.files(dataDirectory: directory).key(for: removed))
+            XCTAssertEqual(try PgpKeyStore.files(dataDirectory: directory).key(for: other), old)
+            // Start over for the other order.
+            for name in try storedNames() where name.hasSuffix(".\(KeyFiles.removedExtension)") {
+                try FileManager.default.removeItem(at: folder.appendingPathComponent(name))
+            }
+        }
+    }
+
+    // MARK: A folder that cannot be read
+
+    /// A `dev-secrets` folder that is there and cannot be read is an
+    /// error for reading, storing and removing, never "no key"; with
+    /// access back the key is read again. A folder that is not there
+    /// yet holds no keys.
+    func testAFolderThatCannotBeReadIsAnErrorNotAMissingKey() throws {
+        let store: PgpKeyStore = PgpKeyStore.files(dataDirectory: directory)
+        XCTAssertNil(try store.key(for: "me@example.com"), "no folder yet: no key")
+        XCTAssertNil(try store.key(for: "r\u{e9}mi@example.com"))
+        XCTAssertNoThrow(try store.remove(for: "me@example.com"))
+
+        let key: Data = Data("a key".utf8)
+        try store.store(key, for: "me@example.com")
+        try store.store(key, for: "r\u{e9}mi@example.com")
+        let folder: URL = directory.appendingPathComponent("dev-secrets")
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: folder.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path) }
+        for email in ["me@example.com", "r\u{e9}mi@example.com", "nobody@example.com"] {
+            XCTAssertThrowsError(try store.key(for: email), "reading for \(email)")
+            XCTAssertThrowsError(try store.remove(for: email), "removing for \(email)")
+            XCTAssertThrowsError(try store.store(key, for: email), "storing for \(email)")
+        }
+
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path)
+        XCTAssertEqual(try store.key(for: "me@example.com"), key)
+        XCTAssertEqual(try store.key(for: "r\u{e9}mi@example.com"), key)
+        XCTAssertNil(try store.key(for: "nobody@example.com"))
     }
 
     /// An address in lower-case ASCII keeps its plain file name unless a

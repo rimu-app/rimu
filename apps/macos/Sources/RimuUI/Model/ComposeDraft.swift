@@ -1,6 +1,25 @@
 import Foundation
 import RimuCore
 
+/// Text that equals other text only byte for byte. Swift's `String`
+/// takes an accented letter typed as one character and the same letter
+/// typed with a combining accent for equal; an address is one mailbox
+/// or another by its bytes.
+struct ExactText: Equatable, Sendable {
+    /// The text.
+    let text: String
+
+    /// Whether two texts have the same UTF-8 bytes.
+    ///
+    /// - Parameters:
+    ///   - one: A text.
+    ///   - other: Another.
+    /// - Returns: `true` when they are the same bytes.
+    static func == (one: ExactText, other: ExactText) -> Bool {
+        one.text.utf8.elementsEqual(other.text.utf8)
+    }
+}
+
 /// The editable state of a message being written.
 ///
 /// Address fields are kept as typed (comma-separated) and parsed with
@@ -29,7 +48,15 @@ public struct ComposeDraft: Equatable, Sendable {
     /// Attached files and inline images, in the order added.
     public var attachments: [ComposeAttachment] = []
     /// The address to send from; `nil` sends from the account's default address.
-    public var fromAddress: String?
+    public var fromAddress: String? {
+        get { from?.text }
+        set { from = newValue.map(ExactText.init(text:)) }
+    }
+    /// The address to send from, kept so that two drafts are equal only
+    /// when their senders are the same bytes: a change between two
+    /// spellings of an accented letter is a change of the draft (it is
+    /// saved, and the draft is no longer as it started).
+    private var from: ExactText?
     /// The forwarded original kept as HTML (with its plain-text counterpart),
     /// sent after the Markdown; `nil` when the draft quotes nothing that way.
     public var quoted: QuotedOriginal?

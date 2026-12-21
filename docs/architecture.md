@@ -2422,7 +2422,9 @@ RFC 3156) or S/MIME (RFC 8551). Encrypting what is sent is a later slice.
   one alias in either spelling of its domain; a store from before that
   can hold one mailbox twice, which `reconcile_equivalent_aliases`
   makes one alias of when the store is opened, keeping the default and
-  its name, and until then an edit reaches the row it names exactly),
+  its name (a default alias that is the account's own address gives
+  the account its name), and until then an edit reaches the row it
+  names exactly),
   and `addressed_to` for
   Reply, Reply All, Forward and a draft taken over from the server
   (`edit_draft_message`). The app compares with the same rule
@@ -2431,7 +2433,14 @@ RFC 3156) or S/MIME (RFC 8551). Encrypting what is sent is a later slice.
   dialog. Where the app compares two addresses as text it compares
   their bytes (`SenderAddresses.exact`), since Swift's `==` takes a
   composed and a decomposed accented letter for equal and the core
-  does not. The Bcc recipients of a queued message are the envelope
+  does not. A draft's sender is part of the draft's equality by its
+  bytes (`ExactText` in `ComposeDraft`), so a change between two such
+  spellings is saved like any other change, and rows of addresses are
+  identified by bytes (`SenderAddresses.identity`). A saved reply or
+  forward opened again from Drafts starts from what was saved, which
+  is the user's work: only a draft whose start is known to be what a
+  new window or box begins with (`ComposeModel.startsFresh`) is
+  deleted on close for being equal to it. The Bcc recipients of a queued message are the envelope
   recipients whose mailbox neither To nor Cc has (`hidden_recipients`),
   in the Outbox view and when the message becomes a draft again. The app hands every stored PGP key over in one call, with the
   accounts whose key store it read (`Rimu::set_pgp_secret_keys`,
@@ -2472,7 +2481,17 @@ RFC 3156) or S/MIME (RFC 8551). Encrypting what is sent is a later slice.
   (`KeyFiles`: `<email>.pgp` for lower-case ASCII, else
   `key-<SHA-256 of the address>.pgp`), since the volume takes names
   that differ in case or composition for one; a file from before
-  belongs to the address whose letters its name has. In the app the reading
+  belongs to the address whose letters its name has. When those
+  letters can be typed two ways (a composed or a decomposed accent),
+  the file is shared by both spellings: read for either until that
+  spelling has its own key or removed it, never written to and never
+  deleted (a removal leaves `key-<SHA-256>.removed`, so the older key
+  does not come back for that spelling). The store decides from a
+  listing of the folder: a folder that is not there holds no keys, and
+  one that cannot be listed is an error, so the account is not taken
+  for read and its mail is not queued unsigned. What Settings shows
+  and Export Public Key writes is kept by account id
+  (`EncryptionModel.keys`, `certificates`), like the keys in the core. In the app the reading
   of every account's key with its publication, an import and a removal
   each run whole, one after another (`PgpKeyStore.withKeysUnchanged`),
   so a batch read before an import or a removal never replaces it. A run that

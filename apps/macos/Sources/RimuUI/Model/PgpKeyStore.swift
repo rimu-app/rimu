@@ -14,7 +14,8 @@ import Foundation
 /// `key-<SHA-256 of the address>.pgp` for any other, so that two accounts
 /// whose addresses differ only in case, or in how an accented letter is
 /// composed, never share a file on a volume that ignores those
-/// differences (`KeyFiles`). Keys are never logged or shown.
+/// differences (`KeyFiles`). A folder that is there and cannot be read
+/// is an error, never "no key". Keys are never logged or shown.
 public struct PgpKeyStore: Sendable {
     /// The Keychain service of the keys.
     public static let keychainService: String = "app.rimu.mail.pgp"
@@ -149,25 +150,9 @@ public struct PgpKeyStore: Sendable {
             folder: dataDirectory.appendingPathComponent(SecretStore.devSecretsDirectory, isDirectory: true))
         return PgpKeyStore(
             readsKeychainCertificates: false,
-            reader: { email in
-                guard let file = files.existing(for: email) else {
-                    return nil
-                }
-                return try Data(contentsOf: file)
-            },
-            writer: { email, key in
-                guard let file = files.target(for: email) else {
-                    throw CocoaError(.fileWriteInvalidFileName)
-                }
-                try FileManager.default.createDirectory(at: files.folder, withIntermediateDirectories: true)
-                try key.write(to: file, options: [.atomic])
-                try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
-            },
-            remover: { email in
-                for file in files.all(for: email) {
-                    try FileManager.default.removeItem(at: file)
-                }
-            })
+            reader: { email in try files.key(for: email) },
+            writer: { email, key in try files.store(key, for: email) },
+            remover: { email in try files.remove(for: email) })
     }
 
     /// A store that keeps nothing and reads no certificates (tests, previews).
@@ -185,92 +170,162 @@ public struct PgpKeyStore: Sendable {
 /// is composed: `Rémi@x.pgp` and `rémi@x.pgp` are one file there. So only
 /// an address in lower-case ASCII is kept under its own name,
 /// `<email>.pgp`; any other is kept as `key-<SHA-256 of its UTF-8
-/// bytes>.pgp`. Files written before this rule all have the form
-/// `<email>.pgp`: such a file belongs to the address whose letters its
-/// name has, case and all, and is read for that address alone, so a key
-/// that two accounts used to share stays with the one that wrote it and
-/// is never overwritten or deleted for the other.
+/// bytes>.pgp`.
+///
+/// Files written before this rule all have the form `<email>.pgp`. Such
+/// a file belongs to the address whose letters its name has, case and
+/// all. When that address has an accented letter that can be typed two
+/// ways, the name cannot say which of the two spellings wrote the file
+/// (the system writes both names the same): the file is then shared. A
+/// shared file is read for either spelling until that spelling has a key
+/// of its own or removed its key, and is never written to or deleted:
+/// a new key goes to the spelling's own file, and a removal leaves a
+/// mark (`key-<SHA-256>.removed`) that this spelling no longer reads the
+/// shared file, so the other spelling keeps its key and the older key
+/// does not come back for this one.
+///
+/// Everything is decided from a listing of the folder. A folder that is
+/// not there holds no keys; a folder that cannot be listed is an error,
+/// since a key may be in it, and mail that should be signed must not go
+/// unsigned for that.
 struct KeyFiles: Sendable {
     /// The `dev-secrets` folder.
     let folder: URL
 
-    /// The file an address's key is in now.
-    ///
-    /// - Parameter email: The address.
-    /// - Returns: The file under the hashed name if there is one, else
-    ///   the file named after the address when its name has the
-    ///   address's very letters; `nil` when the address has no key file.
-    func existing(for email: String) -> URL? {
-        all(for: email).first
-    }
+    /// The extension of the mark a removal leaves beside a shared file.
+    static let removedExtension: String = "removed"
 
-    /// Every file that holds a key of an address: what removing its key deletes.
+    /// The key of an address.
     ///
     /// - Parameter email: The address.
-    /// - Returns: The hashed file and the file named after the address,
-    ///   each only if it exists and is this address's.
-    func all(for email: String) -> [URL] {
-        guard Self.isUsable(email) else {
-            return []
-        }
-        var found: [URL] = []
-        let hashed: URL = hashedFile(for: email)
-        if FileManager.default.fileExists(atPath: hashed.path) {
-            found.append(hashed)
-        }
-        if nameOnDisk(for: email) == .own {
-            found.append(namedFile(for: email))
-        }
-        return found
-    }
-
-    /// The file to write an address's key to.
-    ///
-    /// - Parameter email: The address.
-    /// - Returns: The file named after the address when that name is safe
-    ///   (lower-case ASCII) and no other address's file has it; else the
-    ///   hashed file, unless the address already has a file, which is
-    ///   then replaced. `nil` for an address that cannot name a file.
-    func target(for email: String) -> URL? {
+    /// - Returns: The key, or `nil` when the address has none.
+    /// - Throws: When the folder cannot be listed or the key's file cannot be read.
+    func key(for email: String) throws -> Data? {
         guard Self.isUsable(email) else {
             return nil
         }
-        if let existing = existing(for: email) {
-            return existing
+        let names: [String] = try names()
+        if names.contains(hashedName(for: email)) {
+            return try Data(contentsOf: file(hashedName(for: email)))
         }
-        let plain: Bool = email.utf8.allSatisfy { $0 < 0x80 } && email == email.lowercased()
-        return plain && nameOnDisk(for: email) == .free ? namedFile(for: email) : hashedFile(for: email)
+        switch named(email, among: names) {
+        case .own:
+            return try Data(contentsOf: namedFile(for: email))
+        case .shared:
+            return names.contains(removedName(for: email)) ? nil : try Data(contentsOf: namedFile(for: email))
+        case .free, .others:
+            return nil
+        }
+    }
+
+    /// Store the key of an address, replacing the one it has.
+    ///
+    /// - Parameters:
+    ///   - key: The key.
+    ///   - email: The address.
+    /// - Throws: When the address cannot name a file, the folder cannot be
+    ///   listed or made, or the file cannot be written.
+    func store(_ key: Data, for email: String) throws {
+        guard Self.isUsable(email) else {
+            throw CocoaError(.fileWriteInvalidFileName)
+        }
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let names: [String] = try names()
+        let target: URL
+        if names.contains(hashedName(for: email)) {
+            target = file(hashedName(for: email))
+        } else {
+            switch named(email, among: names) {
+            case .own:
+                target = namedFile(for: email)
+            case .free:
+                let plain: Bool = email.utf8.allSatisfy { $0 < 0x80 } && email == email.lowercased()
+                target = plain ? namedFile(for: email) : file(hashedName(for: email))
+            case .shared, .others:
+                target = file(hashedName(for: email))
+            }
+        }
+        try key.write(to: target, options: [.atomic])
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: target.path)
+    }
+
+    /// Delete the key of an address; a missing key is not an error.
+    ///
+    /// - Parameter email: The address.
+    /// - Throws: When the folder cannot be listed, or a file cannot be
+    ///   deleted or the mark beside a shared file cannot be written.
+    func remove(for email: String) throws {
+        guard Self.isUsable(email) else {
+            return
+        }
+        let names: [String] = try names()
+        // The mark first: were it written after the address's own file
+        // was deleted and failed, the shared file's older key would be
+        // this address's key again.
+        switch named(email, among: names) {
+        case .own:
+            try FileManager.default.removeItem(at: namedFile(for: email))
+        case .shared:
+            if !names.contains(removedName(for: email)) {
+                let mark: URL = file(removedName(for: email))
+                try Data().write(to: mark, options: [.atomic])
+                try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: mark.path)
+            }
+        case .free, .others:
+            break
+        }
+        if names.contains(hashedName(for: email)) {
+            try FileManager.default.removeItem(at: file(hashedName(for: email)))
+        }
     }
 
     /// What the folder holds under an address's own name.
-    private enum NameOnDisk {
+    private enum Named {
         /// Nothing: the name is free.
         case free
-        /// A file with the address's very letters: this address's key.
+        /// A file with the address's very letters, and the address can be typed one way only: its key.
         case own
+        /// A file with the address's letters, which another spelling of the same letters may have written.
+        case shared
         /// A file whose name differs in case: another address's key.
         case others
     }
 
+    /// The names in the folder.
+    ///
+    /// - Returns: The names; none when the folder is not there.
+    /// - Throws: When the folder is there and cannot be listed.
+    private func names() throws -> [String] {
+        do {
+            return try FileManager.default.contentsOfDirectory(atPath: folder.path)
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+            return []
+        }
+    }
+
     /// Look for a file named after an address.
     ///
-    /// - Parameter email: The address.
-    /// - Returns: Whether the name is free, this address's, or taken by
-    ///   an address that differs in case. The volume gives names back
-    ///   with accented letters decomposed, so both sides are compared
-    ///   decomposed; case is compared exactly.
-    private func nameOnDisk(for email: String) -> NameOnDisk {
+    /// - Parameters:
+    ///   - email: The address.
+    ///   - names: The names in the folder.
+    /// - Returns: Whether the name is free, this address's, shared with
+    ///   another spelling, or taken by an address that differs in case.
+    ///   The volume gives names back with accented letters decomposed,
+    ///   so both sides are compared decomposed; case is compared exactly.
+    private func named(_ email: String, among names: [String]) -> Named {
         let wanted: String = "\(email).\(PgpKeyStore.fileExtension)"
         let exact: [UInt8] = Array(wanted.decomposedStringWithCanonicalMapping.utf8)
-        let folded: String = wanted.decomposedStringWithCanonicalMapping.lowercased()
-        let names: [String] = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+        let folded: [UInt8] = Array(wanted.decomposedStringWithCanonicalMapping.lowercased().utf8)
         var taken: Bool = false
         for name in names {
             let decomposed: String = name.decomposedStringWithCanonicalMapping
             if Array(decomposed.utf8) == exact {
-                return .own
+                // One spelling only when composing and decomposing give the same bytes.
+                let composed: String = email.precomposedStringWithCanonicalMapping
+                let oneSpelling: Bool = composed.utf8.elementsEqual(email.decomposedStringWithCanonicalMapping.utf8)
+                return oneSpelling ? .own : .shared
             }
-            if Array(decomposed.lowercased().utf8) == Array(folded.utf8) {
+            if Array(decomposed.lowercased().utf8) == folded {
                 taken = true
             }
         }
@@ -282,17 +337,40 @@ struct KeyFiles: Sendable {
     /// - Parameter email: The address.
     /// - Returns: The file.
     private func namedFile(for email: String) -> URL {
-        folder.appendingPathComponent("\(email).\(PgpKeyStore.fileExtension)", isDirectory: false)
+        file("\(email).\(PgpKeyStore.fileExtension)")
     }
 
-    /// The file under the hash of an address, `key-<SHA-256>.pgp`.
+    /// A file of the folder.
+    ///
+    /// - Parameter name: Its name.
+    /// - Returns: The file.
+    private func file(_ name: String) -> URL {
+        folder.appendingPathComponent(name, isDirectory: false)
+    }
+
+    /// The name under the hash of an address, `key-<SHA-256>.pgp`.
     ///
     /// - Parameter email: The address; its UTF-8 bytes are hashed, so two
     ///   addresses that differ in any byte have two files.
-    /// - Returns: The file.
-    private func hashedFile(for email: String) -> URL {
-        let digest: String = SHA256.hash(data: Data(email.utf8)).map { String(format: "%02x", $0) }.joined()
-        return folder.appendingPathComponent("key-\(digest).\(PgpKeyStore.fileExtension)", isDirectory: false)
+    /// - Returns: The name.
+    private func hashedName(for email: String) -> String {
+        "key-\(Self.digest(of: email)).\(PgpKeyStore.fileExtension)"
+    }
+
+    /// The name of the mark that an address no longer reads a shared file, `key-<SHA-256>.removed`.
+    ///
+    /// - Parameter email: The address.
+    /// - Returns: The name.
+    private func removedName(for email: String) -> String {
+        "key-\(Self.digest(of: email)).\(Self.removedExtension)"
+    }
+
+    /// The SHA-256 of an address's UTF-8 bytes, in hex.
+    ///
+    /// - Parameter email: The address.
+    /// - Returns: 64 hex characters.
+    private static func digest(of email: String) -> String {
+        SHA256.hash(data: Data(email.utf8)).map { String(format: "%02x", $0) }.joined()
     }
 
     /// Whether an address can name a file.

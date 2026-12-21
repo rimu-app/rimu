@@ -301,7 +301,7 @@ extension AppModel {
     ///   - panels: The file panels.
     public func exportPublicPgpKey(for accountID: Int64, panels: KeyPanels) async {
         guard let account = sidebar.accounts.first(where: { $0.id == accountID }),
-            let key = encryption.keys[account.email],
+            let key = encryption.keys[accountID],
             let url = await panels.chooseSaveLocation(EncryptionText.exportName(for: account.email))
         else {
             return
@@ -390,10 +390,10 @@ extension AppModel {
 
 /// What the core holds about the user's keys, read in one go off the main thread.
 struct EncryptionSnapshot: Sendable {
-    /// The OpenPGP keys by account address.
-    let keys: [String: PgpKeyInfo]
-    /// The S/MIME certificates by account address.
-    let certificates: [String: OwnSmimeCertificate]
+    /// The OpenPGP keys by account id.
+    let keys: [Int64: PgpKeyInfo]
+    /// The S/MIME certificates by account id.
+    let certificates: [Int64: OwnSmimeCertificate]
     /// The search choice.
     let searchesEncryptedMail: Bool
     /// How each account that signs its outgoing mail does it, by account id.
@@ -406,12 +406,12 @@ struct EncryptionSnapshot: Sendable {
     ///   - accounts: The accounts.
     /// - Returns: What it holds for them.
     static func read(from service: MailService, accounts: [AccountInfo]) -> EncryptionSnapshot {
-        var keys: [String: PgpKeyInfo] = [:]
-        var certificates: [String: OwnSmimeCertificate] = [:]
+        var keys: [Int64: PgpKeyInfo] = [:]
+        var certificates: [Int64: OwnSmimeCertificate] = [:]
         var signing: [Int64: OutgoingSigning] = [:]
         for account in accounts {
-            keys[account.email] = service.pgpKeyInfo(accountID: account.id)
-            certificates[account.email] = service.smimeCertificate(email: account.email)
+            keys[account.id] = service.pgpKeyInfo(accountID: account.id)
+            certificates[account.id] = service.smimeCertificate(email: account.email)
             signing[account.id] = (try? service.signOutgoing(accountID: account.id)) ?? nil
         }
         return EncryptionSnapshot(

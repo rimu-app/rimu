@@ -39,6 +39,16 @@ public enum SenderAddresses {
         exact(one, other) || sameMailbox(one: one, other: other)
     }
 
+    /// What identifies an address among the rows of a list: its bytes,
+    /// so two addresses that differ only in how an accented letter is
+    /// typed are two rows (as strings, SwiftUI would take them for one).
+    ///
+    /// - Parameter email: The address.
+    /// - Returns: The identity.
+    public static func identity(of email: String) -> String {
+        Data(email.utf8).base64EncodedString()
+    }
+
     /// Whether two addresses are the same text, byte for byte. Swift's
     /// own `==` takes an accented letter typed as one character and the
     /// same letter typed as a letter with a combining accent for equal;
@@ -103,7 +113,7 @@ public struct FromMenuItem: Equatable, Identifiable, Sendable {
     /// addresses that differ only in how an accented letter is typed are
     /// two rows.
     public var id: String {
-        "\(accountID)|\(Data(email.utf8).base64EncodedString())"
+        "\(accountID)|\(SenderAddresses.identity(of: email))"
     }
 }
 

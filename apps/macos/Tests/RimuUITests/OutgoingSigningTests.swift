@@ -360,14 +360,14 @@ final class OutgoingSigningTests: XCTestCase {
             readsKeychainCertificates: true, reader: { _ in nil }, writer: { _, _ in }, remover: { _ in })
         let model: AppModel = await makeApp(service, pgpKeys: keychain)
         XCTAssertEqual(service.encryptionStore.keychainReadCount, 1, "at launch")
-        XCTAssertNil(model.encryption.certificates["gleb@work.example"])
+        XCTAssertNil(model.encryption.certificates[1])
 
         // A certificate arrives in the Keychain; the Encryption block comes on screen.
         service.encryptionStore.addCertificate(
             OwnSmimeCertificate(issuer: "Sectigo", notAfter: 1_804_075_200), for: "gleb@work.example")
         await model.encryptionSettingsShown()
         XCTAssertEqual(service.encryptionStore.keychainReadCount, 2)
-        XCTAssertEqual(model.encryption.certificates["gleb@work.example"]?.issuer, "Sectigo")
+        XCTAssertEqual(model.encryption.certificates[1]?.issuer, "Sectigo")
 
         // Retry of the message that could not be signed reads them again first.
         await model.outbox.refresh()
@@ -417,9 +417,9 @@ final class OutgoingSigningTests: XCTestCase {
             readsKeychainCertificates: true,
             reader: { email in email == "gleb@fastmail.example" ? stored : nil }, writer: { _, _ in }, remover: { _ in })
         let model: AppModel = await makeApp(service, pgpKeys: keychain)
-        XCTAssertEqual(model.encryption.certificates["gleb@work.example"]?.issuer, "Sectigo")
-        XCTAssertNotNil(model.encryption.keys["gleb@fastmail.example"])
-        XCTAssertNil(model.encryption.certificates["gleb@fastmail.example"])
+        XCTAssertEqual(model.encryption.certificates[1]?.issuer, "Sectigo")
+        XCTAssertNotNil(model.encryption.keys[2])
+        XCTAssertNil(model.encryption.certificates[2])
         let reads: Int = service.encryptionStore.keychainReadCount
 
         // Work's certificate is replaced; Personal, which has a PGP key, gets its first.
@@ -429,8 +429,8 @@ final class OutgoingSigningTests: XCTestCase {
             OwnSmimeCertificate(issuer: "Actalis", notAfter: 1_900_000_000), for: "gleb@fastmail.example")
         await model.encryptionSettingsShown()
         XCTAssertEqual(service.encryptionStore.keychainReadCount, reads + 1)
-        XCTAssertEqual(model.encryption.certificates["gleb@work.example"]?.issuer, "Actalis")
-        XCTAssertEqual(model.encryption.certificates["gleb@fastmail.example"]?.issuer, "Actalis")
+        XCTAssertEqual(model.encryption.certificates[1]?.issuer, "Actalis")
+        XCTAssertEqual(model.encryption.certificates[2]?.issuer, "Actalis")
     }
 
     /// Stored bytes the core cannot take as a key are a failed read, not
@@ -444,8 +444,8 @@ final class OutgoingSigningTests: XCTestCase {
         try store.store(Data("damaged".utf8), for: "gleb@fastmail.example")
         let model: AppModel = await makeApp(service, pgpKeys: store)
         XCTAssertEqual(service.outgoingSigningStore.pgpKeysReadReports, [false])
-        XCTAssertNotNil(model.encryption.keys["gleb@work.example"], "the key that could be read is there")
-        XCTAssertNil(model.encryption.keys["gleb@fastmail.example"])
+        XCTAssertNotNil(model.encryption.keys[1], "the key that could be read is there")
+        XCTAssertNil(model.encryption.keys[2])
     }
 
     // MARK: Third review round
@@ -485,9 +485,9 @@ final class OutgoingSigningTests: XCTestCase {
         await removed.value
 
         XCTAssertNotNil(service.pgpSecret(for: work), "the imported key is what the core holds")
-        XCTAssertNotNil(model.encryption.keys[work])
+        XCTAssertNotNil(model.encryption.keys[1])
         XCTAssertNil(service.pgpSecret(for: personal), "the removed key stays gone")
-        XCTAssertNil(model.encryption.keys[personal])
+        XCTAssertNil(model.encryption.keys[2])
         XCTAssertNotNil(keys.key(for: work))
         XCTAssertNil(keys.key(for: personal))
     }
@@ -513,7 +513,7 @@ final class OutgoingSigningTests: XCTestCase {
         XCTAssertEqual(service.outgoingSigningStore.pgpAccountsReadReports.last, [1, 2])
         XCTAssertEqual(service.outgoingSigningStore.pgpKeysReadReports.last, true)
         XCTAssertNotNil(service.pgpSecret(for: added), "the core holds the key without Retry")
-        XCTAssertEqual(model.encryption.keys[added]?.keyId, "9A3F62C17B0ED455")
+        XCTAssertEqual(model.encryption.keys[2]?.keyId, "9A3F62C17B0ED455")
     }
 
     /// When the added account's key store cannot be read, the core is not
@@ -578,7 +578,7 @@ final class OutgoingSigningTests: XCTestCase {
         await adding.value
 
         XCTAssertNotNil(service.pgpSecret(for: added), "the key is still in the core")
-        XCTAssertEqual(model.encryption.keys[added]?.keyId, "9A3F62C17B0ED455")
+        XCTAssertEqual(model.encryption.keys[2]?.keyId, "9A3F62C17B0ED455")
         for report in service.outgoingSigningStore.pgpAccountsReadReports.dropFirst() {
             XCTAssertEqual(report, [1, 2], "no handover after the account was added leaves it out")
         }
@@ -615,8 +615,8 @@ final class OutgoingSigningTests: XCTestCase {
         XCTAssertEqual(service.outgoingSigningStore.pgpKeysReadReports, [false])
         XCTAssertEqual(service.pgpKeyInfo(accountID: 1)?.keyId, "AAAAAAAAAAAAAAAA")
         XCTAssertNil(service.pgpKeyInfo(accountID: 2))
-        XCTAssertEqual(model.encryption.keys[lower]?.keyId, "AAAAAAAAAAAAAAAA")
-        XCTAssertNil(model.encryption.keys[upper])
+        XCTAssertEqual(model.encryption.keys[1]?.keyId, "AAAAAAAAAAAAAAAA")
+        XCTAssertNil(model.encryption.keys[2])
 
         // Read again once the store answers: each account has its own key.
         denied.set(false)
@@ -625,7 +625,7 @@ final class OutgoingSigningTests: XCTestCase {
         XCTAssertEqual(service.outgoingSigningStore.pgpKeysReadReports.last, true)
         XCTAssertEqual(service.pgpKeyInfo(accountID: 1)?.keyId, "AAAAAAAAAAAAAAAA")
         XCTAssertEqual(service.pgpKeyInfo(accountID: 2)?.keyId, "BBBBBBBBBBBBBBBB")
-        XCTAssertEqual(model.encryption.keys[upper]?.keyId, "BBBBBBBBBBBBBBBB")
+        XCTAssertEqual(model.encryption.keys[2]?.keyId, "BBBBBBBBBBBBBBBB")
     }
 }
 

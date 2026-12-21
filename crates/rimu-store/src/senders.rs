@@ -66,23 +66,27 @@ fn stored_alias(tx: &rusqlite::Transaction<'_>, account: AccountId, email: &str)
 /// its display name; without one, the first by address. The others are
 /// deleted. An alias that is the account's own address is deleted, and
 /// if it was the default the own address is the default again (it is
-/// the same mailbox). Returns how many aliases were deleted; nothing
-/// changes in a store without such rows.
+/// the same mailbox) and takes the alias's display name, when it has
+/// one: the name the user's mail went out under by default stays.
+/// Returns how many aliases were deleted; nothing changes in a store
+/// without such rows.
 pub(crate) fn reconcile_equivalent_aliases(conn: &mut rusqlite::Connection) -> rusqlite::Result<usize> {
     let tx = conn.transaction()?;
-    let rows: Vec<(i64, String, Option<String>, String)> = {
+    let rows: Vec<(i64, String, Option<String>, String, String)> = {
         let mut stmt = tx.prepare(
-            "SELECT account.id, account.email, account.default_from, account_address.email
+            "SELECT account.id, account.email, account.default_from, account_address.email,
+                    account_address.display_name
              FROM account_address JOIN account ON account.id = account_address.account_id
              ORDER BY account.id, account_address.email",
         )?;
-        let rows = stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)))?;
+        let rows =
+            stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)))?;
         rows.collect::<rusqlite::Result<Vec<_>>>()?
     };
     // For each account and mailbox, the alias that stays.
     let mut kept: Vec<(i64, String, String)> = Vec::new();
     let mut deleted = 0usize;
-    for (account, main, default_from, alias) in &rows {
+    for (account, main, default_from, alias, name) in &rows {
         let mailbox = rimu_model::mailbox_key(alias);
         let is_default = default_from.as_deref() == Some(alias.as_str());
         if mailbox == rimu_model::mailbox_key(main) {
@@ -90,6 +94,10 @@ pub(crate) fn reconcile_equivalent_aliases(conn: &mut rusqlite::Connection) -> r
             tx.execute("DELETE FROM account_address WHERE account_id = ?1 AND email = ?2", params![account, alias])?;
             if is_default {
                 tx.execute("UPDATE account SET default_from = NULL WHERE id = ?1", [account])?;
+                // The default sender's name goes with it.
+                if !name.trim().is_empty() {
+                    tx.execute("UPDATE account SET display_name = ?2 WHERE id = ?1", params![account, name])?;
+                }
             }
             deleted += 1;
             continue;

@@ -83,13 +83,13 @@ enum EncryptionSnapshotSample {
         let key: PgpKeyInfo = PgpKeyInfo(keyId: keyID, fingerprint: "", emails: [account.email], publicArmored: "")
         switch value {
         case "keys":
-            model.encryption.keys[account.email] = key
+            model.encryption.keys[account.id] = key
             // 3 Mar 2027, noon UTC.
-            model.encryption.certificates[account.email] = OwnSmimeCertificate(issuer: "Sectigo", notAfter: 1_804_075_200)
+            model.encryption.certificates[account.id] = OwnSmimeCertificate(issuer: "Sectigo", notAfter: 1_804_075_200)
         case "passphrase":
             model.encryption.importForm = PgpImportForm(accountID: account.id, bytes: Data(), passphrase: "correct horse")
         case "remove":
-            model.encryption.keys[account.email] = key
+            model.encryption.keys[account.id] = key
             model.askToRemovePgpKey(for: account.id)
         default:
             // Not a Settings state.

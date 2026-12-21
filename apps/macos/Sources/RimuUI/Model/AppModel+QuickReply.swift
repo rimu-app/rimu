@@ -353,9 +353,10 @@ extension AppModel {
         if let fresh, user != nil {
             // Untouched means "as a new box would start", not "as it was saved":
             // a draft restored with nothing of the user's is deleted on close.
-            model.initialDraft = Self.savedStart(
-                fresh, signature: signature(of: info.accountId, for: mode.kind), addsSignature: accountSigns,
-                saved: model.draft)
+            model.startsFresh(
+                with: Self.savedStart(
+                    fresh, signature: signature(of: info.accountId, for: mode.kind), addsSignature: accountSigns,
+                    saved: model.draft))
         }
         return QuickReplyModel(
             compose: model, threadID: threadID, mode: mode, targetID: target, newestID: newest,

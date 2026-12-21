@@ -78,6 +78,13 @@ public final class ComposeModel: Identifiable {
     /// A quick reply replaces it when its mode or message changes
     /// (`QuickReplyModel.retarget`): it is then what a new box would start with.
     public internal(set) var initialDraft: ComposeDraft
+    /// Whether `initialDraft` is what a new window or box for this
+    /// message starts with, holding nothing of the user's. It is not for
+    /// a saved draft opened again as it was saved: that start is the
+    /// user's work, and a draft equal to it is unchanged, not empty.
+    /// A quick reply that knows what a new box would start with says so
+    /// (`startsFresh(with:)`).
+    public private(set) var startsFresh: Bool
 
     /// The draft being written; every change schedules an autosave.
     public internal(set) var draft: ComposeDraft {
@@ -86,6 +93,7 @@ public final class ComposeModel: Identifiable {
             // Byte for byte: two spellings of an accented letter are two addresses.
             let from: [UInt8]? = draft.fromAddress.map { Array($0.utf8) }
             if draft.accountID != oldValue.accountID || from != oldValue.fromAddress.map({ Array($0.utf8) }) {
+                // (The draft's own equality tells senders apart by bytes too: `ExactText`.)
                 signing = nil
                 refreshSigning()
             }
@@ -251,6 +259,7 @@ public final class ComposeModel: Identifiable {
         let draft: ComposeDraft = Self.choosingSignature(draft, accounts: accounts)
         self.draft = draft
         self.initialDraft = draft
+        self.startsFresh = savedDraftID == nil
         self.accounts = accounts
         self.initialFocus = initialFocus
         self.service = service
@@ -263,6 +272,15 @@ public final class ComposeModel: Identifiable {
     /// Whether nothing was changed since the window opened.
     public var isUntouched: Bool {
         draft == initialDraft
+    }
+
+    /// Say what a new window or box for this message starts with, so the
+    /// draft can be told from one that holds nothing of the user's.
+    ///
+    /// - Parameter draft: The starting draft, without anything the user wrote.
+    func startsFresh(with draft: ComposeDraft) {
+        initialDraft = draft
+        startsFresh = true
     }
 
 

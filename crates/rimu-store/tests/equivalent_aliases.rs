@@ -104,22 +104,36 @@ fn while_both_rows_are_there_an_edit_reaches_the_row_it_names() {
 
 #[test]
 fn an_alias_that_is_the_accounts_own_address_spelled_the_other_way_goes() {
-    let dir = tempfile::tempdir().unwrap();
-    let account = {
-        let store = Store::open(dir.path()).unwrap();
-        store.add_account(UNICODE, "Rémi").unwrap()
-    };
-    let db = rusqlite::Connection::open(dir.path().join("rimu.db")).unwrap();
-    db.execute(
-        "INSERT INTO account_address (account_id, email, display_name) VALUES (?1, ?2, 'Rémi P')",
-        rusqlite::params![account.0, PUNYCODE],
-    )
-    .unwrap();
-    db.execute("UPDATE account SET default_from = ?2 WHERE id = ?1", rusqlite::params![account.0, PUNYCODE]).unwrap();
-    drop(db);
+    // (is the alias the default, its name, the name the own address has afterwards)
+    for (is_default, alias_name, name_after) in [
+        // The default sender keeps the name mail went out under.
+        (true, "Rémi P", "Rémi P"),
+        // A default alias without a name leaves the account's.
+        (true, " ", "Rémi"),
+        // An alias that was not the default: the own address was, with its name.
+        (false, "Rémi P", "Rémi"),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let account = {
+            let store = Store::open(dir.path()).unwrap();
+            store.add_account(UNICODE, "Rémi").unwrap()
+        };
+        let db = rusqlite::Connection::open(dir.path().join("rimu.db")).unwrap();
+        db.execute(
+            "INSERT INTO account_address (account_id, email, display_name) VALUES (?1, ?2, ?3)",
+            rusqlite::params![account.0, PUNYCODE, alias_name],
+        )
+        .unwrap();
+        let default = is_default.then_some(PUNYCODE);
+        db.execute("UPDATE account SET default_from = ?2 WHERE id = ?1", rusqlite::params![account.0, default]).unwrap();
+        drop(db);
 
-    let store = Store::open(dir.path()).unwrap();
-    assert!(aliases(&store, account).is_empty());
-    let default = store.sender_for(account, None).unwrap();
-    assert_eq!((default.email.as_str(), default.is_main, default.is_default), (UNICODE, true, true));
+        let store = Store::open(dir.path()).unwrap();
+        assert!(aliases(&store, account).is_empty());
+        let sender = store.sender_for(account, None).unwrap();
+        assert_eq!((sender.email.as_str(), sender.is_main, sender.is_default), (UNICODE, true, true));
+        assert_eq!(sender.display_name, name_after, "default {is_default}, alias named {alias_name:?}");
+        // Either spelling is that one sender now.
+        assert_eq!(store.sender_for(account, Some(PUNYCODE)).unwrap().display_name, name_after);
+    }
 }

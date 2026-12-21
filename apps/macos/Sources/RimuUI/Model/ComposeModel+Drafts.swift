@@ -23,9 +23,11 @@ extension ComposeModel {
     /// user's any more: it equals what a new box or window for it starts
     /// with (`isUntouched`: no text typed, the same recipients, From and
     /// subject, no file added). Closing deletes such a draft instead of
-    /// keeping it. A new message is never one.
+    /// keeping it. A new message is never one, and neither is a saved
+    /// draft opened again whose fresh start is not known (`startsFresh`):
+    /// equal to how it was saved, it holds what the user saved.
     public var isEmptiedAnswer: Bool {
-        guard savedDraftID != nil, !isDiscarded, isUntouched else {
+        guard savedDraftID != nil, !isDiscarded, startsFresh, isUntouched else {
             return false
         }
         switch phase {

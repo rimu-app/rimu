@@ -24,7 +24,7 @@ struct EncryptionBlock: View {
 
     /// Header and list.
     var body: some View {
-        let key: PgpKeyInfo? = model.encryption.keys[account.email]
+        let key: PgpKeyInfo? = model.encryption.keys[account.id]
         VStack(alignment: .leading, spacing: 8) {
             Text("ENCRYPTION")
                 .font(Typography.section)
@@ -37,7 +37,7 @@ struct EncryptionBlock: View {
                     actions: PgpKeyAction.actions(hasKey: key != nil), onAction: perform)
                 EncryptionRow(
                     title: "S/MIME certificate",
-                    caption: EncryptionText.certificateCaption(model.encryption.certificates[account.email]),
+                    caption: EncryptionText.certificateCaption(model.encryption.certificates[account.id]),
                     actions: [], onAction: perform)
             }
             .frame(width: 616)
