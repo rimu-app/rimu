@@ -16,6 +16,7 @@ const OUTLOOK_WINDOWS: &str = include_str!("fixtures/quotes/outlook_windows.html
 const OUTLOOK_WEB: &str = include_str!("fixtures/quotes/outlook_web.html");
 const GMAIL: &str = include_str!("fixtures/quotes/gmail.html");
 const GMAIL_FORWARD: &str = include_str!("fixtures/quotes/gmail_forward.html");
+const GMAIL_REUSED_MESSAGE: &str = include_str!("fixtures/quotes/gmail_reused_message.html");
 const GMAIL_INLINE_REPLY: &str = include_str!("fixtures/quotes/gmail_inline_reply.html");
 const APPLE_MAIL: &str = include_str!("fixtures/quotes/apple_mail.html");
 const APPLE_FORWARD: &str = include_str!("fixtures/quotes/apple_forward.html");
@@ -232,6 +233,16 @@ fn gmail_chain_folds_each_nested_quote() {
     );
     assert_eq!(visible_text(&body), "Sounds good, I will book the room for six. Dana");
     assert!(quotes_in(&body)[0].text.contains("Six people in total"));
+}
+
+/// A new mail written in Gmail on top of an earlier one (a forward or reply
+/// whose "wrote" line and quote bar the sender deleted) keeps Gmail's
+/// `gmail_quote` wrappers around the sender's own text. Nothing in it is a
+/// quoted message, so nothing is folded.
+#[test]
+fn gmail_wrappers_without_a_wrote_line_or_quote_bar_are_not_folded() {
+    assert_eq!(folded(GMAIL_REUSED_MESSAGE), kept(GMAIL_REUSED_MESSAGE));
+    assert!(visible_text(&folded(GMAIL_REUSED_MESSAGE)).contains("Kindly send the headcount"));
 }
 
 #[test]

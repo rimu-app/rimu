@@ -13,7 +13,10 @@
 //!
 //! What counts as a quoted message (HTML):
 //!
-//! * Gmail: `div.gmail_quote` (and a bare `blockquote.gmail_quote`).
+//! * Gmail: `div.gmail_quote` that holds its attribution line
+//!   (`.gmail_attr`) or a `<blockquote>` as a child, and a bare
+//!   `blockquote.gmail_quote`. The wrapper with neither is the sender's own
+//!   text: a new mail written on top of an earlier one.
 //! * Apple Mail and Thunderbird: `blockquote type="cite"`, with
 //!   Thunderbird's `div.moz-cite-prefix` line before it.
 //! * Outlook (Windows, Mac, web, mobile): the header block `From:`, then
@@ -324,6 +327,21 @@ impl<'a> Tree<'a> {
         candidate.filter(|(_, n)| !n.is_text).map(|(i, _)| i)
     }
 
+    /// Whether a Gmail `div.gmail_quote` holds a quoted message.
+    ///
+    /// Gmail writes the wrapper with an attribution line (`.gmail_attr`,
+    /// "On … wrote:") and the quoted text in a `<blockquote>` as its
+    /// children. A sender who writes a new mail on top of an earlier one and
+    /// deletes both leaves the bare wrapper around their own text.
+    ///
+    /// Input: the wrapper's index. Returns `true` when one of its child
+    /// elements is the attribution line or a `<blockquote>`.
+    fn is_gmail_quote_wrapper(&self, index: usize) -> bool {
+        self.nodes.iter().enumerate().any(|(i, n)| {
+            i != 0 && n.parent == index && !n.is_text && (n.name == "blockquote" || has_class(&n.class, "gmail_attr"))
+        })
+    }
+
     /// Whether a `<details>` may be put directly inside a node.
     ///
     /// Input: the would-be parent's index. Returns `false` when it or one of
@@ -453,6 +471,10 @@ fn element_quotes(tree: &Tree<'_>) -> (Vec<Span>, Vec<usize>) {
             continue;
         }
         if !(is_gmail || is_cite || is_other) {
+            continue;
+        }
+        // Gmail's wrapper without its "wrote" line or quote bar is the sender's own text.
+        if is_gmail && node.name == "div" && !is_other && !tree.is_gmail_quote_wrapper(index) {
             continue;
         }
         holders.push(index);
