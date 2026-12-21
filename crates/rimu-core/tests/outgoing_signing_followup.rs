@@ -302,6 +302,95 @@ fn a_message_signed_before_the_upgrade_keeps_its_signing_through_cancel_and_undo
     }
 }
 
+/// A cancelled message's saved draft as the content a compose window
+/// saves when it closes without an edit: the stored draft with the
+/// choice to add the account's signature made.
+///
+/// Inputs: the core and the saved draft.
+fn as_a_window_saves_it(core: &Core, saved: rimu_store::DraftId) -> rimu_store::DraftContent {
+    let mut content = core.store().draft(saved).unwrap();
+    content.adds_signature = Some(content.adds_signature.unwrap_or(false));
+    content
+}
+
+#[test]
+fn a_cancelled_message_saved_unchanged_keeps_its_signing_through_undo() {
+    // What the message was queued with, and what the account says by the time of Undo.
+    let cases = [
+        (Some(OutgoingSigning::Pgp), None),
+        (Some(OutgoingSigning::Smime), None),
+        (Some(OutgoingSigning::Pgp), Some(OutgoingSigning::Smime)),
+        (None, Some(OutgoingSigning::Pgp)),
+        (None, Some(OutgoingSigning::Smime)),
+    ];
+    for (queued_with, setting_later) in cases {
+        let (_dir, core, account) = fixture();
+        core.set_smime_identities(vec![certificate()]);
+        let key = generate_pgp_key("Reader", ME).unwrap();
+        assert!(core.set_pgp_secret_keys(&[(account, key.secret)], true));
+        core.set_sign_outgoing(account, queued_with).unwrap();
+        let queued = core.send(&draft(account, None), Duration::from_secs(600)).unwrap();
+        assert_eq!(core.store().outgoing_signing(queued).unwrap(), queued_with);
+
+        // The setting changes, the message is cancelled, and its draft
+        // is opened and closed without an edit: saved as it is, twice.
+        core.set_sign_outgoing(account, setting_later).unwrap();
+        let saved = core.outgoing_to_draft(queued).unwrap().expect("moved to Drafts");
+        for _ in 0..2 {
+            let content = as_a_window_saves_it(&core, saved);
+            assert_eq!(core.save_draft(Some(saved), &content, now()).unwrap(), saved);
+        }
+        assert_eq!(core.store().draft_cancelled_sign(saved).unwrap(), Some(queued_with), "{queued_with:?}");
+        let again = core.send_cancelled_again(&draft(account, None), saved, Duration::ZERO).unwrap();
+        assert_eq!(core.store().outgoing_signing(again).unwrap(), queued_with, "as before Cancel: {queued_with:?}");
+    }
+}
+
+#[test]
+fn a_cancelled_message_that_was_edited_is_sent_as_the_account_says() {
+    type Edit = fn(&mut rimu_store::DraftContent);
+    let edits: [(&str, Edit); 6] = [
+        ("text", |content| content.markdown.push_str(" More.")),
+        ("subject", |content| content.subject.push('!')),
+        ("recipient", |content| content.cc.push("lena@studio.example".into())),
+        ("sender", |content| content.from = Some(ME.to_uppercase())),
+        ("file", |content| {
+            content.attachments.push(rimu_store::DraftAttachment {
+                filename: "a.txt".into(),
+                mime: "text/plain".into(),
+                inline_cid: None,
+                reduce_file_size: false,
+                data: b"a".to_vec(),
+            });
+        }),
+        // The footer choice was made, and then changed by the user.
+        ("footer", |content| content.adds_signature = Some(true)),
+    ];
+    for (what, edit) in edits {
+        let (_dir, core, account) = fixture();
+        let key = generate_pgp_key("Reader", ME).unwrap();
+        assert!(core.set_pgp_secret_keys(&[(account, key.secret)], true));
+        core.set_smime_identities(Vec::new());
+        core.set_sign_outgoing(account, Some(OutgoingSigning::Pgp)).unwrap();
+        let queued = core.send(&draft(account, None), Duration::from_secs(600)).unwrap();
+        core.set_sign_outgoing(account, None).unwrap();
+        let saved = core.outgoing_to_draft(queued).unwrap().expect("moved to Drafts");
+
+        // Opened and closed: the footer choice is made. Then the edit.
+        let opened = as_a_window_saves_it(&core, saved);
+        core.save_draft(Some(saved), &opened, now()).unwrap();
+        let mut edited = opened.clone();
+        edit(&mut edited);
+        core.save_draft(Some(saved), &edited, now()).unwrap();
+        assert_eq!(core.store().draft_cancelled_sign(saved).unwrap(), None, "{what}: a draft like another");
+        // Taking the edit back does not bring the old decision back.
+        core.save_draft(Some(saved), &opened, now()).unwrap();
+        assert_eq!(core.store().draft_cancelled_sign(saved).unwrap(), None, "{what}: reverted");
+        let again = core.send_cancelled_again(&draft(account, None), saved, Duration::ZERO).unwrap();
+        assert_eq!(core.store().outgoing_signing(again).unwrap(), None, "{what}: as the account says now");
+    }
+}
+
 // Finding 7: one sender for the header, the envelope and the decision.
 
 #[test]

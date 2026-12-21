@@ -31,15 +31,44 @@ public struct ComposeDraft: Equatable, Sendable {
     /// The sending account.
     public var accountID: Int64
     /// `To`, as typed.
-    public var to: String
+    public var to: String {
+        get { toText.text }
+        set { toText = ExactText(text: newValue) }
+    }
     /// `Cc`, as typed.
-    public var cc: String
+    public var cc: String {
+        get { ccText.text }
+        set { ccText = ExactText(text: newValue) }
+    }
     /// `Bcc`, as typed.
-    public var bcc: String
+    public var bcc: String {
+        get { bccText.text }
+        set { bccText = ExactText(text: newValue) }
+    }
     /// The subject.
-    public var subject: String
+    public var subject: String {
+        get { subjectText.text }
+        set { subjectText = ExactText(text: newValue) }
+    }
     /// The body in Markdown.
-    public var markdown: String
+    public var markdown: String {
+        get { markdownText.text }
+        set { markdownText = ExactText(text: newValue) }
+    }
+    // What the user typed, kept so that two drafts are equal only when
+    // their text is the same bytes: the core stores and sends bytes, so
+    // a change Swift's own `==` does not see (an accented letter typed
+    // another way) is still a change to save.
+    /// `To`.
+    private var toText: ExactText
+    /// `Cc`.
+    private var ccText: ExactText
+    /// `Bcc`.
+    private var bccText: ExactText
+    /// The subject.
+    private var subjectText: ExactText
+    /// The body.
+    private var markdownText: ExactText
     /// The message replied to, if any.
     public var inReplyTo: UInt64?
     /// The message forwarded, if any: the core files the sent forward in that
@@ -52,10 +81,9 @@ public struct ComposeDraft: Equatable, Sendable {
         get { from?.text }
         set { from = newValue.map(ExactText.init(text:)) }
     }
-    /// The address to send from, kept so that two drafts are equal only
-    /// when their senders are the same bytes: a change between two
-    /// spellings of an accented letter is a change of the draft (it is
-    /// saved, and the draft is no longer as it started).
+    /// The address to send from, compared by its bytes like the text
+    /// above: a change between two spellings of an accented letter is
+    /// another mailbox, and a change of the draft.
     private var from: ExactText?
     /// The forwarded original kept as HTML (with its plain-text counterpart),
     /// sent after the Markdown; `nil` when the draft quotes nothing that way.
@@ -86,11 +114,11 @@ public struct ComposeDraft: Equatable, Sendable {
         inReplyTo: UInt64? = nil
     ) {
         self.accountID = accountID
-        self.to = to
-        self.cc = cc
-        self.bcc = bcc
-        self.subject = subject
-        self.markdown = markdown
+        self.toText = ExactText(text: to)
+        self.ccText = ExactText(text: cc)
+        self.bccText = ExactText(text: bcc)
+        self.subjectText = ExactText(text: subject)
+        self.markdownText = ExactText(text: markdown)
         self.inReplyTo = inReplyTo
     }
 

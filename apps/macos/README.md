@@ -1025,13 +1025,12 @@ mail"). The core opens it; the app shows what happened
   core at launch, before any mail is shown (`prepareEncryption`); it also
   lets the core read the Keychain's S/MIME certificates. A run on another
   data directory (`RIMU_DATA`) never touches the Keychain: keys are files
-  in `<data>/dev-secrets`, `<address>.pgp` for an address in lower-case
-  ASCII and `key-<SHA-256 of the address>.pgp` for any other (so two
-  addresses that differ only in case never share a file), and no
-  certificates are read. A file from an earlier version whose name
-  fits two spellings of an accented letter is read for both and never
-  changed or deleted by the app; delete it by hand once no account
-  needs it. A `dev-secrets` folder that cannot be read stops mail that
+  in `<data>/dev-secrets`, each named `key-<SHA-256 of the address>.pgp`
+  (so two addresses the volume would take for one file name never
+  share a file), and no certificates are read. A file from an earlier
+  version, `<address>.pgp`, is read until the address has a key of its
+  own or removed its key, and is never changed or deleted by the app;
+  delete it by hand once no account needs it. A `dev-secrets` folder that cannot be read stops mail that
   should be signed from being queued, until it can be read again.
 
 For snapshots, `RIMU_SNAPSHOT_ENCRYPTION=pgp` (or `smime`, each also with

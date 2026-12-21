@@ -9,12 +9,11 @@ import Foundation
 /// generic password with service `app.rimu.mail.pgp` and the account's
 /// address as account, the bytes in Base64. A run on another data directory
 /// (development, snapshots, tests) leaves the Keychain alone and keeps the
-/// keys as files in `<dataDir>/dev-secrets`, readable by the user only:
-/// `<email>.pgp` for an address in lower-case ASCII, and
-/// `key-<SHA-256 of the address>.pgp` for any other, so that two accounts
-/// whose addresses differ only in case, or in how an accented letter is
-/// composed, never share a file on a volume that ignores those
-/// differences (`KeyFiles`). A folder that is there and cannot be read
+/// keys as files in `<dataDir>/dev-secrets`, readable by the user only,
+/// each named `key-<SHA-256 of the address>.pgp`, so that two accounts
+/// whose addresses the volume would take for one file name (they differ
+/// in case, or in how a letter is encoded) never share a file
+/// (`KeyFiles`). A folder that is there and cannot be read
 /// is an error, never "no key". Keys are never logged or shown.
 public struct PgpKeyStore: Sendable {
     /// The Keychain service of the keys.
@@ -166,23 +165,21 @@ public struct PgpKeyStore: Sendable {
 /// Where the file store keeps the key of each address, so that no two
 /// addresses share a file.
 ///
-/// A development volume usually ignores case and how an accented letter
-/// is composed: `Rémi@x.pgp` and `rémi@x.pgp` are one file there. So only
-/// an address in lower-case ASCII is kept under its own name,
-/// `<email>.pgp`; any other is kept as `key-<SHA-256 of its UTF-8
-/// bytes>.pgp`.
+/// Every key is written to `key-<SHA-256 of the address's UTF-8
+/// bytes>.pgp`: two addresses that differ in any byte have two files.
 ///
-/// Files written before this rule all have the form `<email>.pgp`. Such
-/// a file belongs to the address whose letters its name has, case and
-/// all. When that address has an accented letter that can be typed two
-/// ways, the name cannot say which of the two spellings wrote the file
-/// (the system writes both names the same): the file is then shared. A
-/// shared file is read for either spelling until that spelling has a key
-/// of its own or removed its key, and is never written to or deleted:
-/// a new key goes to the spelling's own file, and a removal leaves a
-/// mark (`key-<SHA-256>.removed`) that this spelling no longer reads the
-/// shared file, so the other spelling keeps its key and the older key
-/// does not come back for this one.
+/// Earlier versions wrote `<email>.pgp`. A development volume takes many
+/// such names for one file: names that differ in case, in how an accent
+/// is composed, in the order of two combining marks, or in a letter
+/// that has a second code point (the Kelvin sign for `K`). So the name
+/// of such a file never says which address wrote it last, and every
+/// file of that form is shared: it is read for an address whose name
+/// the volume's normalization makes the file's name (same case), until
+/// that address has a key of its own or removed its key, and it is
+/// never written to and never deleted. A new key goes to the address's
+/// own file, and a removal leaves a mark (`key-<SHA-256>.removed`) that
+/// this address no longer reads the shared file, so every other address
+/// keeps what it read and the older key does not come back for this one.
 ///
 /// Everything is decided from a listing of the folder. A folder that is
 /// not there holds no keys; a folder that cannot be listed is an error,
@@ -208,17 +205,13 @@ struct KeyFiles: Sendable {
         if names.contains(hashedName(for: email)) {
             return try Data(contentsOf: file(hashedName(for: email)))
         }
-        switch named(email, among: names) {
-        case .own:
-            return try Data(contentsOf: namedFile(for: email))
-        case .shared:
-            return names.contains(removedName(for: email)) ? nil : try Data(contentsOf: namedFile(for: email))
-        case .free, .others:
+        guard hasSharedFile(email, among: names), !names.contains(removedName(for: email)) else {
             return nil
         }
+        return try Data(contentsOf: sharedFile(for: email))
     }
 
-    /// Store the key of an address, replacing the one it has.
+    /// Store the key of an address in its own file, replacing the one it has there.
     ///
     /// - Parameters:
     ///   - key: The key.
@@ -230,21 +223,9 @@ struct KeyFiles: Sendable {
             throw CocoaError(.fileWriteInvalidFileName)
         }
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let names: [String] = try names()
-        let target: URL
-        if names.contains(hashedName(for: email)) {
-            target = file(hashedName(for: email))
-        } else {
-            switch named(email, among: names) {
-            case .own:
-                target = namedFile(for: email)
-            case .free:
-                let plain: Bool = email.utf8.allSatisfy { $0 < 0x80 } && email == email.lowercased()
-                target = plain ? namedFile(for: email) : file(hashedName(for: email))
-            case .shared, .others:
-                target = file(hashedName(for: email))
-            }
-        }
+        // Listed first: a folder that cannot be read is an error before anything is written.
+        _ = try names()
+        let target: URL = file(hashedName(for: email))
         try key.write(to: target, options: [.atomic])
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: target.path)
     }
@@ -252,8 +233,8 @@ struct KeyFiles: Sendable {
     /// Delete the key of an address; a missing key is not an error.
     ///
     /// - Parameter email: The address.
-    /// - Throws: When the folder cannot be listed, or a file cannot be
-    ///   deleted or the mark beside a shared file cannot be written.
+    /// - Throws: When the folder cannot be listed, the address's file
+    ///   cannot be deleted or the mark beside a shared file cannot be written.
     func remove(for email: String) throws {
         guard Self.isUsable(email) else {
             return
@@ -262,33 +243,14 @@ struct KeyFiles: Sendable {
         // The mark first: were it written after the address's own file
         // was deleted and failed, the shared file's older key would be
         // this address's key again.
-        switch named(email, among: names) {
-        case .own:
-            try FileManager.default.removeItem(at: namedFile(for: email))
-        case .shared:
-            if !names.contains(removedName(for: email)) {
-                let mark: URL = file(removedName(for: email))
-                try Data().write(to: mark, options: [.atomic])
-                try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: mark.path)
-            }
-        case .free, .others:
-            break
+        if hasSharedFile(email, among: names), !names.contains(removedName(for: email)) {
+            let mark: URL = file(removedName(for: email))
+            try Data().write(to: mark, options: [.atomic])
+            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: mark.path)
         }
         if names.contains(hashedName(for: email)) {
             try FileManager.default.removeItem(at: file(hashedName(for: email)))
         }
-    }
-
-    /// What the folder holds under an address's own name.
-    private enum Named {
-        /// Nothing: the name is free.
-        case free
-        /// A file with the address's very letters, and the address can be typed one way only: its key.
-        case own
-        /// A file with the address's letters, which another spelling of the same letters may have written.
-        case shared
-        /// A file whose name differs in case: another address's key.
-        case others
     }
 
     /// The names in the folder.
@@ -303,40 +265,26 @@ struct KeyFiles: Sendable {
         }
     }
 
-    /// Look for a file named after an address.
+    /// Whether the folder has a file from an earlier version named after an address.
     ///
     /// - Parameters:
     ///   - email: The address.
     ///   - names: The names in the folder.
-    /// - Returns: Whether the name is free, this address's, shared with
-    ///   another spelling, or taken by an address that differs in case.
-    ///   The volume gives names back with accented letters decomposed,
-    ///   so both sides are compared decomposed; case is compared exactly.
-    private func named(_ email: String, among names: [String]) -> Named {
-        let wanted: String = "\(email).\(PgpKeyStore.fileExtension)"
-        let exact: [UInt8] = Array(wanted.decomposedStringWithCanonicalMapping.utf8)
-        let folded: [UInt8] = Array(wanted.decomposedStringWithCanonicalMapping.lowercased().utf8)
-        var taken: Bool = false
-        for name in names {
-            let decomposed: String = name.decomposedStringWithCanonicalMapping
-            if Array(decomposed.utf8) == exact {
-                // One spelling only when composing and decomposing give the same bytes.
-                let composed: String = email.precomposedStringWithCanonicalMapping
-                let oneSpelling: Bool = composed.utf8.elementsEqual(email.decomposedStringWithCanonicalMapping.utf8)
-                return oneSpelling ? .own : .shared
-            }
-            if Array(decomposed.lowercased().utf8) == folded {
-                taken = true
-            }
-        }
-        return taken ? .others : .free
+    /// - Returns: `true` when a name there is `<email>.pgp` once both are
+    ///   normalized as the volume does (accents decomposed, marks in
+    ///   canonical order, singletons like the Kelvin sign replaced);
+    ///   case is compared exactly. Such a file may hold the key of any
+    ///   address with that property, so it is only ever read.
+    private func hasSharedFile(_ email: String, among names: [String]) -> Bool {
+        let wanted: [UInt8] = Array("\(email).\(PgpKeyStore.fileExtension)".decomposedStringWithCanonicalMapping.utf8)
+        return names.contains { Array($0.decomposedStringWithCanonicalMapping.utf8) == wanted }
     }
 
-    /// The file named after an address, `<email>.pgp`.
+    /// The file of an earlier version named after an address, `<email>.pgp`.
     ///
     /// - Parameter email: The address.
     /// - Returns: The file.
-    private func namedFile(for email: String) -> URL {
+    private func sharedFile(for email: String) -> URL {
         file("\(email).\(PgpKeyStore.fileExtension)")
     }
 

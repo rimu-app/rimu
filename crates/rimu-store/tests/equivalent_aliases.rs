@@ -108,8 +108,9 @@ fn an_alias_that_is_the_accounts_own_address_spelled_the_other_way_goes() {
     for (is_default, alias_name, name_after) in [
         // The default sender keeps the name mail went out under.
         (true, "Rémi P", "Rémi P"),
-        // A default alias without a name leaves the account's.
-        (true, " ", "Rémi"),
+        // A default alias without a name: mail went out without one, and still does.
+        (true, " ", ""),
+        (true, "", ""),
         // An alias that was not the default: the own address was, with its name.
         (false, "Rémi P", "Rémi"),
     ] {

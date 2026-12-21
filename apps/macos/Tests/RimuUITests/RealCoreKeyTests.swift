@@ -203,4 +203,90 @@ final class RealCoreKeyTests: XCTestCase {
             XCTAssertNil(service.pgpKeyInfo(accountID: kept), "\(order)")
         }
     }
+
+    // MARK: Undo of Cancel
+
+    /// A message taken back out of the Outbox with Cancel, whose draft
+    /// is then opened and closed without an edit, is queued by Undo as
+    /// it was queued before: a message that was to be signed with PGP
+    /// still is with signing turned off since, and an unsigned one stays
+    /// unsigned with signing turned on since. The same holds without
+    /// opening the draft, and a draft that was edited is queued as the
+    /// account says now. (S/MIME needs a certificate, which this run
+    /// cannot give the real core without the Keychain: the core's own
+    /// tests cover it.)
+    func testUndoOfCancelKeepsTheSigningOfADraftOpenedAndClosedUnchanged() async throws {
+        /// What is done with the draft between Cancel and Undo.
+        enum Between: CaseIterable {
+            /// Nothing.
+            case nothing
+            /// Opened and closed without an edit.
+            case openedAndClosed
+            /// Opened, the text changed, closed.
+            case edited
+        }
+        let service: RimuMailService = try RimuMailService.open(dataDirectory: directory, semantic: false)
+        let accountID: Int64 = try addAccount(service, "me@example.test")
+        let model: AppModel = AppModel(
+            service: service,
+            secrets: SecretStore(dataDirectory: directory, keychain: { _, _ in nil }),
+            searchDebounce: .zero,
+            undo: UndoModel(window: .seconds(60)),
+            sendSyncDelay: .seconds(3600),
+            autosaveDelay: .seconds(3600),
+            environment: AppEnvironment(
+                preferences: MemoryPreferences(), dock: NoDockBadge(), notifications: NoNotifications(),
+                isAppActive: { false }, activateApp: {}, openSettings: {}),
+            pgpKeys: PgpKeyStore.files(dataDirectory: directory)
+        )
+        await model.prepareEncryption()
+        await model.loadInitialState()
+        await model.generatePgpKey(for: accountID)
+        XCTAssertNotNil(service.pgpKeyInfo(accountID: accountID))
+
+        let ways: [(queued: OutgoingSigning?, later: OutgoingSigning?)] = [(.pgp, nil), (nil, .pgp)]
+        for way in ways {
+            for between in Between.allCases {
+                let name: String = "queued \(String(describing: way.queued)), \(between)"
+                await model.setSignOutgoing(for: accountID, way.queued)
+                let outboxID: Int64 = try service.send(draft: draft(from: accountID), savedDraftId: nil, undoSeconds: 600)
+                let asQueued: String? = way.queued == nil ? nil : "pgp"
+                XCTAssertEqual(try queuedSigning().last, asQueued, name)
+                await model.outbox.refresh()
+
+                // The setting changes, then Cancel.
+                await model.setSignOutgoing(for: accountID, way.later)
+                await model.cancelOutgoing(outboxID)
+                guard case .outgoingCancelled(let draftID, _) = model.undo.offer?.kind else {
+                    return XCTFail("\(name): no undo offer")
+                }
+                switch between {
+                case .nothing:
+                    break
+                case .openedAndClosed, .edited:
+                    await model.openSavedDraft(draftID)
+                    let window: ComposeModel = try XCTUnwrap(model.compose.models.values.first { $0.savedDraftID == draftID })
+                    XCTAssertTrue(window.isUntouched, name)
+                    if between == .edited {
+                        window.setMarkdown(window.draft.markdown + " More.")
+                    }
+                    await window.windowDidClose()
+                    model.compose.remove(window.id)
+                }
+
+                await model.perform(.undo)
+                let asTheAccountSaysNow: String? = way.later == nil ? nil : "pgp"
+                let expected: String? = between == .edited ? asTheAccountSaysNow : asQueued
+                XCTAssertEqual(try service.outbox(accountId: accountID).count, 1, "\(name): queued again")
+                XCTAssertEqual(try queuedSigning(), [expected], "\(name): the requeued row")
+
+                // Clear the Outbox for the next case.
+                let again: Int64 = try XCTUnwrap(try service.outbox(accountId: accountID).first?.id)
+                if let left = try service.outgoingToDraft(outboxId: again) {
+                    try service.deleteDraft(draftId: left)
+                }
+                XCTAssertEqual(try queuedSigning(), [], name)
+            }
+        }
+    }
 }

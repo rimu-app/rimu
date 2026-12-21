@@ -559,6 +559,25 @@ fn a_bcc_recipient_that_differs_from_to_only_in_case_survives_editing() {
 
 #[test]
 fn a_default_alias_merged_into_the_own_address_keeps_its_name_in_from() {
+    // (the alias's name, whether it is the default, the name in From afterwards)
+    for (alias_name, is_default, name_after) in [
+        ("Rémi P", true, Some("Rémi P")),
+        // Sent without a name before, and after.
+        ("", true, None),
+        // Not the default: mail went out under the account's name, and still does.
+        ("Rémi P", false, Some("Rémi")),
+        ("", false, Some("Rémi")),
+    ] {
+        merged_alias_case(alias_name, is_default, name_after);
+    }
+}
+
+/// One case of [`a_default_alias_merged_into_the_own_address_keeps_its_name_in_from`].
+///
+/// Inputs: the alias's display name, whether it is the account's default
+/// and the display name expected in the From header of mail queued after
+/// the store was opened again (`None` for a bare address).
+fn merged_alias_case(alias_name: &str, is_default: bool, name_after: Option<&str>) {
     const UNICODE: &str = "rémi@bücher.example";
     const PUNYCODE: &str = "rémi@xn--bcher-kva.example";
     let dir = tempfile::tempdir().unwrap();
@@ -570,23 +589,31 @@ fn a_default_alias_merged_into_the_own_address_keeps_its_name_in_from() {
     // other way as an alias, named differently, and the default.
     let db = rusqlite::Connection::open(dir.path().join("store").join("rimu.db")).unwrap();
     db.execute(
-        "INSERT INTO account_address (account_id, email, display_name) VALUES (?1, ?2, 'Rémi P')",
-        rusqlite::params![account.0, PUNYCODE],
+        "INSERT INTO account_address (account_id, email, display_name) VALUES (?1, ?2, ?3)",
+        rusqlite::params![account.0, PUNYCODE, alias_name],
     )
     .unwrap();
-    db.execute("UPDATE account SET default_from = ?2 WHERE id = ?1", rusqlite::params![account.0, PUNYCODE]).unwrap();
+    let default = is_default.then_some(PUNYCODE);
+    db.execute("UPDATE account SET default_from = ?2 WHERE id = ?1", rusqlite::params![account.0, default]).unwrap();
     drop(db);
 
     let core = Core::open(dir.path()).unwrap();
     assert!(core.set_pgp_secret_keys(&[], true));
     core.set_smime_identities(Vec::new());
     let sender = core.store().sender_for(account, None).unwrap();
-    assert_eq!((sender.email.as_str(), sender.display_name.as_str(), sender.is_main), (UNICODE, "Rémi P", true));
+    assert_eq!((sender.email.as_str(), sender.is_main), (UNICODE, true));
+    assert_eq!(sender.display_name, name_after.unwrap_or_default());
 
     let id = core.send(&draft(account, None), Duration::ZERO).unwrap();
     let raw = core.store().outgoing_raw(id).unwrap();
     let from = parse_message(&raw, &no_extract).unwrap().from;
     assert_eq!(from.len(), 1);
-    assert_eq!(from[0].name.as_deref(), Some("Rémi P"), "the name mail went out under by default");
+    assert_eq!(from[0].name.as_deref(), name_after, "alias {alias_name:?}, default {is_default}");
+    let raw = String::from_utf8_lossy(&raw).into_owned();
+    let header = raw.lines().find(|line| line.starts_with("From:")).unwrap();
+    // Without a name the field is the address alone, bare or in angle brackets.
+    let value = header.trim_start_matches("From:").trim();
+    let has_name = !(value.starts_with('<') || !value.contains('<'));
+    assert_eq!(has_name, name_after.is_some(), "no name where none was sent before: {header}");
     assert_eq!(from[0].email.as_deref().map(rimu_model::mailbox_key), Some(rimu_model::mailbox_key(UNICODE)));
 }

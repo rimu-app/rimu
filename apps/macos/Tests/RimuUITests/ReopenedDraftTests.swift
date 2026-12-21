@@ -128,6 +128,39 @@ final class ReopenedDraftTests: XCTestCase {
         }
     }
 
+    /// A saved draft opened again and closed without an edit is not
+    /// written again; an edit that was saved and then taken back is,
+    /// so the saved draft is the user's final text.
+    func testAnEditTakenBackAfterASaveIsSavedAgain() async throws {
+        let (service, model) = try await makeApp()
+        let id: Int64 = try await savedAnswer(.reply, in: model)
+        let saves: Int = service.calls.filter { $0 == "saveDraft" }.count
+
+        let untouched: ComposeModel = try await reopen(id, in: model)
+        await untouched.windowDidClose()
+        model.compose.remove(untouched.id)
+        XCTAssertEqual(service.calls.filter { $0 == "saveDraft" }.count, saves, "nothing to write")
+
+        let window: ComposeModel = try await reopen(id, in: model)
+        let start: String = window.draft.markdown
+        window.setMarkdown("Edited. " + start)
+        await window.saveNow()
+        XCTAssertEqual(service.savedDraft(id)?.markdown, "Edited. " + start)
+        window.setMarkdown(start)
+        XCTAssertTrue(window.isUntouched, "as it was opened")
+        await window.windowDidClose()
+        XCTAssertEqual(service.savedDraft(id)?.markdown, start, "the final text is what is saved")
+
+        // A change only in how an accented letter of the text is typed is a change too.
+        window.setMarkdown("re\u{301}sume\u{301} " + start)
+        await window.saveNow()
+        window.setMarkdown("r\u{e9}sum\u{e9} " + start)
+        XCTAssertNotNil(window.autosaveTask)
+        await window.windowDidClose()
+        XCTAssertEqual(
+            service.savedDraft(id).map { Array($0.markdown.utf8) }, Array(("r\u{e9}sum\u{e9} " + start).utf8))
+    }
+
     /// A reply written, saved and emptied in one window is still deleted
     /// when the window closes, also when its sender is one of the two spellings.
     func testAnAnswerEmptiedInItsOwnWindowIsStillDeleted() async throws {

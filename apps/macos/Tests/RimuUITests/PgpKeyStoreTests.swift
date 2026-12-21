@@ -30,7 +30,11 @@ final class PgpKeyStoreTests: XCTestCase {
         let key: Data = Data([0, 1, 2, 255])
         try store.store(key, for: "me@example.com")
         XCTAssertEqual(try store.key(for: "me@example.com"), key)
-        let file: URL = directory.appendingPathComponent("dev-secrets/me@example.com.pgp")
+        let folder: URL = directory.appendingPathComponent("dev-secrets")
+        let names: [String] = try FileManager.default.contentsOfDirectory(atPath: folder.path)
+        XCTAssertEqual(names.count, 1)
+        XCTAssertFalse(names[0].contains("@"), "named by a hash of the address, not by the address")
+        let file: URL = folder.appendingPathComponent(names[0])
         let mode: NSNumber? = try FileManager.default.attributesOfItem(atPath: file.path)[.posixPermissions] as? NSNumber
         XCTAssertEqual(mode?.intValue, 0o600)
 
@@ -133,13 +137,15 @@ final class PgpKeyStoreTests: XCTestCase {
         XCTAssertNil(try store.key(for: upper))
         XCTAssertEqual(try store.key(for: lower), old)
 
-        // Its own address replaces and removes it.
+        // Its own address gets a new key beside it and removes that:
+        // the file from before is never written to or deleted.
+        let file: URL = folder.appendingPathComponent("\(lower).pgp")
         try store.store(Data("newer".utf8), for: lower)
         XCTAssertEqual(try PgpKeyStore.files(dataDirectory: directory).key(for: lower), Data("newer".utf8))
-        XCTAssertEqual(try storedNames().count, 1, "replaced in place")
+        XCTAssertEqual(try Data(contentsOf: file), old)
         try store.remove(for: lower)
-        XCTAssertNil(try store.key(for: lower))
-        XCTAssertEqual(try storedNames(), [])
+        XCTAssertNil(try PgpKeyStore.files(dataDirectory: directory).key(for: lower), "the older key does not come back")
+        XCTAssertEqual(try Data(contentsOf: file), old)
     }
 
     /// A real key for an address, from a core of the test's own.
@@ -165,17 +171,40 @@ final class PgpKeyStoreTests: XCTestCase {
         return key.info.keyId
     }
 
-    /// A file from before whose name fits two spellings of an accented
-    /// letter is shared: it is read for both, and neither a new key nor a
-    /// removal for one of them touches it. Each spelling's new key goes
-    /// to its own file, a removal does not bring the older key back, and
-    /// the other spelling keeps reading what it read. Checked with real
-    /// keys, by key id, through a store opened anew at every step.
+    /// Pairs of addresses the volume takes for one file name though
+    /// their bytes differ and the core takes them for two mailboxes: an
+    /// accent composed or not, two combining marks in either order, and
+    /// `K` as the letter or as the Kelvin sign.
+    private static let sameFileName: [(String, String)] = [
+        ("r\u{e9}mi@legacy.example", "re\u{301}mi@legacy.example"),
+        ("q\u{323}\u{301}@other.test", "q\u{301}\u{323}@other.test"),
+        ("K@further.test", "\u{212a}@further.test"),
+    ]
+
+    /// A file from before whose name fits two addresses is shared: it
+    /// is read for both, and neither a new key nor a removal for one of
+    /// them touches it. Each address's new key goes to its own file, a
+    /// removal does not bring the older key back, and the other address
+    /// keeps reading what it read. Checked for every pair, in both
+    /// orders, with real keys, by key id, through a store opened anew at
+    /// every step.
     func testAFileSharedByTwoSpellingsIsNeverWrittenOrDeleted() throws {
-        let composed: String = "r\u{e9}mi@legacy.example"
-        let decomposed: String = "re\u{301}mi@legacy.example"
         let coreDirectory: URL = directory.appendingPathComponent("core")
         let service: RimuMailService = try RimuMailService.open(dataDirectory: coreDirectory, semantic: false)
+        for (one, other) in Self.sameFileName {
+            XCTAssertFalse(sameMailbox(one: one, other: other), "two mailboxes to the core")
+            try checkSharedFile(named: one, service: service, pair: (one, other))
+        }
+    }
+
+    /// One pair of `testAFileSharedByTwoSpellingsIsNeverWrittenOrDeleted`.
+    ///
+    /// - Parameters:
+    ///   - composed: The address the file from before is named after.
+    ///   - service: A core, for real keys.
+    ///   - pair: The two addresses.
+    private func checkSharedFile(named composed: String, service: RimuMailService, pair: (String, String)) throws {
+        let decomposed: String = pair.1
         let legacy: NewPgpKey = try realKey(service, for: composed)
         let folder: URL = directory.appendingPathComponent("dev-secrets")
         let legacyFile: URL = folder.appendingPathComponent("\(composed).pgp")

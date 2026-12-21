@@ -224,7 +224,9 @@ final class OutgoingSigningTests: XCTestCase {
     func testAKeyFileThatCannotBeReadIsNotTakenForNoKey() throws {
         let store: PgpKeyStore = PgpKeyStore.files(dataDirectory: directory)
         try store.store(Data([1, 2, 3]), for: "gleb@work.example")
-        let file: URL = directory.appendingPathComponent("dev-secrets/gleb@work.example.pgp")
+        let folder: URL = directory.appendingPathComponent("dev-secrets")
+        let name: String = try XCTUnwrap(try FileManager.default.contentsOfDirectory(atPath: folder.path).first)
+        let file: URL = folder.appendingPathComponent(name)
         try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: file.path)
         defer { try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path) }
         XCTAssertThrowsError(try store.key(for: "gleb@work.example"))

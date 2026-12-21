@@ -81,12 +81,18 @@ extension ComposeModel {
         guard force || shouldSave, !isDiscarded else {
             return
         }
+        // Nothing to write: the saved draft holds exactly this already.
+        if !force, savedDraftID != nil, savedContent == draft {
+            return
+        }
         let service: MailService = mailService
-        let info: DraftInfo = draft.info()
+        let writing: ComposeDraft = draft
+        let info: DraftInfo = writing.info()
         let id: Int64? = savedDraftID
         do {
             let saved: Int64 = try await Background.run { try service.saveDraft(draftId: id, draft: info) }
             savedDraftID = saved
+            savedContent = writing
             lastSavedAt = Date()
             saveError = nil
             await storeForwardLink(draftID: saved)
@@ -139,6 +145,7 @@ extension ComposeModel {
         let service: MailService = mailService
         _ = try? await Background.run { try service.deleteDraft(draftId: id) }
         savedDraftID = nil
+        savedContent = nil
         onDraftsChanged?()
     }
 

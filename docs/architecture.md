@@ -2423,8 +2423,9 @@ RFC 3156) or S/MIME (RFC 8551). Encrypting what is sent is a later slice.
   can hold one mailbox twice, which `reconcile_equivalent_aliases`
   makes one alias of when the store is opened, keeping the default and
   its name (a default alias that is the account's own address gives
-  the account its name), and until then an edit reaches the row it
-  names exactly),
+  the account its name, also an empty one, so mail that went out
+  without a name still does), and until then an edit reaches the row
+  it names exactly),
   and `addressed_to` for
   Reply, Reply All, Forward and a draft taken over from the server
   (`edit_draft_message`). The app compares with the same rule
@@ -2440,7 +2441,14 @@ RFC 3156) or S/MIME (RFC 8551). Encrypting what is sent is a later slice.
   forward opened again from Drafts starts from what was saved, which
   is the user's work: only a draft whose start is known to be what a
   new window or box begins with (`ComposeModel.startsFresh`) is
-  deleted on close for being equal to it. The Bcc recipients of a queued message are the envelope
+  deleted on close for being equal to it. All of a draft's text is
+  compared by bytes, and a save that would write what the saved draft
+  already holds is not made (`ComposeModel.savedContent`). The store
+  agrees: a save that changes nothing of a draft that came out of the
+  Outbox keeps how the message was to be signed (`same_as_stored` in
+  `write_draft`, where the first choice of the footer signature counts
+  as no change), so Undo of Cancel queues it as before; any change
+  clears that and the draft is sent as the account says then. The Bcc recipients of a queued message are the envelope
   recipients whose mailbox neither To nor Cc has (`hidden_recipients`),
   in the Outbox view and when the message becomes a draft again. The app hands every stored PGP key over in one call, with the
   accounts whose key store it read (`Rimu::set_pgp_secret_keys`,
@@ -2478,15 +2486,15 @@ RFC 3156) or S/MIME (RFC 8551). Encrypting what is sent is a later slice.
   own account or as another account's key. (Checking incoming
   signatures still uses the lower-cased address, `emails`.) The file
   store of a development run gives every address its own file
-  (`KeyFiles`: `<email>.pgp` for lower-case ASCII, else
-  `key-<SHA-256 of the address>.pgp`), since the volume takes names
-  that differ in case or composition for one; a file from before
-  belongs to the address whose letters its name has. When those
-  letters can be typed two ways (a composed or a decomposed accent),
-  the file is shared by both spellings: read for either until that
-  spelling has its own key or removed it, never written to and never
-  deleted (a removal leaves `key-<SHA-256>.removed`, so the older key
-  does not come back for that spelling). The store decides from a
+  (`KeyFiles`: `key-<SHA-256 of the address>.pgp`), since the volume
+  takes names that differ in case, in the composition or order of
+  accents, or in a letter with a second code point for one name. A
+  file from an earlier version, `<email>.pgp`, can therefore hold the
+  key of more than one address, and is shared: read for an address
+  whose name the volume's normalization makes the file's (same case)
+  until that address has its own key or removed it, never written to
+  and never deleted (a removal leaves `key-<SHA-256>.removed`, so the
+  older key does not come back for that address). The store decides from a
   listing of the folder: a folder that is not there holds no keys, and
   one that cannot be listed is an error, so the account is not taken
   for read and its mail is not queued unsigned. What Settings shows

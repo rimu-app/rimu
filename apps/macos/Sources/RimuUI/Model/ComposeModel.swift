@@ -131,6 +131,13 @@ public final class ComposeModel: Identifiable {
     public internal(set) var isDiscarded: Bool = false
     /// The saved draft's id, once saved (or when reopened from Drafts).
     public internal(set) var savedDraftID: Int64?
+    /// The draft as the saved draft holds it: what was opened from
+    /// Drafts, then what was last saved. A save that would write the
+    /// same again is not made, so a draft opened and closed without an
+    /// edit stays as it is in the core (a message taken back out of the
+    /// Outbox keeps how it was to be signed, for Undo). `nil` while
+    /// nothing is known to be saved.
+    @ObservationIgnored var savedContent: ComposeDraft?
     /// When the draft was last saved, for "Saved HH:mm".
     public internal(set) var lastSavedAt: Date?
     /// Why the last save failed, if it did.
@@ -260,6 +267,7 @@ public final class ComposeModel: Identifiable {
         self.draft = draft
         self.initialDraft = draft
         self.startsFresh = savedDraftID == nil
+        self.savedContent = savedDraftID == nil ? nil : draft
         self.accounts = accounts
         self.initialFocus = initialFocus
         self.service = service
@@ -687,7 +695,7 @@ public final class ComposeModel: Identifiable {
     ///
     /// - Parameter markdown: The new body.
     public func setMarkdown(_ markdown: String) {
-        guard markdown != draft.markdown else {
+        guard !markdown.utf8.elementsEqual(draft.markdown.utf8) else {
             return
         }
         draft.markdown = markdown

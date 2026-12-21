@@ -565,10 +565,16 @@ pub(crate) fn write_draft(
                      (SELECT message_id FROM draft WHERE id = ?1 AND account_id <> ?2)",
                 params![id.0, content.account.0],
             )?;
+            // A save that changes nothing (a window opened and closed)
+            // leaves the draft what came out of the Outbox: how it was
+            // to be signed stays with it. Any change makes it a draft
+            // like another, sent as the account says then.
+            let unchanged = same_as_stored(tx, id, content, hashes)?;
             let changed = tx.execute(
                 "UPDATE draft SET account_id = ?1, to_list = ?2, cc_list = ?3, bcc_list = ?4, subject = ?5,
                                       markdown = ?6, in_reply_to = ?7, updated_at = ?8, dirty = 1,
-                                      revision = revision + 1, cancelled_sign = NULL
+                                      revision = revision + 1,
+                                      cancelled_sign = CASE WHEN ?10 THEN cancelled_sign ELSE NULL END
                  WHERE id = ?9",
                 params![
                     content.account.0,
@@ -579,7 +585,8 @@ pub(crate) fn write_draft(
                     content.markdown,
                     content.in_reply_to.map(|d| d as i64),
                     now,
-                    id.0
+                    id.0,
+                    unchanged
                 ],
             )?;
             if changed == 0 {
@@ -631,6 +638,62 @@ pub(crate) fn write_draft(
         ])?;
     }
     Ok((draft, replaced))
+}
+
+/// Whether saving a content over a stored draft changes nothing of the
+/// message: the same account, sender, recipients, subject, text, quoted
+/// original, message answered and attached files in the same order.
+///
+/// Inputs: the transaction, the stored draft, the content to save and
+/// the blob hashes of its attachments, in order. The choice to add the
+/// account's signature counts as the same when the stored draft has
+/// none yet (a window makes that choice when it opens, from the
+/// account's settings) or has the same one. Returns false for a draft
+/// that does not exist.
+fn same_as_stored(tx: &Transaction<'_>, id: DraftId, content: &DraftContent, hashes: &[ContentHash]) -> Result<bool> {
+    let same_row: Option<bool> = tx
+        .query_row(
+            "SELECT account_id = ?2 AND to_list = ?3 AND cc_list = ?4 AND bcc_list = ?5 AND subject = ?6
+                    AND markdown = ?7 AND in_reply_to IS ?8 AND from_address IS ?9 AND quoted_html IS ?10
+                    AND quoted_text IS ?11 AND (adds_signature IS NULL OR adds_signature IS ?12)
+             FROM draft WHERE id = ?1",
+            params![
+                id.0,
+                content.account.0,
+                content.to.join("\n"),
+                content.cc.join("\n"),
+                content.bcc.join("\n"),
+                content.subject,
+                content.markdown,
+                content.in_reply_to.map(|d| d as i64),
+                content.from,
+                content.quoted.as_ref().map(|quoted| quoted.html.as_str()),
+                content.quoted.as_ref().map(|quoted| quoted.text.as_str()),
+                content.adds_signature
+            ],
+            |row| row.get(0),
+        )
+        .optional()?;
+    if same_row != Some(true) {
+        return Ok(false);
+    }
+    type StoredFile = (String, String, Option<String>, bool, Vec<u8>);
+    let mut stmt = tx.prepare_cached(
+        "SELECT filename, mime, inline_cid, reduce_file_size, content_hash FROM draft_attachment
+         WHERE draft_id = ?1 ORDER BY ord",
+    )?;
+    let stored: Vec<StoredFile> = stmt
+        .query_map([id.0], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    let same_files = stored.len() == content.attachments.len()
+        && stored.iter().zip(content.attachments.iter().zip(hashes)).all(|(old, (new, hash))| {
+            old.0 == new.filename
+                && old.1 == new.mime
+                && old.2 == new.inline_cid
+                && old.3 == new.reduce_file_size
+                && old.4[..] == hash.0[..]
+        });
+    Ok(same_files)
 }
 
 /// Record which stored message a draft answers, in a transaction.

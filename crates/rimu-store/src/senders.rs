@@ -66,8 +66,9 @@ fn stored_alias(tx: &rusqlite::Transaction<'_>, account: AccountId, email: &str)
 /// its display name; without one, the first by address. The others are
 /// deleted. An alias that is the account's own address is deleted, and
 /// if it was the default the own address is the default again (it is
-/// the same mailbox) and takes the alias's display name, when it has
-/// one: the name the user's mail went out under by default stays.
+/// the same mailbox) and takes the alias's display name, also an empty
+/// one: mail went out under that name, or without a name, by default,
+/// and still does.
 /// Returns how many aliases were deleted; nothing changes in a store
 /// without such rows.
 pub(crate) fn reconcile_equivalent_aliases(conn: &mut rusqlite::Connection) -> rusqlite::Result<usize> {
@@ -94,10 +95,9 @@ pub(crate) fn reconcile_equivalent_aliases(conn: &mut rusqlite::Connection) -> r
             tx.execute("DELETE FROM account_address WHERE account_id = ?1 AND email = ?2", params![account, alias])?;
             if is_default {
                 tx.execute("UPDATE account SET default_from = NULL WHERE id = ?1", [account])?;
-                // The default sender's name goes with it.
-                if !name.trim().is_empty() {
-                    tx.execute("UPDATE account SET display_name = ?2 WHERE id = ?1", params![account, name])?;
-                }
+                // The default sender's name goes with it; an empty one
+                // too, which is the choice to send without a name.
+                tx.execute("UPDATE account SET display_name = ?2 WHERE id = ?1", params![account, name.trim()])?;
             }
             deleted += 1;
             continue;
