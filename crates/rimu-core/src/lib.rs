@@ -61,7 +61,7 @@ pub use mailbox_admin::{CreatePlan, DeletePlan, FolderRefusal, MailboxNameProble
 pub use outbox::OutgoingView;
 pub use outgoing_signing::{SignedForSending, SigningFailure, COULD_NOT_SIGN};
 pub use rimu_store::OutgoingSigning;
-pub use quoted::QuotedDocument;
+pub use quoted::{QuotedDocument, QuotedKind};
 pub use read::{DarkModeBody, MessageDetails, MessageText, RemoteState, RenderedMessage, SenderTrust};
 pub use recipient_name::{recipient_name, RecipientName};
 pub use rimu_mime::HeaderField;

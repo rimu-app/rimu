@@ -410,11 +410,10 @@ Cc: carol@example.com, anna@example.com\r\nSubject: Plan\r\n\r\nLine one\r\n\r\n
     assert_eq!(single.to.iter().map(|a| a.email.clone().unwrap()).collect::<Vec<_>>(), vec!["anna@example.com"]);
     assert!(single.cc.is_empty());
     assert_eq!((single.subject.as_str(), single.in_reply_to), ("Re: Plan", Some(msg.doc_id)));
-    assert!(
-        single.markdown.starts_with("\n\nAnna <anna@example.com> wrote:\n\n> Line one\n>\n> Line two\n"),
-        "{:?}",
-        single.markdown
-    );
+    assert_eq!(single.markdown, "\n\n", "the original travels apart from the Markdown");
+    let quoted = single.quoted.clone().expect("the original");
+    assert_eq!(quoted.text, "Anna <anna@example.com> wrote:\n\n> Line one\n>\n> Line two\n");
+    assert!(quoted.html.contains("Line one"), "{}", quoted.html);
 
     let all = core.reply_draft(msg.doc_id, true).unwrap();
     assert_eq!(

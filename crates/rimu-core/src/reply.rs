@@ -1,5 +1,5 @@
 //! Starting a reply or a forward: who it goes to, its subject and the
-//! original (quoted in Markdown for a reply, carried along whole for a forward).
+//! original, carried along whole, apart from the text the user writes.
 
 use rimu_mime::{
     attachment_data, display_body, inline_part, no_extract, parse_message, parse_message_uncapped, OutgoingAttachment,
@@ -8,15 +8,12 @@ use rimu_model::{Address, DocId};
 
 use crate::compose::Draft;
 use crate::error::{CoreError, Result};
-use crate::quoted::forwarded_original;
+use crate::quoted::{forwarded_original, replied_original, CarriedOriginal};
 use crate::Core;
 
 mod recipients;
 
 use recipients::{reply_recipients, Original};
-
-/// Lines of the original quoted in a reply at most; longer mail is cut with a note.
-const MAX_QUOTED_LINES: usize = 200;
 
 impl Core {
     /// Prepare a reply to a message.
@@ -28,21 +25,30 @@ impl Core {
     /// message the user sent goes to the people it was sent to instead of
     /// back to the user (see [`recipients::reply_recipients`]). It is sent from
     /// the address the original was sent to when that is one of the
-    /// answering account's, otherwise from the account's default. The subject gets one `Re: ` prefix, and the body starts with
-    /// two empty lines followed by the original quoted in Markdown. A
+    /// answering account's, otherwise from the account's default. The subject gets one `Re: ` prefix, and the
+    /// Markdown body is two empty lines to type in. The original travels
+    /// apart from the Markdown, as the draft's quoted original, so an HTML
+    /// message keeps its tables and layout: a line saying who wrote it and
+    /// when, then the original as it is shown (its HTML made safe to send,
+    /// or its plain text), which is sent as a quote. Every inline image its
+    /// HTML refers to is attached again; its regular attachments are not. A
     /// message opened from a file is answered from the first account it was
     /// sent to, else the first account. Returns the draft, ready to edit
     /// and pass to [`Core::send`], or a not-found error when there is no
     /// account.
     pub fn reply_draft(&self, doc_id: DocId, reply_all: bool) -> Result<Draft> {
         let details = self.message_details(doc_id)?;
+        let raw = self.readable_message(doc_id)?;
+        let parsed = parse_message(&raw, &no_extract).ok_or(CoreError::NotAMessage)?;
+        let (trackers, _) = self.tracker_lists().current();
+        let carried = replied_original(&parsed, display_body(&raw), &trackers);
+        let attachments = inline_images(&raw, &parsed, &carried);
         let account_id = self.answering_account(doc_id, details.to.iter().chain(&details.cc))?;
         let mine = self.own_addresses(account_id)?;
         let from = addressed_to(&mine, details.to.iter().chain(&details.cc));
         let original = Original { from: &details.from, reply_to: &details.reply_to, to: &details.to, cc: &details.cc };
         let recipients = reply_recipients(&original, &self.all_own_addresses()?, reply_all);
 
-        let author = details.from.first().map(Address::display).unwrap_or_default();
         Ok(Draft {
             account: account_id,
             from,
@@ -50,11 +56,11 @@ impl Core {
             cc: recipients.cc,
             bcc: Vec::new(),
             subject: reply_subject(&details.subject),
-            markdown: format!("\n\n{}", quote(&author, &details.body_text)),
+            markdown: "\n\n".to_string(),
             in_reply_to: Some(doc_id),
             forward_of: None,
-            quoted: None,
-            attachments: Vec::new(),
+            quoted: Some(carried.quoted),
+            attachments,
             adds_signature: None,
         })
     }
@@ -167,23 +173,7 @@ impl Core {
             .collect();
         let (trackers, _) = self.tracker_lists().current();
         let original = forwarded_original(&parsed, display_body(&raw), &trackers);
-        // Images the original shows inside its text travel as inline images again.
-        for content_id in original.content_ids {
-            if let Some(part) = inline_part(&raw, &content_id) {
-                let filename = parsed
-                    .attachments
-                    .iter()
-                    .find(|attachment| attachment.content_id.as_deref() == Some(content_id.as_str()))
-                    .and_then(|attachment| attachment.filename.clone())
-                    .unwrap_or_else(|| content_id.clone());
-                attachments.push(OutgoingAttachment {
-                    filename,
-                    mime: part.mime,
-                    data: part.data,
-                    inline_cid: Some(content_id),
-                });
-            }
-        }
+        attachments.extend(inline_images(&raw, &parsed, &original));
         let mine = self.own_addresses(account_id)?;
         Ok(Draft {
             account: account_id,
@@ -246,23 +236,31 @@ fn reply_subject(subject: &str) -> String {
     }
 }
 
-/// Quote a message body in Markdown.
+/// The images an original shows inside its text, to travel as inline images again.
 ///
-/// Inputs: who wrote the original and its plain text. Returns an attribution
-/// line followed by the text with every line prefixed `> `; very long mail is
-/// cut after [`MAX_QUOTED_LINES`] lines.
-fn quote(author: &str, body: &str) -> String {
-    let mut out = if author.is_empty() { String::new() } else { format!("{author} wrote:\n\n") };
-    let lines: Vec<&str> = body.trim().lines().collect();
-    for line in lines.iter().take(MAX_QUOTED_LINES) {
-        out.push_str(if line.is_empty() { ">" } else { "> " });
-        out.push_str(line.trim_end());
-        out.push('\n');
+/// Inputs: the original's raw bytes, the same message parsed, and the
+/// original as it is carried along, whose HTML names the images as `cid:`.
+/// Returns one inline attachment for each content id the message has a part
+/// for, named as the original names it (else by its content id).
+fn inline_images(raw: &[u8], parsed: &rimu_model::ParsedMessage, original: &CarriedOriginal) -> Vec<OutgoingAttachment> {
+    let mut images = Vec::new();
+    for content_id in &original.content_ids {
+        if let Some(part) = inline_part(raw, content_id) {
+            let filename = parsed
+                .attachments
+                .iter()
+                .find(|attachment| attachment.content_id.as_deref() == Some(content_id.as_str()))
+                .and_then(|attachment| attachment.filename.clone())
+                .unwrap_or_else(|| content_id.clone());
+            images.push(OutgoingAttachment {
+                filename,
+                mime: part.mime,
+                data: part.data,
+                inline_cid: Some(content_id.clone()),
+            });
+        }
     }
-    if lines.len() > MAX_QUOTED_LINES {
-        out.push_str("> […]\n");
-    }
-    out
+    images
 }
 
 #[cfg(test)]
@@ -291,14 +289,5 @@ mod tests {
         assert_eq!(reply_subject("a€"), "Re: a€");
         assert_eq!(reply_subject("RE: x"), "RE: x");
         assert_eq!(reply_subject("re: x"), "re: x");
-    }
-
-    #[test]
-    fn quoting_prefixes_every_line_and_cuts_long_mail() {
-        assert_eq!(quote("Anna <a@x.io>", "Hi,\n\nsee you\n"), "Anna <a@x.io> wrote:\n\n> Hi,\n>\n> see you\n");
-        let long = "line\n".repeat(MAX_QUOTED_LINES + 5);
-        let quoted = quote("", &long);
-        assert_eq!(quoted.lines().count(), MAX_QUOTED_LINES + 1);
-        assert!(quoted.ends_with("> […]\n"));
     }
 }

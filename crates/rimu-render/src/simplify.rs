@@ -107,7 +107,7 @@ const BLANK_CHARACTERS: &[char] = &[
 
 /// One node of the body.
 #[derive(Debug, Clone, PartialEq, Eq)]
-enum Node {
+pub(crate) enum Node {
     /// Escaped text, as the serializer wrote it.
     Text(String),
     /// An element.
@@ -118,20 +118,20 @@ enum Node {
 
 /// An element with its attributes and children.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
-struct Element {
+pub(crate) struct Element {
     /// Lower-case name.
-    name: String,
+    pub(crate) name: String,
     /// The attributes in order: lower-case name and unescaped value.
-    attributes: Vec<(String, String)>,
+    pub(crate) attributes: Vec<(String, String)>,
     /// The children in order.
-    children: Vec<Node>,
+    pub(crate) children: Vec<Node>,
 }
 
 impl Element {
     /// The value of an attribute.
     ///
     /// Input: the lower-case name. Returns the unescaped value, if present.
-    fn attribute(&self, name: &str) -> Option<&str> {
+    pub(crate) fn attribute(&self, name: &str) -> Option<&str> {
         self.attributes.iter().find(|(key, _)| key == name).map(|(_, value)| value.as_str())
     }
 
@@ -186,7 +186,7 @@ pub(crate) fn simplify(body: &str) -> String {
 /// skipped, an unclosed element ends at the end of the body, an end tag
 /// without its start tag is ignored, and elements nested deeper than
 /// [`MAX_DEPTH`] lose their tags.
-fn parse(body: &str) -> (Vec<Node>, String) {
+pub(crate) fn parse(body: &str) -> (Vec<Node>, String) {
     let lower = body.to_ascii_lowercase();
     let mut css = String::new();
     // The open elements, outermost first; the first entry collects the top level.

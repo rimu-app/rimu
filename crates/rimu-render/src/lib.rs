@@ -10,6 +10,7 @@
 //! * [`Layout::Simplified`] drops the sender's layout and styles, so the mail is
 //!   shown in the reader's font and colours.
 //! * [`markdown_to_email`] and [`markdown_preview`] render outgoing Markdown.
+//! * [`pasted_tables_markdown`] turns pasted HTML that holds a table into Markdown.
 //! * [`TrackerList`] holds known email trackers ([`trackers`]).
 //! * [`clean_link`] strips tracking parameters from a clicked link.
 
@@ -19,6 +20,7 @@ mod images;
 mod links;
 mod markdown;
 mod matches;
+mod pasted;
 mod quotes;
 mod remote;
 mod sanitize;
@@ -34,6 +36,7 @@ pub use document::{
 pub use links::{clean_link, CleanedLink, TRACKING_PARAMETERS, TRACKING_PARAMETER_PREFIXES};
 pub use markdown::{markdown_preview, markdown_to_email, EmailBody};
 pub use matches::MatchFinder;
+pub use pasted::pasted_tables_markdown;
 pub use quotes::{Quotes, QUOTE_CLOSE, QUOTE_OPEN_PREFIX, QUOTE_OPEN_SUFFIX, QUOTE_OPEN_SUFFIX_SHOWN};
 
 /// The labels and phrases that mark a forwarded or quoted header block

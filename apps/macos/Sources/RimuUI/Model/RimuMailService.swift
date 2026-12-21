@@ -47,7 +47,7 @@ public final class RimuMailService: MailService {
     ///
     /// - Parameters:
     ///   - html: The quoted HTML fragment.
-    ///   - forwardOf: The forwarded message, if known.
+    ///   - forwardOf: The forwarded or answered message, if known.
     /// - Returns: The document to show.
     /// - Throws: `RimuError` on failure.
     public func renderQuoted(html: String, forwardOf: UInt64?) throws -> QuotedDocument {

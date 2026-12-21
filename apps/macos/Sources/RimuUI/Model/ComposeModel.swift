@@ -711,8 +711,9 @@ public final class ComposeModel: Identifiable {
         guard accountID != draft.accountID, let new = accounts.first(where: { $0.id == accountID }) else {
             return
         }
-        let kind: DraftKind = draft.kind
-        let adds: Bool = new.signs(kind)
+        let adds: Bool = new.signs(draft.kind)
+        // A reply that carries its original apart from the text is laid out as a forward.
+        let kind: DraftKind = draft.textKind
         var updated: ComposeDraft = draft
         updated.markdown = ComposeDraft.swappingSignature(
             in: draft.markdown, kind: kind, from: writtenSignature, to: new.draftSignature(for: kind, adds: adds))

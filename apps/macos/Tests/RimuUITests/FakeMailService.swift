@@ -333,6 +333,9 @@ final class FakeMailService: MailService, @unchecked Sendable {
     private var quotedNeedsLightPaper: Bool = false
     /// The delay of each `renderQuoted`, in seconds.
     private var renderQuotedDelay: TimeInterval = 0
+    /// Whether `replyDraft` gives the original apart from the text, as the
+    /// core does (`setRepliesCarryOriginal`).
+    private var repliesCarryOriginal: Bool = false
 
     /// Every message the system search feed knows, newest first.
     private var systemSearchMessages: [SystemSearchMessage] = []
@@ -672,6 +675,27 @@ final class FakeMailService: MailService, @unchecked Sendable {
     /// - Parameter needed: Whether they need the light paper card.
     func setQuotedNeedsLightPaper(_ needed: Bool) {
         locked { quotedNeedsLightPaper = needed }
+    }
+
+    /// Make `replyDraft` give the original apart from the text, as the core
+    /// does: two empty lines of Markdown and the original in `quoted`
+    /// (`FakeMailService.replyOriginal(of:)`). Off, a reply quotes in its
+    /// Markdown, as a draft saved by an earlier version does.
+    ///
+    /// - Parameter carried: Whether replies carry their original.
+    func setRepliesCarryOriginal(_ carried: Bool) {
+        locked { repliesCarryOriginal = carried }
+    }
+
+    /// The original a reply carries when `setRepliesCarryOriginal` is on.
+    ///
+    /// - Parameter messageID: The message answered.
+    /// - Returns: The line saying who wrote it, then the message in a quote.
+    static func replyOriginal(of messageID: UInt64) -> QuotedOriginal {
+        QuotedOriginal(
+            html: "<div>Sender \(messageID) wrote:</div><br>\n<!--rimu-original-->\n"
+                + "<blockquote type=\"cite\">\n<p>quoted \(messageID)</p>\n</blockquote>",
+            text: "Sender \(messageID) wrote:\n\n> quoted \(messageID)")
     }
 
     /// Make `renderQuoted` slow.
@@ -1250,9 +1274,11 @@ final class FakeMailService: MailService, @unchecked Sendable {
                 attachments: draft.attachments.filter { $0.inlineCid == nil }
                     .map { AttachmentInfo(filename: $0.filename, mime: $0.mime, size: UInt64($0.data.count)) },
                 quotedDocument: draft.quoted.map { "<html><body>\($0.html)</body></html>" },
+                quotedKind: draft.quoted.map { _ in draft.inReplyTo == nil ? .forwarded : .replied },
                 quotedNeedsLightPaper: draft.quoted != nil && quotedNeedsLightPaper,
-                quotedSender: draft.forwardOf.flatMap { messagesByID[$0] }.map { MessageFormatting.sender(of: $0) } ?? "",
-                quotedDate: draft.forwardOf.flatMap { messagesByID[$0] }?.date)
+                quotedSender: (draft.forwardOf ?? draft.inReplyTo).flatMap { messagesByID[$0] }
+                    .map { MessageFormatting.sender(of: $0) } ?? "",
+                quotedDate: (draft.forwardOf ?? draft.inReplyTo).flatMap { messagesByID[$0] }?.date)
         }
     }
 
@@ -1552,7 +1578,9 @@ final class FakeMailService: MailService, @unchecked Sendable {
 
     /// See `MailService.replyDraft(messageId:replyAll:)`.
     ///
-    /// - Returns: A reply to the sender (and the cc'd people for reply all).
+    /// - Returns: A reply to the sender (and the cc'd people for reply all),
+    ///   quoting in its Markdown, or carrying its original apart after
+    ///   `setRepliesCarryOriginal(true)`.
     func replyDraft(messageId: UInt64, replyAll: Bool) throws -> DraftInfo {
         try recordThrowing("replyDraft") {
             guard let row = messagesByID[messageId] else {
@@ -1565,9 +1593,10 @@ final class FakeMailService: MailService, @unchecked Sendable {
                 cc: cc,
                 bcc: [],
                 subject: "Re: \(row.subject)",
-                markdown: "\n\n> quoted \(messageId)",
+                markdown: repliesCarryOriginal ? "\n\n" : "\n\n> quoted \(messageId)",
                 inReplyTo: messageId,
-                attachments: []
+                attachments: [],
+                quoted: repliesCarryOriginal ? Self.replyOriginal(of: messageId) : nil
             )
         }
     }
@@ -1611,7 +1640,8 @@ final class FakeMailService: MailService, @unchecked Sendable {
     /// See `MailService.renderQuoted(html:forwardOf:)`.
     ///
     /// - Returns: A tiny document wrapping the HTML, `cid:` sources as
-    ///   `rimu-cid:`; the sender ("Sender N") and date of a known message `forwardOf`.
+    ///   `rimu-cid:`; the sender ("Sender N") and date of a known message
+    ///   `forwardOf`; a reply's original (it holds a `cite` quote) as `.replied`.
     func renderQuoted(html: String, forwardOf: UInt64?) throws -> QuotedDocument {
         let delay: TimeInterval = locked { renderQuotedDelay }
         if delay > 0 {
@@ -1623,6 +1653,7 @@ final class FakeMailService: MailService, @unchecked Sendable {
             return QuotedDocument(
                 document: "<html><body>\(html.replacingOccurrences(of: "\"cid:", with: "\"rimu-cid:"))</body></html>",
                 needsLightPaper: quotedNeedsLightPaper,
+                kind: html.contains("<blockquote type=\"cite\"") ? .replied : .forwarded,
                 sender: row.map { MessageFormatting.sender(of: $0) } ?? "",
                 date: row?.date)
         }

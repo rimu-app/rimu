@@ -9,6 +9,25 @@ public enum DraftKind: CaseIterable, Sendable {
     case reply
     /// A forward.
     case forward
+
+    /// The kind whose text a draft's text is laid out as, for writing the
+    /// signature into it. A reply that carries its original apart from the
+    /// text has no quote in its text, as a forward: its text is laid out as
+    /// a forward's. Any other draft's text is laid out as its own kind's.
+    ///
+    /// - Parameter originalApart: Whether the draft carries a quoted
+    ///   original apart from its text (`ComposeDraft.quoted`).
+    /// - Returns: The kind to place the signature by.
+    public func layout(originalApart: Bool) -> DraftKind {
+        switch self {
+        case .new:
+            return .new
+        case .forward:
+            return .forward
+        case .reply:
+            return originalApart ? .forward : .reply
+        }
+    }
 }
 
 /// What the editor writes into a draft for the sending account's signature.
@@ -83,10 +102,12 @@ extension AccountInfo {
     /// when the message is not signed or the account has no signature, and
     /// nothing for a forward signed at the very end: the forwarded original
     /// is not part of the draft's text, so the core adds that signature
-    /// after the original when the message is sent.
+    /// after the original when the message is sent. A reply that carries
+    /// its original apart from its text is asked for as a forward
+    /// (`DraftKind.layout(originalApart:)`).
     ///
     /// - Parameters:
-    ///   - kind: The kind of mail.
+    ///   - kind: The kind of mail the draft's text is laid out as.
     ///   - adds: Whether this message gets the signature.
     /// - Returns: The signature to write and where.
     public func draftSignature(for kind: DraftKind, adds: Bool) -> DraftSignature {
@@ -111,6 +132,13 @@ extension ComposeDraft {
             return .reply
         }
         return forwardOf != nil || quoted != nil ? .forward : .new
+    }
+
+    /// The kind this draft's text is laid out as, for writing the signature
+    /// into it: a reply that carries its original apart from the text is
+    /// laid out as a forward (`DraftKind.layout(originalApart:)`).
+    public var textKind: DraftKind {
+        kind.layout(originalApart: quoted != nil)
     }
 
     /// The text a reply or forward starts with: the core's text with the

@@ -92,7 +92,7 @@ enum ForwardSnapshotSample {
         }
         compose.quotedRendering = QuotedRendering(
             html: quoted.html,
-            rendered: QuotedDocument(document: document, needsLightPaper: true, sender: sender, date: date))
+            rendered: QuotedDocument(document: document, needsLightPaper: true, kind: .forwarded, sender: sender, date: date))
     }
 
     /// A small roast-brown picture for the inline image.

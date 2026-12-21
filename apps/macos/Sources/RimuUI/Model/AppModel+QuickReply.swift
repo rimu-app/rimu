@@ -43,7 +43,8 @@ extension AppModel {
             return
         }
         let draft: ComposeDraft = QuickReplyModel.committingRecipients(
-            ComposeDraft.answering(info, signature: signature(of: info.accountId, for: newMode.kind)))
+            ComposeDraft.answering(
+                info, signature: signature(of: info.accountId, for: newMode.kind, originalApart: info.quoted != nil)))
         let model: ComposeModel = makeComposeModel(draft, focus: Self.composeFocus(for: newMode))
         reader.quickReply = QuickReplyModel(
             compose: model, threadID: row.threadId, mode: newMode, targetID: target, newestID: newest,
@@ -343,7 +344,9 @@ extension AppModel {
         let adds: Bool = info.addsSignature ?? accountSigns
         let tail: String =
             original.map {
-                QuickReplyText.tail(original: $0, signature: signature(of: info.accountId, for: mode.kind, adds: adds))
+                QuickReplyText.tail(
+                    original: $0,
+                    signature: signature(of: info.accountId, for: mode.kind, originalApart: info.quoted != nil, adds: adds))
             } ?? ""
         let user: String? = original == nil ? nil : QuickReplyText.userPart(of: info.markdown, tail: tail)
         var saved: ComposeDraft = QuickReplyModel.committingRecipients(ComposeDraft(info: info))
@@ -355,7 +358,8 @@ extension AppModel {
             // a draft restored with nothing of the user's is deleted on close.
             model.startsFresh(
                 with: Self.savedStart(
-                    fresh, signature: signature(of: info.accountId, for: mode.kind), addsSignature: accountSigns,
+                    fresh, signature: signature(of: info.accountId, for: mode.kind, originalApart: fresh.quoted != nil),
+                    addsSignature: accountSigns,
                     saved: model.draft))
         }
         return QuickReplyModel(

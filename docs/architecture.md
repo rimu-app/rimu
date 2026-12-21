@@ -1152,14 +1152,15 @@ the default, or `AtEnd`).
 
 - The editor writes the signature into the draft's Markdown, as a block of a
   blank line, the `-- ` line and the signature, so the user sees and can edit
-  it: at the end of a new message; in a reply between the typing space and
-  the quote, or after the quote when placed at the end; in a forward after
-  the user's text. The app does this (`AccountInfo.draftSignature(for:)`,
+  it: at the end of a new message; in a reply or a forward after the user's
+  text (a reply saved by an earlier version quotes in its Markdown: there
+  between the typing space and the quote, or after the quote when placed at
+  the end). The app does this (`AccountInfo.draftSignature(for:)`,
   `ComposeDraft.placing`), since it owns the draft's text; the CLI's `send`
   does the same for new mail and replies.
-- A forward signed at the very end is the one case the editor cannot write:
-  the forwarded original is not part of the Markdown (see "Forwarding"). The
-  core adds that signature when it builds the message
+- A reply or forward signed at the very end is the one case the editor
+  cannot write: the original is not part of the Markdown (see
+  "Forwarding"). The core adds that signature when it builds the message
   (`Core::signature_after_quoted`, `with_signature_after` in `quoted.rs`): in
   the HTML part after the original and the comment `<!--rimu-signature-->`,
   in the plain-text part after a blank line and the `-- ` line. A draft whose
@@ -1167,8 +1168,9 @@ the default, or `AtEnd`).
   draft can carry its own choice (`Draft::adds_signature`, the app's "Add
   signature" checkbox, stored with a saved draft in `draft.adds_signature`):
   `Some(false)` leaves the signature out, `Some(true)` adds it at the very
-  end even when the account does not sign forwards, `None` follows the
-  account. Everywhere else the choice is already in the Markdown. Taking
+  end even when the account does not sign that kind of mail, `None` follows
+  the account's switch for replies (a draft that answers a message) or for
+  forwards. Everywhere else the choice is already in the Markdown. Taking
   such a message back from the outbox cuts the signature off again
   (`split_sent`), so sending it again signs it once.
 
@@ -1200,13 +1202,24 @@ is not asked again.
 
 ## Forwarding
 
-A reply quotes its original as Markdown. A forward does not: an HTML message
-would lose its layout on the way through Markdown, so the original travels
-apart from the text the user types.
+A forward and a reply keep their original whole: an HTML message (a table,
+a layout) would be flattened on the way through Markdown, so the original
+travels apart from the text the user types. A reply written by an earlier
+version quotes in its Markdown and is sent as it is.
 
 - The pair: `QuotedOriginal { html, text }` (`rimu-model`), an optional
   field of the core's `Draft`, the store's `DraftContent` and the bridge's
-  `DraftInfo`. Only `forward_draft` sets it.
+  `DraftInfo`. `forward_draft` and `reply_draft` set it.
+- `reply_draft`: the Markdown is two empty lines to type in. `html` is a
+  line saying who wrote the original and when ("On 16 Nov 2026 10:00 UTC,
+  Anna <a@x.io> wrote:"; "Original message:" when neither is known), the
+  comment `<!--rimu-original-->`, then the original as it is displayed
+  (as in a forward, below) inside `<blockquote type="cite">` with a quote
+  bar in its style, so other mail programs fold it as a quoted message.
+  `text` is the same line and the message's plain text, every line behind
+  `> `, uncut. The inline images its HTML shows are attached again; its
+  regular attachments are not. A draft with an original is a reply when it
+  answers a message (`in_reply_to`), else a forward.
 - `forward_draft` (`rimu-core/src/reply.rs`, `quoted.rs`): the Markdown is
   two empty lines to type in. `html` is a "Forwarded message" header block
   (From, Date, Subject, To, escaped), the comment `<!--rimu-original-->`,
@@ -1230,21 +1243,26 @@ apart from the text the user types.
   side of a marker can contain it.
 - Taking a message back from the outbox (`outgoing_to_draft`, `split_sent`):
   the HTML part is cut at the first marker; the plain-text part is cut
-  before the "Forwarded message" line whose preceding text renders to
-  exactly the HTML before the marker (the first such line otherwise). A
+  before the first line of the header block (a forward's "Forwarded message"
+  line, a reply's line saying who wrote the original) whose preceding text
+  renders to exactly the HTML before the marker (the first such line
+  otherwise). A
   message without the marker is all Markdown, as before.
 - Showing it. The app draws the header itself ("Forwarded message · sender ·
-  date"), so the documents for display leave the header block out and
-  report its sender and date instead (read back from the block). In the
-  Outbox, `OutgoingView.document` is the user's text only and `quoted` the
-  original as its own document (bridged as `quotedDocument`,
+  date", or "Original message · sender · date" in a reply), so the
+  documents for display leave the header block out and report its kind
+  (`QuotedKind`: `Forwarded` or `Replied`, by the block's first line),
+  sender and date instead (read back from the block); a reply's original
+  is shown without the quote it is sent in. In the Outbox,
+  `OutgoingView.document` is the user's text only and `quoted` the
+  original as its own document (bridged as `quotedDocument`, `quotedKind`,
   `quotedNeedsLightPaper`, `quotedSender`, `quotedDate`). While a draft is
-  written, `render_quoted(html, forward_of)` (bridged as `renderQuoted`)
-  renders the pair's HTML with the display sanitizer, so `cid:` becomes
-  `rimu-cid:` and the app serves the images from the draft's inline
-  attachments; remote content is blocked unless the forwarded message's
-  sender has an "always" rule and the forwarded message passes the sender
-  check (see "Rendering"). The Outbox's documents always block remote
+  written, `render_quoted(html, original)` (bridged as `renderQuoted`; the
+  app passes the message forwarded, else the one answered) renders the
+  pair's HTML with the display sanitizer, so `cid:` becomes `rimu-cid:`
+  and the app serves the images from the draft's inline attachments;
+  remote content is blocked unless that message's sender has an "always"
+  rule and the message passes the sender check (see "Rendering"). The Outbox's documents always block remote
   content. Both say whether the original needs the
   light paper card in dark appearance.
 - The drafts list preview is the Markdown followed by the start of `text`.

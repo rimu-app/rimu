@@ -133,7 +133,12 @@ extension ComposeModel {
         guard let person = TemplateFilling.firstRecipient(in: draft.to) else {
             return mine
         }
-        let answered: String? = draft.kind == .reply ? TemplateFilling.quotedMessage(in: draft.markdown) : nil
+        // A reply quotes in its text (one saved by an earlier version) or carries its original apart.
+        let answered: String? =
+            draft.kind == .reply
+            ? TemplateFilling.quotedMessage(in: draft.markdown)
+                ?? draft.quoted.flatMap { TemplateFilling.quotedMessage(in: $0.text) }
+            : nil
         let theirs: TemplateFieldValues = await Background.value {
             // The To field holds bare addresses: the name comes from the people the user wrote with.
             let known: String? =

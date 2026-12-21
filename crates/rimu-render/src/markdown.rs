@@ -62,6 +62,38 @@ fn neutralize(event: Event<'_>) -> Event<'_> {
     event
 }
 
+/// Whether raw inline HTML is a line break tag: `<br>`, `<br/>` or `<br />`,
+/// in either case.
+fn is_break_tag(raw: &str) -> bool {
+    let inner = raw.trim().strip_prefix('<').and_then(|rest| rest.strip_suffix('>')).unwrap_or_default();
+    let name = inner.strip_suffix('/').unwrap_or(inner).trim_end();
+    name.eq_ignore_ascii_case("br")
+}
+
+/// Makes `<br>` inside a table cell a line break.
+///
+/// A cell of a pipe table is one line of the source, so a break tag is the
+/// only way to write a second line in it (a pasted table uses it, see
+/// [`crate::pasted`]). Input: the parser's events. Returns them with every
+/// inline break tag between a table's start and end replaced by a hard
+/// break; anywhere else the tag stays raw HTML, which [`neutralize`] shows
+/// as text.
+fn table_breaks<'a>(events: impl Iterator<Item = Event<'a>>) -> impl Iterator<Item = Event<'a>> {
+    let mut in_table = false;
+    events.map(move |event| {
+        if let Event::Start(Tag::Table(_)) = event {
+            in_table = true;
+        } else if let Event::End(TagEnd::Table) = event {
+            in_table = false;
+        } else if let Event::InlineHtml(raw) = &event {
+            if in_table && is_break_tag(raw) {
+                return Event::HardBreak;
+            }
+        }
+        event
+    })
+}
+
 /// Inline style of a table: one line between neighbouring cells.
 const TABLE_STYLE: &str = "border-collapse:collapse";
 
@@ -210,7 +242,7 @@ fn size_images(events: Vec<Event<'_>>) -> Vec<Event<'_>> {
 /// their grid lines as inline styles (see [`style_tables`]) and images
 /// followed by `{width=N}` that width (see [`size_images`]).
 fn render_fragment(markdown: &str) -> String {
-    let events: Vec<Event<'_>> = Parser::new_ext(markdown, options()).map(neutralize).collect();
+    let events: Vec<Event<'_>> = table_breaks(Parser::new_ext(markdown, options())).map(neutralize).collect();
     let mut out = String::new();
     html::push_html(&mut out, size_images(events).into_iter());
     style_tables(out)

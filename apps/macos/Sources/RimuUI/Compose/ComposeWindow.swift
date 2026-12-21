@@ -194,6 +194,7 @@ struct ComposeWindow: View {
                     onToggleImageReduction: { model.toggleReducesFileSize(cid: $0) },
                     imageChipRevision: model.imageReductionRevision,
                     onPasteImage: { model.addInlineImage($0) },
+                    onPasteHTML: { model.pastedTablesMarkdown(html: $0) },
                     onInlineImagesUndo: { cids, present in model.setInlineImages(cids: cids, present: present) },
                     onDropFiles: { inline, attach in
                         Task { await model.drop(inline: inline, attach: attach) }
@@ -488,6 +489,7 @@ struct ZenComposeView: View {
                     onToggleImageReduction: { model.toggleReducesFileSize(cid: $0) },
                     imageChipRevision: model.imageReductionRevision,
                     onPasteImage: { model.addInlineImage($0) },
+                    onPasteHTML: { model.pastedTablesMarkdown(html: $0) },
                     onInlineImagesUndo: { cids, present in model.setInlineImages(cids: cids, present: present) },
                     onDropFiles: { inline, attach in
                         Task { await model.drop(inline: inline, attach: attach) }

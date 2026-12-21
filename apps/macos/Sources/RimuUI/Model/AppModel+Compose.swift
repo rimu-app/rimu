@@ -51,7 +51,10 @@ extension AppModel {
         let service: MailService = self.service
         do {
             let info: DraftInfo = try await Background.run { try service.replyDraft(messageId: id, replyAll: all) }
-            openCompose(ComposeDraft.answering(info, signature: signature(of: info.accountId, for: .reply)), focus: .body)
+            openCompose(
+                ComposeDraft.answering(
+                    info, signature: signature(of: info.accountId, for: .reply, originalApart: info.quoted != nil)),
+                focus: .body)
         } catch {
             notice = "Could not start the reply: \(ErrorText.describe(error))"
         }
@@ -62,15 +65,18 @@ extension AppModel {
     /// - Parameters:
     ///   - accountID: The account.
     ///   - kind: The kind of mail (a reply or a forward).
+    ///   - originalApart: Whether the draft carries its original apart from
+    ///     its text (`DraftInfo.quoted`); a reply that does has its
+    ///     signature placed as a forward's.
     ///   - adds: The message's own choice ("Add signature"); `nil` follows
     ///     the account's switch for that kind of mail.
     /// - Returns: The signature to write and where; none when the account
     ///   has no signature, the message is not signed, or the account is unknown.
-    func signature(of accountID: Int64, for kind: DraftKind, adds: Bool? = nil) -> DraftSignature {
+    func signature(of accountID: Int64, for kind: DraftKind, originalApart: Bool, adds: Bool? = nil) -> DraftSignature {
         guard let account = sidebar.accounts.first(where: { $0.id == accountID }) else {
             return .none
         }
-        return account.draftSignature(for: kind, adds: adds ?? account.signs(kind))
+        return account.draftSignature(for: kind.layout(originalApart: originalApart), adds: adds ?? account.signs(kind))
     }
 
     /// Whether an account signs a kind of mail by itself: what a message's
@@ -294,7 +300,7 @@ extension AppModel {
         let service: MailService = self.service
         do {
             let info: DraftInfo = try await Background.run { try service.forwardDraft(messageId: id) }
-            openCompose(ComposeDraft.answering(info, signature: signature(of: info.accountId, for: .forward)), focus: .to)
+            openCompose(ComposeDraft.answering(info, signature: signature(of: info.accountId, for: .forward, originalApart: info.quoted != nil)), focus: .to)
         } catch {
             showErrorToast(.forwardNotStarted) { [weak self] in await self?.forward(id) }
         }

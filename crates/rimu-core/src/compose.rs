@@ -339,13 +339,15 @@ impl Core {
         })
     }
 
-    /// The signature to put after a forward's quoted original.
+    /// The signature to put after a draft's quoted original.
     ///
-    /// Input: a draft with a quoted original (a forward). The account's
+    /// Input: a draft with a quoted original (a forward, or a reply, which
+    /// is the one that answers a message). The account's
     /// signature goes there when the account places its signature at the
     /// very end and the draft's `adds_signature` allows it: `Some(true)`
-    /// signs whatever the account's switch for forwards says, `Some(false)`
-    /// never signs, and `None` follows the account's switch for forwards.
+    /// signs whatever the account's switch for that kind of mail says,
+    /// `Some(false)` never signs, and `None` follows the account's switch
+    /// for forwards or for replies.
     /// Anywhere else the signature is part of the Markdown, where the editor
     /// puts it; a draft whose Markdown already carries the signature block
     /// (written before the choice changed) is not signed twice, and a blank
@@ -357,9 +359,11 @@ impl Core {
             SignaturePlacement::AfterText => false,
             SignaturePlacement::AtEnd => true,
         };
+        // A draft that carries its original is a reply when it answers a message, else a forward.
+        let kind = if draft.in_reply_to.is_some() { MailKind::Reply } else { MailKind::Forward };
         let wanted = match draft.adds_signature {
             Some(choice) => choice,
-            None => options.signs(MailKind::Forward),
+            None => options.signs(kind),
         };
         if !at_end || !wanted {
             return Ok(None);

@@ -40,6 +40,18 @@ Pure, I/O-free rendering for the Rimu core.
   images with unsafe schemes get an empty target. `text` is the source with
   `\n` line endings.
 - `markdown_preview(md) -> String` full document for the compose preview.
+  In both, `<br>` inside a table cell is a line break (a cell is one line of
+  the source); anywhere else it is raw HTML and shown as text.
+- `pasted_tables_markdown(html) -> Option<String>` reads HTML from the
+  pasteboard, which is not trusted, through an allow-list of its own (table
+  parts, blocks, line breaks, `colspan`, `rowspan`) and returns Markdown when
+  it holds a data table: two or more columns, no table inside a cell, no
+  cell above 500 characters. A data table becomes a pipe table padded to
+  line up (padding stops at 40 characters); header rows (`thead`, rows of
+  `th`, or a first row with a cell over several columns) are joined into
+  one, a body cell that spans is written once, `|` is escaped and a line
+  break in a cell is `<br>`. Text outside tables stays plain text. `None`
+  without a data table.
 
 ## Theming
 

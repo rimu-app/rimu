@@ -1,6 +1,15 @@
-//! The original a forward carries along: building it from a stored message,
-//! joining it to the user's text when the draft is sent, finding it again in
-//! a message taken back from the outbox, and rendering it for display.
+//! The original a forward or a reply carries along: building it from a
+//! stored message, joining it to the user's text when the draft is sent,
+//! finding it again in a message taken back from the outbox, and rendering
+//! it for display.
+//!
+//! Both kinds are one [`QuotedOriginal`]: a header block, the comment
+//! [`ORIGINAL_MARKER`], then the original as it is displayed. They differ in
+//! the header (a forward's "Forwarded message" block, a reply's one line
+//! saying who wrote the original and when) and in that a reply's original
+//! sits in a `<blockquote>` ([`REPLY_QUOTE_OPEN`]), so every mail client
+//! shows and folds it as quoted text. [`QuotedKind`] tells them apart, read
+//! from the header's first line.
 
 use rimu_mime::DisplayBody;
 use rimu_model::{Address, DocId, ParsedMessage, QuotedOriginal};
@@ -104,6 +113,29 @@ fn without_signature_after(quoted_html: &str, quoted_text: &str) -> (String, Str
 /// The first line of a forwarded original, in both parts.
 const FORWARD_LINE: &str = "---------- Forwarded message ----------";
 
+/// The opening tag of the quote a reply's original is sent in: the
+/// `type="cite"` that mail clients (and Rimu's own quote folding) know as a
+/// quoted message, with the quote bar as inline styles, since mail clients
+/// drop style blocks.
+const REPLY_QUOTE_OPEN: &str =
+    "<blockquote type=\"cite\" style=\"margin:0 0 0 0.8ex;border-left:1px solid #c8ccd1;padding-left:1ex\">";
+
+/// The closing tag of [`REPLY_QUOTE_OPEN`].
+const REPLY_QUOTE_CLOSE: &str = "</blockquote>";
+
+/// The header line of a reply's original when the original names neither a
+/// sender nor a date.
+const UNATTRIBUTED_LINE: &str = "Original message:";
+
+/// Which kind of message a quoted original belongs to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum QuotedKind {
+    /// The original of a forward, under a "Forwarded message" header block.
+    Forwarded,
+    /// The original of a reply, under a line saying who wrote it.
+    Replied,
+}
+
 /// A quoted original rendered for display.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct QuotedDocument {
@@ -112,20 +144,43 @@ pub struct QuotedDocument {
     pub document: String,
     /// How the document is shown when the app is dark.
     pub dark_mode: DarkModeBody,
-    /// Who sent the forwarded message: the first sender's display name, or
+    /// Whether the original is a forward's or a reply's; a fragment without
+    /// a header block counts as a forward's, as before replies had one.
+    pub kind: QuotedKind,
+    /// Who sent the original message: the first sender's display name, or
     /// address when it has no name. Empty when the fragment does not say.
     pub sender: String,
-    /// When the forwarded message was sent, Unix seconds, if the fragment says.
+    /// When the original message was sent, Unix seconds, if the fragment says.
     pub date: Option<i64>,
 }
 
-/// A forwarded original and the inline images it needs.
+/// The original of a forward or a reply and the inline images it needs.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct ForwardedOriginal {
-    /// Both parts, each starting with the "Forwarded message" header block.
+pub(crate) struct CarriedOriginal {
+    /// Both parts, each starting with the header block.
     pub quoted: QuotedOriginal,
     /// Content ids of the inline images the HTML refers to as `cid:`.
     pub content_ids: Vec<String>,
+}
+
+/// The body of an original as it is sent along.
+///
+/// Inputs: the body to show for the original (`None` when it has none) and
+/// the known-tracker list. An HTML body is sanitized for sending (trackers
+/// removed, `cid:` images kept); a plain-text body is escaped into a
+/// `white-space: pre-wrap` block. Returns the HTML and the content ids of
+/// the inline images it refers to.
+fn sendable_body(body: Option<DisplayBody>, trackers: &TrackerList) -> (String, Vec<String>) {
+    match body {
+        Some(DisplayBody::Html(html)) => {
+            let sendable = sanitize_for_sending(&html, trackers);
+            (sendable.html, sendable.content_ids)
+        }
+        Some(DisplayBody::Text(text)) => {
+            (format!("<div style=\"white-space:pre-wrap\">{}</div>", escape_html(text.trim())), Vec::new())
+        }
+        None => (String::new(), Vec::new()),
+    }
 }
 
 /// Build the quoted original of a forward.
@@ -139,25 +194,110 @@ pub(crate) fn forwarded_original(
     parsed: &ParsedMessage,
     body: Option<DisplayBody>,
     trackers: &TrackerList,
-) -> ForwardedOriginal {
+) -> CarriedOriginal {
     let lines = header_lines(&parsed.from, parsed.date, &parsed.subject, &parsed.to);
-    let (body_html, content_ids) = match body {
-        Some(DisplayBody::Html(html)) => {
-            let sendable = sanitize_for_sending(&html, trackers);
-            (sendable.html, sendable.content_ids)
-        }
-        Some(DisplayBody::Text(text)) => {
-            (format!("<div style=\"white-space:pre-wrap\">{}</div>", escape_html(text.trim())), Vec::new())
-        }
-        None => (String::new(), Vec::new()),
-    };
+    let (body_html, content_ids) = sendable_body(body, trackers);
     let header_html = lines.iter().map(|line| escape_html(line)).collect::<Vec<_>>().join("<br>");
-    ForwardedOriginal {
+    CarriedOriginal {
         quoted: QuotedOriginal {
             html: format!("<div>{header_html}</div><br>\n{ORIGINAL_MARKER}\n{body_html}"),
             text: format!("{}\n\n{}\n", lines.join("\n"), parsed.body_text.trim()),
         },
         content_ids,
+    }
+}
+
+/// Build the quoted original of a reply.
+///
+/// Inputs: the parsed original, the body to show for it (`None` when it has
+/// none) and the known-tracker list. The header is one line saying who
+/// wrote the original and when ([`attribution`]). In the HTML part the
+/// original follows as it is displayed (see [`forwarded_original`]) inside
+/// [`REPLY_QUOTE_OPEN`]; in the plain-text part its text follows with every
+/// line prefixed `> `, whole. Returns both parts and the content ids of the
+/// inline images to send along.
+pub(crate) fn replied_original(
+    parsed: &ParsedMessage,
+    body: Option<DisplayBody>,
+    trackers: &TrackerList,
+) -> CarriedOriginal {
+    let line = attribution(&parsed.from, parsed.date);
+    let (body_html, content_ids) = sendable_body(body, trackers);
+    let mut text = format!("{line}\n\n");
+    for quoted in parsed.body_text.trim().lines() {
+        let quoted = quoted.trim_end();
+        text.push_str(if quoted.is_empty() { ">" } else { "> " });
+        text.push_str(quoted);
+        text.push('\n');
+    }
+    CarriedOriginal {
+        quoted: QuotedOriginal {
+            html: format!(
+                "<div>{}</div><br>\n{ORIGINAL_MARKER}\n{REPLY_QUOTE_OPEN}\n{body_html}\n{REPLY_QUOTE_CLOSE}",
+                escape_html(&line)
+            ),
+            text,
+        },
+        content_ids,
+    }
+}
+
+/// The line that introduces the original in a reply.
+///
+/// Inputs: the original's senders and its date (Unix seconds). Returns
+/// `On 16 Nov 2026 10:00 UTC, Anna <a@x.io> wrote:`, without the part the
+/// original does not have, or [`UNATTRIBUTED_LINE`] when it has neither.
+/// [`reply_caption`] reads it back.
+fn attribution(from: &[Address], date: Option<i64>) -> String {
+    let author = from.first().map(Address::display).unwrap_or_default();
+    match (date, author.is_empty()) {
+        (Some(date), false) => format!("On {}, {author} wrote:", utc_date(date)),
+        (Some(date), true) => format!("On {}:", utc_date(date)),
+        (None, false) => format!("{author} wrote:"),
+        (None, true) => UNATTRIBUTED_LINE.to_string(),
+    }
+}
+
+/// Who and when, read from the line [`attribution`] writes.
+///
+/// Input: the line. Returns the sender's display name (the address when it
+/// has none; empty when the line names nobody) and the date, if the line
+/// has one.
+fn reply_caption(line: &str) -> (String, Option<i64>) {
+    if line == UNATTRIBUTED_LINE {
+        return (String::new(), None);
+    }
+    let line = line.strip_suffix(':').unwrap_or(line);
+    let dated = line.strip_prefix("On ").and_then(|rest| {
+        let end = rest.find(" UTC")? + " UTC".len();
+        Some((parse_utc_date(&rest[..end])?, &rest[end..]))
+    });
+    let (date, author) = match dated {
+        Some((date, rest)) => (Some(date), rest.strip_prefix(", ").unwrap_or(rest)),
+        None => (None, line),
+    };
+    let author = author.strip_suffix(" wrote").unwrap_or(author);
+    let sender = author.split_once(" <").map_or(author, |(name, _)| name);
+    (sender.trim().to_string(), date)
+}
+
+/// A reply's original without the quote it is sent in, for showing it in a
+/// card of its own.
+///
+/// Input: what follows the header block of a reply's quoted fragment, with
+/// or without a signature after it ([`SIGNATURE_MARKER`]). Returns it
+/// without [`REPLY_QUOTE_OPEN`] and its closing tag; a fragment that is not
+/// wrapped that way is returned as it is.
+fn without_reply_quote(original: &str) -> String {
+    let (quote, after) = match original.split_once(SIGNATURE_MARKER) {
+        Some((quote, signature)) => (quote, Some(signature)),
+        None => (original, None),
+    };
+    let inner = quote.trim().strip_prefix(REPLY_QUOTE_OPEN).and_then(|rest| rest.strip_suffix(REPLY_QUOTE_CLOSE));
+    match (inner, after) {
+        (Some(inner), Some(signature)) => format!("{inner}{SIGNATURE_MARKER}{signature}"),
+        (Some(inner), None) => inner.to_string(),
+        (None, _) => original.to_string(),
     }
 }
 
@@ -241,18 +381,39 @@ fn split_header(quoted_html: &str) -> (&str, &str) {
     }
 }
 
-/// Who and when, read from a "Forwarded message" header block.
+/// The lines of a header block.
 ///
-/// Input: the block as [`forwarded_original`] writes it (escaped lines
-/// joined by `<br>` in one `<div>`). Returns the first sender's display
-/// name (the address when it has none; empty when there is no `From` line)
-/// and the date, if the block has one.
-fn header_caption(header_html: &str) -> (String, Option<i64>) {
+/// Input: the block as [`forwarded_original`] and [`replied_original`]
+/// write it (escaped lines joined by `<br>` in one `<div>`). Returns the
+/// lines as plain text; none for an empty block.
+fn header_block_lines(header_html: &str) -> Vec<String> {
     let inner = header_html.trim().trim_start_matches("<div>");
     let inner = inner.split("</div>").next().unwrap_or_default();
+    if inner.is_empty() {
+        return Vec::new();
+    }
+    inner.split("<br>").map(unescape_html).collect()
+}
+
+/// Which kind of original a header block introduces, who wrote it and when.
+///
+/// Input: the block. A block that starts with the "Forwarded message" line,
+/// and an empty one, is a forward's: the first sender's display name (the
+/// address when it has none; empty when there is no `From` line) and the
+/// date, if the block has one. Any other block is a reply's, read by
+/// [`reply_caption`]. Returns the kind, the sender and the date.
+fn header_caption(header_html: &str) -> (QuotedKind, String, Option<i64>) {
+    let lines = header_block_lines(header_html);
+    match lines.first() {
+        Some(first) if first != FORWARD_LINE => {
+            let (sender, date) = reply_caption(first);
+            return (QuotedKind::Replied, sender, date);
+        }
+        Some(_) | None => {}
+    }
     let mut sender = String::new();
     let mut date = None;
-    for line in inner.split("<br>").map(unescape_html) {
+    for line in lines {
         if let Some(from) = line.strip_prefix("From: ") {
             let first = from.split_once(" <").map_or(from, |(name, _)| name);
             sender = first.split(", ").next().unwrap_or_default().trim().to_string();
@@ -260,7 +421,7 @@ fn header_caption(header_html: &str) -> (String, Option<i64>) {
             date = parse_utc_date(written);
         }
     }
-    (sender, date)
+    (QuotedKind::Forwarded, sender, date)
 }
 
 /// Undo [`escape_html`].
@@ -308,7 +469,9 @@ pub(crate) fn split_html(html: &str) -> (&str, Option<&str>) {
 /// whole text is the Markdown. With it, the text is cut before the quoted
 /// text's first line: of every place that line follows a blank line, the one
 /// whose text before it renders to exactly the HTML before the marker, else
-/// the first; when the line is not found, the whole text stays the Markdown
+/// the first (that line is the first of the fragment's header block: the
+/// "Forwarded message" line, or a reply's line saying who wrote the
+/// original); when the line is not found, the whole text stays the Markdown
 /// and the quoted text is empty. A signature the account put after the
 /// original is left out: it is added again when the message is sent again.
 /// Returns the Markdown and the quoted original, if any.
@@ -316,7 +479,9 @@ pub(crate) fn split_sent(html: Option<&str>, text: &str) -> (String, Option<Quot
     let Some((note_html, Some(quoted_html))) = html.map(split_html) else {
         return (text.to_string(), None);
     };
-    let boundary = format!("{TEXT_SEPARATOR}{FORWARD_LINE}");
+    let first_line =
+        header_block_lines(split_header(quoted_html).0).into_iter().next().unwrap_or_else(|| FORWARD_LINE.to_string());
+    let boundary = format!("{TEXT_SEPARATOR}{first_line}");
     let cuts: Vec<usize> = text.match_indices(&boundary).map(|(at, _)| at).collect();
     let exact = cuts.iter().find(|&&at| markdown_to_email(&text[..at]).html.trim() == note_html.trim());
     let (markdown, quoted_text) = match exact.or(cuts.first()) {
@@ -330,20 +495,22 @@ pub(crate) fn split_sent(html: Option<&str>, text: &str) -> (String, Option<Quot
 impl Core {
     /// Render a draft's quoted original for display.
     ///
-    /// Inputs: the quoted HTML fragment and the message the draft forwards,
-    /// if known. The original goes through the same sanitizer as received
-    /// mail, so `cid:` images become `rimu-cid:` ones (served by the app
-    /// from the draft's inline images); its "Forwarded message" header block
-    /// is left out of the document and reported as sender and date instead,
-    /// for the app to draw. Remote content is blocked unless the
-    /// forwarded message's sender is always allowed (see
-    /// [`Core::set_remote_sender`]) and the forwarded message passes the
+    /// Inputs: the quoted HTML fragment and the message the draft forwards
+    /// or answers, if known. The original goes through the same sanitizer
+    /// as received mail, so `cid:` images become `rimu-cid:` ones (served by
+    /// the app from the draft's inline images); its header block (a
+    /// forward's "Forwarded message" lines, a reply's line saying who wrote
+    /// the original) is left out of the document and reported as kind,
+    /// sender and date instead, for the app to draw, and a reply's original
+    /// is shown without the quote it is sent in. Remote content is blocked
+    /// unless the original message's sender is always allowed (see
+    /// [`Core::set_remote_sender`]) and the original message passes the
     /// same check as when it is read (verified by the account's provider,
-    /// not in Junk; see [`crate::SenderTrust`]); a forwarded message that is
+    /// not in Junk; see [`crate::SenderTrust`]); an original message that is
     /// gone counts as unknown. Returns the document and how to show it in
     /// dark appearance.
-    pub fn render_quoted(&self, html: &str, forward_of: Option<DocId>) -> Result<QuotedDocument> {
-        let always = match forward_of {
+    pub fn render_quoted(&self, html: &str, original: Option<DocId>) -> Result<QuotedDocument> {
+        let always = match original {
             Some(doc_id) => match self.readable_message(doc_id) {
                 Ok(raw) => self.sender_rule(doc_id, &raw)?.always,
                 Err(_) => false,
@@ -366,9 +533,14 @@ impl Core {
 /// appearance, and the header's sender and date.
 pub(crate) fn quoted_document(html: &str, policy: &ContentPolicy<'_>) -> QuotedDocument {
     let (header, original) = split_header(html);
-    let (sender, date) = header_caption(header);
-    let rendered = render_html(original, policy);
+    let (kind, sender, date) = header_caption(header);
+    let rendered = match kind {
+        QuotedKind::Forwarded => render_html(original, policy),
+        // The card shows a reply's original as it was, without the quote bar it is sent with.
+        QuotedKind::Replied => render_html(&without_reply_quote(original), policy),
+    };
     QuotedDocument {
+        kind,
         sender,
         date,
         document: rendered.document,
@@ -425,12 +597,58 @@ mod tests {
 
         // A sender without a name is shown by address; a fragment without a header has neither.
         assert_eq!(
-            header_caption("<div>x<br>From: a@x.io, Bob &lt;b@x.io&gt;</div><br>"),
-            ("a@x.io".to_string(), None)
+            header_caption(&format!("<div>{FORWARD_LINE}<br>From: a@x.io, Bob &lt;b@x.io&gt;</div><br>")),
+            (QuotedKind::Forwarded, "a@x.io".to_string(), None)
         );
         let bare = quoted_document("<p>Body</p>", &policy);
-        assert_eq!((bare.sender.as_str(), bare.date), ("", None));
+        assert_eq!((bare.kind, bare.sender.as_str(), bare.date), (QuotedKind::Forwarded, "", None));
         assert!(bare.document.contains("<p>Body</p>"));
+    }
+
+    #[test]
+    fn the_line_above_a_replys_original_reads_back() {
+        let anna = [Address { name: Some("Lee, Anna".into()), email: Some("a@x.io".into()) }];
+        let bare = [Address { name: None, email: Some("a@x.io".into()) }];
+        for (from, date, line, sender) in [
+            (&anna[..], Some(1_794_823_200), "On 16 Nov 2026 10:00 UTC, Lee, Anna <a@x.io> wrote:", "Lee, Anna"),
+            (&anna[..], None, "Lee, Anna <a@x.io> wrote:", "Lee, Anna"),
+            (&bare[..], Some(0), "On 1 Jan 1970 00:00 UTC, a@x.io wrote:", "a@x.io"),
+            (&[][..], Some(0), "On 1 Jan 1970 00:00 UTC:", ""),
+            (&[][..], None, "Original message:", ""),
+        ] {
+            assert_eq!(attribution(from, date), line);
+            assert_eq!(reply_caption(line), (sender.to_string(), date), "{line}");
+            assert_eq!(
+                header_caption(&format!("<div>{}</div><br>", escape_html(line))),
+                (QuotedKind::Replied, sender.to_string(), date)
+            );
+        }
+        // A name that only looks like the dated form is a name.
+        assert_eq!(reply_caption("On Call <o@x.io> wrote:"), ("On Call".to_string(), None));
+    }
+
+    #[test]
+    fn a_replys_original_is_shown_without_its_quote_and_keeps_a_signature_after_it() {
+        let original = replied_original(
+            &parsed("Pizza?"),
+            Some(DisplayBody::Html("<p>Pizza?</p>".into())),
+            &TrackerList::bundled(),
+        );
+        assert_eq!(
+            original.quoted.html,
+            format!(
+                "<div>On 1 Jan 1970 00:00 UTC, Anna &lt;b&gt; &lt;a@x.io&gt; wrote:</div><br>\n{ORIGINAL_MARKER}\n\
+                 {REPLY_QUOTE_OPEN}\n<p>Pizza?</p>\n{REPLY_QUOTE_CLOSE}"
+            )
+        );
+        assert_eq!(original.quoted.text, "On 1 Jan 1970 00:00 UTC, Anna <b> <a@x.io> wrote:\n\n> Pizza?\n");
+        let (_, body) = split_header(&original.quoted.html);
+        assert_eq!(without_reply_quote(body).trim(), "<p>Pizza?</p>");
+        let signed = with_signature_after(&original.quoted, "-- \nMe");
+        let (_, body) = split_header(&signed.html);
+        let shown = without_reply_quote(body);
+        assert!(!shown.contains("blockquote") && shown.contains(SIGNATURE_MARKER) && shown.contains("Me"), "{shown}");
+        assert_eq!(without_reply_quote("<p>as it is</p>"), "<p>as it is</p>");
     }
 
     #[test]

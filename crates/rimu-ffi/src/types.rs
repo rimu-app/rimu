@@ -755,21 +755,45 @@ impl From<QuotedOriginal> for rimu_model::QuotedOriginal {
     }
 }
 
+/// Which kind of message a quoted original belongs to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum QuotedKind {
+    /// The original of a forward.
+    Forwarded,
+    /// The original of a reply.
+    Replied,
+}
+
+impl From<rimu_core::QuotedKind> for QuotedKind {
+    /// Convert the core's kind.
+    fn from(kind: rimu_core::QuotedKind) -> Self {
+        match kind {
+            rimu_core::QuotedKind::Forwarded => Self::Forwarded,
+            rimu_core::QuotedKind::Replied => Self::Replied,
+        }
+    }
+}
+
 /// A draft's quoted original rendered for display.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct QuotedDocument {
     /// A complete, sanitized HTML document; inline images use the
-    /// `rimu-cid:` scheme.
+    /// `rimu-cid:` scheme. A reply's original is shown without the quote it
+    /// is sent in.
     pub document: String,
     /// True when, in dark appearance, the document must be drawn with the
     /// light colour scheme on a light "paper" card (see
     /// [`RenderedBody::needs_light_paper`]).
     pub needs_light_paper: bool,
-    /// Who sent the forwarded message (display name, or address without
-    /// one); empty when unknown. The document leaves the "Forwarded
-    /// message" header block out, so the app draws this itself.
+    /// Whether this is the original of a forward or of a reply; the app
+    /// words its caption by it.
+    pub kind: QuotedKind,
+    /// Who sent the original message (display name, or address without
+    /// one); empty when unknown. The document leaves the header block (a
+    /// forward's "Forwarded message" lines, a reply's line saying who wrote
+    /// the original) out, so the app draws this itself.
     pub sender: String,
-    /// When the forwarded message was sent, Unix seconds, if known.
+    /// When the original message was sent, Unix seconds, if known.
     pub date: Option<i64>,
 }
 
@@ -777,6 +801,7 @@ impl From<rimu_core::QuotedDocument> for QuotedDocument {
     /// Convert the core's rendering.
     fn from(quoted: rimu_core::QuotedDocument) -> Self {
         Self {
+            kind: quoted.kind.into(),
             sender: quoted.sender,
             date: quoted.date,
             document: quoted.document,
@@ -911,8 +936,9 @@ impl From<OutboxItem> for OutboxEntry {
 /// A waiting outgoing message as the recipient will get it.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct OutgoingMessage {
-    /// The body as a complete, sanitized HTML document. For a forward this
-    /// is the user's own text only; the original is in `quoted_document`.
+    /// The body as a complete, sanitized HTML document. For a forward or a
+    /// reply this is the user's own text only; the original is in
+    /// `quoted_document`.
     pub document: String,
     /// `To` recipients, with names.
     pub to: Vec<Person>,
@@ -922,20 +948,24 @@ pub struct OutgoingMessage {
     pub bcc: Vec<String>,
     /// Regular attachments (inline images are part of the body).
     pub attachments: Vec<AttachmentInfo>,
-    /// The quoted original of a forward as a complete, sanitized HTML
-    /// document, shown under the body, without its "Forwarded message"
-    /// header block; `None` for other mail.
+    /// The quoted original of a forward or a reply as a complete, sanitized
+    /// HTML document, shown under the body, without its header block;
+    /// `None` for other mail.
     #[uniffi(default = None)]
     pub quoted_document: Option<String>,
+    /// Whether `quoted_document` is the original of a forward or of a
+    /// reply; `None` when there is no quoted original.
+    #[uniffi(default = None)]
+    pub quoted_kind: Option<QuotedKind>,
     /// True when, in dark appearance, `quoted_document` must be drawn with
     /// the light colour scheme on a light "paper" card.
     #[uniffi(default = false)]
     pub quoted_needs_light_paper: bool,
-    /// Who sent the forwarded message (display name, or address without
+    /// Who sent the original message (display name, or address without
     /// one); empty when unknown or when there is no quoted original.
     #[uniffi(default = "")]
     pub quoted_sender: String,
-    /// When the forwarded message was sent, Unix seconds, if known.
+    /// When the original message was sent, Unix seconds, if known.
     #[uniffi(default = None)]
     pub quoted_date: Option<i64>,
 }

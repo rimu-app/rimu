@@ -120,7 +120,9 @@ public final class QuickReplyModel {
             return ""
         }
         return QuickReplyText.tail(
-            original: original, signature: compose.account?.draftSignature(for: mode.kind, adds: adds) ?? .none)
+            original: original,
+            signature: compose.account?.draftSignature(
+                for: mode.kind.layout(originalApart: compose.draft.quoted != nil), adds: adds) ?? .none)
     }
 
     /// Whether the box answers a message other than the newest (the context row shows).
@@ -348,7 +350,10 @@ public final class QuickReplyModel {
             with: Self.answering(
                 fresh, from: start, attachments: fresh.attachments,
                 markdown: QuickReplyText.tail(
-                    original: original, signature: startAccount?.draftSignature(for: mode.kind) ?? .none),
+                    original: original,
+                    signature: startAccount?.draftSignature(
+                        for: mode.kind.layout(originalApart: fresh.quoted != nil),
+                        adds: startAccount?.signs(mode.kind) ?? false) ?? .none),
                 addsSignature: startAccount?.signs(mode.kind) ?? false))
         compose.draft = Self.answering(
             fresh, from: compose.draft, attachments: fresh.attachments + own,

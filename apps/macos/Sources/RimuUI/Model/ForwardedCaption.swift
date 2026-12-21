@@ -1,24 +1,44 @@
 import Foundation
+import RimuCore
 
 /// The caption at the top of a "Forwarded original" card (Figma 277:37646,
 /// 173:22852): "Forwarded message · <sender> · <date>", for example
-/// "Forwarded message · Northside Roasters · Nov 30, 07:30". A part that is
-/// not known is left out together with its separator.
+/// "Forwarded message · Northside Roasters · Nov 30, 07:30". The card of a
+/// reply's original (Figma "Compose, reply with original") leads with
+/// "Original message". A part that is not known is left out together with
+/// its separator.
 public enum ForwardedCaption {
-    /// The caption's first part.
+    /// The first part of a forward's caption.
     public static let lead: String = "Forwarded message"
+    /// The first part of a reply's caption.
+    public static let replyLead: String = "Original message"
     /// The "Remove" link's title in the compose window's card.
     public static let removeTitle: String = "Remove"
 
-    /// The caption for a forwarded message.
+    /// The first part of the caption for a kind of original.
+    ///
+    /// - Parameter kind: Whether the original is a forward's or a reply's.
+    /// - Returns: "Forwarded message" or "Original message".
+    public static func lead(of kind: QuotedKind) -> String {
+        switch kind {
+        case .forwarded:
+            return lead
+        case .replied:
+            return replyLead
+        }
+    }
+
+    /// The caption for a quoted original.
     ///
     /// - Parameters:
+    ///   - kind: Whether the original is a forward's or a reply's.
     ///   - sender: The sender's display name or address; empty when unknown.
     ///   - date: The message's date as Unix seconds; `nil` when unknown.
     /// - Returns: The caption.
-    public static func text(sender: String, date: Int64?) -> String {
+    public static func text(kind: QuotedKind, sender: String, date: Int64?) -> String {
         let name: String = sender.trimmingCharacters(in: .whitespacesAndNewlines)
-        return [lead, name, MessageFormatting.dayAndTime(date)].filter { !$0.isEmpty }.joined(separator: " · ")
+        return [lead(of: kind), name, MessageFormatting.dayAndTime(date)].filter { !$0.isEmpty }
+            .joined(separator: " · ")
     }
 }
 

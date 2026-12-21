@@ -40,23 +40,24 @@ extension ComposeModel {
     /// What the editor writes into this draft for the signature, as the
     /// checkbox stands.
     var writtenSignature: DraftSignature {
-        account?.draftSignature(for: draft.kind, adds: addsSignature) ?? .none
+        account?.draftSignature(for: draft.textKind, adds: addsSignature) ?? .none
     }
 
     /// Tick or untick "Add signature" in a compose window. Where the
-    /// signature is part of the text (new mail, replies, forwards signed
-    /// after the text) its block is written into the text or taken out of
-    /// it, in place; a signature edited by hand is left alone. A forward
-    /// signed at the very end keeps it out of the text: the core adds it
-    /// after the original when the message is sent, and the window shows it
-    /// there (`signatureAfterOriginal`).
+    /// signature is part of the text (new mail, replies that quote in their
+    /// text, replies and forwards signed after the text) its block is
+    /// written into the text or taken out of it, in place; a signature
+    /// edited by hand is left alone. A forward, or a reply that carries its
+    /// original apart from the text, signed at the very end keeps it out of
+    /// the text: the core adds it after the original when the message is
+    /// sent, and the window shows it there (`signatureAfterOriginal`).
     ///
     /// - Parameter adds: Whether the message gets the signature.
     public func setAddsSignature(_ adds: Bool) {
         guard adds != addsSignature, let account else {
             return
         }
-        let kind: DraftKind = draft.kind
+        let kind: DraftKind = draft.textKind
         var updated: ComposeDraft = draft
         if adds {
             updated.markdown = ComposeDraft.addingSignature(
@@ -69,7 +70,7 @@ extension ComposeModel {
         draft = updated
     }
 
-    /// The signature the core will add after the forwarded original when
+    /// The signature the core will add after the quoted original when
     /// the message is sent, for the compose window to show there: the draft
     /// carries a quoted original, "Add signature" is ticked, the account
     /// places its signature at the very end, and the text does not already

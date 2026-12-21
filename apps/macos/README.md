@@ -2554,8 +2554,10 @@ reply to a message you sent goes to the people it was sent to, not back to
 you (its `Reply-To` when that names someone else); a note you sent only to
 yourself is still answered to you. In a
 compose window (`⌘O` from it) a reply is the core's reply draft (recipients,
-`Re:` subject, the quoted original) with the cursor above the quote and the
-signature above the quote, or under the quote when placed at the end. A forward is the core's forward draft
+`Re:` subject, two empty typing lines as its Markdown, the original kept
+whole apart from the text, see the forward below) with the cursor in the
+text and the signature after the text, or after the original when placed at
+the end. A forward is the core's forward draft
 (`forwardDraft`: no recipients, `Fwd:` subject, two empty typing lines as
 its Markdown, the original's attachments in the attachment row) with the
 cursor in To. The forwarded original is not part of the Markdown: the draft
@@ -2613,7 +2615,16 @@ caption and link in the light colours); the usual card
 is bg/surface with a 1 pt border/subtle stroke. The editor keeps at least
 half of the space; a taller original scrolls inside the card. "Remove"
 (`ComposeModel.removeQuotedOriginal()`) drops the original together with the
-images only it showed. Replies quote in the Markdown as before. If it cannot start, a toast says "Couldn't start
+images only it showed. A reply keeps its original the same way (the core's
+`replyDraft` gives two empty typing lines and the original in
+`ComposeDraft.quoted`, sent as a quote under the user's text, so a table in
+the answered message stays a table): the same card, captioned "Original
+message · <sender> · <date>" (Figma "Compose, reply with original";
+`ForwardedCaption.text(kind:sender:date:)` by the core's `QuotedKind`), with
+"Remove" to answer without it, and the signature placed as in a forward
+(`DraftKind.layout(originalApart:)`, `ComposeDraft.textKind`). The quick
+reply box carries the original without showing it. A reply saved by an
+earlier version quotes in its Markdown and opens as it was. If it cannot start, a toast says "Couldn't start
 forwarding" with Retry; likewise "Couldn't save the rule" when "Always for
 this sender" or "Stop" fails (the note keeps its state). These toasts stay
 until Retry works or another toast replaces them. Address fields take comma-separated addresses (`anna@x.org` or
@@ -2797,6 +2808,23 @@ same scan as `MarkdownMarkers`; the fonts are attributes of the text storage
 (never of the stored string), applied to the edited paragraphs only, or to
 the whole text when a fenced block is opened or closed. Pasting stays plain
 and typing always starts in the body font.
+
+A pasted table stays a table. When the pasteboard offers HTML with a data
+table in it (copied from a mail, a web page or a spreadsheet), Paste in the
+compose window, Zen and the quick reply inserts Markdown instead of the
+plain text: the table as a pipe table with its columns padded to line up,
+the text copied with it as plain text
+(`MarkdownTextView.pasteTables(from:)`; the core's
+`pastedTablesMarkdown(html:)` does the reading, see `rimu-render`). It goes
+on a paragraph of its own (`PastedBlock`) and is one step to undo. Pipe
+tables have one header row and no merged cells, so a header of several rows
+is joined into one ("Nov-26 Personnel", "Nov-26 %") and a merged body cell
+is written once; colours and other formatting are not kept. A line break
+inside a cell is written `<br>`, which the preview and the sent mail show as
+a line break inside tables only. HTML without a data table (a layout table
+has one column, a table inside a cell, or very long cells), HTML above two
+million characters, and the editors of signatures and templates paste plain
+text as before.
 `RIMU_SNAPSHOT_COMPOSE_FORMATTING=1` opens a compose window with the
 frame's sample text in a snapshot run (use a copy of the data); `preview`
 instead of `1` also turns the preview on.

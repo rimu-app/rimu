@@ -224,10 +224,10 @@ final class ForwardQuotedTests: XCTestCase {
         XCTAssertTrue(shown.contains(", "), "day, then time")
         XCTAssertEqual(MessageFormatting.dayAndTime(nil), "")
         XCTAssertEqual(
-            ForwardedCaption.text(sender: "Northside Roasters", date: date), "Forwarded message · Northside Roasters · \(shown)")
-        XCTAssertEqual(ForwardedCaption.text(sender: "Northside Roasters", date: nil), "Forwarded message · Northside Roasters")
-        XCTAssertEqual(ForwardedCaption.text(sender: "", date: date), "Forwarded message · \(shown)")
-        XCTAssertEqual(ForwardedCaption.text(sender: "  ", date: nil), "Forwarded message")
+            ForwardedCaption.text(kind: .forwarded, sender: "Northside Roasters", date: date), "Forwarded message · Northside Roasters · \(shown)")
+        XCTAssertEqual(ForwardedCaption.text(kind: .forwarded, sender: "Northside Roasters", date: nil), "Forwarded message · Northside Roasters")
+        XCTAssertEqual(ForwardedCaption.text(kind: .forwarded, sender: "", date: date), "Forwarded message · \(shown)")
+        XCTAssertEqual(ForwardedCaption.text(kind: .forwarded, sender: "  ", date: nil), "Forwarded message")
         XCTAssertEqual(ForwardedCaption.removeTitle, "Remove")
     }
 
@@ -279,7 +279,7 @@ final class ForwardQuotedTests: XCTestCase {
         XCTAssertEqual(rendering.html, html)
         XCTAssertTrue(rendering.rendered.document.contains(#"src="rimu-cid:logo%40shop.example""#))
         XCTAssertTrue(rendering.caption.hasPrefix("Forwarded message · "), rendering.caption)
-        XCTAssertEqual(rendering.caption, ForwardedCaption.text(sender: rendering.rendered.sender, date: rendering.rendered.date))
+        XCTAssertEqual(rendering.caption, ForwardedCaption.text(kind: .forwarded, sender: rendering.rendered.sender, date: rendering.rendered.date))
         XCTAssertFalse(rendering.rendered.sender.isEmpty)
         XCTAssertEqual(service.renderedQuoted.map(\.forwardOf), [1])
         XCTAssertNotNil(compose.inlineImage(cid: "logo@shop.example"), "the card's image comes from the draft")

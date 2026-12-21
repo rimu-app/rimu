@@ -10,7 +10,7 @@ import RimuCore
 /// plain value types.
 public protocol MailService: AnyObject, Sendable, RulesService, SavedSearchService, TranslationService,
     AttachmentMentionService, MessageSourceService, TemplatesService, ListFilterService, EncryptionService,
-    OutgoingSigningService
+    OutgoingSigningService, PastedHTMLService
 {
     /// All accounts, in creation order.
     ///
@@ -337,12 +337,13 @@ public protocol MailService: AnyObject, Sendable, RulesService, SavedSearchServi
     /// - Throws: `RimuError.NotFound` when the message is gone.
     func messageDetails(messageId: UInt64) throws -> MessageDetailsInfo
 
-    /// Prepare a reply draft: recipients, `Re:` subject and the quoted original.
+    /// Prepare a reply draft: recipients, `Re:` subject and the original,
+    /// kept whole apart from the text (`DraftInfo.quoted`) and sent as a quote.
     ///
     /// - Parameters:
     ///   - messageId: The message replied to.
     ///   - replyAll: Whether to include the other recipients.
-    /// - Returns: The draft, its body starting with two blank lines above the quote.
+    /// - Returns: The draft, its body two blank lines to type in.
     /// - Throws: `RimuError.NotFound` when the message is gone.
     func replyDraft(messageId: UInt64, replyAll: Bool) throws -> DraftInfo
 
@@ -746,10 +747,12 @@ public protocol MailService: AnyObject, Sendable, RulesService, SavedSearchServi
     ///
     /// - Parameters:
     ///   - html: The quoted HTML fragment (`QuotedOriginal.html`).
-    ///   - forwardOf: The forwarded message; remote content stays blocked
+    ///   - forwardOf: The message the original belongs to (the one
+    ///     forwarded, or the one answered); remote content stays blocked
     ///     unless its sender is in the "always load" list.
     /// - Returns: A complete safe HTML document (inline images as
-    ///   `rimu-cid:` sources) and whether it needs the light paper card.
+    ///   `rimu-cid:` sources), whether it needs the light paper card, and
+    ///   whether it is the original of a forward or of a reply.
     /// - Throws: `RimuError` on failure.
     func renderQuoted(html: String, forwardOf: UInt64?) throws -> QuotedDocument
 

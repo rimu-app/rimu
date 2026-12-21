@@ -14,6 +14,7 @@ mod logos;
 mod message_source;
 mod oauth_sources;
 mod outgoing_signing;
+mod pasted_html;
 mod recipient_name;
 mod rules;
 mod saved_searches;
@@ -70,7 +71,7 @@ pub use translation::{
 pub use types::{
     AccountInfo, AttachmentFile, AttachmentInfo, AuthMethod, CoreEvent, DeliverySummary, DraftEntry, DraftFile,
     DraftInfo, EmbedProgress, InlineImage, ListFilter, MailboxInfo, MailboxKind, MessageCounts, MessageDetailsInfo,
-    MessageLayout, MessageRow, OutboxEntry, OutboxStatus, OutgoingMessage, Person, QuotedDocument, RenderedBody,
+    MessageLayout, MessageRow, OutboxEntry, OutboxStatus, OutgoingMessage, Person, QuotedDocument, QuotedKind, RenderedBody,
     SearchCorrection, SearchResults, SearchSort, SenderAddressInfo, SenderTrust, ServerInfo, SignatureChoices,
     SignaturePosition, SmartMailbox, SmartMailboxInfo, SnippetPart, StorageStats, SyncSummary,
 };
@@ -1131,7 +1132,11 @@ impl Rimu {
         Ok(suggestions.into_iter().map(|s| Person { name: s.name, email: s.email }).collect())
     }
 
-    /// Prepare a reply: recipients, `Re:` subject and the quoted original.
+    /// Prepare a reply: recipients, a `Re:` subject, two empty lines of
+    /// Markdown to type in, and the original as the draft's quoted part
+    /// ([`DraftInfo::quoted`]): a line saying who wrote it and when, then
+    /// the message as it is shown, HTML kept as HTML, which is sent as a
+    /// quote. The inline images its HTML shows are attached again.
     ///
     /// Inputs: the message and whether to reply to everyone. Returns a draft
     /// to edit and pass to [`Rimu::send`].
@@ -1151,13 +1156,16 @@ impl Rimu {
     /// Render a draft's quoted original as a safe HTML document, to show it
     /// while the draft is written.
     ///
-    /// Inputs: the quoted HTML ([`QuotedOriginal::html`]) and the message
-    /// the draft forwards, if known. Inline images get the `rimu-cid:`
-    /// scheme; the app serves them from the draft's inline attachments.
-    /// Remote content is blocked unless that message's sender is always
-    /// allowed; trackers never load. The "Forwarded message" header block is
-    /// left out of the document. Returns the document, whether it needs the
-    /// light paper card in dark appearance, and the header's sender and date.
+    /// Inputs: the quoted HTML ([`QuotedOriginal::html`]) and, as
+    /// `forward_of`, the message the draft forwards or answers, if known.
+    /// Inline images get the `rimu-cid:` scheme; the app serves them from
+    /// the draft's inline attachments. Remote content is blocked unless
+    /// that message's sender is always allowed; trackers never load. The
+    /// header block (a forward's "Forwarded message" lines, a reply's line
+    /// saying who wrote the original) is left out of the document, and a
+    /// reply's original is shown without its quote. Returns the document,
+    /// whether it needs the light paper card in dark appearance, and the
+    /// header's kind, sender and date.
     pub fn render_quoted(&self, html: String, forward_of: Option<u64>) -> Result<QuotedDocument> {
         Ok(self.core.render_quoted(&html, forward_of)?.into())
     }
@@ -1482,6 +1490,7 @@ impl Rimu {
                 rimu_core::DarkModeBody::FollowsApp => false,
                 rimu_core::DarkModeBody::LightPaper => true,
             }),
+            quoted_kind: view.quoted.as_ref().map(|quoted| quoted.kind.into()),
             quoted_sender: view.quoted.as_ref().map(|quoted| quoted.sender.clone()).unwrap_or_default(),
             quoted_date: view.quoted.as_ref().and_then(|quoted| quoted.date),
             quoted_document: view.quoted.map(|quoted| quoted.document),

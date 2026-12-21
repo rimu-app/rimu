@@ -4,7 +4,8 @@ import RimuCore
 /// What the Outbox reading pane draws for a waiting message's body (Figma
 /// "Outbox, forward with HTML original — Dark"): the user's own text
 /// straight on the pane, and under it the forwarded HTML original with its
-/// caption ("Forwarded message · <sender> · <date>"). When the active colour
+/// caption ("Forwarded message · <sender> · <date>"; a reply's original is
+/// captioned "Original message · <sender> · <date>"). When the active colour
 /// set is a dark one and the core marks the original light-only, the
 /// original is darkened, or with darkening off caption and original sit on
 /// the paper card (`BodyPaper`). A message without a
@@ -13,7 +14,7 @@ public struct OutgoingBody: Equatable, Sendable {
     /// The user's own text as a document; `nil` when the message has a
     /// quoted original and the text is empty (nothing is drawn for it).
     public let note: String?
-    /// The forwarded original as a document; `nil` when the message has none.
+    /// The forwarded or answered original as a document; `nil` when the message has none.
     public let quoted: String?
     /// How the original is shown (`BodyPaper.treatment`).
     public let quotedTreatment: BodyTreatment
@@ -26,7 +27,8 @@ public struct OutgoingBody: Equatable, Sendable {
             return false
         }
     }
-    /// The caption above the original: "Forwarded message · <sender> · <date>".
+    /// The caption above the original: "Forwarded message · <sender> · <date>",
+    /// or "Original message · <sender> · <date>" in a reply.
     public let caption: String
 
     /// Decide what to draw for a waiting message.
@@ -48,7 +50,9 @@ public struct OutgoingBody: Equatable, Sendable {
         self.quoted = quoted
         quotedTreatment = BodyPaper.treatment(
             activeSet: activeSet, needsLightPaper: message.quotedNeedsLightPaper, darkening: darkening)
-        caption = ForwardedCaption.text(sender: message.quotedSender, date: message.quotedDate)
+        // A message stored before the kind was reported is a forward: only forwards carried an original.
+        caption = ForwardedCaption.text(
+            kind: message.quotedKind ?? .forwarded, sender: message.quotedSender, date: message.quotedDate)
     }
 
     /// Whether an HTML document shows nothing: outside its head, styles and

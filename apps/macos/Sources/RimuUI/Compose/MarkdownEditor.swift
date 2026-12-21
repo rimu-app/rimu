@@ -62,6 +62,9 @@ struct MarkdownEditor: NSViewRepresentable {
     var imageChipRevision: Int = 0
     /// Turns a pasted image into the Markdown to insert, or `nil` to refuse it.
     var onPasteImage: (@MainActor (IncomingFile) -> String?)?
+    /// Turns pasted HTML that holds a table into the Markdown to insert, or
+    /// `nil` when it has none; without it every paste of text is plain.
+    var onPasteHTML: (@MainActor (String) -> String?)?
     /// Told when Undo takes the insertion of inline images back (`present`
     /// is `false`: the images leave the draft with their references) and
     /// when Redo repeats it (`true`), with the images' content ids.
@@ -126,6 +129,7 @@ struct MarkdownEditor: NSViewRepresentable {
         textView.string = text
         textView.delegate = context.coordinator
         textView.onPasteImage = onPasteImage
+        textView.onPasteHTML = onPasteHTML
         textView.inlineImage = inlineImage
         textView.onToggleImageReduction = onToggleImageReduction
         textView.onInlineImagesUndo = onInlineImagesUndo
@@ -163,6 +167,7 @@ struct MarkdownEditor: NSViewRepresentable {
             return
         }
         textView.onPasteImage = onPasteImage
+        textView.onPasteHTML = onPasteHTML
         textView.inlineImage = inlineImage
         textView.onToggleImageReduction = onToggleImageReduction
         textView.onInlineImagesUndo = onInlineImagesUndo
@@ -322,6 +327,12 @@ struct MarkdownEditor: NSViewRepresentable {
     final class MarkdownTextView: NSTextView {
         /// Turns a pasted image into Markdown to insert, or refuses it.
         var onPasteImage: (@MainActor (IncomingFile) -> String?)?
+        /// Turns pasted HTML that holds a table into Markdown to insert, or
+        /// `nil` when it has none.
+        var onPasteHTML: (@MainActor (String) -> String?)?
+        /// The most UTF-16 units of pasted HTML that are read for tables;
+        /// anything larger is pasted as plain text at once.
+        static let pastedHTMLLimit: Int = 2_000_000
         /// Told when Undo takes inserted inline images back (`false`) and
         /// when Redo inserts them again (`true`), with their content ids.
         var onInlineImagesUndo: (@MainActor (_ cids: [String], _ present: Bool) -> Void)?
@@ -508,7 +519,9 @@ struct MarkdownEditor: NSViewRepresentable {
         }
 
         /// Paste: an image without text on the pasteboard becomes an inline
-        /// image; everything else pastes as plain text.
+        /// image; HTML that holds a table becomes Markdown with the table
+        /// as a pipe table (`pasteTables(from:)`); everything else pastes
+        /// as plain text.
         ///
         /// - Parameter sender: The menu item or key equivalent.
         override func paste(_ sender: Any?) {
@@ -519,7 +532,45 @@ struct MarkdownEditor: NSViewRepresentable {
                 }
                 return
             }
+            if pasteTables(from: board) {
+                return
+            }
             pasteAsPlainText(sender)
+        }
+
+        /// Paste a pasteboard's HTML as Markdown when it holds a table.
+        ///
+        /// The Markdown that `onPasteHTML` gives replaces the selection on a
+        /// paragraph of its own (`PastedBlock`), as one step to undo, and
+        /// the cursor ends after it.
+        ///
+        /// - Parameter board: The pasteboard.
+        /// - Returns: Whether something was pasted; `false` when the editor
+        ///   converts no HTML, the pasteboard has none or more than
+        ///   `pastedHTMLLimit`, or the HTML has no table, so the caller
+        ///   pastes the plain text.
+        func pasteTables(from board: NSPasteboard) -> Bool {
+            guard let onPasteHTML, let html = Self.html(from: board), html.utf16.count <= Self.pastedHTMLLimit,
+                let markdown = onPasteHTML(html)
+            else {
+                return false
+            }
+            let selection: NSRange = selectedRange()
+            breakUndoCoalescing()
+            insertText(PastedBlock.text(markdown, in: string, selection: selection), replacementRange: selection)
+            breakUndoCoalescing()
+            return true
+        }
+
+        /// The HTML a pasteboard offers.
+        ///
+        /// - Parameter board: The pasteboard.
+        /// - Returns: The HTML as text, or `nil` when it offers none.
+        static func html(from board: NSPasteboard) -> String? {
+            if let html = board.string(forType: .html) {
+                return html
+            }
+            return board.data(forType: .html).flatMap { String(data: $0, encoding: .utf8) }
         }
 
         /// Insert Markdown at the cursor, as typing would (undoable).
