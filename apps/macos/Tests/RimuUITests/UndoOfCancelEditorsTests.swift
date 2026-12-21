@@ -18,11 +18,16 @@ final class UndoOfCancelEditorsTests: XCTestCase {
     /// - Parameters:
     ///   - service: The fake.
     ///   - model: The app.
+    ///   - text: What is typed in the reply; `nil` types nothing.
     /// - Returns: The saved draft the cancelled reply became.
-    private func cancelledReply(_ service: FakeMailService, _ model: AppModel) async throws -> Int64 {
+    private func cancelledReply(
+        _ service: FakeMailService, _ model: AppModel, text: String? = "Original reply"
+    ) async throws -> Int64 {
         await model.openQuickReply(.reply, to: 3)
         let quick: QuickReplyModel = try XCTUnwrap(model.reader.quickReply)
-        quick.setUserText("Original reply")
+        if let text {
+            quick.setUserText(text)
+        }
         await model.sendQuickReply()
         let outboxID: Int64 = try XCTUnwrap(try service.outbox(accountId: 1).first?.id)
         await model.outbox.refresh()
@@ -634,7 +639,7 @@ final class UndoOfCancelEditorsTests: XCTestCase {
         await model.refreshDrafts()
         await model.openQuickReply(nil)
         service.failDelete(with: RimuError.Storage(message: "disk full"))
-        try await { @MainActor in
+        let editorID: UUID = try await { @MainActor in
             let quick: QuickReplyModel = try XCTUnwrap(model.reader.quickReply)
             quick.setUserText("")
             XCTAssertTrue(quick.compose.isEmptiedAnswer)
@@ -643,7 +648,9 @@ final class UndoOfCancelEditorsTests: XCTestCase {
             await editor.closeFinished()
             XCTAssertEqual(editor.savedDraftID, draftID, "the draft is still the editor's")
             XCTAssertNotNil(editor.saveError)
+            return editor.id
         }()
+        XCTAssertNotNil(model.compose.model(for: editorID), "kept while the deletion is owed")
         XCTAssertNotNil(service.savedDraft(draftID))
 
         await model.perform(.undo)
@@ -656,7 +663,7 @@ final class UndoOfCancelEditorsTests: XCTestCase {
         XCTAssertEqual(try service.outbox(accountId: 1).count, 0, "the erased reply is never queued")
         XCTAssertNil(service.savedDraft(draftID), "the deletion was tried again")
         XCTAssertTrue(model.compose.editors(ofDraft: draftID).isEmpty)
-        XCTAssertFalse(model.compose.models.values.contains { $0.saveError != nil }, "the kept editor is forgotten")
+        XCTAssertNil(model.compose.model(for: editorID), "the kept editor is released")
     }
 
     /// A compose window that failed to save on close is kept but is not
@@ -682,5 +689,190 @@ final class UndoOfCancelEditorsTests: XCTestCase {
         model.compose.windowBecameKey(window.id)
         XCTAssertTrue(model.templateTarget === window)
         XCTAssertEqual(window.draft.markdown, "Updated reply")
+    }
+
+    // MARK: Review of the sixteenth reply
+
+    /// Trash in a window whose saved draft cannot be deleted discards
+    /// nothing: the window stays with its text and the draft's id, shows
+    /// the error and no "Draft discarded" is offered. Undo of Cancel
+    /// then queues the edit, and no second draft appears.
+    func testAFailedTrashKeepsTheDraftAndOffersNoUndo() async throws {
+        let service: FakeMailService = QuickReplyFixtures.makeService()
+        let model: AppModel = await QuickReplyFixtures.makeModel(service)
+        let draftID: Int64 = try await cancelledReply(service, model)
+        await model.openSavedDraft(draftID)
+        let window: ComposeModel = try XCTUnwrap(model.compose.models.values.first { $0.savedDraftID == draftID })
+        window.setMarkdown("Updated reply")
+
+        service.failDelete(with: RimuError.Storage(message: "disk full"))
+        await window.discard()
+        XCTAssertFalse(window.isDiscarded)
+        XCTAssertEqual(window.phase, .editing)
+        XCTAssertEqual(window.savedDraftID, draftID)
+        XCTAssertEqual(window.draft.markdown, "Updated reply")
+        XCTAssertNotNil(window.saveError)
+        XCTAssertEqual(offeredDraft(model), draftID, "the offer is still Undo of Cancel, not of a discard")
+        XCTAssertNotNil(service.savedDraft(draftID))
+
+        service.failDelete(with: nil)
+        await model.perform(.undo)
+        let text: String = try onlyQueuedText(service)
+        XCTAssertTrue(text.contains("Updated reply"), text)
+        XCTAssertFalse(text.contains("Original reply"), text)
+        XCTAssertEqual(service.savedDraftCount, 0, "no second draft")
+    }
+
+    /// The same Trash, then Trash again once deleting works: the draft
+    /// is discarded, Undo of the discard brings the edit back as the
+    /// only draft, and nothing of the older text is left to queue.
+    func testTrashAfterAFailedTrashLeavesOneDraft() async throws {
+        let service: FakeMailService = QuickReplyFixtures.makeService()
+        let model: AppModel = await QuickReplyFixtures.makeModel(service)
+        let draftID: Int64 = try await cancelledReply(service, model)
+        await model.openSavedDraft(draftID)
+        let window: ComposeModel = try XCTUnwrap(model.compose.models.values.first { $0.savedDraftID == draftID })
+        window.setMarkdown("Updated reply")
+        service.failDelete(with: RimuError.Storage(message: "disk full"))
+        await window.discard()
+        service.failDelete(with: nil)
+
+        await window.discard()
+        XCTAssertTrue(window.isDiscarded)
+        XCTAssertNil(window.saveError)
+        XCTAssertEqual(service.savedDraftCount, 0)
+        guard case .draftDiscarded = model.undo.offer?.kind else {
+            return XCTFail("no undo of the discard")
+        }
+        await model.perform(.undo)
+        XCTAssertEqual(service.savedDraftCount, 1, "one draft")
+        XCTAssertEqual(try service.drafts().first?.id, window.savedDraftID)
+        XCTAssertEqual(try service.loadDraft(draftId: try XCTUnwrap(window.savedDraftID)).markdown, "Updated reply")
+        XCTAssertEqual(try service.outbox(accountId: 1).count, 0)
+    }
+
+    /// The quick reply's Trash with the same failure keeps the box.
+    func testAFailedTrashKeepsTheQuickReply() async throws {
+        let service: FakeMailService = QuickReplyFixtures.makeService()
+        let model: AppModel = await QuickReplyFixtures.makeModel(service)
+        let draftID: Int64 = try await cancelledReply(service, model)
+        await model.refreshDrafts()
+        await model.openQuickReply(nil)
+        let quick: QuickReplyModel = try XCTUnwrap(model.reader.quickReply)
+        quick.setUserText("Updated reply")
+        service.failDelete(with: RimuError.Storage(message: "disk full"))
+        await model.discardQuickReply()
+        XCTAssertTrue(model.reader.quickReply === quick)
+        XCTAssertTrue(quick.isEditing)
+        XCTAssertTrue(quick.isOpen)
+        XCTAssertEqual(quick.compose.savedDraftID, draftID)
+        XCTAssertNotNil(service.savedDraft(draftID))
+        // The main window shows the failure where the offer was.
+        XCTAssertEqual(model.errorToast, .draftNotSaved)
+        guard case .draftDiscarded = model.undo.offer?.kind else {
+            return
+        }
+        XCTFail("a discard that did not happen is offered for undo")
+    }
+
+    /// What is done in the second editor while the first one's read of
+    /// the draft is still out.
+    private enum Meanwhile: CaseIterable {
+        /// It is closed, which saves its text.
+        case closeAndSave
+        /// It is sent.
+        case send
+    }
+
+    /// One way of opening reads the draft and is held; the other way
+    /// opens it at once, changes it and saves or sends. When the held
+    /// read returns it is not used as it is: after a save the editor has
+    /// the newer text, after a send there is no editor and one message.
+    func testAReadHeldOverASaveOrASendIsNotUsed() async throws {
+        for first in Opening.allCases {
+            for meanwhile in Meanwhile.allCases {
+                let name: String = "\(first), \(meanwhile)"
+                let service: FakeMailService = QuickReplyFixtures.makeService()
+                let model: AppModel = await QuickReplyFixtures.makeModel(service)
+                let draftID: Int64 = try await cancelledReply(service, model)
+                await model.refreshDrafts()
+                let second: Opening = first == .fromDrafts ? .inQuickReply : .fromDrafts
+
+                service.loadDelay = 0.5
+                let held: Task<Void, Never> = Task { @MainActor in await self.open(first, draftID, in: model) }
+                try await Task.sleep(for: .milliseconds(80))
+                service.loadDelay = 0
+                await open(second, draftID, in: model)
+                switch second {
+                case .fromDrafts:
+                    let window: ComposeModel = try XCTUnwrap(
+                        model.compose.models.values.first { $0.savedDraftID == draftID }, name)
+                    window.setMarkdown("Updated reply")
+                    switch meanwhile {
+                    case .closeAndSave:
+                        await closeWindow(model, window)
+                    case .send:
+                        let sent: Int64? = await window.send()
+                        XCTAssertNotNil(sent, name)
+                    }
+                case .inQuickReply:
+                    let quick: QuickReplyModel = try XCTUnwrap(model.reader.quickReply, name)
+                    XCTAssertEqual(quick.compose.savedDraftID, draftID, name)
+                    quick.setUserText("Updated reply")
+                    switch meanwhile {
+                    case .closeAndSave:
+                        model.reader.dropQuickReply()
+                        await quick.compose.closeFinished()
+                    case .send:
+                        await model.sendQuickReply()
+                    }
+                }
+                await held.value
+
+                switch meanwhile {
+                case .closeAndSave:
+                    let editor: ComposeModel = try XCTUnwrap(model.editor(ofDraft: draftID), name)
+                    XCTAssertTrue(editor.draft.markdown.contains("Updated reply"), "\(name): \(editor.draft.markdown)")
+                    editor.setSubject("New subject")
+                    await model.perform(.undo)
+                    let text: String = try onlyQueuedText(service)
+                    XCTAssertTrue(text.contains("Updated reply"), "\(name): \(text)")
+                    XCTAssertFalse(text.contains("Original reply"), "\(name): \(text)")
+                    XCTAssertEqual(service.sentDrafts.last?.subject, "New subject", name)
+                case .send:
+                    XCTAssertFalse(isOpen(draftID, in: model), name)
+                    XCTAssertFalse(
+                        model.compose.models.values.contains { $0.phase == .editing && $0.draft.markdown.contains("Original reply") },
+                        name)
+                    if let box = model.reader.quickReply, box.isEditing {
+                        XCTAssertFalse(box.compose.draft.markdown.hasPrefix("Original reply"), name)
+                    }
+                    XCTAssertEqual(try service.outbox(accountId: 1).count, 1, "\(name): one copy")
+                }
+            }
+        }
+    }
+
+    /// A reply queued with nothing typed, cancelled and restored in the
+    /// conversation without a change, is still that message: Undo
+    /// queues it, as it does when nothing restored it.
+    func testUndoQueuesARestoredReplyThatWasQueuedWithNothingTyped() async throws {
+        for restored in [false, true] {
+            let service: FakeMailService = QuickReplyFixtures.makeService()
+            let model: AppModel = await QuickReplyFixtures.makeModel(service)
+            let draftID: Int64 = try await cancelledReply(service, model, text: nil)
+            await model.refreshDrafts()
+            if restored {
+                await model.openQuickReply(nil)
+                let quick: QuickReplyModel = try XCTUnwrap(model.reader.quickReply)
+                XCTAssertEqual(quick.compose.savedDraftID, draftID)
+                XCTAssertTrue(quick.compose.isEmptiedAnswer, "equal to a fresh reply")
+                XCTAssertFalse(quick.compose.hasUnsavedEdit)
+            }
+            await model.perform(.undo)
+            XCTAssertEqual(try service.outbox(accountId: 1).count, 1, "restored \(restored)")
+            XCTAssertNil(service.savedDraft(draftID), "restored \(restored)")
+            XCTAssertNil(model.notice)
+        }
     }
 }

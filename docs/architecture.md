@@ -2514,8 +2514,13 @@ RFC 3156) or S/MIME (RFC 8551). Encrypting what is sent is a later slice.
   runs, the draft is marked (`ComposeCenter.setQueueing`) and is not
   opened. Cancel puts the forward link back on the draft from the
   conversation the message was queued in (`set_forward_target`).
-  A read of the draft that began before Undo queued it opens nothing
-  (`ComposeCenter.timesQueued`), and a read waits for a quick reply
+  A read of the draft that began before the draft was written,
+  deleted, sent or queued by Undo is not used: the draft is read again,
+  and one that is gone opens nothing (`ComposeCenter.timesChanged`,
+  moved by `ComposeModel.onDraftTouched`). Trash discards, and offers
+  its undo, only once the saved draft is deleted; a deletion that
+  fails leaves the editor as it was. An effective change of the
+  forward link moves the draft's revision. A read waits for a quick reply
   that is still closing on the draft (`ComposeModel.beginClose`,
   `closingFinished(ofDraft:)`); closing a conversation tab or a
   message window closes its quick reply that way too. An emptied

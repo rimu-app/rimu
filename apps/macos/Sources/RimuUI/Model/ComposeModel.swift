@@ -218,6 +218,12 @@ public final class ComposeModel: Identifiable {
     /// The save (or deletion) an editor makes when its box closed
     /// (`beginClose`), while it runs.
     @ObservationIgnored var closing: Task<Void, Never>?
+    /// Called after the saved draft with this id was written, deleted
+    /// or queued by this editor: a read of it that began before is stale.
+    @ObservationIgnored var onDraftTouched: (@MainActor (Int64) -> Void)?
+    /// Whether deleting the saved draft was tried and failed, so the
+    /// deletion is still owed.
+    public internal(set) var deletionFailed: Bool = false
     /// Called after a save failed (`saveError` holds why).
     @ObservationIgnored var onSaveFailed: (@MainActor (ComposeModel) -> Void)?
     /// Called after the draft was discarded, so the app can offer undo.
@@ -821,6 +827,9 @@ public final class ComposeModel: Identifiable {
             sentUndoSeconds = sendAt == nil ? undoSeconds : 0
             sentScheduledFor = sendAt
             // The core deleted the saved draft once the message was queued.
+            if let savedID {
+                onDraftTouched?(savedID)
+            }
             savedDraftID = nil
             lastSavedAt = nil
             phase = .sent(outboxID: outboxID)

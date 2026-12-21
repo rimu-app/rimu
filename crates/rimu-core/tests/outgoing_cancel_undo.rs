@@ -419,6 +419,48 @@ Date: Mon, 16 Nov 2026 11:00:00 +0000\r\n\r\nAny news?\r\n";
     }
 }
 
+/// The forward link is set to another message and cleared again: the
+/// user's choice is no conversation, whether both writes land before
+/// Undo or after its first read. The draft looks the same afterwards
+/// (no link), so each effective change of the link is a new version of
+/// the draft, which makes Undo read it again.
+#[test]
+fn a_link_set_and_cleared_ends_the_kept_conversation_whenever_it_happens() {
+    const CHILD: &[u8] = b"Message-ID: <child@x>\r\nIn-Reply-To: <ask@x>\r\nReferences: <ask@x>\r\n\
+From: Anna <anna@studio.example>\r\nTo: me@example.com\r\nSubject: Re: Breakdown\r\n\
+Date: Mon, 16 Nov 2026 11:00:00 +0000\r\n\r\nAny news?\r\n";
+    for during_undo in [false, true] {
+        let (_dir, core, account, forward) = forward_with_footer("Footer test", "Keep signed");
+        let inbox = core.store().upsert_mailbox(account, "INBOX", Some(MailboxRole::Inbox)).unwrap();
+        let location = Location { mailbox: inbox, uid: 2, flags: Flags::default(), modseq: None };
+        let child = core.ingest(&location, CHILD).unwrap().doc_id;
+        let queued = core.send(&forward, Duration::from_secs(600)).unwrap();
+        core.store().remove_copy(inbox, 1).unwrap();
+        core.store().purge_orphans(account).unwrap();
+        assert!(core.store().outgoing_thread(queued).unwrap().is_some());
+        let saved = core.outgoing_to_draft(queued).unwrap().expect("moved to Drafts");
+        let relink = || {
+            core.store().set_draft_forward_of(saved, Some(child)).unwrap();
+            core.store().set_draft_forward_of(saved, None).unwrap();
+        };
+        if !during_undo {
+            relink();
+        }
+        let mut reads = Vec::new();
+        let again = core
+            .send_cancelled_again_observed(saved, Duration::ZERO, &mut |read| {
+                reads.push(read);
+                if during_undo && read == 0 {
+                    relink();
+                }
+            })
+            .unwrap();
+        assert_eq!(reads.len(), if during_undo { 2 } else { 1 }, "during undo {during_undo}");
+        assert_eq!(core.store().outgoing_thread(again).unwrap(), None, "during undo {during_undo}");
+        assert_eq!(core.store().outgoing_signing(again).unwrap(), Some(OutgoingSigning::Pgp));
+    }
+}
+
 /// The forward link of a draft decides the conversation of its message
 /// and is stored without a save of the draft. A link set or cleared
 /// after Undo of Cancel read the draft makes Undo read it again: the

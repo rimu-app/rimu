@@ -188,11 +188,15 @@ extension AppModel {
         guard let quick = activeReader.quickReply else {
             return
         }
+        await quick.compose.discard()
+        guard quick.compose.isDiscarded else {
+            // The saved draft could not be deleted: the box stays, with the error.
+            return
+        }
         quick.close()
         focusRequest = .list
         // Registered so the undo finds the draft even after the box is replaced.
         compose.track(quick.compose)
-        await quick.compose.discard()
     }
 
     /// `⌘O`: move the reply into a compose window with everything it has
@@ -337,11 +341,35 @@ extension AppModel {
     /// - Returns: The quick reply, or `nil` when the draft could not be read,
     ///   or is open in another editor or being queued by the time it was read.
     private func restoreQuickReply(_ entry: DraftEntry, threadID: Int64, newest: UInt64) async -> QuickReplyModel? {
+        // What was read is of use only if nothing wrote, deleted or queued
+        // the draft meanwhile: else it is read again, and a draft that is
+        // gone by then is not restored.
+        for _ in 0..<4 {
+            let changesBefore: Int = compose.timesChanged(entry.id)
+            if let restored = await readQuickReply(entry, threadID: threadID, newest: newest) {
+                return restored
+            }
+            if compose.timesChanged(entry.id) == changesBefore {
+                return nil
+            }
+        }
+        return nil
+    }
+
+    /// One attempt of `restoreQuickReply`.
+    ///
+    /// - Parameters:
+    ///   - entry: The saved draft.
+    ///   - threadID: The conversation.
+    ///   - newest: The conversation's newest message.
+    /// - Returns: The quick reply, or `nil` when the draft could not be
+    ///   read, changed while it was read, or is open or being queued.
+    private func readQuickReply(_ entry: DraftEntry, threadID: Int64, newest: UInt64) async -> QuickReplyModel? {
         let service: MailService = self.service
         let draftID: Int64 = entry.id
         // A box that is closing on this draft writes its last text first.
         await compose.closingFinished(ofDraft: draftID)
-        let queuedBefore: Int = compose.timesQueued(draftID)
+        let changesBefore: Int = compose.timesChanged(draftID)
         guard !compose.isQueueing(draftID), editor(ofDraft: draftID) == nil,
             let info = try? await Background.run({ try service.loadDraft(draftId: draftID) })
         else {
@@ -375,9 +403,10 @@ extension AppModel {
         let user: String? = original == nil ? nil : QuickReplyText.userPart(of: info.markdown, tail: tail)
         var saved: ComposeDraft = QuickReplyModel.committingRecipients(ComposeDraft(info: info))
         saved.addsSignature = adds
-        // While it was read: Undo began to queue it or has queued it (the
-        // draft read is gone then), or it was opened elsewhere.
-        guard !compose.isQueueing(draftID), compose.timesQueued(draftID) == queuedBefore, editor(ofDraft: draftID) == nil
+        // While it was read: Undo began to queue it, it was written, sent
+        // or deleted (what was read is old then), or it was opened elsewhere.
+        await compose.closingFinished(ofDraft: draftID)
+        guard !compose.isQueueing(draftID), compose.timesChanged(draftID) == changesBefore, editor(ofDraft: draftID) == nil
         else {
             return nil
         }

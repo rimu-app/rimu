@@ -30,7 +30,7 @@ public final class ComposeCenter {
     /// How many times Undo of Cancel has queued each saved draft. A read
     /// of a draft that began before the draft was queued is told from
     /// one that began after by this count.
-    @ObservationIgnored private var queuedTimes: [Int64: Int] = [:]
+    @ObservationIgnored private var changedTimes: [Int64: Int] = [:]
     /// The editors kept after they closed because their last save
     /// failed: registered, with no window and no keyboard.
     @ObservationIgnored private var kept: Set<UUID> = []
@@ -69,8 +69,8 @@ public final class ComposeCenter {
     /// Note that Undo of Cancel queued a saved draft, which is gone with that.
     ///
     /// - Parameter draftID: The saved draft.
-    public func noteQueued(_ draftID: Int64) {
-        queuedTimes[draftID, default: 0] += 1
+    public func noteChanged(_ draftID: Int64) {
+        changedTimes[draftID, default: 0] += 1
     }
 
     /// How many times Undo of Cancel has queued a saved draft so far.
@@ -79,8 +79,8 @@ public final class ComposeCenter {
     ///
     /// - Parameter draftID: The saved draft.
     /// - Returns: The count.
-    public func timesQueued(_ draftID: Int64) -> Int {
-        queuedTimes[draftID, default: 0]
+    public func timesChanged(_ draftID: Int64) -> Int {
+        changedTimes[draftID, default: 0]
     }
 
     /// Wait until no editor of a saved draft is still closing: a quick
@@ -113,7 +113,9 @@ public final class ComposeCenter {
     ///
     /// - Parameter id: The editor's id.
     public func forgetIfSettled(_ id: UUID) {
-        guard kept.contains(id), let model = models[id], model.saveError == nil, !model.hasUnsavedEdit else {
+        guard kept.contains(id), let model = models[id], model.saveError == nil,
+            model.savedDraftID == nil || !model.hasUnsavedEdit
+        else {
             return
         }
         remove(id)

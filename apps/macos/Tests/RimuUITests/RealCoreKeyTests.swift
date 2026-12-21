@@ -766,4 +766,64 @@ final class RealCoreKeyTests: XCTestCase {
         XCTAssertNil(second)
         XCTAssertEqual(try service.outbox(accountId: accountID).count, 1, "one copy")
     }
+
+    /// Trash in the window of a cancelled forward while the database
+    /// refuses to delete the draft (a trigger): nothing is discarded and
+    /// no second draft is made. Undo of Cancel afterwards queues the
+    /// window's edit, without the footer the edit cleared, to be signed,
+    /// and no draft is left.
+    func testAFailedTrashLeavesNoOlderMessageForUndo() async throws {
+        let service: RimuMailService = try RimuMailService.open(dataDirectory: directory, semantic: false)
+        let accountID: Int64 = try addAccount(service, "me@example.test")
+        let model: AppModel = await makeModel(service)
+        await model.generatePgpKey(for: accountID)
+        await model.setSignOutgoing(for: accountID, .pgp)
+        await model.setSignatureChoices(
+            SignatureChoices(onNew: false, onReplies: false, onForwards: false, position: .atEnd), for: accountID)
+        let named: Bool = await model.updateAccount(accountID, displayName: "Me", signature: "Footer test")
+        XCTAssertTrue(named)
+        var forward: ComposeDraft = ComposeDraft(
+            accountID: accountID, to: "anna@studio.example", subject: "Fwd: Invoice", markdown: "Keep signed")
+        forward.quoted = QuotedOriginal(
+            html: "<p>---------- Forwarded message ----------</p><p>The original</p>",
+            text: "---------- Forwarded message ----------\nThe original\n")
+        forward.addsSignature = true
+        let outboxID: Int64 = try service.send(draft: forward.info(), savedDraftId: nil, undoSeconds: 600)
+        await model.outbox.refresh()
+        await model.cancelOutgoing(outboxID)
+        guard case .outgoingCancelled(let draftID, _) = model.undo.offer?.kind else {
+            return XCTFail("no undo offer")
+        }
+        await model.openSavedDraft(draftID)
+        let window: ComposeModel = try XCTUnwrap(model.compose.models.values.first { $0.savedDraftID == draftID })
+        window.setAddsSignature(false)
+        window.setMarkdown("Updated message")
+
+        try runSQL(
+            """
+            CREATE TRIGGER reject_delete BEFORE DELETE ON draft
+            BEGIN SELECT RAISE(ABORT, 'rejected for the test'); END;
+            """)
+        await window.discard()
+        try runSQL("DROP TRIGGER reject_delete;")
+        XCTAssertFalse(window.isDiscarded)
+        XCTAssertEqual(window.savedDraftID, draftID)
+        XCTAssertNotNil(window.saveError)
+        XCTAssertEqual(try service.drafts().map(\.id), [draftID], "one draft, the same")
+        guard case .outgoingCancelled(let offered, _) = model.undo.offer?.kind else {
+            return XCTFail("the discard that did not happen took the offer")
+        }
+        XCTAssertEqual(offered, draftID)
+
+        await model.perform(.undo)
+        let queued: [OutboxEntry] = try service.outbox(accountId: accountID)
+        XCTAssertEqual(queued.count, 1)
+        let id: Int64 = try XCTUnwrap(queued.first?.id)
+        let message: OutgoingMessage = try XCTUnwrap(try service.outgoingMessage(outboxId: id))
+        let body: String = [message.document, message.quotedDocument].compactMap { $0 }.joined(separator: "\n")
+        XCTAssertTrue(body.contains("Updated message"), body)
+        XCTAssertFalse(body.contains("Keep signed") || body.contains("Footer test"), body)
+        XCTAssertEqual(try queuedSigning(), ["pgp"])
+        XCTAssertTrue(try service.drafts().isEmpty, "no draft is left")
+    }
 }

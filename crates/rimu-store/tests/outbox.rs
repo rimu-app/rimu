@@ -396,16 +396,22 @@ fn a_message_is_queued_from_the_version_of_the_draft_it_was_built_from() {
     store.save_draft(Some(draft), &newer, 4).unwrap();
     assert_eq!(store.enqueue_outgoing_replacing_version(&stale, draft, (current.revision, None), 5, 0).unwrap(), None);
 
-    // Linked to a message as a forward after it was read: the link moves
-    // no revision, and the message built without it is not queued either.
+    // Linked to a message as a forward after it was read: a link that
+    // changes is a new version of the draft, one set to what it was is
+    // not, and the message built before the change is not queued either.
     let current = store.draft_version(draft).unwrap().expect("the draft");
     let original = store_message(&store, account);
-    store.set_draft_forward_of(draft, Some(original)).unwrap();
+    store.set_draft_forward_of(draft, None).unwrap();
     assert_eq!(store.draft_version(draft).unwrap().expect("the draft").revision, current.revision);
+    store.set_draft_forward_of(draft, Some(original)).unwrap();
+    let linked = store.draft_version(draft).unwrap().expect("the draft");
+    assert_eq!(linked.revision, current.revision + 1);
     assert_eq!(store.enqueue_outgoing_replacing_version(&stale, draft, (current.revision, None), 5, 0).unwrap(), None);
+    // The revision alone is not taken for the version either.
+    assert_eq!(store.enqueue_outgoing_replacing_version(&stale, draft, (linked.revision, None), 5, 0).unwrap(), None);
     store.set_draft_forward_of(draft, None).unwrap();
     assert_eq!(
-        store.enqueue_outgoing_replacing_version(&stale, draft, (current.revision, Some(original)), 5, 0).unwrap(),
+        store.enqueue_outgoing_replacing_version(&stale, draft, (linked.revision, Some(original)), 5, 0).unwrap(),
         None
     );
     assert!(store.outbox(account).unwrap().is_empty(), "nothing is queued");

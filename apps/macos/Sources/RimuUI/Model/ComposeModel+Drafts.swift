@@ -107,6 +107,8 @@ extension ComposeModel {
             savedContent = writing
             lastSavedAt = Date()
             saveError = nil
+            deletionFailed = false
+            onDraftTouched?(saved)
             await storeForwardLink(draftID: saved)
             onDraftsChanged?()
         } catch {
@@ -142,27 +144,51 @@ extension ComposeModel {
 
     /// Delete the saved draft (if any) and stop saving; the window (or the
     /// quick reply) then closes. The model keeps its draft, so the undo
-    /// offered through `onDiscarded` can bring it back.
+    /// offered through `onDiscarded` can bring it back. When the saved
+    /// draft cannot be deleted nothing is discarded: the editor stays as
+    /// it is, with the draft's id and `saveError` saying why, and no
+    /// undo is offered.
     public func discard() async {
         autosaveTask?.cancel()
         await saveChain?.value
+        let wasSaved: Bool = savedDraftID != nil
+        guard await deleteSavedDraft() else {
+            return
+        }
         isDiscarded = true
-        wasSavedWhenDiscarded = savedDraftID != nil
-        await deleteSavedDraft()
+        wasSavedWhenDiscarded = wasSaved
         onDiscarded?(self)
     }
 
     /// Delete the saved draft, if any, in the core (which also removes the
     /// copy uploaded to the server's Drafts mailbox at the next sync).
-    private func deleteSavedDraft() async {
+    ///
+    /// - Returns: Whether there is no saved draft any more. `false` when
+    ///   the deletion failed: the id is kept, `saveError` says why and
+    ///   `onSaveFailed` is called.
+    private func deleteSavedDraft() async -> Bool {
         guard let id = savedDraftID else {
-            return
+            return true
         }
         let service: MailService = mailService
-        _ = try? await Background.run { try service.deleteDraft(draftId: id) }
+        do {
+            _ = try await Background.run { try service.deleteDraft(draftId: id) }
+        } catch {
+            // The saved draft still holds what it held: the editor keeps
+            // its id, so nothing else takes the draft for abandoned text.
+            saveError = "Could not delete the draft: \(ErrorText.describe(error))"
+            deletionFailed = true
+            onSaveFailed?(self)
+            return false
+        }
         savedDraftID = nil
         savedContent = nil
+        lastSavedAt = nil
+        saveError = nil
+        deletionFailed = false
+        onDraftTouched?(id)
         onDraftsChanged?()
+        return true
     }
 
     /// Delete the saved draft of an emptied reply or forward, after any save
@@ -173,24 +199,12 @@ extension ComposeModel {
         let previous: Task<Void, Never>? = saveChain
         let chain: Task<Void, Never> = Task { @MainActor [weak self] in
             await previous?.value
-            guard let self, self.isEmptiedAnswer, let id = self.savedDraftID else {
+            guard let self, self.isEmptiedAnswer else {
                 return
             }
-            let service: MailService = self.mailService
-            do {
-                _ = try await Background.run { try service.deleteDraft(draftId: id) }
-                self.savedDraftID = nil
-                self.savedContent = nil
-                self.lastSavedAt = nil
-                self.saveError = nil
-                self.onDraftsChanged?()
-            } catch {
-                // The saved draft still holds what was erased here: the
-                // editor keeps its id, so the deletion can be tried again
-                // and nothing queues the old text meanwhile.
-                self.saveError = "Could not delete the draft: \(ErrorText.describe(error))"
-                self.onSaveFailed?(self)
-            }
+            // A failure keeps the id, so the deletion can be tried again
+            // and nothing queues the old text meanwhile.
+            _ = await self.deleteSavedDraft()
         }
         saveChain = chain
         await chain.value
@@ -229,9 +243,11 @@ extension ComposeModel {
             guard phase == .editing, !isDiscarded else {
                 return false
             }
-            if isEmptiedAnswer {
-                // Nothing of the user's is left: the saved draft is to be
-                // deleted, not queued.
+            if isEmptiedAnswer, hasUnsavedEdit || deletionFailed {
+                // The user erased what the saved draft holds (or its
+                // deletion is still owed): the saved draft is to be
+                // deleted, not queued. A message that was queued with
+                // nothing typed and is unchanged here is not that.
                 await dropEmptiedAnswer()
                 return false
             }

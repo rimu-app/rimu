@@ -255,7 +255,7 @@ extension AppModel {
                 try service.sendCancelledAgain(savedDraftId: draftID, undoSeconds: UInt32(undoSeconds))
             }
             // A read of the draft still under way must not open it.
-            compose.noteQueued(draftID)
+            compose.noteChanged(draftID)
             for editor in held {
                 editor.endHold(queued: outboxID)
                 compose.remove(editor.id)

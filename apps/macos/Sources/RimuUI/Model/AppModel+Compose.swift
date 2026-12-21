@@ -123,12 +123,21 @@ extension AppModel {
             return
         }
         let service: MailService = self.service
-        let queuedBefore: Int = compose.timesQueued(id)
         do {
-            let info: DraftInfo = try await Background.run { try service.loadDraft(draftId: id) }
-            // While it was read: Undo began to queue it or has queued it
-            // (the draft read is gone then), or it was opened elsewhere.
-            guard !compose.isQueueing(id), compose.timesQueued(id) == queuedBefore else {
+            var read: DraftInfo?
+            // What was read is of use only if nothing wrote, deleted or
+            // queued the draft meanwhile: else it is read again, and a
+            // draft that is gone by then ends this with the error below.
+            for _ in 0..<4 where read == nil {
+                let changesBefore: Int = compose.timesChanged(id)
+                let loaded: DraftInfo = try await Background.run { try service.loadDraft(draftId: id) }
+                await compose.closingFinished(ofDraft: id)
+                if compose.timesChanged(id) == changesBefore {
+                    read = loaded
+                }
+            }
+            // While it was read: Undo began to queue it, or it was opened elsewhere.
+            guard let info = read, !compose.isQueueing(id) else {
                 return
             }
             if let editor = editor(ofDraft: id) {
@@ -207,6 +216,9 @@ extension AppModel {
             autosaveDelay: autosaveDelay,
             savedDraftID: savedDraftID
         )
+        model.onDraftTouched = { [weak self] id in
+            self?.compose.noteChanged(id)
+        }
         model.onDraftsChanged = { [weak self] in
             Task { await self?.refreshDrafts() }
         }

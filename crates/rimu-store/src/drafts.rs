@@ -227,7 +227,10 @@ impl Store {
             let changed = tx.execute(
                 // A link set to something else is the user's choice of
                 // conversation: the one kept from the Outbox no longer applies.
+                // It is also a new version of the draft: whoever read the
+                // draft before (Undo of Cancel) reads it again.
                 "UPDATE draft SET cancelled_anchor = CASE WHEN forward_of IS ?2 THEN cancelled_anchor ELSE NULL END,
+                                  revision = revision + CASE WHEN forward_of IS ?2 THEN 0 ELSE 1 END,
                                   forward_of = ?2
                  WHERE id = ?1",
                 params![draft.0, message.map(|d| d as i64)],
