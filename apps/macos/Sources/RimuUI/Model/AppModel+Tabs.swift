@@ -115,6 +115,7 @@ extension AppModel {
         }
         if let existing = tabs.tab(forThread: row.threadId) {
             tabs.activate(existing)
+            await openAgain(existing, from: row)
             return
         }
         notice = nil
@@ -126,6 +127,32 @@ extension AppModel {
         tabs.append(tab)
         let hit: UInt64? = list.showsConversations ? nil : row.id
         await markExpandedRead(await tab.load(row, expanding: hit, highlight: searchHighlight(for: row)), in: tab.reader)
+    }
+
+    /// Load a tab's or window's conversation as its row opened again has it,
+    /// when that shows other messages than before: from Trash or Junk the
+    /// conversation has what is there, from elsewhere it has not. Its quick
+    /// reply stays; what is on screen stays too in every other case.
+    ///
+    /// - Parameters:
+    ///   - tab: The tab or window that shows the conversation.
+    ///   - row: The list row.
+    func openAgain(_ tab: MailTab, from row: MessageRow) async {
+        let before: Int64? = tab.reader.openedFrom
+        guard let mailbox = row.mailboxId, mailbox != before, holdsThrownAway(mailbox) || before.map(holdsThrownAway) == true else {
+            return
+        }
+        let hit: UInt64? = list.showsConversations ? nil : row.id
+        await markExpandedRead(await tab.load(row, expanding: hit, highlight: searchHighlight(for: row)), in: tab.reader)
+    }
+
+    /// Whether a mailbox is a Trash or Junk.
+    ///
+    /// - Parameter mailboxID: The mailbox.
+    /// - Returns: `false` also for one that is not listed (any more).
+    private func holdsThrownAway(_ mailboxID: Int64) -> Bool {
+        let kind: MailboxKind? = sidebar.mailbox(id: mailboxID)?.kind
+        return kind == .trash || kind == .junk
     }
 
     /// The words to highlight in a conversation opened from a list row: the

@@ -2944,7 +2944,13 @@ RFC 3156) or S/MIME (RFC 8551). Encrypting what is sent is a later slice.
   when it has a copy in the Trash, Junk or Drafts mailbox the conversation
   is opened from, so those still open what was clicked. Opened from any
   other mailbox, a conversation shows nothing of Trash or Junk, also when
-  its messages have a second copy there. Drafts are also shown beside a
+  its messages have a second copy there. The app keeps the mailbox a
+  conversation was opened from (`ReaderModel.openedFrom`) until it is opened
+  again: a search hit names the mailbox its message is in now, which is
+  where actions go, so once the hit is thrown away its row says Trash and
+  the conversation still shows what the Inbox has. Opened again from Trash
+  or Junk, one that has a tab or window is loaded there as opened from there
+  (`AppModel.openAgain`), with its quick reply kept. Drafts are also shown beside a
   draft opened from another mailbox: on Gmail All Mail lists them.
 - Every row names the mailbox to act on, so actions work from unified
   mailboxes and from search. Whole-conversation actions return several action

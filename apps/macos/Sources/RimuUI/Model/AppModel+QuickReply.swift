@@ -720,11 +720,15 @@ extension AppModel {
     private func isStored(_ messageID: UInt64, in reader: ReaderModel) async -> Bool? {
         let service: MailService = self.service
         while let row = reader.knownRow {
+            let openedFrom: Int64? = reader.openedFrom
             let messages: [MessageRow]? = await Background.value {
-                try? service.threadMessages(threadId: row.threadId, openedMessage: row.id, openedFrom: row.mailboxId)
+                try? service.threadMessages(
+                    threadId: row.threadId, openedMessage: row.id, openedFrom: openedFrom ?? row.mailboxId)
             }
-            // The answer is for this row: another one may be shown by now.
-            guard let now = reader.knownRow, now.id == row.id, now.threadId == row.threadId else {
+            // The answer is for this row, opened from there: another one may be shown by now.
+            guard let now = reader.knownRow, now.id == row.id, now.threadId == row.threadId,
+                reader.openedFrom == openedFrom
+            else {
                 continue
             }
             guard let messages, !messages.isEmpty else {

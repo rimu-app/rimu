@@ -134,6 +134,12 @@ public final class ReaderModel {
     @ObservationIgnored private var expandedOnArrival: UInt64?
     /// The message the conversation was opened on (`show`'s `target`), if one was named.
     private var askedID: UInt64?
+    /// The mailbox the conversation was opened from, which decides whether
+    /// it shows mail in Trash or Junk. It stays until the conversation is
+    /// opened again, also when the row's message moves and the row, which
+    /// actions go through, names another one. When it was not known then,
+    /// it is the first one that a refresh finds.
+    private(set) var openedFrom: Int64?
     /// Counts what the reader was asked to show (`show`, `clear`): a load
     /// that another one overtook changes nothing any more, also when both
     /// are of the same list row.
@@ -381,11 +387,17 @@ public final class ReaderModel {
     ///     opened with its conversation); `nil` for the default choice.
     ///   - highlight: The words of the search the row was opened from, to
     ///     show highlighted; `nil` for none.
+    ///   - openedBefore: Whether this only loads again what is open, which
+    ///     keeps the mailbox it was opened from (`openedFrom`).
     /// - Returns: The messages expanded (to be marked read).
     @discardableResult
     public func show(
-        _ row: MessageRow, conversation: Bool, expanding target: UInt64? = nil, highlight: SearchHighlight? = nil
+        _ row: MessageRow, conversation: Bool, expanding target: UInt64? = nil, highlight: SearchHighlight? = nil,
+        openedBefore: Bool = false
     ) async -> [MessageRow] {
+        if !openedBefore {
+            openedFrom = row.mailboxId
+        }
         if quickReply?.threadID != row.threadId {
             dropQuickReply()
         }
@@ -422,10 +434,11 @@ public final class ReaderModel {
             let service: MailService = self.service
             let threadID: Int64 = row.threadId
             let loadsThread: Bool = row.threadCount > 1 || target != nil
+            let openedFrom: Int64? = self.openedFrom
             let (loaded, outgoingLoaded): ([MessageRow]?, [OutboxEntry]) = await Background.value {
                 let loaded: [MessageRow]? =
                     loadsThread
-                    ? try? service.threadMessages(threadId: threadID, openedMessage: row.id, openedFrom: row.mailboxId) : nil
+                    ? try? service.threadMessages(threadId: threadID, openedMessage: row.id, openedFrom: openedFrom) : nil
                 return (loaded, (try? service.threadOutgoing(threadId: threadID)) ?? [])
             }
             if let loaded, !loaded.isEmpty {
@@ -719,6 +732,8 @@ public final class ReaderModel {
         let load: Int = loads
         refreshes += 1
         let refresh: Int = refreshes
+        let openedFrom: Int64? = self.openedFrom ?? row.mailboxId
+        self.openedFrom = openedFrom
         var fresh: [MessageRow] = [row]
         var waiting: [OutboxEntry] = []
         if showsConversation {
@@ -726,7 +741,7 @@ public final class ReaderModel {
             let (loaded, outgoingLoaded): ([MessageRow]?, [OutboxEntry]) = await Background.value {
                 (
                     try? service.threadMessages(
-                        threadId: row.threadId, openedMessage: row.id, openedFrom: row.mailboxId),
+                        threadId: row.threadId, openedMessage: row.id, openedFrom: openedFrom),
                     (try? service.threadOutgoing(threadId: row.threadId)) ?? []
                 )
             }
@@ -744,7 +759,8 @@ public final class ReaderModel {
             isPartial = false
             if let missingID, loaded.contains(where: { $0.id == missingID }) {
                 // The message the conversation was opened on can be shown now.
-                return await show(row, conversation: true, expanding: missingID, highlight: highlight)
+                return await show(
+                    row, conversation: true, expanding: missingID, highlight: highlight, openedBefore: true)
             }
             if let askedID, !loaded.contains(where: { $0.id == askedID }) {
                 // It left the conversation: replies go to what is shown.
@@ -895,6 +911,7 @@ public final class ReaderModel {
         refreshAfterLoad = nil
         isPartial = false
         state = .empty
+        openedFrom = nil
         askedID = nil
         highlight = nil
         outgoing = []

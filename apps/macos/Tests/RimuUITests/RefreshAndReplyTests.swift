@@ -803,6 +803,123 @@ final class RefreshAndReplyTests: XCTestCase {
         }
     }
 
+    /// Where a test opens a conversation.
+    private enum Place: CaseIterable {
+        /// The mailbox tab's reading pane.
+        case pane
+        /// A mail tab.
+        case tab
+        /// A window of its own.
+        case window
+    }
+
+    /// Open a list row as a click, Shift+O or a double-click does.
+    ///
+    /// - Parameters:
+    ///   - id: The row.
+    ///   - place: Where.
+    ///   - model: The model.
+    /// - Returns: The reader that shows it.
+    private func open(_ id: UInt64, in place: Place, of model: AppModel) async throws -> ReaderModel {
+        switch place {
+        case .pane:
+            await model.open(id)
+        case .tab:
+            await model.openInNewTab(id)
+            XCTAssertEqual(model.tabs.tabs.count, 1)
+        case .window:
+            await model.openInWindow(id)
+            XCTAssertEqual(model.messageWindows.windows.count, 1)
+            model.messageWindows.focus(try XCTUnwrap(model.messageWindows.windows.first).id)
+        }
+        return model.activeReader
+    }
+
+    /// Message 2 is a search hit opened from the Inbox, and it is moved to
+    /// Trash or Junk, which its row names from then on: it leaves the
+    /// conversation, and "Reply to the latest instead" asked for before
+    /// keeps message 1. Opened again from where it is now, from there or as
+    /// a hit, the conversation shows it, and the reply is kept.
+    func testAThrownAwaySearchHitLeavesTheConversationOpenedFromTheInbox() async throws {
+        for (thrown, place) in [20, 21].flatMap({ thrown in Place.allCases.map { (Int64(thrown), $0) } }) {
+            for fromSearch in [false, true] {
+                let name: String = "mailbox \(thrown), \(place), again from the search: \(fromSearch)"
+                let (service, model): (FakeMailService, AppModel) = await makeMailboxes()
+                service.setSearchHits("in:all tomorrow", [2])
+                await model.applySearch("in:all tomorrow")
+                let reader: ReaderModel = try await open(2, in: place, of: model)
+                XCTAssertEqual(reader.state.messages.map(\.id), [1, 2], name)
+                await model.openQuickReply(.reply, to: 1)
+                let quick: QuickReplyModel = try XCTUnwrap(reader.quickReply, name)
+                quick.setUserText("For Anna")
+                let held: HeldCall = HeldCall()
+                service.replyDraftHook = { id in
+                    if id == 2 {
+                        held.wait()
+                    }
+                }
+                let press: QuickReplyPress = quick.press
+                let choosing: Task<Void, Never> = Task { @MainActor in await model.replyToLatestInstead(of: press) }
+                try await QuickReplyFixtures.waitUntil { held.isWaiting }
+                service.putFirst(2, in: thrown)
+                await model.refreshLive()
+                XCTAssertEqual(model.list.rows.first?.mailboxId, thrown, name)
+                XCTAssertEqual(reader.state.messages.map(\.id), [1], name)
+                held.release()
+                await choosing.value
+
+                XCTAssertEqual(quick.targetID, 1, name)
+                XCTAssertEqual(quick.compose.draft.info().to, ["sender1@example.com"], name)
+                XCTAssertTrue(quick.compose.draft.markdown.contains("> quoted 1"), name)
+                XCTAssertTrue(quick.compose.draft.markdown.contains("For Anna"), name)
+                if place == .pane {
+                    // Actions still go through the mailbox it is in now.
+                    XCTAssertEqual(model.actionRow?.mailboxId, thrown, name)
+                }
+
+                if fromSearch {
+                    await model.applySearch("in:all tomorrow")
+                } else {
+                    await model.selectMailbox(thrown)
+                }
+                let again: ReaderModel = try await open(2, in: place, of: model)
+                XCTAssertTrue(again === reader, name)
+                XCTAssertEqual(reader.replyTargetID, 2, name)
+                // The fake's row counts only the messages of its mailbox.
+                await model.refreshLive()
+                XCTAssertEqual(reader.state.messages.map(\.id), [1, 2], name)
+                if place != .pane {
+                    XCTAssertTrue(reader.quickReply === quick, name)
+                    XCTAssertTrue(quick.compose.draft.markdown.contains("For Anna"), name)
+                    XCTAssertEqual(quick.compose.draft.info().to, ["sender1@example.com"], name)
+                }
+                await model.selectMailbox(10)
+                let fromInbox: ReaderModel = try await open(1, in: place, of: model)
+                XCTAssertTrue(fromInbox === reader, name)
+                XCTAssertEqual(reader.state.messages.map(\.id), [1], name)
+            }
+        }
+    }
+
+    /// A conversation is opened from a row with no known mailbox (its move
+    /// waits for the server): the first one that becomes known is the one
+    /// it was opened from.
+    func testTheFirstKnownMailboxCountsAsTheOneOpenedFrom() async throws {
+        let (service, model): (FakeMailService, AppModel) = await makeMailboxes()
+        var row: MessageRow = try XCTUnwrap(model.list.rows.first)
+        row.mailboxId = nil
+        let reader: ReaderModel = ReaderModel(service: service)
+        await reader.show(row, conversation: true, expanding: 2)
+        XCTAssertEqual(reader.state.messages.map(\.id), [1, 2])
+        for mailbox in [Int64(10), 20] {
+            service.putFirst(2, in: mailbox)
+            row.mailboxId = mailbox
+            await reader.reloadThread(row: row)
+            XCTAssertEqual(reader.state.messages.map(\.id), mailbox == 10 ? [1, 2] : [1])
+            XCTAssertEqual(reader.state.row?.mailboxId, mailbox)
+        }
+    }
+
     /// Message 2, the one expanded, is thrown away, and the only refresh is
     /// the one after a sync: the conversation open in the mailbox or in a
     /// tab is read again, and a reply answers message 1.

@@ -45,6 +45,7 @@ extension AppModel {
         }
         if let existing = messageWindows.window(forThread: row.threadId) {
             messageWindows.requestWindow(existing.id)
+            await openAgain(existing, from: row)
             return
         }
         notice = nil
