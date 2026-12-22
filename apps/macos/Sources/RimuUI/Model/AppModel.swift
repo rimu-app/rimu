@@ -136,6 +136,9 @@ public final class AppModel {
     @ObservationIgnored public let notifier: NewMailNotifier
     /// The system pieces (dock, notifications, activation).
     @ObservationIgnored let environment: AppEnvironment
+    /// Counts the conversations opened in tabs and windows: a Spotlight
+    /// result whose row is found late does not come in front of a later one.
+    @ObservationIgnored var openings: Int = 0
 
     /// The search field's text.
     public internal(set) var searchText: String = ""

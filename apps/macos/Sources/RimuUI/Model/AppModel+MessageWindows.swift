@@ -43,6 +43,7 @@ extension AppModel {
         guard let row = list.rows.first(where: { $0.id == rowID }) else {
             return
         }
+        openings += 1
         if let existing = messageWindows.window(forThread: row.threadId) {
             messageWindows.requestWindow(existing.id)
             await openAgain(existing, from: row, expanding: list.showsConversations ? nil : row.id, highlight: searchHighlight(for: row))

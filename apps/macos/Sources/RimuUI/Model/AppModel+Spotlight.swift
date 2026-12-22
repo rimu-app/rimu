@@ -17,7 +17,8 @@ extension AppModel {
 
     /// Open the conversation of a result picked in Spotlight in a mail tab
     /// (or show the tab that already has it), with that message expanded and
-    /// marked read.
+    /// marked read. Nothing opens when another conversation was opened in a
+    /// tab or window while the message was looked up.
     ///
     /// - Parameter identifier: The picked item's identifier.
     public func openSpotlightItem(_ identifier: String) async {
@@ -25,8 +26,13 @@ extension AppModel {
             return
         }
         environment.activateApp()
+        openings += 1
+        let opening: Int = openings
         let service: MailService = self.service
         let found: MessageRow? = try? await Background.run { try service.messageRow(messageId: messageID) }
+        guard opening == openings else {
+            return
+        }
         guard let row = found else {
             notice = Self.spotlightMessageGone
             // A stale entry: let the feed catch up with the store.
@@ -36,9 +42,7 @@ extension AppModel {
         notice = nil
         if let existing = tabs.tab(forThread: row.threadId) {
             tabs.activate(existing)
-            if await !openAgain(existing, from: row, expanding: messageID) {
-                await markExpandedRead(await existing.reader.expand(messageID), in: existing.reader)
-            }
+            await openAgain(existing, from: row, expanding: messageID)
             return
         }
         let tab: MailTab = MailTab(

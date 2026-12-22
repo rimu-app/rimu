@@ -113,6 +113,7 @@ extension AppModel {
         guard let row = list.rows.first(where: { $0.id == rowID }) else {
             return
         }
+        openings += 1
         if let existing = tabs.tab(forThread: row.threadId) {
             tabs.activate(existing)
             await openAgain(existing, from: row, expanding: list.showsConversations ? nil : row.id, highlight: searchHighlight(for: row))
@@ -134,29 +135,34 @@ extension AppModel {
     /// expand is not the one a new reply would answer: it is then, as in a
     /// new tab (`reopening`). A message to expand that is the one answered
     /// already is looked up in the store: other messages can have left since
-    /// the last refresh. Its quick reply stays; what is on screen stays too
-    /// in every other case.
+    /// the last refresh. Something chosen in the reader meanwhile stands.
+    /// Its quick reply stays; what is on screen stays too in every other
+    /// case, with the focus on the message to expand.
     ///
     /// - Parameters:
     ///   - tab: The tab or window that shows the conversation.
     ///   - row: The row.
     ///   - hit: The message to expand; `nil` for a conversation row.
     ///   - highlight: The words of the search it is opened from, if any.
-    /// - Returns: Whether it was loaded again.
-    @discardableResult
     func openAgain(
         _ tab: MailTab, from row: MessageRow, expanding hit: UInt64?, highlight: SearchHighlight? = nil
-    ) async -> Bool {
-        var needed: ReaderOpening? = reopening(row, expanding: hit, in: tab.reader)
-        if needed == nil, hit != nil {
-            needed = await reopeningAfterChange(row, in: tab.reader)
+    ) async {
+        let reader: ReaderModel = tab.reader
+        var needed: ReaderOpening? = reopening(row, expanding: hit, in: reader)
+        if needed == nil, let hit {
+            let choices: Int = reader.choices
+            needed = await reopeningAfterChange(row, in: reader)
+            guard choices == reader.choices else {
+                return
+            }
+            if needed == nil {
+                await markExpandedRead(await reader.expand(hit), in: reader)
+            }
         }
-        guard let opening = needed else {
-            return false
+        if let needed {
+            await markExpandedRead(
+                await tab.load(row, expanding: hit, highlight: highlight, opening: needed), in: reader)
         }
-        await markExpandedRead(
-            await tab.load(row, expanding: hit, highlight: highlight, opening: opening), in: tab.reader)
-        return true
     }
 
     /// How a conversation opened from a row is loaded again in the reader
@@ -191,17 +197,13 @@ extension AppModel {
     /// - Parameters:
     ///   - row: The row it is opened from, that of the message to expand.
     ///   - reader: The reader that shows it.
-    /// - Returns: `nil` when they are the same or something else was opened
-    ///   in the reader meanwhile. When they cannot be read the reader stays
-    ///   as it is too, unless the row's move can have taken its message out.
+    /// - Returns: `nil` when they are the same. When they cannot be read the
+    ///   reader stays as it is too, unless the row's move can have taken its
+    ///   message out.
     private func reopeningAfterChange(_ row: MessageRow, in reader: ReaderModel) async -> ReaderOpening? {
         let service: MailService = self.service
         let query: ConversationQuery = reader.query(for: row)
-        let load: Int = reader.loads
         let stored: [UInt64]? = await Background.value { try? query.read(service).messages.map(\.id) }
-        guard load == reader.loads else {
-            return nil
-        }
         guard let stored else {
             return row.mailboxId == nil && reader.openedFrom != nil ? .asBeforeIfShown : nil
         }

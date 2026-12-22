@@ -153,6 +153,10 @@ public final class ReaderModel {
     /// that another one overtook changes nothing any more, also when both
     /// are of the same list row.
     @ObservationIgnored private(set) var loads: Int = 0
+    /// Counts what somebody chose to read here: an opening, or a message
+    /// expanded, collapsed or moved to. One that waits for a read leaves
+    /// alone what was chosen after it.
+    @ObservationIgnored private(set) var choices: Int = 0
     /// The mailbox of the row the conversation was opened with last, or the
     /// first one a refresh found when that was not known.
     @ObservationIgnored private var loadingMailbox: Int64?
@@ -475,10 +479,12 @@ public final class ReaderModel {
         case .ofRow:
             openedFrom = row.mailboxId
             undecidedHit = nil
+            choices += 1
         case .asBefore:
             undecidedHit = nil
         case .asBeforeIfShown:
             undecidedHit = target ?? row.id
+            choices += 1
         }
         if quickReply?.threadID != row.threadId {
             dropQuickReply()
@@ -594,6 +600,7 @@ public final class ReaderModel {
     /// - Returns: The message if it was newly expanded, else nothing.
     @discardableResult
     public func expand(_ id: UInt64) async -> [MessageRow] {
+        choices += 1
         expandedOnArrival = nil
         if missingID != nil {
             // The user turned to a message that is shown.
@@ -633,6 +640,7 @@ public final class ReaderModel {
             return []
         }
         if message.isExpanded {
+            choices += 1
             if expandedOnArrival == id {
                 expandedOnArrival = nil
             }
@@ -694,6 +702,7 @@ public final class ReaderModel {
         guard target != current || focusedID == nil else {
             return []
         }
+        choices += 1
         if let left = focusedID, left == expandedOnArrival {
             update(left) { $0.isExpanded = false }
         }
@@ -996,6 +1005,7 @@ public final class ReaderModel {
     public func clear() {
         dropQuickReply()
         loads += 1
+        choices += 1
         toExpand = []
         refreshAfterLoad = nil
         isPartial = false
