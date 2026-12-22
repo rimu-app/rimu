@@ -185,7 +185,7 @@ extension AppModel {
         }
         let service: MailService = self.service
         let stored: MessageRow? = await Background.value { try? service.messageRow(messageId: known.id) }
-        let row: MessageRow = currentRow(of: known, in: shown, threadID: stored?.threadId ?? known.threadId)
+        let row: MessageRow = currentRow(of: known, in: shown, stored: stored)
         let arrived: [MessageRow] = await shown.reloadThread(
             row: row, movedFrom: thread,
             isSeen: { [weak self, weak shown] in
@@ -207,14 +207,16 @@ extension AppModel {
 
     /// The row of an open conversation, as the list has it now for the
     /// mailbox tab's reader (it may stand for another message than when the
-    /// conversation was opened), else as the reader has it.
+    /// conversation was opened), else as the reader has it. A row whose
+    /// mailbox was not known takes the one the core knows by now.
     ///
     /// - Parameters:
     ///   - known: The row the reader knows it by.
     ///   - shown: The reader.
-    ///   - threadID: The conversation that row's message belongs to now.
-    /// - Returns: The row, of that conversation.
-    private func currentRow(of known: MessageRow, in shown: ReaderModel, threadID: Int64) -> MessageRow {
+    ///   - stored: That row's message as the core has it now; `nil` when it has not.
+    /// - Returns: The row, of the conversation that message belongs to now.
+    private func currentRow(of known: MessageRow, in shown: ReaderModel, stored: MessageRow?) -> MessageRow {
+        let threadID: Int64 = stored?.threadId ?? known.threadId
         if shown === reader {
             if let selected = list.selectedRow, selected.threadId == threadID {
                 return selected
@@ -225,6 +227,7 @@ extension AppModel {
         }
         var row: MessageRow = known
         row.threadId = threadID
+        row.mailboxId = known.mailboxId ?? stored?.mailboxId
         return row
     }
 

@@ -732,6 +732,7 @@ public final class ReaderModel {
     ) async -> [MessageRow] {
         let shown: Int64? = state.row?.threadId
         if !pinnedOutgoing, case .loading = state, shown == row.threadId || shown == movedFrom {
+            openedFrom = openedFrom ?? row.mailboxId
             refreshAfterLoad = (row, isSeen)
             return []
         }

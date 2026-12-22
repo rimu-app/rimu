@@ -58,6 +58,8 @@ final class FakeMailService: MailService, @unchecked Sendable {
     private var undoActions: [Int64: () -> Void] = [:]
     /// The next action id.
     private var nextActionID: Int64 = 1
+    /// Messages whose move waits for the server (`setUnconfirmed`).
+    private var unconfirmedIDs: Set<UInt64> = []
     /// Search hits by exact query.
     private var searchHits: [String: [UInt64]] = [:]
     /// Hits found by meaning alone, by query.
@@ -195,6 +197,8 @@ final class FakeMailService: MailService, @unchecked Sendable {
     var threadOutgoingDelay: TimeInterval = 0
     /// Runs in `threadMessages` before it answers, outside the lock: it may wait or throw.
     var threadMessagesHook: (@Sendable () throws -> Void)?
+    /// Runs in `messageRow` once the row is read, outside the lock.
+    var messageRowHook: (@Sendable () -> Void)?
     /// Runs in `threadOutgoing` before it answers, outside the lock.
     var threadOutgoingHook: (@Sendable () -> Void)?
     /// Runs in `replyDraft` with the message once the draft is made, outside the lock.
@@ -522,6 +526,14 @@ final class FakeMailService: MailService, @unchecked Sendable {
     /// - Parameter id: The message.
     func setNeedsLightPaper(for id: UInt64) {
         locked { _ = lightPaperIDs.insert(id) }
+    }
+
+    /// Say which messages have no copy the server confirmed: a search hit
+    /// or a single row of one names no mailbox, as in the core.
+    ///
+    /// - Parameter ids: The messages; every other one is confirmed.
+    func setUnconfirmed(_ ids: Set<UInt64>) {
+        locked { unconfirmedIDs = ids }
     }
 
     /// Make a query return these message ids.
@@ -1062,7 +1074,7 @@ final class FakeMailService: MailService, @unchecked Sendable {
             searchOrders.append(SearchOrder(query: query, sort: sort, utcOffsetSeconds: utcOffsetSeconds))
             let ids: [UInt64] = searchHits[query] ?? []
             let rows: [MessageRow] = Self.window(ids, offset: offset, limit: limit).compactMap { id in
-                row(id: id, in: mailboxContaining(id)).map { row in
+                row(id: id, in: confirmedMailbox(of: id)).map { row in
                     var hit: MessageRow = row
                     hit.snippet = [SnippetPart(text: "about ", highlighted: false), SnippetPart(text: query, highlighted: true)]
                     hit.meaningOnly = meaningOnlyHits[query]?.contains(id) ?? false
@@ -3472,6 +3484,14 @@ final class FakeMailService: MailService, @unchecked Sendable {
         contents.keys.sorted().first { contents[$0]?.contains(id) == true }
     }
 
+    /// The mailbox a search hit or a single row names. Caller holds the lock.
+    ///
+    /// - Parameter id: The message.
+    /// - Returns: The mailbox id, or `nil` while the message's move waits for the server.
+    private func confirmedMailbox(of id: UInt64) -> Int64? {
+        unconfirmedIDs.contains(id) ? nil : mailboxContaining(id)
+    }
+
     /// A message row naming its mailbox. Caller holds the lock.
     ///
     /// - Parameters:
@@ -3835,9 +3855,11 @@ final class FakeMailService: MailService, @unchecked Sendable {
     ///
     /// - Returns: The row naming its mailbox, or `nil` when unknown.
     func messageRow(messageId: UInt64) throws -> MessageRow? {
-        record("messageRow") {
-            mailboxContaining(messageId).flatMap { row(id: messageId, in: $0) }
+        let found: MessageRow? = record("messageRow") {
+            mailboxContaining(messageId).flatMap { _ in row(id: messageId, in: confirmedMailbox(of: messageId)) }
         }
+        locked { messageRowHook }?()
+        return found
     }
 
     /// See `MailService.systemSearchToken()`.

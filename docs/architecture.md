@@ -2952,7 +2952,9 @@ RFC 3156) or S/MIME (RFC 8551). Encrypting what is sent is a later slice.
   conversation was opened from (`ReaderModel.openedFrom`) until it is opened
   again: a search hit names the mailbox its message is in now, which is
   where actions go, so once the hit is thrown away its row says Trash and
-  the conversation still shows what the Inbox has. Opened again from Trash
+  the conversation still shows what the Inbox has. A hit whose move still
+  waits for the server names no mailbox: the first one a refresh finds is
+  kept as the one opened from, in tabs and windows too. Opened again from Trash
   or Junk, one that has a tab or window is loaded there as opened from there
   (`AppModel.openAgain`), with its quick reply kept. Drafts are also shown beside a
   draft opened from another mailbox: on Gmail All Mail lists them.

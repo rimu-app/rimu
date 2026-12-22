@@ -33,9 +33,7 @@ final class RefreshAndReplyTests: XCTestCase {
     ///   - read: Whether it is read.
     ///   - service: The fake.
     private func add(_ id: UInt64, read: Bool, to service: FakeMailService) {
-        service.addMessages([id], to: 10, read: read)
-        service.setThread([id], threadId: 100)
-        service.updateMessage(id) { $0.date = 1_000 + Int64(id) }
+        QuickReplyFixtures.add(id, read: read, to: service)
     }
 
     /// Refresh the open conversation, as a background change does.
@@ -597,18 +595,7 @@ final class RefreshAndReplyTests: XCTestCase {
     ///
     /// - Returns: The fake and the model.
     private func makeMailboxes() async -> (FakeMailService, AppModel) {
-        let service: FakeMailService = FakeMailService()
-        service.addAccount(id: 1, email: "me@example.com", signature: "Gleb")
-        service.addMailbox(id: 10, accountID: 1, name: "INBOX", kind: .inbox)
-        service.addMailbox(id: 20, accountID: 1, name: "Trash", kind: .trash)
-        service.addMailbox(id: 21, accountID: 1, name: "Junk", kind: .junk)
-        service.addMailbox(id: 30, accountID: 1, name: "Archive", kind: .archive)
-        add(1, read: true, to: service)
-        add(2, read: true, to: service)
-        service.putFirst(2, in: 10)
-        let model: AppModel = await QuickReplyFixtures.makeModel(service)
-        await model.selectMailbox(10)
-        return (service, model)
+        await QuickReplyFixtures.makeMailboxes()
     }
 
     /// Message 1 is in the Archive too, where its conversation is opened in
@@ -851,51 +838,19 @@ final class RefreshAndReplyTests: XCTestCase {
         }
     }
 
-    /// Where a test opens a conversation.
-    private enum Place: CaseIterable {
-        /// The mailbox tab's reading pane.
-        case pane
-        /// A mail tab.
-        case tab
-        /// A window of its own.
-        case window
-    }
-
-    /// Open a list row as a click, Shift+O or a double-click does.
-    ///
-    /// - Parameters:
-    ///   - id: The row.
-    ///   - place: Where.
-    ///   - model: The model.
-    /// - Returns: The reader that shows it.
-    private func open(_ id: UInt64, in place: Place, of model: AppModel) async throws -> ReaderModel {
-        switch place {
-        case .pane:
-            await model.open(id)
-        case .tab:
-            await model.openInNewTab(id)
-            XCTAssertEqual(model.tabs.tabs.count, 1)
-        case .window:
-            await model.openInWindow(id)
-            XCTAssertEqual(model.messageWindows.windows.count, 1)
-            model.messageWindows.focus(try XCTUnwrap(model.messageWindows.windows.first).id)
-        }
-        return model.activeReader
-    }
-
     /// Message 2 is a search hit opened from the Inbox, and it is moved to
     /// Trash or Junk, which its row names from then on: it leaves the
     /// conversation, and "Reply to the latest instead" asked for before
     /// keeps message 1. Opened again from where it is now, from there or as
     /// a hit, the conversation shows it, and the reply is kept.
     func testAThrownAwaySearchHitLeavesTheConversationOpenedFromTheInbox() async throws {
-        for (thrown, place) in [20, 21].flatMap({ thrown in Place.allCases.map { (Int64(thrown), $0) } }) {
+        for (thrown, place) in [20, 21].flatMap({ thrown in OpeningPlace.allCases.map { (Int64(thrown), $0) } }) {
             for fromSearch in [false, true] {
                 let name: String = "mailbox \(thrown), \(place), again from the search: \(fromSearch)"
                 let (service, model): (FakeMailService, AppModel) = await makeMailboxes()
                 service.setSearchHits("in:all tomorrow", [2])
                 await model.applySearch("in:all tomorrow")
-                let reader: ReaderModel = try await open(2, in: place, of: model)
+                let reader: ReaderModel = try await QuickReplyFixtures.open(2, in: place, of: model)
                 XCTAssertEqual(reader.state.messages.map(\.id), [1, 2], name)
                 await model.openQuickReply(.reply, to: 1)
                 let quick: QuickReplyModel = try XCTUnwrap(reader.quickReply, name)
@@ -930,7 +885,7 @@ final class RefreshAndReplyTests: XCTestCase {
                 } else {
                     await model.selectMailbox(thrown)
                 }
-                let again: ReaderModel = try await open(2, in: place, of: model)
+                let again: ReaderModel = try await QuickReplyFixtures.open(2, in: place, of: model)
                 XCTAssertTrue(again === reader, name)
                 XCTAssertEqual(reader.replyTargetID, 2, name)
                 // The fake's row counts only the messages of its mailbox.
@@ -942,7 +897,7 @@ final class RefreshAndReplyTests: XCTestCase {
                     XCTAssertEqual(quick.compose.draft.info().to, ["sender1@example.com"], name)
                 }
                 await model.selectMailbox(10)
-                let fromInbox: ReaderModel = try await open(1, in: place, of: model)
+                let fromInbox: ReaderModel = try await QuickReplyFixtures.open(1, in: place, of: model)
                 XCTAssertTrue(fromInbox === reader, name)
                 XCTAssertEqual(reader.state.messages.map(\.id), [1], name)
             }
@@ -1056,11 +1011,11 @@ final class RefreshAndReplyTests: XCTestCase {
     /// picked in Spotlight: the same tab or window shows it, with the reply
     /// being written.
     func testAConversationThatBecamePartOfAnotherIsOpenedInItsOwnTabAgain() async throws {
-        for place in [Place.tab, .window] {
+        for place in [OpeningPlace.tab, .window] {
             for afterSync in [false, true] {
                 let name: String = "\(place), after a sync: \(afterSync)"
                 let (service, model): (FakeMailService, AppModel) = await makeModel([1, 2])
-                let reader: ReaderModel = try await open(1, in: place, of: model)
+                let reader: ReaderModel = try await QuickReplyFixtures.open(1, in: place, of: model)
                 await model.openQuickReply(.reply, to: 1)
                 let quick: QuickReplyModel = try XCTUnwrap(reader.quickReply, name)
                 quick.setUserText("For Anna")
@@ -1071,7 +1026,7 @@ final class RefreshAndReplyTests: XCTestCase {
                 for _ in 0..<2 {
                     model.tabs.selectMailbox()
                     let row: UInt64 = try XCTUnwrap(model.list.rows.first, name).id
-                    let again: ReaderModel = try await open(row, in: place, of: model)
+                    let again: ReaderModel = try await QuickReplyFixtures.open(row, in: place, of: model)
                     XCTAssertTrue(again === reader, name)
                 }
                 if place == .tab {
@@ -1094,7 +1049,7 @@ final class RefreshAndReplyTests: XCTestCase {
     /// The conversation becomes part of another one while its tab or
     /// window still loads: opened again meanwhile, it is that one's.
     func testAConversationMergedWhileItsTabLoadsIsOpenedThereAgain() async throws {
-        for place in [Place.tab, .window] {
+        for place in [OpeningPlace.tab, .window] {
             let (service, model): (FakeMailService, AppModel) = await makeModel([1, 2])
             let held: HeldCall = HeldCall()
             service.threadOutgoingHook = { held.wait() }
@@ -1106,7 +1061,7 @@ final class RefreshAndReplyTests: XCTestCase {
             add(3, read: true, to: service)
             service.setThread([1, 2, 3], threadId: 200)
             await model.refreshLive()
-            let again: ReaderModel = try await open(try XCTUnwrap(model.list.rows.first).id, in: place, of: model)
+            let again: ReaderModel = try await QuickReplyFixtures.open(try XCTUnwrap(model.list.rows.first).id, in: place, of: model)
             held.release()
             await opening.value
 
