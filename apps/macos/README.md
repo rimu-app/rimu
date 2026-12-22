@@ -2288,7 +2288,9 @@ open it in place as a card and scroll it into view: a context row "Replying to
 the newest; the mode button, whose menu (200 wide, under the button) lists
 Reply, Reply all and Forward with their keycaps, the current one selected
 (Up/Down, Return or a click, Esc or a click away closes; changing the mode
-takes the core's recipients and subject for that mode); then To and Cc chips
+takes the core's recipients and subject for that mode, unless the message
+answered leaves the conversation meanwhile, for example to Trash: the box then
+stays as it is); then To and Cc chips
 (x removes), Bcc chips after a "Bcc" label when the draft has Bcc recipients, and the From control at the right end of the first line; chips
 wrap onto further lines. "+" turns into an address input with the people
 suggestions under it (up to six, the first selected); Return, Tab or a comma

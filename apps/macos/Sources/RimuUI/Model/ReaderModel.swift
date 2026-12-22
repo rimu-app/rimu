@@ -344,13 +344,25 @@ public final class ReaderModel {
         isPartial ? nil : state.messages.last?.id
     }
 
-    /// Tell the quick reply the newest message as the reader knows it now,
-    /// or that it is not known.
+    /// Whether the conversation is known not to have a message.
+    ///
+    /// - Parameter messageID: The message.
+    /// - Returns: `false` also while it loads or could not be read.
+    func lacks(_ messageID: UInt64) -> Bool {
+        newestMessageID != nil && !state.messages.contains { $0.id == messageID }
+    }
+
+    /// Tell the quick reply the conversation's messages and the newest one
+    /// as the reader knows them now, or that they are not known.
     private func tellNewest() {
-        guard let quickReply, quickReply.threadID == state.row?.threadId, quickReply.newestID != newestMessageID else {
+        guard let quickReply, quickReply.threadID == state.row?.threadId else {
             return
         }
-        quickReply.newestID = newestMessageID
+        let newest: UInt64? = newestMessageID
+        quickReply.conversationIDs = newest == nil ? nil : Set(state.messages.map(\.id))
+        if quickReply.newestID != newest {
+            quickReply.newestID = newest
+        }
     }
 
     /// The message replies go to: the focused one once `n`/`p` were used,

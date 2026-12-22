@@ -1114,4 +1114,91 @@ final class RefreshAndReplyTests: XCTestCase {
             XCTAssertEqual(model.conversationTabs.count, 1, "\(place)")
         }
     }
+
+    /// A reply to message 2, or a forward of it to Anna, is switched to
+    /// another mode, in the mode menu or with a command, and message 2 is
+    /// thrown away while its draft is read, or between the choice and its
+    /// task: the box keeps its mode, address and quote, and is sent as it
+    /// shows. When message 2 stays, when the store cannot say, and when it
+    /// was known to be gone at the choice, the mode changes.
+    func testAChangeOfModeIsDroppedWhenItsMessageLeavesMeanwhile() async throws {
+        let choices: [Bool] = [false, true]
+        let modes: [(QuickReplyMode, QuickReplyMode)] = [(.forward, .reply), (.forward, .replyAll), (.reply, .replyAll)]
+        for (start, wanted) in modes {
+            for (change, byCommand, refreshes) in ["leaves", "leaves before the task", "stays", "not read", "was gone"].flatMap({ change in
+                choices.flatMap { command in choices.map { (change, command, $0) } }
+            }) where !(change == "was gone" && byCommand) {
+                let name: String = "\(start) to \(wanted), \(change), by command: \(byCommand), refreshes: \(refreshes)"
+                let (service, model): (FakeMailService, AppModel) = await makeMailboxes()
+                await model.open(2)
+                let reader: ReaderModel = model.reader
+                await model.openQuickReply(start, to: 2)
+                let quick: QuickReplyModel = try XCTUnwrap(reader.quickReply, name)
+                quick.setUserText("For Anna")
+                quick.compose.draft.to = "anna@example.com"
+                if change == "was gone" {
+                    service.putFirst(2, in: 20)
+                    await model.refreshLive()
+                    XCTAssertEqual(reader.state.messages.map(\.id), [1], name)
+                }
+                let before: ComposeDraft = quick.compose.draft
+                let held: HeldCall = HeldCall()
+                service.replyDraftHook = { id in
+                    if id == 2 {
+                        held.wait()
+                    }
+                }
+                var place: QuickReplyPlace = try XCTUnwrap(model.quickReplyPlace(), name)
+                // The command is one for the message the box answers.
+                place.target = 2
+                let press: QuickReplyPress = quick.press
+                let leaves: Bool = change.hasPrefix("leaves")
+                if change == "leaves before the task" {
+                    service.putFirst(2, in: 20)
+                    if refreshes {
+                        await model.refreshLive()
+                    }
+                }
+                let choosing: Task<Void, Never> = Task { @MainActor in
+                    if byCommand {
+                        await model.openQuickReply(wanted, to: 2, in: place)
+                    } else {
+                        await model.chooseQuickReplyMode(wanted, of: press)
+                    }
+                }
+                let isGivenUp: Bool = byCommand && refreshes && change == "leaves before the task"
+                if !isGivenUp {
+                    try await QuickReplyFixtures.waitUntil { held.isWaiting }
+                }
+                if change == "leaves" {
+                    service.putFirst(2, in: 20)
+                } else if change == "not read" {
+                    service.threadMessagesHook = { throw RimuError.Storage(message: "disk I/O error") }
+                }
+                if refreshes {
+                    await model.refreshLive()
+                }
+                held.release()
+                await choosing.value
+
+                XCTAssertTrue(reader.quickReply === quick, name)
+                XCTAssertNil(quick.pendingRetarget, name)
+                XCTAssertEqual(quick.targetID, 2, name)
+                XCTAssertTrue(quick.compose.draft.markdown.contains("For Anna"), name)
+                if leaves {
+                    XCTAssertEqual(quick.mode, start, name)
+                    XCTAssertEqual(quick.compose.draft.to, before.to, name)
+                    XCTAssertEqual(quick.compose.draft.markdown, before.markdown, name)
+                    XCTAssertEqual(quick.compose.draft.forwardOf, before.forwardOf, name)
+                    try await QuickReplyFixtures.waitUntil { reader.state.messages.map(\.id) == [1] }
+                } else {
+                    XCTAssertEqual(quick.mode, wanted, name)
+                }
+                await model.sendQuickReply(quick.press)
+                let sent: DraftInfo = try XCTUnwrap(service.sentDrafts.first, name)
+                XCTAssertEqual(sent.to, [leaves ? "anna@example.com" : "sender2@example.com"], name)
+                XCTAssertTrue(sent.markdown.contains("For Anna"), name)
+            }
+        }
+    }
 }

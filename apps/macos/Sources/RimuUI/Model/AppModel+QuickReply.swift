@@ -76,6 +76,8 @@ extension AppModel {
         let showsFocus: Bool = place?.showsFocus ?? reader.showsFocus
         // What the conversation was known not to have when this was asked for.
         let absentID: UInt64? = if let place { place.absentID } else { reader.absentID }
+        let goneID: UInt64? = if let place { place.reply?.goneTargetID } else { reader.quickReply?.goneTargetID }
+        let knownGone: Set<UInt64> = Set([absentID, goneID].compactMap { $0 })
         /// Whether a box holds the reply asked for, when that was a saved one.
         func isAskedFor(_ quick: QuickReplyModel) -> Bool {
             guard let wanted = place?.savedDraftID else {
@@ -112,12 +114,12 @@ extension AppModel {
                 return true
             }
             if !appeared.isOpen, isAskedFor(appeared) {
-                await reopen(appeared, mode: mode, to: wantedTarget(appeared), absentID: absentID)
+                await reopen(appeared, mode: mode, to: wantedTarget(appeared), knownGone: knownGone)
             }
             return false
         }
         if let existing = reader.quickReply, existing.threadID == row.threadId, existing.isEditing, !existing.isBlank {
-            await reopen(existing, mode: mode, to: wantedTarget(existing), absentID: absentID)
+            await reopen(existing, mode: mode, to: wantedTarget(existing), knownGone: knownGone)
             return
         }
         while let entry = nextEntry(), tried.insert(entry.id).inserted {
@@ -139,7 +141,7 @@ extension AppModel {
             switch outcome {
             case .restored(let restored):
                 reader.quickReply = restored
-                await reopen(restored, mode: mode, to: wantedTarget(restored), absentID: absentID)
+                await reopen(restored, mode: mode, to: wantedTarget(restored), knownGone: knownGone)
                 return
             case .unavailable:
                 // Opened elsewhere, or began to be queued, meanwhile.
@@ -172,7 +174,7 @@ extension AppModel {
         }
         let newMode: QuickReplyMode = mode ?? .reply
         let read: Result<DraftInfo, Error> = await quickReplyDraft(newMode, to: target)
-        let isAnswerable: Bool = await isStillAnswerable(target, in: reader, absentID: absentID)
+        let isAnswerable: Bool = await isStillAnswerable(target, in: reader, knownGone: knownGone)
         // Nothing waits between this and the box when it may be put there.
         guard isAnswerable, await mayInstall() else {
             return
@@ -330,11 +332,11 @@ extension AppModel {
     ///   - quick: The quick reply.
     ///   - mode: The mode asked for; `nil` keeps its own.
     ///   - target: The message to answer.
-    ///   - absentID: What the conversation was known not to have when this
-    ///     was asked for (`ReaderModel.absentID`).
-    private func reopen(_ quick: QuickReplyModel, mode: QuickReplyMode?, to target: UInt64, absentID: UInt64?) async {
+    ///   - knownGone: What the conversation was known not to have when this
+    ///     was asked for.
+    private func reopen(_ quick: QuickReplyModel, mode: QuickReplyMode?, to target: UInt64, knownGone: Set<UInt64>) async {
         switch await retargetQuickReply(
-            quick, mode: mode ?? quick.pendingRetarget?.mode ?? quick.mode, to: target, absentID: absentID)
+            quick, mode: mode ?? quick.pendingRetarget?.mode ?? quick.mode, to: target, knownGone: knownGone)
         {
         case .applied, .failed:
             quick.open()
@@ -403,18 +405,23 @@ extension AppModel {
     }
 
     /// Switch the open quick reply's mode (the mode menu): recipients and
-    /// subject come from the core's draft for that mode.
+    /// subject come from the core's draft for that mode. When the message
+    /// answered leaves the conversation while that is read, the box keeps
+    /// its mode, recipients and subject; one that was known to be gone when
+    /// the mode was chosen is answered in the new mode.
     ///
     /// - Parameters:
     ///   - mode: The new mode.
     ///   - pressed: The box the menu belongs to; `nil` for the active reader's.
     ///     Nothing changes once that box was closed.
     public func setQuickReplyMode(_ mode: QuickReplyMode, of pressed: QuickReplyPress? = nil) async {
-        guard let quick = openBox(pressed) else {
+        guard let press = pressed ?? activeReader.quickReply?.press, let quick = openBox(press) else {
             return
         }
         // Choosing the mode shown counts too: it drops a change still being read.
-        _ = await retargetQuickReply(quick, mode: mode, to: quick.pendingRetarget?.targetID ?? quick.targetID)
+        _ = await retargetQuickReply(
+            quick, mode: mode, to: quick.pendingRetarget?.targetID ?? quick.targetID,
+            knownGone: Set([press.goneTargetID].compactMap { $0 }))
     }
 
     /// Choose a mode in the mode menu (a click, or Return on the highlighted
@@ -425,11 +432,13 @@ extension AppModel {
     ///   - pressed: The box the menu belongs to; `nil` for the active reader's.
     ///     Nothing changes once that box was closed.
     public func chooseQuickReplyMode(_ mode: QuickReplyMode? = nil, of pressed: QuickReplyPress? = nil) async {
-        guard let quick = openBox(pressed), let chosen = mode ?? quick.modeMenu?.highlighted else {
+        guard let press = pressed ?? activeReader.quickReply?.press, let quick = openBox(press),
+            let chosen = mode ?? quick.modeMenu?.highlighted
+        else {
             return
         }
         quick.closeModeMenu()
-        await setQuickReplyMode(chosen, of: quick.press)
+        await setQuickReplyMode(chosen, of: press)
     }
 
     /// "Reply to the latest instead": answer the message that was the
@@ -446,7 +455,8 @@ extension AppModel {
             return
         }
         _ = await retargetQuickReply(
-            quick, mode: quick.pendingRetarget?.mode ?? quick.mode, to: latest, needsShown: true)
+            quick, mode: quick.pendingRetarget?.mode ?? quick.mode, to: latest, needsShown: true,
+            knownGone: Set([press.goneTargetID].compactMap { $0 }))
     }
 
     /// Whether a reader knows its whole conversation and a message is in it.
@@ -659,12 +669,12 @@ extension AppModel {
     ///   - needsShown: Whether the conversation must still show it once its
     ///     draft was read; a change that takes over the message of one
     ///     being read takes this over too.
-    ///   - absentID: What the conversation was known not to have when this
-    ///     was asked for (`ReaderModel.absentID`).
+    ///   - knownGone: What the conversation was known not to have when this
+    ///     was asked for: that is answered all the same.
     /// - Returns: What became of it.
     private func retargetQuickReply(
         _ quick: QuickReplyModel, mode: QuickReplyMode, to target: UInt64, needsShown: Bool = false,
-        absentID: UInt64? = nil
+        knownGone: Set<UInt64>
     ) async -> RetargetOutcome {
         guard let reader = reader(holding: quick), canRetarget(quick) else {
             return .superseded
@@ -678,15 +688,14 @@ extension AppModel {
         let request: UUID = quick.beginRetarget(mode: mode, targetID: target, needsShown: needsShown)
         let conversation: Int64 = quick.threadID
         let read: Result<DraftInfo, Error> = await quickReplyDraft(mode, to: target)
-        // The reader may not know yet what the store has. The message the
-        // box answers already was confirmed when it was chosen.
+        // The reader may not know yet what the store has. That holds for the
+        // message the box answers already too: another mode takes its
+        // recipients in place of those shown.
         let isAnswerable: Bool
-        if target == quick.targetID {
-            isAnswerable = true
-        } else if needsShown {
+        if needsShown, target != quick.targetID {
             isAnswerable = await isStored(target, in: reader) == true
         } else {
-            isAnswerable = await isStillAnswerable(target, in: reader, absentID: absentID)
+            isAnswerable = await isStillAnswerable(target, in: reader, knownGone: knownGone)
         }
         guard quick.endRetarget(request), let holder = self.reader(holding: quick), canRetarget(quick) else {
             return .superseded
@@ -695,7 +704,7 @@ extension AppModel {
         // meanwhile, it is asked for again there.
         let isThere: Bool = isAnswerable && quick.threadID == conversation && shows(holder, target)
         if needsShown, target != quick.targetID, !isThere {
-            return await retargetQuickReply(quick, mode: mode, to: quick.targetID)
+            return await retargetQuickReply(quick, mode: mode, to: quick.targetID, knownGone: knownGone)
         }
         guard isAnswerable else {
             return .superseded
@@ -707,7 +716,7 @@ extension AppModel {
         case .failure(let error):
             reportQuickReplyFailure(
                 error, mode: mode, target: target,
-                place: QuickReplyPlace(reader: reader, threadID: quick.threadID, absentID: absentID))
+                place: QuickReplyPlace(reader: reader, threadID: quick.threadID, absentID: knownGone.contains(target) ? target : nil))
             return .failed
         }
     }
@@ -754,16 +763,14 @@ extension AppModel {
     /// - Parameters:
     ///   - messageID: The message.
     ///   - reader: The reader it was asked for in.
-    ///   - absentID: What the conversation was known not to have when the
-    ///     reply was asked for (`ReaderModel.absentID`): that message was
-    ///     asked for all the same.
-    /// - Returns: `true` also when the store cannot say.
-    private func isStillAnswerable(_ messageID: UInt64, in reader: ReaderModel, absentID: UInt64?) async -> Bool {
-        if messageID == absentID, messageID == reader.absentID {
+    ///   - knownGone: What the conversation was known not to have when the
+    ///     reply was asked for: that was asked for all the same.
+    /// - Returns: `true` also when neither the store nor the reader can say.
+    private func isStillAnswerable(_ messageID: UInt64, in reader: ReaderModel, knownGone: Set<UInt64>) async -> Bool {
+        if knownGone.contains(messageID), reader.lacks(messageID) {
             return true
         }
-        let isThere: Bool? = await isStored(messageID, in: reader)
-        return isThere != false && holdsMessage(messageID, in: reader)
+        return await isStored(messageID, in: reader) ?? !reader.lacks(messageID)
     }
 
     /// Read the core's reply or forward draft off the main thread.

@@ -22,6 +22,9 @@ public final class QuickReplyModel {
     /// conversation is loading, or could not be read). The reader that
     /// shows the box keeps it (`ReaderModel.tellNewest`).
     public internal(set) var newestID: UInt64?
+    /// The conversation's messages as its reader knows them; `nil` while
+    /// that loads or could not be read.
+    @ObservationIgnored var conversationIDs: Set<UInt64>?
     /// What the user typed in the box (the text above the tail).
     public private(set) var userText: String
     /// The core's reply or forward Markdown for the target and mode.
@@ -405,6 +408,11 @@ public final class QuickReplyModel {
         }
         pendingRetarget = nil
         return true
+    }
+
+    /// The message answered, when the conversation is known not to have it any more.
+    var goneTargetID: UInt64? {
+        conversationIDs.map { $0.contains(targetID) } == false ? targetID : nil
     }
 
     /// Drop the change being read, if any: the box stays as it is shown.

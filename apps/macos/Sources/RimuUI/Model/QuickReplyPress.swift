@@ -14,6 +14,9 @@ public struct QuickReplyPress {
     let send: SendPress
     /// The conversation's newest message then, for "Reply to the latest instead".
     let newestID: UInt64?
+    /// The message it answered, when that was known to have left the
+    /// conversation: a mode chosen all the same still applies to it.
+    let goneTargetID: UInt64?
 
     /// Take a box as it is now.
     ///
@@ -23,6 +26,7 @@ public struct QuickReplyPress {
         opening = quick.closings
         send = quick.compose.sendPress
         newestID = quick.newestID
+        goneTargetID = quick.goneTargetID
     }
 
     /// Whether the box is open and neither closed nor left its reader since.
