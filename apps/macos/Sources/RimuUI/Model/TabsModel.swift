@@ -13,6 +13,10 @@ public final class TabsModel {
     public private(set) var tabs: [MailTab] = []
     /// The shown mail tab, or `nil` for the mailbox tab.
     public private(set) var active: MailTab?
+    /// Counts the times a tab was chosen, also the one shown already, or
+    /// the one shown was closed: what was asked for before does not come in
+    /// front of it (`OpeningMark`).
+    @ObservationIgnored private(set) var choices: Int = 0
     /// Whether the All tabs menu is open.
     public private(set) var isMenuOpen: Bool = false
     /// The menu row with the keyboard focus (0 is the mailbox tab).
@@ -39,7 +43,7 @@ public final class TabsModel {
     /// - Parameter tab: The new tab.
     public func append(_ tab: MailTab) {
         tabs.append(tab)
-        active = tab
+        choose(tab)
     }
 
     /// Show a mail tab.
@@ -49,12 +53,20 @@ public final class TabsModel {
         guard tabs.contains(where: { $0 === tab }) else {
             return
         }
-        active = tab
+        choose(tab)
     }
 
     /// Show the mailbox tab.
     public func selectMailbox() {
-        active = nil
+        choose(nil)
+    }
+
+    /// Show a tab, and count that.
+    ///
+    /// - Parameter tab: The mail tab; `nil` for the mailbox tab.
+    private func choose(_ tab: MailTab?) {
+        choices += 1
+        active = tab
     }
 
     /// Show the tab with a Cmd-number: 1 is the mailbox, 2 the first mail tab,
@@ -65,18 +77,18 @@ public final class TabsModel {
     @discardableResult
     public func select(number: Int) -> Bool {
         if number == 9 {
-            active = tabs.last
+            choose(tabs.last)
             return true
         }
         if number == 1 {
-            active = nil
+            choose(nil)
             return true
         }
         let index: Int = number - 2
         guard index >= 0, index < tabs.count else {
             return false
         }
-        active = tabs[index]
+        choose(tabs[index])
         return true
     }
 
@@ -108,7 +120,7 @@ public final class TabsModel {
         // The tab's reader goes with it: its quick reply saves what it holds.
         tab.reader.dropQuickReply()
         if active === tab {
-            active = index > 0 ? tabs[index - 1] : nil
+            choose(index > 0 ? tabs[index - 1] : nil)
         }
         if tabs.isEmpty {
             // No tab bar, so no menu either.
@@ -167,9 +179,9 @@ public final class TabsModel {
     /// - Parameter index: The row: 0 for the mailbox tab, then the mail tabs in order.
     public func chooseMenuRow(_ index: Int) {
         if index == 0 {
-            active = nil
+            choose(nil)
         } else if tabs.indices.contains(index - 1) {
-            active = tabs[index - 1]
+            choose(tabs[index - 1])
         }
         isMenuOpen = false
     }

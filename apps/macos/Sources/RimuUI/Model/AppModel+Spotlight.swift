@@ -17,8 +17,9 @@ extension AppModel {
 
     /// Open the conversation of a result picked in Spotlight in a mail tab
     /// (or show the tab that already has it), with that message expanded and
-    /// marked read. Nothing opens when another conversation was opened in a
-    /// tab or window while the message was looked up.
+    /// marked read. Nothing opens when something else was chosen while the
+    /// message was looked up: a conversation, a tab, or a message with
+    /// `n`/`p` or a click.
     ///
     /// - Parameter identifier: The picked item's identifier.
     public func openSpotlightItem(_ identifier: String) async {
@@ -26,11 +27,10 @@ extension AppModel {
             return
         }
         environment.activateApp()
-        openings += 1
-        let opening: Int = openings
+        let mark: OpeningMark = markOpening()
         let service: MailService = self.service
         let found: MessageRow? = try? await Background.run { try service.messageRow(messageId: messageID) }
-        guard opening == openings else {
+        guard isLatestChoice(mark) else {
             return
         }
         guard let row = found else {

@@ -39,7 +39,7 @@ final class OpeningOrderTests: XCTestCase {
     /// later choice counts, whichever is read first, and message 2 stays
     /// as that left it.
     func testAnEarlierPickLeavesALaterChoiceAlone() async throws {
-        for (held, later) in [("row", "picked"), ("conversation", "picked"), ("conversation", "focused")] {
+        for (held, later) in ["row", "conversation"].flatMap({ [($0, "picked"), ($0, "focused")] }) {
             for earlierEndsFirst in [false, true] {
                 let name: String = "\(held) held, \(later), the earlier ends first: \(earlierEndsFirst)"
                 let (service, model): (FakeMailService, AppModel) = await QuickReplyFixtures.makeMailboxes()
@@ -75,6 +75,55 @@ final class OpeningOrderTests: XCTestCase {
                 XCTAssertEqual(reader.focusedID, 1, name)
                 XCTAssertEqual(service.message(2)?.isRead, false, name)
                 try await assertReplyGoes(to: 1, from: model, service, name)
+            }
+        }
+    }
+
+    /// Two conversations are open in tabs, message 2 in front is picked in
+    /// Spotlight again, and while its row is looked up the other tab, or a
+    /// message in the mailbox tab, is chosen: that stays in front as it is
+    /// and is answered. Chosen after the pick has ended, it is too.
+    func testATabChosenDuringAPickStaysInFront() async throws {
+        for later in ["other tab", "other tab in the menu", "mailbox tab", "there and back"] {
+            for earlierEndsFirst in [false, true] {
+                let name: String = "\(later), the earlier ends first: \(earlierEndsFirst)"
+                let (service, model): (FakeMailService, AppModel) = await QuickReplyFixtures.makeMailboxes()
+                service.addMessages([9], to: 10, read: true)
+                service.setThread([9], threadId: 900)
+                await model.refreshLive()
+                await pick(9, in: model)
+                await pick(2, in: model)
+                let hold: HeldCall = HeldCall()
+                service.messageRowHook = { hold.wait() }
+                let earlier: Task<Void, Never> = Task { @MainActor in await self.pick(2, in: model) }
+                try await QuickReplyFixtures.waitUntil { hold.isWaiting }
+                service.messageRowHook = nil
+                if earlierEndsFirst {
+                    hold.release()
+                    await earlier.value
+                }
+                switch later {
+                case "other tab":
+                    XCTAssertTrue(model.handleTabKey(.select(2)), name)
+                case "other tab in the menu":
+                    model.tabs.openMenu()
+                    model.tabs.chooseMenuRow(1)
+                case "mailbox tab":
+                    XCTAssertTrue(model.handleTabKey(.select(1)), name)
+                    await model.open(9)
+                default:
+                    XCTAssertTrue(model.handleTabKey(.select(2)), name)
+                    XCTAssertTrue(model.handleTabKey(.select(3)), name)
+                    _ = await model.activeReader.focus(by: -1)
+                }
+                let chosen: ReaderModel = model.activeReader
+                hold.release()
+                await earlier.value
+
+                XCTAssertTrue(model.activeReader === chosen, name)
+                let answered: UInt64 = later == "there and back" ? 1 : 9
+                XCTAssertEqual(chosen.replyTargetID, answered, name)
+                try await assertReplyGoes(to: answered, from: model, service, name)
             }
         }
     }
