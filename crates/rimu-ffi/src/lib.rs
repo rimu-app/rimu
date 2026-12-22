@@ -843,13 +843,20 @@ impl Rimu {
 
     /// The messages of a conversation, oldest first.
     ///
-    /// Inputs: the thread id from a row and that row's message id (the
-    /// message the conversation is opened from), if known. Messages in Trash
-    /// or Junk only, and drafts, are left out unless they share a mailbox
-    /// with the opened message. Each message names the mailbox to act on.
-    pub fn thread_messages(&self, thread_id: i64, opened_message: Option<u64>) -> Result<Vec<MessageRow>> {
+    /// Inputs: the thread id from a row, that row's message id (the message
+    /// the conversation is opened on) and its mailbox (the one it is opened
+    /// from), if known. Messages in Trash or Junk only, and drafts, are left
+    /// out unless the conversation is opened from the mailbox they are in
+    /// (see [`rimu_store::Store::thread_messages`]). Each message names the
+    /// mailbox to act on.
+    pub fn thread_messages(
+        &self,
+        thread_id: i64,
+        opened_message: Option<u64>,
+        opened_from: Option<i64>,
+    ) -> Result<Vec<MessageRow>> {
         let mut rows = Vec::new();
-        for message in self.core.store().thread_messages(ThreadId(thread_id), opened_message)? {
+        for message in self.core.store().thread_messages(ThreadId(thread_id), opened_message, opened_from.map(MailboxId))? {
             let mailbox_id = self.core.default_mailbox(message.doc_id)?.map(|m| m.0);
             rows.push(MessageRow { mailbox_id, ..MessageRow::from(message) });
         }
@@ -2288,6 +2295,48 @@ mod tests {
         assert_eq!((rimu.messages(inbox.0, 0, 10).unwrap().len(), rimu.messages(junk.0, 0, 10).unwrap().len()), (3, 1));
     }
 
+    /// The message a conversation was opened on leaves it once it is thrown
+    /// away, also while the move waits for the server; opened from there, or
+    /// from an unknown mailbox, it shows it. A move to the archive hides nothing.
+    #[test]
+    fn a_queued_move_to_trash_leaves_the_conversation() {
+        for (name, hides) in [("trash", true), ("spam", true), ("archive", false)] {
+            let dir = tempfile::tempdir().unwrap();
+            let rimu = Rimu::open(dir.path().to_string_lossy().into_owned(), false).unwrap();
+            let store = rimu.core.store();
+            let account = store.add_account("me@example.com", "Me").unwrap();
+            let inbox = store.upsert_mailbox(account, "INBOX", Some(MailboxRole::Inbox)).unwrap();
+            let trash = store.upsert_mailbox(account, "Trash", Some(MailboxRole::Trash)).unwrap();
+            let junk = store.upsert_mailbox(account, "Junk", Some(MailboxRole::Junk)).unwrap();
+            let archive = store.upsert_mailbox(account, "Archive", Some(MailboxRole::Archive)).unwrap();
+            let anna = "Message-ID: <1@x>\r\nFrom: anna@example.com\r\nSubject: Plan\r\n\r\nOne.\r\n";
+            let ben = "Message-ID: <2@x>\r\nIn-Reply-To: <1@x>\r\nReferences: <1@x>\r\n\
+                       From: ben@example.com\r\nSubject: Re: Plan\r\n\r\nTwo.\r\n";
+            for (uid, raw) in [(1, anna), (2, ben)] {
+                let at = Location { mailbox: inbox, uid, flags: Flags::default(), modseq: None };
+                rimu.core.ingest(&at, raw.as_bytes()).unwrap();
+            }
+            let rows = rimu.messages(inbox.0, 0, 10).unwrap();
+            let ben = rows.iter().find(|r| r.subject.starts_with("Re:")).unwrap();
+            let shows = |from: Option<i64>| {
+                let messages = rimu.thread_messages(ben.thread_id, Some(ben.id), from).unwrap();
+                messages.iter().any(|r| r.id == ben.id)
+            };
+            assert!(shows(Some(inbox.0)), "{name}");
+
+            let moved_to = match name {
+                "trash" => rimu.trash(inbox.0, ben.id).map(|_| trash),
+                "spam" => rimu.spam(inbox.0, ben.id).map(|_| junk),
+                _ => rimu.archive(inbox.0, ben.id).map(|_| archive),
+            }
+            .unwrap();
+
+            assert_eq!(shows(Some(inbox.0)), !hides, "{name}");
+            assert!(shows(Some(moved_to.0)), "{name}");
+            assert!(shows(None), "{name}");
+        }
+    }
+
     #[test]
     fn rows_bodies_actions_and_outbox_cross_the_bridge() {
         let dir = tempfile::tempdir().unwrap();
@@ -2333,7 +2382,7 @@ mod tests {
             assert_eq!(rimu.smart_conversations_filtered(kind, unread, vec![], 0, 10).unwrap(), plain, "{kind:?}");
             assert!(rimu.smart_conversations_filtered(kind, starred, vec![], 0, 10).unwrap().is_empty(), "{kind:?}");
         }
-        assert_eq!(rimu.thread_messages(conversations[0].thread_id, None).unwrap()[0].subject, "Invoice");
+        assert_eq!(rimu.thread_messages(conversations[0].thread_id, None, None).unwrap()[0].subject, "Invoice");
         let rows = rimu.messages(inbox.0, 0, 10).unwrap();
         assert_eq!(
             (rows[0].subject.as_str(), rows[0].is_read, rows[0].from_name.as_deref()),

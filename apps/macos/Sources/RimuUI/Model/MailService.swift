@@ -498,15 +498,17 @@ public protocol MailService: AnyObject, Sendable, RulesService, SavedSearchServi
 
     /// The messages of a conversation, oldest first, each naming its mailbox.
     ///
-    /// Messages only in Trash or Junk, and drafts, are left out unless they
-    /// share a mailbox with the opened message.
+    /// Messages only in Trash or Junk, and drafts, are left out unless the
+    /// conversation is opened from the mailbox they are in.
     ///
     /// - Parameters:
     ///   - threadId: The thread id from a row.
     ///   - openedMessage: The id of the row the conversation is opened from, if any.
+    ///   - openedFrom: That row's mailbox; `nil` when it names none (the
+    ///     mailboxes the opened message is in then count).
     /// - Returns: The messages.
     /// - Throws: `RimuError` when the store fails.
-    func threadMessages(threadId: Int64, openedMessage: UInt64?) throws -> [MessageRow]
+    func threadMessages(threadId: Int64, openedMessage: UInt64?, openedFrom: Int64?) throws -> [MessageRow]
 
     /// Archive a conversation as seen in a mailbox.
     ///

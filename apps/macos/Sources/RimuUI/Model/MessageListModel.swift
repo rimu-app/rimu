@@ -240,10 +240,10 @@ public final class MessageListModel {
         let generation: Int = self.generation
         for thread in threads {
             // The conversation as it opens from its row in this list.
-            let opened: UInt64? = rows.first { $0.threadId == thread }?.id
+            let opened: MessageRow? = rows.first { $0.threadId == thread }
             guard
                 let messages = try? await Background.run({
-                    try service.threadMessages(threadId: thread, openedMessage: opened)
+                    try service.threadMessages(threadId: thread, openedMessage: opened?.id, openedFrom: opened?.mailboxId)
                 }),
                 generation == self.generation, expandedThreads.contains(thread)
             else {
@@ -363,6 +363,8 @@ public final class MessageListModel {
     /// so a restored message fits) and keep the selection when it is still
     /// there. Expanded conversations still listed keep their expansion and get
     /// fresh messages; a selected child that is gone gives the selection to its row.
+    /// A conversation whose row stands for another message now (one arrived, or
+    /// its newest left) is the same one: it stays selected, with its child.
     ///
     /// The rows are read off the main thread, so a read can overlap a local
     /// change (a row archived or starred meanwhile) and hold the rows from
@@ -388,6 +390,7 @@ public final class MessageListModel {
                 }
             } while edits != self.edits
             shownReload = number
+            let selectedThread: Int64? = showsConversations ? selectedRow?.threadId : nil
             rows = page.rows
             multi.prune(rows.map(\.id))
             reachedEnd = page.rows.count < Int(limit)
@@ -397,8 +400,14 @@ public final class MessageListModel {
             searchCorrections = page.corrections
             searchHighlight = page.highlight
             loadError = nil
-            if let selectedID, !rows.contains(where: { $0.id == selectedID }) {
-                selection = nil
+            if let selected = selection, !rows.contains(where: { $0.id == selected.rowID }) {
+                let row: UInt64? = rows.first { $0.threadId == selectedThread }?.id
+                switch selected {
+                case .conversation:
+                    selection = row.map(ListItem.conversation)
+                case .child(_, let message):
+                    selection = row.map { .child(row: $0, message: message) }
+                }
             }
             let listed: Set<Int64> = Set(rows.filter(hasChildren).map(\.threadId))
             expandedThreads = expandedThreads.intersection(listed)

@@ -163,10 +163,20 @@ extension AppModel {
         guard !compose.isGone(draftID), drafts.contains(where: { $0.id == draftID }) else {
             return
         }
+        offerCancelUndo(draftID: draftID, accountID: entry.accountId)
+    }
+
+    /// Offer Undo of Cancel on the bar.
+    ///
+    /// - Parameters:
+    ///   - draftID: The saved draft the message became.
+    ///   - accountID: Its account.
+    ///   - label: What the bar says; when an Undo did not work, why. The
+    ///     bar shows an offer before a notice, and the reason goes with it.
+    private func offerCancelUndo(draftID: Int64, accountID: Int64, label: String = "Moved to Drafts") {
         undo.present(
             UndoOffer(
-                kind: .outgoingCancelled(draftID: draftID, accountID: entry.accountId), label: "Moved to Drafts",
-                accountID: entry.accountId))
+                kind: .outgoingCancelled(draftID: draftID, accountID: accountID), label: label, accountID: accountID))
     }
 
     /// Turn a waiting message into a saved draft (off the main thread) and
@@ -200,9 +210,10 @@ extension AppModel {
     /// box, or one that closed a moment ago with its last save still on
     /// its way) first writes what it holds and is held, so the message
     /// is the draft as the user left it and no editor saves or sends it
-    /// meanwhile. When one of them cannot save, nothing is queued: the
+    /// meanwhile. When one of them cannot save, or is still being given a
+    /// file, an image or a template, nothing is queued: the
     /// editors and the saved draft stay as they are and the offer comes
-    /// back, to try again. The core then reads the saved draft itself
+    /// back with the reason, to try again. The core then reads the saved draft itself
     /// and queues that version only. Once it is queued the editors are
     /// done (a window closes, a quick reply's box goes), so none of them
     /// can queue the message a second time; and while Undo runs the draft
@@ -221,39 +232,41 @@ extension AppModel {
         guard let token = compose.take(draftID) else {
             // A send or a discard owns it. If that fails the draft is
             // still there, so the offer stays.
-            undo.present(
-                UndoOffer(
-                    kind: .outgoingCancelled(draftID: draftID, accountID: accountID), label: "Moved to Drafts",
-                    accountID: accountID))
+            offerCancelUndo(draftID: draftID, accountID: accountID)
             return
         }
         defer { compose.giveBack(draftID, token) }
         let editors: [ComposeModel] = compose.editors(ofDraft: draftID)
         guard editors.filter(\.hasUnsavedEdit).count <= 1 else {
             // Two editors with text of their own: saving one would write over the other.
-            notice = "Undo failed: the draft is open twice with different edits"
-            undo.present(
-                UndoOffer(
-                    kind: .outgoingCancelled(draftID: draftID, accountID: accountID), label: "Moved to Drafts",
-                    accountID: accountID))
+            offerCancelUndo(
+                draftID: draftID, accountID: accountID, label: "Undo failed: the draft is open twice with different edits")
             return
         }
         var held: [ComposeModel] = []
         for editor in editors {
-            guard await editor.holdForQueueing() else {
+            let hold: ComposeModel.QueueingHold = await editor.holdForQueueing()
+            guard hold == .held else {
                 held.forEach { $0.endHold(queued: nil) }
                 // A kept editor whose text was written now, or whose
                 // emptied draft was deleted now, has nothing left to keep.
                 editors.forEach { compose.forgetIfSettled($0.id) }
+                let why: String?
+                switch hold {
+                case .notSaved(let failed):
+                    why = failed
+                case .stillAdding:
+                    why = "Undo failed: \(ComposeModel.stillAdding)"
+                case .notAdded:
+                    why = "Undo failed: a file could not be added"
+                case .held, .notEdited:
+                    why = nil
+                }
                 if editor.savedDraftID == nil {
                     // An emptied reply: its draft is deleted, there is nothing to queue.
                     await refreshDrafts()
-                } else if let failed = editor.saveError {
-                    notice = failed
-                    undo.present(
-                        UndoOffer(
-                            kind: .outgoingCancelled(draftID: draftID, accountID: accountID), label: "Moved to Drafts",
-                            accountID: accountID))
+                } else if let why {
+                    offerCancelUndo(draftID: draftID, accountID: accountID, label: why)
                 }
                 // Else it is being sent, or was sent or discarded just now: that decides what becomes of the draft.
                 return

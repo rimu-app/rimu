@@ -11,14 +11,17 @@ import RimuCore
 public final class QuickReplyModel {
     /// The draft behind the box (recipients, From, attachments, saving, sending).
     public let compose: ComposeModel
-    /// The conversation the reply belongs to.
-    public let threadID: Int64
+    /// The conversation the reply belongs to; another one once that became
+    /// part of it (`ReaderModel.refresh`).
+    public internal(set) var threadID: Int64
     /// How it answers.
     public private(set) var mode: QuickReplyMode
     /// The message answered.
     public private(set) var targetID: UInt64
-    /// The conversation's newest message.
-    public internal(set) var newestID: UInt64
+    /// The conversation's newest message; `nil` while it is not known (the
+    /// conversation is loading, or could not be read). The reader that
+    /// shows the box keeps it (`ReaderModel.tellNewest`).
+    public internal(set) var newestID: UInt64?
     /// What the user typed in the box (the text above the tail).
     public private(set) var userText: String
     /// The core's reply or forward Markdown for the target and mode.
@@ -53,6 +56,9 @@ public final class QuickReplyModel {
         let mode: QuickReplyMode
         /// The message to answer.
         let targetID: UInt64
+        /// Whether the conversation must still show that message when the
+        /// change is applied ("Reply to the latest instead").
+        let needsShown: Bool
     }
 
     /// The latest change asked for that is not applied yet. Only this one
@@ -71,7 +77,7 @@ public final class QuickReplyModel {
     ///   - threadID: The conversation.
     ///   - mode: How it answers.
     ///   - targetID: The message answered.
-    ///   - newestID: The conversation's newest message.
+    ///   - newestID: The conversation's newest message, once known.
     ///   - original: The core's Markdown for the target and mode.
     ///   - userText: What the box shows.
     ///   - isOpen: Whether the box starts open.
@@ -79,7 +85,7 @@ public final class QuickReplyModel {
     ///   - coreAttachmentIDs: The attachments that came with the core's
     ///     draft; `nil` when all of them did (a new box).
     public init(
-        compose: ComposeModel, threadID: Int64, mode: QuickReplyMode, targetID: UInt64, newestID: UInt64,
+        compose: ComposeModel, threadID: Int64, mode: QuickReplyMode, targetID: UInt64, newestID: UInt64?,
         original: String, userText: String, isOpen: Bool, hasTail: Bool = true, coreAttachmentIDs: Set<UUID>? = nil
     ) {
         self.hasTail = hasTail
@@ -143,9 +149,10 @@ public final class QuickReplyModel {
                 for: mode.kind.layout(originalApart: compose.draft.quoted != nil), adds: adds) ?? .none)
     }
 
-    /// Whether the box answers a message other than the newest (the context row shows).
+    /// Whether the box answers a message other than the newest, as far as
+    /// that is known (the context row shows).
     public var isEarlier: Bool {
-        targetID != newestID
+        newestID.map { $0 != targetID } ?? false
     }
 
     /// Whether the "Add signature" checkbox shows: the sending account has a
@@ -378,9 +385,11 @@ public final class QuickReplyModel {
     /// - Parameters:
     ///   - mode: The mode.
     ///   - targetID: The message to answer.
+    ///   - needsShown: Whether the conversation must still show it when the change is applied.
     /// - Returns: The request, for `endRetarget(_:)`.
-    func beginRetarget(mode: QuickReplyMode, targetID: UInt64) -> UUID {
-        let request: PendingRetarget = PendingRetarget(id: UUID(), mode: mode, targetID: targetID)
+    func beginRetarget(mode: QuickReplyMode, targetID: UInt64, needsShown: Bool) -> UUID {
+        let request: PendingRetarget = PendingRetarget(
+            id: UUID(), mode: mode, targetID: targetID, needsShown: needsShown)
         pendingRetarget = request
         return request.id
     }

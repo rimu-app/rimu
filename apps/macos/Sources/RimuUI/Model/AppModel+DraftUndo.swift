@@ -11,6 +11,7 @@ extension AppModel {
     /// - Parameter model: The draft (a compose window's or a quick reply's).
     func wireDraftCallbacks(_ model: ComposeModel) {
         model.onDiscarded = { [weak self] model in
+            model.failureNoticesEnded()
             self?.offerDiscardUndo(model)
         }
         model.onSaveFailed = { [weak self] model in

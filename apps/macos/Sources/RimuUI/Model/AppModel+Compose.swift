@@ -280,9 +280,23 @@ extension AppModel {
         model.undoSendSeconds = { [weak self] in self?.general.undoSendSeconds ?? GeneralSettings.defaultUndoSendSeconds }
         model.reducesNewImages = { [weak self] in self?.general.reducesNewImages ?? false }
         model.onSent = { [weak self] model, outboxID in
+            // It went without what could not be added, from a quick reply's box or the full editor.
+            model.failureNoticesEnded()
             // A quick reply has no window: register it so an undone send finds it.
             self?.compose.track(model)
             self?.handleSent(model, outboxID: outboxID)
+        }
+        model.onAdditionFailed = { [weak self, weak model] reason in
+            // A quick reply's box has no line of its own for it.
+            // The notice goes with the draft's own line.
+            guard let self, let model, !model.isDiscarded, self.quickReply(composeID: model.id) != nil else {
+                return
+            }
+            let failure: UUID = UUID()
+            self.report(reason, about: failure)
+            model.onAttachmentNoticeEnded = { [weak self] in
+                self?.withdrawNotice(about: failure)
+            }
         }
         wireDraftCallbacks(model)
         wireAttachmentWarning(model)

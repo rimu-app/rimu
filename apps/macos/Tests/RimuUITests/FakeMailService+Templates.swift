@@ -172,6 +172,19 @@ final class FakeTemplateStore: @unchecked Sendable {
         lock.withLock { fileData[key] }
     }
 
+    /// Drop copies, as when the files are gone from the disk.
+    ///
+    /// - Parameter key: The file's key; `nil` for every file.
+    func loseFiles(_ key: String? = nil) {
+        lock.withLock {
+            if let key {
+                fileData[key] = nil
+            } else {
+                fileData = [:]
+            }
+        }
+    }
+
     /// See `TemplatesService.collectTemplateFiles(keep:)`.
     ///
     /// - Parameter keep: Keys to keep.
@@ -244,7 +257,8 @@ extension FakeMailService {
     /// - Parameter key: The file's key.
     /// - Returns: Its bytes.
     func templateFileData(key: String) throws -> Data? {
-        templateStore.data(key: key)
+        templateFileHook?()
+        return templateStore.data(key: key)
     }
 
     /// See `TemplatesService.collectTemplateFiles(keep:)`.

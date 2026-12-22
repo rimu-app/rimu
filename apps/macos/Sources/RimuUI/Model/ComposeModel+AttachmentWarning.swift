@@ -24,7 +24,9 @@ extension ComposeModel {
     ///
     /// - Parameter old: The draft before the change.
     func attachmentDraftChanged(from old: ComposeDraft) {
-        guard old.subject != draft.subject || old.markdown != draft.markdown
+        // Byte for byte, as the check reads them (`AttachmentCheckInput`).
+        guard ExactText(text: old.subject) != ExactText(text: draft.subject)
+            || ExactText(text: old.markdown) != ExactText(text: draft.markdown)
             || old.attachments.map(\.id) != draft.attachments.map(\.id)
         else {
             return
@@ -44,11 +46,9 @@ extension ComposeModel {
 
     /// Decide a Send against the missing attachment warning.
     ///
-    /// - Parameters:
-    ///   - scheduled: The Send Later time picked, or `nil` for Send.
-    ///   - input: The text, subject and files as they are at the Send.
+    /// - Parameter scheduled: The Send Later time picked, or `nil` for Send.
     /// - Returns: Whether to queue the message, and when.
-    func attachmentDecision(scheduled: Date?, input: AttachmentCheckInput) async -> AttachmentSendDecision {
-        await attachmentWarning.decide(scheduled: scheduled, input: input, service: mailService)
+    func attachmentDecision(scheduled: Date?) async -> AttachmentSendDecision {
+        await attachmentWarning.decide(scheduled: scheduled, input: { attachmentCheckInput }, service: mailService)
     }
 }

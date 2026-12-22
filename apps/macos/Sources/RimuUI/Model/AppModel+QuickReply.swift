@@ -64,7 +64,8 @@ extension AppModel {
         }
         // Without the place it was asked for in, a message must be one the
         // conversation is known to have; while it loads that is its row's.
-        if place == nil, let messageID, messageID != row.id, !reader.state.messages.contains(where: { $0.id == messageID }) {
+        let isLoading: Bool = reader.state.messages.isEmpty
+        if place == nil, let messageID, isLoading ? messageID != row.id : !holdsMessage(messageID, in: reader) {
             return
         }
         // Each saved reply of the conversation is tried once, newest first.
@@ -72,12 +73,11 @@ extension AppModel {
         // Of several requests, the latest opens the box, whichever is read first.
         reader.quickReplyRequests += 1
         let request: Int = reader.quickReplyRequests
-        let newest: UInt64 = reader.state.messages.last?.id ?? row.id
         let showsFocus: Bool = place?.showsFocus ?? reader.showsFocus
         /// Whether a box holds the reply asked for, when that was a saved one.
         func isAskedFor(_ quick: QuickReplyModel) -> Bool {
             guard let wanted = place?.savedDraftID else {
-                return place?.showedNothing != true || quick.isBlank
+                return place?.showedNothing != true
             }
             return quick.compose.savedDraftID == wanted
         }
@@ -95,17 +95,17 @@ extension AppModel {
         func wantedTarget(_ quick: QuickReplyModel) -> UInt64 {
             messageID ?? (mode == nil && !showsFocus ? quick.pendingRetarget?.targetID ?? quick.targetID : target)
         }
-        /// A closed box that holds nothing, which a saved reply replaces.
-        let blank: QuickReplyModel? = reader.quickReply.flatMap { $0.isBlank && nextEntry() != nil ? $0 : nil }
         /// Whether this request may still put a box into the reader after
         /// a wait. A closed box that automatic restoration put there
-        /// meanwhile is opened instead; an open one is being written.
+        /// meanwhile is opened instead; an open one is being written. A
+        /// closed box that holds nothing is not a reply: the idle field
+        /// shows none, so its old mode and message are not taken up again.
         func mayInstall() async -> Bool {
             guard reader.quickReplyRequests == request, isShown(reader), reader.state.row?.threadId == row.threadId else {
                 return false
             }
             guard let appeared = reader.quickReply, appeared.threadID == row.threadId, appeared.isEditing,
-                !(appeared === blank && appeared.isBlank)
+                !appeared.isBlank
             else {
                 return true
             }
@@ -114,8 +114,7 @@ extension AppModel {
             }
             return false
         }
-        if blank == nil, let existing = reader.quickReply, existing.threadID == row.threadId, existing.isEditing {
-            existing.newestID = newest
+        if let existing = reader.quickReply, existing.threadID == row.threadId, existing.isEditing, !existing.isBlank {
             await reopen(existing, mode: mode, to: wantedTarget(existing))
             return
         }
@@ -128,7 +127,8 @@ extension AppModel {
                 showInWindow(editor)
                 return
             }
-            let outcome: QuickReplyRead = await restoreQuickReply(entry, threadID: row.threadId, newest: newest)
+            let outcome: QuickReplyRead = await restoreQuickReply(
+                entry, threadID: row.threadId, newest: reader.newestMessageID ?? row.id)
             // The read may have waited: the reader may show another
             // conversation by now, or hold a reply begun meanwhile.
             guard await mayInstall() else {
@@ -170,7 +170,9 @@ extension AppModel {
         }
         let newMode: QuickReplyMode = mode ?? .reply
         let read: Result<DraftInfo, Error> = await quickReplyDraft(newMode, to: target)
-        guard await mayInstall() else {
+        let isAnswerable: Bool = await isStillAnswerable(target, in: reader)
+        // Nothing waits between this and the box when it may be put there.
+        guard isAnswerable, await mayInstall() else {
             return
         }
         let info: DraftInfo
@@ -186,7 +188,7 @@ extension AppModel {
                 info, signature: signature(of: info.accountId, for: newMode.kind, originalApart: info.quoted != nil)))
         let model: ComposeModel = makeComposeModel(draft, focus: Self.composeFocus(for: newMode))
         reader.quickReply = QuickReplyModel(
-            compose: model, threadID: row.threadId, mode: newMode, targetID: target, newestID: newest,
+            compose: model, threadID: row.threadId, mode: newMode, targetID: target, newestID: reader.newestMessageID,
             original: info.markdown, userText: "", isOpen: true)
     }
 
@@ -255,9 +257,11 @@ extension AppModel {
     /// - Parameters:
     ///   - messageID: The message; `nil` when none was named.
     ///   - reader: The reader.
-    /// - Returns: `false` once the loaded conversation no longer has it.
+    /// - Returns: `false` once the loaded conversation no longer has it;
+    ///   `true` for one it was opened on and could not show (`missingID`):
+    ///   the core answers it, or says why it cannot.
     private func holdsMessage(_ messageID: UInt64?, in reader: ReaderModel) -> Bool {
-        guard let messageID, messageID != reader.state.row?.id, !reader.state.messages.isEmpty else {
+        guard let messageID, messageID != reader.missingID, !reader.state.messages.isEmpty else {
             return true
         }
         return reader.state.messages.contains { $0.id == messageID }
@@ -366,8 +370,9 @@ extension AppModel {
         else {
             return
         }
-        let newest: UInt64 = reader.state.messages.last?.id ?? row.id
-        guard case .restored(let restored) = await restoreQuickReply(entry, threadID: row.threadId, newest: newest),
+        guard
+            case .restored(let restored) = await restoreQuickReply(
+                entry, threadID: row.threadId, newest: reader.newestMessageID ?? row.id),
             canInstallQuickReply(in: reader, threadID: row.threadId),
             // A newer reply was saved while this one was read (the view
             // then cancels this and restores that one): the older one
@@ -418,14 +423,31 @@ extension AppModel {
         await setQuickReplyMode(chosen, of: quick.press)
     }
 
-    /// "Reply to the latest instead": answer the newest message, with its recipients.
+    /// "Reply to the latest instead": answer the message that was the
+    /// newest at the click, with its recipients. Its recipients stay out
+    /// once the conversation no longer has it, or is not known, also when
+    /// that happens while its draft is read.
     ///
     /// - Parameter pressed: The box the row belongs to; `nil` for the active reader's.
     public func replyToLatestInstead(of pressed: QuickReplyPress? = nil) async {
-        guard let quick = openBox(pressed), quick.isEarlier else {
+        guard let press = pressed ?? activeReader.quickReply?.press, let quick = openBox(press),
+            let latest = press.newestID, latest != quick.targetID, let reader = reader(holding: quick),
+            shows(reader, latest)
+        else {
             return
         }
-        _ = await retargetQuickReply(quick, mode: quick.pendingRetarget?.mode ?? quick.mode, to: quick.newestID)
+        _ = await retargetQuickReply(
+            quick, mode: quick.pendingRetarget?.mode ?? quick.mode, to: latest, needsShown: true)
+    }
+
+    /// Whether a reader knows its whole conversation and a message is in it.
+    ///
+    /// - Parameters:
+    ///   - reader: The reader.
+    ///   - messageID: The message.
+    /// - Returns: `false` also while the conversation loads or could not be read.
+    private func shows(_ reader: ReaderModel, _ messageID: UInt64) -> Bool {
+        reader.newestMessageID != nil && reader.state.messages.contains { $0.id == messageID }
     }
 
     /// Send the open quick reply as compose sends (the quote included, and
@@ -450,6 +472,14 @@ extension AppModel {
             quick.close()
         } else if quick.compose.needsRecipient {
             quick.requestRecipientFocus()
+        } else if let problem = quick.compose.sendError {
+            // The box has no line of its own for it. The notice goes with
+            // the problem: at the next Send, or once it is solved.
+            let failure: UUID = UUID()
+            report(problem, about: failure)
+            quick.compose.onSendErrorEnded = { [weak self] in
+                self?.withdrawNotice(about: failure)
+            }
         }
     }
 
@@ -609,15 +639,20 @@ extension AppModel {
     /// for them. Only the latest choice is applied, and only to a box
     /// that is still written under its conversation: an older one that
     /// is read late would put its recipients and original under newer
-    /// text. Choosing what the box shows drops a change being read.
+    /// text. Choosing what the box shows drops a change being read. When
+    /// the message left the conversation meanwhile, the box stays as it is;
+    /// the link then takes only the mode of a change it took over.
     ///
     /// - Parameters:
     ///   - quick: The quick reply.
     ///   - mode: The mode.
     ///   - target: The message answered.
+    ///   - needsShown: Whether the conversation must still show it once its
+    ///     draft was read; a change that takes over the message of one
+    ///     being read takes this over too.
     /// - Returns: What became of it.
     private func retargetQuickReply(
-        _ quick: QuickReplyModel, mode: QuickReplyMode, to target: UInt64
+        _ quick: QuickReplyModel, mode: QuickReplyMode, to target: UInt64, needsShown: Bool = false
     ) async -> RetargetOutcome {
         guard let reader = reader(holding: quick), canRetarget(quick) else {
             return .superseded
@@ -626,9 +661,31 @@ extension AppModel {
             quick.cancelRetarget()
             return .applied
         }
-        let request: UUID = quick.beginRetarget(mode: mode, targetID: target)
+        let pending: QuickReplyModel.PendingRetarget? = quick.pendingRetarget
+        let needsShown: Bool = needsShown || (pending?.targetID == target && pending?.needsShown == true)
+        let request: UUID = quick.beginRetarget(mode: mode, targetID: target, needsShown: needsShown)
+        let conversation: Int64 = quick.threadID
         let read: Result<DraftInfo, Error> = await quickReplyDraft(mode, to: target)
-        guard quick.endRetarget(request), self.reader(holding: quick) != nil, canRetarget(quick) else {
+        // The reader may not know yet what the store has. The message the
+        // box answers already was confirmed when it was chosen.
+        let isAnswerable: Bool
+        if target == quick.targetID {
+            isAnswerable = true
+        } else if needsShown {
+            isAnswerable = await isStored(target, in: reader) == true
+        } else {
+            isAnswerable = await isStillAnswerable(target, in: reader)
+        }
+        guard quick.endRetarget(request), let holder = self.reader(holding: quick), canRetarget(quick) else {
+            return .superseded
+        }
+        // Asked for in a conversation that became part of another one
+        // meanwhile, it is asked for again there.
+        let isThere: Bool = isAnswerable && quick.threadID == conversation && shows(holder, target)
+        if needsShown, target != quick.targetID, !isThere {
+            return await retargetQuickReply(quick, mode: mode, to: quick.targetID)
+        }
+        guard isAnswerable else {
             return .superseded
         }
         switch read {
@@ -640,6 +697,52 @@ extension AppModel {
                 error, mode: mode, target: target, place: QuickReplyPlace(reader: reader, threadID: quick.threadID))
             return .failed
         }
+    }
+
+    /// Whether the store has a message in an open conversation now. The
+    /// reader may not know yet; when it does not, it is brought up to date.
+    ///
+    /// - Parameters:
+    ///   - messageID: The message.
+    ///   - reader: The reader that shows the conversation.
+    /// - Returns: `nil` when that cannot be told: the conversation cannot
+    ///   be read, has no messages any more, or is not shown.
+    private func isStored(_ messageID: UInt64, in reader: ReaderModel) async -> Bool? {
+        let service: MailService = self.service
+        while let row = reader.state.row {
+            let messages: [MessageRow]? = await Background.value {
+                try? service.threadMessages(threadId: row.threadId, openedMessage: row.id, openedFrom: row.mailboxId)
+            }
+            // The answer is for this row: another one may be shown by now.
+            guard let now = reader.state.row, now.id == row.id, now.threadId == row.threadId else {
+                continue
+            }
+            guard let messages, !messages.isEmpty else {
+                return nil
+            }
+            let isThere: Bool = messages.contains { $0.id == messageID }
+            if !isThere, holdsMessage(messageID, in: reader) {
+                Task { await refreshConversation(in: reader) }
+            }
+            return isThere
+        }
+        return nil
+    }
+
+    /// Whether a reply asked for a message may still answer it, once its
+    /// draft was read: the message did not leave the conversation meanwhile.
+    ///
+    /// - Parameters:
+    ///   - messageID: The message.
+    ///   - reader: The reader it was asked for in.
+    /// - Returns: `true` also while the conversation loads or cannot be
+    ///   read, and for the message it was opened on and could not show.
+    private func isStillAnswerable(_ messageID: UInt64, in reader: ReaderModel) async -> Bool {
+        if reader.state.messages.isEmpty || messageID == reader.missingID {
+            return true
+        }
+        let isThere: Bool? = await isStored(messageID, in: reader)
+        return isThere != false && holdsMessage(messageID, in: reader)
     }
 
     /// Read the core's reply or forward draft off the main thread.

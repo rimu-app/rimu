@@ -193,6 +193,18 @@ final class FakeMailService: MailService, @unchecked Sendable {
     var draftsReturnDelay: TimeInterval = 0
     /// How long `threadOutgoing` blocks (a conversation stays loading).
     var threadOutgoingDelay: TimeInterval = 0
+    /// Runs in `threadMessages` before it answers, outside the lock: it may wait or throw.
+    var threadMessagesHook: (@Sendable () throws -> Void)?
+    /// Runs in `threadOutgoing` before it answers, outside the lock.
+    var threadOutgoingHook: (@Sendable () -> Void)?
+    /// Runs in `replyDraft` with the message once the draft is made, outside the lock.
+    var replyDraftHook: (@Sendable (UInt64) -> Void)?
+    /// Runs in `suggestRecipients` before it answers, outside the lock.
+    var suggestHook: (@Sendable () -> Void)?
+    /// Runs in `templateFileData` before it answers.
+    var templateFileHook: (@Sendable () -> Void)?
+    /// Runs in `renderMessage` with the message, outside the lock.
+    var renderHook: (@Sendable (UInt64) -> Void)?
     /// How long `drafts` blocks.
     var draftsDelay: TimeInterval = 0
     /// The one draft `cancelledLookupError` is thrown for; `nil` for every draft.
@@ -459,6 +471,29 @@ final class FakeMailService: MailService, @unchecked Sendable {
                 messagesByID[id] = Self.row(id: id, read: read)
                 contents[mailboxID, default: []].append(id)
             }
+        }
+    }
+
+    /// Give a message another copy.
+    ///
+    /// - Parameters:
+    ///   - id: The message.
+    ///   - mailboxID: The mailbox it is in too.
+    func addCopy(of id: UInt64, in mailboxID: Int64) {
+        locked { contents[mailboxID, default: []].append(id) }
+    }
+
+    /// Make a message the one its conversation's row stands for in a mailbox, as the newest is.
+    ///
+    /// - Parameters:
+    ///   - id: The message.
+    ///   - mailboxID: The mailbox; the message leaves any other.
+    func putFirst(_ id: UInt64, in mailboxID: Int64) {
+        locked {
+            for key in contents.keys {
+                contents[key]?.removeAll { $0 == id }
+            }
+            contents[mailboxID, default: []].insert(id, at: 0)
         }
     }
 
@@ -1105,7 +1140,8 @@ final class FakeMailService: MailService, @unchecked Sendable {
     /// - Returns: A tiny document with the message's remote content counts; an
     ///   always-rule for a verified sender wins over `allowRemote`, as in the core.
     func renderMessage(messageId: UInt64, allowRemote: Bool) throws -> RenderedBody {
-        try recordThrowing("renderMessage") {
+        locked { renderHook }?(messageId)
+        return try recordThrowing("renderMessage") {
             guard messagesByID[messageId] != nil else {
                 throw RimuError.NotFound(message: "no message \(messageId)")
             }
@@ -1355,6 +1391,7 @@ final class FakeMailService: MailService, @unchecked Sendable {
     /// - Parameter threadId: The thread.
     /// - Returns: The waiting entries.
     func threadOutgoing(threadId: Int64) throws -> [OutboxEntry] {
+        locked { threadOutgoingHook }?()
         let delay: TimeInterval = locked { threadOutgoingDelay }
         if delay > 0 {
             Thread.sleep(forTimeInterval: delay)
@@ -1616,6 +1653,7 @@ final class FakeMailService: MailService, @unchecked Sendable {
         if delay > 0 {
             Thread.sleep(forTimeInterval: delay)
         }
+        defer { locked { replyDraftHook }?(messageId) }
         return try recordThrowing("replyDraft") {
             guard let row = messagesByID[messageId] else {
                 throw RimuError.NotFound(message: "no message \(messageId)")
@@ -1811,7 +1849,8 @@ final class FakeMailService: MailService, @unchecked Sendable {
     ///
     /// - Returns: Address-book people whose name or address contains the text.
     func suggestRecipients(typed: String, limit: UInt32) throws -> [Person] {
-        record("suggestRecipients") {
+        locked { suggestHook }?()
+        return record("suggestRecipients") {
             suggestionQueries.append(typed)
             let needle: String = typed.lowercased()
             let hits: [Person] = addressBook.filter {
@@ -1929,10 +1968,19 @@ final class FakeMailService: MailService, @unchecked Sendable {
     /// has no Trash or Drafts rule: it returns every message of the thread.
     ///
     /// - Returns: The thread's messages, oldest first, each naming its mailbox.
-    func threadMessages(threadId: Int64, openedMessage: UInt64?) throws -> [MessageRow] {
-        record("threadMessages") {
-            messagesByID.values
-                .filter { $0.threadId == threadId && mailboxContaining($0.id) != nil }
+    func threadMessages(threadId: Int64, openedMessage: UInt64?, openedFrom: Int64?) throws -> [MessageRow] {
+        try locked { threadMessagesHook }?()
+        return record("threadMessages") {
+            // As the core does: thrown away mail only in a conversation opened from there.
+            let mailboxes: [MailboxInfo] = mailboxList.values.flatMap { $0 }
+            let thrownAway: Set<Int64> = Set(mailboxes.filter { $0.kind == .trash || $0.kind == .junk }.map(\.id))
+            let copies: (UInt64) -> Set<Int64> = { id in Set(self.contents.filter { $0.value.contains(id) }.keys) }
+            let opened: Set<Int64> = openedFrom.map { [$0] } ?? openedMessage.map(copies) ?? []
+            return messagesByID.values
+                .filter { message in
+                    let own: Set<Int64> = message.threadId == threadId ? copies(message.id) : []
+                    return !own.subtracting(thrownAway).isEmpty || !own.intersection(opened).isEmpty
+                }
                 .sorted { ($0.date ?? 0, $0.id) < ($1.date ?? 0, $1.id) }
                 .compactMap { row(id: $0.id, in: mailboxContaining($0.id)) }
         }

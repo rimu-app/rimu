@@ -37,6 +37,21 @@ public struct AttachmentCheckInput: Equatable, Sendable {
         self.isOwnText = isOwnText
         self.subjectIsOwn = subjectIsOwn
     }
+
+    /// Whether two inputs are the same to the check. Texts are compared
+    /// by their bytes: the core may find a word in one spelling of an
+    /// accented letter and not in another.
+    ///
+    /// - Parameters:
+    ///   - one: An input.
+    ///   - other: Another.
+    /// - Returns: `true` when a check of one also answers for the other.
+    public static func == (one: AttachmentCheckInput, other: AttachmentCheckInput) -> Bool {
+        ExactText(text: one.subject) == ExactText(text: other.subject)
+            && ExactText(text: one.text) == ExactText(text: other.text)
+            && one.signature.map(ExactText.init) == other.signature.map(ExactText.init)
+            && one.hasFile == other.hasFile && one.isOwnText == other.isOwnText && one.subjectIsOwn == other.subjectIsOwn
+    }
 }
 
 /// What holds a Send back once: a template field still in the message, or
@@ -113,6 +128,21 @@ public final class AttachmentWarning {
     /// was typed (a quick reply: its text without the generated tail); `nil`
     /// or a `nil` answer reads the whole Markdown.
     @ObservationIgnored var ownText: (@MainActor () -> String?)?
+    /// What the last refusal was about; only a press for the same is its confirmation.
+    @ObservationIgnored private var refusedInput: AttachmentCheckInput?
+    /// What a Send was let through with.
+    private struct Clearance {
+        /// What was checked.
+        let input: AttachmentCheckInput
+        /// Whether an attachment word counted (`readsWords(in:)`).
+        let readsWords: Bool
+        /// Whether the user chose to send an unfilled field in it.
+        let acceptsField: Bool
+    }
+
+    /// What the Send under way was let through with: nothing was found in
+    /// it, or the user chose to send it anyway.
+    @ObservationIgnored private var clearance: Clearance?
     /// When the last refusal happened.
     @ObservationIgnored private var refusedAt: ContinuousClock.Instant?
     /// Bumped with every change of the draft, so an older check's answer is dropped.
@@ -231,15 +261,22 @@ public final class AttachmentWarning {
     /// is caught) and a word holds the Send back: the line shows, the
     /// button turns to "Send Anyway", the window shakes (or, with Reduce
     /// Motion, the line gets its background) and VoiceOver reads the line.
+    /// What the draft holds is read again after the check: an answer about
+    /// an earlier text, or made before the setting was switched, is
+    /// dropped and the draft checked again (`allows` tells what was let
+    /// through). A press confirms only the refusal of what
+    /// the draft still holds.
     ///
     /// - Parameters:
     ///   - scheduled: The Send Later time picked, or `nil` for Send.
-    ///   - input: What the draft holds now.
+    ///   - input: Reads what the draft holds now.
     ///   - service: The core's check.
     /// - Returns: Whether to queue the message, and when.
     func decide(
-        scheduled: Date?, input: AttachmentCheckInput, service: AttachmentMentionService
+        scheduled: Date?, input: @MainActor () -> AttachmentCheckInput, service: AttachmentMentionService
     ) async -> AttachmentSendDecision {
+        var scheduled: Date? = scheduled
+        clearance = nil
         if refused, !isRefused {
             // The setting was switched off after an attachment refusal.
             endRefusal()
@@ -248,19 +285,24 @@ public final class AttachmentWarning {
             if let refusedAt, now() - refusedAt < Self.confirmInterval {
                 return .hold
             }
-            let time: Date? = scheduled ?? refusedSchedule
+            scheduled = scheduled ?? refusedSchedule
+            let refusedInput: AttachmentCheckInput? = self.refusedInput
+            let current: AttachmentCheckInput = input()
+            let acceptsField: Bool = holdsField
             endRefusal()
-            return .send(at: time)
+            if refusedInput == current {
+                clearance = Clearance(input: current, readsWords: readsWords(in: current), acceptsField: acceptsField)
+                return .send(at: scheduled)
+            }
         }
         isChecking = true
-        let found: SendWarningFinding? = await Self.ask(service, input, readsWords: isEnabled() && !input.hasFile)
+        let isClear: Bool = await check(scheduled: scheduled, input: input, service: service)
         isChecking = false
-        guard let found else {
-            show(nil as SendWarningFinding?)
-            return .send(at: scheduled)
+        guard isClear else {
+            return .hold
         }
-        refuse(found, scheduled: scheduled)
-        return .hold
+        show(nil as SendWarningFinding?)
+        return .send(at: scheduled)
     }
 
     /// Check a Send under way again: its text, subject or files changed
@@ -269,16 +311,64 @@ public final class AttachmentWarning {
     ///
     /// - Parameters:
     ///   - scheduled: The Send Later time, or `nil` for Send.
-    ///   - input: What the message holds now.
+    ///   - input: Reads what the message holds now.
     ///   - service: The core's check.
-    /// - Returns: Whether the message may be queued.
-    func allowsChange(scheduled: Date?, input: AttachmentCheckInput, service: AttachmentMentionService) async -> Bool {
-        let found: SendWarningFinding? = await Self.ask(service, input, readsWords: isEnabled() && !input.hasFile)
-        guard let found else {
-            return true
+    /// - Returns: Whether the message may be queued as it was read last (`allows`).
+    func allowsChange(
+        scheduled: Date?, input: @MainActor () -> AttachmentCheckInput, service: AttachmentMentionService
+    ) async -> Bool {
+        await check(scheduled: scheduled, input: input, service: service)
+    }
+
+    /// Whether the Send under way was let through with this, under the
+    /// setting as it is now.
+    ///
+    /// - Parameter input: What the message holds.
+    /// - Returns: `false` when it has to be checked (`allowsChange`).
+    func allows(_ input: AttachmentCheckInput) -> Bool {
+        guard let clearance, clearance.input == input else {
+            return false
         }
-        refuse(found, scheduled: scheduled)
-        return false
+        return clearance.readsWords || !readsWords(in: input)
+    }
+
+    /// Whether an attachment word counts: the setting is on and no file is attached.
+    ///
+    /// - Parameter input: What the message holds.
+    /// - Returns: `false` when only an unfilled field holds a Send back.
+    private func readsWords(in input: AttachmentCheckInput) -> Bool {
+        isEnabled() && !input.hasFile
+    }
+
+    /// Check what the draft holds until an answer is about what it still
+    /// holds, then clear that or hold the Send back for it. A field the
+    /// user chose to send in the same text is not looked for again.
+    ///
+    /// - Parameters:
+    ///   - scheduled: The Send Later time, or `nil` for Send.
+    ///   - input: Reads what the draft holds now.
+    ///   - service: The core's check.
+    /// - Returns: `true` when nothing was found.
+    private func check(
+        scheduled: Date?, input: @MainActor () -> AttachmentCheckInput, service: AttachmentMentionService
+    ) async -> Bool {
+        while true {
+            let read: AttachmentCheckInput = input()
+            let readsWords: Bool = self.readsWords(in: read)
+            let acceptsField: Bool = clearance.map { $0.acceptsField && $0.input == read } ?? false
+            let found: SendWarningFinding? = await Self.ask(
+                service, read, readsWords: readsWords, readsFields: !acceptsField)
+            guard input() == read, self.readsWords(in: read) == readsWords else {
+                continue
+            }
+            guard let found else {
+                clearance = Clearance(input: read, readsWords: readsWords, acceptsField: acceptsField)
+                return true
+            }
+            refuse(found, scheduled: scheduled)
+            refusedInput = read
+            return false
+        }
     }
 
     /// Hold a Send back for a word.
@@ -334,10 +424,20 @@ public final class AttachmentWarning {
         }
     }
 
+    /// The missing attachment setting was switched off: a Send held back
+    /// for an attachment word is no longer held. One held back for a field
+    /// stays so, with the time chosen for it.
+    func endAttachmentRefusal() {
+        if !holdsField {
+            endRefusal()
+        }
+    }
+
     /// End a refusal: the button reads "Send" again.
     func endRefusal() {
         refused = false
         refusedSchedule = nil
+        refusedInput = nil
         refusedAt = nil
         highlightsLine = false
     }
@@ -350,19 +450,20 @@ public final class AttachmentWarning {
     ///   - service: The core's check.
     ///   - input: What to read.
     ///   - readsWords: Whether an attachment word counts (the setting is on and no file is attached).
+    ///   - readsFields: Whether an unfilled field counts.
     /// - Returns: What was found, or `nil`.
     private static func ask(
-        _ service: AttachmentMentionService, _ input: AttachmentCheckInput, readsWords: Bool
+        _ service: AttachmentMentionService, _ input: AttachmentCheckInput, readsWords: Bool, readsFields: Bool = true
     ) async -> SendWarningFinding? {
         await Background.value {
-            if input.text.contains("{") {
+            if readsFields, input.text.contains("{") {
                 let own: String =
                     input.isOwnText ? input.text : service.ownMarkdown(markdown: input.text, signature: input.signature)
                 if let field = TemplateFields.firstWritten(in: own) {
                     return .field(field)
                 }
             }
-            if input.subjectIsOwn, let field = TemplateFields.firstWritten(in: input.subject) {
+            if readsFields, input.subjectIsOwn, let field = TemplateFields.firstWritten(in: input.subject) {
                 return .field(field)
             }
             guard readsWords else {

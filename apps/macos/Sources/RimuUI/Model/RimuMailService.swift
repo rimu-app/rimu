@@ -395,8 +395,8 @@ public final class RimuMailService: MailService {
     /// Forwards to `Rimu.threadMessages`.
     ///
     /// - Returns: The thread's messages, oldest first.
-    public func threadMessages(threadId: Int64, openedMessage: UInt64?) throws -> [MessageRow] {
-        try core.threadMessages(threadId: threadId, openedMessage: openedMessage)
+    public func threadMessages(threadId: Int64, openedMessage: UInt64?, openedFrom: Int64?) throws -> [MessageRow] {
+        try core.threadMessages(threadId: threadId, openedMessage: openedMessage, openedFrom: openedFrom)
     }
 
     /// Forwards to `Rimu.archiveThread`.

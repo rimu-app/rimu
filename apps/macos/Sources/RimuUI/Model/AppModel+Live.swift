@@ -155,19 +155,77 @@ extension AppModel {
     /// Refresh everything visible without losing the selection: sidebar
     /// counts, the loaded list window (rows keep their ids, so the selection
     /// and scroll position stay), the open conversation and those of the mail tabs.
+    /// The open conversation is read again also when the list has no row for it
+    /// any more. A message that arrived expands, and so counts as read, only
+    /// in the conversation on screen while the app is in front: the one new
+    /// mail is not notified for (`notifyNewMail`).
     public func refreshLive() async {
         spotlight.schedule()
         await sidebar.load()
         await list.reload()
-        if let row = list.selectedRow {
-            await markExpandedRead(await reader.reloadThread(row: row), in: reader)
+        await refreshOpenConversations()
+        await refreshDrafts()
+    }
+
+    /// Read the conversations open in the mailbox tab and in the mail tabs
+    /// and windows again, after a change of the store.
+    func refreshOpenConversations() async {
+        for shown in [reader] + conversationTabs.map(\.reader) {
+            await refreshConversation(in: shown)
         }
-        for tab in conversationTabs {
-            if let row = tab.reader.state.row {
-                await markExpandedRead(await tab.reader.reloadThread(row: row), in: tab.reader)
+    }
+
+    /// Read an open conversation again and mark what arrived and expanded
+    /// read. When it became part of another one, that is read.
+    ///
+    /// - Parameter shown: The reader that shows it.
+    func refreshConversation(in shown: ReaderModel) async {
+        guard let known = shown.knownRow, let thread = shown.state.row?.threadId else {
+            return
+        }
+        let service: MailService = self.service
+        let stored: MessageRow? = await Background.value { try? service.messageRow(messageId: known.id) }
+        let row: MessageRow = currentRow(of: known, in: shown, threadID: stored?.threadId ?? known.threadId)
+        let arrived: [MessageRow] = await shown.reloadThread(
+            row: row, movedFrom: thread,
+            isSeen: { [weak self, weak shown] in
+                guard let self, let shown else {
+                    return false
+                }
+                return self.isLookedAt(shown)
+            })
+        await markExpandedRead(arrived, in: shown)
+    }
+
+    /// Whether a reader is on screen in the app in front.
+    ///
+    /// - Parameter shown: The reader.
+    /// - Returns: `false` for one behind another tab, or while another app is in front.
+    private func isLookedAt(_ shown: ReaderModel) -> Bool {
+        shown === activeReader && environment.isAppActive()
+    }
+
+    /// The row of an open conversation, as the list has it now for the
+    /// mailbox tab's reader (it may stand for another message than when the
+    /// conversation was opened), else as the reader has it.
+    ///
+    /// - Parameters:
+    ///   - known: The row the reader knows it by.
+    ///   - shown: The reader.
+    ///   - threadID: The conversation that row's message belongs to now.
+    /// - Returns: The row, of that conversation.
+    private func currentRow(of known: MessageRow, in shown: ReaderModel, threadID: Int64) -> MessageRow {
+        if shown === reader {
+            if let selected = list.selectedRow, selected.threadId == threadID {
+                return selected
+            }
+            if list.showsConversations, let listed = list.rows.first(where: { $0.threadId == threadID }) {
+                return listed
             }
         }
-        await refreshDrafts()
+        var row: MessageRow = known
+        row.threadId = threadID
+        return row
     }
 
     // MARK: Onboarding

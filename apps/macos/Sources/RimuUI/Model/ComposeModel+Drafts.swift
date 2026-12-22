@@ -305,6 +305,21 @@ extension ComposeModel {
         phase == .editing && !isDiscarded && savedContent != draft
     }
 
+    /// What became of a hold asked for by Undo of Cancel.
+    enum QueueingHold: Equatable {
+        /// The editor is held, with everything it has saved.
+        case held
+        /// Its save failed, or the deletion of an emptied reply's draft, for this reason.
+        case notSaved(String)
+        /// A file, an image or a template is still being added.
+        case stillAdding
+        /// One could not be added meanwhile.
+        case notAdded
+        /// It is not being edited: it is being sent, was sent or
+        /// discarded, or was an emptied reply whose draft is deleted now.
+        case notEdited
+    }
+
     /// Hand the saved draft to a caller that queues it (Undo of Cancel):
     /// write what the editor holds, after any save already running, and
     /// stop the editor (`phase` becomes `.sending`, so it neither saves
@@ -312,34 +327,44 @@ extension ComposeModel {
     /// `endHold(queued:)`.
     ///
     /// - Returns: Whether the editor is held with everything it has
-    ///   saved. `false`, with the editor as it was, when its save failed
-    ///   (`saveError` says why) or it is not being edited (it is being
-    ///   sent, was sent or was discarded).
-    public func holdForQueueing() async -> Bool {
+    ///   saved; if not it is as it was, and the result says why.
+    func holdForQueueing() async -> QueueingHold {
+        let failures: Int = failedAdditions
         autosaveTask?.cancel()
         // An edit made while a save ran is saved in the next turn.
         for _ in 0..<3 {
+            switch await additionsEnded(since: failures) {
+            case .ended:
+                break
+            case .stillAdding:
+                return .stillAdding
+            case .failed:
+                return .notAdded
+            }
             guard phase == .editing, !isDiscarded else {
-                return false
+                return .notEdited
             }
             if isErasedAnswer {
                 // The user erased the reply: the saved draft is to be
                 // deleted, not queued. A message that was queued with
                 // nothing typed and is unchanged here is not that.
                 await dropEmptiedAnswer()
-                return false
+                return saveError.map(QueueingHold.notSaved) ?? .notEdited
             }
             await saveNow()
-            guard phase == .editing, !isDiscarded, saveError == nil else {
-                return false
+            guard phase == .editing, !isDiscarded else {
+                return .notEdited
             }
-            if savedContent == draft {
+            if let saveError {
+                return .notSaved(saveError)
+            }
+            if savedContent == draft, !isAdding, failedAdditions == failures {
                 phase = .sending
                 handOff()
-                return true
+                return .held
             }
         }
-        return false
+        return isAdding ? .stillAdding : .notEdited
     }
 
     /// End a hold taken with `holdForQueueing()`.

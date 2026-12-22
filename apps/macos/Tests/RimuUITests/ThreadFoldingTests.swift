@@ -161,7 +161,10 @@ final class ThreadFoldingTests: XCTestCase {
         let model: AppModel = AppModel(
             service: service,
             secrets: SecretStore(dataDirectory: FileManager.default.temporaryDirectory, keychain: { _, _ in nil }),
-            searchDebounce: .zero
+            searchDebounce: .zero,
+            environment: AppEnvironment(
+                preferences: MemoryPreferences(), dock: NoDockBadge(), notifications: NoNotifications(),
+                isAppActive: { true }, activateApp: {})
         )
         await model.loadInitialState()
         await model.selectMailbox(10)
@@ -206,7 +209,8 @@ final class ThreadFoldingTests: XCTestCase {
         XCTAssertTrue(model.reader.state.messages.first { $0.id == 3 }?.isExpanded ?? false)
     }
 
-    /// A live refresh keeps what the user unfolded; a newly arrived unread message expands.
+    /// A live refresh keeps what the user unfolded; a newly arrived unread
+    /// message expands (the app is in front; `NotificationTests` has the other case).
     func testLiveRefresh() async {
         let (service, model) = await makeApp(6)
         model.reader.unfold()

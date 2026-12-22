@@ -12,6 +12,8 @@ public struct QuickReplyPress {
     private let opening: Int
     /// The sender and the recipients it showed, for its Send.
     let send: SendPress
+    /// The conversation's newest message then, for "Reply to the latest instead".
+    let newestID: UInt64?
 
     /// Take a box as it is now.
     ///
@@ -20,6 +22,7 @@ public struct QuickReplyPress {
         self.quick = quick
         opening = quick.closings
         send = quick.compose.sendPress
+        newestID = quick.newestID
     }
 
     /// Whether the box is open and neither closed nor left its reader since.

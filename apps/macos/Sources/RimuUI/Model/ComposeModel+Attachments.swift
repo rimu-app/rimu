@@ -75,13 +75,15 @@ extension ComposeModel {
     ///
     /// - Parameter urls: The files (from the open panel or a drop).
     public func attach(urls: [URL]) async {
+        beginAddition()
+        defer { endAddition() }
         do {
             let files: [IncomingFile] = try await Background.run { try urls.map(IncomingFile.read) }
             if await handOffEnded() {
                 attach(files)
             }
         } catch {
-            attachmentNotice = "Could not read the file: \(error.localizedDescription)"
+            additionFailed("Could not read the file: \(error.localizedDescription)")
         }
     }
 
@@ -107,7 +109,7 @@ extension ComposeModel {
     /// - Parameter image: The image file.
     public func insertInlineImage(_ image: IncomingFile) {
         if let reference = addInlineImage(image) {
-            pendingInsertion = reference
+            insertions.add(reference)
         }
     }
 
@@ -115,6 +117,12 @@ extension ComposeModel {
     ///
     /// - Parameter urls: The images.
     public func insertInlineImages(urls: [URL]) async {
+        beginAddition()
+        let place: UUID = insertions.reserve()
+        defer {
+            insertions.giveUp(place)
+            endAddition()
+        }
         do {
             let files: [IncomingFile] = try await Background.run { try urls.map(IncomingFile.read) }
             guard await handOffEnded() else {
@@ -122,11 +130,30 @@ extension ComposeModel {
             }
             let references: [String] = files.compactMap(addInlineImage)
             if !references.isEmpty {
-                pendingInsertion = references.joined(separator: "\n")
+                insertions.fill(place, with: references.joined(separator: "\n"))
             }
         } catch {
-            attachmentNotice = "Could not read the image: \(error.localizedDescription)"
+            additionFailed("Could not read the image: \(error.localizedDescription)")
         }
+    }
+
+    /// Take files dropped on the editor (`drop(inline:attach:)`); they count
+    /// as being added from here on.
+    ///
+    /// - Parameters:
+    ///   - inline: The image files.
+    ///   - attach: The other files.
+    /// - Returns: `false` when the draft takes no edits now: the drop is refused.
+    public func takeDrop(inline: [URL], attach urls: [URL]) -> Bool {
+        guard acceptsEdits else {
+            return false
+        }
+        beginAddition()
+        Task {
+            await drop(inline: inline, attach: urls)
+            endAddition()
+        }
+        return true
     }
 
     /// Files dropped on the editor: images become inline images whose
@@ -137,17 +164,14 @@ extension ComposeModel {
     ///   - inline: The image files.
     ///   - attach: The other files.
     public func drop(inline: [URL], attach urls: [URL]) async {
+        beginAddition()
+        defer { endAddition() }
         if !inline.isEmpty {
             await insertInlineImages(urls: inline)
         }
         if !urls.isEmpty {
             await attach(urls: urls)
         }
-    }
-
-    /// The editor inserted `pendingInsertion`.
-    public func insertionHandled() {
-        pendingInsertion = nil
     }
 
     /// Remove an attachment; an inline image also loses its references in the text.
@@ -171,12 +195,15 @@ extension ComposeModel {
     /// keeps them aside; Redo (`present` true) puts back the ones kept
     /// aside, after the other attachments. The text is the editor's to
     /// change. An image no longer in the draft (removed with its x) is left
-    /// alone both ways.
+    /// alone both ways, and nothing moves while the draft takes no edits.
     ///
     /// - Parameters:
     ///   - cids: The content ids of the inserted images.
     ///   - present: Whether the images belong in the draft after the step.
     public func setInlineImages(cids: [String], present: Bool) {
+        guard acceptsEdits else {
+            return
+        }
         if present {
             let returning: [ComposeAttachment] = undoneInlineImages.filter { attachment in
                 attachment.inlineCid.map(cids.contains) ?? false
@@ -206,9 +233,9 @@ extension ComposeModel {
     /// the account places at the very end would have been added after the
     /// original when sending ("Add signature" ticked); with the original
     /// gone it is written at the end of the text instead. Nothing happens when the draft has no quoted
-    /// original.
+    /// original, or takes no edits: the card then stays as the original does.
     public func removeQuotedOriginal() {
-        guard draft.quoted != nil else {
+        guard acceptsEdits, draft.quoted != nil else {
             return
         }
         var remaining: ComposeDraft = draft.removingQuoted()
@@ -244,7 +271,8 @@ extension ComposeModel {
     private func admit(_ files: [IncomingFile]) -> Bool {
         let total: Int = attachmentSendBytes + files.reduce(0) { $0 + $1.data.count }
         guard total <= Self.maxBytes else {
-            attachmentNotice = "Too large: attachments would total \(AttachmentFormatting.size(UInt64(total))); the limit is 25 MB."
+            additionFailed(
+                "Too large: attachments would total \(AttachmentFormatting.size(UInt64(total))); the limit is 25 MB.")
             return false
         }
         attachmentNotice = Self.sizeWarning(total: total)

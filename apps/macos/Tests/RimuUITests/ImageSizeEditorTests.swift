@@ -24,8 +24,8 @@ final class ImageSizeEditorTests: XCTestCase {
             return MarkdownEditor(
                 text: model.draft.markdown,
                 focusAtStart: false,
-                insertion: model.pendingInsertion,
-                onInsertionHandled: { model.insertionHandled() },
+                insertion: model.nextInsertion,
+                onInsertionHandled: { model.insertionHandled($0) },
                 imageSizeRequest: model.imageSizeRequest,
                 inlineImage: inlineImage,
                 onPasteImage: { model.addInlineImage($0) },

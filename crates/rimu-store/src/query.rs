@@ -94,18 +94,28 @@ impl Store {
 
     /// The messages of a conversation, oldest first.
     ///
-    /// Inputs: the thread id and the message the conversation was opened
-    /// from, if any. Messages that were thrown away or never sent are left
+    /// Inputs: the thread id, the message the conversation was opened on, if
+    /// any, and the mailbox it was opened from, if known. Messages that were
+    /// thrown away or never sent are left
     /// out: those whose every copy is in Trash or Junk, and drafts (other
     /// mail programs save each version of a draft as a message of its own
     /// and move the old ones to Trash, which would otherwise show as a row
-    /// of identical replies; see [`hidden_from_threads`]). Such a message is
-    /// still included when it shares a Trash, Junk or Drafts mailbox with
-    /// the opened message, so a conversation opened from one of those shows
-    /// what was clicked and its neighbours there. Sharing any other mailbox
-    /// does not count: on Gmail every message is also in All Mail. Returns
-    /// one summary per unique message, with the flags of any one of its copies.
-    pub fn thread_messages(&self, thread: ThreadId, opened: Option<DocId>) -> Result<Vec<MessageSummary>> {
+    /// of identical replies; see [`hidden_from_threads`]). A conversation
+    /// opened from Trash, Junk or Drafts also includes the messages with a
+    /// copy in that mailbox, so it shows what was clicked and its neighbours
+    /// there. One opened from any other mailbox does not, also when its
+    /// messages have a second copy in Trash or were moved there since; only
+    /// when it was opened on a draft, which All Mail lists too on Gmail, are
+    /// the drafts beside that one shown. Without a mailbox (a search hit
+    /// whose move waits for the server) the ones the opened message is in
+    /// count as that. Returns one summary per unique message, with the flags
+    /// of any one of its copies.
+    pub fn thread_messages(
+        &self,
+        thread: ThreadId,
+        opened: Option<DocId>,
+        opened_from: Option<MailboxId>,
+    ) -> Result<Vec<MessageSummary>> {
         self.read(|conn| {
             let sql = format!(
                 "SELECT {SUMMARY_COLUMNS},
@@ -114,16 +124,18 @@ impl Store {
                  WHERE m.thread_id = ?1
                    AND (NOT ({hidden})
                         OR EXISTS (SELECT 1 FROM mailbox_message a
-                                   JOIN mailbox_message o ON o.mailbox_id = a.mailbox_id
                                    JOIN mailbox ab ON ab.id = a.mailbox_id
-                                   WHERE a.message_id = m.id AND o.message_id = ?2
-                                     AND ab.role IN ('trash', 'junk', 'drafts')))
+                                   WHERE a.message_id = m.id AND ab.role IN ('trash', 'junk', 'drafts')
+                                     AND (a.mailbox_id = ?3
+                                          OR ((?3 IS NULL OR ab.role = 'drafts')
+                                              AND EXISTS (SELECT 1 FROM mailbox_message o
+                                                          WHERE o.mailbox_id = a.mailbox_id AND o.message_id = ?2)))))
                  ORDER BY m.date, m.id",
                 hidden = hidden_from_threads("m"),
             );
             let mut stmt = conn.prepare_cached(&sql)?;
             let rows = stmt
-                .query_map(params![thread.0, opened.map(|id| id as i64)], summary_from_row)?
+                .query_map(params![thread.0, opened.map(|id| id as i64), opened_from.map(|m| m.0)], summary_from_row)?
                 .collect::<rusqlite::Result<Vec<_>>>()?;
             Ok(rows)
         })

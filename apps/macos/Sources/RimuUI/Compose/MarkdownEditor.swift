@@ -36,10 +36,10 @@ struct MarkdownEditor: NSViewRepresentable {
     var font: NSFont = Typography.messageEditorFont()
     /// The fixed line height (the shared message editor line height; 30 in Zen).
     var lineHeight: CGFloat = Typography.messageEditorLineHeight
-    /// Markdown to insert at the cursor (from the image button), if any.
-    var insertion: String?
-    /// Called after `insertion` was inserted.
-    var onInsertionHandled: (@MainActor () -> Void)?
+    /// Markdown to insert at the cursor (an image, a template, a field), if any.
+    var insertion: EditorInsertion?
+    /// Called with the id of an insertion after it was made.
+    var onInsertionHandled: (@MainActor (UUID) -> Void)?
     /// Whether the text looks formatted while it is written and takes the
     /// formatting shortcuts (the compose window and Zen).
     var stylesMarkdown: Bool = false
@@ -71,7 +71,8 @@ struct MarkdownEditor: NSViewRepresentable {
     var onInlineImagesUndo: (@MainActor (_ cids: [String], _ present: Bool) -> Void)?
     /// Handles files dropped on the text: image files to insert inline at the
     /// drop position (the cursor is moved there first), other files to attach.
-    var onDropFiles: (@MainActor (_ inline: [URL], _ attach: [URL]) -> Void)?
+    /// Returns whether they are taken.
+    var onDropFiles: (@MainActor (_ inline: [URL], _ attach: [URL]) -> Bool)?
     /// Told whether a file drag is over the text (the drop highlight shows meanwhile).
     var onFileDragChange: (@MainActor (Bool) -> Void)?
     /// Asked before each edit; `false` leaves the text as it is.
@@ -234,13 +235,17 @@ struct MarkdownEditor: NSViewRepresentable {
         textView.updateImageTokens()
         if let insertion, !context.coordinator.isInserting {
             context.coordinator.isInserting = true
-            let handled: (@MainActor () -> Void)? = onInsertionHandled
+            let handled: (@MainActor (UUID) -> Void)? = onInsertionHandled
             let coordinator: Coordinator = context.coordinator
             DispatchQueue.main.async { [weak textView] in
                 MainActor.assumeIsolated {
-                    textView?.insertMarkdown(insertion)
-                    handled?()
-                    coordinator.isInserting = false
+                    defer { coordinator.isInserting = false }
+                    // Without its text view the insertion waits for the next editor.
+                    guard let textView else {
+                        return
+                    }
+                    textView.insertMarkdown(insertion.text)
+                    handled?(insertion.id)
                 }
             }
         }
@@ -341,7 +346,7 @@ struct MarkdownEditor: NSViewRepresentable {
         /// when Redo inserts them again (`true`), with their content ids.
         var onInlineImagesUndo: (@MainActor (_ cids: [String], _ present: Bool) -> Void)?
         /// Handles dropped files (image files inline, others attached).
-        var onDropFiles: (@MainActor (_ inline: [URL], _ attach: [URL]) -> Void)?
+        var onDropFiles: (@MainActor (_ inline: [URL], _ attach: [URL]) -> Bool)?
         /// Told whether a file drag is over the text.
         var onFileDragChange: (@MainActor (Bool) -> Void)?
         /// Whether the formatting shortcuts and actions work here (see
@@ -474,16 +479,13 @@ struct MarkdownEditor: NSViewRepresentable {
                 return super.performDragOperation(sender)
             case .files(let inline, let attach):
                 placeCaret(at: sender.draggingLocation)
-                onDropFiles?(inline, attach)
-                return onDropFiles != nil
+                return onDropFiles?(inline, attach) ?? false
             case .inlineImageData:
                 placeCaret(at: sender.draggingLocation)
-                guard let image = Self.image(from: board), let onPasteImage else {
+                guard let image = Self.image(from: board), let markdown = onPasteImage?(image) else {
                     return false
                 }
-                if let markdown = onPasteImage(image) {
-                    insertMarkdown(markdown)
-                }
+                insertMarkdown(markdown)
                 return true
             }
         }

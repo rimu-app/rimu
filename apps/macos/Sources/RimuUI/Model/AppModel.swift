@@ -186,12 +186,16 @@ public final class AppModel {
     /// A short transient message (an action failed, undo came too late).
     public internal(set) var notice: String? {
         didSet {
+            noticeSource = nil
             // Spoken for VoiceOver as it appears; nothing is drawn differently.
             if let notice, notice != oldValue {
                 Announcer.say(notice)
             }
         }
     }
+    /// The failure the notice shown now is about (`report(_:about:)`);
+    /// `nil` for a notice that stays until it is dismissed or replaced.
+    @ObservationIgnored private var noticeSource: UUID?
     /// A designed failure with a Retry (the Error toast), if one is shown.
     public internal(set) var errorToast: ErrorToast? {
         didSet {
@@ -1293,7 +1297,28 @@ public final class AppModel {
         }
     }
 
-    /// Reload the sidebar counts and the visible list, keeping the selection.
+    /// Show a notice about a failure that can be solved.
+    ///
+    /// - Parameters:
+    ///   - text: The notice.
+    ///   - failure: The failure, for `withdrawNotice(about:)`.
+    func report(_ text: String, about failure: UUID) {
+        notice = text
+        noticeSource = failure
+    }
+
+    /// Take a failure's notice away once it is solved; any other notice
+    /// stays, also one with the same words.
+    ///
+    /// - Parameter failure: The failure.
+    func withdrawNotice(about failure: UUID) {
+        if noticeSource == failure {
+            notice = nil
+        }
+    }
+
+    /// Reload the sidebar counts, the visible list, keeping the selection,
+    /// and the open conversations.
     func refreshAfterChange() async {
         labelRevision += 1
         spotlight.schedule()
@@ -1304,5 +1329,6 @@ public final class AppModel {
         } else if reader.state.row != nil {
             reader.clear()
         }
+        await refreshOpenConversations()
     }
 }

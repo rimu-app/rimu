@@ -241,12 +241,69 @@ final class NotificationTests: XCTestCase {
 
         await rig.model.handle(.mailChanged(accountId: 1, newMessages: 1))
         XCTAssertTrue(rig.poster.posted.isEmpty)
+        let opened: [UInt64] = rig.model.reader.state.messages.filter(\.isExpanded).map(\.id)
 
         active = false
         rig.service.receive([21], in: 10)
         rig.service.setThread([21, 3], threadId: 3)
         await rig.model.handle(.mailChanged(accountId: 1, newMessages: 1))
         XCTAssertEqual(rig.poster.posted.map(\.identifier), ["message-21"], "not suppressed when the app is in the background")
+        XCTAssertTrue(rig.model.reader.state.messages.contains { $0.id == 21 }, "the open conversation has it")
+        XCTAssertEqual(rig.model.reader.state.messages.filter(\.isExpanded).map(\.id), opened, "it stays collapsed")
+        XCTAssertEqual(rig.model.reader.state.messages.first { $0.id == 21 }?.message.isRead, false, "nobody read it")
+
+        active = true
+        rig.service.receive([22], in: 10)
+        rig.service.setThread([22, 3], threadId: 3)
+        await rig.model.handle(.mailChanged(accountId: 1, newMessages: 1))
+        XCTAssertEqual(rig.poster.posted.map(\.identifier), ["message-21"], "on screen in the app in front")
+        XCTAssertEqual(rig.model.reader.state.messages.first { $0.id == 22 }?.isExpanded, true)
+        XCTAssertEqual(rig.model.reader.state.messages.first { $0.id == 22 }?.message.isRead, true)
+    }
+
+    /// The user turns to another app or tab while the refresh that brings a
+    /// message reads the conversation, or its body: the message stays
+    /// collapsed and unread, and is notified for.
+    func testAMessageArrivingAsTheUserLooksAwayIsNotRead() async throws {
+        for leaving in ["app", "tab", "stays"] {
+            for held in ["conversation", "body"] {
+                let name: String = "\(leaving), \(held)"
+                let rig: Rig = await makeRig()
+                await rig.model.open(3)
+                active = true
+                rig.service.receive([20], in: 10)
+                rig.service.setThread([20, 3], threadId: 3)
+                let call: HeldCall = HeldCall()
+                if held == "conversation" {
+                    rig.service.threadOutgoingHook = { call.wait() }
+                } else {
+                    rig.service.renderHook = { id in
+                        if id == 20 {
+                            call.wait()
+                        }
+                    }
+                }
+                let arriving: Task<Void, Never> = Task { @MainActor in
+                    await rig.model.handle(.mailChanged(accountId: 1, newMessages: 1))
+                }
+                try await QuickReplyFixtures.waitUntil { call.isWaiting }
+                rig.service.threadOutgoingHook = nil
+                switch leaving {
+                case "app": active = false
+                case "tab": await rig.model.openInNewTab(1)
+                default: break
+                }
+                call.release()
+                await arriving.value
+
+                let stays: Bool = leaving == "stays"
+                let arrived: ThreadMessage = try XCTUnwrap(rig.model.reader.state.messages.first { $0.id == 20 }, name)
+                XCTAssertEqual(arrived.isExpanded, stays, name)
+                XCTAssertEqual(arrived.message.isRead, stays, name)
+                XCTAssertEqual(rig.service.message(20)?.isRead, stays, name)
+                XCTAssertEqual(rig.poster.posted.map(\.identifier), stays ? [] : ["message-20"], name)
+            }
+        }
     }
 
     /// While permission is refused nothing is posted and the badge still

@@ -18,8 +18,8 @@ final class ComposeImageUndoTests: XCTestCase {
             MarkdownEditor(
                 text: model.draft.markdown,
                 focusAtStart: false,
-                insertion: model.pendingInsertion,
-                onInsertionHandled: { model.insertionHandled() },
+                insertion: model.nextInsertion,
+                onInsertionHandled: { model.insertionHandled($0) },
                 onPasteImage: { model.addInlineImage($0) },
                 onInlineImagesUndo: { cids, present in model.setInlineImages(cids: cids, present: present) },
                 onChange: { model.setMarkdown($0) }

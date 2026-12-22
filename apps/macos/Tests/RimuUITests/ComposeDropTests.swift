@@ -74,4 +74,50 @@ final class ComposeDropTests: XCTestCase {
         XCTAssertTrue(reference.hasPrefix("![Fjord](cid:"), reference)
         XCTAssertFalse(reference.contains(directory.path), "never the path")
     }
+
+    /// While the core has the message, for Send or for Undo of Cancel, the
+    /// window and the editor refuse a drop, so its file is not lost without
+    /// a word; after a failure they take drops again.
+    func testADropIsRefusedWhileTheCoreHasTheMessage() async throws {
+        let file: URL = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).txt")
+        try Data("terms".utf8).write(to: file)
+        defer { try? FileManager.default.removeItem(at: file) }
+        for undoes in [false, true] {
+            let name: String = "undo: \(undoes)"
+            let service: FakeMailService = QuickReplyFixtures.makeService()
+            let model: AppModel = await QuickReplyFixtures.makeModel(service)
+            model.openCompose(ComposeDraft(accountID: 1, to: "anna@example.com", subject: "Hi", markdown: "Hello"), focus: .body)
+            let compose: ComposeModel = try XCTUnwrap(model.compose.models.values.first, name)
+            await compose.saveNow(force: true)
+            service.sendDelay = 0.3
+            service.failSend(with: RimuError.Storage(message: "disk full"))
+            let sending: Task<Void, Never> = Task { @MainActor in
+                if undoes {
+                    _ = await compose.holdForQueueing()
+                } else {
+                    _ = await compose.send()
+                }
+            }
+            try await QuickReplyFixtures.waitUntil { compose.isHandedOff }
+            XCTAssertFalse(ComposeDrop.attach([NSItemProvider(object: file as NSURL)], to: compose), name)
+            XCTAssertFalse(compose.takeDrop(inline: [], attach: [file]), name)
+            XCTAssertFalse(compose.isAdding, name)
+            await sending.value
+            if undoes {
+                compose.endHold(queued: nil)
+            }
+            XCTAssertTrue(compose.draft.attachments.isEmpty, name)
+
+            XCTAssertTrue(ComposeDrop.attach([NSItemProvider(object: file as NSURL)], to: compose), name)
+            XCTAssertTrue(compose.takeDrop(inline: [], attach: [file]), name)
+            try await QuickReplyFixtures.waitUntil { !compose.isAdding }
+            XCTAssertEqual(
+                compose.draft.attachments.map(\.filename), [file.lastPathComponent, file.lastPathComponent], name)
+            service.sendDelay = 0
+            service.failSend(with: nil)
+            let sent: Int64? = await compose.send()
+            XCTAssertNotNil(sent, name)
+            XCTAssertFalse(ComposeDrop.attach([NSItemProvider(object: file as NSURL)], to: compose), name)
+        }
+    }
 }

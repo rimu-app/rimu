@@ -5,7 +5,7 @@ import XCTest
 
 /// Which message or saved reply a command answers when the conversation
 /// is still loading, a closed box holds nothing, or a menu's highlight
-/// moves (the review of the twenty-fifth reply in
+/// moves (the reviews of the twenty-fifth and twenty-sixth reply in
 /// docs/outgoing-signing-review.md).
 @MainActor
 final class QuickReplyTargetTests: XCTestCase {
@@ -136,7 +136,7 @@ final class QuickReplyTargetTests: XCTestCase {
                     XCTAssertTrue(model.handleQuickReplyKey(.compose(.escape)), name)
                 }
                 let place: QuickReplyPlace = try XCTUnwrap(model.quickReplyPlace(in: model.reader))
-                let target: UInt64 = untouchedBox ? 2 : try XCTUnwrap(place.target)
+                let target: UInt64 = try XCTUnwrap(place.target)
                 let saved: Int64 = try saveReply(service, to: 3, recipient: "anna@example.com", text: "For Anna")
                 await model.refreshDrafts()
                 if restored {
@@ -161,9 +161,9 @@ final class QuickReplyTargetTests: XCTestCase {
 
     /// Return is pressed on Reply in a row's menu, and the highlight
     /// moves to Reply All before the task runs: Reply runs. Once another
-    /// row's menu is open, or none, nothing does.
+    /// row's menu is open, the same row's again, or none, nothing does.
     func testReturnInTheRowMenuRunsTheItemHighlightedAtThePress() async throws {
-        for change in ["highlight", "other menu", "closed"] {
+        for change in ["highlight", "other menu", "reopened", "closed"] {
             let (service, model): (FakeMailService, AppModel) = await makeModel()
             service.addMessages([4], to: 10, read: true)
             service.setThread([4], threadId: 200)
@@ -179,6 +179,10 @@ final class QuickReplyTargetTests: XCTestCase {
             case "other menu":
                 model.openRowMenu(.conversation(4), at: .zero)
                 XCTAssertNotNil(model.rowMenu, change)
+            case "reopened":
+                model.closeRowMenu()
+                model.openRowMenu(.conversation(1), at: .zero)
+                XCTAssertNotNil(model.rowMenu, change)
             default:
                 model.closeRowMenu()
             }
@@ -192,8 +196,163 @@ final class QuickReplyTargetTests: XCTestCase {
             } else {
                 XCTAssertNil(model.reader.quickReply, change)
                 XCTAssertEqual(model.compose.models.count, 0, change)
-                XCTAssertEqual(model.rowMenu != nil, change == "other menu")
+                XCTAssertEqual(model.rowMenu != nil, change != "closed", change)
             }
+        }
+    }
+
+    /// Reply or Reply All to message 3 is opened and closed with nothing
+    /// typed, then message 2 is selected in the same conversation: the
+    /// idle field shows no reply, and a click on it starts a reply to
+    /// message 2 alone. With text typed the field shows that draft, and
+    /// opens it as it was.
+    func testAnEmptyFieldStartsAFreshReplyToTheSelectedMessage() async throws {
+        for mode in [QuickReplyMode.reply, .replyAll] {
+            for typed in [false, true] {
+                let name: String = "\(mode), typed: \(typed)"
+                let (service, model): (FakeMailService, AppModel) = await makeModel()
+                await model.openQuickReply(mode, to: 3)
+                if typed {
+                    try XCTUnwrap(model.reader.quickReply).setUserText("For everyone")
+                }
+                XCTAssertTrue(model.handleQuickReplyKey(.compose(.escape)), name)
+                try await settle()
+                await model.show(1, markRead: false, child: 2)
+                let place: QuickReplyPlace = try XCTUnwrap(model.quickReplyPlace(in: model.reader))
+                XCTAssertEqual(place.showedNothing, !typed, name)
+                XCTAssertEqual(place.target, 2, name)
+                await model.openQuickReply(nil, in: place)
+
+                let quick: QuickReplyModel = try XCTUnwrap(model.reader.quickReply, name)
+                XCTAssertTrue(quick.isOpen, name)
+                XCTAssertEqual(quick.mode, typed ? mode : .reply, name)
+                XCTAssertEqual(quick.targetID, typed ? 3 : 2, name)
+                XCTAssertTrue(quick.compose.draft.markdown.contains(typed ? "> quoted 3" : "> quoted 2"), name)
+                if !typed {
+                    quick.setUserText("For Ben only")
+                }
+                let team: [String] = typed && mode == .replyAll ? ["carl@example.com"] : []
+                await model.sendQuickReply()
+                XCTAssertEqual(
+                    try service.outbox(accountId: 1).map(\.recipients), [["sender\(typed ? 3 : 2)@example.com"] + team], name)
+            }
+        }
+    }
+
+    /// Message 2 is selected while the conversation still loads for its
+    /// row, and that first load ends last: replies go to message 2.
+    func testAnOvertakenLoadDoesNotChangeWhatReplyAnswers() async throws {
+        for command in [MailCommand.reply, .replyAll, .forward] {
+            let name: String = "\(command)"
+            let (service, model): (FakeMailService, AppModel) = await makeModel()
+            model.reader.clear()
+            let held: HeldCall = HeldCall()
+            service.threadMessagesHook = { held.wait() }
+            let first: Task<Void, Never> = Task { @MainActor in await model.show(1, markRead: false) }
+            try await QuickReplyFixtures.waitUntil { held.isWaiting }
+            service.threadMessagesHook = nil
+            await model.show(1, markRead: false, child: 2)
+            XCTAssertEqual(model.reader.replyTargetID, 2, name)
+            held.release()
+            await first.value
+            XCTAssertEqual(model.list.selectedChildID, 2, name)
+            XCTAssertEqual(model.reader.replyTargetID, 2, name)
+            XCTAssertEqual(model.reader.focusedID, 2, name)
+            model.start(command, in: model.reader)
+            try await settle()
+            try assertAnswers(2, command, model.reader.quickReply, name)
+        }
+    }
+
+    /// The conversation of the selected message cannot be read and only
+    /// its row is shown: replies still go to the selected message, with
+    /// no "latest" named. The message is shown, and stays the target,
+    /// once the conversation can be read. The row's own message is
+    /// answered when the user turns to it.
+    func testAFailedLoadDoesNotChangeWhatReplyAnswers() async throws {
+        for command in [MailCommand.reply, .replyAll, .forward] {
+            let name: String = "\(command)"
+            let (service, model): (FakeMailService, AppModel) = await makeModel()
+            service.threadMessagesHook = { throw RimuError.Storage(message: "disk I/O error") }
+            await model.show(1, markRead: false, child: 2)
+            XCTAssertEqual(model.reader.state.messages.map(\.id), [1], name)
+            XCTAssertEqual(model.reader.replyTargetID, 2, name)
+            model.start(command, in: model.reader)
+            try await settle()
+            try assertAnswers(2, command, model.reader.quickReply, name)
+            XCTAssertNil(model.reader.quickReply?.newestID, name)
+            XCTAssertEqual(model.reader.quickReply?.isEarlier, false, name)
+
+            service.threadMessagesHook = nil
+            await model.refreshLive()
+            XCTAssertEqual(model.reader.state.messages.count, 3, name)
+            XCTAssertEqual(model.reader.state.messages.filter(\.isExpanded).map(\.id), [2], name)
+            XCTAssertEqual(model.reader.replyTargetID, 2, name)
+            XCTAssertEqual(model.reader.quickReply?.newestID, model.reader.state.messages.last?.id, name)
+        }
+        let (service, model): (FakeMailService, AppModel) = await makeModel()
+        service.threadMessagesHook = { throw RimuError.Storage(message: "disk I/O error") }
+        await model.show(1, markRead: false, child: 2)
+        await model.expandMessage(1)
+        XCTAssertEqual(model.reader.replyTargetID, 1)
+    }
+
+    /// The conversation holds messages 1, 2 and 3 (the newest), its row
+    /// is message 1, and Reply to message 2 is pressed while it loads.
+    /// Whichever of the draft and the conversation is read first, "Reply
+    /// to the latest instead" goes to message 3.
+    func testTheLatestIsTheConversationsNewestMessage() async throws {
+        for draftFirst in [true, false] {
+            let name: String = "draft first: \(draftFirst)"
+            let (service, model): (FakeMailService, AppModel) = await makeModel()
+            model.reader.clear()
+            for id in [UInt64(1), 2, 3] {
+                service.updateMessage(id) { $0.date = 1_000 + Int64(id) }
+            }
+            let held: HeldCall = HeldCall()
+            service.threadMessagesHook = { held.wait() }
+            service.replyDraftDelay = draftFirst ? 0 : 0.3
+            let showing: Task<Void, Never> = Task { @MainActor in await model.show(1, markRead: false, child: 2) }
+            try await QuickReplyFixtures.waitUntil { held.isWaiting }
+            model.start(.reply, in: model.reader)
+            if draftFirst {
+                try await QuickReplyFixtures.waitUntil { model.reader.quickReply != nil }
+                XCTAssertEqual(model.reader.quickReply?.isEarlier, false, name)
+            }
+            held.release()
+            await showing.value
+            XCTAssertEqual(model.reader.quickReply != nil, draftFirst, name)
+            try await QuickReplyFixtures.waitUntil { model.reader.quickReply != nil }
+            XCTAssertEqual(model.reader.state.messages.map(\.id), [1, 2, 3], name)
+
+            let quick: QuickReplyModel = try XCTUnwrap(model.reader.quickReply, name)
+            XCTAssertEqual(quick.targetID, 2, name)
+            XCTAssertEqual(quick.newestID, 3, name)
+            XCTAssertTrue(quick.isEarlier, name)
+            await model.replyToLatestInstead()
+            XCTAssertEqual(quick.targetID, 3, name)
+            XCTAssertEqual(quick.compose.draft.info().to, ["sender3@example.com"], name)
+            XCTAssertFalse(quick.isEarlier, name)
+        }
+    }
+
+    /// Check that a box answers a message as a command does.
+    ///
+    /// - Parameters:
+    ///   - message: The message.
+    ///   - command: Reply, Reply all or Forward.
+    ///   - quick: The box.
+    ///   - name: What the test was doing.
+    private func assertAnswers(_ message: UInt64, _ command: MailCommand, _ quick: QuickReplyModel?, _ name: String) throws {
+        let quick: QuickReplyModel = try XCTUnwrap(quick, name)
+        XCTAssertEqual(quick.targetID, message, name)
+        if command == .forward {
+            XCTAssertEqual(quick.compose.draft.forwardOf, message, name)
+            XCTAssertEqual(quick.compose.draft.quoted?.html.contains("Body \(message)"), true, name)
+        } else {
+            XCTAssertEqual(quick.compose.draft.inReplyTo, message, name)
+            XCTAssertEqual(quick.compose.draft.info().to, ["sender\(message)@example.com"], name)
+            XCTAssertTrue(quick.compose.draft.markdown.contains("> quoted \(message)"), name)
         }
     }
 }

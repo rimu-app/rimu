@@ -224,6 +224,8 @@ public enum RowMenuTarget: Equatable, Sendable {
 
 /// The open menu.
 public struct RowMenuState: Equatable, Sendable {
+    /// Tells this opening from another one on the same row.
+    let id: UUID = UUID()
     /// What it acts on.
     public let target: RowMenuTarget
     /// Its lines.
@@ -239,6 +241,8 @@ public struct RowMenuState: Equatable, Sendable {
 public struct RowMenuPress {
     /// The item.
     let item: RowMenuItem
+    /// Which opening of the menu it was chosen in.
+    let menuID: UUID
     /// What the menu was for.
     let target: RowMenuTarget
     /// What Reply, Reply All or Forward answers.

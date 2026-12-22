@@ -63,8 +63,8 @@ struct QuickReplyBox: View {
             text: quick.userText,
             focusAtStart: quick.mode != .forward,
             focusToken: quick.bodyFocusRequests,
-            insertion: compose.pendingInsertion,
-            onInsertionHandled: { compose.insertionHandled() },
+            insertion: compose.nextInsertion,
+            onInsertionHandled: { compose.insertionHandled($0) },
             imageSizeRequest: compose.imageSizeRequest,
             inlineImage: { compose.inlineImageChip(cid: $0) },
             onToggleImageReduction: { compose.toggleReducesFileSize(cid: $0) },
@@ -72,9 +72,7 @@ struct QuickReplyBox: View {
             onPasteImage: { image in compose.addInlineImage(image) },
             onPasteHTML: { html in compose.pastedTablesMarkdown(html: html) },
             onInlineImagesUndo: { cids, present in compose.setInlineImages(cids: cids, present: present) },
-            onDropFiles: { inline, attach in
-                Task { await compose.drop(inline: inline, attach: attach) }
-            },
+            onDropFiles: { inline, attach in compose.takeDrop(inline: inline, attach: attach) },
             onChange: { text in
                 quick.setUserText(text)
                 textHeight = QuickReplyBox.textHeight(text, width: textWidth)

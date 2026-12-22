@@ -173,7 +173,7 @@ fn replies_join_threads_and_late_links_merge_them() {
     let link = store.ingest(&at(inbox, 4), b"4", &parsed("missing@x", &["root@x"], "Re: Topic", 3)).unwrap();
     assert_eq!(link.thread, root.thread);
 
-    let thread = store.thread_messages(root.thread, None).unwrap();
+    let thread = store.thread_messages(root.thread, None, None).unwrap();
     assert_eq!(thread.iter().map(|m| m.doc_id).collect::<Vec<_>>(), vec![1, 2, 4, 3], "oldest first, merged");
 
     let unrelated = store.ingest(&at(inbox, 5), b"5", &parsed("other@x", &[], "Other", 5)).unwrap();
@@ -216,7 +216,7 @@ fn a_move_keeps_the_message_and_an_expunge_purges_it() {
     assert!(store.purge_orphans(store.mailbox(inbox).unwrap().account).unwrap().is_empty());
     assert_eq!(store.raw_message(msg.doc_id).unwrap(), b"moved");
     assert!(matches!(store.raw_message(gone.doc_id), Err(StoreError::NotFound(_))));
-    assert!(store.thread_messages(gone.thread, None).unwrap().is_empty());
+    assert!(store.thread_messages(gone.thread, None, None).unwrap().is_empty());
 
     // The deleted message's file is gone; ids are never reused.
     let files = walk(dir.path().join("messages").as_path());

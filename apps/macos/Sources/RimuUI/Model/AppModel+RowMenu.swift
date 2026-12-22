@@ -173,7 +173,7 @@ extension AppModel {
         guard let menu = rowMenu, menu.entries.contains(.item(item, enabled: true)) else {
             return nil
         }
-        return RowMenuPress(item: item, target: menu.target, origin: rowMenuReplyOrigin())
+        return RowMenuPress(item: item, menuID: menu.id, target: menu.target, origin: rowMenuReplyOrigin())
     }
 
     /// Carry out an item of the open menu and close it (`rowMenuPress`).
@@ -184,11 +184,12 @@ extension AppModel {
     }
 
     /// Carry out what was chosen in the open menu and close it. Nothing
-    /// happens once that menu was closed, or another row's was opened.
+    /// happens once that menu was closed, also when one was opened again,
+    /// on the same row or another.
     ///
     /// - Parameter press: The item and what it acts on; `nil` does nothing.
     public func chooseRowMenu(_ press: RowMenuPress?) async {
-        guard let press, let menu = rowMenu, menu.target == press.target,
+        guard let press, let menu = rowMenu, menu.id == press.menuID,
             menu.entries.contains(.item(press.item, enabled: true))
         else {
             return

@@ -122,8 +122,8 @@ struct TemplateEditorDialog: View {
                 text: editor.markdown,
                 focusAtStart: false,
                 focusToken: editor.focusToken,
-                insertion: editor.pendingInsertion,
-                onInsertionHandled: { editor.insertionHandled() },
+                insertion: editor.nextInsertion,
+                onInsertionHandled: { editor.insertionHandled($0) },
                 stylesMarkdown: true,
                 accessibilityName: "Text"
             ) {

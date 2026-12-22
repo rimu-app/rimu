@@ -104,11 +104,21 @@ extension ComposeModel {
     /// message has none; its files as attachments unless a file with the
     /// same name and size is attached already. Fields are filled first;
     /// with nobody in To the fields about that person stay in the text
-    /// until the first person is added.
+    /// until the first person is added. A Send meanwhile waits for the
+    /// text and the files (`additionsEnded`).
     ///
     /// - Parameter template: The template.
     public func insertTemplate(_ template: TemplateInfo) async {
+        beginAddition()
+        let place: UUID = insertions.reserve()
+        defer {
+            insertions.giveUp(place)
+            endAddition()
+        }
         let values: TemplateFieldValues = await templateFieldValues()
+        guard await handOffEnded() else {
+            return
+        }
         let filled: FilledTemplate = TemplateFilling.fill(template, with: values)
         if draft.subject.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, !filled.subject.isEmpty {
             draft.subject = filled.subject
@@ -116,7 +126,7 @@ extension ComposeModel {
         if !filled.waiting.isEmpty, TemplateFilling.firstRecipient(in: draft.to) == nil {
             templates.waitsForRecipient = true
         }
-        pendingInsertion = filled.markdown
+        insertions.fill(place, with: filled.markdown)
         await attachTemplateFiles(template.files)
     }
 
@@ -152,13 +162,13 @@ extension ComposeModel {
     }
 
     /// Attach a template's files, leaving out those already attached (same
-    /// name and size). A copy that is gone is left out and said so.
+    /// name and size) and further copies of the same file. A file that cannot
+    /// be read is left out and said so, unless it was attached meanwhile; a
+    /// file of the same name in this template may hold something else.
     ///
     /// - Parameter files: The template's files.
     func attachTemplateFiles(_ files: [TemplateFileInfo]) async {
-        let wanted: [TemplateFileInfo] = files.filter { file in
-            !draft.attachments.contains { $0.filename == file.filename && UInt64($0.data.count) == file.size }
-        }
+        let wanted: [TemplateFileInfo] = files.filter { !hasAttachment(named: $0.filename, size: $0.size) }
         guard !wanted.isEmpty else {
             return
         }
@@ -170,16 +180,35 @@ extension ComposeModel {
                 }
             }
         }
-        let found: [IncomingFile] = read.compactMap { $0 }
         guard await handOffEnded() else {
             return
         }
-        if !found.isEmpty {
-            _ = attach(found)
+        // Another template may have brought the same file while these were read.
+        var missing: [IncomingFile] = []
+        for file in read.compactMap({ $0 }) where !hasAttachment(named: file.filename, size: UInt64(file.data.count)) {
+            if !missing.contains(where: { $0.filename == file.filename && $0.data == file.data }) {
+                missing.append(file)
+            }
         }
-        if found.count < wanted.count {
-            attachmentNotice = "A file of the template could not be read and was left out."
+        let isLeftOut: Bool = zip(wanted, read).contains { file, data in
+            data == nil && !hasAttachment(named: file.filename, size: file.size)
         }
+        if !missing.isEmpty {
+            _ = attach(missing)
+        }
+        if isLeftOut {
+            additionFailed("A file of the template could not be read and was left out.")
+        }
+    }
+
+    /// Whether a file is attached already.
+    ///
+    /// - Parameters:
+    ///   - name: Its name.
+    ///   - size: Its size in bytes.
+    /// - Returns: Whether one with both is.
+    private func hasAttachment(named name: String, size: UInt64) -> Bool {
+        draft.attachments.contains { $0.filename == name && UInt64($0.data.count) == size }
     }
 
     /// After a change of the draft: when To gets its first person while an

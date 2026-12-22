@@ -94,6 +94,17 @@ public enum ReaderState: Equatable, Sendable {
     }
 }
 
+/// A message that waits to be expanded.
+private struct WaitingMessage {
+    /// The message.
+    let id: UInt64
+    /// Whether it expands only while it is unread.
+    let ifUnread: Bool
+    /// Whether somebody looks at the conversation now; `nil` for a message
+    /// the conversation was opened with, which expands in any case.
+    let isSeen: (@MainActor () -> Bool)?
+}
+
 /// The open conversation: which messages are expanded, their rendered bodies
 /// and details, and which may load remote content.
 ///
@@ -105,7 +116,9 @@ public enum ReaderState: Equatable, Sendable {
 @Observable
 public final class ReaderModel {
     /// What the pane shows.
-    public private(set) var state: ReaderState = .empty
+    public private(set) var state: ReaderState = .empty {
+        didSet { tellNewest() }
+    }
     /// The thread's focused message: where `n`/`p` move from (and, once they
     /// were used, where replies go). Opening focuses the first message the
     /// opening rules expand.
@@ -121,6 +134,29 @@ public final class ReaderModel {
     @ObservationIgnored private var expandedOnArrival: UInt64?
     /// The message the conversation was opened on (`show`'s `target`), if one was named.
     private var askedID: UInt64?
+    /// Counts what the reader was asked to show (`show`, `clear`): a load
+    /// that another one overtook changes nothing any more, also when both
+    /// are of the same list row.
+    @ObservationIgnored private var loads: Int = 0
+    /// The messages still to be expanded, in order: those the conversation
+    /// opens with and unread ones that arrived. Every load and refresh
+    /// under way takes from this one list, so a message read or gone
+    /// meanwhile is not expanded by an earlier one.
+    @ObservationIgnored private var toExpand: [WaitingMessage] = []
+    /// The refresh asked for while the conversation loads: it is made once
+    /// the conversation is shown. Its row can belong to the conversation
+    /// this one became part of.
+    @ObservationIgnored private var refreshAfterLoad: (row: MessageRow, isSeen: @MainActor () -> Bool)?
+    /// Counts the refreshes asked for (`reloadThread`).
+    @ObservationIgnored private var refreshes: Int = 0
+    /// The latest refresh whose answer is shown: one asked for earlier
+    /// that ends later has nothing newer to say.
+    @ObservationIgnored private var shownRefresh: Int = 0
+    /// Whether the conversation's messages are not known: it could not be
+    /// read and only its list row is shown, or it was read and has none any
+    /// more (it became part of another one, or was deleted) and those shown
+    /// are from before.
+    private var isPartial: Bool = false
     /// Earlier messages folded into the "Older messages" row, oldest first;
     /// empty once unfolded (until the conversation opens again).
     public private(set) var foldedIDs: [UInt64] = []
@@ -145,6 +181,7 @@ public final class ReaderModel {
             if let oldValue, oldValue !== quickReply {
                 oldValue.leftReader()
             }
+            tellNewest()
         }
     }
     /// Counts the times a quick reply was asked for here, and the changes
@@ -281,15 +318,48 @@ public final class ReaderModel {
         state.messages.first { $0.id == focusedID }?.details
     }
 
+    /// The message the conversation was opened on when it is not among
+    /// those shown: the conversation could not be read, or no longer has it.
+    var missingID: UInt64? {
+        guard let askedID, !state.messages.isEmpty, !state.messages.contains(where: { $0.id == askedID }) else {
+            return nil
+        }
+        return askedID
+    }
+
+    /// The conversation's newest message, once the conversation is read.
+    public var newestMessageID: UInt64? {
+        isPartial ? nil : state.messages.last?.id
+    }
+
+    /// Tell the quick reply the newest message as the reader knows it now,
+    /// or that it is not known.
+    private func tellNewest() {
+        guard let quickReply, quickReply.threadID == state.row?.threadId, quickReply.newestID != newestMessageID else {
+            return
+        }
+        quickReply.newestID = newestMessageID
+    }
+
     /// The message replies go to: the focused one once `n`/`p` were used,
     /// else the newest expanded message; while the conversation loads, and
     /// with every message collapsed, the one it was opened on (a child
-    /// row, a search hit), else the list row's own.
+    /// row, a search hit), else the list row's own, or the newest shown once
+    /// that one left the conversation. When the one it was
+    /// opened on is not shown (`missingID`), another one that is does not
+    /// take its place.
     public var replyTargetID: UInt64? {
         if showsFocus, let focusedID {
             return focusedID
         }
-        return state.messages.last { $0.isExpanded }?.id ?? askedID ?? state.row?.id
+        if let missingID {
+            return missingID
+        }
+        if let chosen = state.messages.last(where: { $0.isExpanded })?.id ?? askedID {
+            return chosen
+        }
+        let rowID: UInt64? = state.row?.id
+        return state.messages.contains { $0.id == rowID } ? rowID : state.messages.last?.id ?? rowID
     }
 
     /// Open a list row: load its conversation (when `conversation` and it has
@@ -316,6 +386,11 @@ public final class ReaderModel {
         if state.row?.threadId != row.threadId {
             quickReplyRequests += 1
         }
+        loads += 1
+        let load: Int = loads
+        toExpand = []
+        refreshAfterLoad = nil
+        isPartial = false
         self.highlight = highlight
         state = .loading(row)
         trackersPopover = nil
@@ -341,19 +416,20 @@ public final class ReaderModel {
             let service: MailService = self.service
             let threadID: Int64 = row.threadId
             let loadsThread: Bool = row.threadCount > 1 || target != nil
-            let openedID: UInt64 = row.id
             let (loaded, outgoingLoaded): ([MessageRow]?, [OutboxEntry]) = await Background.value {
                 let loaded: [MessageRow]? =
-                    loadsThread ? try? service.threadMessages(threadId: threadID, openedMessage: openedID) : nil
+                    loadsThread
+                    ? try? service.threadMessages(threadId: threadID, openedMessage: row.id, openedFrom: row.mailboxId) : nil
                 return (loaded, (try? service.threadOutgoing(threadId: threadID)) ?? [])
             }
             if let loaded, !loaded.isEmpty {
                 messages = loaded
             }
             waiting = outgoingLoaded
-            guard state.row?.id == row.id else {
+            guard load == loads else {
                 return []
             }
+            isPartial = loadsThread && loaded?.isEmpty != false
         }
         if !pinnedOutgoing {
             outgoing = waiting
@@ -362,19 +438,46 @@ public final class ReaderModel {
             messages.map { ThreadFolding.Item(id: $0.id, isRead: $0.isRead) }, opened: target)
         foldedIDs = plan.folded
         state = .thread(row, messages.map { ThreadMessage(message: $0, isExpanded: false, body: .notLoaded) })
-        // A reply begun while the conversation loaded could not know its newest message.
-        if let quickReply, quickReply.threadID == row.threadId, let newest = messages.last {
-            quickReply.newestID = newest.id
-        }
-        var newlyExpanded: [MessageRow] = []
-        for id in plan.expanded {
-            guard state.row?.id == row.id else {
-                return newlyExpanded
-            }
-            newlyExpanded += await open(id, focusing: false)
-        }
+        // Set before the bodies are read: `n`/`p` used meanwhile move it on.
         focusedID = plan.expanded.first
-        return newlyExpanded
+        let unread: Set<UInt64> = Set(messages.filter { !$0.isRead }.map(\.id))
+        toExpand = plan.expanded.map { WaitingMessage(id: $0, ifUnread: unread.contains($0), isSeen: nil) }
+        // A change stored while this was read may not be in it.
+        let refreshing: Task<[MessageRow], Never>? = refreshAfterLoad.map { wanted in
+            Task { await self.reloadThread(row: wanted.row, movedFrom: row.threadId, isSeen: wanted.isSeen) }
+        }
+        refreshAfterLoad = nil
+        let expanded: [MessageRow] = await expandWaiting(load)
+        return expanded + (await refreshing?.value ?? [])
+    }
+
+    /// Expand the messages that wait for it (`toExpand`), one after the
+    /// other, until something else is shown. One that was unread when it
+    /// was listed and is read by now stays collapsed, and so does one that
+    /// arrived while nobody looks at the conversation, also when they
+    /// stopped looking while its body was read.
+    ///
+    /// - Parameter load: The load they belong to (`loads`).
+    /// - Returns: The messages newly expanded and still shown (to be marked read).
+    private func expandWaiting(_ load: Int) async -> [MessageRow] {
+        var expanded: [MessageRow] = []
+        while load == loads, !toExpand.isEmpty {
+            let next: WaitingMessage = toExpand.removeFirst()
+            guard let message = state.messages.first(where: { $0.id == next.id })?.message,
+                !(next.ifUnread && message.isRead), next.isSeen?() != false
+            else {
+                continue
+            }
+            // The focus stays where it is.
+            let opened: [MessageRow] = await open(next.id, focusing: false)
+            if load == loads, !opened.isEmpty, next.isSeen?() == false {
+                update(next.id) { $0.isExpanded = false }
+                continue
+            }
+            // One that another choice took off the screen was not read.
+            expanded += load == loads ? opened : []
+        }
+        return expanded
     }
 
     /// Expand a message (a click on its row) and focus it. It then counts as
@@ -385,6 +488,10 @@ public final class ReaderModel {
     @discardableResult
     public func expand(_ id: UInt64) async -> [MessageRow] {
         expandedOnArrival = nil
+        if missingID != nil {
+            // The user turned to a message that is shown.
+            askedID = nil
+        }
         return await open(id, focusing: true)
     }
 
@@ -567,6 +674,12 @@ public final class ReaderModel {
     /// is expanded, rendered and focused: known messages take fresh flags,
     /// new ones are added collapsed, removed ones disappear.
     ///
+    /// Nothing changes once something else was asked for (`show`, `clear`)
+    /// or a later refresh is shown. While the conversation loads the
+    /// refresh waits for it (`show` makes it and returns its messages).
+    /// A conversation that has no messages any more stays on screen, with
+    /// no newest message.
+    ///
     /// What was folded stays folded (and what the user unfolded stays
     /// unfolded); a newly arrived unread message expands.
     ///
@@ -574,27 +687,62 @@ public final class ReaderModel {
     /// leaves them as it arrives among the messages (collapsed, being read),
     /// in the same update. Development snapshots keep their sample state.
     ///
-    /// - Parameter row: The fresh list row (it may now stand for more messages).
+    /// - Parameters:
+    ///   - row: The fresh list row (it may now stand for more messages).
+    ///   - movedFrom: The conversation shown when that became part of the
+    ///     row's; the reader then goes on with that one (`follow`).
+    ///   - isSeen: Whether somebody looks at the conversation now; a newly
+    ///     arrived unread message expands only then, so it stays unread else.
+    ///     Asked when the message is about to expand and once its body is read.
     /// - Returns: The newly arrived messages it expanded (to be marked read).
     @discardableResult
-    public func reloadThread(row: MessageRow) async -> [MessageRow] {
+    public func reloadThread(
+        row: MessageRow, movedFrom: Int64? = nil, isSeen: @escaping @MainActor () -> Bool = { true }
+    ) async -> [MessageRow] {
+        let shown: Int64? = state.row?.threadId
+        if !pinnedOutgoing, case .loading = state, shown == row.threadId || shown == movedFrom {
+            refreshAfterLoad = (row, isSeen)
+            return []
+        }
+        if !pinnedOutgoing, case .thread = state, shown != row.threadId, shown == movedFrom {
+            follow(row)
+        }
         guard !pinnedOutgoing, case .thread(let current, let old) = state, current.threadId == row.threadId else {
             return []
         }
+        let load: Int = loads
+        refreshes += 1
+        let refresh: Int = refreshes
         var fresh: [MessageRow] = [row]
         var waiting: [OutboxEntry] = []
         if showsConversation {
             let service: MailService = self.service
-            let threadID: Int64 = row.threadId
-            let openedID: UInt64 = row.id
             let (loaded, outgoingLoaded): ([MessageRow]?, [OutboxEntry]) = await Background.value {
                 (
-                    try? service.threadMessages(threadId: threadID, openedMessage: openedID),
-                    (try? service.threadOutgoing(threadId: threadID)) ?? []
+                    try? service.threadMessages(
+                        threadId: row.threadId, openedMessage: row.id, openedFrom: row.mailboxId),
+                    (try? service.threadOutgoing(threadId: row.threadId)) ?? []
                 )
             }
-            guard let loaded, !loaded.isEmpty else {
+            guard let loaded, load == loads, refresh > shownRefresh, state.row?.threadId == row.threadId else {
                 return []
+            }
+            shownRefresh = refresh
+            guard !loaded.isEmpty else {
+                // What is shown stays readable, but none of it is the latest.
+                isPartial = true
+                toExpand = []
+                tellNewest()
+                return []
+            }
+            isPartial = false
+            if let missingID, loaded.contains(where: { $0.id == missingID }) {
+                // The message the conversation was opened on can be shown now.
+                return await show(row, conversation: true, expanding: missingID, highlight: highlight)
+            }
+            if let askedID, !loaded.contains(where: { $0.id == askedID }) {
+                // It left the conversation: replies go to what is shown.
+                self.askedID = nil
             }
             fresh = loaded
             waiting = outgoingLoaded
@@ -625,12 +773,8 @@ public final class ReaderModel {
         if !pinnedOutgoing {
             outgoing = waiting
         }
-        var expanded: [MessageRow] = []
-        for id in arrivedUnread {
-            // The focus stays where it is.
-            expanded += await open(id, focusing: false)
-        }
-        return expanded
+        toExpand += arrivedUnread.map { WaitingMessage(id: $0, ifUnread: true, isSeen: isSeen) }
+        return await expandWaiting(load)
     }
 
     /// Read the shown conversation's outgoing rows again (the regular tick,
@@ -684,22 +828,48 @@ public final class ReaderModel {
     /// Update the list row (flags) shown without re-rendering; the matching
     /// message takes the row's star.
     ///
-    /// - Parameter row: The fresh list row; ignored when another row is shown.
+    /// - Parameter row: The fresh list row; ignored when another row is
+    ///   shown, and when it belongs to another conversation by now
+    ///   (`reloadThread` goes on with that one).
     public func refresh(_ row: MessageRow) {
+        guard let shown = state.row, shown.id == row.id, shown.threadId == row.threadId else {
+            return
+        }
         switch state {
         case .empty:
             return
-        case .loading(let current):
-            if current.id == row.id { state = .loading(row) }
-        case .thread(let current, var messages):
-            guard current.id == row.id else { return }
+        case .loading:
+            state = .loading(row)
+        case .thread(_, var messages):
             if let index = messages.firstIndex(where: { $0.id == row.id }) {
                 messages[index].message.isStarred = row.isStarred
             }
             state = .thread(row, messages)
-        case .failed(let current, let reason):
-            if current.id == row.id { state = .failed(row, reason) }
+        case .failed(_, let reason):
+            state = .failed(row, reason)
         }
+    }
+
+    /// Go on with the conversation the shown one became part of. The quick
+    /// reply goes with it and keeps its message, text and recipients. Which
+    /// message is the newest is not known until that conversation is read.
+    ///
+    /// - Parameter row: A row of that conversation.
+    private func follow(_ row: MessageRow) {
+        guard case .thread(let current, let messages) = state else {
+            return
+        }
+        isPartial = true
+        if quickReply?.threadID == current.threadId {
+            quickReply?.threadID = row.threadId
+        }
+        state = .thread(row, messages)
+    }
+
+    /// The row the conversation is known by: that of a refresh that waits
+    /// for the load, else the one shown.
+    var knownRow: MessageRow? {
+        refreshAfterLoad?.row ?? state.row
     }
 
     /// Forget the quick reply, saving its draft first when it is worth keeping.
@@ -714,6 +884,10 @@ public final class ReaderModel {
     /// Show nothing.
     public func clear() {
         dropQuickReply()
+        loads += 1
+        toExpand = []
+        refreshAfterLoad = nil
+        isPartial = false
         state = .empty
         askedID = nil
         highlight = nil
@@ -798,16 +972,16 @@ public final class ReaderModel {
     ///   - id: The message.
     ///   - withDetails: Whether to load the header details too.
     private func render(_ id: UInt64, withDetails: Bool) async {
-        let shownRow: UInt64? = state.row?.id
+        let load: Int = loads
         update(id) { $0.body = .loading }
         do {
             let result: RenderResult = try await rendered(id, withDetails: withDetails)
-            guard state.row?.id == result.shownRow else {
+            guard loads == result.load else {
                 return
             }
             publish(result, for: id, withDetails: withDetails)
         } catch {
-            guard state.row?.id == shownRow else {
+            guard loads == load else {
                 return
             }
             // A translation that cannot be made must not hide the message:
@@ -827,8 +1001,9 @@ public final class ReaderModel {
 
     /// What one render produced.
     private struct RenderResult: Sendable {
-        /// The row that was shown when the render started.
-        let shownRow: UInt64?
+        /// The load that was shown when the render started (`loads`). A
+        /// refresh keeps it, though the conversation's row may be another.
+        let load: Int
         /// The document.
         let body: RenderedBody
         /// The header details, when asked for.
@@ -853,7 +1028,7 @@ public final class ReaderModel {
     private func rendered(_ id: UInt64, withDetails: Bool) async throws -> RenderResult {
         let service: MailService = self.service
         let allowRemote: Bool = remoteAllowed.contains(id)
-        let shownRow: UInt64? = state.row?.id
+        let load: Int = loads
         let terms: [String] = highlight?.body ?? []
         let shown: ShownQuotes = shownQuotes()
         let target: String? = translationTarget()
@@ -895,7 +1070,7 @@ public final class ReaderModel {
             }
             body.document = QuoteFolding.showing(shown, in: body.document)
             let details: MessageDetailsInfo? = withDetails ? try? service.messageDetails(messageId: id) : nil
-            return RenderResult(shownRow: shownRow, body: body, details: details, subject: subject, translatable: translatable)
+            return RenderResult(load: load, body: body, details: details, subject: subject, translatable: translatable)
         }
     }
 
@@ -931,7 +1106,7 @@ public final class ReaderModel {
         else {
             return
         }
-        guard let result: RenderResult = try? await rendered(id, withDetails: false), state.row?.id == result.shownRow
+        guard let result: RenderResult = try? await rendered(id, withDetails: false), loads == result.load
         else {
             return
         }
@@ -950,7 +1125,7 @@ public final class ReaderModel {
         update(id) { $0.translation = .translating }
         do {
             let result: RenderResult = try await rendered(id, withDetails: false)
-            guard state.row?.id == result.shownRow else {
+            guard loads == result.load else {
                 return
             }
             if result.subject == nil {

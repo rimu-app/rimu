@@ -282,6 +282,136 @@ final class TemplateInsertTests: XCTestCase {
         XCTAssertEqual(draft.draft.attachments.count, 3, "a second insertion adds nothing")
     }
 
+    /// Two templates with the same file are inserted while the files are
+    /// read, ending in either order: the file is attached once. A file of
+    /// the same name and another size is another file.
+    func testOverlappingTemplatesAttachAFileOnce() async throws {
+        for laterFirst in [false, true] {
+            for sameSize in [true, false] {
+                let name: String = "later first: \(laterFirst), same size: \(sameSize)"
+                let service: FakeMailService = makeService()
+                let sizes: [Int] = [200, sameSize ? 200 : 300]
+                let templates: [TemplateInfo] = try sizes.enumerated().map { index, size in
+                    let file: TemplateFileInfo = try service.storeTemplateFile(
+                        filename: "Terms.txt", mime: "text/plain", data: Data(repeating: 1, count: size))
+                    return try store(service, "Template \(index)", text: "Text \(index).", files: [file])
+                }
+                let model: AppModel = await makeModel(service)
+                let draft: ComposeModel = try await newDraft(in: model)
+                var calls: [HeldCall] = []
+                var inserting: [Task<Void, Never>] = []
+                for template in templates {
+                    let call: HeldCall = HeldCall()
+                    service.templateFileHook = { call.wait() }
+                    inserting.append(Task { @MainActor in await draft.insertTemplate(template) })
+                    try await QuickReplyFixtures.waitUntil { call.isWaiting }
+                    calls.append(call)
+                }
+                for index in laterFirst ? [1, 0] : [0, 1] {
+                    calls[index].release()
+                    await inserting[index].value
+                }
+
+                XCTAssertEqual(
+                    draft.draft.attachments.map(\.data.count).sorted(), sameSize ? [200] : [200, 300], name)
+                XCTAssertNil(draft.attachmentNotice, name)
+            }
+        }
+    }
+
+    /// One template holds the same file twice: it is attached once. Files
+    /// that differ in size or in what they hold are all attached.
+    func testATemplatesOwnCopiesAreAttachedOnce() async throws {
+        for (other, expected) in [
+            (Data(repeating: 1, count: 200), [200]), (Data(repeating: 1, count: 300), [200, 300]),
+            (Data(repeating: 2, count: 200), [200, 200]),
+        ] {
+            let service: FakeMailService = makeService()
+            let files: [TemplateFileInfo] = try [Data(repeating: 1, count: 200), other].map {
+                try service.storeTemplateFile(filename: "Terms.txt", mime: "text/plain", data: $0)
+            }
+            let template: TemplateInfo = try store(service, "Terms", text: "See the terms.", files: files)
+            let model: AppModel = await makeModel(service)
+            let draft: ComposeModel = try await newDraft(in: model)
+            await draft.insertTemplate(template)
+            XCTAssertEqual(draft.draft.attachments.map(\.data.count), expected)
+        }
+    }
+
+    /// One template has two files of the same name and size that hold
+    /// different text, and one of them cannot be read while a Send waits:
+    /// the other one does not stand in for it.
+    func testAFileOfTheSameNameDoesNotHideAMissingOne() async throws {
+        for lost in [0, 1] {
+            let service: FakeMailService = makeService()
+            let model: AppModel = await makeModel(service)
+            let draft: ComposeModel = try await newDraft(in: model)
+            draft.setAddresses(.to, "anna.petrova@example.com")
+            draft.setSubject("Terms")
+            let files: [TemplateFileInfo] = try ["Details of terms", "DETAILS OF TERMS"].map {
+                try service.storeTemplateFile(filename: "Terms.txt", mime: "text/plain", data: Data($0.utf8))
+            }
+            let template: TemplateInfo = try store(service, "Terms", text: "See the terms.", files: files)
+            let held: HeldCall = HeldCall()
+            service.templateFileHook = { held.wait() }
+            let inserting: Task<Void, Never> = Task { @MainActor in await draft.insertTemplate(template) }
+            try await QuickReplyFixtures.waitUntil { held.isWaiting }
+            let text: EditorInsertion = try XCTUnwrap(draft.nextInsertion)
+            draft.setMarkdown(draft.draft.markdown + text.text)
+            draft.insertionHandled(text.id)
+            let sending: Task<Int64?, Never> = Task { @MainActor in await draft.send() }
+            try await QuickReplyFixtures.waitUntil { draft.phase == .sending }
+            service.templateStore.loseFiles(files[lost].key)
+            held.release()
+            await inserting.value
+            let sent: Int64? = await sending.value
+
+            XCTAssertNil(sent, "\(lost)")
+            XCTAssertNotNil(draft.sendError, "\(lost)")
+            XCTAssertEqual(draft.draft.attachments.count, 1, "\(lost)")
+            XCTAssertTrue(service.sentDrafts.isEmpty, "\(lost)")
+        }
+    }
+
+    /// The first of two templates with the same file cannot read its copy
+    /// while a Send waits. The message goes when the second one brought the
+    /// file, and stops with the reason when nothing did.
+    func testAFileAnotherTemplateBroughtIsNotMissing() async throws {
+        for isBrought in [true, false] {
+            let name: String = "brought: \(isBrought)"
+            let service: FakeMailService = makeService()
+            let model: AppModel = await makeModel(service)
+            let draft: ComposeModel = try await newDraft(in: model)
+            draft.setAddresses(.to, "anna.petrova@example.com")
+            draft.setSubject("Terms")
+            let templates: [TemplateInfo] = try [200, isBrought ? 200 : 300].enumerated().map { index, size in
+                let file: TemplateFileInfo = try service.storeTemplateFile(
+                    filename: "Terms.txt", mime: "text/plain", data: Data(repeating: 1, count: size))
+                return try store(service, "Template \(index)", text: "Text \(index).", files: [file])
+            }
+            let first: HeldCall = HeldCall()
+            service.templateFileHook = { first.wait() }
+            let failing: Task<Void, Never> = Task { @MainActor in await draft.insertTemplate(templates[0]) }
+            try await QuickReplyFixtures.waitUntil { first.isWaiting }
+            service.templateFileHook = nil
+            await draft.insertTemplate(templates[1])
+            while let next = draft.nextInsertion {
+                draft.setMarkdown(draft.draft.markdown + next.text)
+                draft.insertionHandled(next.id)
+            }
+            let sending: Task<Int64?, Never> = Task { @MainActor in await draft.send() }
+            try await QuickReplyFixtures.waitUntil { draft.phase == .sending }
+            service.templateStore.loseFiles()
+            first.release()
+            await failing.value
+            let sent: Int64? = await sending.value
+
+            XCTAssertEqual(sent != nil, isBrought, name)
+            XCTAssertEqual(draft.sendError == nil, isBrought, name)
+            XCTAssertEqual(draft.draft.attachments.map(\.data.count), isBrought ? [200] : [300], name)
+        }
+    }
+
     // MARK: Save as Template…
 
     /// "Save as Template…" opens the editor in Settings with the user's own text and a new message's subject, without its files.

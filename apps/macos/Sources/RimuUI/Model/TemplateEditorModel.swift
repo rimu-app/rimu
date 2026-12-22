@@ -65,8 +65,12 @@ public final class TemplateEditorModel {
     public internal(set) var showsFieldMenu: Bool = false
     /// The highlighted row of that menu.
     public internal(set) var highlightedField: TemplateField?
-    /// A field for the text box to insert at its cursor.
-    public internal(set) var pendingInsertion: String?
+    /// The fields the text box is to insert at its cursor and has not yet.
+    private var insertions: EditorInsertions = EditorInsertions()
+    /// The insertion the text box is to make now, or `nil`.
+    public var nextInsertion: EditorInsertion? {
+        insertions.next
+    }
     /// Counted up to give the text box the keyboard again.
     public internal(set) var focusToken: Int = 0
     /// The lines of the "Insert Field" menu.
@@ -161,12 +165,14 @@ public final class TemplateEditorModel {
             return
         }
         closeFieldMenu()
-        pendingInsertion = chosen.token
+        insertions.add(chosen.token)
         focusToken += 1
     }
 
-    /// The text box inserted `pendingInsertion`.
-    public func insertionHandled() {
-        pendingInsertion = nil
+    /// The text box made an insertion.
+    ///
+    /// - Parameter id: Which one.
+    public func insertionHandled(_ id: UUID) {
+        insertions.made(id)
     }
 }

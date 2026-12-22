@@ -125,30 +125,59 @@ enum ComposePanels {
 /// Reading file URLs from a drop.
 @MainActor
 enum ComposeDrop {
+    /// Attach dropped items to a draft. They count as being added from
+    /// here on, so a Send pressed while they name their files waits.
+    ///
+    /// - Parameters:
+    ///   - providers: The dropped items.
+    ///   - model: The draft.
+    /// - Returns: `false` when the draft takes no edits now (it is with the
+    ///   core to be queued, or was sent): the drop is refused.
+    static func attach(_ providers: [NSItemProvider], to model: ComposeModel) -> Bool {
+        guard model.acceptsEdits else {
+            return false
+        }
+        model.beginAddition()
+        load(providers) { urls, failure in
+            Task {
+                defer { model.endAddition() }
+                if !urls.isEmpty {
+                    await model.attach(urls: urls)
+                }
+                if let failure {
+                    model.additionFailed("Could not read the file: \(failure)")
+                }
+            }
+        }
+        return true
+    }
+
     /// Load the file URLs of dropped items, then hand them over together.
     ///
     /// - Parameters:
     ///   - providers: The dropped items.
-    ///   - completion: Receives the file URLs (only regular files).
-    static func load(_ providers: [NSItemProvider], completion: @escaping @MainActor ([URL]) -> Void) {
+    ///   - completion: Receives the file URLs (only regular files; none
+    ///     when there are none) and why an item gave no URL, if one did not.
+    private static func load(
+        _ providers: [NSItemProvider], completion: @escaping @MainActor (_ urls: [URL], _ failure: String?) -> Void
+    ) {
         let collected: LockedURLs = LockedURLs()
         let group: DispatchGroup = DispatchGroup()
         for provider in providers where provider.canLoadObject(ofClass: URL.self) {
             group.enter()
-            _ = provider.loadObject(ofClass: URL.self) { url, _ in
-                if let url, url.isFileURL, !url.hasDirectoryPath {
-                    collected.append(url)
+            _ = provider.loadObject(ofClass: URL.self) { url, error in
+                if let url {
+                    if url.isFileURL, !url.hasDirectoryPath {
+                        collected.append(url)
+                    }
+                } else {
+                    collected.fail((error ?? CocoaError(.fileReadUnknown)).localizedDescription)
                 }
                 group.leave()
             }
         }
         group.notify(queue: .main) {
-            let urls: [URL] = collected.all
-            MainActor.assumeIsolated {
-                if !urls.isEmpty {
-                    completion(urls)
-                }
-            }
+            MainActor.assumeIsolated { completion(collected.all, collected.failure) }
         }
     }
 
@@ -158,6 +187,20 @@ enum ComposeDrop {
         private let lock: NSLock = NSLock()
         /// The URLs.
         private var urls: [URL] = []
+        /// Why an item gave no URL.
+        private var problem: String?
+
+        /// An item gave no URL.
+        ///
+        /// - Parameter reason: Why.
+        func fail(_ reason: String) {
+            lock.withLock { problem = reason }
+        }
+
+        /// Why an item gave no URL, if one did not.
+        var failure: String? {
+            lock.withLock { problem }
+        }
 
         /// Add one.
         ///

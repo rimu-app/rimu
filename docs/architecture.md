@@ -1433,7 +1433,7 @@ global and local: no account, no server.
   among the people written with for its display name, because the To field
   holds bare addresses.
 - **Inserting.** `ComposeModel.insertTemplate` fills the fields, hands the
-  text to the editor as `pendingInsertion` (the editor inserts at the
+  text to the editor as an `EditorInsertion` (the editor inserts at the
   cursor as one undoable edit; the same path serves the compose window, Zen
   and the quick reply), sets an empty subject and attaches the files.
   Fields about the other person left because To was empty are filled by
@@ -2617,10 +2617,28 @@ RFC 3156) or S/MIME (RFC 8551). Encrypting what is sent is a later slice.
   so an incomplete key lookup does not hide such a change. Without a
   mark nothing is asked of the signing. Text, a subject or files
   changed after the check of a Send are checked before they are queued
-  (`AttachmentWarning.allowsChange`). From the moment the core has the
+  (`AttachmentWarning.allowsChange`). A check answers only for the
+  bytes it read and for the "Warn about missing attachments" setting it
+  read: the draft is checked again when either changed meanwhile, "Send
+  Anyway" confirms only what was refused, and what was let through is
+  kept for the Send (`AttachmentWarning.allows`). A Send, and Undo of
+  Cancel, waits up to a second for what is still on its way into the
+  draft: files (from the moment they are dropped), images and templates
+  being read, and text the editor has not inserted yet, which it does in
+  the order asked for (`EditorInsertions`). When that takes longer, or a
+  file cannot be added meanwhile, it stops with nothing queued and says
+  why, and Undo is offered again with the reason
+  (`ComposeModel.additionsEnded`). Switching
+  that setting off ends no refusal for an unfilled field. The record and its files are of one moment: a draft
+  changed while they are prepared, also when it was changed back, is
+  taken again (`ComposeModel.sendingRecord`). From the moment the core has the
   message, or an open editor is held for Undo of Cancel, until it
   answers, the draft takes no edits (`ComposeModel.acceptsEdits`): an
-  edit would be in neither the message nor a draft. An action of the
+  edit would be in neither the message nor a draft, and a file dropped
+  then is refused. A quick reply's failures show in the app's notice,
+  which knows the failure it is about (`AppModel.report(_:about:)`) and
+  goes once that is solved or the draft is sent or discarded, wherever
+  that is done; a discarded draft reports nothing more. An action of the
   box carries the opening it was used in (`QuickReplyPress`) and does
   nothing once Esc closed that, also when the box was opened again. Of several
   replies asked for in a reader, only the latest opens a box
@@ -2628,13 +2646,42 @@ RFC 3156) or S/MIME (RFC 8551). Encrypting what is sent is a later slice.
   too). What Reply, Reply all and Forward answer is taken when the
   command is given (`ReplyOrigin`: `AppModel.start` for the idle row,
   the keys and the menus, `RowMenuPress` for a row's menu, which also
-  keeps the item chosen): the reader, its conversation, the message that
+  keeps the item chosen and the opening of the menu it was in): the reader, its conversation, the message that
   would be answered and the reply being written or saved there
   (`QuickReplyPlace`), or the message selected in the list. While a
   conversation loads that is the message it was opened on, a child row's
-  included. The idle field shows and opens the same reply
+  included, and also when the conversation cannot be read or no longer
+  has it (`ReaderModel.missingID`). A load or a refresh that another
+  choice overtook changes nothing, nor does a refresh once a later one
+  is shown; they expand messages from one list, so an earlier one does
+  not open what a later one shows as read (`ReaderModel.toExpand`). A
+  refresh asked for while the conversation loads is made after it, the
+  latest one only. Every refresh, the one after a sync too, reads the
+  conversations open in the mailbox, the tabs and the windows again
+  (`AppModel.refreshOpenConversations`). It asks the core which
+  conversation the message each is known by belongs to now
+  (`ReaderModel.knownRow`, that of a waiting refresh first), and finds
+  the list's row by that, as it stands for another message once one
+  arrives. When that is another conversation, as the shown one became
+  part of it, the reader and its quick reply go with it. A conversation
+  that has no messages any more stays on screen with no newest message.
+  The message a conversation was opened on leaves it, as any other does,
+  once it is moved to Trash or Junk, also while that move waits for the
+  server, unless it was opened from there (`Store::thread_messages`). A
+  message that left while the draft of a reply to it was read is not
+  answered: no box opens, and one being written stays as it is. A
+  reply then answers the newest message left
+  (`ReaderModel.replyTargetID`). A message that arrives expands, and so is
+  marked read, only in the conversation on screen while the app is in
+  front, the one new mail is not notified for. That is asked when it is
+  about to expand and once its body is read
+  (`AppModel.refreshConversation`). The reader keeps the conversation's newest message with the
+  box, or that it is not known (`ReaderModel.tellNewest`), and "Reply to
+  the latest instead" answers the one known at the click
+  (`QuickReplyPress.newestID`), if the conversation still has it, in the
+  reader and in the store, once its draft is read. The idle field shows and opens the same reply
   (`AppModel.currentReply`): a closed box that holds nothing does not
-  hide a saved one, and a reply that is saved after a click on an empty
+  hide a saved one, nor is it opened again (a new reply starts), and a reply that is saved after a click on an empty
   field is not opened by it. When one of them is gone by the time
   the task runs, a box moved into a compose window included, nothing
   opens. The Retry of "Couldn't start forwarding" keeps its reader and
@@ -2890,9 +2937,11 @@ RFC 3156) or S/MIME (RFC 8551). Encrypting what is sent is a later slice.
   leave that leftover out as well). Other mail programs save each
   version of a draft as its own message and move the old ones to Trash, which
   otherwise shows as a run of identical replies. Such a message is included
-  when it shares a Trash, Junk or Drafts mailbox with the message the
-  conversation is opened from, so those still open what was clicked. Any
-  other shared mailbox does not count: on Gmail everything is in All Mail.
+  when it has a copy in the Trash, Junk or Drafts mailbox the conversation
+  is opened from, so those still open what was clicked. Opened from any
+  other mailbox, a conversation shows nothing of Trash or Junk, also when
+  its messages have a second copy there. Drafts are also shown beside a
+  draft opened from another mailbox: on Gmail All Mail lists them.
 - Every row names the mailbox to act on, so actions work from unified
   mailboxes and from search. Whole-conversation actions return several action
   ids that are undone together.

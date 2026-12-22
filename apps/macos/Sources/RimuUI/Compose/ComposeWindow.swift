@@ -133,10 +133,7 @@ struct ComposeWindow: View {
             }
         }
         .onDrop(of: [.fileURL], isTargeted: nil) { providers in
-            ComposeDrop.load(providers) { urls in
-                Task { await model.attach(urls: urls) }
-            }
-            return true
+            ComposeDrop.attach(providers, to: model)
         }
         .onChange(of: model.isDiscarded) { _, discarded in
             // Discard closes the window; the main window offers undo.
@@ -184,8 +181,8 @@ struct ComposeWindow: View {
                 MarkdownEditor(
                     text: model.draft.markdown,
                     focusAtStart: model.initialFocus == .body,
-                    insertion: model.pendingInsertion,
-                    onInsertionHandled: { model.insertionHandled() },
+                    insertion: model.nextInsertion,
+                    onInsertionHandled: { model.insertionHandled($0) },
                     stylesMarkdown: true,
                     formatRequest: model.formatRequest,
                     imageSizeRequest: model.imageSizeRequest,
@@ -195,9 +192,7 @@ struct ComposeWindow: View {
                     onPasteImage: { model.addInlineImage($0) },
                     onPasteHTML: { model.pastedTablesMarkdown(html: $0) },
                     onInlineImagesUndo: { cids, present in model.setInlineImages(cids: cids, present: present) },
-                    onDropFiles: { inline, attach in
-                        Task { await model.drop(inline: inline, attach: attach) }
-                    },
+                    onDropFiles: { inline, attach in model.takeDrop(inline: inline, attach: attach) },
                     onFileDragChange: { isFileDragOver = $0 },
                     acceptsEdits: { model.acceptsEdits }
                 ) {
@@ -480,8 +475,8 @@ struct ZenComposeView: View {
                     focusAtStart: true,
                     font: Typography.zenEditorFont(),
                     lineHeight: Metrics.scaled(30),
-                    insertion: model.pendingInsertion,
-                    onInsertionHandled: { model.insertionHandled() },
+                    insertion: model.nextInsertion,
+                    onInsertionHandled: { model.insertionHandled($0) },
                     stylesMarkdown: true,
                     formatRequest: model.formatRequest,
                     imageSizeRequest: model.imageSizeRequest,
@@ -491,9 +486,7 @@ struct ZenComposeView: View {
                     onPasteImage: { model.addInlineImage($0) },
                     onPasteHTML: { model.pastedTablesMarkdown(html: $0) },
                     onInlineImagesUndo: { cids, present in model.setInlineImages(cids: cids, present: present) },
-                    onDropFiles: { inline, attach in
-                        Task { await model.drop(inline: inline, attach: attach) }
-                    },
+                    onDropFiles: { inline, attach in model.takeDrop(inline: inline, attach: attach) },
                     onFileDragChange: onFileDragChange,
                     acceptsEdits: { model.acceptsEdits }
                 ) { model.setMarkdown($0) }

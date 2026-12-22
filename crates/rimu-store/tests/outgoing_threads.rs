@@ -155,7 +155,7 @@ fn delivered_mail_is_filed_locally_and_merges_with_the_same_bytes() {
     assert!(f.store.mark_outgoing_sent(reply, true).unwrap());
     assert_eq!(filed.thread, f.thread);
 
-    let thread = f.store.thread_messages(f.thread, None).unwrap();
+    let thread = f.store.thread_messages(f.thread, None, None).unwrap();
     assert_eq!(thread.len(), 2);
     assert!(thread[1].flags.contains(Flags::SEEN));
     assert!(f.store.outgoing_in_thread(f.thread).unwrap().is_empty());
@@ -167,7 +167,7 @@ fn delivered_mail_is_filed_locally_and_merges_with_the_same_bytes() {
     let copy = Location { mailbox: f.sent, uid: 9, flags: Flags::SEEN, modseq: None };
     let merged = f.store.ingest(&copy, b"my reply", &mine).unwrap();
     assert_eq!((merged.doc_id, merged.is_new), (filed.doc_id, false));
-    assert_eq!(f.store.thread_messages(f.thread, None).unwrap().len(), 2);
+    assert_eq!(f.store.thread_messages(f.thread, None, None).unwrap().len(), 2);
     assert_eq!(f.store.mailbox_copies(f.sent).unwrap().len(), 1);
     assert!(f.store.purge_orphans(f.account).unwrap().is_empty());
 }
@@ -185,7 +185,7 @@ fn a_server_copy_with_other_bytes_merges_by_message_id() {
     let copy = Location { mailbox: f.sent, uid: 3, flags: Flags::SEEN, modseq: None };
     let merged = f.store.ingest(&copy, b"my reply, as gmail keeps it", &mine).unwrap();
     assert_eq!((merged.doc_id, merged.is_new), (filed.doc_id, false));
-    assert_eq!(f.store.thread_messages(f.thread, None).unwrap().len(), 2, "never shown twice");
+    assert_eq!(f.store.thread_messages(f.thread, None, None).unwrap().len(), 2, "never shown twice");
     assert_eq!(f.store.raw_message(filed.doc_id).unwrap(), b"my reply, as gmail keeps it");
 }
 
@@ -204,7 +204,7 @@ fn a_server_copy_with_a_new_message_id_merges_by_the_original_one() {
     let copy = Location { mailbox: f.sent, uid: 3, flags: Flags::SEEN, modseq: None };
     let merged = f.store.ingest(&copy, raw, &theirs).unwrap();
     assert_eq!((merged.doc_id, merged.is_new, merged.thread), (filed.doc_id, false, f.thread));
-    assert_eq!(f.store.thread_messages(f.thread, None).unwrap().len(), 2, "never shown twice");
+    assert_eq!(f.store.thread_messages(f.thread, None, None).unwrap().len(), 2, "never shown twice");
     assert_eq!(f.store.mailbox_copies(f.sent).unwrap().len(), 1);
     assert_eq!(f.store.raw_message(filed.doc_id).unwrap(), raw);
 
@@ -273,7 +273,7 @@ fn discarded_copies_and_drafts_stay_out_of_the_conversation() {
     let sent = put(f.sent, 3, "sent@me", 230);
 
     let ids = |opened: Option<u64>| -> Vec<u64> {
-        f.store.thread_messages(f.thread, opened).unwrap().into_iter().map(|m| m.doc_id).collect()
+        f.store.thread_messages(f.thread, opened, None).unwrap().into_iter().map(|m| m.doc_id).collect()
     };
     let first = ids(None)[0];
     assert_eq!(ids(None), vec![first, sent], "only what was received and what was sent");
@@ -291,6 +291,13 @@ fn discarded_copies_and_drafts_stay_out_of_the_conversation() {
     // From Junk and from Drafts: that message and the kept ones.
     assert_eq!(ids(Some(spam)), vec![first, spam, sent]);
     assert_eq!(ids(Some(draft)), vec![first, draft, sent]);
+    // All Mail lists a draft another program wrote: opened from there it is shown, and beside other mail it is not.
+    let from_all = |opened: u64| -> Vec<u64> {
+        let rows = f.store.thread_messages(f.thread, Some(opened), Some(all)).unwrap();
+        rows.into_iter().map(|m| m.doc_id).collect()
+    };
+    assert_eq!(from_all(draft), vec![first, draft, sent]);
+    assert_eq!(from_all(first), vec![first, sent]);
 
     // A draft written here whose server copy was just removed (it waits to be purged) stays out too.
     put(drafts, 2, "rimu-draft-0123@example.com", 226);
@@ -328,7 +335,7 @@ fn a_sent_draft_left_in_all_mail_alone_stays_out_of_the_conversation() {
         assert_eq!(put(all, 5, Flags::SEEN, &id, 220), draft, "one message, two copies");
         let sent = put(f.sent, 3, Flags::SEEN, &format!("sent-{prefix}@me"), 230);
         let ids = |opened: u64| -> Vec<u64> {
-            f.store.thread_messages(f.thread, Some(opened)).unwrap().into_iter().map(|m| m.doc_id).collect()
+            f.store.thread_messages(f.thread, Some(opened), None).unwrap().into_iter().map(|m| m.doc_id).collect()
         };
         assert_eq!(ids(first), vec![first, sent]);
 
@@ -351,6 +358,48 @@ fn a_sent_draft_left_in_all_mail_alone_stays_out_of_the_conversation() {
     }
     // Any other message with only an All Mail copy is shown as before.
     let archived = put(all, 6, Flags::SEEN, "archived@x", 240);
-    let shown: Vec<u64> = f.store.thread_messages(f.thread, None).unwrap().into_iter().map(|m| m.doc_id).collect();
+    let shown: Vec<u64> = f.store.thread_messages(f.thread, None, None).unwrap().into_iter().map(|m| m.doc_id).collect();
     assert_eq!(shown, vec![first, archived]);
+}
+
+/// The mailbox a conversation was opened from decides what it shows of
+/// Trash and Junk, not the other copies of its messages. Anna's mail is in
+/// the inbox and the archive, Ben's answer only in the inbox; their inbox
+/// copies are thrown away, waiting for the server and confirmed by it.
+#[test]
+fn another_copy_in_trash_does_not_open_trash() {
+    for role in [MailboxRole::Trash, MailboxRole::Junk] {
+        for confirmed in [false, true] {
+            let f = fixture();
+            let archive = f.store.upsert_mailbox(f.account, "Archive", Some(MailboxRole::Archive)).unwrap();
+            let thrown = f.store.upsert_mailbox(f.account, "Thrown away", Some(role)).unwrap();
+            let put = |mailbox: MailboxId, uid: u32, id: &str, refs: &[&str], date: i64| {
+                let location = Location { mailbox, uid, flags: Flags::SEEN, modseq: None };
+                f.store.ingest(&location, id.as_bytes(), &parsed(id, refs, date, "Text")).unwrap().doc_id
+            };
+            let anna = f.store.thread_messages(f.thread, None, None).unwrap()[0].doc_id;
+            let ben = put(f.inbox, 50, "ben@x", &["a@x"], 200);
+            let copy = Location { mailbox: archive, uid: 9, flags: Flags::SEEN, modseq: None };
+            f.store.ingest(&copy, b"anna's mail", &parsed("a@x", &[], 100, "Shall we?")).unwrap();
+            let ids = |opened: u64, from: MailboxId| -> Vec<u64> {
+                let rows = f.store.thread_messages(f.thread, Some(opened), Some(from)).unwrap();
+                rows.into_iter().map(|m| m.doc_id).collect()
+            };
+            assert_eq!(ids(anna, archive), vec![anna, ben]);
+
+            for doc in [anna, ben] {
+                f.store.enqueue_move(f.inbox, doc, thrown, 1_000, 0).unwrap();
+            }
+            if confirmed {
+                put(thrown, 1, "ben@x", &["a@x"], 200);
+                let copy = Location { mailbox: thrown, uid: 2, flags: Flags::SEEN, modseq: None };
+                f.store.ingest(&copy, b"anna's mail", &parsed("a@x", &[], 100, "Shall we?")).unwrap();
+            }
+            let name = format!("{role:?}, confirmed: {confirmed}");
+            assert_eq!(ids(anna, archive), vec![anna], "{name}");
+            assert_eq!(ids(ben, f.inbox), vec![anna], "{name}");
+            assert_eq!(ids(anna, thrown), vec![anna, ben], "{name}");
+            assert_eq!(ids(ben, thrown), vec![anna, ben], "{name}");
+        }
+    }
 }

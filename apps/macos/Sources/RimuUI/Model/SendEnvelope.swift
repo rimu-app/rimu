@@ -45,4 +45,6 @@ public struct SendPress: Sendable {
     /// (without a mark the account's setting decides). `nil` when the
     /// account is gone.
     let sender: ShownSender?
+    /// How many files could not be added by then (`ComposeModel.failedAdditions`).
+    let failedAdditions: Int
 }

@@ -116,10 +116,14 @@ public final class ComposeModel: Identifiable {
                 showsBcc = true
             }
             if draft != oldValue {
+                draftRevision += 1
                 draftDidChange(from: oldValue)
             }
         }
     }
+    /// Counts the changes of `draft`: one that was changed and changed
+    /// back is not the same (`sendingRecord`).
+    @ObservationIgnored private var draftRevision: Int = 0
     /// Whether `draft` is being put back after an edit that was not taken.
     @ObservationIgnored private var isRevertingDraft: Bool = false
     /// Whether the message was handed to the core to be queued and its
@@ -153,7 +157,15 @@ public final class ComposeModel: Identifiable {
     /// Where the window stands.
     public internal(set) var phase: ComposePhase = .editing
     /// Why the last send failed, shown in the window.
-    public private(set) var sendError: String?
+    public internal(set) var sendError: String? {
+        didSet {
+            if oldValue != nil, sendError != oldValue {
+                sendErrorEnded()
+            }
+        }
+    }
+    /// Called once when the send error shown now goes (the app's notice of it goes too).
+    @ObservationIgnored var onSendErrorEnded: (@MainActor () -> Void)?
     /// Whether the user tried to send; from then on every entry is validated.
     public private(set) var sendAttempted: Bool = false
     /// Whether the draft was discarded (deleted); closing then saves nothing.
@@ -172,9 +184,34 @@ public final class ComposeModel: Identifiable {
     /// Why the last save failed, if it did.
     public internal(set) var saveError: String?
     /// A note about attachments (size warnings, refused files).
-    public internal(set) var attachmentNotice: String?
-    /// Markdown the editor should insert at the cursor; cleared once inserted.
-    public internal(set) var pendingInsertion: String?
+    public internal(set) var attachmentNotice: String? {
+        didSet {
+            guard let oldValue else {
+                return
+            }
+            attachmentNoticeEnded()
+            // A Send that stopped for a file that is there now, or not wanted any more.
+            if attachmentNotice != oldValue, sendError == oldValue {
+                sendError = nil
+            }
+        }
+    }
+    /// Called once when the note shown now goes (the app's notice of it goes too).
+    @ObservationIgnored var onAttachmentNoticeEnded: (@MainActor () -> Void)?
+    /// Markdown the editor should insert at the cursor and has not yet
+    /// (`nextInsertion`).
+    var insertions: EditorInsertions = EditorInsertions()
+    /// How many files, images and templates are being read for the draft
+    /// (`adding`).
+    @ObservationIgnored var additionsUnderWay: Int = 0
+    /// Counts the files, images and templates' files that could not be added.
+    @ObservationIgnored var failedAdditions: Int = 0
+    /// Why the last of them could not.
+    @ObservationIgnored var lastFailedAddition: String?
+    /// Called with the reason when one could not be added.
+    @ObservationIgnored var onAdditionFailed: (@MainActor (String) -> Void)?
+    /// How long a Send waits for those and for the editor (`additionsEnded`).
+    @ObservationIgnored var additionWait: Duration = .seconds(1)
     /// Inline images whose insertion was undone in the editor, kept so that
     /// Redo can put them back (see `setInlineImages(cids:present:)`).
     @ObservationIgnored var undoneInlineImages: [ComposeAttachment] = []
@@ -877,8 +914,7 @@ public final class ComposeModel: Identifiable {
             return nil
         }
         sendError = nil
-        let checked: AttachmentCheckInput = attachmentCheckInput
-        guard case .send(let sendAt) = await attachmentDecision(scheduled: scheduled, input: checked), phase == .editing, !isDiscarding,
+        guard case .send(let sendAt) = await attachmentDecision(scheduled: scheduled), phase == .editing, !isDiscarding,
             !isDiscarded, sendEnvelope == pressed
         else {
             return nil
@@ -900,7 +936,7 @@ public final class ComposeModel: Identifiable {
         await saveChain?.value
         // The draft may have its id only now: nothing is queued from a
         // draft this send does not own.
-        guard ownDraft(), var record = await sendingRecord(pressed, checked: checked, sendAt: sendAt) else {
+        guard ownDraft(), var record = await sendingRecord(press, sendAt: sendAt) else {
             editAgain()
             return nil
         }
@@ -961,7 +997,9 @@ public final class ComposeModel: Identifiable {
 
     /// What the editor shows now, for a Send pressed now.
     public var sendPress: SendPress {
-        SendPress(envelope: sendEnvelope, sender: currentFrom.map { ShownSender(email: $0.email, signing: signing) })
+        SendPress(
+            envelope: sendEnvelope, sender: currentFrom.map { ShownSender(email: $0.email, signing: signing) },
+            failedAdditions: failedAdditions)
     }
 
     /// Who the message is from and goes to, as the editor shows it now.
@@ -970,36 +1008,53 @@ public final class ComposeModel: Identifiable {
     }
 
     /// The record to queue, with its files prepared. The files take a
-    /// while (smaller copies of images); a draft edited meanwhile is
-    /// taken again, so the record is what the editor holds at the end.
+    /// while (smaller copies of images); a draft edited meanwhile, also
+    /// when the edit was taken back, is taken again, so the text and the
+    /// files are of one moment and what the editor holds at the end.
     ///
     /// Text, a subject or files other than those the Send was checked
     /// with are checked too (a field left to fill in, a missing file).
     ///
     /// - Parameters:
-    ///   - pressed: The envelope Send was pressed for.
-    ///   - checked: What `attachmentDecision` read.
+    ///   - press: What the editor showed when Send was pressed.
     ///   - sendAt: The Send Later time, or `nil`.
     /// - Returns: The record, or `nil` when the sender or the recipients
-    ///   changed (no record is ever made of another envelope) or the
-    ///   check holds the message back.
-    private func sendingRecord(_ pressed: SendEnvelope, checked: AttachmentCheckInput, sendAt: Date?) async -> DraftInfo? {
-        var checked: AttachmentCheckInput = checked
+    ///   changed (no record is ever made of another envelope), the
+    ///   check holds the message back or a file, an image or a template
+    ///   is still being added, or could not be (`sendError` says so).
+    private func sendingRecord(_ press: SendPress, sendAt: Date?) async -> DraftInfo? {
+        let pressed: SendEnvelope = press.envelope
+        let failures: Int = press.failedAdditions
         while sendEnvelope == pressed {
-            let taken: ComposeDraft = draft
-            let input: AttachmentCheckInput = attachmentCheckInput
-            if input != checked {
-                guard await attachmentWarning.allowsChange(scheduled: sendAt, input: input, service: service) else {
+            switch await additionsEnded(since: failures) {
+            case .ended:
+                break
+            case .stillAdding:
+                sendError = "Could not send: \(Self.stillAdding)"
+                return nil
+            case .failed(let reason):
+                sendError = reason
+                return nil
+            }
+            guard attachmentWarning.allows(attachmentCheckInput) else {
+                guard
+                    await attachmentWarning.allowsChange(
+                        scheduled: sendAt, input: { attachmentCheckInput }, service: service)
+                else {
                     return nil
                 }
-                checked = input
+                // The draft may have changed during the check: it is taken after it.
+                continue
             }
-            var record: DraftInfo = taken.info()
+            let taken: Int = draftRevision
+            var record: DraftInfo = draft.info()
             // A quick-reply forward names its message here even when its draft was not started as one.
             record.forwardOf = forwardOf ?? record.forwardOf
             // Images set to "Reduce file size" go out as their smaller copies.
             record.attachments = await sendingFiles()
-            if draft == taken, sendEnvelope == pressed {
+            if draftRevision == taken, sendEnvelope == pressed, !isAdding, failedAdditions == failures,
+                attachmentWarning.allows(attachmentCheckInput)
+            {
                 return record
             }
         }

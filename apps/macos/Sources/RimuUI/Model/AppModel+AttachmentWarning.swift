@@ -17,8 +17,9 @@ extension AppModel {
         model.templates.onEdit = { [weak self] in self?.showTemplatesSettings() }
     }
 
-    /// Turn the missing attachment warning on or off. Off hides every line
-    /// at once and ends every refusal; on checks the open drafts again.
+    /// Turn the missing attachment warning on or off. Off hides its line in
+    /// every draft at once and ends the refusals for it (one for an
+    /// unfilled field stays); on checks the open drafts again.
     ///
     /// - Parameter on: The wanted state.
     public func setWarnsAboutMissingAttachments(_ on: Bool) {
@@ -27,7 +28,7 @@ extension AppModel {
             if on {
                 draft.checkAttachmentsSoon()
             } else {
-                draft.attachmentWarning.endRefusal()
+                draft.attachmentWarning.endAttachmentRefusal()
             }
         }
     }

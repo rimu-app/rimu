@@ -115,7 +115,8 @@ final class UndoOfCancelEditorsTests: XCTestCase {
         XCTAssertEqual(window.phase, .editing)
         XCTAssertEqual(window.draft.markdown, "Updated reply")
         XCTAssertNotNil(window.saveError)
-        XCTAssertEqual(model.notice, window.saveError)
+        XCTAssertEqual(model.undo.offer?.label, window.saveError)
+        XCTAssertNil(model.notice)
         guard case .outgoingCancelled(let offered, _) = model.undo.offer?.kind else {
             return XCTFail("the offer is not back")
         }
@@ -235,7 +236,8 @@ final class UndoOfCancelEditorsTests: XCTestCase {
         XCTAssertEqual(try service.outbox(accountId: 1).count, 0, "nothing is queued")
         XCTAssertNotNil(service.savedDraft(draftID), "the draft stays")
         XCTAssertEqual(offeredDraft(model), draftID, "the offer is back")
-        XCTAssertNotNil(model.notice)
+        XCTAssertNotEqual(model.undo.offer?.label, "Moved to Drafts", "it says why")
+        XCTAssertNil(model.notice)
 
         service.failSave(with: nil)
         await model.perform(.undo)
@@ -358,7 +360,8 @@ final class UndoOfCancelEditorsTests: XCTestCase {
         XCTAssertEqual(service.savedDraft(draftID), saved, "neither was written")
         XCTAssertEqual([first.phase, second.phase], [.editing, .editing])
         XCTAssertEqual(offeredDraft(model), draftID)
-        XCTAssertNotNil(model.notice)
+        XCTAssertEqual(model.undo.offer?.label, "Undo failed: the draft is open twice with different edits")
+        XCTAssertNil(model.notice)
     }
 
     /// While Undo waits for the box to save, the draft is not opened in
@@ -655,7 +658,8 @@ final class UndoOfCancelEditorsTests: XCTestCase {
         await model.perform(.undo)
         XCTAssertEqual(try service.outbox(accountId: 1).count, 0, "the old text is not queued")
         XCTAssertEqual(offeredDraft(model), draftID)
-        XCTAssertNotNil(model.notice)
+        XCTAssertNotEqual(model.undo.offer?.label, "Moved to Drafts", "it says why")
+        XCTAssertNil(model.notice)
 
         service.failDelete(with: nil)
         await model.perform(.undo)
@@ -2195,5 +2199,40 @@ final class UndoOfCancelEditorsTests: XCTestCase {
         guard case .draftDiscarded = model.undo.offer?.kind else {
             return XCTFail("the undo of the discard was replaced")
         }
+    }
+
+    /// Undo on the bar while the draft's editor has not placed an image
+    /// yet: nothing is queued, the reason is said and the offer comes
+    /// back with it. Once the image is placed the same Undo queues the
+    /// message, once, and no word of the failure is left.
+    func testUndoOnTheBarWaitsForAnImageAndCanBeTriedAgain() async throws {
+        let service: FakeMailService = QuickReplyFixtures.makeService()
+        let model: AppModel = await QuickReplyFixtures.makeModel(service)
+        let draftID: Int64 = try await cancelledReply(service, model)
+        await model.openSavedDraft(draftID)
+        let window: ComposeModel = try XCTUnwrap(model.compose.models.values.first { $0.savedDraftID == draftID })
+        window.additionWait = .milliseconds(50)
+        model.notice = "Unrelated"
+        window.insertInlineImage(IncomingFile(filename: "photo.png", mime: "image/png", data: Data([1, 2, 3])))
+
+        await model.undoFromBar()
+        XCTAssertEqual(try service.outbox(accountId: 1).count, 0, "nothing is queued")
+        XCTAssertEqual(window.phase, .editing)
+        XCTAssertEqual(model.undo.offer?.label, "Undo failed: \(ComposeModel.stillAdding)", "the bar says why")
+        XCTAssertEqual(model.notice, "Unrelated")
+        guard case .outgoingCancelled(let offered, _) = model.undo.offer?.kind else {
+            return XCTFail("the offer is not back")
+        }
+        XCTAssertEqual(offered, draftID)
+
+        let reference: String = try XCTUnwrap(window.pendingInsertion)
+        window.setMarkdown(window.draft.markdown + reference)
+        window.insertionHandled()
+        await model.undoFromBar()
+        let text: String = try onlyQueuedText(service)
+        XCTAssertTrue(text.contains(reference), text)
+        XCTAssertNil(service.savedDraft(draftID), "the draft is the message now")
+        XCTAssertNil(model.undo.offer)
+        XCTAssertEqual(model.notice, "Unrelated")
     }
 }
