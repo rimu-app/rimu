@@ -2689,7 +2689,8 @@ RFC 3156) or S/MIME (RFC 8551). Encrypting what is sent is a later slice.
   box, or that it is not known (`ReaderModel.tellNewest`), and "Reply to
   the latest instead" answers the one known at the click
   (`QuickReplyPress.newestID`), if the conversation still has it, in the
-  reader and in the store, once its draft is read. The idle field shows and opens the same reply
+  reader and in the store, once its draft is read and a load of the
+  conversation that is under way has ended. The idle field shows and opens the same reply
   (`AppModel.currentReply`): a closed box that holds nothing does not
   hide a saved one, nor is it opened again (a new reply starts), and a reply that is saved after a click on an empty
   field is not opened by it. When one of them is gone by the time

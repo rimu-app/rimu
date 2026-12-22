@@ -278,6 +278,86 @@ final class RefreshAndReplyTests: XCTestCase {
         }
     }
 
+    /// "Reply to the latest instead" is clicked for message 3, and the
+    /// conversation is loaded again (in its tab for the Spotlight result 1,
+    /// in the pane for a click on that message) before, while or after the
+    /// message's draft is read: the choice is kept through the load. When
+    /// that fails, or message 3 has left, the box keeps message 2.
+    func testTheClickedMessageIsKeptThroughALoadOfTheConversation() async throws {
+        for (inTab, order) in [true, false].flatMap({ inTab in
+            ["draft first", "load first", "clicked before, run while loading"].map { (inTab, $0) }
+        }) {
+            for change in ["none", "not read", "left"] {
+                let name: String = "in a tab: \(inTab), \(order), \(change)"
+                let (service, model): (FakeMailService, AppModel) = await makeModel([1, 2, 3])
+                if inTab {
+                    await model.openInNewTab(1)
+                }
+                let reader: ReaderModel = model.activeReader
+                await model.openQuickReply(.reply, to: 2)
+                let quick: QuickReplyModel = try XCTUnwrap(reader.quickReply, name)
+                quick.setUserText("For the latest")
+                let draft: HeldCall = HeldCall()
+                service.replyDraftHook = { id in
+                    if id == 3 {
+                        draft.wait()
+                    }
+                }
+                let press: QuickReplyPress = quick.press
+                let choose: @MainActor () -> Task<Void, Never> = {
+                    Task { @MainActor in await model.replyToLatestInstead(of: press) }
+                }
+                var choosing: Task<Void, Never>?
+                if order != "clicked before, run while loading" {
+                    choosing = choose()
+                    try await QuickReplyFixtures.waitUntil { draft.isWaiting }
+                }
+                if change == "left" {
+                    service.setThread([3], threadId: 200)
+                }
+                if change == "not read" {
+                    service.threadMessagesHook = { throw RimuError.Storage(message: "disk I/O error") }
+                }
+                let load: HeldCall = HeldCall()
+                service.threadOutgoingHook = { load.wait() }
+                let opening: Task<Void, Never> = Task { @MainActor in
+                    if inTab {
+                        await model.openSpotlightItem(SystemSearchIdentifier.make(messageID: 1))
+                    } else {
+                        await model.show(1, markRead: true, child: 1)
+                    }
+                }
+                try await QuickReplyFixtures.waitUntil { load.isWaiting }
+                service.threadOutgoingHook = nil
+                XCTAssertTrue(reader.state.messages.isEmpty, name)
+                if choosing == nil {
+                    choosing = choose()
+                    try await QuickReplyFixtures.waitUntil { draft.isWaiting }
+                }
+                if order == "load first" {
+                    load.release()
+                    await opening.value
+                    draft.release()
+                } else {
+                    draft.release()
+                    // Long enough for what follows the draft; nothing else is held.
+                    try await Task.sleep(for: .milliseconds(100))
+                    load.release()
+                    await opening.value
+                }
+                await choosing?.value
+
+                let target: UInt64 = change == "none" ? 3 : 2
+                XCTAssertTrue(reader.quickReply === quick, name)
+                XCTAssertNil(quick.pendingRetarget, name)
+                await model.sendQuickReply(quick.press)
+                XCTAssertEqual(service.sentDrafts.map(\.to), [["sender\(target)@example.com"]], name)
+                XCTAssertEqual(service.sentDrafts.first?.markdown.contains("> quoted \(target)"), true, name)
+                XCTAssertEqual(service.sentDrafts.first?.markdown.contains("For the latest"), true, name)
+            }
+        }
+    }
+
     /// A message arrives after the conversation was read and before it is
     /// shown; the refresh asked for meanwhile is made once it is. After a
     /// switch to another conversation it is not.

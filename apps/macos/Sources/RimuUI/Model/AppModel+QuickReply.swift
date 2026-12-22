@@ -444,13 +444,14 @@ extension AppModel {
     /// "Reply to the latest instead": answer the message that was the
     /// newest at the click, with its recipients. Its recipients stay out
     /// once the conversation no longer has it, or is not known, also when
-    /// that happens while its draft is read.
+    /// that happens while its draft is read. While the conversation is
+    /// loaded again the choice waits for that.
     ///
     /// - Parameter pressed: The box the row belongs to; `nil` for the active reader's.
     public func replyToLatestInstead(of pressed: QuickReplyPress? = nil) async {
         guard let press = pressed ?? activeReader.quickReply?.press, let quick = openBox(press),
             let latest = press.newestID, latest != quick.targetID, let reader = reader(holding: quick),
-            shows(reader, latest)
+            reader.isLoading || shows(reader, latest)
         else {
             return
         }
@@ -693,7 +694,7 @@ extension AppModel {
         // recipients in place of those shown.
         let isAnswerable: Bool
         if needsShown, target != quick.targetID {
-            isAnswerable = await isStored(target, in: reader) == true
+            isAnswerable = await isStoredOnceLoaded(target, for: quick)
         } else {
             isAnswerable = await isStillAnswerable(target, in: reader, knownGone: knownGone)
         }
@@ -719,6 +720,27 @@ extension AppModel {
                 place: QuickReplyPlace(reader: reader, threadID: quick.threadID, absentID: knownGone.contains(target) ? target : nil))
             return .failed
         }
+    }
+
+    /// Whether the store has a message in a quick reply's conversation,
+    /// asked once the reader shows that: one that is loaded again tells
+    /// nothing about its messages until it is.
+    ///
+    /// - Parameters:
+    ///   - messageID: The message.
+    ///   - quick: The quick reply.
+    /// - Returns: `false` also when that cannot be told, or no reader holds
+    ///   the quick reply any more; the reader is not loading then.
+    private func isStoredOnceLoaded(_ messageID: UInt64, for quick: QuickReplyModel) async -> Bool {
+        var isThere: Bool = false
+        repeat {
+            guard let reader = reader(holding: quick) else {
+                return false
+            }
+            await reader.finishedLoading()
+            isThere = await isStored(messageID, in: reader) == true
+        } while reader(holding: quick)?.isLoading == true
+        return isThere
     }
 
     /// Whether the store has a message in an open conversation now, also
