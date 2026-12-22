@@ -17,10 +17,13 @@ impl Rimu {
     /// and dated with that time, and the saved draft deleted, in one step:
     /// on an error neither happened. It can be sent at once with
     /// [`Rimu::send_now`], or taken back with [`Rimu::outgoing_to_draft`] or
-    /// [`Rimu::cancel_send`] until it is being sent.
+    /// [`Rimu::cancel_send`] until it is being sent. The sender is checked
+    /// as for [`Rimu::send`].
     pub fn send_scheduled(&self, draft: DraftInfo, saved_draft_id: Option<i64>, send_at: i64) -> Result<i64> {
+        let expected = draft.expected_sender.clone().map(Into::into);
         let draft = self.core_draft(draft, saved_draft_id)?;
-        Ok(self.core.send_at(&draft, saved_draft_id.map(DraftId), send_at, unix_now())?.0)
+        let saved = saved_draft_id.map(DraftId);
+        Ok(self.core.send_at_as_shown(&draft, saved, send_at, unix_now(), expected.as_ref())?.0)
     }
 
     /// Make a queued message due at once (a scheduled one, or one inside its
@@ -72,6 +75,7 @@ mod tests {
             attachments: Vec::new(),
             quoted: None,
             adds_signature: None,
+            expected_sender: None,
         };
         let saved = rimu.save_draft(None, draft.clone()).unwrap();
         let at = unix_now() + 86_400;
@@ -119,6 +123,7 @@ mod tests {
             attachments: Vec::new(),
             quoted: None,
             adds_signature: None,
+            expected_sender: None,
         };
         rimu.remove_account(removed.0).unwrap();
         let newer = store.add_account("newer@example.com", "Newer").unwrap();

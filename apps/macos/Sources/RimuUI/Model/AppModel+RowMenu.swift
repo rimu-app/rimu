@@ -143,13 +143,15 @@ extension AppModel {
     }
 
     /// Return in the open menu: carry out the highlighted item, if any.
-    public func runHighlightedRowMenuItem() async {
+    ///
+    /// - Parameter origin: What a reply answers (`rowMenuReplyOrigin`); `nil` for now.
+    public func runHighlightedRowMenuItem(from origin: ReplyOrigin? = nil) async {
         guard let menu = rowMenu, let index = menu.highlighted, menu.entries.indices.contains(index) else {
             return
         }
         switch menu.entries[index] {
         case .item(let item, _):
-            await chooseRowMenu(item)
+            await chooseRowMenu(item, from: origin)
         case .separator:
             return
         }
@@ -160,8 +162,12 @@ extension AppModel {
     /// Carry out an item of the open menu and close it. A disabled item, or
     /// one the menu does not show, does nothing.
     ///
-    /// - Parameter item: The item.
-    public func chooseRowMenu(_ item: RowMenuItem) async {
+    /// - Parameters:
+    ///   - item: The item.
+    ///   - origin: What Reply, Reply All or Forward answers, taken at the
+    ///     click (`rowMenuReplyOrigin`); `nil` for what the menu is on now.
+    public func chooseRowMenu(_ item: RowMenuItem, from origin: ReplyOrigin? = nil) async {
+        let origin: ReplyOrigin = origin ?? rowMenuReplyOrigin()
         guard let menu = rowMenu, menu.entries.contains(.item(item, enabled: true)) else {
             return
         }
@@ -169,11 +175,11 @@ extension AppModel {
         let target: RowMenuTarget = menu.target
         switch item {
         case .reply:
-            await answer(target, with: .reply)
+            await answer(origin, with: .reply)
         case .replyAll:
-            await answer(target, with: .replyAll)
+            await answer(origin, with: .replyAll)
         case .forward:
-            await answer(target, with: .forward)
+            await answer(origin, with: .forward)
         case .openInNewTab:
             if let row = rows(of: target).first {
                 await openInNewTab(row.id)
@@ -288,34 +294,50 @@ extension AppModel {
         }
     }
 
-    /// Reply, Reply All or Forward: on the open row as `r` / `a` / `f` do
-    /// (the quick reply); on any other row, or a child row's message, in a
-    /// compose window, without opening the row.
+    /// What Reply, Reply All or Forward in the open menu answers: on the
+    /// open row what `r` / `a` / `f` do there (the quick reply); on any
+    /// other row, or a child row, its message, in a compose window,
+    /// without opening the row.
     ///
-    /// - Parameters:
-    ///   - target: The menu's target.
-    ///   - command: `.reply`, `.replyAll` or `.forward`.
-    private func answer(_ target: RowMenuTarget, with command: MailCommand) async {
-        if isOpenRow(target) {
-            await perform(command)
-            return
+    /// - Returns: What it answers; nothing without a menu or its row.
+    public func rowMenuReplyOrigin() -> ReplyOrigin {
+        guard let target = rowMenu?.target else {
+            return .nothing
         }
-        let messageID: UInt64
-        switch target {
-        case .conversation(let id):
-            messageID = id
-        case .child(_, let message):
-            messageID = message
-        case .selection, .outgoing, .savedSearch, .folder:
-            return
+        if isOpenRow(target) {
+            // The list's own reader, whichever tab is in front.
+            return quickReplyPlace(in: reader).map(ReplyOrigin.conversation) ?? .nothing
         }
         guard !rows(of: target).isEmpty else {
-            return
+            return .nothing
         }
-        if command == .forward {
-            await forward(messageID)
-        } else {
-            await reply(to: messageID, all: command == .replyAll)
+        switch target {
+        case .conversation(let id):
+            return .message(id)
+        case .child(_, let message):
+            return .message(message)
+        case .selection, .outgoing, .savedSearch, .folder:
+            return .nothing
+        }
+    }
+
+    /// Reply, Reply All or Forward chosen in a row's menu.
+    ///
+    /// - Parameters:
+    ///   - origin: What it answers.
+    ///   - command: `.reply`, `.replyAll` or `.forward`.
+    private func answer(_ origin: ReplyOrigin, with command: MailCommand) async {
+        switch origin {
+        case .conversation:
+            await perform(command, from: origin)
+        case .message(let id):
+            if command == .forward {
+                await forward(id)
+            } else {
+                await reply(to: id, all: command == .replyAll)
+            }
+        case .nothing:
+            return
         }
     }
 

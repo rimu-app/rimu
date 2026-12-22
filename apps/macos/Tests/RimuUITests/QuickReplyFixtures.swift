@@ -22,9 +22,11 @@ enum QuickReplyFixtures {
 
     /// A model over the fake with the conversation open.
     ///
-    /// - Parameter service: The fake.
+    /// - Parameters:
+    ///   - service: The fake.
+    ///   - autosaveDelay: The delay before an edit is saved.
     /// - Returns: The model.
-    static func makeModel(_ service: FakeMailService) async -> AppModel {
+    static func makeModel(_ service: FakeMailService, autosaveDelay: Duration = .seconds(3600)) async -> AppModel {
         let model: AppModel = AppModel(
             service: service,
             secrets: SecretStore(dataDirectory: FileManager.default.temporaryDirectory, keychain: { _, _ in nil }),
@@ -33,7 +35,7 @@ enum QuickReplyFixtures {
             sendSyncDelay: .seconds(3600),
             previewDebounce: .zero,
             suggestionDebounce: .zero,
-            autosaveDelay: .seconds(3600)
+            autosaveDelay: autosaveDelay
         )
         await model.loadInitialState()
         await model.selectMailbox(10)

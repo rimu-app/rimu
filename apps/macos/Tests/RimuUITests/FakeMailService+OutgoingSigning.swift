@@ -140,6 +140,27 @@ extension FakeMailService {
         try outgoingSigningStore.setChoice(of: accountID, signing)
     }
 
+    /// Hold a draft being sent to the sender its editor showed, as the
+    /// core does.
+    ///
+    /// - Parameter draft: The draft.
+    /// - Returns: The draft without that sender, to be recorded.
+    /// - Throws: `RimuError.SenderChanged` when it would go out from
+    ///   another address or without the signature shown.
+    func checkingSender(_ draft: DraftInfo) throws -> DraftInfo {
+        var checked: DraftInfo = draft
+        checked.expectedSender = nil
+        guard let shown = draft.expectedSender, let account = try accounts().first(where: { $0.id == draft.accountId }) else {
+            return checked
+        }
+        let address: String = SenderAddresses.address(draft.fromAddress, of: account).email
+        let signing: OutgoingSigning? = shown.signing == nil ? nil : try signsFrom(accountID: draft.accountId, from: draft.fromAddress)
+        guard address.utf8.elementsEqual(shown.email.utf8), signing == shown.signing else {
+            throw RimuError.SenderChanged(message: "the sender changed since Send was pressed")
+        }
+        return checked
+    }
+
     /// The account's choice when the sending address was allowed that
     /// kind. The address is resolved as the store does: the chosen one if
     /// the account has it, else the account's default.

@@ -1710,6 +1710,11 @@ final class FakeMailService: MailService, @unchecked Sendable {
         }
     }
 
+    /// The draft of the newest message in the Outbox (Send or Send Later).
+    var lastQueuedDraft: DraftInfo? {
+        locked { outboxDrafts.max { $0.key < $1.key }?.value }
+    }
+
     /// See `MailService.send(draft:savedDraftId:undoSeconds:)`; fake, never sends. Deletes the saved draft.
     ///
     /// - Returns: A new outbox id.
@@ -1718,6 +1723,7 @@ final class FakeMailService: MailService, @unchecked Sendable {
         if delay > 0 {
             Thread.sleep(forTimeInterval: delay)
         }
+        let draft: DraftInfo = try checkingSender(draft)
         return try recordThrowing("send") {
             if let sendError {
                 throw sendError
@@ -1997,7 +2003,8 @@ final class FakeMailService: MailService, @unchecked Sendable {
     ///
     /// - Returns: The new outbox id (700 and up).
     func sendScheduled(draft: DraftInfo, savedDraftId: Int64?, sendAt: Int64) throws -> Int64 {
-        try recordThrowing("sendScheduled") {
+        let draft: DraftInfo = try checkingSender(draft)
+        return try recordThrowing("sendScheduled") {
             if let sendError {
                 throw sendError
             }

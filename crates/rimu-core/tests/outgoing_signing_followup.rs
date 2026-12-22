@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use rimu_core::{
-    generate_pgp_key, Core, CoreError, CredentialLookup, Draft, KeyWrap, OutgoingSigning, SharedSmimeIdentity,
+    generate_pgp_key, Core, CoreError, CredentialLookup, Draft, ExpectedSender, KeyWrap, OutgoingSigning, SharedSmimeIdentity,
     SignedForSending, SmimeIdentity,
 };
 use rimu_mime::{parse_message, signed_message, SignatureKind, SignedMessage};
@@ -1140,4 +1140,54 @@ fn a_repair_does_not_settle_another_account_that_is_still_unread() {
         assert_ne!(core.pgp_keys_lookup(), CredentialLookup::Complete, "the other account is not settled");
         assert!(is_unavailable(&core.signs_from(account, Some(ALIAS)), OutgoingSigning::Pgp));
     }
+}
+
+// The sender shown at Send (the review of the twenty-fourth reply).
+
+/// A message is queued from the sender its editor showed or not at all:
+/// a new default address, a removed alias and signing turned off each
+/// leave the Outbox and the saved draft as they were, for Send and Send
+/// Later. No mark shown asks for nothing.
+#[test]
+fn a_message_is_queued_only_from_the_sender_shown() {
+    let (_dir, core, account) = fixture();
+    let key = generate_pgp_key("Reader", ME).unwrap();
+    assert!(core.set_pgp_secret_keys(&[(account, key.secret.to_vec())], true));
+    core.set_sign_outgoing(account, Some(OutgoingSigning::Pgp)).unwrap();
+    let shown = |email: &str, signing| ExpectedSender { email: email.into(), signing };
+    let signed = shown(ME, Some(OutgoingSigning::Pgp));
+    let undo = Duration::from_secs(600);
+    let queued = || core.store().waiting_outgoing().unwrap().len();
+    let refused = |draft: &Draft, expected: &ExpectedSender| {
+        let before = queued();
+        for later in [false, true] {
+            let answer = if later {
+                core.send_at_as_shown(draft, None, NOW + 600, NOW, Some(expected))
+            } else {
+                core.send_as_shown(draft, undo, None, Some(expected))
+            };
+            assert!(matches!(answer, Err(CoreError::SenderChanged)), "later: {later}, {answer:?}");
+        }
+        assert_eq!(queued(), before);
+    };
+
+    core.send_as_shown(&draft(account, None), undo, None, Some(&signed)).unwrap();
+    core.send_at_as_shown(&draft(account, None), None, NOW + 600, NOW, Some(&signed)).unwrap();
+    assert_eq!(queued(), 2);
+
+    // Another default address, which has no key.
+    core.store().set_default_sender(account, ALIAS).unwrap();
+    refused(&draft(account, None), &signed);
+    core.send_as_shown(&draft(account, None), undo, None, Some(&shown(ALIAS, None))).unwrap();
+    // The address chosen by hand does not follow the default.
+    core.send_as_shown(&draft(account, Some(ME)), undo, None, Some(&signed)).unwrap();
+
+    // The alias chosen by hand is removed: the main address does not stand in for it.
+    core.store().remove_sender_address(account, ALIAS).unwrap();
+    refused(&draft(account, Some(ALIAS)), &shown(ALIAS, None));
+
+    // Signing turned off after the mark was shown.
+    core.set_sign_outgoing(account, None).unwrap();
+    refused(&draft(account, None), &signed);
+    core.send_as_shown(&draft(account, None), undo, None, Some(&shown(ME, None))).unwrap();
 }

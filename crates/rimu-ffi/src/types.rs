@@ -727,6 +727,29 @@ pub struct DraftInfo {
     /// account's settings decide.
     #[uniffi(default = None)]
     pub adds_signature: Option<bool>,
+    /// For sending only: the sender the editor showed when Send was
+    /// pressed. The message is queued from that address and with that
+    /// signature or not at all ([`crate::RimuError::SenderChanged`]).
+    /// `None` queues it from whoever the draft resolves to by then.
+    #[uniffi(default = None)]
+    pub expected_sender: Option<ShownSender>,
+}
+
+/// The sender an editor shows: the address after "From" and the signed mark.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct ShownSender {
+    /// The sending address, as the account has it.
+    pub email: String,
+    /// How the mark says the message is signed; `None` without a mark,
+    /// which asks for nothing (the account's setting decides).
+    pub signing: Option<crate::outgoing_signing::OutgoingSigning>,
+}
+
+impl From<ShownSender> for rimu_core::ExpectedSender {
+    /// Convert to the core's record.
+    fn from(shown: ShownSender) -> Self {
+        Self { email: shown.email, signing: shown.signing.map(Into::into) }
+    }
 }
 
 /// The original message a forward draft carries along unchanged.

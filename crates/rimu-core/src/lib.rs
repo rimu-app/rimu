@@ -48,7 +48,7 @@ use rimu_store::{AddressSuggestion, Arrival, Ingested, Location, MessageSummary,
 
 pub use actions::DEFAULT_UNDO_WINDOW;
 pub use attachment_mention::{attachment_mention, own_markdown};
-pub use compose::Draft;
+pub use compose::{Draft, ExpectedSender};
 pub use encrypted_mail::{
     generate_pgp_key, import_pgp_key, pgp_key_names_mailbox, CredentialLookup, EncryptionKind, EncryptionStatus,
     OwnPgpKey, OwnSmimeCertificate, SharedSmimeIdentity, ENCRYPTED_PREVIEW,

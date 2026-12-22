@@ -48,6 +48,10 @@ pub enum CoreError {
     /// there may be one. Sending it unsigned would be a guess.
     #[error("{}", signing_unavailable(.0))]
     SigningUnavailable(rimu_store::OutgoingSigning),
+    /// A message would go out from another address than the user was
+    /// shown at Send, or without the signature shown; nothing was queued.
+    #[error("the sender changed since Send was pressed")]
+    SenderChanged,
     /// A folder cannot be created, renamed or deleted as asked; nothing was
     /// sent to the server (or the server refused it for this reason).
     #[error(transparent)]

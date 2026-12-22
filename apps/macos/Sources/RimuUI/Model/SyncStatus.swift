@@ -33,6 +33,8 @@ public enum SyncFailure: Equatable, Sendable {
             return .other(message: message)
         case .Storage(let message):
             return .other(message: message)
+        case .SenderChanged(let message):
+            return .other(message: message)
         case .MailboxProtected(let message):
             return .other(message: message)
         case .MailboxBusy(let message):

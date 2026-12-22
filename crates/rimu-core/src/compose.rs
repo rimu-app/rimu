@@ -53,6 +53,19 @@ pub struct Draft {
     pub adds_signature: Option<bool>,
 }
 
+/// The sender the user saw when Send was pressed. The account's default
+/// address, its aliases and its signing can change before the message is
+/// queued; it is queued only as it was shown.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExpectedSender {
+    /// The sending address, as the account has it stored.
+    pub email: String,
+    /// The mark shown: how the message was to be signed. `None` when no
+    /// mark was shown, which asks for nothing: the account's setting
+    /// decides, and a message may still be queued to be signed.
+    pub signing: Option<rimu_store::OutgoingSigning>,
+}
+
 /// How it is decided whether a message being queued is to be signed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Signing {
@@ -75,6 +88,8 @@ struct QueueSource<'a> {
     /// The Message-ID that anchors its conversation when the draft's own
     /// links give none: a cancelled message queued again.
     conversation: Option<&'a str>,
+    /// The sender the message must have, if the user was shown one.
+    expected: Option<&'a ExpectedSender>,
 }
 
 /// Which signature follows the quoted original of a message being built.
@@ -124,7 +139,24 @@ impl Core {
     /// `None`; one that no longer exists is not an error). Otherwise as
     /// [`Core::send`]. Returns the outbox id, or [`CoreError::NoRecipients`].
     pub fn send_replacing(&self, draft: &Draft, undo_window: Duration, saved: Option<DraftId>) -> Result<OutboxId> {
-        self.queue(draft, saved, SendTime::AfterUndo(undo_window), unix_now())
+        self.queue(draft, saved, SendTime::AfterUndo(undo_window), unix_now(), None)
+    }
+
+    /// As [`Core::send_replacing`], only from the sender the user saw.
+    ///
+    /// Inputs: as [`Core::send_replacing`], and that sender (`None` for
+    /// whoever the draft resolves to). Returns the outbox id, or
+    /// [`CoreError::SenderChanged`], with nothing queued and the saved
+    /// draft as it is, when the message would go out from another
+    /// address or without the signature that was shown.
+    pub fn send_as_shown(
+        &self,
+        draft: &Draft,
+        undo_window: Duration,
+        saved: Option<DraftId>,
+        expected: Option<&ExpectedSender>,
+    ) -> Result<OutboxId> {
+        self.queue(draft, saved, SendTime::AfterUndo(undo_window), unix_now(), expected)
     }
 
     /// Put a draft in the outbox to be sent at a time the user chose ("Send
@@ -139,7 +171,22 @@ impl Core {
     /// and the copy in Sent are as for [`Core::send`]. Returns the outbox id,
     /// or [`CoreError::NoRecipients`].
     pub fn send_at(&self, draft: &Draft, saved: Option<DraftId>, send_at: i64, now: i64) -> Result<OutboxId> {
-        self.queue(draft, saved, SendTime::At(send_at), now)
+        self.queue(draft, saved, SendTime::At(send_at), now, None)
+    }
+
+    /// As [`Core::send_at`], only from the sender the user saw.
+    ///
+    /// Inputs: as [`Core::send_at`], and that sender. Returns as
+    /// [`Core::send_as_shown`].
+    pub fn send_at_as_shown(
+        &self,
+        draft: &Draft,
+        saved: Option<DraftId>,
+        send_at: i64,
+        now: i64,
+        expected: Option<&ExpectedSender>,
+    ) -> Result<OutboxId> {
+        self.queue(draft, saved, SendTime::At(send_at), now, expected)
     }
 
     /// Make a queued message due at once ("Send now"), scheduled or inside
@@ -191,17 +238,25 @@ impl Core {
         calendar: OutgoingCalendar,
         now: i64,
     ) -> Result<OutboxId> {
-        self.queue_message(draft, None, SendTime::AfterUndo(undo_window), now, Some(calendar), Signing::AsTheAccountSays)
+        self.queue_message(draft, None, SendTime::AfterUndo(undo_window), now, Some(calendar), None)
     }
 
     /// The body of [`Core::send_replacing`] and [`Core::send_at`]: queue a
     /// draft without a calendar.
     ///
     /// Inputs: the draft, the saved draft to delete (or `None`), when to send
-    /// it and the current time, Unix seconds. Returns the outbox id, or
-    /// [`CoreError::NoRecipients`].
-    fn queue(&self, draft: &Draft, saved: Option<DraftId>, when: SendTime, now: i64) -> Result<OutboxId> {
-        self.queue_message(draft, saved, when, now, None, Signing::AsTheAccountSays)
+    /// it, the current time, Unix seconds, and the sender the user saw, if
+    /// any. Returns the outbox id, [`CoreError::NoRecipients`] or
+    /// [`CoreError::SenderChanged`].
+    fn queue(
+        &self,
+        draft: &Draft,
+        saved: Option<DraftId>,
+        when: SendTime,
+        now: i64,
+        expected: Option<&ExpectedSender>,
+    ) -> Result<OutboxId> {
+        self.queue_message(draft, saved, when, now, None, expected)
     }
 
     /// Queue again a message that was taken back out of the Outbox with
@@ -270,7 +325,7 @@ impl Core {
             let read_at = (version.revision, version.forward_of);
             let draft = self.draft_to_queue(saved, version.content, version.forward_of);
             let when = SendTime::AfterUndo(undo_window);
-            let source = QueueSource { saved: Some((saved, Some(read_at))), conversation: conversation.as_deref() };
+            let source = QueueSource { saved: Some((saved, Some(read_at))), conversation: conversation.as_deref(), expected: None };
             let queued = self.queue_message_with(&draft, source, when, unix_now(), None, signing, &footer)?;
             if let Some(id) = queued {
                 return Ok(id);
@@ -317,10 +372,12 @@ impl Core {
     ///
     /// Inputs: the draft, the saved draft to delete (or `None`), when to
     /// send it, the current time, Unix seconds, an iCalendar object for
-    /// the body, if any, and how to decide whether it is signed. The
+    /// the body, if any, and the sender the user saw, if any. It is
+    /// signed as the account says. The
     /// sending address is resolved once: the `From` field, the envelope
     /// sender and the signing decision all use it. Returns the outbox id,
-    /// [`CoreError::NoRecipients`], or [`CoreError::SigningUnavailable`]
+    /// [`CoreError::NoRecipients`], [`CoreError::SenderChanged`], or
+    /// [`CoreError::SigningUnavailable`]
     /// (see [`Core::signs_from`]); on an error nothing is queued.
     fn queue_message(
         &self,
@@ -329,10 +386,18 @@ impl Core {
         when: SendTime,
         now: i64,
         calendar: Option<OutgoingCalendar>,
-        signing: Signing,
+        expected: Option<&ExpectedSender>,
     ) -> Result<OutboxId> {
-        let source = QueueSource { saved: saved.map(|saved| (saved, None)), conversation: None };
-        let queued = self.queue_message_with(draft, source, when, now, calendar, signing, &Footer::AsTheAccountSays)?;
+        let source = QueueSource { saved: saved.map(|saved| (saved, None)), conversation: None, expected };
+        let queued = self.queue_message_with(
+            draft,
+            source,
+            when,
+            now,
+            calendar,
+            Signing::AsTheAccountSays,
+            &Footer::AsTheAccountSays,
+        )?;
         // Without a revision to hold the draft to, a message is always queued.
         queued.ok_or_else(|| rimu_store::StoreError::NotFound("draft").into())
     }
@@ -359,8 +424,19 @@ impl Core {
         signing: Signing,
         footer: &Footer,
     ) -> Result<Option<OutboxId>> {
-        let QueueSource { saved, conversation } = source;
+        let QueueSource { saved, conversation, expected } = source;
         let sender = self.store().sender_for(draft.account, draft.from.as_deref())?;
+        let sign = match signing {
+            Signing::AsTheAccountSays => self.signs_address(draft.account, &sender.email)?,
+            Signing::AsBefore(requirement) => requirement,
+        };
+        // What is compared here is what is queued below: the address and
+        // the way of signing are not looked up again.
+        if let Some(shown) = expected {
+            if shown.email != sender.email || (shown.signing.is_some() && shown.signing != sign) {
+                return Err(CoreError::SenderChanged);
+            }
+        }
         let clock = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
         let message_id = new_message_id(&sender.email, clock.as_nanos());
         let date = match when {
@@ -389,10 +465,7 @@ impl Core {
             subject: &draft.subject,
             thread_anchor: anchor.as_deref(),
             preview: &preview,
-            sign: match signing {
-                Signing::AsTheAccountSays => self.signs_address(draft.account, &sender.email)?,
-                Signing::AsBefore(requirement) => requirement,
-            },
+            sign,
             footer: Some(&footer),
         };
         let queued = match (when, saved) {

@@ -251,6 +251,9 @@ public final class ComposeModel: Identifiable {
     /// Called when the editor leaves the screen: its box was left
     /// (`beginClose()`) or its window closed (`ComposeCenter.closeWindow`).
     @ObservationIgnored var onLeft: (@MainActor (ComposeModel) -> Void)?
+    /// The core refused a send because the sender is another than this
+    /// editor showed: the app reads the accounts and the signing again.
+    @ObservationIgnored var onSenderChanged: (@MainActor () -> Void)?
     /// Called when the saved draft with this id is gone through this
     /// editor: sent, discarded, or deleted as an erased reply.
     @ObservationIgnored var onDraftGone: (@MainActor (Int64) -> Void)?
@@ -659,7 +662,7 @@ public final class ComposeModel: Identifiable {
             commitTyping(in: field)
             return .ignored
         case .send:
-            Task { await self.send() }
+            startSend()
             return .handled
         case .toggleZen:
             toggleZen()
@@ -815,17 +818,28 @@ public final class ComposeModel: Identifiable {
     /// draft whose text mentions a file it does not carry is held back once
     /// (`AttachmentWarning.decide`): nothing is queued, and the next press
     /// sends it, at the Send Later time first picked unless a new one is given.
-    /// A change of the sender or the recipients while the send waits stops
-    /// it too, without an error (`SendEnvelope`).
+    /// A change of the sender or the recipients since the press stops
+    /// it too, without an error (`SendEnvelope`); the core queues only
+    /// from the address, and with the signature, shown at the press.
     ///
-    /// - Parameter scheduled: When to send it ("Send Later"); `nil` sends now, after the undo-send delay
-    ///   (or at the time a held-back Send Later pick chose).
+    /// - Parameters:
+    ///   - scheduled: When to send it ("Send Later"); `nil` sends now, after the undo-send delay
+    ///     (or at the time a held-back Send Later pick chose).
+    ///   - press: What the editor showed when Send was pressed; `nil` for what it shows now.
     /// - Returns: The outbox id, or `nil` when validation or sending failed.
     @discardableResult
-    public func send(at scheduled: Date? = nil) async -> Int64? {
+    public func send(at scheduled: Date? = nil, pressed press: SendPress? = nil) async -> Int64? {
         // A Send already being checked for a missing attachment counts as this one.
         // A draft that is being discarded, or was (until its undo brings it back), is not sent.
         guard phase == .editing, !attachmentWarning.isChecking, !isDiscarding, !isDiscarded else {
+            return nil
+        }
+        // The message goes from and to whom the editor showed when Send
+        // was pressed. When that has changed, or changes while this send
+        // waits, it stops, and Send is pressed again for the new envelope.
+        let press: SendPress = press ?? sendPress
+        let pressed: SendEnvelope = press.envelope
+        guard sendEnvelope == pressed else {
             return nil
         }
         sendAttempted = true
@@ -834,10 +848,6 @@ public final class ComposeModel: Identifiable {
             return nil
         }
         sendError = nil
-        // The message goes from and to whom the editor showed when Send
-        // was pressed. When that is changed while this send waits, it
-        // stops, and Send is pressed again for the new envelope.
-        let pressed: SendEnvelope = sendEnvelope
         guard case .send(let sendAt) = await attachmentDecision(scheduled: scheduled), phase == .editing, !isDiscarding,
             !isDiscarded, sendEnvelope == pressed
         else {
@@ -860,19 +870,11 @@ public final class ComposeModel: Identifiable {
         await saveChain?.value
         // The draft may have its id only now: nothing is queued from a
         // draft this send does not own.
-        guard ownDraft() else {
-            phase = .editing
+        guard ownDraft(), var record = await sendingRecord(pressed) else {
+            editAgain()
             return nil
         }
-        var record: DraftInfo = draft.info()
-        // Images set to "Reduce file size" go out as their smaller copies.
-        record.attachments = await sendingFiles()
-        // A quick-reply forward names its message here even when its draft was not started as one.
-        record.forwardOf = forwardOf ?? record.forwardOf
-        guard sendEnvelope == pressed else {
-            phase = .editing
-            return nil
-        }
+        record.expectedSender = press.sender
         let info: DraftInfo = record
         let service: MailService = self.service
         let savedID: Int64? = savedDraftID
@@ -902,16 +904,67 @@ public final class ComposeModel: Identifiable {
             onDraftsChanged?()
             onSent?(self, outboxID)
             return outboxID
+        } catch RimuError.SenderChanged {
+            // The default address, an alias or the signing changed, and
+            // this editor may not know yet: it shows the sender anew.
+            editAgain()
+            onSenderChanged?()
+            return nil
         } catch {
-            phase = .editing
+            editAgain()
             sendError = "Could not send: \(ErrorText.describe(error))"
             return nil
         }
     }
 
+    /// Press Send: what the editor shows is taken now, and the message is
+    /// queued by a task (`send(at:pressed:)`).
+    ///
+    /// - Parameter scheduled: The Send Later time chosen, or `nil` for Send.
+    public func startSend(at scheduled: Date? = nil) {
+        let press: SendPress = sendPress
+        Task { await self.send(at: scheduled, pressed: press) }
+    }
+
+    /// What the editor shows now, for a Send pressed now.
+    public var sendPress: SendPress {
+        SendPress(envelope: sendEnvelope, sender: currentFrom.map { ShownSender(email: $0.email, signing: signing) })
+    }
+
     /// Who the message is from and goes to, as the editor shows it now.
     private var sendEnvelope: SendEnvelope {
-        SendEnvelope(draft, forwardOf: forwardOf)
+        SendEnvelope(draft, from: currentFrom?.email, forwardOf: forwardOf)
+    }
+
+    /// The record to queue, with its files prepared. The files take a
+    /// while (smaller copies of images); a draft edited meanwhile is
+    /// taken again, so the record is what the editor holds at the end.
+    ///
+    /// - Parameter pressed: The envelope Send was pressed for.
+    /// - Returns: The record, or `nil` when the sender or the recipients
+    ///   changed: no record is ever made of another envelope.
+    private func sendingRecord(_ pressed: SendEnvelope) async -> DraftInfo? {
+        while sendEnvelope == pressed {
+            let taken: ComposeDraft = draft
+            var record: DraftInfo = taken.info()
+            // A quick-reply forward names its message here even when its draft was not started as one.
+            record.forwardOf = forwardOf ?? record.forwardOf
+            // Images set to "Reduce file size" go out as their smaller copies.
+            record.attachments = await sendingFiles()
+            if draft == taken, sendEnvelope == pressed {
+                return record
+            }
+        }
+        return nil
+    }
+
+    /// Return to editing after a send, or a hold for one, that queued nothing. Autosave was
+    /// stopped for the send: an edit made meanwhile is saved by it now.
+    func editAgain() {
+        phase = .editing
+        if hasUnsavedEdit {
+            scheduleAutosave()
+        }
     }
 
     /// Return to editing after the send was undone; the draft is kept.

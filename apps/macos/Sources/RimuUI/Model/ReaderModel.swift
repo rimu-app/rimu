@@ -138,7 +138,13 @@ public final class ReaderModel {
     @ObservationIgnored private var showsConversation: Bool = false
     /// The quick reply under the shown conversation, once one was opened
     /// (or a saved one restored); dropped when another conversation opens.
-    public var quickReply: QuickReplyModel?
+    public var quickReply: QuickReplyModel? {
+        didSet {
+            if let oldValue, oldValue !== quickReply {
+                oldValue.leftReader()
+            }
+        }
+    }
     /// Counts the times a quick reply was asked for here, and the changes
     /// of conversation: only the latest request opens a box, and only
     /// while the conversation it was made in is still shown.

@@ -937,6 +937,7 @@ async fn download_mailbox<S: ImapStream>(
                     | rimu_core::CoreError::NotInInbox
                     | rimu_core::CoreError::InviteNotAnswerable
                     | rimu_core::CoreError::SigningUnavailable(_)
+                    | rimu_core::CoreError::SenderChanged
                     | rimu_core::CoreError::Folder(_)
                     | rimu_core::CoreError::Unsubscribe(_)),
                 ) => return Err(e.into()),

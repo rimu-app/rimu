@@ -2581,18 +2581,30 @@ RFC 3156) or S/MIME (RFC 8551). Encrypting what is sent is a later slice.
   is read Send does nothing, since the box does not show the
   recipients asked for, and no change is applied once Send, Trash or
   Undo of Cancel is at work on the box (`canRetarget`). A Send keeps
-  the sender and the recipients it was pressed for (`SendEnvelope`):
-  when they are changed while it waits (the attachment check, a first
-  save, a smaller copy of an image) it stops without an error, and
-  the next press sends what the editor then shows. An action of the
+  the sender and the recipients shown when it was pressed
+  (`SendPress`, taken at the button, the key or the choice of a time):
+  when they change before it runs or while it waits (the attachment
+  check, a first save, a smaller copy of an image) it stops without an
+  error, autosave writes the edit, and the next press sends what the
+  editor then shows. The core is given the address and the signed mark
+  shown (`DraftInfo.expected_sender`) and compares them with what it is
+  about to queue: after a change of the default address, a removed
+  alias or signing turned off it queues nothing
+  (`CoreError::SenderChanged`), and the app reads the accounts and the
+  mark again. Without a mark nothing is asked of the signing. An action of the
   box carries the opening it was used in (`QuickReplyPress`) and does
   nothing once Esc closed that, also when the box was opened again. Of several
   replies asked for in a reader, only the latest opens a box
   (`ReaderModel.quickReplyRequests`, moved by a change of conversation
-  too). A click on a message's Reply takes its reader and conversation
-  at once (`QuickReplyPlace`), as do the idle row, the keys and the
-  menus (`AppModel.start`) and the Retry of "Couldn't start
-  forwarding"; without them a message is answered only when the
+  too). What Reply, Reply all and Forward answer is taken when the
+  command is given (`ReplyOrigin`: `AppModel.start` for the idle row,
+  the keys and the menus, `rowMenuReplyOrigin` for a row's menu): the
+  reader, its conversation, the message that would be answered and the
+  reply being written or saved there (`QuickReplyPlace`), or the
+  message selected in the list. When one of them is gone by the time
+  the task runs, a box moved into a compose window included, nothing
+  opens. The Retry of "Couldn't start forwarding" keeps its reader and
+  conversation too; without them a message is answered only when the
   conversation shown is known to have it, which while it loads is only
   its list row's. Leaving the editor (Esc included) gives up a Trash
   that failed (`ComposeModel.noteLeft`): a later failure is a failed

@@ -42,14 +42,16 @@ extension AppModel {
     ///     were used), else replies.
     ///   - messageID: The message to answer; `nil` for the reply target
     ///     (the focused message after `n`/`p`, else the newest expanded).
-    ///   - place: Where it was asked for; `nil` for the active reader's
+    ///   - place: Where it was asked for, with the message and the saved
+    ///     reply it was asked for; `nil` for the active reader's
     ///     conversation now. Nothing opens once that reader shows another
-    ///     one, or once the box that was open there was closed (Esc).
+    ///     one, once the box that was open there was closed (Esc) or
+    ///     moved into a window, or once that message or reply is gone.
     public func openQuickReply(_ mode: QuickReplyMode?, to messageID: UInt64? = nil, in place: QuickReplyPlace? = nil) async {
         let reader: ReaderModel
         if let place {
             guard let origin = place.reader, isShown(origin), origin.state.row?.threadId == place.threadID,
-                place.box?.isCurrent != false
+                place.holdsReply, holdsMessage(messageID ?? place.target, in: origin), holdsSavedReply(of: place, in: origin)
             else {
                 return
             }
@@ -57,7 +59,7 @@ extension AppModel {
         } else {
             reader = activeReader
         }
-        guard let row = reader.state.row, let target = messageID ?? reader.replyTargetID else {
+        guard let row = reader.state.row, let target = messageID ?? place?.target ?? reader.replyTargetID else {
             return
         }
         // Without the place it was asked for in, a message must be one the
@@ -65,13 +67,27 @@ extension AppModel {
         if place == nil, let messageID, messageID != row.id, !reader.state.messages.contains(where: { $0.id == messageID }) {
             return
         }
+        // Each saved reply of the conversation is tried once, newest first.
+        var tried: Set<Int64> = []
         // Of several requests, the latest opens the box, whichever is read first.
         reader.quickReplyRequests += 1
         let request: Int = reader.quickReplyRequests
         let newest: UInt64 = reader.state.messages.last?.id ?? row.id
+        let showsFocus: Bool = place?.showsFocus ?? reader.showsFocus
+        /// Whether a box holds the reply asked for, when that was a saved one.
+        func isAskedFor(_ quick: QuickReplyModel) -> Bool {
+            place?.savedDraftID == nil || place?.savedDraftID == quick.compose.savedDraftID
+        }
+        /// The next saved reply to try; only the one asked for, when there was one.
+        func nextEntry() -> DraftEntry? {
+            if let wanted = place?.savedDraftID {
+                return drafts.first { $0.id == wanted }
+            }
+            return savedQuickReplyEntry(threadID: row.threadId)
+        }
         /// The message a box is to answer: the one asked for, else its own.
         func wantedTarget(_ quick: QuickReplyModel) -> UInt64 {
-            messageID ?? (mode == nil && !reader.showsFocus ? quick.pendingRetarget?.targetID ?? quick.targetID : target)
+            messageID ?? (mode == nil && !showsFocus ? quick.pendingRetarget?.targetID ?? quick.targetID : target)
         }
         /// Whether this request may still put a box into the reader after
         /// a wait. A closed box that automatic restoration put there
@@ -83,7 +99,7 @@ extension AppModel {
             guard let appeared = reader.quickReply, appeared.threadID == row.threadId, appeared.isEditing else {
                 return true
             }
-            if !appeared.isOpen {
+            if !appeared.isOpen, isAskedFor(appeared) {
                 await reopen(appeared, mode: mode, to: wantedTarget(appeared))
             }
             return false
@@ -93,9 +109,7 @@ extension AppModel {
             await reopen(existing, mode: mode, to: wantedTarget(existing))
             return
         }
-        // Each saved reply of the conversation is tried once, newest first.
-        var tried: Set<Int64> = []
-        while let entry = savedQuickReplyEntry(threadID: row.threadId), tried.insert(entry.id).inserted {
+        while let entry = nextEntry(), tried.insert(entry.id).inserted {
             // The saved draft has one editor: where it is open already, that one is shown.
             if compose.isQueueing(entry.id) {
                 return
@@ -140,6 +154,10 @@ extension AppModel {
                 }
             }
         }
+        // The saved reply asked for is gone: nothing else opens in its place.
+        guard place?.savedDraftID == nil else {
+            return
+        }
         let newMode: QuickReplyMode = mode ?? .reply
         let read: Result<DraftInfo, Error> = await quickReplyDraft(newMode, to: target)
         guard await mayInstall() else {
@@ -169,9 +187,56 @@ extension AppModel {
     public func quickReplyPlace(in reader: ReaderModel? = nil) -> QuickReplyPlace? {
         let clicked: ReaderModel = reader ?? activeReader
         return clicked.state.row.map { row in
-            let open: QuickReplyModel? = clicked.quickReply.flatMap { $0.isOpen && $0.threadID == row.threadId ? $0 : nil }
-            return QuickReplyPlace(reader: clicked, threadID: row.threadId, box: open?.press)
+            let written: QuickReplyModel? = clicked.quickReply.flatMap {
+                $0.isEditing && $0.threadID == row.threadId ? $0 : nil
+            }
+            return QuickReplyPlace(
+                reader: clicked, threadID: row.threadId, target: clicked.replyTargetID, showsFocus: clicked.showsFocus,
+                reply: written?.press, wasOpen: written?.isOpen == true,
+                savedDraftID: written == nil ? savedQuickReplyEntry(threadID: row.threadId)?.id : nil)
         }
+    }
+
+    /// What Reply, Reply all or Forward given now answers: the
+    /// conversation of a reader, else the message selected in the list.
+    ///
+    /// - Parameter reader: The reader clicked in; `nil` for the active one.
+    /// - Returns: What it answers.
+    public func replyOrigin(in reader: ReaderModel? = nil) -> ReplyOrigin {
+        if let place = quickReplyPlace(in: reader) {
+            return .conversation(place)
+        }
+        return actionRow.map { .message($0.id) } ?? .nothing
+    }
+
+    /// Whether a message asked for is still in a reader's conversation.
+    ///
+    /// - Parameters:
+    ///   - messageID: The message; `nil` when none was named.
+    ///   - reader: The reader.
+    /// - Returns: `false` once the loaded conversation no longer has it.
+    private func holdsMessage(_ messageID: UInt64?, in reader: ReaderModel) -> Bool {
+        guard let messageID, messageID != reader.state.row?.id, !reader.state.messages.isEmpty else {
+            return true
+        }
+        return reader.state.messages.contains { $0.id == messageID }
+    }
+
+    /// Whether the saved reply a click was on can still be opened there:
+    /// it is listed, and the reader holds no other reply by now.
+    ///
+    /// - Parameters:
+    ///   - place: Where the click was.
+    ///   - reader: Its reader.
+    /// - Returns: `true` also when there was no saved reply.
+    private func holdsSavedReply(of place: QuickReplyPlace, in reader: ReaderModel) -> Bool {
+        guard let wanted = place.savedDraftID else {
+            return true
+        }
+        if let written = reader.quickReply, written.isEditing {
+            return written.compose.savedDraftID == wanted
+        }
+        return drafts.contains { $0.id == wanted }
     }
 
     /// Whether a reader is still one of the app's: the mailbox tab's, a
@@ -318,14 +383,16 @@ extension AppModel {
     ///   any wait, so that another tab coming forward meanwhile does not
     ///   change what is sent; `nil` for the active reader's box now.
     public func sendQuickReply(_ pressed: QuickReplyPress? = nil) async {
+        // The envelope is the one shown at the press, taken with the box.
+        let press: QuickReplyPress? = pressed ?? activeReader.quickReply?.press
         // Only an open box that a reader still shows under its own
         // conversation is sent, and not while a change of its mode or
         // message is read: it would go to the recipients shown before,
         // not to those asked for. Send is pressed again once they show.
-        guard let quick = openBox(pressed), quick.pendingRetarget == nil, reader(holding: quick) != nil else {
+        guard let press, let quick = openBox(press), quick.pendingRetarget == nil, reader(holding: quick) != nil else {
             return
         }
-        if await quick.compose.send() != nil {
+        if await quick.compose.send(pressed: press.send) != nil {
             quick.close()
         } else if quick.compose.needsRecipient {
             quick.requestRecipientFocus()

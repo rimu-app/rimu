@@ -456,6 +456,112 @@ final class RealCoreKeyTests: XCTestCase {
         }
     }
 
+    /// The sending address and the signing of each queued message, oldest first.
+    ///
+    /// - Parameter folder: The core's data directory.
+    /// - Returns: `mail_from` and `sign` of each `outbox` row, as "address|sign".
+    private func queuedSenders(in folder: URL) throws -> [String] {
+        var db: OpaquePointer?
+        guard sqlite3_open_v2(folder.appendingPathComponent("store/rimu.db").path, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK
+        else {
+            throw CocoaError(.fileReadUnknown)
+        }
+        defer { sqlite3_close(db) }
+        var statement: OpaquePointer?
+        let query: String = "SELECT mail_from || '|' || ifnull(sign, 'none') FROM outbox ORDER BY id"
+        guard sqlite3_prepare_v2(db, query, -1, &statement, nil) == SQLITE_OK else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        defer { sqlite3_finalize(statement) }
+        var rows: [String] = []
+        while sqlite3_step(statement) == SQLITE_ROW {
+            rows.append(String(cString: sqlite3_column_text(statement, 0)))
+        }
+        return rows
+    }
+
+    /// The account signs with PGP from its own address and has an alias
+    /// without a key. While a Send is checked, the alias is made the
+    /// default, the alias chosen in the window is removed, or signing is
+    /// turned off, in the core only or in the app too: nothing is queued
+    /// from another address or without the signature shown. The window
+    /// then shows the sender anew, and the next press queues that.
+    func testAMessageIsQueuedOnlyFromTheSenderShown() async throws {
+        let main: String = "reader@rimu.example"
+        let alias: String = "alias@rimu.example"
+        for change in ["nothing", "default", "removed alias", "signing off"] {
+            for appKnows in [false, true] where change != "nothing" || appKnows {
+                let name: String = "\(change), app knows: \(appKnows)"
+                let folder: URL = directory.appendingPathComponent(name)
+                let service: RimuMailService = try RimuMailService.open(dataDirectory: folder, semantic: false)
+                let accountID: Int64 = try addAccount(service, main)
+                _ = try service.addSenderAddress(accountId: accountID, email: alias, displayName: "Alias")
+                let model: AppModel = await makeModel(service)
+                await model.generatePgpKey(for: accountID)
+                await model.setSignOutgoing(for: accountID, .pgp)
+                var start: ComposeDraft = ComposeDraft(
+                    accountID: accountID, to: "anna@studio.example", subject: "Invoice", markdown: "Looks right.")
+                start.fromAddress = change == "removed alias" ? alias : nil
+                model.openCompose(start, focus: .body)
+                let window: ComposeModel = try XCTUnwrap(model.compose.models.values.first)
+                await window.signingTask?.value
+                XCTAssertEqual(window.signing, change == "removed alias" ? nil : .pgp, name)
+
+                var changed: Bool = false
+                // Asked on the main actor once the check of a Send has begun.
+                window.attachmentWarning.isEnabled = {
+                    guard window.attachmentWarning.isChecking, !changed else {
+                        return true
+                    }
+                    changed = true
+                    switch change {
+                    case "default":
+                        try? service.setDefaultSender(accountId: accountID, email: alias)
+                    case "removed alias":
+                        _ = try? service.removeSenderAddress(accountId: accountID, email: alias)
+                    case "signing off":
+                        try? service.setSignOutgoing(accountID: accountID, signing: nil)
+                    default:
+                        break
+                    }
+                    if appKnows, let accounts = try? service.accounts() {
+                        // As `refreshSendersOfOpenDrafts` does.
+                        window.accounts = accounts
+                        window.refreshSigning()
+                    }
+                    return true
+                }
+                let sent: Int64? = await window.send()
+                XCTAssertTrue(changed, name)
+                if change != "nothing" {
+                    XCTAssertNil(sent, name)
+                    XCTAssertEqual(try queuedSenders(in: folder), [], name)
+                    XCTAssertEqual(window.phase, .editing, name)
+                    XCTAssertNil(window.sendError, name)
+                    // The app reads the accounts again when the core refused; here also when it knew.
+                    let shown: String = change == "default" ? alias : main
+                    for _ in 0..<200 where window.currentFrom?.email != shown || (change == "signing off" && window.signing != nil) {
+                        try await Task.sleep(for: .milliseconds(10))
+                    }
+                    XCTAssertEqual(window.currentFrom?.email, shown, name)
+                    await window.signingTask?.value
+                    let again: Int64? = await window.send()
+                    XCTAssertNotNil(again, name)
+                }
+                let expected: String
+                switch change {
+                case "default":
+                    expected = "\(alias)|none"
+                case "signing off":
+                    expected = "\(main)|none"
+                default:
+                    expected = "\(main)|pgp"
+                }
+                XCTAssertEqual(try queuedSenders(in: folder), [expected], name)
+            }
+        }
+    }
+
     /// A forward queued unsigned by an account that puts its text
     /// footer at the end and does not add it to forwards by itself;
     /// then PGP signing is turned on and the forward cancelled. Ticking

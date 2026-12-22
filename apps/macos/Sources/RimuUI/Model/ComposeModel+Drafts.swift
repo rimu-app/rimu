@@ -349,7 +349,7 @@ extension ComposeModel {
     ///   `nil` when nothing was queued: the editor is edited again.
     public func endHold(queued outboxID: Int64?) {
         guard let outboxID else {
-            phase = .editing
+            editAgain()
             return
         }
         savedDraftID = nil

@@ -1424,6 +1424,7 @@ impl Rimu {
                 .collect(),
             quoted: d.quoted.map(Into::into),
             adds_signature: d.adds_signature,
+            expected_sender: None,
         })
     }
 
@@ -1456,11 +1457,14 @@ impl Rimu {
     /// the message waits in the outbox before it may be sent (the undo-send
     /// delay; 0 sends at the next delivery). The message is queued and the
     /// saved draft deleted in one step: on an error neither happened. If the
-    /// send is undone with [`Rimu::cancel_send`], save the draft again.
+    /// send is undone with [`Rimu::cancel_send`], save the draft again. A
+    /// draft that names the sender its editor showed
+    /// ([`DraftInfo::expected_sender`]) is queued from that one or not at all.
     pub fn send(&self, draft: DraftInfo, saved_draft_id: Option<i64>, undo_seconds: u32) -> Result<i64> {
+        let expected = draft.expected_sender.clone().map(Into::into);
         let draft = self.core_draft(draft, saved_draft_id)?;
         let undo = Duration::from_secs(u64::from(undo_seconds));
-        Ok(self.core.send_replacing(&draft, undo, saved_draft_id.map(DraftId))?.0)
+        Ok(self.core.send_as_shown(&draft, undo, saved_draft_id.map(DraftId), expected.as_ref())?.0)
     }
 
     /// Take a message back out of the outbox. Returns false if it was already sent.
@@ -1905,6 +1909,7 @@ fn draft_info(draft: rimu_core::Draft) -> DraftInfo {
             .collect(),
         quoted: draft.quoted.map(Into::into),
         adds_signature: draft.adds_signature,
+        expected_sender: None,
     }
 }
 
@@ -2377,6 +2382,7 @@ mod tests {
             }],
             quoted: None,
             adds_signature: None,
+            expected_sender: None,
         };
         let saved = rimu.save_draft(None, draft.clone()).unwrap();
         assert_eq!(rimu.save_draft(Some(saved), draft.clone()).unwrap(), saved);
@@ -2424,6 +2430,7 @@ mod tests {
             attachments: vec![file("a.png", true), file("b.png", false)],
             quoted: None,
             adds_signature: None,
+            expected_sender: None,
         };
         let saved = rimu.save_draft(None, draft.clone()).unwrap();
         let flags = |draft: &DraftInfo| draft.attachments.iter().map(|f| f.reduce_file_size).collect::<Vec<_>>();

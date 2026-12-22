@@ -56,8 +56,8 @@ extension AppModel {
     ///
     /// - Parameters:
     ///   - entry: The entry.
-    ///   - place: The conversation shown when it was chosen; `nil` for the one shown now.
-    public func runPaletteEntry(_ entry: PaletteEntry, in place: QuickReplyPlace? = nil) async {
+    ///   - origin: What a reply answered when it was chosen; `nil` for what is shown now.
+    public func runPaletteEntry(_ entry: PaletteEntry, from origin: ReplyOrigin? = nil) async {
         if let reason = entry.disabledReason {
             notice = "\(entry.title): \(reason)"
             return
@@ -65,7 +65,7 @@ extension AppModel {
         palette.close()
         switch entry.action {
         case .command(let command):
-            await perform(command, in: place)
+            await perform(command, from: origin)
         case .goTo(let selection):
             await select(selection)
         case .listTemplates:

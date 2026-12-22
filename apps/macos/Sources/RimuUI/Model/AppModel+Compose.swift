@@ -26,16 +26,17 @@ extension AppModel {
         openCompose(ComposeDraft.new(from: account), focus: .to)
     }
 
-    /// Run a command from a click or a key. The conversation shown is taken
-    /// now, so Reply, Reply all and Forward answer that one even when
-    /// another tab comes forward before the command's task runs.
+    /// Run a command from a click or a key. What Reply, Reply all and
+    /// Forward answer is taken now (`ReplyOrigin`), so they answer that
+    /// even when another tab comes forward, or another message is focused
+    /// or selected, before the command's task runs.
     ///
     /// - Parameters:
     ///   - command: The command.
     ///   - reader: The reader clicked in; `nil` for the active one.
     public func start(_ command: MailCommand, in reader: ReaderModel? = nil) {
-        let place: QuickReplyPlace? = quickReplyPlace(in: reader)
-        Task { await perform(command, in: place) }
+        let origin: ReplyOrigin = replyOrigin(in: reader)
+        Task { await perform(command, from: origin) }
     }
 
     /// Reply to the open message (in the shown tab) in the quick-reply box
@@ -44,16 +45,17 @@ extension AppModel {
     ///
     /// - Parameters:
     ///   - all: Whether to reply to everyone.
-    ///   - place: Where it was asked for; `nil` for what is shown now.
-    public func reply(all: Bool, in place: QuickReplyPlace? = nil) async {
-        if place != nil || activeReader.state.row != nil {
+    ///   - origin: What it answers, taken when the command was given;
+    ///     `nil` for what is shown now.
+    public func reply(all: Bool, from origin: ReplyOrigin? = nil) async {
+        switch origin ?? replyOrigin() {
+        case .conversation(let place):
             await openQuickReply(all ? .replyAll : nil, in: place)
+        case .message(let id):
+            await reply(to: id, all: all)
+        case .nothing:
             return
         }
-        guard let id = actionRow?.id else {
-            return
-        }
-        await reply(to: id, all: all)
     }
 
     /// Open a compose window replying to one message of the conversation.
@@ -261,6 +263,12 @@ extension AppModel {
         model.onDraftGone = { [weak self] id in
             self?.draftGone(id)
         }
+        model.onSenderChanged = { [weak self] in
+            Task {
+                await self?.sidebar.load()
+                self?.refreshSendersOfOpenDrafts()
+            }
+        }
         model.onLeft = { [weak self] model in
             if let id = model.savedDraftID {
                 self?.retireDiscardRetry(ofDraft: id)
@@ -401,16 +409,17 @@ extension AppModel {
     /// core's forward draft (no recipients, "Fwd:" subject, the forwarded text
     /// and the original's attachments) in a compose window; see `forward(_:)`.
     ///
-    /// - Parameter place: Where it was asked for; `nil` for what is shown now.
-    public func forward(in place: QuickReplyPlace? = nil) async {
-        if place != nil || activeReader.state.row != nil {
+    /// - Parameter origin: What it forwards, taken when the command was
+    ///   given; `nil` for what is shown now.
+    public func forward(from origin: ReplyOrigin? = nil) async {
+        switch origin ?? replyOrigin() {
+        case .conversation(let place):
             await openQuickReply(.forward, in: place)
+        case .message(let id):
+            await forward(id)
+        case .nothing:
             return
         }
-        guard let id = actionRow?.id else {
-            return
-        }
-        await forward(id)
     }
 
     /// Open the forward draft of a message; a failure shows the error toast

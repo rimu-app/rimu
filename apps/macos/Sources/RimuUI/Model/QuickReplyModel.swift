@@ -25,7 +25,7 @@ public final class QuickReplyModel {
     public private(set) var original: String
     /// Whether the box is open (Focused) rather than the idle row.
     public private(set) var isOpen: Bool
-    /// How often the box was closed: an action of an earlier opening does nothing (`QuickReplyPress`).
+    /// How often the box was closed or left its reader: an action of an earlier opening does nothing (`QuickReplyPress`).
     @ObservationIgnored private(set) var closings: Int = 0
     /// Whether the draft ends with the generated tail (false for a restored
     /// draft whose quote was edited in the full editor: the box then edits it all).
@@ -353,6 +353,13 @@ public final class QuickReplyModel {
         isOpen = false
         closings += 1
         // What closes is what the box shows: a change still being read is dropped.
+        cancelRetarget()
+    }
+
+    /// The box left its reader (for a compose window, or with its
+    /// conversation): nothing asked of it there is carried out any more.
+    func leftReader() {
+        closings += 1
         cancelRetarget()
     }
 

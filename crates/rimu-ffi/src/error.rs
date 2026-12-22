@@ -38,6 +38,14 @@ pub enum RimuError {
         /// Human-readable detail.
         message: String,
     },
+    /// A message would go out from another address than the editor showed
+    /// at Send, or without the signature it showed. Nothing was queued
+    /// and the saved draft is as it was.
+    #[error("{message}")]
+    SenderChanged {
+        /// "the sender changed since Send was pressed".
+        message: String,
+    },
     /// The folder is a special folder of the mail service (Inbox, Sent,
     /// Drafts, Trash, Spam, Archive, All Mail, Gmail's own labels), or has
     /// one below it, and is not renamed or deleted; on Gmail nothing is
@@ -149,6 +157,7 @@ impl From<CoreError> for RimuError {
             | CoreError::NotInInbox
             | CoreError::InviteNotAnswerable
             | CoreError::SigningUnavailable(_) => RimuError::Invalid { message },
+            CoreError::SenderChanged => RimuError::SenderChanged { message },
             CoreError::Folder(refusal) => refusal.into(),
             // A refused link will be refused again; a failed request or a
             // status other than 2xx may work later, like a failed download.

@@ -86,7 +86,9 @@ struct RowMenuView: View {
     private func row(_ item: RowMenuItem, enabled: Bool, index: Int) -> some View {
         let key: String? = item.key(in: model.keymap.preset)
         return Button {
-            Task { await model.chooseRowMenu(item) }
+            // Taken at the click: another tab may come forward before the task runs.
+            let origin: ReplyOrigin = model.rowMenuReplyOrigin()
+            Task { await model.chooseRowMenu(item, from: origin) }
         } label: {
             HStack(spacing: 6) {
                 Text(item.title)
@@ -129,7 +131,8 @@ struct RowMenuView: View {
         case .down:
             model.moveRowMenuHighlight(by: 1)
         case .run:
-            Task { await model.runHighlightedRowMenuItem() }
+            let origin: ReplyOrigin = model.rowMenuReplyOrigin()
+            Task { await model.runHighlightedRowMenuItem(from: origin) }
         case .close:
             model.closeRowMenu()
         }

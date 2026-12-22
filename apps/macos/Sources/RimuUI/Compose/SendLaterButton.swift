@@ -28,7 +28,7 @@ struct SendLaterButton: View {
                     purpose: .sendLater, anchor: frame, now: openedAt, opensAt: LaterSnapshotSample.composeOpens ?? .menu,
                     onChoose: { date in
                         self.openedAt = nil
-                        Task { await model.send(at: date) }
+                        model.startSend(at: date)
                     },
                     onClose: { self.openedAt = nil }
                 )

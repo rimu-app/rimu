@@ -617,9 +617,11 @@ public final class AppModel {
     ///
     /// - Parameters:
     ///   - command: The command.
-    ///   - place: The conversation Reply, Reply all and Forward answer;
-    ///     `nil` for the one shown when the command runs (see `start`).
-    public func perform(_ command: MailCommand, in place: QuickReplyPlace? = nil) async {
+    ///   - origin: What Reply, Reply all and Forward answer; `nil` for
+    ///     what is shown when the command begins to run (see `start`).
+    public func perform(_ command: MailCommand, from origin: ReplyOrigin? = nil) async {
+        // Taken before anything below waits.
+        let origin: ReplyOrigin = origin ?? replyOrigin()
         if sources.focused != nil, Self.actsOnSourceWindow(command) {
             // A source window has the keyboard: the three commands are about its message.
             await performInSourceWindow(command)
@@ -711,11 +713,11 @@ public final class AppModel {
         case .compose:
             composeNew()
         case .reply:
-            await reply(all: false, in: place)
+            await reply(all: false, from: origin)
         case .replyAll:
-            await reply(all: true, in: place)
+            await reply(all: true, from: origin)
         case .forward:
-            await forward(in: place)
+            await forward(from: origin)
         case .openCommandPalette:
             openPalette()
         case .addAccount:
