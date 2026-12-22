@@ -666,6 +666,15 @@ public protocol MailService: AnyObject, Sendable, RulesService, SavedSearchServi
     /// - Throws: `RimuError` when the draft does not exist.
     func setDraftForwardOf(draftId: Int64, messageId: UInt64?) throws
 
+    /// Whether a saved draft is still the message that was taken back
+    /// out of the Outbox (Cancel), not changed since. Such a draft is
+    /// the user's message even with nothing typed in it.
+    ///
+    /// - Parameter draftId: The saved draft.
+    /// - Returns: `false` for any other draft and for one that is gone.
+    /// - Throws: `RimuError` when the store cannot be read.
+    func draftIsCancelledMessage(draftId: Int64) throws -> Bool
+
     /// Delete a saved draft.
     ///
     /// - Parameter draftId: The draft.

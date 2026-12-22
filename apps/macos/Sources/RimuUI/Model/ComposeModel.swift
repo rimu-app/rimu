@@ -224,6 +224,29 @@ public final class ComposeModel: Identifiable {
     /// Whether deleting the saved draft was tried and failed, so the
     /// deletion is still owed.
     public internal(set) var deletionFailed: Bool = false
+    /// Whether the saved draft holds an erasure: the user emptied the
+    /// reply or forward and that was saved (an autosave). It tells a
+    /// reply the user emptied from one that was queued with nothing
+    /// typed and came back out of the Outbox, which look the same.
+    public internal(set) var savedErasure: Bool = false
+    /// Whether the saved draft is a message that was taken back out of
+    /// the Outbox (Cancel). Such a draft is the user's message even when
+    /// nothing was typed in it, so it is not deleted as an untouched reply.
+    public internal(set) var isCancelledMessage: Bool = false
+    /// What the editor held when Trash failed to delete its saved
+    /// draft: while it still holds exactly that, the discard is owed.
+    var failedDiscardOf: ComposeDraft?
+    /// Asks for the saved draft with this id for a send or a discard
+    /// by this editor: the token to give it back with, or `nil` when
+    /// another operation owns the draft (`ComposeCenter.take`). An
+    /// editor without this callback owns whatever it asks for.
+    @ObservationIgnored var takeDraft: (@MainActor (Int64) -> UUID?)?
+    /// Gives back the saved draft taken with `takeDraft`.
+    @ObservationIgnored var giveDraftBack: (@MainActor (Int64, UUID) -> Void)?
+    /// The saved draft this editor's send or discard owns, with its token.
+    @ObservationIgnored var ownedDraft: (id: Int64, token: UUID?)?
+    /// Whether a discard is under way: nothing is sent meanwhile.
+    @ObservationIgnored var isDiscarding: Bool = false
     /// Called after a save failed (`saveError` holds why).
     @ObservationIgnored var onSaveFailed: (@MainActor (ComposeModel) -> Void)?
     /// Called after the draft was discarded, so the app can offer undo.
@@ -790,7 +813,8 @@ public final class ComposeModel: Identifiable {
     @discardableResult
     public func send(at scheduled: Date? = nil) async -> Int64? {
         // A Send already being checked for a missing attachment counts as this one.
-        guard phase == .editing, !attachmentWarning.isChecking else {
+        // A draft that is being discarded, or was (until its undo brings it back), is not sent.
+        guard phase == .editing, !attachmentWarning.isChecking, !isDiscarding, !isDiscarded else {
             return nil
         }
         sendAttempted = true
@@ -799,11 +823,25 @@ public final class ComposeModel: Identifiable {
             return nil
         }
         sendError = nil
-        guard case .send(let sendAt) = await attachmentDecision(scheduled: scheduled), phase == .editing else {
+        guard case .send(let sendAt) = await attachmentDecision(scheduled: scheduled), phase == .editing, !isDiscarding,
+            !isDiscarded
+        else {
             return nil
         }
+        // From here to the end of the send this editor owns the saved
+        // draft: nothing else opens, queues or deletes it, and a draft
+        // another operation owns (Undo of Cancel) is not sent from here.
+        guard ownDraft() else {
+            return nil
+        }
+        defer { disownDraft() }
         phase = .sending
+        // A Trash that failed before is not tried again once this is sent.
+        failedDiscardOf = nil
         autosaveTask?.cancel()
+        // A first save still running gives the draft its id: it is
+        // taken where that id is set (`performSave`), before anyone
+        // else can learn of the draft.
         await saveChain?.value
         var record: DraftInfo = draft.info()
         // Images set to "Reduce file size" go out as their smaller copies.

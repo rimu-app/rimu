@@ -1435,6 +1435,15 @@ impl Rimu {
         Ok(self.core.set_draft_forward_of(DraftId(draft_id), message_id)?)
     }
 
+    /// Whether a saved draft is still the message that was taken back
+    /// out of the Outbox (Cancel): not changed since.
+    ///
+    /// Input: the draft id. Returns `false` for any other draft and for
+    /// one that does not exist.
+    pub fn draft_is_cancelled_message(&self, draft_id: i64) -> Result<bool> {
+        Ok(self.core.store().draft_cancelled_sign(DraftId(draft_id))?.is_some())
+    }
+
     /// Delete a saved draft. Returns true if it existed.
     pub fn delete_draft(&self, draft_id: i64) -> Result<bool> {
         Ok(self.core.store().delete_draft(DraftId(draft_id))?)

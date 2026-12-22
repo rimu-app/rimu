@@ -101,13 +101,23 @@ extension ComposeModel {
         let writing: ComposeDraft = draft
         let info: DraftInfo = writing.info()
         let id: Int64? = savedDraftID
+        // An emptied reply written over a saved draft that held more.
+        let erasing: Bool = isEmptiedAnswer && savedContent != writing
+        let emptied: Bool = isEmptiedAnswer
         do {
             let saved: Int64 = try await Background.run { try service.saveDraft(draftId: id, draft: info) }
             savedDraftID = saved
+            if phase == .sending || isDiscarding {
+                // The send or discard this save ran into owns the draft
+                // from the moment the draft has an id.
+                _ = ownDraft()
+            }
             savedContent = writing
             lastSavedAt = Date()
             saveError = nil
             deletionFailed = false
+            failedDiscardOf = nil
+            savedErasure = erasing || (savedErasure && emptied)
             onDraftTouched?(saved)
             await storeForwardLink(draftID: saved)
             onDraftsChanged?()
@@ -149,12 +159,29 @@ extension ComposeModel {
     /// it is, with the draft's id and `saveError` saying why, and no
     /// undo is offered.
     public func discard() async {
+        // One at a time, and not while the draft is being sent or is
+        // owned by another operation (Undo of Cancel).
+        guard phase == .editing, !isDiscarding, !isDiscarded, ownDraft() else {
+            return
+        }
+        isDiscarding = true
+        defer {
+            isDiscarding = false
+            disownDraft()
+        }
         autosaveTask?.cancel()
         await saveChain?.value
+        guard phase == .editing, ownDraft() else {
+            return
+        }
         let wasSaved: Bool = savedDraftID != nil
+        // Set before the attempt: whoever hears of the failure sees that
+        // it was a discard that failed. A deletion that works clears it.
+        failedDiscardOf = draft
         guard await deleteSavedDraft() else {
             return
         }
+        failedDiscardOf = nil
         isDiscarded = true
         wasSavedWhenDiscarded = wasSaved
         onDiscarded?(self)
@@ -186,6 +213,8 @@ extension ComposeModel {
         lastSavedAt = nil
         saveError = nil
         deletionFailed = false
+        failedDiscardOf = nil
+        savedErasure = false
         onDraftTouched?(id)
         onDraftsChanged?()
         return true
@@ -199,7 +228,7 @@ extension ComposeModel {
         let previous: Task<Void, Never>? = saveChain
         let chain: Task<Void, Never> = Task { @MainActor [weak self] in
             await previous?.value
-            guard let self, self.isEmptiedAnswer else {
+            guard let self, self.isErasedAnswer else {
                 return
             }
             // A failure keeps the id, so the deletion can be tried again
@@ -219,6 +248,53 @@ extension ComposeModel {
         if save {
             await saveNow(force: true)
         }
+    }
+
+    /// Whether the user emptied this saved reply or forward, so that its
+    /// saved draft is to be deleted: an emptied answer (`isEmptiedAnswer`)
+    /// whose erasure is in the editor only, or is saved already
+    /// (`savedErasure`), or whose deletion failed before. A message
+    /// taken back out of the Outbox (`isCancelledMessage`) that is none
+    /// of these was queued with nothing typed and stays a draft. Any
+    /// other emptied answer is deleted, as it holds nothing of the user's.
+    public var isErasedAnswer: Bool {
+        isEmptiedAnswer && (!isCancelledMessage || hasUnsavedEdit || savedErasure || deletionFailed)
+    }
+
+    /// Whether Trash failed on exactly what the editor still holds, so
+    /// that trying again means discarding, not saving.
+    public var owesDiscard: Bool {
+        failedDiscardOf == draft && savedDraftID != nil && !isDiscarded && phase == .editing
+    }
+
+    /// Take the saved draft, if there is one, for this editor's send or
+    /// discard. Safe to call again once the draft has an id.
+    ///
+    /// - Returns: `false` when another operation owns the draft.
+    func ownDraft() -> Bool {
+        guard let id = savedDraftID else {
+            return true
+        }
+        if let owned = ownedDraft, owned.id == id {
+            return true
+        }
+        guard let takeDraft else {
+            ownedDraft = (id, nil)
+            return true
+        }
+        guard let token = takeDraft(id) else {
+            return false
+        }
+        ownedDraft = (id, token)
+        return true
+    }
+
+    /// Give back the saved draft taken with `ownDraft()`, if any.
+    func disownDraft() {
+        if let owned = ownedDraft, let token = owned.token {
+            giveDraftBack?(owned.id, token)
+        }
+        ownedDraft = nil
     }
 
     /// Whether the editor holds something its saved draft does not.
@@ -243,9 +319,8 @@ extension ComposeModel {
             guard phase == .editing, !isDiscarded else {
                 return false
             }
-            if isEmptiedAnswer, hasUnsavedEdit || deletionFailed {
-                // The user erased what the saved draft holds (or its
-                // deletion is still owed): the saved draft is to be
+            if isErasedAnswer {
+                // The user erased the reply: the saved draft is to be
                 // deleted, not queued. A message that was queued with
                 // nothing typed and is unchanged here is not that.
                 await dropEmptiedAnswer()
@@ -288,10 +363,11 @@ extension ComposeModel {
         await writeOrDrop()
     }
 
-    /// Write what the editor holds, as a close does: an emptied reply or
-    /// forward loses its saved draft, anything else worth keeping is saved.
+    /// Write what the editor holds, as a close does: a reply or forward
+    /// the user emptied (`isErasedAnswer`) loses its saved draft,
+    /// anything else worth keeping is saved.
     public func writeOrDrop() async {
-        if isEmptiedAnswer {
+        if isErasedAnswer {
             await dropEmptiedAnswer()
         } else if shouldSave {
             await saveNow()

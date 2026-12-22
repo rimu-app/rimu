@@ -12,6 +12,9 @@ public enum ErrorToast: Equatable, Sendable {
     case forwardNotStarted
     /// A quick reply's draft could not be saved.
     case draftNotSaved
+    /// A quick reply's draft could not be discarded (Trash): the saved
+    /// draft could not be deleted.
+    case draftNotDiscarded
     /// A mail rule could not be saved (the rule editor in Settings › Rules).
     case mailRuleNotSaved
     /// The server refused to create, rename or delete a folder: the message
@@ -27,6 +30,8 @@ public enum ErrorToast: Equatable, Sendable {
             return "Couldn't start forwarding"
         case .draftNotSaved:
             return "Couldn't save the draft"
+        case .draftNotDiscarded:
+            return "Couldn't discard the draft"
         case .folderFailed(let message):
             return message
         }
@@ -35,7 +40,7 @@ public enum ErrorToast: Equatable, Sendable {
     /// The action's label, or `nil` for a toast without one.
     public var action: String? {
         switch self {
-        case .ruleNotSaved, .forwardNotStarted, .draftNotSaved, .mailRuleNotSaved:
+        case .ruleNotSaved, .forwardNotStarted, .draftNotSaved, .draftNotDiscarded, .mailRuleNotSaved:
             return "Retry"
         case .folderFailed:
             return nil
@@ -48,7 +53,7 @@ public enum ErrorToast: Equatable, Sendable {
         switch self {
         case .mailRuleNotSaved:
             return true
-        case .ruleNotSaved, .forwardNotStarted, .draftNotSaved, .folderFailed:
+        case .ruleNotSaved, .forwardNotStarted, .draftNotSaved, .draftNotDiscarded, .folderFailed:
             return false
         }
     }

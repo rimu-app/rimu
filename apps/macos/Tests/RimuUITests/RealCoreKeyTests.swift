@@ -794,8 +794,10 @@ final class RealCoreKeyTests: XCTestCase {
         guard case .outgoingCancelled(let draftID, _) = model.undo.offer?.kind else {
             return XCTFail("no undo offer")
         }
+        XCTAssertTrue(try service.draftIsCancelledMessage(draftId: draftID), "the store says what the draft is")
         await model.openSavedDraft(draftID)
         let window: ComposeModel = try XCTUnwrap(model.compose.models.values.first { $0.savedDraftID == draftID })
+        XCTAssertTrue(window.isCancelledMessage)
         window.setAddsSignature(false)
         window.setMarkdown("Updated message")
 

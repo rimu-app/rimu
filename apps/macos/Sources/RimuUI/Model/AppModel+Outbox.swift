@@ -210,12 +210,18 @@ extension AppModel {
     ///   - draftID: The saved draft.
     ///   - accountID: Its account when it was cancelled.
     func sendCancelledAgain(draftID: Int64, accountID: Int64) async {
-        guard !compose.isQueueing(draftID) else {
+        // From here to the end this Undo owns the draft: no new editor
+        // opens on it and no editor sends or discards it.
+        guard let token = compose.take(draftID) else {
+            // A send or a discard owns it. If that fails the draft is
+            // still there, so the offer stays.
+            undo.present(
+                UndoOffer(
+                    kind: .outgoingCancelled(draftID: draftID, accountID: accountID), label: "Moved to Drafts",
+                    accountID: accountID))
             return
         }
-        // From here to the end no new editor opens on the draft.
-        compose.setQueueing(draftID, true)
-        defer { compose.setQueueing(draftID, false) }
+        defer { compose.giveBack(draftID, token) }
         let editors: [ComposeModel] = compose.editors(ofDraft: draftID)
         guard editors.filter(\.hasUnsavedEdit).count <= 1 else {
             // Two editors with text of their own: saving one would write over the other.

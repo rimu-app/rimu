@@ -188,6 +188,14 @@ extension AppModel {
         guard let quick = activeReader.quickReply else {
             return
         }
+        await discard(quick)
+    }
+
+    /// Discard a quick reply's draft and close its box; the box stays
+    /// when the saved draft could not be deleted.
+    ///
+    /// - Parameter quick: The quick reply.
+    func discard(_ quick: QuickReplyModel) async {
         await quick.compose.discard()
         guard quick.compose.isDiscarded else {
             // The saved draft could not be deleted: the box stays, with the error.
@@ -411,6 +419,12 @@ extension AppModel {
             return nil
         }
         let model: ComposeModel = makeComposeModel(saved, focus: .body, savedDraftID: draftID)
+        // A message out of the Outbox stays a draft with nothing typed in it.
+        model.isCancelledMessage = (try? await Background.run { try service.draftIsCancelledMessage(draftId: draftID) }) ?? false
+        guard !compose.isQueueing(draftID), compose.timesChanged(draftID) == changesBefore, editor(ofDraft: draftID) == nil
+        else {
+            return nil
+        }
         model.storedForwardLink = ForwardLink(draftID: draftID, messageID: entry.forwardOf)
         if let fresh, user != nil {
             // Untouched means "as a new box would start", not "as it was saved":

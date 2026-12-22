@@ -23,7 +23,7 @@ extension AppModel {
     ///
     /// - Parameter model: The discarded draft (kept registered for the undo).
     func offerDiscardUndo(_ model: ComposeModel) {
-        if errorToast == .draftNotSaved {
+        if errorToast == .draftNotSaved || errorToast == .draftNotDiscarded {
             clearErrorToast()
         }
         compose.track(model)
@@ -34,6 +34,8 @@ extension AppModel {
     /// A quick reply's save failed: show "Couldn't save the draft" with
     /// Retry at the bottom of the main window; the box keeps its text. A
     /// compose window shows the failure in its own bottom bar instead.
+    /// When it was Trash that failed, the toast says "Couldn't discard
+    /// the draft" and Retry discards.
     ///
     /// A box no reader shows any more (the reader moved on while it was
     /// closing) stays with the compose center when its saved draft could
@@ -45,6 +47,24 @@ extension AppModel {
         guard quickReply(composeID: model.id) != nil else {
             if compose.model(for: model.id) == nil, model.savedDraftID != nil {
                 compose.keepUnsaved(model)
+            }
+            return
+        }
+        if model.owesDiscard {
+            // Trash failed: Retry is Trash again while the box holds what
+            // it held then, and a save of whatever was typed since.
+            showErrorToast(.draftNotDiscarded) { [weak self] in
+                guard model.owesDiscard else {
+                    // Changed since, or being sent: not discarded.
+                    await model.writeOrDrop()
+                    return
+                }
+                if let quick = self?.quickReply(composeID: model.id) {
+                    await self?.discard(quick)
+                } else {
+                    // The box gave its editor to a compose window (⌘O).
+                    await model.discard()
+                }
             }
             return
         }

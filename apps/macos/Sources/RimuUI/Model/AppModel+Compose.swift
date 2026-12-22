@@ -125,15 +125,18 @@ extension AppModel {
         let service: MailService = self.service
         do {
             var read: DraftInfo?
+            var cancelled: Bool = false
             // What was read is of use only if nothing wrote, deleted or
             // queued the draft meanwhile: else it is read again, and a
             // draft that is gone by then ends this with the error below.
             for _ in 0..<4 where read == nil {
                 let changesBefore: Int = compose.timesChanged(id)
-                let loaded: DraftInfo = try await Background.run { try service.loadDraft(draftId: id) }
+                let loaded: (DraftInfo, Bool) = try await Background.run {
+                    (try service.loadDraft(draftId: id), try service.draftIsCancelledMessage(draftId: id))
+                }
                 await compose.closingFinished(ofDraft: id)
                 if compose.timesChanged(id) == changesBefore {
-                    read = loaded
+                    (read, cancelled) = loaded
                 }
             }
             // While it was read: Undo began to queue it, or it was opened elsewhere.
@@ -144,7 +147,9 @@ extension AppModel {
                 showInWindow(editor)
                 return
             }
-            openCompose(ComposeDraft(info: info), focus: .body, savedDraftID: id)
+            let model: ComposeModel = makeComposeModel(ComposeDraft(info: info), focus: .body, savedDraftID: id)
+            model.isCancelledMessage = cancelled
+            compose.open(model)
         } catch {
             notice = "Could not open the draft: \(ErrorText.describe(error))"
             await refreshDrafts()
@@ -216,6 +221,19 @@ extension AppModel {
             autosaveDelay: autosaveDelay,
             savedDraftID: savedDraftID
         )
+        model.takeDraft = { [weak self] id in
+            guard let self, let token = self.compose.take(id) else {
+                return nil
+            }
+            // A send or a new Trash of this draft retires the Retry of an earlier failed Trash.
+            if self.errorToast == .draftNotDiscarded {
+                self.clearErrorToast()
+            }
+            return token
+        }
+        model.giveDraftBack = { [weak self] id, token in
+            self?.compose.giveBack(id, token)
+        }
         model.onDraftTouched = { [weak self] id in
             self?.compose.noteChanged(id)
         }

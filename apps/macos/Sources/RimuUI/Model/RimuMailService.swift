@@ -603,6 +603,14 @@ public final class RimuMailService: MailService {
         try core.setDraftForwardOf(draftId: draftId, messageId: messageId)
     }
 
+    /// Forwards to `Rimu.draftIsCancelledMessage`.
+    ///
+    /// - Parameter draftId: The saved draft.
+    /// - Returns: Whether it is still a message taken back out of the Outbox.
+    public func draftIsCancelledMessage(draftId: Int64) throws -> Bool {
+        try core.draftIsCancelledMessage(draftId: draftId)
+    }
+
     /// Forwards to `Rimu.deleteDraft`.
     ///
     /// - Returns: Whether it existed.

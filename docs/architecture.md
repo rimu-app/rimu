@@ -2497,8 +2497,8 @@ RFC 3156) or S/MIME (RFC 8551). Encrypting what is sent is a later slice.
   the core reads the content, the signing decision and the kept
   signature as one version (`Store::draft_version`) and queues the
   message, deleting the draft, only while the draft is still at that
-  revision and still has that forward link, which is stored without
-  moving the revision (`enqueue_outgoing_replacing_version`); a draft
+  revision and still has that forward link, a change of which also
+  moves the revision (`enqueue_outgoing_replacing_version`); a draft
   saved or linked meanwhile is read again. The app first holds every
   editor of that draft (`ComposeCenter.editors(ofDraft:)`: compose
   windows, quick replies and editors still saving after they closed,
@@ -2519,7 +2519,22 @@ RFC 3156) or S/MIME (RFC 8551). Encrypting what is sent is a later slice.
   and one that is gone opens nothing (`ComposeCenter.timesChanged`,
   moved by `ComposeModel.onDraftTouched`). Trash discards, and offers
   its undo, only once the saved draft is deleted; a deletion that
-  fails leaves the editor as it was. An effective change of the
+  fails leaves the editor as it was, and a quick reply then shows
+  "Couldn't discard the draft", whose Retry discards, also after the
+  box gave its editor to a window. One operation owns a saved draft
+  from its start to its end and only it gives the draft back
+  (`ComposeCenter.take`, `giveBack`): Undo of Cancel, a send from the
+  draft's editor (the waits for a pending save and for attachments
+  included; a draft that gets its id from a save during the send is
+  taken where the id is set) or a discard. Nothing opens an owned
+  draft, a send or discard of a draft another operation owns does
+  nothing, and Undo pressed meanwhile keeps its offer. A saved reply
+  or forward is deleted as emptied, on close and on Undo, only when
+  the user erased it (`isErasedAnswer`; `savedErasure` keeps that
+  across autosaves) or it is not a message out of the Outbox
+  (`isCancelledMessage`, which the core answers from the draft's
+  stored `cancelled_sign`, `draft_is_cancelled_message`): a message
+  queued with nothing typed and cancelled stays a draft. An effective change of the
   forward link moves the draft's revision. A read waits for a quick reply
   that is still closing on the draft (`ComposeModel.beginClose`,
   `closingFinished(ofDraft:)`); closing a conversation tab or a

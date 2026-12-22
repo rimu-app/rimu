@@ -172,8 +172,8 @@ impl Store {
     /// Inputs: as [`Store::enqueue_outgoing_replacing`], with the saved
     /// draft and the revision and forward link the message was built
     /// from (what [`Store::draft_version`] gave; the link decides the
-    /// message's conversation and is stored without moving the revision
-    /// on). Both are compared in the transaction that queues the message
+    /// message's conversation, and a link set to another value moves
+    /// the revision on). Both are compared in the transaction that queues the message
     /// and deletes the draft. Returns the outbox id; `None`, with
     /// nothing queued and the draft as it is, when the draft is at
     /// another revision or has another link by now, or is gone; or

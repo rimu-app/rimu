@@ -23,13 +23,17 @@ public final class ComposeCenter {
     /// closing task keeps them alive until the save is done).
     @ObservationIgnored private var made: [WeakEditor] = []
 
-    /// The saved drafts that Undo of Cancel is queuing right now: none of
-    /// them is opened in a new editor meanwhile.
-    @ObservationIgnored private var queueing: Set<Int64> = []
+    /// The saved drafts an operation owns right now: Undo of Cancel, a
+    /// send from the draft's editor (which may first wait for a save and
+    /// for attachments) or a discard. One operation owns a draft from
+    /// its start to its end, and only it gives the draft back; nothing
+    /// opens the draft in a new editor meanwhile. The value tells the
+    /// owner from anyone else.
+    @ObservationIgnored private var owners: [Int64: UUID] = [:]
 
-    /// How many times Undo of Cancel has queued each saved draft. A read
-    /// of a draft that began before the draft was queued is told from
-    /// one that began after by this count.
+    /// How many times each saved draft was written, deleted, sent or
+    /// queued by Undo of Cancel. A read of a draft that began before
+    /// such a change is told from one that began after by this count.
     @ObservationIgnored private var changedTimes: [Int64: Int] = [:]
     /// The editors kept after they closed because their last save
     /// failed: registered, with no window and no keyboard.
@@ -53,29 +57,44 @@ public final class ComposeCenter {
         made.append(WeakEditor(model: model))
     }
 
-    /// Mark a saved draft as being queued, or take the mark off.
+    /// Take a saved draft for one operation (Undo of Cancel, a send or
+    /// a discard).
+    ///
+    /// - Parameter draftID: The saved draft.
+    /// - Returns: The owner's token, to give the draft back with; `nil`
+    ///   when another operation owns the draft, and nothing changed.
+    public func take(_ draftID: Int64) -> UUID? {
+        guard owners[draftID] == nil else {
+            return nil
+        }
+        let token: UUID = UUID()
+        owners[draftID] = token
+        return token
+    }
+
+    /// Give a saved draft back at the end of the operation that took it.
+    /// A token that is not the owner's changes nothing.
     ///
     /// - Parameters:
     ///   - draftID: The saved draft.
-    ///   - active: Whether it is being queued.
-    public func setQueueing(_ draftID: Int64, _ active: Bool) {
-        if active {
-            queueing.insert(draftID)
-        } else {
-            queueing.remove(draftID)
+    ///   - token: What `take(_:)` returned.
+    public func giveBack(_ draftID: Int64, _ token: UUID) {
+        if owners[draftID] == token {
+            owners[draftID] = nil
         }
     }
 
-    /// Note that Undo of Cancel queued a saved draft, which is gone with that.
+    /// Note that a saved draft was written, deleted, sent or queued by
+    /// Undo of Cancel: what was read of it before is old.
     ///
     /// - Parameter draftID: The saved draft.
     public func noteChanged(_ draftID: Int64) {
         changedTimes[draftID, default: 0] += 1
     }
 
-    /// How many times Undo of Cancel has queued a saved draft so far.
+    /// How many times a saved draft was changed so far (`noteChanged`).
     /// Whoever reads a draft to open it takes this before the read and
-    /// drops what was read when it is another number afterwards.
+    /// reads again when it is another number afterwards.
     ///
     /// - Parameter draftID: The saved draft.
     /// - Returns: The count.
@@ -121,12 +140,12 @@ public final class ComposeCenter {
         remove(id)
     }
 
-    /// Whether a saved draft is being queued by Undo of Cancel.
+    /// Whether an operation owns a saved draft right now (`take(_:)`).
     ///
     /// - Parameter draftID: The saved draft.
-    /// - Returns: `true` from the start of that Undo to its end.
+    /// - Returns: `true` from the start of that operation to its end.
     public func isQueueing(_ draftID: Int64) -> Bool {
-        queueing.contains(draftID)
+        owners[draftID] != nil
     }
 
     /// The editors that hold a saved draft: a compose window, a quick

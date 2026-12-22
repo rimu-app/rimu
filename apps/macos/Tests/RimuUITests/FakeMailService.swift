@@ -182,8 +182,12 @@ final class FakeMailService: MailService, @unchecked Sendable {
     private var draftClock: Int64 = 1_700_000_000
     /// How long `saveDraft` blocks (to test the quit bound).
     var saveDelay: TimeInterval = 0
+    /// How long `send` blocks before it queues.
+    var sendDelay: TimeInterval = 0
     /// How long `loadDraft` blocks after it has read the draft.
     var loadDelay: TimeInterval = 0
+    /// The drafts that came out of the Outbox, as they came out.
+    private var cancelledDrafts: [Int64: DraftInfo] = [:]
     /// The error `deleteDraft` throws, if set.
     private var deleteError: Error?
     /// The error `checkLogin` throws, if set.
@@ -1411,6 +1415,7 @@ final class FakeMailService: MailService, @unchecked Sendable {
             outboxEntries.remove(at: index)
             nextDraftID += 1
             savedDrafts[nextDraftID] = (draft, draftClock)
+            cancelledDrafts[nextDraftID] = draft
             return nextDraftID
         }
     }
@@ -1686,7 +1691,11 @@ final class FakeMailService: MailService, @unchecked Sendable {
     ///
     /// - Returns: A new outbox id.
     func send(draft: DraftInfo, savedDraftId: Int64?, undoSeconds: UInt32) throws -> Int64 {
-        try recordThrowing("send") {
+        let delay: TimeInterval = locked { sendDelay }
+        if delay > 0 {
+            Thread.sleep(forTimeInterval: delay)
+        }
+        return try recordThrowing("send") {
             if let sendError {
                 throw sendError
             }
@@ -2593,6 +2602,22 @@ final class FakeMailService: MailService, @unchecked Sendable {
     /// - Returns: The forwarded message, or `nil`.
     func forwardLink(of id: Int64) -> UInt64? {
         locked { forwardLinks[id] }
+    }
+
+    /// See `MailService.draftIsCancelledMessage(draftId:)`: a draft out
+    /// of the Outbox that still holds what it came out with.
+    ///
+    /// - Returns: Whether it is such a draft.
+    func draftIsCancelledMessage(draftId: Int64) throws -> Bool {
+        locked { cancelledDrafts[draftId] != nil && cancelledDrafts[draftId] == savedDrafts[draftId]?.draft }
+    }
+
+    /// Make a draft that came out of the Outbox an ordinary one, as the
+    /// core does when it is saved with other content.
+    ///
+    /// - Parameter id: The draft id.
+    func forgetCancelled(_ id: Int64) {
+        locked { cancelledDrafts[id] = nil }
     }
 
     /// See `MailService.deleteDraft(draftId:)`.
