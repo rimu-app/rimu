@@ -42,6 +42,9 @@ public struct QuickReplyPlace {
     let threadID: Int64
     /// The message a reply without one of its own answers.
     var target: UInt64?
+    /// The message the conversation was known not to have then
+    /// (`ReaderModel.absentID`). One found missing later has left.
+    var absentID: UInt64?
     /// Whether that is the message focused with `n`/`p`, which a draft is moved to.
     var showsFocus: Bool = false
     /// The reply being written there, open or closed.

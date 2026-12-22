@@ -75,7 +75,7 @@ extension AppModel {
         let request: Int = reader.quickReplyRequests
         let showsFocus: Bool = place?.showsFocus ?? reader.showsFocus
         // What the conversation was known not to have when this was asked for.
-        let absentID: UInt64? = reader.absentID
+        let absentID: UInt64? = if let place { place.absentID } else { reader.absentID }
         /// Whether a box holds the reply asked for, when that was a saved one.
         func isAskedFor(_ quick: QuickReplyModel) -> Bool {
             guard let wanted = place?.savedDraftID else {
@@ -182,7 +182,9 @@ extension AppModel {
         case .success(let made):
             info = made
         case .failure(let error):
-            reportQuickReplyFailure(error, mode: newMode, target: target, place: QuickReplyPlace(reader: reader, threadID: row.threadId))
+            reportQuickReplyFailure(
+                error, mode: newMode, target: target,
+                place: QuickReplyPlace(reader: reader, threadID: row.threadId, absentID: absentID))
             return
         }
         let draft: ComposeDraft = QuickReplyModel.committingRecipients(
@@ -202,7 +204,8 @@ extension AppModel {
         let clicked: ReaderModel = reader ?? activeReader
         return clicked.state.row.map { row in
             var place: QuickReplyPlace = QuickReplyPlace(
-                reader: clicked, threadID: row.threadId, target: clicked.replyTargetID, showsFocus: clicked.showsFocus)
+                reader: clicked, threadID: row.threadId, target: clicked.replyTargetID, absentID: clicked.absentID,
+                showsFocus: clicked.showsFocus)
             switch currentReply(in: clicked) {
             case .written(let quick):
                 place.reply = quick.press
@@ -703,7 +706,8 @@ extension AppModel {
             return .applied
         case .failure(let error):
             reportQuickReplyFailure(
-                error, mode: mode, target: target, place: QuickReplyPlace(reader: reader, threadID: quick.threadID))
+                error, mode: mode, target: target,
+                place: QuickReplyPlace(reader: reader, threadID: quick.threadID, absentID: absentID))
             return .failed
         }
     }

@@ -803,6 +803,54 @@ final class RefreshAndReplyTests: XCTestCase {
         }
     }
 
+    /// A command is given for message 2 while the conversation loads, and
+    /// message 2 is thrown away and the reader shows message 1 alone before
+    /// the command's task runs: message 2 is not answered. Given once the
+    /// reader is known not to have it, the command answers it.
+    func testACommandGivenWhileLoadingDoesNotAnswerAMessageThatLeftBeforeItRan() async throws {
+        let choices: [Bool] = [false, true]
+        for (mode, isWritten, givenAfter) in [QuickReplyMode.reply, .replyAll, .forward].flatMap({ mode in
+            choices.flatMap { isWritten in choices.map { (mode, isWritten, $0) } }
+        }) {
+            let name: String = "\(mode), written: \(isWritten), given after: \(givenAfter)"
+            let (service, model): (FakeMailService, AppModel) = await makeMailboxes()
+            service.putFirst(1, in: 10)
+            await model.selectMailbox(10)
+            await model.show(1, markRead: false)
+            let reader: ReaderModel = model.reader
+            if isWritten {
+                await model.openQuickReply(.reply, to: 1)
+                reader.quickReply?.setUserText("For Anna")
+            }
+            let written: QuickReplyModel? = reader.quickReply
+            let load: HeldCall = HeldCall()
+            service.threadMessagesHook = { load.wait() }
+            let opening: Task<Void, Never> = Task { @MainActor in await model.show(1, markRead: false, child: 2) }
+            try await QuickReplyFixtures.waitUntil { load.isWaiting }
+            service.threadMessagesHook = nil
+            let before: QuickReplyPlace? = model.quickReplyPlace()
+            service.putFirst(2, in: 20)
+            load.release()
+            await opening.value
+            XCTAssertEqual(reader.state.messages.map(\.id), [1], name)
+            let place: QuickReplyPlace = try XCTUnwrap(givenAfter ? model.quickReplyPlace() : before, name)
+            XCTAssertEqual(place.target, 2, name)
+            await model.openQuickReply(mode, in: place)
+
+            XCTAssertTrue(!isWritten || reader.quickReply === written, name)
+            let quick: QuickReplyModel? = reader.quickReply
+            XCTAssertEqual(quick?.targetID, givenAfter ? 2 : isWritten ? 1 : nil, name)
+            if givenAfter {
+                XCTAssertEqual(quick?.mode, mode, name)
+            } else if isWritten {
+                XCTAssertEqual(quick?.mode, .reply, name)
+                XCTAssertEqual(quick?.compose.draft.info().to, ["sender1@example.com"], name)
+                XCTAssertEqual(quick?.compose.draft.markdown.contains("> quoted 1"), true, name)
+            }
+            XCTAssertEqual(written?.compose.draft.markdown.contains("For Anna"), isWritten ? true : nil, name)
+        }
+    }
+
     /// Where a test opens a conversation.
     private enum Place: CaseIterable {
         /// The mailbox tab's reading pane.

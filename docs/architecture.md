@@ -2673,7 +2673,7 @@ RFC 3156) or S/MIME (RFC 8551). Encrypting what is sent is a later slice.
   is asked for that also while the conversation loads
   (`AppModel.isStillAnswerable`); only when it cannot say, or when the
   message was known to be missing as the reply was asked for
-  (`ReaderModel.absentID`), is the message answered all the same. A
+  (`QuickReplyPlace.absentID`, taken with the command), is the message answered all the same. A
   reply then answers the newest message left
   (`ReaderModel.replyTargetID`). A message that arrives expands, and so is
   marked read, only in the conversation on screen while the app is in
