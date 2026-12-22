@@ -2663,7 +2663,9 @@ RFC 3156) or S/MIME (RFC 8551). Encrypting what is sent is a later slice.
   (`ReaderModel.knownRow`, that of a waiting refresh first), and finds
   the list's row by that, as it stands for another message once one
   arrives. When that is another conversation, as the shown one became
-  part of it, the reader and its quick reply go with it. A conversation
+  part of it, the reader and its quick reply go with it, and so does its
+  tab or window: opening a row of that conversation shows it again
+  (`MailTab.threadID`). A conversation
   that has no messages any more stays on screen with no newest message.
   The message a conversation was opened on leaves it, as any other does,
   once it is moved to Trash or Junk, also while that move waits for the

@@ -13,8 +13,8 @@ public final class MailTab: Identifiable {
     public let id: UUID = UUID()
     /// The list row the tab was opened from.
     public let rowID: UInt64
-    /// The conversation shown; opening any of its rows again shows this tab.
-    public let threadID: Int64
+    /// The conversation it was opened on.
+    private let openedThreadID: Int64
     /// The tab's own reader.
     public let reader: ReaderModel
 
@@ -36,10 +36,16 @@ public final class MailTab: Identifiable {
         simplifies: @escaping @MainActor (UInt64) -> Bool = { _ in false }
     ) {
         self.rowID = row.id
-        self.threadID = row.threadId
+        self.openedThreadID = row.threadId
         self.reader = ReaderModel(
             service: service, shownQuotes: shownQuotes, translationTarget: translationTarget,
             alwaysTranslated: alwaysTranslated, simplifies: simplifies)
+    }
+
+    /// The conversation shown, also once that became part of another one;
+    /// opening any of its rows again shows this tab.
+    public var threadID: Int64 {
+        reader.knownRow?.threadId ?? openedThreadID
     }
 
     /// The tab's title: the conversation's subject as its row gives it.

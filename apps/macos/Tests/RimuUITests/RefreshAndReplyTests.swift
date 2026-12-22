@@ -1050,4 +1050,68 @@ final class RefreshAndReplyTests: XCTestCase {
         await model.sendQuickReply()
         XCTAssertEqual(service.sentDrafts.map(\.to), [["sender1@example.com"]])
     }
+
+    /// The conversation open in a tab or window becomes part of another
+    /// one, and its row is opened there again, twice, or a message of it is
+    /// picked in Spotlight: the same tab or window shows it, with the reply
+    /// being written.
+    func testAConversationThatBecamePartOfAnotherIsOpenedInItsOwnTabAgain() async throws {
+        for place in [Place.tab, .window] {
+            for afterSync in [false, true] {
+                let name: String = "\(place), after a sync: \(afterSync)"
+                let (service, model): (FakeMailService, AppModel) = await makeModel([1, 2])
+                let reader: ReaderModel = try await open(1, in: place, of: model)
+                await model.openQuickReply(.reply, to: 1)
+                let quick: QuickReplyModel = try XCTUnwrap(reader.quickReply, name)
+                quick.setUserText("For Anna")
+                add(3, read: true, to: service)
+                service.setThread([1, 2, 3], threadId: 200)
+                await afterSync ? model.refreshAfterChange() : model.refreshLive()
+                XCTAssertEqual(reader.state.row?.threadId, 200, name)
+                for _ in 0..<2 {
+                    model.tabs.selectMailbox()
+                    let row: UInt64 = try XCTUnwrap(model.list.rows.first, name).id
+                    let again: ReaderModel = try await open(row, in: place, of: model)
+                    XCTAssertTrue(again === reader, name)
+                }
+                if place == .tab {
+                    model.tabs.selectMailbox()
+                    await model.openSpotlightItem(SystemSearchIdentifier.make(messageID: 3))
+                    XCTAssertEqual(model.tabs.tabs.count, 1, name)
+                    XCTAssertTrue(model.activeReader === reader, name)
+                }
+
+                XCTAssertTrue(reader.quickReply === quick, name)
+                XCTAssertTrue(quick.isOpen, name)
+                XCTAssertTrue(quick.compose.draft.markdown.contains("For Anna"), name)
+                XCTAssertEqual(quick.compose.draft.info().to, ["sender1@example.com"], name)
+                XCTAssertNil(model.tabs.tab(forThread: 100), name)
+                XCTAssertNil(model.messageWindows.window(forThread: 100), name)
+            }
+        }
+    }
+
+    /// The conversation becomes part of another one while its tab or
+    /// window still loads: opened again meanwhile, it is that one's.
+    func testAConversationMergedWhileItsTabLoadsIsOpenedThereAgain() async throws {
+        for place in [Place.tab, .window] {
+            let (service, model): (FakeMailService, AppModel) = await makeModel([1, 2])
+            let held: HeldCall = HeldCall()
+            service.threadOutgoingHook = { held.wait() }
+            let opening: Task<Void, Never> = Task { @MainActor in
+                await place == .tab ? model.openInNewTab(1) : model.openInWindow(1)
+            }
+            try await QuickReplyFixtures.waitUntil { held.isWaiting }
+            service.threadOutgoingHook = nil
+            add(3, read: true, to: service)
+            service.setThread([1, 2, 3], threadId: 200)
+            await model.refreshLive()
+            let again: ReaderModel = try await open(try XCTUnwrap(model.list.rows.first).id, in: place, of: model)
+            held.release()
+            await opening.value
+
+            XCTAssertEqual(again.state.messages.map(\.id), [1, 2, 3], "\(place)")
+            XCTAssertEqual(model.conversationTabs.count, 1, "\(place)")
+        }
+    }
 }
