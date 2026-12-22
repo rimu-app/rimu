@@ -130,10 +130,10 @@ extension AppModel {
     }
 
     /// Load a tab's or window's conversation as its row opened again has it,
-    /// when that can show other messages than before (`showsOtherMail`), or
-    /// when a message to expand is not the one a new reply would answer: it
-    /// is then, as in a new tab. Its quick reply stays; what is on screen
-    /// stays too in every other case.
+    /// when that can show other messages than before, or when a message to
+    /// expand is not the one a new reply would answer: it is then, as in a
+    /// new tab (`reopening`). Its quick reply stays; what is on screen stays
+    /// too in every other case.
     ///
     /// - Parameters:
     ///   - tab: The tab or window that shows the conversation.
@@ -145,34 +145,38 @@ extension AppModel {
     func openAgain(
         _ tab: MailTab, from row: MessageRow, expanding hit: UInt64?, highlight: SearchHighlight? = nil
     ) async -> Bool {
-        let showsOther: Bool = showsOtherMail(row, than: tab.reader)
-        guard showsOther || hit.map({ !tab.reader.answers($0) }) == true else {
+        guard let opening = reopening(row, expanding: hit, in: tab.reader) else {
             return false
         }
         await markExpandedRead(
-            await tab.load(row, expanding: hit, highlight: highlight, openedBefore: !showsOther), in: tab.reader)
+            await tab.load(row, expanding: hit, highlight: highlight, opening: opening), in: tab.reader)
         return true
     }
 
-    /// Whether a conversation opened from a row can show other messages
-    /// than its reader does: from Trash or Junk it has what is there, from
-    /// elsewhere it has not, and from a row with no known mailbox (its move
-    /// waits for the server) it has what is where the row's message is.
+    /// How a conversation opened from a row is loaded again in the reader
+    /// that shows it. From Trash or Junk it has what is there, and from
+    /// elsewhere it has not. From a row with no known mailbox (its move
+    /// waits for the server) it has what is where the row's message is; the
+    /// reader may not have heard of that move, so the store is asked.
     ///
     /// - Parameters:
     ///   - row: The row.
+    ///   - hit: The message to expand; `nil` for a conversation row.
     ///   - reader: The reader that shows its conversation.
-    /// - Returns: `false` when the reader can stay as it is.
-    private func showsOtherMail(_ row: MessageRow, than reader: ReaderModel) -> Bool {
+    /// - Returns: `nil` when the reader can stay as it is.
+    private func reopening(_ row: MessageRow, expanding hit: UInt64?, in reader: ReaderModel) -> ReaderOpening? {
+        let isAnswered: Bool = hit.map(reader.answers) ?? true
+        let unlessAnswered: ReaderOpening? = isAnswered ? nil : .asBeforeIfShown
         switch (row.mailboxId, reader.openedFrom) {
         case (nil, nil):
-            return row.id != reader.state.row?.id
+            return row.id != reader.state.row?.id ? .ofRow : unlessAnswered
         case (nil, let before?):
-            return holdsThrownAway(before) || !reader.state.messages.contains { $0.id == row.id }
+            return holdsThrownAway(before) ? .ofRow : .asBeforeIfShown
         case (_?, nil):
-            return true
+            return .ofRow
         case (let mailbox?, let before?):
-            return mailbox != before && (holdsThrownAway(mailbox) || holdsThrownAway(before))
+            let showsOther: Bool = mailbox != before && (holdsThrownAway(mailbox) || holdsThrownAway(before))
+            return showsOther ? .ofRow : unlessAnswered
         }
     }
 

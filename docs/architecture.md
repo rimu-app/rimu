@@ -2962,7 +2962,9 @@ RFC 3156) or S/MIME (RFC 8551). Encrypting what is sent is a later slice.
   messages then (`AppModel.openAgain`), with its quick reply kept. A search
   hit or Spotlight result opened again there is always the message a new
   reply answers: when it is collapsed, or a newer one is expanded, the
-  conversation is loaded again as in a new tab. Drafts are also shown beside a
+  conversation is loaded again as in a new tab. It keeps the mailbox it was
+  opened from then, unless the hit is not shown from there any more, as when
+  its move to Trash waits for the server (`ReaderOpening`). Drafts are also shown beside a
   draft opened from another mailbox: on Gmail All Mail lists them.
 - Every row names the mailbox to act on, so actions work from unified
   mailboxes and from search. Whole-conversation actions return several action

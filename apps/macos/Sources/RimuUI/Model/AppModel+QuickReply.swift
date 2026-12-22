@@ -722,8 +722,9 @@ extension AppModel {
     }
 
     /// Whether the store has a message in an open conversation now, also
-    /// while that loads. The reader may not know yet; when it does not, it
-    /// is brought up to date.
+    /// while that loads, unless the load still has to tell from where the
+    /// conversation counts as opened. The reader may not know yet; when it
+    /// does not, it is brought up to date.
     ///
     /// - Parameters:
     ///   - messageID: The message.
@@ -733,6 +734,10 @@ extension AppModel {
     private func isStored(_ messageID: UInt64, in reader: ReaderModel) async -> Bool? {
         let service: MailService = self.service
         while let row = reader.knownRow {
+            if reader.isMailboxOpen {
+                await reader.finishedLoading()
+                continue
+            }
             let openedFrom: Int64? = reader.openedFrom
             let messages: [MessageRow]? = await Background.value {
                 try? service.threadMessages(
@@ -740,7 +745,7 @@ extension AppModel {
             }
             // The answer is for this row, opened from there: another one may be shown by now.
             guard let now = reader.knownRow, now.id == row.id, now.threadId == row.threadId,
-                reader.openedFrom == openedFrom
+                reader.openedFrom == openedFrom, !reader.isMailboxOpen
             else {
                 continue
             }

@@ -62,13 +62,12 @@ public final class MailTab: Identifiable {
     ///     conversation row, which expands the first unread or the newest.
     ///   - highlight: The words of the search the row was opened from, to
     ///     show highlighted; `nil` for none.
-    ///   - openedBefore: Whether the conversation keeps the mailbox it was
-    ///     opened from before.
+    ///   - opening: Which mailbox the conversation counts as opened from.
     /// - Returns: The messages expanded, to be marked read.
     @discardableResult
     public func load(
-        _ row: MessageRow, expanding hit: UInt64?, highlight: SearchHighlight? = nil, openedBefore: Bool = false
+        _ row: MessageRow, expanding hit: UInt64?, highlight: SearchHighlight? = nil, opening: ReaderOpening = .ofRow
     ) async -> [MessageRow] {
-        await reader.show(row, conversation: true, expanding: hit, highlight: highlight, openedBefore: openedBefore)
+        await reader.show(row, conversation: true, expanding: hit, highlight: highlight, opening: opening)
     }
 }

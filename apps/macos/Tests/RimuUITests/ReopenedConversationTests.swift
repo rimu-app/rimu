@@ -237,6 +237,84 @@ final class ReopenedConversationTests: XCTestCase {
         }
     }
 
+    /// A conversation is open from the Inbox, its message 1 moves to Trash
+    /// or Junk, and before the server confirms that the hit for it is opened
+    /// there: it is shown and answered, as in a new tab or window, whether
+    /// the conversation was refreshed before, after or not at all, and also
+    /// when it was the message answered before.
+    func testAHitOpenedAgainWhileItMovesIsShownAndAnswered() async throws {
+        let places: [(OpeningPlace, Bool)] = [(.tab, false), (.window, false), (.tab, true)]
+        for (thrown, (place, fromSpotlight)) in [Int64(20), 21].flatMap({ thrown in places.map { (thrown, $0) } }) {
+            for (before, refreshes) in ["new", "collapsed", "answered"].flatMap({ before in
+                ["before", "after", "no"].map { (before, $0) }
+            }) {
+                let name: String =
+                    "mailbox \(thrown), \(place), from Spotlight: \(fromSpotlight), \(before), refresh: \(refreshes)"
+                let (service, model): (FakeMailService, AppModel) = await QuickReplyFixtures.makeMailboxes()
+                switch before {
+                case "collapsed":
+                    _ = try await QuickReplyFixtures.open(2, in: place, of: model)
+                case "answered":
+                    _ = try await openHit(1, in: place, of: service, model)
+                default:
+                    break
+                }
+                service.putFirst(1, in: thrown)
+                service.setUnconfirmed([1])
+                if refreshes == "before" {
+                    await model.refreshLive()
+                }
+                if fromSpotlight {
+                    await model.openSpotlightItem(SystemSearchIdentifier.make(messageID: 1))
+                } else {
+                    _ = try await openHit(1, in: place, of: service, model)
+                }
+                if refreshes == "after" {
+                    await model.refreshLive()
+                }
+                let reader: ReaderModel = model.activeReader
+
+                XCTAssertEqual(reader.state.messages.map(\.id), [1, 2], name)
+                XCTAssertEqual(reader.state.messages.filter(\.isExpanded).map(\.id), [1], name)
+                await model.openQuickReply(nil, in: model.quickReplyPlace())
+                let quick: QuickReplyModel = try XCTUnwrap(reader.quickReply, name)
+                quick.setUserText("For Ben")
+                await model.sendQuickReply(quick.press)
+                XCTAssertEqual(service.sentDrafts.map(\.to), [["sender1@example.com"]], name)
+                XCTAssertEqual(service.sentDrafts.first?.markdown.contains("> quoted 1"), true, name)
+            }
+        }
+    }
+
+    /// Reply is pressed while the conversation is loaded again for a hit
+    /// that moves to Trash: it answers the hit.
+    func testReplyPressedWhileAMovingHitLoadsAnswersIt() async throws {
+        for place in [OpeningPlace.tab, .window] {
+            let name: String = "\(place)"
+            let (service, model): (FakeMailService, AppModel) = await QuickReplyFixtures.makeMailboxes()
+            _ = try await QuickReplyFixtures.open(2, in: place, of: model)
+            service.putFirst(1, in: 20)
+            service.setUnconfirmed([1])
+            let held: HeldCall = HeldCall()
+            service.threadOutgoingHook = { held.wait() }
+            let opening: Task<ReaderModel, Error> = Task { @MainActor in
+                try await self.openHit(1, in: place, of: service, model)
+            }
+            try await QuickReplyFixtures.waitUntil { held.isWaiting }
+            service.threadOutgoingHook = nil
+            let pressed: QuickReplyPlace? = model.quickReplyPlace()
+            let replying: Task<Void, Never> = Task { @MainActor in await model.openQuickReply(.reply, in: pressed) }
+            // Long enough for the reply's own reads, which nothing holds.
+            try await Task.sleep(for: .milliseconds(100))
+            held.release()
+            let reader: ReaderModel = try await opening.value
+            await replying.value
+
+            XCTAssertEqual(reader.quickReply?.compose.draft.info().to, ["sender1@example.com"], name)
+            XCTAssertEqual(reader.quickReply?.compose.draft.markdown.contains("> quoted 1"), true, name)
+        }
+    }
+
     /// A refresh reads the row of the conversation opened from the Inbox
     /// (message 1), and the conversation is opened again from Junk (message
     /// 2) before that is done: Not Spam moves message 2, and message 1
