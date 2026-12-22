@@ -286,6 +286,57 @@ final class ReopenedConversationTests: XCTestCase {
         }
     }
 
+    /// The conversation cannot be read, once or until the refresh, when the
+    /// hit for its message 1, whose move waits for the server, is opened in
+    /// its tab or window. After the refresh the hit is shown and answered,
+    /// as in a new one; still in the Inbox, it counts as opened from there.
+    func testAReadErrorWhileAMovingHitIsOpenedAgainIsMadeUpFor() async throws {
+        let places: [(OpeningPlace, Bool)] = [(.tab, false), (.window, false), (.tab, true)]
+        for (movedTo, (place, fromSpotlight)) in [Int64(20), 21, 10].flatMap({ to in places.map { (to, $0) } }) {
+            for (before, failsOnce) in ["new", "collapsed", "answered"].flatMap({ [($0, true), ($0, false)] }) {
+                let name: String =
+                    "mailbox \(movedTo), \(place), from Spotlight: \(fromSpotlight), \(before), fails once: \(failsOnce)"
+                let (service, model): (FakeMailService, AppModel) = await QuickReplyFixtures.makeMailboxes()
+                switch before {
+                case "collapsed":
+                    _ = try await QuickReplyFixtures.open(2, in: place, of: model)
+                case "answered":
+                    _ = try await openHit(1, in: place, of: service, model)
+                default:
+                    break
+                }
+                if movedTo != 10 {
+                    service.putFirst(1, in: movedTo)
+                }
+                service.setUnconfirmed([1])
+                service.threadMessagesHook = { [weak service] in
+                    if failsOnce {
+                        service?.threadMessagesHook = nil
+                    }
+                    throw RimuError.Storage(message: "disk I/O error")
+                }
+                if fromSpotlight {
+                    await model.openSpotlightItem(SystemSearchIdentifier.make(messageID: 1))
+                } else {
+                    _ = try await openHit(1, in: place, of: service, model)
+                }
+                service.threadMessagesHook = nil
+                await model.refreshLive()
+                let reader: ReaderModel = model.activeReader
+
+                XCTAssertEqual(reader.state.messages.map(\.id), [1, 2], name)
+                XCTAssertEqual(reader.state.messages.filter(\.isExpanded).map(\.id), [1], name)
+                XCTAssertEqual(reader.openedFrom, movedTo == 10 && before != "new" ? 10 : nil, name)
+                await model.openQuickReply(nil, in: model.quickReplyPlace())
+                let quick: QuickReplyModel = try XCTUnwrap(reader.quickReply, name)
+                quick.setUserText("For Ben")
+                await model.sendQuickReply(quick.press)
+                XCTAssertEqual(service.sentDrafts.map(\.to), [["sender1@example.com"]], name)
+                XCTAssertEqual(service.sentDrafts.first?.markdown.contains("> quoted 1"), true, name)
+            }
+        }
+    }
+
     /// Reply is pressed while the conversation is loaded again for a hit
     /// that moves to Trash: it answers the hit.
     func testReplyPressedWhileAMovingHitLoadsAnswersIt() async throws {

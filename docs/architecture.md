@@ -2965,7 +2965,8 @@ RFC 3156) or S/MIME (RFC 8551). Encrypting what is sent is a later slice.
   reply answers: when it is collapsed, or a newer one is expanded, the
   conversation is loaded again as in a new tab. It keeps the mailbox it was
   opened from then, unless the hit is not shown from there any more, as when
-  its move to Trash waits for the server (`ReaderOpening`). Drafts are also shown beside a
+  its move to Trash waits for the server (`ReaderOpening`); the first read
+  that succeeds decides that (`ConversationQuery`). Drafts are also shown beside a
   draft opened from another mailbox: on Gmail All Mail lists them.
 - Every row names the mailbox to act on, so actions work from unified
   mailboxes and from search. Whole-conversation actions return several action
