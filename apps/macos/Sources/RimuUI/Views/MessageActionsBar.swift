@@ -54,7 +54,7 @@ struct MessageActionsBar: View {
             tooltip = model.canPerform(command) ? named : (model.unavailableReason(command) ?? named)
         }
         return IconButton(icon: icon, title: title, tooltip: tooltip, color: color) {
-            Task { await model.perform(command) }
+            model.start(command)
         }
         .disabled(!model.canPerform(command))
     }

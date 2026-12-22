@@ -44,7 +44,7 @@ struct MessageWindow: View {
             }
         })
         .modifier(KeyCommands(
-            perform: { [model] command in Task { await model.perform(command) } },
+            perform: { [model] command in model.start(command) },
             leaveSearch: {},
             // Cmd+W closes the window and Cmd+1…9 do nothing here: both are left to AppKit.
             tabKey: { _ in false },

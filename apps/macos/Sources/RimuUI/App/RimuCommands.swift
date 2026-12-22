@@ -108,7 +108,7 @@ public struct RimuCommands: Commands {
         guard let model = launcher.model else {
             return
         }
-        Task { await model.perform(command) }
+        model.start(command)
     }
 }
 
@@ -139,7 +139,7 @@ struct MailCommandMenuItem: View {
             guard let model = launcher.model else {
                 return
             }
-            Task { await model.perform(command) }
+            model.start(command)
         }
         .disabled(!(launcher.model?.canPerform(command) ?? false))
         if let shortcut = command.menuShortcut(in: preset) {

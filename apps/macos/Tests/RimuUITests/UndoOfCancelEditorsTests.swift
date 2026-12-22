@@ -2005,10 +2005,10 @@ final class UndoOfCancelEditorsTests: XCTestCase {
         let quick: QuickReplyModel = try XCTUnwrap(model.reader.quickReply)
         service.replyDraftDelay = 0.3
         quick.toggleModeMenu()
-        let all: Task<Void, Never> = Task { @MainActor in await model.chooseQuickReplyMode(.replyAll, of: quick) }
+        let all: Task<Void, Never> = Task { @MainActor in await model.chooseQuickReplyMode(.replyAll, of: quick.press) }
         try await QuickReplyFixtures.waitUntil { quick.pendingRetarget != nil }
         quick.toggleModeMenu()
-        await model.chooseQuickReplyMode(.reply, of: quick)
+        await model.chooseQuickReplyMode(.reply, of: quick.press)
         quick.setUserText("For one only")
         await all.value
 
@@ -2026,7 +2026,7 @@ final class UndoOfCancelEditorsTests: XCTestCase {
         let quick: QuickReplyModel = try XCTUnwrap(model.reader.quickReply)
         quick.setUserText("For one only")
         service.replyDraftDelay = 0.3
-        let change: Task<Void, Never> = Task { @MainActor in await model.setQuickReplyMode(.reply, of: quick) }
+        let change: Task<Void, Never> = Task { @MainActor in await model.setQuickReplyMode(.reply, of: quick.press) }
         try await QuickReplyFixtures.waitUntil { quick.pendingRetarget != nil }
         await model.sendQuickReply()
         XCTAssertEqual(try service.outbox(accountId: 1).count, 0, "not sent to the recipients shown before")
@@ -2040,7 +2040,7 @@ final class UndoOfCancelEditorsTests: XCTestCase {
         await model.openQuickReply(.reply, to: 3)
         let next: QuickReplyModel = try XCTUnwrap(model.reader.quickReply)
         service.failForward(with: RimuError.Storage(message: "disk full"))
-        await model.setQuickReplyMode(.forward, of: next)
+        await model.setQuickReplyMode(.forward, of: next.press)
         XCTAssertNil(next.pendingRetarget)
         XCTAssertEqual(next.mode, .reply)
     }
@@ -2058,7 +2058,7 @@ final class UndoOfCancelEditorsTests: XCTestCase {
         try await QuickReplyFixtures.waitUntil { service.savedDraftCount == 1 }
         let sending: Task<Void, Never> = Task { @MainActor in await model.sendQuickReply() }
         try await QuickReplyFixtures.waitUntil { quick.compose.phase == .sending }
-        await model.setQuickReplyMode(.replyAll, of: quick)
+        await model.setQuickReplyMode(.replyAll, of: quick.press)
         XCTAssertEqual(quick.mode, .reply)
         await saving.value
         await sending.value
@@ -2077,7 +2077,7 @@ final class UndoOfCancelEditorsTests: XCTestCase {
         quick.setUserText("Updated text")
         service.replyDraftDelay = 0.15
         service.saveDelay = 0.4
-        let change: Task<Void, Never> = Task { @MainActor in await model.setQuickReplyMode(.replyAll, of: quick) }
+        let change: Task<Void, Never> = Task { @MainActor in await model.setQuickReplyMode(.replyAll, of: quick.press) }
         try await QuickReplyFixtures.waitUntil { quick.pendingRetarget != nil }
         let undoing: Task<Void, Never> = Task { @MainActor in await model.perform(.undo) }
         try await QuickReplyFixtures.waitUntil { model.compose.isQueueing(draftID) }

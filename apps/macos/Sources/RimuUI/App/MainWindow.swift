@@ -124,7 +124,7 @@ public struct MainWindow: View {
             }
         }
         .modifier(KeyCommands(
-            perform: { command in Task { await model.perform(command) } },
+            perform: { command in model.start(command) },
             leaveSearch: { Task { await model.moveFromSearchToResults() } },
             searchKey: { key in model.handleSearchKey(key) },
             tabKey: { key in model.handleTabKey(key) },

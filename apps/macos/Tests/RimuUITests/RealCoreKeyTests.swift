@@ -57,10 +57,11 @@ final class RealCoreKeyTests: XCTestCase {
     /// What each queued message is to be signed with, oldest first, read
     /// from the core's database (`outbox.sign`).
     ///
+    /// - Parameter folder: The core's data directory; `nil` for the test's.
     /// - Returns: `"pgp"`, `"smime"` or `nil` for each row.
-    private func queuedSigning() throws -> [String?] {
+    private func queuedSigning(in folder: URL? = nil) throws -> [String?] {
         var db: OpaquePointer?
-        let path: String = directory.appendingPathComponent("store/rimu.db").path
+        let path: String = (folder ?? directory).appendingPathComponent("store/rimu.db").path
         guard sqlite3_open_v2(path, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK else {
             throw CocoaError(.fileReadUnknown)
         }
@@ -401,6 +402,58 @@ final class RealCoreKeyTests: XCTestCase {
         await model.prepareEncryption()
         await model.loadInitialState()
         return model
+    }
+
+    /// The first account signs with PGP and the second does not. While
+    /// the attachment check of a Send runs, the sender is changed to the
+    /// second account, or a copy is added: nothing is queued, and the
+    /// next press queues what the window shows, with that account's
+    /// signing and all its recipients. Unchanged, it is queued at once.
+    func testAChangeDuringSendDoesNotQueueAnotherSenderOrSigning() async throws {
+        for change in ["nothing", "from", "cc"] {
+            let service: RimuMailService = try RimuMailService.open(
+                dataDirectory: directory.appendingPathComponent(change), semantic: false)
+            let first: Int64 = try addAccount(service, "me@example.test")
+            let second: Int64 = try addAccount(service, "other@rimu.example")
+            let model: AppModel = await makeModel(service)
+            await model.generatePgpKey(for: first)
+            await model.setSignOutgoing(for: first, .pgp)
+            model.openCompose(
+                ComposeDraft(accountID: first, to: "anna@studio.example", subject: "Invoice", markdown: "Looks right."), focus: .body)
+            let window: ComposeModel = try XCTUnwrap(model.compose.models.values.first)
+            var changed: Bool = false
+            // Asked on the main actor once the check of a Send has begun.
+            window.attachmentWarning.isEnabled = {
+                if window.attachmentWarning.isChecking, !changed {
+                    changed = true
+                    switch change {
+                    case "from":
+                        window.chooseFrom(accountID: second, email: "other@rimu.example")
+                    case "cc":
+                        window.setAddresses(.cc, "team@office.example")
+                    default:
+                        break
+                    }
+                }
+                return true
+            }
+            let sent: Int64? = await window.send()
+            XCTAssertTrue(changed, change)
+            let path: URL = directory.appendingPathComponent(change)
+            if change == "nothing" {
+                XCTAssertNotNil(sent)
+            } else {
+                XCTAssertNil(sent, change)
+                XCTAssertEqual(try queuedSigning(in: path), [], change)
+                XCTAssertEqual(window.phase, .editing, change)
+                let again: Int64? = await window.send()
+                XCTAssertNotNil(again, change)
+            }
+            XCTAssertEqual(try queuedSigning(in: path), [change == "from" ? nil : "pgp"], change)
+            let queued: [OutboxEntry] = try service.outbox(accountId: change == "from" ? second : first)
+            XCTAssertEqual(
+                queued.map(\.recipients), [["anna@studio.example"] + (change == "cc" ? ["team@office.example"] : [])], change)
+        }
     }
 
     /// A forward queued unsigned by an account that puts its text

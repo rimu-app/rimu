@@ -25,6 +25,8 @@ public final class QuickReplyModel {
     public private(set) var original: String
     /// Whether the box is open (Focused) rather than the idle row.
     public private(set) var isOpen: Bool
+    /// How often the box was closed: an action of an earlier opening does nothing (`QuickReplyPress`).
+    @ObservationIgnored private(set) var closings: Int = 0
     /// Whether the draft ends with the generated tail (false for a restored
     /// draft whose quote was edited in the full editor: the box then edits it all).
     public private(set) var hasTail: Bool
@@ -74,9 +76,11 @@ public final class QuickReplyModel {
     ///   - userText: What the box shows.
     ///   - isOpen: Whether the box starts open.
     ///   - hasTail: Whether the draft ends with the generated tail.
+    ///   - coreAttachmentIDs: The attachments that came with the core's
+    ///     draft; `nil` when all of them did (a new box).
     public init(
         compose: ComposeModel, threadID: Int64, mode: QuickReplyMode, targetID: UInt64, newestID: UInt64,
-        original: String, userText: String, isOpen: Bool, hasTail: Bool = true
+        original: String, userText: String, isOpen: Bool, hasTail: Bool = true, coreAttachmentIDs: Set<UUID>? = nil
     ) {
         self.hasTail = hasTail
         self.compose = compose
@@ -87,7 +91,7 @@ public final class QuickReplyModel {
         self.original = original
         self.userText = userText
         self.isOpen = isOpen
-        self.coreAttachmentIDs = Set(compose.draft.attachments.map(\.id))
+        self.coreAttachmentIDs = coreAttachmentIDs ?? Set(compose.draft.attachments.map(\.id))
         compose.forwardOf = Self.forwardOf(mode: mode, target: targetID)
         if isOpen {
             focusRequests = 1
@@ -205,6 +209,34 @@ public final class QuickReplyModel {
         rejoin()
     }
 
+    /// The box as it is now, for an action whose task runs later.
+    public var press: QuickReplyPress {
+        QuickReplyPress(self)
+    }
+
+    /// The attachments of a restored draft that came with the original:
+    /// for each file of the core's draft the first saved one with its
+    /// name, type and bytes. The saved draft does not tell them apart;
+    /// every other file is the user's own. (The content id and "Reduce
+    /// file size" are not compared: saving and the user change them.)
+    ///
+    /// - Parameters:
+    ///   - saved: The restored draft's attachments.
+    ///   - fresh: The files the core's draft for its mode and message comes with.
+    /// - Returns: The ids of those among `saved`.
+    static func originalAttachments(among saved: [ComposeAttachment], from fresh: [DraftFile]) -> Set<UUID> {
+        var found: Set<UUID> = []
+        for file in fresh {
+            let match: ComposeAttachment? = saved.first {
+                !found.contains($0.id) && $0.filename == file.filename && $0.mime == file.mime && $0.data == file.data
+            }
+            if let match {
+                found.insert(match.id)
+            }
+        }
+        return found
+    }
+
     /// Open the box and give the body the keyboard.
     public func open() {
         isOpen = true
@@ -319,6 +351,7 @@ public final class QuickReplyModel {
     /// Close the box to the idle row (the text stays; the caller saves it).
     public func close() {
         isOpen = false
+        closings += 1
         // What closes is what the box shows: a change still being read is dropped.
         cancelRetarget()
     }

@@ -815,6 +815,8 @@ public final class ComposeModel: Identifiable {
     /// draft whose text mentions a file it does not carry is held back once
     /// (`AttachmentWarning.decide`): nothing is queued, and the next press
     /// sends it, at the Send Later time first picked unless a new one is given.
+    /// A change of the sender or the recipients while the send waits stops
+    /// it too, without an error (`SendEnvelope`).
     ///
     /// - Parameter scheduled: When to send it ("Send Later"); `nil` sends now, after the undo-send delay
     ///   (or at the time a held-back Send Later pick chose).
@@ -832,8 +834,12 @@ public final class ComposeModel: Identifiable {
             return nil
         }
         sendError = nil
+        // The message goes from and to whom the editor showed when Send
+        // was pressed. When that is changed while this send waits, it
+        // stops, and Send is pressed again for the new envelope.
+        let pressed: SendEnvelope = sendEnvelope
         guard case .send(let sendAt) = await attachmentDecision(scheduled: scheduled), phase == .editing, !isDiscarding,
-            !isDiscarded
+            !isDiscarded, sendEnvelope == pressed
         else {
             return nil
         }
@@ -863,6 +869,10 @@ public final class ComposeModel: Identifiable {
         record.attachments = await sendingFiles()
         // A quick-reply forward names its message here even when its draft was not started as one.
         record.forwardOf = forwardOf ?? record.forwardOf
+        guard sendEnvelope == pressed else {
+            phase = .editing
+            return nil
+        }
         let info: DraftInfo = record
         let service: MailService = self.service
         let savedID: Int64? = savedDraftID
@@ -897,6 +907,11 @@ public final class ComposeModel: Identifiable {
             sendError = "Could not send: \(ErrorText.describe(error))"
             return nil
         }
+    }
+
+    /// Who the message is from and goes to, as the editor shows it now.
+    private var sendEnvelope: SendEnvelope {
+        SendEnvelope(draft, forwardOf: forwardOf)
     }
 
     /// Return to editing after the send was undone; the draft is kept.

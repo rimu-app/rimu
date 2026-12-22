@@ -146,7 +146,8 @@ struct CommandPaletteView: View {
     private func row(_ entry: PaletteEntry, index: Int) -> some View {
         let selected: Bool = index == model.palette.highlighted
         return Button {
-            Task { await model.runPaletteEntry(entry) }
+            let place: QuickReplyPlace? = model.quickReplyPlace()
+            Task { await model.runPaletteEntry(entry, in: place) }
         } label: {
             PaletteRowView(
                 icon: entry.icon,
@@ -211,7 +212,8 @@ struct CommandPaletteView: View {
             model.palette.move(by: 1)
         case .run:
             if let entry = model.palette.selected {
-                Task { await model.runPaletteEntry(entry) }
+                let place: QuickReplyPlace? = model.quickReplyPlace()
+                Task { await model.runPaletteEntry(entry, in: place) }
             }
         case .close:
             model.palette.close()

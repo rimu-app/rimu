@@ -615,8 +615,11 @@ public final class AppModel {
     /// shows `noMailboxForActions` instead when the row has none or its
     /// folder is no longer listed (it went).
     ///
-    /// - Parameter command: The command.
-    public func perform(_ command: MailCommand) async {
+    /// - Parameters:
+    ///   - command: The command.
+    ///   - place: The conversation Reply, Reply all and Forward answer;
+    ///     `nil` for the one shown when the command runs (see `start`).
+    public func perform(_ command: MailCommand, in place: QuickReplyPlace? = nil) async {
         if sources.focused != nil, Self.actsOnSourceWindow(command) {
             // A source window has the keyboard: the three commands are about its message.
             await performInSourceWindow(command)
@@ -708,11 +711,11 @@ public final class AppModel {
         case .compose:
             composeNew()
         case .reply:
-            await reply(all: false)
+            await reply(all: false, in: place)
         case .replyAll:
-            await reply(all: true)
+            await reply(all: true, in: place)
         case .forward:
-            await forward()
+            await forward(in: place)
         case .openCommandPalette:
             openPalette()
         case .addAccount:

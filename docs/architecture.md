@@ -2580,16 +2580,28 @@ RFC 3156) or S/MIME (RFC 8551). Encrypting what is sent is a later slice.
   counts as a choice, and Esc drops the change being read. While one
   is read Send does nothing, since the box does not show the
   recipients asked for, and no change is applied once Send, Trash or
-  Undo of Cancel is at work on the box (`canRetarget`). Of several
+  Undo of Cancel is at work on the box (`canRetarget`). A Send keeps
+  the sender and the recipients it was pressed for (`SendEnvelope`):
+  when they are changed while it waits (the attachment check, a first
+  save, a smaller copy of an image) it stops without an error, and
+  the next press sends what the editor then shows. An action of the
+  box carries the opening it was used in (`QuickReplyPress`) and does
+  nothing once Esc closed that, also when the box was opened again. Of several
   replies asked for in a reader, only the latest opens a box
   (`ReaderModel.quickReplyRequests`, moved by a change of conversation
   too). A click on a message's Reply takes its reader and conversation
-  at once (`QuickReplyPlace`), as does the Retry of "Couldn't start
+  at once (`QuickReplyPlace`), as do the idle row, the keys and the
+  menus (`AppModel.start`) and the Retry of "Couldn't start
   forwarding"; without them a message is answered only when the
   conversation shown is known to have it, which while it loads is only
   its list row's. Leaving the editor (Esc included) gives up a Trash
   that failed (`ComposeModel.noteLeft`): a later failure is a failed
-  save, and the old Retry does nothing. A draft that is gone
+  save, and the old Retry does nothing. A saved reply restored for the
+  idle row is installed only while it is still the conversation's
+  newest one. Its files that match those of the core's draft (name,
+  type, bytes) count as the original's and go with a change of mode;
+  every other one is the user's and stays
+  (`QuickReplyModel.originalAttachments`). A draft that is gone
   (`ComposeCenter.isGone`) is left out of a drafts list read before,
   a list that a later refresh has overtaken is not used, and Cancel
   offers "Moved to Drafts" only for a draft that is not gone and is

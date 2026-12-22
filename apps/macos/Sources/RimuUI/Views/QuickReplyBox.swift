@@ -27,7 +27,8 @@ struct QuickReplyBox: View {
         VStack(alignment: .leading, spacing: 0) {
             if quick.isEarlier {
                 QuickReplyContextRow(text: contextText) {
-                    Task { await model.replyToLatestInstead(of: quick) }
+                    let press: QuickReplyPress = quick.press
+                    Task { await model.replyToLatestInstead(of: press) }
                 }
             }
             QuickReplyRecipientsRow(model: model, quick: quick)
@@ -170,7 +171,9 @@ struct QuickReplyActionsRow: View {
                 }
             }
             IconButton(icon: .trash, title: "Discard draft", tooltip: "Discard draft") {
-                Task { await model.discardQuickReply(quick) }
+                // Taken at the click: Esc may close the box before the task runs.
+                let press: QuickReplyPress = quick.press
+                Task { await model.discardQuickReply(press) }
             }
             if let line = compose.attachmentWarning.line {
                 // The missing attachment line takes the checkbox's place (Figma 530:66821).
@@ -186,7 +189,8 @@ struct QuickReplyActionsRow: View {
                 title: compose.attachmentWarning.sendTitle, shortcut: ComposeKey.sendLabel(in: model.keymap.preset),
                 kind: .primary
             ) {
-                Task { await model.sendQuickReply(quick) }
+                let press: QuickReplyPress = quick.press
+                Task { await model.sendQuickReply(press) }
             }
         }
         .padding(.top, 6)

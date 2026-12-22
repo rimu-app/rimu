@@ -26,14 +26,28 @@ extension AppModel {
         openCompose(ComposeDraft.new(from: account), focus: .to)
     }
 
+    /// Run a command from a click or a key. The conversation shown is taken
+    /// now, so Reply, Reply all and Forward answer that one even when
+    /// another tab comes forward before the command's task runs.
+    ///
+    /// - Parameters:
+    ///   - command: The command.
+    ///   - reader: The reader clicked in; `nil` for the active one.
+    public func start(_ command: MailCommand, in reader: ReaderModel? = nil) {
+        let place: QuickReplyPlace? = quickReplyPlace(in: reader)
+        Task { await perform(command, in: place) }
+    }
+
     /// Reply to the open message (in the shown tab) in the quick-reply box
     /// under the conversation (`r` reopens a draft of it in its own mode);
     /// without an open conversation, in a compose window.
     ///
-    /// - Parameter all: Whether to reply to everyone.
-    public func reply(all: Bool) async {
-        if activeReader.state.row != nil {
-            await openQuickReply(all ? .replyAll : nil)
+    /// - Parameters:
+    ///   - all: Whether to reply to everyone.
+    ///   - place: Where it was asked for; `nil` for what is shown now.
+    public func reply(all: Bool, in place: QuickReplyPlace? = nil) async {
+        if place != nil || activeReader.state.row != nil {
+            await openQuickReply(all ? .replyAll : nil, in: place)
             return
         }
         guard let id = actionRow?.id else {
@@ -386,9 +400,11 @@ extension AppModel {
     /// box under the conversation; without an open conversation, open the
     /// core's forward draft (no recipients, "Fwd:" subject, the forwarded text
     /// and the original's attachments) in a compose window; see `forward(_:)`.
-    public func forward() async {
-        if activeReader.state.row != nil {
-            await openQuickReply(.forward)
+    ///
+    /// - Parameter place: Where it was asked for; `nil` for what is shown now.
+    public func forward(in place: QuickReplyPlace? = nil) async {
+        if place != nil || activeReader.state.row != nil {
+            await openQuickReply(.forward, in: place)
             return
         }
         guard let id = actionRow?.id else {

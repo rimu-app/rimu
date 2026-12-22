@@ -18,7 +18,7 @@ struct QuickReplyBar: View {
             if let quick = reader.quickReply, quick.isOpen, quick.isEditing {
                 QuickReplyBox(model: model, reader: reader, quick: quick, paneHeight: paneHeight)
             } else {
-                QuickReplyIdleRow(model: model, draft: idleDraft)
+                QuickReplyIdleRow(model: model, reader: reader, draft: idleDraft)
             }
         }
         .task(id: savedDraftKey) {
@@ -68,6 +68,8 @@ struct QuickReplyIdleDraft: Equatable {
 struct QuickReplyIdleRow: View {
     /// The main window model.
     let model: AppModel
+    /// The reader whose conversation it answers.
+    let reader: ReaderModel
     /// The draft shown instead of the placeholder, if any.
     let draft: QuickReplyIdleDraft?
 
@@ -75,7 +77,7 @@ struct QuickReplyIdleRow: View {
     var body: some View {
         HStack(spacing: 8) {
             Button {
-                Task { await model.perform(.reply) }
+                model.start(.reply, in: reader)
             } label: {
                 HStack(spacing: 8) {
                     IconView(QuickReplyRecipientsRow.icon(for: draft?.mode ?? .reply), color: Palette.textTertiary)
@@ -123,7 +125,7 @@ struct QuickReplyIdleRow: View {
         let enabled: Bool = model.canPerform(command)
         let tooltip: String = "\(title) (\(command.shortcutLabel(in: model.keymap.preset)))"
         return Button {
-            Task { await model.perform(command) }
+            model.start(command, in: reader)
         } label: {
             HStack(spacing: 8) {
                 IconView(icon)
