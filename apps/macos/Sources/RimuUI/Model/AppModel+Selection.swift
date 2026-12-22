@@ -204,7 +204,7 @@ extension AppModel {
             if !ids.isEmpty {
                 undo.present(
                     UndoOffer(
-                        kind: .move(.group(ids), messageID: tab.rowID), label: label,
+                        kind: .move(.group(ids), messageID: done[0].id), label: label,
                         accountID: accountIDs.count == 1 ? accountIDs.first : nil))
             }
             for accountID in accountIDs {

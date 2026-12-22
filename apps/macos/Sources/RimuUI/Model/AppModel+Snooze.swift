@@ -223,7 +223,7 @@ extension AppModel {
     ///   - done: The conversations changed.
     ///   - rows: The conversations the command was for.
     private func leaveList(_ done: [MessageRow], among rows: [MessageRow]) async {
-        if let tab = detached, done.contains(where: { $0.id == tab.rowID }) {
+        if let tab = detached, done.contains(where: { $0.threadId == tab.threadID }) {
             closeDetached(tab)
             await refreshAfterChange()
             return

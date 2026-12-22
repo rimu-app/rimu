@@ -226,4 +226,56 @@ final class ReopenedConversationTests: XCTestCase {
             }
         }
     }
+
+    /// A conversation opened from the Inbox is opened again from Junk and
+    /// marked unread, then moved, and the move is undone: both name the row
+    /// it was opened again from, and that one is selected in Junk and open.
+    func testUndoSelectsTheRowTheConversationWasOpenedAgainFrom() async throws {
+        for place in [OpeningPlace.tab, .window] {
+            for bulk in [false, true] where !bulk || place == .tab {
+                let name: String = "\(place), bulk: \(bulk)"
+                let (service, model): (FakeMailService, AppModel) = await QuickReplyFixtures.makeMailboxes()
+                service.putFirst(2, in: 21)
+                await model.selectMailbox(10)
+                _ = try await QuickReplyFixtures.open(1, in: place, of: model)
+                await model.selectMailbox(21)
+                _ = try await QuickReplyFixtures.open(2, in: place, of: model)
+                await model.perform(.markUnread)
+                guard case .flag(_, let marked)? = model.undo.offer?.kind else {
+                    return XCTFail("No Undo for Mark Unread, \(name)")
+                }
+                XCTAssertEqual(marked, 2, name)
+                if bulk {
+                    await model.runBulk(.notSpam, on: [try XCTUnwrap(model.actionRow, name)])
+                } else {
+                    await model.perform(.spam)
+                }
+                XCTAssertEqual(try service.messageRow(messageId: 2)?.mailboxId, 10, name)
+                XCTAssertTrue(model.conversationTabs.isEmpty, name)
+                await model.perform(.undo)
+
+                XCTAssertEqual(try service.messageRow(messageId: 2)?.mailboxId, 21, name)
+                XCTAssertEqual(model.list.selectedID, 2, name)
+                XCTAssertEqual(model.reader.state.row?.id, 2, name)
+            }
+        }
+    }
+    /// A conversation opened from Junk is opened again from the Inbox and
+    /// snoozed: its tab or window closes, as one opened from the Inbox does.
+    func testSnoozingAConversationOpenedAgainClosesIt() async throws {
+        for place in [OpeningPlace.tab, .window] {
+            let name: String = "\(place)"
+            let (service, model): (FakeMailService, AppModel) = await QuickReplyFixtures.makeMailboxes()
+            service.putFirst(2, in: 21)
+            await model.selectMailbox(21)
+            _ = try await QuickReplyFixtures.open(2, in: place, of: model)
+            await model.selectMailbox(10)
+            _ = try await QuickReplyFixtures.open(1, in: place, of: model)
+            XCTAssertEqual(model.actionRow?.id, 1, name)
+            await model.snoozeTargets(until: Date(timeIntervalSince1970: 4_000_000_000))
+
+            XCTAssertEqual(service.snoozedThreads, [100: 4_000_000_000], name)
+            XCTAssertTrue(model.conversationTabs.isEmpty, name)
+        }
+    }
 }

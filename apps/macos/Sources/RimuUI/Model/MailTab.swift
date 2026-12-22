@@ -11,7 +11,8 @@ import RimuCore
 public final class MailTab: Identifiable {
     /// A stable identity for the tab bar.
     public let id: UUID = UUID()
-    /// The list row the tab was opened from.
+    /// The list row the tab was first opened from; commands act on the one
+    /// its reader shows, which changes when the conversation is opened again.
     public let rowID: UInt64
     /// The conversation it was opened on.
     private let openedThreadID: Int64

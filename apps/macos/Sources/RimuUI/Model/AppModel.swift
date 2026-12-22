@@ -1089,7 +1089,7 @@ public final class AppModel {
                 // A mail tab's or message window's conversation is gone from its
                 // mailbox: close it and refresh the mailbox tab, whose list may show it.
                 closeDetached(tab)
-                offerUndo(UndoOffer(kind: .move(actions, messageID: tab.rowID), label: label, accountID: accountID))
+                offerUndo(UndoOffer(kind: .move(actions, messageID: id), label: label, accountID: accountID))
                 await refreshAfterChange()
                 return
             }
@@ -1170,7 +1170,7 @@ public final class AppModel {
             if let tab {
                 tab.reader.setRead(tab.reader.state.messages.map(\.id), read: read)
                 if let actions {
-                    offerUndo(UndoOffer(kind: .flag(actions, messageID: tab.rowID), label: label, accountID: accountID))
+                    offerUndo(UndoOffer(kind: .flag(actions, messageID: id), label: label, accountID: accountID))
                 }
                 await refreshAfterChange()
                 return
