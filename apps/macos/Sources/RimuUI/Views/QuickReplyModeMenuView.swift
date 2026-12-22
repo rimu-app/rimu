@@ -61,7 +61,7 @@ struct QuickReplyModeMenuView: View {
     /// - Returns: The row as a button.
     private func row(_ mode: QuickReplyMode) -> some View {
         Button {
-            Task { await model.chooseQuickReplyMode(mode) }
+            Task { await model.chooseQuickReplyMode(mode, of: quick) }
         } label: {
             HStack(spacing: 8) {
                 IconView(QuickReplyRecipientsRow.icon(for: mode), color: Palette.textPrimary)
@@ -115,7 +115,7 @@ struct QuickReplyModeMenuView: View {
         case .down:
             quick.moveModeHighlight(by: 1)
         case .run:
-            Task { await model.chooseQuickReplyMode() }
+            Task { await model.chooseQuickReplyMode(of: quick) }
         case .close:
             quick.closeModeMenu()
         }

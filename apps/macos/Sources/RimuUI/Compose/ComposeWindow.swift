@@ -114,8 +114,7 @@ struct ComposeWindow: View {
             let model: ComposeModel = self.model
             let center: ComposeCenter = self.center
             Task { @MainActor in
-                await model.windowDidClose()
-                center.windowClosed(model.id)
+                await center.closeWindow(model)
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { note in

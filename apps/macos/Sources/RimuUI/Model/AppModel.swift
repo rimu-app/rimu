@@ -202,8 +202,15 @@ public final class AppModel {
     }
     /// What the error toast's Retry repeats.
     @ObservationIgnored var errorRetry: (@MainActor () async -> Void)?
+    /// The saved draft the error toast is about, for a toast about one
+    /// ("Couldn't discard the draft"): it goes when that draft changes.
+    @ObservationIgnored var errorToastDraft: Int64?
     /// Locally saved drafts, most recently edited first (listed under Drafts).
     public internal(set) var drafts: [DraftEntry] = []
+    /// How many times the drafts list was asked for (`refreshDrafts`).
+    @ObservationIgnored var draftsRefreshes: Int = 0
+    /// Which of those requests gave the list shown.
+    @ObservationIgnored var draftsShown: Int = 0
     /// The attachment file Quick Look shows; `nil` when the panel is closed.
     public var quickLookURL: URL?
     /// A pending focus move for the view; cleared by `focusRequestHandled()`.

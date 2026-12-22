@@ -1,6 +1,37 @@
 import Foundation
 import RimuCore
 
+/// What reading a conversation's saved draft for its quick reply gave.
+enum QuickReplyRead {
+    /// The draft, in a closed box.
+    case restored(QuickReplyModel)
+    /// The draft is open in another editor, being queued, or changed
+    /// while it was read.
+    case unavailable
+    /// The draft, or whether it is a message out of the Outbox, could
+    /// not be read.
+    case failed(Error)
+}
+
+/// Where a quick reply was asked for, taken at the click: the task that
+/// opens it may run when another conversation or tab is shown.
+public struct QuickReplyPlace {
+    /// The reader the click was in.
+    weak var reader: ReaderModel?
+    /// The conversation it showed.
+    let threadID: Int64
+}
+
+/// What became of a change of a quick reply's mode or message.
+private enum RetargetOutcome {
+    /// The box has the mode and message asked for.
+    case applied
+    /// The core could not make the draft (reported); the box is as it was.
+    case failed
+    /// A later choice, Esc, Send, Undo or leaving came first; the box is as those left it.
+    case superseded
+}
+
 /// The quick-reply box under a conversation: opening it (`r`, `a`, `f`, the
 /// idle row, a message's reply button), changing its mode or target, its
 /// keys, Esc (keep as a draft), `⌘O` (full editor) and sending. The draft,
@@ -20,18 +51,57 @@ extension AppModel {
     ///     were used), else replies.
     ///   - messageID: The message to answer; `nil` for the reply target
     ///     (the focused message after `n`/`p`, else the newest expanded).
-    public func openQuickReply(_ mode: QuickReplyMode?, to messageID: UInt64? = nil) async {
-        let reader: ReaderModel = activeReader
+    ///   - place: Where it was asked for; `nil` for the active reader's
+    ///     conversation now. Nothing opens once that reader shows another one.
+    public func openQuickReply(_ mode: QuickReplyMode?, to messageID: UInt64? = nil, in place: QuickReplyPlace? = nil) async {
+        let reader: ReaderModel
+        if let place {
+            guard let origin = place.reader, isShown(origin), origin.state.row?.threadId == place.threadID else {
+                return
+            }
+            reader = origin
+        } else {
+            reader = activeReader
+        }
         guard let row = reader.state.row, let target = messageID ?? reader.replyTargetID else {
             return
         }
-        let newest: UInt64 = reader.state.messages.last?.id ?? row.id
-        if let existing = reader.quickReply, existing.threadID == row.threadId, existing.isEditing {
-            existing.newestID = newest
-            await reopen(existing, mode: mode, to: messageID ?? (mode == nil && !reader.showsFocus ? existing.targetID : target))
+        // Without the place it was asked for in, a message must be one the
+        // conversation is known to have; while it loads that is its row's.
+        if place == nil, let messageID, messageID != row.id, !reader.state.messages.contains(where: { $0.id == messageID }) {
             return
         }
-        if let entry = savedQuickReplyEntry(threadID: row.threadId) {
+        // Of several requests, the latest opens the box, whichever is read first.
+        reader.quickReplyRequests += 1
+        let request: Int = reader.quickReplyRequests
+        let newest: UInt64 = reader.state.messages.last?.id ?? row.id
+        /// The message a box is to answer: the one asked for, else its own.
+        func wantedTarget(_ quick: QuickReplyModel) -> UInt64 {
+            messageID ?? (mode == nil && !reader.showsFocus ? quick.pendingRetarget?.targetID ?? quick.targetID : target)
+        }
+        /// Whether this request may still put a box into the reader after
+        /// a wait. A closed box that automatic restoration put there
+        /// meanwhile is opened instead; an open one is being written.
+        func mayInstall() async -> Bool {
+            guard reader.quickReplyRequests == request, isShown(reader), reader.state.row?.threadId == row.threadId else {
+                return false
+            }
+            guard let appeared = reader.quickReply, appeared.threadID == row.threadId, appeared.isEditing else {
+                return true
+            }
+            if !appeared.isOpen {
+                await reopen(appeared, mode: mode, to: wantedTarget(appeared))
+            }
+            return false
+        }
+        if let existing = reader.quickReply, existing.threadID == row.threadId, existing.isEditing {
+            existing.newestID = newest
+            await reopen(existing, mode: mode, to: wantedTarget(existing))
+            return
+        }
+        // Each saved reply of the conversation is tried once, newest first.
+        var tried: Set<Int64> = []
+        while let entry = savedQuickReplyEntry(threadID: row.threadId), tried.insert(entry.id).inserted {
             // The saved draft has one editor: where it is open already, that one is shown.
             if compose.isQueueing(entry.id) {
                 return
@@ -40,23 +110,53 @@ extension AppModel {
                 showInWindow(editor)
                 return
             }
-            if let restored = await restoreQuickReply(entry, threadID: row.threadId, newest: newest) {
+            let outcome: QuickReplyRead = await restoreQuickReply(entry, threadID: row.threadId, newest: newest)
+            // The read may have waited: the reader may show another
+            // conversation by now, or hold a reply begun meanwhile.
+            guard await mayInstall() else {
+                return
+            }
+            switch outcome {
+            case .restored(let restored):
                 reader.quickReply = restored
-                await reopen(
-                    restored, mode: mode, to: messageID ?? (mode == nil && !reader.showsFocus ? restored.targetID : target))
+                await reopen(restored, mode: mode, to: wantedTarget(restored))
                 return
-            }
-            // Not restored because it was opened elsewhere, or began to be queued, meanwhile.
-            if compose.isQueueing(entry.id) {
-                return
-            }
-            if let editor = editor(ofDraft: entry.id) {
-                showInWindow(editor)
-                return
+            case .unavailable:
+                // Opened elsewhere, or began to be queued, meanwhile.
+                if compose.isQueueing(entry.id) {
+                    return
+                }
+                if let editor = editor(ofDraft: entry.id) {
+                    showInWindow(editor)
+                    return
+                }
+                tried.formUnion(drafts.map(\.id))
+            case .failed(let error):
+                // The draft could not be read. While it is still listed
+                // (not only as the newest) it is a reply of this
+                // conversation, so no other one is started. Once it is
+                // gone, another saved reply of the conversation is tried.
+                await refreshDrafts()
+                guard await mayInstall() else {
+                    return
+                }
+                if drafts.contains(where: { $0.id == entry.id }) {
+                    notice = "Could not open the draft: \(ErrorText.describe(error))"
+                    return
+                }
             }
         }
         let newMode: QuickReplyMode = mode ?? .reply
-        guard let info = await quickReplyDraft(newMode, to: target) else {
+        let read: Result<DraftInfo, Error> = await quickReplyDraft(newMode, to: target)
+        guard await mayInstall() else {
+            return
+        }
+        let info: DraftInfo
+        switch read {
+        case .success(let made):
+            info = made
+        case .failure(let error):
+            reportQuickReplyFailure(error, mode: newMode, target: target, place: QuickReplyPlace(reader: reader, threadID: row.threadId))
             return
         }
         let draft: ComposeDraft = QuickReplyModel.committingRecipients(
@@ -68,6 +168,36 @@ extension AppModel {
             original: info.markdown, userText: "", isOpen: true)
     }
 
+    /// Where a quick reply asked for now belongs (`QuickReplyPlace`).
+    ///
+    /// - Parameter reader: The reader clicked in; `nil` for the active one.
+    /// - Returns: The place, or `nil` when the reader shows no conversation.
+    public func quickReplyPlace(in reader: ReaderModel? = nil) -> QuickReplyPlace? {
+        let clicked: ReaderModel = reader ?? activeReader
+        return clicked.state.row.map { QuickReplyPlace(reader: clicked, threadID: $0.threadId) }
+    }
+
+    /// Whether a reader is still one of the app's: the mailbox tab's, a
+    /// mail tab's or a message window's.
+    ///
+    /// - Parameter candidate: The reader.
+    /// - Returns: `false` once its tab or window closed.
+    func isShown(_ candidate: ReaderModel) -> Bool {
+        ([reader] + conversationTabs.map(\.reader)).contains { $0 === candidate }
+    }
+
+    /// Whether a saved reply restored for a conversation may still be put
+    /// into a reader after a wait: the reader shows that conversation
+    /// and holds no reply that is being written.
+    ///
+    /// - Parameters:
+    ///   - reader: The reader.
+    ///   - threadID: The conversation the reply is for.
+    /// - Returns: `false` when the reader moved on or got another reply.
+    func canInstallQuickReply(in reader: ReaderModel, threadID: Int64) -> Bool {
+        isShown(reader) && reader.state.row?.threadId == threadID && reader.quickReply?.isEditing != true
+    }
+
     /// Open a quick reply being written, first switching it to another mode
     /// or message when asked.
     ///
@@ -76,11 +206,22 @@ extension AppModel {
     ///   - mode: The mode asked for; `nil` keeps its own.
     ///   - target: The message to answer.
     private func reopen(_ quick: QuickReplyModel, mode: QuickReplyMode?, to target: UInt64) async {
-        let wanted: QuickReplyMode = mode ?? quick.mode
-        if wanted != quick.mode || target != quick.targetID {
-            await retargetQuickReply(quick, mode: wanted, to: target)
+        switch await retargetQuickReply(quick, mode: mode ?? quick.pendingRetarget?.mode ?? quick.mode, to: target) {
+        case .applied, .failed:
+            quick.open()
+        case .superseded:
+            // Esc closed the box meanwhile, or a later request opens it.
+            return
         }
-        quick.open()
+    }
+
+    /// The reader that shows a quick reply under its own conversation.
+    ///
+    /// - Parameter quick: The quick reply.
+    /// - Returns: The reader, or `nil` when no reader holds the box or
+    ///   the one that does shows another conversation.
+    func reader(holding quick: QuickReplyModel) -> ReaderModel? {
+        ([reader] + conversationTabs.map(\.reader)).first { $0.quickReply === quick && $0.state.row?.threadId == quick.threadID }
     }
 
     /// Restore a conversation's saved quick-reply draft into a closed box,
@@ -97,8 +238,8 @@ extension AppModel {
             return
         }
         let newest: UInt64 = reader.state.messages.last?.id ?? row.id
-        guard let restored = await restoreQuickReply(entry, threadID: row.threadId, newest: newest),
-            reader.state.row?.threadId == row.threadId, reader.quickReply?.isEditing != true
+        guard case .restored(let restored) = await restoreQuickReply(entry, threadID: row.threadId, newest: newest),
+            canInstallQuickReply(in: reader, threadID: row.threadId)
         else {
             return
         }
@@ -117,40 +258,57 @@ extension AppModel {
     /// Switch the open quick reply's mode (the mode menu): recipients and
     /// subject come from the core's draft for that mode.
     ///
-    /// - Parameter mode: The new mode.
-    public func setQuickReplyMode(_ mode: QuickReplyMode) async {
-        guard let quick = activeReader.quickReply, quick.mode != mode else {
+    /// - Parameters:
+    ///   - mode: The new mode.
+    ///   - pressed: The box the menu belongs to; `nil` for the active reader's.
+    public func setQuickReplyMode(_ mode: QuickReplyMode, of pressed: QuickReplyModel? = nil) async {
+        guard let quick = pressed ?? activeReader.quickReply else {
             return
         }
-        await retargetQuickReply(quick, mode: mode, to: quick.targetID)
+        // Choosing the mode shown counts too: it drops a change still being read.
+        _ = await retargetQuickReply(quick, mode: mode, to: quick.pendingRetarget?.targetID ?? quick.targetID)
     }
 
     /// Choose a mode in the mode menu (a click, or Return on the highlighted
     /// row): the menu closes and the box switches to it.
     ///
-    /// - Parameter mode: The mode; `nil` chooses the highlighted row.
-    public func chooseQuickReplyMode(_ mode: QuickReplyMode? = nil) async {
-        guard let quick = activeReader.quickReply, let chosen = mode ?? quick.modeMenu?.highlighted else {
+    /// - Parameters:
+    ///   - mode: The mode; `nil` chooses the highlighted row.
+    ///   - pressed: The box the menu belongs to; `nil` for the active reader's.
+    public func chooseQuickReplyMode(_ mode: QuickReplyMode? = nil, of pressed: QuickReplyModel? = nil) async {
+        guard let quick = pressed ?? activeReader.quickReply, let chosen = mode ?? quick.modeMenu?.highlighted else {
             return
         }
         quick.closeModeMenu()
-        await setQuickReplyMode(chosen)
+        await setQuickReplyMode(chosen, of: quick)
     }
 
     /// "Reply to the latest instead": answer the newest message, with its recipients.
-    public func replyToLatestInstead() async {
-        guard let quick = activeReader.quickReply, quick.isEarlier else {
+    ///
+    /// - Parameter pressed: The box the row belongs to; `nil` for the active reader's.
+    public func replyToLatestInstead(of pressed: QuickReplyModel? = nil) async {
+        guard let quick = pressed ?? activeReader.quickReply, quick.isEarlier else {
             return
         }
-        await retargetQuickReply(quick, mode: quick.mode, to: quick.newestID)
+        _ = await retargetQuickReply(quick, mode: quick.pendingRetarget?.mode ?? quick.mode, to: quick.newestID)
     }
 
     /// Send the open quick reply as compose sends (the quote included, and
     /// the signature while "Add signature" is ticked; undo bar, delivery); the box goes back to the idle row.
     /// Without any recipient nothing is sent: the box stays open in its
     /// "Add a recipient" state with the caret in the address input.
-    public func sendQuickReply() async {
-        guard let quick = activeReader.quickReply else {
+    ///
+    /// - Parameter pressed: The box Send was pressed in, taken before
+    ///   any wait, so that another tab coming forward meanwhile does not
+    ///   change what is sent; `nil` for the active reader's box now.
+    public func sendQuickReply(_ pressed: QuickReplyModel? = nil) async {
+        // Only an open box that a reader still shows under its own
+        // conversation is sent, and not while a change of its mode or
+        // message is read: it would go to the recipients shown before,
+        // not to those asked for. Send is pressed again once they show.
+        guard let quick = pressed ?? activeReader.quickReply, quick.isOpen, quick.pendingRetarget == nil,
+            reader(holding: quick) != nil
+        else {
             return
         }
         if await quick.compose.send() != nil {
@@ -170,6 +328,8 @@ extension AppModel {
         }
         quick.close()
         focusRequest = .list
+        // The Retry of a failed Trash goes with the open box.
+        quick.compose.noteLeft()
         guard quick.compose.shouldSave else {
             return
         }
@@ -184,8 +344,11 @@ extension AppModel {
     /// The trash button: discard the reply's draft (deleting a saved one),
     /// close the box to the idle row and offer "Draft discarded" with undo,
     /// which brings the box back with everything it had.
-    public func discardQuickReply() async {
-        guard let quick = activeReader.quickReply else {
+    ///
+    /// - Parameter pressed: The box Trash was pressed in, taken before
+    ///   any wait; `nil` for the active reader's box now.
+    public func discardQuickReply(_ pressed: QuickReplyModel? = nil) async {
+        guard let quick = pressed ?? activeReader.quickReply, reader(holding: quick) != nil else {
             return
         }
         await discard(quick)
@@ -240,7 +403,8 @@ extension AppModel {
             openQuickReplyInFullEditor()
             return true
         case .compose(.send):
-            Task { await sendQuickReply() }
+            // The box is taken now: the task may run after another tab came forward.
+            Task { await sendQuickReply(quick) }
             return true
         case .compose(let composeKey):
             let outcome: ComposeKeyOutcome = quick.compose.handle(composeKey)
@@ -294,45 +458,97 @@ extension AppModel {
         }
     }
 
-    /// Fetch the core's draft for a mode and message and retarget the reply to it.
+    /// Whether a quick reply's recipients may change: it is being
+    /// written, and no Send (its attachment check included), Trash or
+    /// Undo of Cancel is at work on it.
+    ///
+    /// - Parameter quick: The quick reply.
+    /// - Returns: `false` while what the box shows is being used.
+    private func canRetarget(_ quick: QuickReplyModel) -> Bool {
+        quick.isEditing && !quick.compose.isDiscarding && !quick.compose.attachmentWarning.isChecking
+            && quick.compose.savedDraftID.map(compose.isQueueing) != true
+    }
+
+    /// Switch a quick reply to a mode and message, with the core's draft
+    /// for them. Only the latest choice is applied, and only to a box
+    /// that is still written under its conversation: an older one that
+    /// is read late would put its recipients and original under newer
+    /// text. Choosing what the box shows drops a change being read.
     ///
     /// - Parameters:
     ///   - quick: The quick reply.
     ///   - mode: The mode.
     ///   - target: The message answered.
-    private func retargetQuickReply(_ quick: QuickReplyModel, mode: QuickReplyMode, to target: UInt64) async {
-        guard let info = await quickReplyDraft(mode, to: target) else {
-            return
+    /// - Returns: What became of it.
+    private func retargetQuickReply(
+        _ quick: QuickReplyModel, mode: QuickReplyMode, to target: UInt64
+    ) async -> RetargetOutcome {
+        guard let reader = reader(holding: quick), canRetarget(quick) else {
+            return .superseded
         }
-        quick.retarget(info, mode: mode, targetID: target)
+        if mode == quick.mode, target == quick.targetID {
+            quick.cancelRetarget()
+            return .applied
+        }
+        let request: UUID = quick.beginRetarget(mode: mode, targetID: target)
+        let read: Result<DraftInfo, Error> = await quickReplyDraft(mode, to: target)
+        guard quick.endRetarget(request), self.reader(holding: quick) != nil, canRetarget(quick) else {
+            return .superseded
+        }
+        switch read {
+        case .success(let info):
+            quick.retarget(info, mode: mode, targetID: target)
+            return .applied
+        case .failure(let error):
+            reportQuickReplyFailure(
+                error, mode: mode, target: target, place: QuickReplyPlace(reader: reader, threadID: quick.threadID))
+            return .failed
+        }
     }
 
-    /// The core's reply or forward draft; a failure shows the usual notice
-    /// (a reply) or the "Couldn't start forwarding" toast with Retry.
+    /// Read the core's reply or forward draft off the main thread.
     ///
     /// - Parameters:
     ///   - mode: The mode.
     ///   - target: The message answered.
-    /// - Returns: The draft, or `nil` when the core failed.
-    private func quickReplyDraft(_ mode: QuickReplyMode, to target: UInt64) async -> DraftInfo? {
+    /// - Returns: The draft, or why the core failed.
+    private func quickReplyDraft(_ mode: QuickReplyMode, to target: UInt64) async -> Result<DraftInfo, Error> {
         let service: MailService = self.service
         do {
             switch mode {
             case .reply:
-                return try await Background.run { try service.replyDraft(messageId: target, replyAll: false) }
+                return .success(try await Background.run { try service.replyDraft(messageId: target, replyAll: false) })
             case .replyAll:
-                return try await Background.run { try service.replyDraft(messageId: target, replyAll: true) }
+                return .success(try await Background.run { try service.replyDraft(messageId: target, replyAll: true) })
             case .forward:
-                return try await Background.run { try service.forwardDraft(messageId: target) }
+                return .success(try await Background.run { try service.forwardDraft(messageId: target) })
             }
         } catch {
-            switch mode {
-            case .reply, .replyAll:
-                notice = "Could not start the reply: \(ErrorText.describe(error))"
-            case .forward:
-                showErrorToast(.forwardNotStarted) { [weak self] in await self?.openQuickReply(.forward, to: target) }
+            return .failure(error)
+        }
+    }
+
+    /// Say that the core could not make a reply (the usual notice) or a
+    /// forward (the "Couldn't start forwarding" toast, whose Retry works
+    /// only while the reader it was asked in is in front and shows the
+    /// same conversation).
+    ///
+    /// - Parameters:
+    ///   - error: Why.
+    ///   - mode: The mode.
+    ///   - target: The message answered.
+    ///   - place: Where it was asked for.
+    private func reportQuickReplyFailure(_ error: Error, mode: QuickReplyMode, target: UInt64, place: QuickReplyPlace) {
+        switch mode {
+        case .reply, .replyAll:
+            notice = "Could not start the reply: \(ErrorText.describe(error))"
+        case .forward:
+            showErrorToast(.forwardNotStarted) { [weak self] in
+                guard let self, let reader = place.reader, self.activeReader === reader else {
+                    return
+                }
+                await self.openQuickReply(.forward, to: target, in: place)
             }
-            return nil
         }
     }
 
@@ -346,22 +562,26 @@ extension AppModel {
     ///   - entry: The saved draft.
     ///   - threadID: The conversation.
     ///   - newest: The conversation's newest message.
-    /// - Returns: The quick reply, or `nil` when the draft could not be read,
-    ///   or is open in another editor or being queued by the time it was read.
-    private func restoreQuickReply(_ entry: DraftEntry, threadID: Int64, newest: UInt64) async -> QuickReplyModel? {
+    /// - Returns: The quick reply; `.unavailable` when the draft is open
+    ///   in another editor, being queued or kept changing while it was
+    ///   read; `.failed` when it could not be read.
+    private func restoreQuickReply(_ entry: DraftEntry, threadID: Int64, newest: UInt64) async -> QuickReplyRead {
         // What was read is of use only if nothing wrote, deleted or queued
         // the draft meanwhile: else it is read again, and a draft that is
         // gone by then is not restored.
         for _ in 0..<4 {
             let changesBefore: Int = compose.timesChanged(entry.id)
-            if let restored = await readQuickReply(entry, threadID: threadID, newest: newest) {
-                return restored
-            }
-            if compose.timesChanged(entry.id) == changesBefore {
-                return nil
+            let outcome: QuickReplyRead = await readQuickReply(entry, threadID: threadID, newest: newest)
+            switch outcome {
+            case .restored, .failed:
+                return outcome
+            case .unavailable:
+                if compose.timesChanged(entry.id) == changesBefore {
+                    return outcome
+                }
             }
         }
-        return nil
+        return .unavailable
     }
 
     /// One attempt of `restoreQuickReply`.
@@ -370,18 +590,31 @@ extension AppModel {
     ///   - entry: The saved draft.
     ///   - threadID: The conversation.
     ///   - newest: The conversation's newest message.
-    /// - Returns: The quick reply, or `nil` when the draft could not be
-    ///   read, changed while it was read, or is open or being queued.
-    private func readQuickReply(_ entry: DraftEntry, threadID: Int64, newest: UInt64) async -> QuickReplyModel? {
+    /// - Returns: The quick reply; `.unavailable` when the draft changed
+    ///   while it was read, or is open or being queued; `.failed` when
+    ///   the draft or its mark could not be read.
+    private func readQuickReply(_ entry: DraftEntry, threadID: Int64, newest: UInt64) async -> QuickReplyRead {
         let service: MailService = self.service
         let draftID: Int64 = entry.id
-        // A box that is closing on this draft writes its last text first.
+        // An editor whose first save made this draft gets its id first,
+        // and a box that is closing on the draft writes its last text.
+        await compose.firstSavesFinished()
         await compose.closingFinished(ofDraft: draftID)
         let changesBefore: Int = compose.timesChanged(draftID)
-        guard !compose.isQueueing(draftID), editor(ofDraft: draftID) == nil,
-            let info = try? await Background.run({ try service.loadDraft(draftId: draftID) })
-        else {
-            return nil
+        // Whether the draft is a message out of the Outbox is read with
+        // it: such a draft stays one with nothing typed in it, so a
+        // draft whose answer is not known is not restored at all.
+        guard !compose.isQueueing(draftID), editor(ofDraft: draftID) == nil else {
+            return .unavailable
+        }
+        let info: DraftInfo
+        let cancelled: Bool
+        do {
+            (info, cancelled) = try await Background.run {
+                (try service.loadDraft(draftId: draftID), try service.draftIsCancelledMessage(draftId: draftID))
+            }
+        } catch {
+            return .failed(error)
         }
         let mode: QuickReplyMode
         let target: UInt64
@@ -416,15 +649,10 @@ extension AppModel {
         await compose.closingFinished(ofDraft: draftID)
         guard !compose.isQueueing(draftID), compose.timesChanged(draftID) == changesBefore, editor(ofDraft: draftID) == nil
         else {
-            return nil
+            return .unavailable
         }
         let model: ComposeModel = makeComposeModel(saved, focus: .body, savedDraftID: draftID)
-        // A message out of the Outbox stays a draft with nothing typed in it.
-        model.isCancelledMessage = (try? await Background.run { try service.draftIsCancelledMessage(draftId: draftID) }) ?? false
-        guard !compose.isQueueing(draftID), compose.timesChanged(draftID) == changesBefore, editor(ofDraft: draftID) == nil
-        else {
-            return nil
-        }
+        model.isCancelledMessage = cancelled
         model.storedForwardLink = ForwardLink(draftID: draftID, messageID: entry.forwardOf)
         if let fresh, user != nil {
             // Untouched means "as a new box would start", not "as it was saved":
@@ -435,9 +663,10 @@ extension AppModel {
                     addsSignature: accountSigns,
                     saved: model.draft))
         }
-        return QuickReplyModel(
-            compose: model, threadID: threadID, mode: mode, targetID: target, newestID: newest,
-            original: original ?? "", userText: user ?? info.markdown, isOpen: false, hasTail: user != nil)
+        return .restored(
+            QuickReplyModel(
+                compose: model, threadID: threadID, mode: mode, targetID: target, newestID: newest,
+                original: original ?? "", userText: user ?? info.markdown, isOpen: false, hasTail: user != nil))
     }
 
     /// What a new quick reply would start with, as it reads after a save and

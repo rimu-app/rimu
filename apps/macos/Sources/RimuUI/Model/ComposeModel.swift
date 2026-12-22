@@ -236,6 +236,9 @@ public final class ComposeModel: Identifiable {
     /// What the editor held when Trash failed to delete its saved
     /// draft: while it still holds exactly that, the discard is owed.
     var failedDiscardOf: ComposeDraft?
+    /// Counts the discards begun and given up (`endDiscardAttempt`): the
+    /// Retry of a failed Trash works only for the attempt that failed.
+    @ObservationIgnored var discardAttempt: Int = 0
     /// Asks for the saved draft with this id for a send or a discard
     /// by this editor: the token to give it back with, or `nil` when
     /// another operation owns the draft (`ComposeCenter.take`). An
@@ -245,6 +248,12 @@ public final class ComposeModel: Identifiable {
     @ObservationIgnored var giveDraftBack: (@MainActor (Int64, UUID) -> Void)?
     /// The saved draft this editor's send or discard owns, with its token.
     @ObservationIgnored var ownedDraft: (id: Int64, token: UUID?)?
+    /// Called when the editor leaves the screen: its box was left
+    /// (`beginClose()`) or its window closed (`ComposeCenter.closeWindow`).
+    @ObservationIgnored var onLeft: (@MainActor (ComposeModel) -> Void)?
+    /// Called when the saved draft with this id is gone through this
+    /// editor: sent, discarded, or deleted as an erased reply.
+    @ObservationIgnored var onDraftGone: (@MainActor (Int64) -> Void)?
     /// Whether a discard is under way: nothing is sent meanwhile.
     @ObservationIgnored var isDiscarding: Bool = false
     /// Called after a save failed (`saveError` holds why).
@@ -843,6 +852,12 @@ public final class ComposeModel: Identifiable {
         // taken where that id is set (`performSave`), before anyone
         // else can learn of the draft.
         await saveChain?.value
+        // The draft may have its id only now: nothing is queued from a
+        // draft this send does not own.
+        guard ownDraft() else {
+            phase = .editing
+            return nil
+        }
         var record: DraftInfo = draft.info()
         // Images set to "Reduce file size" go out as their smaller copies.
         record.attachments = await sendingFiles()
@@ -867,6 +882,9 @@ public final class ComposeModel: Identifiable {
             // The core deleted the saved draft once the message was queued.
             if let savedID {
                 onDraftTouched?(savedID)
+            }
+            if let savedID {
+                onDraftGone?(savedID)
             }
             savedDraftID = nil
             lastSavedAt = nil

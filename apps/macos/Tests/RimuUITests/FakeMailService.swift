@@ -182,6 +182,21 @@ final class FakeMailService: MailService, @unchecked Sendable {
     private var draftClock: Int64 = 1_700_000_000
     /// How long `saveDraft` blocks (to test the quit bound).
     var saveDelay: TimeInterval = 0
+    /// How long `saveDraft` blocks after it stored the draft, before it
+    /// returns the id.
+    var saveReturnDelay: TimeInterval = 0
+    /// The error `draftIsCancelledMessage` throws, if set.
+    var cancelledLookupError: Error?
+    /// How long `replyDraft` blocks.
+    var replyDraftDelay: TimeInterval = 0
+    /// How long `drafts` blocks after it read the list, before it returns it.
+    var draftsReturnDelay: TimeInterval = 0
+    /// How long `threadOutgoing` blocks (a conversation stays loading).
+    var threadOutgoingDelay: TimeInterval = 0
+    /// How long `drafts` blocks.
+    var draftsDelay: TimeInterval = 0
+    /// The one draft `cancelledLookupError` is thrown for; `nil` for every draft.
+    var cancelledLookupFailsOnly: Int64?
     /// How long `send` blocks before it queues.
     var sendDelay: TimeInterval = 0
     /// How long `loadDraft` blocks after it has read the draft.
@@ -1340,7 +1355,11 @@ final class FakeMailService: MailService, @unchecked Sendable {
     /// - Parameter threadId: The thread.
     /// - Returns: The waiting entries.
     func threadOutgoing(threadId: Int64) throws -> [OutboxEntry] {
-        record("threadOutgoing") {
+        let delay: TimeInterval = locked { threadOutgoingDelay }
+        if delay > 0 {
+            Thread.sleep(forTimeInterval: delay)
+        }
+        return record("threadOutgoing") {
             outboxEntries.map(\.entry).filter { entry in
                 switch entry.status {
                 case .queued, .sending, .failed: return outgoingThreadLocked(entry.id) == threadId
@@ -1593,7 +1612,11 @@ final class FakeMailService: MailService, @unchecked Sendable {
     ///   quoting in its Markdown, or carrying its original apart after
     ///   `setRepliesCarryOriginal(true)`.
     func replyDraft(messageId: UInt64, replyAll: Bool) throws -> DraftInfo {
-        try recordThrowing("replyDraft") {
+        let delay: TimeInterval = locked { replyDraftDelay }
+        if delay > 0 {
+            Thread.sleep(forTimeInterval: delay)
+        }
+        return try recordThrowing("replyDraft") {
             guard let row = messagesByID[messageId] else {
                 throw RimuError.NotFound(message: "no message \(messageId)")
             }
@@ -2477,7 +2500,7 @@ final class FakeMailService: MailService, @unchecked Sendable {
         if delay > 0 {
             Thread.sleep(forTimeInterval: delay)
         }
-        return try recordThrowing("saveDraft") {
+        let saved: Int64 = try recordThrowing("saveDraft") {
             if let saveError {
                 throw saveError
             }
@@ -2486,13 +2509,24 @@ final class FakeMailService: MailService, @unchecked Sendable {
             savedDrafts[id] = (draft, draftClock)
             return id
         }
+        // The draft is stored: only its id is late.
+        let returnDelay: TimeInterval = locked { saveReturnDelay }
+        if returnDelay > 0 {
+            Thread.sleep(forTimeInterval: returnDelay)
+        }
+        return saved
     }
 
     /// See `MailService.drafts()`.
     ///
     /// - Returns: Saved drafts, most recently edited first.
     func drafts() throws -> [DraftEntry] {
-        record("drafts") {
+        let delay: TimeInterval = locked { draftsDelay }
+        if delay > 0 {
+            Thread.sleep(forTimeInterval: delay)
+        }
+        let returnDelay: TimeInterval = locked { draftsReturnDelay }
+        let read: [DraftEntry] = record("drafts") {
             savedDrafts
                 .sorted { $0.value.updatedAt > $1.value.updatedAt }
                 .map { id, saved in
@@ -2511,6 +2545,10 @@ final class FakeMailService: MailService, @unchecked Sendable {
                     )
                 }
         }
+        if returnDelay > 0 {
+            Thread.sleep(forTimeInterval: returnDelay)
+        }
+        return read
     }
 
     /// Make archive, trash, star and read changes throw (or succeed again with `nil`).
@@ -2609,7 +2647,12 @@ final class FakeMailService: MailService, @unchecked Sendable {
     ///
     /// - Returns: Whether it is such a draft.
     func draftIsCancelledMessage(draftId: Int64) throws -> Bool {
-        locked { cancelledDrafts[draftId] != nil && cancelledDrafts[draftId] == savedDrafts[draftId]?.draft }
+        try locked {
+            if let cancelledLookupError, cancelledLookupFailsOnly == nil || cancelledLookupFailsOnly == draftId {
+                throw cancelledLookupError
+            }
+            return cancelledDrafts[draftId] != nil && cancelledDrafts[draftId] == savedDrafts[draftId]?.draft
+        }
     }
 
     /// Make a draft that came out of the Outbox an ordinary one, as the

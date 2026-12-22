@@ -157,6 +157,12 @@ extension AppModel {
             return
         }
         await refreshDrafts()
+        // The draft was listed before this (`refreshLive`): it may have
+        // been opened and sent or discarded since, and then there is
+        // nothing for Undo to queue.
+        guard !compose.isGone(draftID), drafts.contains(where: { $0.id == draftID }) else {
+            return
+        }
         undo.present(
             UndoOffer(
                 kind: .outgoingCancelled(draftID: draftID, accountID: entry.accountId), label: "Moved to Drafts",
@@ -261,7 +267,8 @@ extension AppModel {
                 try service.sendCancelledAgain(savedDraftId: draftID, undoSeconds: UInt32(undoSeconds))
             }
             // A read of the draft still under way must not open it.
-            compose.noteChanged(draftID)
+            draftChanged(draftID)
+            draftGone(draftID)
             for editor in held {
                 editor.endHold(queued: outboxID)
                 compose.remove(editor.id)

@@ -2526,8 +2526,8 @@ RFC 3156) or S/MIME (RFC 8551). Encrypting what is sent is a later slice.
   it shows that editor (`AppModel.editor(ofDraft:)`, `showInWindow`),
   and an editor that closed with a save that failed stays with the
   compose center until its text is saved or discarded. While Undo
-  runs, the draft is marked (`ComposeCenter.setQueueing`) and is not
-  opened. Cancel puts the forward link back on the draft from the
+  runs it owns the draft (`ComposeCenter.take`, `giveBack`), which is
+  not opened. Cancel puts the forward link back on the draft from the
   conversation the message was queued in (`set_forward_target`).
   A read of the draft that began before the draft was written,
   deleted, sent or queued by Undo is not used: the draft is read again,
@@ -2536,20 +2536,64 @@ RFC 3156) or S/MIME (RFC 8551). Encrypting what is sent is a later slice.
   its undo, only once the saved draft is deleted; a deletion that
   fails leaves the editor as it was, and a quick reply then shows
   "Couldn't discard the draft", whose Retry discards, also after the
-  box gave its editor to a window. One operation owns a saved draft
+  box gave its editor to a window. That toast is about one saved
+  draft and goes when the draft is written, deleted, sent, queued or
+  taken by an operation (Undo of Cancel included), or when its editor
+  leaves the screen, a box by being left and a window by closing
+  (`retireDiscardRetry`, `ComposeCenter.closeWindow`); its Retry
+  checks the same again and does nothing for an editor that is on no
+  screen (one kept without a window included) or a draft that changed. One operation owns a saved draft
   from its start to its end and only it gives the draft back
   (`ComposeCenter.take`, `giveBack`): Undo of Cancel, a send from the
   draft's editor (the waits for a pending save and for attachments
   included; a draft that gets its id from a save during the send is
   taken where the id is set) or a discard. Nothing opens an owned
   draft, a send or discard of a draft another operation owns does
-  nothing, and Undo pressed meanwhile keeps its offer. A saved reply
+  nothing, and Undo pressed meanwhile keeps its offer until the draft
+  is sent, discarded or deleted as an erased reply
+  (`ComposeModel.onDraftGone`), which drops "Moved to Drafts" from the
+  bar and the history (`forgetCancelOffer`). Opening a draft first waits for
+  every first save still running (`ComposeCenter.firstSavesFinished`):
+  the draft may be stored before its id reaches its editor, and that
+  editor, or the send that owns the draft, is found only by the id. A
+  send queues nothing from a draft it does not own once that id is
+  known. A saved reply
   or forward is deleted as emptied, on close and on Undo, only when
   the user erased it (`isErasedAnswer`; `savedErasure` keeps that
   across autosaves) or it is not a message out of the Outbox
   (`isCancelledMessage`, which the core answers from the draft's
   stored `cancelled_sign`, `draft_is_cancelled_message`): a message
-  queued with nothing typed and cancelled stays a draft. An effective change of the
+  queued with nothing typed and cancelled stays a draft. The mark is
+  read together with the draft, and a draft whose mark cannot be read
+  is not opened or restored: Reply on its conversation then says
+  "Could not open the draft" and starts no second reply
+  (`QuickReplyRead.failed`), unless the draft is gone from the list.
+  A quick reply that was read or made after a wait is put into its
+  reader only while the reader still shows that conversation and
+  holds no reply being written (`canInstallQuickReply`). Send, Trash
+  and the mode choices act on the box they were pressed in, taken
+  before any wait, and only while a reader shows it under its own
+  conversation (`reader(holding:)`): a tab that comes forward
+  meanwhile changes nothing. Of the core's drafts read for a change
+  of mode or message, only the one for the latest choice is applied
+  (`QuickReplyModel.pendingRetarget`); choosing what the box shows
+  counts as a choice, and Esc drops the change being read. While one
+  is read Send does nothing, since the box does not show the
+  recipients asked for, and no change is applied once Send, Trash or
+  Undo of Cancel is at work on the box (`canRetarget`). Of several
+  replies asked for in a reader, only the latest opens a box
+  (`ReaderModel.quickReplyRequests`, moved by a change of conversation
+  too). A click on a message's Reply takes its reader and conversation
+  at once (`QuickReplyPlace`), as does the Retry of "Couldn't start
+  forwarding"; without them a message is answered only when the
+  conversation shown is known to have it, which while it loads is only
+  its list row's. Leaving the editor (Esc included) gives up a Trash
+  that failed (`ComposeModel.noteLeft`): a later failure is a failed
+  save, and the old Retry does nothing. A draft that is gone
+  (`ComposeCenter.isGone`) is left out of a drafts list read before,
+  a list that a later refresh has overtaken is not used, and Cancel
+  offers "Moved to Drafts" only for a draft that is not gone and is
+  still listed when the offer is made. An effective change of the
   forward link moves the draft's revision. A read waits for a quick reply
   that is still closing on the draft (`ComposeModel.beginClose`,
   `closingFinished(ofDraft:)`); closing a conversation tab or a

@@ -178,6 +178,7 @@ extension ComposeModel {
         // Set before the attempt: whoever hears of the failure sees that
         // it was a discard that failed. A deletion that works clears it.
         failedDiscardOf = draft
+        discardAttempt += 1
         guard await deleteSavedDraft() else {
             return
         }
@@ -204,7 +205,8 @@ extension ComposeModel {
             // The saved draft still holds what it held: the editor keeps
             // its id, so nothing else takes the draft for abandoned text.
             saveError = "Could not delete the draft: \(ErrorText.describe(error))"
-            deletionFailed = true
+            // Not for a Trash that was given up while it ran: the draft is kept.
+            deletionFailed = !isDiscarding || failedDiscardOf != nil
             onSaveFailed?(self)
             return false
         }
@@ -216,6 +218,7 @@ extension ComposeModel {
         failedDiscardOf = nil
         savedErasure = false
         onDraftTouched?(id)
+        onDraftGone?(id)
         onDraftsChanged?()
         return true
     }
@@ -378,11 +381,34 @@ extension ComposeModel {
     /// moved on or closed): `windowDidClose` runs in a task of its own,
     /// which `closeFinished()` waits for.
     public func beginClose() {
+        noteLeft()
         let previous: Task<Void, Never>? = closing
         closing = Task { @MainActor in
             await previous?.value
             await self.windowDidClose()
         }
+    }
+
+    /// Tell the app that the editor left the screen (`onLeft`).
+    /// Leaving keeps the draft, so a Trash that failed before is over.
+    public func noteLeft() {
+        endDiscardAttempt()
+        onLeft?(self)
+    }
+
+    /// Give up a Trash that failed: the draft is kept, so a later failure
+    /// is that of a save, and the old Retry does nothing.
+    private func endDiscardAttempt() {
+        discardAttempt += 1
+        if failedDiscardOf != nil {
+            failedDiscardOf = nil
+            deletionFailed = false
+        }
+    }
+
+    /// Wait for the saves begun so far, if one is running.
+    public func saveFinished() async {
+        await saveChain?.value
     }
 
     /// Wait for the close begun with `beginClose()`, if one is running.

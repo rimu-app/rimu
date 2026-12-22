@@ -91,11 +91,17 @@ extension AppModel {
     }
 
     /// Reload the saved drafts list off the main thread; keeps the old list on failure.
+    /// A list that a later refresh has overtaken is not used, and a draft
+    /// that went away while the list was read is left out.
     public func refreshDrafts() async {
         let service: MailService = self.service
-        if let loaded = try? await Background.run({ try service.drafts() }) {
-            drafts = loaded
+        draftsRefreshes += 1
+        let refresh: Int = draftsRefreshes
+        guard let loaded = try? await Background.run({ try service.drafts() }), refresh > draftsShown else {
+            return
         }
+        draftsShown = refresh
+        drafts = loaded.filter { !compose.isGone($0.id) }
     }
 
     /// Reopen a saved draft: bring its window forward if it is open, move
@@ -106,6 +112,9 @@ extension AppModel {
     ///
     /// - Parameter id: The draft id.
     public func openSavedDraft(_ id: Int64) async {
+        // An editor whose first save made this draft may not have its
+        // id yet: it is that draft's editor, or the send that owns it.
+        await compose.firstSavesFinished()
         guard !compose.isQueueing(id) else {
             return
         }
@@ -225,17 +234,23 @@ extension AppModel {
             guard let self, let token = self.compose.take(id) else {
                 return nil
             }
-            // A send or a new Trash of this draft retires the Retry of an earlier failed Trash.
-            if self.errorToast == .draftNotDiscarded {
-                self.clearErrorToast()
-            }
+            // A send or a new Trash of this draft retires the Retry of an earlier failed Trash of it.
+            self.retireDiscardRetry(ofDraft: id)
             return token
         }
         model.giveDraftBack = { [weak self] id, token in
             self?.compose.giveBack(id, token)
         }
         model.onDraftTouched = { [weak self] id in
-            self?.compose.noteChanged(id)
+            self?.draftChanged(id)
+        }
+        model.onDraftGone = { [weak self] id in
+            self?.draftGone(id)
+        }
+        model.onLeft = { [weak self] model in
+            if let id = model.savedDraftID {
+                self?.retireDiscardRetry(ofDraft: id)
+            }
         }
         model.onDraftsChanged = { [weak self] in
             Task { await self?.refreshDrafts() }

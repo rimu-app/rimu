@@ -50,17 +50,29 @@ extension AppModel {
             }
             return
         }
-        if model.owesDiscard {
+        if model.owesDiscard, let draftID = model.savedDraftID {
             // Trash failed: Retry is Trash again while the box holds what
-            // it held then, and a save of whatever was typed since.
-            showErrorToast(.draftNotDiscarded) { [weak self] in
+            // it held then, and a save of whatever was typed since. It
+            // does nothing once the editor is on no screen or the saved
+            // draft was changed, by this editor or another: the toast
+            // goes then (`retireDiscardRetry`), and this is checked again.
+            let changes: Int = compose.timesChanged(draftID)
+            let attempt: Int = model.discardAttempt
+            showErrorToast(.draftNotDiscarded, draft: draftID) { [weak self] in
+                guard let self, model.savedDraftID == draftID, self.compose.timesChanged(draftID) == changes,
+                    model.discardAttempt == attempt,
+                    self.quickReply(composeID: model.id)?.isOpen == true
+                        || (self.compose.model(for: model.id) != nil && !self.compose.isKept(model.id))
+                else {
+                    return
+                }
                 guard model.owesDiscard else {
                     // Changed since, or being sent: not discarded.
                     await model.writeOrDrop()
                     return
                 }
-                if let quick = self?.quickReply(composeID: model.id) {
-                    await self?.discard(quick)
+                if let quick = self.quickReply(composeID: model.id) {
+                    await self.discard(quick)
                 } else {
                     // The box gave its editor to a compose window (⌘O).
                     await model.discard()
@@ -70,6 +82,42 @@ extension AppModel {
         }
         showErrorToast(.draftNotSaved) {
             await model.writeOrDrop()
+        }
+    }
+
+    /// Note that a saved draft was written, deleted, sent or queued: a
+    /// read of it that began before is old (`ComposeCenter.noteChanged`)
+    /// and the Retry of a failed Trash of it is gone.
+    ///
+    /// - Parameter draftID: The saved draft.
+    func draftChanged(_ draftID: Int64) {
+        compose.noteChanged(draftID)
+        retireDiscardRetry(ofDraft: draftID)
+    }
+
+    /// Note that a saved draft is gone (sent, queued by Undo, discarded,
+    /// or deleted as an erased reply): it leaves the list now, a list
+    /// read before does not bring it back, and its Undo of Cancel has
+    /// nothing to queue.
+    ///
+    /// - Parameter draftID: The saved draft.
+    func draftGone(_ draftID: Int64) {
+        compose.noteGone(draftID)
+        if drafts.contains(where: { $0.id == draftID }) {
+            drafts.removeAll { $0.id == draftID }
+        }
+        forgetCancelOffer(ofDraft: draftID)
+    }
+
+    /// Drop "Moved to Drafts" for a saved draft that is gone.
+    ///
+    /// - Parameter used: The saved draft.
+    func forgetCancelOffer(ofDraft used: Int64) {
+        undo.forget { offer in
+            if case .outgoingCancelled(let draftID, _) = offer.kind {
+                return draftID == used
+            }
+            return false
         }
     }
 

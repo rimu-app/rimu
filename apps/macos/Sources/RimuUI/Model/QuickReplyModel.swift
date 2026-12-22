@@ -43,6 +43,20 @@ public final class QuickReplyModel {
     /// Bumped whenever the address input should take the keyboard (a send
     /// refused for having no recipient).
     public private(set) var recipientFocusRequests: Int = 0
+    /// A change of mode or message that was asked for and is being read.
+    struct PendingRetarget {
+        /// Tells this request from the ones before and after it.
+        let id: UUID
+        /// The mode asked for.
+        let mode: QuickReplyMode
+        /// The message to answer.
+        let targetID: UInt64
+    }
+
+    /// The latest change asked for that is not applied yet. Only this one
+    /// is applied; while it is read the box is not sent, as it does not
+    /// show the recipients asked for.
+    @ObservationIgnored private(set) var pendingRetarget: PendingRetarget?
     /// Attachments that came with the core's draft (a forward's originals),
     /// replaced when the mode or target changes; the user's own stay.
     @ObservationIgnored private var coreAttachmentIDs: Set<UUID>
@@ -305,6 +319,38 @@ public final class QuickReplyModel {
     /// Close the box to the idle row (the text stays; the caller saves it).
     public func close() {
         isOpen = false
+        // What closes is what the box shows: a change still being read is dropped.
+        cancelRetarget()
+    }
+
+    /// Ask for another mode or message; it replaces a change asked for before.
+    ///
+    /// - Parameters:
+    ///   - mode: The mode.
+    ///   - targetID: The message to answer.
+    /// - Returns: The request, for `endRetarget(_:)`.
+    func beginRetarget(mode: QuickReplyMode, targetID: UInt64) -> UUID {
+        let request: PendingRetarget = PendingRetarget(id: UUID(), mode: mode, targetID: targetID)
+        pendingRetarget = request
+        return request.id
+    }
+
+    /// The core answered a request.
+    ///
+    /// - Parameter id: The request.
+    /// - Returns: `true` when it is still the latest one, which is then
+    ///   over; `false` when it was replaced or dropped.
+    func endRetarget(_ id: UUID) -> Bool {
+        guard pendingRetarget?.id == id else {
+            return false
+        }
+        pendingRetarget = nil
+        return true
+    }
+
+    /// Drop the change being read, if any: the box stays as it is shown.
+    func cancelRetarget() {
+        pendingRetarget = nil
     }
 
     /// Send from another address (the From menu); another account's

@@ -35,6 +35,8 @@ public final class ComposeCenter {
     /// queued by Undo of Cancel. A read of a draft that began before
     /// such a change is told from one that began after by this count.
     @ObservationIgnored private var changedTimes: [Int64: Int] = [:]
+    /// The saved drafts that are gone (`noteGone`).
+    @ObservationIgnored private var gone: Set<Int64> = []
     /// The editors kept after they closed because their last save
     /// failed: registered, with no window and no keyboard.
     @ObservationIgnored private var kept: Set<UUID> = []
@@ -84,6 +86,32 @@ public final class ComposeCenter {
         }
     }
 
+    /// Note that a saved draft was deleted, sent or queued through the
+    /// app. The store never uses an id again.
+    ///
+    /// - Parameter draftID: The saved draft.
+    public func noteGone(_ draftID: Int64) {
+        gone.insert(draftID)
+    }
+
+    /// Whether a saved draft is gone (`noteGone`), whatever a list read
+    /// before still says.
+    ///
+    /// - Parameter draftID: The saved draft.
+    /// - Returns: `true` once it was deleted, sent or queued.
+    public func isGone(_ draftID: Int64) -> Bool {
+        gone.contains(draftID)
+    }
+
+    /// Wait for every first save that is running: an editor whose
+    /// draft has no id yet may have made a saved draft whose id has not
+    /// reached it. Afterwards that editor is found by the id, or owns it.
+    public func firstSavesFinished() async {
+        for editor in made.compactMap(\.model) where editor.savedDraftID == nil {
+            await editor.saveFinished()
+        }
+    }
+
     /// Note that a saved draft was written, deleted, sent or queued by
     /// Undo of Cancel: what was read of it before is old.
     ///
@@ -125,6 +153,24 @@ public final class ComposeCenter {
         if activeID == model.id {
             activeID = nil
         }
+    }
+
+    /// Whether an editor is kept without a window (`keepUnsaved`).
+    ///
+    /// - Parameter id: The editor's id.
+    /// - Returns: `true` for an editor that closed with a save that failed.
+    public func isKept(_ id: UUID) -> Bool {
+        kept.contains(id)
+    }
+
+    /// A compose window closed: its editor leaves the screen, writes
+    /// what it holds, and is forgotten or kept (`windowClosed`).
+    ///
+    /// - Parameter model: The window's editor.
+    public func closeWindow(_ model: ComposeModel) async {
+        model.noteLeft()
+        await model.windowDidClose()
+        windowClosed(model.id)
     }
 
     /// Forget a kept editor that has nothing unsaved any more (its save

@@ -64,11 +64,25 @@ extension AppModel {
     ///
     /// - Parameters:
     ///   - toast: The failure.
+    ///   - draft: The saved draft the toast is about, if it is about one.
     ///   - retry: Repeats the same change.
-    func showErrorToast(_ toast: ErrorToast, retry: @escaping @MainActor () async -> Void) {
+    func showErrorToast(_ toast: ErrorToast, draft: Int64? = nil, retry: @escaping @MainActor () async -> Void) {
         undo.dismiss()
         errorRetry = retry
+        errorToastDraft = draft
         errorToast = toast
+    }
+
+    /// Take away "Couldn't discard the draft" when it is about this
+    /// saved draft: the draft was written, deleted, sent or queued, an
+    /// operation took it, or its editor left the screen, so the Retry
+    /// would act on something else than what Trash was pressed on.
+    ///
+    /// - Parameter draftID: The saved draft.
+    func retireDiscardRetry(ofDraft draftID: Int64) {
+        if errorToast == .draftNotDiscarded, errorToastDraft == draftID {
+            clearErrorToast()
+        }
     }
 
     /// Retry the failed change (the toast's action). The toast goes; a new
@@ -79,6 +93,7 @@ extension AppModel {
         }
         errorToast = nil
         errorRetry = nil
+        errorToastDraft = nil
         await retry()
     }
 
@@ -89,6 +104,7 @@ extension AppModel {
     func showFailure(_ message: String) {
         undo.dismiss()
         errorRetry = nil
+        errorToastDraft = nil
         errorToast = .folderFailed(message)
     }
 
@@ -96,5 +112,6 @@ extension AppModel {
     func clearErrorToast() {
         errorToast = nil
         errorRetry = nil
+        errorToastDraft = nil
     }
 }

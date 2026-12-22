@@ -132,7 +132,9 @@ struct MessageFromRow: View {
                 }
                 IconButton(icon: .reply, title: "Reply", tooltip: "Reply to this message") {
                     let id: UInt64 = row.id
-                    Task { await model.openQuickReply(.reply, to: id) }
+                    // Taken at the click: another conversation may be shown when the task runs.
+                    let place: QuickReplyPlace? = model.quickReplyPlace(in: reader)
+                    Task { await model.openQuickReply(.reply, to: id, in: place) }
                 }
             }
         }

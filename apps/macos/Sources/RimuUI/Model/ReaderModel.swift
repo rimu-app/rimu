@@ -139,6 +139,10 @@ public final class ReaderModel {
     /// The quick reply under the shown conversation, once one was opened
     /// (or a saved one restored); dropped when another conversation opens.
     public var quickReply: QuickReplyModel?
+    /// Counts the times a quick reply was asked for here, and the changes
+    /// of conversation: only the latest request opens a box, and only
+    /// while the conversation it was made in is still shown.
+    @ObservationIgnored var quickReplyRequests: Int = 0
     /// The message whose trackers popover is open (the note's trackers
     /// link), if any; one at a time (see `ReaderModel+Trackers`).
     public internal(set) var trackersPopover: UInt64?
@@ -298,6 +302,9 @@ public final class ReaderModel {
     ) async -> [MessageRow] {
         if quickReply?.threadID != row.threadId {
             dropQuickReply()
+        }
+        if state.row?.threadId != row.threadId {
+            quickReplyRequests += 1
         }
         self.highlight = highlight
         state = .loading(row)
