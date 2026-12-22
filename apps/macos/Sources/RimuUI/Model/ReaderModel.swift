@@ -183,6 +183,10 @@ public final class ReaderModel {
     /// more (it became part of another one, or was deleted) and those shown
     /// are from before.
     private var isPartial: Bool = false
+    /// Whether the conversation could not be read when it was opened, and
+    /// was not since: only its row is shown, so other messages that a
+    /// refresh finds did not arrive.
+    @ObservationIgnored private var showsRowOnly: Bool = false
     /// Earlier messages folded into the "Older messages" row, oldest first;
     /// empty once unfolded (until the conversation opens again).
     public private(set) var foldedIDs: [UInt64] = []
@@ -497,6 +501,7 @@ public final class ReaderModel {
         toExpand = []
         refreshAfterLoad = nil
         isPartial = false
+        showsRowOnly = false
         self.highlight = highlight
         state = .loading(row)
         trackersPopover = nil
@@ -537,6 +542,7 @@ public final class ReaderModel {
                 decideMailbox(answer)
             }
             isPartial = loadsThread && answer?.messages.isEmpty != false
+            showsRowOnly = isPartial
         }
         if !pinnedOutgoing {
             outgoing = waiting
@@ -873,7 +879,14 @@ public final class ReaderModel {
             return []
         }
         let known: [UInt64: ThreadMessage] = Dictionary(uniqueKeysWithValues: latest.map { ($0.id, $0) })
-        let arrivedUnread: [UInt64] = fresh.filter { known[$0.id] == nil && !$0.isRead }.map(\.id)
+        var arrivedUnread: [UInt64] = fresh.filter { known[$0.id] == nil && !$0.isRead }.map(\.id)
+        if showsRowOnly, let askedID {
+            // Opened on a message, which is expanded: the others stay collapsed or fold, as if this was read then.
+            arrivedUnread = []
+            foldedIDs = ThreadFolding.plan(
+                fresh.map { ThreadFolding.Item(id: $0.id, isRead: $0.isRead) }, opened: askedID).folded
+        }
+        showsRowOnly = false
         let merged: [ThreadMessage] = fresh.map { message in
             guard var existing = known[message.id] else {
                 return ThreadMessage(message: message, isExpanded: false, body: .notLoaded)
@@ -1009,6 +1022,7 @@ public final class ReaderModel {
         toExpand = []
         refreshAfterLoad = nil
         isPartial = false
+        showsRowOnly = false
         state = .empty
         openedFrom = nil
         undecidedHit = nil

@@ -25,8 +25,11 @@ enum QuickReplyFixtures {
     /// - Parameters:
     ///   - service: The fake.
     ///   - autosaveDelay: The delay before an edit is saved.
+    ///   - isAppActive: Whether the app is in front.
     /// - Returns: The model.
-    static func makeModel(_ service: FakeMailService, autosaveDelay: Duration = .seconds(3600)) async -> AppModel {
+    static func makeModel(
+        _ service: FakeMailService, autosaveDelay: Duration = .seconds(3600), isAppActive: Bool = false
+    ) async -> AppModel {
         let model: AppModel = AppModel(
             service: service,
             secrets: SecretStore(dataDirectory: FileManager.default.temporaryDirectory, keychain: { _, _ in nil }),
@@ -35,7 +38,10 @@ enum QuickReplyFixtures {
             sendSyncDelay: .seconds(3600),
             previewDebounce: .zero,
             suggestionDebounce: .zero,
-            autosaveDelay: autosaveDelay
+            autosaveDelay: autosaveDelay,
+            environment: AppEnvironment(
+                preferences: MemoryPreferences(), dock: NoDockBadge(), notifications: NoNotifications(),
+                isAppActive: { isAppActive }, activateApp: {})
         )
         await model.loadInitialState()
         await model.selectMailbox(10)

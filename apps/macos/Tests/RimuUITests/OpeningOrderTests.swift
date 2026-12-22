@@ -97,4 +97,65 @@ final class OpeningOrderTests: XCTestCase {
 
         XCTAssertEqual(model.activeReader.state.row?.id, 1)
     }
+    /// The app is in front, message 2 is unread, and the first read fails
+    /// when message 1 is picked. After the refresh only message 1 is
+    /// expanded and message 2 is unread still, as without the failure. A
+    /// message that arrives after that is expanded and read.
+    func testARefreshAfterAFailedReadExpandsNoOlderUnreadMail() async throws {
+        for (movedTo, isOpen) in [(Int64(20), true), (21, true), (10, true), (20, false)] {
+            for fails in [true, false] {
+                let name: String = "mailbox \(movedTo), open before: \(isOpen), fails: \(fails)"
+                let (service, model): (FakeMailService, AppModel) = await QuickReplyFixtures.makeMailboxes(isAppActive: true)
+                if isOpen {
+                    await pick(2, in: model)
+                }
+                service.updateMessage(2) { $0.isRead = false }
+                if movedTo != 10 {
+                    service.putFirst(1, in: movedTo)
+                }
+                service.setUnconfirmed([1])
+                if fails {
+                    service.threadMessagesHook = { [weak service] in
+                        service?.threadMessagesHook = nil
+                        throw RimuError.Storage(message: "disk I/O error")
+                    }
+                }
+                await pick(1, in: model)
+                let reader: ReaderModel = model.activeReader
+                XCTAssertEqual(reader.state.messages.map(\.id), fails ? [1] : [1, 2], name)
+                await model.refreshLive()
+
+                XCTAssertEqual(reader.state.messages.map(\.id), [1, 2], name)
+                XCTAssertEqual(reader.state.messages.filter(\.isExpanded).map(\.id), [1], name)
+                XCTAssertEqual(service.message(2)?.isRead, false, name)
+                XCTAssertEqual(reader.replyTargetID, 1, name)
+                QuickReplyFixtures.add(3, read: false, to: service)
+                await model.refreshLive()
+                XCTAssertEqual(reader.state.messages.filter(\.isExpanded).map(\.id), [1, 3], name)
+                XCTAssertEqual(service.message(3)?.isRead, true, name)
+                XCTAssertEqual(service.message(2)?.isRead, false, name)
+            }
+        }
+    }
+
+    /// The same failure, then Reply: it answers message 1.
+    func testReplyAfterAFailedReadAnswersThePickedMessage() async throws {
+        for movedTo in [Int64(20), 21, 10] {
+            let name: String = "mailbox \(movedTo)"
+            let (service, model): (FakeMailService, AppModel) = await QuickReplyFixtures.makeMailboxes(isAppActive: true)
+            await pick(2, in: model)
+            service.updateMessage(2) { $0.isRead = false }
+            if movedTo != 10 {
+                service.putFirst(1, in: movedTo)
+            }
+            service.setUnconfirmed([1])
+            service.threadMessagesHook = { [weak service] in
+                service?.threadMessagesHook = nil
+                throw RimuError.Storage(message: "disk I/O error")
+            }
+            await pick(1, in: model)
+            await model.refreshLive()
+            try await assertReplyGoes(to: 1, from: model, service, name)
+        }
+    }
 }

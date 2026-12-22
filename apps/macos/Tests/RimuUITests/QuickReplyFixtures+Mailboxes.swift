@@ -32,8 +32,9 @@ extension QuickReplyFixtures {
     /// message 2 newest, and with a Trash (20), a Junk (21) and an Archive
     /// (30), and a model that shows the Inbox.
     ///
+    /// - Parameter isAppActive: Whether the app is in front.
     /// - Returns: The fake and the model.
-    static func makeMailboxes() async -> (FakeMailService, AppModel) {
+    static func makeMailboxes(isAppActive: Bool = false) async -> (FakeMailService, AppModel) {
         let service: FakeMailService = FakeMailService()
         service.addAccount(id: 1, email: "me@example.com", signature: "Gleb")
         service.addMailbox(id: 10, accountID: 1, name: "INBOX", kind: .inbox)
@@ -43,7 +44,7 @@ extension QuickReplyFixtures {
         add(1, read: true, to: service)
         add(2, read: true, to: service)
         service.putFirst(2, in: 10)
-        let model: AppModel = await makeModel(service)
+        let model: AppModel = await makeModel(service, isAppActive: isAppActive)
         await model.selectMailbox(10)
         return (service, model)
     }
