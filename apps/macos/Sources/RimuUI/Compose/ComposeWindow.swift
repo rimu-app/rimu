@@ -198,7 +198,8 @@ struct ComposeWindow: View {
                     onDropFiles: { inline, attach in
                         Task { await model.drop(inline: inline, attach: attach) }
                     },
-                    onFileDragChange: { isFileDragOver = $0 }
+                    onFileDragChange: { isFileDragOver = $0 },
+                    acceptsEdits: { model.acceptsEdits }
                 ) {
                     model.setMarkdown($0)
                 }
@@ -493,7 +494,8 @@ struct ZenComposeView: View {
                     onDropFiles: { inline, attach in
                         Task { await model.drop(inline: inline, attach: attach) }
                     },
-                    onFileDragChange: onFileDragChange
+                    onFileDragChange: onFileDragChange,
+                    acceptsEdits: { model.acceptsEdits }
                 ) { model.setMarkdown($0) }
             }
             .frame(maxWidth: 640)

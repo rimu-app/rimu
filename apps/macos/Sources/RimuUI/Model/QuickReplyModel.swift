@@ -196,6 +196,13 @@ public final class QuickReplyModel {
         compose.savedDraftID != nil || !compose.isUntouched
     }
 
+    /// Whether this is a closed box holding nothing of the user's: the
+    /// idle field then shows a saved reply of the conversation instead,
+    /// if there is one, and opens that.
+    var isBlank: Bool {
+        isEditing && !isOpen && !hasDraft && pendingRetarget == nil
+    }
+
     /// The first line of the user's text, for the idle row of a closed box.
     public var firstLine: String? {
         isEditing ? QuickReplyText.firstLine(of: userText) : nil
@@ -205,6 +212,9 @@ public final class QuickReplyModel {
     ///
     /// - Parameter text: The box's text.
     public func setUserText(_ text: String) {
+        guard compose.acceptsEdits else {
+            return
+        }
         userText = text
         rejoin()
     }

@@ -47,6 +47,9 @@ public struct QuickReplyPlace {
     var wasOpen: Bool = false
     /// The saved reply the idle row showed when none was being written.
     var savedDraftID: Int64?
+    /// Whether the idle row showed no reply at all: a saved one that
+    /// appears later is not what the click was on.
+    var showedNothing: Bool = false
 
     /// Whether the reply that was being written is still the reader's:
     /// not sent, discarded or moved into a window, and not closed when it was open.

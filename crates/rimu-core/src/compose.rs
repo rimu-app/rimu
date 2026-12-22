@@ -426,16 +426,19 @@ impl Core {
     ) -> Result<Option<OutboxId>> {
         let QueueSource { saved, conversation, expected } = source;
         let sender = self.store().sender_for(draft.account, draft.from.as_deref())?;
+        // What is compared here is what is queued below: the address and
+        // the way of signing are not looked up again. The address comes
+        // first: how another one signs says nothing about this message,
+        // and may not be known (`SigningUnavailable`).
+        if expected.is_some_and(|shown| shown.email != sender.email) {
+            return Err(CoreError::SenderChanged);
+        }
         let sign = match signing {
             Signing::AsTheAccountSays => self.signs_address(draft.account, &sender.email)?,
             Signing::AsBefore(requirement) => requirement,
         };
-        // What is compared here is what is queued below: the address and
-        // the way of signing are not looked up again.
-        if let Some(shown) = expected {
-            if shown.email != sender.email || (shown.signing.is_some() && shown.signing != sign) {
-                return Err(CoreError::SenderChanged);
-            }
+        if expected.is_some_and(|shown| shown.signing.is_some() && shown.signing != sign) {
+            return Err(CoreError::SenderChanged);
         }
         let clock = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
         let message_id = new_message_id(&sender.email, clock.as_nanos());

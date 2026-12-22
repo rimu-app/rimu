@@ -119,6 +119,8 @@ public final class ReaderModel {
     /// The focused message when `n`/`p` expanded it on arrival: leaving it
     /// with `n`/`p` collapses it again.
     @ObservationIgnored private var expandedOnArrival: UInt64?
+    /// The message the conversation was opened on (`show`'s `target`), if one was named.
+    private var askedID: UInt64?
     /// Earlier messages folded into the "Older messages" row, oldest first;
     /// empty once unfolded (until the conversation opens again).
     public private(set) var foldedIDs: [UInt64] = []
@@ -280,12 +282,14 @@ public final class ReaderModel {
     }
 
     /// The message replies go to: the focused one once `n`/`p` were used,
-    /// else the newest expanded message.
+    /// else the newest expanded message; while the conversation loads, and
+    /// with every message collapsed, the one it was opened on (a child
+    /// row, a search hit), else the list row's own.
     public var replyTargetID: UInt64? {
         if showsFocus, let focusedID {
             return focusedID
         }
-        return state.messages.last { $0.isExpanded }?.id ?? state.row?.id
+        return state.messages.last { $0.isExpanded }?.id ?? askedID ?? state.row?.id
     }
 
     /// Open a list row: load its conversation (when `conversation` and it has
@@ -326,6 +330,7 @@ public final class ReaderModel {
         focusedID = nil
         showsFocus = false
         expandedOnArrival = nil
+        askedID = target
         showsConversation = conversation
         if !pinnedOutgoing {
             outgoing = []
@@ -357,6 +362,10 @@ public final class ReaderModel {
             messages.map { ThreadFolding.Item(id: $0.id, isRead: $0.isRead) }, opened: target)
         foldedIDs = plan.folded
         state = .thread(row, messages.map { ThreadMessage(message: $0, isExpanded: false, body: .notLoaded) })
+        // A reply begun while the conversation loaded could not know its newest message.
+        if let quickReply, quickReply.threadID == row.threadId, let newest = messages.last {
+            quickReply.newestID = newest.id
+        }
         var newlyExpanded: [MessageRow] = []
         for id in plan.expanded {
             guard state.row?.id == row.id else {
@@ -706,6 +715,7 @@ public final class ReaderModel {
     public func clear() {
         dropQuickReply()
         state = .empty
+        askedID = nil
         highlight = nil
         outgoing = []
         trackersPopover = nil

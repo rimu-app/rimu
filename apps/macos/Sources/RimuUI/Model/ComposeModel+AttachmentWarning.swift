@@ -42,11 +42,13 @@ extension ComposeModel {
         }
     }
 
-    /// Decide a Send against the missing attachment warning, on the text as it is now.
+    /// Decide a Send against the missing attachment warning.
     ///
-    /// - Parameter scheduled: The Send Later time picked, or `nil` for Send.
+    /// - Parameters:
+    ///   - scheduled: The Send Later time picked, or `nil` for Send.
+    ///   - input: The text, subject and files as they are at the Send.
     /// - Returns: Whether to queue the message, and when.
-    func attachmentDecision(scheduled: Date?) async -> AttachmentSendDecision {
-        await attachmentWarning.decide(scheduled: scheduled, input: attachmentCheckInput, service: mailService)
+    func attachmentDecision(scheduled: Date?, input: AttachmentCheckInput) async -> AttachmentSendDecision {
+        await attachmentWarning.decide(scheduled: scheduled, input: input, service: mailService)
     }
 }

@@ -335,6 +335,7 @@ extension ComposeModel {
             }
             if savedContent == draft {
                 phase = .sending
+                handOff()
                 return true
             }
         }
@@ -356,6 +357,7 @@ extension ComposeModel {
         savedContent = nil
         lastSavedAt = nil
         phase = .sent(outboxID: outboxID)
+        takeBack()
     }
 
     /// Called when the window (or a quick reply's box) closed: save a draft

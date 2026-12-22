@@ -234,6 +234,17 @@ public struct RowMenuState: Equatable, Sendable {
     public var highlighted: Int?
 }
 
+/// An item chosen in an open menu, taken at the click or at Return: its
+/// task runs later.
+public struct RowMenuPress {
+    /// The item.
+    let item: RowMenuItem
+    /// What the menu was for.
+    let target: RowMenuTarget
+    /// What Reply, Reply All or Forward answers.
+    let origin: ReplyOrigin
+}
+
 /// The menu's lines, size, placement and key movement. Pure.
 public enum RowMenu {
     /// The menu's width (Figma 228).

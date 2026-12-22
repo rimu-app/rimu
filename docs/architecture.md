@@ -2613,17 +2613,29 @@ RFC 3156) or S/MIME (RFC 8551). Encrypting what is sent is a later slice.
   about to queue: after a change of the default address, a removed
   alias or signing turned off it queues nothing
   (`CoreError::SenderChanged`), and the app reads the accounts and the
-  mark again. Without a mark nothing is asked of the signing. An action of the
+  mark again. The address is compared before the signing is looked up,
+  so an incomplete key lookup does not hide such a change. Without a
+  mark nothing is asked of the signing. Text, a subject or files
+  changed after the check of a Send are checked before they are queued
+  (`AttachmentWarning.allowsChange`). From the moment the core has the
+  message, or an open editor is held for Undo of Cancel, until it
+  answers, the draft takes no edits (`ComposeModel.acceptsEdits`): an
+  edit would be in neither the message nor a draft. An action of the
   box carries the opening it was used in (`QuickReplyPress`) and does
   nothing once Esc closed that, also when the box was opened again. Of several
   replies asked for in a reader, only the latest opens a box
   (`ReaderModel.quickReplyRequests`, moved by a change of conversation
   too). What Reply, Reply all and Forward answer is taken when the
   command is given (`ReplyOrigin`: `AppModel.start` for the idle row,
-  the keys and the menus, `rowMenuReplyOrigin` for a row's menu): the
-  reader, its conversation, the message that would be answered and the
-  reply being written or saved there (`QuickReplyPlace`), or the
-  message selected in the list. When one of them is gone by the time
+  the keys and the menus, `RowMenuPress` for a row's menu, which also
+  keeps the item chosen): the reader, its conversation, the message that
+  would be answered and the reply being written or saved there
+  (`QuickReplyPlace`), or the message selected in the list. While a
+  conversation loads that is the message it was opened on, a child row's
+  included. The idle field shows and opens the same reply
+  (`AppModel.currentReply`): a closed box that holds nothing does not
+  hide a saved one, and a reply that is saved after a click on an empty
+  field is not opened by it. When one of them is gone by the time
   the task runs, a box moved into a compose window included, nothing
   opens. The Retry of "Couldn't start forwarding" keeps its reader and
   conversation too; without them a message is answered only when the

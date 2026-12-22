@@ -1178,6 +1178,12 @@ fn a_message_is_queued_only_from_the_sender_shown() {
     // Another default address, which has no key.
     core.store().set_default_sender(account, ALIAS).unwrap();
     refused(&draft(account, None), &signed);
+    // Also when the keys of all accounts are not read, so that it is not
+    // known how the new address signs: the address is compared first.
+    assert!(!core.set_pgp_secret_keys(&[(account, key.secret.to_vec())], false));
+    assert!(matches!(core.signs_from(account, None), Err(CoreError::SigningUnavailable(_))));
+    refused(&draft(account, None), &signed);
+    assert!(core.set_pgp_secret_keys(&[(account, key.secret.to_vec())], true));
     core.send_as_shown(&draft(account, None), undo, None, Some(&shown(ALIAS, None))).unwrap();
     // The address chosen by hand does not follow the default.
     core.send_as_shown(&draft(account, Some(ME)), undo, None, Some(&signed)).unwrap();

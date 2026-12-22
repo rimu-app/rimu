@@ -142,38 +142,61 @@ extension AppModel {
         rowMenu?.highlighted = RowMenu.highlight(after: menu.highlighted, by: delta, in: menu.entries)
     }
 
-    /// Return in the open menu: carry out the highlighted item, if any.
+    /// Return in the open menu: the highlighted item with what it acts on,
+    /// taken now; the pointer may highlight another one before its task runs.
     ///
-    /// - Parameter origin: What a reply answers (`rowMenuReplyOrigin`); `nil` for now.
-    public func runHighlightedRowMenuItem(from origin: ReplyOrigin? = nil) async {
+    /// - Returns: The press, or `nil` when nothing that can be chosen is highlighted.
+    public func highlightedRowMenuPress() -> RowMenuPress? {
         guard let menu = rowMenu, let index = menu.highlighted, menu.entries.indices.contains(index) else {
-            return
+            return nil
         }
         switch menu.entries[index] {
         case .item(let item, _):
-            await chooseRowMenu(item, from: origin)
+            return rowMenuPress(item)
         case .separator:
-            return
+            return nil
         }
+    }
+
+    /// Carry out the item highlighted now, if any.
+    public func runHighlightedRowMenuItem() async {
+        await chooseRowMenu(highlightedRowMenuPress())
     }
 
     // MARK: Choosing
 
-    /// Carry out an item of the open menu and close it. A disabled item, or
-    /// one the menu does not show, does nothing.
+    /// An item of the open menu with what it acts on, taken when it is chosen.
     ///
-    /// - Parameters:
-    ///   - item: The item.
-    ///   - origin: What Reply, Reply All or Forward answers, taken at the
-    ///     click (`rowMenuReplyOrigin`); `nil` for what the menu is on now.
-    public func chooseRowMenu(_ item: RowMenuItem, from origin: ReplyOrigin? = nil) async {
-        let origin: ReplyOrigin = origin ?? rowMenuReplyOrigin()
+    /// - Parameter item: The item.
+    /// - Returns: The press; `nil` for a disabled item or one the menu does not show.
+    public func rowMenuPress(_ item: RowMenuItem) -> RowMenuPress? {
         guard let menu = rowMenu, menu.entries.contains(.item(item, enabled: true)) else {
+            return nil
+        }
+        return RowMenuPress(item: item, target: menu.target, origin: rowMenuReplyOrigin())
+    }
+
+    /// Carry out an item of the open menu and close it (`rowMenuPress`).
+    ///
+    /// - Parameter item: The item.
+    public func chooseRowMenu(_ item: RowMenuItem) async {
+        await chooseRowMenu(rowMenuPress(item))
+    }
+
+    /// Carry out what was chosen in the open menu and close it. Nothing
+    /// happens once that menu was closed, or another row's was opened.
+    ///
+    /// - Parameter press: The item and what it acts on; `nil` does nothing.
+    public func chooseRowMenu(_ press: RowMenuPress?) async {
+        guard let press, let menu = rowMenu, menu.target == press.target,
+            menu.entries.contains(.item(press.item, enabled: true))
+        else {
             return
         }
+        let origin: ReplyOrigin = press.origin
         rowMenu = nil
         let target: RowMenuTarget = menu.target
-        switch item {
+        switch press.item {
         case .reply:
             await answer(origin, with: .reply)
         case .replyAll:
@@ -246,7 +269,7 @@ extension AppModel {
             }
         case .newLabelInside, .newFolderInside, .newLabel, .newFolder, .renameFolder, .deleteFolder:
             if case .folder(let folder) = target {
-                await chooseFolderMenu(item, on: folder)
+                await chooseFolderMenu(press.item, on: folder)
             }
         }
     }

@@ -489,12 +489,13 @@ final class RealCoreKeyTests: XCTestCase {
     func testAMessageIsQueuedOnlyFromTheSenderShown() async throws {
         let main: String = "reader@rimu.example"
         let alias: String = "alias@rimu.example"
-        for change in ["nothing", "default", "removed alias", "signing off"] {
+        for change in ["nothing", "default", "default, keys unread", "removed alias", "signing off"] {
             for appKnows in [false, true] where change != "nothing" || appKnows {
                 let name: String = "\(change), app knows: \(appKnows)"
                 let folder: URL = directory.appendingPathComponent(name)
                 let service: RimuMailService = try RimuMailService.open(dataDirectory: folder, semantic: false)
                 let accountID: Int64 = try addAccount(service, main)
+                let otherID: Int64 = try addAccount(service, "other@rimu.example")
                 _ = try service.addSenderAddress(accountId: accountID, email: alias, displayName: "Alias")
                 let model: AppModel = await makeModel(service)
                 await model.generatePgpKey(for: accountID)
@@ -506,6 +507,12 @@ final class RealCoreKeyTests: XCTestCase {
                 let window: ComposeModel = try XCTUnwrap(model.compose.models.values.first)
                 await window.signingTask?.value
                 XCTAssertEqual(window.signing, change == "removed alias" ? nil : .pgp, name)
+                let secret: Data = try XCTUnwrap(PgpKeyStore.files(dataDirectory: directory).key(for: main))
+                /// Hand the key over with these accounts read; another one's makes the lookup incomplete.
+                func readKeys(of accounts: [Int64]) {
+                    _ = service.setPgpSecretKeys(
+                        keys: [StoredPgpSecret(accountId: accountID, secret: secret)], accountsRead: accounts)
+                }
 
                 var changed: Bool = false
                 // Asked on the main actor once the check of a Send has begun.
@@ -516,6 +523,10 @@ final class RealCoreKeyTests: XCTestCase {
                     changed = true
                     switch change {
                     case "default":
+                        try? service.setDefaultSender(accountId: accountID, email: alias)
+                    case "default, keys unread":
+                        // How the alias would sign is not known then.
+                        readKeys(of: [accountID])
                         try? service.setDefaultSender(accountId: accountID, email: alias)
                     case "removed alias":
                         _ = try? service.removeSenderAddress(accountId: accountID, email: alias)
@@ -539,18 +550,20 @@ final class RealCoreKeyTests: XCTestCase {
                     XCTAssertEqual(window.phase, .editing, name)
                     XCTAssertNil(window.sendError, name)
                     // The app reads the accounts again when the core refused; here also when it knew.
-                    let shown: String = change == "default" ? alias : main
+                    let shown: String = change.hasPrefix("default") ? alias : main
                     for _ in 0..<200 where window.currentFrom?.email != shown || (change == "signing off" && window.signing != nil) {
                         try await Task.sleep(for: .milliseconds(10))
                     }
                     XCTAssertEqual(window.currentFrom?.email, shown, name)
                     await window.signingTask?.value
+                    XCTAssertEqual(window.signing, change == "removed alias" ? .pgp : nil, name)
+                    readKeys(of: [accountID, otherID])
                     let again: Int64? = await window.send()
                     XCTAssertNotNil(again, name)
                 }
                 let expected: String
                 switch change {
-                case "default":
+                case "default", "default, keys unread":
                     expected = "\(alias)|none"
                 case "signing off":
                     expected = "\(main)|none"

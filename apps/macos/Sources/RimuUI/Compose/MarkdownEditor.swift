@@ -74,6 +74,8 @@ struct MarkdownEditor: NSViewRepresentable {
     var onDropFiles: (@MainActor (_ inline: [URL], _ attach: [URL]) -> Void)?
     /// Told whether a file drag is over the text (the drop highlight shows meanwhile).
     var onFileDragChange: (@MainActor (Bool) -> Void)?
+    /// Asked before each edit; `false` leaves the text as it is.
+    var acceptsEdits: @MainActor () -> Bool = { true }
     /// What VoiceOver calls the text.
     var accessibilityName: String = "Message body"
     /// Called with the new text after each edit.
@@ -90,6 +92,7 @@ struct MarkdownEditor: NSViewRepresentable {
     func makeCoordinator() -> Coordinator {
         let coordinator: Coordinator = Coordinator(onChange: onChange)
         coordinator.focusToken = focusToken
+        coordinator.acceptsEdits = acceptsEdits
         coordinator.font = font
         coordinator.lineHeight = lineHeight
         coordinator.stylesMarkdown = stylesMarkdown
@@ -163,6 +166,7 @@ struct MarkdownEditor: NSViewRepresentable {
     ///   - context: Carries the coordinator.
     func updateNSView(_ scrollView: NSScrollView, context: Context) {
         context.coordinator.onChange = onChange
+        context.coordinator.acceptsEdits = acceptsEdits
         guard let textView = scrollView.documentView as? MarkdownTextView else {
             return
         }
@@ -633,6 +637,8 @@ struct MarkdownEditor: NSViewRepresentable {
     final class Coordinator: NSObject, NSTextViewDelegate, NSTextStorageDelegate {
         /// Receives the new text.
         var onChange: @MainActor (String) -> Void
+        /// Asked before each edit.
+        var acceptsEdits: @MainActor () -> Bool = { true }
         /// Whether a pending insertion is scheduled (so it is inserted once).
         var isInserting: Bool = false
         /// The theme the text was last coloured with.
@@ -670,6 +676,19 @@ struct MarkdownEditor: NSViewRepresentable {
         /// - Returns: The editor's own undo manager.
         func undoManager(for view: NSTextView) -> UndoManager? {
             undoManager
+        }
+
+        /// Refuse an edit the draft would not take.
+        ///
+        /// - Parameters:
+        ///   - textView: The text view.
+        ///   - affectedCharRange: What would be replaced.
+        ///   - replacementString: The new text.
+        /// - Returns: Whether the text may change.
+        func textView(
+            _ textView: NSTextView, shouldChangeTextIn affectedCharRange: NSRange, replacementString: String?
+        ) -> Bool {
+            acceptsEdits()
         }
 
         /// Report an edit.

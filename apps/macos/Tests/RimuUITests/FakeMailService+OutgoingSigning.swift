@@ -154,9 +154,13 @@ extension FakeMailService {
             return checked
         }
         let address: String = SenderAddresses.address(draft.fromAddress, of: account).email
+        let changed: RimuError = .SenderChanged(message: "the sender changed since Send was pressed")
+        guard address.utf8.elementsEqual(shown.email.utf8) else {
+            throw changed
+        }
         let signing: OutgoingSigning? = shown.signing == nil ? nil : try signsFrom(accountID: draft.accountId, from: draft.fromAddress)
-        guard address.utf8.elementsEqual(shown.email.utf8), signing == shown.signing else {
-            throw RimuError.SenderChanged(message: "the sender changed since Send was pressed")
+        guard signing == shown.signing else {
+            throw changed
         }
         return checked
     }

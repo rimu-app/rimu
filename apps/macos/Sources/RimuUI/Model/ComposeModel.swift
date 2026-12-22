@@ -89,6 +89,15 @@ public final class ComposeModel: Identifiable {
     /// The draft being written; every change schedules an autosave.
     public internal(set) var draft: ComposeDraft {
         didSet {
+            guard !isRevertingDraft else {
+                return
+            }
+            if !acceptsEdits, draft != oldValue {
+                isRevertingDraft = true
+                draft = oldValue
+                isRevertingDraft = false
+                return
+            }
             // Another account or address may sign differently, or not at all.
             // Byte for byte: two spellings of an accented letter are two addresses.
             let from: [UInt8]? = draft.fromAddress.map { Array($0.utf8) }
@@ -109,6 +118,26 @@ public final class ComposeModel: Identifiable {
             if draft != oldValue {
                 draftDidChange(from: oldValue)
             }
+        }
+    }
+    /// Whether `draft` is being put back after an edit that was not taken.
+    @ObservationIgnored private var isRevertingDraft: Bool = false
+    /// Whether the message was handed to the core to be queued and its
+    /// answer is not here yet (`handOff`, `takeBack`).
+    public private(set) var isHandedOff: Bool = false
+    /// What waits for that answer (`handOffEnded`).
+    @ObservationIgnored private var handOffWaiters: [CheckedContinuation<Void, Never>] = []
+    /// Whether the draft can be edited: not once it was handed over, since
+    /// an edit would then be in neither the message nor a draft. An edit
+    /// made anyway is not taken, and the editor shows the draft as it was.
+    public var acceptsEdits: Bool {
+        switch phase {
+        case .editing:
+            return true
+        case .sending:
+            return !isHandedOff
+        case .sent:
+            return false
         }
     }
     /// Whether the side-by-side preview is shown.
@@ -848,7 +877,8 @@ public final class ComposeModel: Identifiable {
             return nil
         }
         sendError = nil
-        guard case .send(let sendAt) = await attachmentDecision(scheduled: scheduled), phase == .editing, !isDiscarding,
+        let checked: AttachmentCheckInput = attachmentCheckInput
+        guard case .send(let sendAt) = await attachmentDecision(scheduled: scheduled, input: checked), phase == .editing, !isDiscarding,
             !isDiscarded, sendEnvelope == pressed
         else {
             return nil
@@ -870,7 +900,7 @@ public final class ComposeModel: Identifiable {
         await saveChain?.value
         // The draft may have its id only now: nothing is queued from a
         // draft this send does not own.
-        guard ownDraft(), var record = await sendingRecord(pressed) else {
+        guard ownDraft(), var record = await sendingRecord(pressed, checked: checked, sendAt: sendAt) else {
             editAgain()
             return nil
         }
@@ -880,6 +910,8 @@ public final class ComposeModel: Identifiable {
         let savedID: Int64? = savedDraftID
         // Read now: a change of the preference applies to the next send only.
         let undoSeconds: Int = max(0, undoSendSeconds())
+        // Nothing waited since the record was made: it holds every edit taken.
+        handOff()
         do {
             let outboxID: Int64 = try await Background.run {
                 if let sendAt {
@@ -901,6 +933,7 @@ public final class ComposeModel: Identifiable {
             savedDraftID = nil
             lastSavedAt = nil
             phase = .sent(outboxID: outboxID)
+            takeBack()
             onDraftsChanged?()
             onSent?(self, outboxID)
             return outboxID
@@ -940,12 +973,27 @@ public final class ComposeModel: Identifiable {
     /// while (smaller copies of images); a draft edited meanwhile is
     /// taken again, so the record is what the editor holds at the end.
     ///
-    /// - Parameter pressed: The envelope Send was pressed for.
+    /// Text, a subject or files other than those the Send was checked
+    /// with are checked too (a field left to fill in, a missing file).
+    ///
+    /// - Parameters:
+    ///   - pressed: The envelope Send was pressed for.
+    ///   - checked: What `attachmentDecision` read.
+    ///   - sendAt: The Send Later time, or `nil`.
     /// - Returns: The record, or `nil` when the sender or the recipients
-    ///   changed: no record is ever made of another envelope.
-    private func sendingRecord(_ pressed: SendEnvelope) async -> DraftInfo? {
+    ///   changed (no record is ever made of another envelope) or the
+    ///   check holds the message back.
+    private func sendingRecord(_ pressed: SendEnvelope, checked: AttachmentCheckInput, sendAt: Date?) async -> DraftInfo? {
+        var checked: AttachmentCheckInput = checked
         while sendEnvelope == pressed {
             let taken: ComposeDraft = draft
+            let input: AttachmentCheckInput = attachmentCheckInput
+            if input != checked {
+                guard await attachmentWarning.allowsChange(scheduled: sendAt, input: input, service: service) else {
+                    return nil
+                }
+                checked = input
+            }
             var record: DraftInfo = taken.info()
             // A quick-reply forward names its message here even when its draft was not started as one.
             record.forwardOf = forwardOf ?? record.forwardOf
@@ -962,9 +1010,34 @@ public final class ComposeModel: Identifiable {
     /// stopped for the send: an edit made meanwhile is saved by it now.
     func editAgain() {
         phase = .editing
+        takeBack()
         if hasUnsavedEdit {
             scheduleAutosave()
         }
+    }
+
+    /// The message goes to the core: no edit is taken until its answer.
+    func handOff() {
+        isHandedOff = true
+    }
+
+    /// The core answered.
+    func takeBack() {
+        isHandedOff = false
+        let waiters: [CheckedContinuation<Void, Never>] = handOffWaiters
+        handOffWaiters = []
+        waiters.forEach { $0.resume() }
+    }
+
+    /// Wait while the message is with the core: a file read meanwhile
+    /// goes into the draft once that takes edits again.
+    ///
+    /// - Returns: Whether it does; `false` once the message was queued.
+    func handOffEnded() async -> Bool {
+        while isHandedOff {
+            await withCheckedContinuation { handOffWaiters.append($0) }
+        }
+        return acceptsEdits
     }
 
     /// Return to editing after the send was undone; the draft is kept.

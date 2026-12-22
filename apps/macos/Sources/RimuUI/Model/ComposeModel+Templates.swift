@@ -171,6 +171,9 @@ extension ComposeModel {
             }
         }
         let found: [IncomingFile] = read.compactMap { $0 }
+        guard await handOffEnded() else {
+            return
+        }
         if !found.isEmpty {
             _ = attach(found)
         }
@@ -197,6 +200,9 @@ extension ComposeModel {
                 return
             }
             let values: TemplateFieldValues = TemplateFieldValues(await self.templateFieldValues().values.filter { $0.key.isTheirs })
+            guard await self.handOffEnded() else {
+                return
+            }
             let markdown: String = TemplateFields.fill(self.draft.markdown, with: values)
             let subject: String = TemplateFields.fill(self.draft.subject, with: values)
             if markdown != self.draft.markdown {

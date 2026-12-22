@@ -76,12 +76,18 @@ extension AppModel {
         let showsFocus: Bool = place?.showsFocus ?? reader.showsFocus
         /// Whether a box holds the reply asked for, when that was a saved one.
         func isAskedFor(_ quick: QuickReplyModel) -> Bool {
-            place?.savedDraftID == nil || place?.savedDraftID == quick.compose.savedDraftID
+            guard let wanted = place?.savedDraftID else {
+                return place?.showedNothing != true || quick.isBlank
+            }
+            return quick.compose.savedDraftID == wanted
         }
         /// The next saved reply to try; only the one asked for, when there was one.
         func nextEntry() -> DraftEntry? {
             if let wanted = place?.savedDraftID {
                 return drafts.first { $0.id == wanted }
+            }
+            if place?.showedNothing == true {
+                return nil
             }
             return savedQuickReplyEntry(threadID: row.threadId)
         }
@@ -89,6 +95,8 @@ extension AppModel {
         func wantedTarget(_ quick: QuickReplyModel) -> UInt64 {
             messageID ?? (mode == nil && !showsFocus ? quick.pendingRetarget?.targetID ?? quick.targetID : target)
         }
+        /// A closed box that holds nothing, which a saved reply replaces.
+        let blank: QuickReplyModel? = reader.quickReply.flatMap { $0.isBlank && nextEntry() != nil ? $0 : nil }
         /// Whether this request may still put a box into the reader after
         /// a wait. A closed box that automatic restoration put there
         /// meanwhile is opened instead; an open one is being written.
@@ -96,7 +104,9 @@ extension AppModel {
             guard reader.quickReplyRequests == request, isShown(reader), reader.state.row?.threadId == row.threadId else {
                 return false
             }
-            guard let appeared = reader.quickReply, appeared.threadID == row.threadId, appeared.isEditing else {
+            guard let appeared = reader.quickReply, appeared.threadID == row.threadId, appeared.isEditing,
+                !(appeared === blank && appeared.isBlank)
+            else {
                 return true
             }
             if !appeared.isOpen, isAskedFor(appeared) {
@@ -104,7 +114,7 @@ extension AppModel {
             }
             return false
         }
-        if let existing = reader.quickReply, existing.threadID == row.threadId, existing.isEditing {
+        if blank == nil, let existing = reader.quickReply, existing.threadID == row.threadId, existing.isEditing {
             existing.newestID = newest
             await reopen(existing, mode: mode, to: wantedTarget(existing))
             return
@@ -187,14 +197,43 @@ extension AppModel {
     public func quickReplyPlace(in reader: ReaderModel? = nil) -> QuickReplyPlace? {
         let clicked: ReaderModel = reader ?? activeReader
         return clicked.state.row.map { row in
-            let written: QuickReplyModel? = clicked.quickReply.flatMap {
-                $0.isEditing && $0.threadID == row.threadId ? $0 : nil
+            var place: QuickReplyPlace = QuickReplyPlace(
+                reader: clicked, threadID: row.threadId, target: clicked.replyTargetID, showsFocus: clicked.showsFocus)
+            switch currentReply(in: clicked) {
+            case .written(let quick):
+                place.reply = quick.press
+                place.wasOpen = quick.isOpen
+            case .saved(let entry):
+                place.savedDraftID = entry.id
+            case .nothing:
+                place.showedNothing = true
             }
-            return QuickReplyPlace(
-                reader: clicked, threadID: row.threadId, target: clicked.replyTargetID, showsFocus: clicked.showsFocus,
-                reply: written?.press, wasOpen: written?.isOpen == true,
-                savedDraftID: written == nil ? savedQuickReplyEntry(threadID: row.threadId)?.id : nil)
+            return place
         }
+    }
+
+    /// The reply of a conversation: what its idle field shows is what a click on it opens.
+    enum CurrentReply {
+        /// One being written in the reader, open or closed.
+        case written(QuickReplyModel)
+        /// The newest saved one; a closed box that holds nothing does not hide it.
+        case saved(DraftEntry)
+        /// None.
+        case nothing
+    }
+
+    /// The reply of the conversation a reader shows.
+    ///
+    /// - Parameter reader: The reader.
+    /// - Returns: The reply.
+    func currentReply(in reader: ReaderModel) -> CurrentReply {
+        guard let row = reader.state.row else {
+            return .nothing
+        }
+        if let quick = reader.quickReply, quick.threadID == row.threadId, quick.isEditing, quick.isOpen || quick.hasDraft {
+            return .written(quick)
+        }
+        return savedQuickReplyEntry(threadID: row.threadId).map(CurrentReply.saved) ?? .nothing
     }
 
     /// What Reply, Reply all or Forward given now answers: the
@@ -206,7 +245,9 @@ extension AppModel {
         if let place = quickReplyPlace(in: reader) {
             return .conversation(place)
         }
-        return actionRow.map { .message($0.id) } ?? .nothing
+        // A child row selected in the list is a message of its own; the row is another one.
+        let child: UInt64? = detached == nil ? list.selectedChildID : nil
+        return (child ?? actionRow?.id).map(ReplyOrigin.message) ?? .nothing
     }
 
     /// Whether a message asked for is still in a reader's conversation.
@@ -228,12 +269,16 @@ extension AppModel {
     /// - Parameters:
     ///   - place: Where the click was.
     ///   - reader: Its reader.
-    /// - Returns: `true` also when there was no saved reply.
+    /// - Returns: `true` also when there was no saved reply, unless the
+    ///   field was empty and shows one now.
     private func holdsSavedReply(of place: QuickReplyPlace, in reader: ReaderModel) -> Bool {
+        let written: QuickReplyModel? = reader.quickReply.flatMap { $0.isEditing && !$0.isBlank ? $0 : nil }
         guard let wanted = place.savedDraftID else {
-            return true
+            // The field showed nothing: a reply restored into it since is
+            // another one. A box opened there meanwhile is on screen.
+            return !place.showedNothing || written?.isOpen != false
         }
-        if let written = reader.quickReply, written.isEditing {
+        if let written {
             return written.compose.savedDraftID == wanted
         }
         return drafts.contains { $0.id == wanted }
@@ -257,7 +302,16 @@ extension AppModel {
     ///   - threadID: The conversation the reply is for.
     /// - Returns: `false` when the reader moved on or got another reply.
     func canInstallQuickReply(in reader: ReaderModel, threadID: Int64) -> Bool {
-        isShown(reader) && reader.state.row?.threadId == threadID && reader.quickReply?.isEditing != true
+        isShown(reader) && reader.state.row?.threadId == threadID && !holdsReply(reader)
+    }
+
+    /// Whether a reader holds a reply being written; a closed box with
+    /// nothing in it does not count.
+    ///
+    /// - Parameter reader: The reader.
+    /// - Returns: `false` when a saved reply may take the box's place.
+    private func holdsReply(_ reader: ReaderModel) -> Bool {
+        reader.quickReply.map { $0.isEditing && !$0.isBlank } ?? false
     }
 
     /// Open a quick reply being written, first switching it to another mode
@@ -306,7 +360,7 @@ extension AppModel {
     ///
     /// - Parameter reader: The reader showing the conversation.
     public func loadSavedQuickReply(in reader: ReaderModel) async {
-        guard let row = reader.state.row, reader.quickReply?.isEditing != true,
+        guard let row = reader.state.row, !holdsReply(reader),
             let entry = savedQuickReplyEntry(threadID: row.threadId), !compose.isQueueing(entry.id),
             editor(ofDraft: entry.id) == nil
         else {

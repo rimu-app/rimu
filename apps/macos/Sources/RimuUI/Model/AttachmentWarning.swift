@@ -263,6 +263,24 @@ public final class AttachmentWarning {
         return .hold
     }
 
+    /// Check a Send under way again: its text, subject or files changed
+    /// after `decide` let it go. What is found holds it back as there,
+    /// also after "Send Anyway": that was said of the text as it was.
+    ///
+    /// - Parameters:
+    ///   - scheduled: The Send Later time, or `nil` for Send.
+    ///   - input: What the message holds now.
+    ///   - service: The core's check.
+    /// - Returns: Whether the message may be queued.
+    func allowsChange(scheduled: Date?, input: AttachmentCheckInput, service: AttachmentMentionService) async -> Bool {
+        let found: SendWarningFinding? = await Self.ask(service, input, readsWords: isEnabled() && !input.hasFile)
+        guard let found else {
+            return true
+        }
+        refuse(found, scheduled: scheduled)
+        return false
+    }
+
     /// Hold a Send back for a word.
     ///
     /// - Parameters:

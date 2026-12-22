@@ -64,7 +64,7 @@ extension ComposeModel {
     /// - Returns: `true` when added; `false` when refused by the size guard.
     @discardableResult
     public func attach(_ files: [IncomingFile]) -> Bool {
-        guard admit(files) else {
+        guard acceptsEdits, admit(files) else {
             return false
         }
         draft.attachments += files.map { newAttachment($0, inlineCid: nil) }
@@ -77,7 +77,9 @@ extension ComposeModel {
     public func attach(urls: [URL]) async {
         do {
             let files: [IncomingFile] = try await Background.run { try urls.map(IncomingFile.read) }
-            attach(files)
+            if await handOffEnded() {
+                attach(files)
+            }
         } catch {
             attachmentNotice = "Could not read the file: \(error.localizedDescription)"
         }
@@ -89,7 +91,7 @@ extension ComposeModel {
     /// - Returns: The Markdown reference to insert, with `{width=fit}`
     ///   after it, or `nil` when refused.
     public func addInlineImage(_ image: IncomingFile) -> String? {
-        guard admit([image]) else {
+        guard acceptsEdits, admit([image]) else {
             return nil
         }
         let cid: String = InlineImages.newContentID()
@@ -115,6 +117,9 @@ extension ComposeModel {
     public func insertInlineImages(urls: [URL]) async {
         do {
             let files: [IncomingFile] = try await Background.run { try urls.map(IncomingFile.read) }
+            guard await handOffEnded() else {
+                return
+            }
             let references: [String] = files.compactMap(addInlineImage)
             if !references.isEmpty {
                 pendingInsertion = references.joined(separator: "\n")

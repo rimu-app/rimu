@@ -29,14 +29,15 @@ struct QuickReplyBar: View {
     /// The draft the idle row shows: a reply being written (closed) or a
     /// saved draft of the conversation not restored yet.
     private var idleDraft: QuickReplyIdleDraft? {
-        if let quick = reader.quickReply, quick.isEditing, quick.hasDraft {
+        switch model.currentReply(in: reader) {
+        case .written(let quick):
             return QuickReplyIdleDraft(mode: quick.mode, line: quick.firstLine)
-        }
-        guard let row = reader.state.row, let entry = model.savedQuickReplyEntry(threadID: row.threadId) else {
+        case .saved(let entry):
+            return QuickReplyIdleDraft(
+                mode: entry.forwardOf == nil ? .reply : .forward, line: QuickReplyText.firstLine(of: entry.preview))
+        case .nothing:
             return nil
         }
-        return QuickReplyIdleDraft(
-            mode: entry.forwardOf == nil ? .reply : .forward, line: QuickReplyText.firstLine(of: entry.preview))
     }
 
     /// Changes when the conversation or its saved draft changes.
