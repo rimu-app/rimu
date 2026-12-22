@@ -3,7 +3,9 @@ import RimuCore
 
 /// The wording of "Unsubscribe" (Figma "31 · Unsubscribe"): the sender
 /// row's link, its confirmation popover for each way a list can be left,
-/// and the bars after a request.
+/// the popover's warning for a sender the mail provider did not confirm
+/// (Figma "49 · Unsubscribe, unconfirmed sender"), and the bars after a
+/// request.
 public enum UnsubscribeText {
     /// The link in the sender row, and the one-click button.
     public static let link: String = "Unsubscribe"
@@ -42,6 +44,27 @@ public enum UnsubscribeText {
             return "Rimu will send an unsubscribe email to \(address) from \(offer.ownAddress)."
         case .webPage(_, let host):
             return "This list can only be left on its web page at \(host). It opens in your browser."
+        }
+    }
+
+    /// The popover's warning for an offer, under its sentence.
+    ///
+    /// The first sentence is the one the remote content note's "SENDER NOT
+    /// VERIFIED" popover starts with (`RemoteContentNote`).
+    ///
+    /// - Parameter offer: The offer.
+    /// - Returns: `nil` for a sender the mail provider confirmed; otherwise
+    ///   that it did not, and what follows from that for the offer's way.
+    public static func senderWarning(for offer: UnsubscribeOffer) -> String? {
+        guard !offer.senderVerified else {
+            return nil
+        }
+        let unconfirmed: String = "Your mail provider couldn’t confirm this message is from \(offer.sender)."
+        switch offer.method {
+        case .oneClick, .email:
+            return "\(unconfirmed) Unsubscribing shows the sender that your address is in use."
+        case .webPage:
+            return "\(unconfirmed) Check the page’s address before you type anything there."
         }
     }
 

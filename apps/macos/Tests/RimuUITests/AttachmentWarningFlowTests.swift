@@ -217,7 +217,7 @@ final class AttachmentWarningFlowTests: XCTestCase {
         unsubscribe.attachmentMentions.setRule { _, _ in "attached" }
         let offer: UnsubscribeOffer = UnsubscribeOffer(
             sender: "hello@northside.example", ownAddress: "gleb@work.example",
-            method: .email(address: "leave@northside.example"))
+            method: .email(address: "leave@northside.example"), senderVerified: true)
         unsubscribe.setUnsubscribeOffer(offer, for: 1)
         let model1: AppModel = await makeModel(unsubscribe)
         await model1.unsubscribe.loadOffer(for: 1)

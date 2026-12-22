@@ -210,8 +210,9 @@ public protocol MailService: AnyObject, Sendable, RulesService, SavedSearchServi
     ///
     /// - Parameter messageId: The message.
     /// - Returns: The offer, or `nil` when the message has no usable
-    ///   List-Unsubscribe header, its sender is not verified or is the user,
-    ///   or it is in Spam, Sent or Drafts.
+    ///   List-Unsubscribe header, it has more than one sender or its sender
+    ///   is the user, or it is in Spam, Sent or Drafts. The offer's
+    ///   `senderVerified` says whether the mail provider confirmed the sender.
     /// - Throws: `RimuError` on failure.
     func unsubscribeOffer(messageId: UInt64) throws -> UnsubscribeOffer?
 

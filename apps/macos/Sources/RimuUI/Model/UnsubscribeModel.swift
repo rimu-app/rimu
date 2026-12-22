@@ -3,10 +3,12 @@ import Observation
 import RimuCore
 
 /// What the reader knows about leaving mailing lists: each opened message's
-/// offer, as the core decides it (`unsubscribeOffer`: a verified sender that
-/// is not the user, outside Spam, Sent and Drafts, with a usable
-/// List-Unsubscribe header), and the senders a request was already sent to,
-/// which show "Unsubscribe requested" instead of the link.
+/// offer, as the core decides it (`unsubscribeOffer`: one sender that is
+/// not the user, outside Spam, Sent and Drafts, with a usable
+/// List-Unsubscribe header; the offer's `senderVerified` says whether the
+/// mail provider confirmed that sender, and the popover warns when it did
+/// not), and the senders a request was already sent to, which show
+/// "Unsubscribe requested" instead of the link.
 @MainActor
 @Observable
 public final class UnsubscribeModel {

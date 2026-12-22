@@ -1202,6 +1202,9 @@ pub struct UnsubscribeOffer {
     pub own_address: String,
     /// The method to use.
     pub method: UnsubscribeMethod,
+    /// Whether the account's mail provider confirmed the message is from
+    /// `sender`; when false the app warns before it acts.
+    pub sender_verified: bool,
 }
 
 impl From<rimu_core::UnsubscribeOffer> for UnsubscribeOffer {
@@ -1209,6 +1212,11 @@ impl From<rimu_core::UnsubscribeOffer> for UnsubscribeOffer {
     ///
     /// Input: the core's offer. Returns the record.
     fn from(offer: rimu_core::UnsubscribeOffer) -> Self {
-        Self { sender: offer.sender, own_address: offer.own_address, method: offer.method.into() }
+        Self {
+            sender: offer.sender,
+            own_address: offer.own_address,
+            method: offer.method.into(),
+            sender_verified: offer.sender_verified,
+        }
     }
 }

@@ -14,10 +14,12 @@ final class UnsubscribeTests: XCTestCase {
 
     /// An offer from the list's sender to the user's address.
     ///
-    /// - Parameter method: How the list can be left.
+    /// - Parameters:
+    ///   - method: How the list can be left.
+    ///   - senderVerified: Whether the mail provider confirmed the sender.
     /// - Returns: The offer.
-    private func offer(_ method: UnsubscribeMethod) -> UnsubscribeOffer {
-        UnsubscribeOffer(sender: sender, ownAddress: "gleb@personal.example", method: method)
+    private func offer(_ method: UnsubscribeMethod, senderVerified: Bool = true) -> UnsubscribeOffer {
+        UnsubscribeOffer(sender: sender, ownAddress: "gleb@personal.example", method: method, senderVerified: senderVerified)
     }
 
     /// A fake with messages 1 to 3 in one Inbox.
@@ -77,6 +79,47 @@ final class UnsubscribeTests: XCTestCase {
         XCTAssertEqual(UnsubscribeText.heading, "UNSUBSCRIBE")
         XCTAssertEqual(UnsubscribeText.link, "Unsubscribe")
         XCTAssertEqual(UnsubscribeText.requested, "Unsubscribe requested")
+    }
+
+    /// The popover's warning for a sender the mail provider did not confirm, for each way, as drawn.
+    func testAnUnconfirmedSenderIsWarnedAboutForEachWay() {
+        let unconfirmed: String = "Your mail provider couldn’t confirm this message is from hello@northside.example."
+        let request: String = "\(unconfirmed) Unsubscribing shows the sender that your address is in use."
+        let methods: [(UnsubscribeMethod, String)] = [
+            (.oneClick(host: "northside.example"), request),
+            (.email(address: "leave@northside.example"), request),
+            (
+                .webPage(url: "https://northside.example/leave", host: "northside.example"),
+                "\(unconfirmed) Check the page’s address before you type anything there."
+            ),
+        ]
+        for (method, warning) in methods {
+            XCTAssertEqual(UnsubscribeText.senderWarning(for: offer(method, senderVerified: false)), warning)
+            XCTAssertNil(UnsubscribeText.senderWarning(for: offer(method)), "a confirmed sender needs no warning")
+            // The sentence and the button are the same either way.
+            XCTAssertEqual(
+                UnsubscribeText.sentence(for: offer(method, senderVerified: false)), UnsubscribeText.sentence(for: offer(method)))
+            XCTAssertEqual(
+                UnsubscribeText.button(for: offer(method, senderVerified: false)), UnsubscribeText.button(for: offer(method)))
+        }
+    }
+
+    /// An unconfirmed sender has the same link, and its request is sent and remembered like any other.
+    func testAnUnconfirmedSenderIsOfferedAndUnsubscribedFromLikeAnyOther() async {
+        let service: FakeMailService = makeService()
+        let unconfirmed: UnsubscribeOffer = offer(.oneClick(host: "northside.example"), senderVerified: false)
+        service.setUnsubscribeOffer(unconfirmed, for: 1)
+        let model: AppModel = await makeModel(service)
+        await model.unsubscribe.loadOffer(for: 1)
+        XCTAssertEqual(model.unsubscribe.state(for: 1), .link(unconfirmed))
+        await model.open(1)
+        model.reader.toggleUnsubscribe(for: 1)
+        XCTAssertFalse(service.calls.contains("unsubscribeOneClick"), "nothing is sent before the button")
+
+        await model.unsubscribe(from: FakeMailService.row(id: 1, read: true), in: model.reader)
+
+        XCTAssertEqual(service.unsubscribeRequestedList, [sender])
+        XCTAssertEqual(model.unsubscribe.state(for: 1), .requested)
     }
 
     // MARK: Link

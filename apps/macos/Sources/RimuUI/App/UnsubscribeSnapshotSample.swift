@@ -16,6 +16,10 @@ import RimuCore
 ///   request or of the queued email (use `RIMU_SNAPSHOT_SETTLE=1`; the
 ///   bar's Undo is not meant to be used).
 ///
+/// `RIMU_SNAPSHOT_UNSUBSCRIBE_UNVERIFIED=1` draws the same state for a
+/// sender the mail provider did not confirm (Figma "49 · Unsubscribe,
+/// unconfirmed sender"): the popover gains its warning.
+///
 /// Open a message first (`RIMU_SNAPSHOT_KEYS=j`).
 @MainActor
 enum UnsubscribeSnapshotSample {
@@ -43,7 +47,9 @@ enum UnsubscribeSnapshotSample {
             // Every other state is drawn with the one-click offer.
             method = .oneClick(host: "northside.example")
         }
-        model.unsubscribe.offers[messageID] = UnsubscribeOffer(sender: sender, ownAddress: ownAddress, method: method)
+        let senderVerified: Bool = environment["RIMU_SNAPSHOT_UNSUBSCRIBE_UNVERIFIED"] != "1"
+        model.unsubscribe.offers[messageID] = UnsubscribeOffer(
+            sender: sender, ownAddress: ownAddress, method: method, senderVerified: senderVerified)
         switch name {
         case "one-click", "email", "page":
             model.reader.toggleUnsubscribe(for: messageID)

@@ -66,7 +66,8 @@ import WebKit
 /// `RIMU_SNAPSHOT_UNSUBSCRIBE=link` (or `one-click`, `email`, `page`,
 /// `hover`, `pressed`, `sending`, `failed`, `requested`, `request-sent`, `email-sent`) gives the open message an
 /// "Unsubscribe" offer in memory and shows that state; nothing is sent
-/// (see `UnsubscribeSnapshotSample`).
+/// (see `UnsubscribeSnapshotSample`). `RIMU_SNAPSHOT_UNSUBSCRIBE_UNVERIFIED=1`
+/// makes it the offer of a sender the mail provider did not confirm.
 /// `RIMU_SNAPSHOT_INVITE=request` (or `repeating`, `allday`, `answered`,
 /// `change-menu`, `updated`, `cancelled`, `readonly`, `toast-accepted`,
 /// `toast-maybe`, `toast-declined`) gives the open message an invitation

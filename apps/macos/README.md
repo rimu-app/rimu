@@ -866,9 +866,11 @@ A message from a mailing list has "Unsubscribe" at the end of its sender
 line in the reader, after the address (Figma "31 · Unsubscribe";
 `UnsubscribeLink`, `UnsubscribeModel`, `AppModel+Unsubscribe`). The core
 decides which messages offer it (`unsubscribeOffer`): the message has a
-List-Unsubscribe header Rimu can use, its sender passes the check that
-guards remote images, is not one of the user's own addresses, and the
-message is not in Spam, Sent or Drafts.
+List-Unsubscribe header Rimu can use, it has one sender, who is not one of
+the user's own addresses, and the message is not in Spam, Sent or Drafts.
+A sender the mail provider did not confirm (the check that guards remote
+images) is offered too; the offer's `senderVerified` is false then and the
+popover warns (below).
 
 The link opens a small popover, "UNSUBSCRIBE", that says what will happen
 and has one button; nothing is sent before the button is pressed, and Esc
@@ -890,6 +892,15 @@ or a click outside closes it. The list is left the first way it offers:
   undo-send delay runs; Undo cancels the email and brings the link back.
 - Web page only: "This list can only be left on its web page at <host>. It
   opens in your browser.", button "Open Page". Nothing is marked.
+
+For a sender the mail provider did not confirm (Figma "49 · Unsubscribe,
+unconfirmed sender"; `UnsubscribeSenderWarning`,
+`UnsubscribeText.senderWarning`) the popover has a warning between the
+sentence and the button, with the alert icon, whatever the button reads at
+the time: "Your mail provider couldn’t confirm this message is from
+<sender>. Unsubscribing shows the sender that your address is in use.", or
+for a list with a web page only "… Check the page’s address before you
+type anything there." The link in the sender line is the same.
 
 After a request the link is replaced by "Unsubscribe requested", for every
 message from that sender's address, on every account; "requested" means
@@ -915,7 +926,9 @@ showed, nor a recipient's address (`RowTooltipTests`).
 For snapshots, `RIMU_SNAPSHOT_UNSUBSCRIBE=link` (or `one-click`, `email`,
 `page`, `hover`, `pressed`, `sending`, `failed`, `requested`,
 `request-sent`, `email-sent`) shows a state on the
-open message without sending anything (`UnsubscribeSnapshotSample`).
+open message without sending anything (`UnsubscribeSnapshotSample`); with
+`RIMU_SNAPSHOT_UNSUBSCRIBE_UNVERIFIED=1` the sender is one the mail
+provider did not confirm.
 
 ### Calendar invites
 

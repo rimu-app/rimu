@@ -1047,9 +1047,10 @@ impl Rimu {
     /// Input: the message. Returns the offer (from the message's
     /// `List-Unsubscribe` links: one-click, else a message, else a web
     /// page), or `None` when the message has no usable link, is in Junk,
-    /// Sent or Drafts, comes from one of the user's own addresses, or its
-    /// sender is not verified by the account's provider. Errors only when
-    /// the store fails.
+    /// Sent or Drafts, has more than one sender, or comes from one of the
+    /// user's own addresses. Its `sender_verified` says whether the
+    /// account's provider confirmed the sender. Errors only when the store
+    /// fails.
     pub fn unsubscribe_offer(&self, message_id: u64) -> Result<Option<types::UnsubscribeOffer>> {
         Ok(self.core.unsubscribe_offer(message_id)?.map(types::UnsubscribeOffer::from))
     }
@@ -2155,6 +2156,12 @@ mod tests {
         assert_eq!(rimu.unsubscribe_offer(none).unwrap(), None);
         let full = rimu.unsubscribe_offer(by_mail).unwrap().unwrap();
         assert_eq!((full.sender.as_str(), full.own_address.as_str()), ("news@news.example.com", "me@example.org"));
+        assert!(full.sender_verified);
+        let unconfirmed = "Message-ID: <5@news.example.com>\r\nFrom: News <news@news.example.com>\r\n\
+             To: me@example.org\r\nList-Unsubscribe: <https://news.example.com/page>\r\nSubject: News\r\n\r\nNews.\r\n";
+        let location = Location { mailbox: inbox, uid: 5, flags: Flags::default(), modseq: None };
+        let unconfirmed = rimu.core.ingest(&location, unconfirmed.as_bytes()).unwrap().doc_id;
+        assert!(!rimu.unsubscribe_offer(unconfirmed).unwrap().unwrap().sender_verified, "offered, with the flag");
 
         // Neither asks the network: the offers are of another kind.
         assert!(matches!(rimu.unsubscribe_one_click(by_mail), Err(RimuError::Invalid { .. })));

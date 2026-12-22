@@ -40,7 +40,8 @@ final class RowTooltipTests: XCTestCase {
         service.addMessages([1], to: 10)
         service.setUnsubscribeOffer(
             UnsubscribeOffer(
-                sender: "sender1@example.com", ownAddress: "gleb@personal.example", method: .oneClick(host: "example.com")),
+                sender: "sender1@example.com", ownAddress: "gleb@personal.example", method: .oneClick(host: "example.com"),
+                senderVerified: true),
             for: 1)
         let model: AppModel = AppModel(
             service: service,

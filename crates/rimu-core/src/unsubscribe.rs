@@ -4,10 +4,13 @@
 //!
 //! Nothing is stored per message: the links are read from the raw file each
 //! time they are asked for, and the action functions read them again rather
-//! than taking a link from the caller. A message is offered only when its
-//! sender passes the same provider check that guards remote images (see
-//! `sender_trust.rs`), it has no copy in Junk, Sent or Drafts, and it does
-//! not come from one of the user's own addresses. The core sends nothing
+//! than taking a link from the caller. A message is offered only when it
+//! has one `From` field with one address, it has no copy in Junk, Sent or
+//! Drafts, and it does not come from one of the user's own addresses.
+//! Whether its sender passes the provider check that guards remote images
+//! (see `sender_trust.rs`) does not decide the offer: the offer says so
+//! ([`UnsubscribeOffer::sender_verified`]) and the app warns before it acts
+//! for a sender the provider did not confirm. The core sends nothing
 //! itself: the one-click request goes through the [`OneClickPost`] the
 //! caller passes, the message through the outbox.
 
@@ -24,7 +27,7 @@ use crate::error::{CoreError, Result};
 use crate::file_messages::is_file_id;
 use crate::read::{copy_kind, CopyKind};
 use crate::reply::addressed_to;
-use crate::sender_trust::sender_verified;
+use crate::sender_trust::{from_field_count, sender_verified};
 use crate::Core;
 
 /// The subject of an unsubscribe message whose link gives none.
@@ -69,6 +72,11 @@ pub struct UnsubscribeOffer {
     pub own_address: String,
     /// The method to use.
     pub method: UnsubscribeMethod,
+    /// Whether the account's provider vouches for the sender by its
+    /// `Authentication-Results` (the check that guards remote images,
+    /// applied whatever the body type). When it does not, the message may
+    /// not be from `sender` at all, and the app says so before it acts.
+    pub sender_verified: bool,
 }
 
 /// Pick the unsubscribe method a message's links allow.
@@ -99,13 +107,12 @@ impl Core {
     /// Input: the message. Reads its `List-Unsubscribe` and
     /// `List-Unsubscribe-Post` fields from the stored file and picks a
     /// method (see [`choose_method`]). The offer is made only when the
-    /// message has exactly one `From` address; no copy in Junk, Sent or
-    /// Drafts; a sender the account's provider vouches for by its
-    /// `Authentication-Results` (the check that guards remote images,
-    /// applied whatever the body type); and a sender that is none of the
-    /// user's addresses in any account. A message opened from a file is
-    /// never offered (no provider vouches for it). Returns the offer, `None`
-    /// when any of that fails, or a store error.
+    /// message has exactly one `From` field with exactly one address; no
+    /// copy in Junk, Sent or Drafts; and a sender that is none of the
+    /// user's addresses in any account. A sender the account's provider
+    /// does not vouch for is offered too, with `sender_verified` false. A
+    /// message opened from a file is never offered. Returns the offer,
+    /// `None` when any of that fails, or a store error.
     pub fn unsubscribe_offer(&self, doc_id: DocId) -> Result<Option<UnsubscribeOffer>> {
         if is_file_id(doc_id) {
             return Ok(None);
@@ -114,6 +121,11 @@ impl Core {
         let Some(method) = choose_method(&list_unsubscribe(&raw)) else {
             return Ok(None);
         };
+        // With two `From` fields readers disagree about who the sender is,
+        // so there is no one sender to leave.
+        if from_field_count(&raw) != 1 {
+            return Ok(None);
+        }
         let Some(parsed) = parse_message(&raw, &no_extract) else {
             return Ok(None);
         };
@@ -136,15 +148,16 @@ impl Core {
         // Whether it is the user's own mail is asked about the address
         // as written: the user's `Rémi@` is not the mailbox `rémi@`.
         let written = from.email.as_deref().unwrap_or_default();
-        if !sender_verified(&raw, host, &sender) || self.is_own_address(written)? {
+        if self.is_own_address(written)? {
             return Ok(None);
         }
+        let sender_verified = sender_verified(&raw, host, &sender);
         let mine = self.own_addresses(account_id)?;
         let own_address = match addressed_to(&mine, parsed.to.iter().chain(&parsed.cc)) {
             Some(address) => address,
             None => self.store().sender_for(account_id, None)?.email,
         };
-        Ok(Some(UnsubscribeOffer { sender, own_address, method }))
+        Ok(Some(UnsubscribeOffer { sender, own_address, method, sender_verified }))
     }
 
     /// Unsubscribe with a one-click request.
@@ -152,7 +165,9 @@ impl Core {
     /// Inputs: the message and the client to send with. The offer is worked
     /// out again from the stored message (the link never comes from the
     /// caller); unless it is [`UnsubscribeMethod::OneClick`] this is
-    /// [`CoreError::NoUnsubscribe`] and nothing is sent. The client POSTs
+    /// [`CoreError::NoUnsubscribe`] and nothing is sent. A sender the
+    /// provider did not confirm is asked like any other (the app warned
+    /// before the button). The client POSTs
     /// `List-Unsubscribe=One-Click` to the link; only when that succeeds is
     /// the sender recorded as unsubscribed. Returns `Ok(())`, or
     /// [`CoreError::Unsubscribe`] with nothing recorded when the request
@@ -174,7 +189,8 @@ impl Core {
     ///
     /// Inputs: the message and the undo-send delay. The offer is worked out
     /// again from the stored message; unless it is
-    /// [`UnsubscribeMethod::Email`] this is [`CoreError::NoUnsubscribe`].
+    /// [`UnsubscribeMethod::Email`] this is [`CoreError::NoUnsubscribe`]; a
+    /// sender the provider did not confirm is written to like any other.
     /// The message is queued in the outbox ([`Core::send`]) from the
     /// account holding the original, from the offer's `own_address`, to
     /// the link's address only (no Cc, no Bcc, no signature, no

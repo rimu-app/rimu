@@ -141,6 +141,7 @@ fn offers_one_click_when_the_post_field_asks_for_it() {
                 url: "https://news.example.com/u?id=7".into(),
                 host: "news.example.com".into()
             },
+            sender_verified: true,
         })
     );
 }
@@ -178,28 +179,92 @@ fn no_offer_without_a_usable_link() {
     }
 }
 
+/// Messages the account's provider did not confirm, by what is wrong:
+/// DMARC failed, no `Authentication-Results` at all, and one written by
+/// another server.
+fn unconfirmed(links: &str) -> Vec<(&'static str, Vec<u8>)> {
+    let forged = format!("Authentication-Results: mx.evil.example; dmarc=pass header.from=news.example.com\r\n{links}");
+    vec![
+        ("failed", mail("f@x", &format!("{}{links}", gmail("fail")), NEWS, "me@home.example")),
+        ("unchecked", mail("u@x", links, NEWS, "me@home.example")),
+        ("forged", mail("g@x", &forged, NEWS, "me@home.example")),
+    ]
+}
+
 #[test]
-fn no_offer_unless_the_provider_verified_the_sender() {
+fn a_sender_the_provider_did_not_confirm_is_offered_and_marked() {
     let mut fx = Fixture::new();
     let inbox = fx.inbox;
-    let failed = mail("f@x", &format!("{}{BOTH_LINKS}", gmail("fail")), NEWS, "me@home.example");
-    let unchecked = mail("u@x", BOTH_LINKS, NEWS, "me@home.example");
-    let forged = mail(
-        "g@x",
-        &format!("Authentication-Results: mx.evil.example; dmarc=pass header.from=news.example.com\r\n{BOTH_LINKS}"),
-        NEWS,
-        "me@home.example",
-    );
-    let two_senders = mail(
+    for (what, raw) in unconfirmed(&format!("{BOTH_LINKS}{ONE_CLICK}")) {
+        let doc = fx.store(inbox, &raw);
+        assert_eq!(
+            fx.offer(doc),
+            Some(UnsubscribeOffer {
+                sender: "news@news.example.com".into(),
+                own_address: "me@home.example".into(),
+                method: UnsubscribeMethod::OneClick {
+                    url: "https://news.example.com/u?id=7".into(),
+                    host: "news.example.com".into()
+                },
+                sender_verified: false,
+            }),
+            "{what}"
+        );
+    }
+    let verified = fx.newsletter(BOTH_LINKS);
+    assert!(fx.offer(verified).unwrap().sender_verified);
+}
+
+#[test]
+fn no_offer_for_more_than_one_sender() {
+    let mut fx = Fixture::new();
+    let inbox = fx.inbox;
+    let two_addresses = mail(
         "t@x",
         &format!("{}{BOTH_LINKS}", gmail("pass")),
         "news@news.example.com, other@news.example.com",
         "me@home.example",
     );
-    for raw in [failed, unchecked, forged, two_senders] {
+    // Two `From` fields, with and without the provider's word for the domain.
+    let second_field = format!("{BOTH_LINKS}From: Other <other@elsewhere.example>\r\n");
+    let two_fields = mail("d@x", &format!("{}{second_field}", gmail("pass")), NEWS, "me@home.example");
+    let two_fields_unconfirmed = mail("e@x", &second_field, NEWS, "me@home.example");
+    for raw in [two_addresses, two_fields, two_fields_unconfirmed] {
         let doc = fx.store(inbox, &raw);
         assert_eq!(fx.offer(doc), None, "{}", String::from_utf8_lossy(&raw));
     }
+}
+
+#[test]
+fn no_offer_for_unconfirmed_mail_in_junk_or_from_the_user() {
+    let mut fx = Fixture::new();
+    let (inbox, junk) = (fx.inbox, fx.junk);
+    for (what, raw) in unconfirmed(BOTH_LINKS) {
+        let doc = fx.store(junk, &raw);
+        assert_eq!(fx.offer(doc), None, "{what} in Junk");
+    }
+    let own = mail("own@x", BOTH_LINKS, "Me <alias@home.example>", "me@home.example");
+    let doc = fx.store(inbox, &own);
+    assert_eq!(fx.offer(doc), None, "the user's own address");
+}
+
+#[test]
+fn an_unconfirmed_sender_is_asked_and_written_to_like_any_other() {
+    let mut fx = Fixture::new();
+    let inbox = fx.inbox;
+    let one_click = fx.store(inbox, &mail("o@x", &format!("{BOTH_LINKS}{ONE_CLICK}"), NEWS, "me@home.example"));
+    let poster = FakePoster::answering(Ok(()));
+    fx.core.unsubscribe_one_click(one_click, &poster).unwrap();
+    assert_eq!(poster.posted(), ["https://news.example.com/u?id=7"]);
+    assert_eq!(fx.core.unsubscribe_requested_senders().unwrap(), ["news@news.example.com"]);
+
+    fx.core.set_unsubscribe_requested("news@news.example.com", false).unwrap();
+    let by_mail = fx.store(inbox, &mail("m@x", BOTH_LINKS, NEWS, "me@home.example"));
+    let id = fx.core.unsubscribe_email(by_mail, Duration::from_secs(10)).unwrap();
+    let queued = fx.core.store().outbox(fx.account).unwrap();
+    assert_eq!((queued.len(), queued[0].id), (1, id));
+    assert_eq!(queued[0].rcpt_to, ["leave@news.example.com"]);
+    assert_eq!(fx.core.unsubscribe_requested_senders().unwrap(), ["news@news.example.com"]);
 }
 
 #[test]

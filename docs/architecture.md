@@ -949,14 +949,28 @@ link; else the first plain `https:` link as a web page for the browser;
 else nothing.
 
 Eligibility: an offer is made only when the message has exactly one `From`
-address, no copy in Junk, Sent or Drafts, a sender the account's provider
-vouches for by the same check that guards remote images (see "Sender
-check" under Rendering), applied whatever the body type, plain text
-included, and a sender that is none of the user's addresses (any
-account's address or alias). The offer names the sender (lower-cased),
-the user's own address the message was sent to (the first `To` or `Cc`
-address that belongs to the holding account), or that account's default
-`From`, and the method. The bridge passes the app the one-click host, the
+field with exactly one address, no copy in Junk, Sent or Drafts, and a
+sender that is none of the user's addresses (any account's address or
+alias). The offer names the sender (lower-cased), the user's own address
+the message was sent to (the first `To` or `Cc` address that belongs to
+the holding account), or that account's default `From`, the method, and
+`sender_verified`: whether the account's provider vouches for the sender
+by the same check that guards remote images (see "Sender check" under
+Rendering), applied whatever the body type, plain text included. A sender
+the provider did not confirm is offered too (many real lists publish no
+DMARC record, and the request is one the list itself asked for); the
+flag only makes the app warn in its popover, between the sentence and
+the button: "Your mail provider couldn’t confirm this message is from
+<sender>." and then, for a one-click request or an e-mail, "Unsubscribing
+shows the sender that your address is in use.", or for a web page "Check
+the page’s address before you type anything there."
+(`UnsubscribeText.senderWarning`, Figma "49 · Unsubscribe, unconfirmed
+sender"). What an unconfirmed message can do with the offer is bounded by
+the rest: the request goes only to a plain `https:` host or a `mailto:`
+address of the message's own header, carries no cookie and nothing of the
+user's but what the link itself holds, and mail in Junk is never offered.
+The action functions accept an unconfirmed sender the same way. The
+bridge passes the app the one-click host, the
 e-mail address, or the page's URL and host; the one-click URL and the
 message's subject and body stay in the core.
 
@@ -994,12 +1008,13 @@ with the time, global rather than per account, the first time kept.
 
 RFC 8058 says a one-click request should be made only when a valid DKIM
 signature covers the `List-Unsubscribe` and `List-Unsubscribe-Post`
-fields. That is not checked in this round: Rimu does not read
-`DKIM-Signature` or verify DKIM itself, and relies on the account
-provider's `Authentication-Results` verdict about the sender instead
-(DMARC passed, or an aligned DKIM pass for Yandex), which says the
-message comes from the `From` domain but not which header fields the
-signature covered.
+fields. That is not checked: Rimu does not read `DKIM-Signature` or
+verify DKIM itself. The account provider's `Authentication-Results`
+verdict about the sender (DMARC passed, or an aligned DKIM pass for
+Yandex) says the message comes from the `From` domain but not which
+header fields the signature covered, and since unconfirmed senders are
+offered too it no longer gates the request at all: it decides only
+whether the popover warns.
 
 In the app the one-click request is reported in the popover it was
 started from: `UnsubscribeModel.sending` holds the message while the core
