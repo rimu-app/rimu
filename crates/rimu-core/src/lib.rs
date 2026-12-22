@@ -26,6 +26,7 @@ mod rules;
 mod sender_trust;
 mod signed_mail;
 mod snooze;
+mod stored_html_preview_repair;
 mod stored_sender_repair;
 mod system_search;
 mod trackers;
@@ -230,8 +231,9 @@ impl Core {
     /// queued for indexing again. The tracker list in use is the stored
     /// download when it is newer than the bundled one. Once per store,
     /// rows of signed mail that name a sender from inside the signature
-    /// are put right (see `stored_sender_repair`). Returns the core or
-    /// the first error from the store or the index.
+    /// are put right (see `stored_sender_repair`), and so are list previews
+    /// that show HTML tags (see `stored_html_preview_repair`). Returns the
+    /// core or the first error from the store or the index.
     pub fn open(dir: &Path) -> Result<Self> {
         rimu_store::create_private_dir(dir)?;
         make_private(dir);
@@ -255,6 +257,7 @@ impl Core {
         };
         core.build_address_book_if_missing()?;
         core.repair_stored_senders()?;
+        core.repair_html_previews()?;
         Ok(core)
     }
 

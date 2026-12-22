@@ -38,6 +38,25 @@ fn is_joiner(ch: char) -> bool {
     matches!(ch, '\u{200C}'..='\u{200F}')
 }
 
+/// How an HTML document starts, in lower case.
+const HTML_OPENINGS: [&str; 2] = ["<!doctype html", "<html"];
+
+/// Whether a plain-text body is really an HTML document.
+///
+/// Some senders put their HTML in the `text/plain` part. Input: the body.
+/// Returns true when it starts, after white space and invisible padding
+/// (a byte-order mark, say), with `<!doctype html` or `<html` in any
+/// letter case, followed by `>` or white space. Text that only mentions a
+/// tag further on is not a document, and neither is one that starts with a
+/// longer name (`<htmlish>`).
+pub(crate) fn is_html_document(text: &str) -> bool {
+    let start = text.trim_start_matches(|ch: char| ch.is_whitespace() || is_filler(ch) || is_joiner(ch)).as_bytes();
+    HTML_OPENINGS.iter().any(|opening| {
+        start.get(..opening.len()).is_some_and(|head| head.eq_ignore_ascii_case(opening.as_bytes()))
+            && start.get(opening.len()).is_some_and(|&next| next == b'>' || next.is_ascii_whitespace())
+    })
+}
+
 /// Replace character references that stand for blank or invisible characters.
 ///
 /// Input: one line of body text. Plain-text parts of some newsletters carry
@@ -129,6 +148,35 @@ mod tests {
         let mut s = "ёжик".to_string();
         truncate_chars(&mut s, 2);
         assert_eq!(s, "ёж");
+    }
+
+    #[test]
+    fn an_html_document_is_told_by_how_it_starts() {
+        for document in [
+            "<html>x",
+            "<HTML lang=\"en\">x",
+            "<html\nlang=\"en\">x",
+            "<!DOCTYPE html>x",
+            "<!doctype HTML PUBLIC \"-//W3C//DTD HTML 4.01//EN\">x",
+            "\r\n\r\n  <html>x",
+            "\u{FEFF}<html>x",
+            "\u{200B}\u{A0}\u{200C}\n<html>x",
+        ] {
+            assert!(is_html_document(document), "{document:?}");
+        }
+        for text in [
+            "",
+            "<html",
+            "<htmlish>x",
+            "<!doctype htmlish>x",
+            "<!doctype xml>x",
+            "<p>x</p>",
+            "Put <html> first",
+            "> <html>",
+            "<htmл>x",
+        ] {
+            assert!(!is_html_document(text), "{text:?}");
+        }
     }
 
     #[test]

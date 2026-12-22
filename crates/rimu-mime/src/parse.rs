@@ -6,7 +6,7 @@ use mail_parser::{AddressList, Message, MessageParser, MessagePart, PartKind, Te
 use rimu_model::{Address, ParsedAttachment, ParsedMessage};
 
 use crate::ids::{normalize_message_id, synthetic_message_id};
-use crate::text::{preview_of, truncate_chars};
+use crate::text::{is_html_document, preview_of, truncate_chars};
 
 /// Maximum characters of body text kept per message.
 pub const MAX_BODY_CHARS: usize = 100_000;
@@ -33,32 +33,69 @@ pub fn no_extract(_: &[u8], _: &str, _: Option<&str>) -> Option<String> {
     None
 }
 
+/// What a message's body text is wanted for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum BodyUse {
+    /// To be listed, searched and quoted: cut at [`MAX_BODY_CHARS`], and an
+    /// HTML document sent as plain text is read as HTML.
+    Reading,
+    /// To be edited again: whole, and plain text exactly as written.
+    Editing,
+}
+
+impl BodyUse {
+    /// The most characters of body text to keep.
+    ///
+    /// Returns `None` when all of it is kept.
+    fn cap(self) -> Option<usize> {
+        match self {
+            BodyUse::Reading => Some(MAX_BODY_CHARS),
+            BodyUse::Editing => None,
+        }
+    }
+
+    /// The body text a plain-text part stands for.
+    ///
+    /// Input: the part's text. Returns it as written, except that for
+    /// reading an HTML document some senders put there
+    /// ([`is_html_document`]) is converted like an HTML part.
+    fn plain_text(self, text: Cow<'_, str>) -> String {
+        match self {
+            BodyUse::Reading if is_html_document(&text) => rimu_extract::html_to_text(&text),
+            BodyUse::Reading | BodyUse::Editing => text.into_owned(),
+        }
+    }
+}
+
 /// Parse one raw message.
 ///
 /// Inputs: the raw RFC 5322 bytes and a callback that turns attachment bytes
-/// into text. A missing `Message-ID` is replaced by a synthetic id derived
+/// into text. A plain-text part that is really an HTML document gives its
+/// text without the tags. A missing `Message-ID` is replaced by a synthetic id derived
 /// from the header block, so copies of the same message still share an id.
 /// Returns `None` only for input that is not a message at all.
 pub fn parse_message(raw: &[u8], extract: Extractor<'_>) -> Option<ParsedMessage> {
-    parse_with_cap(raw, extract, Some(MAX_BODY_CHARS))
+    parse_for(raw, extract, BodyUse::Reading)
 }
 
-/// Parse one raw message without cutting its body text.
+/// Parse one raw message without cutting or converting its plain text.
 ///
 /// Inputs as for [`parse_message`]. Meant for turning a stored message back
 /// into something editable, where a long text must stay whole; the search
-/// index uses [`parse_message`], which caps the body at [`MAX_BODY_CHARS`].
-/// Returns the same fields, with `body_text` complete.
+/// index uses [`parse_message`], which caps the body at [`MAX_BODY_CHARS`]
+/// and takes the tags off an HTML document sent as plain text. Returns the
+/// same fields, with `body_text` complete and plain text as it was written,
+/// tags included.
 pub fn parse_message_uncapped(raw: &[u8], extract: Extractor<'_>) -> Option<ParsedMessage> {
-    parse_with_cap(raw, extract, None)
+    parse_for(raw, extract, BodyUse::Editing)
 }
 
-/// Parse one raw message, optionally capping the body text.
+/// Parse one raw message for one use of its body text.
 ///
-/// Inputs: the raw bytes, the attachment text extractor, and the most
-/// characters of body text to keep (`None` keeps all of it). Returns `None`
-/// only for input that is not a message at all.
-fn parse_with_cap(raw: &[u8], extract: Extractor<'_>, body_cap: Option<usize>) -> Option<ParsedMessage> {
+/// Inputs: the raw bytes, the attachment text extractor, and what the body
+/// text is for. Returns `None` only for input that is not a message at all.
+fn parse_for(raw: &[u8], extract: Extractor<'_>, body_use: BodyUse) -> Option<ParsedMessage> {
+    let body_cap = body_use.cap();
     let msg = MessageParser::new().parse(raw)?;
     let message_id = match msg.message_id().map(normalize_message_id) {
         Some(id) if !id.is_empty() => id,
@@ -70,7 +107,7 @@ fn parse_with_cap(raw: &[u8], extract: Extractor<'_>, body_cap: Option<usize>) -
         // HTML-only bodies go through Rimu's own converter: mail-parser's
         // keeps conditional comments (`<!--[if mso]>`), which newsletters are full of.
         let text = match part.kind() {
-            PartKind::Text => part.text().map(|t| t.into_owned()),
+            PartKind::Text => part.text().map(|text| body_use.plain_text(text)),
             PartKind::Html => part.text().map(|html| rimu_extract::html_to_text(&html)),
             PartKind::Binary | PartKind::InlineBinary | PartKind::Message(_) | PartKind::Multipart => None,
         };
@@ -396,6 +433,61 @@ iVBORw0KGgo=\r\n\
         assert_eq!(capped.body_text.chars().count(), MAX_BODY_CHARS);
         let full = parse_message_uncapped(raw.as_bytes(), &no_extract).unwrap();
         assert!(full.body_text.starts_with(&body) && full.body_text.trim_end() == body);
+    }
+
+    /// Parse a message whose only part is plain text.
+    ///
+    /// Input: the body. Returns the message as it is listed.
+    fn plain(body: &str) -> ParsedMessage {
+        let raw = format!("Subject: x\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n{body}\r\n");
+        parse_message(raw.as_bytes(), &no_extract).unwrap()
+    }
+
+    #[test]
+    fn an_html_document_sent_as_plain_text_loses_its_tags() {
+        for body in [
+            "<html>A login event has been detected on your account.<br>Was it you?</html>",
+            "<!DOCTYPE html>\r\n<HTML><HEAD><style>p { color: red }</style></HEAD>\r\n\
+             <BODY><p>A login event has been detected on your account.</p><p>Was it you?</p></BODY></HTML>",
+            "\r\n\r\n  <html lang=\"en\"><p>A login event has been detected on your account.</p>Was it you?</html>",
+            "\u{FEFF}<html>A login event has been detected on your account.<br>Was it you?</html>",
+        ] {
+            let msg = plain(body);
+            assert_eq!(msg.preview, "A login event has been detected on your account. Was it you?", "{body:?}");
+            assert!(!msg.body_text.contains('<') && !msg.body_text.contains("color"), "{:?}", msg.body_text);
+            assert!(!msg.has_html, "the part is still declared as plain text");
+        }
+    }
+
+    #[test]
+    fn html_in_the_plain_part_beside_an_html_part_loses_its_tags() {
+        let raw = "Subject: x\r\nContent-Type: multipart/alternative; boundary=\"b\"\r\n\r\n\
+--b\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n\
+<html>A login event has been detected on your account</html>\r\n\
+--b\r\nContent-Type: text/html; charset=utf-8\r\n\r\n\
+<html><b>A login event</b> has been detected on your account</html>\r\n--b--\r\n";
+        let msg = parse_message(raw.as_bytes(), &no_extract).unwrap();
+        assert_eq!(msg.preview, "A login event has been detected on your account");
+        assert!(!msg.body_text.contains('<'), "{:?}", msg.body_text);
+        assert!(msg.has_html);
+    }
+
+    #[test]
+    fn plain_text_that_is_no_html_document_stays_as_written() {
+        for body in ["Start the page with <html> and end it with </html>.", "<htmlish> is not a tag, 1 < 2 &amp; so on"]
+        {
+            let msg = plain(body);
+            assert_eq!(msg.body_text.trim_end(), body);
+            assert_eq!(msg.preview, body);
+        }
+    }
+
+    #[test]
+    fn the_uncapped_parse_keeps_an_html_document_as_the_user_typed_it() {
+        let body = "<html>\r\n<p>My page &amp; yours</p>\r\n</html>";
+        let raw = format!("Subject: x\r\n\r\n{body}\r\n");
+        let msg = parse_message_uncapped(raw.as_bytes(), &no_extract).unwrap();
+        assert_eq!(msg.body_text.trim_end(), body);
     }
 
     #[test]

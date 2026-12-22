@@ -443,6 +443,28 @@ a mistake in the triggers; it is not part of a sync.
   tags, attributes, `<style>` or character references; a word split across
   tags is not matched). A meaning-only hit's excerpt is not highlighted.
 
+## List previews
+
+The preview is the first 200 characters of the body text
+(`preview_of` in `rimu-mime/src/text.rs`), stored in the message's row.
+
+- Some senders put a whole HTML document in the `text/plain` part. When
+  such a part starts with `<html` or `<!doctype html` (any letter case,
+  after white space and invisible padding), `parse_message` converts it like
+  an HTML part, so the preview, the search text and the plain-text part of a
+  reply's quote hold no tags. `parse_message_uncapped`, which turns drafts
+  and queued mail back into editable text, keeps the part as written, and
+  the reader still shows it as the plain text it is declared to be.
+- Previews stored before that are put right once per store by `Core::open`
+  (`rimu-core/src/stored_html_preview_repair.rs`, recorded in the setting
+  `stored-html-preview-repair`). Only messages whose preview starts that way
+  are read from disk; a changed one is queued for the keyword index and the
+  system's search again. One that cannot be read is logged and not tried
+  again. Encrypted mail is left to `relist_encrypted_mail`, because no key
+  is loaded yet at that point. The vector for search by meaning is not
+  recalculated: the vectors are not open yet then, and embedding passes
+  over a message that has one.
+
 ## System search
 
 Mail is also listed in the operating system's search: Spotlight on macOS

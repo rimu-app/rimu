@@ -17,6 +17,7 @@ mod encrypted_mail;
 mod error;
 mod fence;
 mod hosts;
+mod html_previews;
 mod ingest;
 mod invite_answers;
 mod mailbox_admin;
