@@ -158,4 +158,74 @@ final class OpeningOrderTests: XCTestCase {
             try await assertReplyGoes(to: 1, from: model, service, name)
         }
     }
+    /// Message 1 is picked while it waits in the Inbox, its conversation is
+    /// read again after a failure, and then it moves to Trash. The first
+    /// read that succeeds decides that the conversation was opened from the
+    /// Inbox, whoever made it and whatever ends later: message 1 leaves,
+    /// and Reply answers message 2.
+    func testTheFirstReadThatSucceedsDecidesTheMailbox() async throws {
+        for first in ["refresh", "reply", "overlapping refreshes", "reply during a refresh", "reply during the load"] {
+            let (service, model): (FakeMailService, AppModel) = await QuickReplyFixtures.makeMailboxes()
+            await pick(2, in: model)
+            let reader: ReaderModel = model.activeReader
+            service.setUnconfirmed([1])
+            let hold: HeldCall = HeldCall()
+            let later: HeldCall = HeldCall()
+            var waiting: [Task<Void, Never>] = []
+            if first == "reply during the load" {
+                service.threadMessagesHook = { hold.wait() }
+                waiting.append(Task { @MainActor in await self.pick(1, in: model) })
+                try await QuickReplyFixtures.waitUntil { hold.isWaiting }
+                service.threadMessagesHook = nil
+                await model.openQuickReply(nil, in: model.quickReplyPlace())
+            } else {
+                service.threadMessagesHook = { throw RimuError.Storage(message: "disk I/O error") }
+                await pick(1, in: model)
+                service.threadMessagesHook = nil
+            }
+            switch first {
+            case "refresh":
+                await model.refreshConversation(in: reader)
+            case "reply":
+                await model.openQuickReply(nil, in: model.quickReplyPlace())
+            case "overlapping refreshes":
+                // Read before the move, and shown after it.
+                service.threadOutgoingHook = { hold.wait() }
+                waiting.append(Task { @MainActor in await model.refreshConversation(in: reader) })
+                try await QuickReplyFixtures.waitUntil { hold.isWaiting }
+            case "reply during a refresh":
+                service.threadMessagesHook = { hold.wait() }
+                waiting.append(Task { @MainActor in await model.refreshConversation(in: reader) })
+                try await QuickReplyFixtures.waitUntil { hold.isWaiting }
+                service.threadMessagesHook = nil
+                await model.openQuickReply(nil, in: model.quickReplyPlace())
+            default:
+                break
+            }
+            if reader.quickReply != nil {
+                XCTAssertEqual(reader.quickReply?.compose.draft.info().to, ["sender1@example.com"], first)
+                model.closeQuickReply()
+            }
+            service.putFirst(1, in: 20)
+            if first == "overlapping refreshes" {
+                service.threadOutgoingHook = { later.wait() }
+                waiting.append(Task { @MainActor in await model.refreshConversation(in: reader) })
+                try await QuickReplyFixtures.waitUntil { later.isWaiting }
+                service.threadOutgoingHook = nil
+            }
+            hold.release()
+            await waiting.first?.value
+            later.release()
+            await waiting.last?.value
+            if waiting.isEmpty {
+                // Nothing that is under way hears of the move.
+                await model.refreshLive()
+            }
+
+            XCTAssertEqual(reader.openedFrom, 10, first)
+            XCTAssertEqual(reader.state.messages.map(\.id), [2], first)
+            XCTAssertEqual(reader.replyTargetID, 2, first)
+            try await assertReplyGoes(to: 2, from: model, service, first)
+        }
+    }
 }

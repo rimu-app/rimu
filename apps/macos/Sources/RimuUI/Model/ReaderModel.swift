@@ -429,11 +429,23 @@ public final class ReaderModel {
             otherwiseFrom: loadingMailbox)
     }
 
+    /// Whether another read decided from where the conversation counts as
+    /// opened after a query was made that was to decide it: its answer can
+    /// be of the other mailbox, and the messages are read again.
+    ///
+    /// - Parameter query: The query.
+    /// - Returns: `false` for a query made when that was decided.
+    private func isDecided(since query: ConversationQuery) -> Bool {
+        query.undecidedHit != nil && undecidedHit == nil
+    }
+
     /// Take over from where the conversation counts as opened, once its
-    /// messages were read.
+    /// messages were read. The first read that succeeds decides it, also
+    /// one made for a reply; the caller checks that the reader still asks
+    /// the same.
     ///
     /// - Parameter answer: What was read.
-    private func decideMailbox(_ answer: ConversationQuery.Answer) {
+    func decideMailbox(_ answer: ConversationQuery.Answer) {
         guard undecidedHit != nil else {
             return
         }
@@ -527,19 +539,29 @@ public final class ReaderModel {
             let service: MailService = self.service
             let threadID: Int64 = row.threadId
             let loadsThread: Bool = row.threadCount > 1 || target != nil
-            let query: ConversationQuery = query(for: row)
-            let (answer, outgoingLoaded): (ConversationQuery.Answer?, [OutboxEntry]) = await Background.value {
-                (loadsThread ? try? query.read(service) : nil, (try? service.threadOutgoing(threadId: threadID)) ?? [])
+            var answer: ConversationQuery.Answer?
+            var query: ConversationQuery
+            var reads: Int = 0
+            repeat {
+                reads += 1
+                let asked: ConversationQuery = self.query(for: row)
+                query = asked
+                (answer, waiting) = await Background.value {
+                    (loadsThread ? try? asked.read(service) : nil, (try? service.threadOutgoing(threadId: threadID)) ?? [])
+                }
+                guard load == loads else {
+                    return []
+                }
+            } while isDecided(since: query)
+            if let answer {
+                decideMailbox(answer)
             }
             if let loaded = answer?.messages, !loaded.isEmpty {
                 messages = loaded
-            }
-            waiting = outgoingLoaded
-            guard load == loads else {
-                return []
-            }
-            if let answer {
-                decideMailbox(answer)
+                if reads > 1, !loaded.contains(where: { $0.id == target }) {
+                    // It was there when that was decided and left since: replies go to what is shown.
+                    askedID = nil
+                }
             }
             isPartial = loadsThread && answer?.messages.isEmpty != false
             showsRowOnly = isPartial
@@ -839,20 +861,27 @@ public final class ReaderModel {
         let refresh: Int = refreshes
         openedFrom = openedFrom ?? row.mailboxId
         loadingMailbox = loadingMailbox ?? row.mailboxId
-        let query: ConversationQuery = query(for: row)
         var fresh: [MessageRow] = [row]
         var waiting: [OutboxEntry] = []
         if showsConversation {
             let service: MailService = self.service
-            let (answer, outgoingLoaded): (ConversationQuery.Answer?, [OutboxEntry]) = await Background.value {
-                (try? query.read(service), (try? service.threadOutgoing(threadId: row.threadId)) ?? [])
-            }
-            guard let answer, load == loads, refresh > shownRefresh, state.row?.threadId == row.threadId else {
-                return []
-            }
+            var read: ConversationQuery.Answer
+            var query: ConversationQuery
+            repeat {
+                let asked: ConversationQuery = self.query(for: row)
+                query = asked
+                let answer: ConversationQuery.Answer?
+                (answer, waiting) = await Background.value {
+                    (try? asked.read(service), (try? service.threadOutgoing(threadId: row.threadId)) ?? [])
+                }
+                guard let answer, load == loads, refresh > shownRefresh, state.row?.threadId == row.threadId else {
+                    return []
+                }
+                read = answer
+            } while isDecided(since: query)
             shownRefresh = refresh
-            decideMailbox(answer)
-            let loaded: [MessageRow] = answer.messages
+            decideMailbox(read)
+            let loaded: [MessageRow] = read.messages
             guard !loaded.isEmpty else {
                 // What is shown stays readable, but none of it is the latest.
                 isPartial = true
@@ -871,7 +900,6 @@ public final class ReaderModel {
                 self.askedID = nil
             }
             fresh = loaded
-            waiting = outgoingLoaded
         } else if let same = old.first?.message, same.id == row.id {
             fresh = [row]
         }

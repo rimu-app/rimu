@@ -756,15 +756,16 @@ extension AppModel {
         let service: MailService = self.service
         while let row = reader.knownRow {
             let query: ConversationQuery = reader.query(for: row)
-            let messages: [MessageRow]? = await Background.value { try? query.read(service).messages }
+            let answer: ConversationQuery.Answer? = await Background.value { try? query.read(service) }
             // The answer is for this row, opened from there: another one may be shown by now.
             guard let now = reader.knownRow, reader.query(for: now) == query else {
                 continue
             }
-            guard let messages, !messages.isEmpty else {
+            guard let answer, !answer.messages.isEmpty else {
                 return nil
             }
-            let isThere: Bool = messages.contains { $0.id == messageID }
+            reader.decideMailbox(answer)
+            let isThere: Bool = answer.messages.contains { $0.id == messageID }
             if !isThere, holdsMessage(messageID, in: reader) {
                 Task { await refreshConversation(in: reader) }
             }
