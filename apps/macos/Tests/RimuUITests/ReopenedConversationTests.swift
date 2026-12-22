@@ -337,6 +337,52 @@ final class ReopenedConversationTests: XCTestCase {
         }
     }
 
+    /// The hit for message 1 is open in a tab or window and is opened there
+    /// again after message 2 moved to Junk and before a refresh: the
+    /// conversation shows what a new tab would, and a reply being written
+    /// stays. With nothing changed, or when that cannot be read, it is not
+    /// loaded again.
+    func testAHitOpenedAgainShowsNothingThatLeft() async throws {
+        for (place, fromSpotlight) in [(OpeningPlace.tab, false), (.window, false), (.tab, true)] {
+            for (isPending, change) in [true, false].flatMap({ pending in ["moves", "nothing", "not read"].map { (pending, $0) } }) {
+                let name: String = "\(place), from Spotlight: \(fromSpotlight), pending: \(isPending), \(change)"
+                let (service, model): (FakeMailService, AppModel) = await QuickReplyFixtures.makeMailboxes()
+                if isPending {
+                    service.putFirst(1, in: 20)
+                    service.setUnconfirmed([1])
+                }
+                let openAgain: @MainActor () async throws -> Void = {
+                    if fromSpotlight {
+                        await model.openSpotlightItem(SystemSearchIdentifier.make(messageID: 1))
+                    } else {
+                        _ = try await self.openHit(1, in: place, of: service, model)
+                    }
+                }
+                try await openAgain()
+                let reader: ReaderModel = model.activeReader
+                XCTAssertEqual(reader.state.messages.map(\.id), [1, 2], name)
+                await model.openQuickReply(.reply, to: 1)
+                let quick: QuickReplyModel = try XCTUnwrap(reader.quickReply, name)
+                quick.setUserText("For Ben")
+                let loads: Int = reader.loads
+                if change == "moves" {
+                    service.putFirst(2, in: 21)
+                }
+                if change == "not read" {
+                    service.threadMessagesHook = { throw RimuError.Storage(message: "disk I/O error") }
+                }
+                try await openAgain()
+
+                XCTAssertEqual(model.conversationTabs.count, 1, name)
+                XCTAssertEqual(reader.state.messages.map(\.id), change == "moves" ? [1] : [1, 2], name)
+                XCTAssertEqual(reader.loads, change == "moves" ? loads + 1 : loads, name)
+                XCTAssertEqual(reader.replyTargetID, 1, name)
+                XCTAssertTrue(reader.quickReply === quick, name)
+                XCTAssertEqual(quick.compose.draft.markdown.contains("For Ben"), true, name)
+            }
+        }
+    }
+
     /// Reply is pressed while the conversation is loaded again for a hit
     /// that moves to Trash: it answers the hit.
     func testReplyPressedWhileAMovingHitLoadsAnswersIt() async throws {
