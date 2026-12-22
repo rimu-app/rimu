@@ -115,7 +115,7 @@ extension AppModel {
         }
         if let existing = tabs.tab(forThread: row.threadId) {
             tabs.activate(existing)
-            await openAgain(existing, from: row)
+            await openAgain(existing, from: row, expanding: list.showsConversations ? nil : row.id, highlight: searchHighlight(for: row))
             return
         }
         notice = nil
@@ -130,20 +130,46 @@ extension AppModel {
     }
 
     /// Load a tab's or window's conversation as its row opened again has it,
-    /// when that shows other messages than before: from Trash or Junk the
-    /// conversation has what is there, from elsewhere it has not. Its quick
-    /// reply stays; what is on screen stays too in every other case.
+    /// when that can show other messages than before (`showsOtherMail`).
+    /// Its quick reply stays; what is on screen stays too in every other case.
     ///
     /// - Parameters:
     ///   - tab: The tab or window that shows the conversation.
-    ///   - row: The list row.
-    func openAgain(_ tab: MailTab, from row: MessageRow) async {
-        let before: Int64? = tab.reader.openedFrom
-        guard let mailbox = row.mailboxId, mailbox != before, holdsThrownAway(mailbox) || before.map(holdsThrownAway) == true else {
-            return
+    ///   - row: The row.
+    ///   - hit: The message to expand; `nil` for a conversation row.
+    ///   - highlight: The words of the search it is opened from, if any.
+    /// - Returns: Whether it was loaded again.
+    @discardableResult
+    func openAgain(
+        _ tab: MailTab, from row: MessageRow, expanding hit: UInt64?, highlight: SearchHighlight? = nil
+    ) async -> Bool {
+        guard showsOtherMail(row, than: tab.reader) else {
+            return false
         }
-        let hit: UInt64? = list.showsConversations ? nil : row.id
-        await markExpandedRead(await tab.load(row, expanding: hit, highlight: searchHighlight(for: row)), in: tab.reader)
+        await markExpandedRead(await tab.load(row, expanding: hit, highlight: highlight), in: tab.reader)
+        return true
+    }
+
+    /// Whether a conversation opened from a row can show other messages
+    /// than its reader does: from Trash or Junk it has what is there, from
+    /// elsewhere it has not, and from a row with no known mailbox (its move
+    /// waits for the server) it has what is where the row's message is.
+    ///
+    /// - Parameters:
+    ///   - row: The row.
+    ///   - reader: The reader that shows its conversation.
+    /// - Returns: `false` when the reader can stay as it is.
+    private func showsOtherMail(_ row: MessageRow, than reader: ReaderModel) -> Bool {
+        switch (row.mailboxId, reader.openedFrom) {
+        case (nil, nil):
+            return row.id != reader.state.row?.id
+        case (nil, let before?):
+            return holdsThrownAway(before) || !reader.state.messages.contains { $0.id == row.id }
+        case (_?, nil):
+            return true
+        case (let mailbox?, let before?):
+            return mailbox != before && (holdsThrownAway(mailbox) || holdsThrownAway(before))
+        }
     }
 
     /// Whether a mailbox is a Trash or Junk.

@@ -45,7 +45,7 @@ extension AppModel {
         }
         if let existing = messageWindows.window(forThread: row.threadId) {
             messageWindows.requestWindow(existing.id)
-            await openAgain(existing, from: row)
+            await openAgain(existing, from: row, expanding: list.showsConversations ? nil : row.id, highlight: searchHighlight(for: row))
             return
         }
         notice = nil

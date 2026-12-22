@@ -2955,8 +2955,9 @@ RFC 3156) or S/MIME (RFC 8551). Encrypting what is sent is a later slice.
   the conversation still shows what the Inbox has. A hit whose move still
   waits for the server names no mailbox: the first one a refresh finds is
   kept as the one opened from, in tabs and windows too. Opened again from Trash
-  or Junk, one that has a tab or window is loaded there as opened from there
-  (`AppModel.openAgain`), with its quick reply kept. Drafts are also shown beside a
+  or Junk, or from a hit whose mailbox is not known, one that has a tab or
+  window is loaded there as opened from there, when it can show other
+  messages then (`AppModel.openAgain`), with its quick reply kept. Drafts are also shown beside a
   draft opened from another mailbox: on Gmail All Mail lists them.
 - Every row names the mailbox to act on, so actions work from unified
   mailboxes and from search. Whole-conversation actions return several action

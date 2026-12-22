@@ -112,4 +112,70 @@ final class ReopenedConversationTests: XCTestCase {
             XCTAssertEqual(reader.state.messages.map(\.id), [1], "\(place)")
         }
     }
+
+    /// A conversation is open from Junk, where its newest message 2 is, and
+    /// is opened again from a hit for message 1 whose move to the Inbox
+    /// waits for the server: it shows and answers what a new tab or window
+    /// would, and a reply being written is kept.
+    func testAHitWithoutAMailboxOpenedAgainShowsNothingOfJunk() async throws {
+        for place in [OpeningPlace.tab, .window] {
+            for (isWritten, isOpen) in [(false, false), (false, true), (true, true)] {
+                let name: String = "\(place), written: \(isWritten), open before: \(isOpen)"
+                let (service, model): (FakeMailService, AppModel) = await QuickReplyFixtures.makeMailboxes()
+                service.putFirst(2, in: 21)
+                var quick: QuickReplyModel?
+                if isOpen {
+                    await model.selectMailbox(21)
+                    let reader: ReaderModel = try await QuickReplyFixtures.open(2, in: place, of: model)
+                    // The fake's row counts only the messages of its mailbox.
+                    await model.refreshLive()
+                    XCTAssertEqual(reader.state.messages.map(\.id), [1, 2], name)
+                    if isWritten {
+                        await model.openQuickReply(.reply, to: 2)
+                        quick = reader.quickReply
+                        quick?.setUserText("For Anna")
+                    }
+                }
+                service.setUnconfirmed([1])
+                let reader: ReaderModel = try await openHit(1, in: place, of: service, model)
+
+                XCTAssertEqual(reader.state.messages.map(\.id), [1], name)
+                XCTAssertEqual(reader.state.messages.filter(\.isExpanded).map(\.id), [1], name)
+                XCTAssertEqual(reader.replyTargetID, 1, name)
+                if isWritten {
+                    XCTAssertTrue(reader.quickReply === quick, name)
+                    XCTAssertEqual(quick?.compose.draft.info().to, ["sender2@example.com"], name)
+                    XCTAssertEqual(quick?.compose.draft.markdown.contains("For Anna"), true, name)
+                } else {
+                    await model.openQuickReply(nil, in: model.quickReplyPlace())
+                    XCTAssertEqual(reader.quickReply?.compose.draft.info().to, ["sender1@example.com"], name)
+                    XCTAssertEqual(reader.quickReply?.compose.draft.markdown.contains("> quoted 1"), true, name)
+                }
+            }
+        }
+    }
+
+    /// A conversation is open from the Inbox, and a hit for its message 2,
+    /// whose move to Trash waits for the server, is opened there: it is shown.
+    func testAHitWithoutAMailboxIsShownInTheTabOfItsConversation() async throws {
+        for fromSpotlight in [false, true] {
+            for place in [OpeningPlace.tab, .window] where !fromSpotlight || place == .tab {
+                let name: String = "\(place), from Spotlight: \(fromSpotlight)"
+                let (service, model): (FakeMailService, AppModel) = await QuickReplyFixtures.makeMailboxes()
+                service.putFirst(2, in: 20)
+                await model.selectMailbox(10)
+                let reader: ReaderModel = try await QuickReplyFixtures.open(1, in: place, of: model)
+                XCTAssertEqual(reader.state.messages.map(\.id), [1], name)
+                service.setUnconfirmed([2])
+                if fromSpotlight {
+                    await model.openSpotlightItem(SystemSearchIdentifier.make(messageID: 2))
+                } else {
+                    _ = try await openHit(2, in: place, of: service, model)
+                }
+                XCTAssertEqual(model.conversationTabs.count, 1, name)
+                XCTAssertEqual(reader.state.messages.map(\.id), [1, 2], name)
+                XCTAssertEqual(reader.replyTargetID, 2, name)
+            }
+        }
+    }
 }

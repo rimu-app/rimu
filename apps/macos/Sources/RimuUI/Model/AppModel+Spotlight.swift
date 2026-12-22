@@ -36,7 +36,9 @@ extension AppModel {
         notice = nil
         if let existing = tabs.tab(forThread: row.threadId) {
             tabs.activate(existing)
-            await markExpandedRead(await existing.reader.expand(messageID), in: existing.reader)
+            if await !openAgain(existing, from: row, expanding: messageID) {
+                await markExpandedRead(await existing.reader.expand(messageID), in: existing.reader)
+            }
             return
         }
         let tab: MailTab = MailTab(
