@@ -176,15 +176,27 @@ extension AppModel {
     }
 
     /// Read an open conversation again and mark what arrived and expanded
-    /// read. When it became part of another one, that is read.
+    /// read. When it became part of another one, that is read. When another
+    /// row is opened in the reader before its row was looked up, also one of
+    /// the same conversation, the row opened now is looked up instead.
     ///
     /// - Parameter shown: The reader that shows it.
     func refreshConversation(in shown: ReaderModel) async {
-        guard let known = shown.knownRow, let thread = shown.state.row?.threadId else {
+        let service: MailService = self.service
+        var opening: Int
+        var known: MessageRow
+        var stored: MessageRow?
+        repeat {
+            guard let row = shown.knownRow else {
+                return
+            }
+            opening = shown.loads
+            known = row
+            stored = await Background.value { try? service.messageRow(messageId: row.id) }
+        } while opening != shown.loads
+        guard let thread = shown.state.row?.threadId else {
             return
         }
-        let service: MailService = self.service
-        let stored: MessageRow? = await Background.value { try? service.messageRow(messageId: known.id) }
         let row: MessageRow = currentRow(of: known, in: shown, stored: stored)
         let arrived: [MessageRow] = await shown.reloadThread(
             row: row, movedFrom: thread,

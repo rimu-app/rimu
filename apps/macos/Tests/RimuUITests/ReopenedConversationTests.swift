@@ -178,4 +178,52 @@ final class ReopenedConversationTests: XCTestCase {
             }
         }
     }
+
+    /// A refresh reads the row of the conversation opened from the Inbox
+    /// (message 1), and the conversation is opened again from Junk (message
+    /// 2) before that is done: Not Spam moves message 2, and message 1
+    /// stays in the Inbox.
+    func testALateRefreshDoesNotChangeWhatACommandMoves() async throws {
+        for place in [OpeningPlace.tab, .window] {
+            for whileLoading in [false, true] {
+                let name: String = "\(place), while loading: \(whileLoading)"
+                let (service, model): (FakeMailService, AppModel) = await QuickReplyFixtures.makeMailboxes()
+                service.putFirst(2, in: 21)
+                await model.selectMailbox(10)
+                let reader: ReaderModel = try await QuickReplyFixtures.open(1, in: place, of: model)
+                let lookup: HeldCall = HeldCall()
+                service.messageRowHook = { lookup.wait() }
+                let refreshing: Task<Void, Never> = Task { @MainActor in await model.refreshConversation(in: reader) }
+                try await QuickReplyFixtures.waitUntil { lookup.isWaiting }
+                service.messageRowHook = nil
+                await model.selectMailbox(21)
+                let load: HeldCall = HeldCall()
+                if whileLoading {
+                    service.threadOutgoingHook = { load.wait() }
+                }
+                let opening: Task<ReaderModel, Error> = Task { @MainActor in
+                    try await QuickReplyFixtures.open(2, in: place, of: model)
+                }
+                if whileLoading {
+                    try await QuickReplyFixtures.waitUntil { load.isWaiting }
+                    service.threadOutgoingHook = nil
+                    lookup.release()
+                    await refreshing.value
+                    load.release()
+                    _ = try await opening.value
+                } else {
+                    _ = try await opening.value
+                    lookup.release()
+                    await refreshing.value
+                }
+
+                XCTAssertEqual(reader.openedFrom, 21, name)
+                XCTAssertEqual(model.actionRow?.id, 2, name)
+                XCTAssertEqual(model.actionRow?.mailboxId, 21, name)
+                await model.perform(.spam)
+                XCTAssertEqual(try service.messageRow(messageId: 1)?.mailboxId, 10, name)
+                XCTAssertEqual(try service.messageRow(messageId: 2)?.mailboxId, 10, name)
+            }
+        }
+    }
 }

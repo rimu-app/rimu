@@ -2656,7 +2656,9 @@ RFC 3156) or S/MIME (RFC 8551). Encrypting what is sent is a later slice.
   is shown; they expand messages from one list, so an earlier one does
   not open what a later one shows as read (`ReaderModel.toExpand`). A
   refresh asked for while the conversation loads is made after it, the
-  latest one only. Every refresh, the one after a sync too, reads the
+  latest one only. One that was looking up its row when the conversation was
+  opened again, from another mailbox for instance, looks up the row opened
+  now, so commands keep acting on that. Every refresh, the one after a sync too, reads the
   conversations open in the mailbox, the tabs and the windows again
   (`AppModel.refreshOpenConversations`). It asks the core which
   conversation the message each is known by belongs to now

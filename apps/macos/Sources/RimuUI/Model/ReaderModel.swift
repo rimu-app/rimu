@@ -143,7 +143,7 @@ public final class ReaderModel {
     /// Counts what the reader was asked to show (`show`, `clear`): a load
     /// that another one overtook changes nothing any more, also when both
     /// are of the same list row.
-    @ObservationIgnored private var loads: Int = 0
+    @ObservationIgnored private(set) var loads: Int = 0
     /// The messages still to be expanded, in order: those the conversation
     /// opens with and unread ones that arrived. Every load and refresh
     /// under way takes from this one list, so a message read or gone
@@ -475,7 +475,13 @@ public final class ReaderModel {
         toExpand = plan.expanded.map { WaitingMessage(id: $0, ifUnread: unread.contains($0), isSeen: nil) }
         // A change stored while this was read may not be in it.
         let refreshing: Task<[MessageRow], Never>? = refreshAfterLoad.map { wanted in
-            Task { await self.reloadThread(row: wanted.row, movedFrom: row.threadId, isSeen: wanted.isSeen) }
+            Task {
+                // Opened again before this ran, the row is that of the earlier opening.
+                guard load == self.loads else {
+                    return []
+                }
+                return await self.reloadThread(row: wanted.row, movedFrom: row.threadId, isSeen: wanted.isSeen)
+            }
         }
         refreshAfterLoad = nil
         let expanded: [MessageRow] = await expandWaiting(load)
