@@ -386,6 +386,14 @@ public final class ReaderModel {
         return state.messages.contains { $0.id == rowID } ? rowID : state.messages.last?.id ?? rowID
     }
 
+    /// Whether a message is expanded and the one a new reply answers.
+    ///
+    /// - Parameter messageID: The message.
+    /// - Returns: `false` also while the conversation loads.
+    func answers(_ messageID: UInt64) -> Bool {
+        replyTargetID == messageID && state.messages.contains { $0.id == messageID && $0.isExpanded }
+    }
+
     /// Open a list row: load its conversation (when `conversation` and it has
     /// more than one message, or a message to expand is given), then fold,
     /// collapse and expand its messages by `ThreadFolding`: the given message,

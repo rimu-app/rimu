@@ -130,8 +130,10 @@ extension AppModel {
     }
 
     /// Load a tab's or window's conversation as its row opened again has it,
-    /// when that can show other messages than before (`showsOtherMail`).
-    /// Its quick reply stays; what is on screen stays too in every other case.
+    /// when that can show other messages than before (`showsOtherMail`), or
+    /// when a message to expand is not the one a new reply would answer: it
+    /// is then, as in a new tab. Its quick reply stays; what is on screen
+    /// stays too in every other case.
     ///
     /// - Parameters:
     ///   - tab: The tab or window that shows the conversation.
@@ -143,10 +145,12 @@ extension AppModel {
     func openAgain(
         _ tab: MailTab, from row: MessageRow, expanding hit: UInt64?, highlight: SearchHighlight? = nil
     ) async -> Bool {
-        guard showsOtherMail(row, than: tab.reader) else {
+        let showsOther: Bool = showsOtherMail(row, than: tab.reader)
+        guard showsOther || hit.map({ !tab.reader.answers($0) }) == true else {
             return false
         }
-        await markExpandedRead(await tab.load(row, expanding: hit, highlight: highlight), in: tab.reader)
+        await markExpandedRead(
+            await tab.load(row, expanding: hit, highlight: highlight, openedBefore: !showsOther), in: tab.reader)
         return true
     }
 

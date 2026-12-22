@@ -188,6 +188,55 @@ final class ReopenedConversationTests: XCTestCase {
         }
     }
 
+    /// A conversation is open from the Inbox with its newest message 2
+    /// expanded, and a hit for its collapsed message 1 is opened there: it
+    /// is expanded and a new reply answers it, as in a new tab or window. A
+    /// reply being written is kept, and so is the mailbox it was opened from.
+    func testAHitOpenedAgainIsTheOneAnswered() async throws {
+        for (place, fromSpotlight) in [(OpeningPlace.tab, false), (.window, false), (.tab, true)] {
+            for (isPending, isWritten, isOpen) in [
+                (false, false, false), (false, false, true), (false, true, true),
+                (true, false, false), (true, false, true), (true, true, true),
+            ] {
+                let name: String =
+                    "\(place), from Spotlight: \(fromSpotlight), pending: \(isPending), written: \(isWritten), open before: \(isOpen)"
+                let (service, model): (FakeMailService, AppModel) = await QuickReplyFixtures.makeMailboxes()
+                var quick: QuickReplyModel?
+                if isOpen {
+                    let reader: ReaderModel = try await QuickReplyFixtures.open(2, in: place, of: model)
+                    XCTAssertEqual(reader.state.messages.filter(\.isExpanded).map(\.id), [2], name)
+                    if isWritten {
+                        await model.openQuickReply(.reply, to: 2)
+                        quick = reader.quickReply
+                        quick?.setUserText("For Anna")
+                    }
+                }
+                service.setUnconfirmed(isPending ? [1] : [])
+                if fromSpotlight {
+                    await model.openSpotlightItem(SystemSearchIdentifier.make(messageID: 1))
+                } else {
+                    _ = try await openHit(1, in: place, of: service, model)
+                }
+                let reader: ReaderModel = model.activeReader
+
+                XCTAssertEqual(model.conversationTabs.count, 1, name)
+                XCTAssertEqual(reader.state.messages.map(\.id), [1, 2], name)
+                XCTAssertEqual(reader.state.messages.filter(\.isExpanded).map(\.id), [1], name)
+                XCTAssertEqual(reader.focusedID, 1, name)
+                XCTAssertEqual(reader.openedFrom, isPending && !isOpen ? nil : 10, name)
+                if isWritten {
+                    XCTAssertTrue(reader.quickReply === quick, name)
+                } else {
+                    await model.openQuickReply(nil, in: model.quickReplyPlace())
+                    reader.quickReply?.setUserText("For Ben")
+                }
+                await model.sendQuickReply(try XCTUnwrap(reader.quickReply, name).press)
+                XCTAssertEqual(service.sentDrafts.map(\.to), [[isWritten ? "sender2@example.com" : "sender1@example.com"]], name)
+                XCTAssertEqual(service.sentDrafts.first?.markdown.contains(isWritten ? "> quoted 2" : "> quoted 1"), true, name)
+            }
+        }
+    }
+
     /// A refresh reads the row of the conversation opened from the Inbox
     /// (message 1), and the conversation is opened again from Junk (message
     /// 2) before that is done: Not Spam moves message 2, and message 1
